@@ -1,5 +1,12 @@
 import { useMemo } from "react";
 import { useQueries, type UseQueryResult } from "@tanstack/react-query";
+import {
+  buildProviderCliIssue,
+  hasProviderCliAction,
+  type ProviderCliActionableIssue,
+} from "@/components/provider-cli/provider-cli-install";
+import { useEnvironment } from "@/hooks/queries/environment-queries";
+import { useHosts } from "@/hooks/queries/host-queries";
 import { useAtomValue } from "jotai";
 import type { ProviderInfo, SessionOptionSelections } from "@omnyo/domain";
 import type {
@@ -10,6 +17,7 @@ import type {
 } from "@omnyo/server-contract";
 import {
   systemExecutionOptionsQueryOptions,
+  useHostProviderCliStatus,
   useSystemProviderCatalog,
 } from "@/hooks/queries/system-queries";
 import {
@@ -187,16 +195,96 @@ export function useModelPickerCatalogs({
   );
 }
 
-export function useDisabledProviderLabels(): ReadonlyMap<string, string> {
+export function useModelPickerRegistry() {
   const { data } = useSystemProviderCatalog();
 
   return useMemo(
-    () =>
-      new Map(
+    () => ({
+      registered: new Map((data ?? []).map((entry) => [entry.id, entry])),
+      disabledProviders: new Map(
         (data ?? [])
           .filter((entry) => !entry.enabled || !entry.pluginEnabled)
           .map((entry) => [entry.id, entry.displayName]),
       ),
+    }),
     [data],
   );
+}
+
+export function useDisabledProviderLabels(): ReadonlyMap<string, string> {
+  return useModelPickerRegistry().disabledProviders;
+}
+
+export interface PickerCliInstall {
+  hostId: string;
+  hostName: string;
+  issue: ProviderCliActionableIssue;
+  checking: boolean;
+}
+
+export function usePickerCliInstalls(
+  routing: SystemProvidersQuery,
+  enabled: boolean,
+  disabledProviders: ReadonlyMap<string, string>,
+): ReadonlyMap<string, PickerCliInstall> {
+  const environment = useEnvironment(routing.environmentId, { enabled });
+
+  const hostId = routing.environmentId
+    ? environment.data?.hostId
+    : routing.hostId;
+
+  const hosts = useHosts({ enabled: enabled && hostId !== undefined });
+  const host = hosts.data?.find((candidate) => candidate.id === hostId);
+
+  const connected =
+    host?.status === "connected" &&
+    host.lifecycle.phase === "active" &&
+    host.executionEnabled !== false &&
+    !hosts.isError &&
+    (!routing.environmentId || !environment.isError);
+
+  const status = useHostProviderCliStatus({
+    hostId: hostId ?? null,
+    enabled: enabled && connected,
+    refreshOnOpen: true,
+  });
+
+  return useMemo(() => {
+    const actions = new Map<string, PickerCliInstall>();
+
+    if (!connected || status.isError || !status.data) return actions;
+
+    for (const [provider, cli] of Object.entries(status.data)) {
+      if (
+        cli.installed ||
+        cli.installAction?.kind !== "install" ||
+        disabledProviders.has(provider)
+      )
+        continue;
+
+      const issue = buildProviderCliIssue({ provider, status: cli });
+
+      if (!issue || !hasProviderCliAction(issue)) continue;
+
+      actions.set(provider, {
+        hostId: host.id,
+        hostName: host.name,
+        issue,
+        checking:
+          status.isFetching ||
+          (Boolean(routing.environmentId) && environment.isFetching),
+      });
+    }
+
+    return actions;
+  }, [
+    connected,
+    disabledProviders,
+    environment.isFetching,
+    host,
+    routing.environmentId,
+    status.data,
+    status.isError,
+    status.isFetching,
+  ]);
 }

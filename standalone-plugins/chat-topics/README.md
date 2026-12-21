@@ -93,14 +93,18 @@ repeating its name, because the switcher above the list names it. Each chat take
 one line: the title, a muted pencil when it has an unsent draft, and one mark at
 the trailing edge. A long title fades out at its trailing edge instead of ending
 in an ellipsis. The mark shows a chat that needs attention, works or waits; every
-other row shows its age instead. An unread title is bold. With every project in one list,
-a dot before the title shows the state:
+other row shows its age instead.
 
-- red ring with a cross: Failed; amber dot: Needs you; amber ring: Blocked;
-- separate green dot: unread result; spinning ring: Working, with the number of
-  running subagents inside when there are any; dashed ring: Waiting;
-- grey check: Ready to archive; grey ring with a centre pip: External;
-- no mark: Open.
+In Projects and Inbox, a green dot and a bold title mark an unread reply, including
+on the Shelf and in expanded sub-chats. The marker stays hidden while the chat
+works. When work stops, it appears if the reply is still unread.
+
+The combined project list also shows each chat's status before the title.
+
+- Failed has a red ring with a cross. Needs you has an amber dot. Blocked has an amber ring.
+- Working has a spinning ring with the running subagent count, if any. Waiting has a dashed ring.
+- Ready to archive has a grey check. External has a grey ring with a centre pip.
+- Open has no status mark.
 
 A project's chats sort into Needs you, Working, Pinned, Open and Shelf. Needs you
 includes failed and blocked chats, in that order after questions. Open holds
@@ -114,7 +118,7 @@ independent work. Optional input does not force Needs you.
 Family badges use the same shared priority and identify the sub-chat supplying
 their reason. Each chat retains its own work summary.
 
-Reading only changes the unread dot and count. Shelving only changes placement.
+Reading clears the unread marker and updates the count. Shelving only changes placement.
 The Shelf keeps one order for all projects: a chat shelved a moment ago sits on
 top until the server places it, which is also on top. Drag a top-level Shelf
 chat up or down, in a project's Shelf or the Inbox's, to move it; its sub-chats

@@ -16,7 +16,7 @@ import { predictionContext } from "./prediction-context.js";
 
 export function registerComposerPredictions(
   api: PluginApi,
-  hub: Pick<AccountPoolHub, "completePrediction">,
+  hub: Pick<AccountPoolHub, "completePrediction" | "predictionModels">,
   routing: Pick<RoutingStore, "isProviderEnabled">,
 ): void {
   const active = new Map<
@@ -322,6 +322,19 @@ export function registerComposerPredictions(
         }
 
         return { cancelled: stop(input.threadId, input.requestId) };
+      },
+      "experimental_composer-predictions.v1.models": async (input, context) => {
+        authorize(context);
+
+        const [codexRoutingEnabled, models] = await Promise.all([
+          routing.isProviderEnabled("codex"),
+          hub.predictionModels("local-owner", {
+            refresh: input.refresh,
+            signal: AbortSignal.timeout(20_000),
+          }),
+        ]);
+
+        return { codexRoutingEnabled, ...models };
       },
     },
     { experimental_discoverable: false },

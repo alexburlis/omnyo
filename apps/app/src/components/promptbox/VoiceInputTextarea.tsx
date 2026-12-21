@@ -1,12 +1,21 @@
 import { useEffect, useRef } from "react";
+import type { ExperimentalVoiceInputTextareaProps } from "@omnyo/plugin-sdk";
+import { defineSplit } from "@/lib/define-split";
 import { Button } from "@omnyo/shared-ui/button";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { cn } from "@omnyo/shared-ui/lib/utils";
-import type { VoiceInputTextareaProps } from "@omnyo/shared-ui/voice-input-textarea";
 import { useVoiceInput } from "@/hooks/useVoiceInput";
 import { prepareVoiceInput, transcribeVoiceInput } from "@/lib/api";
 import { WaveformVisualizer } from "./WaveformVisualizer";
 import { VoiceInputButton } from "./VoiceInputButton";
+
+import type { ChatSuggestionsProps } from "./ChatSuggestions";
+
+const ChatSuggestions = defineSplit<ChatSuggestionsProps>({
+  id: "textarea-chat-suggestions",
+  load: () => import("./ChatSuggestions").then((m) => m.ChatSuggestions),
+  loading: () => null,
+});
 
 function appendTranscript(value: string, transcript: string): string {
   return value && !/\s$/.test(value)
@@ -18,10 +27,12 @@ export function VoiceInputTextarea({
   value,
   onValueChange,
   onVoiceInputActiveChange,
+  chatSuggestions,
   disabled,
   className,
   ...props
-}: VoiceInputTextareaProps) {
+}: ExperimentalVoiceInputTextareaProps) {
+  const anchor = useRef<HTMLDivElement>(null);
   const mountedRef = useRef(true);
   const latestRef = useRef({ value, onValueChange, onVoiceInputActiveChange });
   useEffect(() => {
@@ -72,11 +83,27 @@ export function VoiceInputTextarea({
 
   return (
     <div
+      ref={anchor}
       className="relative"
       data-voice-input-idle={
         voice.isSupported && !voice.isListening ? "" : undefined
       }
     >
+      {chatSuggestions && (
+        <ChatSuggestions
+          key={chatSuggestions.token}
+          {...chatSuggestions}
+          anchor={anchor}
+          onInsert={(text) => {
+            if (value.endsWith(chatSuggestions.token))
+              onValueChange(
+                value.slice(0, -chatSuggestions.token.length) +
+                  text.trimEnd() +
+                  " ",
+              );
+          }}
+        />
+      )}
       <textarea
         {...props}
         value={value}

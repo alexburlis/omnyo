@@ -677,9 +677,13 @@ describe("macos permission catcher runtime & routes", () => {
     });
   });
 
-  it.each(["standaloneNode", "appBundle"] as const)(
-    "keeps a pending %s restart through a recheck until chats finish",
-    async (status) => {
+  it.each([
+    ["standaloneNode", true],
+    ["appBundle", true],
+    ["appBundle", false],
+  ] as const)(
+    "keeps the idle repair queued when %s reports pending restart = %s",
+    async (status, pendingRestart) => {
       harness = await createTestAppHarness();
 
       const { host, session, thread } = seedThreadFixture(harness, {
@@ -727,18 +731,23 @@ describe("macos permission catcher runtime & routes", () => {
               result: {
                 platform: "darwin",
                 checkedAt: "2026-12-09T19:10:00.000Z",
-                overall: "needsAttention",
-                fullDiskAccess: { status: "denied" },
+                overall: pendingRestart ? "needsAttention" : "ready",
+                fullDiskAccess: {
+                  status: pendingRestart ? "denied" : "granted",
+                },
                 launchAgentAttribution: {
                   status,
                   plistPath:
                     "/Users/alex/Library/LaunchAgents/app.omnyo.private-coordinator.plist",
                   label: "app.omnyo.private-coordinator",
-                  currentProgram: "/opt/homebrew/bin/node",
+                  currentProgram:
+                    status === "appBundle"
+                      ? "/Applications/Omnyo.app/Contents/MacOS/Omnyo"
+                      : "/opt/homebrew/bin/node",
                   appBundlePath: "/Applications/Omnyo.app/Contents/MacOS/Omnyo",
                   appBundleInstalled: true,
-                  plistUpdatedPendingRestart: true,
-                  canRepairInApp: true,
+                  plistUpdatedPendingRestart: pendingRestart,
+                  canRepairInApp: pendingRestart,
                 },
               },
             };

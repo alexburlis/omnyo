@@ -14,8 +14,8 @@
   "type": "module",
   "scripts": {
     "sync:solver-skill": "node scripts/sync-solver-skill.mjs",
-    "test": "vitest run --project contract",
-    "test:host": "vitest run --project host",
+    "test": "vitest run --project \"contract*\"",
+    "test:host": "vitest run --project \"host*\"",
     "test:ui": "vitest run --project ui",
     "test:journey": "node --import tsx tests/fixture-journey.mjs",
     "typecheck": "tsc --noEmit",

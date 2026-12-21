@@ -123,7 +123,7 @@ describe("shared work grouping", () => {
     );
   });
 
-  it("keeps unreadness independent for every work label", () => {
+  it("marks unread results in every state except Working without changing read state", () => {
     for (const [label, state] of cases) {
       const read = buildTree([chat("one", label)]).nodes.get("one");
       const unread = buildTree([chat("one", label, { isUnread: true })]).nodes.get("one");
@@ -131,7 +131,9 @@ describe("shared work grouping", () => {
       assert.equal(read.own, state);
       assert.equal(unread.own, state);
       assert.equal(showsUnread(read), false);
-      assert.equal(showsUnread(unread), true);
+      assert.equal(unread.thread.isUnread, true);
+      assert.equal(showsUnread(unread), state !== "run");
+      assert.equal(rootAttention(unread).unread, state !== "run");
     }
   });
 
@@ -156,21 +158,28 @@ describe("shared work grouping", () => {
       ],
     });
 
-    const node = buildTree([chat("one", "needs-you", { work: summary })]).nodes.get("one");
-    assert.equal(node?.own, "need");
-    assert.equal(node?.thread.work?.activity[0]?.id, "job");
+    const [node] = buildTree([chat("one", "needs-you", { work: summary, isUnread: true })]).roots;
+    assert.ok(node);
+    assert.equal(node.own, "need");
+    assert.equal(node.thread.work?.activity[0]?.id, "job");
+    assert.equal(showsUnread(node), false);
+    assert.equal(rootAttention(node).unread, false);
   });
 
   it("retains family ordering and promotes a child's already classified activity", () => {
     const tree = buildTree([
-      chat("root", "open", { createdAt: 1 }),
+      chat("root", "open", { createdAt: 1, isUnread: true }),
       chat("older", "working", { parentThreadId: "root", createdAt: 2 }),
       chat("newer", "open", { parentThreadId: "root", createdAt: 3, isUnread: true }),
     ]);
 
-    assert.equal(tree.roots[0]?.state, "run");
+    const [root] = tree.roots;
+    assert.ok(root);
+    assert.equal(root.state, "run");
+    assert.equal(showsUnread(root), false);
+    assert.deepEqual(root.children.map(showsUnread), [true, false]);
     assert.deepEqual(
-      tree.roots[0]?.children.map((child) => child.thread.id),
+      root.children.map((child) => child.thread.id),
       ["newer", "older"],
     );
     assert.equal(countReachable(tree.roots), 3);

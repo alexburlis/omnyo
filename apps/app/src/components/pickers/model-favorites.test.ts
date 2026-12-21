@@ -359,14 +359,18 @@ describe("describeFavorite", () => {
     });
   });
 
-  it("names a favorite whose model is gone by its stored id", () => {
-    expect(
-      describeFavorite(favorite("codex", "gpt-6-astra", "ultra"), undefined),
-    ).toEqual({
-      modelLabel: "gpt-6-astra",
-      reasoningLabel: "Ultra",
-      serviceTierLabel: null,
-      label: "gpt-6-astra · Ultra",
-    });
+  it.each([
+    ["claude-code", "claude-opus-5-5", "Opus 5.5"],
+    ["claude-code", "claude-fable-5-2", "Fable 5.2"],
+    ["claude-code", "claude-sonnet-4-5-20250929[1m]", "Sonnet 4.5 (1M)"],
+    ["acp-antigravity", "gemini-pro-orchestrator-neon", "Orchestrator (Neon)"],
+    ["acp-antigravity", "gemini-4-neon", "Gemini 4 Neon"],
+    ["acp-antigravity", "gemini-4-carbon", "Gemini 4 Carbon"],
+    ["codex", "gpt-6-astra", "GPT 6 Astra"],
+    ["other", "custom-model-name", "Custom Model Name"],
+  ])("labels %s favorite %s without a catalog", (providerId, model, label) => {
+    const entry = favorite(providerId, model, "high");
+    expect(describeFavorite(entry, undefined).modelLabel).toBe(label);
+    expect(entry.model).toBe(model);
   });
 });

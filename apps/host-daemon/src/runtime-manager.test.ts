@@ -141,7 +141,11 @@ function getProvisionWorkspacePath(args: ProvisionWorkspaceArgs): string {
   return args.path;
 }
 
-function createFakeWorkspace(path: string, isGitRepo = true) {
+function createFakeWorkspace(
+  path: string,
+  isGitRepo = true,
+  additionalWorkspaceWriteRoots: readonly string[] = [],
+) {
   const status: GetStatusResult = makeWorkspaceStatus({
     mergeBase: makeWorkspaceMergeBase(),
   });
@@ -180,7 +184,9 @@ function createFakeWorkspace(path: string, isGitRepo = true) {
 
       return sharedGitRefsFingerprint;
     }),
-    getAdditionalWorkspaceWriteRoots: vi.fn(async () => []),
+    getAdditionalWorkspaceWriteRoots: vi.fn(async () => [
+      ...additionalWorkspaceWriteRoots,
+    ]),
     getStatus: vi.fn(async () => status),
     getDiff: vi.fn(async () => diff),
     diffFiles: vi.fn(async () => ({
@@ -290,6 +296,8 @@ function createFakeRuntime() {
     reconfigureSkillRoots: vi.fn<AgentRuntime["reconfigureSkillRoots"]>(
       async () => ({ appliedToEveryProvider: false }),
     ),
+    updateAdditionalWorkspaceWriteRoots:
+      vi.fn<AgentRuntime["updateAdditionalWorkspaceWriteRoots"]>(),
     shutdown: vi.fn(async () => undefined),
     endActiveTurn: (threadId) => {
       activeTurnsByThreadId.delete(threadId);
@@ -324,9 +332,12 @@ function isPidAlive(pid: number): boolean {
   }
 }
 
-function createProvisionWorkspaceMock(path: string) {
+function createProvisionWorkspaceMock(
+  path: string,
+  options?: { additionalWorkspaceWriteRoots?: readonly string[] },
+) {
   return vi.fn(async (..._args: ProvisionWorkspaceMockArgs) =>
-    createFakeWorkspace(path),
+    createFakeWorkspace(path, true, options?.additionalWorkspaceWriteRoots),
   );
 }
 
@@ -1458,6 +1469,158 @@ describe("RuntimeManager", () => {
     expect(runtimeOptions.current?.additionalWorkspaceWriteRoots).toEqual([
       "/tmp/omnyo-thread-storage",
     ]);
+  });
+
+  it("includes resolved managed scratch root with thread storage and workspace roots", async () => {
+    const provisionWorkspace = createProvisionWorkspaceMock("/tmp/env-1", {
+      additionalWorkspaceWriteRoots: ["/repo/.git"],
+    });
+
+    const runtimeOptions: RuntimeOptionsRef = { current: null };
+
+    const manager = new RuntimeManager({
+      provisionWorkspace,
+      threadStorageRootPath: "/tmp/omnyo-thread-storage",
+      resolveManagedScratchRootPath: async () =>
+        "/home/alex/scratch/omnyo/11111111-1111-4111-8111-111111111111--managed-cleanup",
+      createRuntime: (options) => {
+        runtimeOptions.current = options;
+
+        return createFakeRuntime();
+      },
+    });
+
+    await manager.ensureEnvironment({
+      environmentId: "env-managed-scratch-root",
+      workspacePath: "/tmp/env-1",
+    });
+
+    expect(runtimeOptions.current?.additionalWorkspaceWriteRoots).toEqual([
+      "/repo/.git",
+      "/tmp/omnyo-thread-storage",
+      "/home/alex/scratch/omnyo/11111111-1111-4111-8111-111111111111--managed-cleanup",
+    ]);
+  });
+
+  it("updates an already-loaded runtime when managed scratch root appears or is revoked", async () => {
+    const provisionWorkspace = createProvisionWorkspaceMock("/tmp/env-1", {
+      additionalWorkspaceWriteRoots: ["/repo/.git"],
+    });
+
+    const managedRoot =
+      "/home/alex/scratch/omnyo/11111111-1111-4111-8111-111111111111--managed-cleanup";
+
+    let currentManagedRoot: string | null = null;
+    const runtime = createFakeRuntime();
+    const runtimeOptions: RuntimeOptionsRef = { current: null };
+
+    const manager = new RuntimeManager({
+      provisionWorkspace,
+      threadStorageRootPath: "/tmp/omnyo-thread-storage",
+      resolveManagedScratchRootPath: async () => currentManagedRoot,
+      createRuntime: (options) => {
+        runtimeOptions.current = options;
+
+        return runtime;
+      },
+    });
+
+    await manager.ensureEnvironment({
+      environmentId: "env-managed-scratch-dynamic",
+      workspacePath: "/tmp/env-1",
+    });
+
+    expect(runtimeOptions.current?.additionalWorkspaceWriteRoots).toEqual([
+      "/repo/.git",
+      "/tmp/omnyo-thread-storage",
+    ]);
+
+    currentManagedRoot = managedRoot;
+    await manager.ensureEnvironment({
+      environmentId: "env-managed-scratch-dynamic",
+      workspacePath: "/tmp/env-1",
+    });
+
+    expect(runtime.updateAdditionalWorkspaceWriteRoots).toHaveBeenCalledWith([
+      "/repo/.git",
+      "/tmp/omnyo-thread-storage",
+      managedRoot,
+    ]);
+
+    currentManagedRoot = null;
+    await manager.ensureEnvironment({
+      environmentId: "env-managed-scratch-dynamic",
+      workspacePath: "/tmp/env-1",
+    });
+
+    expect(
+      runtime.updateAdditionalWorkspaceWriteRoots,
+    ).toHaveBeenLastCalledWith(["/repo/.git", "/tmp/omnyo-thread-storage"]);
+  });
+
+  it("does not pass managed scratch root into forked shared runtimes", async () => {
+    const runtimeOptions: RuntimeOptionsRef = { current: null };
+
+    const manager = new RuntimeManager({
+      threadStorageRootPath: "/tmp/omnyo-thread-storage",
+      resolveManagedScratchRootPath: async () =>
+        "/home/alex/scratch/omnyo/11111111-1111-4111-8111-111111111111--managed-cleanup",
+    });
+
+    const sharedManager = manager.forkForSharedRun({
+      dataDir: "/tmp/shared-home",
+      workspacePath: "/tmp/shared-workspace",
+      bridgeBundleDir: "/tmp/bridge",
+      shellEnv: { PATH: "/usr/bin" },
+      createRuntime: (options) => {
+        runtimeOptions.current = options;
+
+        return createFakeRuntime();
+      },
+    });
+
+    await sharedManager.ensureEnvironment({
+      environmentId: "env-shared",
+      workspacePath: "/tmp/shared-workspace",
+    });
+
+    expect(runtimeOptions.current?.additionalWorkspaceWriteRoots).toEqual([
+      "/tmp/shared-home",
+    ]);
+  });
+
+  it("falls back to workspace and thread storage roots when managed scratch resolution rejects", async () => {
+    const provisionWorkspace = createProvisionWorkspaceMock("/tmp/env-1", {
+      additionalWorkspaceWriteRoots: ["/repo/.git"],
+    });
+
+    const runtimeOptions: RuntimeOptionsRef = { current: null };
+    const warn = vi.fn();
+
+    const manager = new RuntimeManager({
+      provisionWorkspace,
+      threadStorageRootPath: "/tmp/omnyo-thread-storage",
+      logger: { debug: vi.fn(), warn },
+      resolveManagedScratchRootPath: async () => {
+        throw new Error("boom");
+      },
+      createRuntime: (options) => {
+        runtimeOptions.current = options;
+
+        return createFakeRuntime();
+      },
+    });
+
+    await manager.ensureEnvironment({
+      environmentId: "env-managed-scratch-error",
+      workspacePath: "/tmp/env-1",
+    });
+
+    expect(runtimeOptions.current?.additionalWorkspaceWriteRoots).toEqual([
+      "/repo/.git",
+      "/tmp/omnyo-thread-storage",
+    ]);
+    expect(warn).toHaveBeenCalledOnce();
   });
 
   it("forwards the bridge record-mode directory to provider processes but not the shell env", async () => {

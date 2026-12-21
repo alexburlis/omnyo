@@ -518,10 +518,10 @@ export function ModelReasoningPicker({
   const handoffSourceProviderId = handoff?.sourceProviderId;
   const handoffActive = handoff?.active === true;
 
+  const allowOtherProviders = onSelectedProviderChange !== undefined;
+
   const canSwitchProviders =
-    hasMultipleProviders &&
-    onSelectedProviderChange !== undefined &&
-    providerOptions.length > 1;
+    hasMultipleProviders && allowOtherProviders && providerOptions.length > 1;
 
   const providersSettled =
     providers.length > 0 || selectedModelLoadFailed || !modelIsLoading;
@@ -553,9 +553,10 @@ export function ModelReasoningPicker({
     routing: providerRouting ?? NO_ROUTING,
     providers,
     providerOptions,
-    canSwitchProviders,
+    canSwitchProviders: allowOtherProviders,
     providersSettled,
     catalogDemand,
+    checkCliStatus: open && !disabled,
     sessionOptionSelectionsForProvider,
     selection: {
       providerId: selectedProviderId,
@@ -579,7 +580,7 @@ export function ModelReasoningPicker({
     handoff,
   });
 
-  const { siblingCatalogs, effectiveServiceTier } = favorites;
+  const { installs, siblingCatalogs, effectiveServiceTier } = favorites;
 
   const favoritesStore =
     favorites.preference.status === "loading" ? null : favorites.preference;
@@ -806,7 +807,10 @@ export function ModelReasoningPicker({
           pickerMode !== "model" &&
           source.selected &&
           option.value === modelValue,
-        selectable: source.committable && option.disabled !== true,
+        selectable:
+          !installs.has(source.providerId) &&
+          source.committable &&
+          option.disabled !== true,
         landingLevel,
       };
     };
@@ -891,6 +895,7 @@ export function ModelReasoningPicker({
     expandedGroups,
     groupSources,
     handoffSourceProviderId,
+    installs,
     isSearching,
     landingOverride,
     loadingSelectedReasoning,
@@ -1897,6 +1902,13 @@ export function ModelReasoningPicker({
         <ModelReasoningMenu
           key={browseView}
           matrix={{
+            cli: {
+              installs,
+              allowOtherProviders,
+              selectedProviderId,
+              searchQuery,
+              favoriteItems,
+            },
             listRef,
             gridId,
             optionId: optionDomId,

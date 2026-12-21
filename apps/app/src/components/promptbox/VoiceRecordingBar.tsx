@@ -15,7 +15,7 @@ interface VoiceRecordingBarProps {
   microphoneWarning: string | null;
   submitIcon: IconName;
   onConfirm: () => void;
-  onSend: () => void;
+  onSend?: () => void;
   onCancel: () => void;
 }
 
@@ -111,21 +111,27 @@ export function VoiceRecordingBar({
             </TooltipTrigger>
             <TooltipContent side="top">Stop and add to draft</TooltipContent>
           </Tooltip>
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                type="button"
-                size="icon"
-                variant="default"
-                aria-label="Send voice input"
-                onClick={onSend}
-                className={ACTION_BUTTON_CLASS}
-              >
-                <Icon name={submitIcon} aria-hidden="true" className="size-4" />
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent side="top">Transcribe and send</TooltipContent>
-          </Tooltip>
+          {onSend && (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  type="button"
+                  size="icon"
+                  variant="default"
+                  aria-label="Send voice input"
+                  onClick={onSend}
+                  className={ACTION_BUTTON_CLASS}
+                >
+                  <Icon
+                    name={submitIcon}
+                    aria-hidden="true"
+                    className="size-4"
+                  />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent side="top">Transcribe and send</TooltipContent>
+            </Tooltip>
+          )}
         </>
       ) : null}
     </div>

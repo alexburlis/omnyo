@@ -368,6 +368,7 @@ function createFakeRuntime(): AgentRuntime {
     async reconfigureSkillRoots() {
       return { appliedToEveryProvider: false };
     },
+    updateAdditionalWorkspaceWriteRoots() {},
     async shutdown() {},
   };
 }

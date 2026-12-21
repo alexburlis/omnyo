@@ -38,9 +38,17 @@ import {
 import {
   withBuildReservation,
   reserveBuild,
+  checkWorkloadStorage,
 } from "../plugins/storage-retention/src/storage-pressure.mjs";
 
 const execFileAsync = promisify(execFile);
+
+async function checkBuildSpace(cwd) {
+  await checkWorkloadStorage(
+    { directory: await realpath(cwd) },
+    ({ directory }) => assertBuildStorageAdmission(directory),
+  );
+}
 
 const PRIORITY_RANK = {
   release: 0,
@@ -67,7 +75,7 @@ Serializes heavy Omnyo builds, installs, typechecks, and test runs into a single
 --timeout-ms overrides either wait. --execution-timeout-ms starts after admission.
 --deadline-ms sets an absolute overall deadline, including the wait.
 --task-class records successful occupancy for test, test-full, typecheck, typecheck-full, verification, merge, build, overlays or overlays-native.
-Use --build to apply the local disk reserve to a custom build command. See docs/build-queue.md.`;
+Use --build for shell wrappers and custom builds. Use --execution-timeout-ms for direct checks. See docs/build-queue.md.`;
 
 /**
  * Error thrown when a queued or active build job is aborted because a superseding job entered the queue.
@@ -667,6 +675,14 @@ export async function withBuildQueue(options, fn) {
   }
 }
 
+function pressureStatus(ticket) {
+  return ticket.memoryPressure
+    ? ", waiting for normal macOS memory pressure (" +
+        ticket.memoryPressure +
+        ")"
+    : "";
+}
+
 async function runTicket(opts, task) {
   const claimId = randomUUID();
 
@@ -695,6 +711,19 @@ async function runTicket(opts, task) {
 
   async function callback(ticket, claim, group) {
     async function run(trackChild) {
+      if (!ticket.reentrant) {
+        await checkWaiting();
+        state = { ...state, phase: "running" };
+        changes.close();
+        await rm(ticketPath, { force: true });
+        process.env.OMNYO_BUILD_QUEUE_HELD = ticketId;
+
+        if (announced || retries)
+          process.stderr.write(
+            `[omnyo-build-queue] acquired "${label}" after ${ticket.waitedMs}ms\n`,
+          );
+      }
+
       opts.signal?.throwIfAborted();
       budget(opts.executionTimeoutMs);
 
@@ -785,7 +814,7 @@ async function runTicket(opts, task) {
     throw new Error("withBuildQueue requires a callback function.");
   }
 
-  if (opts.build) await assertBuildStorageAdmission(cwd);
+  if (opts.build) await checkBuildSpace(cwd);
 
   if (process.env.OMNYO_BUILD_QUEUE_BYPASS === "1") {
     return callback({
@@ -919,18 +948,63 @@ async function runTicket(opts, task) {
           waitLimit +
           'ms waiting in Omnyo build queue for "' +
           label +
-          '"',
+          '"' +
+          pressureStatus(record),
       );
+  }
+
+  const retryDelays = [2000, 5000, 10000, 20000, 30000, 45000];
+  let retries = 0;
+
+  async function waitForMemory(error) {
+    const delay = retryDelays[retries];
+
+    if (priority !== "normal" || error?.code !== "MEMORY_PRESSURE" || !delay)
+      throw error;
+    retries++;
+
+    if (record.memoryPressure !== error.severity) {
+      record.memoryPressure = error.severity;
+      await atomicWriteJson(ticketPath, record);
+    }
+
+    const until = Math.min(waitStart + waitLimit, Date.now() + delay);
+    process.stderr.write(
+      `[omnyo-build-queue] memory retry ${retries}/${retryDelays.length} before launch, retaining ticket${pressureStatus(record)}\n`,
+    );
+
+    for (;;) {
+      await checkWaiting();
+      const remaining = until - Date.now();
+
+      if (remaining <= 0) return;
+      await changes.wait(remaining, opts.signal);
+    }
   }
 
   async function reserveBeforeCancel() {
     opts.signal?.throwIfAborted();
 
-    if (!releasePreemption)
-      releasePreemption = await reserveBuild(cwd, opts.vmInstall, claimId, {
-        build,
-      });
-    await checkWaiting();
+    if (releasePreemption) return checkWaiting();
+
+    for (;;) {
+      try {
+        releasePreemption = await reserveBuild(cwd, opts.vmInstall, claimId, {
+          build,
+        });
+
+        await checkWaiting();
+
+        if (record.memoryPressure) {
+          delete record.memoryPressure;
+          await atomicWriteJson(ticketPath, record);
+        }
+
+        return;
+      } catch (error) {
+        await waitForMemory(error);
+      }
+    }
   }
 
   let announced = false;
@@ -1010,6 +1084,7 @@ async function runTicket(opts, task) {
               if (owner && (await isRecordAlive(owner))) continue;
 
               state = { phase: "claiming", claim };
+              delete record.memoryPressure;
               await checkWaiting();
               const acquiredAtMs = Date.now();
               const admittedAt = performance.now();
@@ -1021,12 +1096,46 @@ async function runTicket(opts, task) {
               });
               await checkWaiting();
               state = { phase: "admitted", claim, acquiredAtMs, admittedAt };
-              await rm(ticketPath, { force: true });
-              break;
             } finally {
               if (state.phase === "waiting") await claim.release();
             }
           }
+        }
+      }
+
+      if (state.phase === "admitted") {
+        if (opts.build) await checkBuildSpace(cwd);
+
+        if ((await readJsonOrNull(ownerPath))?.ticketId !== ticketId)
+          throw new Error("Queue ownership changed at admission.");
+
+        try {
+          const result = await callback(
+            {
+              ticketId,
+              queueDir,
+              reentrant: false,
+              waitedMs: state.acquiredAtMs - waitStart,
+              admittedAt: state.admittedAt,
+            },
+            state.claim,
+          );
+
+          opts.signal?.throwIfAborted();
+
+          if (!result?.signal && (result?.code ?? 0) === 0 && result !== false)
+            outcome = "completed";
+
+          return result;
+        } catch (error) {
+          if (state.phase !== "admitted" || error?.code !== "MEMORY_PRESSURE")
+            throw error;
+          await retireLock(queueDir, lockDir, state.claim, ticketId);
+          state = { phase: "waiting" };
+          await releasePreemption?.();
+          releasePreemption = undefined;
+          await waitForMemory(error);
+          continue;
         }
       }
 
@@ -1093,40 +1202,6 @@ async function runTicket(opts, task) {
         opts.signal,
       );
     }
-
-    changes.close();
-    const waitedMs = state.acquiredAtMs - waitStart;
-
-    if (announced) {
-      process.stderr.write(
-        `[omnyo-build-queue] acquired "${label}" after ${waitedMs}ms\n`,
-      );
-    }
-
-    if (opts.build) await assertBuildStorageAdmission(cwd);
-    process.env.OMNYO_BUILD_QUEUE_HELD = ticketId;
-
-    if ((await readJsonOrNull(ownerPath))?.ticketId !== ticketId)
-      throw new Error("Queue ownership changed at admission.");
-    state = { ...state, phase: "running" };
-
-    const result = await callback(
-      {
-        ticketId,
-        queueDir,
-        reentrant: false,
-        waitedMs,
-        admittedAt: state.admittedAt,
-      },
-      state.claim,
-    );
-
-    opts.signal?.throwIfAborted();
-
-    if (!result?.signal && (result?.code ?? 0) === 0 && result !== false)
-      outcome = "completed";
-
-    return result;
   } catch (error) {
     if (opts.signal?.aborted || error instanceof BuildQueueSupersededError)
       outcome = "cancelled";
@@ -1167,17 +1242,87 @@ async function runTicket(opts, task) {
       waitMs: (state.acquiredAtMs ?? finishedAt) - waitStart,
       executionMs: finishedAt - (state.acquiredAtMs ?? finishedAt),
       cleanupMs: Date.now() - finishedAt,
+      memoryRetries: retries,
     };
 
-    if (taskClass || opts.waitPolicy === "development")
+    if (taskClass || opts.waitPolicy === "development" || retries)
       process.stderr.write(
         "[omnyo-build-queue] " + JSON.stringify(state) + "\n",
       );
   }
 }
 
+function ambiguousCommand() {
+  throw new Error(
+    "Cannot determine storage needs. Run the command directly or use --build for the entire wrapper.",
+  );
+}
+
+function wrappedArgs(tool, args) {
+  const env = tool === "env";
+  let i = 0;
+
+  while (args[i]?.startsWith("-")) {
+    const flag = args[i++];
+
+    if (flag === "--") break;
+
+    if (env) {
+      if (
+        ["-i", "--ignore-environment", "-"].includes(flag) ||
+        /^--unset=.+/u.test(flag)
+      )
+        continue;
+
+      if (["-u", "--unset"].includes(flag) && args[i++]) continue;
+    } else {
+      if (
+        ["--foreground", "--preserve-status", "--verbose", "-v"].includes(
+          flag,
+        ) ||
+        /^(?:--(?:signal|kill-after)=|-[ks]).+/u.test(flag)
+      )
+        continue;
+
+      if (["-k", "--kill-after", "-s", "--signal"].includes(flag) && args[i++])
+        continue;
+    }
+
+    ambiguousCommand();
+  }
+
+  if (env) {
+    while (/^[A-Za-z_][A-Za-z_0-9]*=/u.test(args[i])) i++;
+  } else if (!/^(?:\d+(?:\.\d*)?|\.\d+)[smhd]?$/u.test(args[i++]))
+    ambiguousCommand();
+
+  if (!args[i] || args[i].startsWith("-")) ambiguousCommand();
+
+  return args.slice(i);
+}
+
 function isBuildCommand([command, ...args]) {
-  const tool = basename(command).replace(/\.(?:cmd|exe)$/iu, "");
+  const tool = basename(command)
+    .replace(/\.(?:cmd|exe)$/iu, "")
+    .toLowerCase();
+
+  if (["timeout", "gtimeout", "env"].includes(tool))
+    return isBuildCommand(wrappedArgs(tool, args));
+
+  if (
+    [
+      "sh",
+      "bash",
+      "zsh",
+      "dash",
+      "ksh",
+      "fish",
+      "cmd",
+      "powershell",
+      "pwsh",
+    ].includes(tool)
+  )
+    ambiguousCommand();
 
   if (tool === "electron-builder") return true;
 
@@ -1186,14 +1331,40 @@ function isBuildCommand([command, ...args]) {
 
   if (!["pnpm", "npm", "yarn", "turbo"].includes(tool)) return false;
 
-  while (["--filter", "-F", "--dir", "-C"].includes(args[0])) args.splice(0, 2);
+  while (args[0]?.startsWith("-")) {
+    const flag = args.shift();
 
-  if (args[0] === "exec")
-    return args.length > 1 && isBuildCommand(args.slice(1));
+    if (flag === "--") break;
+
+    if (
+      ["--filter", "-F", "--dir", "-C", "--prefix", "--workspace"].includes(
+        flag,
+      ) ||
+      (flag === "-w" && tool === "npm")
+    )
+      args.shift();
+    else if (
+      !flag.includes("=") &&
+      !/^(?:-[wsr]|--(?:workspace-root|offline|frozen-lockfile|silent|recursive|prod|ignore-scripts))$/u.test(
+        flag,
+      )
+    )
+      ambiguousCommand();
+  }
+
+  if (args[0] === "exec") {
+    args.shift();
+
+    if (args[0] === "--") args.shift();
+
+    if (args[0]?.startsWith("-")) ambiguousCommand();
+
+    return args.length > 0 && isBuildCommand(args);
+  }
 
   if (args[0] === "run") args.shift();
 
-  return /^(?:install|i|(?:desktop:)?build(?::.*)?|package(?::.*)?)$/u.test(
+  return /^(?:install|i|ci|(?:desktop:)?build(?::.*)?|package(?::.*)?)$/u.test(
     args[0],
   );
 }
@@ -1368,7 +1539,7 @@ export async function runBuildQueueCli(argv) {
 
         for (const [index, entry] of state.waiting.entries()) {
           process.stdout.write(
-            `  ${index + 1}. ${entry.label} (priority=${entry.priority}, scope=${entry.scope ?? "none"}, pid=${entry.pid}, thread=${entry.threadId ?? "none"}, ${formatWait(entry)})\n`,
+            `  ${index + 1}. ${entry.label} (priority=${entry.priority}, scope=${entry.scope ?? "none"}, pid=${entry.pid}, thread=${entry.threadId ?? "none"}, ${formatWait(entry)}${pressureStatus(entry)})\n`,
           );
         }
       }

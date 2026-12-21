@@ -37,6 +37,7 @@ import { ThreadStatusGlyph } from "@/components/thread/ThreadStatusGlyph";
 import { PluginUrlLink } from "@/components/plugin/PluginUrlLink";
 import { ExperimentalFileLink } from "@/components/plugin/ExperimentalFileLink";
 import { usePluginId } from "@/components/plugin/plugin-context";
+import { PluginAnswerEditor } from "@/components/thread/decision-view/LazyReplyComposer";
 import { useQuestionFormHost } from "@omnyo/shared-ui/question-form-host";
 import { definePluginApp } from "./plugin-app-definition";
 import { usePluginPageBreadcrumbs } from "./plugin-page-breadcrumbs";
@@ -108,7 +109,9 @@ export const pluginSdkAppImplementation = {
   experimental_useAppContext: experimental_useAppContext,
   experimental_useVisibleAppContext,
   experimental_usePluginId: usePluginId,
-  experimental_useQuestionFormHost: useQuestionFormHost,
+  experimental_useQuestionFormHost: function usePluginQuestionFormHost() {
+    return { ...useQuestionFormHost(), AnswerEditor: PluginAnswerEditor };
+  },
   experimental_useAppNavigate: experimental_useAppNavigate,
   experimental_useAppPanel,
   experimental_useActionHistory,

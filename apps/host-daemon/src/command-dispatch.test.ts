@@ -217,6 +217,7 @@ function createRuntime(): FakeDispatchRuntime {
     reconfigureSkillRoots: vi.fn(async () => ({
       appliedToEveryProvider: false,
     })),
+    updateAdditionalWorkspaceWriteRoots: vi.fn(),
     shutdown: vi.fn(async () => undefined),
     setActiveTurn: (threadId, turnId) => {
       hostedThreadIds.add(threadId);

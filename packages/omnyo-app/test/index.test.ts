@@ -168,6 +168,12 @@ const invalidConfigCommandCases: InvalidConfigCommandCase[] = [
 ];
 
 const startupOnlyManagedEnvCases: StartupOnlyManagedEnvCase[] = [
+  {
+    key: "OMNYO_CROSS_HOST_TERMINAL_GRANTS",
+    value:
+      '[{"threadId":"thr_build","sourceHostId":"host_local","targetHostId":"host_worker"}]',
+  },
+  { key: "OMNYO_CROSS_HOST_ALLOWED_CALLER_HOSTS", value: "host_local" },
   { key: "OMNYO_APP_SURFACE", value: "desktop" },
   { key: "OMNYO_APP_URL", value: "https://app.example.test" },
   { key: "OMNYO_DATA_DIR", value: "/tmp/omnyo-managed-data" },
@@ -1544,6 +1550,40 @@ describe("omnyo-app launcher", () => {
     ).rejects.toThrow(/omnyo-app env set OPENAI_API_KEY/u);
   });
 
+  it("rejects invalid terminal grants and agent policy edits before writing managed env", async () => {
+    const dataDir = makeDataDir("omnyo-app-grant-", {
+      "env.json": { env: { EXAMPLE: "keep" } },
+    });
+
+    const path = join(dataDir, "env.json");
+    const original = readFileSync(path, "utf8");
+    const key = "OMNYO_CROSS_HOST_TERMINAL_GRANTS";
+
+    const change = (...args: string[]) =>
+      runApp(["--data-dir", dataDir, "env", ...args]);
+
+    vi.stubEnv("OMNYO_THREAD_ID", undefined);
+    vi.stubEnv("OMNYO_AUTOMATION_ID", undefined);
+    vi.stubEnv("OMNYO_AUTOMATION_RUN_ID", undefined);
+    await expect(change("set", key, "[{}]")).rejects.toThrow(key);
+
+    for (const caller of [
+      "OMNYO_THREAD_ID",
+      "OMNYO_AUTOMATION_ID",
+      "OMNYO_AUTOMATION_RUN_ID",
+    ]) {
+      vi.stubEnv(caller, "agent");
+      await expect(change("set", key, "[]")).rejects.toThrow("owner's shell");
+      await expect(change("unset", key)).rejects.toThrow("owner's shell");
+      await expect(
+        change("set", "OMNYO_CROSS_HOST_ALLOWED_CALLER_HOSTS", "host_local"),
+      ).rejects.toThrow("owner's shell");
+      vi.stubEnv(caller, undefined);
+    }
+
+    expect(readFileSync(path, "utf8")).toBe(original);
+  });
+
   it("rejects invalid server bind hosts before writing managed env", async () => {
     const dataDir = mkdtempSync(join(tmpdir(), "omnyo-app-invalid-bind-env-"));
     const envPath = join(dataDir, "env.json");
@@ -1703,6 +1743,9 @@ describe("omnyo-app launcher", () => {
   });
 
   it("prints restart notices for every server startup-only managed env key", async () => {
+    vi.stubEnv("OMNYO_THREAD_ID", undefined);
+    vi.stubEnv("OMNYO_AUTOMATION_ID", undefined);
+    vi.stubEnv("OMNYO_AUTOMATION_RUN_ID", undefined);
     await withConfigReloadServer(async (server) => {
       for (const testCase of startupOnlyManagedEnvCases) {
         const dataDir = makeDataDir("omnyo-app-startup-env-set-");

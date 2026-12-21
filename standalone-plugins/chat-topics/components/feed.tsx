@@ -70,6 +70,7 @@ import {
   groupThreadOf,
   hasFamilyActivity,
   rootAttention,
+  showsUnread,
   threadActivityAt,
   type ChatNode,
   type ChatTree,
@@ -169,7 +170,14 @@ import { ChatActionsMenu, ChatRowMenu } from "./chat-actions.tsx";
 import { RenameAlert, useInlineTitleEdit } from "./title-edit.tsx";
 import { ListMotion } from "./list-motion.tsx";
 import { ProjectOrbit } from "./chat-spinner.tsx";
-import { DOT_LABEL, StateDot, nodeDot, type DotKind } from "./state-dot.tsx";
+import {
+  DOT_LABEL,
+  StateDot,
+  UnreadDot,
+  chatRowLabel,
+  nodeDot,
+  type DotKind,
+} from "./state-dot.tsx";
 import { tagMenuItems } from "./tags.tsx";
 import {
   RowAgeSlot,
@@ -291,7 +299,6 @@ interface FeedContext {
   touch: boolean;
   cursorKey: string | null;
   activeThreadId: string | null;
-  focusedThreadId: string | null;
   openThreadIds: ReadonlySet<string>;
   pending: ReadonlySet<string>;
   changes: ReadonlyMap<string, number>;
@@ -710,15 +717,12 @@ interface KidRowProps {
 function KidRow({ node, thread, context }: KidRowProps) {
   const [menuOpen, setMenuOpen] = useState(false);
 
-  const active =
-    context.focusedThreadId !== null
-      ? context.focusedThreadId === thread.id
-      : context.activeThreadId === thread.id;
-
+  const active = context.activeThreadId === thread.id;
   const openInPane = !active && context.openThreadIds.has(thread.id);
   const selected = useChatSelected(thread.id);
   const dot = nodeDot(node);
   const alsoWorking = node.state !== "run" && hasFamilyActivity(node);
+  const unread = !alsoWorking && showsUnread(node);
   const line = rowLine(node);
   const why = line.reason === null ? line.verb : `${line.verb}: ${line.reason}`;
   const tag = context.tagOf(thread.id);
@@ -739,6 +743,7 @@ function KidRow({ node, thread, context }: KidRowProps) {
         <div
           className="ct-kid-row ctf-kid-row"
           data-state={node.state}
+          data-unread={unread}
           data-working={dot === "run" || undefined}
           data-active={active}
           data-open-in-pane={openInPane ? "" : undefined}
@@ -752,7 +757,11 @@ function KidRow({ node, thread, context }: KidRowProps) {
             data-sidebar-thread-id={thread.id}
             data-chat-selection-id={titleEdit.isEditing ? undefined : thread.id}
             data-chat-selected={selected || undefined}
-            aria-label={selected ? `${thread.displayTitle}, selected` : undefined}
+            data-unread={unread}
+            aria-label={
+              unread || selected ? chatRowLabel(thread.displayTitle, unread, selected) : undefined
+            }
+            aria-description={unread ? why : undefined}
             data-active={active}
             aria-current={active ? "page" : undefined}
             onPointerEnter={prefetchHandlers.onPointerEnter}
@@ -777,6 +786,7 @@ function KidRow({ node, thread, context }: KidRowProps) {
                 agents={familyChildCount(node)}
               />
             ) : null}
+            {unread ? <UnreadDot /> : null}
             <span className="ctf-kid-text">
               {thread.originPluginId !== null ? (
                 <span
@@ -828,6 +838,7 @@ function KidRow({ node, thread, context }: KidRowProps) {
 interface ItemLinkProps extends Omit<ComponentPropsWithRef<"a">, "children" | "title"> {
   item: Item;
   label: string;
+  unread: boolean;
   summary: string | null;
   editing: boolean;
   splitProps: PluginSidebarThreadSplit["splitProps"];
@@ -838,6 +849,7 @@ interface ItemLinkProps extends Omit<ComponentPropsWithRef<"a">, "children" | "t
 function ItemLink({
   item,
   label,
+  unread,
   summary,
   editing,
   splitProps,
@@ -848,11 +860,6 @@ function ItemLink({
   const threadId = itemThreadId(item);
   const targetThreadId = item.family === null ? openTarget(item.entry, context.threads) : threadId;
   const shortcut = useSidebarThreadShortcut(threadId);
-
-  const active =
-    context.focusedThreadId !== null
-      ? context.focusedThreadId === threadId
-      : context.activeThreadId === threadId;
 
   const selected = useChatSelected(threadId);
 
@@ -893,8 +900,8 @@ function ItemLink({
       data-chat-selection-id={editing ? undefined : threadId}
       data-chat-selected={selected || undefined}
       data-sidebar-thread-shortcut-target=""
-      aria-current={active ? "page" : undefined}
-      aria-label={selected ? `${label}, selected` : label}
+      data-unread={unread}
+      aria-label={chatRowLabel(label, unread, selected)}
       aria-description={summary ?? undefined}
       title={
         summary !== null && (item.section === "shelf" || inboxSection(item.entry) === "need")
@@ -906,6 +913,7 @@ function ItemLink({
         openFromClick(event, (_split, openIntent) => context.open(item, openIntent))
       }
     >
+      {unread ? <UnreadDot /> : null}
       {children}
     </a>
   );
@@ -1342,6 +1350,7 @@ function FeedRow({
   const { splitProps } = experimental_useSidebarThreadSplit(threadId);
   const rename = context.touch ? undefined : titleEdit.start;
   const mark = trailingMark(item, dot);
+  const unread = node !== undefined && entry.state !== "working" && showsUnread(node);
   const shelfRoot = !item.nested && item.section === "shelf" && context.shelfRoots.has(threadId);
 
   const menuItems =
@@ -1356,11 +1365,7 @@ function FeedRow({
       ? node !== undefined && rootAttention(node).state === "failed"
       : card.kind === "problem");
 
-  const active =
-    context.focusedThreadId !== null
-      ? context.focusedThreadId === threadId
-      : context.activeThreadId === threadId;
-
+  const active = context.activeThreadId === threadId;
   const openInPane = !active && context.openThreadIds.has(threadId);
 
   return (
@@ -1375,6 +1380,7 @@ function FeedRow({
       <div
         className={card === null ? "ctf-row" : "ctf-row ctf-card"}
         data-feed-row={threadId}
+        data-unread={unread}
         data-inbox-card={card === null ? undefined : threadId}
         data-kind={card?.kind}
         data-inbox-row={card === null ? item.section : undefined}
@@ -1413,6 +1419,8 @@ function FeedRow({
           <div className="ctf-row-main" data-waiting={waiting ? "" : undefined}>
             <ItemLink
               item={item}
+              aria-current={active ? "page" : undefined}
+              unread={unread}
               editing={titleEdit.isEditing}
               splitProps={splitProps}
               label={[title, dotLabel, description].filter(Boolean).join(". ")}
@@ -2811,7 +2819,9 @@ export function InboxFeed({
       focusFrame.current = 0;
       elementOf(item.key)
         ?.closest("[data-inbox-card]")
-        ?.querySelector<HTMLElement>("[data-answer-card] :is([data-answer-option], input):enabled")
+        ?.querySelector<HTMLElement>(
+          "[data-answer-card] :is([data-answer-option], input:not([type=file])):enabled, [data-answer-card] [contenteditable=true]",
+        )
         ?.focus();
     });
   };
@@ -2853,7 +2863,6 @@ export function InboxFeed({
     touch,
     cursorKey,
     activeThreadId: effectiveActiveThreadId,
-    focusedThreadId,
     openThreadIds,
     pending,
     changes,

@@ -9,6 +9,7 @@ import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
 import { InlineRenameEditor } from "@omnyo/shared-ui/inline-rename-editor";
 import { useRenameController } from "@omnyo/shared-ui/inline-rename";
 import { PromptStopButton } from "../src/components/promptbox/PromptStopButton";
+import { RoomSkillPicker } from "../src/components/promptbox/RoomSkillPicker";
 import { ComposerPopupHost } from "../src/components/promptbox/ComposerPopupHost";
 import { TimelineSelectionMenu } from "../src/components/thread/timeline/TimelineSelectionMenu";
 import { installPluginRuntime } from "../src/lib/plugin-frontend";
@@ -411,6 +412,54 @@ export function Composer({ placement, activate }) {
             </div>
           </ComposerPopupHost>
         </form>
+      </div>
+    </div>
+  );
+}
+
+export function RoomSkills({ activate }) {
+  const anchor = useRef(null);
+
+  function Results({ initialSkillQuery }) {
+    return (
+      <div data-room-skills="">
+        {["check", "review", "cleanup"].map((name, index) => (
+          <button
+            key={name}
+            type="button"
+            style={{ display: "block", height: 36 }}
+            onClick={() => activate(index)}
+          >
+            {initialSkillQuery}-{name}
+          </button>
+        ))}
+      </div>
+    );
+  }
+
+  return (
+    <div style={pane}>
+      <div
+        ref={anchor}
+        style={{ position: "absolute", bottom: 8, left: 8, right: 8 }}
+      >
+        <textarea aria-label="Room message" />
+        <RoomSkillPicker
+          anchor={anchor}
+          projectId="fixture"
+          query="safe"
+          contribution={{
+            key: "skills",
+            pluginId: "skill-discovery",
+            popup: {
+              id: "find-skills",
+              label: "Find skills",
+              component: Results,
+            },
+          }}
+          onInsert={() => {}}
+          onClose={() => {}}
+        />
       </div>
     </div>
   );

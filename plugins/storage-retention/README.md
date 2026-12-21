@@ -31,7 +31,7 @@ that supports the separate `developer-cache` stage by adding the exact line
 Check that the stage appears in the preview. The helper must restrict this
 stage to rebuildable developer caches. Existing receipts remain readable.
 
-The optional `storage-admission.json` in the local Omnyo data directory
+In byte mode, the optional `storage-admission.json` in the local Omnyo data directory
 sets two positive integer byte counts. `minimumFreeBytes` is the minimum
 headroom after a managed scratch allocation or a queued build on that volume.
 `buildExpectedBytes` estimates build space. Larger job-specific reserves
@@ -158,6 +158,31 @@ removes it. The CLI's `--yes` covers that confirmation.
 
 ## Prevent new work from exhausting disk space
 
+### Percentage guard
+
+Create `~/.omnyo/storage-guard.json` on the machine that runs jobs to pause
+new queued work and managed scratch when free space reaches 3% or less.
+
+```json
+{ "minimumFreePercent": 3 }
+```
+
+Set a whole percentage from 1 to 99. An empty object selects 3%. The next
+admission reads the file again. If the home and `OMNYO_DATA_DIR` copies
+both set a percentage, the higher threshold applies. A malformed file
+blocks admission with an error.
+
+Omnyo compares immediately available blocks with total blocks on each
+affected volume. macOS can show a higher figure that includes reclaimable
+space. Estimated writes, outstanding reservations and machine byte floors
+do not raise the percentage threshold. A declared scratch allocation must
+still fit together with its own minimum free space. VM staging requirements
+and the macOS memory check still apply when configured. Concurrent writes
+can take free space below the threshold after admission.
+
+### Byte reservations
+
+Without a percentage file, existing byte policies retain their behavior.
 The optional per-user file `~/.omnyo/storage-pressure.json` enables reservations
 for new managed scratch and jobs that use the Omnyo build queue. It applies to
 processes that share a home directory. Enable it before starting jobs. Work
@@ -180,6 +205,13 @@ to zero to disable the memory check and swap allowance. Otherwise jobs enforce
 that headroom **once** on the home device (never multiplied per active job), and
 on macOS new jobs also require a normal memory pressure reading.
 
+At warning or critical pressure, a normal job keeps its ticket and retries
+up to six times within its original wait limit and deadline. Run
+`pnpm run queue:status` to see the last reading. A job waiting for memory
+holds no build lock or reservation and cannot preempt running work.
+Release jobs stop immediately on elevated pressure. All jobs stop before
+launch if the probe fails or returns an unknown level.
+
 Use the `vm-install` scratch role or pass `--vm-install` before the queue's
 `--` separator. The VM allowance applies to the host temporary directory
 even when the guest disk is elsewhere. Include guest writes in the destination
@@ -190,9 +222,10 @@ device plus the largest applicable free-space floor. Non-build queue checks
 (for example `vitest` or `tsc` without `--build`) reserve a bounded check
 budget (`<= 256 MiB`), whereas build commands reserve `buildExpectedBytes`.
 The queue releases its reservation on completion or error. Managed scratch
-holds only the remaining unconsumed headroom (`budgetBytes - existingBytes`)
-while actively writing or in use by consumers, and releases the reservation when
-kept idle until reused or extended. Estimates and reservations never grant
+reserves the declared budget at creation. Reuse and extensions subtract
+the last captured logical size. Writes between inspections can still count
+toward both disk usage and the reservation. Keeping idle scratch releases
+the reservation once consumers have finished. Estimates and reservations never grant
 permission to delete files or stop processes.
 
 The local SQLite ledger at `~/.omnyo/storage-reservations.sqlite` serializes
@@ -205,6 +238,11 @@ The queue reserves before requesting cancellation and checks again at launch.
 Avoid disabling the policy during active jobs.
 
 ## Managed scratch recovery
+
+If a verified managed folder is missing, its quarantine record stays visible
+without charging the quarantine budget. A returning folder counts again on
+the next inventory. An unavailable volume, a changed parent or an incomplete
+transition keeps its reservation. Missing files never count as reclaimed bytes.
 
 A shared quarantine budget requires an inventory from every participating
 machine. When a machine is offline, review **Separate quarantine budget per

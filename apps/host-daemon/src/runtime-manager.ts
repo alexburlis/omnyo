@@ -203,6 +203,7 @@ export interface RuntimeManagerOptions {
   ) => NonNullable<AgentRuntimeOptions["shellEnv"]>;
   onEvent?: (args: { environmentId: string; event: ThreadEvent }) => void;
   threadStorageRootPath?: string | null;
+  resolveManagedScratchRootPath?: () => Promise<string | null>;
   onInjectedSkillsChanged?: (args: InjectedSkillsChangedNotification) => void;
   onDataDirSkillsWatchError?: (args: {
     error: DataDirSkillsWatchError;
@@ -240,7 +241,13 @@ interface ReleaseThreadFromOtherEnvironmentsResult {
 }
 
 interface RuntimeWorkspaceWriteRootsArgs {
+  managedScratchRootPath?: string | null | undefined;
   threadStorageRootPath: string | null | undefined;
+  workspaceRoots: readonly string[];
+}
+
+interface TrackedEntryWriteRoots {
+  managedScratchRootPath: string | null;
   workspaceRoots: readonly string[];
 }
 
@@ -328,6 +335,7 @@ export class RuntimeManager {
       fetchSkillTree: undefined,
       applyMachineEnvironment: undefined,
       threadStorageRootPath: args.dataDir,
+      resolveManagedScratchRootPath: undefined,
       bridgeBundleDir: args.bridgeBundleDir,
       shellEnv: args.shellEnv,
       createRuntime: args.createRuntime,
@@ -397,6 +405,10 @@ export class RuntimeManager {
     }
   >();
   private readonly entries = new Map<string, RuntimeEntry>();
+  private readonly entryWriteRootsByEnvironmentId = new Map<
+    string,
+    TrackedEntryWriteRoots
+  >();
   private readonly pendingEntries = new Map<string, Promise<RuntimeEntry>>();
   private readonly pendingEnvironmentEnsures = new Map<
     string,
@@ -443,6 +455,60 @@ export class RuntimeManager {
     this.ensureDataDirSkillsWatcher();
   }
 
+  private deleteRuntimeEntry(environmentId: string): void {
+    this.entries.delete(environmentId);
+    this.entryWriteRootsByEnvironmentId.delete(environmentId);
+  }
+
+  private async resolveManagedScratchRootPath(): Promise<string | null> {
+    if (!this.options.resolveManagedScratchRootPath) {
+      return null;
+    }
+
+    try {
+      return await this.options.resolveManagedScratchRootPath();
+    } catch (error) {
+      this.options.logger?.warn(
+        { err: error },
+        "Failed to resolve managed scratch root path",
+      );
+
+      return null;
+    }
+  }
+
+  private async syncManagedScratchWriteRoot(
+    entry: RuntimeEntry,
+  ): Promise<void> {
+    if (!this.options.resolveManagedScratchRootPath) {
+      return;
+    }
+
+    const tracked = this.entryWriteRootsByEnvironmentId.get(
+      entry.environmentId,
+    );
+
+    if (!tracked) {
+      return;
+    }
+
+    const nextManagedScratchRootPath =
+      await this.resolveManagedScratchRootPath();
+
+    if (nextManagedScratchRootPath === tracked.managedScratchRootPath) {
+      return;
+    }
+
+    tracked.managedScratchRootPath = nextManagedScratchRootPath;
+    entry.runtime.updateAdditionalWorkspaceWriteRoots(
+      this.runtimeWorkspaceWriteRoots({
+        managedScratchRootPath: nextManagedScratchRootPath,
+        threadStorageRootPath: this.options.threadStorageRootPath,
+        workspaceRoots: tracked.workspaceRoots,
+      }),
+    );
+  }
+
   private runtimeWorkspaceWriteRoots(
     args: RuntimeWorkspaceWriteRootsArgs,
   ): string[] {
@@ -450,6 +516,10 @@ export class RuntimeManager {
 
     if (args.threadStorageRootPath) {
       roots.push(args.threadStorageRootPath);
+    }
+
+    if (args.managedScratchRootPath) {
+      roots.push(args.managedScratchRootPath);
     }
 
     return [...new Set(roots)];
@@ -1143,7 +1213,7 @@ export class RuntimeManager {
       });
     }
 
-    this.entries.delete(args.entry.environmentId);
+    this.deleteRuntimeEntry(args.entry.environmentId);
     await args.entry.runtime.shutdown();
     await this.cleanupUnusedInjectedSkillStagingDirs([
       args.skillConfig.catalogHash,
@@ -1185,7 +1255,7 @@ export class RuntimeManager {
       !this.entryHasActiveRuntimeWork(args.entry) &&
       !this.hasInFlightThreadCommand(args.entry, args.targetThreadId)
     ) {
-      this.entries.delete(args.entry.environmentId);
+      this.deleteRuntimeEntry(args.entry.environmentId);
       await args.entry.runtime.shutdown();
       await this.cleanupUnusedInjectedSkillStagingDirs(
         args.skillConfig ? [args.skillConfig.catalogHash] : [],
@@ -1200,10 +1270,14 @@ export class RuntimeManager {
       (args.entry.skillCatalogHash === null &&
         args.skillConfig.skillRoots.length === 0)
     ) {
+      await this.syncManagedScratchWriteRoot(args.entry);
+
       return args.entry;
     }
 
     if (await this.applySkillCatalogInPlace(args.entry, args.skillConfig)) {
+      await this.syncManagedScratchWriteRoot(args.entry);
+
       return args.entry;
     }
 
@@ -1212,6 +1286,7 @@ export class RuntimeManager {
       (this.entryHasActiveRuntimeWork(args.entry) ||
         this.hasInFlightThreadCommand(args.entry, args.targetThreadId))
     ) {
+      await this.syncManagedScratchWriteRoot(args.entry);
       args.entry.retainedSkillCatalogHashes.add(args.skillConfig.catalogHash);
 
       return {
@@ -1327,7 +1402,7 @@ export class RuntimeManager {
     );
 
     for (const entry of idleEntries) {
-      this.entries.delete(entry.environmentId);
+      this.deleteRuntimeEntry(entry.environmentId);
     }
 
     await Promise.all(idleEntries.map((entry) => entry.runtime.shutdown()));
@@ -1598,7 +1673,7 @@ export class RuntimeManager {
       return undefined;
     }
 
-    this.entries.delete(environmentId);
+    this.deleteRuntimeEntry(environmentId);
     await entry.runtime.shutdown();
 
     return entry;
@@ -1636,6 +1711,7 @@ export class RuntimeManager {
     }
 
     this.entries.clear();
+    this.entryWriteRootsByEnvironmentId.clear();
     this.pendingEntries.clear();
 
     for (const entry of entries) {
@@ -1781,8 +1857,10 @@ export class RuntimeManager {
       signal: args.provisionSignal,
     });
 
-    const workspaceWriteRoots =
-      await workspace.getAdditionalWorkspaceWriteRoots();
+    const [workspaceWriteRoots, managedScratchRootPath] = await Promise.all([
+      workspace.getAdditionalWorkspaceWriteRoots(),
+      this.resolveManagedScratchRootPath(),
+    ]);
 
     const repository = workspace.isWorktree
       ? (workspaceWriteRoots.find(
@@ -1793,6 +1871,7 @@ export class RuntimeManager {
         : null;
 
     const additionalWorkspaceWriteRoots = this.runtimeWorkspaceWriteRoots({
+      managedScratchRootPath,
       threadStorageRootPath: this.options.threadStorageRootPath,
       workspaceRoots: workspaceWriteRoots,
     });
@@ -1857,11 +1936,16 @@ export class RuntimeManager {
           current?.runtime === runtime &&
           runtime.listRunningProviders().length === 0
         ) {
-          this.entries.delete(args.environmentId);
+          this.deleteRuntimeEntry(args.environmentId);
         }
 
         this.options.onProcessExit?.(info);
       },
+    });
+
+    this.entryWriteRootsByEnvironmentId.set(args.environmentId, {
+      workspaceRoots: workspaceWriteRoots,
+      managedScratchRootPath,
     });
 
     return {

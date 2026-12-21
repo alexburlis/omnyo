@@ -45,6 +45,17 @@ export const runSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("pending"), message: z.string() }).strict(),
 ]);
 
+const machinesSchema = z.object({
+  sourceHostId: z.string().min(1),
+  choices: z.array(
+    z.object({
+      hostId: z.string().min(1),
+      name: z.string(),
+      unavailable: z.string().nullable(),
+    }),
+  ),
+});
+
 export const previewSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("not-plan") }).strict(),
   z
@@ -56,6 +67,7 @@ export const previewSchema = z.discriminatedUnion("kind", [
       state: z.string(),
       execution: executionSchema.optional(),
       environmentId: z.string(),
+      machines: machinesSchema.optional(),
       selection: selectionSchema.nullable(),
       selectionIssue: z.string().nullable(),
       run: runSchema.nullable(),
@@ -68,6 +80,7 @@ export type PlanPreview = z.infer<typeof previewSchema>;
 export const executeSchema = referenceSchema
   .extend({
     environmentId: z.string().min(1),
+    targetHostId: z.string().min(1).optional(),
     sha256: z.string().regex(/^[a-f0-9]{64}$/u),
     selection: selectionSchema,
     requestId: z.string().min(1).max(200),

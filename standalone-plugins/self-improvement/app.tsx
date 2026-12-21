@@ -549,6 +549,7 @@ function LoadError({ message, retry }: { message: string; retry: () => void }) {
 }
 
 function NoteEditor({
+  projectId,
   note,
   busy,
   config,
@@ -557,6 +558,7 @@ function NoteEditor({
   disabled,
   count,
 }: {
+  projectId?: string;
   note: Note;
   busy: boolean;
   config: Config | null;
@@ -594,6 +596,11 @@ function NoteEditor({
       )}
       <div className="self-improvement-editor" inert={busy || undefined}>
         <ImageComposer
+          target={
+            projectId && config
+              ? { projectId, providerId: config.providerId, environmentId: config.environmentId }
+              : undefined
+          }
           value={{ text: note.comment, mentions: note.mentions ?? [], images }}
           onChange={(update) => dispatch({ type: "draft", id: note.id, update })}
           placeholder="What should change?"
@@ -793,6 +800,7 @@ function Review({
         <ReviewFeedback action={action} active={picker.active} />
       )}
       <NoteEditor
+        projectId={target?.projectId}
         key={activeNote.id}
         note={activeNote}
         count={notes.length}

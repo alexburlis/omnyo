@@ -231,6 +231,65 @@ export const modeRpcContract = defineRpcContract({
   },
 });
 
+export const AUTO_CODEX_PREDICTION_MODEL = "auto";
+
+export const DEFAULT_CODEX_PREDICTION_MODEL = "gpt-6.1-sol";
+
+export const predictionProviderSchema = z.enum(["same-chat", "codex"]);
+
+export const predictionModelSchema = z
+  .string()
+  .trim()
+  .regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u);
+
+export const predictionPoolModelsSchema = z
+  .object({
+    codexRoutingEnabled: z.boolean(),
+    defaultModel: z.string().min(1),
+    autoModel: z.literal(AUTO_CODEX_PREDICTION_MODEL),
+    eligibleAccountCount: z.number().int().nonnegative(),
+    totalAccountCount: z.number().int().nonnegative(),
+    ineligibleCounts: z
+      .object({
+        exhausted: z.number().int().nonnegative(),
+        hasCredits: z.number().int().nonnegative(),
+        unverifiedBalance: z.number().int().nonnegative(),
+        disabled: z.number().int().nonnegative(),
+      })
+      .strict(),
+    models: z.array(
+      z
+        .object({
+          id: z.string().min(1),
+          eligibleAccounts: z.number().int().nonnegative(),
+          totalAccounts: z.number().int().nonnegative(),
+          plans: z.array(z.string().min(1)),
+        })
+        .strict(),
+    ),
+  })
+  .strict();
+
+export const predictionConfigChangedSchema = z
+  .object({
+    enabled: z.boolean(),
+    provider: predictionProviderSchema,
+    codexModel: predictionModelSchema,
+  })
+  .strict();
+
+export const predictionConfigStateSchema = z
+  .object({
+    enabled: z.boolean(),
+    provider: predictionProviderSchema,
+    codexModel: predictionModelSchema,
+    pool: predictionPoolModelsSchema.nullable(),
+    poolError: z.string().nullable(),
+  })
+  .strict();
+
+export type PredictionConfigState = z.infer<typeof predictionConfigStateSchema>;
+
 export const rpcContract = defineRpcContract({
   state: {
     input: threadInput,
@@ -245,6 +304,20 @@ export const rpcContract = defineRpcContract({
     output: predictionSchema,
   },
   diagnostics: { input: threadInput, output: predictionDiagnosticsSchema },
+  config: {
+    input: z.object({ refresh: z.boolean().default(false) }).strict(),
+    output: predictionConfigStateSchema,
+  },
+  configure: {
+    input: z
+      .object({
+        enabled: z.boolean().optional(),
+        provider: predictionProviderSchema.optional(),
+        codexModel: predictionModelSchema.optional(),
+      })
+      .strict(),
+    output: predictionConfigStateSchema,
+  },
   dismiss: { input: generationInput, output: predictionSchema },
   cancel: { input: generationInput, output: predictionSchema },
 });

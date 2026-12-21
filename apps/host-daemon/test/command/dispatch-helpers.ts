@@ -456,6 +456,7 @@ export function createFakeRuntime() {
     async reconfigureSkillRoots() {
       return { appliedToEveryProvider: false };
     },
+    updateAdditionalWorkspaceWriteRoots() {},
     async listModels() {
       return {
         models: [] satisfies AvailableModel[],

@@ -7,6 +7,7 @@ import {
 } from "react";
 import type { Action, ExternalToast } from "sonner";
 import { Button } from "@omnyo/shared-ui/button";
+import { useMediaQuery } from "@omnyo/shared-ui/hooks/use-media-query";
 import { Icon, type IconName } from "@omnyo/shared-ui/icon";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import {
@@ -227,6 +228,8 @@ export function AppToastContent({
   tone,
   undo,
 }: AppToastContentProps) {
+  const narrowViewport = useMediaQuery("(width < 600px)");
+
   const hasActions =
     action !== undefined || undo !== undefined || cancel !== undefined;
 
@@ -276,7 +279,12 @@ export function AppToastContent({
   return (
     <div
       data-app-toast-surface=""
-      className="w-[var(--width,320px)] max-w-[calc(100vw-32px)] shrink-0 rounded-2xl bg-(--material-raised) backdrop-filter-(--material-raised-filter) py-2.5 pr-2.5 pl-3 text-popover-foreground shadow-(--material-shadow-float) max-[600px]:w-[calc(100vw-32px-env(safe-area-inset-left)-env(safe-area-inset-right))]"
+      className={cn(
+        "max-w-[calc(100vw-32px)] shrink-0 rounded-2xl bg-(--material-raised) backdrop-filter-(--material-raised-filter) py-2.5 pr-2.5 pl-3 text-popover-foreground shadow-(--material-shadow-float)",
+        narrowViewport
+          ? "w-[calc(100vw-32px-env(safe-area-inset-left)-env(safe-area-inset-right))]"
+          : "w-[var(--width,320px)]",
+      )}
     >
       <div className="flex min-w-0 items-start gap-2.5">
         <div

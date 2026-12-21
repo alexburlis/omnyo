@@ -2797,6 +2797,10 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
       };
     },
 
+    updateAdditionalWorkspaceWriteRoots(roots) {
+      providerProcesses.updateAdditionalWorkspaceWriteRoots(roots);
+    },
+
     async shutdown() {
       turnStartWatchdogStopped = true;
       refreshTurnStartWatchdog();

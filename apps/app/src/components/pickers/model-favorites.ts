@@ -6,6 +6,7 @@ import {
   type ModelPickerFavorite,
   type ServiceTier,
 } from "@omnyo/domain";
+import { formatModelLabel } from "@/hooks/thread-creation-options/selection-state";
 import { reasoningLevelLabel } from "@/lib/reasoning-labels";
 import { stripModelBrandPrefix } from "./model-brand-prefix";
 import type { ModelPickerOption } from "./model-picker-option";
@@ -174,13 +175,15 @@ export function describeFavorite(
   const row =
     catalog === undefined ? undefined : findCatalogRow(catalog, favorite.model);
 
+  const label = stripModelBrandPrefix(
+    row?.label ?? formatModelLabel(favorite.model),
+    catalog?.provider.strings?.brandPrefix,
+  );
+
   const modelLabel =
-    row === undefined
-      ? favorite.model
-      : stripModelBrandPrefix(
-          row.label,
-          catalog?.provider.strings?.brandPrefix,
-        );
+    row === undefined && /^[\w.]+(?:-[\w.]+)+$/u.test(label)
+      ? label.replaceAll("-", " ")
+      : label;
 
   const reasoningLabel =
     row?.reasoningOptions.find(

@@ -9,9 +9,14 @@ import { ApiError } from "../errors.js";
 import { browserRequestProblem } from "../browser-request-guard.js";
 import {
   assertHostAllowedForCaller,
+  getCallerHostScope,
   getRequestPrincipal,
 } from "../request-context.js";
 import { callHostOnlineRpc } from "../services/hosts/online-rpc.js";
+import {
+  hasRemoteCommandAccess,
+  remoteCommandThreadId,
+} from "../services/terminals/remote-command-grant.js";
 import type { AppDeps } from "../types.js";
 
 const TERMINAL_FOREGROUND_TIMEOUT_MS = 5_000;
@@ -32,20 +37,24 @@ export function registerTerminalRoutes(app: Hono, deps: AppDeps): void {
   };
 
   const assertTerminalHostAllowed = (
-    context: Parameters<typeof assertHostAllowedForCaller>[0],
+    context: Parameters<typeof hasRemoteCommandAccess>[0],
     ownerUserId: string,
     terminalId: string,
     action: string,
-  ) => {
-    const session = deps.terminalSessions.getTerminal({
+    access: "host" | "command" = "host",
+  ) =>
+    deps.terminalSessions.getTerminal({
       ownerUserId,
       terminalId,
+      assertAccess: (session) => {
+        if (
+          access === "command" &&
+          hasRemoteCommandAccess(context, deps, session)
+        )
+          return;
+        assertHostAllowedForCaller(context, session.hostId, action);
+      },
     });
-
-    assertHostAllowedForCaller(context, session.hostId, action);
-
-    return session;
-  };
 
   get(routes.list, (context, query) => {
     const targetHostId =
@@ -60,9 +69,15 @@ export function registerTerminalRoutes(app: Hono, deps: AppDeps): void {
       assertHostAllowedForCaller(context, targetHostId, "list terminals");
     }
 
+    const scope = getCallerHostScope(context);
+
     const sessions = deps.terminalSessions.listTerminals({
       ownerUserId: getRequestPrincipal(context).userId,
       query,
+      canViewThreadSession: (session) =>
+        !scope ||
+        scope.allowedHostIds.has(session.hostId) ||
+        hasRemoteCommandAccess(context, deps, session),
     });
 
     return context.json({ sessions });
@@ -85,13 +100,20 @@ export function registerTerminalRoutes(app: Hono, deps: AppDeps): void {
             null)
           : resolveHostIdForThread(payload.target.threadId);
 
-    if (targetHostId !== null) {
+    const commandThreadId =
+      payload.target.kind === "host_path" &&
+      (payload.start?.mode === "command" || payload.start?.mode === "argv")
+        ? remoteCommandThreadId(context, deps, payload.target.hostId)
+        : null;
+
+    if (targetHostId !== null && commandThreadId === null) {
       assertHostAllowedForCaller(context, targetHostId, "create terminals");
     }
 
     const session = await deps.terminalSessions.createTerminal({
       ownerUserId: getRequestPrincipal(context).userId,
       payload,
+      remoteCommandThreadId: commandThreadId,
     });
 
     return context.json(session, 201);
@@ -103,6 +125,7 @@ export function registerTerminalRoutes(app: Hono, deps: AppDeps): void {
       getRequestPrincipal(context).userId,
       context.req.param("terminalId"),
       "read terminals",
+      "command",
     );
 
     return context.json(session);
@@ -177,6 +200,7 @@ export function registerTerminalRoutes(app: Hono, deps: AppDeps): void {
       ownerUserId,
       terminalId,
       "close terminals",
+      "command",
     );
 
     const session = await deps.terminalSessions.closeTerminal({
@@ -269,6 +293,7 @@ export function registerTerminalRoutes(app: Hono, deps: AppDeps): void {
       ownerUserId,
       terminalId,
       "read terminal output",
+      "command",
     );
 
     const output = await deps.terminalSessions.readTerminalOutput({

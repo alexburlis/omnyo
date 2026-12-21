@@ -9,6 +9,7 @@ import {
   type SessionOptionSelections,
 } from "@omnyo/domain";
 import type { SystemProvidersQuery } from "@omnyo/server-contract";
+import { getProviderIconInfo } from "@/lib/provider-icon";
 import { useSystemConfig } from "@/hooks/queries/system-queries";
 import { useUiPreferencesLoadState } from "@/lib/ui-preferences/UiPreferencesSync";
 import type { CurrentPick } from "./favorite-bars";
@@ -35,9 +36,19 @@ import {
 import { useModelPickerFavorites } from "./modelPickerPreferences";
 import type { PickerOption } from "./OptionPicker";
 import {
-  useDisabledProviderLabels,
+  useModelPickerRegistry,
+  usePickerCliInstalls,
+  type PickerCliInstall,
   useModelPickerCatalogs,
 } from "./useModelPickerCatalogs";
+
+function missingCliAvailability(
+  install: PickerCliInstall | undefined,
+): CurrentPick["unavailable"] {
+  if (!install) return undefined;
+
+  return { state: "unavailable", reason: install.issue.title };
+}
 
 const NO_PROVIDERS: readonly ProviderInfo[] = [];
 
@@ -71,6 +82,7 @@ export interface UseModelFavoritesArgs {
   canSwitchProviders: boolean;
   providersSettled: boolean;
   catalogDemand: CatalogDemand;
+  checkCliStatus: boolean;
   sessionOptionSelectionsForProvider: (
     providerId: string,
   ) => SessionOptionSelections;
@@ -82,6 +94,7 @@ export interface UseModelFavoritesArgs {
 }
 
 export interface ModelFavorites {
+  installs: ReadonlyMap<string, PickerCliInstall>;
   catalogs: ReadonlyMap<string, ModelPickerProviderCatalog>;
   siblingCatalogs: readonly ModelPickerProviderCatalog[];
   effectiveServiceTier: ServiceTier;
@@ -96,6 +109,7 @@ export function useModelFavorites({
   canSwitchProviders,
   providersSettled,
   catalogDemand,
+  checkCliStatus,
   sessionOptionSelectionsForProvider,
   selection,
   reasoningOptions,
@@ -131,7 +145,14 @@ export function useModelFavorites({
     remove,
   } = useModelPickerFavorites();
 
-  const disabledProviders = useDisabledProviderLabels();
+  const { registered, disabledProviders } = useModelPickerRegistry();
+
+  const installs = usePickerCliInstalls(
+    routing,
+    checkCliStatus,
+    disabledProviders,
+  );
+
   const systemConfig = useSystemConfig();
 
   const serviceTierSettings = systemConfig.data?.generalSettings;
@@ -249,6 +270,12 @@ export function useModelFavorites({
 
   const favoriteAvailability = useCallback(
     (favorite: ModelPickerFavorite): FavoriteAvailability => {
+      const unavailable = missingCliAvailability(
+        installs.get(favorite.providerId),
+      );
+
+      if (unavailable) return unavailable;
+
       if (!catalogs.has(favorite.providerId)) {
         if (favorite.providerId === selectedProviderId) {
           return selectedStatus === "failed"
@@ -277,6 +304,7 @@ export function useModelFavorites({
       serviceTierSettings,
       catalogs,
       disabledProviders,
+      installs,
       providerOptions,
       providersSettled,
       selectedProviderId,
@@ -298,6 +326,7 @@ export function useModelFavorites({
       )
       .map((favorite) => {
         const catalog = catalogs.get(favorite.providerId);
+        const entry = registered.get(favorite.providerId);
 
         return {
           key: favoriteKey(favorite),
@@ -311,9 +340,17 @@ export function useModelFavorites({
             allowsFastServiceTier(serviceTierSettings, favorite.providerId),
           ),
           description: describeFavorite(favorite, catalog),
-          icon: providerOptions.find(
-            (option) => option.value === favorite.providerId,
-          )?.icon,
+          icon:
+            providerOptions.find(
+              (option) => option.value === favorite.providerId,
+            )?.icon ??
+            (entry === undefined
+              ? undefined
+              : getProviderIconInfo(
+                  "agent",
+                  favorite.providerId,
+                  entry.info ?? entry,
+                ).icon),
           availability: favoriteAvailability(favorite),
           current: favorite === currentFavorite,
           startsNewChat:
@@ -328,6 +365,7 @@ export function useModelFavorites({
     currentSelection,
     effectiveServiceTier,
     favoriteAvailability,
+    registered,
     favorites,
     handoffActive,
     handoffSourceProviderId,
@@ -373,6 +411,7 @@ export function useModelFavorites({
 
     return {
       selection: pick,
+      unavailable: missingCliAvailability(installs.get(selectedProviderId)),
       description: describeFavorite(pick, catalogs.get(selectedProviderId)),
       icon: providerOptions.find(
         (option) => option.value === selectedProviderId,
@@ -383,6 +422,7 @@ export function useModelFavorites({
   }, [
     catalogs,
     currentSelection,
+    installs,
     landOn,
     providerHasServiceTiers,
     providerOptions,
@@ -425,6 +465,7 @@ export function useModelFavorites({
   );
 
   return {
+    installs,
     catalogs,
     siblingCatalogs,
     effectiveServiceTier,

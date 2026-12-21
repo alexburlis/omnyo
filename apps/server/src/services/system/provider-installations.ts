@@ -15,7 +15,7 @@ import {
   callHostRetryableOnlineRpc,
   isHostUnavailableApiError,
 } from "../hosts/online-rpc.js";
-import { listSystemProviderInfos } from "./execution-options.js";
+import { requireConnectedHostSession } from "../lib/entity-lookup.js";
 import { resolveBridgeLaunchForProviderId } from "./provider-bridge-launch.js";
 import { mapProviderMaintenanceRequests } from "./provider-maintenance-concurrency.js";
 
@@ -118,19 +118,17 @@ export async function getProviderInstallations(
 ): Promise<ProviderCliStatusResponse> {
   const deadline = Date.now() + PROVIDER_INSTALLATION_STATUS_TIMEOUT_MS;
 
-  const providers = args.strict
-    ? deps.providerRegistry
-        .list()
-        .filter(
-          (entry) =>
-            entry.info.maintenance.installation &&
-            !deps.providerRegistry.disabledProviderIds().has(entry.info.id),
-        )
-        .map((entry) => entry.info)
-    : await listSystemProviderInfos(deps, {
-        hostId: args.hostId,
-        capability: "installation",
-      });
+  if (!args.strict) {
+    await deps.providerRegistry.whenRegistrationsSettled();
+    requireConnectedHostSession(deps, args.hostId);
+  }
+
+  const disabled = deps.providerRegistry.disabledProviderIds();
+
+  const providers = deps.providerRegistry
+    .list()
+    .map((entry) => entry.info)
+    .filter((info) => info.maintenance.installation && !disabled.has(info.id));
 
   return aggregateProviderInstallations(providers, {
     deadlineMs: deadline,

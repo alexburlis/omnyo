@@ -35,6 +35,7 @@ export interface PendingInteractionSourceThread {
 }
 
 interface PendingInteractionShellProps {
+  threadId?: string;
   label: string;
   title?: string;
   expandedByDefault: boolean;
@@ -55,6 +56,7 @@ interface PendingInteractionShellProps {
 }
 
 export function PendingInteractionShell({
+  threadId,
   label,
   title,
   expandedByDefault,
@@ -219,6 +221,7 @@ export function PendingInteractionShell({
       }
     >
       <ThreadQuestionFormHost
+        threadId={threadId}
         active={isExpanded}
         submitHint={
           questionForm && !isCompactViewport

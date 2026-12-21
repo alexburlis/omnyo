@@ -7,7 +7,7 @@
   "files": [
     {
       "path": "registry/components/ui/question-form-host.tsx",
-      "content": "import type { ReactNode } from \"react\";\nimport {\n  experimental_useQuestionFormHost,\n  type ExperimentalQuestionFormHost,\n  type ExperimentalQuestionShortcut,\n} from \"@omnyo/plugin-sdk/app\";\n\nexport interface QuestionFormHost extends ExperimentalQuestionFormHost {\n  submitHint?: ReactNode;\n}\n\nexport type QuestionShortcut = ExperimentalQuestionShortcut;\n\nexport const useQuestionFormHost: () => QuestionFormHost =\n  experimental_useQuestionFormHost;\n",
+      "content": "import type { ReactNode, ComponentType } from \"react\";\nimport {\n  experimental_useQuestionFormHost,\n  type ExperimentalQuestionFormHost,\n  type ExperimentalQuestionShortcut,\n} from \"@omnyo/plugin-sdk/app\";\n\nexport interface QuestionNoteEditorProps {\n  threadId: string;\n  label: string;\n  placeholder: string;\n  value: string;\n  disabled: boolean;\n  onChange(text: string): void;\n  onSubmit(): void;\n  onVoiceBusy(active: boolean): void;\n  attachImages(files: File[]): Promise<void>;\n  registerFocus(focus: () => void): () => void;\n}\n\nexport interface QuestionFormHost extends ExperimentalQuestionFormHost {\n  note?: {\n    threadId: string;\n    Editor: ComponentType<QuestionNoteEditorProps>;\n    saveImage(file: File): Promise<string>;\n  };\n\n  submitHint?: ReactNode;\n}\n\nexport type QuestionShortcut = ExperimentalQuestionShortcut;\n\nexport const useQuestionFormHost: () => QuestionFormHost =\n  experimental_useQuestionFormHost;\n",
       "type": "registry:ui",
       "target": "components/ui/question-form-host.tsx"
     }

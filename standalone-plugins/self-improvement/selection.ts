@@ -1,4 +1,4 @@
-import type { NewThreadRequest } from "@omnyo/plugin-sdk/app";
+import type { ExperimentalImageComposerDraft, NewThreadRequest } from "@omnyo/plugin-sdk/app";
 import { snapshotSectionNames, type SavedSnapshotRef } from "./contract";
 
 export interface Selection {
@@ -537,6 +537,7 @@ type ChangeContext = {
   selection: Selection;
   snapshot: SavedSnapshotRef;
   imagePaths: string[];
+  mentions?: ExperimentalImageComposerDraft["mentions"];
   anchors?: { start: number; end: number; label: string; path: string }[];
 };
 
@@ -544,12 +545,25 @@ export function batchInput(changes: ChangeContext[]): NewThreadRequest["input"] 
   const input: NewThreadRequest["input"] = [];
   let text = "";
 
-  for (const [index, { comment, anchors = [] }] of changes.entries()) {
+  let mentions: ExperimentalImageComposerDraft["mentions"] = [];
+
+  for (const [index, { comment, anchors = [], mentions: resources = [] }] of changes.entries()) {
     text += `${index ? "\n" : ""}${index + 1}. `;
     let cursor = 0;
 
+    const append = (end: number) => {
+      const offset = text.length - cursor;
+
+      for (const mention of resources) {
+        if (mention.start >= cursor && mention.end <= end)
+          mentions.push({ ...mention, start: mention.start + offset, end: mention.end + offset });
+      }
+
+      text += comment.slice(cursor, end);
+    };
+
     for (const { start, end, path, label } of anchors) {
-      text += comment.slice(cursor, start);
+      append(start);
       const offset = text.length;
       text += comment.slice(start, end);
       input.push(
@@ -557,21 +571,24 @@ export function batchInput(changes: ChangeContext[]): NewThreadRequest["input"] 
           type: "text",
           text,
           mentions: [
+            ...mentions,
             { start: offset, end: text.length, resource: { kind: "attachment", path, label } },
           ],
         },
         { type: "localImage", path },
       );
       text = "";
+      mentions = [];
       cursor = end;
     }
 
-    text += cursor ? comment.slice(cursor).trimEnd() : comment.trim();
+    if (!cursor) cursor = comment.length - comment.trimStart().length;
+    append(comment.trimEnd().length);
   }
 
   input.push({
     type: "text",
-    mentions: [],
+    mentions,
     text: [
       text,
       "",

@@ -1,3 +1,5 @@
+import { promptDraftToInput, type PromptDraftState } from "@omnyo/client-core";
+import { isPromptDraftInputEmpty } from "@/hooks/usePromptDraftStorage";
 import { useQueryClient } from "@tanstack/react-query";
 import { runInboxAct } from "@/lib/plugin-bound-sdk";
 import { sdk } from "@/lib/sdk";
@@ -73,7 +75,7 @@ export interface PlanReviewDecisionRequest {
   error: string | null;
   decide: (
     decision: PendingInteractionApprovalDecision,
-    note?: string,
+    note?: PromptDraftState,
   ) => Promise<void>;
 }
 
@@ -97,7 +99,7 @@ export interface ApprovalDecisionRequest {
   error: string | null;
   decide: (
     decision: PendingInteractionApprovalDecision,
-    note?: string,
+    note?: PromptDraftState,
   ) => Promise<void>;
 }
 
@@ -110,7 +112,7 @@ export interface ProseAskDecisionRequest {
   needsYou: ThreadInboxNeedsYou;
   busy: boolean;
   error: string | null;
-  sendReply: (text: string) => Promise<void>;
+  sendReply: (draft: PromptDraftState) => Promise<void>;
   dismiss: () => void;
 }
 
@@ -521,7 +523,7 @@ export function useThreadDecisionRequest(
       interaction: PendingInteraction,
       kind: "approval" | "plan_review",
       decision: PendingInteractionApprovalDecision,
-      note?: string,
+      note?: PromptDraftState,
     ) => {
       const resolution = buildPendingInteractionApprovalResolution(
         interaction,
@@ -537,13 +539,11 @@ export function useThreadDecisionRequest(
           resolution,
         });
 
-        const trimmedNote = note?.trim() ?? "";
-
-        if (trimmedNote.length > 0) {
+        if (note && !isPromptDraftInputEmpty(note)) {
           try {
             await sendMessageMutation.mutateAsync({
               id: threadId,
-              input: [{ type: "text", text: trimmedNote, mentions: [] }],
+              input: promptDraftToInput(note),
               mode: "queue-if-active",
             });
           } catch (noteError) {
@@ -568,17 +568,15 @@ export function useThreadDecisionRequest(
   );
 
   const sendProseReply = useCallback(
-    async (text: string, onDismiss?: () => void) => {
-      const trimmed = text.trim();
-
-      if (trimmed.length === 0) return;
+    async (draft: PromptDraftState, onDismiss?: () => void) => {
+      if (isPromptDraftInputEmpty(draft)) return;
       setProseError(null);
       setProseBusy(true);
 
       try {
         await sendMessageMutation.mutateAsync({
           id: threadId,
-          input: [{ type: "text", text: trimmed, mentions: [] }],
+          input: promptDraftToInput(draft),
           mode: "queue-if-active",
         });
         shellHaptic("success");
@@ -744,7 +742,7 @@ export function useThreadDecisionRequest(
         needsYou: target.needsYou,
         busy: proseBusy || sendMessageMutation.isPending,
         error: proseError,
-        sendReply: (text) => sendProseReply(text, target.onDismiss),
+        sendReply: (draft) => sendProseReply(draft, target.onDismiss),
         dismiss: () => {
           target.onDismiss?.();
           onResolved?.("prose_ask");

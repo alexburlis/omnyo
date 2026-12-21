@@ -124,7 +124,11 @@ export function ThreadDecisionViewLayer({
   if (request === null || !presentation.expanded) return null;
 
   return (
-    <ThreadQuestionFormHost active submitHint={modifierSubmitShortcutLabel()}>
+    <ThreadQuestionFormHost
+      threadId={threadId}
+      active
+      submitHint={modifierSubmitShortcutLabel()}
+    >
       <ExpandedDecisionView
         key={request.key}
         request={request}

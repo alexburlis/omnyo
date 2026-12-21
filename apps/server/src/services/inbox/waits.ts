@@ -105,7 +105,7 @@ export interface RegisterWaitArgs {
   by: InboxWaitRegisterRequest["by"];
   resume: string | null;
   after: string | null;
-  assertTerminalHostAllowed?: (hostId: string) => void;
+  assertTerminalHostAllowed?: (terminal: TerminalSessionRow) => void;
 }
 
 const HOST_RECONNECT_PREFIX = "host-reconnect:";
@@ -215,10 +215,10 @@ function markEventConditionsMet(
     result: string;
     now: number;
   },
-): string[] {
+): Array<{ waitId: string; threadId: string }> {
   return db.transaction(
     (tx) => {
-      const ready: string[] = [];
+      const ready: Array<{ waitId: string; threadId: string }> = [];
 
       const rows = tx
         .select({ condition: threadWaitConditions, wait: threadWaits })
@@ -243,7 +243,8 @@ function markEventConditionsMet(
           now: args.now,
         });
 
-        if (readinessMet(tx, wait)) ready.push(wait.id);
+        if (readinessMet(tx, wait))
+          ready.push({ waitId: wait.id, threadId: wait.threadId });
       }
 
       return ready;
@@ -255,7 +256,7 @@ function markEventConditionsMet(
 function meetEventConditions(
   db: DbConnection,
   args: { matches: (target: string) => boolean; result: string; now: number },
-): string[] {
+): Array<{ waitId: string; threadId: string }> {
   return markEventConditionsMet(db, {
     matches: (condition) =>
       condition.target !== null && args.matches(condition.target),
@@ -296,10 +297,10 @@ export function listPendingEventKeys(
 async function dispatchEventConditionWakes(
   deps: LoggedPendingInteractionWorkSessionDeps,
   args: { matches: (target: string) => boolean; result: string; now: number },
-): Promise<string[]> {
+): Promise<Array<{ waitId: string; threadId: string }>> {
   const ready = meetEventConditions(deps.db, args);
 
-  for (const waitId of ready) {
+  for (const { waitId } of ready) {
     await dispatchWake(deps, { waitId, phase: "resume", now: args.now });
   }
 
@@ -371,7 +372,7 @@ export async function sweepCoordinatorVersion(
     now,
   });
 
-  return [...new Set([...ready, ...retired])];
+  return [...new Set([...ready.map((entry) => entry.threadId), ...retired])];
 }
 
 async function sweepCommitConditions(
@@ -434,7 +435,7 @@ async function sweepCommitConditions(
           now: args.now,
         });
 
-  for (const waitId of ready) {
+  for (const { waitId } of ready) {
     await dispatchWake(deps, { waitId, phase: "resume", now: args.now });
   }
 
@@ -459,7 +460,7 @@ async function sweepCommitConditions(
     now: args.now,
   });
 
-  return [...new Set([...ready, ...retired])];
+  return [...new Set([...ready.map((entry) => entry.threadId), ...retired])];
 }
 
 export async function sweepCoordinatorCommit(
@@ -718,7 +719,7 @@ export function registerWait(
         if (terminal === null)
           invalid("The terminal must be a command terminal in this chat.");
 
-        args.assertTerminalHostAllowed?.(terminal.hostId);
+        args.assertTerminalHostAllowed?.(terminal);
       }
 
       for (const sourceId of args.chats) {

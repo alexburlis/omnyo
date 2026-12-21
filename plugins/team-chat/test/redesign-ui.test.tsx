@@ -696,6 +696,27 @@ describe("plugins/team-chat clean-room UI redesign", () => {
     ).toBeNull();
   });
 
+  it("opens a linked chat without turning it into a person mention", () => {
+    const slot = renderSlot(
+      { component: ChatMarkdown },
+      { content: "See @thread:thr_release and `@thread:thr_example`" },
+    );
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "@thread:thr_release" }),
+    );
+    expect(slot.navigateCalls).toEqual([
+      {
+        method: "toThread",
+        threadId: "thr_release",
+        options: { experimental_userInitiated: true },
+      },
+    ]);
+    expect(
+      screen.queryByRole("button", { name: "@thread:thr_example" }),
+    ).toBeNull();
+  });
+
   it("renders ChatMarkdown language header above scrollable <pre>, ChannelTimeline single reply text node, ThreadsView markdown, and SearchModal clear button", async () => {
     const bootstrap = makeBootstrap();
     const profilesById = new Map(bootstrap.profiles.map((p) => [p.userId, p]));

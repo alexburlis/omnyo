@@ -62,6 +62,7 @@ import type {
 
 export interface CreateBridgeAdapterOptions {
   additionalWorkspaceWriteRoots: readonly string[];
+  getAdditionalWorkspaceWriteRoots?: () => readonly string[];
   bridgeLaunch: AgentRuntimeBridgeLaunch;
   bridgeBundleDir?: string;
   bridgeNodeEnv?: Record<string, string>;
@@ -211,6 +212,7 @@ interface BridgeProtocolAdapterOptions {
   capabilities: BridgeAdapterCapabilities;
   process: { command: string; args: string[]; env?: Record<string, string> };
   staticProviderOptions?: Record<string, unknown>;
+  getStaticProviderOptions?: () => Record<string, unknown> | undefined;
 }
 
 function toBridgeWireOptions(
@@ -286,18 +288,28 @@ export function createBridgeProtocolAdapter(
     return { kind: "request", method, params };
   }
 
+  const resolveStaticProviderOptions = ():
+    | Record<string, unknown>
+    | undefined =>
+    options.getStaticProviderOptions?.() ?? options.staticProviderOptions;
+
   function cwdAndStaticProviderOptions(cwd: string | undefined) {
+    const staticProviderOptions = resolveStaticProviderOptions();
+
     return {
       ...(cwd !== undefined ? { cwd } : {}),
-      ...(options.staticProviderOptions !== undefined
-        ? { providerOptions: options.staticProviderOptions }
+      ...(staticProviderOptions !== undefined
+        ? { providerOptions: staticProviderOptions }
         : {}),
     };
   }
 
   function sessionConstructionParams(args: ThreadConstructionBaseArgs) {
     return {
-      options: toBridgeWireOptions(args.options, options.staticProviderOptions),
+      options: toBridgeWireOptions(
+        args.options,
+        resolveStaticProviderOptions(),
+      ),
       ...(args.dynamicTools !== undefined
         ? { dynamicTools: args.dynamicTools }
         : {}),
@@ -426,7 +438,7 @@ export function createBridgeProtocolAdapter(
           clientRequestId: args.clientRequestId,
           options: toBridgeWireOptions(
             args.options,
-            options.staticProviderOptions,
+            resolveStaticProviderOptions(),
           ),
         });
       },
@@ -444,7 +456,7 @@ export function createBridgeProtocolAdapter(
           clientRequestId: args.clientRequestId,
           options: toBridgeWireOptions(
             args.options,
-            options.staticProviderOptions,
+            resolveStaticProviderOptions(),
           ),
         });
       },
@@ -791,10 +803,12 @@ export function createBridgeProtocolAdapter(
   return adapter;
 }
 
-function buildPluginStaticProviderOptions(
+function resolvePluginStaticProviderOptions(
   options: CreateBridgeAdapterOptions,
-): { staticProviderOptions?: Record<string, unknown> } {
-  const additionalWorkspaceWriteRoots = options.additionalWorkspaceWriteRoots;
+): Record<string, unknown> | undefined {
+  const additionalWorkspaceWriteRoots =
+    options.getAdditionalWorkspaceWriteRoots?.() ??
+    options.additionalWorkspaceWriteRoots;
 
   const staticProviderOptions = {
     ...options.bridgeLaunch.providerOptions,
@@ -804,8 +818,26 @@ function buildPluginStaticProviderOptions(
   };
 
   return Object.keys(staticProviderOptions).length > 0
-    ? { staticProviderOptions }
-    : {};
+    ? staticProviderOptions
+    : undefined;
+}
+
+function buildPluginStaticProviderOptions(
+  options: CreateBridgeAdapterOptions,
+): {
+  staticProviderOptions?: Record<string, unknown>;
+  getStaticProviderOptions?: () => Record<string, unknown> | undefined;
+} {
+  if (options.getAdditionalWorkspaceWriteRoots !== undefined) {
+    return {
+      getStaticProviderOptions: () =>
+        resolvePluginStaticProviderOptions(options),
+    };
+  }
+
+  const staticProviderOptions = resolvePluginStaticProviderOptions(options);
+
+  return staticProviderOptions !== undefined ? { staticProviderOptions } : {};
 }
 
 function pickDeclaredEnv(

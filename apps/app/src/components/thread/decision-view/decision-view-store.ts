@@ -1,3 +1,4 @@
+import type { PromptDraftState } from "@omnyo/client-core";
 import { useCallback, useLayoutEffect, useSyncExternalStore } from "react";
 import type { PendingInteractionApprovalDecision } from "@omnyo/domain";
 
@@ -31,11 +32,11 @@ const states = new Map<string, ThreadDecisionViewState>();
 
 export interface ApprovalDecisionDraft {
   selected: PendingInteractionApprovalDecision | null;
-  note: string;
+  note: PromptDraftState;
 }
 
 export interface ProseAskDecisionDraft {
-  replyText: string;
+  reply: PromptDraftState;
   useQuickAction: boolean;
 }
 

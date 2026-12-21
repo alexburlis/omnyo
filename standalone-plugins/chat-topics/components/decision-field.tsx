@@ -1,4 +1,4 @@
-import { Markdown } from "@omnyo/plugin-sdk/app";
+import { Markdown, experimental_useQuestionFormHost } from "@omnyo/plugin-sdk/app";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { chooseOption, type Draft } from "../lib/decision-inbox.ts";
 import { ANSWER_TEXT_MAX, type ThreadQuestion } from "../lib/questions.ts";
@@ -52,9 +52,21 @@ interface DecisionFieldProps {
   draft: Draft;
   reviewing: boolean;
   onChange: (draft: Draft) => void;
+  onBusyChange: (busy: boolean) => void;
+  busy: boolean;
+  onSubmit: () => void;
 }
 
-export function DecisionField({ item, draft, reviewing, onChange }: DecisionFieldProps) {
+export function DecisionField({
+  item,
+  draft,
+  reviewing,
+  onChange,
+  onBusyChange,
+  busy,
+  onSubmit,
+}: DecisionFieldProps) {
+  const { AnswerEditor } = experimental_useQuestionFormHost();
   const { question } = item;
   const { options, allowFreeText, additiveNotes, multiSelect } = question;
   const hasSelection = draft.selected.length > 0;
@@ -86,6 +98,7 @@ export function DecisionField({ item, draft, reviewing, onChange }: DecisionFiel
                 ) : (
                   <button
                     type="button"
+                    disabled={busy}
                     aria-pressed={chosen}
                     onClick={() => onChange(chooseOption(item, draft, option.value))}
                   >
@@ -105,6 +118,22 @@ export function DecisionField({ item, draft, reviewing, onChange }: DecisionFiel
       {canWrite &&
         (reviewing ? (
           draft.text.trim() && <p className="ct-decision-text">{draft.text.trim()}</p>
+        ) : AnswerEditor ? (
+          <>
+            <AnswerEditor
+              threadId={item.threadId}
+              label={inputLabel}
+              placeholder={inputLabel}
+              value={draft.text}
+              disabled={false}
+              onChange={(text) => onChange({ ...draft, text })}
+              onSubmit={onSubmit}
+              onBusyChange={onBusyChange}
+            />
+            {draft.text.length > ANSWER_TEXT_MAX && (
+              <p role="alert">Limit your answer to {ANSWER_TEXT_MAX} characters.</p>
+            )}
+          </>
         ) : (
           <textarea
             value={draft.text}

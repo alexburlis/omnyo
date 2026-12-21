@@ -340,6 +340,17 @@ export function resolvePermissionModeSelection({
 }
 
 export function formatModelLabel(value: string): string {
+  const claude =
+    /^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?(\[1m\])?$/u.exec(value);
+
+  if (claude !== null) {
+    const [, family, major, minor, longContext] = claude;
+    const name = `${family.charAt(0).toUpperCase()}${family.slice(1)}`;
+    const version = minor === undefined ? major : `${major}.${minor}`;
+
+    return `${name} ${version}${longContext ? " (1M)" : ""}`;
+  }
+
   const geminiLabel = formatGeminiModelSlug(value);
 
   if (geminiLabel !== null) {

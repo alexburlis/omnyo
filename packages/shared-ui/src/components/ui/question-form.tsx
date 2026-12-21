@@ -112,7 +112,7 @@ const RADIO_ARROW_DIRECTION: Readonly<Record<string, number>> = {
 };
 
 /** Note fields register here, keyed by their controller's stable `formRef`, so `focusNote` reaches them wherever they render. */
-const noteFields = new WeakMap<object, HTMLTextAreaElement>();
+const noteFields = new WeakMap<object, { focus(): void }>();
 
 /** A note is additive when it never replaces the chosen options. */
 function hasAdditiveNote(question: Question): boolean {
@@ -161,7 +161,7 @@ function useAutoGrow(
 
 export function useQuestionFormController({
   draftKey,
-  saveNoteImage,
+  saveNoteImage: suppliedSaveImage,
   questions,
   disabled: inputDisabled,
   cancelDisabled: inputCancelDisabled,
@@ -191,7 +191,8 @@ export function useQuestionFormController({
   const [voiceBusy, setVoiceBusy] = useState(false);
   const formRef = useRef<HTMLDivElement>(null);
   const advanceTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const { registerChoiceHandler } = useQuestionFormHost();
+  const { registerChoiceHandler, note } = useQuestionFormHost();
+  const saveNoteImage = suppliedSaveImage ?? note?.saveImage;
   const totalQuestions = questions.length;
   const currentQuestion = questions[currentIndex] ?? null;
   const isFirst = currentIndex === 0;
@@ -912,7 +913,7 @@ function QuestionNoteInput({
   controller: QuestionFormController;
   size: QuestionFormSize;
 }) {
-  const { shortcuts } = useQuestionFormHost();
+  const { shortcuts, note } = useQuestionFormHost();
   const { formRef, currentQuestion: question } = controller;
   const value = controller.currentState.otherText;
   const answerField = question.options.length === 0;
@@ -965,6 +966,54 @@ function QuestionNoteInput({
 
   const hasImageAttach = controller.attachNoteImages !== undefined;
 
+  const placeholder = answerField
+    ? ANSWER_PLACEHOLDER
+    : question.multiSelect || question.additiveNotes
+      ? NOTE_PLACEHOLDER
+      : OWN_ANSWER_PLACEHOLDER;
+
+  const registerFocus = useCallback(
+    (focus: () => void) => {
+      const field = { focus };
+      noteFields.set(formRef, field);
+
+      return () => {
+        if (noteFields.get(formRef) === field) noteFields.delete(formRef);
+      };
+    },
+    [formRef],
+  );
+
+  if (note && controller.attachNoteImages) {
+    return (
+      <div data-question-note="" className="relative group">
+        <note.Editor
+          key={question.id}
+          threadId={note.threadId}
+          label={question.shortLabel + " answer"}
+          placeholder={placeholder}
+          value={value}
+          onChange={controller.setNote}
+          disabled={controller.disabled}
+          onVoiceBusy={controller.setVoiceBusy}
+          onSubmit={controller.advance}
+          attachImages={controller.attachNoteImages}
+          registerFocus={registerFocus}
+        />
+        {shortcut && value === "" && (
+          <Kbd className="pointer-events-none absolute top-2 right-3 group-focus-within:hidden">
+            {shortcut.label}
+          </Kbd>
+        )}
+        {controller.savingImage && (
+          <span role="status" className="text-xs text-muted-foreground">
+            Adding image…
+          </span>
+        )}
+      </div>
+    );
+  }
+
   return (
     <div data-question-note="">
       <div
@@ -983,13 +1032,7 @@ function QuestionNoteInput({
           rows={1}
           autoComplete="off"
           disabled={controller.disabled}
-          placeholder={
-            answerField
-              ? ANSWER_PLACEHOLDER
-              : question.multiSelect || question.additiveNotes
-                ? NOTE_PLACEHOLDER
-                : OWN_ANSWER_PLACEHOLDER
-          }
+          placeholder={placeholder}
           onPaste={(event) => {
             const images = Array.from(event.clipboardData.files).filter(
               (file) => file.type.startsWith("image/"),

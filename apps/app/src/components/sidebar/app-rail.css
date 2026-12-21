@@ -1,6 +1,6 @@
 /* Columns absorb small changes in width before the next row opens. */
 .omnyo-app-rail {
-  --rail-min: calc(12px + var(--rail-glyph));
+  --rail-min: max(28px, calc(8px + var(--rail-glyph)));
   --rail-max: calc(20px + var(--rail-glyph));
   --rail-gap: 2px;
   max-height: 32dvh;

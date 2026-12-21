@@ -47,7 +47,15 @@ import {
   SubChatToggle,
 } from "./components/row-rail.tsx";
 import { OnYouChip } from "./components/on-you-chip.tsx";
-import { DOT_LABEL, StateDot, nodeDot, rootDot, type DotKind } from "./components/state-dot.tsx";
+import {
+  DOT_LABEL,
+  StateDot,
+  UnreadDot,
+  chatRowLabel,
+  nodeDot,
+  rootDot,
+  type DotKind,
+} from "./components/state-dot.tsx";
 import { InboxSectionSettings } from "./components/inbox-settings.tsx";
 import {
   defaultInboxSectionFolded,
@@ -386,12 +394,10 @@ const ChatRow = memo(function ChatRow({
 
   const childCount = familyChildCount(node);
   const shelved = section === "shelf";
-  const unread = !shelved && showsUnread(node) && !active;
-  const rowLabel = unread ? `${title}. Unread result` : title;
-
   const asking = !shelved && rootAttention(node).asking;
   const dot = asking ? "need" : nodeDot(node);
   const alsoWorking = !scoped && (asking || node.state !== "run") && hasFamilyActivity(node);
+  const unread = !alsoWorking && showsUnread(node);
   const detail = rowLine(node);
   const label = detail.reason ?? "Work summary unavailable";
   const waitsOnYou = rowWaitsOnYou(item, scoped);
@@ -455,7 +461,7 @@ const ChatRow = memo(function ChatRow({
           data-parent-thread-id={thread.parentThreadId ?? undefined}
           data-chat-depth={depth}
           aria-current={active ? "page" : undefined}
-          aria-label={selected ? `${rowLabel}, selected` : rowLabel}
+          aria-label={chatRowLabel(title, unread, selected)}
           aria-description={label}
           aria-keyshortcuts={shortcut?.ariaKeyshortcuts}
           onPointerEnter={(event) => {
@@ -495,7 +501,7 @@ const ChatRow = memo(function ChatRow({
           {alsoWorking ? (
             <StateDot thread={thread} kind="run" label="Working" agents={childCount} />
           ) : null}
-          {!scoped && unread ? <span className="ct-unread-dot" aria-hidden /> : null}
+          {unread ? <UnreadDot /> : null}
           {thread.originPluginId !== null ? (
             <span
               className="ct-bot-mark"

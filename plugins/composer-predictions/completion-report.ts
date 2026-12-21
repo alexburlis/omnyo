@@ -90,7 +90,16 @@ const receiptSchema = z.object({
   alternateReply: suggestedReplySchema.optional(),
 });
 
+export const reportSubmissionSchema = z.strictObject({
+  report: reportSchema,
+  suggestedReply: suggestedReplySchema,
+  alternateReply: suggestedReplySchema,
+});
+
 const toolName = "report_chat_outcome";
+
+const CLI_FALLBACK_INSTRUCTION =
+  'If report_chat_outcome is unavailable in your tool list, run omnyo composer-predictions report --report-stdin with one JSON line in a quoted heredoc: {"report":{"status":"complete","kind":"action"|"informational","outcome":"...","evidence":"..."}|{"status":"open","blocker":"...","next":"..."},"suggestedReply":"...","alternateReply":"..."}.';
 
 type ThreadEvents = PluginApi["sdk"]["threads"]["events"];
 
@@ -103,48 +112,24 @@ function key(threadId: string) {
 }
 
 export function sameChatReply(
-  readiness: PredictionState["archiveReadiness"],
   report: {
     suggestedReply: string | null;
     alternateReply: string | null;
   } | null,
   owned: boolean,
-  force?: { previous: string | null },
+  force?: { previous: string | null; shown?: ReadonlySet<string> },
 ): string | null {
   if (owned && !force) return null;
 
-  const drafts = owned
-    ? [
-        "What progress has the current work made?",
-        "What are we waiting for, and how will we know when it finishes?",
-      ]
-    : [
-        report?.suggestedReply,
-        report?.alternateReply,
-        readiness?.recap
-          ? readiness.ready
-            ? `You reported “${readiness.recap}” How can I verify that?`
-            : `You proposed “${readiness.recap}” What needs to happen first?`
-          : null,
-        readiness
-          ? readiness.ready
-            ? `What does this check cover, and what remains unverified? “${readiness.reason}”`
-            : `What are my options for resolving this blocker? “${readiness.reason}”`
-          : null,
-      ];
+  const drafts = [report?.suggestedReply, report?.alternateReply]
+    .map((draft) => draft?.trim() ?? "")
+    .filter((draft) => draft.length > 0);
 
-  const next = drafts.find((draft) => draft && draft !== force?.previous);
-
-  if (next) return next;
-
-  if (!force) return null;
-
-  const clarify =
-    "What assumptions in your last answer could change the conclusion?";
-
-  return force.previous === clarify
-    ? "How can I verify your last answer?"
-    : clarify;
+  return (
+    drafts.find(
+      (draft) => draft !== force?.previous && !force?.shown?.has(draft),
+    ) ?? null
+  );
 }
 
 export function registerCompletionReports(
@@ -168,79 +153,80 @@ export function registerCompletionReports(
     return request?.type === "client/turn/requested" ? request : null;
   }
 
+  async function submit(
+    threadId: string,
+    payload: z.infer<typeof reportSubmissionSchema>,
+    signal: AbortSignal,
+  ): Promise<void> {
+    const { report, suggestedReply, alternateReply } = payload;
+
+    const [started, completed, [accepted], request] = await Promise.all([
+      api.sdk.threads.events.list({
+        threadId,
+        types: ["turn/started"],
+        order: "desc",
+        limit: "20",
+        signal,
+      }),
+      api.sdk.threads.events.list({
+        threadId,
+        types: ["turn/completed"],
+        order: "desc",
+        limit: "20",
+        signal,
+      }),
+      api.sdk.threads.events.list({
+        threadId,
+        types: ["turn/input/accepted"],
+        order: "desc",
+        limit: "1",
+        signal,
+      }),
+      latestRequest(threadId, signal),
+    ]);
+
+    const current = started.find(
+      (event) => event.type === "turn/started" && !event.data.parentToolCallId,
+    );
+
+    const turn = current?.scope.kind === "turn" ? current.scope.turnId : null;
+
+    if (
+      current === undefined ||
+      turn === null ||
+      request === null ||
+      request.data.maintenance !== undefined ||
+      accepted?.type !== "turn/input/accepted" ||
+      accepted.scope.kind !== "turn" ||
+      accepted.scope.turnId !== turn ||
+      accepted.seq <= request.seq ||
+      accepted.data.clientRequestId !== request.data.requestId ||
+      completed.some(
+        (event) =>
+          event.seq > current.seq &&
+          event.scope.kind === "turn" &&
+          event.scope.turnId === turn,
+      )
+    )
+      throw new Error("No active chat turn for this report");
+    signal.throwIfAborted();
+    await api.storage.kv.set(key(threadId), {
+      turnId: turn,
+      requestSeq: request.seq,
+      report,
+      ...(usesSameChat() ? { suggestedReply, alternateReply } : {}),
+    });
+  }
+
   api.agents.registerTool({
     name: toolName,
     description:
       "Record this chat's outcome separately from the reply for Omnyo's archive assessment.",
-    instructions:
-      "In a separate tool call before writing your final reply text (never in the same message as or after your final reply), report complete with the outcome and verification, or open with the material blocker and next step. For complete, use kind action only if this request actually implemented and verified a change or performed a requested operation. Use informational for answers, read-only investigations, reviews, recommendations, plans and drafts, even when tools were used or an earlier request changed something. A later request to implement the advice can qualify as action. Partial or unverified work stays open. Use the fewest plain words (aim <= 80 chars each): no commit SHAs, file paths, URLs, commands, HTTP codes, version dumps, or raw logs. Use the tool for bookkeeping and answer the user normally. Keep private content and credentials out of the report.",
+    instructions: `In a separate tool call before writing your final reply text (never in the same message as or after your final reply), report complete with the outcome and verification, or open with the material blocker and next step. For complete, use kind action only if this request actually implemented and verified a change or performed a requested operation. Use informational for answers, read-only investigations, reviews, recommendations, plans and drafts, even when tools were used or an earlier request changed something. A later request to implement the advice can qualify as action. Partial or unverified work stays open. Use the fewest plain words (aim <= 80 chars each): no commit SHAs, file paths, URLs, commands, HTTP codes, version dumps, or raw logs. Use the tool for bookkeeping and answer the user normally. Keep private content and credentials out of the report. ${CLI_FALLBACK_INSTRUCTION}`,
     presentation: { suppress: true },
-    parameters: z.strictObject({
-      report: reportSchema,
-      suggestedReply: suggestedReplySchema,
-      alternateReply: suggestedReplySchema,
-    }),
-    async execute(
-      { report, suggestedReply, alternateReply },
-      { threadId, signal },
-    ) {
-      const [started, completed, [accepted], request] = await Promise.all([
-        api.sdk.threads.events.list({
-          threadId,
-          types: ["turn/started"],
-          order: "desc",
-          limit: "20",
-          signal,
-        }),
-        api.sdk.threads.events.list({
-          threadId,
-          types: ["turn/completed"],
-          order: "desc",
-          limit: "20",
-          signal,
-        }),
-        api.sdk.threads.events.list({
-          threadId,
-          types: ["turn/input/accepted"],
-          order: "desc",
-          limit: "1",
-          signal,
-        }),
-        latestRequest(threadId, signal),
-      ]);
-
-      const current = started.find(
-        (event) =>
-          event.type === "turn/started" && !event.data.parentToolCallId,
-      );
-
-      const turn = current?.scope.kind === "turn" ? current.scope.turnId : null;
-
-      if (
-        current === undefined ||
-        turn === null ||
-        request === null ||
-        request.data.maintenance !== undefined ||
-        accepted?.type !== "turn/input/accepted" ||
-        accepted.scope.kind !== "turn" ||
-        accepted.scope.turnId !== turn ||
-        accepted.seq <= request.seq ||
-        accepted.data.clientRequestId !== request.data.requestId ||
-        completed.some(
-          (event) =>
-            event.seq > current.seq &&
-            event.scope.kind === "turn" &&
-            event.scope.turnId === turn,
-        )
-      )
-        throw new Error("No active chat turn for this report");
-      signal.throwIfAborted();
-      await api.storage.kv.set(key(threadId), {
-        turnId: turn,
-        requestSeq: request.seq,
-        report,
-        ...(usesSameChat() ? { suggestedReply, alternateReply } : {}),
-      });
+    parameters: reportSubmissionSchema,
+    async execute(payload, { threadId, signal }) {
+      await submit(threadId, payload, signal);
 
       return JSON.stringify({ ok: true });
     },
@@ -256,14 +242,14 @@ export function registerCompletionReports(
       tools: active ? [toolName] : [],
       ...(active
         ? {
-            instructions:
-              "When reporting this turn's outcome with report_chat_outcome, include suggestedReply and a distinct alternateReply, even when work is complete. Draft specific next messages in the user's voice for review. For finished work, suggest a useful check or clarification grounded in the result. Do not invent consent, repeat the request, or restart paused work. Keep it within the agreed scope and leave out credentials and private details. These are drafts only.",
+            instructions: `When reporting this turn's outcome with report_chat_outcome, include suggestedReply and a distinct alternateReply, even when work is complete. Draft specific next messages in the user's voice for review. For finished work, suggest a useful check or clarification grounded in the result. Do not invent consent, repeat the request, or restart paused work. Keep it within the agreed scope and leave out credentials and private details. These are drafts only. ${CLI_FALLBACK_INSTRUCTION}`,
           }
         : {}),
     };
   });
 
   return {
+    submit,
     async read(
       threadId: string,
       completed: CompletedTurn,

@@ -193,6 +193,8 @@ set of startup-only server or launcher env entries is:
 - `OMNYO_APP_SURFACE`, `OMNYO_APP_URL`, `OMNYO_DATA_DIR`, `OMNYO_DEV_APP_PORT`, and
   `OMNYO_EXTERNAL_URL`
 - `OMNYO_HOST_DAEMON_PORT` and `OMNYO_INHERITED_SKILLS_ROOTS`
+- `OMNYO_CROSS_HOST_TERMINAL_GRANTS` and `OMNYO_CROSS_HOST_ALLOWED_CALLER_HOSTS`.
+  The coordinator owner can [authorize remote commands for a specific chat](multiple-devices.md#add-an-execution-machine).
 - `OMNYO_LOG_LEVEL`, `OMNYO_MANAGED_DEV_BUILTIN_PLUGIN_HOT_RELOAD`,
   `OMNYO_PERF_DIAGNOSTICS`, `OMNYO_USAGE_COLLECTOR_URL`, `OMNYO_USAGE_COUNT_REGION`,
   `OMNYO_SENTRY_DSN`, and `OMNYO_TELEMETRY`
@@ -1714,10 +1716,12 @@ another plugin. The SDK exposes the same setting through `uiPreferences`.
 The desktop sidebar starts with the window controls and a strip of shortcuts.
 By default, the strip shows Inbox, Chats, Bots, Team, Tasks, Canvas and GitHub
 when available. The icons adjust to the sidebar width and wrap onto extra rows.
-Click the title above the strip to search **All apps**. **Pinned** follows the
-order on your strip. Hover over a tile and click **−** to unpin it. Find it
-again under **Available** and click **+** to put it back. Use the arrow keys
-to move between apps and Alt+Enter to toggle a pin. Plugins without a
+Click the title above the strip to browse apps in the sidebar. **Available**
+lists unpinned apps. Click **+** to add one. Choose **Edit pins** to drag
+shortcuts into order or click **−** to return one to **Available**.
+Search includes pinned apps. Use Up and Down to move through results and
+Alt+Enter to toggle a pin. Press Escape or click **Close** to return to the
+previous list. Plugins without a
 navigation panel are managed in **Plugins** and have no shortcut.
 
 Right-click an icon to adjust the size of all icons. Choose Small, Default or

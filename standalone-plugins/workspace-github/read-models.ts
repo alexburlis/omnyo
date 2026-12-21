@@ -11,18 +11,8 @@ type Snapshot<Value> = {
   refreshing: boolean;
 };
 
-type EntryPhase<Value> =
-  | { kind: "idle"; dirty: boolean }
-  | { kind: "loading"; pending: Promise<void> | null; dirty: boolean }
+type CachedPhase<Value> =
   | { kind: "ready"; value: Value; valueBytes: number; freshUntil: number; dirty: boolean }
-  | { kind: "failed"; error: string; errorBytes: number; dirty: boolean }
-  | {
-      kind: "refreshing";
-      value: Value;
-      valueBytes: number;
-      pending: Promise<void> | null;
-      dirty: boolean;
-    }
   | {
       kind: "refresh_failed";
       value: Value;
@@ -31,6 +21,18 @@ type EntryPhase<Value> =
       errorBytes: number;
       dirty: boolean;
     };
+
+type EntryPhase<Value> =
+  | { kind: "idle"; dirty: boolean }
+  | { kind: "loading"; pending: Promise<void> | null; dirty: boolean }
+  | { kind: "failed"; error: string; errorBytes: number; dirty: boolean }
+  | {
+      kind: "refreshing";
+      previous: CachedPhase<Value>;
+      pending: Promise<void> | null;
+      dirty: boolean;
+    }
+  | CachedPhase<Value>;
 
 type Entry<Value> = {
   phase: EntryPhase<Value>;
@@ -52,7 +54,7 @@ function projectSnapshot<Value>(phase: EntryPhase<Value>): Snapshot<Value> {
     case "failed":
       return { value: null, error: phase.error, refreshing: false };
     case "refreshing":
-      return { value: phase.value, error: null, refreshing: true };
+      return { ...projectSnapshot(phase.previous), refreshing: true };
     case "refresh_failed":
       return { value: phase.value, error: phase.error, refreshing: false };
     default:
@@ -66,8 +68,9 @@ function entryBytes<Value>(phase: EntryPhase<Value>): number {
     case "loading":
       return 0;
     case "ready":
-    case "refreshing":
       return phase.valueBytes;
+    case "refreshing":
+      return entryBytes(phase.previous);
     case "failed":
       return phase.errorBytes;
     case "refresh_failed":
@@ -105,14 +108,14 @@ function settledFallback<Value>(
   switch (phase.kind) {
     case "loading":
       return { kind: "idle", dirty: phase.dirty };
-    case "refreshing":
-      return {
-        kind: "ready",
-        value: phase.value,
-        valueBytes: phase.valueBytes,
-        freshUntil: 0,
-        dirty: phase.dirty,
-      };
+    case "refreshing": {
+      const { previous, dirty } = phase;
+
+      return previous.kind === "ready"
+        ? { ...previous, freshUntil: 0, dirty }
+        : { ...previous, dirty };
+    }
+
     default:
       return assertNever(phase);
   }
@@ -233,8 +236,8 @@ export class ReadModels<Value> {
           if (entry.phase.kind === "refreshing") {
             this.commit(entry, {
               kind: "refresh_failed",
-              value: entry.phase.value,
-              valueBytes: entry.phase.valueBytes,
+              value: entry.phase.previous.value,
+              valueBytes: entry.phase.previous.valueBytes,
               error: message,
               errorBytes,
               dirty: false,
@@ -257,18 +260,7 @@ export class ReadModels<Value> {
           entry.phase.pending === pending
         ) {
           if (entry.phase.dirty && entry.listeners.size > 0 && entry.load !== null) {
-            this.commit(
-              entry,
-              entry.phase.kind === "loading"
-                ? { kind: "loading", pending: null, dirty: true }
-                : {
-                    kind: "refreshing",
-                    value: entry.phase.value,
-                    valueBytes: entry.phase.valueBytes,
-                    pending: null,
-                    dirty: true,
-                  },
-            );
+            this.commit(entry, { ...entry.phase, pending: null });
             this.schedule(key, entry);
           } else {
             this.commit(entry, settledFallback(entry.phase));
@@ -283,8 +275,7 @@ export class ReadModels<Value> {
       current.kind === "ready" || current.kind === "refreshing" || current.kind === "refresh_failed"
         ? {
             kind: "refreshing",
-            value: current.value,
-            valueBytes: current.valueBytes,
+            previous: current.kind === "refreshing" ? current.previous : current,
             pending,
             dirty: false,
           }
