@@ -58,6 +58,7 @@ import {
 } from "./lib/format-schedule";
 import { AutomationMetadataItem, automationErrorMessage } from "./metadata";
 import { AutomationActionsMenu } from "./actions-menu";
+import { ScriptMachinePanel } from "./src/script-machine-panel.js";
 
 interface AutomationRunsViewState {
   runs: readonly AutomationRunResponse[];
@@ -82,6 +83,7 @@ interface AutomationDetailViewProps {
   onRunNow: () => void;
   onDelete: () => void;
   onOpenThread: (threadId: string) => void;
+  onMachineChange?: () => void;
   footer?: ReactNode;
 }
 
@@ -830,6 +832,7 @@ export function AutomationDetailView({
   onRunNow,
   onDelete,
   onOpenThread,
+  onMachineChange,
   footer,
 }: AutomationDetailViewProps) {
   useResourceRouteLabel(automation.name);
@@ -973,7 +976,26 @@ export function AutomationDetailView({
               onUpdate={onUpdateAgent}
             />
           ) : execution.mode === "script" ? (
-            <ScriptAutomationDefinition execution={execution} />
+            <>
+              <ScriptAutomationDefinition execution={execution} />
+              {execution.machineReview === "verify-owner" ? (
+                <p className="p-2 text-xs text-muted-foreground">
+                  Verify this device in Settings → Bot access to choose where
+                  this script runs.
+                </p>
+              ) : (
+                execution.machineReview &&
+                onMachineChange && (
+                  <ScriptMachinePanel
+                    key={automation.id + "/" + execution.machineReview.revision}
+                    automationId={automation.id}
+                    projectId={automation.projectId}
+                    review={execution.machineReview}
+                    refresh={onMachineChange}
+                  />
+                )
+              )}
+            </>
           ) : (
             <p className="break-all p-2">
               Graph {execution.graphId}, version {execution.graphVersion}

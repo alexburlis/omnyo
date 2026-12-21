@@ -52,11 +52,12 @@ const DURATION_PATTERN =
 
 const DATE_ONLY_PATTERN = /^\d{4}-\d{2}-\d{2}$/u;
 
-const DESCRIPTION = `Automations run agent prompts or server-side scripts on a schedule.
+const DESCRIPTION = `Automations run agent prompts or stored scripts on a schedule.
 
-Scripts run on the Omnyo server host. New standard-project scripts use the
+Scripts use their approved machine or, if never assigned, the configured
+default or Omnyo server. New standard-project scripts use the
 project source on that host when one exists; Personal and projects without a
-server-host source run in the plugin's shared script storage directory.
+matching source run in the plugin's shared script storage directory.
 Existing scripts without a saved policy also run there. Select
 automation-storage, project, or an absolute server-host path with
 --working-directory. An unavailable selected directory fails the run.`;

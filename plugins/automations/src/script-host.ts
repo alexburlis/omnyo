@@ -9,6 +9,12 @@ import {
 import { reviewedArguments, executeReviewedCheck } from "./script-runner.js";
 import type { PluginApi } from "@omnyo/plugin-sdk";
 import type { AutomationScriptWorkingDirectory } from "./rpc-types.js";
+import type { AutomationRow } from "./data.js";
+import {
+  ScriptMachineUnavailable,
+  type ScriptMachines,
+} from "./script-machine.js";
+import type { ScriptWorkingDirectoryResolver } from "./working-directory.js";
 import {
   readAutomationScript,
   resolveDefaultInterpreter,
@@ -21,40 +27,90 @@ import {
 } from "./script-runner.js";
 
 export interface ScriptHostRouting {
-  hostId(serverHostId: string | null): string | null;
+  hostId(serverHostId: string | null, automationId?: string): string | null;
+  invalidate?: ScriptMachines["invalidate"];
   execute(
-    args: StoredScriptRunArgs,
+    args: Omit<StoredScriptRunArgs, "workingDir">,
     workingDirectory: AutomationScriptWorkingDirectory,
+    resolveDefault: ScriptWorkingDirectoryResolver,
+    automation: AutomationRow,
   ): Promise<ScriptRunResult>;
 }
 
 export function createScriptHostRouting(
   api: PluginApi,
   scriptHostId: string,
+  machines: ScriptMachines,
 ): ScriptHostRouting {
   const client = api.hosts.experimental_client({
     contract: automationScriptHostContract,
   });
 
   return {
-    hostId(serverHostId) {
-      return scriptHostId || serverHostId;
+    invalidate: machines.invalidate,
+    hostId(serverHostId, automationId) {
+      return (
+        (automationId && machines.latest(automationId)?.hostId) ||
+        scriptHostId ||
+        serverHostId
+      );
     },
-    async execute(args, workingDirectory) {
-      const serverHostId = (await api.sdk.system.config()).primaryHostId;
+    async execute(args, workingDirectory, resolveDefault, automation) {
+      const current = machines.latest(args.automationId);
 
-      if (scriptHostId === "" || scriptHostId === serverHostId)
-        return executeStoredScript(args);
-      const serverUrl = api.server.experimental_appUrl;
+      const target = current
+        ? await machines.approved(current, args, workingDirectory, automation)
+        : null;
 
-      if (serverUrl === null)
-        throw new Error("Remote automation scripts require the Omnyo app URL");
+      let hostId: string;
+      let content: string;
+      let serverUrl: string;
+      let path: string | null;
 
-      const content = await readAutomationScript({
-        dataDir: args.pluginDataDir,
-        automationId: args.automationId,
-        scriptFile: args.scriptFile,
-      });
+      if (target) {
+        ({ hostId, content, serverUrl, directory: path } = target);
+      } else {
+        const [config, workingDir] = await Promise.all([
+          api.sdk.system.config(),
+          resolveDefault(args.projectId, workingDirectory),
+        ]);
+
+        if (workingDir === null)
+          throw new Error(
+            `Project ${args.projectId} has no source on the Omnyo server host`,
+          );
+
+        if (machines.latest(args.automationId))
+          throw new ScriptMachineUnavailable(
+            "Script machine approval changed before dispatch.",
+          );
+
+        if (scriptHostId === "" || scriptHostId === config.primaryHostId)
+          return executeStoredScript({ ...args, workingDir });
+
+        if (api.server.experimental_appUrl === null)
+          throw new Error(
+            "Remote automation scripts require the Omnyo app URL",
+          );
+        hostId = scriptHostId;
+        serverUrl = api.server.experimental_appUrl;
+        path = workingDir;
+        content = await readAutomationScript({
+          dataDir: args.pluginDataDir,
+          automationId: args.automationId,
+          scriptFile: args.scriptFile,
+        });
+      }
+
+      if (machines.latest(args.automationId)?.revision !== current?.revision)
+        throw new ScriptMachineUnavailable(
+          "Script machine approval changed before dispatch.",
+        );
+
+      if (workingDirectory.type !== "automation-storage" && !path)
+        throw new ScriptMachineUnavailable(
+          "Script working directory unavailable on the selected machine.",
+        );
 
       return client.call(
         "executeStoredScript",
@@ -72,9 +128,9 @@ export function createScriptHostRouting(
           workingDirectory:
             workingDirectory.type === "automation-storage"
               ? workingDirectory
-              : { type: "path", path: args.workingDir },
+              : { type: "path", path: path! },
         },
-        { hostId: scriptHostId, timeoutMs: args.timeoutMs + 5_000 },
+        { hostId, timeoutMs: args.timeoutMs + 5_000 },
       );
     },
   };

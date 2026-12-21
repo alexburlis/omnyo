@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
 import { ActionHistoryProvider } from "@/components/layout/ActionHistoryProvider";
+import { DEFAULT_SOLO_TEAM_ME, teamMeQueryKey } from "@/lib/team";
 import { threadQuestionSchema } from "@omnyo/domain";
 import {
   MobileNeedsYouProvider,
@@ -1435,6 +1436,50 @@ describe("agent session options", () => {
 });
 
 describe("ThreadDetailPromptArea", () => {
+  it("shows owner machine requests above the editable composer", async () => {
+    testQueryClient.setQueryData(teamMeQueryKey(), DEFAULT_SOLO_TEAM_ME);
+    const originalFetch = globalThis.fetch;
+
+    vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) =>
+      String(input).includes("/api/v1/machine-access")
+        ? Promise.resolve(
+            Response.json({
+              requests: [
+                {
+                  id: "request_1",
+                  sourceHostId: "host_a",
+                  sourceName: "Laptop",
+                  targetHostId: "host_b",
+                  targetName: "Builder",
+                  threadId: "thr_1",
+                  threadTitle: "Check status",
+                  projectId: "proj_1",
+                  projectName: "Build",
+                  automationId: null,
+                  capability: "read",
+                  detail: "/build/status.txt",
+                  createdAt: Date.now(),
+                  expiresAt: Date.now() + 120_000,
+                },
+              ],
+              grants: [],
+              audit: [],
+              automations: [],
+            }),
+          )
+        : originalFetch(input, init),
+    );
+    onTestFinished(() => {
+      vi.unstubAllGlobals();
+    });
+    renderPromptArea();
+
+    const stack = within(screen.getByTestId("prompt-stack"));
+    expect(await stack.findByText("/build/status.txt")).toBeDefined();
+    expect(stack.getByRole("button", { name: "Deny" })).toBeDefined();
+    expect(screen.getByTestId("composer-hidden").textContent).toBe("false");
+  });
+
   it("preserves plugin submission data through a follow-up composer", async () => {
     mocks.defaultExecutionOptions = {
       model: "gpt-5",

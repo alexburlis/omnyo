@@ -88,6 +88,10 @@ import {
 } from "./script-host.js";
 import { listRunningAutomationRunsByThread, migrations } from "./data.js";
 import { openAutomationEnv } from "./env-secrets.js";
+import {
+  createScriptMachines,
+  scriptMachineMigration,
+} from "./script-machine.js";
 import { ingestLegacyImport } from "./legacy-import.js";
 import { pluginDataDirFromDb } from "./path.js";
 import {
@@ -137,6 +141,10 @@ import {
 import { webhookMigration } from "./bot-webhooks.js";
 import { createBotsReader } from "./bots.js";
 import {
+  agentIdentityMigration,
+  agentIdentityReader,
+} from "./agent-identity.js";
+import {
   closeAutomationRunForSettledThread,
   disableAutomationsForDeletedThreadEvent,
   errorMessage,
@@ -181,7 +189,6 @@ export async function installAutomations(
   });
 
   const configuredHost = (await settings.get()).scriptHostId.trim();
-  const scriptHostRouting = createScriptHostRouting(api, configuredHost);
 
   const db = api.storage.database();
 
@@ -227,8 +234,11 @@ export async function installAutomations(
     teamHandoffMigration,
     routingMigration,
     lunaAuthorityMigration,
+    scriptMachineMigration,
+    agentIdentityMigration,
   ]);
 
+  api.experimental_agentAutomations?.register(agentIdentityReader(db));
   const pluginDataDir = pluginDataDirFromDb(db);
   await ingestLegacyImport({ api, db, pluginDataDir });
 
@@ -237,6 +247,14 @@ export async function installAutomations(
     secrets: api.experimental_secrets,
     log: api.log,
   });
+
+  const machines = createScriptMachines(api, db, env, configuredHost);
+
+  const scriptHostRouting = createScriptHostRouting(
+    api,
+    configuredHost,
+    machines,
+  );
 
   const openSeo = createOpenSeo({
     db,
@@ -481,8 +499,9 @@ export async function installAutomations(
   const bots = createBotsReader({ api, service });
   api.rpc.register(
     automationRpcContract,
-    createRpcHandlers(service, bots, api.experimental_botRuns),
+    createRpcHandlers(service, bots, api.experimental_botRuns, machines),
   );
+  machines.register(service);
   registerProfiles(api, db, bots);
 
   const {

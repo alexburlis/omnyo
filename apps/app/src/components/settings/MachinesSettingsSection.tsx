@@ -51,6 +51,7 @@ import {
   MachineHardwareGraphic,
   inferMachineHardwareKind,
 } from "@/components/machines/MachineHardwareGraphic";
+import { MachineAccessPermissions } from "@/components/machines/MachineAccessPermissions";
 import { MachineHealthMonitor } from "@/components/machines/MachineHealthMonitor";
 import { MachineIcon, MachineLabel } from "@/components/machines/MachineLabel";
 import { machineLifecycleAction } from "@/components/machines/MachineLifecycleActions";
@@ -1573,6 +1574,14 @@ export function MachinesSettingsSection() {
           </div>
         ) : null}
       </SettingsSection>
+
+      {isOwner && teamMeQuery.isSuccess ? (
+        <MachineAccessPermissions
+          key={teamMe.userId}
+          ownerId={teamMe.userId}
+          hosts={hosts ?? []}
+        />
+      ) : null}
 
       <AddMachineDialog open={addDialogOpen} onOpenChange={setAddDialogOpen} />
 

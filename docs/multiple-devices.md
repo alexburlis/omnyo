@@ -281,6 +281,56 @@ remote machine credentials cannot spawn new threads on other machines. Interacti
 owner sessions and paired mobile/desktop UI clients remain unrestricted, and
 cross-thread messaging (`omnyo thread tell`) continues to work across hosts.
 
+### Approve access from a chat
+
+When a chat on the coordinator uses the Omnyo CLI to reach another machine
+you own, the app notifies you. Review the request in the chat or in **Settings →
+Machines → Cross-machine access**. Review the source and destination, the
+operation, and the working directory or file path. The original request waits
+up to two minutes. Denial, timeout or a lost request does not queue a replay.
+
+- **Allow once** continues the waiting operation. For commands, the chat can
+  still read the resulting terminal, wait for its exit and close it.
+- **Allow this chat** saves that type of access until revocation or archive.
+- **Allow project** extends it to other eligible owner chats in that project
+  from the same source machine. Confirm the project before granting access.
+
+Saved permissions cover the whole destination machine. Read access includes
+directory listings. Write access includes creating directories, moving files
+and deleting files. Inspection covers housekeeping, RTK and provider CLI
+status and detection. Command access lets a chat run arbitrary commands as the
+worker account, including programs that read and modify files. The working
+directory does not limit those programs. Interactive terminals and other
+machine operations stay separate.
+
+Only the signed-in owner can decide. An agent, plugin or machine credential
+cannot approve a request. Both hosts must be active, available, owned by that
+owner and permit full execution. Machine credentials do not inherit chat
+permissions. Existing administrator-configured access still applies separately.
+
+### Schedule unattended work
+
+In **Settings → Machines → Cross-machine access**, select an agent automation,
+its destination and the access it needs. Each run uses the approved automation
+definition and source, even when it sends a prompt to an existing chat.
+Project and chat approvals do not authorize a scheduled run. Changing the
+prompt, execution settings, schedule or target invalidates the approval.
+An unapproved operation stops immediately. Grant access for future runs
+from the request or the automation selector. Omnyo never replays that operation
+on approval.
+
+For a stored script, review its contents and choose the execution machine in
+**Automations**. Scripts without an individual selection keep the configured
+default. Once assigned, a script skips a run if its machine is unavailable or
+its approval is no longer valid. It never switches machines automatically.
+
+Saved permissions and decision history survive coordinator restarts. Revoke a
+chat, project or agent permission in **Machines**, or a script approval in
+**Automations**. Revoking prevents future use. It does not kill a command
+already running.
+
+### Configure terminal access at startup
+
 **Allow one chat to run commands on one other machine.** A connected machine
 with execution enabled can still return `cross_host_access_forbidden` because
 the caller needs separate permission. The coordinator owner can set
