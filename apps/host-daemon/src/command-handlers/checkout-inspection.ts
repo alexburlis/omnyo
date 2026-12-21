@@ -587,6 +587,8 @@ function fileReader(root: string, signal: AbortSignal) {
       if (directoryIdentity(current) !== directoryIdentity(info))
         throw new Blocked("unsafe_path");
 
+      signal.throwIfAborted();
+
       for await (const chunk of handle.createReadStream({
         autoClose: false,
         signal,

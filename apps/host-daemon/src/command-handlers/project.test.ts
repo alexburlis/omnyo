@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { runGit } from "../workspace/index.js";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { isExpectedCommandDispatchError } from "../command-dispatch-support.js";
 import { checkoutRemoteIdentity } from "@omnyo/host-daemon-contract";
 import {
@@ -271,6 +271,54 @@ async function recoveryFixture() {
 }
 
 describe("checkout recovery", () => {
+  it("reports a timeout without starting a stream once the deadline expires", async () => {
+    const { targetPath, clone, inspect } = await recoveryFixture();
+    await cloneProject(clone);
+    const controller = new AbortController();
+    const open = fs.open.bind(fs);
+    const handles: Array<Awaited<ReturnType<typeof fs.open>>> = [];
+
+    const clock = vi
+      .spyOn(AbortSignal, "timeout")
+      .mockReturnValueOnce(controller.signal);
+
+    const files = vi.spyOn(fs, "open").mockImplementation(async (...args) => {
+      const file = await open(...args);
+
+      if (typeof args[0] === "string" && path.dirname(args[0]) === targetPath) {
+        handles.push(file);
+        const stat = file.stat.bind(file);
+        vi.spyOn(file, "stat").mockImplementationOnce(async () => {
+          const info = await stat({ bigint: true });
+          controller.abort();
+
+          return info;
+        });
+        vi.spyOn(file, "createReadStream");
+      }
+
+      return file;
+    });
+
+    try {
+      await expect(inspect()).resolves.toMatchObject({
+        state: "blocked",
+        reason: "timeout",
+      });
+      expect(controller.signal.aborted).toBe(true);
+      await vi.waitFor(() => {
+        expect(handles.map((file) => file.fd)).toEqual([-1, -1]);
+      });
+
+      for (const file of handles) {
+        expect(file.createReadStream).not.toHaveBeenCalled();
+      }
+    } finally {
+      files.mockRestore();
+      clock.mockRestore();
+    }
+  });
+
   it("counts normalized CRLF text as clean while binding raw bytes and preserving binary edits", async () => {
     const {
       root,
