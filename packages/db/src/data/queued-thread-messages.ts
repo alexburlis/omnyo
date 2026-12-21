@@ -915,6 +915,10 @@ function findPendingDuplicateQueuedThreadMessage(
         and(
           eq(queuedThreadMessages.threadId, input.threadId),
           eq(queuedThreadMessages.content, JSON.stringify(input.content)),
+          input.payload.kind === "inline" &&
+            input.waitingOn?.kind === "stopping"
+            ? notOrdinaryTurnEndQueuedThreadMessage()
+            : undefined,
           matchesNullable(
             queuedThreadMessages.senderThreadId,
             input.senderThreadId ?? null,
