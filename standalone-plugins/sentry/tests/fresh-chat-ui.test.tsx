@@ -219,7 +219,125 @@ describe("Sentry fresh chats, enriched inbox, and State Machine hierarchy UI", (
     });
     expect(checkedInstances).toEqual(["ins_sentry_1"]);
 
-    fireEvent.click(screen.getByRole("button", { name: "Edit in State Machines ↗" }));
-    expect(openedPanels).toContainEqual(["state-machines", "machines/m/mch_sentry_1"]);
+    fireEvent.click(screen.getByRole("button", { name: "Open run ↗" }));
+    expect(openedPanels).toContainEqual([
+      "state-machines",
+      "machines/m/mch_sentry_1/i/ins_sentry_1",
+    ]);
+  });
+
+  it("shows Needs attention health, hides Check now, and flags version drift", async () => {
+    const mapping = {
+      ...route(),
+      enabled: true,
+      delivery: "pr" as const,
+      githubRepository: "acme/app",
+    };
+
+    const baseStatus = {
+      connected: true,
+      apiOrigin: "https://de.sentry.io",
+      lastError: null,
+      routes: [mapping],
+      incidents: [],
+      runs: [],
+      syncs: [],
+      batches: [],
+      recentChats: [],
+      projectIssueCounts: [],
+      badge: {
+        count: 0,
+        watchedRoutes: 1,
+        freshness: "live" as const,
+        lastSyncedAt: "2026-10-18T11:05:00Z",
+      },
+      projectPolicies: [
+        {
+          projectId: mapping.projectId,
+          autoSolve: false,
+          dailyLimit: 10,
+          day: "2026-10-18",
+          started: 0,
+          remaining: 10,
+        },
+      ],
+      notificationLimit: "Uses Omnyo notification preferences",
+      webhookPath: "/plugins/sentry/webhook",
+      webhookConfigured: true,
+    };
+
+    // SAFETY: test double handles each RPC invoked by InboxClient and SentryView.
+    const call = (async (method: string) => {
+      if (method === "targets") {
+        return {
+          projects: [{ id: mapping.projectId, name: "App" }],
+          hosts: [{ id: mapping.hostId, name: "Mac" }],
+        };
+      }
+
+      if (method === "status") return baseStatus;
+
+      if (method === "autoSolve.machines") {
+        return {
+          available: true,
+          machines: [
+            {
+              machineId: "mch_sentry_drift",
+              projectId: mapping.projectId,
+              name: "Sentry Auto-Solve",
+              publishedVersionId: "ver_3",
+              latestVersionNumber: 3,
+              openAttentionCount: 1,
+              config: {
+                deliveryMode: "draft-pr" as const,
+                targetBranch: "main",
+                mergeMethod: "squash" as const,
+                requireReproduction: true,
+                requireReview: true,
+                sentryTriage: "comment" as const,
+                severityFilter: "error" as const,
+                onFailure: "skip-and-continue" as const,
+                dailyLimit: 5,
+                routeId: "",
+              },
+              instance: {
+                instanceId: "ins_sentry_drift",
+                status: "running" as const,
+                phase: "uncertain" as const,
+                versionNumber: 2,
+                stateId: "watch",
+                stateTitle: "Watch Sentry",
+                updatedAt: Date.now(),
+                lastOutcome: "",
+                shortId: null,
+                prUrl: null,
+              },
+            },
+          ],
+        };
+      }
+
+      throw new Error(`Unexpected RPC ${method}`);
+    }) as PluginRpcClient<typeof rpcContract>["call"];
+
+    const client = new InboxClient({ call });
+    await client.refresh();
+
+    render(
+      <SentryView
+        client={client}
+        snapshot={client.getSnapshot()}
+        onOpenThread={() => {}}
+        onOpenPluginPanel={() => {}}
+        ModelPicker={() => <span>solver</span>}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Projects" }));
+
+    const health = await screen.findByText("Needs attention · Watch Sentry");
+    expect(health.className).toContain("sentry-health-stale");
+    expect(screen.getByText("Running v2 · v3 published")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Check now" })).toBeNull();
   });
 });

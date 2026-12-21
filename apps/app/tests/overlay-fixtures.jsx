@@ -16,6 +16,8 @@ import { installPluginRuntime } from "../src/lib/plugin-frontend";
 import { ToolbarCardView } from "../../../standalone-plugins/glance/components/companion";
 import { ProjectActionsBarView } from "../../../standalone-plugins/project-actions/bar-view";
 import "../../../standalone-plugins/project-actions/app.css";
+import { QueryProvider } from "../../../standalone-plugins/state-machines/src/ui/data/query";
+import { UpgradeInstanceDialog } from "../../../standalone-plugins/state-machines/src/ui/instance/UpgradeInstanceDialog";
 import { OptionPicker } from "../src/components/pickers/OptionPicker";
 import {
   AutomationsStep,
@@ -599,4 +601,135 @@ export function OnboardingSlackImport() {
       </OnboardingSlackImportDialog>
     </div>
   );
+}
+
+export async function StateMachineUpgradeDialog() {
+  installPluginRuntime();
+  const runtime = globalThis.__omnyoPluginRuntime;
+  const previous = runtime.pluginSdkApp;
+
+  runtime.pluginSdkApp = {
+    ...previous,
+    useRpc: () => ({ call: async () => ({ ok: true, value: {} }) }),
+    useRealtime: () => {},
+    useRealtimeConnectionState: () => "connected",
+    experimental_useAppNavigate: () => ({
+      toPluginPanel: () => {},
+      toThread: () => {},
+    }),
+  };
+
+  const fixtureInstance = {
+    machineId: "mch_fixture",
+    instanceId: "ins_fixture_v2",
+    versionNumber: 2,
+    lifecycle: "running",
+    controlRevision: 0,
+    unknownOutcomes: [],
+    steps: [],
+    context: [],
+    definition: { states: [] },
+  };
+
+  function Harness() {
+    const [open, setOpen] = useState(false);
+
+    return (
+      <div
+        style={{
+          position: "fixed",
+          left: 28,
+          top: 10,
+          width: 180,
+          height: 32,
+          overflow: "clip",
+          transform: "translateZ(0)",
+        }}
+      >
+        <QueryProvider>
+          <button
+            id="open-upgrade-dialog"
+            type="button"
+            onClick={() => setOpen(true)}
+          >
+            Switch to v3…
+          </button>
+          {open ? (
+            <UpgradeInstanceDialog
+              instance={fixtureInstance}
+              latestVersionId="ver_3"
+              latestVersionNumber={3}
+              onClose={() => {
+                setOpen(false);
+                requestAnimationFrame(() =>
+                  document.querySelector("#open-upgrade-dialog")?.focus(),
+                );
+              }}
+            />
+          ) : null}
+        </QueryProvider>
+      </div>
+    );
+  }
+
+  const node = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(node);
+
+  try {
+    root.render(<Harness />);
+    await settle();
+    const opener = node.querySelector("#open-upgrade-dialog");
+    assertReachable(opener);
+    opener.focus();
+    opener.click();
+
+    const findBody = () => document.querySelector("[data-stm-upgrade-dialog]");
+
+    for (let i = 0; i < 80 && !findBody(); i++) await nextFrame();
+    await settle();
+    const element = findBody();
+
+    const surface = element?.closest(
+      "[data-omnyo-portaled-overlay],dialog[open],[popover]:popover-open,[aria-modal=true]",
+    );
+
+    if (
+      !surface ||
+      node.contains(surface) ||
+      !surface.textContent?.includes("Switch to v3?")
+    )
+      throw new Error("Missing portaled StateMachineUpgradeDialog");
+
+    const buttons = Array.from(surface.querySelectorAll("button"));
+    const cancel = buttons.find((btn) => btn.textContent?.includes("Cancel"));
+
+    const confirm = buttons.find((btn) =>
+      btn.textContent?.includes("Switch to v3"),
+    );
+
+    assertReachable(cancel);
+    assertReachable(confirm);
+
+    const sample = window.inspectGeometry(surface);
+
+    if (
+      sample.issues.length ||
+      !sample.panels ||
+      !sample.texts ||
+      sample.actions < 2
+    )
+      throw new Error(
+        "Missing geometry on StateMachineUpgradeDialog " +
+          JSON.stringify(sample),
+      );
+
+    await escapeAndRestore(element, opener);
+    assertReachable(opener);
+
+    return [sample];
+  } finally {
+    runtime.pluginSdkApp = previous;
+    root.unmount();
+    node.remove();
+  }
 }

@@ -83,10 +83,17 @@ const smMachineSummary = z.object({
   projectId: id,
   name: z.string(),
   latestVersionId: id.nullable(),
+  latestVersionNumber: z.number().int().positive().nullable().optional(),
+  openAttentionCount: z.number().int().nonnegative().optional(),
   instances: z.array(
     z.object({
       instanceId: id,
       lifecycle: z.enum(["running", "paused", "stopping", "stopped", "completed", "failed"]),
+      phase: z
+        .enum(["waiting", "queued", "executing", "retry-wait", "needs-person", "uncertain"])
+        .nullable()
+        .optional(),
+      versionNumber: z.number().int().positive().optional(),
       stateId: id,
       stateTitle: z.string(),
       updatedAt: z.number().nonnegative(),
@@ -1595,25 +1602,43 @@ export class SentryAutoSolve {
           }
         }
 
-        results.push({
+        let instanceSummary: AutoSolveMachineSummary["instance"] = null;
+
+        if (top) {
+          instanceSummary = {
+            instanceId: top.instanceId,
+            status: top.lifecycle,
+            stateId: top.stateId,
+            stateTitle: top.stateTitle,
+            updatedAt: top.updatedAt,
+            lastOutcome: latestAttempt?.lastOutcome ?? "",
+            shortId: latestAttempt?.shortId ?? "",
+            prUrl: latestAttempt?.prUrl ?? "",
+          };
+
+          if (top.phase !== undefined) instanceSummary.phase = top.phase;
+
+          if (top.versionNumber !== undefined) instanceSummary.versionNumber = top.versionNumber;
+        }
+
+        const machineSummary: AutoSolveMachineSummary = {
           machineId: item.machineId,
           projectId: item.projectId,
           name: item.name,
           publishedVersionId: item.latestVersionId,
           config: readConfig(draft.document.initialContext),
-          instance: top
-            ? {
-                instanceId: top.instanceId,
-                status: top.lifecycle,
-                stateId: top.stateId,
-                stateTitle: top.stateTitle,
-                updatedAt: top.updatedAt,
-                lastOutcome: latestAttempt?.lastOutcome ?? "",
-                shortId: latestAttempt?.shortId ?? "",
-                prUrl: latestAttempt?.prUrl ?? "",
-              }
-            : null,
-        });
+          instance: instanceSummary,
+        };
+
+        if (item.latestVersionNumber !== undefined) {
+          machineSummary.latestVersionNumber = item.latestVersionNumber;
+        }
+
+        if (item.openAttentionCount !== undefined) {
+          machineSummary.openAttentionCount = item.openAttentionCount;
+        }
+
+        results.push(machineSummary);
       } catch {
         // Ignore single unreadable machine draft
       }
