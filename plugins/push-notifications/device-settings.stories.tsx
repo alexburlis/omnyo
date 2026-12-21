@@ -53,7 +53,7 @@ export function DeviceSettings() {
           busy={false}
           message={{
             tone: "success",
-            text: "Test sent to every desktop app that allows notifications.",
+            text: "Test queued for desktop apps.",
           }}
           onAllow={() => {}}
           onTest={() => {}}

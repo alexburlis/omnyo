@@ -10,7 +10,6 @@ import { StormBuffer } from "./storm-buffer";
 
 const STORM_WINDOW_MS = 1_000;
 const CHAT_HIGHLIGHT_MS = 1_200;
-const HIDDEN_CLAIM_DELAY_MS = 300;
 const PRESENCE_REFRESH_MS = 30_000;
 const PLAYED_KEY = "omnyo-plugin-chime-local:played";
 const PLAYBACK_LOCK = "omnyo-plugin-chime-local:playback";
@@ -89,11 +88,25 @@ export function createAudioClient(pluginId: string) {
   const abort = new AbortController();
   const clientSignal = abort.signal;
   const shell: Window & {
-    omnyoDesktop?: { platform?: string };
-    omnyo?: { native?: { platform?: string } };
+    omnyoDesktopNotifications?: { presentation?(): Promise<string> };
+    omnyo?: { native?: { subscribe?(listener: (event: unknown) => void): () => void } };
   } = window;
-  const nativeAudio =
-    shell.omnyoDesktop?.platform === "macos" || shell.omnyo?.native?.platform === "ios";
+  const mobile = shell.omnyo?.native;
+  let mobileState: "foreground" | "background" = "foreground";
+  const unsubscribe = mobile?.subscribe?.((event) => {
+    if (!event || typeof event !== "object" || !("type" in event)) return;
+    if (event.type === "background") mobileState = "background";
+    if (event.type === "resume") mobileState = "foreground";
+  });
+
+  async function inForeground(): Promise<boolean> {
+    if (document.visibilityState !== "visible") return false;
+    if (mobile) return mobileState === "foreground";
+    const desktop = shell.omnyoDesktopNotifications;
+    if (desktop?.presentation) return (await desktop.presentation()) === "foreground";
+    return document.hasFocus();
+  }
+
   let state: AudioClientState = { kind: "active" };
   let threadId: string | null = null;
   let visibleLock: { threadId: string; release: () => void } | null = null;
@@ -207,30 +220,11 @@ export function createAudioClient(pluginId: string) {
         return;
       }
     }
-    if (document.visibilityState !== "visible") {
-      await new Promise<void>((resolve) => {
-        if (isDisposed()) {
-          resolve();
-          return;
-        }
-        const onAbort = () => {
-          clearTimeout(delayTimer);
-          resolve();
-        };
-        const delayTimer = setTimeout(() => {
-          clientSignal.removeEventListener("abort", onAbort);
-          resolve();
-        }, HIDDEN_CLAIM_DELAY_MS);
-        clientSignal.addEventListener("abort", onAbort, { once: true });
-      });
-    }
     if (isDisposed()) return;
     const claim = async () => {
-      if (isDisposed() || !claimNotification(notification.id)) return;
-      if (!nativeAudio) {
-        await playClientSound(pluginId, config.eventSounds[notification.kind], config.volume);
-      }
-      if (config.volume > 0 && !isDisposed()) highlightChat(notification.threadId);
+      if (!(await inForeground()) || isDisposed() || !claimNotification(notification.id)) return;
+      await playClientSound(pluginId, config.eventSounds[notification.kind], config.volume);
+      if (!isDisposed()) highlightChat(notification.threadId);
     };
     const locks = typeof navigator !== "undefined" ? navigator.locks : undefined;
     if (locks) await locks.request(PLAYBACK_LOCK, claim);
@@ -253,15 +247,16 @@ export function createAudioClient(pluginId: string) {
     const delivery = parseDelivery(payload);
     if (!delivery || isDisposed()) return;
     rememberSoundVersions(delivery.soundVersions);
-    const visible = await visibleThreadIds();
-    if (isDisposed()) return;
+    if (delivery.config.volume === 0) return;
+    const [foreground, visible] = await Promise.all([inForeground(), visibleThreadIds()]);
+    if (!foreground || isDisposed()) return;
     if (shouldPlayNotification(delivery.notification, delivery.config, Date.now(), visible)) {
       storm.push(delivery);
     }
   }
 
   const attemptAudioActivation = () => {
-    if (nativeAudio || audioActivationStatus() === "active") return;
+    if (audioActivationStatus() === "active") return;
     const audio = new Audio(soundUrl(pluginId, "soft-rise"));
     audio.volume = 0;
     void audio
@@ -300,6 +295,7 @@ export function createAudioClient(pluginId: string) {
       if (state.kind === "disposed") return;
       state = { kind: "disposed" };
       abort.abort();
+      unsubscribe?.();
       if (presenceTimer) {
         clearTimeout(presenceTimer);
         presenceTimer = undefined;
