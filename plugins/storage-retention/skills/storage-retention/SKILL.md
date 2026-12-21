@@ -83,7 +83,12 @@ Check the destination volume. Scratch must still fit its declared budget
 and reserve. A missing quarantine folder is excluded from capacity only
 when verified. Its record stays protected.
 
-Without that file, `~/.omnyo/storage-pressure.json` accounts for
+Set a positive integer `reserveBytes` in the guard file to also enforce
+byte reservations. This requires `~/.omnyo/storage-pressure.json` for job
+estimates. Allow space for the reserve, existing claims and the next job.
+A zero or omitted reserve leaves the percentage guard unchanged.
+
+Without a guard file, `~/.omnyo/storage-pressure.json` accounts for
 outstanding managed budgets and concurrent queued jobs. VM installs reserve
 additional host temporary space. Pass `--vm-install` to the build queue for
 a VM command. A refusal leaves running jobs alone. Wait for closeout and check
@@ -148,7 +153,9 @@ bytes. A quarantine rename does not free SSD space, and removed logical bytes do
 not measure physical space reclaimed.
 
 `managedState(null)` lists manifests without scanning payloads. Each host reads
-pages of up to four manifests under one namespace lock. Each page has two seconds.
+up to four manifests at a time under one namespace lock. Batches share the
+full deadline. Unchanged manifests can reuse validated summaries. The host
+rechecks quarantine paths on every scan.
 The full inventory has 15 seconds and can return up to 2,000 tickets and 4 MiB.
 A host that exceeds any limit reports a failure and returns no partial list.
 The shared budget requires complete inventory from all registered hosts.
@@ -161,6 +168,10 @@ the same administrative actions through plugin RPC. Inspect performs a bounded
 fresh check. The panel refreshes on managed-change events. Reconciliation visits
 up to 100 allocations per pass within 20 seconds, using a durable rotating cursor.
 Hourly, startup, and reconnect runs never wake a model or reopen an owner chat.
+For large CLI responses use `omnyo storage managed list --limit 50` and pass
+each non-null `nextOffset` as `--offset` with the same limit. Each page is a
+fresh read. Check for changes before acting on a specific allocation.
+
 Check `failures` in `omnyo storage managed list` for the machine, allocation,
 operation and safe error category. A partial pass keeps errors for allocations
 it skipped. A participant resuming work defers cleanup. A settled deletion

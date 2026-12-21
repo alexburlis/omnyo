@@ -60,10 +60,19 @@ async function readGuard(directory) {
     !value ||
     typeof value !== "object" ||
     Array.isArray(value) ||
-    Object.keys(value).some((key) => key !== "minimumFreePercent")
+    Object.keys(value).some(
+      (key) => key !== "minimumFreePercent" && key !== "reserveBytes",
+    )
   )
-    throw new Error("Expected only minimumFreePercent in storage-guard.json.");
-  const { minimumFreePercent = 3 } = value;
+    throw new Error(
+      "Expected minimumFreePercent or reserveBytes in storage-guard.json.",
+    );
+  const { minimumFreePercent = 3, reserveBytes = 0 } = value;
+
+  if (!Number.isSafeInteger(reserveBytes) || reserveBytes < 0)
+    throw new Error(
+      "Set reserveBytes in storage-guard.json to a nonnegative safe integer.",
+    );
 
   if (
     !Number.isInteger(minimumFreePercent) ||
@@ -74,13 +83,18 @@ async function readGuard(directory) {
       "Set minimumFreePercent in storage-guard.json to an integer from 1 to 99.",
     );
 
-  return minimumFreePercent;
+  return { minimumFreePercent, reserveBytes };
 }
 
-async function storageGuardPercent(directories) {
+async function storageGuard(directories) {
   const values = await Promise.all(directories.map(readGuard));
 
-  return Math.max(...values.map((value) => value ?? 0)) || null;
+  return {
+    percent:
+      Math.max(...values.map((value) => value?.minimumFreePercent ?? 0)) ||
+      null,
+    reserveBytes: Math.max(...values.map((value) => value?.reserveBytes ?? 0)),
+  };
 }
 
 function assertFreePercent({ available, total }, percent) {
@@ -107,7 +121,9 @@ export async function checkWorkloadStorage(
   byteAdmission,
   home = homedir(),
 ) {
-  const percent = await storageGuardPercent(storagePolicyDirectories(home));
+  const { percent, reserveBytes } = await storageGuard(
+    storagePolicyDirectories(home),
+  );
 
   if (percent === null) {
     await byteAdmission(request);
@@ -118,6 +134,17 @@ export async function checkWorkloadStorage(
   const { directory, expectedBytes = 0, minimumFreeBytes = 0 } = request;
   const space = measure(directory);
   assertFreePercent(space, percent);
+
+  if (
+    reserveBytes &&
+    Number.isSafeInteger(expectedBytes) &&
+    space.available < BigInt(expectedBytes) + BigInt(reserveBytes)
+  )
+    throw pressure(
+      "The requested allocation would consume the configured reserve of " +
+        reserveBytes +
+        " bytes",
+    );
 
   if (
     !Number.isSafeInteger(expectedBytes) ||
@@ -570,12 +597,18 @@ export function checkMemoryPressure(level, { allowWarning = false } = {}) {
 export async function reserveStorage(home, job, directory, storage) {
   const dirs = storagePolicyDirectories(home);
 
-  const [config, percent] = await Promise.all([
+  const [config, { percent, reserveBytes }] = await Promise.all([
     policy(dirs),
-    storageGuardPercent(dirs),
+    storageGuard(dirs),
   ]);
 
+  if (reserveBytes && !config)
+    throw new Error(
+      "reserveBytes requires storage-pressure.json for build estimates and outstanding reservations.",
+    );
+
   if (!config && percent === null) return null;
+  const accountForClaims = percent === null || reserveBytes > 0;
 
   const destination = realpathSync(directory);
   const staging = storage.role === "vm-install" ? realpathSync(tmpdir()) : null;
@@ -624,7 +657,11 @@ export async function reserveStorage(home, job, directory, storage) {
     });
   }
 
-  const floor = Math.max(storage.minimumFreeBytes, config.minimumFreeBytes);
+  const floor = Math.max(
+    storage.minimumFreeBytes,
+    config.minimumFreeBytes,
+    reserveBytes,
+  );
 
   const defaultBudgetBytes =
     storage.build === false
@@ -675,10 +712,10 @@ export async function reserveStorage(home, job, directory, storage) {
         ]
       : claims;
 
-  const preRead = percent === null ? await readClaimSnapshots(home, job) : [];
+  const preRead = accountForClaims ? await readClaimSnapshots(home, job) : [];
   const availBeforeByDir = new Map();
 
-  for (const dir of percent === null
+  for (const dir of accountForClaims
     ? new Set([
         ...capacityRequests.map((claim) => claim.directory),
         ...preRead.map((claim) => claim.directory),
@@ -713,6 +750,12 @@ export async function reserveStorage(home, job, directory, storage) {
 
   const measureSafe = (dir) => {
     const cur = measure(dir);
+
+    if (
+      percent !== null &&
+      capacityRequests.some((claim) => claim.directory === dir)
+    )
+      assertFreePercent(cur, percent);
     const before = availBeforeByDir.get(dir);
 
     if (
@@ -751,7 +794,7 @@ export async function reserveStorage(home, job, directory, storage) {
       );
     const prior = db.prepare("SELECT * FROM claims WHERE job=?").all(job);
 
-    if (percent === null) {
+    if (accountForClaims) {
       const active = db.prepare("SELECT * FROM claims WHERE job<>?").all(job);
 
       const effectiveActive = active.map((row) => {
