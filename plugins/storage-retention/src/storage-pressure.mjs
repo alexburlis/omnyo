@@ -551,10 +551,10 @@ function unknownMemoryPressure(cause) {
   );
 }
 
-export function checkMemoryPressure(level) {
+export function checkMemoryPressure(level, { allowWarning = false } = {}) {
   const value = level.trim();
 
-  if (value === "1") return;
+  if (value === "1" || (value === "2" && allowWarning)) return;
 
   if (value !== "2" && value !== "4") throw unknownMemoryPressure();
 
@@ -616,7 +616,12 @@ export async function reserveStorage(home, job, directory, storage) {
       throw unknownMemoryPressure(cause);
     });
 
-    checkMemoryPressure(stdout);
+    checkMemoryPressure(stdout, {
+      allowWarning:
+        storage.releasePromotion === true &&
+        storage.build === false &&
+        storage.role === "build",
+    });
   }
 
   const floor = Math.max(storage.minimumFreeBytes, config.minimumFreeBytes);
@@ -795,6 +800,7 @@ export function reserveBuild(cwd, vmInstall, job, options = {}) {
   return reserveStorage(homedir(), job, cwd, {
     role: vmInstall ? "vm-install" : "build",
     build: vmInstall ? true : options.build !== false,
+    releasePromotion: Boolean(options.releasePromotion),
     minimumFreeBytes: 0,
     transient: true,
   });

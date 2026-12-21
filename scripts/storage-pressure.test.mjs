@@ -415,7 +415,7 @@ async function memoryQueue(t, initial) {
 
   const launch = (...args) => runProbe(args, "console.log('started')");
 
-  return { launch, runProbe, set, status, home };
+  return { launch, runProbe, set, status, home, probe };
 }
 
 function waitForPressure(job, severity) {
@@ -1057,3 +1057,44 @@ test("reserves a bounded check budget for non-build queue commands while keeping
     stderr: /Storage pressure/,
   });
 });
+
+test(
+  "only release uploads can proceed on a memory warning, never critical or unknown pressure",
+  { skip: process.platform === "win32" },
+  async (t) => {
+    const f = await memoryQueue(t, "2");
+    const { env } = isolatedQueue(f.home);
+    const url = new URL("build-queue.mjs", import.meta.url);
+
+    await run(
+      process.execPath,
+      [
+        "--import",
+        "data:text/javascript," + encodeURIComponent(f.probe),
+        "--input-type=module",
+        "-e",
+        `
+          import assert from "node:assert/strict";
+          import { writeFileSync } from "node:fs";
+          import { withBuildQueue } from ${JSON.stringify(url.href)};
+          const promote = (options = {}) => withBuildQueue(
+            { build: false, releasePromotion: true, label: "public:mac-release", priority: "release", preemptible: false, pollMs: 10, timeoutMs: 500, ...options },
+            () => "promoted",
+          );
+          const warning = { code: "MEMORY_PRESSURE", severity: "warning" };
+          await assert.rejects(promote({ releasePromotion: false }), warning);
+          assert.equal(await promote(), "promoted");
+          writeFileSync("pressure", "4");
+          await assert.rejects(promote(), { code: "MEMORY_PRESSURE", severity: "critical" });
+          writeFileSync("pressure", "unavailable");
+          await assert.rejects(promote(), { code: "MEMORY_PRESSURE_UNKNOWN" });
+          writeFileSync("pressure", "2");
+          await assert.rejects(promote({ label: "release:checks" }), warning);
+          await assert.rejects(promote({ build: true }), warning);
+          await assert.rejects(promote({ vmInstall: true }), warning);
+        `,
+      ],
+      { cwd: f.home, env, timeout: 10000 },
+    );
+  },
+);

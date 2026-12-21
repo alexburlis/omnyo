@@ -688,6 +688,14 @@ async function runTicket(opts, task) {
 
   const build = Boolean(opts.build);
 
+  const releasePromotion =
+    opts.releasePromotion === true &&
+    opts.priority === "release" &&
+    opts.label === "public:mac-release" &&
+    opts.preemptible === false &&
+    !build &&
+    !opts.vmInstall;
+
   const cwd = resolve(opts.cwd ?? process.cwd());
   const timeoutMs = resolveWaitTimeoutMs(opts);
 
@@ -807,7 +815,10 @@ async function runTicket(opts, task) {
 
     if (ticket.reentrant && ticket.ticketId && !opts.vmInstall) return run();
 
-    return withBuildReservation(cwd, opts.vmInstall, run, claimId, { build });
+    return withBuildReservation(cwd, opts.vmInstall, run, claimId, {
+      build,
+      releasePromotion,
+    });
   }
 
   if (typeof task !== "function") {
@@ -991,6 +1002,7 @@ async function runTicket(opts, task) {
       try {
         releasePreemption = await reserveBuild(cwd, opts.vmInstall, claimId, {
           build,
+          releasePromotion,
         });
 
         await checkWaiting();
