@@ -274,7 +274,12 @@ function ExpandedDecisionView({
   }, [preDecisionAssistantId, request.kind, threadId]);
 
   return (
-    <div ref={rootRef} data-decision-layer={threadId}>
+    <div
+      ref={rootRef}
+      data-decision-layer={threadId}
+      data-omnyo-portaled-overlay=""
+      className="absolute inset-0"
+    >
       <DecisionView
         request={request}
         threadId={threadId}
