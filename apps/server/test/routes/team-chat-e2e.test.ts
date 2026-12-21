@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { WebSocket } from "ws";
 import { TUNNEL_PROOF_HEADER } from "@omnyo/tunnel-client";
 import { startTestServer } from "../helpers/test-app.js";
@@ -37,6 +37,45 @@ async function openWs(
 }
 
 describe("team-chat live two-user HTTP + WS E2E", () => {
+  it("dispatches bootstrap once when an existing client requests it during startup", async () => {
+    const server = await startTestServer();
+    const plugins = server.pluginService;
+    const invoke = vi.spyOn(plugins, "invokeRpcHandler");
+    const starting = plugins.setEnabled("team-chat", true);
+
+    try {
+      await vi.waitFor(
+        () => {
+          expect(plugins.getRpcHandler("team-chat", "bootstrap")).toMatchObject(
+            {
+              outcome: "not-running",
+              status: "starting",
+            },
+          );
+        },
+        { interval: 1 },
+      );
+
+      const response = await fetch(
+        `${server.baseUrl}/api/v1/plugins/team-chat/rpc/bootstrap`,
+        {
+          method: "POST",
+          headers: {
+            "x-omnyo-local-token": server.localAuthToken,
+            "content-type": "application/json",
+          },
+          body: JSON.stringify({ initialChannelId: GENERAL_CHANNEL_ID }),
+        },
+      );
+
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({ ok: true });
+      expect(invoke).toHaveBeenCalledTimes(1);
+    } finally {
+      await starting.finally(() => server.close());
+    }
+  });
+
   it("delivers real-time messages, Slack threads, chunked PNG/SVG attachments, presence, search, and private isolation", async () => {
     const server = await startTestServer();
 
