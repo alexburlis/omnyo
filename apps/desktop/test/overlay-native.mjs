@@ -64,6 +64,8 @@ async function run() {
       contextIsolation: true,
       nodeIntegration: false,
       backgroundThrottling: false,
+      // INVARIANT: Hidden Windows tests need frames even when Session 0 throttles the window to 1 Hz.
+      offscreen: process.platform === "win32",
     },
   });
 
