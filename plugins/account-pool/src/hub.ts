@@ -31,7 +31,13 @@ import {
   WORKFLOW_SYSTEM_PROMPT,
   type PoolWorkflowInput,
 } from "./workflow-contract.js";
-import type { composerPredictionSchema } from "./prediction-contract.js";
+import {
+  AUTO_CODEX_PREDICTION_MODEL,
+  AUTO_CODEX_PREDICTION_MODEL_ORDER,
+  DEFAULT_CODEX_PREDICTION_MODEL,
+  type ComposerPredictionModelsResult,
+  type composerPredictionSchema,
+} from "./prediction-contract.js";
 import type { PoolTelemetry } from "./telemetry.js";
 import {
   retryAvailabilitySchema,
@@ -1378,6 +1384,201 @@ export class AccountPoolHub {
     };
   }
 
+  private predictionModelsForAccount(account: Account, now: number): string[] {
+    const catalog = [
+      ...new Set(this.modelCatalogSummary(account, now)?.models ?? []),
+    ];
+
+    const preferred = new Set<string>(AUTO_CODEX_PREDICTION_MODEL_ORDER);
+
+    const ordered =
+      catalog.length === 0
+        ? [DEFAULT_CODEX_PREDICTION_MODEL]
+        : [
+            ...AUTO_CODEX_PREDICTION_MODEL_ORDER.filter((model) =>
+              catalog.includes(model),
+            ),
+            ...catalog.filter((model) => !preferred.has(model)),
+          ];
+
+    return ordered.filter(
+      (model) => !this.markedAccountIds([account], model).has(account.id),
+    );
+  }
+
+  async predictionModels(
+    actorUserId = "local-owner",
+    options?: { refresh?: boolean; signal?: AbortSignal },
+  ): Promise<Omit<ComposerPredictionModelsResult, "codexRoutingEnabled">> {
+    const eligibleOwnerCodex = (account: Account) =>
+      canUseAccount(account, actorUserId) &&
+      account.provider === "codex" &&
+      account.kind === "oauth";
+
+    let accounts = (await this.options.accounts.listRoutable()).filter(
+      eligibleOwnerCodex,
+    );
+
+    if (options?.refresh) {
+      const enabledBefore = accounts.filter((account) => account.enabled);
+      const signal = options.signal ?? AbortSignal.timeout(15_000);
+
+      await abortable(
+        this.refreshAccountsSequentiallyByProvider(
+          enabledBefore,
+          0,
+          false,
+          signal,
+        ),
+        signal,
+      );
+      accounts = (await this.options.accounts.listRoutable()).filter(
+        eligibleOwnerCodex,
+      );
+    }
+
+    const now = this.options.now();
+    const threshold = this.options.getSettings().switchThreshold;
+
+    const ineligibleCounts = {
+      exhausted: 0,
+      hasCredits: 0,
+      unverifiedBalance: 0,
+      disabled: 0,
+    };
+
+    const eligibleIds = new Set<string>();
+    const enabledAccounts: Account[] = [];
+
+    for (const account of accounts) {
+      if (!account.enabled) {
+        ineligibleCounts.disabled += 1;
+        continue;
+      }
+
+      enabledAccounts.push(account);
+      const quota = this.options.quotas.get(account.id);
+      const extra = quota.extraUsage;
+
+      if (
+        extra?.hasCredits === true ||
+        extra?.unlimited === true ||
+        (extra?.creditBalance?.amount ?? 0) > 0
+      ) {
+        ineligibleCounts.hasCredits += 1;
+        continue;
+      }
+
+      if (
+        extra?.status !== "rejected" ||
+        extra.creditBalance == null ||
+        extra.creditBalance.amount !== 0
+      ) {
+        ineligibleCounts.unverifiedBalance += 1;
+        continue;
+      }
+
+      if (
+        quota.error !== null ||
+        isUsageRestricted(quota, now) ||
+        quota.limitWindows.length === 0 ||
+        quota.limitWindows.some(
+          (window) =>
+            window.utilization === null ||
+            window.utilization >= threshold ||
+            window.status !== "allowed" ||
+            window.resetAt === null ||
+            window.resetAt <= now,
+        ) ||
+        isSharedQuotaExhausted(quota, threshold, now) ||
+        (quota.heldUntil !== null && quota.heldUntil > now)
+      ) {
+        ineligibleCounts.exhausted += 1;
+        continue;
+      }
+
+      eligibleIds.add(account.id);
+    }
+
+    const catalogsByAccount = new Map<string, string[] | null>();
+    const modelIds = new Set<string>([DEFAULT_CODEX_PREDICTION_MODEL]);
+
+    for (const account of enabledAccounts) {
+      const summary = this.modelCatalogSummary(account, now);
+      const models = summary?.models ?? null;
+      catalogsByAccount.set(account.id, models);
+
+      if (models !== null) {
+        for (const id of models) modelIds.add(id);
+      }
+    }
+
+    const orderIndex = (id: string) => {
+      const index = (
+        AUTO_CODEX_PREDICTION_MODEL_ORDER as readonly string[]
+      ).indexOf(id);
+
+      return index === -1 ? Number.POSITIVE_INFINITY : index;
+    };
+
+    const models = [...modelIds]
+      .map((id) => {
+        const excluded = this.modelExclusions(
+          enabledAccounts,
+          id,
+          this.markedAccountIds(enabledAccounts, id),
+        );
+
+        const supporting = enabledAccounts.filter((account) => {
+          if (excluded.has(account.id)) return false;
+          const catalog = catalogsByAccount.get(account.id);
+
+          return catalog == null || catalog.includes(id);
+        });
+
+        const plans = [
+          ...new Set(
+            supporting
+              .map((account) => account.subscriptionType)
+              .filter(
+                (plan): plan is string => plan !== null && plan.length > 0,
+              ),
+          ),
+        ].sort();
+
+        return {
+          id,
+          eligibleAccounts: supporting.filter((account) =>
+            eligibleIds.has(account.id),
+          ).length,
+          totalAccounts: supporting.length,
+          plans,
+        };
+      })
+      .sort((left, right) => {
+        const leftEligible = left.eligibleAccounts > 0 ? 1 : 0;
+        const rightEligible = right.eligibleAccounts > 0 ? 1 : 0;
+
+        if (leftEligible !== rightEligible) return rightEligible - leftEligible;
+
+        const leftRank = orderIndex(left.id);
+        const rightRank = orderIndex(right.id);
+
+        if (leftRank !== rightRank) return leftRank - rightRank;
+
+        return left.id.localeCompare(right.id);
+      });
+
+    return {
+      defaultModel: DEFAULT_CODEX_PREDICTION_MODEL,
+      autoModel: AUTO_CODEX_PREDICTION_MODEL,
+      eligibleAccountCount: eligibleIds.size,
+      totalAccountCount: accounts.length,
+      ineligibleCounts,
+      models,
+    };
+  }
+
   async completePrediction(
     input: Pick<
       PoolWorkflowInput,
@@ -1398,6 +1599,8 @@ export class AccountPoolHub {
       maxOutputBytes: 64_000,
     };
 
+    const isAuto = job.model === AUTO_CODEX_PREDICTION_MODEL;
+
     const prediction = {
       validateSource,
       upstream: this.options.getSettings().codexUpstreamBaseUrl,
@@ -1409,13 +1612,15 @@ export class AccountPoolHub {
       actorUserId,
     );
 
-    const excluded = this.modelExclusions(
-      candidates,
-      job.model,
-      this.markedAccountIds(candidates, job.model),
-    );
+    const excluded = isAuto
+      ? new Set<string>()
+      : this.modelExclusions(
+          candidates,
+          job.model,
+          this.markedAccountIds(candidates, job.model),
+        );
 
-    const request = () =>
+    const request = (resolvedModel: string) =>
       new Request(`http://localhost${ROUTE}${RESPONSES_ROUTE}`, {
         method: "POST",
         headers: {
@@ -1425,7 +1630,7 @@ export class AccountPoolHub {
         },
         signal,
         body: JSON.stringify({
-          model: job.model,
+          model: resolvedModel,
           stream: true,
           store: false,
           instructions: WORKFLOW_SYSTEM_PROMPT,
@@ -1459,6 +1664,12 @@ export class AccountPoolHub {
       if (excluded.has(account.id) || !this.includedWorkflowQuota(account))
         continue;
 
+      const modelsToTry = isAuto
+        ? this.predictionModelsForAccount(account, this.options.now())
+        : [job.model];
+
+      if (modelsToTry.length === 0) continue;
+
       try {
         await this.verifyWorkflowAllowance(account, signal);
       } catch {
@@ -1467,26 +1678,42 @@ export class AccountPoolHub {
         continue;
       }
 
-      const lease = this.createWorkflowLease(job, account, signal, actorUserId);
-
-      try {
-        const response = await this.forwardWorkflow(
-          request(),
-          lease.capability,
-          "codex",
-          prediction,
-        );
-
-        if (response.ok) return await response.text();
-        await response.body?.cancel();
+      for (const resolvedModel of modelsToTry) {
         signal.throwIfAborted();
 
-        if (response.status !== 429)
+        const lease = this.createWorkflowLease(
+          { ...job, model: resolvedModel },
+          account,
+          signal,
+          actorUserId,
+        );
+
+        try {
+          const response = await this.forwardWorkflow(
+            request(resolvedModel),
+            lease.capability,
+            "codex",
+            prediction,
+          );
+
+          if (response.ok) return await response.text();
+          await response.body?.cancel();
+          signal.throwIfAborted();
+
+          if (response.status === 429) break;
+
+          if (
+            isAuto &&
+            this.markedAccountIds([account], resolvedModel).has(account.id)
+          )
+            continue;
+
           throw new Error(
             "Codex could not generate a reply. Retry the prediction.",
           );
-      } finally {
-        lease.revoke();
+        } finally {
+          lease.revoke();
+        }
       }
     }
 

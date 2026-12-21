@@ -26,7 +26,18 @@ const identitySchema = z
   })
   .strict();
 
+export const AUTO_CODEX_PREDICTION_MODEL = "auto";
+
 export const DEFAULT_CODEX_PREDICTION_MODEL = "gpt-6.1-sol";
+
+export const AUTO_CODEX_PREDICTION_MODEL_ORDER = [
+  "gpt-6.1-sol",
+  "gpt-6.2-sol",
+  "gpt-6-sol",
+  "gpt-6-luna",
+  "gpt-5.6-sol",
+  "gpt-5.6-luna",
+] as const;
 
 const predictionModelSchema = z
   .string()
@@ -83,6 +94,38 @@ export type ComposerPredictionResult = z.infer<
   typeof composerPredictionResultSchema
 >;
 
+export const composerPredictionModelsResultSchema = z
+  .object({
+    codexRoutingEnabled: z.boolean(),
+    defaultModel: z.string().min(1),
+    autoModel: z.literal(AUTO_CODEX_PREDICTION_MODEL),
+    eligibleAccountCount: z.number().int().nonnegative(),
+    totalAccountCount: z.number().int().nonnegative(),
+    ineligibleCounts: z
+      .object({
+        exhausted: z.number().int().nonnegative(),
+        hasCredits: z.number().int().nonnegative(),
+        unverifiedBalance: z.number().int().nonnegative(),
+        disabled: z.number().int().nonnegative(),
+      })
+      .strict(),
+    models: z.array(
+      z
+        .object({
+          id: z.string().min(1),
+          eligibleAccounts: z.number().int().nonnegative(),
+          totalAccounts: z.number().int().nonnegative(),
+          plans: z.array(z.string().min(1)),
+        })
+        .strict(),
+    ),
+  })
+  .strict();
+
+export type ComposerPredictionModelsResult = z.infer<
+  typeof composerPredictionModelsResultSchema
+>;
+
 export const composerPredictionRpcContract = defineRpcContract({
   "experimental_composer-predictions.v1.predict": {
     input: identitySchema.extend({
@@ -98,6 +141,10 @@ export const composerPredictionRpcContract = defineRpcContract({
   "experimental_composer-predictions.v1.cancel": {
     input: identitySchema,
     output: z.object({ cancelled: z.boolean() }).strict(),
+  },
+  "experimental_composer-predictions.v1.models": {
+    input: z.object({ refresh: z.boolean().default(false) }).strict(),
+    output: composerPredictionModelsResultSchema,
   },
 });
 

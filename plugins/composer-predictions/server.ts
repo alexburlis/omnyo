@@ -6,9 +6,14 @@ import {
   defineCli,
   experimental_cliJsonOption,
   experimental_cliOutput,
+  PluginCliError,
   type PluginApi,
 } from "@omnyo/plugin-sdk";
-import { registerCompletionReports, sameChatReply } from "./completion-report";
+import {
+  registerCompletionReports,
+  reportSubmissionSchema,
+  sameChatReply,
+} from "./completion-report";
 import {
   checkRead,
   omitsRequiredReply,
@@ -19,9 +24,14 @@ import {
 } from "./readiness";
 import {
   ASSESSMENT_VERSION,
+  AUTO_CODEX_PREDICTION_MODEL,
+  DEFAULT_CODEX_PREDICTION_MODEL,
   archiveVerdictLabel,
   modeRpcContract,
   poolPredictionSchema,
+  predictionModelSchema,
+  predictionPoolModelsSchema,
+  predictionProviderSchema,
   predictionSchema,
   nativeFailureSchema,
   predictionFailureCauseSchema,
@@ -30,6 +40,7 @@ import {
   predictionSkipSchema,
   rpcContract,
   type PredictedGlanceCard,
+  type PredictionConfigState,
   type PredictionSkipReason,
   type PredictionState,
 } from "./contract";
@@ -47,6 +58,7 @@ interface Prediction {
   attempts: number;
   retryAt: number | null;
   retryTimer: ReturnType<typeof setTimeout> | null;
+  shownDrafts: Set<string>;
   activeRequest: {
     requestId: string;
     sourceSeq: number;
@@ -111,7 +123,7 @@ const TIMED_OUT_MESSAGE = "Prediction timed out. Omnyo retries automatically.";
 const MACHINE_UNAVAILABLE_MESSAGE = "The thread’s machine is unavailable.";
 
 const ALLOWANCE_UNAVAILABLE =
-  "Fixed Codex needs an account with included usage for this model and a confirmed zero credit balance. Try Same chat.";
+  "Fixed Codex needs an account with included usage for this model and a confirmed zero credit balance. Try Auto, another model, or Same chat.";
 
 const NOT_READY_SENTENCE = /(?:^|[.!?:;]\s+)Not ready:\s*(.*)$/iu;
 
@@ -372,13 +384,6 @@ function failureCause(
     : { kind: "http", status: Number(http[1]) };
 }
 
-const predictionModelSchema = z
-  .string()
-  .trim()
-  .regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u);
-
-const predictionProviderSchema = z.enum(["same-chat", "codex"]);
-
 export default async function plugin(api: PluginApi) {
   const detachCaller = AsyncLocalStorage.snapshot();
 
@@ -400,8 +405,10 @@ export default async function plugin(api: PluginApi) {
     codexModel: {
       type: "string",
       label: "Codex prediction model",
+      description:
+        "Use auto to pick the best eligible pooled Codex model, or choose a specific model below.",
       experimental_schema: predictionModelSchema,
-      default: "gpt-6.1-sol",
+      default: DEFAULT_CODEX_PREDICTION_MODEL,
     },
   });
 
@@ -756,7 +763,7 @@ export default async function plugin(api: PluginApi) {
     entry: Prediction,
     cached: z.infer<typeof cacheSchema>,
     basis: string,
-    work: ThreadWork,
+    _work: ThreadWork,
     requested = false,
   ): void {
     entry.sourceSeq = cached.sourceSeq;
@@ -766,15 +773,13 @@ export default async function plugin(api: PluginApi) {
     entry.attempts = 0;
     clearRetry(entry);
     const restored = cached.state;
+    entry.shownDrafts.clear();
 
-    const draft =
-      restored.sameChat && restored.status === "ready" && restored.text === null
-        ? sameChatReply(restored.archiveReadiness, null, ownsNextStep(work))
-        : null;
+    if (restored.text !== null && restored.text.trim() !== "")
+      entry.shownDrafts.add(restored.text.trim());
 
     entry.state = {
       ...restored,
-      ...(draft === null ? {} : { text: draft, noSuggestionReason: null }),
       basis,
       generation: Math.max(cached.state.generation, entry.state.generation) + 1,
     };
@@ -1170,6 +1175,7 @@ export default async function plugin(api: PluginApi) {
       attempts: 0,
       retryAt: null,
       retryTimer: null,
+      shownDrafts: new Set(),
       activeRequest: null,
     };
 
@@ -1322,6 +1328,7 @@ export default async function plugin(api: PluginApi) {
 
     if (clearSource) {
       entry.attempts = 0;
+      entry.shownDrafts.clear();
       clearRetry(entry);
     }
 
@@ -1551,6 +1558,9 @@ export default async function plugin(api: PluginApi) {
           "Work status is unavailable. Retry when Omnyo is available.",
         );
 
+      let sameChatFallback = false;
+      let preservedReadiness: PredictionState["archiveReadiness"] = null;
+
       if (config.provider === "same-chat") {
         const [report, reply, current, currentSource] = await Promise.all([
           reports.read(threadId, source, readSignal()),
@@ -1581,45 +1591,56 @@ export default async function plugin(api: PluginApi) {
         const forced = run === "forced";
         const owned = ownsNextStep(current.work);
 
+        if (entry.sourceSeq !== source.seq || entry.state.basis !== basis)
+          entry.shownDrafts.clear();
+
         const previous =
           entry.sourceSeq === source.seq && entry.state.basis === basis
-            ? entry.state.text
+            ? entry.state.text?.trim() || null
             : null;
 
+        if (previous !== null) entry.shownDrafts.add(previous);
+
         const suggestedReply = sameChatReply(
-          readiness,
           report,
           owned,
-          forced ? { previous } : undefined,
+          forced ? { previous, shown: entry.shownDrafts } : undefined,
         );
 
-        const state: PredictionState = {
-          threadId,
-          generation: entry.state.generation + 1,
-          basis,
-          status:
-            suggestedReply === null && readiness === null ? "none" : "ready",
-          text: suggestedReply,
-          noSuggestionReason:
-            suggestedReply !== null
-              ? null
-              : owned
-                ? "Work is still in progress."
-                : "The agent did not suggest a reply during this turn.",
-          message: null,
-          archiveReadiness: readiness,
-          assessmentVersion: ASSESSMENT_VERSION,
-          sameChat: true,
-          ...(forced ? { forced: true } : {}),
-        };
+        if (suggestedReply !== null || !forced) {
+          if (suggestedReply !== null) entry.shownDrafts.add(suggestedReply);
 
-        await store(source.seq, state);
+          const state: PredictionState = {
+            threadId,
+            generation: entry.state.generation + 1,
+            basis,
+            status:
+              suggestedReply === null && readiness === null ? "none" : "ready",
+            text: suggestedReply,
+            noSuggestionReason:
+              suggestedReply !== null
+                ? null
+                : owned
+                  ? "Work is still in progress."
+                  : "The agent did not suggest a reply during this turn.",
+            message: null,
+            archiveReadiness: readiness,
+            assessmentVersion: ASSESSMENT_VERSION,
+            sameChat: true,
+            ...(forced ? { forced: true } : {}),
+          };
 
-        if (disposed || entry.epoch !== observedEpoch) return entry.state;
-        entry.sourceSeq = source.seq;
-        entry.state = state;
+          await store(source.seq, state);
 
-        return publish(entry);
+          if (disposed || entry.epoch !== observedEpoch) return entry.state;
+          entry.sourceSeq = source.seq;
+          entry.state = state;
+
+          return publish(entry);
+        }
+
+        sameChatFallback = true;
+        preservedReadiness = readiness;
       }
 
       entry.hostId = environment.hostId;
@@ -1630,7 +1651,9 @@ export default async function plugin(api: PluginApi) {
         checkRead("the chat’s machine", (signal) =>
           api.sdk.hosts.get({ hostId, signal }),
         ),
-        readDownstreamIntegrations(),
+        sameChatFallback
+          ? Promise.resolve({ tags: [], glanceEnabled: false })
+          : readDownstreamIntegrations(),
       ]);
 
       if (disposed || entry.epoch !== observedEpoch) return entry.state;
@@ -1666,7 +1689,8 @@ export default async function plugin(api: PluginApi) {
         text: null,
         noSuggestionReason: null,
         message: null,
-        archiveReadiness: null,
+        archiveReadiness: preservedReadiness,
+        ...(sameChatFallback ? { sameChat: true as const } : {}),
       };
       publish(entry);
       const requestId = randomUUID();
@@ -1712,9 +1736,13 @@ export default async function plugin(api: PluginApi) {
           return;
         entry.activeRequest = { ...activeRequest, stage: "validation" };
         const text = result.text?.trim() || null;
-        let archiveReadiness = result.archiveReadiness;
 
-        if (archiveReadiness?.ready === true) {
+        let archiveReadiness =
+          preservedReadiness !== null
+            ? preservedReadiness
+            : result.archiveReadiness;
+
+        if (preservedReadiness === null && archiveReadiness?.ready === true) {
           const checkedReadiness = await Promise.all([
             reports
               .read(threadId, source, controller.signal)
@@ -1761,6 +1789,7 @@ export default async function plugin(api: PluginApi) {
           message: null,
           archiveReadiness,
           assessmentVersion: ASSESSMENT_VERSION,
+          ...(sameChatFallback ? { sameChat: true as const } : {}),
           ...(run === "forced" ? { forced: true } : {}),
         };
 
@@ -1811,6 +1840,9 @@ export default async function plugin(api: PluginApi) {
         }
 
         entry.attempts = 0;
+
+        if (sameChatFallback && completed.text !== null)
+          entry.shownDrafts.add(completed.text);
         entry.state = completed;
         publish(entry);
 
@@ -1920,7 +1952,8 @@ export default async function plugin(api: PluginApi) {
               text: null,
               noSuggestionReason: null,
               message,
-              archiveReadiness: null,
+              archiveReadiness: preservedReadiness,
+              ...(sameChatFallback ? { sameChat: true as const } : {}),
               ...(run === "forced" ? { forced: true } : {}),
             };
 
@@ -2360,6 +2393,33 @@ export default async function plugin(api: PluginApi) {
     );
   }
 
+  async function readConfigState(
+    refresh: boolean,
+  ): Promise<PredictionConfigState> {
+    let pool: PredictionConfigState["pool"] = null;
+    let poolError: string | null = null;
+
+    try {
+      pool = await api.sdk.plugins.callRpc({
+        pluginId: "account-pool",
+        method: "experimental_composer-predictions.v1.models",
+        input: { refresh },
+        outputSchema: predictionPoolModelsSchema,
+        signal: AbortSignal.timeout(refresh ? 25_000 : READ_TIMEOUT_MS),
+      });
+    } catch {
+      poolError = "Account Pooler models are unavailable.";
+    }
+
+    return {
+      enabled: config.enabled,
+      provider: predictionProviderSchema.parse(config.provider),
+      codexModel: config.codexModel,
+      pool,
+      poolError,
+    };
+  }
+
   api.rpc.register(modeRpcContract, {
     mode: () => ({ automatic: isAutomaticMode() }),
   });
@@ -2381,6 +2441,26 @@ export default async function plugin(api: PluginApi) {
     request: ({ threadId, fresh, force }) =>
       request(threadId, false, manualRun(fresh, force)),
     diagnostics: ({ threadId }) => diagnostics(threadId),
+    config: ({ refresh }) => readConfigState(refresh),
+    configure: async ({ enabled, provider, codexModel }) => {
+      const updates: {
+        enabled?: boolean;
+        provider?: z.infer<typeof predictionProviderSchema>;
+        codexModel?: string;
+      } = {};
+
+      if (enabled !== undefined) updates.enabled = enabled;
+
+      if (provider !== undefined) updates.provider = provider;
+
+      if (codexModel !== undefined) updates.codexModel = codexModel;
+
+      if (Object.keys(updates).length > 0) {
+        config = await settings.experimental_set(updates);
+      }
+
+      return readConfigState(false);
+    },
     dismiss: ({ threadId, generation }) => stop(threadId, generation, "none"),
     cancel: ({ threadId, generation }) => stop(threadId, generation, "idle"),
   });
@@ -2389,6 +2469,13 @@ export default async function plugin(api: PluginApi) {
 
   settings.onChange((next) => {
     config = next;
+
+    if (!disposed)
+      api.realtime.publish("config-changed", {
+        enabled: config.enabled,
+        provider: config.provider,
+        codexModel: config.codexModel,
+      });
 
     for (const entry of predictions.values())
       invalidate(entry, config.enabled ? "idle" : "disabled", true);
@@ -2616,7 +2703,7 @@ export default async function plugin(api: PluginApi) {
             force: {
               type: "boolean",
               description:
-                "Request another saved or local draft in Same chat, or run inference using allowance in Fixed Codex",
+                "Switch to an unused saved draft in Same chat, or run inference using allowance in Fixed Codex",
             },
             json: experimental_cliJsonOption,
           },
@@ -2626,6 +2713,147 @@ export default async function plugin(api: PluginApi) {
               fresh: options.fresh === true,
               force: options.force === true,
             }),
+        }),
+        report: cliCommand({
+          summary:
+            "Record the active turn's outcome report and reply drafts via JSON",
+          options: {
+            chat: {
+              type: "string",
+              description: "Target chat ID; defaults to the invoking chat",
+            },
+            report: {
+              type: "string",
+              required: true,
+              stdin: true,
+              description:
+                "Report JSON ({report, suggestedReply, alternateReply}), or --report-stdin for piped JSON",
+            },
+            json: experimental_cliJsonOption,
+          },
+          async run({ options }, context) {
+            const targetThreadId =
+              !options.chat || options.chat === "."
+                ? context.threadId
+                : options.chat;
+
+            if (!targetThreadId)
+              throw new PluginCliError("Name a chat outside an Omnyo thread", {
+                code: "chat_required",
+              });
+
+            const parsed = reportSubmissionSchema.parse(
+              JSON.parse(options.report),
+            );
+
+            await reports.submit(
+              targetThreadId,
+              parsed,
+              context.signal
+                ? AbortSignal.any([readSignal(), context.signal])
+                : readSignal(),
+            );
+
+            return experimental_cliOutput(
+              { ok: true, threadId: targetThreadId },
+              {
+                json: options.json,
+                text: () => `Recorded outcome report for ${targetThreadId}.`,
+              },
+            );
+          },
+        }),
+        models: cliCommand({
+          summary: "List configured prediction provider and eligible models",
+          options: {
+            refresh: {
+              type: "boolean",
+              description:
+                "Refresh Account Pooler usage before checking model eligibility",
+            },
+            json: experimental_cliJsonOption,
+          },
+          async run({ options }) {
+            const state = await readConfigState(options.refresh === true);
+
+            return experimental_cliOutput(state, {
+              json: options.json,
+              text: () => {
+                const lines = [
+                  `Provider: ${state.provider}`,
+                  `Codex model: ${state.codexModel}`,
+                ];
+
+                if (state.pool === null) {
+                  lines.push(
+                    state.poolError ?? "Account Pooler models are unavailable.",
+                  );
+
+                  return lines.join("\n");
+                }
+
+                lines.push(
+                  `Codex routing: ${state.pool.codexRoutingEnabled ? "enabled" : "disabled"} · ${state.pool.eligibleAccountCount}/${state.pool.totalAccountCount} eligible accounts`,
+                  `  ${AUTO_CODEX_PREDICTION_MODEL} (best eligible)`,
+                );
+
+                for (const model of state.pool.models) {
+                  const plans =
+                    model.plans.length > 0
+                      ? ` [${model.plans.join(", ")}]`
+                      : "";
+
+                  lines.push(
+                    `  ${model.id}: ${model.eligibleAccounts}/${model.totalAccounts} eligible${plans}`,
+                  );
+                }
+
+                return lines.join("\n");
+              },
+            });
+          },
+        }),
+        config: cliCommand({
+          summary: "Show or update the prediction provider and Codex model",
+          options: {
+            provider: {
+              type: "enum",
+              values: [...predictionProviderSchema.options],
+              description: "Prediction provider: same-chat or codex",
+            },
+            model: {
+              type: "string",
+              description:
+                "Codex prediction model ID, or auto to pick the best eligible model",
+            },
+            json: experimental_cliJsonOption,
+          },
+          async run({ options }) {
+            const updates: {
+              provider?: z.infer<typeof predictionProviderSchema>;
+              codexModel?: string;
+            } = {};
+
+            if (options.provider !== undefined)
+              updates.provider = predictionProviderSchema.parse(
+                options.provider,
+              );
+
+            if (options.model !== undefined)
+              updates.codexModel = predictionModelSchema.parse(options.model);
+
+            if (Object.keys(updates).length > 0) {
+              config = await settings.experimental_set(updates);
+            }
+
+            const state = await readConfigState(false);
+
+            return experimental_cliOutput(state, {
+              json: options.json,
+              text: () =>
+                `Provider: ${state.provider}\nCodex model: ${state.codexModel}`,
+            });
+          },
         }),
       },
     }),

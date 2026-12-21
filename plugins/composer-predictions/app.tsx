@@ -25,10 +25,16 @@ import {
   useRealtimeConnectionState,
   useRpc,
   type ExperimentalComposerSuggestion,
+  type ExperimentalPluginPaletteItem,
   type PluginSidebarThread,
 } from "@omnyo/plugin-sdk/app";
 import {
+  AUTO_CODEX_PREDICTION_MODEL,
+  DEFAULT_CODEX_PREDICTION_MODEL,
+  predictionConfigChangedSchema,
+  predictionModelSchema,
   predictionSchema,
+  type PredictionConfigState,
   type PredictionState,
   type rpcContract,
 } from "./contract";
@@ -503,8 +509,425 @@ function PredictionSync() {
     if (!rememberPayload(payload))
       console.warn("Composer prediction received an invalid update.");
   });
+  useRealtime("config-changed", (payload) => {
+    const parsed = predictionConfigChangedSchema.safeParse(payload);
+
+    if (parsed.success && cachedConfig !== null)
+      setCachedConfig({ ...cachedConfig, ...parsed.data });
+  });
 
   return null;
+}
+
+let cachedConfig: PredictionConfigState | null = null;
+
+let configRequest: Promise<PredictionConfigState> | null = null;
+
+const configListeners = new Set<() => void>();
+
+function setCachedConfig(next: PredictionConfigState) {
+  cachedConfig = next;
+
+  for (const listener of configListeners) listener();
+}
+
+function subscribeConfig(listener: () => void) {
+  configListeners.add(listener);
+
+  return () => {
+    configListeners.delete(listener);
+  };
+}
+
+function fetchPredictionConfig(
+  rpc: ReturnType<typeof useRpc<typeof rpcContract>>,
+  refresh = false,
+): Promise<PredictionConfigState> {
+  if (!refresh && configRequest !== null) return configRequest;
+
+  const pending = rpc
+    .call("config", { refresh })
+    .then((next) => {
+      setCachedConfig(next);
+
+      return next;
+    })
+    .finally(() => {
+      if (configRequest === pending) configRequest = null;
+    });
+
+  configRequest = pending;
+
+  return pending;
+}
+
+function poolSummaryText(config: PredictionConfigState): string {
+  const { pool, poolError } = config;
+
+  if (pool === null)
+    return poolError ?? "Account Pooler models are unavailable.";
+
+  if (!pool.codexRoutingEnabled)
+    return "Codex routing is disabled in Account Pooler.";
+
+  const parts = [
+    `Codex routing enabled · ${pool.eligibleAccountCount}/${pool.totalAccountCount} eligible`,
+  ];
+
+  const skipped: string[] = [];
+
+  const { hasCredits, exhausted, unverifiedBalance, disabled } =
+    pool.ineligibleCounts;
+
+  if (hasCredits > 0) skipped.push(`${hasCredits} with credits`);
+
+  if (exhausted > 0) skipped.push(`${exhausted} exhausted`);
+
+  if (unverifiedBalance > 0)
+    skipped.push(`${unverifiedBalance} unverified balance`);
+
+  if (disabled > 0) skipped.push(`${disabled} disabled`);
+
+  if (skipped.length > 0) parts.push(`Skipped: ${skipped.join(", ")}`);
+
+  return parts.join(" · ");
+}
+
+function PredictionModelsSection() {
+  const rpc = useRpc<typeof rpcContract>();
+
+  const config = useSyncExternalStore(subscribeConfig, () => cachedConfig);
+  const [loading, setLoading] = useState(config === null);
+  const [refreshing, setRefreshing] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [customModel, setCustomModel] = useState("");
+
+  const load = useCallback(
+    (refresh: boolean) => {
+      if (refresh) setRefreshing(true);
+      else setLoading((current) => current || cachedConfig === null);
+      setError(null);
+      void fetchPredictionConfig(rpc, refresh)
+        .catch(() => {
+          setError("Couldn’t load prediction settings.");
+        })
+        .finally(() => {
+          setLoading(false);
+          setRefreshing(false);
+        });
+    },
+    [rpc],
+  );
+
+  useEffect(() => {
+    load(false);
+  }, [load]);
+
+  const applyConfig = useCallback(
+    (updates: {
+      provider?: PredictionConfigState["provider"];
+      codexModel?: string;
+    }) => {
+      setSaving(true);
+      setError(null);
+      void rpc
+        .call("configure", updates)
+        .then((next) => {
+          setCachedConfig(next);
+          toast.success(
+            updates.provider !== undefined
+              ? `Switched predictions to ${next.provider === "codex" ? "Fixed Codex" : "Same chat"}.`
+              : `Prediction model set to ${next.codexModel}.`,
+          );
+        })
+        .catch(() => {
+          setError("Couldn’t save prediction setting.");
+          toast.error("Couldn’t save prediction setting.");
+        })
+        .finally(() => {
+          setSaving(false);
+        });
+    },
+    [rpc],
+  );
+
+  const submitCustomModel = useCallback(() => {
+    const parsed = predictionModelSchema.safeParse(customModel);
+
+    if (!parsed.success) {
+      setError(
+        "Enter a valid model ID (letters, digits, dot, colon, dash, underscore).",
+      );
+
+      return;
+    }
+
+    setCustomModel("");
+    applyConfig({ codexModel: parsed.data });
+  }, [applyConfig, customModel]);
+
+  if (loading && config === null) {
+    return (
+      <div className="rounded-md border border-border px-3 py-3 text-xs text-muted-foreground">
+        Loading prediction provider and models…
+      </div>
+    );
+  }
+
+  const currentProvider = config?.provider ?? "same-chat";
+  const currentModel = config?.codexModel ?? DEFAULT_CODEX_PREDICTION_MODEL;
+  const poolModels = config?.pool?.models ?? [];
+
+  return (
+    <div
+      className="space-y-4 rounded-md border border-border px-3 py-3"
+      data-testid="prediction-models-section"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            type="button"
+            size="xs"
+            variant={currentProvider === "codex" ? "default" : "outline"}
+            disabled={saving}
+            aria-pressed={currentProvider === "codex"}
+            onClick={() => applyConfig({ provider: "codex" })}
+          >
+            Fixed Codex via Account Pooler
+          </Button>
+          <Button
+            type="button"
+            size="xs"
+            variant={currentProvider === "same-chat" ? "default" : "outline"}
+            disabled={saving}
+            aria-pressed={currentProvider === "same-chat"}
+            onClick={() => applyConfig({ provider: "same-chat" })}
+          >
+            Same chat
+          </Button>
+        </div>
+        <Button
+          type="button"
+          size="xs"
+          variant="outline"
+          disabled={refreshing || saving}
+          onClick={() => load(true)}
+        >
+          <Icon name="RotateCcw" className="size-3.5" />
+          {refreshing ? "Refreshing…" : "Refresh"}
+        </Button>
+      </div>
+
+      {config !== null ? (
+        <p className="text-xs text-subtle-foreground">
+          {poolSummaryText(config)}
+        </p>
+      ) : null}
+
+      {error !== null ? (
+        <p role="alert" className="text-xs text-destructive-text">
+          {error}
+        </p>
+      ) : null}
+
+      <div className="space-y-1.5">
+        <button
+          type="button"
+          disabled={saving}
+          aria-pressed={currentModel === AUTO_CODEX_PREDICTION_MODEL}
+          onClick={() =>
+            applyConfig({ codexModel: AUTO_CODEX_PREDICTION_MODEL })
+          }
+          className="flex w-full items-center justify-between gap-3 rounded-md border border-border px-3 py-2 text-left text-xs hover:bg-accent/50 disabled:opacity-60"
+        >
+          <span className="min-w-0">
+            <span className="block font-medium text-foreground">
+              Auto (best eligible)
+            </span>
+            <span className="block text-subtle-foreground">
+              Automatically picks a supported model from an eligible pooled
+              Codex account
+            </span>
+          </span>
+          {currentModel === AUTO_CODEX_PREDICTION_MODEL ? (
+            <Icon name="Check" className="size-4 shrink-0 text-foreground" />
+          ) : null}
+        </button>
+
+        {poolModels.map((model) => {
+          const selected = currentModel === model.id;
+          const plans = model.plans.length > 0 ? model.plans.join(", ") : null;
+
+          return (
+            <button
+              key={model.id}
+              type="button"
+              disabled={saving}
+              aria-pressed={selected}
+              onClick={() => applyConfig({ codexModel: model.id })}
+              className="flex w-full items-center justify-between gap-3 rounded-md border border-border px-3 py-2 text-left text-xs hover:bg-accent/50 disabled:opacity-60"
+            >
+              <span className="min-w-0">
+                <span className="block font-medium text-foreground">
+                  {model.id}
+                  {plans !== null ? (
+                    <span className="ml-2 font-normal text-subtle-foreground">
+                      {plans}
+                    </span>
+                  ) : null}
+                </span>
+                <span className="block text-subtle-foreground">
+                  {model.eligibleAccounts > 0
+                    ? `${model.eligibleAccounts} eligible`
+                    : "No eligible accounts"}
+                </span>
+              </span>
+              {selected ? (
+                <Icon
+                  name="Check"
+                  className="size-4 shrink-0 text-foreground"
+                />
+              ) : null}
+            </button>
+          );
+        })}
+      </div>
+
+      <div className="flex items-center gap-2 pt-1">
+        <input
+          type="text"
+          value={customModel}
+          disabled={saving}
+          aria-label="Custom Codex prediction model"
+          placeholder="Custom model ID (e.g. gpt-6-sol)"
+          onChange={(event) => setCustomModel(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") {
+              event.preventDefault();
+              submitCustomModel();
+            }
+          }}
+          className="h-8 min-w-0 flex-1 rounded-md border border-border bg-background px-2.5 text-xs text-foreground placeholder:text-subtle-foreground focus:outline-none focus:ring-1 focus:ring-ring"
+        />
+        <Button
+          type="button"
+          size="xs"
+          variant="outline"
+          disabled={saving || customModel.trim() === ""}
+          onClick={submitCustomModel}
+        >
+          Use
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+function usePredictionPaletteItems(
+  query: string,
+): readonly ExperimentalPluginPaletteItem[] {
+  const rpc = useRpc<typeof rpcContract>();
+
+  const config = useSyncExternalStore(subscribeConfig, () => cachedConfig);
+
+  useEffect(() => {
+    if (cachedConfig !== null) return;
+    void fetchPredictionConfig(rpc, false).catch(() => {});
+  }, [rpc]);
+
+  return useMemo(() => {
+    const q = query.trim().toLowerCase();
+    const currentProvider = config?.provider ?? "same-chat";
+    const currentModel = config?.codexModel ?? DEFAULT_CODEX_PREDICTION_MODEL;
+    const items: ExperimentalPluginPaletteItem[] = [];
+
+    const switchProvider = (
+      nextProvider: PredictionConfigState["provider"],
+    ) => {
+      void rpc
+        .call("configure", { provider: nextProvider })
+        .then((next) => {
+          setCachedConfig(next);
+          toast.success(
+            `Switched predictions to ${next.provider === "codex" ? "Fixed Codex" : "Same chat"}.`,
+          );
+        })
+        .catch(() => {
+          toast.error("Couldn’t switch prediction provider.");
+        });
+    };
+
+    const switchModel = (codexModel: string) => {
+      void rpc
+        .call("configure", { codexModel })
+        .then((next) => {
+          setCachedConfig(next);
+          toast.success(`Prediction model set to ${next.codexModel}.`);
+        })
+        .catch(() => {
+          toast.error("Couldn’t switch prediction model.");
+        });
+    };
+
+    const providerTarget = currentProvider === "codex" ? "same-chat" : "codex";
+
+    const providerTitle =
+      providerTarget === "codex"
+        ? "Switch predictions to Fixed Codex"
+        : "Switch predictions to Same chat";
+
+    items.push({
+      id: "composer-predictions:provider",
+      title: providerTitle,
+      subtitle:
+        providerTarget === "codex"
+          ? "Uses Account Pooler Codex allowance"
+          : "Uses drafts from each agent’s normal turn",
+      section: "Composer Predictions",
+      icon: "ArrowReloadHorizontal",
+      run: () => switchProvider(providerTarget),
+    });
+
+    items.push({
+      id: "composer-predictions:model:auto",
+      title: "Prediction model: Auto (best eligible)",
+      subtitle:
+        currentModel === AUTO_CODEX_PREDICTION_MODEL
+          ? "Active · Picks a supported model from an eligible account"
+          : "Picks a supported model from an eligible account",
+      section: "Composer Predictions",
+      icon: "Sparkles",
+      run: () => switchModel(AUTO_CODEX_PREDICTION_MODEL),
+    });
+
+    for (const model of config?.pool?.models ?? []) {
+      const plans =
+        model.plans.length > 0 ? ` · ${model.plans.join(", ")}` : "";
+
+      const eligibility =
+        model.eligibleAccounts > 0
+          ? `${model.eligibleAccounts} eligible`
+          : "No eligible accounts";
+
+      items.push({
+        id: `composer-predictions:model:${model.id}`,
+        title: `Prediction model: ${model.id}`,
+        subtitle: `${currentModel === model.id ? "Active · " : ""}${eligibility}${plans}`,
+        section: "Composer Predictions",
+        icon: "MessageSquare",
+        run: () => switchModel(model.id),
+      });
+    }
+
+    if (q === "") return items;
+
+    return items.filter(
+      (item) =>
+        item.title.toLowerCase().includes(q) ||
+        (item.subtitle?.toLowerCase().includes(q) ?? false),
+    );
+  }, [config, query, rpc]);
 }
 
 export default definePluginApp((app) => {
@@ -528,6 +951,17 @@ export default definePluginApp((app) => {
     run: ({ threadId }) => {
       if (threadId !== null) forceSuggestion(threadId);
     },
+  });
+  app.commands.experimental_registerPaletteProvider({
+    id: "prediction-settings",
+    useItems: usePredictionPaletteItems,
+  });
+  app.slots.settingsSection({
+    id: "models",
+    title: "Provider & Codex models",
+    description:
+      "Switch prediction provider or pick an eligible pooled Codex model.",
+    component: PredictionModelsSection,
   });
   app.slots.experimental_appOverlay({
     id: "prediction-sync",
