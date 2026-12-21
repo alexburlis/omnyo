@@ -5,10 +5,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
 import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
 import { afterEach, describe, expect, it } from "vitest";
-import {
-  isThreadDisplayStatusBannerActive,
-  ThreadPromptContextBanner,
-} from "./ThreadPromptContextBanner";
+import { ThreadPromptContextBanner } from "./ThreadPromptContextBanner";
 
 const noop = () => {};
 
@@ -22,7 +19,6 @@ describe("ThreadPromptContextBanner", () => {
         environmentGoneSection={null}
         parentThreadSection={null}
         continuedInSection={null}
-        childThreadsSection={null}
         expandedSection={null}
         onToggleSection={noop}
       />,
@@ -48,7 +44,6 @@ describe("ThreadPromptContextBanner", () => {
           environmentGoneSection={{ status }}
           parentThreadSection={null}
           continuedInSection={null}
-          childThreadsSection={null}
           expandedSection={null}
           onToggleSection={(section) => toggled.push(section)}
         />,
@@ -69,7 +64,6 @@ describe("ThreadPromptContextBanner", () => {
         environmentGoneSection={{ status: "cleanup-failed" }}
         parentThreadSection={null}
         continuedInSection={null}
-        childThreadsSection={null}
         expandedSection="status"
         onToggleSection={noop}
       />,
@@ -113,7 +107,6 @@ describe("ThreadPromptContextBanner", () => {
               relationship: "parent",
             }}
             continuedInSection={null}
-            childThreadsSection={null}
             expandedSection={null}
             onToggleSection={noop}
           />
@@ -137,7 +130,6 @@ describe("ThreadPromptContextBanner", () => {
         environmentGoneSection={{ status: "destroyed" }}
         parentThreadSection={null}
         continuedInSection={null}
-        childThreadsSection={null}
         expandedSection={null}
         onToggleSection={noop}
       />,
@@ -155,7 +147,6 @@ describe("ThreadPromptContextBanner", () => {
         environmentGoneSection={{ status: "destroyed", onRestore: noop }}
         parentThreadSection={null}
         continuedInSection={null}
-        childThreadsSection={null}
         expandedSection={null}
         onToggleSection={noop}
       />,
@@ -176,7 +167,6 @@ describe("ThreadPromptContextBanner", () => {
         }}
         parentThreadSection={null}
         continuedInSection={null}
-        childThreadsSection={null}
         expandedSection={null}
         onToggleSection={noop}
       />,
@@ -184,115 +174,6 @@ describe("ThreadPromptContextBanner", () => {
 
     expect(markup).toContain(">Restoring...<");
     expect(markup).toContain("disabled");
-  });
-
-  it("summarizes child work without flashing the banner", () => {
-    const markup = renderToStaticMarkup(
-      <MemoryRouter>
-        <ThreadPromptContextBanner
-          archivedSection={null}
-          environmentGoneSection={null}
-          parentThreadSection={null}
-          continuedInSection={null}
-          childThreadsSection={{
-            items: [
-              {
-                id: "thr_child",
-                title: "Investigate failing checks",
-                href: "/threads/thr_child",
-                hasPendingInteraction: false,
-              },
-            ],
-          }}
-          expandedSection={null}
-          onToggleSection={noop}
-        />
-      </MemoryRouter>,
-    );
-
-    expect(markup).toContain('aria-label="Child threads"');
-    expect(markup).toContain(
-      "1 active child thread: Investigate failing checks",
-    );
-    expect(markup).toContain("Active child thread:");
-    expect(markup).toContain("Investigate failing checks");
-    expect(markup).toContain('data-icon="UserRound"');
-    expect(markup).toContain("animate-shine-icon");
-    expect(markup).not.toContain("animate-shine font-medium");
-  });
-
-  it("summarizes additional active child threads", () => {
-    const markup = renderToStaticMarkup(
-      <MemoryRouter>
-        <ThreadPromptContextBanner
-          archivedSection={null}
-          environmentGoneSection={null}
-          parentThreadSection={null}
-          continuedInSection={null}
-          childThreadsSection={{
-            items: [
-              {
-                id: "thr_primary",
-                title: "Investigate failing checks",
-                href: "/threads/thr_primary",
-                hasPendingInteraction: false,
-              },
-              {
-                id: "thr_other",
-                title: "Review the release notes",
-                href: "/threads/thr_other",
-                hasPendingInteraction: false,
-              },
-            ],
-          }}
-          expandedSection={null}
-          onToggleSection={noop}
-        />
-      </MemoryRouter>,
-    );
-
-    expect(markup).toContain(
-      "2 active child threads: Investigate failing checks",
-    );
-    expect(markup).toContain(">+1 more<");
-  });
-
-  it("lets combined child and context cards shrink inside the composer stack", () => {
-    render(
-      <MemoryRouter>
-        <ThreadPromptContextBanner
-          archivedSection={null}
-          environmentGoneSection={null}
-          parentThreadSection={{
-            parentThreadTitle: "Parent thread",
-            href: "/threads/thr_parent",
-            relationship: "parent",
-          }}
-          continuedInSection={null}
-          childThreadsSection={{
-            items: [
-              {
-                id: "thr_child",
-                title: "Host-owned SourceCode and Diff renderers",
-                href: "/threads/thr_child",
-                hasPendingInteraction: false,
-              },
-            ],
-          }}
-          expandedSection={null}
-          onToggleSection={noop}
-        />
-      </MemoryRouter>,
-    );
-
-    const childCard = screen.getByRole("region", { name: "Child threads" });
-
-    const contextCard = screen.getByRole("region", {
-      name: "Thread context before sending",
-    });
-
-    expect(childCard.parentElement).toBe(contextCard.parentElement);
-    expect(childCard.parentElement?.classList.contains("min-w-0")).toBe(true);
   });
 
   it("links a handoff back to the chat it continues", () => {
@@ -307,7 +188,6 @@ describe("ThreadPromptContextBanner", () => {
             relationship: "handoff",
           }}
           continuedInSection={null}
-          childThreadsSection={null}
           expandedSection={null}
           onToggleSection={noop}
         />
@@ -335,7 +215,6 @@ describe("ThreadPromptContextBanner", () => {
             href: "/projects/proj_1/threads/thr_target",
             otherCount: 2,
           }}
-          childThreadsSection={null}
           expandedSection={null}
           onToggleSection={noop}
         />
@@ -369,7 +248,6 @@ describe("ThreadPromptContextBanner", () => {
             href: "/projects/proj_1/threads/thr_target",
             otherCount: 0,
           }}
-          childThreadsSection={null}
           expandedSection={null}
           onToggleSection={noop}
         />
@@ -381,43 +259,5 @@ describe("ThreadPromptContextBanner", () => {
     ).toBeTruthy();
     expect(screen.getByRole("button", { name: "Unarchive" })).toBeTruthy();
     expect(screen.queryByText(/^\+/)).toBeNull();
-  });
-
-  it("counts a child waiting for a host as active banner work", () => {
-    expect(isThreadDisplayStatusBannerActive("waiting-for-host")).toBe(true);
-  });
-
-  it("labels a child blocked on approval instead of active work", () => {
-    const markup = renderToStaticMarkup(
-      <MemoryRouter>
-        <ThreadPromptContextBanner
-          archivedSection={null}
-          environmentGoneSection={null}
-          parentThreadSection={null}
-          continuedInSection={null}
-          childThreadsSection={{
-            items: [
-              {
-                id: "thr_blocked",
-                title: "Install workspace tools",
-                href: "/threads/thr_blocked",
-                hasPendingInteraction: true,
-              },
-            ],
-          }}
-          expandedSection={null}
-          onToggleSection={noop}
-        />
-      </MemoryRouter>,
-    );
-
-    expect(markup).toContain(
-      "1 child thread needs input: Install workspace tools",
-    );
-    expect(markup).toContain("Needs your input:");
-    expect(markup).toContain("Install workspace tools");
-    expect(markup).toContain('data-icon="CircleQuestion"');
-    expect(markup).not.toContain("Active child thread:");
-    expect(markup).not.toContain("animate-shine-icon");
   });
 });

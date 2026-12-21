@@ -189,6 +189,7 @@ vi.mock("@/components/promptbox/FollowUpPromptBox", async () => {
       sessionOptionsControl,
       showScrollToBottomButton,
       attention,
+      backgroundActivity,
       stack,
       queue = null,
       suppressPluginComposerCustomizations,
@@ -256,6 +257,7 @@ vi.mock("@/components/promptbox/FollowUpPromptBox", async () => {
       sessionOptionsControl?: ReactNode;
       showScrollToBottomButton?: boolean;
       attention: ReactNode;
+      backgroundActivity?: ReactNode;
       stack: ReactNode;
       queue?: ReactNode;
       suppressPluginComposerCustomizations?: boolean;
@@ -288,7 +290,7 @@ vi.mock("@/components/promptbox/FollowUpPromptBox", async () => {
           )}
           {pendingInteraction}
         </div>
-        <div data-testid="composer-boundary" />
+        <div data-testid="composer-boundary">{backgroundActivity}</div>
         <div data-testid="composer-hidden">
           {composer === null || pendingInteraction ? "true" : "false"}
         </div>
@@ -562,14 +564,6 @@ vi.mock(
     ),
   }),
 );
-
-vi.mock("@/components/promptbox/banner/ThreadBackgroundCommandsCard", () => ({
-  ThreadBackgroundCommandsCard: () => null,
-}));
-
-vi.mock("@/components/promptbox/banner/ThreadPromptContextBanner", () => ({
-  ThreadPromptContextBanner: () => null,
-}));
 
 vi.mock("@/components/promptbox/banner/ThreadPromptModeCard", () => ({
   ThreadPromptModeCard: ({
@@ -929,6 +923,7 @@ interface RenderPromptAreaOptions {
   activeWorkflows?: TimelineWorkflowWorkRow[];
   modelFallback?: ThreadTimelineModelFallback | null;
   pendingInteractions?: readonly PendingInteraction[];
+  childThreads?: ComponentProps<typeof ThreadDetailPromptArea>["childThreads"];
   childPendingInteractions?: readonly ChildThreadPendingAttention[];
   environmentGoneStatus?: ComponentProps<
     typeof ThreadDetailPromptArea
@@ -948,6 +943,7 @@ function buildPromptAreaElement({
   activeWorkflows = [],
   modelFallback = null,
   pendingInteractions = [],
+  childThreads = [],
   childPendingInteractions = [],
   environmentGoneStatus = null,
   queuedMessageCount = 0,
@@ -965,7 +961,7 @@ function buildPromptAreaElement({
         activePromptMode={activePromptMode}
         activeWorkflows={activeWorkflows}
         childPendingInteractions={childPendingInteractions}
-        childThreadsSection={null}
+        childThreads={childThreads}
         composerFocusRequestNonce={0}
         canRestoreEnvironment={false}
         environmentGoneStatus={environmentGoneStatus}
@@ -2717,6 +2713,64 @@ describe("ThreadDetailPromptArea", () => {
     expect(
       screen.queryByRole("button", { name: "Collapse 2 workflows" }),
     ).toBeNull();
+  });
+
+  it("routes live children to the composer and leaves no child card in the stack", () => {
+    const childThreads = [
+      {
+        id: "thr_child",
+        title: "Check changes",
+        href: "/threads/thr_child",
+        hasPendingInteraction: false,
+        displayStatus: "active",
+      },
+    ] as const;
+
+    const { rerender } = renderWithProviders(
+      buildPromptAreaElement({ childThreads }),
+      { queryClient: testQueryClient, router: true },
+    );
+
+    const editor = screen.getByTestId("composer-boundary");
+    expect(
+      within(editor).getByRole("button", {
+        name: /Running 1 child thread.*Check changes/,
+      }),
+    ).toBeTruthy();
+    expect(screen.getByTestId("prompt-stack").textContent).not.toContain(
+      "Check changes",
+    );
+    rerender(
+      buildPromptAreaElement({
+        childThreads,
+        working: {
+          kind: "detail",
+          label: "Running pnpm test",
+          detail: "Running pnpm test --filter app",
+          startedAt: null,
+        },
+      }),
+    );
+
+    const toggle = within(editor).getByRole("button", {
+      name: /Running pnpm test.*1 child thread/,
+    });
+
+    fireEvent.click(toggle);
+    expect(
+      within(editor).getByText("Running pnpm test --filter app"),
+    ).toBeTruthy();
+    expect(
+      within(editor).getByRole("link", { name: "Check changes" }),
+    ).toBeTruthy();
+    rerender(
+      buildPromptAreaElement({
+        childThreads,
+        environmentGoneStatus: "destroyed",
+      }),
+    );
+    expect(screen.queryByText("Check changes")).toBeNull();
+    expect(screen.getByText("Environment unavailable")).toBeTruthy();
   });
 
   it("shows a child permission prompt on the parent composer", () => {

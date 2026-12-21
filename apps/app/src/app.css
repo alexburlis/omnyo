@@ -1190,6 +1190,26 @@ html[data-window-vibrancy]
   box-shadow: none;
 }
 
+[data-composer-banner-band-content] > .composer-background-activity {
+  border-width: 0 0 1px;
+  border-radius: 0;
+  background: transparent;
+
+  &:first-child {
+    border-radius: var(--composer-leading-radius) var(--composer-leading-radius)
+      0 0;
+  }
+
+  > button {
+    background: transparent;
+    box-shadow: none;
+
+    &:hover {
+      background: var(--state-hover);
+    }
+  }
+}
+
 [data-composer-banner-band-content] > [data-needs-you-layout="attached"] {
   border: 1px solid color-mix(in oklab, var(--attention) 30%, transparent);
   border-bottom: 0;
