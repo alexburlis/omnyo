@@ -30,6 +30,13 @@ const PROJECT: PluginEnvironmentProviderCreateContext["project"] = {
 
 const CHECKOUT_PATH = "/checkouts/omnyo";
 
+const verifiedCheckout = {
+  path: CHECKOUT_PATH,
+  branch: "main",
+  directoryIdentity: "1:123",
+  head: "a".repeat(40),
+};
+
 function environmentAt(path: string): Environment {
   return {
     id: "env_1",
@@ -106,6 +113,20 @@ async function validateWith(args: {
 }
 
 describe("checkout provider validate", () => {
+  it.each([
+    { path: "/checkouts/old" },
+    { branch: { kind: "new", baseBranch: "main" } },
+    { branch: { kind: "existing", name: "release" } },
+  ])("rejects a conflicting checkout recovery input %j", async (inputs) => {
+    const decision = await validateWith({
+      environments: [],
+      threads: [],
+      inputs: { ...inputs, verifiedCheckout },
+    });
+
+    expect(decision.action).toBe("refuse");
+  });
+
   it("registers as Project checkout", async () => {
     const { api, harness } = createFakePluginHost({
       pluginId: "environment-project-checkout",
@@ -298,6 +319,73 @@ describe("checkout provider validate", () => {
     expect(decision.action).toBe("refuse");
   });
 });
+
+it.each(["changed-source", "wrong-attach", "verified"] as const)(
+  "checks the confirmed checkout before and after create for %s",
+  async (scenario) => {
+    const attach = vi.fn(() => ({
+      status: "attached",
+      path: scenario === "wrong-attach" ? "/checkouts/old" : CHECKOUT_PATH,
+      branchName: "main",
+      mergeBaseBranch: null,
+    }));
+
+    const { api, harness } = createFakePluginHost({
+      pluginId: "environment-project-checkout",
+      experimental_callHostRpc: attach,
+    });
+
+    try {
+      await plugin(api);
+
+      const provider = harness.registrations.environmentProviders.get(
+        PROJECT_CHECKOUT_ENVIRONMENT_PROVIDER_ID,
+      );
+
+      if (!provider) throw new Error("Missing provider");
+
+      const result = await provider.create({
+        project: PROJECT,
+        host: HOST,
+        projectCheckout: {
+          path:
+            scenario === "changed-source" ? "/checkouts/other" : CHECKOUT_PATH,
+          experimental_ownsPath: false,
+        },
+        gitRemote: null,
+        inputs: {
+          verifiedCheckout,
+          branch: { kind: "existing", name: "main" },
+        },
+        thread: makeThreadResponse(),
+        suggestedBranchName: "fixture/branch",
+        attempt: 1,
+        pathKey: "fixture",
+        experimental_claimPath: async () => true,
+        report: { step() {}, log() {} },
+        signal: new AbortController().signal,
+      });
+
+      expect(result.status).toBe(
+        scenario === "verified" ? "created" : "failed",
+      );
+
+      if (scenario === "changed-source") expect(attach).not.toHaveBeenCalled();
+      else
+        expect(attach).toHaveBeenCalledWith(
+          expect.objectContaining({
+            input: expect.objectContaining({
+              path: CHECKOUT_PATH,
+              branch: null,
+              verifiedCheckout,
+            }),
+          }),
+        );
+    } finally {
+      await harness.lifecycle.dispose();
+    }
+  },
+);
 
 it.each([false, true])(
   "reports source ownership %s to core's hook policy",
@@ -584,6 +672,16 @@ describe("restoring a destroyed checkout environment", () => {
       await harness.lifecycle.dispose();
     }
   }
+
+  it("never restores the old override over a confirmed checkout", async () => {
+    const { attachCalls, result } = await restoreWith({
+      inputs: { path: "/checkouts/old", verifiedCheckout },
+      branchName: "main",
+    });
+
+    expect(result.status).toBe("failed");
+    expect(attachCalls).toHaveLength(0);
+  });
 
   it("switches back to the thread's own branch instead of recreating it from its base", async () => {
     const { attachCalls, result } = await restoreWith({

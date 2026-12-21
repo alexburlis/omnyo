@@ -1,6 +1,25 @@
-import { eq } from "drizzle-orm";
-import { createTerminalSession, hosts } from "@omnyo/db";
+import { bindAgentAutomations } from "../../src/services/plugins/active-agent-automation.js";
 import {
+  buildTurnHeaderEvents,
+  timelineRequestId,
+} from "../helpers/timeline-scenario.js";
+import {
+  LOCAL_AUTH_COOKIE_NAME,
+  deriveLocalSessionCookieValue,
+} from "@omnyo/config/local-auth";
+import { machineAccessStateSchema } from "@omnyo/server-contract";
+import { eq } from "drizzle-orm";
+import {
+  createTerminalSession,
+  hosts,
+  insertEvents,
+  noopNotifier,
+  threads,
+  archiveThread,
+  unarchiveThread,
+} from "@omnyo/db";
+import {
+  MACHINE_ACCESS_REQUEST_HEADER,
   INBOX_CALLER_AUTOMATION_HEADER,
   INBOX_CALLER_THREAD_HEADER,
 } from "@omnyo/domain";
@@ -10,7 +29,7 @@ import type {
   HostDaemonOnlineRpcResult,
 } from "@omnyo/host-daemon-contract";
 import { TUNNEL_PROOF_HEADER } from "@omnyo/tunnel-client";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { registerPreview } from "../../src/services/previews/managed-previews.js";
 import {
   registerHostRpcResponder,
@@ -898,5 +917,404 @@ describe("caller host scoping (cross-host lateral movement defense)", () => {
         });
       },
     );
+  });
+});
+
+function ownerAccess(harness: TestAppHarness) {
+  const headers = {
+    cookie:
+      LOCAL_AUTH_COOKIE_NAME +
+      "=" +
+      deriveLocalSessionCookieValue(harness.localAuthToken),
+    origin: "http://localhost",
+  };
+
+  const route = "/api/v1/machine-access";
+
+  async function state() {
+    const response = await harness.app.request(route, { headers });
+    expect(response.status).toBe(200);
+
+    return machineAccessStateSchema.parse(await readJson(response));
+  }
+
+  async function requestId() {
+    await vi.waitFor(async () =>
+      expect((await state()).requests.length).toBe(1),
+    );
+
+    return (await state()).requests[0]!.id;
+  }
+
+  const submit = (action: string, data: unknown) =>
+    harness.app.request(...jsonPost(route + "/" + action, data, headers));
+
+  return { state, requestId, submit, headers, route };
+}
+
+describe("machine access decisions", () => {
+  it("holds the original command, consumes an owner decision once and retains only that terminal", async () => {
+    await withTestHarness(async (harness) => {
+      const { command, headers, siblingHeaders, socket, target } =
+        setupCommandGrant(harness);
+
+      harness.deps.config.crossHostTerminalGrants = [];
+      const owner = ownerAccess(harness);
+
+      const creating = harness.app.request(
+        ...jsonPost("/api/v1/terminals", command, {
+          ...headers,
+          [MACHINE_ACCESS_REQUEST_HEADER]: "1",
+        }),
+      );
+
+      const id = await owner.requestId();
+      const request = (await owner.state()).requests[0]!;
+      expect(request.detail).toContain(command.target.cwd);
+      expect(request.capability).toEqual("command");
+      expect(readDaemonOperationMessages(socket)).toEqual([]);
+      const payload = { id, decision: "once" };
+
+      for (const caller of [
+        headers,
+        {},
+        { ...owner.headers, ...headers },
+        { ...owner.headers, origin: "https://other.invalid" },
+      ]) {
+        expect(
+          (
+            await harness.app.request(
+              ...jsonPost(owner.route + "/decide", payload, caller),
+            )
+          ).status,
+        ).toBe(403);
+      }
+
+      expect(
+        (await owner.submit("decide", { id, decision: "automation" })).status,
+      ).toBe(409);
+      expect((await owner.submit("decide", payload)).status).toBe(200);
+      expect((await owner.submit("decide", payload)).status).toBe(409);
+      const open = await waitForDaemonMessage(socket);
+
+      if (open.type !== "terminal.open") throw new Error(open.type);
+      expect(open.start).toEqual(command.start);
+      acknowledgeTerminalOpen(
+        { ...target, socket, harness },
+        open,
+        command.target.cwd,
+      );
+      expect((await creating).status).toBe(201);
+      const url = "/api/v1/terminals/" + open.terminalId;
+      expect((await harness.app.request(url, { headers })).status).toBe(200);
+      expect(
+        (await harness.app.request(url, { headers: siblingHeaders })).status,
+      ).toBe(403);
+      expect(
+        (await harness.app.request(...jsonPost(url + "/restart", {}, headers)))
+          .status,
+      ).toBe(403);
+      expect(
+        (
+          await harness.app.request(
+            ...jsonPost("/api/v1/terminals", command, headers),
+          )
+        ).status,
+      ).toBe(403);
+      expect((await owner.state()).grants).toEqual([]);
+      expect((await owner.state()).audit.map((e) => e.decision)).toEqual([
+        "once",
+      ]);
+      expect(
+        readDaemonOperationMessages(socket).filter(
+          (m) => m.type === "terminal.open",
+        ),
+      ).toHaveLength(1);
+    });
+  });
+  it.each(["chat", "project"] as const)(
+    "limits %s reads to the selected host, scope and capability until revocation",
+    async (scope) => {
+      await withTestHarness(async (harness) => {
+        const { hostA, hostB, commandsB } = setupTwoHosts(harness);
+
+        const sibling = seedThread(harness.deps, {
+          projectId: hostA.project.id,
+          environmentId: hostA.environment.id,
+        });
+
+        const owner = ownerAccess(harness);
+        const headers = { [INBOX_CALLER_THREAD_HEADER]: hostA.thread.id };
+
+        const read = (caller: Record<string, string>) =>
+          harness.app.request(
+            ...jsonPost(
+              "/api/v1/files/read",
+              { hostId: hostB.host.id, path: "/notes/secret.txt" },
+              caller,
+            ),
+          );
+
+        const waiting = read({
+          ...headers,
+          [MACHINE_ACCESS_REQUEST_HEADER]: "1",
+        });
+
+        const id = await owner.requestId();
+        expect(commandsB).toHaveLength(0);
+        expect(
+          (await owner.submit("decide", { id, decision: scope })).status,
+        ).toBe(200);
+        expect((await waiting).status).toBe(200);
+        expect((await read(headers)).status).toBe(200);
+        expect(
+          (await read({ [INBOX_CALLER_THREAD_HEADER]: sibling.id })).status,
+        ).toBe(scope === "chat" ? 403 : 200);
+        expect(
+          (
+            await read({
+              ...headers,
+              [INBOX_CALLER_AUTOMATION_HEADER]: "not-a-run",
+            })
+          ).status,
+        ).toBe(403);
+        expect(
+          (
+            await harness.app.request(
+              ...jsonPost(
+                "/api/v1/files/write",
+                {
+                  hostId: hostB.host.id,
+                  path: "/notes/unapproved",
+                  content: "no",
+                },
+                headers,
+              ),
+            )
+          ).status,
+        ).toBe(403);
+        const state = await owner.state();
+        expect(state.grants).toHaveLength(1);
+        expect(JSON.stringify(state.audit)).not.toContain("secret.txt");
+        expect(
+          (await owner.submit("revoke", { id: state.grants[0]!.id })).status,
+        ).toBe(200);
+        expect((await read(headers)).status).toBe(403);
+        expect((await owner.state()).grants).toHaveLength(0);
+        expect(commandsB).toHaveLength(scope === "chat" ? 2 : 3);
+      });
+    },
+  );
+  it("does not execute after denial, cancellation or loss of destination eligibility", async () => {
+    await withTestHarness(async (harness) => {
+      const { hostA, hostB, commandsB } = setupTwoHosts(harness);
+      const owner = ownerAccess(harness);
+
+      for (const scenario of ["deny", "cancel", "disabled"]) {
+        const abort = new AbortController();
+
+        const [path, init] = jsonPost(
+          "/api/v1/files/read",
+          { hostId: hostB.host.id, path: "/notes/secret.txt" },
+          {
+            [INBOX_CALLER_THREAD_HEADER]: hostA.thread.id,
+            [MACHINE_ACCESS_REQUEST_HEADER]: "1",
+          },
+        );
+
+        const waiting = harness.app.request(path, {
+          ...init,
+          signal: abort.signal,
+        });
+
+        const id = await owner.requestId();
+
+        if (scenario === "cancel") abort.abort();
+
+        if (scenario === "disabled")
+          harness.db
+            .update(hosts)
+            .set({ executionEnabled: 0 })
+            .where(eq(hosts.id, hostB.host.id))
+            .run();
+
+        const response = await owner.submit("decide", {
+          id,
+          decision: scenario === "deny" ? "deny" : "chat",
+        });
+
+        expect(response.status).toBe(scenario === "deny" ? 200 : 409);
+        expect((await waiting).status).toBe(
+          scenario === "disabled" ? 409 : 403,
+        );
+      }
+
+      expect(commandsB).toHaveLength(0);
+      expect((await owner.state()).grants).toEqual([]);
+    });
+  });
+});
+
+it("keeps an unattended run separate from a grant to its chat and rechecks the configured job before execution", async () => {
+  await withTestHarness(async (harness) => {
+    const { hostA, hostB, commandsB } = setupTwoHosts(harness);
+    const threadId = hostA.thread.id;
+    const owner = ownerAccess(harness);
+    const path = "/api/v1/files/read";
+
+    const read = () =>
+      harness.app.request(
+        ...jsonPost(
+          path,
+          { hostId: hostB.host.id, path: "/notes/secret.txt" },
+          {
+            [INBOX_CALLER_THREAD_HEADER]: threadId,
+            [MACHINE_ACCESS_REQUEST_HEADER]: "1",
+          },
+        ),
+      );
+
+    const first = read();
+    expect(
+      (
+        await owner.submit("decide", {
+          id: await owner.requestId(),
+          decision: "project",
+        })
+      ).status,
+    ).toBe(200);
+    expect((await first).status).toBe(200);
+    harness.db
+      .update(threads)
+      .set({ status: "active" })
+      .where(eq(threads.id, threadId))
+      .run();
+
+    const definition = {
+      projectId: hostA.project.id,
+      automationId: "automation",
+      name: "Inventory",
+      fingerprint: "saved",
+    };
+
+    const run = {
+      ...definition,
+      requestId: timelineRequestId(1),
+      runId: "nightly",
+    };
+
+    const unbind = bindAgentAutomations(harness.db, () => ({
+      active: (id) => (id === threadId ? run : null),
+      list: () => [
+        { ...definition, source: { type: "thread" as const, threadId } },
+      ],
+    }));
+
+    const events = buildTurnHeaderEvents({ turn: 1, turnId: "turn" });
+    insertEvents(
+      harness.db,
+      noopNotifier,
+      events.map((event, index) => ({
+        ...event,
+        threadId,
+        sequence: index + 1,
+      })),
+    );
+    const missing = await read();
+    expect(missing.status).toBe(403);
+    expect(await readJson(missing)).toMatchObject({
+      code: "machine_access_required",
+    });
+    const state = await owner.state();
+    expect(state.requests[0]?.automationId).toBe(definition.automationId);
+    expect(state.automations[0]?.fingerprint).toBe("saved");
+
+    const approval = {
+      automationId: definition.automationId,
+      sourceHostId: hostA.host.id,
+      targetHostId: hostB.host.id,
+      capability: "read",
+      fingerprint: "saved",
+    };
+
+    expect(
+      (await owner.submit("authorize", { ...approval, fingerprint: "stale" }))
+        .status,
+    ).toBe(409);
+    expect((await owner.submit("authorize", approval)).status).toBe(200);
+    expect((await owner.state()).requests).toEqual([]);
+    expect((await read()).status).toBe(200);
+    definition.fingerprint = run.fingerprint = "changed";
+    expect((await read()).status).toBe(403);
+    expect(commandsB).toHaveLength(2);
+    expect((await owner.state()).grants.map((g) => g.scope)).toEqual([
+      "project",
+    ]);
+    await owner.submit("decide", {
+      id: await owner.requestId(),
+      decision: "deny",
+    });
+    unbind();
+  });
+});
+
+it("retires saved chat access at archive even if the chat is reopened", async () => {
+  await withTestHarness(async (harness) => {
+    const { hostA, hostB } = setupTwoHosts(harness);
+    const owner = ownerAccess(harness);
+    const headers = { [INBOX_CALLER_THREAD_HEADER]: hostA.thread.id };
+    const payload = { hostId: hostB.host.id, path: "/notes/secret.txt" };
+
+    const read = harness.app.request(
+      ...jsonPost("/api/v1/files/read", payload, {
+        ...headers,
+        [MACHINE_ACCESS_REQUEST_HEADER]: "1",
+      }),
+    );
+
+    expect(
+      (
+        await owner.submit("decide", {
+          id: await owner.requestId(),
+          decision: "chat",
+        })
+      ).status,
+    ).toBe(200);
+    expect((await read).status).toBe(200);
+    archiveThread(harness.db, noopNotifier, hostA.thread.id);
+    unarchiveThread(harness.db, noopNotifier, hostA.thread.id);
+    expect((await owner.state()).grants).toEqual([]);
+    expect(
+      (
+        await harness.app.request(
+          ...jsonPost("/api/v1/files/read", payload, headers),
+        )
+      ).status,
+    ).toBe(403);
+  });
+});
+
+it("prevents a chat pinned to one machine from inspecting or adopting on another", async () => {
+  await withTestHarness(async (harness) => {
+    const { hostA, hostB, commandsB } = setupTwoHosts(harness);
+    const selector = { hostId: hostB.host.id, targetPath: "/tmp/selected" };
+    const root = "/api/v1/projects/" + hostA.project.id + "/sources/";
+    const headers = { [INBOX_CALLER_THREAD_HEADER]: hostA.thread.id };
+
+    for (const [route, body] of [
+      ["inspect-checkout", selector],
+      ["adopt-checkout", { ...selector, decisionId: "no-choice" }],
+    ] as const) {
+      const response = await harness.app.request(
+        ...jsonPost(root + route, body, headers),
+      );
+
+      expect(response.status).toBe(403);
+      expect(await readJson(response)).toMatchObject({
+        code: "cross_host_access_forbidden",
+      });
+    }
+
+    expect(commandsB).toEqual([]);
   });
 });

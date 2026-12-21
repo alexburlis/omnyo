@@ -1,3 +1,9 @@
+import {
+  assertCheckoutEnvironment,
+  checkoutDispatchBlocker,
+  staleCheckout,
+  verifyStartupCheckout,
+} from "./checkout-recovery.js";
 import { purgeHistoryCacheThread } from "./history-cache-writer.js";
 import { isPrivateBotThread } from "@omnyo/db";
 import { listOpenFailures, updateFailure } from "../inbox/store.js";
@@ -2084,6 +2090,9 @@ function dispatchThreadStartFromRequest(
 
       const isProvisionHandoff = activeProvisionContext !== null;
 
+      if (args.sourceThreadStatus === "starting" && !isProvisionHandoff)
+        return { completedProvisionSequence: null, disposition: "blocked" };
+
       if (
         !currentThread ||
         currentThread.deletedAt !== null ||
@@ -2104,6 +2113,14 @@ function dispatchThreadStartFromRequest(
       }
 
       if (activeProvisionContext !== null) {
+        if (
+          activeProvisionContext.request.checkout &&
+          (activeProvisionContext.request.clientRequestId !==
+            args.command.requestId ||
+            currentThread.environmentId !== args.command.environmentId ||
+            checkoutDispatchBlocker(tx, args.threadId, activeProvisionContext))
+        )
+          throw staleCheckout();
         tx.update(threads)
           .set({
             startupContext: sql`json_set(${threads.startupContext}, '$.kind', 'dispatched')`,
@@ -2186,6 +2203,33 @@ async function requestThreadStartOnce(
   await ensureHostSessionReadyForWork(deps, {
     hostId: args.environment.hostId,
   });
+
+  if (args.thread.status === "starting") {
+    const startup = getThreadProvisionContext(deps.db, args.thread.id);
+    const checkout = startup?.request.checkout;
+
+    if (startup && checkout) {
+      const environment = getEnvironment(deps.db, command.environmentId);
+
+      if (
+        !environment ||
+        environment.status !== "ready" ||
+        environment.id !== args.environment.id ||
+        environment.path !== command.workspaceContext.workspacePath ||
+        startup.request.clientRequestId !== args.requestId ||
+        checkout.placement.kind !== "verified"
+      )
+        throw staleCheckout();
+      assertCheckoutEnvironment(checkout, environment);
+      await verifyStartupCheckout(deps, args.thread, startup, checkout);
+
+      if (
+        getThreadProvisionContext(deps.db, args.thread.id)?.state
+          .provisioningId !== startup.state.provisioningId
+      )
+        return;
+    }
+  }
 
   const result = dispatchThreadStartFromRequest(deps, {
     command,

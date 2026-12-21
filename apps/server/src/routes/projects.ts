@@ -99,6 +99,8 @@ import { callHostRetryableOnlineRpc } from "../services/hosts/online-rpc.js";
 import {
   assertPathMatchesHostPlatform,
   ensureProjectSourceOnHost,
+  inspectProjectCheckout,
+  adoptProjectCheckout,
   registerProjectSourceOnHost,
   projectSourceHostConflict,
 } from "../services/projects/project-source-setup.js";
@@ -792,6 +794,30 @@ export function registerProjectRoutes(app: Hono, deps: AppDeps): void {
     return context.json({ ok: true });
   });
 
+  post(routes.inspectCheckout, async (context, payload) => {
+    const ownerUserId = getRequestPrincipal(context).userId;
+    const projectId = context.req.param("id");
+    assertHostAllowedForCaller(context, payload.hostId, "inspect a checkout");
+
+    return context.json(
+      await inspectProjectCheckout(deps, {
+        ...payload,
+        projectId,
+        ownerUserId,
+      }),
+    );
+  });
+  post(routes.adoptCheckout, async (context, payload) => {
+    const ownerUserId = getRequestPrincipal(context).userId;
+    const projectId = context.req.param("id");
+    assertHostAllowedForCaller(context, payload.hostId, "use a checkout");
+
+    return context.json(
+      await adoptProjectCheckout(deps, { ...payload, projectId, ownerUserId }),
+      201,
+    );
+  });
+
   post(routes.createSource, async (context, payload) => {
     const ownerUserId = getRequestPrincipal(context).userId;
     const projectId = context.req.param("id");
@@ -810,6 +836,13 @@ export function registerProjectRoutes(app: Hono, deps: AppDeps): void {
       throw projectSourceHostConflict();
     }
 
+    if (payload.type === "local_path" && project.gitRemoteUrl !== null)
+      throw new ApiError(
+        409,
+        "checkout_requires_choice",
+        "Check this Git folder and confirm that you want to use it.",
+      );
+
     const requestedPath =
       payload.type === "clone" ? payload.targetPath : payload.path;
 
@@ -824,6 +857,7 @@ export function registerProjectRoutes(app: Hono, deps: AppDeps): void {
       payload.type === "clone"
         ? await ensureProjectSourceOnHost(deps, {
             mode: "explicit",
+            decisionId: payload.decisionId,
             ownerUserId,
             projectId,
             projectName: project.name,
@@ -865,6 +899,18 @@ export function registerProjectRoutes(app: Hono, deps: AppDeps): void {
       assertUsableHostId(deps, { hostId: existing.hostId, ownerUserId });
 
       if (payload.path) {
+        assertHostAllowedForCaller(
+          context,
+          existing.hostId,
+          "change a checkout",
+        );
+
+        if (project.gitRemoteUrl !== null && payload.path !== existing.path)
+          throw new ApiError(
+            409,
+            "checkout_requires_choice",
+            "Remove the old registration in Checkouts before confirming another folder.",
+          );
         assertPathMatchesHostPlatform(deps, {
           hostId: existing.hostId,
           path: payload.path,

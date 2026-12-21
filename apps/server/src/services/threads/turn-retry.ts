@@ -2,6 +2,7 @@ import {
   hasQueuedRetryOfTurnRequest,
   getQueuedThreadContinuation,
 } from "@omnyo/db";
+import { hiddenRetryInput } from "./thread-startup-store.js";
 import { permissionModeSchema } from "@omnyo/domain";
 import type {
   ClientTurnRequestId,
@@ -133,21 +134,7 @@ export function failedTurnRetryInput(
     };
   }
 
-  const agentOnly = (block: PromptInput): PromptInput => ({
-    ...block,
-    visibility: "agent-only",
-  });
-
-  const groups = args.failed.request.inputGroups;
-
-  const prompt: FailedTurnRetryPrompt = {
-    input: args.failed.request.input.map(agentOnly),
-  };
-
-  if (groups !== undefined)
-    prompt.inputGroups = groups.map((group) => group.map(agentOnly));
-
-  return prompt;
+  return hiddenRetryInput(args.failed.request);
 }
 
 export function failedTurnRetryExecution(

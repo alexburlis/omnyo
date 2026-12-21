@@ -27,6 +27,7 @@ import { verifiedBotOwner } from "./bot-profile.js";
 import { handoffCommand, handoffView } from "./bot-handoff-contract.js";
 import type { BotsReader } from "./bots.js";
 import type { AutomationService } from "./service.js";
+import type { ScriptMachines } from "./script-machine.js";
 
 export const handoffRpcContract = defineRpcContract({
   bot_handoff: { input: handoffCommand, output: handoffView },
@@ -91,6 +92,7 @@ export function createRpcHandlers(
   service: AutomationService,
   bots: BotsReader,
   runs?: PluginApi["experimental_botRuns"],
+  machines?: ScriptMachines,
 ) {
   return {
     automations_overview() {
@@ -104,8 +106,21 @@ export function createRpcHandlers(
     ) {
       return service.threadSchedules(input);
     },
-    automations_get(input: z.output<typeof projectAutomationInputSchema>) {
-      return service.get(input);
+    async automations_get(
+      input: z.output<typeof projectAutomationInputSchema>,
+      ctx?: ExperimentalPluginRpcHandlerContext,
+    ) {
+      const detail = await service.get(input);
+
+      if (
+        !machines ||
+        ctx?.experimental_caller.kind !== "client" ||
+        ctx.callerSurface !== "app" ||
+        ctx.experimental_callerUser?.role !== "owner"
+      )
+        return detail;
+
+      return machines.review(detail, ctx);
     },
     automations_create(input: z.output<typeof createAutomationInputSchema>) {
       return service.create(input);

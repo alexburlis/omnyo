@@ -45,21 +45,22 @@ export function NotificationDeviceSettingsView({
         ? {
             tone: "error",
             label: "Blocked",
-            detail:
-              "Notifications are blocked. Allow them in your browser or system notification settings, then return here.",
+            detail: enabled
+              ? "System notifications are blocked. In-app alerts still work."
+              : "System notifications are blocked.",
           }
         : permission === "granted"
           ? {
               tone: "success",
               label: "Allowed",
               detail:
-                "Notifications allowed. Your system notification settings also apply.",
+                "Alerts appear in Omnyo while you use it and on your device when you switch away.",
             }
           : {
               tone: "pending",
               label: "Not allowed yet",
               detail:
-                "Allow notifications on this device to hear when a chat finishes or needs you.",
+                "Allow system notifications to get alerts when you switch away.",
             };
 
   const deviceLabel =
@@ -143,9 +144,9 @@ export function NotificationDeviceSettingsView({
         </p>
       ) : null}
       <p className="text-xs text-subtle-foreground">
-        Notification switches on this page apply to the whole Omnyo server. Each
-        browser and desktop app also asks for its own permission. Clicking a
-        notification opens its chat.
+        Notification switches on this page apply to the whole Omnyo server. To
+        get alerts while away, allow system notifications in each browser or
+        desktop app.
       </p>
     </div>
   );

@@ -43,6 +43,8 @@ import {
   importNativeThreadRequestSchema,
   nativeSessionClaimsQuerySchema,
   threadContinueQuerySchema,
+  threadCheckoutRecoveryRequestSchema,
+  type ThreadCheckoutRecoveryResponse,
   type ImportNativeThreadAlreadyClaimedResponse,
   type ImportNativeThreadImportedResponse,
   type NativeSessionClaimsResponse,
@@ -347,6 +349,11 @@ export const threadsRoutes = {
     "/threads/:id/retry",
     jsonRequest(retryTurnRequestSchema),
     jsonResponse<RetryTurnResponse>(),
+  ),
+  recoverCheckout: postRoute(
+    "/threads/:id/recover-checkout",
+    jsonRequest(threadCheckoutRecoveryRequestSchema),
+    jsonResponse<ThreadCheckoutRecoveryResponse>(),
   ),
   continuationState: getRoute(
     "/threads/:id/continue",

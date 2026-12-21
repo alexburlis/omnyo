@@ -27,7 +27,10 @@ import type { Hono } from "hono";
 import { type ThreadQueuedMessage } from "@omnyo/domain";
 import type { AppDeps } from "../../types.js";
 import { ApiError } from "../../errors.js";
-import { getRequestPrincipal } from "../../request-context.js";
+import {
+  assertHostAllowedForCaller,
+  getRequestPrincipal,
+} from "../../request-context.js";
 import { audienceForThread, audienceForUser } from "../../ws/audience.js";
 import { acknowledgeOwnerMessageNow, requestInboxActor } from "../inbox.js";
 import { createHash } from "node:crypto";
@@ -54,6 +57,7 @@ import {
   continueAllThreads,
   continueThread,
   getThreadContinueState,
+  recoverThreadCheckout,
   listThreadContinuations,
 } from "../../services/threads/thread-continue.js";
 import {
@@ -299,6 +303,27 @@ export function registerThreadActionRoutes(app: Hono, deps: AppDeps): void {
       listThreadContinuations(deps, getRequestPrincipal(context).userId),
     ),
   );
+  post(routes.recoverCheckout, async (context, request) => {
+    const thread = requirePublicThread(
+      deps.db,
+      context.req.param("id"),
+      getRequestPrincipal(context).userId,
+    );
+
+    const hostId = threadTargetHostId(deps, thread);
+
+    if (hostId)
+      assertHostAllowedForCaller(context, hostId, "recover a checkout");
+
+    return context.json(
+      await recoverThreadCheckout(
+        deps,
+        thread,
+        request,
+        requestInboxActor(context),
+      ),
+    );
+  });
   post(routes.continue, async (context, query) => {
     requirePublicThread(
       deps.db,

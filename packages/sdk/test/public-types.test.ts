@@ -397,7 +397,12 @@ type ExpectedProjectsKey =
   | "sources"
   | "update";
 
-type ExpectedProjectSourcesKey = "add" | "delete" | "update";
+type ExpectedProjectSourcesKey =
+  | "add"
+  | "adoptCheckout"
+  | "delete"
+  | "inspectCheckout"
+  | "update";
 
 type ExpectedProjectAttachmentsKey =
   | "copy"
@@ -473,6 +478,7 @@ type ExpectedThreadsKey =
   | "experimental_nativeSessionClaims"
   | "experimental_continue"
   | "experimental_continueAll"
+  | "experimental_recoverCheckout"
   | "experimental_continuationState"
   | "experimental_continuations"
   | "experimental_listStartMachines"

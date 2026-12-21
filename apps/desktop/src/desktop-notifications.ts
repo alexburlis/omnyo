@@ -71,7 +71,7 @@ interface NativeNotification {
 
 interface DesktopNotificationOptions {
   isSupported(): boolean;
-  isViewingThread?(threadId: string): boolean;
+  foregroundWindowId(): number | null;
   createNotification(message: NotificationMessage): NativeNotification;
   openThread(threadId: string | null): void;
   removeThreadNotifications(threadId: string): void;
@@ -84,17 +84,6 @@ export function macNotificationAudio(sound: string | null | undefined) {
   return sound === undefined ? {} : { sound };
 }
 
-export function isThreadUrl(url: string, threadId: string): boolean {
-  const page = URL.parse(url);
-
-  return (
-    page !== null &&
-    page.pathname
-      .replace(/\/$/u, "")
-      .endsWith("/threads/" + encodeURIComponent(threadId))
-  );
-}
-
 export function desktopNotificationGroupId(threadId: string): string {
   return `omnyo-thread:${threadId}`;
 }
@@ -102,11 +91,40 @@ export function desktopNotificationGroupId(threadId: string): string {
 export function createDesktopNotificationDelivery(
   args: DesktopNotificationOptions,
 ) {
+  const recent = new Map<string, "foreground" | "native">();
   const accepted = new Set<string>();
   const pending = new Map<string, Promise<boolean>>();
   const active = new Map<NativeNotification, () => void>();
   const shownByThread = new Map<string, Set<NativeNotification>>();
   let stopped = false;
+
+  function remember(id: string, owner: "foreground" | "native"): void {
+    recent.set(id, owner);
+
+    if (recent.size > 100) recent.delete(recent.keys().next().value!);
+  }
+
+  function presentation(
+    windowId: number,
+    id?: string,
+  ): "foreground" | "background" | "skip" {
+    if (stopped) return "skip";
+    const focused = args.foregroundWindowId();
+
+    if (
+      id !== undefined &&
+      (pending.has(id) || accepted.has(id) || recent.get(id) === "native")
+    )
+      return "skip";
+
+    if (focused === null) return "background";
+
+    if (focused !== windowId) return "skip";
+
+    if (id !== undefined) remember(id, "foreground");
+
+    return "foreground";
+  }
 
   function release(
     notification: NativeNotification,
@@ -121,7 +139,10 @@ export function createDesktopNotificationDelivery(
     if (shown?.size === 0) shownByThread.delete(threadId);
   }
 
-  function deliver(payload: unknown): Promise<boolean> {
+  function deliver(
+    payload: unknown,
+    legacyWindowId?: number,
+  ): Promise<boolean> {
     const parsed = notificationSchema.safeParse(payload);
 
     if (!parsed.success || stopped || !args.isSupported())
@@ -135,11 +156,13 @@ export function createDesktopNotificationDelivery(
 
     if (existing) return existing;
 
-    if (message.threadId !== null && args.isViewingThread?.(message.threadId)) {
-      accepted.add(message.id);
+    const focused = args.foregroundWindowId();
 
-      return Promise.resolve(true);
-    }
+    if (
+      (focused !== null && focused !== legacyWindowId) ||
+      recent.has(message.id)
+    )
+      return Promise.resolve(false);
 
     const result = new Promise<boolean>((resolve) => {
       let notification: NativeNotification;
@@ -160,7 +183,11 @@ export function createDesktopNotificationDelivery(
         settled = true;
         clearTimeout(timer);
 
-        if (shown) accepted.add(message.id);
+        if (shown) {
+          accepted.add(message.id);
+          remember(message.id, "native");
+        }
+
         resolve(shown);
       };
 
@@ -211,6 +238,7 @@ export function createDesktopNotificationDelivery(
 
   return {
     deliver,
+    presentation,
     acceptedIds: () => [...accepted],
     acknowledge: (id: string) => accepted.delete(id),
     withdrawThread(threadId: string): void {
@@ -250,6 +278,8 @@ export function startDesktopNotifications(
   },
 ) {
   const delivery = createDesktopNotificationDelivery(args);
+
+  const legacyRequests = new Map<string, number>();
   let stopped = false;
   let refreshing: Promise<Set<string>> | null = null;
   let refreshRequested = false;
@@ -308,7 +338,7 @@ export function startDesktopNotifications(
 
         for (const message of result.messages) {
           if (stopped) return acknowledged;
-          await delivery.deliver(message);
+          await delivery.deliver(message, legacyRequests.get(message.id));
         }
 
         for (const id of delivery.acceptedIds()) {
@@ -327,6 +357,7 @@ export function startDesktopNotifications(
 
       return acknowledged;
     })().finally(() => {
+      legacyRequests.clear();
       refreshing = null;
     });
 
@@ -437,8 +468,16 @@ export function startDesktopNotifications(
 
   return {
     refresh: requestRefresh,
+    presentation: delivery.presentation,
     reportPresence,
-    async deliver(id: string): Promise<boolean> {
+    async deliver(id: string, legacyWindowId?: number): Promise<boolean> {
+      if (
+        !stopped &&
+        legacyWindowId !== undefined &&
+        legacyWindowId === args.foregroundWindowId()
+      )
+        legacyRequests.set(id, legacyWindowId);
+
       return (await refresh()).has(id);
     },
     stop(): void {

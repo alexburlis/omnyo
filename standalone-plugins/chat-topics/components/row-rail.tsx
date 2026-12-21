@@ -49,17 +49,28 @@ function useMinute() {
 
 export const ViewerHostIdContext = createContext<string | null>(null);
 
+function useRemoteMachine({ host }: PluginSidebarThread) {
+  const localHostId = useContext(ViewerHostIdContext);
+
+  return localHostId && host?.id && host.id !== localHostId ? host.name : null;
+}
+
+export function RemoteMachineIcon({ thread }: { thread: PluginSidebarThread }) {
+  const machine = useRemoteMachine(thread);
+
+  return machine ? (
+    <span className="ct-remote-machine" role="img" aria-label={machine} title={machine}>
+      <Icon name="Laptop" className="size-3.5" aria-hidden />
+    </span>
+  ) : null;
+}
+
 export function RunContext({ thread }: { thread: PluginSidebarThread }) {
   const { providers } = experimental_useProviders();
-
-  const localHostId = useContext(ViewerHostIdContext);
+  const machine = useRemoteMachine(thread);
   const provider = providers.find((item) => item.id === thread.providerId);
   const agent = provider?.displayName ?? thread.providerId;
   const branch = thread.environment?.branchName;
-
-  const machine =
-    localHostId && thread.host && thread.host.id !== localHostId ? thread.host.name : null;
-
   const label = [agent, branch, machine].filter(Boolean).join(" · ");
 
   return (

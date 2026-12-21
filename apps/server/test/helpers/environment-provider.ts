@@ -92,7 +92,14 @@ export function defaultEnvironmentProviderRecords(): PluginEnvironmentProviderRe
 
       return {
         action: "ready",
-        environment: { type: "host", hostId: host.id, path },
+        environment: {
+          type: "host",
+          hostId: host.id,
+          path,
+          ownsPath:
+            path === context.projectCheckout?.path &&
+            context.projectCheckout.experimental_ownsPath === true,
+        },
       };
     }),
   });

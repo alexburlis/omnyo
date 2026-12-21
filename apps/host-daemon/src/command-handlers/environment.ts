@@ -7,6 +7,9 @@ import type {
   EnvironmentProvisionCommand,
   HostDaemonCommandResult,
 } from "@omnyo/host-daemon-contract";
+import { lstat, realpath } from "node:fs/promises";
+import { ExpectedCommandDispatchError } from "../command-errors.js";
+import { directoryIdentity } from "./checkout-inspection.js";
 import type { ProvisionWorkspaceArgs } from "../workspace/index.js";
 import {
   type CommandDispatchOptions,
@@ -31,6 +34,23 @@ export async function provisionEnvironment(
   command: CommandOf<"environment.attach">,
   options: CommandDispatchOptions,
 ): Promise<HostDaemonCommandResult<"environment.attach">> {
+  const validateCheckout = async (actualPath: string) => {
+    const info = await lstat(actualPath, { bigint: true });
+
+    if (
+      actualPath !== command.path ||
+      !info.isDirectory() ||
+      (await realpath(actualPath)) !== actualPath ||
+      directoryIdentity(info) !== command.directoryIdentity
+    )
+      throw new ExpectedCommandDispatchError(
+        "checkout_conflict",
+        "The confirmed checkout directory changed",
+      );
+  };
+
+  if (command.directoryIdentity) await validateCheckout(command.path);
+
   const alreadyExists =
     options.runtimeManager.get(command.environmentId) != null;
 
@@ -48,7 +68,10 @@ export async function provisionEnvironment(
       provision: toProvisionWorkspaceOptions(command, onProgress),
       setupScriptTimeoutMs: command.setupScriptTimeoutMs,
       setupContributedEnv: command.contributedEnv,
+      ...(command.directoryIdentity ? { validateCheckout } : {}),
     });
+
+    if (command.directoryIdentity) await validateCheckout(entry.workspace.path);
 
     const [branchName, resolvedDefaultBranch] = await Promise.all([
       entry.workspace.getCurrentBranch(),
@@ -93,6 +116,8 @@ export async function provisionEnvironment(
         });
       }
     }
+
+    if (command.directoryIdentity) await validateCheckout(entry.workspace.path);
 
     return {
       path: entry.workspace.path,

@@ -1,6 +1,13 @@
 // @vitest-environment jsdom
 
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   threadContinueStateSchema,
@@ -16,6 +23,15 @@ const mocks = vi.hoisted(() => ({
     refetch: vi.fn(),
   },
   continuation: { isPending: false, mutate: vi.fn() },
+  inspect: vi.fn(),
+  recover: vi.fn(),
+}));
+
+vi.mock("@/lib/sdk", () => ({
+  sdk: {
+    projects: { sources: { inspectCheckout: mocks.inspect } },
+    threads: { experimental_recoverCheckout: mocks.recover },
+  },
 }));
 
 vi.mock("@/hooks/queries/thread-continuation-queries", () => ({
@@ -43,6 +59,76 @@ function recovery(overrides: Partial<ThreadContinueState> = {}) {
 }
 
 describe("Thread recovery banner", () => {
+  it("checks a failed checkout without generic retry and resumes the same chat at a confirmed sibling", async () => {
+    const checkout = {
+      projectId: "project",
+      hostId: "builder",
+      path: "C:\\repo",
+      provisioningId: "startup",
+      missingInputs: ["/other/spec.md"],
+    };
+
+    recovery({ action: "startup", checkout, available: false });
+    mocks.inspect
+      .mockResolvedValueOnce({
+        hostId: "builder",
+        path: checkout.path,
+        state: "blocked",
+        reason: "incomplete",
+        message: "No index",
+        suggestedPath: "C:\\repo-2",
+      })
+      .mockResolvedValueOnce({
+        hostId: "builder",
+        path: "C:\\repo-2",
+        state: "can-clone",
+        decisionId: "empty",
+      });
+    mocks.recover.mockResolvedValueOnce({
+      threadId: "thr-recovery",
+      outcome: "conflict",
+      message: "The checkout changed.",
+    });
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <ThreadContinueControl threadId="thr-recovery" errored />
+      </QueryClientProvider>,
+    );
+    await screen.findByText("No index");
+    expect(mocks.inspect).toHaveBeenCalledWith(
+      expect.objectContaining({
+        projectId: "project",
+        hostId: "builder",
+        targetPath: checkout.path,
+      }),
+    );
+    expect(screen.queryByRole("button", { name: /^Retry/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /Check.*repo-2/ }));
+
+    const clone = await screen.findByRole("button", {
+      name: "Clone & continue",
+    });
+
+    expect(clone.hasAttribute("disabled")).toBe(true);
+    fireEvent.change(screen.getByRole("textbox", { name: /spec.md/ }), {
+      target: { value: "docs/spec.md" },
+    });
+    expect(mocks.recover).not.toHaveBeenCalled();
+    fireEvent.click(clone);
+    await waitFor(() =>
+      expect(mocks.recover).toHaveBeenCalledWith({
+        threadId: "thr-recovery",
+        provisioningId: "startup",
+        targetPath: "C:\\repo-2",
+        decisionId: "empty",
+        choice: "clone",
+        inputMappings: [{ from: "/other/spec.md", to: "docs/spec.md" }],
+      }),
+    );
+    expect(mocks.continuation.mutate).not.toHaveBeenCalled();
+    await screen.findByText("The checkout changed.");
+  });
+
   it("names an uncategorized failure by its error instead of a generic label", () => {
     recovery({ cause: "The agent did not start a turn for this message" });
     render(<ThreadContinueControl threadId="thr-recovery" errored />);

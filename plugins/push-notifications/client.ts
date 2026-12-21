@@ -99,21 +99,58 @@ export function notificationPermission():
     : Notification.permission;
 }
 
-function nativeDesktopDelivery(): ((id: string) => Promise<boolean>) | null {
-  if (
-    clientChannel() === "desktop" &&
-    "omnyoDesktopNotifications" in window &&
-    typeof window.omnyoDesktopNotifications === "object" &&
-    window.omnyoDesktopNotifications !== null &&
-    "deliver" in window.omnyoDesktopNotifications &&
-    typeof window.omnyoDesktopNotifications.deliver === "function"
-  ) {
-    const deliver = window.omnyoDesktopNotifications.deliver;
+type Presentation = "foreground" | "background" | "skip";
 
-    return async (id) => (await deliver(id)) === true;
-  }
+interface DesktopNotifications {
+  deliver(id: string, route?: "background"): Promise<boolean>;
+  presentation?(id: string): Promise<Presentation>;
+}
 
-  return null;
+const FOREGROUND_LOCK = "omnyo-notifications-web-foreground";
+
+function focused(): boolean {
+  return document.visibilityState === "visible" && document.hasFocus();
+}
+
+function trackWebFocus(): () => void {
+  const locks = navigator.locks;
+
+  if (!locks?.query) return () => {};
+
+  let release: (() => void) | undefined;
+
+  const clear = () => {
+    release?.();
+    release = undefined;
+  };
+
+  const sync = () => {
+    if (!focused()) return clear();
+
+    if (release) return;
+
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+
+    void locks.request(FOREGROUND_LOCK, { mode: "shared" }, () => held);
+  };
+
+  window.addEventListener("focus", sync);
+  window.addEventListener("blur", clear);
+  window.addEventListener("pagehide", clear);
+  window.addEventListener("pageshow", sync);
+  document.addEventListener("visibilitychange", sync);
+  sync();
+
+  return () => {
+    clear();
+    window.removeEventListener("focus", sync);
+    window.removeEventListener("blur", clear);
+    window.removeEventListener("pagehide", clear);
+    window.removeEventListener("pageshow", sync);
+    document.removeEventListener("visibilitychange", sync);
+  };
 }
 
 export type ClientDeliveryResult =
@@ -123,10 +160,44 @@ export type ClientDeliveryResult =
 
 export function createClientDelivery(
   navigate: (threadId: string) => void,
-  foreground?: (message: ClientNotification, nativeMac: boolean) => boolean,
+  foreground?: (message: ClientNotification) => boolean,
   navigateRoute?: (routePath: string) => void,
 ) {
-  const nativeDelivery = nativeDesktopDelivery();
+  const shell: Window & { omnyoDesktopNotifications?: DesktopNotifications } =
+    window;
+
+  const desktop =
+    clientChannel() === "desktop" ? shell.omnyoDesktopNotifications : undefined;
+
+  const stopTracking =
+    foreground && clientChannel() === "web" ? trackWebFocus() : undefined;
+
+  async function presentation(
+    id: string,
+    channel: ClientChannel,
+  ): Promise<Presentation> {
+    if (desktop?.presentation) return desktop.presentation(id);
+
+    if (
+      desktop?.deliver &&
+      isMacDesktop &&
+      notificationPermission() === "granted"
+    )
+      return "background";
+
+    if (focused()) return "foreground";
+
+    if (channel === "web" && navigator.locks?.query) {
+      const { held } = await navigator.locks.query();
+
+      if (focused()) return "foreground";
+
+      if (held?.some((lock) => lock.name === FOREGROUND_LOCK)) return "skip";
+    }
+
+    return "background";
+  }
+
   const active = new Set<Notification>();
   let disposed = false;
   let preparation: Promise<string> | null = null;
@@ -235,20 +306,23 @@ export function createClientDelivery(
 
       if (ids.includes(message.id)) return accepted;
 
-      const shownInApp =
-        message.threadId !== null &&
-        document.visibilityState === "visible" &&
-        document.hasFocus() &&
-        foreground?.(message, isMacDesktop && nativeDelivery !== null) === true;
+      const route = await presentation(message.id, channel);
 
-      if (!shownInApp) {
+      if (disposed || route === "skip") return { status: "ignored" };
+
+      if (route === "foreground") {
+        if (!foreground?.(message)) return { status: "ignored" };
+      } else {
         if (notificationPermission() !== "granted")
           return { status: "ignored" };
 
-        if (channel === "desktop" && nativeDelivery)
-          return (await nativeDelivery(message.id))
-            ? { status: "native" }
-            : { status: "ignored" };
+        if (desktop?.deliver) {
+          const shown = desktop.presentation
+            ? await desktop.deliver(message.id, "background")
+            : await desktop.deliver(message.id);
+
+          return shown ? { status: "native" } : { status: "ignored" };
+        }
 
         if (!display(message)) return { status: "ignored" };
       }
@@ -273,6 +347,7 @@ export function createClientDelivery(
     deliver,
     dispose() {
       disposed = true;
+      stopTracking?.();
 
       for (const notification of active) notification.close();
       active.clear();

@@ -1,3 +1,4 @@
+import type { NotificationContent } from "expo-notifications";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 interface NotificationResponse {
@@ -14,6 +15,8 @@ const mocks = vi.hoisted(() => ({
   addTokenListener: vi.fn(() => () => undefined),
   clearLastNotificationResponse: vi.fn(),
   getLastNotificationResponse: vi.fn(() => null),
+  message: vi.fn<typeof import("@/ui").toast.message>(),
+  platform: { OS: "ios" },
   push: vi.fn(),
   responseListener: vi.fn<(response: NotificationResponse) => void>(),
   setNotificationHandler: vi.fn(),
@@ -47,7 +50,7 @@ vi.mock("react", async (importOriginal) => {
 });
 
 vi.mock("react-native", () => ({
-  Platform: { OS: "ios" },
+  Platform: mocks.platform,
   AppState: { addEventListener: vi.fn(() => ({ remove: vi.fn() })) },
 }));
 
@@ -75,7 +78,7 @@ vi.mock("@/app-shell", () => {
 
 vi.mock("@/ui", () => ({
   ActionSheet: () => null,
-  toast: { error: vi.fn(), message: vi.fn() },
+  toast: { error: vi.fn(), message: mocks.message },
   useSheet: () => ({ present: vi.fn() }),
 }));
 
@@ -107,97 +110,108 @@ vi.mock("./push-controller", () => ({
 import { registerVisibleChat } from "./visible-chat";
 import { PushNotificationsHost } from "./PushNotificationsHost";
 
-describe("PushNotificationsHost", () => {
+const thread = {
+  projectId: "proj_1",
+  serverUrl: "https://omnyo.example.test",
+  threadId: "thr_1",
+};
+
+const threadRoute = {
+  pathname: "/webview",
+  params: {
+    path: "/projects/proj_1/threads/thr_1",
+    profileId: "profile-1",
+  },
+};
+
+async function foreground(content: Partial<NotificationContent>) {
+  const handler = mocks.setNotificationHandler.mock.calls[0]?.[0];
+
+  await expect(
+    handler.handleNotification({ request: { content } }),
+  ).resolves.toEqual({
+    shouldShowBanner: false,
+    shouldShowList: false,
+    shouldPlaySound: false,
+    shouldSetBadge: false,
+  });
+}
+
+describe.each(["ios", "android"])("PushNotificationsHost on %s", (os) => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.platform.OS = os;
     PushNotificationsHost();
   });
 
-  it("keeps non-chat foreground pushes silent while retaining them in the notification list", async () => {
-    const handler = mocks.setNotificationHandler.mock.calls[0]?.[0];
-
-    expect(handler).toBeDefined();
-    await expect(
-      handler.handleNotification({ request: { content: { data: {} } } }),
-    ).resolves.toEqual({
-      shouldShowBanner: false,
-      shouldShowList: true,
-      shouldPlaySound: false,
-      shouldSetBadge: false,
+  it("shows one in-app toast and opens its thread only on request", async () => {
+    await foreground({
+      data: thread,
+      title: "Build",
+      body: "Ready for review",
+      sound: os === "ios" ? "custom" : "default",
     });
+
+    expect(mocks.message).toHaveBeenCalledExactlyOnceWith("Build", {
+      description: "Ready for review",
+      action: { label: "Open", onClick: expect.any(Function) },
+    });
+    expect(mocks.push).not.toHaveBeenCalled();
+    mocks.message.mock.calls[0]?.[1]?.action?.onClick();
+    await vi.waitFor(() =>
+      expect(mocks.push).toHaveBeenCalledExactlyOnceWith(threadRoute),
+    );
   });
 
-  it("lets iOS present one alert except for the visible thread on the same server", async () => {
-    const handler = mocks.setNotificationHandler.mock.calls[0]?.[0];
-    const serverUrl = "https://omnyo.example.test";
-
-    const show = (
-      threadId: string,
-      server = serverUrl,
-      sound: string | null = "custom",
-    ) =>
-      handler.handleNotification({
-        request: { content: { data: { threadId, serverUrl: server }, sound } },
-      });
-
-    const old = registerVisibleChat(serverUrl, "/threads/other");
+  it("stays quiet only for the visible thread on its own server", async () => {
+    const old = registerVisibleChat(thread.serverUrl, "/threads/other");
 
     const leave = registerVisibleChat(
-      serverUrl,
-      "/projects/p/threads/here?tab=diff",
+      thread.serverUrl,
+      "/projects/proj_1/threads/thr_1?tab=diff",
     );
 
     old?.();
 
     try {
-      await expect(show("here")).resolves.toMatchObject({
-        shouldShowBanner: false,
-        shouldShowList: false,
-        shouldPlaySound: false,
+      await foreground({ data: thread, title: "Visible", sound: "custom" });
+      expect(mocks.message).not.toHaveBeenCalled();
+      await foreground({
+        data: { ...thread, threadId: "other" },
+        title: "Another chat",
+        sound: null,
       });
-      await expect(show("other")).resolves.toMatchObject({
-        shouldShowBanner: true,
-        shouldPlaySound: true,
-      });
-      await expect(
-        show("here", "https://elsewhere.test"),
-      ).resolves.toMatchObject({ shouldShowBanner: true });
-      await expect(show("other", serverUrl, null)).resolves.toMatchObject({
-        shouldShowBanner: true,
-        shouldPlaySound: false,
+      await foreground({
+        data: { ...thread, serverUrl: "https://elsewhere.test" },
+        title: "Another server",
       });
     } finally {
       leave?.();
     }
 
-    await expect(show("here")).resolves.toMatchObject({
-      shouldShowBanner: true,
-      shouldPlaySound: true,
-    });
+    await foreground({ data: thread, title: "No longer visible" });
+    expect(mocks.message.mock.calls.map(([title]) => title)).toEqual([
+      "Another chat",
+      "Another server",
+      "No longer visible",
+    ]);
   });
 
-  it("opens a project thread from a push response with its project route", async () => {
+  it("keeps non-chat notices in the app without an invalid Open action", async () => {
+    await foreground({ data: {}, title: null, body: "Server updated" });
+    await foreground({ data: {}, title: " ", body: null });
+    expect(mocks.message).toHaveBeenCalledOnce();
+    expect(mocks.message.mock.calls[0]?.[0]).toBe("Server updated");
+    expect(mocks.message.mock.calls[0]?.[1]?.action).toBeUndefined();
+  });
+
+  it("opens a background notification tap without replaying the toast", async () => {
     mocks.responseListener({
-      notification: {
-        request: {
-          content: {
-            data: {
-              projectId: "proj_1",
-              serverUrl: "https://omnyo.example.test",
-              threadId: "thr_1",
-            },
-          },
-        },
-      },
+      notification: { request: { content: { data: thread } } },
     });
     await vi.waitFor(() =>
-      expect(mocks.push).toHaveBeenCalledWith({
-        pathname: "/webview",
-        params: {
-          path: "/projects/proj_1/threads/thr_1",
-          profileId: "profile-1",
-        },
-      }),
+      expect(mocks.push).toHaveBeenCalledExactlyOnceWith(threadRoute),
     );
+    expect(mocks.message).not.toHaveBeenCalled();
   });
 });

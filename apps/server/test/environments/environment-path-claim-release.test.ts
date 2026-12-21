@@ -512,3 +512,54 @@ describe("environment path claim release", () => {
     });
   });
 });
+
+it("refuses to borrow cleanup rights from a managed workspace", async () => {
+  await withTestHarness(async (harness) => {
+    const { host } = seedHostSession(harness.deps, {
+      id: "host-path-ownership",
+    });
+
+    const { project } = seedProjectWithSource(harness.deps, {
+      hostId: host.id,
+      path: SHARED_PATH,
+    });
+
+    const existing = seedEnvironment(harness.deps, {
+      projectId: project.id,
+      hostId: host.id,
+      path: SHARED_PATH,
+    });
+
+    harness.db
+      .update(environments)
+      .set({
+        providerOwnsPath: true,
+        environmentProviderId: PROVIDER_ID,
+        environmentProviderPluginId: PLUGIN_ID,
+      })
+      .where(eq(environments.id, existing.id))
+      .run();
+    const remove = vi.fn(async () => ({ status: "removed" as const }));
+    installClaimingProvider(
+      async () => ({ status: "created", path: SHARED_PATH, ownsPath: false }),
+      remove,
+    );
+
+    const thread = await startThread(harness, {
+      projectId: project.id,
+      hostId: host.id,
+      prompt: "Use the selected checkout",
+    });
+
+    await vi.waitFor(() =>
+      expect(getThread(harness.db, thread.id)?.status).toBe("error"),
+    );
+    await sweepProviderLifecycles(harness.deps);
+    expect(remove).not.toHaveBeenCalled();
+    expect(getEnvironment(harness.db, existing.id)).toMatchObject({
+      path: SHARED_PATH,
+      providerOwnsPath: true,
+      teardownStatus: null,
+    });
+  });
+});

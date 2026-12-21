@@ -1,6 +1,6 @@
 import path from "node:path";
 import { randomUUID } from "node:crypto";
-import type { Hono } from "hono";
+import type { Context, Hono } from "hono";
 import { locateFileLineRange } from "@omnyo/domain";
 import {
   hostFileReadContextQuerySchema,
@@ -12,6 +12,7 @@ import {
 import type { ThumbnailMode } from "../services/lib/lossless-thumbnails.js";
 import { LOCAL_OWNER_USER_ID } from "@omnyo/db";
 import { COMMAND_TIMEOUT_MS } from "../constants.js";
+import { withMachineAccess } from "../services/hosts/machine-access.js";
 import { ApiError } from "../errors.js";
 import { browserRequestProblem } from "../browser-request-guard.js";
 import {
@@ -217,20 +218,14 @@ export function registerFileRoutes(app: Hono, deps: AppDeps): void {
   const previewLeases = new Map<string, FilePreviewLease>();
 
   const resolveHostId = (
-    context: Parameters<typeof assertHostAllowedForCaller>[0],
     hostId: string | undefined,
     ownerUserId: string,
-    action: string,
   ): string => {
     if (hostId === undefined && ownerUserId !== LOCAL_OWNER_USER_ID) {
       throw new ApiError(400, "invalid_request", "hostId is required");
     }
 
-    const resolved = hostId ?? requirePrimaryHostId(deps);
-    assertHostAllowedForCaller(context, resolved, action);
-    assertUsableHostId(deps, { hostId: resolved, ownerUserId });
-
-    return resolved;
+    return hostId ?? requirePrimaryHostId(deps);
   };
 
   const requirePrivilegedJsonMutation = (
@@ -288,26 +283,56 @@ export function registerFileRoutes(app: Hono, deps: AppDeps): void {
     );
 
   const withHostFileRoute = async <T>(
-    context: Parameters<typeof assertHostAllowedForCaller>[0],
-    hostIdInput: string | undefined,
-    ownerUserId: string,
+    context: Pick<Context<{}>, "get" | "req">,
+    payload: { hostId?: string | undefined; rootPath?: string | undefined } & (
+      | { path: string }
+      | { sourcePath: string; destinationPath: string }
+    ),
+    capability: "read" | "write",
     action: string,
     run: (hostId: string) => Promise<T>,
   ): Promise<T> => {
-    const hostId = resolveHostId(context, hostIdInput, ownerUserId, action);
+    const ownerUserId = getRequestPrincipal(context).userId;
+    const hostId = resolveHostId(payload.hostId, ownerUserId);
 
-    try {
-      return await run(hostId);
-    } catch (error) {
-      return remapDaemonFileRouteError(error);
-    }
+    const paths =
+      "path" in payload
+        ? [payload.path]
+        : [payload.sourcePath, payload.destinationPath];
+
+    const detail = [
+      action,
+      ...paths.map((p) => JSON.stringify(p)),
+      ...(payload.rootPath
+        ? ["Root: " + JSON.stringify(payload.rootPath)]
+        : []),
+      ...("recursive" in payload && payload.recursive ? ["Recursive"] : []),
+    ].join("\n");
+
+    return withMachineAccess(
+      context,
+      deps,
+      hostId,
+      capability,
+      action,
+      detail,
+      async () => {
+        assertUsableHostId(deps, { hostId, ownerUserId });
+
+        try {
+          return await run(hostId);
+        } catch (error) {
+          return remapDaemonFileRouteError(error);
+        }
+      },
+    );
   };
 
   post(fileRoutes.read, (context, payload) =>
     withHostFileRoute(
       context,
-      payload.hostId,
-      getRequestPrincipal(context).userId,
+      payload,
+      "read",
       "read files",
       async (hostId) => {
         const selection = hostFileReadContextQuerySchema.safeParse(
@@ -382,8 +407,8 @@ export function registerFileRoutes(app: Hono, deps: AppDeps): void {
   post(fileRoutes.write, (context, payload) =>
     withHostFileRoute(
       context,
-      payload.hostId,
-      getRequestPrincipal(context).userId,
+      payload,
+      "write",
       "write files",
       async (hostId) => {
         const result = await runHostFileMutationCommand(hostId, {
@@ -409,8 +434,8 @@ export function registerFileRoutes(app: Hono, deps: AppDeps): void {
   post(fileRoutes.list, (context, payload) =>
     withHostFileRoute(
       context,
-      payload.hostId,
-      getRequestPrincipal(context).userId,
+      payload,
+      "read",
       "list files",
       async (hostId) => {
         const result = await callHostRetryableOnlineRpc(deps, {
@@ -440,8 +465,8 @@ export function registerFileRoutes(app: Hono, deps: AppDeps): void {
   post(fileRoutes.listPaths, (context, payload) =>
     withHostFileRoute(
       context,
-      payload.hostId,
-      getRequestPrincipal(context).userId,
+      payload,
+      "read",
       "list paths",
       async (hostId) => {
         const result = await callHostRetryableOnlineRpc(deps, {
@@ -471,8 +496,8 @@ export function registerFileRoutes(app: Hono, deps: AppDeps): void {
   post(fileRoutes.mkdir, (context, payload) =>
     withHostFileRoute(
       context,
-      payload.hostId,
-      getRequestPrincipal(context).userId,
+      payload,
+      "write",
       "create directories",
       async (hostId) => {
         const result = await runHostFileMutationCommand(hostId, {
@@ -492,8 +517,8 @@ export function registerFileRoutes(app: Hono, deps: AppDeps): void {
   post(fileRoutes.move, (context, payload) =>
     withHostFileRoute(
       context,
-      payload.hostId,
-      getRequestPrincipal(context).userId,
+      payload,
+      "write",
       "move files",
       async (hostId) => {
         const result = await runHostFileMutationCommand(hostId, {
@@ -513,8 +538,8 @@ export function registerFileRoutes(app: Hono, deps: AppDeps): void {
   post(fileRoutes.remove, (context, payload) =>
     withHostFileRoute(
       context,
-      payload.hostId,
-      getRequestPrincipal(context).userId,
+      payload,
+      "write",
       "remove files",
       async (hostId) => {
         const result = await runHostFileMutationCommand(hostId, {
@@ -534,12 +559,9 @@ export function registerFileRoutes(app: Hono, deps: AppDeps): void {
   post(fileRoutes.createPreview, (context, payload) => {
     const ownerUserId = getRequestPrincipal(context).userId;
 
-    const hostId = resolveHostId(
-      context,
-      payload.hostId,
-      ownerUserId,
-      "create file previews",
-    );
+    const hostId = resolveHostId(payload.hostId, ownerUserId);
+    assertHostAllowedForCaller(context, hostId, "create file previews");
+    assertUsableHostId(deps, { hostId, ownerUserId });
 
     const rootPath = requireAbsoluteHostRoot(payload.rootPath);
     const now = Date.now();

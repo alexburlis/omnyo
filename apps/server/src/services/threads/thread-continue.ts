@@ -9,13 +9,11 @@ import {
   listErroredThreadsForContinuation,
   updateQueuedThreadMessage,
 } from "@omnyo/db";
-import type {
-  PromptInput,
-  QueuedMessageWaitingOn,
-  Thread,
-} from "@omnyo/domain";
+import type { QueuedMessageWaitingOn, Thread } from "@omnyo/domain";
 import type {
   ThreadContinueAllResponse,
+  ThreadCheckoutRecoveryRequest,
+  ThreadCheckoutRecoveryResponse,
   ThreadContinueResponse,
   ThreadContinueState,
 } from "@omnyo/server-contract";
@@ -45,8 +43,19 @@ import {
   isThreadContinuationInFlight,
 } from "./thread-continuation-admission.js";
 import { readAutoCompactionMetadata } from "./maintenance-run.js";
-import { hasLiveThreadStartInFlight } from "./thread-lifecycle.js";
-import { readThreadProvisionContext } from "./thread-startup-store.js";
+import {
+  hasLiveThreadStartInFlight,
+  hasLiveThreadStopInFlight,
+} from "./thread-lifecycle.js";
+import {
+  checkoutDispatchBlocker,
+  checkoutSummary,
+  confirmThreadCheckout,
+} from "./checkout-recovery.js";
+import {
+  readThreadProvisionContext,
+  hiddenRetryInput,
+} from "./thread-startup-store.js";
 import { resolveThreadEnvironmentRestore } from "./thread-environment-restore.js";
 import {
   requestThreadEnvironmentRestore,
@@ -153,7 +162,17 @@ export function getThreadContinueState(
                   ? "Request rejected"
                   : "Run failed";
 
+  const startup =
+    thread.status === "error" &&
+    thread.archivedAt === null &&
+    thread.deletedAt === null
+      ? readThreadProvisionContext(deps.db, thread.id)
+      : null;
+
+  const checkout = startup ? checkoutSummary(thread, startup) : undefined;
+
   const base = {
+    ...(checkout ? { checkout } : {}),
     threadId: thread.id,
     available: false,
     pending: false,
@@ -169,6 +188,21 @@ export function getThreadContinueState(
   };
 
   if (thread.archivedAt !== null || thread.deletedAt !== null) return base;
+
+  const blocker =
+    thread.status === "error"
+      ? checkoutDispatchBlocker(deps.db, thread.id, startup)
+      : null;
+
+  if (blocker)
+    return {
+      ...base,
+      checkout: undefined,
+      available: true,
+      action: "unavailable",
+      message: blocker,
+      cause: blocker,
+    };
   const queued = getQueuedThreadContinuation(deps.db, thread.id);
 
   const cause = compactRetry
@@ -275,14 +309,24 @@ export function getThreadContinueState(
             message: `Recovery could not start: ${queued.failureReason}`,
           }),
     };
-  const startup = readThreadProvisionContext(deps.db, thread.id);
 
   if (
     startup !== null &&
     startup.request.execution !== null &&
     startup.request.input.length > 0
   )
-    return { ...available, action: "startup" };
+    return {
+      ...available,
+      action: "startup",
+      ...(checkout
+        ? {
+            message: checkout.missingInputs?.length
+              ? "Choose the missing files on this machine to continue."
+              : "Check the saved checkout before continuing.",
+            failureLabel: "Checkout needs attention",
+          }
+        : {}),
+    };
 
   if (thread.environmentId === null)
     return {
@@ -366,6 +410,73 @@ function outcome(
   queuedMessageId: string | null = null,
 ): ThreadContinueResponse {
   return { threadId, outcome: result, queuedMessageId, message };
+}
+
+export async function recoverThreadCheckout(
+  deps: ContinueDeps,
+  thread: Thread,
+  request: ThreadCheckoutRecoveryRequest,
+  actor: InboxActor,
+): Promise<ThreadCheckoutRecoveryResponse> {
+  const threadId = thread.id;
+
+  const response = (
+    outcome: ThreadCheckoutRecoveryResponse["outcome"],
+    message: string | null = null,
+  ) => ({ threadId, outcome, message });
+
+  assertOrdinaryThread(deps.db, threadId);
+  assertInteractiveOnlyProviderAllowed(deps, {
+    providerId: thread.providerId,
+    actor,
+  });
+
+  if (
+    hasLiveThreadStartInFlight(threadId) ||
+    hasLiveThreadStopInFlight(threadId)
+  )
+    return response("busy");
+  const release = acquireThreadContinuationAdmission(threadId);
+
+  if (!release) return response("busy");
+
+  try {
+    await confirmThreadCheckout(deps, thread, request);
+  } catch (error) {
+    if (
+      !(error instanceof ApiError) ||
+      error.status === 403 ||
+      error.status === 404
+    )
+      throw error;
+
+    if (error.status === 503 || error.status === 504 || error.status === 502)
+      return response(
+        "offline",
+        "The machine could not verify the checkout. Reconnect and check again.",
+      );
+
+    return response(
+      error.body.code === "checkout_changed" || error.status === 409
+        ? "conflict"
+        : "requires-choice",
+      error.body.message,
+    );
+  } finally {
+    release();
+  }
+
+  const continued = await continueThread(deps, threadId, { now: true, actor });
+
+  switch (continued.outcome) {
+    case "pending":
+      return response("busy", continued.message);
+    case "blocked":
+      return response("requires-choice", continued.message);
+    case "sent":
+    case "queued":
+      return response("resumed", continued.message);
+  }
 }
 
 export async function continueThread(
@@ -578,23 +689,12 @@ export async function continueThread(
       scheduleThreadProvisioningAdvance(deps, threadId);
     }
 
-    const agentOnly = (block: PromptInput): PromptInput => ({
-      ...block,
-      visibility: "agent-only",
-    });
-
     const replay = startup?.request;
     const retry = failed === null ? null : retryChain(failed.request);
     let input: FailedTurnRetryPrompt;
 
-    if (replay !== undefined) {
-      input = { input: replay.input.map(agentOnly) };
-
-      if (replay.inputGroups !== undefined)
-        input.inputGroups = replay.inputGroups.map((group) =>
-          group.map(agentOnly),
-        );
-    } else if (failed !== null)
+    if (replay !== undefined) input = hiddenRetryInput(replay);
+    else if (failed !== null)
       input = failedTurnRetryInput(deps, { threadId, failed });
     else
       input = {
@@ -660,6 +760,13 @@ export async function continueThread(
   } catch (error) {
     if (error instanceof ApiError && error.status < 500)
       return outcome(threadId, "blocked", error.body.message);
+
+    if (state.checkout && error instanceof ApiError)
+      return outcome(
+        threadId,
+        "blocked",
+        "The machine could not verify the checkout. Reconnect and check again.",
+      );
     throw error;
   } finally {
     release();

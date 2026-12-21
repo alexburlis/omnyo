@@ -1200,6 +1200,7 @@ function DetailView({
       onRunNow={() => runAction("run")}
       onDelete={() => setDeleteOpen(true)}
       onOpenThread={openThread}
+      onMachineChange={refetch}
       footer={
         <>
           {deleteDialog}

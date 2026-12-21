@@ -10,7 +10,17 @@ import {
   PopoverTrigger,
 } from "@omnyo/shared-ui/popover";
 import { cn } from "@omnyo/shared-ui/lib/utils";
-import type { ThreadContinueState } from "@omnyo/server-contract";
+import type {
+  ThreadContinueState,
+  ThreadCheckoutSetup,
+} from "@omnyo/server-contract";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import {
+  CheckoutDecisionForm,
+  type CheckoutConfirmation,
+} from "@/components/dialogs/CheckoutDecisionForm";
+import { invalidateThreadContinuation } from "@/hooks/cache-owners/thread-continuation-cache-owner";
+import { sdk } from "@/lib/sdk";
 import type { ModelPickerOption } from "@/components/pickers/model-picker-option";
 import { PromptStackCard } from "@/components/promptbox/banner/PromptStackCard";
 import { ErrorDetail } from "@/components/ui/error-detail";
@@ -35,6 +45,7 @@ export type ThreadRecoveryPhase =
   | { kind: "hidden" }
   | { kind: "starting" }
   | { kind: "load-error" }
+  | { kind: "checkout"; setup: ThreadCheckoutSetup; message: string | null }
   | (RecoveryCopy & {
       kind: "auto-retrying";
       retryAt: number | null;
@@ -130,6 +141,10 @@ export function deriveThreadRecoveryPhase(args: {
   const cause = nonEmpty(state.cause) ?? fallbackError;
   const hint = nonEmpty(state.message);
 
+  if (state.checkout && !state.pending) {
+    return { kind: "checkout", setup: state.checkout, message: hint };
+  }
+
   if (state.action === "unavailable") {
     return {
       kind: "unavailable",
@@ -217,6 +232,62 @@ function errorText(error: unknown): string | null {
     : formatErrorForDisplay(error);
 }
 
+function ThreadCheckoutRecovery({
+  threadId,
+  setup,
+  message,
+}: {
+  threadId: string;
+  setup: ThreadCheckoutSetup;
+  message: string | null;
+}) {
+  const queryClient = useQueryClient();
+
+  const recovery = useMutation({
+    meta: { showErrorToast: false },
+    retry: false,
+    mutationFn: (confirmation: CheckoutConfirmation) =>
+      sdk.threads.experimental_recoverCheckout({
+        threadId,
+        provisioningId: setup.provisioningId,
+        ...confirmation,
+      }),
+    onSettled: () => invalidateThreadContinuation(queryClient, threadId),
+  });
+
+  return (
+    <PromptStackCard
+      ariaLabel="Thread recovery"
+      className="max-h-[45dvh] space-y-2 overflow-y-auto p-3 text-xs"
+    >
+      <div className="wrap-anywhere">
+        <p className="font-medium">Check the checkout on {setup.hostId}</p>
+        {message ? <p>{message}</p> : null}
+      </div>
+      {recovery.data?.outcome === "resumed" ? (
+        <p role="status">Resuming this chat…</p>
+      ) : (
+        <CheckoutDecisionForm
+          projectId={setup.projectId}
+          hostId={setup.hostId}
+          initialPath={setup.path}
+          provisioningId={setup.provisioningId}
+          missingInputs={setup.missingInputs}
+          pending={recovery.isPending}
+          error={
+            recovery.data
+              ? (recovery.data.message ??
+                "Recheck the checkout before continuing.")
+              : errorText(recovery.error)
+          }
+          confirm={recovery.mutate}
+          reset={recovery.reset}
+        />
+      )}
+    </PromptStackCard>
+  );
+}
+
 export function ThreadContinueControl({
   threadId,
   errored,
@@ -298,6 +369,22 @@ export function ThreadContinueControl({
 
   if (phase.kind === "hidden" || phase.kind === "starting") {
     return null;
+  }
+
+  if (phase.kind === "checkout") {
+    return (
+      <ThreadCheckoutRecovery
+        key={JSON.stringify([
+          threadId,
+          phase.setup.provisioningId,
+          phase.setup.hostId,
+          phase.setup.path,
+        ])}
+        threadId={threadId}
+        setup={phase.setup}
+        message={phase.message}
+      />
+    );
   }
 
   const submitContinue = (nextModel?: string) => {

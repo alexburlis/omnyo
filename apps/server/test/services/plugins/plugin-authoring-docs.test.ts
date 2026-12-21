@@ -189,6 +189,7 @@ const OMNYO_PLUGIN_API_KEYS = [
   "experimental_machines",
   "experimental_serverAccess",
   "experimental_team",
+  "experimental_agentAutomations",
   "experimental_investigations",
   "experimental_botSources",
   "experimental_botSubmissions",

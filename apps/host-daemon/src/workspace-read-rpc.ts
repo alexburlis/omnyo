@@ -15,6 +15,7 @@ import {
 } from "./command-handlers/host-files.js";
 import { listHostCommands } from "./command-handlers/list-commands.js";
 import { listHostSkills } from "./command-handlers/list-skills.js";
+import { inspectCheckoutFiles } from "./command-handlers/checkout-inspection.js";
 import { inspectProjectPath } from "./command-handlers/project.js";
 import { discoverRepos } from "./command-handlers/discover-repos.js";
 import { readGlobalSkillsStatus } from "./command-handlers/install-global-skills.js";
@@ -51,6 +52,8 @@ export async function executeReadonlyFilesystemCommand(
       return listHostCommands(command);
     case "host.list_skills":
       return listHostSkills(command);
+    case "project.inspect_checkout":
+      return inspectCheckoutFiles(command, shellPath);
     case "project.inspect":
       return inspectProjectPath(command.path, options);
     case "host.discover_repos":

@@ -158,6 +158,7 @@ interface InjectedSkillsChangedNotification {
 }
 
 export interface EnsureEnvironmentArgs {
+  validateCheckout?: (actualPath: string) => Promise<void>;
   environmentId: string;
   injectedSkillSources?: readonly HostDaemonInjectedSkillSource[];
   setupScriptTimeoutMs?: number | null;
@@ -1841,6 +1842,8 @@ export class RuntimeManager {
       );
     }
 
+    if (args.validateCheckout) await args.validateCheckout(provision.path);
+
     if (args.setupScriptTimeoutMs != null) {
       await runSetupScript({
         workspacePath: provision.path,
@@ -1856,6 +1859,8 @@ export class RuntimeManager {
       ...provision,
       signal: args.provisionSignal,
     });
+
+    if (args.validateCheckout) await args.validateCheckout(workspace.path);
 
     const [workspaceWriteRoots, managedScratchRootPath] = await Promise.all([
       workspace.getAdditionalWorkspaceWriteRoots(),

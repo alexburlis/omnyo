@@ -84,6 +84,7 @@ import {
   assertPathMatchesHostPlatform,
   ensureProjectSourceOnHost,
   projectSourceHostConflict,
+  resolveCheckoutTarget,
 } from "../projects/project-source-setup.js";
 import { requireSourceForHost } from "./thread-create-helpers.js";
 import {
@@ -103,6 +104,13 @@ import {
   resolvePluginEnvironmentProviderAvailability,
 } from "../environments/provider-availability.js";
 import { resolveStableThreadRequestEnvironment } from "./thread-request-eligibility.js";
+import {
+  checkoutForRequest,
+  checkoutProviderInputsForPlacement,
+  remoteHash,
+  staleCheckout,
+  verifyStartupCheckout,
+} from "./checkout-recovery.js";
 import type { ThreadProvisionEnvironmentIntent } from "./thread-startup-store.js";
 
 type PlacementDeps = LoggedPendingInteractionWorkSessionDeps;
@@ -696,8 +704,11 @@ export async function resolveProviderOperationContext(
     { type: "provider" }
   >,
   record: NonNullable<ReturnType<typeof getEnvironmentProvider>>,
+  startup = getThreadProvisionContext(deps.db, thread.id),
 ): Promise<ProviderOperationContext | null> {
   const threadOwnerUserId = getThread(deps.db, thread.id)?.ownerUserId;
+
+  if (!threadOwnerUserId) throw staleCheckout();
 
   const project = requirePublicProject(
     deps.db,
@@ -801,10 +812,76 @@ export async function resolveProviderOperationContext(
 
   let checkout = getProjectSourceByHost(deps.db, thread.projectId, host.id);
 
-  const clonePath =
+  let binding = startup && checkoutForRequest(startup.request);
+
+  let clonePath =
     selection.machine.type === "existing"
       ? selection.machine.clonePath
       : undefined;
+
+  if (
+    selection.machine.type === "new" &&
+    requires.projectCheckout &&
+    !checkout &&
+    startup &&
+    !binding &&
+    project.gitRemoteUrl
+  ) {
+    const path = await resolveCheckoutTarget(deps, {
+      projectId: thread.projectId,
+      projectName: project.name,
+      hostId: host.id,
+      ownerUserId: threadOwnerUserId,
+    });
+
+    if (
+      getThreadProvisionContext(deps.db, thread.id)?.state.provisioningId !==
+      startup.state.provisioningId
+    )
+      return null;
+    binding = {
+      path,
+      hostId: host.id,
+      environmentProviderId: intent.environmentProviderId,
+      requestIds: [startup.request.clientRequestId],
+      placement: {
+        kind: "initial",
+        remoteHash: remoteHash(project.gitRemoteUrl),
+      },
+    };
+  }
+
+  const initial = binding?.placement.kind === "initial";
+
+  if (binding && startup) {
+    if (
+      !requires.projectCheckout ||
+      binding.hostId !== host.id ||
+      binding.environmentProviderId !== intent.environmentProviderId ||
+      (clonePath !== undefined && clonePath !== binding.path) ||
+      !project.gitRemoteUrl ||
+      (binding.placement.kind !== "verified" &&
+        binding.placement.remoteHash &&
+        binding.placement.remoteHash !== remoteHash(project.gitRemoteUrl))
+    )
+      throw staleCheckout();
+    clonePath = binding.path;
+    checkoutProviderInputsForPlacement(selection.inputs, binding);
+
+    if (binding.placement.kind === "initial") {
+      binding = {
+        ...binding,
+        placement: { kind: "resume", remoteHash: binding.placement.remoteHash },
+      };
+      startup.request.checkout = binding;
+      saveThreadProvisionContext({
+        db: deps.db,
+        context: startup,
+        threadId: thread.id,
+        replace: false,
+      });
+    }
+  }
 
   if (
     (selection.machine.type === "new" || clonePath !== undefined) &&
@@ -822,7 +899,10 @@ export async function resolveProviderOperationContext(
       ownerUserId: threadOwnerUserId,
       ...(clonePath === undefined
         ? {}
-        : { mode: "explicit", targetPath: clonePath }),
+        : {
+            targetPath: clonePath,
+            mode: initial ? ("explicit" as const) : ("resume" as const),
+          }),
       report: {
         step: (step) =>
           reportMachineProgress(deps, thread.id, { step, log: "" }),
@@ -857,12 +937,44 @@ export async function resolveProviderOperationContext(
         canonicalizeHostPath(clonePath)
     )
       throw projectSourceHostConflict();
+
+    if (!startup || !binding || !project.gitRemoteUrl) throw staleCheckout();
+    const checked = await verifyStartupCheckout(deps, thread, startup, binding);
+    startup.request.checkout = checked.binding;
+    selection.inputs = checkoutProviderInputsForPlacement(
+      selection.inputs,
+      checked.binding,
+      checked.verified,
+    );
     await validateProviderSelection(deps, record, {
       hostId: host.id,
       inputs: selection.inputs,
       projectId: project.id,
     });
-    selection.machine = { type: "existing", hostId: host.id };
+
+    if (
+      getProjectSourceByHost(deps.db, project.id, host.id)?.id !==
+      checked.verified.source.id
+    )
+      throw staleCheckout();
+    const latest = getThreadProvisionContext(deps.db, thread.id);
+
+    if (
+      !latest ||
+      latest.state.provisioningId !== startup.state.provisioningId ||
+      latest.request.environmentIntent.type === "reuse"
+    )
+      return null;
+
+    if (selection.machine.type === "existing")
+      selection.machine = { type: "existing", hostId: host.id };
+    latest.request.checkout = checked.binding;
+    saveThreadProvisionContext({
+      db: deps.db,
+      context: latest,
+      threadId: thread.id,
+      replace: false,
+    });
   }
 
   intent.machine = selection.machine;
@@ -1271,6 +1383,7 @@ export async function resolveEnvironmentProvider(
     thread,
     intent,
     record,
+    context,
   );
 
   if (operation === null) return { kind: "waiting" };
@@ -1386,6 +1499,17 @@ export function prepareProviderEnvironment(
       sendAt: now + 1000,
     };
   const selected = { machine: context.machine, inputs: context.inputs };
+
+  if (
+    selected.machine.type === "new" &&
+    record.provider.id === DEFAULT_ENVIRONMENT_PROVIDER_ID.projectCheckout &&
+    selected.inputs &&
+    typeof selected.inputs === "object" &&
+    !Array.isArray(selected.inputs)
+  ) {
+    const { verifiedCheckout: _verified, ...inputs } = selected.inputs;
+    selected.inputs = inputs;
+  }
 
   const changed =
     row !== null &&

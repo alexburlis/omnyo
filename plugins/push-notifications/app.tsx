@@ -1,3 +1,4 @@
+import { toast } from "sonner";
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import {
   definePluginApp,
@@ -65,17 +66,45 @@ function NotificationDelivery() {
   useEffect(() => {
     const next = createClientDelivery(
       (id) => navigate.toThread(id),
-      (message, nativeMac) => {
-        if (message.threadId === null) return false;
+      (message) => {
+        const { threadId, routePath } = message;
 
-        if (message.threadId === currentThread.current) return true;
+        if (threadId !== null && threadId === currentThread.current)
+          return true;
 
-        if (nativeMac || message.kind === "turn-finished") return false;
+        if (threadId === null || message.kind === "turn-finished") {
+          const action =
+            threadId !== null
+              ? {
+                  label: "Open chat",
+                  onClick: () =>
+                    navigate.toThread(threadId, {
+                      experimental_userInitiated: true,
+                    }),
+                }
+              : routePath && navigate.experimental_navigateToPath
+                ? {
+                    label: "Open",
+                    onClick: () =>
+                      navigate.experimental_navigateToPath?.(routePath),
+                  }
+                : undefined;
+
+          toast(message.title, {
+            id: "omnyo-notice-" + (threadId ?? message.id),
+            description:
+              message.body !== message.title ? message.body : undefined,
+            action,
+          });
+
+          return true;
+        }
+
         send({
           type: "receive",
           notice: {
             id: message.id,
-            threadId: message.threadId,
+            threadId,
             title: message.title,
             body: message.body,
           },
@@ -281,7 +310,7 @@ function NotificationSettings() {
       await rpc.call("notifications.test", { channel });
       setMessage({
         tone: "success",
-        text: `Test sent to every ${channel === "desktop" ? "desktop app" : "browser"} that allows notifications.`,
+        text: `Test queued for ${channel === "desktop" ? "desktop apps" : "browsers"}.`,
       });
     } catch (error) {
       setMessage({

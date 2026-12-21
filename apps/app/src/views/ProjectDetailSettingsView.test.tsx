@@ -26,7 +26,6 @@ vi.mock("@/lib/sdk", () => ({
   sdk: {
     environments: { list: vi.fn(), repositories: vi.fn() },
     hosts: {
-      cloneDefaultPath: vi.fn(),
       list: vi.fn(),
       pathsExist: vi.fn(),
       pickFolder: vi.fn(),
@@ -34,7 +33,12 @@ vi.mock("@/lib/sdk", () => ({
     projects: {
       defaultExecutionOptions: vi.fn(),
       delete: vi.fn(),
-      sources: { add: vi.fn(), delete: vi.fn(), update: vi.fn() },
+      sources: {
+        add: vi.fn(),
+        inspectCheckout: vi.fn(),
+        delete: vi.fn(),
+        update: vi.fn(),
+      },
       update: vi.fn(),
     },
     system: { config: vi.fn() },
@@ -42,7 +46,12 @@ vi.mock("@/lib/sdk", () => ({
 }));
 
 vi.mock("@/lib/ws", () => ({
-  wsManager: { subscribe: vi.fn(), unsubscribe: vi.fn() },
+  wsManager: {
+    subscribe: vi.fn(),
+    unsubscribe: vi.fn(),
+    getConnectionState: () => "connected",
+    onConnectionStateChange: () => () => {},
+  },
 }));
 
 vi.mock("@/hooks/useHostDaemon", () => ({
@@ -165,9 +174,15 @@ beforeEach(() => {
     offlineHost,
   ]);
   vi.mocked(sdk.hosts.pathsExist).mockResolvedValue({ existence: {} });
-  vi.mocked(sdk.hosts.cloneDefaultPath).mockResolvedValue({
-    path: "/home/me/omnyo",
-  });
+  vi.mocked(sdk.projects.sources.inspectCheckout).mockImplementation(
+    async ({ hostId }) => ({
+      hostId,
+      path: "/home/me/omnyo",
+      state: "blocked" as const,
+      reason: "incomplete",
+      message: "Missing index",
+    }),
+  );
   vi.mocked(sdk.projects.defaultExecutionOptions).mockResolvedValue(null);
 });
 
@@ -240,7 +255,7 @@ describe("ProjectDetailSettingsView", () => {
     expect(
       screen.getByText("github.com/get-bb/bb · 1 of 3 machines · 1 thread"),
     ).toBeDefined();
-    expect(screen.getAllByText("Not set up on this machine")).toHaveLength(2);
+    expect(screen.getAllByText("No registered checkout")).toHaveLength(2);
     expect(screen.getByRole("button", { name: "Set up" })).toBeDefined();
     expect(
       screen.getByRole("button", { name: "Offline" }).hasAttribute("disabled"),
@@ -259,9 +274,20 @@ describe("ProjectDetailSettingsView", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Set up" }));
 
     expect(await screen.findByText("Set up Omnyo on dev-vm")).toBeDefined();
+    await screen.findByText("Missing index");
+    expect(sdk.projects.sources.inspectCheckout).toHaveBeenCalledTimes(1);
+    expect(sdk.projects.sources.inspectCheckout).toHaveBeenCalledWith(
+      expect.objectContaining({
+        projectId: "proj_omnyo",
+        hostId: remoteHost.id,
+      }),
+    );
+    expect(
+      screen.queryByRole("button", { name: "Clone & continue" }),
+    ).toBeNull();
   });
 
-  it("opens the path dialog when the local machine has no checkout", async () => {
+  it("checks the Git destination on the local machine too", async () => {
     stubSidebarBootstrapFetch([
       { hostId: "host_remote", path: "/home/me/omnyo" },
     ]);
@@ -269,7 +295,13 @@ describe("ProjectDetailSettingsView", () => {
     renderView();
     fireEvent.click(await screen.findByRole("button", { name: "Set up" }));
 
-    expect(await screen.findByText("Add project source")).toBeDefined();
+    await screen.findByText("Missing index");
+    expect(sdk.projects.sources.inspectCheckout).toHaveBeenCalledWith(
+      expect.objectContaining({
+        projectId: "proj_omnyo",
+        hostId: primaryHost.id,
+      }),
+    );
   });
 
   it("refuses to remove the last checkout but removes an extra one", async () => {

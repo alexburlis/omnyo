@@ -82,6 +82,8 @@ const hostCommandWakePolicy = {
   "host.agent_processes.terminate": "never",
   "host.prepare_workspace_identity_v1": "work",
   "project.inspect": "work",
+  "project.inspect_checkout": "work",
+  "project.checkout_claim": "work",
   "project.clone_default_path": "work",
   "host.pick_folder": "work",
   "environment.hook.run": "work",

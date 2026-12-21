@@ -2,6 +2,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type {
   CreateProjectRequest,
   CreateProjectSourceRequest,
+  AdoptCheckoutRequest,
   ReorderProjectRequest,
   UpdateProjectRequest,
   UploadedPromptAttachment,
@@ -261,7 +262,9 @@ export function useAddLocalProjectSource() {
 
 interface AddProjectSourceMutationRequest {
   projectId: string;
-  request: CreateProjectSourceRequest;
+  request:
+    | CreateProjectSourceRequest
+    | ({ type: "adopt" } & AdoptCheckoutRequest);
 }
 
 export function useAddProjectSource() {
@@ -274,11 +277,20 @@ export function useAddProjectSource() {
     mutationFn: async ({
       projectId,
       request,
-    }: AddProjectSourceMutationRequest) =>
-      sdk.projects.sources.add({
-        projectId: await resolvePendingProjectId(projectId),
-        ...request,
-      }),
+    }: AddProjectSourceMutationRequest) => {
+      const id = await resolvePendingProjectId(projectId);
+
+      if (request.type === "adopt") {
+        const { type: _type, ...confirmation } = request;
+
+        return sdk.projects.sources.adoptCheckout({
+          projectId: id,
+          ...confirmation,
+        });
+      }
+
+      return sdk.projects.sources.add({ projectId: id, ...request });
+    },
     onMutate: ({ projectId, request }) => {
       if (request.type !== "local_path") {
         return undefined;

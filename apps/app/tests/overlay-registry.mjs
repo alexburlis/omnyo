@@ -41,6 +41,15 @@ export const overlayRegistry = [
     ],
   },
   {
+    id: "DecisionBrowser",
+    kind: "native",
+    viewports: [[1280, 800, 1]],
+    sites: [
+      components +
+        "/thread/decision-view/ThreadDecisionViewLayer.tsx#ExpandedDecisionView data-omnyo-portaled-overlay",
+    ],
+  },
+  {
     id: "Shortcuts",
     kind: "native",
     viewports: nativeZooms,

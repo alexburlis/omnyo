@@ -11,7 +11,7 @@ This private fork retains the MIT-licensed implementation and sounds from [gtram
 ## Features
 
 - Six independently configurable events: started, completed, question, approval, failed, and best-effort cancellation.
-- Native notification sounds on iPhone and Mac. Browser, Windows and Linux clients play audio locally. When a sound plays in the visible app, its chat row briefly lights up in the sidebar.
+- Chime plays sounds in the active Omnyo window or tab. When you switch away, the OS handles notifications. When a sound plays in the visible app, its chat row briefly lights up in the sidebar.
 - Events arrive over Omnyo's realtime connection with no polling, and Web Locks + local claim tracking prevent duplicate sounds across tabs on the same origin.
 - Optional macOS server playback through `/usr/bin/afplay`.
 - Omnyo (the default, with alternative completed, approval and failed sounds), Velvet, Calm, Glass, Wood, and Minimal sound themes with per-event customization.
@@ -35,15 +35,15 @@ Open **Settings → Plugins → Chime**, choose **Enable and test sounds**, then
 
 ## iPhone and Mac
 
-Enable Push Notifications for the device and choose your sounds in Chime. The system delivers completions, questions, approvals and failures with the selected sound. It respects notification permissions, Silent Mode and Focus. Omnyo skips alerts for the chat you’re viewing.
+Choose sounds and volume in Chime for the connected workspace. Turn on visible-thread muting to silence the chat on screen. Omnyo skips extra cards and toasts for that chat.
 
-Zero volume, muted projects and disabled events silence the notification. For other volume levels, the device controls alert volume. Start and cancellation sounds are available only on clients that play audio directly. Manual previews and optional server playback are separate from system notifications.
+Enable Push Notifications for alerts while you’re away. The system delivers completions, questions, approvals and failures with the selected sound, subject to notification permissions, Silent Mode and Focus. Zero volume, muted projects and disabled events silence the alert. For other volume levels, the device controls alert volume. Manual previews and optional server playback are separate.
 
 ## Browser audio
 
 Browsers require a user gesture before allowing audio. Chime attempts to unlock audio on the first pointer or keyboard interaction, and the settings page reports whether playback is active or blocked.
 
-Duplicate suppression is scoped to one browser origin. A local Omnyo window and a remote Omnyo client use different origins, so both may sound. This is intentional: sound follows the device where each client is open.
+Duplicate suppression is scoped to one browser origin. Active clients on separate devices can each play a sound.
 
 ## Server playback
 

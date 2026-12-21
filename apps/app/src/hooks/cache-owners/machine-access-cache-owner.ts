@@ -1,0 +1,81 @@
+import {
+  useIsMutating,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
+import { machineAccessStateSchema } from "@omnyo/server-contract";
+import { request, requestOptions } from "@/lib/api";
+import { apiClient } from "@/lib/api-server";
+import { useDocumentVisible } from "@/lib/document-visibility";
+
+import { machineAccessQueryKeyPrefix } from "@/hooks/queries/query-keys";
+
+const accessKey = machineAccessQueryKeyPrefix();
+
+export function useMachineAccess(
+  ownerId: string,
+  view: "pending" | "settings",
+) {
+  const visible = useDocumentVisible();
+
+  return useQuery({
+    queryKey: [...accessKey, ownerId, view],
+    enabled: visible,
+    gcTime: 0,
+    retry: false,
+
+    refetchInterval: view === "settings" ? 15_000 : 60_000,
+    queryFn: async ({ signal }) =>
+      machineAccessStateSchema.parse(
+        await request<unknown>(
+          apiClient["machine-access"].$get(
+            { query: view === "pending" ? { pending: "true" } : {} },
+            requestOptions(
+              AbortSignal.any([signal, AbortSignal.timeout(15_000)]),
+            ),
+          ),
+        ),
+      ),
+  });
+}
+
+type AccessApi = (typeof apiClient)["machine-access"];
+
+type Action = {
+  [K in "decide" | "authorize" | "revoke"]: {
+    kind: K;
+    json: Parameters<AccessApi[K]["$post"]>[0]["json"];
+  };
+}["decide" | "authorize" | "revoke"];
+
+function submitAction(action: Action) {
+  const api = apiClient["machine-access"];
+  const options = requestOptions(AbortSignal.timeout(15_000));
+
+  switch (action.kind) {
+    case "decide":
+      return request(api.decide.$post({ json: action.json }, options));
+    case "authorize":
+      return request(api.authorize.$post({ json: action.json }, options));
+    case "revoke":
+      return request(api.revoke.$post({ json: action.json }, options));
+  }
+}
+
+export function useMachineAccessAction(id: string) {
+  const client = useQueryClient();
+  const mutationKey = [...accessKey, id];
+  const pending = useIsMutating({ mutationKey }) > 0;
+
+  const action = useMutation({
+    mutationKey,
+    mutationFn: submitAction,
+    retry: false,
+    networkMode: "always",
+    meta: { showErrorToast: false },
+    onSettled: () => client.invalidateQueries({ queryKey: accessKey }),
+  });
+
+  return { pending, submit: action.mutate, failed: action.isError };
+}

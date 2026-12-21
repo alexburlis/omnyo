@@ -565,3 +565,51 @@ it("cancels setup with contributions even when another attach is waiting", async
     await settled;
   }
 });
+
+it("checks directory identity before setup, on reuse and before caching a provisioned workspace", async () => {
+  const selected = await fs.realpath(await makeTempDir("omnyo-selected-"));
+  const other = await fs.realpath(await makeTempDir("omnyo-unselected-"));
+  const current = await fs.lstat(selected, { bigint: true });
+  const directoryIdentity = current.dev + ":" + current.ino;
+
+  const command = {
+    type: "environment.attach" as const,
+    contributedEnv: [],
+    environmentId: "env-recovery",
+    initiator: null,
+    path: selected,
+    directoryIdentity,
+    setupScriptTimeoutMs: null,
+  };
+
+  const harness = createHarness({ workspacePath: selected });
+  const options = harness.dispatchOptions();
+  await expect(
+    dispatchCommand({ ...command, path: other }, options),
+  ).rejects.toMatchObject({ code: "checkout_conflict" });
+  expect(harness.provisions).toHaveLength(0);
+  await expect(dispatchCommand(command, options)).resolves.toMatchObject({
+    path: selected,
+  });
+  const replacement = await fs.lstat(other, { bigint: true });
+  await expect(
+    dispatchCommand(
+      {
+        ...command,
+        path: other,
+        directoryIdentity: replacement.dev + ":" + replacement.ino,
+      },
+      options,
+    ),
+  ).rejects.toMatchObject({ code: "checkout_conflict" });
+
+  const mismatch = new RuntimeManager({
+    provisionWorkspace: async () => createFakeWorkspace(other).workspace,
+    createRuntime: () => createFakeRuntime().runtime,
+  });
+
+  await expect(
+    dispatchCommand(command, makeDispatchOptions({ runtimeManager: mismatch })),
+  ).rejects.toMatchObject({ code: "checkout_conflict" });
+  expect(mismatch.get(command.environmentId)).toBeUndefined();
+});

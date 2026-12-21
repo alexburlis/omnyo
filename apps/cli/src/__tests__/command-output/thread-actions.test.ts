@@ -23,6 +23,41 @@ describe("omnyo thread action command output", () => {
   const register: CommandRegistrar = (program) =>
     registerThreadCommands(program, () => "http://server");
 
+  it("returns a structured checkout conflict without retrying", async () => {
+    const response = {
+      threadId: "chat",
+      outcome: "conflict",
+      message: "Checkout changed",
+    };
+
+    const recover = vi.fn(async () => response);
+
+    const request = {
+      targetPath: "/work/repo",
+      decisionId: "preview",
+      provisioningId: "start",
+      choice: "adopt",
+    };
+
+    stubServerApi({ "v1.threads.:id.recover-checkout.$post": recover });
+    await runCommand(
+      [
+        "thread",
+        "recover-checkout",
+        "chat",
+        "--value",
+        JSON.stringify(request),
+        "--json",
+      ],
+      register,
+    );
+    expect(recover).toHaveBeenCalledWith({
+      param: { id: "chat" },
+      json: request,
+    });
+    expect(loggedJson()).toEqual(response);
+  });
+
   it.each([true, false])(
     "omnyo thread update --title-if-untitled reports whether it applied: %s",
     async (applied) => {

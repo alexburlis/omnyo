@@ -32,8 +32,12 @@ describe("completion audio", () => {
   });
 
   it.each([
-    { name: "Mac native delivery", mac: true, settled: true, sounds: 0, flashes: 1 },
-    { name: "iPhone native delivery", ios: true, settled: true, sounds: 0, flashes: 1 },
+    { name: "focused Mac", mac: true, settled: true, sounds: 1, flashes: 1 },
+    { name: "older Mac with native sound", mac: true, legacy: true, settled: true, sounds: 0, flashes: 1 },
+    { name: "foreground iPhone", ios: true, settled: true, sounds: 1, flashes: 1 },
+    { name: "unfocused window", unfocused: true, settled: true, sounds: 0, flashes: 0 },
+    { name: "native view focused", mac: true, nativeFocus: true, unfocused: true, settled: true, sounds: 1, flashes: 1 },
+    { name: "blur before playback", blur: true, settled: true, sounds: 0, flashes: 0 },
     { name: "settled turn", settled: true, sounds: 1, flashes: 1 },
     {
       name: "Chat Topics card",
@@ -45,11 +49,16 @@ describe("completion audio", () => {
     { name: "resumed turn", settled: false, sounds: 0, flashes: 0 },
     { name: "unavailable verification", settled: null, sounds: 0, flashes: 0 },
     { name: "blocked audio", settled: true, blocked: true, sounds: 0, flashes: 0 },
-    { name: "hidden app", settled: true, hidden: true, sounds: 1, flashes: 0 },
-    { name: "zero volume", settled: true, volume: 0, sounds: 1, flashes: 0 },
+    { name: "hidden app", settled: true, hidden: true, sounds: 0, flashes: 0 },
+    { name: "zero volume", settled: true, volume: 0, sounds: 0, flashes: 0 },
   ])("plays and highlights a completion: $name", async (scenario) => {
     vi.useFakeTimers();
     localStorage.clear();
+    const focus = vi.spyOn(document, "hasFocus").mockReturnValue(!scenario.unfocused);
+    if (scenario.legacy) vi.stubGlobal("omnyoDesktopNotifications", { deliver: async () => true });
+    else if (scenario.nativeFocus) vi.stubGlobal("omnyoDesktopNotifications", {
+      presentation: async () => "foreground",
+    });
     if (scenario.mac) vi.stubGlobal("omnyoDesktop", { platform: "macos" });
     if (scenario.ios) vi.stubGlobal("omnyo", { native: { platform: "ios" } });
     const rowAttribute = scenario.rowAttribute ?? "data-sidebar-rename-row";
@@ -124,6 +133,7 @@ describe("completion audio", () => {
         },
         config,
       });
+      if (scenario.blur) focus.mockReturnValue(false);
       await vi.advanceTimersByTimeAsync(1_500);
       expect(played.filter((url) => url.endsWith("sound-warm-resolve"))).toHaveLength(
         scenario.sounds,
@@ -135,6 +145,31 @@ describe("completion audio", () => {
       client.dispose();
     }
     expect(cancel).toHaveBeenCalledTimes(scenario.flashes);
+  });
+
+  it("leaves a phone push to the OS if the app backgrounds before the WebView hides", async () => {
+    vi.useFakeTimers();
+    localStorage.clear();
+    const unsubscribe = vi.fn();
+    const subscribe = vi.fn((_listener: (event: unknown) => void) => unsubscribe);
+    vi.stubGlobal("omnyo", { native: { platform: "android", subscribe } });
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+    const client = createAudioClient("chime-local");
+    const emit = subscribe.mock.calls[0]![0];
+    const payload = {
+      notification: { id: "phone", threadId: "thread", kind: "question", timestamp: Date.now() },
+      config: { enabled: true, deliveryMode: "client", volume: 0.5 },
+    };
+    try {
+      emit({ type: "background" });
+      await client.receive(payload);
+      emit({ type: "resume" });
+      await vi.advanceTimersByTimeAsync(1_200);
+      expect(claimNotification("phone")).toBe(true);
+    } finally {
+      client.dispose();
+    }
+    expect(unsubscribe).toHaveBeenCalledOnce();
   });
 
   it("mutes notifications for the active visible thread", async () => {
@@ -154,6 +189,7 @@ describe("completion audio", () => {
     vi.stubGlobal("fetch", async () => new Response(null, { status: 204 }));
     vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
 
+    vi.spyOn(document, "hasFocus").mockReturnValue(true);
     const client = createAudioClient("chime-local");
     client.setThreadId("thread-1");
     try {
@@ -231,6 +267,7 @@ describe("audio client lifecycle state machine", () => {
     });
     vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
 
+    vi.spyOn(document, "hasFocus").mockReturnValue(true);
     const client = createAudioClient("chime-local");
     client.setThreadId("thread-other");
     await client.receive({

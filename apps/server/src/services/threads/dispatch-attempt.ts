@@ -129,6 +129,14 @@ import {
   type DispatchAuthor,
 } from "./dispatch-author.js";
 import type { TurnRequestRetryMarker } from "./thread-events.js";
+import {
+  assertCheckoutResumeCurrent,
+  checkoutDispatchBlocker,
+  checkoutForRequest,
+  resumeCheckout,
+  staleCheckout,
+} from "./checkout-recovery.js";
+import { hiddenRetryInput } from "./thread-startup-store.js";
 import { restoreInterruptedThreadStartupRequest } from "./thread-provisioning.js";
 import { reportProvisioningNote } from "./thread-environment-placement.js";
 import {
@@ -422,7 +430,46 @@ async function runDispatchAttempt(
     args = { ...args, payload };
   }
 
-  if (args.trigger === "user" && args.source.kind === "inline") {
+  const retryingSetup =
+    args.queuePayload.kind === "continuation" ||
+    args.queuePayload.kind === "retry" ||
+    args.retryOf !== undefined;
+
+  const saved =
+    (thread.status === "error" || thread.status === "idle") &&
+    args.systemNotice === null
+      ? readThreadProvisionContext(deps.db, thread.id)
+      : null;
+
+  const checkout = saved && checkoutForRequest(saved.request);
+
+  if (thread.status === "error" && retryingSetup) {
+    const blocker = checkoutDispatchBlocker(deps.db, thread.id, saved);
+
+    if (blocker) throw new ApiError(409, "checkout_dispatch_blocked", blocker);
+  }
+
+  const recovery =
+    saved && checkout
+      ? await resumeCheckout(deps, thread, saved, checkout)
+      : null;
+
+  if (recovery && retryingSetup) {
+    const extra =
+      args.source.kind === "drain" ? payload.inputGroups?.slice(1) : undefined;
+
+    payload = {
+      ...payload,
+      ...hiddenRetryInput(recovery.context.request, extra),
+    };
+    args = { ...args, payload };
+  }
+
+  if (
+    !(recovery && retryingSetup) &&
+    args.trigger === "user" &&
+    args.source.kind === "inline"
+  ) {
     const input = await resolvePromptAttachmentReferences({
       db: deps.db,
       dataDir: deps.config.dataDir,
@@ -446,11 +493,12 @@ async function runDispatchAttempt(
   const systemNotice = args.systemNotice;
 
   const interruptedStartupRequest =
-    systemNotice === null &&
+    recovery?.context.request ??
+    (systemNotice === null &&
     (thread.status === "error" || thread.status === "idle") &&
     thread.environmentId === null
       ? await restoreInterruptedThreadStartupRequest(deps, thread.id)
-      : null;
+      : null);
 
   const firstDispatch =
     systemNotice === null &&
@@ -564,6 +612,8 @@ async function runDispatchAttempt(
   };
 
   const continueThroughCoreWaits = async (): Promise<void> => {
+    if (recovery) assertCheckoutResumeCurrent(deps.db, thread, recovery);
+
     if (claimed !== null && !sendNow) {
       stopPreemptableQueuedMessageClaims(claimed);
 
@@ -785,10 +835,13 @@ async function runDispatchAttempt(
         respectManualStopPause,
         retryOf: args.retryOf,
         startContext: args.startContext ?? retryStartContext,
+        recovery,
+        replay: retryingSetup,
         thread,
       });
 
       if (admitted.value === null) {
+        if (recovery) throw staleCheckout();
         const current = getThread(deps.db, thread.id);
         continued.reattemptThread = current;
       }
@@ -1125,6 +1178,8 @@ function consumeClaimedRows({
 }
 
 interface AdmitPendingThreadArgs {
+  recovery: Awaited<ReturnType<typeof resumeCheckout>> | null;
+  replay: boolean;
   author: DispatchAuthor;
   claimed: ClaimedQueuedThreadMessageRow[] | null;
   payload: SendMessageRequest & { inputGroups?: PromptInput[][] };
@@ -1179,6 +1234,9 @@ async function admitPendingThread(
       (tx) => {
         checkWorkAttempt(deps.db, args.thread.id, tx);
 
+        if (args.recovery)
+          assertCheckoutResumeCurrent(tx, args.thread, args.recovery);
+
         const admittedContext =
           args.startContext ??
           readThreadStartupContextOfKind(
@@ -1220,6 +1278,17 @@ async function admitPendingThread(
           execution,
           fork: admittedContext.fork,
           input: args.payload.input,
+          ...(args.payload.inputGroups
+            ? { inputGroups: args.payload.inputGroups }
+            : {}),
+          ...(args.recovery
+            ? {
+                checkout: args.recovery.checkout,
+                ...(args.replay
+                  ? { originalAuthor: args.recovery.context.request }
+                  : {}),
+              }
+            : {}),
           systemMessageKind: messageSourceNotice(
             args.payload.messageSource,
             args.payload.senderThreadId ?? null,

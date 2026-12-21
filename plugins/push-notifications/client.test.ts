@@ -255,6 +255,62 @@ describe("durable notification acceptance", () => {
 });
 
 describe("foreground chat notification delivery", () => {
+  it("never falls through to the OS for an unhandled foreground notice", async () => {
+    vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    const delivery = createClientDelivery(vi.fn(), () => false);
+    expect(
+      await delivery.deliver({ ...message, threadId: null }, true),
+    ).toEqual({ status: "ignored" });
+    expect(TestNotification.instances).toHaveLength(0);
+    delivery.dispose();
+  });
+
+  it("defers to a focused tab before a background tab can claim the event", async () => {
+    vi.spyOn(document, "hasFocus").mockReturnValue(false);
+    Object.assign(navigator.locks, {
+      query: async () => ({
+        held: [{ name: "omnyo-notifications-web-foreground" }],
+      }),
+    });
+    const delivery = createClientDelivery(vi.fn(), () => true);
+    expect(await delivery.deliver(message, true)).toEqual({
+      status: "ignored",
+    });
+    expect(TestNotification.instances).toHaveLength(0);
+    expect(
+      localStorage.getItem("omnyo.push-notifications.seen.web"),
+    ).toBeNull();
+    delivery.dispose();
+  });
+
+  it("uses the focused desktop window even when a native view has keyboard focus", async () => {
+    vi.spyOn(document, "hasFocus").mockReturnValue(false);
+    vi.stubGlobal("omnyoDesktop", { platform: "linux" });
+    const native = vi.fn(async () => true);
+
+    const presentation = vi
+      .fn()
+      .mockResolvedValueOnce("skip")
+      .mockResolvedValueOnce("foreground");
+
+    vi.stubGlobal("omnyoDesktopNotifications", {
+      deliver: native,
+      presentation,
+    });
+    const foreground = vi.fn(() => true);
+    const delivery = createClientDelivery(vi.fn(), foreground);
+    const desktop = { ...message, channels: ["desktop"] };
+    expect(await delivery.deliver(desktop, true)).toEqual({
+      status: "ignored",
+    });
+    expect(await delivery.deliver(desktop, true)).toMatchObject({
+      status: "renderer",
+    });
+    expect(foreground).toHaveBeenCalledOnce();
+    expect(native).not.toHaveBeenCalled();
+    delivery.dispose();
+  });
+
   it.each(["denied", "unsupported"])(
     "accepts once in the focused app with %s OS permission and preserves channel guards",
     async (permission) => {
@@ -287,10 +343,35 @@ describe("foreground chat notification delivery", () => {
     },
   );
 
-  it("routes foreground desktop acceptance to renderer acknowledgment and delegates background delivery", async () => {
+  it("leaves alerts to an older Mac shell that delivers natively even in focus", async () => {
     vi.stubGlobal("omnyoDesktop", { platform: "macos" });
     const native = vi.fn(async () => true);
     vi.stubGlobal("omnyoDesktopNotifications", { deliver: native });
+    vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+    const foreground = vi.fn(() => true);
+    const delivery = createClientDelivery(vi.fn(), foreground);
+    expect(
+      await delivery.deliver({ ...message, channels: ["desktop"] }, true),
+    ).toEqual({ status: "native" });
+    expect(native).toHaveBeenCalledExactlyOnceWith(message.id);
+    expect(foreground).not.toHaveBeenCalled();
+    delivery.dispose();
+  });
+
+  it("routes foreground desktop acceptance to renderer acknowledgment and delegates background delivery", async () => {
+    vi.stubGlobal("omnyoDesktop", { platform: "macos" });
+    const native = vi.fn(async () => true);
+
+    const presentation = vi
+      .fn()
+      .mockResolvedValueOnce("foreground")
+      .mockResolvedValueOnce("background");
+
+    vi.stubGlobal("omnyoDesktopNotifications", {
+      deliver: native,
+      presentation,
+    });
     const focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
     vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
     const foreground = vi.fn(() => true);
@@ -303,9 +384,9 @@ describe("foreground chat notification delivery", () => {
     expect(native).not.toHaveBeenCalled();
     focus.mockReturnValue(false);
     expect(
-      await delivery.deliver({ ...desktop, id: "background" }, true),
+      await delivery.deliver({ ...desktop, id: "other-chat" }, true),
     ).toEqual({ status: "native" });
-    expect(native).toHaveBeenCalledWith("background");
+    expect(native).toHaveBeenCalledWith("other-chat", "background");
     expect(foreground).toHaveBeenCalledOnce();
     delivery.dispose();
   });

@@ -139,8 +139,17 @@
   color: var(--muted-foreground);
   white-space: nowrap;
 }
-[data-chat-context="true"] .ct-run-context {
+[data-chat-context="true"]:not([data-interface-detail="minimalist"]) .ct-run-context {
   display: flex;
+}
+.ct-remote-machine {
+  display: none;
+  flex: none;
+  margin-inline-end: var(--ct-age-inset, 0px);
+  color: var(--muted-foreground);
+}
+[data-interface-detail="minimalist"] .ct-remote-machine {
+  display: inline-flex;
 }
 .ct-run-agent,
 .ct-run-branch {
@@ -193,7 +202,7 @@
 .ctf-row[data-working]
   > .ctf-row-surface
   > .ctf-row-main
-  :is(.ctf-row-project-icon, .ctf-title, .ct-bot-mark) {
+  :is(.ctf-row-project-icon, .ctf-title, .ct-bot-mark, .ct-remote-machine) {
   opacity: 0.6;
 }
 :is(.ct-row, .ctf-kid-row):has(> a > .ct-dot[data-dot="run"]) {
@@ -1888,7 +1897,7 @@
 }
 /* Keep the title and progress bar full width. Only the two optional
    descriptions share a line, so either can still use the full row alone. */
-[data-chat-context="true"]:not([data-chat-step="false"])
+[data-chat-context="true"]:not([data-interface-detail="minimalist"], [data-chat-step="false"])
   .ctf-row[data-state="run"]:not([data-needs-you])
   > .ctf-row-surface:has(> .ctf-row-main + [data-run-step]):has(> .ct-run-context) {
   display: grid;

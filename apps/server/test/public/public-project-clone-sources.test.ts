@@ -1,4 +1,18 @@
+import {
+  checkoutWorker,
+  scriptedCheckout,
+} from "../helpers/checkout-worker.js";
+import {
+  getProjectSourceByHost,
+  projectSourceOwnsPath,
+  listEvents,
+  threads,
+} from "@omnyo/db";
+import { groupHostDaemonEvents } from "@omnyo/host-daemon-contract";
+import { threadScope, turnScope } from "@omnyo/domain";
+import { internalAuthHeaders } from "../helpers/commands.js";
 import { replaceMachineEnvironment } from "../../src/services/machines/environment-settings.js";
+import * as hostEnvironment from "../../src/services/hosts/host-environment.js";
 import * as gitCredentials from "../../src/services/machines/git-credentials.js";
 import { continueThread } from "../../src/services/threads/thread-continue.js";
 import { createThreadFromRequest } from "../../src/services/threads/thread-create.js";
@@ -61,7 +75,11 @@ describe("project clone sources", () => {
     async (outcome) => {
       await withTestHarness(async (harness) => {
         const first = seedHostSession(harness.deps, { id: "host-origin" });
-        const { host } = seedHostSession(harness.deps, { id: "host-target" });
+
+        const { host, session } = seedHostSession(harness.deps, {
+          id: "host-target",
+        });
+
         seedPrimaryHost(harness.deps, first.host.id);
 
         const { project } = seedProjectWithSource(harness.deps, {
@@ -70,6 +88,7 @@ describe("project clone sources", () => {
 
         const remoteUrl = "https://example.test/team/project.git";
         const path = "/custom/path";
+        const worker = scriptedCheckout(harness, host.id, session.id, path);
         setProjectGitRemoteUrlIfMissing(
           harness.db,
           harness.hub,
@@ -85,7 +104,7 @@ describe("project clone sources", () => {
           }),
         );
 
-        let clone = await waitForQueuedCommand(
+        const clone = await waitForQueuedCommand(
           harness,
           ({ command }) => command.type === "project.clone",
         );
@@ -146,16 +165,16 @@ describe("project clone sources", () => {
           });
           expect(listQueuedCommands(harness, "thread.start")).toHaveLength(0);
           await continueThread(harness.deps, thread.id, { now: true });
-          clone = await waitForQueuedCommand(
-            harness,
-            ({ command }) => command.type === "project.clone",
-          );
-          expect(clone.command).toMatchObject({ targetPath: path, remoteUrl });
+          expect(listQueuedCommands(harness, "project.clone")).toHaveLength(0);
+          expect(listQueuedCommands(harness, "thread.start")).toHaveLength(0);
           expect(stored()?.input).toMatchObject([
             { text: "Keep my first turn" },
           ]);
+
+          return;
         }
 
+        worker.complete();
         await reportQueuedCommandSuccess(harness, clone, {
           path,
           gitRemoteUrl: remoteUrl,
@@ -217,6 +236,13 @@ describe("project clone sources", () => {
         variables: [{ name: "CUSTOM_SETUP", value: "setup-value", note: null }],
       });
 
+      const worker = scriptedCheckout(
+        harness,
+        machine.host.id,
+        machine.session.id,
+        "/private",
+      );
+
       const response = harness.app.fetch(
         cloneSourceRequest({
           projectId: project.id,
@@ -245,6 +271,7 @@ describe("project clone sources", () => {
           }),
         ],
       });
+      worker.complete();
       await reportQueuedCommandSuccess(harness, queued, {
         path: "/private",
         gitRemoteUrl: "git@github.com:octocat/private.git",
@@ -298,6 +325,13 @@ describe("project clone sources", () => {
         name: "Clone Me",
       });
 
+      const worker = scriptedCheckout(
+        harness,
+        second.host.id,
+        second.session.id,
+        "/remote/checkouts/clone-me",
+      );
+
       const firstResponsePromise = harness.app.fetch(
         cloneSourceRequest({
           projectId: project.id,
@@ -311,13 +345,16 @@ describe("project clone sources", () => {
         ({ command }) => command.type === "project.clone",
       );
 
-      expect(firstCommand.command).toEqual({
+      expect(firstCommand.command).toMatchObject({
+        targetPath: "/remote/checkouts/clone-me",
+        checkout: { projectId: project.id },
         type: "project.clone",
         operationId: expect.any(String),
         contributedEnv: [],
         projectSlug: "Clone Me",
         remoteUrl: "ssh://git.example.test/team/repo.git",
       });
+      worker.complete();
       await reportQueuedCommandSuccess(harness, firstCommand, {
         path: "/remote/checkouts/clone-me",
         gitRemoteUrl: "ssh://git.example.test/team/repo.git",
@@ -335,6 +372,13 @@ describe("project clone sources", () => {
 
       const third = seedHostSession(harness.deps, { id: "host-clone-third" });
 
+      const nextWorker = scriptedCheckout(
+        harness,
+        third.host.id,
+        third.session.id,
+        "/third/checkouts/clone-me",
+      );
+
       const secondResponsePromise = harness.app.fetch(
         cloneSourceRequest({ projectId: project.id, hostId: third.host.id }),
       );
@@ -349,6 +393,7 @@ describe("project clone sources", () => {
       expect(secondCommand.command).toMatchObject({
         remoteUrl: "ssh://git.example.test/team/repo.git",
       });
+      nextWorker.complete();
       await reportQueuedCommandSuccess(harness, secondCommand, {
         path: "/third/checkouts/clone-me",
         gitRemoteUrl: "ssh://git.example.test/team/repo.git",
@@ -373,6 +418,7 @@ describe("project clone sources", () => {
         hostId: primary.host.id,
       });
 
+      scriptedCheckout(harness, target.host.id, target.session.id, "/target");
       const before = countProjectSources(harness.db, { projectId: project.id });
 
       const missingRemoteResponse = await harness.app.fetch(
@@ -405,10 +451,9 @@ describe("project clone sources", () => {
         errorMessage: "Clone target is not empty: /target",
       });
       const response = await responsePromise;
-      expect(response.status).toBe(502);
+      expect(response.status).toBe(409);
       await expect(readJson(response)).resolves.toMatchObject({
-        code: "target_not_empty",
-        message: "Clone target is not empty: /target",
+        code: "checkout_requires_choice",
       });
       expect(countProjectSources(harness.db, { projectId: project.id })).toBe(
         before,
@@ -453,3 +498,471 @@ describe("project clone sources", () => {
     });
   });
 });
+
+it("lost clone reply preserves the original chat", async () => {
+  await withTestHarness(async (harness) => {
+    const first = seedHostSession(harness.deps, { id: "host-first" });
+
+    const { host, session } = seedHostSession(harness.deps, {
+      id: "host-recovery",
+    });
+
+    seedPrimaryHost(harness.deps, first.host.id);
+
+    const { project } = seedProjectWithSource(harness.deps, {
+      hostId: first.host.id,
+    });
+
+    const fixture = await checkoutWorker(harness, host.id, session.id);
+    const resolved = vi.spyOn(hostEnvironment, "resolveHostEnvironment");
+
+    const resolver = vi.spyOn(gitCredentials, "resolveGitCredentials");
+    const credentials = () => resolver.mock.calls.length;
+
+    const environments = () =>
+      resolved.mock.calls.filter(
+        ([, ctx]) => ctx.run?.cloneRemote === fixture.remoteUrl,
+      ).length;
+
+    try {
+      const { targetPath, remoteUrl } = fixture;
+      setProjectGitRemoteUrlIfMissing(
+        harness.db,
+        harness.hub,
+        project.id,
+        remoteUrl,
+      );
+      const started = performance.now();
+      const input = textInput("Keep my first turn");
+
+      const thread = await createThreadFromRequest(harness.deps, {
+        projectId: project.id,
+        environment: {
+          type: "provider",
+          environmentProviderId: "project-checkout",
+          machine: { type: "existing", hostId: host.id, clonePath: targetPath },
+          inputs: {},
+        },
+        input,
+        providerId: "codex",
+        model: "requested-model",
+        origin: "app",
+        startedOnBehalfOf: null,
+      });
+
+      const failed = () =>
+        vi.waitFor(
+          () => {
+            fixture.check();
+            expect(getThread(harness.db, thread.id)?.status).toBe("error");
+          },
+          { timeout: 8000, interval: 10 },
+        );
+
+      await failed();
+      const initialMs = Math.round(performance.now() - started);
+      const before = await fixture.snapshot();
+      const retry = performance.now();
+      const previous = listEvents(harness.db, { threadId: thread.id }).length;
+      const inspected = fixture.stats.inspections;
+
+      const continued = await continueThread(harness.deps, thread.id, {
+        now: true,
+      });
+
+      const eventsSinceRetry = () =>
+        listEvents(harness.db, { threadId: thread.id }).slice(previous);
+
+      await vi.waitFor(
+        () => {
+          fixture.check();
+          expect(
+            fixture.stats.occupied > 0 || fixture.stats.inspections > inspected,
+          ).toBe(true);
+          expect(
+            continued.outcome === "blocked" ||
+              eventsSinceRetry().some((e) => e.type === "system/error"),
+          ).toBe(true);
+        },
+        { timeout: 8000, interval: 10 },
+      );
+      await failed();
+
+      const acceptedBefore = listEvents(harness.db, {
+        threadId: thread.id,
+      }).filter((e) => e.type === "turn/input/accepted").length;
+
+      const retryMs = Math.round(performance.now() - retry);
+      const saved = readThreadProvisionContext(harness.db, thread.id);
+      expect(saved?.request.input).toMatchObject(input);
+      const processes = await fixture.processes();
+
+      const registered = getProjectSourceByHost(
+        harness.db,
+        project.id,
+        host.id,
+      );
+
+      console.info(
+        "checkout-proof",
+        JSON.stringify({
+          ...fixture.stats,
+          processes,
+          credentials: credentials(),
+          environments: environments(),
+          outcome: continued.outcome,
+          accepted: acceptedBefore,
+          initialMs,
+          retryMs,
+          registered: !!registered,
+          branch: before.branch,
+        }),
+      );
+      expect(acceptedBefore).toBe(0);
+      expect(processes).toBe(1);
+      expect(registered).toBeNull();
+      expect(fixture.stats).toMatchObject({
+        commands: 1,
+        attachments: 0,
+        starts: 0,
+      });
+
+      const post = (route: string, body: unknown) =>
+        harness.app.request("/api/v1/" + route, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(body),
+        });
+
+      const inspection = await post(
+        "projects/" + project.id + "/sources/inspect-checkout",
+        { hostId: host.id, targetPath },
+      );
+
+      const decision = await inspection.json();
+      expect(decision).toMatchObject({ state: "adopt", branch: "main" });
+
+      const request = {
+        choice: "adopt",
+        targetPath,
+        decisionId: decision.decisionId,
+        provisioningId: saved?.state.provisioningId,
+      };
+
+      const recover = () =>
+        post("threads/" + thread.id + "/recover-checkout", request);
+
+      expect(await (await recover()).json()).toMatchObject({
+        outcome: "resumed",
+      });
+      await fixture.late();
+
+      const attach = await waitForQueuedCommand(
+        harness,
+        (q) => q.command.type === "environment.attach",
+        4000,
+      );
+
+      expect(attach.row.hostId).toBe(host.id);
+      expect(attach.command).toMatchObject({ path: targetPath });
+      await reportQueuedCommandSuccess(harness, attach, {
+        path: targetPath,
+        branchName: "main",
+        defaultBranch: "main",
+        isGitRepo: true,
+        isWorktree: false,
+      });
+
+      const start = await waitForQueuedCommand(
+        harness,
+        (q) => q.command.type === "thread.start",
+        4000,
+      );
+
+      expect(start.row.hostId).toBe(host.id);
+      expect(start.command).toMatchObject({ threadId: thread.id, input });
+
+      if (start.command.type !== "thread.start")
+        throw new Error("Expected thread.start");
+      const providerThreadId = "fixture-session";
+      await reportQueuedCommandSuccess(harness, start, { providerThreadId });
+      const threadId = thread.id;
+      const scope = turnScope("fixture-turn");
+
+      const events = await harness.app.request("/internal/session/events", {
+        method: "POST",
+        headers: internalAuthHeaders(harness, { hostId: host.id }),
+        body: JSON.stringify({
+          sessionId: session.id,
+          eventGroups: groupHostDaemonEvents([
+            {
+              threadId,
+              event: {
+                type: "thread/identity",
+                threadId,
+                providerThreadId,
+                scope: threadScope(),
+              },
+            },
+            {
+              threadId,
+              event: {
+                type: "turn/started",
+                threadId,
+                providerThreadId,
+                scope,
+              },
+            },
+            {
+              threadId,
+              event: {
+                type: "turn/input/accepted",
+                threadId,
+                providerThreadId,
+                scope,
+                clientRequestId: start.command.requestId,
+              },
+            },
+            {
+              threadId,
+              event: {
+                type: "turn/completed",
+                threadId,
+                providerThreadId,
+                scope,
+                status: "completed",
+              },
+            },
+          ]),
+        }),
+      });
+
+      expect(events.status).toBe(200);
+      await recover();
+      await continueThread(harness.deps, thread.id, { now: true });
+      fixture.check();
+      expect(
+        getProjectSourceByHost(harness.db, project.id, host.id),
+      ).toMatchObject({ path: targetPath, isDefault: false });
+      expect(
+        projectSourceOwnsPath(harness.db, project.id, host.id, targetPath),
+      ).toBe(false);
+      expect(
+        getProjectSourceByHost(harness.db, project.id, first.host.id)
+          ?.isDefault,
+      ).toBe(true);
+      expect(
+        harness.db
+          .select()
+          .from(threads)
+          .all()
+          .filter((t) => t.projectId === project.id),
+      ).toHaveLength(1);
+
+      const accepted = listEvents(harness.db, { threadId }).filter(
+        (e) => e.type === "turn/input/accepted",
+      );
+
+      expect(accepted).toHaveLength(1);
+      expect(await fixture.processes()).toBe(1);
+      expect(environments()).toBe(1);
+      expect(credentials()).toBe(0);
+      console.info(
+        "checkout-resumed",
+        JSON.stringify({
+          ...fixture.stats,
+          processes: await fixture.processes(),
+          credentials: credentials(),
+          environments: environments(),
+          accepted: accepted.length,
+          branch: before.branch,
+          hash: before.hash,
+        }),
+      );
+      expect(countProjectSources(harness.db, { projectId: project.id })).toBe(
+        2,
+      );
+      expect(await fixture.snapshot()).toEqual(before);
+      expect(fixture.stats).toMatchObject({
+        commands: 1,
+        attachments: 1,
+        starts: 1,
+      });
+    } finally {
+      resolver.mockRestore();
+      resolved.mockRestore();
+      await fixture.dispose();
+    }
+  });
+}, 30000);
+
+it("recovers a managed success receipt exactly once after a lost reply", async () => {
+  await withTestHarness(async (harness) => {
+    const first = seedHostSession(harness.deps, { id: "host-first" });
+
+    const { host, session } = seedHostSession(harness.deps, {
+      id: "host-receipt",
+    });
+
+    seedPrimaryHost(harness.deps, first.host.id);
+
+    const { project } = seedProjectWithSource(harness.deps, {
+      hostId: first.host.id,
+    });
+
+    const fixture = await checkoutWorker(harness, host.id, session.id, true);
+
+    try {
+      const { targetPath, remoteUrl } = fixture;
+      setProjectGitRemoteUrlIfMissing(
+        harness.db,
+        harness.hub,
+        project.id,
+        remoteUrl,
+      );
+
+      const request = () =>
+        harness.app.fetch(
+          cloneSourceRequest({
+            projectId: project.id,
+            hostId: host.id,
+            targetPath,
+          }),
+        );
+
+      const [firstResult, secondResult] = await Promise.all([
+        request(),
+        request(),
+      ]);
+
+      fixture.check();
+      expect([firstResult.status, secondResult.status]).toEqual([201, 201]);
+      expect(await readJson(firstResult)).toEqual(await readJson(secondResult));
+      await fixture.late();
+      expect((await request()).status).toBe(409);
+      expect(
+        projectSourceOwnsPath(harness.db, project.id, host.id, targetPath),
+      ).toBe(true);
+      expect(countProjectSources(harness.db, { projectId: project.id })).toBe(
+        2,
+      );
+      expect(await fixture.processes()).toBe(1);
+      expect(fixture.stats).toMatchObject({
+        commands: 1,
+        attachments: 0,
+        starts: 0,
+      });
+    } finally {
+      await fixture.dispose();
+    }
+  });
+});
+
+it("rejects stale checkout decisions, requires dirty consent and preserves every local edit", async () => {
+  await withTestHarness(async (harness) => {
+    const first = seedHostSession(harness.deps, { id: "host-origin-proof" });
+
+    const { host, session } = seedHostSession(harness.deps, {
+      id: "host-dirty-proof",
+    });
+
+    seedPrimaryHost(harness.deps, first.host.id);
+
+    const { project } = seedProjectWithSource(harness.deps, {
+      hostId: first.host.id,
+    });
+
+    const fixture = await checkoutWorker(
+      harness,
+      host.id,
+      session.id,
+      true,
+      false,
+    );
+
+    try {
+      const { targetPath, remoteUrl } = fixture;
+      setProjectGitRemoteUrlIfMissing(
+        harness.db,
+        harness.hub,
+        project.id,
+        remoteUrl,
+      );
+      const { execFileSync } = await import("node:child_process");
+      const { writeFile, readFile } = await import("node:fs/promises");
+      const { join } = await import("node:path");
+      execFileSync("git", ["clone", "-q", remoteUrl, targetPath], {
+        timeout: 10000,
+      });
+
+      const post = (route: string, body: object) =>
+        harness.app.request(
+          "/api/v1/projects/" + project.id + "/sources" + route,
+          {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ hostId: host.id, ...body }),
+          },
+        );
+
+      const inspect = async () => {
+        const r = await post("/inspect-checkout", { targetPath });
+        fixture.check();
+        expect(r.status).toBe(200);
+
+        return r.json();
+      };
+
+      const adopt = (decisionId: string, allowChanges = false) =>
+        post("/adopt-checkout", { decisionId, targetPath, allowChanges });
+
+      const clean = await inspect();
+      expect(clean).toMatchObject({
+        state: "adopt",
+        staged: 0,
+        unstaged: 0,
+        untracked: 0,
+      });
+      await writeFile(join(targetPath, "file-0"), "staged");
+      execFileSync("git", ["-C", targetPath, "add", "file-0"], {
+        timeout: 10000,
+      });
+      await writeFile(join(targetPath, "file-0"), "unstaged");
+      await writeFile(join(targetPath, "note"), "local");
+      expect((await adopt(clean.decisionId)).status).toBe(409);
+      expect(
+        (await post("", { type: "local_path", path: targetPath })).status,
+      ).toBe(409);
+      const dirty = await inspect();
+      expect(dirty).toMatchObject({
+        state: "adopt",
+        staged: 1,
+        unstaged: 1,
+        untracked: 1,
+      });
+      expect((await adopt(dirty.decisionId)).status).toBe(409);
+      const stale = await inspect();
+      await writeFile(join(targetPath, "note"), "later");
+      expect((await adopt(stale.decisionId, true)).status).toBe(409);
+      expect(
+        getProjectSourceByHost(harness.db, project.id, host.id),
+      ).toBeNull();
+      const current = await inspect();
+      const before = await fixture.snapshot();
+      expect((await adopt(current.decisionId, true)).status).toBe(201);
+      expect((await adopt(current.decisionId, true)).status).toBe(409);
+      expect(await fixture.snapshot()).toEqual(before);
+      expect(await readFile(join(targetPath, "note"), "utf8")).toBe("later");
+      expect(
+        projectSourceOwnsPath(harness.db, project.id, host.id, targetPath),
+      ).toBe(false);
+      expect(fixture.stats).toMatchObject({
+        commands: 0,
+        starts: 0,
+        attachments: 0,
+      });
+    } finally {
+      await fixture.dispose();
+    }
+  });
+}, 30000);

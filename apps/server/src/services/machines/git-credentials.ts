@@ -23,19 +23,7 @@ export function machineGitProvider(db: DbConnection) {
   return providers.get(db);
 }
 
-export function githubRepositoryIdentity(remote: string | null): string | null {
-  if (!remote) return null;
-
-  const path =
-    /^(?:https:\/\/github\.com\/|ssh:\/\/git@github\.com\/|git@github\.com:)([a-z0-9._-]+\/[a-z0-9._-]+)\/?$/i.exec(
-      remote,
-    )?.[1];
-
-  if (!path) return null;
-  const repo = path.replace(/\.git$/i, "").toLowerCase();
-
-  return gitHubAppRepositorySchema.safeParse(repo).success ? repo : null;
-}
+export { githubRepositoryIdentity } from "@omnyo/host-daemon-contract";
 
 export function githubGitConfiguration(
   repo?: string,

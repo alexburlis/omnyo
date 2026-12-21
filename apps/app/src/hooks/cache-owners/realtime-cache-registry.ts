@@ -65,6 +65,8 @@ import {
   environmentWorkStatusQueryKeyPrefix,
   hostsQueryKey,
   hostMacosPermissionsQueryKey,
+  checkoutDecisionQueryKey,
+  machineAccessQueryKeyPrefix,
   serverMoveStatusQueryKey,
   systemAppUpdateQueryKey,
   pluginInstallJobsQueryKey,
@@ -647,10 +649,10 @@ export const REALTIME_PROJECT_CHANGE_REGISTRY = {
     dirty: [getProjectListInvalidationQueryKeys],
   },
   "project-updated": {
-    dirty: [getProjectListInvalidationQueryKeys],
+    dirty: [getProjectListInvalidationQueryKeys, dirtyCheckoutDecisions],
   },
   "project-deleted": {
-    dirty: [getProjectListInvalidationQueryKeys],
+    dirty: [getProjectListInvalidationQueryKeys, dirtyCheckoutDecisions],
   },
   "project-sources-changed": {
     dirty: [
@@ -669,7 +671,14 @@ export const REALTIME_PROJECT_CHANGE_REGISTRY = {
   },
 } satisfies ProjectChangeRegistry;
 
+function dirtyCheckoutDecisions({
+  projectId,
+}: ProjectRealtimeDirtyContext): QueryKey[] {
+  return [checkoutDecisionQueryKey(projectId ? { projectId } : {})];
+}
+
 const HOST_CONNECTION_DIRTY_HANDLERS = [
+  ({ hostId }) => [checkoutDecisionQueryKey(hostId ? { hostId } : {})],
   dirtyProjectCommandCatalogQueries,
   dirtyHostAvailabilityQueries,
   getProjectListInvalidationQueryKeys,
@@ -737,6 +746,7 @@ export const REALTIME_SYSTEM_CHANGE_REGISTRY = {
   "ui-preferences-changed": {
     dirty: [dirtyUiPreferencesQueries],
   },
+  "machine-access-changed": { dirty: [() => [machineAccessQueryKeyPrefix()]] },
   "server-move-changed": {
     dirty: [dirtyServerMoveStatusQueries],
   },

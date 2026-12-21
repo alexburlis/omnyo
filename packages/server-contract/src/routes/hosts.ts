@@ -33,6 +33,13 @@ import {
   type ExperimentalDesktopBrowserTabs,
   type ExperimentalDesktopRendererProfile,
 } from "../api/desktop-browsers.js";
+import {
+  machineAccessQuerySchema,
+  machineAccessDecisionSchema,
+  machineAccessAuthorizationSchema,
+  machineAccessRevocationSchema,
+  type MachineAccessState,
+} from "../api/machine-access.js";
 import type { HostHousekeepingResponse } from "../api/hosts.js";
 import {
   acquireUpdateHoldSchema,
@@ -175,6 +182,29 @@ export const desktopBrowsersRoutes = {
     "/desktop-browsers/cookie-sync-run",
     jsonRequest(desktopBrowserInstanceRequestSchema),
     jsonResponse<ExperimentalDesktopBrowserCookieSyncStatus>(),
+  ),
+};
+
+export const machineAccessRoutes = {
+  list: getRoute(
+    "/machine-access",
+    optionalQueryRequest(machineAccessQuerySchema),
+    jsonResponse<MachineAccessState>(),
+  ),
+  decide: postRoute(
+    "/machine-access/decide",
+    jsonRequest(machineAccessDecisionSchema),
+    jsonResponse<{ ok: true }>(),
+  ),
+  authorize: postRoute(
+    "/machine-access/authorize",
+    jsonRequest(machineAccessAuthorizationSchema),
+    jsonResponse<{ ok: true }>(),
+  ),
+  revoke: postRoute(
+    "/machine-access/revoke",
+    jsonRequest(machineAccessRevocationSchema),
+    jsonResponse<{ ok: true }>(),
   ),
 };
 

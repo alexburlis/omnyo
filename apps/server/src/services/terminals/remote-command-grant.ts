@@ -9,10 +9,13 @@ import {
   getRequestPrincipal,
   getVerifiedCallerThreadId,
 } from "../../request-context.js";
+import type { Context } from "hono";
 import type { AppDeps } from "../../types.js";
 import { requirePublicThreadEnvironment } from "../lib/entity-lookup.js";
+import { canReadMachineCommand } from "../hosts/machine-access.js";
+import { activeAgentAutomation } from "../plugins/active-agent-automation.js";
 
-type TerminalCaller = Parameters<typeof getVerifiedCallerThreadId>[0];
+type TerminalCaller = Pick<Context<{}>, "get" | "req">;
 
 export function remoteCommandThreadId(
   context: TerminalCaller,
@@ -41,7 +44,8 @@ export function remoteCommandThreadId(
       scope.allowedHostIds.has(entry.sourceHostId),
   );
 
-  if (!grant) return null;
+  if (!grant || activeAgentAutomation(deps, grant.threadId) !== null)
+    return null;
 
   const owner = getRequestPrincipal(context).userId;
 
@@ -80,6 +84,8 @@ export function hasRemoteCommandAccess(
     session.singleCommand &&
     session.threadId !== null &&
     session.environmentId === null &&
-    session.threadId === remoteCommandThreadId(context, deps, session.hostId)
+    (session.threadId ===
+      remoteCommandThreadId(context, deps, session.hostId) ||
+      canReadMachineCommand(context, deps, session))
   );
 }

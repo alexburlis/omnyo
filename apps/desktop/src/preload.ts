@@ -49,7 +49,10 @@ import {
   type OmnyoDesktopZoomChangeHandler,
 } from "@omnyo/desktop-contract";
 import { contextBridge, ipcRenderer, webFrame, webUtils } from "electron";
-import { DESKTOP_NOTIFICATION_DELIVER_CHANNEL } from "./desktop-notifications-ipc.js";
+import {
+  DESKTOP_NOTIFICATION_DELIVER_CHANNEL,
+  DESKTOP_NOTIFICATION_PRESENTATION_CHANNEL,
+} from "./desktop-notifications-ipc.js";
 import { OMNYO_DESKTOP_SET_ATTENTION_CHANNEL } from "./desktop-attention-ipc.js";
 import {
   TAKE_WORKFLOW_IMPORT_CHANNEL,
@@ -916,10 +919,21 @@ void invokeDesktopWindowState();
 contextBridge.exposeInMainWorld("omnyoDesktop", omnyoDesktopApi);
 
 contextBridge.exposeInMainWorld("omnyoDesktopNotifications", {
-  async deliver(id: string): Promise<boolean> {
+  async presentation(id?: string) {
+    const route: unknown = await ipcRenderer.invoke(
+      DESKTOP_NOTIFICATION_PRESENTATION_CHANNEL,
+      id,
+    );
+
+    return route === "foreground" || route === "background" ? route : "skip";
+  },
+  async deliver(id: string, route?: "background"): Promise<boolean> {
     return (
-      (await ipcRenderer.invoke(DESKTOP_NOTIFICATION_DELIVER_CHANNEL, id)) ===
-      true
+      (await ipcRenderer.invoke(
+        DESKTOP_NOTIFICATION_DELIVER_CHANNEL,
+        id,
+        route,
+      )) === true
     );
   },
 });

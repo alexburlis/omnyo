@@ -53,3 +53,5 @@ export {
 } from "./api/thread-attachments.js";
 
 export * from "./github-app.js";
+
+export * from "./api/machine-access.js";

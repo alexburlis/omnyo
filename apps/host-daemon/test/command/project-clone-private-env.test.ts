@@ -1,7 +1,18 @@
-import { writeFile, readFile } from "node:fs/promises";
+import {
+  mkdir,
+  realpath,
+  symlink,
+  writeFile,
+  readFile,
+} from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
-import { dispatchCommand } from "../../src/command-dispatch.js";
+import { SharedAgentExecution } from "../../src/shared-agent-execution.js";
+import { drainIsolatedFilesystemReaders } from "../../src/workspace-read-client.js";
+import {
+  dispatchCommand,
+  dispatchOnlineRpcCommand,
+} from "../../src/command-dispatch.js";
 import {
   cleanupTempDirs,
   createHarness,
@@ -62,3 +73,65 @@ it("strips daemon-private inherited variables and returns clone failures as-is",
   expect(failure).toContain("private-daemon-token");
   expect(failure).toContain("contributed-private");
 });
+
+it("routes inspection to the isolated reader and applies protection to explicit and derived targets", async () => {
+  const root = await realpath(await makeTempDir("omnyo-checkout-dispatch-"));
+  const dataDir = join(root, "daemon");
+  const shared = dataDir + "-shared-workspaces";
+  await Promise.all([mkdir(dataDir), mkdir(shared)]);
+  await symlink(
+    shared,
+    join(dataDir, "checkouts"),
+    process.platform === "win32" ? "junction" : "dir",
+  );
+  const options = createHarness().dispatchOptions({ dataDir });
+  options.sharedExecution = new SharedAgentExecution({
+    dataDir,
+    serverUrl: "http://localhost",
+    serverHeaders: {},
+    runtimeManager: options.runtimeManager,
+    getSessionId: () => null,
+  });
+  await options.sharedExecution.verify();
+
+  const inspect = {
+    type: "project.inspect_checkout" as const,
+    path: join(root, "safe"),
+    projectId: "project",
+    ownerUserId: "owner",
+    generation: "probe",
+    expectedRemote: "github:org/repo",
+  };
+
+  try {
+    await expect(
+      dispatchOnlineRpcCommand(inspect, options),
+    ).resolves.toMatchObject({ state: "missing", generation: "probe" });
+    await expect(
+      dispatchOnlineRpcCommand(
+        { ...inspect, path: join(shared, "project") },
+        options,
+      ),
+    ).rejects.toMatchObject({ code: "shared_execution_unavailable" });
+    await expect(
+      dispatchOnlineRpcCommand(
+        { type: "project.clone_default_path", projectSlug: "fixture" },
+        options,
+      ),
+    ).rejects.toMatchObject({ code: "shared_execution_unavailable" });
+    await expect(
+      dispatchCommand(
+        {
+          type: "project.clone",
+          operationId: "clone",
+          projectSlug: "fixture",
+          remoteUrl: join(root, "absent.git"),
+          contributedEnv: [],
+        },
+        options,
+      ),
+    ).rejects.toMatchObject({ code: "shared_execution_unavailable" });
+  } finally {
+    await drainIsolatedFilesystemReaders();
+  }
+}, 30_000);
