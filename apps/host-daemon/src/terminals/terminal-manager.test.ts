@@ -275,6 +275,7 @@ function createFakeRuntime(): AgentRuntime {
     reconfigureSkillRoots: vi.fn(async () => ({
       appliedToEveryProvider: false,
     })),
+    updateAdditionalWorkspaceWriteRoots: vi.fn(),
     shutdown: vi.fn(async () => undefined),
   };
 }

@@ -406,6 +406,8 @@ export interface AgentRuntime {
     args: ReconfigureSkillRootsArgs,
   ): Promise<ReconfigureSkillRootsResult>;
 
+  updateAdditionalWorkspaceWriteRoots(roots: readonly string[]): void;
+
   listOpenBackgroundWork(): RuntimeOpenBackgroundWork[];
 
   shutdown(): Promise<void>;
