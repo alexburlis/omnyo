@@ -1,7 +1,11 @@
 import { Buffer } from "node:buffer";
 import { stripVTControlCharacters } from "node:util";
 import { Command, Option } from "commander";
-import { TERMINAL_DATA_MAX_BYTES } from "@omnyo/domain";
+import {
+  INBOX_TERMINAL_EXIT_EVENT_PREFIX,
+  inboxWaitRegisterRequestSchema,
+  TERMINAL_DATA_MAX_BYTES,
+} from "@omnyo/domain";
 import type {
   TerminalCreateScope,
   TerminalForegroundResult,
@@ -14,6 +18,8 @@ import {
 } from "@omnyo/server-contract";
 import { action, CliExitError, CliUsageError } from "../action.js";
 import { createCliOmnyoSdk, resolveCliCallerHeaders } from "../client.js";
+import { waitRegistration } from "./wait.js";
+import { resolveContextThreadId } from "../context-env.js";
 import { terminalScopeHint } from "../context-hints.js";
 import { durationHelp, parseDurationMs } from "../duration.js";
 import { columnWidths, printBorderlessTable } from "../table.js";
@@ -44,6 +50,7 @@ interface TerminalListOptions
 interface TerminalStartOptions
   extends TerminalJsonOptions, TerminalScopeOptions {
   attach?: boolean;
+  resume?: string;
   command?: string;
   cols?: string;
   rows?: string;
@@ -127,6 +134,10 @@ export function registerTerminalCommands(
       .option("--cols <n>", "Initial terminal columns")
       .option("--rows <n>", "Initial terminal rows")
       .option("--attach", "Attach after creating")
+      .option(
+        "--resume <step>",
+        "Wake this chat once when its command exits, then perform this step",
+      )
       .option("--json", "Print machine-readable JSON output"),
   ).action(
     action(async (commandParts: string[], opts: TerminalStartOptions) => {
@@ -137,13 +148,77 @@ export function registerTerminalCommands(
         commandParts,
       });
 
+      const scope = await resolveTerminalCreateScope(opts, getUrl());
+
+      if (opts.resume !== undefined) {
+        if (
+          scope.kind !== "thread" ||
+          scope.threadId !== resolveContextThreadId() ||
+          resolvedStart.mode === "shell" ||
+          opts.attach
+        )
+          throw new Error(
+            "--resume requires a command in this chat with --thread and without --attach.",
+          );
+
+        if (
+          !inboxWaitRegisterRequestSchema.shape.resume.safeParse(opts.resume)
+            .success
+        )
+          throw new Error("--resume requires 1 to 2000 characters.");
+      }
+
       const session = await sdk.terminals.create({
         cols: parsePositiveInteger(opts.cols, DEFAULT_COLS, "--cols"),
         rows: parsePositiveInteger(opts.rows, DEFAULT_ROWS, "--rows"),
-        scope: await resolveTerminalCreateScope(opts, getUrl()),
+        scope,
         title: opts.title,
         start: resolvedStart,
       });
+
+      if (opts.resume !== undefined && scope.kind === "thread") {
+        const key = INBOX_TERMINAL_EXIT_EVENT_PREFIX + session.id;
+
+        const registration = await sdk.experimental_inbox
+          .registerWait({
+            threadId: scope.threadId,
+            wait: waitRegistration({
+              chat: [],
+              event: [key],
+              for: "Command terminal " + session.id + " exits",
+              resume: opts.resume,
+            }),
+          })
+          .catch((error: unknown) => {
+            throw new CliExitError(
+              "Created terminal " +
+                session.id +
+                " but could not confirm its exit wait. " +
+                (error instanceof Error ? error.message : String(error)),
+              1,
+              {
+                code: "terminal_wait_unconfirmed",
+                hint:
+                  "Do not launch it again. Check omnyo wait list --self and register " +
+                  key +
+                  " only if missing.",
+              },
+            );
+          });
+
+        if (!outputJson(opts, { session, ...registration }))
+          console.log(
+            "Created terminal " +
+              session.id +
+              " with exit wait " +
+              registration.wait.id +
+              " (" +
+              registration.wait.status +
+              ").",
+          );
+
+        return;
+      }
 
       if (outputJson(opts, session)) return;
       console.log(`Created terminal ${session.id} (${session.title})`);

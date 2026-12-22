@@ -246,6 +246,61 @@ test("related requests share one admitted prerequisite and keep both fresh resul
   );
 });
 
+test("fail-fast blocks the remaining checks on a failing or empty result, preserving evidence", async (t) => {
+  const f = fixture(t);
+
+  for (const failure of ["first", "second", "empty", null]) {
+    const calls = [];
+    let admissions = 0;
+
+    const run = verifyChange(["--fail-fast", "--typecheck", ...files], {
+      ...f.options,
+      queue: async (_, admit) => {
+        admissions++;
+
+        return admit({
+          waitedMs: 0,
+          runCommand: async (program, args) => {
+            calls.push([program, ...args]);
+
+            const fail =
+              (failure === "first" && calls.length === 1) ||
+              (failure === "second" && calls.length === 2);
+
+            return {
+              code: fail ? 1 : 0,
+              stdout: failure === "empty" ? "" : "# pass 1\n# fail 0\n",
+            };
+          },
+        });
+      },
+    });
+
+    if (failure)
+      await assert.rejects(run, /Required verification did not pass/u);
+    else await run;
+    assert.equal(admissions, 1);
+    const executed = failure === null ? 3 : failure === "second" ? 2 : 1;
+    assert.equal(calls.length, executed);
+    const report = f.reports.at(-2);
+    assert.deepEqual(report.counts, {
+      selected: 3,
+      executed,
+      blocked: 3 - executed,
+      skipped: 0,
+    });
+    assert.deepEqual(
+      report.results.map((r) => r.status),
+      failure === null
+        ? ["passed", "passed", "passed"]
+        : failure === "second"
+          ? ["passed", "failed", "blocked"]
+          : ["failed", "blocked", "blocked"],
+    );
+    assert.equal(report.status, failure ? "failed" : "passed");
+  }
+});
+
 test("incompatible checkout, flags and missing results cannot be joined or silently pass", async (t) => {
   const f = fixture(t);
   assert.throws(() =>

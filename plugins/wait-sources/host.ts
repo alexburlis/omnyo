@@ -1,5 +1,5 @@
 import { execFile, spawn } from "node:child_process";
-import { stat } from "node:fs/promises";
+import { stat, statfs } from "node:fs/promises";
 import { devNull, homedir } from "node:os";
 import { isAbsolute } from "node:path";
 import { promisify } from "node:util";
@@ -257,9 +257,46 @@ export async function checkGitContains(
   }
 }
 
+export function capacitySample(
+  level: string,
+  fs: { bavail: number; blocks: number; bsize: number },
+) {
+  const value = level.trim();
+
+  if (value !== "1" && value !== "2" && value !== "4")
+    throw new Error("Unknown macOS memory pressure.");
+
+  const pressure = (
+    { "1": "normal", "2": "warning", "4": "critical" } as const
+  )[value];
+
+  return {
+    pressure,
+    availableBytes: fs.bavail * fs.bsize,
+    totalBytes: fs.blocks * fs.bsize,
+  };
+}
+
+async function macCapacity(path: string, signal: AbortSignal) {
+  if (process.platform !== "darwin")
+    throw new Error("This capacity check requires macOS.");
+
+  const [{ stdout }, fs] = await Promise.all([
+    execFileAsync(
+      "/usr/sbin/sysctl",
+      ["-n", "kern.memorystatus_vm_pressure_level"],
+      { signal, timeout: 2000 },
+    ),
+    statfs(path),
+  ]);
+
+  return capacitySample(stdout, fs);
+}
+
 export default experimental_defineHostEntry({
   contract: waitSourcesHostContract,
   handlers: {
+    macCapacity: ({ path }, context) => macCapacity(path, context.signal),
     stat: ({ path }) => statPath(path),
     runCheck: ({ command }, context) => runCommand(command, context.signal),
     gitContains: (input, context) => checkGitContains(input, context.signal),

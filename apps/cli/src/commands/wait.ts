@@ -130,7 +130,9 @@ function requireFlag(
   return value;
 }
 
-function waitRegistration(opts: WaitRegisterOptions): InboxWaitRegisterRequest {
+export function waitRegistration(
+  opts: WaitRegisterOptions,
+): InboxWaitRegisterRequest {
   if (opts.all && opts.any)
     throw new CliUsageError({
       code: "invalid_value",

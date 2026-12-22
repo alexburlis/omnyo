@@ -79,6 +79,16 @@ export const conditionRpc = defineRpcContract({
 });
 
 export const waitSourcesHostContract = defineRpcContract({
+  macCapacity: {
+    input: z.strictObject({ path: z.string().startsWith("/") }),
+    output: z
+      .strictObject({
+        pressure: z.enum(["normal", "warning", "critical"]),
+        availableBytes: z.int().nonnegative(),
+        totalBytes: z.int().positive(),
+      })
+      .refine((sample) => sample.availableBytes <= sample.totalBytes),
+  },
   stat: {
     input: z.object({ path: z.string().min(1) }).strict(),
     output: pathFactsSchema,
