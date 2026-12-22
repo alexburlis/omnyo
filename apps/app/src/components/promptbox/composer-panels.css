@@ -1,158 +1,54 @@
-/* Glassy UI control layers adapted from registry/glassyui/styles/liquid.css. See sidebar/glassy/LICENSE. */
 [data-composer-panels] {
   display: flex;
   flex-wrap: wrap;
-  column-gap: 5px;
-  position: relative;
-  z-index: 20;
   min-width: 0;
   font-size: var(--text-sm);
+
   &:empty {
     display: none;
   }
 }
-[data-composer-panels]:has([data-panel-body]) {
-  background: var(--surface-raised-solid);
-  border-radius: 1rem 1rem 0 0;
-  box-shadow: var(--material-shadow-raised);
-}
-[data-composer-panels]:has([data-panel-body])
-  + [data-follow-up-composer-anchor]:is(
-    [data-composer-prompt-visible],
-    [data-composer-mobile-action]
-  ) {
-  --composer-leading-radius: 0px;
-}
-[data-panel-temporary] {
-  display: flex;
-  flex-direction: column;
-  width: 100%;
-  min-width: 0;
-}
 [data-panel-body] {
   flex: 0 1 100%;
   min-width: 0;
-  order: -1;
+  order: -2;
   max-height: min(20rem, calc(var(--omnyo-shell-height, 100dvh) * 0.36));
   overflow-y: auto;
   overscroll-behavior: contain;
 }
-[data-panel-temporary] [data-panel-body] {
-  flex: auto;
-}
 [data-panel-toggle] {
-  position: relative;
   display: flex;
   align-items: center;
+  gap: 0.45rem;
   min-width: 0;
   flex: 1 1 0;
   height: 2.25rem;
-  padding: 0 0.875rem;
+  padding-inline: 1rem;
   cursor: pointer;
-  isolation: isolate;
-  border-radius: 1.125rem;
+  color: var(--muted-foreground);
+
+  &[data-panel-toggle="goal"] {
+    order: -1;
+    flex-grow: 2.25;
+  }
+  &[aria-expanded="true"] {
+    color: var(--foreground);
+  }
+  &:hover {
+    color: var(--foreground);
+    background-color: var(--state-hover);
+  }
   &:focus-visible {
     outline: 2px solid var(--ring);
     outline-offset: -2px;
   }
-  &:hover,
-  &[aria-expanded="true"] {
-    background: var(--state-hover);
-  }
-  &[data-panel-toggle="goal"] {
-    order: 0;
-    flex-grow: 2.25;
-  }
-  &[data-panel-toggle="temporary"] {
-    flex: auto;
-  }
-  .lg-button__label {
-    display: flex;
-    align-items: center;
-    gap: 0.45rem;
-    min-width: 0;
-    flex: 1;
-  }
-  .lg-button__layers {
-    display: none;
-  }
 }
-[data-composer-panels]:has([data-panel-body]) [data-panel-toggle] {
-  border-radius: 0.5rem;
-}
-[data-composer-panels]:not(:has([data-panel-body])) [data-panel-toggle] {
-  background: var(--surface-raised-solid);
-}
-@media (forced-colors: none) and (prefers-contrast: no-preference) and (not (prefers-reduced-transparency: reduce)) {
-  [data-composer-panels]:not(:has([data-panel-body])) [data-panel-toggle] {
-    background: transparent;
-    .lg-button__layers,
-    .lg-button__layers > span:not(.lg-button__bloom) {
-      display: block;
-      position: absolute;
-      inset: 0;
-      pointer-events: none;
-      border-radius: inherit;
-    }
-    .lg-button__layers {
-      z-index: -1;
-      overflow: hidden;
-    }
-    .lg-button__bloom {
-      position: absolute;
-      width: var(--lg-bloom-size);
-      aspect-ratio: 1;
-      left: var(--lg-bloom-x);
-      top: var(--lg-bloom-y);
-      translate: -50% -50%;
-      pointer-events: none;
-      opacity: 0;
-      background: radial-gradient(circle, #ffffff38, transparent 65%);
-    }
-    .lg-button__distortion {
-      -webkit-backdrop-filter: blur(14px) saturate(155%);
-      backdrop-filter: blur(14px) saturate(155%);
-    }
-    .lg-button__tint {
-      background: color-mix(in srgb, var(--canvas) 66%, transparent);
-    }
-    .lg-button__shine {
-      background: linear-gradient(154deg, #ffffff18, transparent 58%);
-    }
-    .lg-button__rim {
-      box-shadow:
-        inset 0 0 0 1px color-mix(in srgb, var(--ink) 12%, transparent),
-        inset 0 1px 0 #ffffff20,
-        0 1px 4px #0001;
-    }
-    &:hover .lg-button__tint {
-      background: color-mix(
-        in srgb,
-        var(--surface-raised-solid) 85%,
-        transparent
-      );
-    }
-  }
-}
-/* Let the scrolling transcript reach the two collapsed glass controls. */
-[data-scroll-footer]
-  > div:has([data-panel-toggle]):not(:has([data-panel-body])) {
-  background-color: transparent;
-  & > :first-child:not(.chat-prompt-box) {
-    display: none;
-  }
-}
-[data-panel-toggle]:not([data-panel-toggle="goal"]) {
-  order: 1;
-}
+
 @media (width < 48rem) {
   [data-panel-toggle] {
     height: 43px;
-    padding-inline: 12px;
-    border-radius: 22px;
+    padding-inline: 18px;
     font-size: 13px;
-  }
-  [data-panel-toggle] .lg-button__label {
     gap: 6px;
   }
   [data-app-content-shell]:has([data-chat-header]):has(
@@ -172,18 +68,12 @@
   }
   [data-app-composer-role="primary"][data-has-dock-surface="true"] {
     --composer-gap: 0px;
-    & > [data-composer-panels]:not(:empty) {
-      padding: 0 6px 4px;
-    }
     & > [data-composer-status-line] {
       padding: 0 10px 6px;
     }
     & [data-queue-attached] {
       border-top-left-radius: 22px;
       border-top-right-radius: 22px;
-    }
-    & [data-composer-panels]:has([data-panel-body]) {
-      border-radius: 22px 22px 0 0;
     }
     &
       [data-follow-up-composer-anchor]:is(

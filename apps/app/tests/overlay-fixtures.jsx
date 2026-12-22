@@ -7,6 +7,7 @@ import {
   ComposerToolbar,
   ComposerControl,
 } from "../src/components/promptbox/ComposerToolbar";
+import { ComposerBannerBand } from "../src/components/promptbox/ComposerBannerStack";
 import { ComposerRailExtras } from "../src/components/promptbox/ComposerRailExtras";
 import { createRoot } from "react-dom/client";
 import { useEffect, useRef, useState } from "react";
@@ -164,6 +165,8 @@ export async function ComposerControls() {
   try {
     root.render(
       <div
+        data-follow-up-composer-anchor=""
+        data-composer-prompt-visible=""
         style={{
           position: "fixed",
           right: 12,
@@ -173,7 +176,12 @@ export async function ComposerControls() {
         }}
       >
         <ComposerPanelsProvider>
-          <ComposerPanelSlot />
+          <ComposerPanel title="Glance" icon={null}>
+            Progress
+          </ComposerPanel>
+          <ComposerBannerBand>
+            <ComposerPanelSlot />
+          </ComposerBannerBand>
           <ComposerToolbar enabled narrow>
             <div className="flex items-center">
               <ComposerPanel
@@ -198,6 +206,24 @@ export async function ComposerControls() {
     );
     await settle();
     const opener = node.querySelector("[data-panel-trigger]");
+    const editor = node.querySelector("[data-follow-up-composer-anchor]");
+    const glance = node.querySelector('[data-panel-toggle="Glance"]');
+    assertReachable(glance);
+    const row = glance.getBoundingClientRect();
+    const box = editor.getBoundingClientRect();
+
+    if (row.left !== box.left || row.right !== box.right || row.top !== box.top)
+      throw new Error("Glance must fill the top row of the composer");
+
+    glance.click();
+    await settle();
+    const expanded = glance.getBoundingClientRect();
+
+    if (expanded.top !== row.top || expanded.bottom !== row.bottom)
+      throw new Error("Expanding Glance moved the composer controls");
+    glance.click();
+    await settle();
+
     assertReachable(opener);
     opener.focus();
     opener.click();
