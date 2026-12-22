@@ -1,10 +1,12 @@
 import type { Host, MachineLifecycle } from "@omnyo/domain";
 import type { ProviderCliStatusResponse } from "@omnyo/host-daemon-contract";
-import { makeHost } from "@omnyo/test-helpers/domain-fixtures";
 import {
-  MachineRowContent,
-  MachineServerCard,
-} from "./MachinesSettingsSection";
+  makeHost,
+  makeProviderInfo,
+} from "@omnyo/test-helpers/domain-fixtures";
+import codexLogoUrl from "../../../../../plugins/provider-codex/icons/codex.svg";
+import claudeCodeLogoUrl from "../../../../../plugins/provider-claude-code/icons/claude-code.svg";
+import { MachineRowContent } from "./MachinesSettingsSection";
 import { MachineAccessInlineContent } from "./MachineAccessSettings";
 import {
   CONNECT_PAIRED,
@@ -22,6 +24,19 @@ export default {
 const noop = () => {};
 
 const now = Date.parse("2026-09-09T12:00:00Z");
+
+const providerRoster = [
+  makeProviderInfo({
+    id: "codex",
+    displayName: "Codex",
+    logoUrl: codexLogoUrl,
+  }),
+  makeProviderInfo({
+    id: "claude-code",
+    displayName: "Claude Code",
+    logoUrl: claudeCodeLogoUrl,
+  }),
+];
 
 const SAMPLE_CLI_STATUS = {
   "claude-code": makeProviderCliStatus("claude-code", {
@@ -88,7 +103,7 @@ function Row({
         host={host}
         isPrimary={false}
         isThisMachine={false}
-        platformLabel={null}
+        platform={null}
         projectCount={0}
         now={now}
         onRename={noop}
@@ -125,8 +140,9 @@ export function Rows() {
             maxPermissionMode: "full",
           })}
           machineProvider={MANUAL_MACHINE_PROVIDER}
-          platformLabel="macOS"
+          platform="darwin"
           projectCount={1}
+          providerRoster={providerRoster}
           providerStatus={NEEDS_UPDATE_CLI_STATUS}
           canMoveServerHere
           serverMoveEnabled
@@ -212,7 +228,7 @@ export function Rows() {
 export function SingleMachine() {
   return (
     <div className="@container/settings max-w-3xl space-y-3">
-      <MachineServerCard
+      <MachineRowContent
         host={makeHost({
           id: "host_pro",
           name: "Mac Pro",
@@ -220,10 +236,11 @@ export function SingleMachine() {
         })}
         isPrimary
         isThisMachine
-        platformLabel="macOS"
+        platform="darwin"
         projectCount={19}
         runningThreadCount={3}
         waitingThreadCount={1}
+        providerRoster={providerRoster}
         providerStatus={SAMPLE_CLI_STATUS}
         now={now}
         onRename={noop}
@@ -257,7 +274,7 @@ export function SingleMachine() {
 export function Cluster() {
   return (
     <div className="@container/settings max-w-3xl space-y-3">
-      <MachineServerCard
+      <MachineRowContent
         host={makeHost({
           id: "host_pro",
           name: "Mac Pro",
@@ -266,10 +283,11 @@ export function Cluster() {
         isPrimary
         isThisMachine
         isDefaultTarget
-        platformLabel="macOS"
+        platform="darwin"
         projectCount={19}
         runningThreadCount={3}
         waitingThreadCount={1}
+        providerRoster={providerRoster}
         providerStatus={SAMPLE_CLI_STATUS}
         now={now}
         onRename={noop}
@@ -311,8 +329,9 @@ export function Cluster() {
               })}
               isPrimary={false}
               isThisMachine={false}
-              platformLabel="macOS"
+              platform="darwin"
               projectCount={1}
+              providerRoster={providerRoster}
               providerStatus={NEEDS_UPDATE_CLI_STATUS}
               now={now}
               onRename={noop}
@@ -341,7 +360,7 @@ export function Cluster() {
               })}
               isPrimary={false}
               isThisMachine={false}
-              platformLabel="Linux"
+              platform="linux"
               projectCount={7}
               waitingForHostCount={2}
               now={now}
@@ -373,7 +392,7 @@ export function Cluster() {
 export function NarrowWidth() {
   return (
     <div className="@container/settings max-w-[22rem] space-y-3">
-      <MachineServerCard
+      <MachineRowContent
         host={makeHost({
           id: "host_pro",
           name: "Mac Pro",
@@ -381,9 +400,10 @@ export function NarrowWidth() {
         })}
         isPrimary
         isThisMachine
-        platformLabel="macOS"
+        platform="darwin"
         projectCount={19}
         runningThreadCount={2}
+        providerRoster={providerRoster}
         providerStatus={SAMPLE_CLI_STATUS}
         now={now}
         onRename={noop}
@@ -418,7 +438,7 @@ export function NarrowWidth() {
           })}
           isPrimary={false}
           isThisMachine={false}
-          platformLabel="Linux"
+          platform="linux"
           projectCount={7}
           waitingForHostCount={2}
           now={now}

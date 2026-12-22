@@ -346,7 +346,101 @@ test("classifies actual Schema 2 structure independently of its name and exclude
   const legacy =
     "# Repair\n## Purpose / Big Picture\n## Progress\n## Surprises & Discoveries\n## Decision Log\n## Outcomes & Retrospective\n## Validation and Acceptance";
 
-  assert.notEqual(identifyPlan(legacy), null);
+  assert.equal(identifyPlan(legacy)?.execution.kind, "blocked");
+});
+
+const draft = document
+  .replace("State: implementation-ready", "State: draft")
+  .replace("## Concrete Steps", "### Proposed approach");
+
+test("preview RPC omits absent machines and distinguishes drafts from exhausted work", async (t) => {
+  const f = fixture(t);
+  await plugin(f.host.api);
+  const rpc = f.host.harness.behavior;
+
+  for (const [content, kind] of [
+    [draft, "draft"],
+    [document.replace("implementation-ready", "complete"), "complete"],
+    [document.replace("implementation-ready", "blocked"), "blocked"],
+    [document.replace("implementation-ready", "executing"), "in-progress"],
+    [document + "\n## Progress\n- [x] Done", "no-work"],
+    [document.replace("## Concrete Steps", "### Notes"), "blocked"],
+  ]) {
+    f.state.content = content;
+
+    const preview = await rpc.callRpc("pursue_plan_preview", {
+      ...f.reference,
+      includeMachines: true,
+    });
+
+    assert.equal(preview.execution.kind, kind);
+    assert.equal(Object.hasOwn(preview, "machines"), false);
+    assert.equal(preview.selection, null);
+  }
+
+  f.state.content = document;
+  const ready = await rpc.callRpc("pursue_plan_preview", f.reference);
+  assert.equal(ready.execution.kind, "actionable");
+  assert.equal(Object.hasOwn(ready, "machines"), false);
+  await rpc.callRpc("pursue_plan_execute", await executable(f));
+  const owned = await rpc.callRpc("pursue_plan_preview", { ...f.reference, includeMachines: true });
+  assert.equal(owned.run.kind, "started");
+  assert.equal(Object.hasOwn(owned, "machines"), false);
+});
+
+test("prepare asks the source chat to edit only the selected draft without starting a run", async (t) => {
+  const f = fixture(t);
+  await plugin(f.host.api);
+  const { behavior, inspection } = f.host.harness;
+  f.state.content = draft;
+  const execution = await executable(f);
+  const { sha256, environmentId } = execution;
+  const input = { ...f.reference, sha256, environmentId };
+  inspection.sdk.stub("threads.send", () => ({ ok: true, delivery: "sent" }));
+
+  await assert.rejects(() => behavior.callRpc("pursue_plan_execute", execution), /draft/iu);
+  assert.deepEqual(await behavior.callRpc("pursue_plan_prepare", input), { delivery: "sent" });
+  const calls = inspection.sdk.callsTo("threads.send");
+  assert.equal(calls.length, 1);
+  const [send] = calls[0];
+  assert.equal(send.threadId, f.reference.sourceThreadId);
+  assert.equal(send.mode, "start");
+  const prompt = z.object({ text: z.string() }).parse(send.input[0]).text;
+  assert.ok(prompt.includes(sha256));
+  assert.ok(prompt.includes("/workspace/docs/renamed.md"));
+  assert.match(prompt, /Concrete Steps/u);
+  assert.match(prompt, /Validation and Acceptance/u);
+  assert.match(prompt, /Do not execute/u);
+  assert.equal(f.state.spawnCount, 0);
+  assert.equal(f.state.producers.length, 0);
+  assert.deepEqual(await f.host.api.storage.kv.list("plan-run:"), []);
+});
+
+test("preparation rejects stale, busy, non-draft and already owned plans", async (t) => {
+  const f = fixture(t);
+  await plugin(f.host.api);
+  const { behavior, inspection } = f.host.harness;
+  f.state.content = draft;
+  const { sha256, environmentId } = await executable(f);
+
+  const prepare = () =>
+    behavior.callRpc("pursue_plan_prepare", { ...f.reference, sha256, environmentId });
+
+  f.state.content += "\nchanged";
+  await assert.rejects(prepare, /changed/iu);
+  f.state.content = draft;
+  f.state.environmentId = "env_other";
+  await assert.rejects(prepare, /workspace changed/iu);
+  f.state.environmentId = environmentId;
+  f.state.ownerStatus = "active";
+  await assert.rejects(prepare, /idle/iu);
+  f.state.ownerStatus = "idle";
+  f.state.content = document;
+  await assert.rejects(prepare, /draft/iu);
+  await behavior.callRpc("pursue_plan_execute", await executable(f));
+  f.state.content = draft;
+  await assert.rejects(prepare, /run/iu);
+  assert.equal(inspection.sdk.callsTo("threads.send").length, 0);
 });
 
 test("content gates execution for finished checklists, missing work, draft and read-only reports", async (t) => {

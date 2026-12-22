@@ -71,6 +71,8 @@ omnyo pursue list [--json]   # saved-plan goals, earlier Pursue goals and loops
 
 ## Execute saved plans
 
+On a Schema 2 draft, **Prepare for execution** asks the source chat to update only the plan. It checks the selected revision and workspace, preserves approval limits and asks for concrete steps and acceptance checks. If a decision is missing, the plan stays a draft. After the chat finishes, review the updated file before choosing **Execute**. Preparation never starts an implementation run.
+
 With Inline UI enabled, saved plan cards ask Goals to evaluate linked content and existing ownership. **Execute** and the machine and model pickers appear only for implementation-ready plans with nonempty work, acceptance checks, and concrete steps or unchecked progress. Checked-off progress with no remaining work, drafts, legacy plans awaiting migration, ordinary documents, reports, and completed plans cannot start a new run. A complete state with unchecked progress is a visible conflict, not completion. **Completed**, **No remaining steps**, **In progress**, **Running**, **Blocked**, and **Stopped** distinguish document state from live execution. Existing runs retain **Open run**; uncertain starts retain **Check run**. A missing run record never establishes that manual work stopped. An executing document without linked ownership stays **In progress** and cannot start another run. While a run is running, waiting, blocked or starting, a bar directly above the source chat's composer shows its status and title; one click opens the executing chat. Idle, archived and deleted runs leave the bar.
 
 The laptop icon defaults to the source chat’s machine and workspace. Choose another connected machine to use its model catalog and registered project checkout, or its personal workspace for a personal chat. The plan stays on the source machine. Keep it online so the run can read the original and update progress. Changing machines does not start a second run for the same file.
@@ -86,7 +88,7 @@ omnyo pursue plan defaults '{"kind":"current-chat-ultra"}' --json
 omnyo pursue plan defaults '{"kind":"fixed","selection":{"providerId":"codex","model":"verified-model-id","reasoningLevel":"high"}}' --json
 ```
 
-Resolve actual model IDs through `omnyo provider models` before supplying an explicit selection. Preview and execute are also available through typed `pursue_plan_preview` and `pursue_plan_execute` RPCs; `pursue_plan_defaults` and `pursue_plan_save_defaults` share the settings contract.
+Resolve actual model IDs through `omnyo provider models` before supplying an explicit selection. The card uses `pursue_plan_preview`, `pursue_plan_prepare` and `pursue_plan_execute`. `pursue_plan_defaults` and `pursue_plan_save_defaults` share the settings contract.
 
 Only linked UTF-8 Markdown plans up to 256 KiB qualify. Content identifies Schema 2 plans or legacy ExecPlan sections; a filename alone, template, fenced example or ordinary Markdown document does not qualify. Legacy plans require migration before execution. Metadata state alone cannot make a document actionable. Progress checkboxes, executable sections and acceptance checks govern remaining work; prose keywords do not. Relative paths use the source workspace and machine. Execute rereads the file and checks its selected hash and workspace. Changed files require refreshing the card. Execute returns as soon as the run's chat exists; the run's goal is set up in the background and completed by its first idle check if needed.
 

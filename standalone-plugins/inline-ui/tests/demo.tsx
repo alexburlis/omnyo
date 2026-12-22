@@ -33,6 +33,26 @@ const planNavigation: string[] = [];
 
 const planRuns = new Set<string>();
 
+let draftPhase: "draft" | "preparing" | "ready" = "draft";
+
+function setDraftPhase(phase: typeof draftPhase) {
+  draftPhase = phase;
+  window.dispatchEvent(new Event("fixture-draft"));
+}
+
+function useDraftWork() {
+  const phase = React.useSyncExternalStore(
+    (listener) => {
+      window.addEventListener("fixture-draft", listener);
+
+      return () => window.removeEventListener("fixture-draft", listener);
+    },
+    () => draftPhase,
+  );
+
+  return { activity: phase === "preparing" ? [{ kind: "turn" }] : [] };
+}
+
 const removedFiles = new Set<string>();
 
 const missingFilePreviews: string[] = [];
@@ -109,6 +129,27 @@ const fixtureSdk = {
 
         throw Object.assign(new Error(`HTTP 500: HTTP 404: Path does not exist: ${input.href}`), {
           status: 500,
+        });
+      }
+
+      if (input.href.includes("plan-draft") && draftPhase !== "ready") {
+        if (method === "pursue_plan_prepare") {
+          setDraftPhase("preparing");
+
+          return outputSchema.parse({ delivery: "sent" });
+        }
+
+        return outputSchema.parse({
+          kind: "plan",
+          title: "Translation coverage",
+          path: input.href,
+          sha256: "c".repeat(64),
+          state: "draft",
+          execution: { kind: "draft", message: "Prepare this draft for execution." },
+          environmentId: "fixture-environment",
+          selection: null,
+          selectionIssue: null,
+          run: null,
         });
       }
 
@@ -236,6 +277,7 @@ const fixtureSdk = {
 
 Object.assign(globalThis, {
   inlineUiPlanCalls: planCalls,
+  inlineUiFinishDraft: () => setDraftPhase("ready"),
   inlineUiPlanNavigation: planNavigation,
   inlineUiMissingFilePreviews: missingFilePreviews,
   inlineUiFileChecks: fileChecks,
@@ -250,6 +292,7 @@ Object.assign(globalThis, {
       Markdown: FixtureMarkdown,
       useSdk: () => fixtureSdk,
       useRealtime: useFixtureRealtime,
+      experimental_useThreadWork: useDraftWork,
       experimental_useAppNavigate: () => ({
         toThread: (threadId: string) => planNavigation.push(threadId),
       }),
@@ -365,6 +408,10 @@ const cases = {
   "file-plan-missing-default": {
     component: FileCard,
     attributes: { title: "Missing default example", href: "/fixture/plan-missing-default.md" },
+  },
+  "file-plan-draft": {
+    component: FileCard,
+    attributes: { title: "Translation coverage", href: "/fixture/plan-draft.md" },
   },
   "file-plan-ready": {
     component: FileCard,

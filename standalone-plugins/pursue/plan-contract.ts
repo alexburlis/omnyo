@@ -80,11 +80,16 @@ export const previewSchema = z.discriminatedUnion("kind", [
 
 export type PlanPreview = z.infer<typeof previewSchema>;
 
-export const executeSchema = referenceSchema
+const revisionSchema = referenceSchema.extend({
+  environmentId: z.string().min(1),
+  sha256: z.string().regex(/^[a-f0-9]{64}$/u),
+});
+
+export type PlanRevision = z.infer<typeof revisionSchema>;
+
+export const executeSchema = revisionSchema
   .extend({
-    environmentId: z.string().min(1),
     targetHostId: z.string().min(1).optional(),
-    sha256: z.string().regex(/^[a-f0-9]{64}$/u),
     selection: selectionSchema,
     requestId: z.string().min(1).max(200),
   })
@@ -123,6 +128,10 @@ export const planRpcContract = defineRpcContract({
   pursue_plan_preview: {
     input: referenceSchema.extend({ includeMachines: z.boolean().optional() }),
     output: previewSchema,
+  },
+  pursue_plan_prepare: {
+    input: revisionSchema,
+    output: z.object({ delivery: z.enum(["sent", "queued", "stored", "waiting"]) }).strict(),
   },
   pursue_plan_execute: { input: executeSchema, output: runSchema },
   pursue_plan_defaults: { input: z.null(), output: defaultsSchema },

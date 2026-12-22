@@ -1,4 +1,11 @@
-import { useEffect, useMemo, useState } from "react";
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+  type ReactNode,
+} from "react";
 import {
   MACHINE_HISTORY_MS,
   MACHINE_PING_MS,
@@ -7,7 +14,7 @@ import {
   type MachineHealth,
   type MachineSample,
 } from "@omnyo/domain";
-import { Card } from "@omnyo/shared-ui/card";
+
 import {
   Collapsible,
   CollapsibleContent,
@@ -21,7 +28,9 @@ import {
   LIST_HOVER_TRANSITION,
 } from "@omnyo/shared-ui/motion";
 import { Notice } from "@omnyo/shared-ui/notice";
-import { StatusBadge, type StatusTone } from "@omnyo/shared-ui/status-row";
+import { MetaChip } from "@omnyo/shared-ui/meta-chip";
+import { MachineStatusDot } from "./MachineStatusDot";
+import { machineStatusLabel, machineStatusTone } from "./machine-status";
 import { useMachineHealth } from "@/hooks/queries/host-queries";
 import { useSecondTick } from "@/hooks/useSecondTick";
 import { formatRelativeTime } from "@/lib/relative-time";
@@ -29,16 +38,12 @@ import { MachineHealthCharts } from "./MachineHealthCharts";
 
 const NO_SAMPLES: readonly MachineSample[] = [];
 
-const statuses: Record<
-  MachineHealth["status"],
-  { label: string; tone: StatusTone }
-> = {
-  healthy: { label: "Healthy", tone: "success" },
-  busy: { label: "Busy", tone: "active" },
-  degraded: { label: "Degraded", tone: "warning" },
-  unreachable: { label: "Unreachable", tone: "error" },
-  unknown: { label: "Unknown", tone: "neutral" },
-};
+const issueLabels = {
+  busy: "Busy",
+  degraded: "Degraded",
+  unreachable: "Unreachable",
+  unknown: "Health unknown",
+} satisfies Record<Exclude<MachineHealth["status"], "healthy">, string>;
 
 function age(timestamp: number, now: number) {
   const seconds = Math.max(0, Math.floor((now - timestamp) / 1000));
@@ -74,17 +79,93 @@ function useStaleDeadline(
   return stale;
 }
 
-function MachineHealthRow({
-  host,
-  health,
-  unavailable,
-}: {
-  host: Host;
-  health: MachineHealth | undefined;
+const HealthContext = createContext<{
+  byHost: Map<string, MachineHealth>;
   unavailable: boolean;
-}) {
+} | null>(null);
+
+function useReadings(host: Host) {
+  const snapshot = useContext(HealthContext);
+
+  const health = snapshot?.byHost.get(host.id);
   const samples = health?.samples ?? NO_SAMPLES;
   const lastSample = samples.at(-1)?.at;
+  const stale = useStaleDeadline(lastSample, lastSample !== undefined);
+
+  if (!snapshot) return null;
+
+  const { unavailable } = snapshot;
+
+  const status =
+    unavailable ||
+    (stale && (health?.status === "healthy" || health?.status === "busy"))
+      ? "unknown"
+      : health?.status;
+
+  const frozen =
+    unavailable ||
+    stale ||
+    status === "unreachable" ||
+    host.status !== "connected";
+
+  return { health, samples, lastSample, status, frozen, unavailable };
+}
+
+export function MachineStatusMark({
+  host,
+  now,
+  platformLabel,
+  children,
+}: {
+  host: Host;
+  now: number;
+  platformLabel: string | null;
+  children: ReactNode;
+}) {
+  const readings = useReadings(host);
+  const status = readings?.status;
+  const offline = host.status !== "connected" || status === "unreachable";
+  const issue = status && status !== "healthy" ? issueLabels[status] : null;
+  const tone = machineStatusTone(host);
+  const attention = issue !== null || tone !== "online";
+  const connection = machineStatusLabel({ host, now });
+
+  const description = [
+    platformLabel,
+    status === "unreachable" && tone === "online" ? null : connection,
+    issue,
+    status === readings?.health?.status && !readings?.unavailable
+      ? readings?.health?.reason
+      : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+
+  return (
+    <MetaChip
+      description={description}
+      className="size-7 justify-center bg-transparent p-0 text-foreground"
+      label={
+        <span className="relative flex size-7 items-center justify-center">
+          {children}
+          <MachineStatusDot
+            tone={offline ? "failed" : attention ? "attention" : "online"}
+            className={cn(
+              "absolute -right-0.5 -bottom-0.5 size-2 ring-2 ring-card",
+              !offline && attention && "bg-warning",
+            )}
+          />
+        </span>
+      }
+    />
+  );
+}
+
+export function MachineHealthRow({ host }: { host: Host }) {
+  const readings = useReadings(host);
+
+  if (!readings) return null;
+  const { health, samples, lastSample, frozen, unavailable } = readings;
 
   const lastSeen = Math.max(
     health?.lastPingAt ?? 0,
@@ -93,17 +174,6 @@ function MachineHealthRow({
     host.lastSeenAt ?? 0,
   );
 
-  const stale = useStaleDeadline(lastSample, lastSample !== undefined);
-
-  const status = health?.status ?? "unknown";
-
-  const { label, tone } =
-    unavailable || (stale && (status === "healthy" || status === "busy"))
-      ? statuses.unknown
-      : statuses[status];
-
-  const frozen = unavailable || stale || status === "unreachable";
-
   const events = [
     ["Last ping", health?.lastPingAt],
     ["Last worker signal", health?.lastWorkerAt],
@@ -111,21 +181,18 @@ function MachineHealthRow({
   ] as const;
 
   return (
-    <Collapsible>
+    <Collapsible data-row-action className="min-w-0">
       <CollapsibleTrigger
+        aria-label={`Resource usage on ${host.name}`}
         className={cn(
-          "group/health grid w-full min-w-0 cursor-pointer grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 px-3.5 py-2.5 text-left hover:bg-state-hover @min-[40rem]/settings:grid-cols-[minmax(0,1fr)_minmax(0,2.4fr)_auto]",
+          "group/health grid w-full min-w-0 cursor-pointer grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 rounded-lg px-1.5 py-1.5 text-left hover:bg-state-hover",
           INSET_FOCUS_RING_CLASS,
           LIST_HOVER_TRANSITION,
         )}
       >
-        <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 @min-[40rem]/settings:flex-col @min-[40rem]/settings:items-start">
-          <span className="max-w-full truncate text-sm font-medium">
-            {host.name}
-          </span>
-          <StatusBadge tone={tone}>{label}</StatusBadge>
+        <span className="min-w-0 space-y-1">
           {frozen || lastSample === undefined ? (
-            <span className="basis-full text-2xs tabular-nums text-muted-foreground">
+            <span className="block text-2xs tabular-nums text-muted-foreground">
               {lastSample === undefined ? "No readings" : "Stale"}
               {lastSeen > 0 ? (
                 <>
@@ -135,15 +202,15 @@ function MachineHealthRow({
               ) : null}
             </span>
           ) : null}
-        </span>
-        <span className="col-span-full row-start-2 @min-[40rem]/settings:col-span-1 @min-[40rem]/settings:col-start-2 @min-[40rem]/settings:row-start-1">
-          <MachineHealthCharts samples={samples} frozen={frozen} />
+          {lastSample !== undefined ? (
+            <MachineHealthCharts samples={samples} frozen={frozen} />
+          ) : null}
         </span>
         <Icon
           name="ChevronRight"
           aria-hidden
           className={cn(
-            "col-start-2 row-start-1 size-3.5 text-subtle-foreground group-data-[state=open]/health:rotate-90 @min-[40rem]/settings:col-start-3",
+            "size-3.5 text-subtle-foreground group-data-[state=open]/health:rotate-90",
             DISCLOSURE_CHEVRON_TRANSITION,
           )}
         />
@@ -166,12 +233,13 @@ function MachineHealthRow({
             ) : null}
           </div>
           <MachineHealthCharts samples={samples} frozen={frozen} expanded />
-          <p className="text-2xs leading-relaxed text-muted-foreground">
-            Lines average the last three readings. Shading and peaks show actual
-            readings. Pressure measures committed memory on Windows, the share
-            of memory that isn’t free on macOS and time waiting for memory over
-            10s on Linux. Disk busy shows the busiest drive.
-          </p>
+          <details className="text-2xs leading-relaxed text-muted-foreground">
+            <summary className="cursor-pointer">How to read the charts</summary>
+            Lines average three readings. Peaks and shading use actual readings.
+            Disk busy shows the busiest drive. Memory pressure measures
+            committed memory on Windows, non-free memory on macOS and time
+            waiting for memory over 10s on Linux.
+          </details>
           <dl className="flex flex-wrap gap-x-5 gap-y-1 border-t border-border/60 pt-2 text-muted-foreground">
             {events.map(([event, at]) => (
               <div key={event} className="flex gap-1.5">
@@ -188,7 +256,17 @@ function MachineHealthRow({
   );
 }
 
-export function MachineHealthMonitor({ hosts }: { hosts: readonly Host[] }) {
+export function MachineHealthMonitor({
+  children,
+  enabled = true,
+}: {
+  children: ReactNode;
+  enabled?: boolean;
+}) {
+  return enabled ? <ActiveMonitor>{children}</ActiveMonitor> : <>{children}</>;
+}
+
+function ActiveMonitor({ children }: { children: ReactNode }) {
   const query = useMachineHealth();
 
   const byHost = useMemo(
@@ -203,38 +281,26 @@ export function MachineHealthMonitor({ hosts }: { hosts: readonly Host[] }) {
 
   const unavailable = query.isError || query.isPaused || queryStale;
 
+  const value = useMemo(() => ({ byHost, unavailable }), [byHost, unavailable]);
+
   return (
-    <Card
-      variant="flat"
-      role="region"
-      aria-label="Machine health"
-      className="divide-y divide-border/60 overflow-hidden rounded-xl"
-    >
-      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 px-3.5 py-2">
-        <h3 className="text-sm font-medium">Machine health</h3>
-        <span className="text-2xs text-muted-foreground">
-          {unavailable
-            ? "Updates paused"
-            : query.isPending
+    <HealthContext.Provider value={value}>
+      <div role="region" aria-label="Machine health" className="space-y-3">
+        {unavailable ? (
+          <Notice variant="bare" tone="warning">
+            {query.data
+              ? "Couldn't refresh machine health. Showing the last readings."
+              : "Couldn't load machine health."}
+          </Notice>
+        ) : (
+          <span className="sr-only">
+            {query.isPending
               ? "Loading…"
-              : `1 min · Updates every ${MACHINE_PING_MS / 1000}s`}
-        </span>
+              : `Resource usage over one minute, refreshed every ${MACHINE_PING_MS / 1000}s`}
+          </span>
+        )}
+        {children}
       </div>
-      {unavailable ? (
-        <Notice variant="bare" tone="warning" className="px-3.5 py-2">
-          {query.data
-            ? "Couldn't refresh machine health. Showing the last readings."
-            : "Couldn't load machine health."}
-        </Notice>
-      ) : null}
-      {hosts.map((host) => (
-        <MachineHealthRow
-          key={host.id}
-          host={host}
-          health={byHost.get(host.id)}
-          unavailable={unavailable}
-        />
-      ))}
-    </Card>
+    </HealthContext.Provider>
   );
 }

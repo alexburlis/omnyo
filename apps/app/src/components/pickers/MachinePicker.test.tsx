@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
+import type { ReactElement } from "react";
 import type { Host } from "@omnyo/domain";
 import { makeHost } from "@omnyo/test-helpers/domain-fixtures";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -19,6 +21,7 @@ const studio = makeHost({
   ...thisMachine,
   id: "host_studio",
   name: "Mac Studio",
+  platform: "darwin",
 });
 
 const devVm = makeHost({
@@ -43,13 +46,17 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
+function renderPicker(element: ReactElement) {
+  return render(element, { wrapper: TooltipProvider });
+}
+
 function renderMachineMenu(overrides?: {
   hosts?: readonly Host[];
   selectedHostId?: string | null;
   onChange?: (hostId: string) => void;
   machineProviders?: readonly MachineProviderPresentation[];
 }) {
-  render(
+  renderPicker(
     <MachinePickerUI
       hosts={overrides?.hosts ?? [thisMachine, studio, devVm]}
       localDaemonHostId={thisMachine.id}
@@ -65,7 +72,7 @@ function renderMachineMenu(overrides?: {
 
 describe("MachinePickerUI", () => {
   it("keeps the page interactive and closes when focus leaves", async () => {
-    render(
+    renderPicker(
       <MachinePickerUI
         hosts={[thisMachine, studio]}
         localDaemonHostId={thisMachine.id}
@@ -83,7 +90,7 @@ describe("MachinePickerUI", () => {
   });
 
   it("shows search only when there are more than five machines", () => {
-    const result = render(
+    const result = renderPicker(
       <MachinePickerUI
         hosts={manyHosts.slice(0, 5)}
         localDaemonHostId={thisMachine.id}
@@ -175,6 +182,11 @@ describe("MachinePickerUI", () => {
     expect(
       screen.getByRole("button", { name: "Machine" }).textContent,
     ).toContain("Mac Studio");
+    expect(
+      screen
+        .getByRole("button", { name: "Machine" })
+        .querySelectorAll('[data-platform="darwin"]'),
+    ).toHaveLength(1);
     expect(screen.getByText("this machine")).toBeTruthy();
   });
 

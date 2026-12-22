@@ -753,6 +753,7 @@ export default async function plugin(api: PluginApi) {
   api.rpc.register(planRpcContract, {
     pursue_plan_runs: plans.runs,
     pursue_plan_preview: plans.preview,
+    pursue_plan_prepare: plans.prepare,
     pursue_plan_execute: plans.execute,
     pursue_plan_defaults: plans.defaults,
     pursue_plan_save_defaults: plans.saveDefaults,
