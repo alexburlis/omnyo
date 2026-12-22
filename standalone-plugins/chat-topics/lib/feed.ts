@@ -34,14 +34,22 @@ export const PHASE_LABEL: Readonly<Record<Phase, string>> = {
   done: "Done",
 };
 
+export interface GlanceFact {
+  label: string;
+  value: string;
+  tone: "neutral" | "positive" | "warning" | "negative" | "info" | "muted";
+}
+
 export interface GlanceCard {
   threadId: string;
   status: "working" | "needs-you" | "blocked" | "done";
   phase: Phase;
+  goal?: string | null;
   headline: string;
   sidebarSummary: string | null;
   blocker: string | null;
   next: string | null;
+  facts?: readonly GlanceFact[];
   stale: boolean;
   unseen: boolean;
   updatedAt: number;
