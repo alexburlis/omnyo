@@ -1,6 +1,6 @@
 import type { ExperimentalQuestionFormHost } from "@omnyo/plugin-sdk";
 import { saveQuestionNoteImage } from "@/lib/question-note-image";
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { QuestionNoteEditorProps } from "@omnyo/shared-ui/question-form-host";
 import type {
   PromptDraftAttachment,
@@ -17,6 +17,8 @@ import type {
   PromptBoxHandle,
 } from "@/components/promptbox/PromptBoxInternal";
 import { usePromptVoice } from "@/components/promptbox/usePromptVoice";
+import { appendPromptText } from "@/lib/composer-attachment-submission";
+import { capturePendingVoiceTranscriptions } from "@/lib/voice-transcription-store";
 
 type BaseProps = Pick<
   QuestionNoteEditorProps,
@@ -47,18 +49,58 @@ function ReplyField({
   attachments: AttachmentsConfig;
 }) {
   const editorRef = useRef<PromptBoxHandle>(null);
-  const voice = usePromptVoice(editorRef);
-  const listening = voice.state !== "idle" && voice.state !== "error";
+  const voiceKey = `reply-field:${useId()}`;
+  const latestRef = useLatestRef({ draft, onChange, onSubmit });
+
+  const voiceTarget = useMemo(
+    () => ({
+      textEffectKey: voiceKey,
+      getCurrent: () => latestRef.current.draft,
+      setDraft: (next: PromptDraftState) => {
+        latestRef.current.draft = next;
+        latestRef.current.onChange(next.text, next.mentions);
+      },
+      submit: async () => {
+        latestRef.current.onSubmit();
+      },
+    }),
+    [latestRef, voiceKey],
+  );
+
+  const voice = usePromptVoice(editorRef, voiceTarget);
+  const capturing = voice.state === "starting" || voice.state === "recording";
+
+  const handleSubmit = () => {
+    const captured = capturePendingVoiceTranscriptions(voiceKey);
+
+    if (!captured) {
+      latestRef.current.onSubmit();
+
+      return;
+    }
+
+    void captured.wait().then(
+      (text) => {
+        const next = appendPromptText(latestRef.current.draft, text);
+        latestRef.current.draft = next;
+        latestRef.current.onChange(next.text, next.mentions);
+        latestRef.current.onSubmit();
+      },
+      () => {
+        captured.restore();
+      },
+    );
+  };
 
   useLayoutEffect(
     () => registerFocus?.(() => editorRef.current?.focusEnd()),
     [registerFocus],
   );
   useLayoutEffect(() => {
-    onVoiceBusy(listening);
+    onVoiceBusy(capturing);
 
     return () => onVoiceBusy(false);
-  }, [listening, onVoiceBusy]);
+  }, [capturing, onVoiceBusy]);
 
   return (
     <div className="min-w-0 rounded-2xl border border-(--material-line) bg-surface-recessed focus-within:ring-2 focus-within:ring-ring">
@@ -68,11 +110,11 @@ function ReplyField({
         replyField={{ label, disabled }}
         draft={draft}
         onChange={onChange}
-        onSubmit={onSubmit}
+        onSubmit={handleSubmit}
         submission={{
           isSubmitting: disabled,
           disabled,
-          onModifierSubmit: onSubmit,
+          onModifierSubmit: handleSubmit,
         }}
         placeholder={placeholder}
         attachments={attachments}

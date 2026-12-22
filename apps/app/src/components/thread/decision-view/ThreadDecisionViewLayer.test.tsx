@@ -119,6 +119,7 @@ vi.mock("@/hooks/useVoiceInput", () => ({
     isListening: false,
     start: async () => {},
     stop: () => {},
+    stopToStoreJob: () => null,
     cancel: () => {},
   }),
 }));

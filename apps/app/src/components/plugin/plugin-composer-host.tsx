@@ -25,6 +25,7 @@ import type {
 } from "@/hooks/usePromptDraftStorage";
 import type { ComposerSendSlot } from "@/lib/composer-send-queue";
 import type { CapturedAttachmentUploads } from "@/components/promptbox/usePendingAttachmentUploads";
+import type { CapturedVoiceTranscriptions } from "@/lib/voice-transcription-store";
 
 export interface PluginComposerHost {
   scope: PluginComposerScope;
@@ -50,12 +51,13 @@ export interface PluginComposerHost {
   ): Promise<void>;
   submitVoiceDraft?(
     draft: PromptDraftState,
-    transcript: () => Promise<string>,
+    pendingVoice: CapturedVoiceTranscriptions,
     sendReservation?: ComposerSendSlot,
     capturedUploads?: CapturedAttachmentUploads | null,
   ): Promise<void>;
   reserveSubmission?(): ComposerSendSlot;
   captureAttachments?(): CapturedAttachmentUploads | null;
+  captureVoiceTranscriptions?(): CapturedVoiceTranscriptions | null;
   setSelection?(selection: ComposerSelection): Promise<ComposerSelection>;
 }
 

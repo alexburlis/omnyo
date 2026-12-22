@@ -15,6 +15,12 @@ import {
   TimelineWorkingStatus,
 } from "@/components/thread/timeline/TimelineStatusIndicator";
 import { UserMessageBubble } from "@/components/thread/timeline/UserMessageBubble";
+import {
+  FailedVoiceSendBubbles,
+  VoiceMessageFailureBubble,
+  VoiceMessageStatusPill,
+} from "@/components/thread/timeline/VoiceMessageStatus";
+import { downloadVoiceTranscriptionJob } from "@/lib/voice-transcription-store";
 import { ConversationTimeline } from "@/components/ui/conversation";
 import {
   PageShell,
@@ -23,11 +29,18 @@ import {
 } from "@/components/ui/page-shell";
 import { CHROME_ROW_HEIGHT_CLASS } from "@/lib/omnyo-desktop";
 import {
+  cancelPendingChat,
+  retryPendingChat,
   submitPendingChatMessage,
   usePendingChat,
   type PendingChatMessage,
+  type PendingChatVoiceFailure,
 } from "@/lib/pending-chat-creations";
-import { RouteAnchor } from "@/components/ui/app-route-anchor";
+import { movePendingChatDraft } from "@/lib/pending-chat-draft-transfer";
+import {
+  RouteAnchor,
+  useImmediateRouteNavigate,
+} from "@/components/ui/app-route-anchor";
 import { getProjectComposeRoutePath } from "@/lib/route-paths";
 import { takeTypeAhead } from "@/lib/typed-ahead";
 import { cn } from "@omnyo/shared-ui/lib/utils";
@@ -63,6 +76,7 @@ export function PendingThreadChat({ pendingId }: { pendingId: string }) {
     waitingToSendEntries.some((entry) => entry.state.kind === "waiting");
 
   const { isBoundedPane } = usePaneContext();
+  const navigate = useImmediateRouteNavigate();
   const promptBoxRef = useRef<PromptBoxHandle | null>(null);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const request = pending?.request;
@@ -77,6 +91,10 @@ export function PendingThreadChat({ pendingId }: { pendingId: string }) {
   }, [pendingId]);
 
   if (!pending || !request) return null;
+
+  const initialMessage = pending.messages[0];
+  const isTranscribingInitial = initialMessage?.pendingVoice !== undefined;
+  const voiceFailure = pending.voiceFailure;
 
   return (
     <div
@@ -130,7 +148,11 @@ export function PendingThreadChat({ pendingId }: { pendingId: string }) {
                   execution: true,
                 },
                 ...(pending.status === "failed"
-                  ? { blockedReason: START_FAILED_MESSAGE }
+                  ? {
+                      blockedReason: voiceFailure
+                        ? voiceFailure.reason
+                        : START_FAILED_MESSAGE,
+                    }
                   : {}),
               })
             }
@@ -139,17 +161,57 @@ export function PendingThreadChat({ pendingId }: { pendingId: string }) {
       >
         <ConversationTimeline className="flex-1">
           <div className="flex min-w-0 flex-col gap-2">
-            {pending.messages.map((message) => (
-              <PendingUserMessage key={message.id} message={message} />
-            ))}
+            {pending.messages.map((message, index) => {
+              if (index === 0 && pending.status === "failed" && voiceFailure) {
+                return (
+                  <PendingVoiceFailureMessage
+                    key={message.id}
+                    pendingId={pendingId}
+                    projectId={request.projectId}
+                    message={message}
+                    voiceFailure={voiceFailure}
+                    onDismiss={() => {
+                      movePendingChatDraft(request.projectId, pendingId, {
+                        kind: "new-thread",
+                      });
+                      cancelPendingChat(pendingId);
+                      navigate(getProjectComposeRoutePath(request.projectId), {
+                        replace: true,
+                      });
+                    }}
+                  />
+                );
+              }
+
+              return (
+                <PendingUserMessage
+                  key={message.id}
+                  message={message}
+                  onCancelVoice={
+                    index === 0
+                      ? () => {
+                          cancelPendingChat(pendingId);
+                          navigate(
+                            getProjectComposeRoutePath(request.projectId),
+                            { replace: true },
+                          );
+                        }
+                      : undefined
+                  }
+                />
+              );
+            })}
           </div>
+          <FailedVoiceSendBubbles conversationKey={pendingId} />
           <div role="status">
             {pending.status === "failed" ? (
-              <TimelineStatusIndicator
-                label={START_FAILED_MESSAGE}
-                className="mt-4 text-destructive-text"
-              />
-            ) : (
+              voiceFailure ? null : (
+                <TimelineStatusIndicator
+                  label={START_FAILED_MESSAGE}
+                  className="mt-4 text-destructive-text"
+                />
+              )
+            ) : isTranscribingInitial ? null : (
               <TimelineWorkingStatus
                 label={
                   waitingForConnection
@@ -175,11 +237,56 @@ export function PendingThreadChat({ pendingId }: { pendingId: string }) {
   );
 }
 
-function PendingUserMessage({ message }: { message: PendingChatMessage }) {
+function PendingVoiceFailureMessage({
+  pendingId,
+  message,
+  voiceFailure,
+  onDismiss,
+}: {
+  pendingId: string;
+  projectId: string;
+  message: PendingChatMessage;
+  voiceFailure: PendingChatVoiceFailure;
+  onDismiss: () => void;
+}) {
+  const prefixText = message.input
+    .flatMap((input) => (input.type === "text" ? [input.text.trim()] : []))
+    .filter((part) => part.length > 0)
+    .join("\n\n");
+
+  return (
+    <VoiceMessageFailureBubble
+      prefixText={prefixText}
+      durationMs={voiceFailure.durationMs}
+      reason={voiceFailure.reason}
+      hasAttachments={message.hasAttachments}
+      onRetry={() => retryPendingChat(pendingId)}
+      onDownload={() => {
+        for (const jobId of voiceFailure.jobIds) {
+          downloadVoiceTranscriptionJob(jobId);
+        }
+      }}
+      onDismiss={onDismiss}
+      visibilityKeys={voiceFailure.jobIds}
+    />
+  );
+}
+
+function PendingUserMessage({
+  message,
+  onCancelVoice,
+}: {
+  message: PendingChatMessage;
+  onCancelVoice?: () => void;
+}) {
   const text = message.input
     .flatMap((input) => (input.type === "text" ? [input.text.trim()] : []))
     .filter((part) => part.length > 0)
     .join("\n\n");
+
+  if (!text && !message.hasAttachments && !message.pendingVoice) {
+    return null;
+  }
 
   return (
     <UserMessageBubble label={null} actions={null}>
@@ -190,6 +297,13 @@ function PendingUserMessage({ message }: { message: PendingChatMessage }) {
       ) : null}
       {message.hasAttachments ? (
         <p className="text-muted-foreground">Attached files</p>
+      ) : null}
+      {message.pendingVoice ? (
+        <VoiceMessageStatusPill
+          pendingVoice={message.pendingVoice}
+          onCancel={onCancelVoice}
+          className={text || message.hasAttachments ? "mt-1.5" : undefined}
+        />
       ) : null}
     </UserMessageBubble>
   );

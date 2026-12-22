@@ -22,6 +22,12 @@ import { useMicrophoneSignal } from "./useMicrophoneSignal";
 import { useAudioInputDevices } from "./useAudioInputDevices";
 import { appToast } from "@/components/ui/app-toast";
 import { downloadBlob } from "@/lib/download-blob";
+import {
+  attachVoiceJobAudio,
+  createVoiceTranscriptionJob,
+  failVoiceJobCapture,
+  type VoiceTranscriptionSnapshot,
+} from "@/lib/voice-transcription-store";
 import { createRandomUuid } from "@/lib/random-uuid";
 import type { VoiceDiagnostic } from "@omnyo/server-contract";
 import {
@@ -55,6 +61,7 @@ type VoiceInputState =
 
 interface UseVoiceInputOptions {
   backgroundTranscription?: boolean;
+  backgroundTargetKey?: string;
   onTranscript: (transcript: string) => void | Promise<void>;
   onTranscribe: (args: {
     file: File;
@@ -69,6 +76,7 @@ interface UseVoiceInputOptions {
 }
 
 interface VoiceRecording {
+  trace: VoiceTrace;
   snapshot(): void;
   background: boolean;
   chunks: Blob[];
@@ -76,10 +84,10 @@ interface VoiceRecording {
   promptContext: string | undefined;
   shouldTranscribe: boolean;
   accepted: boolean;
+  storeJobId: string | null;
   onTranscript: UseVoiceInputOptions["onTranscript"];
   onTranscriptionError: (() => void) | undefined;
   onCaptureReleased: (() => void) | undefined;
-  progressToast: string | false;
   previousDelivery: Promise<void>;
   releaseDelivery: (() => void) | null;
   ownedStream: MediaStream | null;
@@ -291,6 +299,8 @@ export function useVoiceInput(options: UseVoiceInputOptions) {
   const wakeLockSentinelRef = useRef<WakeLockSentinel | null>(null);
   const wakeLockRequestRef = useRef<Promise<void> | null>(null);
   const shouldHoldWakeLockRef = useRef(false);
+  const optionsRef = useRef(options);
+  optionsRef.current = options;
 
   useEffect(
     () =>
@@ -553,10 +563,35 @@ export function useVoiceInput(options: UseVoiceInputOptions) {
         if (recording?.background) {
           recording.shouldTranscribe = true;
           recording.accepted = true;
-          recording.previousDelivery = deliveryTailRef.current;
-          deliveryTailRef.current = new Promise<void>((resolve) => {
-            recording.releaseDelivery = resolve;
-          });
+          const bgTargetKey = optionsRef.current.backgroundTargetKey;
+
+          if (bgTargetKey && !recording.storeJobId) {
+            const startedAtMs = recording.startedAtMs ?? Date.now();
+            const durationMs = Math.max(0, Date.now() - startedAtMs);
+
+            if (durationMs >= MIN_RECORDING_DURATION_MS) {
+              const job = createVoiceTranscriptionJob({
+                recordingId: recording.trace.report.recordingId,
+                targetKey: bgTargetKey,
+                mode: "draft",
+                durationMs,
+                promptContext: recording.promptContext,
+                onTranscribe: optionsRef.current.onTranscribe,
+                onDeliverDraft: recording.onTranscript,
+                trace: recording.trace,
+              });
+
+              recording.storeJobId = job.id;
+            }
+          }
+
+          if (!recording.storeJobId) {
+            recording.previousDelivery = deliveryTailRef.current;
+            deliveryTailRef.current = new Promise<void>((resolve) => {
+              recording.releaseDelivery = resolve;
+            });
+          }
+
           recording.snapshot();
           keepBackgroundStreamAlive = true;
           deviceRequestRef.current += 1;
@@ -692,6 +727,7 @@ export function useVoiceInput(options: UseVoiceInputOptions) {
       mediaRecorderRef.current = recorder;
 
       const recording: VoiceRecording = {
+        trace,
         snapshot,
         background: options.backgroundTranscription === true,
         chunks: [],
@@ -699,10 +735,10 @@ export function useVoiceInput(options: UseVoiceInputOptions) {
         promptContext,
         shouldTranscribe: true,
         accepted: false,
+        storeJobId: null,
         onTranscript: options.onTranscript,
         onTranscriptionError: undefined,
         onCaptureReleased: undefined,
-        progressToast: "Transcribing recording…",
         previousDelivery: Promise.resolve(),
         releaseDelivery: null,
         ownedStream: stream,
@@ -789,17 +825,35 @@ export function useVoiceInput(options: UseVoiceInputOptions) {
         trace.report.durationMs = Math.min(86_400_000, Math.max(0, durationMs));
 
         if (recorderFailed && recording.chunks.length === 0) {
-          reportError("Voice recording failed", "recorder_failed");
+          if (recording.storeJobId) {
+            failVoiceJobCapture(
+              recording.storeJobId,
+              "Voice recording failed",
+              "recorder_failed",
+            );
+          } else {
+            reportError("Voice recording failed", "recorder_failed");
+          }
+
           recording.releaseDelivery?.();
 
           return;
         }
 
         if (durationMs < MIN_RECORDING_DURATION_MS) {
-          reportError(
-            "Recording too short (minimum 1 second)",
-            "recording_short",
-          );
+          if (recording.storeJobId) {
+            failVoiceJobCapture(
+              recording.storeJobId,
+              "Recording too short (minimum 1 second)",
+              "recording_short",
+            );
+          } else {
+            reportError(
+              "Recording too short (minimum 1 second)",
+              "recording_short",
+            );
+          }
+
           recording.releaseDelivery?.();
 
           return;
@@ -809,7 +863,16 @@ export function useVoiceInput(options: UseVoiceInputOptions) {
         recording.chunks = [];
 
         if (chunks.length === 0) {
-          reportError("No audio was captured", "recording_empty");
+          if (recording.storeJobId) {
+            failVoiceJobCapture(
+              recording.storeJobId,
+              "No audio was captured",
+              "recording_empty",
+            );
+          } else {
+            reportError("No audio was captured", "recording_empty");
+          }
+
           recording.releaseDelivery?.();
 
           return;
@@ -829,6 +892,17 @@ export function useVoiceInput(options: UseVoiceInputOptions) {
         const audioBlob = new Blob(chunks, { type: recordedMimeType });
         const audioFile = createRecordingFile(audioBlob, recordedMimeType);
         const promptContext = recording.promptContext;
+
+        if (recording.storeJobId) {
+          attachVoiceJobAudio(recording.storeJobId, {
+            file: audioFile,
+            mimeType: recordedMimeType,
+            durationMs,
+          });
+          recording.releaseDelivery?.();
+
+          return;
+        }
 
         void saveVoiceRecordingForRecovery({
           recordingId: trace.report.recordingId,
@@ -853,14 +927,6 @@ export function useVoiceInput(options: UseVoiceInputOptions) {
           let transientRetries = 0;
 
           if (!background) setState("transcribing");
-
-          const progressMessage =
-            attempt > 1 ? "Retrying transcription…" : recording.progressToast;
-
-          const toastId =
-            background && progressMessage
-              ? appToast.loading(progressMessage)
-              : undefined;
 
           const abortController = new AbortController();
 
@@ -1048,8 +1114,6 @@ export function useVoiceInput(options: UseVoiceInputOptions) {
           } finally {
             pending = false;
             releaseRefresh();
-
-            if (toastId !== undefined) appToast.dismiss(toastId);
             recording.releaseDelivery?.();
 
             if (transcriptionAbortRef.current === abortController) {
@@ -1114,7 +1178,7 @@ export function useVoiceInput(options: UseVoiceInputOptions) {
       onTranscript?: UseVoiceInputOptions["onTranscript"],
       onTranscriptionError?: () => void,
       orderedDelivery = true,
-      progressToast: string | false = "Transcribing recording…",
+      _progressToast: string | false = false,
       onCaptureReleased?: () => void,
     ) => {
       if (state !== "recording") {
@@ -1133,7 +1197,6 @@ export function useVoiceInput(options: UseVoiceInputOptions) {
       recording.onTranscript = onTranscript ?? recording.onTranscript;
       recording.onTranscriptionError = onTranscriptionError;
       recording.onCaptureReleased = onCaptureReleased;
-      recording.progressToast = progressToast;
 
       if (orderedDelivery) {
         recording.previousDelivery = deliveryTailRef.current;
@@ -1174,6 +1237,115 @@ export function useVoiceInput(options: UseVoiceInputOptions) {
     [releaseRecordingWakeLock, showError, state],
   );
 
+  const stopToStoreJob = useCallback(
+    (jobOptions: {
+      targetKey: string;
+      mode: "draft" | "send";
+      onDeliverDraft?: (text: string) => void | Promise<void>;
+      onCaptureReleased?: () => void;
+    }): VoiceTranscriptionSnapshot | null => {
+      if (state !== "recording") {
+        return null;
+      }
+
+      const recorder = mediaRecorderRef.current;
+      const recording = recordingRef.current;
+
+      if (!recorder || !recording || recorder.state !== "recording") {
+        return null;
+      }
+
+      const startedAtMs = recording.startedAtMs;
+
+      const durationMs =
+        startedAtMs === null
+          ? MIN_RECORDING_DURATION_MS
+          : Date.now() - startedAtMs;
+
+      if (startedAtMs !== null && durationMs < MIN_RECORDING_DURATION_MS) {
+        recording.shouldTranscribe = false;
+        recording.accepted = false;
+        recording.onCaptureReleased = jobOptions.onCaptureReleased;
+        emitVoiceDiagnostic(recording.trace, "finalizing", "recording_short");
+        appToast.error("Voice input failed", {
+          id: recording.trace.report.recordingId,
+          description: "Recording too short (minimum 1 second)",
+          persistent: true,
+        });
+        setState("idle");
+
+        try {
+          recording.snapshot();
+          recorder.stop();
+        } catch (error) {
+          releaseDetachedRecordingCapture(recording);
+          showError(
+            resolveRecordingErrorMessage(error),
+            recording.trace.report.recordingId,
+          );
+        }
+
+        if (mediaRecorderRef.current === recorder) {
+          mediaRecorderRef.current = null;
+          recordingRef.current = null;
+          deviceRequestRef.current += 1;
+          recordingStreamRef.current = null;
+          streamRef.current = null;
+          setStream(null);
+          releaseRecordingWakeLock();
+        }
+
+        return null;
+      }
+
+      const job = createVoiceTranscriptionJob({
+        recordingId: recording.trace.report.recordingId,
+        targetKey: jobOptions.targetKey,
+        mode: jobOptions.mode,
+        durationMs: Math.max(0, durationMs),
+        promptContext: recording.promptContext,
+        onTranscribe: optionsRef.current.onTranscribe,
+        onDeliverDraft: jobOptions.onDeliverDraft,
+        trace: recording.trace,
+      });
+
+      recording.storeJobId = job.id;
+      recording.background = true;
+      recording.shouldTranscribe = true;
+      recording.accepted = true;
+      recording.onCaptureReleased = jobOptions.onCaptureReleased;
+      stoppedRecordingRef.current = null;
+      setState("idle");
+
+      try {
+        recording.snapshot();
+        recorder.stop();
+
+        if (mediaRecorderRef.current === recorder) {
+          mediaRecorderRef.current = null;
+          recordingRef.current = null;
+          deviceRequestRef.current += 1;
+          recordingStreamRef.current = null;
+          streamRef.current = null;
+          setStream(null);
+          releaseRecordingWakeLock();
+        }
+      } catch (error) {
+        releaseDetachedRecordingCapture(recording);
+        failVoiceJobCapture(
+          job.id,
+          resolveRecordingErrorMessage(error),
+          "recorder_failed",
+        );
+
+        return null;
+      }
+
+      return job;
+    },
+    [releaseRecordingWakeLock, showError, state],
+  );
+
   useEffect(() => {
     const shell = getNativeShell();
 
@@ -1195,9 +1367,21 @@ export function useVoiceInput(options: UseVoiceInputOptions) {
         return;
       }
 
+      const bgTargetKey = optionsRef.current.backgroundTargetKey;
+
+      if (bgTargetKey) {
+        stopToStoreJob({
+          targetKey: bgTargetKey,
+          mode: "draft",
+          onDeliverDraft: recording.onTranscript,
+        });
+
+        return;
+      }
+
       stop();
     });
-  }, [stop]);
+  }, [stop, stopToStoreJob]);
 
   const cancel = useCallback(() => {
     const recorder = mediaRecorderRef.current;
@@ -1265,6 +1449,7 @@ export function useVoiceInput(options: UseVoiceInputOptions) {
       state === "starting" || state === "recording" || state === "transcribing",
     start,
     stop,
+    stopToStoreJob,
     cancel,
   };
 }

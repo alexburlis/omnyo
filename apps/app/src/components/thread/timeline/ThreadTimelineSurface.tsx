@@ -49,6 +49,7 @@ import { TimelineStatusIndicator } from "./TimelineStatusIndicator.js";
 import type { TimelineTitleActionResolver } from "./TimelineTitleView.js";
 import { TimelineReasoningExpansionProvider } from "./TimelineReasoningExpansion.js";
 import { TimelineWorkingIndicator } from "./TimelineWorkingIndicator.js";
+import { FailedVoiceSendBubbles } from "./VoiceMessageStatus.js";
 import { summarizeLiveActivity } from "./live-activity.js";
 import type {
   ThreadTimelineForkMessageHandler,
@@ -394,6 +395,7 @@ export function ThreadTimelineSurface({
                 messages={messagesAwaitingCompaction}
                 resolveMentionLink={resolveMentionLink}
               />
+              <FailedVoiceSendBubbles conversationKey={threadId} />
             </>
           )}
           {hostConnectionNotice ? (

@@ -38,6 +38,7 @@ import {
 } from "@/lib/send-outbox/send-outbox";
 import type { OmnyoSdkAreas } from "@omnyo/sdk";
 import { isQueuedMessageNotFoundError } from "@/lib/http-error";
+import type { OptimisticVoiceMeta } from "@/lib/voice-transcription-store";
 import { sdk } from "@/lib/sdk";
 import { wsManager } from "@/lib/ws";
 import type { QueuedMessageReorderRequest } from "@/lib/queued-message-reorder";
@@ -48,6 +49,8 @@ import type {
 import {
   applyCreateThreadResult,
   applyEditMessageResult,
+  applyPreparedCreateQueuedMessageInput,
+  applyPreparedSendThreadMessageInput,
   applyQueuedMessageCreateResult,
   applyQueuedMessageDeleteResult,
   applyQueuedMessageRestoreResult,
@@ -110,6 +113,16 @@ const composerInputPreparations = new WeakMap<
   () => Promise<PromptInput[]>
 >();
 
+const composerSendTransactions = new WeakMap<
+  object,
+  SendThreadMessageTransaction
+>();
+
+const composerQueueTransactions = new WeakMap<
+  object,
+  CreateQueuedMessageTransaction
+>();
+
 function prepareComposerSend<T extends { id: string }>(
   queryClient: object,
   variables: T,
@@ -130,6 +143,7 @@ function prepareComposerSend<T extends { id: string }>(
 function runComposerSend<T>(
   request: object,
   send: (preparedInput?: PromptInput[]) => Promise<T>,
+  onPreparedInput?: (input: PromptInput[]) => void,
 ): Promise<T> {
   const transport = composerTransports.get(request);
 
@@ -140,7 +154,13 @@ function runComposerSend<T>(
   composerInputPreparations.delete(request);
 
   return transport.run(() =>
-    prepareInput ? prepareInput().then(send) : send(),
+    prepareInput
+      ? prepareInput().then((prepared) => {
+          onPreparedInput?.(prepared);
+
+          return send(prepared);
+        })
+      : send(),
   );
 }
 
@@ -171,6 +191,8 @@ function cleanupComposerTransport(variables: object): void {
   composerTransports.get(variables)?.cancel();
   composerTransports.delete(variables);
   composerInputPreparations.delete(variables);
+  composerSendTransactions.delete(variables);
+  composerQueueTransactions.delete(variables);
 }
 
 function prepareComposerTurnSendFromRequest<
@@ -247,6 +269,7 @@ interface CreateThreadQueuedMessageMutationRequest extends CreateQueuedMessageRe
   id: string;
   sendReservation?: ComposerSendSlot;
   prepareInput?: () => Promise<PromptInput[]>;
+  pendingVoice?: OptimisticVoiceMeta;
 }
 
 interface EditThreadMessageMutationRequest extends EditMessageMutationRequest {
@@ -418,12 +441,17 @@ function runWithPreparedComposerInput<
 >(
   variables: TVariables,
   buildRequest: (input: PromptInput[]) => Promise<TResult>,
+  onPreparedInput?: (input: PromptInput[]) => void,
 ): Promise<TResult> {
-  return runComposerSend(variables, (preparedInput) => {
-    if (preparedInput !== undefined) variables.input = preparedInput;
+  return runComposerSend(
+    variables,
+    (preparedInput) => {
+      if (preparedInput !== undefined) variables.input = preparedInput;
 
-    return buildRequest(variables.input);
-  });
+      return buildRequest(variables.input);
+    },
+    onPreparedInput,
+  );
 }
 
 function threadMessageSendMutation({
@@ -474,15 +502,29 @@ function threadMessageSendMutation({
         ...(messageSource === undefined ? {} : { messageSource }),
       };
 
-      return runWithPreparedComposerInput(variables, (resolvedInput) =>
-        transport({ ...request, input: resolvedInput }),
+      return runWithPreparedComposerInput(
+        variables,
+        (resolvedInput) => transport({ ...request, input: resolvedInput }),
+        (resolvedInput) => {
+          applyPreparedSendThreadMessageInput({
+            queryClient,
+            threadId: variables.id,
+            input: resolvedInput,
+            transaction: composerSendTransactions.get(variables),
+          });
+        },
       );
     },
-    onMutate: (variables) =>
-      beginSendThreadMessageTransaction({
+    onMutate: (variables) => {
+      const transaction = beginSendThreadMessageTransaction({
         queryClient,
         request: variables,
-      }),
+      });
+
+      composerSendTransactions.set(variables, transaction);
+
+      return transaction;
+    },
     onError: (_error, variables, context) => {
       cleanupComposerTransport(variables);
       rollbackSendThreadMessageTransaction({
@@ -493,6 +535,7 @@ function threadMessageSendMutation({
     },
     onSuccess: (data, variables, context) => {
       composerTransports.delete(variables);
+      composerSendTransactions.delete(variables);
 
       if (notifiesComposer)
         notifyComposerSubmitted(
@@ -546,15 +589,29 @@ function threadQueuedMessageCreateMutation({
         ...(messageSource === undefined ? {} : { messageSource }),
       };
 
-      return runWithPreparedComposerInput(variables, (resolvedInput) =>
-        transport({ ...request, input: resolvedInput }),
+      return runWithPreparedComposerInput(
+        variables,
+        (resolvedInput) => transport({ ...request, input: resolvedInput }),
+        (resolvedInput) => {
+          applyPreparedCreateQueuedMessageInput({
+            queryClient,
+            threadId: variables.id,
+            input: resolvedInput,
+            transaction: composerQueueTransactions.get(variables),
+          });
+        },
       );
     },
-    onMutate: (variables) =>
-      beginCreateQueuedMessageTransaction({
+    onMutate: (variables) => {
+      const transaction = beginCreateQueuedMessageTransaction({
         queryClient,
         request: variables,
-      }),
+      });
+
+      composerQueueTransactions.set(variables, transaction);
+
+      return transaction;
+    },
     onError: (_error, variables, context) => {
       cleanupComposerTransport(variables);
       rollbackCreateQueuedMessageTransaction({
@@ -565,6 +622,7 @@ function threadQueuedMessageCreateMutation({
     },
     onSuccess: (queuedMessage, variables, context) => {
       composerTransports.delete(variables);
+      composerQueueTransactions.delete(variables);
 
       if (notifiesComposer)
         notifyComposerSubmitted(

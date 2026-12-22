@@ -108,6 +108,11 @@ import {
   usePrefersReducedMotion,
 } from "@omnyo/shared-ui/motion";
 import { PromptStackCard } from "@/components/promptbox/banner/PromptStackCard";
+import { VoiceQueueStatusRow } from "@/components/thread/timeline/VoiceMessageStatus";
+import {
+  cancelVoiceTranscriptionJob,
+  useOptimisticVoiceMeta,
+} from "@/lib/voice-transcription-store";
 import { PROMPT_STACK_ROW_ACTION_TAKEOVER_CLASS } from "@/components/promptbox/banner/prompt-banner-actions";
 import { QueuedMessageStartOnMenu } from "@/components/promptbox/banner/QueuedMessageStartOnMenu";
 import { useScrollOverflowState } from "@/components/thread/timeline/useScrollOverflowState";
@@ -941,6 +946,18 @@ const QueuedMessageRow = memo(function QueuedMessageRow({
     [queuedMessage.content],
   );
 
+  const pendingVoice = useOptimisticVoiceMeta(queuedMessage.id);
+
+  const voicePrefixText = useMemo(() => {
+    if (!pendingVoice) return undefined;
+
+    const preview = formatQueuedMessagePreview(queuedMessage.content, {
+      truncate: false,
+    }).trim();
+
+    return preview.length > 0 ? preview : undefined;
+  }, [pendingVoice, queuedMessage.content]);
+
   const pluginDisplayName = usePluginDisplayName(
     queuedMessage.waitingOn?.kind === "plugin"
       ? queuedMessage.waitingOn.pluginId
@@ -1056,12 +1073,20 @@ const QueuedMessageRow = memo(function QueuedMessageRow({
               )}
             >
               <div className="flex min-w-0 items-center gap-1">
-                <QueuedMessagePreview
-                  compact={compact}
-                  queuedMessage={queuedMessage}
-                  resolveMentionLink={resolveMentionLink}
-                />
-                {attachmentCount > 0 ? (
+                {pendingVoice ? (
+                  <VoiceQueueStatusRow
+                    pendingVoice={pendingVoice}
+                    prefixText={voicePrefixText}
+                    compact={compact}
+                  />
+                ) : (
+                  <QueuedMessagePreview
+                    compact={compact}
+                    queuedMessage={queuedMessage}
+                    resolveMentionLink={resolveMentionLink}
+                  />
+                )}
+                {!pendingVoice && attachmentCount > 0 ? (
                   <span
                     data-queued-message-attachment=""
                     className={cn(
@@ -1137,7 +1162,25 @@ const QueuedMessageRow = memo(function QueuedMessageRow({
                 </div>
               ) : null}
             </div>
-            {isProcessing ? null : (
+            {pendingVoice ? (
+              <Button
+                type="button"
+                size="icon"
+                variant="ghost"
+                className={cn(
+                  "shrink-0 text-muted-foreground hover:text-foreground",
+                  compact ? "size-7" : "size-8",
+                )}
+                aria-label="Cancel voice message"
+                onClick={() => {
+                  for (const jobId of pendingVoice.jobIds) {
+                    cancelVoiceTranscriptionJob(jobId);
+                  }
+                }}
+              >
+                <Icon name="X" className="size-3.5" aria-hidden />
+              </Button>
+            ) : isProcessing ? null : (
               <>
                 <div
                   ref={actionsRef}

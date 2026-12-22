@@ -45,7 +45,13 @@ import {
   acceptPendingSentMessage,
   addPendingSentMessage,
   removePendingSentMessage,
+  updatePendingSentMessageInput,
 } from "./pending-sent-messages";
+import {
+  registerOptimisticVoiceEntry,
+  unregisterOptimisticVoiceEntry,
+  type OptimisticVoiceMeta,
+} from "@/lib/voice-transcription-store";
 import { prependPromptHistoryEntry } from "@/lib/prompt-history";
 import {
   optimisticSendWait,
@@ -133,6 +139,7 @@ interface SendThreadMessageTransactionArgs {
 
 interface CreateQueuedMessageRequestWithThreadId extends CreateQueuedMessageRequest {
   id: string;
+  pendingVoice?: OptimisticVoiceMeta;
 }
 
 interface CreateQueuedMessageTransactionArgs {
@@ -258,7 +265,8 @@ interface SendThreadMessageAcceptedTurnTransaction {
   optimisticThreadDataUpdateCount: number | null;
   previousThread: ThreadResponse | undefined;
   listRollback: ReadonlyMap<ThreadListEntry, ThreadListEntry>;
-  inboxPrediction: InboxPrediction;
+  inboxPrediction: InboxPrediction | null;
+  deferredActivation: boolean;
 }
 
 interface SendThreadMessageQueuedTransaction {
@@ -515,7 +523,7 @@ function buildOptimisticQueuedMessage(
       waitingOn ?? (scheduledSendAt === null ? null : { kind: "time" }),
     failureReason: null,
     payload: { kind: "inline" },
-    editable: true,
+    editable: request.pendingVoice === undefined,
     createdAt,
     updatedAt: createdAt,
   };
@@ -534,6 +542,13 @@ function insertOptimisticQueuedMessage(
     optimisticCreatedAt,
     waitingOn,
   );
+
+  if (request.pendingVoice !== undefined) {
+    registerOptimisticVoiceEntry(
+      optimisticQueuedMessage.id,
+      request.pendingVoice,
+    );
+  }
 
   beginPendingComposerStatus(
     queryClient,
@@ -1286,6 +1301,22 @@ export function beginSendThreadMessageTransaction({
     threadStatus: previousThread?.status ?? null,
   });
 
+  if (request.pendingVoice !== undefined) {
+    registerOptimisticVoiceEntry(optimisticRow.id, request.pendingVoice);
+    addPendingSentMessage(queryClient, request.id, optimisticRow);
+
+    return {
+      kind: "accepted-turn",
+      inboxPrediction: null,
+      previousThread,
+      listRollback: new Map(),
+      optimisticCreatedAt,
+      optimisticRowId: optimisticRow.id,
+      optimisticThreadDataUpdateCount: null,
+      deferredActivation: true,
+    };
+  }
+
   beginPendingComposerStatus(
     queryClient,
     request.id,
@@ -1314,7 +1345,88 @@ export function beginSendThreadMessageTransaction({
       queryClient,
       threadQueryKey(request.id),
     ),
+    deferredActivation: false,
   };
+}
+
+export function applyPreparedSendThreadMessageInput({
+  queryClient,
+  threadId,
+  input,
+  transaction,
+}: {
+  queryClient: QueryClient;
+  threadId: string;
+  input: readonly SendThreadMessageMutationRequest["input"][number][];
+  transaction: SendThreadMessageTransaction | undefined;
+}): void {
+  if (!transaction) return;
+
+  if (transaction.kind === "queued-message") {
+    unregisterOptimisticVoiceEntry(transaction.optimisticQueuedMessageId);
+    updateQueuedMessages(queryClient, threadId, (current) =>
+      current?.map((message) =>
+        message.id === transaction.optimisticQueuedMessageId
+          ? { ...message, content: [...input], editable: true }
+          : message,
+      ),
+    );
+
+    return;
+  }
+
+  unregisterOptimisticVoiceEntry(transaction.optimisticRowId);
+  updatePendingSentMessageInput(
+    queryClient,
+    threadId,
+    transaction.optimisticRowId,
+    input,
+  );
+
+  if (transaction.deferredActivation) {
+    transaction.deferredActivation = false;
+    beginPendingComposerStatus(
+      queryClient,
+      threadId,
+      transaction.optimisticRowId,
+      "active",
+    );
+    transaction.listRollback = applyOptimisticAcceptedTurnListState(
+      queryClient,
+      threadId,
+    );
+    applyOptimisticAcceptedTurnDetailState(queryClient, threadId);
+    transaction.optimisticThreadDataUpdateCount = getQueryDataUpdateCount(
+      queryClient,
+      threadQueryKey(threadId),
+    );
+    transaction.inboxPrediction = predictInboxSnapshot(
+      queryClient,
+      (snapshot) => startInboxTurn(snapshot, threadId),
+    );
+  }
+}
+
+export function applyPreparedCreateQueuedMessageInput({
+  queryClient,
+  threadId,
+  input,
+  transaction,
+}: {
+  queryClient: QueryClient;
+  threadId: string;
+  input: readonly SendThreadMessageMutationRequest["input"][number][];
+  transaction: CreateQueuedMessageTransaction | undefined;
+}): void {
+  if (!transaction) return;
+  unregisterOptimisticVoiceEntry(transaction.optimisticQueuedMessageId);
+  updateQueuedMessages(queryClient, threadId, (current) =>
+    current?.map((message) =>
+      message.id === transaction.optimisticQueuedMessageId
+        ? { ...message, content: [...input], editable: true }
+        : message,
+    ),
+  );
 }
 
 export function rollbackSendThreadMessageTransaction({
@@ -1325,6 +1437,7 @@ export function rollbackSendThreadMessageTransaction({
   transaction?.inboxPrediction?.discard();
 
   if (transaction?.kind === "queued-message") {
+    unregisterOptimisticVoiceEntry(transaction.optimisticQueuedMessageId);
     removeOptimisticQueuedMessage(
       queryClient,
       request.id,
@@ -1357,6 +1470,18 @@ export function rollbackSendThreadMessageTransaction({
     return;
   }
 
+  unregisterOptimisticVoiceEntry(transaction.optimisticRowId);
+
+  if (transaction.deferredActivation) {
+    removePendingSentMessage(
+      queryClient,
+      request.id,
+      transaction.optimisticRowId,
+    );
+
+    return;
+  }
+
   restoreCachedThreadListEntries(queryClient, transaction.listRollback);
 
   removePendingSentMessage(
@@ -1385,16 +1510,21 @@ export function applySendThreadMessageSuccess({
   result,
   transaction,
 }: ApplySendThreadMessageSuccessArgs): void {
-  if (transaction?.kind === "accepted-turn")
+  if (transaction?.kind === "accepted-turn") {
+    unregisterOptimisticVoiceEntry(transaction.optimisticRowId);
     acceptPendingSentMessage(
       queryClient,
       request.id,
       transaction.optimisticRowId,
     );
+  } else if (transaction?.kind === "queued-message") {
+    unregisterOptimisticVoiceEntry(transaction.optimisticQueuedMessageId);
+  }
+
   const optimisticCreatedAt = transaction?.optimisticCreatedAt ?? Date.now();
 
   if (result.delivery === "queued" && transaction?.kind === "accepted-turn")
-    transaction.inboxPrediction.discard();
+    transaction.inboxPrediction?.discard();
   else transaction?.inboxPrediction?.settle();
 
   prependThreadPromptHistory(
@@ -1516,6 +1646,7 @@ export function rollbackCreateQueuedMessageTransaction({
     return;
   }
 
+  unregisterOptimisticVoiceEntry(transaction.optimisticQueuedMessageId);
   restoreCachedThreadListEntries(queryClient, transaction.listRollback);
 
   removeOptimisticQueuedMessage(
@@ -1537,12 +1668,15 @@ export function applyQueuedMessageCreateResult({
   threadId,
   transaction,
 }: QueuedMessageSuccessArgs): void {
-  if (transaction !== undefined)
+  if (transaction !== undefined) {
+    unregisterOptimisticVoiceEntry(transaction.optimisticQueuedMessageId);
     releasePendingComposerQueuedMessage(
       queryClient,
       threadId,
       transaction.optimisticQueuedMessageId,
     );
+  }
+
   queryClient.setQueryData<ThreadQueuedMessageListResponse>(
     threadQueuedMessagesQueryKey(threadId),
     (currentQueuedMessages) => {

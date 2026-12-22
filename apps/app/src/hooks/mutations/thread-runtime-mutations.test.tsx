@@ -16,6 +16,10 @@ import { subscribeComposerSubmitted } from "@/lib/composer-submissions";
 import { createThreadThroughOutbox } from "@/lib/send-outbox/send-outbox";
 import { wsManager } from "@/lib/ws";
 import { createQueryClientTestHarness } from "@/test/queryClientTestHarness";
+import {
+  getOptimisticVoiceMeta,
+  resetVoiceTranscriptionStoreForTest,
+} from "@/lib/voice-transcription-store";
 import { conversationRow } from "@/test/fixtures/thread-timeline-rows";
 import {
   makeThreadResponse as makeThreadResponseFixture,
@@ -979,5 +983,91 @@ describe("thread runtime mutations", () => {
       groupBoundaryQueuedMessageId: "qmsg-2",
       threadId: "thread-1",
     });
+  });
+
+  it("defers thread activation until prepareInput resolves for pendingVoice sends and clears OptimisticVoiceMeta", async () => {
+    const { queryClient, wrapper } = createQueryClientTestHarness();
+    queryClient.setQueryData(
+      threadQueryKey("thread-1"),
+      makeThreadResponse({
+        status: "idle",
+        runtime: { displayStatus: "idle" },
+      }),
+    );
+    queryClient.setQueryData(
+      threadTimelineQueryKey("thread-1"),
+      makeThreadTimelineResponse({ rows: [] }),
+    );
+
+    const prepared =
+      createDeferredPromise<
+        Parameters<
+          ReturnType<typeof useSendThreadMessage>["mutateAsync"]
+        >[0]["input"]
+      >();
+
+    const httpSend = createDeferredPromise<never>();
+    vi.mocked(sdk.threads.send).mockReturnValueOnce(httpSend.promise);
+
+    const { result } = renderHook(() => useSendThreadMessage(), { wrapper });
+
+    let promise: Promise<unknown>;
+    act(() => {
+      promise = result.current.mutateAsync({
+        id: "thread-1",
+        input: [],
+        mode: "auto",
+        pendingVoice: {
+          jobIds: ["job-m1"],
+          durationMs: 2_000,
+          hasUploads: false,
+        },
+        prepareInput: () => prepared.promise,
+        model: "codex-test",
+        reasoningLevel: "high",
+        permissionMode: "full",
+        executionInputSources: {},
+      });
+    });
+
+    expect(
+      queryClient.getQueryData<ThreadResponse>(threadQueryKey("thread-1"))
+        ?.status,
+    ).toBe("idle");
+
+    const pendingRows = displayedTimelineRows(
+      queryClient,
+      threadTimelineQueryKey("thread-1"),
+    );
+
+    expect(pendingRows).toHaveLength(1);
+    const optimisticId = pendingRows?.[0]?.id;
+
+    if (!optimisticId) throw new Error("Missing optimistic row");
+    expect(getOptimisticVoiceMeta(optimisticId)?.jobIds).toEqual(["job-m1"]);
+
+    await act(async () => {
+      prepared.resolve([
+        { type: "text", text: "Resolved voice", mentions: [] },
+      ]);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(getOptimisticVoiceMeta(optimisticId)).toBeNull();
+    expect(
+      displayedTimelineRows(
+        queryClient,
+        threadTimelineQueryKey("thread-1"),
+      )?.[0],
+    ).toMatchObject({
+      text: "Resolved voice",
+    });
+
+    await act(async () => {
+      httpSend.reject(new Error("send failed"));
+      await promise!.catch(() => {});
+    });
+    resetVoiceTranscriptionStoreForTest();
   });
 });
