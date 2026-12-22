@@ -1648,7 +1648,7 @@ it("persists the interrupted allocation cursor at the deadline and resumes safel
   const started = f.pauseTransition();
   const pending = f.service.reconcile();
   await started;
-  expect(timeout).toHaveBeenCalledWith(20_000);
+  expect(timeout).toHaveBeenCalledWith(30_000);
   deadline.abort();
   const held = (await pending).allocations[0]!;
   expect(held.phase).toBe("approved");
@@ -2535,7 +2535,7 @@ it("yields between records before the hard deadline and resumes at the next allo
 
   const timer = vi
     .spyOn(performance, "now")
-    .mockImplementation(() => (f.factReads.length ? 18_000 : 0));
+    .mockImplementation(() => (f.factReads.length ? 28_000 : 0));
 
   try {
     expect((await f.service.reconcile()).failures).toEqual([]);

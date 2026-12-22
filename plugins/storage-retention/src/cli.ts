@@ -1,7 +1,12 @@
 import { output } from "./cli-output.js";
 import type { Storage } from "./storage.js";
 import { z } from "zod";
-import { cliCommand, defineCli, type PluginApi } from "@omnyo/plugin-sdk";
+import {
+  PLUGIN_CLI_OUTPUT_MAX_BYTES,
+  cliCommand,
+  defineCli,
+  type PluginApi,
+} from "@omnyo/plugin-sdk";
 import { policySchema } from "./contract.js";
 import type { Service } from "./service.js";
 import type { ManagedService } from "./managed-service.js";
@@ -71,8 +76,133 @@ export function registerCli(
           summary: "Read the saved worktree and branch inventory",
           aliases: ["worktrees status"],
           positionals: [{ name: "project", description: "Project ID" }],
+          options: {
+            summary: {
+              type: "boolean",
+              description: "Return totals and scan metadata only",
+            },
+            limit: {
+              type: "string",
+              description: "Maximum entries/items to return per page",
+            },
+            offset: {
+              type: "string",
+              description: "Starting offset for paginated entries/items",
+            },
+          },
           run: (input) =>
-            output(async () => worktrees.status(input.positionals.project)),
+            output(async () => {
+              const current = worktrees.status(input.positionals.project);
+              const snapshot = current.snapshot;
+
+              if (!snapshot) return current;
+
+              const summaryOnly = input.options.summary === true;
+              const offsetRaw = input.options.offset;
+              const limitRaw = input.options.limit;
+
+              if (offsetRaw !== undefined && !/^\d+$/u.test(offsetRaw))
+                throw new Error("Use a non-negative integer for --offset.");
+
+              if (
+                limitRaw !== undefined &&
+                (!/^\d+$/u.test(limitRaw) || Number(limitRaw) < 1)
+              )
+                throw new Error("Use a positive integer for --limit.");
+
+              const offset = offsetRaw === undefined ? 0 : Number(offsetRaw);
+
+              const requestedLimit =
+                limitRaw === undefined ? null : Number(limitRaw);
+
+              const paginate = (limit: number | null, isSummary: boolean) => {
+                const entries = isSummary
+                  ? []
+                  : limit === null
+                    ? snapshot.entries.slice(offset)
+                    : snapshot.entries.slice(offset, offset + limit);
+
+                const items = isSummary
+                  ? []
+                  : limit === null
+                    ? snapshot.items.slice(offset)
+                    : snapshot.items.slice(offset, offset + limit);
+
+                const nextEntriesOffset = offset + entries.length;
+                const nextItemsOffset = offset + items.length;
+
+                const truncated =
+                  entries.length <
+                    Math.max(0, snapshot.entries.length - offset) ||
+                  items.length < Math.max(0, snapshot.items.length - offset) ||
+                  (offset > 0 &&
+                    (snapshot.entries.length > 0 || snapshot.items.length > 0));
+
+                return {
+                  ...current,
+                  pagination: {
+                    totalEntries: snapshot.entries.length,
+                    totalItems: snapshot.items.length,
+                    returnedEntries: entries.length,
+                    returnedItems: items.length,
+                    offset,
+                    truncated,
+                    nextOffset:
+                      nextEntriesOffset < snapshot.entries.length ||
+                      nextItemsOffset < snapshot.items.length
+                        ? Math.min(
+                            nextEntriesOffset < snapshot.entries.length
+                              ? nextEntriesOffset
+                              : Number.POSITIVE_INFINITY,
+                            nextItemsOffset < snapshot.items.length
+                              ? nextItemsOffset
+                              : Number.POSITIVE_INFINITY,
+                          )
+                        : null,
+                  },
+                  snapshot: {
+                    ...snapshot,
+                    entries,
+                    items,
+                  },
+                };
+              };
+
+              if (summaryOnly || requestedLimit !== null) {
+                const result = paginate(requestedLimit ?? 0, summaryOnly);
+
+                if (
+                  Buffer.byteLength(JSON.stringify(result) + "\n") <=
+                  PLUGIN_CLI_OUTPUT_MAX_BYTES
+                )
+                  return result;
+              } else {
+                if (
+                  Buffer.byteLength(JSON.stringify(current) + "\n") <=
+                  PLUGIN_CLI_OUTPUT_MAX_BYTES
+                )
+                  return current;
+              }
+
+              let candidate = Math.min(
+                requestedLimit ??
+                  Math.max(snapshot.entries.length, snapshot.items.length),
+                200,
+              );
+
+              while (candidate > 0) {
+                const page = paginate(candidate, false);
+
+                if (
+                  Buffer.byteLength(JSON.stringify(page) + "\n") <=
+                  PLUGIN_CLI_OUTPUT_MAX_BYTES
+                )
+                  return page;
+                candidate = Math.floor(candidate / 2);
+              }
+
+              return paginate(0, true);
+            }),
         }),
         "worktrees rescan": cliCommand({
           summary: "Start a fresh worktree and branch scan",

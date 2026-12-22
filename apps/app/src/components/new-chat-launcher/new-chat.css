@@ -1,4 +1,4 @@
-/* Eight square targets (including More), or two centered rows in a split pane. */
+/* Eight square project targets (including More), or two centered rows in a split pane. */
 .new-chat-tile {
   width: min(4.5rem, calc((100% - 1.75rem) / 8));
 }
@@ -15,15 +15,29 @@
 
 /* Leave the dialog unclipped for anchored composer suggestions. */
 .omnyo-new-chat-launcher [data-new-chat-dock] {
+  gap: 0.625rem;
+  padding-top: 0.625rem;
   max-height: max(6rem, calc(40dvh + 0.5rem));
   overflow-y: auto;
   scrollbar-width: thin;
 }
 
+/* Give longer machine names the spare width in shorter rows. */
+.omnyo-new-chat-launcher [aria-label="Machines"] .new-chat-tile {
+  flex-grow: 1;
+  max-width: 5.75rem;
+  height: 3.25rem;
+}
+
 @media (forced-colors: none) and (prefers-contrast: no-preference) and (not (prefers-reduced-transparency: reduce)) {
   .new-chat-glass {
     --reflection: color-mix(in oklab, var(--timeline-accent) 10%, transparent);
-    background-color: color-mix(in oklab, var(--popover) 76%, transparent);
+    --pane-opacity: 76%;
+    background-color: color-mix(
+      in oklab,
+      var(--popover) var(--pane-opacity),
+      transparent
+    );
     background-image:
       radial-gradient(ellipse 66% 45% at 0% 0%, var(--reflection), transparent),
       radial-gradient(
@@ -42,7 +56,7 @@
   }
 
   .dark .new-chat-glass {
-    background-color: color-mix(in oklab, var(--popover) 67%, transparent);
+    --pane-opacity: 67%;
   }
 
   .new-chat-glass .group\/promptbox {
@@ -52,10 +66,37 @@
       inset 0 1px var(--material-highlight);
   }
 
-  /* Only Chromium composites an SVG lens into the backdrop. */
-  @supports (-webkit-app-region: drag) {
-    :root:not([data-slow-frames]) .omnyo-new-chat-launcher {
-      backdrop-filter: blur(6px) url("#omnyo-new-chat-pane") saturate(165%);
+  .omnyo-new-chat-launcher {
+    --pane-opacity: 70%;
+    --reflection: color-mix(in oklab, var(--timeline-accent) 15%, transparent);
+    box-shadow:
+      inset 0 1px rgb(255 255 255 / 14%),
+      var(--material-shadow-float);
+  }
+
+  .dark .omnyo-new-chat-launcher {
+    --pane-opacity: 58%;
+  }
+
+  .omnyo-new-chat-launcher
+    .new-chat-tile:is([aria-pressed="true"], [aria-expanded="true"]) {
+    background-color: color-mix(in oklab, var(--state-active) 60%, transparent);
+    background-image: linear-gradient(rgb(255 255 255 / 7%), transparent);
+    outline: 1px solid color-mix(in oklab, var(--ink) 16%, transparent);
+    outline-offset: -1px;
+    font-weight: 500;
+  }
+
+  :root:not([data-slow-frames]) .omnyo-new-chat-backdrop {
+    backdrop-filter: blur(3px);
+  }
+
+  :root:not([data-slow-frames]) .omnyo-new-chat-launcher {
+    backdrop-filter: blur(22px) var(--new-chat-lens,) saturate(165%);
+
+    /* Only Chromium composites an SVG lens into the backdrop. */
+    @supports (-webkit-app-region: drag) {
+      --new-chat-lens: url("#omnyo-new-chat-pane");
     }
   }
 }
