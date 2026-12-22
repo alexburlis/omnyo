@@ -2,17 +2,24 @@ import fs from "node:fs/promises";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const state = vi.hoisted<{
-  tags: string;
+  tags: string | null;
   channel: string;
+  doctorOutput: string | null;
   compatibilityOnly: boolean;
   executablePath: string | null;
   version: string | null;
+  commandCalls: Array<{
+    args: string[];
+    options?: { env?: NodeJS.ProcessEnv };
+  }>;
 }>(() => ({
   tags: "",
   channel: "latest",
+  doctorOutput: null,
   compatibilityOnly: false,
   executablePath: "/test/claude",
   version: "2.1.274 (Claude Code)",
+  commandCalls: [],
 }));
 
 vi.mock("@omnyo/plugin-sdk/provider-bridge", async (importOriginal) => ({
@@ -26,7 +33,13 @@ vi.mock("@omnyo/plugin-sdk/provider-bridge", async (importOriginal) => ({
 
     return { npmBin: null, npmGlobalPackageVersion: null };
   },
-  experimental_commandOutput: async (_command: string, args: string[]) => {
+  experimental_commandOutput: async (
+    _command: string,
+    args: string[],
+    options?: { env?: NodeJS.ProcessEnv },
+  ) => {
+    state.commandCalls.push({ args, options });
+
     if (state.compatibilityOnly && args[0] !== "--version")
       throw new Error("Update discovery ran during compatibility validation");
 
@@ -35,7 +48,10 @@ vi.mock("@omnyo/plugin-sdk/provider-bridge", async (importOriginal) => ({
     if (args[0] === "--version") return state.version;
 
     if (args[0] === "doctor") {
-      return `Running: native\nAuto-update channel: ${state.channel}`;
+      return (
+        state.doctorOutput ??
+        `Running: native\nAuto-update channel: ${state.channel}`
+      );
     }
 
     throw new Error(`Unexpected command arguments: ${args.join(" ")}`);
@@ -53,6 +69,8 @@ describe("Claude Code installation status", () => {
   beforeEach(() => {
     vi.stubEnv("OMNYO_CLAUDE_CODE_EXECUTABLE", undefined);
     vi.spyOn(fs, "access").mockRejectedValue(new Error("Missing CLI"));
+    state.doctorOutput = null;
+    state.commandCalls = [];
   });
 
   afterEach(() => {
@@ -156,5 +174,48 @@ describe("Claude Code installation status", () => {
     expect(status.latestVersion).toBeNull();
     expect(status.needsUpdate).toBe(false);
     expect(status.installAction).toBeNull();
+  });
+
+  it("disables background auto-updates during probes and parses ANSI doctor output", async () => {
+    state.tags = JSON.stringify(tags);
+    state.doctorOutput =
+      "\u001b[32mConfig install method:\u001b[0m native\n\u001b[1mAuto-update channel:\u001b[0m latest (default)";
+
+    const status = await getClaudeProviderInstallationStatus();
+
+    expect(status.latestVersion).toBe("2.1.283");
+    expect(status.needsUpdate).toBe(true);
+    expect(status.installAction?.kind).toBe("update");
+    expect(
+      state.commandCalls.find((call) => call.args[0] === "--version")?.options
+        ?.env,
+    ).toEqual({ DISABLE_AUTOUPDATER: "1" });
+    expect(
+      state.commandCalls.find((call) => call.args[0] === "doctor")?.options
+        ?.env,
+    ).toEqual({ DISABLE_AUTOUPDATER: "1" });
+  });
+
+  it("falls back to native release channels when npm view returns null", async () => {
+    state.tags = null;
+    state.channel = "latest";
+
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async (input) => {
+        const url = String(input);
+
+        return new Response(
+          url.endsWith("/latest") ? "2.1.300\n" : "2.1.290\n",
+          { status: 200 },
+        );
+      });
+
+    const status = await getClaudeProviderInstallationStatus();
+
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    expect(status.latestVersion).toBe("2.1.300");
+    expect(status.needsUpdate).toBe(true);
+    expect(status.installAction?.kind).toBe("update");
   });
 });

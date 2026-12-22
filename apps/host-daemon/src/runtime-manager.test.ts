@@ -457,9 +457,12 @@ describe("RuntimeManager", () => {
       );
 
       await started.promise;
+      expect(manager.getProviderExecutionActivityCount("provider")).toBe(0);
+      expect(manager.getProviderMaintenanceActivityCount()).toBe(1);
       expectActiveWorkRefusal();
       request.resolve();
       await maintenance;
+      expect(manager.getProviderMaintenanceActivityCount()).toBe(0);
       expectIdleAdmission();
     } finally {
       await manager.shutdownAll();

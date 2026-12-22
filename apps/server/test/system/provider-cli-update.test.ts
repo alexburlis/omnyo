@@ -1,9 +1,11 @@
+import { eq } from "drizzle-orm";
 import {
   getThread,
   getAppSettings,
   setAppSettings,
   listEvents,
   listQueuedThreadMessages,
+  threads,
 } from "@omnyo/db";
 import {
   providerCliInstallEventSchema,
@@ -11,7 +13,11 @@ import {
   type ProviderInstallationOperation,
 } from "@omnyo/host-daemon-contract";
 import { describe, expect, it, vi } from "vitest";
-import { beginProviderCliStartup } from "../../src/services/system/provider-cli-startup.js";
+import { installProviderModelCatalogPrewarm } from "../../src/services/providers/provider-model-catalog-prewarm.js";
+import {
+  beginProviderCliStartup,
+  sweepAutomaticProviderCliUpdates,
+} from "../../src/services/system/provider-cli-startup.js";
 import {
   isHostUpdateDraining,
   reserveHostUpdateDrain,
@@ -1187,6 +1193,413 @@ describe("provider CLI Update now", () => {
       );
       expect(isHostUpdateDraining(harness.deps, fixture.host.id)).toBe(false);
       expect(responder.requests).toHaveLength(0);
+    });
+  });
+
+  it("recovers skipped startup updates automatically once active chats finish", async () => {
+    await withTestHarness(async (harness) => {
+      const fixture = seedRunningThread(
+        harness,
+        "sweep-recover-after-idle",
+        "active",
+      );
+
+      let operation: ProviderInstallationOperation | null = null;
+      const started: string[] = [];
+
+      registerHostRpcResponder(harness, {
+        hostId: fixture.host.id,
+        sessionId: fixture.session.id,
+        handle({ command }) {
+          if (command.type === "provider.health")
+            return { ok: true, result: { supported: false } };
+
+          if (command.type === "provider.installation.status")
+            return startupStatus(command.providerId);
+
+          if (command.type === "provider.installation.start") {
+            started.push(command.providerId);
+            operation = operationFor(command, "completed");
+
+            return { ok: true, result: operation };
+          }
+
+          if (command.type === "provider.installation.get")
+            return {
+              ok: true,
+              result: { operation, held: false, holdOwner: null },
+            };
+
+          throw new Error("Unexpected RPC " + command.type);
+        },
+      });
+
+      await beginProviderCliStartup(
+        harness.deps,
+        fixture.host.id,
+        fixture.session.id,
+      );
+      expect(started).toEqual([]);
+
+      await sweepAutomaticProviderCliUpdates(harness.deps);
+      expect(started).toEqual([]);
+
+      harness.db
+        .update(threads)
+        .set({ status: "idle" })
+        .where(eq(threads.id, fixture.thread.id))
+        .run();
+
+      await sweepAutomaticProviderCliUpdates(harness.deps);
+      expect(started).toEqual(["codex"]);
+    });
+  });
+
+  it("retries failed automatic updates after backoff and checks hourly when idle", async () => {
+    await withTestHarness(async (harness) => {
+      const { host, session } = seedHostSession(harness.deps, {
+        id: "sweep-backoff-hourly",
+      });
+
+      const baseNow = Date.now();
+      let nowMs = baseNow;
+      const clock = vi.spyOn(Date, "now").mockImplementation(() => nowMs);
+      let failUpdate = true;
+      let latestVersion = "2.0.0";
+      let currentVersion = "1.0.0";
+      let operation: ProviderInstallationOperation | null = null;
+      const started: string[] = [];
+
+      registerHostRpcResponder(harness, {
+        hostId: host.id,
+        sessionId: session.id,
+        handle({ command }) {
+          if (command.type === "provider.health")
+            return { ok: true, result: { supported: false } };
+
+          if (command.type === "provider.installation.status")
+            return {
+              ok: true,
+              result: {
+                executableName: "codex",
+                executablePath: "/bin/codex",
+                installed: command.providerId === "codex",
+                installSource: "external",
+                currentVersion,
+                latestVersion,
+                minimumSupportedVersion: null,
+                npmPackageName: null,
+                npmGlobalPackageVersion: null,
+                installAction:
+                  currentVersion !== latestVersion
+                    ? {
+                        kind: "update",
+                        label: "Update",
+                        command: "codex update",
+                      }
+                    : null,
+                needsUpdate: currentVersion !== latestVersion,
+                versionUnsupported: false,
+              },
+            };
+
+          if (command.type === "provider.installation.start") {
+            started.push(command.providerId);
+            operation = operationFor(
+              command,
+              failUpdate ? "failed" : "completed",
+            );
+
+            if (!failUpdate) currentVersion = latestVersion;
+
+            return { ok: true, result: operation };
+          }
+
+          if (command.type === "provider.installation.get")
+            return {
+              ok: true,
+              result: { operation, held: false, holdOwner: null },
+            };
+
+          throw new Error("Unexpected RPC " + command.type);
+        },
+      });
+
+      try {
+        await beginProviderCliStartup(harness.deps, host.id, session.id);
+        expect(started).toHaveLength(1);
+
+        nowMs = baseNow + 30_000;
+        await sweepAutomaticProviderCliUpdates(harness.deps, nowMs);
+        expect(started).toHaveLength(1);
+
+        failUpdate = false;
+        nowMs = baseNow + 60_000;
+        await sweepAutomaticProviderCliUpdates(harness.deps, nowMs);
+        expect(started).toHaveLength(2);
+
+        const afterRecovery = await harness.app.request(
+          `/api/v1/hosts/${host.id}/provider-clis/status`,
+        );
+
+        expect((await afterRecovery.json()).codex.startupUpdateError).toBe(
+          undefined,
+        );
+
+        latestVersion = "3.0.0";
+        nowMs = baseNow + 60_000 + 30 * 60_000;
+        await sweepAutomaticProviderCliUpdates(harness.deps, nowMs);
+        expect(started).toHaveLength(2);
+
+        nowMs = baseNow + 60_000 + 60 * 60_000;
+        await sweepAutomaticProviderCliUpdates(harness.deps, nowMs);
+        expect(started).toHaveLength(3);
+
+        setAppSettings(harness.db, {
+          ...getAppSettings(harness.db),
+          autoUpdateProviderClisOnStartup: false,
+        });
+        latestVersion = "4.0.0";
+        nowMs += 2 * 60 * 60_000;
+        await sweepAutomaticProviderCliUpdates(harness.deps, nowMs);
+        expect(started).toHaveLength(3);
+      } finally {
+        clock.mockRestore();
+      }
+    });
+  });
+
+  it("continues updating claude-code when another provider fails during startup", async () => {
+    await withTestHarness(async (harness) => {
+      const { host, session } = seedHostSession(harness.deps, {
+        id: "startup-continue-after-failure",
+      });
+
+      const started: string[] = [];
+      let operation: ProviderInstallationOperation | null = null;
+
+      registerHostRpcResponder(harness, {
+        hostId: host.id,
+        sessionId: session.id,
+        handle({ command }) {
+          if (command.type === "provider.health")
+            return { ok: true, result: { supported: false } };
+
+          if (command.type === "provider.installation.status")
+            return {
+              ok: true,
+              result: {
+                executableName: command.providerId,
+                executablePath: `/bin/${command.providerId}`,
+                installed:
+                  command.providerId === "codex" ||
+                  command.providerId === "claude-code",
+                installSource: "external",
+                currentVersion: "1.0.0",
+                latestVersion: "2.0.0",
+                minimumSupportedVersion: null,
+                npmPackageName: null,
+                npmGlobalPackageVersion: null,
+                installAction: {
+                  kind: "update",
+                  label: "Update",
+                  command: `${command.providerId} update`,
+                },
+                needsUpdate: true,
+                versionUnsupported: false,
+              },
+            };
+
+          if (command.type === "provider.installation.start") {
+            started.push(command.providerId);
+            operation = operationFor(
+              command,
+              command.providerId === "claude-code" ? "completed" : "failed",
+            );
+
+            return { ok: true, result: operation };
+          }
+
+          if (command.type === "provider.installation.get")
+            return {
+              ok: true,
+              result: { operation, held: false, holdOwner: null },
+            };
+
+          throw new Error("Unexpected RPC " + command.type);
+        },
+      });
+
+      await beginProviderCliStartup(harness.deps, host.id, session.id);
+      expect(started).toContain("claude-code");
+      expect(started.length).toBeGreaterThanOrEqual(2);
+    });
+  });
+
+  it("does not mark the session checked when active chats interrupt mid-loop", async () => {
+    await withTestHarness(async (harness) => {
+      const fixture = seedRunningThread(
+        harness,
+        "startup-interrupted-mid-loop",
+        "idle",
+      );
+
+      const started: string[] = [];
+      let operation: ProviderInstallationOperation | null = null;
+      let statusCalls = 0;
+
+      registerHostRpcResponder(harness, {
+        hostId: fixture.host.id,
+        sessionId: fixture.session.id,
+        handle({ command }) {
+          if (command.type === "provider.health")
+            return { ok: true, result: { supported: false } };
+
+          if (command.type === "provider.installation.status") {
+            statusCalls += 1;
+
+            return {
+              ok: true,
+              result: {
+                executableName: command.providerId,
+                executablePath: `/bin/${command.providerId}`,
+                installed:
+                  command.providerId === "codex" ||
+                  command.providerId === "claude-code",
+                installSource: "external",
+                currentVersion: "1.0.0",
+                latestVersion: "2.0.0",
+                minimumSupportedVersion: null,
+                npmPackageName: null,
+                npmGlobalPackageVersion: null,
+                installAction: {
+                  kind: "update",
+                  label: "Update",
+                  command: `${command.providerId} update`,
+                },
+                needsUpdate: true,
+                versionUnsupported: false,
+              },
+            };
+          }
+
+          if (command.type === "provider.installation.start") {
+            started.push(command.providerId);
+            operation = operationFor(command, "completed");
+
+            harness.db
+              .update(threads)
+              .set({ status: "active" })
+              .where(eq(threads.id, fixture.thread.id))
+              .run();
+
+            return { ok: true, result: operation };
+          }
+
+          if (command.type === "provider.installation.get")
+            return {
+              ok: true,
+              result: { operation, held: false, holdOwner: null },
+            };
+
+          throw new Error("Unexpected RPC " + command.type);
+        },
+      });
+
+      await beginProviderCliStartup(
+        harness.deps,
+        fixture.host.id,
+        fixture.session.id,
+      );
+      expect(started).toHaveLength(1);
+      const callsAfterFirst = statusCalls;
+
+      harness.db
+        .update(threads)
+        .set({ status: "idle" })
+        .where(eq(threads.id, fixture.thread.id))
+        .run();
+      await sweepAutomaticProviderCliUpdates(harness.deps);
+      expect(statusCalls).toBeGreaterThan(callsAfterFirst);
+    });
+  });
+
+  it("waits for startup provider CLI updates before prewarming model catalogs", async () => {
+    await withTestHarness(async (harness) => {
+      const { host, session } = seedHostSession(harness.deps, {
+        id: "prewarm-after-cli-update",
+      });
+
+      const statusGate = deferred();
+      const order: string[] = [];
+
+      registerHostRpcResponder(harness, {
+        hostId: host.id,
+        sessionId: session.id,
+        async handle({ command }) {
+          if (command.type === "provider.installation.status") {
+            order.push("cli-status");
+            await statusGate.promise;
+
+            return {
+              ok: true,
+              result: {
+                executableName: command.providerId,
+                executablePath: `/bin/${command.providerId}`,
+                installed: false,
+                installSource: "notInstalled",
+                currentVersion: null,
+                latestVersion: null,
+                minimumSupportedVersion: null,
+                npmPackageName: null,
+                npmGlobalPackageVersion: null,
+                installAction: null,
+                needsUpdate: false,
+                versionUnsupported: false,
+              },
+            };
+          }
+
+          if (command.type === "provider.health")
+            return { ok: true, result: { supported: false } };
+
+          if (command.type === "provider.list_models") {
+            order.push("list-models");
+
+            return {
+              ok: true,
+              result: { models: [], selectedOnlyModels: [] },
+            };
+          }
+
+          throw new Error(`Unexpected RPC command ${command.type}`);
+        },
+      });
+
+      const startup = beginProviderCliStartup(
+        harness.deps,
+        host.id,
+        session.id,
+      );
+
+      const prewarm = installProviderModelCatalogPrewarm(harness.deps);
+
+      try {
+        await new Promise((resolve) => setTimeout(resolve, 30));
+        expect(order).toContain("cli-status");
+        expect(order).not.toContain("list-models");
+
+        statusGate.resolve();
+        await startup;
+        await vi.waitFor(() => {
+          expect(order).toContain("list-models");
+        });
+        expect(order.indexOf("cli-status")).toBeLessThan(
+          order.indexOf("list-models"),
+        );
+      } finally {
+        prewarm.stop();
+      }
     });
   });
 });
