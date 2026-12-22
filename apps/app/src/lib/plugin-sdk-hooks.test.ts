@@ -99,9 +99,51 @@ describe("callPluginRpc", () => {
     }
   });
 
-  it.each(["headers", "body"])(
-    "aborts a stalled page read during %s and permits a fresh read",
-    async (phase) => {
+  it("accepts delayed Canvas mode headers within the extended page deadline", async () => {
+    vi.useFakeTimers();
+
+    try {
+      const mode = {
+        canvas: false,
+        unseen: false,
+        startedBy: null,
+        movedTo: null,
+      };
+
+      const fetchImpl = vi.fn<FetchLike>(async (_url, init) => {
+        await new Promise((resolve) => setTimeout(resolve, 6_100));
+        init?.signal?.throwIfAborted();
+
+        return jsonResponse({ ok: true, result: mode });
+      });
+
+      const read = callPluginRpc(
+        fetchImpl,
+        "canvas",
+        "mode.get",
+        { threadId: "thr_demo00000001" },
+        { pageLoad: true, timeoutMs: 10_000 },
+      );
+
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(fetchImpl.mock.calls[0]?.[1]?.signal?.aborted).toBe(false);
+      await vi.advanceTimersByTimeAsync(1_100);
+      await expect(read).resolves.toEqual(mode);
+      expect(fetchImpl).toHaveBeenCalledTimes(1);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([
+    { phase: "headers", seconds: 5 },
+    { phase: "body", seconds: 5 },
+    { phase: "headers", seconds: 10 },
+    { phase: "body", seconds: 10 },
+  ])(
+    "aborts a stalled page read during $phase after $seconds seconds and permits a fresh read",
+    async ({ phase, seconds }) => {
       vi.useFakeTimers();
 
       try {
@@ -127,18 +169,20 @@ describe("callPluginRpc", () => {
             "team-chat",
             "bootstrap",
             {},
-            { pageLoad: true },
+            { pageLoad: true, timeoutMs: seconds === 10 ? 10_000 : undefined },
           );
 
         const timedOut = expect(read()).rejects.toMatchObject({
           code: "timeout",
           message: expect.stringContaining(
-            phase === "headers" ? "no response" : "response body",
+            phase === "headers"
+              ? `no response within ${seconds} seconds`
+              : `response body did not finish within ${seconds} seconds`,
           ),
           errorId: expect.stringMatching(/^[a-f0-9]{32}$/u),
         });
 
-        await vi.advanceTimersByTimeAsync(5_000);
+        await vi.advanceTimersByTimeAsync(seconds * 1000);
         await timedOut;
         expect(fetchImpl).toHaveBeenCalledTimes(1);
         fetchImpl.mockResolvedValueOnce(
