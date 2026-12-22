@@ -373,7 +373,9 @@ export class RuntimeManager {
       this.threadControlTails.size
     );
   }
-  getRuntimeUpdateActivityCount(scope: WorkerUpdateScope = "runtime"): number {
+  getProviderExecutionActivityCount(
+    scope: WorkerUpdateScope = "runtime",
+  ): number {
     const maintenance = this.providerMaintenanceRuntime;
 
     return (
@@ -386,13 +388,23 @@ export class RuntimeManager {
       this.pendingWorkspaceRefreshes.size +
       this.threadControlTails.size +
       this.inFlightThreadCommandsByEnvironmentId.size +
-      this.providerMaintenanceActiveRequests +
-      Number(this.pendingProviderMaintenanceRuntime !== null) +
       Number(
         maintenance !== null &&
           (maintenance.getLiveThreadIds().length > 0 ||
             maintenance.hasOpenBackgroundWork()),
       )
+    );
+  }
+  getProviderMaintenanceActivityCount(): number {
+    return (
+      this.providerMaintenanceActiveRequests +
+      Number(this.pendingProviderMaintenanceRuntime !== null)
+    );
+  }
+  getRuntimeUpdateActivityCount(scope: WorkerUpdateScope = "runtime"): number {
+    return (
+      this.getProviderExecutionActivityCount(scope) +
+      this.getProviderMaintenanceActivityCount()
     );
   }
   private readonly workspaceIdentityAdmissions = new Set<string>();

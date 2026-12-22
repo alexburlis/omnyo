@@ -1,6 +1,7 @@
 import {
   parseHostDaemonCommandResultForCommand,
   type HostDaemonCommand,
+  type HostDaemonOnlineRpcCommand,
   type HostDaemonOnlineRpcRequestMessage,
   type HostDaemonOnlineRpcResponseMessage,
 } from "@omnyo/host-daemon-contract";
@@ -76,6 +77,7 @@ interface CreateRouterArgs {
   runtimeManager?: RuntimeManager;
   serverMove?: CommandRouterOptions["serverMove"];
   fetchPluginHostArtifact?: CommandRouterOptions["fetchPluginHostArtifact"];
+  pluginHostManager?: CommandRouterOptions["pluginHostManager"];
   providerInstallationRun?: CommandRouterOptions["providerInstallationRun"];
 }
 
@@ -103,6 +105,7 @@ function createRouter(
     serverMove: args.serverMove,
     fetchPluginHostArtifact:
       args.fetchPluginHostArtifact ?? fetchDispatchTestArtifact,
+    pluginHostManager: args.pluginHostManager,
     providerInstallationRun:
       args.providerInstallationRun ??
       unexpectedProviderMaintenance.providerInstallationRun,
@@ -424,6 +427,102 @@ describe("CommandRouter", () => {
     expect(() =>
       service.assertDirectAccessAdmission("terminal.create"),
     ).not.toThrow();
+    expect(() =>
+      service.assertDirectAccessAdmission("thread.start"),
+    ).not.toThrow();
+  });
+
+  it("ignores unrelated in-flight RPCs when admitting a provider CLI update", async () => {
+    const fixture = await createServerMoveFixture();
+    const harness = createHarness();
+    const independentStarted = createDeferredPromise<void>();
+    const releaseIndependent = createDeferredPromise<void>();
+    let router: CommandRouter;
+
+    const service = fixture.createService({
+      getRuntimeUpdateActivity: ({ scope }) => ({
+        commands: router.getRuntimeUpdateActivityCount(scope),
+        runtimes: 0,
+        terminals: 0,
+        pluginHosts: 0,
+        interactions: 0,
+      }),
+    });
+
+    const providerRun = vi.fn(async () => ({
+      available: false as const,
+      message: "No update",
+    }));
+
+    router = createRouter(harness, {
+      dataDir: fixture.options.dataDir,
+      serverMove: service,
+      providerInstallationRun: providerRun,
+      pluginHostManager: {
+        call: async () => {
+          independentStarted.resolve();
+          await releaseIndependent.promise;
+
+          return { output: null };
+        },
+        cancel: () => ({ cancelled: true }),
+        dispose: async () => ({ disposed: true }),
+        getDirectAccessActivityCount: () => 0,
+        getRuntimeUpdateActivityCount: () => 0,
+        getRuntimeUpdateBlockers: () => [],
+        closeLeasedWorkers: async () => [],
+      } as unknown as CommandRouterOptions["pluginHostManager"],
+    });
+
+    const pluginCall = router.handleOnlineRpcRequest({
+      type: "host-rpc.request",
+      requestId: "plugin-call",
+      command: {
+        type: "plugin.host.call",
+        callId: "call-1",
+        pluginId: "local-voice",
+        method: "prepare",
+        params: {},
+        artifact: {
+          digest: "0".repeat(64),
+          byteLength: 1,
+        },
+        entrypoint: "index.mjs",
+      } as unknown as HostDaemonOnlineRpcCommand,
+    });
+
+    await independentStarted.promise;
+    expect(router.getDirectAccessActivityCount()).toBe(1);
+    expect(router.getRuntimeUpdateActivityCount("provider")).toBe(0);
+
+    const run = await router.handleOnlineRpcRequest({
+      type: "host-rpc.request",
+      requestId: "provider-run",
+      command: {
+        type: "provider.installation.run",
+        providerId: "claude-code",
+        action: "update",
+        bridgeLaunch: DISPATCH_TEST_BRIDGE_LAUNCH,
+      },
+    });
+
+    expect(run).toMatchObject({
+      ok: true,
+      result: {
+        events: [
+          expect.objectContaining({
+            type: "error",
+            code: "provider_installation_unavailable",
+          }),
+        ],
+      },
+    });
+    expect(providerRun).toHaveBeenCalledOnce();
+    releaseIndependent.resolve();
+    expect(await pluginCall).toMatchObject({
+      ok: true,
+      result: { output: null },
+    });
   });
 
   it("does not warn for expected provision cancellation RPC failures", async () => {

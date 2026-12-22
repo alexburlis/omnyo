@@ -86,6 +86,7 @@ import {
   runPeriodicSweeps,
   runStartupRecoverySweep,
 } from "./services/system/periodic-sweeps.js";
+import { sweepAutomaticProviderCliUpdates } from "./services/system/provider-cli-startup.js";
 import { recoverServerStartupThreads } from "./services/threads/auto-recovery.js";
 import { installProviderModelCatalogPrewarm } from "./services/providers/provider-model-catalog-prewarm.js";
 import { installVoiceInputPrewarm } from "./services/ai/voice-prepare.js";
@@ -856,6 +857,7 @@ async function runServerWithDataDirLock(
 
             idleMemoryMaintenance.maybeRun();
             void runPeriodicSweeps(sweepDeps);
+            void sweepAutomaticProviderCliUpdates(sweepDeps, Date.now());
           }
         }, 10_000);
         sweepInterval.unref();
