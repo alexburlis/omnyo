@@ -165,21 +165,62 @@ const REGENERABLE_IGNORED_FILES = new Set([
 ]);
 
 // Git status collapses each ignored root. Inspect its actual entries before removal.
-const OMNYO_GENERATED_OUTPUTS = new Map([
-  ["apps/server/src/generated/", ["omnyo-official-marketplace/marketplace.json"]],
+type GeneratedOutputSpec = {
+  files: readonly string[];
+  patterns?: readonly RegExp[];
+};
+
+const OMNYO_GENERATED_OUTPUTS = new Map<string, GeneratedOutputSpec>([
+  ["apps/server/src/generated/", { files: ["omnyo-official-marketplace/marketplace.json"] }],
   [
     "packages/plugin-build/src/generated/",
-    ["plugin-theme.generated.ts", "runtime-export-manifest.generated.ts"],
+    { files: ["plugin-theme.generated.ts", "runtime-export-manifest.generated.ts"] },
   ],
   [
     "packages/templates/src/generated/",
-    ["plugin-starter-files.generated.ts", "templates.generated.ts"],
+    { files: ["plugin-starter-files.generated.ts", "templates.generated.ts"] },
   ],
+  [
+    "packages/plugin-sdk/bundled-types/",
+    { files: [], patterns: [/^omnyo-plugin-sdk(?:-[a-z0-9-]+)?\.d\.ts$/u] },
+  ],
+  [
+    "packages/plugin-sdk/private-artifact/",
+    {
+      files: ["manifest.json"],
+      patterns: [/^omnyo-plugin-sdk-\d+\.\d+\.\d+-[0-9a-f]{12}\.tgz$/u],
+    },
+  ],
+  ["packages/omnyo-app/bundled-types/", { files: ["index.d.ts", "index.d.ts.meta.json"] }],
 ]);
+
+const OMNYO_DIST_ONLY_ROOTS = new Set([
+  "packages/omnyo-app/app/",
+  "packages/omnyo-app/host-daemon/",
+  "packages/omnyo-app/server/",
+]);
+
+function matchesGeneratedEntry(name: string, spec: GeneratedOutputSpec): boolean {
+  return (
+    spec.files.includes(name) || (spec.patterns?.some((pattern) => pattern.test(name)) ?? false)
+  );
+}
+
+async function isDistOnlyDirectory(directory: string): Promise<boolean> {
+  if (!(await lstat(directory)).isDirectory()) return false;
+  const entries = await readdir(directory, { withFileTypes: true });
+
+  return (
+    entries.length === 1 &&
+    entries[0]!.name === "dist" &&
+    entries[0]!.isDirectory() &&
+    !entries[0]!.isSymbolicLink()
+  );
+}
 
 async function hasOnlyGeneratedOutputs(
   directory: string,
-  files: readonly string[],
+  spec: GeneratedOutputSpec,
 ): Promise<boolean> {
   if (!(await lstat(directory)).isDirectory()) return false;
 
@@ -188,19 +229,19 @@ async function hasOnlyGeneratedOutputs(
   if (entries.length === 0) return false;
 
   for (const entry of entries) {
-    if (entry.isFile() && files.includes(entry.name)) continue;
+    if (entry.isFile() && matchesGeneratedEntry(entry.name, spec)) continue;
 
     if (!entry.isDirectory()) return false;
 
     const prefix = entry.name + "/";
 
-    const children = files.flatMap((file) =>
+    const children = spec.files.flatMap((file) =>
       file.startsWith(prefix) ? [file.slice(prefix.length)] : [],
     );
 
     if (
       children.length === 0 ||
-      !(await hasOnlyGeneratedOutputs(join(directory, entry.name), children))
+      !(await hasOnlyGeneratedOutputs(join(directory, entry.name), { files: children }))
     )
       return false;
   }
@@ -1087,7 +1128,9 @@ export class GitHost {
 
           if (
             isRegenerableIgnoredPath(relPath) ||
-            (outputs && (await hasOnlyGeneratedOutputs(resolve(target, relPath), outputs)))
+            (outputs && (await hasOnlyGeneratedOutputs(resolve(target, relPath), outputs))) ||
+            (OMNYO_DIST_ONLY_ROOTS.has(relPath) &&
+              (await isDistOnlyDirectory(resolve(target, relPath))))
           )
             continue;
         }

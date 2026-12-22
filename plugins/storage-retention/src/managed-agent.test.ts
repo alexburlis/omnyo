@@ -25,6 +25,7 @@ it("advertises an object-root owner tool, forwards trusted context and reports r
 
   const service: ManagedService = {
     state: async () => state,
+    hasKeeperInDirectory: async () => false,
     request: async () => state,
     owner: async (input, context) => {
       calls.push({ input, context });
@@ -107,6 +108,7 @@ it("surfaces a rejected usefulness decision as a tool error without a success pa
 
   const service: ManagedService = {
     state: async () => state,
+    hasKeeperInDirectory: async () => false,
     request: async () => state,
     lifecycle: async () => state,
     reconcile: async () => state,
