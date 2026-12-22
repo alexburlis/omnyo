@@ -56,17 +56,6 @@ function agentContextOf(question: Question): string | null {
   return context ? context : null;
 }
 
-export function hasDecisionContext(
-  question: Question,
-  background: readonly DecisionBackgroundMessage[],
-): boolean {
-  return (
-    agentContextOf(question) !== null ||
-    hasOptionPreviews(question) ||
-    background.length > 0
-  );
-}
-
 function unwrapBacktickedCommand(command: string): string {
   const trimmed = command.trim();
 
@@ -79,19 +68,19 @@ function unwrapBacktickedCommand(command: string): string {
 }
 
 function BriefFrame({
-  layout,
+  embedded = false,
   header,
   children,
-  clipWhenStacked = true,
+  clipInDrawer = true,
   ariaLabel = "What this decision refers to",
 }: {
-  layout: "columns" | "stacked";
+  embedded?: boolean;
   header: ReactNode;
   children: ReactNode;
-  clipWhenStacked?: boolean;
+  clipInDrawer?: boolean;
   ariaLabel?: string;
 }) {
-  if (layout === "stacked") {
+  if (embedded) {
     return (
       <section
         aria-label={ariaLabel}
@@ -101,7 +90,7 @@ function BriefFrame({
         <div className="@container flex min-h-9 flex-wrap items-center gap-2 border-b border-border-hairline px-3 py-1.5">
           {header}
         </div>
-        {clipWhenStacked ? (
+        {clipInDrawer ? (
           <ClippedContext>{children}</ClippedContext>
         ) : (
           <div className="p-3">{children}</div>
@@ -114,14 +103,14 @@ function BriefFrame({
     <section
       aria-label={ariaLabel}
       data-decision-context=""
-      className="relative min-h-0 min-w-0 overflow-y-auto"
+      className="min-w-0 text-base leading-relaxed [&_[data-markdown-preview]]:text-base [&_[data-markdown-preview]]:leading-relaxed"
     >
-      <div className="mx-auto max-w-[840px] px-5 pb-8 pt-3.5">
-        <div className="@container mb-2.5 flex flex-wrap items-center gap-2">
+      {header ? (
+        <div className="@container mb-2 flex flex-wrap items-center gap-2">
           {header}
         </div>
-        {children}
-      </div>
+      ) : null}
+      {children}
     </section>
   );
 }
@@ -151,17 +140,17 @@ export function DecisionContextPane({
   threadId,
   providerName,
   source,
-  layout,
+  embedded = false,
 }: {
-  controller: QuestionFormController;
+  controller?: QuestionFormController;
   threadId: string;
   providerName: string;
   source: DecisionContextSource;
-  layout: "columns" | "stacked";
+  embedded?: boolean;
 }) {
-  const question = controller.currentQuestion;
-  const agentContext = agentContextOf(question);
-  const previews = hasOptionPreviews(question);
+  const question = controller?.currentQuestion;
+  const agentContext = question ? agentContextOf(question) : null;
+  const previews = embedded && question && hasOptionPreviews(question);
   const hasBackground = agentContext !== null || source.background.length > 0;
 
   const [chosenView, setChosenView] = useState<DecisionContextView | null>(
@@ -169,6 +158,8 @@ export function DecisionContextPane({
   );
 
   const [shownCount, setShownCount] = useState(1);
+
+  if (!hasBackground && !previews) return null;
 
   const view: DecisionContextView =
     previews && (!hasBackground || chosenView !== "background")
@@ -210,45 +201,46 @@ export function DecisionContextPane({
       </Button>
     ) : null;
 
-  const header = (
-    <>
-      {previews && hasBackground ? (
-        <SegmentedControl
-          ariaLabel="Context"
-          size="sm"
-          value={view}
-          onValueChange={setChosenView}
-          options={[
-            {
-              value: "background",
-              label: agentContext !== null ? "Brief" : "Background",
-              icon: "AlignLeft",
-            },
-            { value: "compare", label: "Compare options", icon: "Columns2" },
-          ]}
-        />
-      ) : view === "compare" ? (
-        <Eyebrow
-          icon="Columns2"
-          label="Option previews"
-          hint="click one to choose"
-        />
-      ) : agentContext !== null ? (
-        <Eyebrow icon="Sparkles" label={`Context from ${providerName}`} />
-      ) : (
-        <Eyebrow
-          icon="AlignLeft"
-          label={`What ${providerName} said before asking`}
-        />
-      )}
-      <span className="flex-1" />
-      {showEarlierButton}
-      {openInChat}
-    </>
-  );
+  const header =
+    !embedded && agentContext !== null ? null : (
+      <>
+        {previews && hasBackground ? (
+          <SegmentedControl
+            ariaLabel="Context"
+            size="sm"
+            value={view}
+            onValueChange={setChosenView}
+            options={[
+              {
+                value: "background",
+                label: agentContext !== null ? "Brief" : "Background",
+                icon: "AlignLeft",
+              },
+              { value: "compare", label: "Compare options", icon: "Columns2" },
+            ]}
+          />
+        ) : view === "compare" ? (
+          <Eyebrow
+            icon="Columns2"
+            label="Option previews"
+            hint="click one to choose"
+          />
+        ) : agentContext !== null ? (
+          <Eyebrow icon="Sparkles" label={`Context from ${providerName}`} />
+        ) : (
+          <Eyebrow
+            icon="AlignLeft"
+            label={`What ${providerName} said before asking`}
+          />
+        )}
+        <span className="flex-1" />
+        {showEarlierButton}
+        {openInChat}
+      </>
+    );
 
   const body =
-    view === "compare" ? (
+    view === "compare" && controller ? (
       <QuestionOptionCompare
         controller={controller}
         renderPreview={(preview) => (
@@ -269,10 +261,12 @@ export function DecisionContextPane({
 
   return (
     <BriefFrame
-      layout={layout}
+      embedded={embedded}
       header={header}
-      clipWhenStacked={view !== "compare"}
-      ariaLabel="What this question refers to"
+      clipInDrawer={view !== "compare"}
+      ariaLabel={
+        controller ? "What this question refers to" : "Message context"
+      }
     >
       {body}
     </BriefFrame>
@@ -283,12 +277,10 @@ export function PlanReviewContextPane({
   request,
   threadId,
   source,
-  layout,
 }: {
   request: PlanReviewDecisionRequest;
   threadId: string;
   source: DecisionContextSource;
-  layout: "columns" | "stacked";
 }) {
   const linkRouting = useMemo(
     () =>
@@ -323,12 +315,7 @@ export function PlanReviewContextPane({
   );
 
   return (
-    <BriefFrame
-      layout={layout}
-      header={header}
-      clipWhenStacked={false}
-      ariaLabel="Plan details"
-    >
+    <BriefFrame header={header} ariaLabel="Plan details">
       <div data-testid="plan-review-request" className="min-w-0">
         <MarkdownPreview
           allowHtml
@@ -345,13 +332,11 @@ export function ApprovalContextPane({
   threadId,
   providerName,
   source,
-  layout,
 }: {
   request: ApprovalDecisionRequest;
   threadId: string;
   providerName: string;
   source: DecisionContextSource;
-  layout: "columns" | "stacked";
 }) {
   const { interaction, payload, subject } = request;
   const workspaceRootPath = source.timeline?.workspaceRootPath;
@@ -488,12 +473,7 @@ export function ApprovalContextPane({
   }
 
   return (
-    <BriefFrame
-      layout={layout}
-      header={eyebrow}
-      clipWhenStacked={false}
-      ariaLabel="Approval details"
-    >
+    <BriefFrame header={eyebrow} ariaLabel="Approval details">
       <div className="flex flex-col gap-4">
         {mainContent}
         {latestBackground !== null ? (
@@ -515,75 +495,9 @@ export function ApprovalContextPane({
   );
 }
 
-export function ProseAskContextPane({
-  threadId,
-  providerName,
-  source,
-  layout,
-}: {
-  threadId: string;
-  providerName: string;
-  source: DecisionContextSource;
-  layout: "columns" | "stacked";
-}) {
-  const [shownCount, setShownCount] = useState(1);
-  const latest = source.background[0];
-
-  const header = (
-    <>
-      <Eyebrow
-        icon="AlignLeft"
-        label={`What ${providerName} said before asking`}
-      />
-      <span className="flex-1" />
-      {shownCount < source.background.length ? (
-        <Button
-          type="button"
-          size="xs"
-          variant="ghost"
-          className="text-muted-foreground"
-          onClick={() => setShownCount((count) => count + 1)}
-        >
-          <Icon name="ArrowUp" className="size-3" aria-hidden="true" />
-          Show earlier
-        </Button>
-      ) : null}
-      {latest !== undefined && source.onOpenInChat ? (
-        <Button
-          type="button"
-          size="xs"
-          variant="ghost"
-          className="shrink-0 text-muted-foreground"
-          onClick={() => source.onOpenInChat?.(latest.id)}
-        >
-          <span className="@max-[20rem]:sr-only">Open in chat</span>
-          <Icon name="ArrowUpRight" className="size-3" aria-hidden="true" />
-        </Button>
-      ) : null}
-    </>
-  );
-
-  return (
-    <BriefFrame
-      layout={layout}
-      header={header}
-      clipWhenStacked={false}
-      ariaLabel="Message context"
-    >
-      <BackgroundMessages
-        key={latest?.id}
-        messages={source.background}
-        shownCount={shownCount}
-        threadId={threadId}
-        timeline={source.timeline}
-      />
-    </BriefFrame>
-  );
-}
-
 function ApprovalDetailLines({ lines }: { lines: readonly string[] }) {
   return (
-    <ul className="min-w-0 max-w-full space-y-1 rounded-xl border border-(--material-line) bg-surface-raised px-3.5 py-2.5 text-xs text-muted-foreground [overflow-wrap:anywhere]">
+    <ul className="min-w-0 max-w-full space-y-1 rounded-xl border border-(--material-line) bg-surface-raised px-3.5 py-2.5 text-sm text-foreground [overflow-wrap:anywhere]">
       {lines.map((line) => (
         <li key={line}>{line}</li>
       ))}
@@ -631,7 +545,7 @@ function ApprovalToolUseCard({
         <div className="mt-2">
           <MarkdownPreview
             content={ask.detail}
-            className="text-xs text-muted-foreground"
+            className="text-sm text-foreground"
             linkRouting={buildMarkdownMessageLinkRouting({ threadId })}
             imagePolicy="alt-text"
           />

@@ -106,7 +106,13 @@ export async function* decisionBrowser() {
             allowFreeText: true,
             additiveNotes: true,
             prompt: "Which layout should we use?",
-            context: "Choose how to arrange the side panel.",
+            context: [
+              "Choose how to arrange the **side panel**.",
+              "- Tabs keep each section one click away.",
+              "- A list keeps longer names readable.",
+              "- Both layouts keep the active section when you return to chat.",
+              "- Both layouts support keyboard navigation.",
+            ].join("\n"),
             options: ["Tabs", "List"].map((label) => ({
               value: label.toLowerCase(),
               label,
@@ -127,7 +133,55 @@ export async function* decisionBrowser() {
 
     if (!view || !covered)
       throw new Error("Missing decision or active background tab");
-    assertReachable(view.querySelector('[role="radio"]'));
+    const firstOption = view.querySelector('[role="radio"]');
+    const actions = view.querySelector("[data-question-form-actions]");
+    const brief = view.querySelector("[data-decision-context]");
+    const prompt = view.querySelector("[data-question-form-prompt]");
+    assertReachable(firstOption);
+    firstOption.click();
+    await settle();
+    const submit = actions.querySelector("button:last-child");
+    assertReachable(submit);
+
+    const title = prompt.getBoundingClientRect();
+    const context = brief.getBoundingClientRect();
+    const choice = firstOption.getBoundingClientRect();
+    const footer = actions.getBoundingClientRect();
+
+    if (
+      title.bottom > context.top ||
+      context.bottom > choice.top ||
+      Math.abs(context.left - choice.left) > 1 ||
+      Math.abs(choice.left - footer.left) > 1 ||
+      Math.abs(choice.right - footer.right) > 1
+    )
+      throw new Error(
+        "Decision content and actions must share one reading column",
+      );
+
+    view.style.width = "360px";
+    view.style.height = "300px";
+    await settle();
+
+    const jump = Array.from(view.querySelectorAll("button")).find((button) =>
+      button.textContent.includes("Jump to answer"),
+    );
+
+    assertReachable(jump);
+    assertReachable(submit);
+    jump.click();
+    await settle();
+    assertReachable(firstOption);
+    assertReachable(submit);
+
+    if (
+      view.scrollWidth > view.clientWidth ||
+      brief.scrollWidth > brief.clientWidth
+    )
+      throw new Error("Narrow decision overflows the pane");
+    view.style.removeProperty("width");
+    view.style.removeProperty("height");
+    await settle();
 
     const rect = stripTab.getBoundingClientRect();
     covered.inert = false;

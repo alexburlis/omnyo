@@ -61,7 +61,7 @@ DESIGN.md: "An agent question: `useQuestionFormController` and the parts in `@om
 | `multiSelect` | `boolean` | Toggle cards (`aria-pressed`; compare cards are `role="checkbox"`), square marks, no auto-advance, and the note adds to the choices. |
 | `allowFreeText` | `boolean` | Shows the note. A question with `options: []` always shows it. |
 | `options` | `readonly QuestionOption[]` | `{ value, label, description?, preview?, recommended? }`. `value` must be unique. |
-| `context` | `string?` | Text under the prompt, cut to two lines with More. Drawn only by `QuestionForm`. |
+| `context` | `string?` | The compact form offers More after two lines. Full-screen decisions show the full brief under the prompt. |
 | `optional` | `boolean?` | Submit does not wait for it; "Optional" shows after the prompt when asked. |
 | `additiveNotes` | `boolean?` | On a single-choice question, the note is kept with the chosen option instead of replacing it. |
 
@@ -120,9 +120,9 @@ DESIGN.md: "An agent question: `useQuestionFormController` and the parts in `@om
 | --- | --- | --- |
 | `QuestionFormFrame` | `controller`, `className?`, `children` (required) | — |
 | `QuestionStepper` | `controller`, `variant: "pills" \| "tabs"` | fewer than two questions |
-| `QuestionPromptText` | `question`, `size`, `showOptional = false` | `prompt` is empty |
-| `QuestionOptionCards` | `controller`, `size`, `showShortcuts = true`, `renderPreview?` (draws the chosen option's preview under its card) | no options |
-| `QuestionOptionCompare` | `controller`, `renderPreview` (required) | no option has a preview |
+| `QuestionPromptText` | `question`, `size`, `showOptional = false`, `as = "div"` or `"h2"`, `renderText?` | `prompt` is empty |
+| `QuestionOptionCards` | `controller`, `size`, `showShortcuts = true`, `renderText?`, `renderPreview?` (draws the chosen option's preview under its card) | no options |
+| `QuestionOptionCompare` | `controller`, `variant = "preview"` or `"answer"`, `renderText?`, `renderPreview` (required) | no option has a preview |
 | `QuestionNoteField` | `controller`, `size` | neither `allowFreeText` nor an empty option list |
 | `QuestionFormActions` | `controller`, `size`, `cancelLabel` (required), `status?` | — |
 
@@ -151,20 +151,21 @@ App only, in [`apps/app/src/components/ui/question-form.tsx`](../../../apps/app/
 
 ## Variants and sizes
 
-Two layouts share one controller. `size` changes only the prompt and the note: both branches of `OptionMark` (`question-form.tsx:541`) and `QuestionOptionCard` (`:821-822`, `:832`, `:846`) are the same, and `QuestionFormActions` ignores it (`size: _size`, `buttonSize = "default"`, `:1112`, `:1123`).
+Two layouts share one controller. The size changes the prompt, option text and note. Both use the same marks and action buttons. The full-screen view renders inline Markdown through `renderText`. Keep that content non-interactive inside choices.
 
 | | Compact | Comfortable |
 | --- | --- | --- |
-| Where | A card in a chat, the drawer | The Decision view's answer pane |
+| Where | A card in a chat, the drawer | Full-screen Decision view |
 | Build | `QuestionForm` | The parts, in this order: `QuestionFormFrame` → `QuestionStepper variant="pills"` → `QuestionPromptText size="comfortable" showOptional` → `QuestionOptionCards` or `QuestionOptionCompare`, then `QuestionNoteField` → `QuestionFormActions` |
 | Steps | Tabs, with an "N of M" count above | Pills, with "N of M" at the end |
-| Prompt | `text-base` semibold (15 px; 16 px on a phone) | `text-lead` semibold (17 px / 24 px), `tracking-[-0.012em]`, `text-pretty` |
+| Prompt | `text-base` semibold (15 px; 16 px on a phone) | `text-lead` semibold, or `text-xl tracking-tight` for the full-screen `h2` |
 | Note height at rest / grown / max | 36 / 72 / 158 px | 38 / 76 / 180 px |
-| Previews | The chosen option's preview under its card | `QuestionOptionCompare`, usually in the context pane beside the answer |
+| Previews | The chosen option's preview under its card | `QuestionOptionCompare variant="answer"` replaces the options under the brief |
 
 | Part | Fine pointer | Coarse pointer |
 | --- | --- | --- |
-| Option card | `rounded-xl` 12 px, `py-2 pl-3 pr-2.5`, 38 px with a label only; label `text-sm` 13 px on 20 px leading, `font-medium`; description `text-xs` on 17 px leading | Same box; text grows on a phone (15 px label, 14 px description) |
+| Compact option card | `rounded-xl` 12 px, `py-2 pl-3 pr-2.5`, 38 px with a label only; label `text-sm` 13 px on 20 px leading, `font-medium`; description `text-xs` on 17 px leading | Same box; text grows on a phone (15 px label, 14 px description) |
+| Comfortable option card | Label in `text-base`, description in `text-sm leading-5` | Same, with phone type sizes |
 | Option mark | 16 px, 1.5 px edge; round for one choice (6 px dot), `rounded-sm` 4 px for several (10 px check) | same |
 | Recommended | Pill after the label: `text-caption` 11 px on 16 px leading, `rounded-full`, `bg-timeline-accent/14 text-timeline-accent` | same |
 | Number hint (`Kbd`) | 20 px keycap at the card's end; hidden when the card is narrower than 11rem | hidden on a phone (`Kbd` hides at `max-md` with a coarse pointer) |
@@ -178,9 +179,9 @@ Two layouts share one controller. `size` changes only the prompt and the note: b
 | Return hint | `text-xs`, only with a host `submitHint`: the hint on the last question, "↩" before it; hidden when the actions are narrower than 16rem | hidden |
 | Compare grid | One column; two at 520 px container width and up; 14 px gap; cards `rounded-xl`, `px-2.5 pt-2.5 pb-3` | same |
 | Inline preview | `rounded-lg`, `bg-surface-raised`, `px-2.5 py-2`; plain text in `font-mono text-xs` up to 220 px high, rich content up to 320 px (`max-h-80`), then scrolls | same |
-| Context | `text-sm` on 19 px leading, two lines (38 px) until More. More shows under every context, even one that fits in two lines (`question-form.tsx:1360-1368`) | 15 px text on a phone |
+| Compact context | `text-sm` on 19 px leading, two lines (38 px) until More. More shows under every context, even one that fits in two lines (`question-form.tsx:1360-1368`) | 15 px text on a phone |
 
-Colours: an unchosen card is `bg-surface-raised` with a `--material-line` edge; a chosen card is `bg-surface-selected` with a `border-surface-selected-border` edge and a 0.5 px inset line. Marks are `border-input` at rest and `border-primary` when chosen, with a `bg-primary` dot or a `text-primary` check. The current step is `bg-muted text-foreground` (pills add `shadow-control` and a `bg-foreground text-background` disc); an answered pill's disc is `bg-success/12 text-success-foreground`, an unanswered one `bg-surface-recessed text-muted-foreground`. In a compare grid, an option with no `preview` shows a dashed `--material-line` box, 16:10, reading "No preview"; a compare card's description stops at two lines.
+Colours: an unchosen card is `bg-surface-raised` with a `--material-line` edge; a chosen card is `bg-surface-selected` with a `border-surface-selected-border` edge and a 0.5 px inset line. Marks are `border-input` at rest and `border-primary` when chosen, with a `bg-primary` dot or a `text-primary` check. The current step is `bg-muted text-foreground` (pills add `shadow-control` and a `bg-foreground text-background` disc); an answered pill's disc is `bg-success/12 text-success-foreground`, an unanswered one `bg-surface-recessed text-muted-foreground`. In a supplementary compare grid, an option with no `preview` shows a dashed `--material-line` box, 16:10, reading "No preview"; a compare card's description stops at two lines. In the answer variant, descriptions wrap in full and options without a preview show their text alone.
 
 ## States
 
@@ -208,7 +209,7 @@ Choosing one option in a series moves to the next unanswered question after 180 
 | --- | --- |
 | Tab | Steps (each a stop), More, the options, the note, the image button, then the buttons. With one choice allowed, only the chosen option (or the first) is a stop, in the cards and in the compare grid; with several allowed, every card is. |
 | Arrow keys | With one choice allowed: move to the next (Right, Down) or previous (Left, Up) option, wrapping, and choose it, without moving on. Works in the cards and the compare grid. |
-| Return or Space | Chooses the focused option card (a button). A compare card answers Space only. |
+| Return or Space | Chooses the focused option card (a button). A supplementary preview answers Space only. The answer variant supports Return and Space like other options. |
 | Return | On the frame itself, or on the chosen card of a single-choice last question: Next, or Submit. Not with Shift, Cmd, Ctrl or Alt, while composing text or while off. |
 | Cmd or Ctrl + Return | In the note: Next, or Submit. Plain Return makes a new line. |
 | 1 to 9 | With a host (in a thread, in the focused pane; the default bindings of `question.select.1` to `.9`): chooses that option (toggles it when several are allowed) and, for one choice, moves on as above, then focuses the frame. When `allowFreeText` is set, the number after the last option focuses the note. Ignored in a text field, in a modal, inside `[inert]`, while off or dictating. |
@@ -218,7 +219,7 @@ Choosing one option in a series moves to the next unanswered question after 180 
 | Frame | `div`, `tabIndex={-1}`, `aria-label` = the prompt |
 | Options | `radiogroup` (one choice) or `group` (several), `aria-label` = the prompt |
 | Option card | One choice: `button role="radio"` with `aria-checked`. Several: `button` with `aria-pressed`. Name = label, plus ", recommended"; description by `aria-describedby`; `aria-keyshortcuts` from the host |
-| Compare card | `div role="radio"` or `role="checkbox"`, `aria-checked`, `aria-disabled`; group "Option previews" |
+| Compare card | `div role="radio"` or `role="checkbox"`, `aria-checked`, `aria-disabled`; group named for the prompt in answer mode or "Option previews" in preview mode |
 | Note | `textarea` "{shortLabel} answer", `aria-keyshortcuts` when it has a number |
 | Step | `button`, `aria-pressed` on the current one; "{label} {summary}" once answered |
 | Context | "More" / "Less" `button` with `aria-expanded` and `aria-controls` |

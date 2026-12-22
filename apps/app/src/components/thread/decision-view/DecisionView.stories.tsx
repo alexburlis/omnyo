@@ -387,7 +387,7 @@ export function WideBackground() {
   return (
     <Frame
       label="wide pane, transcript background"
-      hint="single 40px header replaces pane chrome; prompt sits in the right answer column"
+      hint="One reading column keeps the question, background and choices together."
     >
       <Stage
         width={1100}
@@ -403,7 +403,7 @@ export function WideCompare() {
   return (
     <Frame
       label="wide pane, code & diff option previews"
-      hint="brief + option previews with syntax and diff highlighting"
+      hint="Choose directly from the highlighted code and diff previews."
     >
       <Stage
         width={1100}
@@ -440,7 +440,7 @@ export function PlanReview() {
   return (
     <Frame
       label="plan review"
-      hint="fullscreen plan brief on the left, numbered approval choices and optional note on the right"
+      hint="The plan leads into the choices and optional note."
     >
       <Stage
         width={1100}
@@ -518,7 +518,7 @@ export function FileChangeDiffApproval() {
   return (
     <Frame
       label="file-change diff approval"
-      hint="live file diffs rendered with proper added/removed colors in the left context column"
+      hint="Review the highlighted changes directly above the approval choices."
     >
       <Stage
         width={1100}
@@ -604,10 +604,7 @@ export function MultiQuestion() {
 
 export function NoContext() {
   return (
-    <Frame
-      label="no context"
-      hint="nothing to show beside the answer, so one centred column"
-    >
+    <Frame label="no context" hint="The choices follow the question directly.">
       <Stage
         width={1100}
         height={680}
@@ -621,7 +618,7 @@ export function Narrow560() {
   return (
     <Frame
       label="narrow pane (560px)"
-      hint="context stacks above the answer and clips with Show all"
+      hint="The full brief stays readable above the answer in a narrow pane."
     >
       <Stage
         width={560}

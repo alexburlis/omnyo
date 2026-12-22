@@ -518,14 +518,10 @@ function RecommendedPill() {
 function OptionMark({
   checked,
   multiSelect,
-  size,
 }: {
   checked: boolean;
   multiSelect: boolean;
-  size: QuestionFormSize;
 }) {
-  const comfortable = size === "comfortable";
-
   return (
     <span
       aria-hidden="true"
@@ -537,10 +533,7 @@ function OptionMark({
     >
       {checked ? (
         multiSelect ? (
-          <Icon
-            name="Check"
-            className={comfortable ? "size-2.5" : "size-2.5"}
-          />
+          <Icon name="Check" className="size-2.5" />
         ) : (
           <span className="size-1.5 rounded-full bg-primary" />
         )
@@ -707,30 +700,35 @@ export function QuestionPromptText({
   question,
   size,
   showOptional = false,
+  renderText,
+  as: Tag = "div",
 }: {
   question: Question;
   size: QuestionFormSize;
   showOptional?: boolean;
+  renderText?: (text: string) => ReactNode;
+  as?: "div" | "h2";
 }) {
   if (!question.prompt) return null;
 
   return (
-    <div
+    <Tag
       data-question-form-prompt=""
       className={cn(
         "font-semibold text-foreground [overflow-wrap:anywhere]",
         size === "comfortable"
           ? "text-lead tracking-[-0.012em] text-pretty"
           : "text-base",
+        Tag === "h2" && "text-xl tracking-tight",
       )}
     >
-      {question.prompt}
+      {renderText ? renderText(question.prompt) : question.prompt}
       {showOptional && question.optional ? (
         <span className="ml-2 text-xs font-normal tracking-normal text-muted-foreground">
           Optional
         </span>
       ) : null}
-    </div>
+    </Tag>
   );
 }
 
@@ -775,12 +773,65 @@ function rovingTabIndex(
   return index === Math.max(0, checkedIndex) ? 0 : -1;
 }
 
-interface QuestionOptionCardProps {
+interface OptionPresentation {
+  size: QuestionFormSize;
+  /** Inline non-interactive content only, since labels and descriptions live inside controls. */
+  renderText?: (text: string) => ReactNode;
+}
+
+function OptionLabel({
+  option,
+  size,
+  renderText,
+}: OptionPresentation & { option: QuestionOption }) {
+  return (
+    <span
+      className={cn(
+        "flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 font-medium text-foreground [overflow-wrap:anywhere]",
+        size === "comfortable" ? "text-base" : "text-sm leading-5",
+      )}
+    >
+      <span className="min-w-0">
+        {renderText ? renderText(option.label) : option.label}
+      </span>
+      {option.recommended ? <RecommendedPill /> : null}
+    </span>
+  );
+}
+
+function OptionDescription({
+  id,
+  option,
+  size,
+  renderText,
+  compare = false,
+}: OptionPresentation & {
+  id: string;
+  option: QuestionOption;
+  compare?: boolean;
+}) {
+  if (!option.description) return null;
+
+  return (
+    <span
+      id={id}
+      className={cn(
+        "min-w-0 text-muted-foreground [overflow-wrap:anywhere]",
+        compare ? "px-0.5" : "col-start-2",
+        size === "comfortable" ? "text-sm leading-5" : "text-xs leading-[17px]",
+        compare && size === "compact" && "line-clamp-2",
+      )}
+    >
+      {renderText ? renderText(option.description) : option.description}
+    </span>
+  );
+}
+
+interface QuestionOptionCardProps extends OptionPresentation {
   option: QuestionOption;
   checked: boolean;
   disabled: boolean;
   multiSelect: boolean;
-  size: QuestionFormSize;
   shortcut?: QuestionShortcut;
   tabIndex?: number;
   onSelect: () => void;
@@ -792,12 +843,12 @@ function QuestionOptionCard({
   disabled,
   multiSelect,
   size,
+  renderText,
   shortcut,
   tabIndex,
   onSelect,
 }: QuestionOptionCardProps) {
   const descriptionId = useId();
-  const comfortable = size === "comfortable";
 
   return (
     <button
@@ -815,41 +866,25 @@ function QuestionOptionCard({
       data-question-option=""
       onClick={onSelect}
       className={cn(
-        "@container grid w-full grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-y-[2px] rounded-xl border text-left disabled:cursor-default",
+        "@container grid w-full grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-x-2.5 gap-y-[2px] rounded-xl border py-2 pl-3 pr-2.5 text-left disabled:cursor-default",
         CONTROL_HOVER_TRANSITION,
         FOCUS_RING_CLASS,
-        comfortable
-          ? "gap-x-2.5 py-2 pl-3 pr-2.5"
-          : "gap-x-2.5 py-2 pl-3 pr-2.5",
         checked
           ? "border-surface-selected-border bg-surface-selected shadow-[inset_0_0_0_0.5px_var(--surface-selected-border)]"
           : "border-(--material-line) bg-surface-raised enabled:hover:bg-surface-recessed",
       )}
     >
-      <OptionMark checked={checked} multiSelect={multiSelect} size={size} />
-      <span
-        className={cn(
-          "flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 font-medium text-foreground [overflow-wrap:anywhere]",
-          comfortable ? "text-sm leading-5" : "text-sm leading-5",
-        )}
-      >
-        <span className="min-w-0">{option.label}</span>
-        {option.recommended ? <RecommendedPill /> : null}
-      </span>
+      <OptionMark checked={checked} multiSelect={multiSelect} />
+      <OptionLabel option={option} size={size} renderText={renderText} />
       {shortcut ? (
         <Kbd className="mt-px @max-[11rem]:hidden">{shortcut.label}</Kbd>
       ) : null}
-      {option.description ? (
-        <span
-          id={descriptionId}
-          className={cn(
-            "col-start-2 text-muted-foreground",
-            comfortable ? "text-xs leading-[17px]" : "text-xs leading-[17px]",
-          )}
-        >
-          {option.description}
-        </span>
-      ) : null}
+      <OptionDescription
+        id={descriptionId}
+        option={option}
+        size={size}
+        renderText={renderText}
+      />
     </button>
   );
 }
@@ -858,10 +893,10 @@ export function QuestionOptionCards({
   controller,
   size,
   showShortcuts = true,
+  renderText,
   renderPreview,
-}: {
+}: OptionPresentation & {
   controller: QuestionFormController;
-  size: QuestionFormSize;
   showShortcuts?: boolean;
   /** Shows the selected option's preview below its card. The Decision view leaves this out and uses `QuestionOptionCompare`. */
   renderPreview?: (preview: string) => ReactNode;
@@ -890,6 +925,7 @@ export function QuestionOptionCards({
               disabled={controller.disabled}
               multiSelect={question.multiSelect}
               size={size}
+              renderText={renderText}
               shortcut={
                 showShortcuts ? shortcuts.get(String(index)) : undefined
               }
@@ -1222,13 +1258,21 @@ export function QuestionFormActions({
   );
 }
 
+interface ComparePresentation {
+  /** An answer replaces the regular options. A preview supplements them without advancing. */
+  variant: "preview" | "answer";
+  renderText?: (text: string) => ReactNode;
+}
+
 function QuestionCompareCard({
   option,
   index,
   controller,
   shortcut,
+  variant,
+  renderText,
   renderPreview,
-}: {
+}: ComparePresentation & {
   option: QuestionOption;
   index: number;
   controller: QuestionFormController;
@@ -1240,9 +1284,11 @@ function QuestionCompareCard({
   const state = controller.currentState;
   const checked = state.selected.includes(option.value);
   const multiSelect = question.multiSelect;
+  const answer = variant === "answer";
+  const size = answer ? "comfortable" : "compact";
 
   const select = () => {
-    if (!controller.disabled) controller.toggleOption(option.value, false);
+    if (!controller.disabled) controller.toggleOption(option.value, answer);
   };
 
   return (
@@ -1257,9 +1303,35 @@ function QuestionCompareCard({
       aria-keyshortcuts={shortcut?.ariaKeyshortcuts}
       tabIndex={rovingTabIndex(question, state, index) ?? 0}
       data-question-compare-option=""
-      onClick={select}
+      data-question-option={answer ? "" : undefined}
+      onClick={(event) => {
+        if (
+          event.target instanceof Element &&
+          event.target.closest(
+            "a, button, input, textarea, select, [role=button]",
+          )
+        )
+          return;
+        select();
+      }}
       onKeyDown={(event) => {
-        if (event.key !== " " || event.target !== event.currentTarget) return;
+        if (
+          event.target !== event.currentTarget ||
+          event.nativeEvent.isComposing ||
+          event.defaultPrevented
+        )
+          return;
+
+        if (event.key === "Enter" && answer) {
+          if (
+            event.altKey ||
+            event.metaKey ||
+            event.ctrlKey ||
+            event.shiftKey ||
+            (!multiSelect && checked && controller.isLast)
+          )
+            return;
+        } else if (event.key !== " ") return;
         event.preventDefault();
         select();
       }}
@@ -1273,43 +1345,39 @@ function QuestionCompareCard({
       )}
     >
       <span className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-2.5 px-0.5 pt-0.5">
-        <OptionMark
-          checked={checked}
-          multiSelect={multiSelect}
-          size="comfortable"
-        />
-        <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-sm font-medium leading-5 text-foreground [overflow-wrap:anywhere]">
-          <span className="min-w-0">{option.label}</span>
-          {option.recommended ? <RecommendedPill /> : null}
-        </span>
+        <OptionMark checked={checked} multiSelect={multiSelect} />
+        <OptionLabel option={option} size={size} renderText={renderText} />
         {shortcut ? <Kbd>{shortcut.label}</Kbd> : null}
       </span>
       {option.preview ? (
         <div className="min-w-0 overflow-hidden rounded-lg">
           {renderPreview(option.preview)}
         </div>
-      ) : (
+      ) : !answer ? (
         <div className="grid aspect-[16/10] place-items-center rounded-lg border border-dashed border-(--material-line) text-xs text-subtle-foreground">
           No preview
         </div>
-      )}
-      {option.description ? (
-        <span
-          id={descriptionId}
-          className="line-clamp-2 px-0.5 text-xs leading-[17px] text-muted-foreground"
-        >
-          {option.description}
-        </span>
       ) : null}
+      <OptionDescription
+        compare
+        id={descriptionId}
+        option={option}
+        size={size}
+        renderText={renderText}
+      />
     </div>
   );
 }
 
 export function QuestionOptionCompare({
   controller,
+  variant = "preview",
+  renderText,
   renderPreview,
 }: {
   controller: QuestionFormController;
+  variant?: ComparePresentation["variant"];
+  renderText?: (text: string) => ReactNode;
   renderPreview: (preview: string) => ReactNode;
 }) {
   const { shortcuts } = useQuestionFormHost();
@@ -1321,9 +1389,12 @@ export function QuestionOptionCompare({
     <div className="@container/compare">
       <div
         role={question.multiSelect ? "group" : "radiogroup"}
-        aria-label="Option previews"
+        aria-label={variant === "answer" ? question.prompt : "Option previews"}
         onKeyDown={(event) => handleRadioArrows(event, controller)}
-        className="grid grid-cols-1 gap-3.5 @[520px]/compare:grid-cols-2"
+        className={cn(
+          "grid grid-cols-1 gap-3.5",
+          question.options.length > 1 && "@[520px]/compare:grid-cols-2",
+        )}
       >
         {question.options.map((option, index) => (
           <QuestionCompareCard
@@ -1331,6 +1402,8 @@ export function QuestionOptionCompare({
             option={option}
             index={index}
             controller={controller}
+            variant={variant}
+            renderText={renderText}
             shortcut={shortcuts.get(String(index))}
             renderPreview={renderPreview}
           />
