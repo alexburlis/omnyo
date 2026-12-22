@@ -42,7 +42,9 @@ export function useComposerSuggestionController({
 }: UseComposerSuggestionControllerArgs) {
   const suggestion = useComposerSuggestion(suggestionKey);
   const isCompactViewport = useIsCompactViewport();
-  const suggestionCardMode = isCompactViewport || showCompactLayout;
+
+  const suggestionCardMode =
+    suggestion?.status !== "ready" && (isCompactViewport || showCompactLayout);
 
   const [suggestionEngagedKey, setSuggestionEngagedKey] = useState<
     string | null

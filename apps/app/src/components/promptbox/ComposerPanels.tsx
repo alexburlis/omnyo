@@ -1,0 +1,200 @@
+import {
+  createContext,
+  useContext,
+  useId,
+  useEffect,
+  type Dispatch,
+  type SetStateAction,
+  type KeyboardEvent,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import { createPortal } from "react-dom";
+import { useAtom } from "jotai";
+import { atomWithStorage } from "jotai/utils";
+import { Icon } from "@omnyo/shared-ui/icon";
+import { createJsonLocalStorage } from "@/lib/browser-storage";
+import { ComposerControl, useComposerToolbar } from "./ComposerToolbar";
+import { GlassButton } from "@/components/sidebar/glassy/glass-button";
+
+const preference = atomWithStorage<string | null>(
+  "omnyo.composer.openPanel",
+  null,
+  createJsonLocalStorage<string | null>(
+    (value): value is string | null =>
+      value === null || typeof value === "string",
+  ),
+  { getOnInit: true },
+);
+
+const PanelContext = createContext<{
+  temporaryId: string | null;
+  setTemporaryId: Dispatch<SetStateAction<string | null>>;
+  target: HTMLDivElement | null;
+  setTarget: (target: HTMLDivElement | null) => void;
+} | null>(null);
+
+export function ComposerPanelsProvider({ children }: { children: ReactNode }) {
+  const [target, setTarget] = useState<HTMLDivElement | null>(null);
+  const [temporaryId, setTemporaryId] = useState<string | null>(null);
+
+  const value = useMemo(
+    () => ({ target, setTarget, temporaryId, setTemporaryId }),
+    [target, temporaryId],
+  );
+
+  return (
+    <PanelContext.Provider value={value}>{children}</PanelContext.Provider>
+  );
+}
+
+export function ComposerPanelSlot() {
+  const scope = useContext(PanelContext);
+
+  return scope ? <div data-composer-panels="" ref={scope.setTarget} /> : null;
+}
+
+export function useComposerPanel() {
+  return useContext(PanelContext)?.target ? ComposerPanel : undefined;
+}
+
+interface PanelProps {
+  title: string;
+  icon: ReactNode;
+  children: ReactNode;
+  trigger?: ReactNode;
+  triggerLabel?: string;
+  status?: ReactNode;
+  label?: string;
+  panelKey?: string;
+}
+
+export function ComposerPanel({
+  title,
+  icon,
+  children,
+  trigger,
+  triggerLabel,
+  status,
+  label,
+  panelKey = title,
+}: PanelProps) {
+  const scope = useContext(PanelContext);
+  const [selected, select] = useAtom(preference);
+  const [local, setLocal] = useState(false);
+  const id = useId();
+  const button = useRef<HTMLButtonElement>(null);
+  const temporary = trigger !== undefined;
+  const toolbar = useComposerToolbar();
+  const opener = useRef<HTMLButtonElement>(null);
+  const setTemporaryId = scope?.setTemporaryId;
+  useEffect(() => {
+    if (!temporary || !setTemporaryId) return;
+
+    return () => setTemporaryId((current) => (current === id ? null : current));
+  }, [id, temporary, setTemporaryId]);
+
+  if (!temporary && scope?.temporaryId) return null;
+
+  const open = !scope
+    ? local
+    : temporary
+      ? scope.temporaryId === id
+      : selected === panelKey;
+
+  function toggle() {
+    if (!scope) setLocal(!open);
+    else if (temporary) {
+      scope.setTemporaryId(open ? null : id);
+
+      if (toolbar?.menu.kind === "more") toolbar.setMenu({ kind: "closed" });
+
+      if (open) opener.current?.focus({ preventScroll: true });
+    } else select(open ? null : panelKey);
+  }
+
+  function onKeyDown(event: KeyboardEvent) {
+    if (!open || event.key !== "Escape" || event.defaultPrevented) return;
+    event.stopPropagation();
+    event.preventDefault();
+    toggle();
+
+    if (!temporary) button.current?.focus({ preventScroll: true });
+  }
+
+  const region = open ? (
+    <section
+      id={id}
+      role="region"
+      aria-label={title}
+      data-panel-body=""
+      onKeyDown={onKeyDown}
+    >
+      {children}
+    </section>
+  ) : null;
+
+  const disclosure = (
+    <GlassButton
+      ref={button}
+      aria-label={label ?? title}
+      aria-expanded={open}
+      aria-controls={open ? id : undefined}
+      data-panel-toggle={temporary ? "temporary" : panelKey}
+      onClick={toggle}
+      onKeyDown={onKeyDown}
+    >
+      {icon}
+      <span className="truncate font-medium">{title}</span>
+      {status}
+      <Icon
+        name={open ? "ChevronDown" : "ChevronUp"}
+        className="ml-auto size-3.5 shrink-0 text-muted-foreground"
+        aria-hidden
+      />
+    </GlassButton>
+  );
+
+  const content = temporary ? (
+    open ? (
+      <div data-panel-temporary="">
+        {region}
+        {disclosure}
+      </div>
+    ) : null
+  ) : (
+    <>
+      {region}
+      {disclosure}
+    </>
+  );
+
+  return (
+    <>
+      {temporary ? (
+        <ComposerControl name={title}>
+          <button
+            ref={opener}
+            type="button"
+            onKeyDown={onKeyDown}
+            data-panel-trigger=""
+            className="flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-2 text-xs hover:bg-state-hover aria-expanded:bg-state-active"
+            aria-label={triggerLabel ?? title}
+            aria-expanded={open}
+            aria-controls={open ? id : undefined}
+            onClick={toggle}
+          >
+            {trigger}
+          </button>
+        </ComposerControl>
+      ) : null}
+      {scope?.target ? (
+        createPortal(content, scope.target)
+      ) : scope === null ? (
+        <div data-composer-panels="">{content}</div>
+      ) : null}
+    </>
+  );
+}

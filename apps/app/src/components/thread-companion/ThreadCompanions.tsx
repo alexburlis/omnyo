@@ -1,3 +1,4 @@
+import { useComposerPanel } from "@/components/promptbox/ComposerPanels";
 import {
   createContext,
   useContext,
@@ -135,6 +136,8 @@ function ThreadCompanionInstance({
   targets: PlacementTargets;
   threadId: string;
 }) {
+  const panel = useComposerPanel();
+
   const placement = resolveThreadCompanionPlacement({
     compact,
     focused,
@@ -181,6 +184,7 @@ function ThreadCompanionInstance({
         threadId={threadId}
         projectId={projectId}
         placement={placement}
+        experimental_panel={panel}
       />
     </PluginSlotMount>,
     container,

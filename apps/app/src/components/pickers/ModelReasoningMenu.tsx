@@ -44,6 +44,15 @@ export function ModelReasoningMenu({
   return (
     <MenuHoverProvider>
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+        {onStartHandoff ? (
+          <div className="shrink-0 border-b border-border p-1">
+            <MenuActionButton
+              label="Handoff to new chat"
+              iconName="MessageSquarePlus"
+              onClick={onStartHandoff}
+            />
+          </div>
+        ) : null}
         <ModelPickerMatrix {...matrix} />
 
         {agentSections.map((section) => {
@@ -124,19 +133,6 @@ export function ModelReasoningMenu({
             </Fragment>
           );
         })}
-
-        {onStartHandoff ? (
-          <>
-            <div className="shrink-0 border-t border-border" />
-            <div className="shrink-0 p-1">
-              <MenuActionButton
-                label="Handoff to new chat"
-                iconName="MessageSquarePlus"
-                onClick={onStartHandoff}
-              />
-            </div>
-          </>
-        ) : null}
       </div>
     </MenuHoverProvider>
   );

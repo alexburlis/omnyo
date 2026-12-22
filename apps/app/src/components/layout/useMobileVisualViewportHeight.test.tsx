@@ -517,11 +517,16 @@ describe("useMobileVisualViewportHeight", () => {
           SHELL_SAFE_AREA_BOTTOM_PROPERTY,
         ),
       ).toBe("0px");
-
+      expect(viewportStyleRoot.hasAttribute("data-software-keyboard")).toBe(
+        true,
+      );
       act(() => {
         editor.blur();
       });
       await flushScheduledViewportPass();
+      expect(viewportStyleRoot.hasAttribute("data-software-keyboard")).toBe(
+        false,
+      );
       expect(
         viewportStyleRoot.style.getPropertyValue(
           SHELL_SAFE_AREA_BOTTOM_PROPERTY,

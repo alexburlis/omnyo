@@ -1,3 +1,13 @@
+import {
+  ComposerPanelsProvider,
+  ComposerPanel,
+  ComposerPanelSlot,
+} from "../src/components/promptbox/ComposerPanels";
+import {
+  ComposerToolbar,
+  ComposerControl,
+} from "../src/components/promptbox/ComposerToolbar";
+import { ComposerRailExtras } from "../src/components/promptbox/ComposerRailExtras";
 import { createRoot } from "react-dom/client";
 import { useEffect, useRef, useState } from "react";
 import {
@@ -142,6 +152,102 @@ function ProjectHeader({ failed, onRetry, peer, children }) {
       </TooltipProvider>
     </div>
   );
+}
+
+export async function ComposerControls() {
+  const node = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(node);
+
+  try {
+    root.render(
+      <div
+        style={{
+          position: "fixed",
+          right: 12,
+          bottom: 12,
+          width: "min(320px, 85vw)",
+          overflow: "clip",
+        }}
+      >
+        <ComposerPanelsProvider>
+          <ComposerPanelSlot />
+          <ComposerToolbar enabled narrow>
+            <div className="flex items-center">
+              <ComposerPanel
+                title="Dev servers"
+                icon={null}
+                trigger="2 servers"
+              >
+                <button type="button" className="p-2">
+                  Open preview
+                </button>
+              </ComposerPanel>
+              <ComposerControl name="Machine" fold>
+                <button type="button" className="p-2" data-machine-option="">
+                  Remote machine
+                </button>
+              </ComposerControl>
+              <ComposerRailExtras>{null}</ComposerRailExtras>
+            </div>
+          </ComposerToolbar>
+        </ComposerPanelsProvider>
+      </div>,
+    );
+    await settle();
+    const opener = node.querySelector("[data-panel-trigger]");
+    assertReachable(opener);
+    opener.focus();
+    opener.click();
+    await settle();
+    const panel = node.querySelector("[data-panel-body]");
+    const preview = panel.querySelector("button");
+    const title = node.querySelector("[data-panel-toggle]");
+    assertReachable(preview);
+    assertReachable(title);
+
+    if (
+      preview.getBoundingClientRect().bottom >
+      title.getBoundingClientRect().top + 1
+    )
+      throw new Error("The server list did not expand above its title");
+
+    const inline = window.inspectGeometry(
+      node.querySelector("[data-composer-panels]"),
+    );
+
+    if (inline.issues.length) throw new Error(JSON.stringify(inline.issues));
+    preview.focus();
+    await escapeAndRestore(preview, opener);
+    const more = node.querySelector('[aria-label="More composer controls"]');
+    assertReachable(more);
+    more.focus();
+    more.click();
+
+    for (
+      let i = 0;
+      i < 80 && !document.querySelector("[data-machine-option]");
+      i++
+    )
+      await nextFrame();
+    await settle();
+    const machine = document.querySelector("[data-machine-option]");
+    assertReachable(machine);
+
+    const surface = machine.closest(
+      "[data-persistent-drawer-content],[data-omnyo-portaled-overlay],[role=dialog]",
+    );
+
+    if (!surface) throw new Error("Machine picker did not move to More");
+    const sample = window.inspectGeometry(surface);
+    machine.focus();
+    await escapeAndRestore(machine, more);
+    assertReachable(more);
+
+    return [sample];
+  } finally {
+    root.unmount();
+    node.remove();
+  }
 }
 
 export async function HeaderInteraction() {

@@ -796,10 +796,21 @@ export type ExperimentalThreadCompanionPlacement =
   | "toolbar"
   | "inline";
 
+/** A host-owned disclosure in the current thread's composer. */
+export type ExperimentalComposerPanel = ComponentType<{
+  title: string;
+  icon: ReactNode;
+  children: ReactNode;
+  /** A temporary panel uses a toolbar trigger and restores the previous card on close. */
+  trigger?: ReactNode;
+  triggerLabel?: string;
+}>;
+
 /**
  * Props passed to an `experimental_threadCompanion` component.
  */
 export interface ExperimentalThreadCompanionProps {
+  experimental_panel?: ExperimentalComposerPanel;
   /** The thread the companion accompanies. */
   threadId: string;
   projectId: string;
@@ -3253,7 +3264,11 @@ export interface ComposerCustomization {
      * Render nothing while there is no status to show.
      */
     experimental_placement?: "status";
-    component: ComponentType;
+    /** Mount beside the model controls so the panel survives closing overflow. */
+    experimental_panelTrigger?: boolean;
+    component: ComponentType<{
+      experimental_panel?: ExperimentalComposerPanel;
+    }>;
   }[];
   banners?: readonly {
     id: string;

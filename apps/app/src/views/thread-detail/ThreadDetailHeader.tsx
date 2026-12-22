@@ -1,3 +1,4 @@
+import { useDefaultMachineId } from "@/components/promptbox/ThreadExecutionMachine";
 import { InterfaceOptions } from "@/components/settings/InterfaceOptions";
 import { MobileNeedsYouHeaderButton } from "@/components/thread/mobile-needs-you";
 import { useEnvironment } from "@/hooks/queries/environment-queries";
@@ -523,7 +524,7 @@ export function createThreadComposerDetails({
         checkout={checkout}
         threadId={threadId}
         environmentLabel={environmentName}
-        machineStatus={machine?.status}
+        machine={machine}
       />
     ),
   };
@@ -533,8 +534,19 @@ function ThreadComposerDetails({
   checkout,
   environmentLabel: environmentName,
   threadId,
-  machineStatus,
-}: ThreadComposerDetailsProps & { machineStatus: Host["status"] | undefined }) {
+  machine,
+}: ThreadComposerDetailsProps & {
+  machine: Pick<Host, "id" | "name" | "status"> | null;
+}) {
+  const defaultMachineId = useDefaultMachineId();
+  const alwaysName = useInterfaceOption("machineName");
+  const machineStatus = machine?.status;
+
+  const iconOnly =
+    !alwaysName &&
+    machineStatus === "connected" &&
+    defaultMachineId === machine?.id;
+
   const { data: thread } = useThread(threadId);
   const { data: environment } = useEnvironment(thread?.environmentId);
   const { data: providers } = useSystemProviders();
@@ -584,9 +596,11 @@ function ThreadComposerDetails({
             className="size-3.5 shrink-0"
             aria-hidden="true"
           />
-          <span title={summary.text} className="truncate">
-            {summary.text}
-          </span>
+          {!iconOnly && (
+            <span title={summary.text} className="truncate">
+              {summary.text}
+            </span>
+          )}
         </button>
       </PopoverTrigger>
       <PopoverContent

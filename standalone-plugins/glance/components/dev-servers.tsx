@@ -10,6 +10,7 @@ import {
   useRealtimeConnectionState,
   useRpc,
   type PluginThreadHeaderActionProps,
+  type ExperimentalThreadCompanionProps,
 } from "@omnyo/plugin-sdk/app";
 import {
   rpcContract,
@@ -1026,7 +1027,12 @@ export function DevServers({ threadId }: { threadId: string }) {
   );
 }
 
-function DevServerChips({ threadId }: { threadId: string }) {
+type PanelProps = Pick<ExperimentalThreadCompanionProps, "experimental_panel">;
+
+function DevServerChips({
+  threadId,
+  experimental_panel: Panel,
+}: { threadId: string } & PanelProps) {
   const panel = useRef<HTMLDivElement>(null);
   const { shelf, views, error, restart, refresh } = useServerViews(threadId);
 
@@ -1039,6 +1045,43 @@ function DevServerChips({ threadId }: { threadId: string }) {
 
   const label =
     error ?? (unavailable ? "Server status unknown." : `${summary} dev servers running.`);
+
+  if (Panel)
+    return (
+      <Panel
+        title="Dev servers"
+        icon={<Icon name="Terminal" className="size-4" aria-hidden="true" />}
+        triggerLabel={label + " Show dev servers"}
+        trigger={
+          <>
+            {error ? (
+              <StatusDot tone="warning" />
+            ) : (
+              views
+                .slice(0, 3)
+                .map(({ row, view }) => (
+                  <StatusDot
+                    key={row.preview.id}
+                    tone={statusTones[view.state]}
+                    className="size-1.5"
+                  />
+                ))
+            )}
+            <span className="tabular-nums">{views.length}</span>
+          </>
+        }
+      >
+        <div className="p-2">
+          <DevServersList
+            shelf={shelf}
+            views={views}
+            error={error}
+            restart={restart}
+            refresh={refresh}
+          />
+        </div>
+      </Panel>
+    );
 
   return (
     <section aria-label="Dev servers" className="flex min-w-0 items-center">
@@ -1125,12 +1168,16 @@ function DevServerChips({ threadId }: { threadId: string }) {
   );
 }
 
-export function ComposerDevServers() {
+export function ComposerDevServers({ experimental_panel }: PanelProps) {
   const composer = useComposer();
   const compact = useIsCompactViewport();
 
-  return !compact && composer.scope.kind === "thread" ? (
-    <DevServerChips key={composer.scope.threadId} threadId={composer.scope.threadId} />
+  return (!compact || experimental_panel) && composer.scope.kind === "thread" ? (
+    <DevServerChips
+      experimental_panel={experimental_panel}
+      key={composer.scope.threadId}
+      threadId={composer.scope.threadId}
+    />
   ) : null;
 }
 

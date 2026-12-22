@@ -161,7 +161,7 @@ it("restores collapsed controls once they need less room", () => {
   expect(screen.getByRole("button", { name: "Compact history" })).toBeTruthy();
 });
 
-it("keeps every control inline on a phone instead of an overflow sheet", () => {
+it("moves secondary phone controls into the overflow sheet", async () => {
   vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(100);
   vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockReturnValue(300);
   render(
@@ -171,10 +171,13 @@ it("keeps every control inline on a phone instead of an overflow sheet", () => {
       </ComposerRailExtras>
     </CompactViewportOverrideProvider>,
   );
+  expect(screen.queryByRole("button", { name: "Suggest a reply" })).toBeNull();
+  fireEvent.click(
+    screen.getByRole("button", { name: "More composer controls" }),
+  );
   expect(
-    screen.queryByRole("button", { name: "More composer controls" }),
-  ).toBeNull();
-  expect(screen.getByRole("button", { name: "Suggest a reply" })).toBeTruthy();
+    await screen.findByRole("button", { name: "Suggest a reply" }),
+  ).toBeTruthy();
 });
 
 it("keeps pinned status chips inline without remounting while collapsing extras first", () => {

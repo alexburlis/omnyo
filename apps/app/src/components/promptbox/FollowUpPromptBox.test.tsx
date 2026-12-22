@@ -87,7 +87,8 @@ vi.mock("@omnyo/shared-ui/hooks/use-pointer-coarse", () => ({
   usePointerCoarse: () => mocks.isPointerCoarse,
 }));
 
-vi.mock("@/hooks/queries/system-queries", () => ({
+vi.mock("@/hooks/queries/system-queries", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/hooks/queries/system-queries")>()),
   useSystemConfig: () => ({
     data: {
       keybindings: [
@@ -688,13 +689,7 @@ describe("FollowUpPromptBox", () => {
       for (const percent of [74, 75, 95, 10]) {
         view.rerender(box(percent));
 
-        if (compact && percent < 75) {
-          expect(screen.queryByText("Context window")).toBeNull();
-        } else {
-          expect(prompt.contains(screen.getByText("Context window"))).toBe(
-            true,
-          );
-        }
+        expect(prompt.contains(screen.getByText("Context window"))).toBe(true);
       }
     },
   );
@@ -1009,8 +1004,11 @@ describe("FollowUpPromptBox", () => {
     );
     const promptBox = screen.getByTestId("prompt-box");
 
+    expect(
+      within(promptBox).getByRole("button", { name: /Execution machine/ }),
+    ).toBeTruthy();
+
     for (const name of [
-      /Execution machine/,
       "Permission mode",
       /chat status/,
       /tokens/,

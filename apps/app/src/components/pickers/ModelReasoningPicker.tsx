@@ -1,3 +1,4 @@
+import { ComposerControl } from "../promptbox/ComposerToolbar";
 import {
   useCallback,
   useEffect,
@@ -1753,17 +1754,6 @@ export function ModelReasoningPicker({
           </>
         )}
       </span>
-      {disabled ? null : (
-        <span data-model-picker-chevron="" className="contents">
-          <Icon
-            name="ChevronDown"
-            className={cn(
-              "size-3.5 shrink-0",
-              muted ? "text-subtle-foreground" : "text-muted-foreground",
-            )}
-          />
-        </span>
-      )}
       <AppCommandShortcutHint
         shortcut={disabled ? null : toggleShortcut}
         className="ml-1"
@@ -1992,36 +1982,38 @@ export function ModelReasoningPicker({
           "max-md:flex-nowrap @max-[22rem]/promptbox-shell:flex-nowrap",
       )}
     >
-      {switcherFavorites === null ? (
-        <>
-          {picker(labelTrigger)}
-          {speed === null ? null : (
-            <ModelSpeedControl
-              speed={speed}
-              className={MODEL_SPEED_BUTTON_CLASS_NAME}
-            />
-          )}
-        </>
-      ) : (
-        <ModelFavoritesBar
-          preference={switcherFavorites}
-          current={favorites.current}
-          providerOrder={providerOrder}
-          presentation={presentation}
-          selects={selects}
-          speed={speed}
-          allModels={(hidden) => picker(allModelsTrigger(hidden))}
-          pill={picker(labelTrigger)}
-          onPick={applySelection}
-          onKeep={keepBarFavorite}
-          onOpenModels={() => {
-            setPickerMode("model");
-            setEditing(false);
-            handleTriggerIntent();
-            setOpen(true);
-          }}
-        />
+      {speed === null ? null : (
+        <ComposerControl name="Fast mode">
+          <ModelSpeedControl
+            speed={speed}
+            className={MODEL_SPEED_BUTTON_CLASS_NAME}
+          />
+        </ComposerControl>
       )}
+      <ComposerControl name="Model">
+        {switcherFavorites === null ? (
+          picker(labelTrigger)
+        ) : (
+          <ModelFavoritesBar
+            preference={switcherFavorites}
+            current={favorites.current}
+            providerOrder={providerOrder}
+            presentation={presentation}
+            selects={selects}
+            speed={null}
+            allModels={(hidden) => picker(allModelsTrigger(hidden))}
+            pill={picker(labelTrigger)}
+            onPick={applySelection}
+            onKeep={keepBarFavorite}
+            onOpenModels={() => {
+              setPickerMode("model");
+              setEditing(false);
+              handleTriggerIntent();
+              setOpen(true);
+            }}
+          />
+        )}
+      </ComposerControl>
     </div>
   );
 }

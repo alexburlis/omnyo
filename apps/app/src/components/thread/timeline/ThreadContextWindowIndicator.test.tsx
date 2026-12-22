@@ -167,7 +167,7 @@ it("shows native category details immediately on desktop and discloses aggregate
 });
 
 it.each(["focus", "hover"])(
-  "reveals usage only in the desktop card on %s",
+  "requires a click to reveal usage after %s",
   (interaction) => {
     const { container } = render(
       <CompactViewportOverrideProvider isCompactViewport={false}>
@@ -191,6 +191,8 @@ it.each(["focus", "hover"])(
 
     if (interaction === "focus") fireEvent.focus(trigger);
     else fireEvent.pointerEnter(trigger);
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(trigger);
     expect(trigger.getAttribute("aria-expanded")).toBe("true");
     expect(container.contains(screen.getByText("95% used"))).toBe(false);
     expect(screen.getByText("5% left")).toBeTruthy();

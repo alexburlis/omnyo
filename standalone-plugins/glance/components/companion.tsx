@@ -94,7 +94,7 @@ export function ArchiveRow({
 interface CompanionSurfaceProps {
   threadId: string;
   variant: "aside" | "popover";
-  onClose: () => void;
+  onClose?: () => void;
   card: VisibleCard;
   seenError: boolean;
   loop: LoopSource;
@@ -121,7 +121,7 @@ function CompanionSurface({
   if (card.kind === "failed") {
     return (
       <div className="p-3.5">
-        <CloseCardButton onClose={onClose} />
+        {onClose && <CloseCardButton onClose={onClose} />}
         <CardAlert error={card.error} seenError={false} refresh={refresh} className="" />
         <LoopSection source={loop} />
       </div>
@@ -396,8 +396,60 @@ export function ToolbarCardView({
   );
 }
 
-export function GlanceCompanion({ threadId, placement }: ExperimentalThreadCompanionProps) {
+function InlineCard({
+  threadId,
+  Panel,
+}: {
+  threadId: string;
+  Panel: NonNullable<ExperimentalThreadCompanionProps["experimental_panel"]>;
+}) {
+  const { card, source } = useChatCard(threadId);
+
+  if (card.kind === "hidden") return null;
+
+  return (
+    <Panel title="Glance" icon={<CompanionIcon className="size-4 shrink-0" />}>
+      <OpenCard threadId={threadId} card={card} source={source} />
+    </Panel>
+  );
+}
+
+function OpenCard({
+  threadId,
+  card,
+  source,
+}: {
+  threadId: string;
+  card: VisibleCard;
+  source: ReturnType<typeof useChatCard>["source"];
+}) {
+  const loop = useChatLoop(threadId);
+  const seenError = useMarkSeen(threadId, source, card.kind === "card");
+
+  return (
+    <CompanionSurface
+      variant="aside"
+      threadId={threadId}
+      card={card}
+      loop={loop}
+      seenError={seenError}
+      current={source.current}
+      loading={source.loading}
+      error={source.error}
+      diff={source.diff}
+      refresh={source.refresh}
+    />
+  );
+}
+
+export function GlanceCompanion({
+  threadId,
+  placement,
+  experimental_panel: Panel,
+}: ExperimentalThreadCompanionProps) {
   const [collapsedThread, setCollapsedThread] = useState<string | null>(null);
+
+  if (Panel) return <InlineCard key={threadId} threadId={threadId} Panel={Panel} />;
 
   if (placement === "inline") return <GlanceCard key={threadId} threadId={threadId} />;
 

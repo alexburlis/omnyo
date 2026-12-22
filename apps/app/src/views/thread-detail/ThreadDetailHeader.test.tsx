@@ -29,6 +29,7 @@ import type { ThreadDetailHeaderActionsMenuArgs } from "./ThreadDetailHeader";
 import { createQueryClientTestHarness } from "@/test/queryClientTestHarness";
 import {
   environmentQueryKey,
+  hostsQueryKey,
   sidebarNavigationQueryKey,
   threadQueryKey,
 } from "@/hooks/queries/query-keys";
@@ -114,7 +115,8 @@ vi.mock("@omnyo/shared-ui/hooks/use-media-query", async (importOriginal) => ({
   useMediaQuery: () => viewportState.isNarrowWindow,
 }));
 
-vi.mock("@/hooks/queries/system-queries", () => ({
+vi.mock("@/hooks/queries/system-queries", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/hooks/queries/system-queries")>()),
   useSystemProviders: () => ({ data: mocks.providers }),
   useSystemConfig: () => ({
     data: {
@@ -304,7 +306,26 @@ describe("ThreadDetailHeader", () => {
       await waitFor(() => expect(document.activeElement).toBe(chip));
     });
 
-    it("names the machine in the bar when there is no checkout", () => {
+    it("keeps the connected default machine name available to assistive technology and in details", () => {
+      seedThread();
+      queryHarness.queryClient.setQueryData(hostsQueryKey(false), [
+        makeHost({ id: "host_meta", name: "Mac Studio", status: "connected" }),
+      ]);
+      renderHeader({});
+
+      const chip = screen.getByRole("button", {
+        name: "Mac Studio, chat details",
+      });
+
+      expect(chip.textContent).toBe("");
+      expect(chip.querySelector('[data-icon="Laptop"]')).toBeTruthy();
+      expect(openDetails()).toContainEqual(["Environment", "Mac Studio"]);
+    });
+
+    it("keeps a different machine named in the bar when there is no checkout", () => {
+      queryHarness.queryClient.setQueryData(hostsQueryKey(false), [
+        makeHost({ id: "local", name: "MacBook", status: "connected" }),
+      ]);
       seedThread();
       expect(renderHeader({})).toBe("host_meta");
 

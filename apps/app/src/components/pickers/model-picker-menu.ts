@@ -274,14 +274,14 @@ export function modelPickerNavEntries(
   groups: readonly ModelPickerMatrixGroup[],
 ): ModelPickerNavEntry[] {
   return [
+    ...(allModels
+      ? [{ kind: "all", key: MODEL_PICKER_ALL_MODELS_KEY } as const]
+      : []),
     ...favorites.map((row): ModelPickerNavEntry => ({
       kind: "favorite",
       key: row.key,
       row,
     })),
-    ...(allModels
-      ? [{ kind: "all", key: MODEL_PICKER_ALL_MODELS_KEY } as const]
-      : []),
     ...groupNavEntries(groups),
   ];
 }

@@ -1,3 +1,5 @@
+import { ComposerControl } from "./ComposerToolbar";
+import { ComposerPanelSlot } from "./ComposerPanels";
 import { useInterfaceOption } from "@/lib/interface-detail";
 import {
   calculateContextWindowUsagePercent,
@@ -667,7 +669,9 @@ function FollowUpPromptBoxWithComposer({
           {...execution}
           disabled={executionControlsDisabled}
         />
-        {sessionOptionsControl}
+        <ComposerControl name="Session options" fold>
+          {sessionOptionsControl}
+        </ComposerControl>
       </>
     ),
     [execution, executionControlsDisabled, sessionOptionsControl],
@@ -748,7 +752,7 @@ function FollowUpPromptBoxWithComposer({
 
   const showContext =
     contextWindowUsage &&
-    ((showContextUsage && !isCompactViewport) ||
+    (showContextUsage ||
       calculateContextWindowUsagePercent(contextWindowUsage) >=
         CONTEXT_WARNING_PERCENT);
 
@@ -766,7 +770,7 @@ function FollowUpPromptBoxWithComposer({
   const machineStatus = standaloneMachineId ? (
     <ThreadExecutionMachine
       hostId={standaloneMachineId}
-      nonDefaultOnly={isCompactViewport || hasPendingInteraction}
+      nonDefaultOnly={hasPendingInteraction}
     />
   ) : null;
 
@@ -933,13 +937,17 @@ function FollowUpPromptBoxWithComposer({
                 ) : null}
                 {composerTerminal?.session ? (
                   <span data-promptbox-expanded-only="" className="contents">
-                    <ComposerTerminalToggleButton
-                      onToggle={composerTerminal.toggle}
-                    />
+                    <ComposerControl name="Terminal">
+                      <ComposerTerminalToggleButton
+                        onToggle={composerTerminal.toggle}
+                      />
+                    </ComposerControl>
                   </span>
                 ) : null}
                 <span data-promptbox-expanded-only="" className="contents">
-                  {permissionControl}
+                  <ComposerControl name="Permissions">
+                    {permissionControl}
+                  </ComposerControl>
                 </span>
               </>
             )
@@ -1231,6 +1239,7 @@ function DefaultFollowUpComposer({
           {statusTray === null && pendingInteraction === null
             ? inlineCompanion
             : null}
+          {showsPrompt && isPrimaryComposer ? <ComposerPanelSlot /> : null}
           <div
             data-follow-up-composer-anchor=""
             data-composer-prompt-visible={showsPrompt ? "" : undefined}

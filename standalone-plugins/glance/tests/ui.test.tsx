@@ -2225,6 +2225,30 @@ describe("Glance user journeys", () => {
     expect(cardToggle().getAttribute("aria-expanded")).toBe("true");
   });
 
+  it("uses the composer disclosure for Glance without a second header or close control", async () => {
+    const { rpc } = fixtures();
+    const Companion = companion().component;
+    renderSlot(
+      {
+        component: () => (
+          <Companion
+            {...companionProps("inline")}
+            experimental_panel={({ title, children }) => (
+              <section aria-label={title}>{children}</section>
+            )}
+          />
+        ),
+      },
+      {},
+      { rpc, sidebarThreads: { threads: [thread("thr_one")] } },
+    );
+    const card = await screen.findByRole("region", { name: "Glance" });
+    await within(card).findByText("Ship the redesigned preview");
+    expect(within(card).getAllByText("Ready to review the preview")).toHaveLength(1);
+    expect(screen.queryByRole("button", { name: "Close chat card" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Chat card" })).toBeNull();
+  });
+
   it("shows the redesigned dynamic view beside the chat and marks it seen after two visible seconds", async () => {
     const { rpc } = fixtures();
     const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
