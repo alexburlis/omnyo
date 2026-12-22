@@ -204,7 +204,7 @@ export function ComposerStatusTrayToggle({
         )}
       >
         <span className="min-w-0 flex-1 truncate text-left">
-          <Icon name="List" className="size-3.5" aria-hidden />
+          <Icon name="ListView" className="size-3.5" aria-hidden />
         </span>
         {queuedMessageCount === 0 ? null : (
           <span className="shrink-0">

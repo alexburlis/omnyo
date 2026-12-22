@@ -1004,7 +1004,9 @@ function FollowUpPromptBoxWithComposer({
         <DefaultFollowUpComposer
           active={composer.threadRuntimeDisplayStatus === "active"}
           machineStatus={
-            isCompactViewport || hasPendingInteraction ? machineStatus : null
+            hasPendingInteraction && !showsMobileActionRow
+              ? machineStatus
+              : null
           }
           composerElement={composerElement}
           composerLip={composerLip}
@@ -1234,7 +1236,6 @@ function DefaultFollowUpComposer({
                   </p>
                 )}
                 {statusContent}
-                {mobileActionRow === null ? null : inlineCompanion}
               </ComposerStatusTray>
             </>
           )}

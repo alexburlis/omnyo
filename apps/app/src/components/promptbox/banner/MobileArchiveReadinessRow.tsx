@@ -143,33 +143,42 @@ export function MobileArchiveReadinessRow({
     <div
       role="group"
       aria-label="Ready to archive"
-      className="flex min-h-10 min-w-0 flex-wrap items-center justify-center gap-1 rounded-xl bg-surface-recessed px-1"
+      className="flex min-w-0 flex-col gap-2.5 rounded-2xl border border-border bg-surface-raised-solid p-3 shadow-lift"
     >
-      <span className="min-w-0 truncate px-1 text-xs font-medium">
-        Ready to archive
-      </span>
-      <Button
-        type="button"
-        variant="ghost"
-        size="xs"
-        className="min-h-9 gap-1 px-2"
-        disabled={busy}
-        onClick={onNotReady}
-      >
-        <Icon name="Clock" aria-hidden="true" className="size-3.5" />
-        Not ready
-      </Button>
-      <Button
-        type="button"
-        variant="default"
-        size="xs"
-        className="min-h-9 gap-1 px-2"
-        disabled={busy}
-        onClick={onArchive}
-      >
-        <Icon name="Archive" aria-hidden="true" className="size-3.5" />
-        Archive
-      </Button>
+      <div className="flex min-w-0 items-center gap-2 px-0.5">
+        <Icon
+          name="Archive"
+          aria-hidden="true"
+          className="size-4 shrink-0 text-subtle-foreground"
+        />
+        <span className="min-w-0 truncate text-sm font-medium text-foreground">
+          Ready to archive
+        </span>
+      </div>
+      <div className="grid grid-cols-2 gap-2">
+        <Button
+          type="button"
+          variant="soft"
+          size="default"
+          className="h-11 pointer-coarse:h-11 w-full gap-1.5 rounded-xl px-3 text-sm font-medium"
+          disabled={busy}
+          onClick={onNotReady}
+        >
+          <Icon name="Clock" aria-hidden="true" className="size-4" />
+          Not ready
+        </Button>
+        <Button
+          type="button"
+          variant="default"
+          size="default"
+          className="h-11 pointer-coarse:h-11 w-full gap-1.5 rounded-xl px-3 text-sm font-medium"
+          disabled={busy}
+          onClick={onArchive}
+        >
+          <Icon name="Archive" aria-hidden="true" className="size-4" />
+          Archive
+        </Button>
+      </div>
     </div>
   );
 }
