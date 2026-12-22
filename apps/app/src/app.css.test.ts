@@ -231,3 +231,48 @@ describe("desktop popup entry", () => {
     expect(rules.match(/--spotlight-enter-opacity:/gu)).toHaveLength(1);
   });
 });
+
+describe("mobile composer dock rounding and queue attachment", () => {
+  const composerPanelsCss = readFileSync(
+    join(
+      dirname(fileURLToPath(import.meta.url)),
+      "components/promptbox/composer-panels.css",
+    ),
+    "utf8",
+  ).replace(/\s+/gu, " ");
+
+  const flatAppCss = css.replace(/\s+/gu, " ");
+
+  it("gives mobile prompts and action rows the same outer corners while typing", () => {
+    expect(composerPanelsCss).toContain(
+      '.chat-prompt-box:has( [data-app-composer-role="primary"] :is([data-composer-prompt-visible], [data-composer-mobile-action]) ) { padding: 0 12px 2px; }',
+    );
+    expect(composerPanelsCss).toContain(
+      '[data-app-composer-role="primary"][data-has-dock-surface="true"] { --composer-gap: 0px; --mobile-composer-radius: 20px;',
+    );
+    expect(composerPanelsCss).toContain(
+      "--composer-leading-radius: var(--mobile-composer-radius);",
+    );
+    expect(composerPanelsCss).toContain(
+      "border-bottom-left-radius: var(--mobile-composer-radius); border-bottom-right-radius: var(--mobile-composer-radius);",
+    );
+    expect(composerPanelsCss).not.toContain(
+      "border-bottom-left-radius: 0; border-bottom-right-radius: 0;",
+    );
+    expect(composerPanelsCss).toContain(
+      "& [data-queue-attached] { border-top-left-radius: var(--mobile-composer-radius); border-top-right-radius: var(--mobile-composer-radius); }",
+    );
+  });
+
+  it("squares the dock top edge for both prompts and mobile action rows when a queue attaches", () => {
+    expect(flatAppCss).toContain(
+      '[data-queue-attached]:not([data-has-dock-surface="false"] *)',
+    );
+    expect(flatAppCss).toContain(
+      '[data-promptbox-shell][data-has-dock-surface="true"]',
+    );
+    expect(flatAppCss).toContain(
+      "> :is([data-composer-prompt-visible], [data-composer-mobile-action]) { --composer-leading-radius: 0px; }",
+    );
+  });
+});

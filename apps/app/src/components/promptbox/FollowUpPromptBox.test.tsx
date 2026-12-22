@@ -872,6 +872,8 @@ describe("FollowUpPromptBox", () => {
       name: "Show chat status, 2 queued messages",
     });
 
+    expect(toggle.querySelector('[data-icon="ListView"]')).not.toBeNull();
+    expect(toggle.querySelector('[data-icon="Zap"]')).toBeNull();
     expect(
       toggle.querySelector("[data-composer-status-tray-queued-count]")
         ?.textContent,
@@ -1447,6 +1449,57 @@ describe("FollowUpPromptBox", () => {
     expect(
       container.querySelector<HTMLElement>("[data-follow-up-composer]")?.hidden,
     ).toBe(false);
+  });
+
+  it("hides the floating machine icon and inline companion tray content during a mobile action row", () => {
+    mocks.isCompactViewport = true;
+    const props = createFollowUpPromptBoxProps({ kind: "ready" });
+
+    const { container, rerender } = render(
+      <FollowUpPromptBox
+        {...props}
+        machineId="host_test"
+        mobileActionRow={<button>Ready to archive</button>}
+        inlineCompanion={<button data-testid="glance-inline-bar">Done</button>}
+      />,
+    );
+
+    expect(
+      container
+        .querySelector("[data-promptbox-shell]")
+        ?.getAttribute("data-has-dock-surface"),
+    ).toBe("true");
+    expect(
+      container
+        .querySelector("[data-promptbox-shell]")
+        ?.getAttribute("data-has-prompt"),
+    ).toBe("false");
+    expect(
+      container
+        .querySelector("[data-follow-up-composer-anchor]")
+        ?.hasAttribute("data-composer-mobile-action"),
+    ).toBe(true);
+    expect(
+      screen.queryByRole("button", { name: /Execution machine/ }),
+    ).toBeNull();
+    expect(screen.queryByTestId("glance-inline-bar")).toBeNull();
+    expect(
+      container.querySelector("[data-composer-status-tray-toggle]"),
+    ).toBeNull();
+
+    rerender(
+      <FollowUpPromptBox
+        {...props}
+        machineId="host_test"
+        inlineCompanion={<button data-testid="glance-inline-bar">Done</button>}
+      />,
+    );
+
+    const bar = screen.getByTestId("glance-inline-bar");
+    expect(bar.closest("[data-composer-status-line]")).toBeTruthy();
+    expect(
+      screen.getByRole("button", { name: /Execution machine/ }),
+    ).toBeTruthy();
   });
 
   it.each([false, true])(

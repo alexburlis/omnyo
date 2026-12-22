@@ -54,6 +54,7 @@ import { QueuedMessagesCountPill } from "@/components/promptbox/banner/QueuedMes
 import {
   getQueuedMessagesCollapsedHeight,
   getQueuedMessagesDrawerHeight,
+  getQueuedMessagesSummaryHeight,
   QUEUED_MESSAGES_COLLAPSED_HEIGHT,
   queuedMessagesEndOnGroupBoundary,
 } from "@/components/promptbox/banner/queued-messages-layout";
@@ -99,8 +100,6 @@ import { Icon } from "@omnyo/shared-ui/icon";
 import { copyToClipboardWithToast } from "@/lib/clipboard";
 import {
   CONTROL_HOVER_TRANSITION,
-  CONTROL_PRESS_FEEDBACK,
-  CONTROL_PRESS_TRANSITION,
   DISCLOSURE_CHEVRON_TRANSITION,
   getSortableTransition,
   MOTION_DURATION_MS,
@@ -179,7 +178,6 @@ interface QueuedMessageRowProps {
   isGroupBoundary: boolean;
   entering: boolean;
   startOnThreadId: string | null;
-  toggleGutter: boolean;
   tuckedAway: boolean;
   soleVisible: boolean;
 }
@@ -927,7 +925,6 @@ const QueuedMessageRow = memo(function QueuedMessageRow({
   isGroupBoundary,
   entering,
   startOnThreadId,
-  toggleGutter,
   tuckedAway,
   soleVisible,
 }: QueuedMessageRowProps) {
@@ -1019,8 +1016,7 @@ const QueuedMessageRow = memo(function QueuedMessageRow({
           aria-hidden={tuckedAway ? true : undefined}
           inert={tuckedAway ? true : undefined}
           className={cn(
-            "group/dispatch-row relative border-b border-border/35 py-0.5 pl-2.5",
-            toggleGutter ? "pr-16" : "pr-2.5",
+            "group/dispatch-row relative border-b border-border/35 px-2.5 py-0.5",
             !isGroupBoundary && "last:border-b-0",
             soleVisible && "border-b-transparent",
             entering && "omnyo-queue-row-enter",
@@ -1187,8 +1183,7 @@ const QueuedMessageRow = memo(function QueuedMessageRow({
                   data-queued-message-actions=""
                   className={cn(
                     PROMPT_STACK_ROW_ACTION_TAKEOVER_CLASS,
-                    "pointer-events-none absolute top-1/2 z-20 -translate-y-1/2 items-center gap-0.5 rounded-md opacity-0 md:flex",
-                    toggleGutter ? "right-16" : "right-2.5",
+                    "pointer-events-none absolute right-2.5 top-1/2 z-20 -translate-y-1/2 items-center gap-0.5 rounded-md opacity-0 md:flex",
                     mobileActionsExpanded
                       ? "flex pointer-events-auto opacity-100"
                       : "max-md:hidden",
@@ -1282,8 +1277,7 @@ const QueuedMessageRow = memo(function QueuedMessageRow({
                   variant="ghost"
                   className={cn(
                     PROMPT_STACK_ROW_ACTION_TAKEOVER_CLASS,
-                    "pointer-events-none absolute top-1/2 z-20 shrink-0 -translate-y-1/2 text-muted-foreground opacity-0 md:[@media(hover:hover)]:hidden",
-                    toggleGutter ? "right-16" : "right-2.5",
+                    "pointer-events-none absolute right-2.5 top-1/2 z-20 shrink-0 -translate-y-1/2 text-muted-foreground opacity-0 md:[@media(hover:hover)]:hidden",
                     "group-hover/dispatch-row:pointer-events-auto group-hover/dispatch-row:opacity-100 group-focus-within/dispatch-row:pointer-events-auto group-focus-within/dispatch-row:opacity-100",
                     "[@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100",
                     compact ? "size-7" : "size-8",
@@ -2006,9 +2000,7 @@ function QueuedMessagesSurface({
   const showToggle = inlineEditor === undefined && queuedMessages.length > 1;
   const showSummary = !isExpanded && queuedMessages.length > 1;
 
-  const queueToggleHint = isExpanded
-    ? `${queuedMessages.length} queued messages. Click to collapse the queue.`
-    : `Show all ${queuedMessages.length} queued messages`;
+  const queueToggleHint = `${queuedMessages.length} queued messages. Click to collapse the queue.`;
 
   const boundaryClosesList =
     isExpanded && queuedMessagesEndOnGroupBoundary(orderedMessages);
@@ -2140,7 +2132,6 @@ function QueuedMessagesSurface({
           startOnThreadId={
             messageIndex === 0 ? (waitingStartThreadId ?? null) : null
           }
-          toggleGutter={showToggle}
           tuckedAway={!isExpanded && messageIndex > 0}
           soleVisible={
             orderedMessages.length === 1 || (!isExpanded && messageIndex === 0)
@@ -2171,7 +2162,7 @@ function QueuedMessagesSurface({
       attachedToComposer={attachedToComposer && !inlineEditor}
       style={
         showSummary
-          ? { height: attachedToComposer ? 61 : 42 }
+          ? { height: getQueuedMessagesSummaryHeight(attachedToComposer) }
           : queuedMessages.length === 1 && !inlineEditor
             ? undefined
             : { height: surfaceHeight }
@@ -2190,80 +2181,57 @@ function QueuedMessagesSurface({
     >
       <header
         data-queued-messages-mode={mode}
-        className={
-          showSummary ? "relative z-30" : "absolute right-[13px] top-[5px] z-30"
-        }
+        className={cn(
+          "relative z-30 shrink-0",
+          showToggle && isExpanded && "border-b border-border/35",
+        )}
       >
-        {showSummary || showToggle ? (
+        {showToggle ? (
           <Tooltip>
             <TooltipTrigger asChild>
-              {showSummary ? (
-                <button
-                  type="button"
-                  aria-label={`Show ${queuedMessages.length} queued messages`}
-                  aria-expanded={false}
-                  aria-controls={listId}
-                  onClick={showDrawer}
-                  className={cn(
-                    "flex min-h-10 w-full items-center gap-2 px-3 text-left text-xs text-muted-foreground hover:bg-state-hover",
-                    CONTROL_HOVER_TRANSITION,
-                    INSET_FOCUS_RING_CLASS,
-                  )}
-                >
-                  <Icon name="ListEnd" className="size-4" aria-hidden />
-                  <span className="flex min-w-0 flex-1 items-center gap-1">
-                    <QueuedMessagesCountPill
-                      arrivals={arrivals}
-                      count={queuedMessages.length}
-                      prefix=""
-                      tone={hiddenFailure ? "failed" : "neutral"}
-                    />
-                    <span className="truncate">queued messages</span>
-                  </span>
-                  {hiddenFailure ? (
-                    <Icon
-                      name="AlertTriangle"
-                      className="size-3.5 text-destructive-text"
-                      aria-label="A queued message needs attention"
-                    />
-                  ) : null}
-                  <Icon name="ChevronDown" className="size-3.5" aria-hidden />
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  aria-label="Toggle queued messages"
-                  aria-expanded={isExpanded}
-                  aria-controls={listId}
-                  onClick={isExpanded ? collapseDrawer : showDrawer}
-                  className={cn(
-                    PROMPT_STACK_ROW_ACTION_TAKEOVER_CLASS,
-                    "flex h-6 cursor-pointer items-center gap-0.5 rounded-full pl-1 pr-1.5 text-subtle-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
-                    CONTROL_PRESS_TRANSITION,
-                    CONTROL_PRESS_FEEDBACK,
-                  )}
-                >
+              <button
+                type="button"
+                aria-label={
+                  isExpanded
+                    ? "Toggle queued messages"
+                    : `Show ${queuedMessages.length} queued messages`
+                }
+                aria-expanded={isExpanded}
+                aria-controls={listId}
+                onClick={isExpanded ? collapseDrawer : showDrawer}
+                className={cn(
+                  "flex min-h-10 w-full cursor-pointer items-center gap-2 px-3 text-left text-xs text-muted-foreground hover:bg-state-hover",
+                  CONTROL_HOVER_TRANSITION,
+                  INSET_FOCUS_RING_CLASS,
+                )}
+              >
+                <Icon name="ListEnd" className="size-4 shrink-0" aria-hidden />
+                <span className="flex min-w-0 flex-1 items-center gap-1">
                   <QueuedMessagesCountPill
                     arrivals={arrivals}
-                    count={
-                      isExpanded
-                        ? queuedMessages.length
-                        : queuedMessages.length - 1
-                    }
-                    prefix={isExpanded ? "" : "+"}
+                    count={queuedMessages.length}
+                    prefix=""
                     tone={hiddenFailure ? "failed" : "neutral"}
                   />
+                  <span className="truncate">queued messages</span>
+                </span>
+                {hiddenFailure ? (
                   <Icon
-                    name="ChevronDown"
-                    className={cn(
-                      "size-3 shrink-0",
-                      DISCLOSURE_CHEVRON_TRANSITION,
-                      isExpanded && "rotate-180",
-                    )}
-                    aria-hidden="true"
+                    name="AlertTriangle"
+                    className="size-3.5 shrink-0 text-destructive-text"
+                    aria-label="A queued message needs attention"
                   />
-                </button>
-              )}
+                ) : null}
+                <Icon
+                  name="ChevronDown"
+                  className={cn(
+                    "size-3.5 shrink-0",
+                    DISCLOSURE_CHEVRON_TRANSITION,
+                    isExpanded && "rotate-180",
+                  )}
+                  aria-hidden="true"
+                />
+              </button>
             </TooltipTrigger>
             {showSummary ? null : (
               <TooltipContent side="top">{queueToggleHint}</TooltipContent>
