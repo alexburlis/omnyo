@@ -3485,15 +3485,21 @@ try {
     const setDetail = (detail) =>
       page.evaluate((value) => (document.documentElement.dataset.interfaceDetail = value), detail);
 
-    const checkMinimalist = async (row, machine) => {
+    const checkMinimalist = async (row, machine, platform) => {
       await setDetail("minimalist");
       assert.equal(await row.locator(".ct-run-context").isVisible(), false);
-      const icon = row.locator('[data-icon="Laptop"]:visible');
+      const icon = row.locator(".ct-remote-machine:visible");
       assert.equal(await icon.count(), machine ? 1 : 0);
 
       if (machine) {
         const label = row.getByRole("img", { name: machine, exact: true });
         assert.equal(await label.getAttribute("title"), machine);
+
+        const selector = platform
+          ? `svg[data-platform="${platform}"] path`
+          : '[data-icon="Laptop"]';
+
+        assert.equal(await icon.locator(selector).count(), 1);
         assert.equal(await label.innerText(), "");
       }
 
@@ -3517,7 +3523,7 @@ try {
       fixture.localHostId = "local";
       fixture.render();
     });
-    await patchThread("active", { host: { id: "local", name: "Renamed Mac" } });
+    await patchThread("active", { host: { id: "local", name: "Renamed Mac", platform: "darwin" } });
     assert.equal(await context.getAttribute("title"), "Codex · main");
     await checkMinimalist(project, null);
     await patchThread("active", { host: null });
@@ -3525,6 +3531,17 @@ try {
     await patchThread("active", { host: { id: "remote", name: "Build Mac" } });
     await context.getByText("Build Mac", { exact: true }).waitFor();
     await checkMinimalist(project, "Build Mac");
+
+    for (const [platform, os] of [
+      ["linux", "Linux"],
+      ["win32", "Windows"],
+      ["wsl", "WSL"],
+      ["darwin", "macOS"],
+    ]) {
+      await patchThread("active", { host: { id: "remote", name: "Build Mac", platform } });
+      await checkMinimalist(project, `Build Mac · ${os}`, platform);
+    }
+
     assert.equal(await context.getAttribute("title"), "Codex · main · Build Mac");
     assert.deepEqual(await left(), local);
     assert.deepEqual(await context.locator(":scope > span").allTextContents(), [
@@ -3604,7 +3621,7 @@ try {
         }
 
         assert.ok(bounds.progress.width >= bounds.width - 47, "progress spans the content width");
-        await checkMinimalist(surface, "Build Mac");
+        await checkMinimalist(surface, "Build Mac · macOS", "darwin");
       }
     }
 

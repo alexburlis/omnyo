@@ -370,13 +370,26 @@ describe("useSidebarThreads", () => {
     expect(renamed?.host?.name).toBe("New host");
     expect(result.current.second.threads).toBe(result.current.first.threads);
 
+    hostQuery.data = [
+      makeHost({ id: "host_1", name: "New host", platform: "linux" }),
+    ];
+    rerender();
+    const connected = result.current.first.threads[0];
+    expect(connected).not.toBe(renamed);
+    expect(connected?.host).toEqual({
+      id: "host_1",
+      name: "New host",
+      platform: "linux",
+    });
+    expect(result.current.second.threads[0]).toBe(connected);
+
     resources = {
       ...resources,
       sectionNamesById: new Map([["sec_later", "Next"]]),
       projectNamesById: new Map([["proj_app", "Renamed app"]]),
     };
     rerender();
-    expect(result.current.first.threads[0]).not.toBe(renamed);
+    expect(result.current.first.threads[0]).not.toBe(connected);
     expect(result.current.first.threads[0]?.displayTitle).toBe(
       "Review Next in Renamed app",
     );

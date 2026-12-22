@@ -54,7 +54,9 @@ function matchesAccess(
 
 type HostLookupHub = Pick<
   NotificationHub,
-  "getDaemonSessionIdForHost" | "getDaemonSessionRuntimeVersion"
+  | "getDaemonSessionIdForHost"
+  | "getDaemonSessionRuntimeVersion"
+  | "getDaemonPlatformForHost"
 >;
 
 interface HostLookupDeps {
@@ -100,13 +102,17 @@ export function isHostConnected(deps: HostLookupDeps, hostId: string): boolean {
 export function toHostWithStatus(deps: HostLookupDeps, row: HostRow): Host {
   const session = getOpenDaemonSessionForHost(deps, row.id);
 
-  return session === null
-    ? toHostRecord(row, "disconnected", null)
-    : toHostRecord(
-        row,
-        "connected",
-        deps.hub.getDaemonSessionRuntimeVersion(session.id),
-      );
+  if (session === null) return toHostRecord(row, "disconnected", null);
+
+  const host = toHostRecord(
+    row,
+    "connected",
+    deps.hub.getDaemonSessionRuntimeVersion(session.id),
+  );
+
+  const platform = deps.hub.getDaemonPlatformForHost(row.id);
+
+  return platform && platform !== "unknown" ? { ...host, platform } : host;
 }
 
 export function toHostRecord(

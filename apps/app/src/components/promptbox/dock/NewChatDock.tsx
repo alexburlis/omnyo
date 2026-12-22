@@ -30,6 +30,10 @@ import type { SystemEnvironmentProvider } from "@omnyo/server-contract";
 import { usePointerCoarse } from "@omnyo/shared-ui/hooks/use-pointer-coarse";
 import { FIELD_FOCUS_RING_CLASS } from "@omnyo/shared-ui/focus-ring";
 import { Icon, type BuiltinIconName } from "@omnyo/shared-ui/icon";
+import {
+  MachinePlatformIcon,
+  PLATFORM_LABELS,
+} from "@omnyo/shared-ui/machine-platform-icon";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import { CONTROL_HOVER_TRANSITION } from "@omnyo/shared-ui/motion";
 import {
@@ -567,18 +571,17 @@ function WhereLine({
 interface MachineChoice {
   key: string;
   name: string;
-  icon: BuiltinIconName;
+  row?: NewChatMachineOption;
   selected: boolean;
   disabled: boolean;
   detail: string | null;
   pick: () => void;
 }
 
-function machineTileIcon(
-  row: NewChatMachineOption,
-  localHostId: string | null,
-): BuiltinIconName {
-  switch (row.state) {
+function machineStatusIcon(
+  state: NewChatMachineOption["state"],
+): BuiltinIconName | null {
+  switch (state) {
     case "offline":
       return "CloudOff";
     case "unavailable":
@@ -586,8 +589,62 @@ function machineTileIcon(
     case "setup":
       return "Plus";
     case "ready":
-      return row.host.id === localHostId ? "Laptop" : "ComputerCloud";
+      return null;
   }
+}
+
+function MachineChoiceIcon({
+  choice,
+  localHostId,
+  className,
+}: {
+  choice: MachineChoice | undefined;
+  localHostId: string | null;
+  className: string;
+}) {
+  if (!choice?.row) {
+    return (
+      <Icon
+        name={choice ? "Cloud" : "ChevronDown"}
+        className={className}
+        aria-hidden
+      />
+    );
+  }
+
+  const { host, state } = choice.row;
+  const status = machineStatusIcon(state);
+
+  if (!host.platform || host.platform === "unknown") {
+    const icon =
+      status ?? (host.id === localHostId ? "Laptop" : "ComputerCloud");
+
+    return <Icon name={icon} className={className} aria-hidden />;
+  }
+
+  return (
+    <span
+      className={cn("relative inline-flex shrink-0", className)}
+      aria-hidden
+    >
+      <MachinePlatformIcon platform={host.platform} className="size-full" />
+      {status ? (
+        <Icon
+          name={status}
+          className="absolute -bottom-1 -right-1 size-3 rounded-full bg-background"
+        />
+      ) : null}
+    </span>
+  );
+}
+
+function machineDescription(choice: MachineChoice) {
+  const platform = choice.row?.host.platform;
+  const label = platform && PLATFORM_LABELS[platform];
+
+  return label && choice.detail
+    ? `${label} · ${choice.detail}`
+    : (label ?? choice.detail ?? undefined);
 }
 
 function MachineMenu({
@@ -627,7 +684,7 @@ function MachineMenu({
       return {
         key: `host:${row.host.id}`,
         name: row.host.name,
-        icon: machineTileIcon(row, localHostId),
+        row,
         selected,
         disabled: row.state === "offline" || row.state === "unavailable",
         detail: row.title,
@@ -645,7 +702,6 @@ function MachineMenu({
       return {
         key: `provider:${provider.id}`,
         name: provider.displayName,
-        icon: "Cloud",
         selected,
         disabled: disabledReason !== null,
         detail: disabledReason,
@@ -684,18 +740,22 @@ function MachineMenu({
           type="button"
           className={CELL_CLASS_NAME}
           aria-label={`Machine: ${choice.name}`}
-          aria-description={choice.detail ?? undefined}
+          aria-description={machineDescription(choice)}
           aria-pressed={choice.selected}
           disabled={disabled || choice.disabled}
           onMouseDown={keepEditorFocus}
           onClick={choice.pick}
         >
-          <Icon name={choice.icon} className="size-5" aria-hidden />
+          <MachineChoiceIcon
+            localHostId={localHostId}
+            choice={choice}
+            className="size-5"
+          />
           <span
             className="max-w-full truncate"
-            title={
-              choice.detail ? `${choice.name} · ${choice.detail}` : choice.name
-            }
+            title={[choice.name, machineDescription(choice)]
+              .filter(Boolean)
+              .join(" · ")}
           >
             {choice.name}
           </span>
@@ -712,13 +772,16 @@ function MachineMenu({
                   ? `More machines: ${hiddenSelection.name}`
                   : "More machines"
               }
+              aria-description={
+                hiddenSelection && machineDescription(hiddenSelection)
+              }
               aria-pressed={hiddenSelection !== undefined}
               onMouseDown={keepEditorFocus}
             >
-              <Icon
-                name={hiddenSelection?.icon ?? "ChevronDown"}
+              <MachineChoiceIcon
+                localHostId={localHostId}
+                choice={hiddenSelection}
                 className="size-5"
-                aria-hidden
               />
               <span className="max-w-full truncate">
                 {hiddenSelection?.name ?? "More"}
@@ -734,12 +797,13 @@ function MachineMenu({
               <DropdownMenuItem
                 key={choice.key}
                 disabled={disabled || choice.disabled}
+                aria-description={machineDescription(choice)}
                 onSelect={choice.pick}
               >
-                <Icon
-                  name={choice.icon}
+                <MachineChoiceIcon
+                  localHostId={localHostId}
+                  choice={choice}
                   className="size-4 text-muted-foreground"
-                  aria-hidden
                 />
                 <span className="min-w-0 flex-1 truncate">{choice.name}</span>
                 {choice.detail ? (

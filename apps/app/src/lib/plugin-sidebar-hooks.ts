@@ -80,30 +80,36 @@ const EMPTY_SECTIONS: readonly PluginSidebarSection[] = [];
 
 const EMPTY_GROUPS: readonly PluginSidebarThreadGroup[] = [];
 
-const EMPTY_HOST_NAMES: ReadonlyMap<string, string> = new Map();
+type SidebarHosts = ReadonlyMap<
+  string,
+  NonNullable<PluginSidebarThread["host"]>
+>;
 
-const hostNamesByHosts = new WeakMap<
-  readonly Host[],
-  ReadonlyMap<string, string>
->();
+const EMPTY_HOSTS: SidebarHosts = new Map();
 
-function hostNamesFor(
-  hosts: readonly Host[] | undefined,
-): ReadonlyMap<string, string> {
-  if (hosts === undefined) return EMPTY_HOST_NAMES;
-  const cached = hostNamesByHosts.get(hosts);
+const sidebarHostCache = new WeakMap<readonly Host[], SidebarHosts>();
+
+function sidebarHostsFor(hosts: readonly Host[] | undefined): SidebarHosts {
+  if (hosts === undefined) return EMPTY_HOSTS;
+  const cached = sidebarHostCache.get(hosts);
 
   if (cached !== undefined) return cached;
-  const names = new Map(hosts.map((host) => [host.id, host.name] as const));
-  hostNamesByHosts.set(hosts, names);
 
-  return names;
+  const byId = new Map(
+    hosts.map(
+      ({ id, name, platform }) => [id, { id, name, platform }] as const,
+    ),
+  );
+
+  sidebarHostCache.set(hosts, byId);
+
+  return byId;
 }
 
 const pluginSidebarThreadByEntry = new WeakMap<
   ThreadListEntry,
   {
-    hostNamesById: ReadonlyMap<string, string>;
+    hostsById: SidebarHosts;
     titleResources: ThreadTitleMentionResources;
     subtitle: string | null;
     thread: PluginSidebarThread;
@@ -117,13 +123,14 @@ function hasSameLookupFields(
   return (
     previous.displayTitle === next.displayTitle &&
     previous.experimental_subtitle === next.experimental_subtitle &&
-    previous.host?.name === next.host?.name
+    previous.host?.name === next.host?.name &&
+    previous.host?.platform === next.host?.platform
   );
 }
 
 function toPluginSidebarThreadCached(
   entry: ThreadListEntry,
-  hostNamesById: ReadonlyMap<string, string>,
+  hostsById: SidebarHosts,
   titleResources: ThreadTitleMentionResources,
   subtitle: string | null,
 ): PluginSidebarThread {
@@ -131,7 +138,7 @@ function toPluginSidebarThreadCached(
 
   if (
     cached !== undefined &&
-    cached.hostNamesById === hostNamesById &&
+    cached.hostsById === hostsById &&
     cached.titleResources === titleResources &&
     cached.subtitle === subtitle
   ) {
@@ -139,7 +146,7 @@ function toPluginSidebarThreadCached(
   }
 
   const next = {
-    ...toPluginSidebarThread(entry, hostNamesById, titleResources),
+    ...toPluginSidebarThread(entry, hostsById, titleResources),
     experimental_subtitle: subtitle,
   };
 
@@ -149,7 +156,7 @@ function toPluginSidebarThreadCached(
       : next;
 
   pluginSidebarThreadByEntry.set(entry, {
-    hostNamesById,
+    hostsById,
     titleResources,
     subtitle,
     thread,
@@ -176,7 +183,7 @@ interface SidebarSources {
 interface CachedSidebarProjection {
   archived: PagedThreads;
   shelved: PagedThreads;
-  hostNamesById: ReadonlyMap<string, string>;
+  hostsById: SidebarHosts;
   titleResources: ThreadTitleMentionResources;
   subtitles: ReadonlyMap<string, string>;
   projection: SidebarProjection;
@@ -190,7 +197,7 @@ const sidebarProjectionsByPayload = new WeakMap<
 function sidebarProjectionFor(
   data: NonNullable<ReturnType<typeof useImmediateSidebarNavigation>["data"]>,
   sources: SidebarSources,
-  hostNamesById: ReadonlyMap<string, string>,
+  hostsById: SidebarHosts,
   titleResources: ThreadTitleMentionResources,
   subtitles: ReadonlyMap<string, string>,
 ): SidebarProjection {
@@ -209,7 +216,7 @@ function sidebarProjectionFor(
     cached !== undefined &&
     cached.archived === sources.archived &&
     cached.shelved === sources.shelved &&
-    cached.hostNamesById === hostNamesById &&
+    cached.hostsById === hostsById &&
     cached.titleResources === titleResources &&
     cached.subtitles === subtitles
   ) {
@@ -235,7 +242,7 @@ function sidebarProjectionFor(
     threads: selected.map((thread) =>
       toPluginSidebarThreadCached(
         thread,
-        hostNamesById,
+        hostsById,
         titleResources,
         subtitles.get(thread.id) ?? null,
       ),
@@ -259,7 +266,7 @@ function sidebarProjectionFor(
   selections.set(selectionKey, {
     archived: sources.archived,
     shelved: sources.shelved,
-    hostNamesById,
+    hostsById,
     titleResources,
     subtitles,
     projection,
@@ -434,7 +441,7 @@ export function useSidebarThreads(
   const query = useImmediateSidebarNavigation();
   const data = query.data;
   const { data: hosts } = useHosts();
-  const hostNamesById = hostNamesFor(hosts);
+  const hostsById = sidebarHostsFor(hosts);
   const titleResources = useThreadTitleMentionResources();
   const archivedData = includeArchived ? archived.data : undefined;
   const shelvedData = includeShelved ? shelved.data : undefined;
@@ -466,7 +473,7 @@ export function useSidebarThreads(
         archived: archivedData,
         shelved: shelvedData,
       },
-      hostNamesById,
+      hostsById,
       titleResources,
       subtitles,
     );
@@ -485,7 +492,7 @@ export function useSidebarThreads(
     };
   }, [
     data,
-    hostNamesById,
+    hostsById,
     hosts,
     query.isError,
     titleResources,
