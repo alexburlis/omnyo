@@ -13,8 +13,9 @@ import {
 
 const defaultRoot = fileURLToPath(new URL("../", import.meta.url));
 
-const usage = `pnpm verify:change [--templates] [--overlays] [--typecheck] -- scripts/one.test.mjs scripts/two.test.mjs
+const usage = `pnpm verify:change [--fail-fast] [--templates] [--overlays] [--typecheck] -- scripts/one.test.mjs scripts/two.test.mjs
 Select Node and Vitest files in this checkout. Each Vitest package runs as a group.
+--fail-fast requires each preceding step to pass before starting the next.
 --templates prepares the template source once for all selected files.
 --overlays runs both renderer and native checks.
 --typecheck runs typecheck:dev with its own prerequisites and overlay selection.
@@ -74,6 +75,7 @@ export function prepareVerification(args, cwd = defaultRoot) {
     args,
     allowPositionals: true,
     options: {
+      "fail-fast": { type: "boolean" },
       templates: { type: "boolean" },
       overlays: { type: "boolean" },
       typecheck: { type: "boolean" },
@@ -151,6 +153,14 @@ export function prepareVerification(args, cwd = defaultRoot) {
   if (values.overlays)
     for (const id of ["check:overlays", "check:overlays:native"])
       steps.push({ id, needs: [], command: ["pnpm", "run", id] });
+
+  if (values["fail-fast"])
+    for (const [index, step] of steps.entries()) {
+      const previous = steps[index - 1];
+
+      if (previous && !step.needs.includes(previous.id))
+        step.needs.push(previous.id);
+    }
 
   return { root, snapshot, files, steps };
 }
@@ -306,7 +316,20 @@ export async function verifyChange(
 
   for (const step of plan.steps.slice(results.length))
     results.push({ id: step.id, status: "skipped" });
-  log(JSON.stringify({ results, status: failure ? "failed" : "passed" }));
+  log(
+    JSON.stringify({
+      results,
+      status: failure ? "failed" : "passed",
+      counts: {
+        selected: plan.steps.length,
+        executed: results.filter(
+          (r) => r.status === "passed" || r.status === "failed",
+        ).length,
+        blocked: results.filter((r) => r.status === "blocked").length,
+        skipped: results.filter((r) => r.status === "skipped").length,
+      },
+    }),
+  );
   timings.reportingMs = performance.now() - released;
   log(JSON.stringify({ timings }));
 

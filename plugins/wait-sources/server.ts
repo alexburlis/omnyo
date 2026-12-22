@@ -18,6 +18,7 @@ import {
   fileResult,
   httpResult,
   isBlockedIpAddress,
+  parseCapacityTarget,
   parseFileTarget,
   parseGitContainsTarget,
   parseHostTarget,
@@ -408,6 +409,83 @@ export function createWaitSourcesPlugin(
                 return {
                   target,
                   problem: `${parsed.value.hostId} could not check: ${errorMessage(error)}`,
+                };
+              }
+            });
+          });
+
+          return outcomes.filter((outcome) => outcome !== null);
+        },
+      },
+      proof: null,
+    });
+
+    api.experimental_eventSources.register({
+      family: "mac-capacity",
+      label:
+        "Mac memory pressure is normal and disk space exceeds the requested percentage",
+      keyFormat: "mac-capacity:<hostId>:<percent>:</absolute/path>",
+      examples: ["mac-capacity:host_j3eq7xguuw:3:/Users"],
+      approval: "owner",
+      validate: validator(parseCapacityTarget),
+      describe: (target) => {
+        const parsed = parseCapacityTarget(target);
+
+        return parsed.ok
+          ? "Normal macOS memory pressure and more than " +
+              parsed.value.percent +
+              "% free on the volume containing " +
+              parsed.value.value +
+              " on " +
+              parsed.value.hostId
+          : target;
+      },
+      poll: {
+        everyMs: POLL_MS,
+        async check(targets, { signal }) {
+          const machineOf = machines(signal);
+
+          const outcomes = await bounded(targets, async (target) => {
+            const parsed = parseCapacityTarget(target);
+
+            if (!parsed.ok) return { target, problem: parsed.error };
+            const { hostId, value: path, percent } = parsed.value;
+
+            return onMachine(target, parsed.value, machineOf, async () => {
+              try {
+                const { pressure, availableBytes, totalBytes } =
+                  await host.call(
+                    "macCapacity",
+                    { path },
+                    { hostId, signal, timeoutMs: 15000 },
+                  );
+
+                if (
+                  pressure !== "normal" ||
+                  BigInt(availableBytes) * 100n <=
+                    BigInt(percent) * BigInt(totalBytes)
+                )
+                  return null;
+
+                return {
+                  target,
+                  result:
+                    hostId +
+                    " reported normal memory pressure and " +
+                    availableBytes +
+                    " of " +
+                    totalBytes +
+                    " bytes free. Recheck admission before starting work.",
+                };
+              } catch (error) {
+                if (signal.aborted) throw error;
+
+                return {
+                  target,
+                  problem:
+                    hostId +
+                    " could not measure capacity: " +
+                    errorMessage(error),
                 };
               }
             });

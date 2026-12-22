@@ -186,6 +186,7 @@ describe("wait sources", () => {
     ).toEqual([
       ["http", "owner", 60_000],
       ["file", "owner", 60_000],
+      ["mac-capacity", "owner", 60_000],
       ["command", "owner", 120_000],
       ["git-contains", "owner", 60_000],
     ]);
@@ -293,6 +294,61 @@ describe("wait sources", () => {
     expect(file?.describe("host_1:/Users/developer/build/out.zip")).toBe(
       "out.zip exists on host_1",
     );
+  });
+
+  it("keeps held samples silent and wakes on normal pressure strictly above the floor", async () => {
+    const samples = [
+      { pressure: "warning", availableBytes: 40 },
+      { pressure: "critical", availableBytes: 40 },
+      { pressure: "normal", availableBytes: 2 },
+      { pressure: "normal", availableBytes: 3 },
+      { pressure: "normal", availableBytes: 4 },
+    ];
+
+    const calls: ExperimentalFakeHostRpcCall[] = [];
+
+    const source = (
+      await load((call) => {
+        calls.push(call);
+        const sample = samples.shift();
+
+        if (!sample) throw new Error("probe failed");
+
+        return { ...sample, totalBytes: 100 };
+      })
+    ).get("mac-capacity");
+
+    const target = "host_1:3:/work:a";
+
+    for (let i = 0; i < 4; i++)
+      expect(await check(source, [target])).toEqual([]);
+    expect(await check(source, [target])).toEqual([
+      { target, result: expect.stringContaining("4 of 100 bytes") },
+    ]);
+    expect(await check(source, [target])).toEqual([
+      { target, problem: expect.stringContaining("probe failed") },
+    ]);
+    expect(await check(source, ["host_asleep:3:/work"])).toEqual([]);
+
+    for (const bad of [
+      "host_1:0:/work",
+      "host_1:100:/work",
+      "host_1:3:relative",
+      "host_1:3:/bad\nline",
+    ]) {
+      expect(await check(source, [bad])).toEqual([
+        { target: bad, problem: expect.any(String) },
+      ]);
+    }
+
+    expect(calls).toHaveLength(6);
+
+    for (const call of calls)
+      expect(call).toMatchObject({
+        method: "macCapacity",
+        hostId: "host_1",
+        input: { path: "/work:a" },
+      });
   });
 
   it("fires a command key on exit 0 and reports a missing command", async () => {
