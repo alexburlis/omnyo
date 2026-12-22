@@ -825,6 +825,7 @@ export function createManagedHost(options: ManagedHostOptions) {
     const entries: Entry[] = [];
     let logicalBytes = 0;
 
+    const smallScanEntries = 20_000;
     const batchSize = 8;
 
     const filePath = (relative: string) =>
@@ -836,7 +837,11 @@ export function createManagedHost(options: ManagedHostOptions) {
     function checkTime() {
       signal?.throwIfAborted();
 
-      if (Date.now() - started > (options.maxScanMs ?? 2000))
+      const maxScanMs =
+        options.maxScanMs ??
+        (keeper || entries.length < smallScanEntries ? 2_000 : 12_000);
+
+      if (Date.now() - started > maxScanMs)
         throw new Held(
           "inspection-bound",
           "The metadata scan exceeded its time bound.",
@@ -858,7 +863,7 @@ export function createManagedHost(options: ManagedHostOptions) {
     function checkCount(count: number) {
       const remaining = keeper
         ? keeper.entriesLeft
-        : (options.maxEntries ?? 20000) - entries.length;
+        : (options.maxEntries ?? 131_072) - entries.length;
 
       if (count > remaining)
         throw new Held(
@@ -906,18 +911,31 @@ export function createManagedHost(options: ManagedHostOptions) {
               "A storage retention receipt preserves this whole allocation.",
             );
 
-          if ([".git", ".hg", ".svn"].includes(name))
-            throw new Held(
-              "repository",
-              "The allocation contains a repository and remains protected.",
-            );
-
           return relative ? path.join(relative, name) : name;
         });
 
         checkCount(batch.length);
 
         for (const child of await metadata(batch)) {
+          const name = path.basename(child.relative);
+
+          if ([".git", ".hg", ".svn"].includes(name)) {
+            const parent = path.dirname(child.relative);
+
+            if (
+              name !== ".git" ||
+              child.kind !== "file" ||
+              child.size !== "0" ||
+              child.nlink !== "1" ||
+              !/^sdists-v[0-9]+$/.test(path.basename(parent)) ||
+              path.basename(path.dirname(parent)) !== "uv"
+            )
+              throw new Held(
+                "repository",
+                "The allocation contains a repository and remains protected.",
+              );
+          }
+
           await walk(
             child.relative,
             child.kind === "directory" ? undefined : child,
