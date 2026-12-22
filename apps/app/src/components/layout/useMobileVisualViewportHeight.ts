@@ -73,6 +73,7 @@ export function useMobileVisualViewportHeight(
     const setKeyboardInset = (open: boolean) => {
       if (open === appliedKeyboardInset) return;
       appliedKeyboardInset = open;
+      viewportStyleRoot.toggleAttribute("data-software-keyboard", open);
 
       if (open) {
         viewportStyleRoot.style.setProperty(

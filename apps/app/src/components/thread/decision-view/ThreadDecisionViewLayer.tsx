@@ -205,13 +205,16 @@ function ExpandedDecisionView({
 
     if (typing && !coveredComposer) return;
 
-    rootRef.current
-      ?.querySelector<HTMLElement>(
-        coveredComposer
-          ? "[data-decision-view]"
-          : "[data-question-form], [data-decision-view]",
-      )
-      ?.focus({ preventScroll: true });
+    const layer = rootRef.current;
+
+    const form = coveredComposer
+      ? null
+      : layer?.querySelector<HTMLElement>("[data-question-form]");
+
+    const target =
+      form ?? layer?.querySelector<HTMLElement>("[data-decision-view]");
+
+    target?.focus({ preventScroll: true });
   }, [bottomAnchor, isFocusedPaneRef]);
 
   const afterMinimize = useCallback(

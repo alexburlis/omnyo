@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { AppToastContent } from "@/components/ui/app-toast";
 import {
@@ -13,7 +13,7 @@ afterEach(() => {
   resetNotificationStore();
 });
 
-it("opens the recorded notification when a title-only toast is truncated", () => {
+it("wraps a long title inline without a disclosure or opening Recent", () => {
   vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockReturnValue(600);
   vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(300);
 
@@ -25,10 +25,9 @@ it("opens the recorded notification when a title-only toast is truncated", () =>
     />,
   );
 
-  fireEvent.click(screen.getByRole("button", { name: "Show more" }));
-
-  expect(getNotificationCenterState()).toEqual({
-    open: true,
-    focusedId: "notification-7",
-  });
+  const title = screen.getByTestId("app-toast-title");
+  expect(title.closest(".line-clamp-4, [hidden]")).toBeNull();
+  expect(title.closest(".overflow-y-auto")).not.toBeNull();
+  expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
+  expect(getNotificationCenterState().open).toBe(false);
 });

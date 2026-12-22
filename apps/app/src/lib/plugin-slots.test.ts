@@ -49,7 +49,7 @@ describe("plugin slot store", () => {
         composerCustomizations: [
           {
             id: "pick",
-            actions: [{ id: "pick", component: SectionComponent }],
+            actions: [{ id: "pick", component: () => null }],
           },
         ],
       }),

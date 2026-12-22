@@ -3,6 +3,7 @@ import { test, type TestContext } from "node:test";
 import {
   createFakePluginHost,
   makePluginAgentConfigurationContext,
+  makeMessageDispatchHookContext,
   makeThreadResponse,
 } from "@omnyo/plugin-sdk/testing";
 import { z } from "zod";
@@ -243,17 +244,111 @@ test("only visible chats receive default goal guidance", async (t) => {
   await plugin(host.api);
 
   const visible = await host.harness.behavior.resolveAgentConfiguration(
-    makePluginAgentConfigurationContext({ thread: { experimental_visibility: "visible" } }),
+    makePluginAgentConfigurationContext({
+      provider: { id: "codex" },
+      thread: { experimental_visibility: "visible" },
+    }),
   );
 
   const hidden = await host.harness.behavior.resolveAgentConfiguration(
     makePluginAgentConfigurationContext({ thread: { experimental_visibility: "hidden" } }),
   );
 
-  assert.match(visible.instructions ?? "", /omnyo pursue goal/);
+  assert.match(visible.instructions ?? "", /create_goal/);
+
+  const claude = await host.harness.behavior.resolveAgentConfiguration(
+    makePluginAgentConfigurationContext({ provider: { id: "claude-code" } }),
+  );
+
+  assert.match(claude.instructions ?? "", /ProposeGoal/);
   assert.equal(hidden.instructions, null);
   assert.deepEqual(visible.skills, ["pursue"]);
   assert.deepEqual(hidden.skills, ["pursue"]);
+});
+
+for (const providerId of ["codex", "claude-code", "pi"]) {
+  test("native goal dispatch for " + providerId + " never creates a Pursue judge", async (t) => {
+    const thread = makeThreadResponse({ id: ownerId, providerId });
+
+    const host = createFakePluginHost({
+      pluginId: "pursue",
+      sdk: {
+        threads: {
+          get: async () => thread,
+          send: async () => thread,
+        },
+      },
+    });
+
+    await plugin(host.api);
+    t.after(() => host.harness.lifecycle.dispose());
+
+    const run = (args: string[]) =>
+      host.harness.behavior.runCli(["goal", ...args], { threadId: ownerId });
+
+    assert.equal((await run(["Finish", "--max", "2"])).exitCode, 1);
+    const result = await run(["Verify", "the build"]);
+    const clear = await run(["clear"]);
+    const supported = providerId !== "pi";
+    assert.equal(result.exitCode, supported ? 0 : 1);
+    assert.equal(clear.exitCode, supported ? 0 : 1);
+    assert.deepEqual(
+      host.harness.sdk.callsTo("threads.send").map(([args]) => args.input),
+      supported
+        ? ["/goal Verify the build", "/goal clear"].map((text) => [
+            { type: "text", mentions: [], text },
+          ])
+        : [],
+    );
+    assert.deepEqual(host.harness.sdk.callsTo("threads.spawn"), []);
+    assert.deepEqual((await host.api.storage.kv.get("goals")) ?? {}, {});
+  });
+}
+
+test("status reads the provider snapshot without creating or changing a goal", async (t) => {
+  const snapshot = {
+    objective: "Verify the build",
+    status: "paused",
+    tokenBudget: null,
+    tokensUsed: 48,
+    timeUsedSeconds: 30,
+    sourceSeq: 3,
+    updatedAt: 400,
+  };
+
+  const host = createFakePluginHost({
+    pluginId: "pursue",
+    sdk: { threads: { timeline: async () => ({ goal: snapshot }) } },
+  });
+
+  await plugin(host.api);
+  t.after(() => host.harness.lifecycle.dispose());
+  const status = await host.harness.behavior.runCli(["status", "--json"], { threadId: ownerId });
+  assert.equal(status.exitCode, 0);
+  assert.deepEqual(JSON.parse(status.stdout ?? ""), {
+    goal: snapshot,
+    providerId: "codex",
+    loop: null,
+  });
+  assert.deepEqual(host.harness.sdk.callsTo("threads.send"), []);
+});
+
+test("a saved Pursue goal blocks a parallel native goal and keeps its clear action", async (t) => {
+  const f = await setup(t);
+  const hook = f.host.harness.registrations.hooks["message.dispatch"]!;
+
+  const decision = await hook(
+    makeMessageDispatchHookContext({
+      thread: makeThreadResponse({ id: ownerId }),
+      input: { text: "/goal New goal", blocks: [] },
+    }),
+  );
+
+  assert.equal(decision.action, "reject");
+  const result = await f.host.harness.behavior.runCli(["goal", "clear"], { threadId: ownerId });
+  assert.equal(result.exitCode, 0);
+  assert.equal(await f.stored(), undefined);
+  assertEffects(f, { sent: [], spawned: [] });
 });
 
 test("startup consumes an existing completed judge once without spawning or deleting history", async (t) => {

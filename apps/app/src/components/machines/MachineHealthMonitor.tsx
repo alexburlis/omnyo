@@ -1,4 +1,11 @@
-import { createContext, useContext, useMemo, type ReactNode } from "react";
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+  type ReactNode,
+} from "react";
 import {
   MACHINE_HISTORY_MS,
   MACHINE_PING_MS,
@@ -46,24 +53,48 @@ function age(timestamp: number, now: number) {
     : formatRelativeTime({ timestamp, now });
 }
 
+function LiveRelativeAge({ timestamp }: { timestamp: number }) {
+  const now = useSecondTick();
+
+  return <>{age(timestamp, now)}</>;
+}
+
+function useStaleDeadline(
+  baseAt: number | undefined,
+  active: boolean,
+): boolean {
+  const [, bump] = useState(0);
+
+  const stale =
+    active && baseAt !== undefined && Date.now() - baseAt >= MACHINE_STALE_MS;
+
+  useEffect(() => {
+    if (!active || baseAt === undefined || stale) return;
+    const delay = Math.max(0, baseAt + MACHINE_STALE_MS - Date.now());
+    const timer = window.setTimeout(() => bump((value) => value + 1), delay);
+
+    return () => window.clearTimeout(timer);
+  }, [active, baseAt, stale]);
+
+  return stale;
+}
+
 const HealthContext = createContext<{
   byHost: Map<string, MachineHealth>;
   unavailable: boolean;
-  now: number;
 } | null>(null);
 
 function useReadings(host: Host) {
   const snapshot = useContext(HealthContext);
 
-  if (!snapshot) return null;
-
-  const { byHost, now, unavailable } = snapshot;
-  const health = byHost.get(host.id);
+  const health = snapshot?.byHost.get(host.id);
   const samples = health?.samples ?? NO_SAMPLES;
   const lastSample = samples.at(-1)?.at;
+  const stale = useStaleDeadline(lastSample, lastSample !== undefined);
 
-  const stale =
-    lastSample !== undefined && now - lastSample >= MACHINE_STALE_MS;
+  if (!snapshot) return null;
+
+  const { unavailable } = snapshot;
 
   const status =
     unavailable ||
@@ -77,7 +108,7 @@ function useReadings(host: Host) {
     status === "unreachable" ||
     host.status !== "connected";
 
-  return { health, samples, lastSample, status, frozen, now, unavailable };
+  return { health, samples, lastSample, status, frozen, unavailable };
 }
 
 export function MachineStatusMark({
@@ -134,7 +165,7 @@ export function MachineHealthRow({ host }: { host: Host }) {
   const readings = useReadings(host);
 
   if (!readings) return null;
-  const { health, samples, lastSample, frozen, now, unavailable } = readings;
+  const { health, samples, lastSample, frozen, unavailable } = readings;
 
   const lastSeen = Math.max(
     health?.lastPingAt ?? 0,
@@ -163,7 +194,12 @@ export function MachineHealthRow({ host }: { host: Host }) {
           {frozen || lastSample === undefined ? (
             <span className="block text-2xs tabular-nums text-muted-foreground">
               {lastSample === undefined ? "No readings" : "Stale"}
-              {lastSeen > 0 ? ` · Last seen ${age(lastSeen, now)}` : null}
+              {lastSeen > 0 ? (
+                <>
+                  {" · Last seen "}
+                  <LiveRelativeAge timestamp={lastSeen} />
+                </>
+              ) : null}
             </span>
           ) : null}
           {lastSample !== undefined ? (
@@ -192,7 +228,7 @@ export function MachineHealthRow({ host }: { host: Host }) {
             </h4>
             {lastSample !== undefined ? (
               <span className="tabular-nums text-muted-foreground">
-                Last sample {age(lastSample, now)}
+                Last sample <LiveRelativeAge timestamp={lastSample} />
               </span>
             ) : null}
           </div>
@@ -209,7 +245,7 @@ export function MachineHealthRow({ host }: { host: Host }) {
               <div key={event} className="flex gap-1.5">
                 <dt>{event}</dt>
                 <dd className="tabular-nums text-foreground">
-                  {at == null ? "—" : age(at, now)}
+                  {at == null ? "—" : <LiveRelativeAge timestamp={at} />}
                 </dd>
               </div>
             ))}
@@ -232,22 +268,20 @@ export function MachineHealthMonitor({
 
 function ActiveMonitor({ children }: { children: ReactNode }) {
   const query = useMachineHealth();
-  const now = useSecondTick();
 
   const byHost = useMemo(
     () => new Map(query.data?.hosts.map((health) => [health.hostId, health])),
     [query.data],
   );
 
-  const unavailable =
-    query.isError ||
-    query.isPaused ||
-    (query.data !== undefined && now - query.dataUpdatedAt >= MACHINE_STALE_MS);
-
-  const value = useMemo(
-    () => ({ byHost, now, unavailable }),
-    [byHost, now, unavailable],
+  const queryStale = useStaleDeadline(
+    query.dataUpdatedAt,
+    query.data !== undefined,
   );
+
+  const unavailable = query.isError || query.isPaused || queryStale;
+
+  const value = useMemo(() => ({ byHost, unavailable }), [byHost, unavailable]);
 
   return (
     <HealthContext.Provider value={value}>

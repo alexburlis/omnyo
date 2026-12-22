@@ -1,4 +1,11 @@
-import { useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import {
+  memo,
+  useEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+} from "react";
 import type {
   PendingInteractionApprovalDecision,
   PendingInteractionApprovalSubject,
@@ -16,6 +23,8 @@ import {
   QuestionFormFrame,
   QuestionNoteField,
   QuestionOptionCards,
+  QuestionOptionCompare,
+  hasOptionPreviews,
   QuestionPromptText,
   QuestionStepper,
   type QuestionFormController,
@@ -28,6 +37,7 @@ import {
 import { isPromptDraftInputEmpty } from "@/hooks/usePromptDraftStorage";
 import {
   QuestionPendingStatus,
+  QuestionPreview,
   useAppQuestionFormController,
 } from "@/components/ui/question-form";
 import { WindowTopRowControls } from "@/components/layout/WindowTopRowControls";
@@ -49,11 +59,9 @@ import {
   ApprovalContextPane,
   DecisionContextPane,
   PlanReviewContextPane,
-  ProseAskContextPane,
-  hasDecisionContext,
   type DecisionContextSource,
 } from "./DecisionContextPane";
-import { DecisionPanes } from "./DecisionPanes";
+import { CompactMessagePreview } from "@/components/thread/timeline/CompactMessagePreview";
 import {
   clearDecisionDraft,
   readApprovalDecisionDraft,
@@ -73,9 +81,7 @@ import type {
   QuestionDecisionRequest,
 } from "./useThreadDecisionRequest";
 
-export type DecisionBodyLayout = "columns" | "stacked" | "single";
-
-const COLUMNS_MIN_WIDTH = 760;
+const COMPACT_HEADER_WIDTH = 760;
 
 const NO_CONTEXT_SOURCE: DecisionContextSource = {
   background: [],
@@ -324,14 +330,17 @@ function ProposalScreen({
   className?: string;
 }) {
   const { proposal } = request;
-  const narrow = useIsCompactViewport();
+  const { ref: rootRef, width } = useElementWidth();
+  const narrow = width > 0 && width < COMPACT_HEADER_WIDTH;
 
   return (
     <div
+      ref={rootRef}
       role="region"
       aria-label="Approval"
       data-decision-view={request.key}
       data-decision-kind="proposal"
+      data-decision-layout="single"
       tabIndex={-1}
       onKeyDown={(event) => {
         if (event.key === "Escape" && !event.defaultPrevented) {
@@ -354,48 +363,43 @@ function ProposalScreen({
         triage={triage}
         onMinimize={onMinimize}
       />
-      <div className="min-h-0 flex-1 overflow-y-auto">
-        <div className="mx-auto max-w-2xl space-y-4 px-5 py-8">
-          <h2 className="text-xl font-semibold wrap-anywhere">
-            {proposal.label}
-          </h2>
-          <p className="text-sm text-muted-foreground">
-            {proposal.explanation}
-          </p>
-          {proposal.checks.map((check) => (
-            <pre
-              key={check}
-              className="rounded-lg border border-border-hairline bg-surface-raised p-3 text-xs leading-5 whitespace-pre-wrap wrap-anywhere"
+      <DecisionFlow
+        heading={<DecisionHeading text={proposal.label} />}
+        footer={
+          <div className="flex flex-wrap justify-end gap-3">
+            <Button
+              type="button"
+              variant="soft"
+              disabled={request.busy}
+              onClick={() => void request.decide("deny")}
             >
-              {check}
-            </pre>
-          ))}
-        </div>
-      </div>
-      <div className="mx-auto w-full max-w-2xl px-5 py-4">
+              Deny
+            </Button>
+            <Button
+              type="button"
+              disabled={request.busy}
+              onClick={() => void request.decide("approve")}
+            >
+              Approve
+            </Button>
+          </div>
+        }
+      >
+        <p className="text-base whitespace-pre-wrap">{proposal.explanation}</p>
+        {proposal.checks.map((check) => (
+          <pre
+            key={check}
+            className="rounded-lg border border-border-hairline bg-surface-raised p-3 text-xs leading-5 whitespace-pre-wrap wrap-anywhere"
+          >
+            {check}
+          </pre>
+        ))}
         {request.error && (
-          <p role="alert" className="mb-2 text-sm text-destructive">
+          <p role="alert" className="text-sm text-destructive">
             {request.error}
           </p>
         )}
-        <div className="flex justify-end gap-3">
-          <Button
-            type="button"
-            variant="soft"
-            disabled={request.busy}
-            onClick={() => void request.decide("deny")}
-          >
-            Deny
-          </Button>
-          <Button
-            type="button"
-            disabled={request.busy}
-            onClick={() => void request.decide("approve")}
-          >
-            Approve
-          </Button>
-        </div>
-      </div>
+      </DecisionFlow>
     </div>
   );
 }
@@ -575,63 +579,148 @@ function DecisionHeader({
   );
 }
 
-function RightColumnPrompt({
+/** Keep the actions close on short decisions. On overflow only the reading area scrolls. */
+function DecisionFlow({
+  heading,
+  context,
+  children,
+  footer,
+}: {
+  heading: ReactNode;
+  context?: ReactNode;
+  children: ReactNode;
+  footer: ReactNode;
+}) {
+  const compact = useIsCompactViewport();
+  const viewport = useRef<HTMLDivElement>(null);
+  const answer = useRef<HTMLDivElement>(null);
+  const [answerBelow, setAnswerBelow] = useState(false);
+
+  useEffect(() => {
+    const target = answer.current;
+    const root = viewport.current;
+
+    if (!target || !root || typeof IntersectionObserver === "undefined") return;
+
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (entry?.rootBounds) {
+          setAnswerBelow(
+            !entry.isIntersecting &&
+              entry.boundingClientRect.top >= entry.rootBounds.bottom,
+          );
+        }
+      },
+      { root },
+    );
+
+    observer.observe(target);
+
+    return () => observer.disconnect();
+  }, []);
+
+  return (
+    <div className="@container/decision flex min-h-0 min-w-0 flex-col text-foreground wrap-anywhere">
+      <div ref={viewport} className="min-h-0 overflow-y-auto">
+        <div className="mx-auto flex w-full max-w-3xl flex-col gap-4 px-4 pb-3 pt-5 @lg/decision:px-6 @lg/decision:pt-6">
+          {heading}
+          {context}
+          <div
+            ref={answer}
+            tabIndex={-1}
+            className="flex min-w-0 flex-col gap-3 focus:outline-none"
+          >
+            {children}
+          </div>
+        </div>
+      </div>
+      <div
+        className={cn(
+          "mx-auto w-full max-w-3xl shrink-0 px-4 pb-3 @lg/decision:px-6",
+          compact &&
+            "pb-[max(0.75rem,var(--omnyo-effective-safe-bottom,var(--omnyo-safe-area-bottom,env(safe-area-inset-bottom))))]",
+        )}
+      >
+        {answerBelow ? (
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            className="mb-1 text-muted-foreground"
+            onClick={() => {
+              answer.current?.focus({ preventScroll: true });
+              answer.current?.scrollIntoView({ block: "start" });
+            }}
+          >
+            <Icon name="ArrowDown" className="size-3.5" aria-hidden="true" />
+            Jump to answer
+          </Button>
+        ) : null}
+        <div className="border-t border-border-hairline pt-3">{footer}</div>
+      </div>
+    </div>
+  );
+}
+
+const DecisionText = memo(function DecisionText({ text }: { text: string }) {
+  if (!/[`*_~]/u.test(text))
+    return <span className="whitespace-pre-line">{text}</span>;
+
+  return (
+    <CompactMessagePreview
+      text={text}
+      className="whitespace-pre-line [&_code]:rounded [&_code]:bg-muted [&_code]:px-1 [&_code]:text-[0.92em] [&_strong]:font-semibold"
+    />
+  );
+});
+
+function decisionText(text: string) {
+  return <DecisionText text={text} />;
+}
+
+function DecisionHeading({ text }: { text: ReactNode }) {
+  return (
+    <h2 className="text-xl font-semibold tracking-tight text-pretty whitespace-pre-line">
+      {text}
+    </h2>
+  );
+}
+
+function QuestionHeading({
   controller,
   narrow,
+  embedded,
 }: {
   controller: QuestionFormController;
   narrow: boolean;
+  embedded: boolean;
 }) {
   const question = controller.currentQuestion;
   const multiple = controller.questions.length > 1;
   const eyebrow = eyebrowOf(question);
 
   return (
-    <div className="mb-3 shrink-0">
+    <div className="min-w-0">
       {multiple && narrow ? (
         <div className="mb-2 overflow-x-auto">
           <QuestionStepper controller={controller} variant="pills" />
         </div>
       ) : null}
-      {eyebrow ? (
+      {eyebrow && (embedded || !multiple) ? (
         <div
           data-decision-eyebrow=""
-          className="mb-1 text-[11px] font-medium text-muted-foreground"
+          className="mb-1 text-xs font-medium text-muted-foreground wrap-anywhere"
         >
           {eyebrow}
         </div>
       ) : null}
-      <QuestionPromptText question={question} size="comfortable" showOptional />
-    </div>
-  );
-}
-
-function AnswerColumn({
-  controller,
-  request,
-  narrow,
-}: {
-  controller: QuestionFormController;
-  request: QuestionDecisionRequest;
-  narrow: boolean;
-}) {
-  const question = controller.currentQuestion;
-  const hasOptions = question.options.length > 0;
-
-  return (
-    <div className="flex flex-col">
-      <RightColumnPrompt controller={controller} narrow={narrow} />
-      <QuestionOptionCards
-        controller={controller}
+      <QuestionPromptText
+        question={question}
+        as={embedded ? "div" : "h2"}
         size="comfortable"
-        showShortcuts
+        showOptional
+        renderText={embedded ? undefined : decisionText}
       />
-      <div className={hasOptions ? "mt-2.5" : undefined}>
-        <QuestionNoteField controller={controller} size="comfortable" />
-      </div>
-      {request.error ? (
-        <AnswerNotSentAlert message={request.error} className="mt-2.5" />
-      ) : null}
     </div>
   );
 }
@@ -666,16 +755,7 @@ function QuestionDecisionScreen({
 
   if (controller === null) return null;
 
-  const narrow = width > 0 && width < COLUMNS_MIN_WIDTH;
-
-  const layout: DecisionBodyLayout = !hasDecisionContext(
-    controller.currentQuestion,
-    context.background,
-  )
-    ? "single"
-    : narrow
-      ? "stacked"
-      : "columns";
+  const narrow = width > 0 && width < COMPACT_HEADER_WIDTH;
 
   const handleKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     if (event.defaultPrevented || event.nativeEvent.isComposing) return;
@@ -705,7 +785,7 @@ function QuestionDecisionScreen({
       aria-label="Needs your answer"
       data-decision-view={request.key}
       data-decision-kind="question"
-      data-decision-layout={layout}
+      data-decision-layout="single"
       tabIndex={-1}
       onKeyDown={handleKeyDown}
       className={cn(
@@ -735,7 +815,6 @@ function QuestionDecisionScreen({
         threadId={threadId}
         providerName={providerName}
         context={context}
-        layout={layout}
         narrow={narrow}
         status={pendingStatus(pendingAction)}
       />
@@ -765,8 +844,7 @@ function ApprovalOrPlanDecisionScreen({
   className?: string;
 }) {
   const { ref: rootRef, width } = useElementWidth();
-  const narrow = width > 0 && width < COLUMNS_MIN_WIDTH;
-  const layout: "columns" | "stacked" = narrow ? "stacked" : "columns";
+  const narrow = width > 0 && width < COMPACT_HEADER_WIDTH;
 
   const subjectKind: PendingInteractionApprovalSubject["kind"] =
     request.kind === "plan_review" ? "plan" : request.subject.kind;
@@ -921,7 +999,6 @@ function ApprovalOrPlanDecisionScreen({
         request={request}
         threadId={threadId}
         source={context}
-        layout={layout}
       />
     ) : (
       <ApprovalContextPane
@@ -929,7 +1006,6 @@ function ApprovalOrPlanDecisionScreen({
         threadId={threadId}
         providerName={providerName}
         source={context}
-        layout={layout}
       />
     );
 
@@ -940,9 +1016,6 @@ function ApprovalOrPlanDecisionScreen({
 
   const controls = (
     <div className="flex flex-col gap-2.5">
-      <div className="text-[17px] font-semibold leading-[23px] tracking-[-0.012em] text-foreground text-pretty">
-        {title}
-      </div>
       <div
         role="radiogroup"
         aria-label={title}
@@ -988,7 +1061,7 @@ function ApprovalOrPlanDecisionScreen({
                   <span className="size-1.5 rounded-full bg-primary" />
                 ) : null}
               </span>
-              <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-sm font-medium leading-5 text-foreground">
+              <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-base font-medium text-foreground">
                 <span>{copy.label}</span>
                 {copy.recommended ? (
                   <span className="whitespace-nowrap rounded-full bg-timeline-accent/14 px-1.5 text-[11px] font-medium leading-4 text-timeline-accent">
@@ -997,7 +1070,7 @@ function ApprovalOrPlanDecisionScreen({
                 ) : null}
               </span>
               <KeyHint>{index + 1}</KeyHint>
-              <span className="col-start-2 text-xs leading-[17px] text-muted-foreground">
+              <span className="col-start-2 text-sm leading-5 text-muted-foreground">
                 {copy.description}
               </span>
             </button>
@@ -1025,18 +1098,10 @@ function ApprovalOrPlanDecisionScreen({
     </div>
   );
 
-  const isCompactViewport = useIsCompactViewport();
   const submitShortcutLabel = modifierSubmitShortcutLabel();
 
   const footer = (
-    <div
-      className={cn(
-        "flex shrink-0 items-center gap-2 border-t border-border-hairline px-4",
-        isCompactViewport
-          ? "min-h-11 py-1.5 pb-[max(0.375rem,var(--omnyo-effective-safe-bottom,var(--omnyo-safe-area-bottom,env(safe-area-inset-bottom))))]"
-          : "h-11",
-      )}
-    >
+    <div className="flex flex-wrap items-center gap-2">
       {denyDecision !== null && effectiveSelected !== "deny" ? (
         <Button
           type="button"
@@ -1048,7 +1113,7 @@ function ApprovalOrPlanDecisionScreen({
           {approvalDecisionCopy("deny", subjectKind).label}
         </Button>
       ) : null}
-      <div className="ml-auto flex items-center gap-2">
+      <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2">
         <span
           aria-hidden="true"
           className="text-xs text-subtle-foreground pointer-coarse:hidden"
@@ -1080,7 +1145,7 @@ function ApprovalOrPlanDecisionScreen({
       aria-label={headerLabelFor(request)}
       data-decision-view={request.key}
       data-decision-kind={request.kind}
-      data-decision-layout={layout}
+      data-decision-layout="single"
       tabIndex={-1}
       onKeyDown={handleKeyDown}
       className={cn(
@@ -1099,12 +1164,13 @@ function ApprovalOrPlanDecisionScreen({
         triage={triage}
         onMinimize={onMinimize}
       />
-      <DecisionPanes
-        layout={layout}
-        contextPane={contextPane}
-        controls={controls}
+      <DecisionFlow
+        heading={<DecisionHeading text={title} />}
+        context={contextPane}
         footer={footer}
-      />
+      >
+        {controls}
+      </DecisionFlow>
     </div>
   );
 }
@@ -1131,14 +1197,8 @@ function ProseAskDecisionScreen({
   className?: string;
 }) {
   const { ref: rootRef, width } = useElementWidth();
-  const narrow = width > 0 && width < COLUMNS_MIN_WIDTH;
+  const narrow = width > 0 && width < COMPACT_HEADER_WIDTH;
   const hasBackground = context.background.length > 0;
-
-  const layout: DecisionBodyLayout = !hasBackground
-    ? "single"
-    : narrow
-      ? "stacked"
-      : "columns";
 
   const { action } = request.needsYou;
   const hasQuickAction = action.kind === "approve" || action.kind === "manual";
@@ -1215,9 +1275,6 @@ function ProseAskDecisionScreen({
 
   const controls = (
     <div className="flex flex-col gap-2.5">
-      <div className="text-[17px] font-semibold leading-[23px] tracking-[-0.012em] text-foreground text-pretty">
-        {request.needsYou.text}
-      </div>
       {hasQuickAction ? (
         <button
           type="button"
@@ -1245,11 +1302,11 @@ function ProseAskDecisionScreen({
               <span className="size-1.5 rounded-full bg-primary" />
             ) : null}
           </span>
-          <span className="text-sm font-medium leading-5 text-foreground">
+          <span className="text-base font-medium text-foreground">
             {action.label}
           </span>
           <KeyHint>{submitShortcutLabel}</KeyHint>
-          <span className="col-start-2 text-xs leading-[17px] text-muted-foreground">
+          <span className="col-start-2 text-sm leading-5 text-muted-foreground">
             Sends: “{action.exactReply}”
           </span>
         </button>
@@ -1271,17 +1328,8 @@ function ProseAskDecisionScreen({
     </div>
   );
 
-  const isCompactViewport = useIsCompactViewport();
-
   const footer = (
-    <div
-      className={cn(
-        "flex shrink-0 items-center gap-2 border-t border-border-hairline px-4",
-        isCompactViewport
-          ? "min-h-11 py-1.5 pb-[max(0.375rem,var(--omnyo-effective-safe-bottom,var(--omnyo-safe-area-bottom,env(safe-area-inset-bottom))))]"
-          : "h-11",
-      )}
-    >
+    <div className="flex flex-wrap items-center gap-2">
       <Button
         type="button"
         size="default"
@@ -1295,7 +1343,7 @@ function ProseAskDecisionScreen({
       >
         Dismiss
       </Button>
-      <div className="ml-auto flex items-center gap-2">
+      <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2">
         <span
           aria-hidden="true"
           className="text-xs text-subtle-foreground pointer-coarse:hidden"
@@ -1324,7 +1372,7 @@ function ProseAskDecisionScreen({
       aria-label="Reply"
       data-decision-view={request.key}
       data-decision-kind="prose_ask"
-      data-decision-layout={layout}
+      data-decision-layout="single"
       tabIndex={-1}
       onKeyDown={handleKeyDown}
       className={cn(
@@ -1343,56 +1391,32 @@ function ProseAskDecisionScreen({
         triage={triage}
         onMinimize={onMinimize}
       />
-      {layout === "columns" ? (
-        <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_clamp(340px,36%,440px)]">
-          <ProseAskContextPane
-            threadId={threadId}
-            providerName={providerName}
-            source={context}
-            layout="columns"
-          />
-          <div className="flex min-h-0 flex-col border-l border-border-hairline bg-surface-raised-solid">
-            <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-3 pt-3.5">
-              {controls}
-            </div>
-            {footer}
-          </div>
-        </div>
-      ) : layout === "single" ? (
-        <div className="flex min-h-0 flex-1 flex-col">
-          <div className="min-h-0 flex-1 overflow-y-auto">
-            <div className="mx-auto w-full max-w-[640px] px-5 pb-5 pt-5">
-              {controls}
-            </div>
-          </div>
-          <div className="mx-auto w-full max-w-[640px]">{footer}</div>
-        </div>
-      ) : (
-        <div className="flex min-h-0 flex-1 flex-col">
-          <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-4 pt-3">
-            <ProseAskContextPane
+      <DecisionFlow
+        heading={<DecisionHeading text={decisionText(request.needsYou.text)} />}
+        context={
+          hasBackground ? (
+            <DecisionContextPane
               threadId={threadId}
               providerName={providerName}
               source={context}
-              layout="stacked"
             />
-            {controls}
-          </div>
-          {footer}
-        </div>
-      )}
+          ) : null
+        }
+        footer={footer}
+      >
+        {controls}
+      </DecisionFlow>
     </div>
   );
 }
 
-export function DecisionBody({
+function DecisionBody({
   controller,
   request,
   threadId,
   providerName,
-  context = NO_CONTEXT_SOURCE,
-  layout,
-  narrow = layout !== "columns",
+  context,
+  narrow,
   status,
   embedded = false,
 }: {
@@ -1400,13 +1424,54 @@ export function DecisionBody({
   request: QuestionDecisionRequest;
   threadId: string;
   providerName: string;
-  context?: DecisionContextSource;
-  layout: DecisionBodyLayout;
-  narrow?: boolean;
+  context: DecisionContextSource;
+  narrow: boolean;
   status?: ReactNode;
   embedded?: boolean;
 }) {
-  const isCompactViewport = useIsCompactViewport();
+  const question = controller.currentQuestion;
+
+  const heading = (
+    <QuestionHeading
+      controller={controller}
+      narrow={narrow}
+      embedded={embedded}
+    />
+  );
+
+  const brief = (
+    <DecisionContextPane
+      controller={controller}
+      threadId={threadId}
+      providerName={providerName}
+      source={context}
+      embedded={embedded}
+    />
+  );
+
+  const controls = (
+    <div className="flex min-w-0 flex-col gap-2.5">
+      {!embedded && hasOptionPreviews(question) ? (
+        <QuestionOptionCompare
+          controller={controller}
+          variant="answer"
+          renderText={decisionText}
+          renderPreview={(preview) => (
+            <QuestionPreview preview={preview} threadId={threadId} />
+          )}
+        />
+      ) : (
+        <QuestionOptionCards
+          controller={controller}
+          size={embedded ? "compact" : "comfortable"}
+          renderText={embedded ? undefined : decisionText}
+          showShortcuts
+        />
+      )}
+      <QuestionNoteField controller={controller} size="comfortable" />
+      {request.error ? <AnswerNotSentAlert message={request.error} /> : null}
+    </div>
+  );
 
   const actions = (
     <QuestionFormActions
@@ -1417,109 +1482,32 @@ export function DecisionBody({
     />
   );
 
-  if (layout === "columns")
-    return (
-      <QuestionFormFrame
-        controller={controller}
-        className="flex min-h-0 flex-1 flex-col"
-      >
-        <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_clamp(340px,36%,440px)]">
-          <DecisionContextPane
-            controller={controller}
-            threadId={threadId}
-            providerName={providerName}
-            source={context}
-            layout="columns"
-          />
-          <div className="flex min-h-0 flex-col border-l border-border-hairline bg-surface-raised-solid">
-            <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-3 pt-3.5">
-              <AnswerColumn
-                controller={controller}
-                request={request}
-                narrow={narrow}
-              />
-            </div>
-            <div className="shrink-0 border-t border-border-hairline px-4 py-2">
-              {actions}
-            </div>
-          </div>
-        </div>
-      </QuestionFormFrame>
-    );
-
-  if (layout === "single")
-    return (
-      <QuestionFormFrame
-        controller={controller}
-        className="flex min-h-0 flex-1 flex-col"
-      >
-        <div className="min-h-0 flex-1 overflow-y-auto">
-          <div className="mx-auto w-full max-w-[640px] px-5 pb-5 pt-5">
-            <AnswerColumn
-              controller={controller}
-              request={request}
-              narrow={narrow}
-            />
-          </div>
-        </div>
-        <div className="shrink-0 border-t border-border-hairline">
-          <div
-            className={cn(
-              "mx-auto w-full max-w-[640px]",
-              isCompactViewport
-                ? "px-5 pt-2 pb-[max(0.5rem,var(--omnyo-effective-safe-bottom,var(--omnyo-safe-area-bottom,env(safe-area-inset-bottom))))]"
-                : "px-5 py-2",
-            )}
-          >
-            {actions}
-          </div>
-        </div>
-      </QuestionFormFrame>
-    );
-
-  const hasContext = hasDecisionContext(
-    controller.currentQuestion,
-    context.background,
-  );
-
   return (
     <QuestionFormFrame
       controller={controller}
-      className={cn("flex min-h-0 flex-col", embedded ? "min-w-0" : "flex-1")}
+      className={embedded ? "min-w-0" : "min-w-0 flex-1"}
     >
-      <div
-        className={cn(
-          "min-h-0",
-          embedded ? "pb-2" : "flex-1 overflow-y-auto px-4 pb-4 pt-3",
-        )}
-      >
-        {hasContext ? (
-          <DecisionContextPane
-            controller={controller}
-            threadId={threadId}
-            providerName={providerName}
-            source={context}
-            layout="stacked"
-          />
-        ) : null}
-        <AnswerColumn
-          controller={controller}
-          request={request}
-          narrow={narrow}
-        />
-      </div>
-      <div
-        className={cn(
-          "shrink-0 border-t border-border-hairline bg-background",
-          embedded
-            ? "sticky bottom-0 py-2"
-            : isCompactViewport
-              ? "px-4 pt-2 pb-[max(0.5rem,var(--omnyo-effective-safe-bottom,var(--omnyo-safe-area-bottom,env(safe-area-inset-bottom))))]"
-              : "px-4 py-2",
-        )}
-      >
-        {actions}
-      </div>
+      {embedded ? (
+        <>
+          <div className="min-h-0 pb-2">
+            {brief}
+            <div className="mb-3">{heading}</div>
+            {controls}
+          </div>
+          <div className="sticky bottom-0 shrink-0 border-t border-border-hairline bg-background py-2">
+            {actions}
+          </div>
+        </>
+      ) : (
+        <DecisionFlow
+          key={question.id}
+          heading={heading}
+          context={brief}
+          footer={actions}
+        >
+          {controls}
+        </DecisionFlow>
+      )}
     </QuestionFormFrame>
   );
 }
@@ -1551,7 +1539,6 @@ export function DecisionDrawerBody({
       threadId={threadId}
       providerName={providerName}
       context={context}
-      layout="stacked"
       narrow
       status={pendingStatus(pendingAction)}
       embedded

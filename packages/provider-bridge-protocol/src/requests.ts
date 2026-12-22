@@ -145,9 +145,27 @@ export const skillsConfigureParamsSchema = z
   })
   .passthrough();
 
+const durationMs = z.number().nonnegative();
+
+export const providerStartupMsSchema = z.object({
+  prepareSession: durationMs,
+  spawn: durationMs,
+  initialize: durationMs,
+  skillRoots: durationMs.optional(),
+  sandbox: durationMs,
+  prepareThread: durationMs,
+  threadRequest: durationMs,
+
+  threadStartedAfterRequest: durationMs.optional(),
+  finalize: durationMs,
+});
+
+export type ProviderStartupMs = z.infer<typeof providerStartupMsSchema>;
+
 export const threadIdentityResultSchema = z
   .object({
     providerThreadId: z.string().min(1),
     sessionRestorable: z.boolean().optional(),
+    providerStartupMs: providerStartupMsSchema.optional().catch(undefined),
   })
   .passthrough();

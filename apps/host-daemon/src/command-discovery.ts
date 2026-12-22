@@ -3,6 +3,10 @@ import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import matter from "gray-matter";
+import {
+  isBlockedSkillDirectory,
+  skillPolicyPaths,
+} from "@omnyo/config/skill-storage-paths";
 import { ExpectedCommandDispatchError } from "./command-errors.js";
 import type {
   DiscoveredSkill,
@@ -87,6 +91,7 @@ interface WalkMarkdownTreeArgs {
   observePath?: (filePath: string) => Promise<void>;
   budget: ScanBudget;
   currentPath: string;
+  logicalPath: string;
   depth: number;
   matchedFiles: string[];
   matches: (entry: Dirent) => boolean;
@@ -246,6 +251,36 @@ function canFollowSkillSymlink(root: CommandScanRoot): boolean {
   return root.origin === "user" && root.source === "skill";
 }
 
+export async function isBlockedHostSkill(
+  filePath: string,
+  observe?: (filePath: string) => Promise<void>,
+  resolvedFilePath?: string,
+): Promise<boolean> {
+  const directory = path.dirname(filePath);
+
+  const physicalFile =
+    resolvedFilePath ?? (await fs.realpath(filePath).catch(() => null));
+
+  if (physicalFile === null) return true;
+  const candidates = new Set([directory, path.dirname(physicalFile)]);
+
+  if (physicalFile !== filePath && resolvedFilePath === undefined) {
+    const physicalDirectory = await fs.realpath(directory).catch(() => null);
+
+    if (physicalDirectory === null) return true;
+    candidates.add(physicalDirectory);
+  }
+
+  const directories = [...candidates];
+
+  if (observe) {
+    const targets = new Set(directories.flatMap(skillPolicyPaths));
+    await Promise.all([...targets].map((target) => observe(target)));
+  }
+
+  return directories.some(isBlockedSkillDirectory);
+}
+
 async function isSkillDirectory(
   args: SkillDirectoryCheckArgs,
 ): Promise<boolean> {
@@ -270,23 +305,24 @@ async function statSkillFile(
   filePath: string,
   root: CommandScanRoot,
 ): Promise<{ linked: boolean; stat: Stats } | null> {
+  let linked = false;
+  let stat: Stats;
+
   try {
-    const stat = await fs.lstat(filePath);
+    stat = await fs.lstat(filePath);
 
-    if (stat.isFile()) {
-      return { linked: false, stat };
+    if (stat.isSymbolicLink() && canFollowSkillSymlink(root)) {
+      linked = true;
+      stat = await fs.stat(filePath);
     }
-
-    if (!stat.isSymbolicLink() || !canFollowSkillSymlink(root)) {
-      return null;
-    }
-
-    const targetStat = await fs.stat(filePath);
-
-    return targetStat.isFile() ? { linked: true, stat: targetStat } : null;
   } catch {
     return null;
   }
+
+  if (!stat.isFile() || (await isBlockedHostSkill(filePath, root.observePath)))
+    return null;
+
+  return { linked, stat };
 }
 
 async function resolveSkillExtras(args: {
@@ -510,6 +546,18 @@ async function walkMarkdownTree(args: WalkMarkdownTreeArgs): Promise<void> {
     return;
   }
 
+  if (
+    entries.some((entry) => entry.isFile() && entry.name === SKILL_FILE_NAME) &&
+    (await isBlockedHostSkill(
+      path.join(args.logicalPath, SKILL_FILE_NAME),
+      args.observePath,
+      args.currentPath === args.logicalPath
+        ? undefined
+        : path.join(args.currentPath, SKILL_FILE_NAME),
+    ))
+  )
+    return;
+
   for (const entry of entries) {
     if (entry.isSymbolicLink()) {
       continue;
@@ -522,6 +570,7 @@ async function walkMarkdownTree(args: WalkMarkdownTreeArgs): Promise<void> {
         observePath: args.observePath,
         budget: args.budget,
         currentPath: entryPath,
+        logicalPath: path.join(args.logicalPath, entry.name),
         depth: args.depth + 1,
         matchedFiles: args.matchedFiles,
         matches: args.matches,
@@ -573,6 +622,7 @@ async function scanRecursiveSkillRootFiles(
     observePath: root.observePath,
     budget,
     currentPath: rootPath,
+    logicalPath: root.rootPath,
     depth: 0,
     matchedFiles,
     matches: (entry) => entry.name === SKILL_FILE_NAME,
@@ -711,6 +761,7 @@ async function scanCommandRoot(
     observePath: args.root.observePath,
     budget: args.budget,
     currentPath: args.root.rootPath,
+    logicalPath: args.root.rootPath,
     depth: 0,
     matchedFiles,
     matches: (entry) => entry.name.endsWith(MARKDOWN_FILE_EXTENSION),
@@ -742,6 +793,12 @@ async function scanCommandFileRoot(
   } catch {
     return [];
   }
+
+  if (
+    path.basename(args.root.filePath) === SKILL_FILE_NAME &&
+    (await isBlockedHostSkill(args.root.filePath, args.root.observePath))
+  )
+    return [];
 
   const name = path.basename(args.root.filePath, MARKDOWN_FILE_EXTENSION);
 

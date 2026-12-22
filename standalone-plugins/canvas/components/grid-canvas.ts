@@ -31,6 +31,11 @@ export class GridCanvasRenderer {
   private lastWidth = 0;
   private lastHeight = 0;
   private lastDpr = 0;
+  private hasDrawn = false;
+  private lastDrawX = Number.NaN;
+  private lastDrawY = Number.NaN;
+  private lastDrawZoom = Number.NaN;
+  private lastDrawThemeKey = "";
 
   attach(canvas: HTMLCanvasElement | null): void {
     if (this.canvas === canvas) return;
@@ -40,10 +45,17 @@ export class GridCanvasRenderer {
     this.lastWidth = 0;
     this.lastHeight = 0;
     this.lastDpr = 0;
+    this.hasDrawn = false;
+    this.lastDrawX = Number.NaN;
+    this.lastDrawY = Number.NaN;
+    this.lastDrawZoom = Number.NaN;
+    this.lastDrawThemeKey = "";
   }
 
   invalidateTheme(): void {
     this.cachedThemeKey = "";
+    this.lastDrawThemeKey = "";
+    this.hasDrawn = false;
     this.tiles = [];
   }
 
@@ -130,6 +142,23 @@ export class GridCanvasRenderer {
     const dpr = Math.min(2.5, Math.max(1, rawDpr));
     const pixelWidth = Math.max(1, Math.round(size.width * dpr));
     const pixelHeight = Math.max(1, Math.round(size.height * dpr));
+    const themeKey = readRootThemeKey();
+
+    if (
+      this.hasDrawn &&
+      pixelWidth === this.lastWidth &&
+      pixelHeight === this.lastHeight &&
+      dpr === this.lastDpr &&
+      canvas.width === pixelWidth &&
+      canvas.height === pixelHeight &&
+      viewport.x === this.lastDrawX &&
+      viewport.y === this.lastDrawY &&
+      viewport.zoom === this.lastDrawZoom &&
+      themeKey === this.lastDrawThemeKey &&
+      this.cachedThemeKey !== ""
+    ) {
+      return;
+    }
 
     if (pixelWidth !== this.lastWidth || pixelHeight !== this.lastHeight || dpr !== this.lastDpr) {
       canvas.width = pixelWidth;
@@ -174,5 +203,11 @@ export class GridCanvasRenderer {
         ctx.restore();
       }
     }
+
+    this.hasDrawn = true;
+    this.lastDrawX = viewport.x;
+    this.lastDrawY = viewport.y;
+    this.lastDrawZoom = viewport.zoom;
+    this.lastDrawThemeKey = themeKey;
   }
 }

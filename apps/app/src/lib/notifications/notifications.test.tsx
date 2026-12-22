@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, render, screen } from "@testing-library/react";
 import { AppToastContent, appToast } from "@/components/ui/app-toast";
 import { createRecordingToast } from "./plugin-toast-recording";
 import {
@@ -102,52 +102,24 @@ it("consumes only the latest request for Recent and keeps its history", () => {
   ]);
 });
 
-describe("truncated toast descriptions", () => {
-  function renderToast() {
-    render(
-      <AppToastContent
-        title="Installing the plugin failed"
-        description="a very long esbuild error"
-        tone="error"
-        notificationId="notification-7"
-      />,
-    );
-  }
-
-  function mockWidths(scrollWidth: number, clientWidth: number) {
-    vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockImplementation(
-      function (this: HTMLElement) {
-        return this.dataset.testid === "app-toast-description"
-          ? scrollWidth
-          : clientWidth;
-      },
-    );
-    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(
-      clientWidth,
-    );
-  }
-
-  it("offers Show more only when the description does not fit", () => {
-    mockWidths(300, 300);
-    renderToast();
-    expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
-
-    cleanup();
-    mockWidths(600, 300);
-    renderToast();
-    expect(screen.queryByRole("button", { name: "Show more" })).not.toBeNull();
-  });
-
-  it("offers full details when wrapped text exceeds the visible height", () => {
-    mockWidths(300, 300);
-    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(80);
-    vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockImplementation(
-      function (this: HTMLElement) {
-        return this.dataset.testid === "app-toast-description" ? 160 : 20;
-      },
-    );
-    renderToast();
-    fireEvent.click(screen.getByRole("button", { name: "Show more" }));
-    expect(getNotificationCenterState().focusedId).toBe("notification-7");
-  });
+it("shows a long description inline while keeping actions outside the scrolling text", () => {
+  const description = "A long esbuild error\n".repeat(12);
+  render(
+    <AppToastContent
+      title="Installing the plugin failed"
+      description={description}
+      tone="error"
+      notificationId="notification-7"
+      action={{ label: "Retry", onClick: vi.fn() }}
+    />,
+  );
+  const body = screen.getByTestId("app-toast-description");
+  expect(body.textContent).toBe(description);
+  expect(body.closest("[hidden], .line-clamp-4")).toBeNull();
+  const scroller = body.closest(".overflow-y-auto");
+  expect(scroller).not.toBeNull();
+  expect(
+    scroller?.contains(screen.getByRole("button", { name: "Retry" })),
+  ).toBe(false);
+  expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
 });

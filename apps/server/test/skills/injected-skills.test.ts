@@ -139,6 +139,31 @@ function expectedTreeSource(args: {
 }
 
 describe("injected skill source discovery", () => {
+  it("blocks marked trees after registration and admits an independent local copy", async () => {
+    const dataDir = await makeTempDir();
+    const local = path.join(dataDir, "local");
+
+    const dir = await writeSkill({
+      rootPath: path.join(dataDir, "skills"),
+      name: "review",
+      description: "From registry",
+    });
+
+    await writeSkill({ rootPath: local, name: "review", description: "Local" });
+    const args = { dataDir, additionalSkillsRootPaths: [local] };
+    const { logger } = createCapturingLogger();
+    expect(resolveInjectedSkillSources(logger, args)[0]?.description).toBe(
+      "From registry",
+    );
+    const marker = path.join(dir, ".omnyo-registry-skill.json");
+    await writeFile(marker, "malformed");
+    expect(() => readSkillTreeManifest(dir)).toThrow(/blocked/i);
+    expect(
+      resolveInjectedSkillSources(logger, args).map((s) => s.description),
+    ).toEqual(["Local"]);
+    expect(await readFile(marker, "utf8")).toBe("malformed");
+  });
+
   it("hashes trees deterministically and includes content, paths, and modes", async () => {
     const temp = await makeTempDir();
 

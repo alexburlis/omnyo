@@ -36,22 +36,126 @@ export function observeNativeViewOcclusion(
   let frame: number | undefined;
   let previous: boolean | undefined;
   let overlays = new Set<HTMLElement>();
+  let observedOverlayAttrs = new Set<Element>();
   let dirty = true;
   let hiddenHints = new Set<HTMLElement>();
+
+  const OVERLAY_ATTR_FILTER = [
+    "data-omnyo-native-occlusion",
+    "data-omnyo-retention-hidden",
+    "hidden",
+    "inert",
+    "style",
+    "class",
+    "data-state",
+    "role",
+  ];
+
+  const ANCESTOR_ATTR_FILTER = [
+    "data-omnyo-retention-hidden",
+    "hidden",
+    "inert",
+    "style",
+    "class",
+    "data-state",
+  ];
+
+  const overlayAttrObserver = new MutationObserver((records) => {
+    for (const record of records) {
+      if (record.type === "attributes") {
+        if (record.attributeName === "role") {
+          const parent = record.target.parentNode;
+
+          if (
+            (record.target instanceof HTMLElement &&
+              overlays.has(record.target)) ||
+            (parent instanceof HTMLElement && overlays.has(parent))
+          ) {
+            schedule();
+
+            return;
+          }
+
+          continue;
+        }
+
+        schedule();
+
+        return;
+      }
+
+      if (record.target instanceof HTMLElement && overlays.has(record.target)) {
+        syncOverlayAttrObserver();
+        schedule();
+
+        return;
+      }
+    }
+  });
+
+  function syncOverlayAttrObserver(): void {
+    overlayAttrObserver.disconnect();
+    observedOverlayAttrs = new Set();
+
+    for (const overlay of overlays) {
+      observedOverlayAttrs.add(overlay);
+      overlayAttrObserver.observe(overlay, {
+        attributes: true,
+        childList: true,
+        attributeFilter: OVERLAY_ATTR_FILTER,
+      });
+
+      for (const child of overlay.children) {
+        if (!observedOverlayAttrs.has(child)) {
+          observedOverlayAttrs.add(child);
+          overlayAttrObserver.observe(child, {
+            attributes: true,
+            attributeFilter: ["role"],
+          });
+        }
+      }
+
+      let ancestor = overlay.parentElement;
+
+      while (ancestor !== null && ancestor !== document.documentElement) {
+        if (!observedOverlayAttrs.has(ancestor)) {
+          observedOverlayAttrs.add(ancestor);
+          overlayAttrObserver.observe(ancestor, {
+            attributes: true,
+            attributeFilter: ANCESTOR_ATTR_FILTER,
+          });
+        }
+
+        ancestor = ancestor.parentElement;
+      }
+    }
+  }
 
   function check() {
     frame = undefined;
 
     if (dirty) {
       const current = new Set(document.querySelectorAll<HTMLElement>(selector));
+      let changed = current.size !== overlays.size;
 
-      for (const element of overlays)
-        if (!current.has(element)) resize.unobserve(element);
+      for (const element of overlays) {
+        if (!current.has(element)) {
+          resize.unobserve(element);
+          changed = true;
+        }
+      }
 
-      for (const element of current)
-        if (!overlays.has(element)) resize.observe(element);
+      for (const element of current) {
+        if (!overlays.has(element)) {
+          resize.observe(element);
+          changed = true;
+        }
+      }
+
       overlays = current;
       dirty = false;
+
+      if (changed) syncOverlayAttrObserver();
     }
 
     const rect = bounds();
@@ -129,41 +233,41 @@ export function observeNativeViewOcclusion(
 
   if (content) resize.observe(content);
 
+  function touchesOverlayNode(nodes: NodeList): boolean {
+    for (let index = 0; index < nodes.length; index += 1) {
+      const node = nodes[index];
+
+      if (
+        node instanceof Element &&
+        (node.matches(selector) ||
+          node.querySelector(selector) !== null ||
+          (content != null && node.contains(content)))
+      ) {
+        return true;
+      }
+    }
+
+    return false;
+  }
+
   const mutations = new MutationObserver((records) => {
     for (const record of records) {
       if (record.type === "attributes") {
-        if (
-          record.attributeName === "data-omnyo-portaled-overlay" ||
-          record.attributeName === "aria-modal" ||
-          record.attributeName === "open" ||
-          record.attributeName === "popover"
-        )
-          dirty = true;
-        else if (
-          ![...overlays].some(
-            (overlay) =>
-              record.target.contains(overlay) ||
-              (record.attributeName === "role" &&
-                overlay === record.target.parentNode),
-          )
-        )
-          continue;
-      } else {
-        const touchesOverlay = (node: Node) =>
-          node instanceof Element &&
-          (node.matches(selector) ||
-            node.querySelector(selector) !== null ||
-            (content != null && node.contains(content)));
+        dirty = true;
+        schedule();
 
-        if ([...record.addedNodes, ...record.removedNodes].some(touchesOverlay))
-          dirty = true;
-        else if (
-          !(record.target instanceof HTMLElement && overlays.has(record.target))
-        )
-          continue;
+        return;
       }
 
-      schedule();
+      if (
+        touchesOverlayNode(record.addedNodes) ||
+        touchesOverlayNode(record.removedNodes)
+      ) {
+        dirty = true;
+        schedule();
+
+        return;
+      }
     }
   });
 
@@ -173,41 +277,86 @@ export function observeNativeViewOcclusion(
     attributes: true,
     attributeFilter: [
       "data-omnyo-portaled-overlay",
-      "data-omnyo-native-occlusion",
       "aria-modal",
-      "role",
-      "popover",
       "open",
-      "data-omnyo-retention-hidden",
-      "hidden",
-      "inert",
-      "style",
-      "class",
-      "data-state",
+      "popover",
     ],
   });
 
-  const events = [
-    "scroll",
-    "resize",
-    "toggle",
+  const onFilteredAnimationEvent = (event: Event) => {
+    if (overlays.size === 0 || !(event.target instanceof Node)) return;
+
+    for (const overlay of overlays) {
+      if (event.target.contains(overlay) || overlay.contains(event.target)) {
+        schedule();
+
+        return;
+      }
+    }
+  };
+
+  const onFilteredScrollEvent = (event: Event) => {
+    const target = event.target;
+
+    if (target === document || target === window) {
+      schedule();
+
+      return;
+    }
+
+    if (!(target instanceof Node)) return;
+
+    if (content != null && target.contains(content)) {
+      schedule();
+
+      return;
+    }
+
+    for (const overlay of overlays) {
+      if (target.contains(overlay)) {
+        schedule();
+
+        return;
+      }
+    }
+  };
+
+  const alwaysEvents = ["resize", "toggle", BROWSER_VIEW_BOUNDS_SYNC_EVENT];
+
+  const animationEvents = [
     "transitionrun",
     "transitionend",
     "animationstart",
     "animationend",
-    BROWSER_VIEW_BOUNDS_SYNC_EVENT,
   ];
 
-  for (const type of events) window.addEventListener(type, schedule, true);
+  for (const type of alwaysEvents)
+    window.addEventListener(type, schedule, true);
+
+  for (const type of animationEvents) {
+    window.addEventListener(type, onFilteredAnimationEvent, true);
+  }
+
+  window.addEventListener("scroll", onFilteredScrollEvent, true);
   check();
 
   return () => {
     mutations.disconnect();
+    overlayAttrObserver.disconnect();
+    observedOverlayAttrs.clear();
 
     for (const hint of hiddenHints) markHint(hint, false);
     resize.disconnect();
 
-    for (const type of events) window.removeEventListener(type, schedule, true);
+    for (const type of alwaysEvents) {
+      window.removeEventListener(type, schedule, true);
+    }
+
+    for (const type of animationEvents) {
+      window.removeEventListener(type, onFilteredAnimationEvent, true);
+    }
+
+    window.removeEventListener("scroll", onFilteredScrollEvent, true);
 
     if (frame !== undefined) cancelAnimationFrame(frame);
   };

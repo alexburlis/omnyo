@@ -710,6 +710,12 @@ async function handleRequest(message) {
         await new Promise(() => undefined);
       }
 
+      if (script?.threadStartDelayMs) {
+        await new Promise((done) =>
+          setTimeout(done, script.threadStartDelayMs),
+        );
+      }
+
       threadCounter += 1;
       const threadId = `codex-fx-${processInstanceId}-${threadCounter}`;
       loadedThreads.set(threadId, { parentThreadId: null, status: "idle" });
@@ -1380,6 +1386,35 @@ async function handleRequest(message) {
       });
 
       return;
+    case "thread/goal/get":
+      respond(id, { goal: script?.goal ?? null });
+
+      return;
+    case "thread/goal/set": {
+      if (script?.goalSetError) {
+        respondError(id, -32601, script.goalSetError);
+
+        return;
+      }
+
+      const goal = {
+        objective: "Previous objective",
+        tokenBudget: null,
+        tokensUsed: 0,
+        timeUsedSeconds: 0,
+        ...params,
+      };
+
+      notify("thread/goal/updated", {
+        threadId: params.threadId,
+        turnId: null,
+        goal,
+      });
+      respond(id, { goal });
+
+      return;
+    }
+
     case "thread/goal/clear":
       if (script?.goalClearError) {
         respondError(id, -32600, script.goalClearError);

@@ -3,14 +3,22 @@ import { PHASES, type GlanceCard } from "./feed.ts";
 
 export const CARD_CHANGED_EVENT = "omnyo-glance:changed";
 
+const factSchema = z.object({
+  label: z.string(),
+  value: z.string(),
+  tone: z.enum(["neutral", "positive", "warning", "negative", "info", "muted"]),
+});
+
 export const cardSchema = z.object({
   threadId: z.string(),
   status: z.enum(["working", "needs-you", "blocked", "done"]),
   phase: z.enum(PHASES),
+  goal: z.string().nullable().optional(),
   headline: z.string(),
   sidebarSummary: z.string().nullable(),
   blocker: z.string().nullable(),
   next: z.string().nullable(),
+  facts: z.array(factSchema).optional(),
   stale: z.boolean(),
   unseen: z.boolean(),
   updatedAt: z.number(),

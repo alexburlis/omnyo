@@ -17,7 +17,7 @@ const GENERIC_SPEED_DESCRIPTION =
   "Asks the provider for its faster service tier, which usually costs more per request.";
 
 export const MODEL_SPEED_BUTTON_CLASS_NAME = cn(
-  "inline-flex size-8 shrink-0 items-center justify-center rounded-md text-subtle-foreground outline-none hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50",
+  "inline-flex size-8 shrink-0 items-center justify-center rounded-md text-subtle-foreground outline-none hover:bg-state-hover hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50",
   CONTROL_PRESS_TRANSITION,
 );
 

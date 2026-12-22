@@ -47,6 +47,8 @@ import {
 } from "./frame-runtime";
 import type { inlineVisRpcContract } from "./server.js";
 import { useFrameTheme } from "./theme";
+import { InteractiveReply } from "./interactive-reply";
+import { REPLY_LANGUAGE } from "./reply-spec";
 
 type PreviewSource = "workspace" | "thread-storage";
 
@@ -993,5 +995,10 @@ export default definePluginApp((app) => {
     id: "inline-vis",
     languages: ["inline-vis"],
     component: InlineVisFence,
+  });
+  app.slots.experimental_codeFenceRenderer({
+    id: REPLY_LANGUAGE,
+    languages: [REPLY_LANGUAGE],
+    component: InteractiveReply,
   });
 });

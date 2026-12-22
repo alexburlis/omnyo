@@ -747,37 +747,28 @@ Keep app-only.
 ### Toasts
 
 `appToast` in [`app-toast.tsx`](../../apps/app/src/components/ui/app-toast.tsx)
-has `message`, `success`, `warning`, `error`, `loading`, `dismiss` and
-`dismissTransient`. Each show method takes a title and `AppToastOptions`:
-`description`, `action`, `cancel`, `undo`, `persistent`, `badge` (default:
-every tone but `success`), `onCloseClick`, and the Sonner options
-`className`, `classNames`, `dismissible`, `duration`, `id`, `invert`,
-`onAutoClose`, `onDismiss`, `position`, `richColors`, `style`, `unstyled`.
+supports `message`, `success`, `warning`, `error`, `loading` and `dismiss`.
+Each show method takes a title and optional `AppToastOptions`.
 
 | | Value |
 | --- | --- |
-| Return | Each show method returns the toast id (`id`, or `app-toast-<n>`) for `dismiss(id)`; `dismiss()` with no id clears all, `dismissTransient()` clears all but persistent ones |
-| Duration | 4000 ms; `persistent` stays until dismissed; `loading` stays unless you pass `duration` |
-| Surface | `AppToastContent`: 320 px wide (`--width`), at most `100vw − 32px`, `rounded-2xl`, `bg-(--material-raised)` with its backdrop filter, `shadow-(--material-shadow-float)`; padding 10 px top, bottom and right, 12 px left |
+| Return | Use the returned ID with `dismiss(id)`. Calling `dismiss()` clears all toasts. |
+| Duration | 4000 ms by default. Persistent toasts stay until dismissed. Loading toasts stay until dismissed or replaced unless given a duration. |
+| Surface | `GlassToast` has a 16 px radius and a 320 px default width. On narrow screens the width accounts for 16 px margins and safe areas. |
 | Tone icon (16 px) | success `CircleCheck` `text-success-foreground`; warning `AlertTriangle` `text-warning-text`; error `AlertCircle` `text-destructive-text`; loading `Loading`, spinning, muted; message `Info`, muted |
-| Text | Title `text-sm font-medium leading-5`; description `text-xs leading-5 text-muted-foreground`. Both clamp at four lines and offer "Show more", which opens the notification centre. |
+| Text | Titles and descriptions wrap. Long messages scroll inside the card while actions stay visible. |
 | Actions | `Button size="xs"` in a wrapping row 6 px apart: `action` soft; Undo soft, or ghost beside an action; `cancel` ghost `text-muted-foreground`. `action` and `cancel` close the toast unless it is `persistent`, and `action` also keeps it open when its handler calls `preventDefault()`. Undo always closes it and removes the notification. |
-| Dismiss | 20 px ghost icon button, 14 px X, `aria-label="Dismiss notification"`; absent when `dismissible: false`. On a `persistent` toast, or with `onCloseClick`, it also removes the persistent notification. |
-| Record | Every tone but `loading` is recorded in the notification store; a `badge` entry counts toward the unseen-notifications count. Undo, and a persistent toast's `action` and `cancel`, are recorded as the entry's actions. |
+| Dismiss | 28 px ghost icon button, 14 px X, `aria-label="Dismiss notification"`; absent when `dismissible: false`. On a `persistent` toast, or with `onCloseClick`, it also removes the persistent notification. |
+| Record | The notification store keeps all tones except `loading`. It retains Undo and the actions of persistent toasts. |
 
-[`AppToasterView`](../../apps/app/src/components/AppToasterView.tsx) places
-toasts bottom right on desktop, 16 px from the edges, and top centre on a
-compact viewport, 16 px below the chrome row; 6 px apart, 320 px `--width`, at
-`APP_OVERLAY_LAYER.toast`, swipeable up, left or right. Each offset adds the
-safe-area inset. `app-toast-runtime.ts` queues calls until that toaster
-mounts. Keep app-only.
+[`AppToasterView`](../../apps/app/src/components/AppToasterView.tsx) shows up to
+three open toasts at the top right on desktop and two at the top centre on
+compact screens. The stack sits below the toolbar and any overlapping chat
+alert, with 6 px between toasts. Swipe up, left or right to dismiss.
 
-Plugins do not get `AppToastContent`. They call `toast` from `sonner`; the
-host swaps in a recording `toast` ([`plugin-frontend.ts:316`](../../apps/app/src/lib/plugin-frontend.ts)),
-so plugin toasts reach the notification centre but render as Sonner's own
-toast, restyled in [`app.css:1853`](../../apps/app/src/app.css): 12 px radius
-(`--radius-xl`), `--popover` fill, `--material-shadow-float`. See
-[Open questions](#open-questions).
+Plugin toasts use Sonner and the host's [glass styles](../../apps/app/src/components/ui/glass-toast.css).
+The [recording wrapper](../../apps/app/src/lib/notifications/plugin-toast-recording.ts)
+keeps them in the notification centre.
 
 ### Layers
 
@@ -840,12 +831,6 @@ stories.
   moves to the shared module takes its 1500 ms and its status line, as
   [Copy buttons](migration/copy-buttons.md) says; leave `useClipboardCopy` and
   the app's `CopyButton` at 2000 ms until `CopyIconButton` replaces them.
-- **Plugin toasts and app toasts look different.** App toasts are 16 px
-  (`rounded-2xl`) on `--material-raised`, with tone icons and Undo
-  (`app-toast.tsx:281`); plugin toasts are Sonner's own toast at 12 px
-  (`--radius-xl`) on `--popover` (`app.css:1853`). **Until decided:** plugins
-  keep calling `toast` from `sonner` and the app keeps `appToast`; restyle
-  neither.
 - **Owner:** Where does a tab's close button go? `TabPill` puts it before the
   label, over the leading visual (`tab-pill.tsx:209`); the pane tab puts it
   after (`PaneTabStrip.tsx:575`). **Until decided:** do not build the shared

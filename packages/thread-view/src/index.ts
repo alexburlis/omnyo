@@ -104,6 +104,7 @@ export type { AcceptedClientRequestContext } from "./accepted-client-request-con
 export {
   buildTimelineViewRows,
   createTimelineViewRowsCache,
+  foldLiveTimelineActivity,
 } from "./timeline-view.js";
 
 export { APP_UPDATE_INTERRUPTION_TITLE } from "./parse-operation-message.js";

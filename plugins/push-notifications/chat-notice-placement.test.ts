@@ -8,7 +8,7 @@ function column(left: number) {
 }
 
 describe("placeChatNotices", () => {
-  it("docks two persistent cards beside the sidebar when the gap left of the column fits a card", () => {
+  it("docks a persistent card beside the sidebar when the gap left of the column fits a card", () => {
     expect(
       placeChatNotices({
         shell,
@@ -17,7 +17,7 @@ describe("placeChatNotices", () => {
         cardWidth: 312,
         compact: false,
       }),
-    ).toEqual({ mode: "docked", left: 280, top: 60, width: 312, visible: 2 });
+    ).toEqual({ mode: "docked", left: 280, top: 60, width: 312 });
   });
 
   it("needs the card width plus a 20 px gutter on each side to dock", () => {
@@ -43,7 +43,7 @@ describe("placeChatNotices", () => {
         cardWidth: 312,
         compact: false,
       }),
-    ).toEqual({ mode: "overlay", left: 276, top: 60, width: 312, visible: 1 });
+    ).toEqual({ mode: "overlay", left: 276, top: 60, width: 312 });
   });
 
   it("overlays one card below the top of the content shell when no column is on screen", () => {
@@ -55,7 +55,7 @@ describe("placeChatNotices", () => {
         cardWidth: 312,
         compact: false,
       }),
-    ).toEqual({ mode: "overlay", left: 276, top: 12, width: 312, visible: 1 });
+    ).toEqual({ mode: "overlay", left: 276, top: 12, width: 312 });
   });
 
   it("centres one overlay card on compact screens even when the column leaves room", () => {
@@ -67,7 +67,7 @@ describe("placeChatNotices", () => {
         cardWidth: 312,
         compact: true,
       }),
-    ).toEqual({ mode: "overlay", left: 39, top: 68, width: 312, visible: 1 });
+    ).toEqual({ mode: "overlay", left: 39, top: 68, width: 312 });
   });
 
   it("narrows a compact card to the screen less its insets", () => {
@@ -79,6 +79,6 @@ describe("placeChatNotices", () => {
         cardWidth: 312,
         compact: true,
       }),
-    ).toEqual({ mode: "overlay", left: 12, top: 68, width: 276, visible: 1 });
+    ).toEqual({ mode: "overlay", left: 12, top: 68, width: 276 });
   });
 });

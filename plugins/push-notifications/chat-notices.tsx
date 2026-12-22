@@ -7,6 +7,9 @@ import {
   type FocusEvent,
   type ReactNode,
 } from "react";
+import { QuestionForm } from "@/components/ui/question-form";
+import type { QuestionAnswer } from "@/components/ui/question-form-state";
+import { GlassToast } from "@/components/ui/glass-toast";
 import { Icon, type IconName } from "@/components/ui/icon";
 import {
   CONTROL_HOVER_TRANSITION,
@@ -14,7 +17,6 @@ import {
   CONTROL_PRESS_TRANSITION,
 } from "@/components/ui/motion";
 import {
-  experimental_ThreadAttention as ThreadAttention,
   experimental_useSidebarThreads,
   ThreadTitle,
   experimental_useAppNavigate,
@@ -41,12 +43,12 @@ import {
   type Countdown,
   type LiveChatNotice,
   type NativeQuestion,
-  type NativeQuestionOption,
   type ShownChatNotice,
   type ShownChatNoticePhase,
 } from "./chat-notice-model.js";
 import { openNativeQuestion } from "./native-question.js";
 import {
+  CHAT_NOTICE_GAP,
   placeChatNotices,
   type ChatNoticeLayout,
   type ChatNoticePlacement,
@@ -74,7 +76,11 @@ const DRAW_WAIT_MS = 1_500;
 
 const CARD_WIDTH = 312;
 
-const BOTTOM_INSET = 12;
+const CHROME_INSET = `calc(env(safe-area-inset-top) + var(--omnyo-app-chrome-row-height, 3rem) + ${CHAT_NOTICE_GAP}px)`;
+
+const TOAST_WIDTH_WITH_INSET = 320 + 16;
+
+const TOAST_CLEARANCE = "--omnyo-chat-notice-bottom";
 
 const COMPACT_MAX_WIDTH = 767;
 
@@ -87,46 +93,36 @@ const INITIAL_PLACEMENT: ChatNoticePlacement = {
   left: 0,
   top: 0,
   width: CARD_WIDTH,
-  visible: 1,
 };
 
 const TONES = {
   "needs-you": {
     label: "Needs you",
-    tile: "bg-attention/17 text-attention-text",
-    ring: "stroke-attention",
-    glow: "bg-[radial-gradient(130%_70%_at_0%_0%,color-mix(in_oklab,var(--attention)_15%,transparent),transparent_62%)]",
-    edge: "bg-[linear-gradient(90deg,transparent,color-mix(in_oklab,var(--attention)_70%,transparent)_30%,transparent)]",
+    tile: "bg-attention/12 text-attention-text",
     icon: "CircleQuestion",
   },
   failed: {
     label: "Failed",
-    tile: "bg-destructive/17 text-destructive-text",
-    ring: "stroke-destructive",
-    glow: "bg-[radial-gradient(130%_70%_at_0%_0%,color-mix(in_oklab,var(--destructive)_15%,transparent),transparent_62%)]",
-    edge: "bg-[linear-gradient(90deg,transparent,color-mix(in_oklab,var(--destructive)_70%,transparent)_30%,transparent)]",
+    tile: "bg-destructive/12 text-destructive-text",
     icon: "AlertCircle",
   },
 } satisfies Record<
   ChatNoticeTone,
-  {
-    label: string;
-    tile: string;
-    ring: string;
-    glow: string;
-    edge: string;
-    icon: IconName;
-  }
+  { label: string; tile: string; icon: IconName }
 >;
 
+const ENTER =
+  "motion-safe:animate-in fade-in duration-(--motion-duration-base) ease-(--motion-ease-out)";
+
 const MOTION = {
-  card: "animate-in fade-in slide-in-from-left-6 zoom-in-97 duration-(--motion-duration-slow) ease-(--motion-ease-smooth)",
-  sending:
-    "animate-in fade-in slide-in-from-left-6 zoom-in-97 duration-(--motion-duration-slow) ease-(--motion-ease-smooth)",
-  sent: "animate-out fade-out slide-out-to-top-2 zoom-out-97 [--tw-animation-delay:var(--chat-notice-sent-dwell)] duration-(--motion-duration-base) ease-(--motion-ease-in) fill-mode-forwards",
+  card: ENTER,
+  sending: ENTER,
+  sent: "animate-out fade-out [--tw-animation-delay:var(--chat-notice-sent-dwell)] duration-(--motion-duration-base) ease-(--motion-ease-in) fill-mode-forwards",
   leaving:
-    "pointer-events-none animate-out fade-out slide-out-to-left-6 zoom-out-97 duration-(--motion-duration-base) ease-(--motion-ease-in) fill-mode-forwards",
+    "pointer-events-none animate-out fade-out duration-(--motion-duration-base) ease-(--motion-ease-in) fill-mode-forwards",
 } satisfies Record<ShownChatNoticePhase["kind"], string>;
+
+const HEADER_CONTROL = `pointer-events-auto relative grid size-7 shrink-0 place-items-center rounded-full text-muted-foreground ${CONTROL_HOVER_TRANSITION} hover:bg-foreground/8 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring`;
 
 const NOTICE_STYLE = {
   "--chat-notice-sent-dwell": `${SENT_DWELL_MS}ms`,
@@ -144,8 +140,6 @@ const COMPACT_CHOICE_LAYOUT = "justify-center px-[11px] py-1.5 text-center";
 
 const STACKED_CHOICE_LAYOUT =
   "w-full shrink-0 justify-start px-3 py-2 text-left";
-
-const CHOICE = `${CHOICE_BASE} ${CHOICE_TONE} ${COMPACT_CHOICE_LAYOUT}`;
 
 const PRIMARY_CHOICE = `${CHOICE_BASE} ${PRIMARY_CHOICE_TONE} ${COMPACT_CHOICE_LAYOUT}`;
 
@@ -171,6 +165,39 @@ export function ChatNotices({
   const shown = shownChatNotices(stack);
   const placement = useChatNoticePlacement(shown.length > 0, openThreadId);
   const now = useClock(shown.length > 0);
+  const region = useRef<HTMLElement>(null);
+
+  useLayoutEffect(() => {
+    const node = region.current;
+
+    if (!node) return;
+    const root = node.ownerDocument.documentElement.style;
+
+    const measure = () => {
+      const { bottom, height, right } = node.getBoundingClientRect();
+
+      if (
+        height > 0 &&
+        (window.innerWidth <= COMPACT_MAX_WIDTH ||
+          window.innerWidth - right < TOAST_WIDTH_WITH_INSET + CHAT_NOTICE_GAP)
+      ) {
+        root.setProperty(TOAST_CLEARANCE, `${bottom + CHAT_NOTICE_GAP}px`);
+      } else {
+        root.removeProperty(TOAST_CLEARANCE);
+      }
+    };
+
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    window.addEventListener("resize", measure);
+    measure();
+
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", measure);
+      root.removeProperty(TOAST_CLEARANCE);
+    };
+  }, [placement, shown.length]);
 
   const live =
     sidebar.status === "ready"
@@ -188,8 +215,7 @@ export function ChatNotices({
       context: {
         live,
         openThreadId,
-        capacity: placement.visible,
-        countdown: placement.mode === "overlay",
+        mode: placement.mode,
       },
     });
   });
@@ -208,19 +234,24 @@ export function ChatNotices({
   }, [stack, send]);
 
   if (shown.length === 0) return null;
+  const top = `max(${placement.top}px, ${CHROME_INSET})`;
+  const height = `calc(var(--omnyo-shell-height, 100dvh) - ${top} - env(safe-area-inset-bottom) - ${CHAT_NOTICE_GAP}px)`;
   const hidden = hiddenChatNoticeCount(stack);
+  const cycleTarget = shown.find((entry) => entry.phase.kind === "card");
 
   return (
     <section
+      ref={region}
       aria-label="Chat notifications"
       aria-live="polite"
       data-chat-notices={placement.mode}
-      className="pointer-events-none fixed z-30 flex flex-col gap-2.5"
+      className="pointer-events-none fixed z-30 flex flex-col gap-2"
       style={{
         left: placement.left,
-        top: placement.top,
+        top,
         width: placement.width,
-        maxHeight: `calc(100dvh - ${Math.max(0, placement.top) + BOTTOM_INSET}px)`,
+        maxHeight:
+          placement.mode === "docked" ? height : `min(50dvh, ${height})`,
       }}
     >
       {shown.map((entry) => {
@@ -237,20 +268,12 @@ export function ChatNotices({
               sidebar.projects.find(({ id }) => id === thread?.projectId)
                 ?.name ?? null
             }
+            hidden={entry === cycleTarget ? hidden : 0}
             now={now}
             send={send}
           />
         );
       })}
-      {hidden > 0 && shown.every(isDrawnChatNotice) ? (
-        <button
-          type="button"
-          onClick={() => send({ type: "cycle" })}
-          className={`pointer-events-auto shrink-0 animate-in self-start rounded-full border border-foreground/10 bg-popover/92 px-2.5 py-1 text-xs font-semibold text-popover-foreground shadow-[0_6px_16px_-8px_var(--shadow-color)] backdrop-blur-[18px] fade-in-0 ${CONTROL_HOVER_TRANSITION} hover:bg-popover`}
-        >
-          +{hidden} more waiting
-        </button>
-      ) : null}
     </section>
   );
 }
@@ -259,12 +282,14 @@ function ChatNoticeCard({
   entry,
   thread,
   projectName,
+  hidden,
   now,
   send,
 }: {
   entry: ShownChatNotice;
   thread: PluginSidebarThread | null;
   projectName: string | null;
+  hidden: number;
   now: number;
   send: Send;
 }) {
@@ -330,7 +355,8 @@ function ChatNoticeCard({
   };
 
   return (
-    <article
+    <GlassToast
+      as="article"
       aria-label={thread?.displayTitle ?? notice.title}
       onPointerEnter={() => hold("pointer", true)}
       onPointerLeave={() => hold("pointer", false)}
@@ -338,17 +364,10 @@ function ChatNoticeCard({
       onBlur={(event) => {
         if (!keepsFocus(event)) hold("focus", false);
       }}
+      inert={phase.kind === "leaving"}
       style={NOTICE_STYLE}
-      className={`group/notice pointer-events-auto relative flex min-h-0 flex-col overflow-hidden rounded-2xl border border-foreground/10 bg-popover/92 px-3 pb-2.5 pt-3 text-popover-foreground shadow-[0_14px_34px_-10px_var(--shadow-color),0_3px_8px_-2px_var(--shadow-color)] backdrop-blur-[18px] backdrop-saturate-[1.4] ${MOTION[phase.kind]}`}
+      className={`${phase.kind === "leaving" ? "" : "pointer-events-auto"} flex min-h-0 flex-col px-3 py-2.5 ${MOTION[phase.kind]}`}
     >
-      <span
-        aria-hidden
-        className={`pointer-events-none absolute inset-0 ${tone.glow}`}
-      />
-      <span
-        aria-hidden
-        className={`pointer-events-none absolute inset-x-3.5 top-0 h-px ${tone.edge}`}
-      />
       <button
         type="button"
         aria-label={`Open chat: ${thread?.displayTitle ?? notice.title}`}
@@ -356,12 +375,12 @@ function ChatNoticeCard({
         onClick={open}
         className={`absolute inset-0 cursor-pointer rounded-[inherit] ${CONTROL_HOVER_TRANSITION} hover:bg-foreground/3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring`}
       />
-      <div className="pointer-events-none relative flex shrink-0 items-start gap-2.5">
+      <div className="pointer-events-none relative -mr-1 flex shrink-0 items-center gap-2">
         <span
           aria-hidden
-          className={`grid size-[26px] shrink-0 place-items-center rounded-lg ${tone.tile}`}
+          className={`grid size-7 shrink-0 place-items-center rounded-full ${tone.tile}`}
         >
-          <Icon name={tone.icon} className="size-3.5" aria-hidden />
+          <Icon name={tone.icon} className="size-4" aria-hidden />
         </span>
         <div className="min-w-0 flex-1">
           <p className="truncate text-sm font-semibold leading-snug">
@@ -372,25 +391,37 @@ function ChatNoticeCard({
             )}
           </p>
           <p className="truncate text-xs text-muted-foreground">
-            <span className="font-semibold text-foreground">{tone.label}</span>
+            <span className="font-medium">{tone.label}</span>
             {projectName === null ? null : ` · ${projectName}`}
             {` · ${noticeAge(notice.receivedAt, now)}`}
           </p>
         </div>
-        <button
-          type="button"
-          aria-label="Dismiss"
-          disabled={phase.kind === "leaving"}
-          onClick={dismiss}
-          className={`pointer-events-auto relative -mr-1 -mt-0.5 grid size-6 shrink-0 place-items-center rounded-md text-muted-foreground ${CONTROL_HOVER_TRANSITION} hover:bg-foreground/8 hover:text-foreground`}
-        >
-          {countdown === null ? null : (
-            <CountdownRing countdown={countdown} className={tone.ring} />
-          )}
-          <Icon name="X" className="relative size-3" aria-hidden />
-        </button>
+        <div className="flex shrink-0 items-center gap-0.5">
+          {hidden > 0 ? (
+            <button
+              type="button"
+              disabled={phase.kind !== "card"}
+              aria-label={`+${hidden} more waiting`}
+              onClick={() => send({ type: "cycle" })}
+              className={`${HEADER_CONTROL} w-auto min-w-7 bg-foreground/5 px-1.5 text-xs font-medium tabular-nums`}
+            >
+              +{hidden}
+            </button>
+          ) : null}
+          <button
+            type="button"
+            aria-label="Dismiss"
+            onClick={dismiss}
+            className={HEADER_CONTROL}
+          >
+            {countdown === null ? null : (
+              <CountdownRing countdown={countdown} />
+            )}
+            <Icon name="X" className="relative size-3.5" aria-hidden />
+          </button>
+        </div>
       </div>
-      <div className="pointer-events-none relative flex min-h-0 flex-1 flex-col">
+      <div className="relative min-h-0 overflow-y-auto overscroll-contain">
         {phase.tone === "needs-you" ? (
           <NeedsYouBody
             entry={entry}
@@ -405,25 +436,7 @@ function ChatNoticeCard({
           />
         )}
       </div>
-      <div className="relative -mx-3 -mb-2.5 mt-3 grid shrink-0 grid-cols-2 border-t border-foreground/10 transition-opacity [@media(hover:hover)_and_(pointer:fine)]:opacity-0 [@media(hover:hover)_and_(pointer:fine)]:group-hover/notice:opacity-100 [@media(hover:hover)_and_(pointer:fine)]:group-focus-within/notice:opacity-100">
-        <button
-          type="button"
-          disabled={phase.kind === "leaving"}
-          className={`flex h-10 min-w-0 items-center justify-center bg-foreground/5 text-xs font-semibold text-foreground ${CONTROL_HOVER_TRANSITION} hover:bg-foreground/10 focus-visible:bg-foreground/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring`}
-          onClick={open}
-        >
-          Open chat
-        </button>
-        <button
-          type="button"
-          disabled={phase.kind === "leaving"}
-          className={`flex h-10 min-w-0 items-center justify-center border-l border-foreground/10 bg-foreground/2 text-xs font-semibold text-muted-foreground ${CONTROL_HOVER_TRANSITION} hover:bg-foreground/8 hover:text-foreground focus-visible:bg-foreground/8 focus-visible:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring`}
-          onClick={dismiss}
-        >
-          Later
-        </button>
-      </div>
-    </article>
+    </GlassToast>
   );
 }
 
@@ -451,97 +464,127 @@ function QuestionBody({
   send: Send;
 }) {
   const sdk = useSdk();
-  const [expanded, setExpanded] = useState(false);
   const { notice, phase } = entry;
   const options = quickAnswers(question);
   const stacked = options !== null && stackQuickAnswers(options);
   const busy = phase.kind !== "card";
 
-  const answer = (option: NativeQuestionOption) => {
+  const identity = { id: question.id, revision: question.revision };
+
+  const resolve = async (answer: QuestionAnswer | null, detail: string) => {
     send({ type: "send", noticeId: notice.id });
-    sdk.experimental_attention
-      .command({
+
+    try {
+      await sdk.experimental_attention.command({
         threadId: notice.threadId,
-        command: {
-          action: "answer",
-          id: question.id,
-          revision: question.revision,
-          answer: { selected: [option.value] },
-        },
-      })
-      .then(
-        () =>
-          send({
-            type: "sent",
-            noticeId: notice.id,
-            detail: `Sent “${option.label}”`,
-          }),
-        () =>
-          send({
-            type: "fail",
-            noticeId: notice.id,
-            error: "Could not send. Try again.",
-          }),
-      );
+        command:
+          answer === null
+            ? { action: "skip", ...identity }
+            : { action: "answer", ...identity, answer },
+      });
+      send({ type: "sent", noticeId: notice.id, detail });
+    } catch (error) {
+      send({
+        type: "fail",
+        noticeId: notice.id,
+        error: "Could not send. Try again.",
+      });
+
+      if (options === null) throw error;
+    }
   };
+
+  if (options === null) {
+    const {
+      prompt,
+      shortLabel,
+      multiSelect,
+      allowFreeText,
+      additiveNotes,
+      mode,
+      context,
+      options: choices,
+    } = question.question;
+
+    const id = `${question.id}:${question.revision}`;
+
+    return (
+      <NoticeOutcome phase={phase} indent={false}>
+        <div className="@container mt-2.5 px-1 pb-1">
+          <QuestionForm
+            key={id}
+            draftKey={`${notice.threadId}:notice:${id}`}
+            questions={[
+              {
+                id,
+                prompt,
+                shortLabel,
+                multiSelect,
+                allowFreeText,
+                additiveNotes,
+                optional: mode === "optional",
+                context: context ?? undefined,
+                options: choices.map(
+                  ({ value, label, recommended, description, preview }) => ({
+                    value,
+                    label,
+                    recommended,
+                    description: description ?? undefined,
+                    preview: preview ?? undefined,
+                  }),
+                ),
+              },
+            ]}
+            disabled={busy}
+            cancelDisabled={busy}
+            cancelLabel="Skip"
+            onSubmit={(answers) => resolve(answers[id]!, "Sent")}
+            onCancel={() => resolve(null, "Skipped")}
+          />
+        </div>
+      </NoticeOutcome>
+    );
+  }
 
   return (
     <>
-      <p className="relative ml-9 mt-2 shrink-0 line-clamp-3 text-sm leading-normal text-foreground [overflow-wrap:anywhere]">
-        {question.question.prompt}
-      </p>
+      <NoticeText>{question.question.prompt}</NoticeText>
       <NoticeOutcome phase={phase} indent={!stacked}>
-        {options === null ? (
-          <div className="relative ml-9 mt-2.5 flex shrink-0 flex-wrap gap-1.5">
+        <div
+          data-chat-notice-choices={stacked ? "stacked" : "inline"}
+          className={
+            stacked
+              ? "mt-3 flex flex-col gap-2"
+              : "relative ml-9 mt-2.5 flex shrink-0 flex-wrap gap-1.5"
+          }
+        >
+          {options.map((option) => (
             <button
+              key={option.value}
               type="button"
-              aria-expanded={expanded}
               disabled={busy}
-              onClick={() => setExpanded((open) => !open)}
-              className={CHOICE}
+              aria-label={
+                option.recommended ? `${option.label} (Recommended)` : undefined
+              }
+              onClick={() =>
+                void resolve(
+                  { selected: [option.value] },
+                  `Sent “${option.label}”`,
+                )
+              }
+              className={quickAnswerClassName(option.recommended, stacked)}
             >
-              Answer here
+              <span className="min-w-0">
+                {option.label}
+                {option.recommended ? (
+                  <span aria-hidden className="ml-1 text-2xs opacity-70">
+                    ★
+                  </span>
+                ) : null}
+              </span>
             </button>
-          </div>
-        ) : (
-          <div
-            data-chat-notice-choices={stacked ? "stacked" : "inline"}
-            className={
-              stacked
-                ? "pointer-events-auto relative mt-3 flex min-h-0 flex-col gap-2 overflow-y-auto overscroll-contain max-h-[min(22rem,45dvh)]"
-                : "relative ml-9 mt-2.5 flex shrink-0 flex-wrap gap-1.5"
-            }
-          >
-            {options.map((option) => (
-              <button
-                key={option.value}
-                type="button"
-                disabled={busy}
-                aria-label={
-                  option.recommended
-                    ? `${option.label} (Recommended)`
-                    : undefined
-                }
-                onClick={() => answer(option)}
-                className={quickAnswerClassName(option.recommended, stacked)}
-              >
-                <span className="min-w-0">
-                  {option.label}
-                  {option.recommended ? (
-                    <span aria-hidden className="ml-1 text-2xs opacity-70">
-                      ★
-                    </span>
-                  ) : null}
-                </span>
-              </button>
-            ))}
-          </div>
-        )}
-        {expanded && options === null ? (
-          <div className="pointer-events-auto relative mt-2.5 min-h-0 flex-1 max-h-80 overflow-y-auto overscroll-contain">
-            <ThreadAttention threadId={notice.threadId} />
-          </div>
-        ) : null}
+          ))}
+        </div>
       </NoticeOutcome>
     </>
   );
@@ -589,11 +632,7 @@ function FailedBody({
 
   return (
     <>
-      <div className="relative ml-9 mt-2 shrink-0">
-        <p className="line-clamp-4 whitespace-pre-wrap break-words rounded-lg bg-foreground/6 px-2 py-1.5 font-mono text-xs leading-normal text-foreground">
-          {state?.message ?? notice.body}
-        </p>
-      </div>
+      <NoticeText>{state?.message ?? notice.body}</NoticeText>
       <NoticeOutcome phase={phase}>
         {resumable ? (
           <div className="relative ml-9 mt-2.5 flex shrink-0 flex-wrap gap-1.5">
@@ -621,7 +660,7 @@ function FailedBody({
 
 function NoticeText({ children }: { children: ReactNode }) {
   return (
-    <p className="relative ml-9 mt-2 shrink-0 line-clamp-3 text-sm leading-normal text-foreground [overflow-wrap:anywhere]">
+    <p className="relative ml-9 mt-2 whitespace-pre-wrap text-sm leading-normal text-foreground [overflow-wrap:anywhere]">
       {children}
     </p>
   );
@@ -666,13 +705,7 @@ function NoticeOutcome({
   );
 }
 
-function CountdownRing({
-  countdown,
-  className,
-}: {
-  countdown: Countdown;
-  className: string;
-}) {
+function CountdownRing({ countdown }: { countdown: Countdown }) {
   const circle = useRef<SVGCircleElement>(null);
 
   useLayoutEffect(() => {
@@ -697,7 +730,7 @@ function CountdownRing({
       aria-hidden
       data-countdown-ring=""
       viewBox="0 0 24 24"
-      className="pointer-events-none absolute inset-0 size-6 -rotate-90"
+      className="pointer-events-none absolute inset-0.5 size-6 -rotate-90 motion-reduce:hidden"
     >
       <circle
         ref={circle}
@@ -708,7 +741,7 @@ function CountdownRing({
         strokeWidth={1.6}
         strokeLinecap="round"
         strokeDasharray={RING_LENGTH}
-        className={className}
+        className="stroke-muted-foreground/35"
       />
     </svg>
   );
@@ -914,8 +947,7 @@ function samePlacement(
     left.mode === right.mode &&
     left.left === right.left &&
     left.top === right.top &&
-    left.width === right.width &&
-    left.visible === right.visible
+    left.width === right.width
   );
 }
 

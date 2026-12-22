@@ -749,6 +749,8 @@ try {
       tagged: [],
       inboxRequests: [],
       inboxActions: [],
+      readCalls: [],
+      glanceCards: [],
       questions: [],
       answers: [],
       nextInbox: null,
@@ -864,6 +866,11 @@ try {
 
           return { moveId: "fixture-move", entry: null };
         },
+        undo: async ({ moveId }) => {
+          fixture.inboxActions.push({ action: "undo", moveId });
+
+          return { moveId: null, entry: null };
+        },
         snapshot: ({ signal } = {}) =>
           new Promise((resolve, reject) => {
             const request = {
@@ -892,6 +899,14 @@ try {
       },
       threads: {
         update,
+        markRead: async ({ threadId }) => {
+          fixture.readCalls.push({ action: "read", threadId });
+          fixture.patch(threadId, { isUnread: false });
+        },
+        markUnread: async ({ threadId }) => {
+          fixture.readCalls.push({ action: "unread", threadId });
+          fixture.patch(threadId, { isUnread: true });
+        },
         experimental_continue: async () => {},
         experimental_reorderShelved: async (input) => {
           fixture.shelfMoves.push(input);
@@ -918,7 +933,9 @@ try {
             return fixture.usage;
           }
 
-          return pluginId === "glance" ? { cards: [] } : { threadIds: [], revision: 1 };
+          return pluginId === "glance"
+            ? { cards: fixture.glanceCards }
+            : { threadIds: [], revision: 1 };
         },
       },
       subscribe: () => () => {},
@@ -1066,6 +1083,9 @@ try {
         strongest: (values) => values.find((value) => value !== null) ?? null,
       },
       useSdk: () => sdk,
+      experimental_useScope: () => ({
+        projectId: fixture.scope.kind === "project" ? fixture.scope.projectId : null,
+      }),
       experimental_useAppNavigate: () => ({
         toThread: (id) => {
           fixture.active = id;
@@ -1139,11 +1159,15 @@ try {
     let List;
     let TaskFooter;
     let Deck;
+    let InboxNavSidebar;
     plugin.default({
       composer: { customize: () => {} },
       slots: {
-        navPanel: ({ id, component }) => {
-          if (id === "inbox") Deck = component;
+        navPanel: ({ id, component, experimental_sidebar }) => {
+          if (id === "inbox") {
+            Deck = component;
+            InboxNavSidebar = experimental_sidebar;
+          }
         },
         settingsSection: () => {},
         experimental_threadList: ({ component }) => {
@@ -1180,7 +1204,9 @@ try {
     fixture.openDeck = () => {
       fixture.showList = false;
       fixture.showDeck = true;
-      mount.style.width = "320px";
+      fixture.scope = { kind: "inbox" };
+      host.style.width = "880px";
+      mount.style.width = "860px";
       fixture.render();
     };
 
@@ -1197,7 +1223,22 @@ try {
                 taskFooterTarget,
               ),
           fixture.showDeck
-            ? react.createElement(Deck)
+            ? react.createElement(
+                "div",
+                { style: { display: "flex", height: "100%", width: "100%" } },
+                react.createElement(
+                  "aside",
+                  { style: { width: "260px", flexShrink: 0, overflow: "auto" } },
+                  InboxNavSidebar
+                    ? react.createElement(InboxNavSidebar, { subPath: "", onNavigate: () => {} })
+                    : null,
+                ),
+                react.createElement(
+                  "div",
+                  { style: { flex: 1, minWidth: 0, height: "100%" } },
+                  react.createElement(Deck),
+                ),
+              )
             : fixture.showList
               ? react.createElement(List, {
                   activeThreadId: fixture.active,
@@ -1223,6 +1264,7 @@ try {
 
   if (process.argv.includes("--decision-inbox-only")) {
     const deck = page.locator(".ct-decisions");
+    const sidebar = page.locator(".ct-inbox-sidebar");
     const button = (name) => deck.getByRole("button", { name, exact: true });
     const primary = deck.locator(".ct-decision-primary");
 
@@ -1277,6 +1319,7 @@ try {
 
     await page.evaluate(() => globalThis.__rowInteractions.openDeck());
     await deck.waitFor();
+    await sidebar.waitFor();
     await update([topic(["format", "zone"]), resume], [native("format"), native("zone")]);
     await deck.getByText("CSV sample").waitFor();
     await button("CSV").click();
@@ -1286,19 +1329,16 @@ try {
     assert.equal(await deck.evaluate((el) => el.scrollWidth <= el.clientWidth), true);
     await button("View context for Invoice export").click();
     await page.getByText("human timeline").waitFor();
-    await page.getByRole("button", { name: "Back to decision" }).click();
+    await page.getByRole("button", { name: "Back to inbox" }).click();
     assert.equal(await deck.getByPlaceholder("Your answer").inputValue(), "Berlin");
-    await button("Next decision").click();
-    await deck.getByText("Upload", { exact: true }).waitFor();
-    await button("Previous decision").click();
-    assert.equal(await deck.getByPlaceholder("Your answer").inputValue(), "Berlin");
-    await button("Review").click();
+    await sidebar.getByRole("button", { name: /Failed export/ }).click();
+    await deck.getByRole("button", { name: "Retry turn", exact: true }).waitFor();
+    await button("Previous item").click();
+    await deck.getByText("CSV sample").waitFor();
     await update([resume, topic(["zone"])], [native("zone")]);
-    await button("Review").waitFor();
     await deck.getByText(/Only the remaining questions/).waitFor();
     assert.equal(await deck.getByPlaceholder("Your answer").inputValue(), "Berlin");
     assert.equal(await button("CSV").count(), 0);
-    await button("Review").click();
     await page.evaluate(
       (q) => {
         globalThis.__rowInteractions.questions = [q];
@@ -1311,9 +1351,10 @@ try {
       () => document.querySelector(".ct-decisions textarea")?.value === "",
     );
     assert.deepEqual(await sent(), []);
-    checks.push("one action, draft continuity, partial resolution and a revision-only edit");
+    checks.push(
+      "one-step deck, sidebar sync, draft continuity, partial resolution and revision guard",
+    );
     await deck.getByPlaceholder("Your answer").fill("UTC");
-    await button("Review").click();
     await button("Send answer").evaluate((el) => {
       el.click();
       el.click();
@@ -1327,10 +1368,8 @@ try {
       { id: "zone", revision: 2, answer: { selected: [], freeText: "UTC" } },
     ]);
     await update([resume], []);
-    await button("Next decision").click();
-    await button("Review").click();
-    await button("Resume chat").click();
-    await deck.getByText("Resume requested.").waitFor();
+    await button("Retry turn").click();
+    await deck.getByText("Retry requested.").waitFor();
     assert.deepEqual(await page.evaluate(() => globalThis.__rowInteractions.inboxActions), [
       {
         action: "resume",
@@ -1340,21 +1379,97 @@ try {
         displayedReceiptIds: ["r1"],
       },
     ]);
-    checks.push("one answer for the new revision and latched recovery for the failed child");
+    checks.push("one-step answer for new revision and latched recovery for failed child");
+
+    const unreadDone = inboxEntry("callback", {
+      title: "Knock Twice pilot",
+      state: "finished",
+      archiveReady: false,
+      recap: "Mapped reusable tools.",
+      card: card(
+        { kind: "reply", waiterTitles: [] },
+        {
+          causes: [
+            {
+              receiptId: "r-turn",
+              cause: "result",
+              threadId: "callback",
+              fromTitle: null,
+              summary: "Turn finished",
+              at: 1,
+            },
+          ],
+        },
+      ),
+    });
+
+    const readDone = inboxEntry("pinned", {
+      title: "Already read chat",
+      state: "finished",
+      archiveReady: false,
+      recap: "Old finished chat.",
+      card: card({ kind: "ok", thenWaits: null }),
+    });
+
+    await page.evaluate(() => {
+      const fixture = globalThis.__rowInteractions;
+      fixture.patch("callback", { isUnread: true });
+      fixture.patch("pinned", { isUnread: false });
+
+      const cardData = {
+        threadId: "callback",
+        status: "done",
+        phase: "done",
+        headline: "Reuse plan ready for continuity testing.",
+        sidebarSummary: "Reuse plan ready",
+        blocker: null,
+        next: null,
+        facts: [{ label: "Production", value: "Paused", tone: "neutral" }],
+        stale: false,
+        unseen: false,
+        updatedAt: 10,
+      };
+
+      fixture.glanceCards = [cardData];
+      window.dispatchEvent(
+        new CustomEvent("omnyo-glance:changed", {
+          detail: { threadId: "callback", entry: cardData },
+        }),
+      );
+    });
+    await update([unreadDone, readDone], []);
+    await deck.getByText("Reuse plan ready for continuity testing.").waitFor();
+    assert.doesNotMatch(await deck.innerText(), /Turn finished/);
+    assert.doesNotMatch(await sidebar.innerText(), /Already read chat/);
+    await button("Mark read").click();
+    await deck.getByText("Marked read.").waitFor();
+    assert.deepEqual(await page.evaluate(() => globalThis.__rowInteractions.readCalls), [
+      { action: "read", threadId: "callback" },
+    ]);
+    await button("Undo").click();
+    await page.waitForFunction(() => globalThis.__rowInteractions.readCalls.length === 2);
+    assert.deepEqual(await page.evaluate(() => globalThis.__rowInteractions.readCalls[1]), {
+      action: "unread",
+      threadId: "callback",
+    });
+    await button("Snooze").click();
+    await button("Tomorrow 09:00").click();
+    await deck.getByText("Snoozed.").waitFor();
+    checks.push(
+      "strict read exclusion, Glance summary without Turn finished, mark read undo and inline snooze",
+    );
+
     await update([topic(["zone"])], [native("zone", 3)]);
-    await button("Next decision").click();
     const field = deck.getByPlaceholder("Your answer");
     await field.fill("Berlin");
-    await button("Review").click();
     await update([], []);
-    await deck.getByText("This chat left the Inbox.").waitFor();
+    await deck.locator("h2", { hasText: "All caught up" }).waitFor();
     assert.equal(await button("Send answer").count(), 0);
     await update([topic(["zone"])], [native("zone", 4)]);
     await field.waitFor();
     await deck.getByText("This chat is back in your Inbox.").waitFor();
     assert.equal(await field.inputValue(), "");
     await field.fill("Zurich");
-    await button("Review").click();
     await page.evaluate(() => {
       globalThis.__rowInteractions.loseConfirmation = true;
     });
@@ -1374,41 +1489,34 @@ try {
       card: card({ kind: "archive" }),
     });
 
-    const result = inboxEntry("done", { title: "Export report" });
+    const result = inboxEntry("active", {
+      title: "Export report",
+      card: card({ kind: "ok", thenWaits: null }),
+    });
 
+    await page.evaluate(() => {
+      const fixture = globalThis.__rowInteractions;
+      fixture.patch("active", { isUnread: true });
+    });
     await update([archived, result], []);
     await button("Queue").click();
     await deck.getByRole("button", { name: /Completed design/ }).click();
-    await button("Review").click();
-    await button("Archive chat").waitFor();
+    await button("Archive").click();
+    await page.waitForFunction(() =>
+      globalThis.__rowInteractions.inboxActions.some(
+        (action) => action.action === "archive" && action.threadId === "archive",
+      ),
+    );
+    await deck.getByText("Archived.").waitFor();
     await update([result], []);
-    await deck.getByText("This chat left the Inbox.").waitFor();
-    assert.equal(await button("Archive chat").count(), 0);
-    await button("Next decision").click();
-    await button("Review").click();
-    await button("Mark reviewed").click();
-    await deck.getByText("Result reviewed.").waitFor();
-    await update([archived], []);
-    await button("Next decision").click();
-    await button("Review").click();
-    await button("Archive chat").click();
-    await deck.getByText("Chat archived.").waitFor();
-    assert.deepEqual(
-      await page.evaluate(() => globalThis.__rowInteractions.inboxActions.slice(1)),
-      [
-        { action: "ok", threadId: "done", latch: result.latch, displayedReceiptIds: ["r1"] },
-        {
-          action: "archive",
-          threadId: "archive",
-          latch: archived.latch,
-          stopRunning: false,
-          displayedReceiptIds: ["r1"],
-        },
-      ],
+    await button("Archive").click();
+    await page.waitForFunction(() =>
+      globalThis.__rowInteractions.inboxActions.some(
+        (action) => action.action === "archive" && action.threadId === "active",
+      ),
     );
-    checks.push(
-      "context return, queue navigation, withdrawn archive, review and archive confirmations",
-    );
+    await deck.getByText("Archived.").waitFor();
+    checks.push("context return, queue navigation, and direct archive actions");
     await finishRun({ digest: true });
   }
 

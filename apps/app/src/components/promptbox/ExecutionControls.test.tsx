@@ -106,16 +106,15 @@ describe("ExecutionControls", () => {
       "data-model-trigger-single-label",
       "data-promptbox-compact-chip",
       "data-model-picker-reasoning-same",
-      "data-model-picker-chevron",
     ]) {
       expect(
         trigger.classList.contains(
-          `@max-[26rem]/promptbox-shell:[&[data-model-trigger-collapsible]_[${target}]]:hidden`,
+          `@max-[18rem]/promptbox-shell:[&[data-model-trigger-collapsible]_[${target}]]:hidden`,
         ),
       ).toBe(true);
     }
 
-    expect(trigger.querySelector("[data-model-picker-chevron]")).not.toBeNull();
+    expect(trigger.querySelector("[data-model-picker-chevron]")).toBeNull();
   });
 
   it("collapses a single-label model like GPT-5 with an icon only on desktop and never on compact viewports", () => {
@@ -155,11 +154,10 @@ describe("ExecutionControls", () => {
       "data-model-trigger-single-label",
       "data-promptbox-compact-chip",
       "data-model-picker-reasoning-same",
-      "data-model-picker-chevron",
     ]) {
       expect(
         desktopTrigger.classList.contains(
-          `@max-[26rem]/promptbox-shell:[&[data-model-trigger-collapsible]_[${target}]]:hidden`,
+          `@max-[18rem]/promptbox-shell:[&[data-model-trigger-collapsible]_[${target}]]:hidden`,
         ),
       ).toBe(true);
     }
@@ -180,7 +178,7 @@ describe("ExecutionControls", () => {
         ?.textContent,
     ).toBe("GPT-5");
     expect(compactTrigger.className).not.toContain(
-      "@max-[26rem]/promptbox-shell:",
+      "@max-[18rem]/promptbox-shell:",
     );
   });
 

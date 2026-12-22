@@ -41,6 +41,7 @@ interface AppLayoutSidebarProps {
 }
 
 const PLUGIN_PANEL_SPACE_KEYS: Readonly<Record<string, string>> = {
+  "chat-topics/inbox": "inbox",
   "automations/automations": "bots",
   "team-chat/chat": "team",
   "tasks/tasks": "work",

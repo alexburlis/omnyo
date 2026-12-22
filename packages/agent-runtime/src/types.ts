@@ -21,6 +21,7 @@ import type {
   ProviderHealthResult,
   ProviderInstallationRunResult,
   ProviderInstallationStatus,
+  ProviderStartupMs,
   ProviderUsageResult,
   SkillsConfigureRoot,
 } from "@omnyo/provider-bridge-protocol";
@@ -158,6 +159,12 @@ export interface StartThreadArgs extends TurnBridgeTiming {
 
 export interface StartThreadResult {
   providerThreadId: string;
+  startupMs?: {
+    processReady: number;
+    prepareSession: number;
+    threadConstruction: number;
+    provider: ProviderStartupMs;
+  };
 }
 
 interface PrepareThreadRewindArgs {

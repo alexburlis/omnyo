@@ -740,6 +740,7 @@ describe("agent contract", () => {
       "at most one visual per reply",
     );
     expect(INLINE_VIS_AGENT_INSTRUCTIONS).toContain("mermaid");
+    expect(INLINE_VIS_AGENT_INSTRUCTIONS).toContain("omnyo-ui");
     expect(INLINE_VIS_AGENT_INSTRUCTIONS).toContain('source="thread-storage"');
     expect(INLINE_VIS_AGENT_INSTRUCTIONS.length).toBeLessThan(1_400);
   });

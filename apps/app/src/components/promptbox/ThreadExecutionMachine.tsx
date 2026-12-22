@@ -1,3 +1,4 @@
+import { useHostDaemon } from "@/hooks/useHostDaemon";
 import { Button } from "@omnyo/shared-ui/button";
 import { Icon } from "@omnyo/shared-ui/icon";
 import {
@@ -9,6 +10,13 @@ import { useInterfaceOption } from "@/lib/interface-detail";
 import { useHosts, usePrimaryHost } from "@/hooks/queries/host-queries";
 import { COMPOSER_TOOL_BUTTON_CLASS } from "./composer-tool-button";
 
+export function useDefaultMachineId() {
+  const { localHostId } = useHostDaemon();
+  const primary = usePrimaryHost();
+
+  return localHostId ?? primary?.id;
+}
+
 export function ThreadExecutionMachine({
   hostId,
   nonDefaultOnly = false,
@@ -16,13 +24,14 @@ export function ThreadExecutionMachine({
   hostId: string;
   nonDefaultOnly?: boolean;
 }) {
-  const primary = usePrimaryHost();
+  const defaultMachineId = useDefaultMachineId();
   const hideDefaultName = !useInterfaceOption("machineName");
   const hosts = useHosts();
   const host = hosts.data?.find((candidate) => candidate.id === hostId);
   const name = host?.name ?? "Unresolved machine";
 
-  const otherMachine = primary?.id !== hostId || host?.status !== "connected";
+  const otherMachine =
+    defaultMachineId !== hostId || host?.status !== "connected";
 
   if (nonDefaultOnly && !otherMachine) return null;
   const showName = otherMachine || !hideDefaultName;

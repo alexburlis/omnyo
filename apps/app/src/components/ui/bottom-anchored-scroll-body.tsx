@@ -1352,7 +1352,10 @@ export function BottomAnchoredScrollBody({
   return (
     <BottomAnchorActionsContext.Provider value={bottomAnchorActionsValue}>
       <BottomAnchorContext.Provider value={bottomAnchorContextValue}>
-        <div className="grid min-h-0 flex-1 grid-rows-[minmax(auto,1fr)] overflow-hidden">
+        <div
+          data-bottom-anchored-scroll=""
+          className="grid min-h-0 flex-1 grid-rows-[minmax(auto,1fr)] overflow-hidden"
+        >
           <div
             ref={scrollAreaRef}
             data-page-scroll-viewport=""

@@ -328,7 +328,7 @@ export function Overview() {
       </Section>
       <Section
         title="Previews"
-        note="An option can carry a preview, such as a text sketch or a snippet. Compact shows the preview of the chosen option under its card. QuestionOptionCompare lays all previews out side by side, in two columns when it is 520 px wide or more, and its cards can be chosen too. The Decision view puts it in the pane beside the answer. Choose Light or Dark above to give the stage that width."
+        note="An option can carry a preview, such as a text sketch or a snippet. Compact shows the preview of the chosen option under its card. QuestionOptionCompare lays all previews out side by side, in two columns when it is 520 px wide or more, and its cards can be chosen too. In the full-screen Decision view, the previews are the answer choices. Choose Light or Dark above to give the stage that width."
       >
         <Stage className="flex flex-col gap-6">
           <Specimen label="Compact">

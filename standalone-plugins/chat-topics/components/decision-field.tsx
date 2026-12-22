@@ -50,7 +50,7 @@ export function ProposalActions({
 interface DecisionFieldProps {
   item: ThreadQuestion;
   draft: Draft;
-  reviewing: boolean;
+  showShortcuts?: boolean;
   onChange: (draft: Draft) => void;
   onBusyChange: (busy: boolean) => void;
   busy: boolean;
@@ -60,7 +60,7 @@ interface DecisionFieldProps {
 export function DecisionField({
   item,
   draft,
-  reviewing,
+  showShortcuts = false,
   onChange,
   onBusyChange,
   busy,
@@ -77,38 +77,37 @@ export function DecisionField({
     <section className="ct-decision-field">
       {question.mode === "optional" && <small>Optional</small>}
       <h2>{question.prompt}</h2>
-      {!reviewing && question.context && (
+      {question.context && (
         <div className="ct-decision-context">
           <Markdown content={question.context} />
         </div>
       )}
-      {multiSelect && !reviewing && <small>Choose all that apply</small>}
+      {multiSelect && <small>Choose all that apply</small>}
       {options.length > 0 && (
         <div className="ct-decision-choices">
-          {options.map((option) => {
+          {options.map((option, optionIndex) => {
             const chosen = draft.selected.includes(option.value);
-
-            if (reviewing && !chosen) return null;
 
             return (
               <div key={option.value} className="ct-decision-option">
                 {option.preview && <Markdown content={option.preview} />}
-                {reviewing ? (
-                  <strong>{option.label}</strong>
-                ) : (
-                  <button
-                    type="button"
-                    disabled={busy}
-                    aria-pressed={chosen}
-                    onClick={() => onChange(chooseOption(item, draft, option.value))}
-                  >
-                    <span>
-                      {option.label}
-                      {option.recommended && <small>Recommended</small>}
-                    </span>
+                <button
+                  type="button"
+                  disabled={busy}
+                  aria-pressed={chosen}
+                  onClick={() => onChange(chooseOption(item, draft, option.value))}
+                >
+                  <span>
+                    {option.label}
+                    {option.recommended && <small>Recommended</small>}
+                  </span>
+                  <span className="ct-decision-option-tail">
                     {chosen && <Icon name="Check" aria-hidden />}
-                  </button>
-                )}
+                    {showShortcuts && !multiSelect && optionIndex < 9 && (
+                      <kbd className="ct-decision-kbd">{optionIndex + 1}</kbd>
+                    )}
+                  </span>
+                </button>
                 {option.description && <small>{option.description}</small>}
               </div>
             );
@@ -116,9 +115,7 @@ export function DecisionField({
         </div>
       )}
       {canWrite &&
-        (reviewing ? (
-          draft.text.trim() && <p className="ct-decision-text">{draft.text.trim()}</p>
-        ) : AnswerEditor ? (
+        (AnswerEditor ? (
           <>
             <AnswerEditor
               threadId={item.threadId}

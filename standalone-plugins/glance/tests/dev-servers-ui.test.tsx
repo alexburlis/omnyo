@@ -183,6 +183,42 @@ afterEach(() => {
 });
 
 describe("Dev server shelf", () => {
+  it.each([1, 3])(
+    "shows a compact trigger and the full list for %i servers in the phone composer",
+    async (count) => {
+      viewport.resize(true);
+      const active = Array.from({ length: count }, (_, index) => server("app-" + index, "online"));
+      renderSlot(
+        {
+          component: () => (
+            <ComposerDevServers
+              experimental_panel={({ title, trigger, triggerLabel, children }) => (
+                <section aria-label={title}>
+                  <button type="button" aria-label={triggerLabel}>
+                    {trigger}
+                  </button>
+                  {children}
+                </section>
+              )}
+            />
+          ),
+        },
+        {},
+        {
+          rpc: handlers(() => ({ active, recent: null })),
+          composer: { scope: { kind: "thread", threadId: "thread-one" } },
+          realtimeConnectionState: "connecting",
+        },
+      );
+      const trigger = await screen.findByRole("button", { name: /Show dev servers/u });
+      expect(trigger.textContent).toBe(String(count));
+      const list = screen.getByRole("list", { name: "Dev servers" });
+      expect(within(list).getAllByRole("link")).toHaveLength(count);
+      expect(within(list).getAllByRole("button", { name: /Restart/u })).toHaveLength(count);
+      expect(screen.queryByRole("dialog")).toBeNull();
+    },
+  );
+
   it("settles with an empty current bootstrap in the composer", async () => {
     const read = vi.fn(() => empty);
     let commits = 0;

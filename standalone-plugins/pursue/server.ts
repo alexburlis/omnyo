@@ -1,20 +1,6 @@
-// omnyo-plugin-pursue — goals and durable loops for any Omnyo provider.
-//
-// Two behaviours, both owned by Omnyo's server-side Inbox:
-//
-//   Goal — the chat's own producer. After every turn, an independent judge
-//   thread decides whether the objective is met. Omnyo holds that turn's result
-//   for the verdict: UNMET drops it and sends the worker a continuation; MET,
-//   the limit or a stop surfaces one card. The worker never grades itself, so
-//   it cannot declare victory to stop working.
-//
-//   Loop — a check wait on the chat. Omnyo wakes the chat with the loop's prompt;
-//   a turn that runs `omnyo wait rearm` because nothing changed stays silent and
-//   checks again later, and a turn that reports something ends the check, after
-//   which pursue opens the next one. Pursue never re-arms by itself.
-//
-// Both work for every provider (Claude Code, Codex, Pi, ACP) because they
-// operate at the Omnyo layer, not inside a provider session.
+// New chat goals belong to the provider. Only saved plans and previously
+// stored Pursue goals use the Inbox producer and judge lifecycle below.
+// Loops remain Omnyo check waits and survive provider restarts.
 import { defineRpcContract, type PluginApi } from "@omnyo/plugin-sdk";
 import { z } from "zod";
 import { planRpcContract, planRunsChannel } from "./plan-contract.ts";
@@ -661,19 +647,36 @@ function sleep(ms: number, signal?: AbortSignal): Promise<void> {
 }
 
 export default async function plugin(api: PluginApi) {
-  api.agents.configure(({ thread }) => ({
+  api.agents.configure(({ thread, provider }) => ({
     tools: [],
     skills: ["pursue"],
     instructions:
       thread.experimental_visibility === "visible"
         ? [
-            'For authorized work likely to need multiple turns, use omnyo pursue goal "<verifiable finish line>" when an independent check would help.',
-            "Check omnyo pursue status first and reuse an existing goal.",
-            "Skip quick tasks and open-ended exploration.",
-            "If only the owner can unblock the work, clear the active goal with omnyo pursue goal clear and report the exact blocker.",
+            "For an explicit request to create a goal, use only this chat's native goal feature. Check omnyo pursue status and reuse a matching goal. Never start a second judge or substitute a loop.",
+            provider.id === "codex"
+              ? "Use Codex get_goal and create_goal. Report if native goal tools are unavailable."
+              : provider.id === "claude-code"
+                ? "Use Claude Code ProposeGoal if available, otherwise use omnyo pursue goal with the objective to send native /goal."
+                : "This provider has no native goal integration in Omnyo. Tell the user if asked.",
+            "A sent request is not confirmation. Report the provider state or the exact blocker.",
           ].join(" ")
         : undefined,
   }));
+
+  const existingGoalMessage =
+    "This chat has a Pursue goal. Clear or dismiss it before starting a native goal.";
+
+  api.experimental_hooks.on("message.dispatch", async ({ thread, input }) => {
+    if (
+      /^(?:\/goal(?:\s|$)|create a goal(?:\s*:|\s+to\s))/iu.test(input.text.trimStart()) &&
+      (await readGoals())[thread.id] !== undefined
+    ) {
+      return { action: "reject", message: existingGoalMessage };
+    }
+
+    return { action: "proceed" };
+  });
 
   api.log.info("pursue loaded");
   const lifetime = new AbortController();
@@ -689,12 +692,12 @@ export default async function plugin(api: PluginApi) {
   const settings = api.settings.define({
     maxIterations: {
       type: "number",
-      label: "Default maximum goal iterations",
+      label: "Maximum checks for saved plans and existing Pursue goals",
       default: DEFAULT_MAX_ITERATIONS,
     },
     judgeModel: {
       type: "string",
-      label: "Model for judge threads (blank = project default)",
+      label: "Judge model for saved plans and existing Pursue goals (blank = project default)",
       default: "",
     },
   });
@@ -1906,12 +1909,12 @@ export default async function plugin(api: PluginApi) {
     "  omnyo pursue plan inspect <path> [--json]      Inspect a linked execution plan",
     "  omnyo pursue plan execute <path> [--selection JSON]  Execute it in a dedicated chat",
     "  omnyo pursue plan defaults [JSON]             Read or save plan model defaults",
-    "  omnyo pursue goal <objective...> [--max <n>]   Pursue an objective until a judge says it is met",
+    "  omnyo pursue goal <objective...>               Send a native goal to Codex or Claude Code",
     "  omnyo pursue goal clear                        Clear this thread's goal",
     "  omnyo pursue loop <interval> <prompt...>       Wake this thread with a prompt, first after <interval> (30s minimum)",
     "  omnyo pursue loop stop                         Stop this thread's loop",
     "  omnyo pursue status                            Show this thread's goal and loop",
-    "  omnyo pursue list [--json]                     Show every active goal and loop",
+    "  omnyo pursue list [--json]                     List saved-plan goals, earlier Pursue goals and loops",
     "",
     "Intervals are <number><s|m|h|d>, e.g. 30s, 5m, 2h. A check that runs",
     '"omnyo wait rearm" because nothing changed stays silent, and Omnyo then waits',
@@ -1950,9 +1953,8 @@ export default async function plugin(api: PluginApi) {
       },
       {
         name: "goal",
-        summary:
-          "Pursue an objective: after each turn an independent judge decides whether it is met, and the thread is nudged onward until it is",
-        usage: "omnyo pursue goal <objective...> [--max <n>] | omnyo pursue goal clear",
+        summary: "Send a native goal to Codex or Claude Code",
+        usage: "omnyo pursue goal <objective...> | omnyo pursue goal clear",
       },
       {
         name: "loop",
@@ -1967,7 +1969,7 @@ export default async function plugin(api: PluginApi) {
       },
       {
         name: "list",
-        summary: "Show every active goal and loop",
+        summary: "List saved-plan goals, earlier Pursue goals and loops",
         usage: "omnyo pursue list [--json]",
       },
     ],
@@ -2085,47 +2087,43 @@ export default async function plugin(api: PluginApi) {
         case "goal": {
           if (threadId === undefined) return needsThread();
 
-          if (args[0] === "clear") {
-            const removed = await clearGoal(threadId);
+          const objective = args.join(" ").trim();
 
+          if (!objective) return { exitCode: 1, stderr: "Give an objective. " + usage };
+
+          if (max !== null) {
             return {
-              exitCode: 0,
-              stdout: removed ? "Goal cleared." : "No goal on this thread.",
+              exitCode: 1,
+              stderr: "Native goals do not support Pursue --max checks. No goal was sent.",
             };
           }
 
-          const objective = args.join(" ").trim();
+          if ((await readGoals())[threadId] !== undefined) {
+            if (objective !== "clear") return { exitCode: 1, stderr: existingGoalMessage };
+            const removed = await clearGoal(threadId);
 
-          if (objective === "") {
-            return { exitCode: 1, stderr: "Give an objective. " + usage };
+            return { exitCode: 0, stdout: removed ? "Goal cleared." : "No goal on this thread." };
           }
 
-          const thread = await api.sdk.threads.get({ threadId });
-          const producerId = await startGoalProducer(threadId, objective);
+          const { providerId } = await api.sdk.threads.get({ threadId });
 
-          const goal: GoalDomainState = {
-            kind: "active",
-            base: {
-              threadId,
-              projectId: thread.projectId,
-              objective,
-              iterations: 0,
-              maxIterations: max ?? defaultMax,
-              lastVerdict: null,
-              createdAt: new Date().toISOString(),
-              revision: 0,
-              producerId,
-            },
-            work: { kind: "idle" },
-          };
+          if (providerId !== "codex" && providerId !== "claude-code") {
+            return { exitCode: 1, stderr: "This provider does not support native goals in Omnyo." };
+          }
 
-          await writeGoal(goal);
+          await api.sdk.threads.send({
+            threadId,
+            mode: "auto",
+            input: [{ type: "text", mentions: [], text: "/goal " + objective }],
+          });
 
           return {
             exitCode: 0,
             stdout: json
-              ? JSON.stringify(encodeGoal(goal))
-              : `Goal set (max ${goal.base.maxIterations} checks): ${objective}\nA judge will check after each turn; clear it with "omnyo pursue goal clear".`,
+              ? JSON.stringify({ providerId, requested: objective })
+              : "Native goal request sent to " +
+                providerId +
+                ". Check omnyo pursue status for confirmation.",
           };
         }
 
@@ -2188,21 +2186,34 @@ export default async function plugin(api: PluginApi) {
 
         case "status": {
           if (threadId === undefined) return needsThread();
-          const goal = (await readGoals())[threadId];
-          const loop = (await currentLoop(threadId)) ?? undefined;
+
+          const [stored, loop, timeline] = await Promise.all([
+            readGoals(),
+            currentLoop(threadId),
+            api.sdk.threads.timeline({ threadId, summaryOnly: "true", segmentLimit: "1" }),
+          ]);
+
+          const goal = stored[threadId];
+          const native = timeline.goal;
+          const providerId = native && "provider" in native ? "claude-code" : "codex";
+          const provider = providerId === "claude-code" ? "Claude Code" : "Codex";
 
           if (json)
             return {
               exitCode: 0,
               stdout: JSON.stringify({
-                goal: goal === undefined ? null : encodeGoal(goal),
+                goal: goal === undefined ? native : encodeGoal(goal),
+                nativeGoal: goal && native ? native : undefined,
+                providerId: native ? providerId : undefined,
                 loop: loop ?? null,
               }),
             };
 
           const lines = [
-            goal === undefined ? "No goal on this thread." : describeGoal(goal),
-            loop === undefined ? "No loop on this thread." : describeLoop(loop),
+            ...(native ? [provider + " goal [" + native.status + "]  " + native.objective] : []),
+            ...(goal ? [describeGoal(goal)] : []),
+            ...(!goal && !native ? ["No goal on this thread."] : []),
+            loop ? describeLoop(loop) : "No loop on this thread.",
           ];
 
           return { exitCode: 0, stdout: lines.join("\n") };
@@ -2225,7 +2236,7 @@ export default async function plugin(api: PluginApi) {
             };
 
           if (goals.length === 0 && loops.length === 0) {
-            return { exitCode: 0, stdout: "Nothing being pursued." };
+            return { exitCode: 0, stdout: "No Pursue-managed goals or loops. Use status for this chat’s native goal." };
           }
 
           const lines = [

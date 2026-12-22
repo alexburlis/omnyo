@@ -1,6 +1,8 @@
+@import "./components/promptbox/composer-panels.css";
 @import "@/components/ui/theme.css";
 @import "@/components/sidebar/lit.css";
 @import "@/components/ui/glass.css";
+@import "@/components/ui/glass-toast.css";
 @import "@/components/new-chat-launcher/new-chat.css";
 @import "@omnyo/shared-ui/spinner.css";
 
@@ -606,6 +608,19 @@
     container: thread-pane / size;
   }
 
+  /* Scope the reading surface to chat. Sticky rows, iOS glass and the
+   * composer fade use the same local canvas as the transcript. */
+  .dark
+    :where(
+      [data-thread-window]:not([data-surface-tone="sidebar"]),
+      [data-pending-thread-chat],
+      .thread-route-loading
+    ) {
+    --canvas: var(--chat-background);
+    --background: var(--chat-background);
+    background-color: var(--background);
+  }
+
   [data-follow-up-composer] {
     container-name: follow-up-composer;
   }
@@ -829,18 +844,6 @@
 
 @layer base {
   /*
-   * Sonner clips collapsed native toasts on the toast node. Our custom card
-   * lives inside that node, so clip it there too when it is behind the front
-   * toast in the stack.
-   */
-  :where(
-    [data-sonner-toast].omnyo-app-toast[data-expanded="false"][data-front="false"]
-  ) {
-    overflow: hidden;
-    border-radius: var(--radius-xl);
-  }
-
-  /*
    * Opt out of the global thin scrollbar for horizontally-scrolling strips
    * (e.g. the secondary-panel tab strip) where the scrollbar would clutter a
    * short row. The element still scrolls; only the scrollbar chrome is hidden.
@@ -997,6 +1000,10 @@
 }
 
 [data-follow-up-composer-anchor] {
+  --composer-background: light-dark(
+    var(--material-raised),
+    oklch(from var(--canvas) max(0.115, calc(l * 0.965 - 0.029)) c h)
+  );
   --composer-leading-radius: 1rem;
   border-radius: var(--composer-leading-radius) var(--composer-leading-radius)
     1rem 1rem;
@@ -1010,7 +1017,7 @@
 ) {
   position: relative;
   z-index: 20;
-  background-color: var(--material-raised);
+  background-color: var(--composer-background, var(--material-raised));
   box-shadow: var(--material-shadow-raised);
 }
 
@@ -1606,11 +1613,38 @@ html[data-window-vibrancy]
 }
 
 [data-sonner-toaster] [data-sonner-toast][data-styled="true"] {
+  gap: 10px;
+  padding: 10px 12px;
   border: 0;
-  border-radius: var(--radius-xl);
-  background: var(--popover);
+}
+
+[data-sonner-toaster] [data-sonner-toast][data-styled="true"] [data-content] {
+  min-width: 0;
+  max-height: min(10rem, 18dvh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+}
+
+[data-sonner-toaster]
+  [data-sonner-toast][data-styled="true"]
+  [data-description] {
+  color: var(--muted-foreground);
+  font-size: 0.75rem;
+}
+
+[data-sonner-toaster] [data-sonner-toast][data-styled="true"] [data-button] {
+  height: 28px;
+  border-radius: 9999px;
+  background: var(--state-hover);
   color: var(--popover-foreground);
-  box-shadow: var(--material-shadow-float);
+  font-weight: 500;
+}
+
+[data-sonner-toaster]
+  [data-sonner-toast][data-styled="true"]
+  [data-button]:hover {
+  background: var(--state-active);
 }
 
 [data-sonner-toaster] [data-sonner-toast][data-styled="true"]:focus-visible {

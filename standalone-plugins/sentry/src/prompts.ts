@@ -17,9 +17,11 @@ const sentryToolsGuidance =
 
 function goalStep(objective: string, checks: number) {
   return [
-    "Before investigation, run omnyo pursue status. Reuse a matching goal. Otherwise run:",
-    "omnyo pursue goal --max " + checks + " '" + objective.replaceAll("'", "") + "'",
-    "If the command is unavailable, report it once and continue. Keep the goal until the objective is met. Budget exhaustion and blockers leave the objective unfinished.",
+    "Before investigation, run omnyo pursue status. Reuse a matching goal. Only start a native goal if the provider can enforce a maximum of " +
+      checks +
+      " checks. Otherwise continue without creating one.",
+    "Objective: " + objective,
+    "Budget exhaustion and blockers leave the objective unfinished.",
   ].join("\n");
 }
 

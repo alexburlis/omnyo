@@ -158,6 +158,114 @@ afterEach(async () => {
 });
 
 describe("discoverProviderCommands over declared roots", () => {
+  it("excludes registry skills from all root shapes before parsing their headers", async () => {
+    const rootPath = path.join(tempRoot, ".agents", "skills");
+    const blocked = path.join(rootPath, "blocked");
+    const filePath = path.join(blocked, "SKILL.md");
+    await writeFileEnsuringDir(filePath, skillFile("blocked"));
+    await writeFileEnsuringDir(
+      path.join(blocked, ".omnyo-registry-skill.json"),
+      "invalid",
+    );
+    await writeFileEnsuringDir(
+      path.join(blocked, "nested", "SKILL.md"),
+      skillFile("nested"),
+    );
+    await writeFileEnsuringDir(
+      path.join(rootPath, "local", "SKILL.md"),
+      skillFile("local"),
+    );
+    const observed = new Set<string>();
+
+    const common = {
+      namePrefix: "",
+      source: "skill",
+      origin: "user",
+      rootKind: "provider-user",
+      identitySeed: "test",
+      observePath: async (target: string) => {
+        observed.add(target);
+      },
+    } as const;
+
+    const roots: SkillScanRoot[] = [
+      { ...common, shape: "skill", rootPath },
+      { ...common, shape: "skill-recursive", rootPath: blocked },
+      { ...common, shape: "skill-directory", rootPath: blocked },
+      { ...common, shape: "skill-file", filePath, fallbackName: "blocked" },
+    ];
+
+    expect(
+      (await discoverProviderCommands({ roots })).map(({ name }) => name),
+    ).toEqual(["local"]);
+    expect((await discoverSkills({ roots })).map(({ name }) => name)).toEqual([
+      "local",
+    ]);
+    expect(
+      await discoverProviderCommands({
+        roots: [
+          { ...common, source: "command", shape: "command", rootPath: blocked },
+          { ...common, source: "command", shape: "command-file", filePath },
+        ],
+      }),
+    ).toEqual([]);
+    expect(observed.has(filePath)).toBe(false);
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "checks both the alias and the destination of linked skill directories and files",
+    async () => {
+      const skills = path.join(tempRoot, ".claude", "skills");
+      const collection = path.join(tempRoot, "elsewhere", ".agents");
+      const locked = path.join(collection, "skills", "locked");
+      const local = path.join(tempRoot, "local");
+      await writeFileEnsuringDir(
+        path.join(locked, "SKILL.md"),
+        skillFile("locked"),
+      );
+      await writeFileEnsuringDir(
+        path.join(local, "SKILL.md"),
+        skillFile("local"),
+      );
+      const entry = { source: "owner/repo", sourceType: "github" };
+      await writeFile(
+        path.join(collection, ".skill-lock.json"),
+        JSON.stringify({ skills: { locked: entry } }),
+      );
+      await writeFile(
+        path.join(tempRoot, "skills-lock.json"),
+        JSON.stringify({ skills: { alias: entry } }),
+      );
+      await mkdir(path.join(skills, "linked-file"), { recursive: true });
+      await symlink(locked, path.join(skills, "linked-dir"), "dir");
+      await symlink(
+        path.join(locked, "SKILL.md"),
+        path.join(skills, "linked-file", "SKILL.md"),
+      );
+      await symlink(local, path.join(skills, "alias"), "dir");
+      await symlink(local, path.join(skills, "allowed"), "dir");
+
+      const roots: SkillScanRoot[] = [
+        {
+          rootPath: skills,
+          shape: "skill",
+          source: "skill",
+          origin: "user",
+          namePrefix: "",
+          identitySeed: "test",
+          rootKind: "provider-user",
+        },
+      ];
+
+      expect(
+        (await discoverProviderCommands({ roots })).map(({ name }) => name),
+      ).toEqual(["allowed"]);
+      expect((await discoverSkills({ roots })).map(({ name }) => name)).toEqual(
+        ["allowed"],
+      );
+    },
+  );
+
   it("discovers independent skills without waiting for another skill's watcher", async () => {
     const rootPath = path.join(tempRoot, "skills");
     const firstPath = path.join(rootPath, "a-first");

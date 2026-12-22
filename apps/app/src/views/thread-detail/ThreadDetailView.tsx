@@ -1,3 +1,4 @@
+import { ComposerPanelsProvider } from "@/components/promptbox/ComposerPanels";
 import { isCompactSidebarDrawerShowing } from "@/components/ui/sidebar-mobile-drawer-visibility";
 import { pendingSideChatTab, usePendingSideChat } from "./usePendingSideChat";
 import { MobileNeedsYouProvider } from "@/components/thread/mobile-needs-you";
@@ -179,7 +180,7 @@ import {
   selectWorkspaceChangedFilesSection,
   type WorkspaceChangedFileSelection,
 } from "@/components/workspace/workspace-change-summary";
-import { FloatingThreadGoal } from "@/components/promptbox/banner/ThreadGoalCard";
+import { ThreadGoal } from "@/components/promptbox/banner/ThreadGoalCard";
 import { resolveComposerWorkingState } from "@/components/promptbox/composer-activity";
 import {
   ThreadCompanionHost,
@@ -3169,7 +3170,7 @@ function ThreadDetailViewContent(
   });
 
   const timelineHeader = (
-    <>
+    <div data-chat-header="" className="contents">
       <ThreadDetailHeader
         actionsMenu={({
           includeResponsiveActions,
@@ -3258,15 +3259,18 @@ function ThreadDetailViewContent(
       />
       <ThreadPaneTopOverlay
         goal={
-          <FloatingThreadGoal
-            key={thread.id}
-            goal={goal}
-            threadId={thread.id}
-          />
+          hasComposer ? null : (
+            <ThreadGoal
+              key={thread.id}
+              placement="header"
+              goal={goal}
+              threadId={thread.id}
+            />
+          )
         }
-        goalShown={goal?.status === "active"}
+        goalShown={!hasComposer && goal != null && goal.status !== "complete"}
       />
-    </>
+    </div>
   );
 
   const ownerUnavailable =
@@ -3343,6 +3347,23 @@ function ThreadDetailViewContent(
         value={hasComposer ? chatDetails : null}
       >
         <ThreadDetailPromptArea
+          goalBanner={
+            hasComposer && goal ? (
+              <ThreadGoal
+                key={thread.id}
+                placement="composer"
+                goal={goal}
+                threadId={thread.id}
+                activity={
+                  composerWorking === "timeline"
+                    ? (timelineTodos?.items.find(
+                        (item) => item.status === "in_progress",
+                      )?.text ?? (activeThinking ? "Thinking" : null))
+                    : composerWorking?.label
+                }
+              />
+            ) : null
+          }
           activeBackgroundAgentCount={thread.activeBackgroundAgentCount}
           contextWindowUsage={contextWindowUsage}
           canRestoreEnvironment={thread.canRestoreEnvironment}
@@ -3751,16 +3772,18 @@ function ThreadDetailViewContent(
               value={fileOpenTargets}
             >
               <AttachmentOpenerContext.Provider value={openAttachment}>
-                <ThreadCompanionHost
-                  secondaryPanelOpen={isSecondaryPanelOpen}
-                  threadId={thread.id}
-                  projectId={thread.projectId}
-                  focused={isFocused}
-                >
-                  <ThreadInspectorProvider value={inspectorState}>
-                    {threadDetailContent}
-                  </ThreadInspectorProvider>
-                </ThreadCompanionHost>
+                <ComposerPanelsProvider>
+                  <ThreadCompanionHost
+                    secondaryPanelOpen={isSecondaryPanelOpen}
+                    threadId={thread.id}
+                    projectId={thread.projectId}
+                    focused={isFocused}
+                  >
+                    <ThreadInspectorProvider value={inspectorState}>
+                      {threadDetailContent}
+                    </ThreadInspectorProvider>
+                  </ThreadCompanionHost>
+                </ComposerPanelsProvider>
               </AttachmentOpenerContext.Provider>
             </MarkdownLocalFileOpenTargetsContext.Provider>
           </PluginDetailPanelContext.Provider>

@@ -20,6 +20,69 @@ export type TimelineStepLink =
   | { kind: "work"; continuesTurn: boolean; state: TimelineStepState }
   | { kind: "other" };
 
+const STEP_LINES: readonly TimelineStepLine[] = [
+  "none",
+  "from-dot",
+  "through",
+  "to-dot",
+];
+
+const STEP_STATES: readonly TimelineStepState[] = ["idle", "running", "failed"];
+
+const HEAD_RAILS = new Map<string, TimelineStepRail>();
+
+for (const line of STEP_LINES) {
+  for (const startsRun of [false, true]) {
+    for (const hasWork of [false, true]) {
+      for (const state of STEP_STATES) {
+        HEAD_RAILS.set(
+          `${line}:${startsRun ? 1 : 0}:${hasWork ? 1 : 0}:${state}`,
+          Object.freeze({
+            role: "head" as const,
+            line,
+            startsRun,
+            hasWork,
+            state,
+          }),
+        );
+      }
+    }
+  }
+}
+
+const WORK_RAILS = new Map<string, TimelineStepRail>();
+
+for (const line of STEP_LINES) {
+  for (const followsHead of [false, true]) {
+    WORK_RAILS.set(
+      `${line}:${followsHead ? 1 : 0}`,
+      Object.freeze({
+        role: "work" as const,
+        line,
+        followsHead,
+      }),
+    );
+  }
+}
+
+function internHeadRail(
+  line: TimelineStepLine,
+  startsRun: boolean,
+  hasWork: boolean,
+  state: TimelineStepState,
+): TimelineStepRail {
+  return HEAD_RAILS.get(
+    `${line}:${startsRun ? 1 : 0}:${hasWork ? 1 : 0}:${state}`,
+  )!;
+}
+
+function internWorkRail(
+  line: TimelineStepLine,
+  followsHead: boolean,
+): TimelineStepRail {
+  return WORK_RAILS.get(`${line}:${followsHead ? 1 : 0}`)!;
+}
+
 const STATE_RANK: Record<TimelineStepState, number> = {
   idle: 0,
   failed: 1,
@@ -89,12 +152,10 @@ export function timelineStepRails(
     const line = lineAt(index, id);
 
     if (link.kind === "work") {
-      return {
-        role: "work",
+      return internWorkRail(
         line,
-        followsHead:
-          links[index - 1]?.kind === "head" && runIds[index - 1] === id,
-      };
+        links[index - 1]?.kind === "head" && runIds[index - 1] === id,
+      );
     }
 
     if (link.kind !== "head") return null;
@@ -111,13 +172,7 @@ export function timelineStepRails(
       state = strongerState(state, nextLink.state);
     }
 
-    return {
-      role: "head",
-      line,
-      startsRun: runIds[index - 1] !== id,
-      hasWork,
-      state,
-    };
+    return internHeadRail(line, runIds[index - 1] !== id, hasWork, state);
   });
 }
 

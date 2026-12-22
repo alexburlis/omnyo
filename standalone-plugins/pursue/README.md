@@ -1,64 +1,31 @@
 # Goals
 
-Goals and durable loops for Omnyo threads, on any provider.
+Use the chat provider’s native goal to work toward a checkable result. In a
+Codex or Claude Code chat, send `/goal All date parser tests pass` or
+`Create a goal: All date parser tests pass` as a standalone message.
+Use `/goal` for current state and `/goal clear` to remove it. Codex also
+accepts `/goal pause` and `/goal resume`.
 
-Omnyo threads stop when the agent decides to stop. Goals adds two ways to keep
-one going, and Omnyo's server-side Inbox owns both: a goal is the chat's own
-producer, and a loop is a check wait on the chat.
+The composer shows the objective, provider, reported state and current chat
+activity when available. Open the row for Codex time and tokens or Claude
+Code’s iteration count and last reason. A clear removes the row. Codex
+completion also hides it. Claude Code runs its own evaluator. Omnyo creates
+no judge or continuation for new chat goals.
 
-```
-omnyo pursue goal <objective>      # keep working until an independent judge says it is met
-omnyo pursue loop <interval> <...> # wake the chat with a prompt until something changes
-omnyo pursue status | list
-```
+The CLI sends the same native command. A sent request can still be queued
+or rejected. Use status to see the last state reported to Omnyo.
 
-## Why this exists
-
-Claude Code has a native `/goal`, and an in-session scheduler behind `/loop`.
-Neither is usable from Omnyo:
-
-- `/goal` and its `ProposeGoal` tool are absent in a Omnyo thread. Typing `/goal`
-  sends the literal text, and the agent treats it as a task. (Verified 17 Sep
-  2026 — the message arrives as an ordinary turn with no goal event.)
-- `CronCreate` works, but its jobs live inside the agent process: invisible to
-  Omnyo, unlistable, and silently dropped when the thread restarts.
-
-Codex has real goal mode server-side, but Omnyo never calls `thread/goal/set`, so
-it cannot be started from Omnyo either.
-
-Goals sits at the Omnyo layer instead of inside a provider session, so one
-implementation covers Claude Code, Codex, Pi and ACP threads alike, and its
-state lives in Omnyo where it survives restarts and shows up in `omnyo pursue list`.
-
-## Goals
-
-```
-omnyo pursue goal the test suite passes and the linter is clean
-omnyo pursue goal <objective> --max 5      # default 12 checks
+```sh
+omnyo pursue goal "All date parser tests pass"
+omnyo pursue status --json
 omnyo pursue goal clear
 ```
 
-After each turn the thread completes, Goals spawns a hidden judge thread in
-the same environment. The judge sees the objective and the worker's closing
-message, inspects the workspace read-only, and answers `MET` or
-`UNMET: <what is missing>`.
-
-The judge is a separate thread on purpose: a worker asked to grade itself can
-end its own goal by asserting success. Unmet sends the worker a continuation
-naming what is missing; met ends the goal. Hitting the iteration cap sends a
-final message asking the worker to report where it got to, rather than stopping
-silently.
-
-Omnyo holds each iteration's result for the judge, for at most 15 minutes. UNMET
-drops it, so the chat stays in **Running** while the goal works. MET, the
-iteration limit, a clear or a judge failure surfaces one Inbox card, and a
-verdict that never arrives surfaces the held result. The turn that set the goal
-hands its request to the goal, so that request's answer is the goal's card.
-Archiving the chat ends the goal, and pursue drops it.
-
-Good objectives are checkable by someone other than the worker — tests green, a
-file in a given state, an endpoint answering. An open-ended objective gives the
-judge nothing to check and burns every iteration.
+Providers without an integration return an error. Native goals have no
+Pursue check budget. Passing `--max` rejects the request. The list command
+covers plugin-managed goals and loops. Saved plans and previously stored
+Pursue goals retain their judge, limits and recovery behavior. Clear or
+dismiss an existing Pursue goal before starting a native one.
 
 ## Loops
 
@@ -89,26 +56,20 @@ the Glance card name "This chat's loop" as the next owner, and Tidy does not
 mark the chat ready to archive. A loop set before loops became Omnyo waits becomes
 one at startup.
 
-## Thread header control
+## Saved plans and existing Pursue goals
 
-When a thread has a goal, a pill with a target icon appears in its header:
-`Goal`, a `3/12` checks-used chip and the objective. A loop instead shows in Glance's chat card at the top
-of the chat: the pill gains a repeat icon with the time to the next check, and
-the opened card has a Loop section with the prompt, Edit and Stop loop, which
-call `pursue_state`, `pursue_edit_loop` and `pursue_clear_loop`. A goal that stopped short
-shows as a muted `Goal stopped — <objective>`; a goal the judge says is met
-disappears, because it is gone. Clicking it opens a dialog that explains the
-judge, shows the checks used and the judge's last verdict, and offers an editable
-objective with Save and Cancel goal.
+On desktop and phones, **Pursue active** appears above the chat input with the
+objective and the number of checks used. `0/12 checks` means the goal is active
+and the judge has yet to check it. Select the row to read or edit the objective,
+see the last verdict or cancel the goal. The desktop header pill and the Goal
+item in the chat menu open the same dialog.
 
-Phones draw no header controls, so every thread actions menu (the `•••` in the
-header, a sidebar row's menu) also has a Goal item: `Goal 3/12` with the objective
-beneath it, opening the same dialog. The dialog is mounted once through an app
-overlay, so the pill and the menu item share it.
+A goal that stops short shows **Pursue stopped** until you dismiss or resume
+it. A met or cleared goal disappears. Loops have their own controls in the
+Glance card at the top of the chat.
 
-Editing or cancelling from here touches plugin state only — the thread's turn
-is never interrupted, so you can retarget a goal while the agent is mid-run.
-Two details make that safe:
+You can edit or cancel a Pursue goal during a turn. The current turn keeps
+running. Pursue handles edits in three ways.
 
 - **Edits bump a revision.** A judge already in flight for the old objective
   has its verdict discarded rather than applied to the new one.
@@ -120,14 +81,14 @@ Two details make that safe:
   so resuming a goal that stopped at its limit does not stop again on the next
   unmet verdict.
 
-## Settings
+## Judge settings for saved plans and existing Pursue goals
 
 ```
 omnyo plugin config pursue set maxIterations 20
 omnyo plugin config pursue set judgeModel <model-id>     # blank = project default
 ```
 
-## Design notes
+## Recovery for saved plans, existing Pursue goals and loops
 
 - **Judge history is retained.** Judges remain hidden after their result is
   consumed. A coordinator restart resumes the same bound judge instead of
@@ -143,8 +104,8 @@ omnyo plugin config pursue set judgeModel <model-id>     # blank = project defau
   stops as inconclusive without applying that verdict.
 - **A met goal deletes itself.** Nothing is sent when the judge says MET — a
   closing message would start the very turn the goal exists to stop — and the
-  goal leaves plugin state, so the header pill, `omnyo pursue status` and
-  `omnyo pursue list` all go quiet at once.
+  goal leaves plugin state, so the composer row and header pill disappear and
+  `omnyo pursue status` and `omnyo pursue list` stop reporting it.
 - **A verdict is read from the last few lines, not the literal last one.**
   Judges bold it, fence it, prefix it with "Verdict:" or sign off after it.
   MET is accepted only from a line that says nothing but MET, so a sentence

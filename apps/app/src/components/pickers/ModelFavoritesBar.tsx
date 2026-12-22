@@ -228,7 +228,7 @@ export function ModelFavoritesBar({
 }
 
 export function AllModelsIcon() {
-  return <Icon name="ChevronDown" aria-hidden className="size-3.5" />;
+  return <Icon name="MoreHorizontal" aria-hidden className="size-3.5" />;
 }
 
 export const ALL_MODELS_COUNT_CLASS_NAME = "text-xs tabular-nums";

@@ -101,6 +101,7 @@ import {
 import { HOST_ARTIFACT_MAX_BYTES } from "./protocol.js";
 import {
   providerHealthResultSchema,
+  providerStartupMsSchema,
   providerInstallationStatusSchema,
   providerUsageResultSchema,
   providerUsageSchema,
@@ -1706,8 +1707,22 @@ const turnSubmitTraceSchema = z
 
 export type TurnSubmitTrace = z.infer<typeof turnSubmitTraceSchema>;
 
+const startupDuration = z.number().nonnegative();
+
+const threadStartupMsSchema = z.object({
+  providerCheck: startupDuration,
+  stageInput: startupDuration,
+  resolveBridge: startupDuration,
+  resolveWorkspace: startupDuration,
+  processReady: startupDuration,
+  prepareSession: startupDuration,
+  threadConstruction: startupDuration,
+  provider: providerStartupMsSchema,
+});
+
 const threadStartResultSchema = z.object({
   providerThreadId: z.string().min(1),
+  startupMs: threadStartupMsSchema.optional().catch(undefined),
   trace: turnSubmitTraceSchema.optional(),
 });
 

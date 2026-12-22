@@ -1,7 +1,10 @@
 import { parseArgs } from "node:util";
 import { pathToFileURL } from "node:url";
+import { parseReleaseVersion } from "../packages/config/src/release-version.mjs";
 import {
   ALIAS_ASSET_NAME,
+  FEED_NAME,
+  RELEASE_TAG,
   ANDROID_ALIAS_ASSET_NAME,
   LINUX_ALIAS_ASSET_NAMES,
   WINDOWS_ALIAS_ASSET_NAMES,
@@ -36,7 +39,35 @@ async function until(io, minutes, description, read) {
   throw new Error(description + " timed out");
 }
 
-async function livePage(io, name, version) {
+async function liveMacVersion(io) {
+  const feed = await io.command(
+    "gh",
+    "release",
+    "download",
+    RELEASE_TAG,
+    "--repo",
+    RELEASES_REPOSITORY,
+    "--pattern",
+    FEED_NAME,
+    "--output",
+    "-",
+  );
+
+  const versions = feed
+    .split(/\r?\n/u)
+    .filter((line) => line.startsWith("version:"));
+
+  const version = versions[0]?.slice("version:".length).trim();
+
+  requireValue(
+    versions.length === 1 && parseReleaseVersion(version) !== null,
+    "Missing or ambiguous public Mac feed version",
+  );
+
+  return version;
+}
+
+async function livePage(io, name) {
   if (name === "omnyo-demo") {
     const site = "https://demo.omnyohq.com";
 
@@ -58,7 +89,8 @@ async function livePage(io, name, version) {
     return;
   }
 
-  const [health, html] = await Promise.all([
+  const [macVersion, health, html] = await Promise.all([
+    liveMacVersion(io),
     io.request("https://omnyohq.com/api/v0/health"),
     io.request("https://omnyohq.com/"),
   ]);
@@ -72,7 +104,7 @@ async function livePage(io, name, version) {
 
   requireValue(
     parseResponse(health).ok === true &&
-      [ALIAS_ASSET_NAME, "omnyo-" + version + "-arm64.zip"].some((file) =>
+      [ALIAS_ASSET_NAME, "omnyo-" + macVersion + "-arm64.zip"].some((file) =>
         links.has(PUBLIC_MAC_RELEASE_URL + file),
       ) &&
       links.has(PUBLIC_ANDROID_RELEASE_URL + ANDROID_ALIAS_ASSET_NAME) &&
@@ -111,7 +143,7 @@ async function refs(io, names) {
 }
 
 async function planChibistack(io, opts) {
-  const { targets, commit, deploy, version } = opts;
+  const { targets, commit, deploy } = opts;
 
   const [live, tips] = await Promise.all([
     overview(io, targets),
@@ -169,7 +201,7 @@ async function planChibistack(io, opts) {
       Object.values(final).every((sha) => sha === commit),
       "Release branch advanced during rollout",
     );
-    await Promise.all(targets.map((name) => livePage(io, name, version)));
+    await Promise.all(targets.map((name) => livePage(io, name)));
 
     return targets;
   };

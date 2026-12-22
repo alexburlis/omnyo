@@ -5,6 +5,7 @@ import {
   MAX_FENCE_CHARACTERS,
 } from "./frame";
 import { requireRelativePreviewFile } from "./preview-path";
+import { parseReply, REPLY_LANGUAGE } from "./reply-spec";
 
 export type InlineVisProblem = {
   severity: "error" | "warning";
@@ -253,7 +254,7 @@ export function validateInlineVis(markdown: string): InlineVisReport {
       const info = (open[2] ?? "").trim();
 
       if (marker.startsWith("`") && info.includes("`")) continue;
-      const isInlineVis = /^inline-vis(?:\s|$)/.test(info);
+      const language = info.split(/\s+/, 1)[0].toLowerCase();
 
       const close = new RegExp(
         `^ {0,3}${marker[0] === "`" ? "`" : "~"}{${marker.length},}\\s*$`,
@@ -263,16 +264,15 @@ export function validateInlineVis(markdown: string): InlineVisReport {
 
       while (end < lines.length && !close.test(lines[end] ?? "")) end += 1;
 
-      if (isInlineVis) {
+      if (language === "inline-vis" || language === REPLY_LANGUAGE) {
         fences += 1;
         const line = index + 1;
 
-        if (info !== "inline-vis") {
+        if (info.toLowerCase() !== language) {
           problems.push({
             severity: "warning",
             line,
-            message:
-              "An inline-vis fence takes no attributes; text after the language is ignored.",
+            message: `An ${language} fence takes no attributes; text after the language is ignored.`,
           });
         }
 
@@ -285,6 +285,16 @@ export function validateInlineVis(markdown: string): InlineVisReport {
         }
 
         const body = lines.slice(index + 1, end).join("\n");
+
+        if (language === REPLY_LANGUAGE) {
+          const result = parseReply(body);
+
+          if (!result.ok)
+            problems.push({ severity: "error", line, message: result.error });
+          index = end;
+          continue;
+        }
+
         checkPage(body, line, problems);
 
         for (let inner = index + 1; inner < end; inner += 1) {

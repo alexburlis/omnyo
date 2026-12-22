@@ -407,6 +407,14 @@ export function ModelPickerMatrix({
       )}
       style={layout.gridTemplate}
     >
+      {allModels === null ? null : (
+        <AllModelsRow
+          domId={domIdFor(MODEL_PICKER_ALL_MODELS_KEY)}
+          highlighted={cursorOn(MODEL_PICKER_ALL_MODELS_KEY)}
+          separated={favorites !== null && favorites.rows.length > 0}
+          onOpen={allModels.onOpen}
+        />
+      )}
       {favorites === null || favorites.rows.length === 0 ? null : (
         <FavoritesRowGroup
           favorites={favorites}
@@ -436,14 +444,6 @@ export function ModelPickerMatrix({
         : favorites.notices.map((entry) => (
             <FavoritesNoticeRow key={entry.notice.providerId} entry={entry} />
           ))}
-      {allModels === null ? null : (
-        <AllModelsRow
-          domId={domIdFor(MODEL_PICKER_ALL_MODELS_KEY)}
-          highlighted={cursorOn(MODEL_PICKER_ALL_MODELS_KEY)}
-          separated={favorites !== null && favorites.rows.length > 0}
-          onOpen={allModels.onOpen}
-        />
-      )}
       {groups.map((group) => (
         <div
           key={group.providerId}
@@ -612,7 +612,7 @@ function AllModelsRow({
       data-model-matrix-row={MODEL_PICKER_ALL_MODELS_KEY}
       className={cn(
         "col-span-full",
-        separated && "mt-1 border-t border-border pt-1",
+        separated && "mb-1 border-b border-border pb-1",
       )}
     >
       <div role="gridcell">

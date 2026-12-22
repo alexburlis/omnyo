@@ -69,24 +69,61 @@ function isHierarchyRequestError(error: unknown): boolean {
   );
 }
 
-function hasOwnKeyWithPrefix(node: Node, prefixes: readonly string[]): boolean {
+let cachedFiberKey: string | null = null;
+
+let cachedContainerKey: string | null = null;
+
+function findOwnKeyWithPrefix(
+  node: Node,
+  prefixes: readonly string[],
+): string | null {
   for (const key of Object.getOwnPropertyNames(node)) {
     for (const prefix of prefixes) {
-      if (key.startsWith(prefix)) return true;
+      if (key.startsWith(prefix)) return key;
     }
+  }
+
+  return null;
+}
+
+function isReactHostNode(node: Node): boolean {
+  if (
+    cachedFiberKey !== null &&
+    Object.prototype.hasOwnProperty.call(node, cachedFiberKey)
+  ) {
+    return true;
+  }
+
+  const found = findOwnKeyWithPrefix(node, REACT_FIBER_PREFIXES);
+
+  if (found !== null) {
+    cachedFiberKey = found;
+
+    return true;
   }
 
   return false;
 }
 
-function isReactHostNode(node: Node): boolean {
-  return hasOwnKeyWithPrefix(node, REACT_FIBER_PREFIXES);
-}
-
 function isReactParent(node: Node): boolean {
-  return (
-    isReactHostNode(node) || hasOwnKeyWithPrefix(node, REACT_CONTAINER_PREFIXES)
-  );
+  if (isReactHostNode(node)) return true;
+
+  if (
+    cachedContainerKey !== null &&
+    Object.prototype.hasOwnProperty.call(node, cachedContainerKey)
+  ) {
+    return true;
+  }
+
+  const found = findOwnKeyWithPrefix(node, REACT_CONTAINER_PREFIXES);
+
+  if (found !== null) {
+    cachedContainerKey = found;
+
+    return true;
+  }
+
+  return false;
 }
 
 function recordSuppression(
@@ -639,4 +676,6 @@ export function uninstallForeignDomMutationGuardForTest(): void {
   loggedRefusalCount = 0;
   isolationDepth = 0;
   isolationLabel = null;
+  cachedFiberKey = null;
+  cachedContainerKey = null;
 }

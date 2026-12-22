@@ -1,5 +1,10 @@
 import { setExperiments } from "@omnyo/db";
-import { threadSchema, turnScope, type Thread } from "@omnyo/domain";
+import {
+  threadSchema,
+  threadScope,
+  turnScope,
+  type Thread,
+} from "@omnyo/domain";
 import {
   groupHostDaemonEvents,
   type HostDaemonEventEnvelope,
@@ -257,8 +262,8 @@ describe("turn trace", () => {
     );
   });
 
-  it.each(["completed", "failed"] as const)(
-    "joins an early %s cold start without output with its command reply",
+  it.each(["output", "completed", "failed"] as const)(
+    "joins cold start %s arriving before the command reply",
     async (status) => {
       await withTestHarness(
         { performanceDiagnosticsAvailable: true },
@@ -312,14 +317,38 @@ describe("turn trace", () => {
               {
                 threadId: thread.id,
                 event: {
+                  type: "thread/started",
+                  threadId: thread.id,
+                  scope: threadScope(),
+                },
+              },
+              {
+                threadId: thread.id,
+                event: {
                   type: "turn/input/accepted",
                   ...eventBase,
                   clientRequestId: start.command.requestId,
                 },
               },
+            ],
+          });
+          const nextAt = at + 37;
+          observeTurnTraceEventBatch({
+            receivedAt: nextAt,
+            committedAt: nextAt,
+            notifiedAt: nextAt,
+            events: [
               {
                 threadId: thread.id,
-                event: { type: "turn/completed", ...eventBase, status },
+                event:
+                  status === "output"
+                    ? {
+                        type: "item/agentMessage/delta",
+                        ...eventBase,
+                        itemId: "first",
+                        delta: "hi",
+                      }
+                    : { type: "turn/completed", ...eventBase, status },
               },
             ],
           });
@@ -329,9 +358,30 @@ describe("turn trace", () => {
             spans: [{ name: "bridge.turnStarted" as const, atMs: 1 }],
           };
 
+          const startupMs = {
+            providerCheck: 3,
+            stageInput: 2,
+            resolveBridge: 4,
+            resolveWorkspace: 5,
+            processReady: 12,
+            prepareSession: 6,
+            threadConstruction: 4569,
+            provider: {
+              prepareSession: 1,
+              spawn: 2,
+              initialize: 40,
+              sandbox: 9,
+              prepareThread: 1,
+              threadRequest: 4500,
+              threadStartedAfterRequest: 4490,
+              finalize: 4,
+            },
+          };
+
           await reportQueuedCommandSuccess(harness, start, {
             providerThreadId: PROVIDER_THREAD_ID,
             trace: daemonTrace,
+            ...(status !== "failed" && { startupMs }),
           });
 
           await vi.waitFor(() => expect(turnTraceLogs()).toHaveLength(1));
@@ -341,15 +391,38 @@ describe("turn trace", () => {
               requestId: start.command.requestId,
               commandType: "thread.start",
               turnId,
-              outcome: `${status}-without-output`,
+              outcome:
+                status === "output" ? "output" : `${status}-without-output`,
               daemon: daemonTrace,
+              turnPhasesMs: {
+                provisionToConfig: expect.any(Number),
+                runtimeConfig: expect.any(Number),
+                configToDispatch: expect.any(Number),
+                dispatchToThreadStarted: expect.any(Number),
+                threadStartedToAccepted: 0,
+                acceptedToOutput: status === "output" ? 37 : null,
+                requestedToOutput:
+                  status === "output" ? expect.any(Number) : null,
+              },
               spans: {
                 "dispatch.began": 0,
+                "provision.requested": expect.any(Number),
                 "dispatch.finished": expect.any(Number),
                 "command.settled": expect.any(Number),
               },
             },
           });
+
+          if (status !== "failed") {
+            expect(turnTraceLogs()[0]).toHaveProperty(
+              "turnTrace.startupMs",
+              startupMs,
+            );
+          } else {
+            expect(turnTraceLogs()[0]).not.toHaveProperty(
+              "turnTrace.startupMs",
+            );
+          }
         },
       );
     },

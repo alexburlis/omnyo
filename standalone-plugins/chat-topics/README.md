@@ -174,17 +174,22 @@ classifies work status.
 
 ## Reviewing decisions
 
-Open **Inbox** next to Chats to review one decision at a time across projects.
-Use the arrows, swipe or choose **Later** to move without answering. **Queue**
-jumps to a particular chat. Select the project name to read the conversation
-and inspect previews without leaving the deck. **Back to decision** restores
-your draft. **Open chat** takes you to the original chat for other actions.
+Open **Inbox** next to Chats to triage one item at a time. While Inbox is open,
+the left sidebar swaps to the Inbox queue (**Needs you**, **Failed**, **Unread**,
+and **Ready to archive**), keeping your normal Chats sidebar untouched everywhere
+else. Already-read finished chats with no ask, failure, wait, or archive
+readiness stay out of Inbox.
 
-Choose **Review** to check an answer, resume a failed chat, mark a result
-reviewed or archive a chat. Confirm with the named action. Unanswered optional
-questions stay open. Drafts stay in this panel while you browse. When the chat
-changes a question, review the new version. Unchanged questions keep their
-drafts. If the result is uncertain, check the chat before acting again.
+Cards show a fresh Glance headline and supporting facts instead of raw turn
+receipts. Use the arrows, swipe, **Snooze**, or the sidebar queue to move
+between items. Select the project name to read the conversation without leaving
+the deck, and choose **Back to inbox** to restore your draft. **Open chat**
+jumps to the original chat. Actions run in one step (**Send answer**, **Mark
+read**, **Archive**, **Retry turn**, **It happened**, **Approve** / **Deny**,
+and **Snooze**) with inline **Undo** for reversible moves and read-state
+changes. Unanswered optional questions stay open. When a chat changes a
+question's revision, the deck asks you to review the updated version before
+sending. If delivery is unconfirmed, check the chat before acting again.
 
 ## The sidebar Inbox
 

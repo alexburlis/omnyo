@@ -7,6 +7,7 @@ import { useEffect, type ReactNode } from "react";
 
 interface RouteLoadingSkeletonProps {
   children?: ReactNode;
+  className?: string;
   maxWidthClassName?: string;
   isBoundedPane: boolean;
 }
@@ -24,6 +25,7 @@ const STANDALONE_SHELL_BLEED_CLASS =
 
 export function RouteLoadingSkeleton({
   children,
+  className,
   isBoundedPane,
   maxWidthClassName = "max-w-[760px]",
 }: RouteLoadingSkeletonProps) {
@@ -43,6 +45,7 @@ export function RouteLoadingSkeleton({
       className={cn(
         SHELL_CLASS,
         !isBoundedPane && STANDALONE_SHELL_BLEED_CLASS,
+        className,
       )}
       role="status"
       aria-busy="true"

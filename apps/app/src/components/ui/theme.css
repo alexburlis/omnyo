@@ -1189,6 +1189,8 @@ html[data-native-platform="ios"]
   --canvas: oklch(0.21 0.011 268);
   --ink: oklch(0.897 0.01 267);
   --background: var(--canvas);
+  /* Resolve once against the chosen palette, including in nested chats. */
+  --chat-background: color-mix(in oklab, var(--background) 84%, black);
   --foreground: var(--ink);
   /* Cards stay flush with the canvas; floating overlays lift in dark mode so
    * menus, popovers, dialogs, and sheets separate cleanly without harsh lines. */
@@ -2099,7 +2101,11 @@ body.sidebar-resizing [data-sidebar="panel"] {
   [inert] .animate-shine,
   [inert] .animate-shine-icon,
   [aria-hidden="true"] .animate-shine,
-  [aria-hidden="true"] .animate-shine-icon {
+  [aria-hidden="true"] .animate-shine-icon,
+  [hidden] .animate-shine,
+  [hidden] .animate-shine-icon,
+  [data-omnyo-retention-hidden] .animate-shine,
+  [data-omnyo-retention-hidden] .animate-shine-icon {
     -webkit-mask-image: none;
     mask-image: none;
     will-change: auto;

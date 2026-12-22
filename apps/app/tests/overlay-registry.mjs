@@ -193,6 +193,16 @@ export const overlayRegistry = [
     activateLast: "click",
   },
   {
+    id: "ComposerControls",
+    kind: "flow",
+    minActions: 1,
+    sites: [
+      components + "/promptbox/ComposerPanels.tsx#ComposerPanel createPortal",
+      components +
+        "/promptbox/ComposerToolbar.tsx#ComposerControl createPortal",
+    ],
+  },
+  {
     id: "HeaderInteraction",
     minActions: 1,
     kind: "flow",

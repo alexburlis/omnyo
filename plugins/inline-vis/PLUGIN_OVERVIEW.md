@@ -1,4 +1,12 @@
-See an agent's chart, mockup, demo, report, or Markdown document in the conversation without opening a side panel. The agent either writes a small HTML page directly in its reply, or writes an HTML or Markdown file to the workspace or the thread's storage directory, and the plugin shows it inside the assistant message.
+Explore interactive replies, charts, mockups and Markdown documents right in chat.
+
+## Interactive replies
+
+Ask for a comparison with adjustable settings. Try the controls, compare
+the preview with the original and choose **Add to draft** to include the
+exact values in your next message. **Update draft** refreshes an unchanged
+selection. You decide when to send. **Reset** restores the original preview
+and leaves your draft alone. Recent choices stay on this device.
 
 ## What you get
 
@@ -10,7 +18,7 @@ See an agent's chart, mockup, demo, report, or Markdown document in the conversa
 
 ## How it works
 
-A fenced code block with the language `inline-vis` holds the HTML page itself, and nothing is written to disk. While the reply streams, the block shows a short status line; the page appears when the closing fence arrives. If the reply ends before the fence closes, Omnyo shows its normal code block.
+An `inline-vis` fence holds a self-contained HTML page. The preview appears after the closing fence. Interrupted pages stay visible as code.
 
 ```inline-vis
 <div style="display:flex;gap:12px">…</div>
@@ -29,11 +37,11 @@ An HTML frame follows its page's content height, from 80 to 2000 pixels. A direc
 
 HTML runs in a sandboxed iframe with an opaque origin, so its scripts cannot read the Omnyo page, its cookies, or its storage. A page can load scripts, styles, images, fonts and media from `https://` addresses, but cannot make network requests (fetch, WebSockets), load plain `http://` resources, embed other pages, open windows or submit forms. An `https://` address can still carry data to a server, so a page only ever holds what the agent wrote into it. Links to other sites open in a new tab. Markdown uses Omnyo's renderer with sanitized HTML.
 
-Long chats stay light: a page loads only as it nears the screen, and pages far out of view unload once more than a few are idle. An unloaded page keeps its space and reloads at the same size, so the chat never jumps; in-page state such as a sort order starts over. A page shown before opens at its final size at once.
+Offscreen HTML pages may unload. They keep their space but lose temporary settings such as the sort order. Native controls remember recent choices.
 
 ## For agents
 
-While the plugin is on, agents get a short instruction, the bundled `inline-vis` skill and an `inline_vis_validate` tool. The skill covers when to use a block or a directive, layout, and theme variables. The tool flags drafts that would not render or would break in the frame, such as an unclosed fence or a blocked request. When the plugin is off, agents are not told about it. No account or external service is required.
+The plugin supplies the `inline-vis` skill and `inline_vis_validate` tool. Validation covers both native `omnyo-ui` and HTML blocks. No account or external service is required.
 
 ## Credits
 

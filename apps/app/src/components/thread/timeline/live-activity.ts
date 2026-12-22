@@ -145,6 +145,7 @@ function liveWorkSummary(
 }
 
 export interface LiveActivitySummary {
+  hasPendingWork: boolean;
   label: string | undefined;
   detail: string | undefined;
   startedAt: number | undefined;
@@ -185,6 +186,7 @@ export function summarizeLiveActivity({
     label ?? (streamingReply === null ? workLabel?.label : "Writing reply…");
 
   return {
+    hasPendingWork: pendingWork !== null,
     label: resolvedLabel,
     detail: workLabel?.detail ?? resolvedLabel,
     startedAt:

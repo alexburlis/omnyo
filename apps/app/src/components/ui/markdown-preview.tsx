@@ -2382,18 +2382,54 @@ function splitMarkdownFrontmatter(markdown: string): {
   return { frontmatter: match[1], body: markdown.slice(match[0].length) };
 }
 
+const PREPROCESS_CACHE_MAX_ENTRIES = 8;
+
+interface PreprocessMarkdownSourceOptions {
+  normalizeLocalFileLinks: boolean;
+  normalizePromptBlockquotes: boolean;
+  messageDirectiveNames: ReadonlySet<string>;
+}
+
+interface PreprocessMarkdownSourceResult {
+  frontmatter: string | null;
+  body: string;
+}
+
+const preprocessMarkdownCache = new Map<
+  string,
+  PreprocessMarkdownSourceResult
+>();
+
+const directiveNamesKeyCache = new WeakMap<ReadonlySet<string>, string>();
+
+function getDirectiveNamesKey(names: ReadonlySet<string>): string {
+  const cached = directiveNamesKeyCache.get(names);
+
+  if (cached !== undefined) return cached;
+  const key = names.size === 0 ? "" : Array.from(names).sort().join("\u001f");
+  directiveNamesKeyCache.set(names, key);
+
+  return key;
+}
+
 function preprocessMarkdownSource(
   raw: string,
   {
     normalizeLocalFileLinks,
     normalizePromptBlockquotes,
     messageDirectiveNames,
-  }: {
-    normalizeLocalFileLinks: boolean;
-    normalizePromptBlockquotes: boolean;
-    messageDirectiveNames: ReadonlySet<string>;
-  },
-): { frontmatter: string | null; body: string } {
+  }: PreprocessMarkdownSourceOptions,
+): PreprocessMarkdownSourceResult {
+  const cacheKey = `${normalizeLocalFileLinks ? 1 : 0}${normalizePromptBlockquotes ? 1 : 0}\u0000${getDirectiveNamesKey(messageDirectiveNames)}\u0000${raw}`;
+  const cached = preprocessMarkdownCache.get(cacheKey);
+
+  if (cached !== undefined) {
+    preprocessMarkdownCache.delete(cacheKey);
+    preprocessMarkdownCache.set(cacheKey, cached);
+
+    return cached;
+  }
+
   const localNormalized = normalizeLocalFileLinks
     ? normalizeLocalFileMarkdownLinks(raw)
     : raw;
@@ -2404,13 +2440,23 @@ function preprocessMarkdownSource(
 
   const split = splitMarkdownFrontmatter(blockquoteNormalized);
 
-  return {
+  const result: PreprocessMarkdownSourceResult = {
     frontmatter: split.frontmatter,
     body: repairMessageDirectiveLines(
       normalizeMathFences(split.body),
       messageDirectiveNames,
     ),
   };
+
+  preprocessMarkdownCache.set(cacheKey, result);
+
+  if (preprocessMarkdownCache.size > PREPROCESS_CACHE_MAX_ENTRIES) {
+    const oldest = preprocessMarkdownCache.keys().next().value;
+
+    if (oldest !== undefined) preprocessMarkdownCache.delete(oldest);
+  }
+
+  return result;
 }
 
 function MarkdownFrontmatter({ source }: { source: string }) {
@@ -2856,6 +2902,7 @@ function MarkdownPreviewComponent({
 
   if (
     streamingTail &&
+    (usesWorker || body.length >= 80_000) &&
     currentMarkdown !== null &&
     (!usesWorker || prepared !== null) &&
     (committedRender?.config !== workerRenderConfig ||
@@ -2873,6 +2920,12 @@ function MarkdownPreviewComponent({
       children: currentMarkdown,
     });
   }
+
+  useEffect(() => {
+    if (!streamingTail && !usesWorker && committedRender !== null) {
+      setCommittedRender(null);
+    }
+  }, [committedRender, streamingTail, usesWorker]);
 
   const leadParagraph =
     timeline &&

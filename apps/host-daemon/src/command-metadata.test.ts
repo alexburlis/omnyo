@@ -207,6 +207,41 @@ async function writeLinkedSkill(
   await fs.symlink(skill, path.join(skills, name));
 }
 
+it("rechecks registry markers and lock changes on cached skill metadata without watch events", async () => {
+  await linkedSkillFixture(async ({ root, skills, catalog, command }) => {
+    const collection = path.join(root, "store", ".agents", "skills");
+    await writeLinkedSkill(collection, skills, "linked");
+    const project = path.join(root, ".omnyo", "skills", "review");
+    await fs.mkdir(project, { recursive: true });
+    await fs.writeFile(
+      path.join(project, "SKILL.md"),
+      "---\nname: review\ndescription: Review code\n---\n",
+    );
+    const first = await catalog.list(command);
+    expect(first.commands.map(({ name }) => name)).toEqual(["linked"]);
+    expect(first.projectSkills.map(({ name }) => name)).toEqual(["review"]);
+
+    const lock = path.join(collection, "..", ".skill-lock.json");
+    const marker = path.join(project, ".omnyo-registry-skill.json");
+    await fs.writeFile(
+      lock,
+      JSON.stringify({
+        skills: { linked: { source: "owner/repo", sourceType: "github" } },
+      }),
+    );
+    expect((await catalog.list(command)).commands).toEqual([]);
+    await fs.writeFile(marker, "{}");
+    const blocked = await catalog.list(command);
+    expect(blocked.commands).toEqual([]);
+    expect(blocked.projectSkills).toEqual([]);
+
+    await fs.writeFile(lock, JSON.stringify({ skills: {} }));
+    expect((await catalog.list(command)).commands).toEqual(first.commands);
+    await fs.unlink(marker);
+    expect(await catalog.list(command)).toEqual(first);
+  }, true);
+});
+
 it("uses one filesystem watch for skills linked from one collection", async () => {
   await linkedSkillFixture(
     async ({ root, skills, watched, changed, catalog, command }) => {

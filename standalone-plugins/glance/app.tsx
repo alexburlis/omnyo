@@ -91,6 +91,7 @@ export function setupGlance(app: GlanceAppBuilder) {
       {
         id: "dev-servers",
         experimental_placement: "status",
+        experimental_panelTrigger: true,
         component: ComposerDevServers,
       },
     ],

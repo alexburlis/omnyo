@@ -70,6 +70,7 @@ import {
 import { checkoutForRequest, remoteHash } from "./checkout-recovery.js";
 import { mappedCheckoutPrompt } from "./checkout-inputs.js";
 import { recordAcceptedPromptHistoryEntry } from "../prompt-history.js";
+import { noteTurnTraceProvisioning } from "../system/turn-trace.js";
 
 interface RequestThreadProvisionArgs {
   systemMessageKind?: SystemMessageKind;
@@ -387,6 +388,8 @@ export function requestThreadProvision(
       source: "spawn",
       target,
     });
+
+    noteTurnTraceProvisioning(args.thread.id, request.requestId);
 
     recordAcceptedPromptHistoryEntry(deps, {
       thread: args.thread,

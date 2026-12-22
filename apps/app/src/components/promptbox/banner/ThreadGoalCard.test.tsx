@@ -3,7 +3,7 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { FloatingThreadGoal, ThreadGoalCard } from "./ThreadGoalCard";
+import { ThreadGoal, ThreadGoalCard } from "./ThreadGoalCard";
 
 const mocks = vi.hoisted(() => ({
   clearThreadGoal: { isPending: false, mutate: vi.fn() },
@@ -57,7 +57,7 @@ describe("ThreadGoalCard", () => {
 
     render(<Harness onChange={onChange} />);
 
-    const pill = screen.getByRole("button", { name: "Goal, 12m elapsed" });
+    const pill = screen.getByRole("button", { name: /Codex goal, Active/ });
 
     expect(screen.queryByText(goal.objective)).toBeNull();
     fireEvent.click(pill);
@@ -73,14 +73,14 @@ describe("ThreadGoalCard", () => {
       <Harness onChange={onChange} onClearGoal={onClearGoal} />,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "Goal, 12m elapsed" }));
+    fireEvent.click(screen.getByRole("button", { name: /Codex goal, Active/ }));
     fireEvent.keyDown(screen.getByText(goal.objective), { key: "Escape" });
     expect(onChange).toHaveBeenLastCalledWith(false);
     expect(onClearGoal).not.toHaveBeenCalled();
     expect(screen.queryByText(goal.objective)).toBeNull();
     expect(container.closest("[inert], [aria-hidden='true']")).toBeNull();
     expect(
-      screen.getByRole("button", { name: "Goal, 12m elapsed" }),
+      screen.getByRole("button", { name: /Codex goal, Active/ }),
     ).not.toBeNull();
   });
 
@@ -90,7 +90,7 @@ describe("ThreadGoalCard", () => {
     render(<Harness onChange={() => {}} onClearGoal={onClearGoal} />);
 
     expect(screen.queryByRole("button", { name: "Clear goal" })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Goal, 12m elapsed" }));
+    fireEvent.click(screen.getByRole("button", { name: /Codex goal, Active/ }));
     fireEvent.click(screen.getByRole("button", { name: "Clear goal" }));
     expect(onClearGoal).toHaveBeenCalledOnce();
   });
@@ -113,12 +113,74 @@ describe("ThreadGoalCard", () => {
     ).toBe(true);
   });
 
-  it("wires the floating goal's clear action to the current thread", () => {
-    render(<FloatingThreadGoal goal={goal} threadId="thr_goal" />);
+  it("wires the composer goal's clear action to the current thread", () => {
+    render(
+      <ThreadGoal
+        placement="composer"
+        goal={goal}
+        threadId="thr_goal"
+        activity="Running tests"
+      />,
+    );
 
-    fireEvent.click(screen.getByRole("button", { name: "Goal, 12m elapsed" }));
+    expect(screen.queryByText(goal.objective)).toBeNull();
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: /Codex goal, Active, Finish the activity model, Running tests/,
+      }),
+    );
+    expect(screen.getAllByText(goal.objective)).toHaveLength(1);
+    expect(screen.getAllByText("Running tests")).toHaveLength(1);
+    expect(screen.queryByRole("dialog")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Clear goal" }));
     expect(mocks.clearThreadGoal.mutate).toHaveBeenCalledWith("thr_goal");
+  });
+
+  it.each(["blocked", "usageLimited", "budgetLimited", "paused"] as const)(
+    "shows %s without claiming work is ongoing",
+    (status) => {
+      render(
+        <ThreadGoal
+          placement="composer"
+          goal={{ ...goal, status }}
+          threadId="thr_goal"
+          activity="Running tests"
+        />,
+      );
+      expect(screen.queryByText(goal.objective)).toBeNull();
+      expect(screen.queryByText("Running tests")).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: /Codex goal/ }));
+      expect(screen.queryByRole("button", { name: "Clear goal" })).toBeNull();
+      expect(screen.getByText("/goal clear")).toBeTruthy();
+
+      if (status === "paused")
+        expect(screen.getByText("/goal resume")).toBeTruthy();
+    },
+  );
+
+  it("shows Claude's reason without Codex counters or clear action", () => {
+    render(
+      <ThreadGoal
+        placement="composer"
+        threadId="thr_goal"
+        goal={{
+          sourceSeq: 2,
+          updatedAt: 200,
+          provider: "claude-code",
+          status: "active",
+          objective: "Check the build",
+          iterations: 2,
+          lastReason: "One test failed",
+        }}
+      />,
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: /Claude Code goal, Active/ }),
+    );
+    expect(screen.getByText("One test failed")).toBeTruthy();
+    expect(screen.getByText("/goal clear")).toBeTruthy();
+    expect(screen.queryByText("Tokens used")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Clear goal" })).toBeNull();
   });
 
   it("renders nothing for an inactive goal", () => {

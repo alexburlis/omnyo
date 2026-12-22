@@ -38,6 +38,8 @@ import {
 import { z } from "zod";
 import { listPooledModelCatalog } from "./pool-model-list.js";
 import {
+  CODEX_GOAL_EXTENSION_KIND,
+  codexGoalSchema,
   CODEX_MACOS_PERMISSION_EXTENSION_KIND,
   summarizeCodexMacOsPermissions,
 } from "../extension-kinds.js";
@@ -1473,6 +1475,8 @@ const childInitializeResultSchema = z
   .catch({});
 
 interface InitializedChild {
+  initializedAt: number;
+  configuredRoots: boolean;
   clientVersion: string | null;
   supportsAgentsEnabled: boolean;
 }
@@ -1487,16 +1491,21 @@ async function initializeChild(
     timeoutMs: CHILD_REQUEST_TIMEOUT_MS,
   });
 
-  if (configuredSkillExtraRoots !== null) {
+  const initializedAt = performance.now();
+  const extraRoots = configuredSkillExtraRoots;
+
+  if (extraRoots !== null) {
     await connection.request({
       method: "skills/extraRoots/set",
-      params: { extraRoots: configuredSkillExtraRoots },
+      params: { extraRoots },
       resultSchema: ignoredChildResultSchema,
       timeoutMs: CHILD_REQUEST_TIMEOUT_MS,
     });
   }
 
   return {
+    initializedAt,
+    configuredRoots: extraRoots !== null,
     clientVersion:
       userAgent?.match(/^\S+\/(\d+\.\d+\.\d+)(?:[-+]\S+)?(?:\s|$)/u)?.[1] ??
       null,
@@ -1876,11 +1885,13 @@ interface ConstructThreadSessionArgs {
 interface ConstructedCodexSession {
   session: CodexBridgeSession;
   codexThreadId: string;
+  providerStartupMs?: Record<string, number>;
 }
 
 async function constructThreadSession(
   args: ConstructThreadSessionArgs,
 ): Promise<ConstructedCodexSession> {
+  const startedAt = performance.now();
   const existing = sessionsByOmnyoThreadId.get(args.threadId);
   const decoded = decodeCodexOptions(args.options);
   sessionSerialCounter += 1;
@@ -1990,6 +2001,8 @@ async function constructThreadSession(
   const pooled = codexPoolProvider(launchEnv) !== null;
   let readingSavedProvider = pooled && args.request.kind !== "start";
 
+  let threadStartedAt: number | undefined;
+
   const createSessionConnection = (
     legacyAdmission: LegacyPoolProviderAdmissionV1 | null,
   ) =>
@@ -2001,6 +2014,8 @@ async function constructThreadSession(
       recordThreadId: args.threadId,
       onNotification: (method, params) => {
         if (readingSavedProvider) return;
+
+        if (method === "thread/started") threadStartedAt ??= performance.now();
 
         if (pooled && method === "rawResponseItem/completed") {
           const readyAtMs = Date.now();
@@ -2059,12 +2074,15 @@ async function constructThreadSession(
       },
     });
 
+  const spawnAt = performance.now();
   let connection = createSessionConnection(null);
   session.connection = connection;
 
   try {
-    let { clientVersion, supportsAgentsEnabled } =
-      await initializeChild(connection);
+    const spawnedAt = performance.now();
+    const initialized = await initializeChild(connection);
+    const readyAt = performance.now();
+    let { clientVersion, supportsAgentsEnabled } = initialized;
 
     if (readingSavedProvider && args.request.kind !== "start") {
       const nativeThreadId =
@@ -2141,6 +2159,7 @@ async function constructThreadSession(
       connection,
       args.cwd,
     );
+    const sandboxReadyAt = performance.now();
 
     const preparedGitRoots = translator.prepareWorkspaceWriteGitRoots({
       supportsAgentsEnabled,
@@ -2239,11 +2258,15 @@ async function constructThreadSession(
       }
     }
 
+    const requestAt = performance.now();
+
     const result = await requestThreadConstructionWithWriterRetry(
       connection,
       method,
       params,
     );
+
+    const repliedAt = performance.now();
 
     const codexThreadId = result.thread.id;
     session.codexThreadId = codexThreadId;
@@ -2293,7 +2316,28 @@ async function constructThreadSession(
     ).catch(() => null);
     clearLegacyDaybreakState(session);
 
-    return { session, codexThreadId };
+    if (args.request.kind !== "start") return { session, codexThreadId };
+
+    return {
+      session,
+      codexThreadId,
+      providerStartupMs: {
+        prepareSession: Math.round(spawnAt - startedAt),
+        spawn: Math.round(spawnedAt - spawnAt),
+        initialize: Math.round(initialized.initializedAt - spawnedAt),
+        ...(initialized.configuredRoots && {
+          skillRoots: Math.round(readyAt - initialized.initializedAt),
+        }),
+        sandbox: Math.round(sandboxReadyAt - readyAt),
+        prepareThread: Math.round(requestAt - sandboxReadyAt),
+        threadRequest: Math.round(repliedAt - requestAt),
+        ...(threadStartedAt !== undefined &&
+          threadStartedAt >= requestAt && {
+            threadStartedAfterRequest: Math.round(threadStartedAt - requestAt),
+          }),
+        finalize: Math.round(performance.now() - repliedAt),
+      },
+    };
   } catch (error) {
     const released = session.closing;
 
@@ -2672,6 +2716,7 @@ async function handleThreadConstruction(
     sendResult(id, {
       providerThreadId: constructed.codexThreadId,
       sessionRestorable: true,
+      providerStartupMs: constructed.providerStartupMs,
     });
   } catch (error) {
     sendConstructionError(id, error, request.kind === "resume");
@@ -3043,6 +3088,68 @@ async function resolveCodexSkillInput(
   );
 }
 
+function goalCommand(input: readonly PromptInput[]): string | null {
+  const item = input[0];
+
+  if (input.length !== 1 || item?.type !== "text" || item.mentions.length !== 0)
+    return null;
+  const text = item.text.trim();
+
+  return /^\/goal(?:\s|$)/u.test(text) ? text.slice(5).trim() : null;
+}
+
+async function dispatchGoalCommand(
+  session: CodexBridgeSession,
+  connection: CodexAppServerConnection,
+  threadId: string,
+  command: string,
+): Promise<void> {
+  const options = { timeoutMs: CHILD_REQUEST_TIMEOUT_MS };
+
+  if (command === "") {
+    const { goal } = await connection.request({
+      ...options,
+      method: "thread/goal/get",
+      params: { threadId },
+      resultSchema: z.object({ goal: codexGoalSchema.nullable() }),
+    });
+
+    sendThreadDeltas(session, [
+      {
+        kind: "extension.state",
+        extensionKind: CODEX_GOAL_EXTENSION_KIND,
+        payload: goal,
+      },
+    ]);
+
+    return;
+  }
+
+  if (command === "clear") {
+    await connection.request({
+      ...options,
+      method: "thread/goal/clear",
+      params: { threadId },
+      resultSchema: z.object({ cleared: z.boolean() }),
+    });
+
+    return;
+  }
+
+  await connection.request({
+    ...options,
+    method: "thread/goal/set",
+    params: {
+      threadId,
+      status: command === "pause" ? "paused" : "active",
+      ...(command === "pause" || command === "resume"
+        ? {}
+        : { objective: command }),
+    },
+    resultSchema: z.object({ goal: codexGoalSchema }),
+  });
+}
+
 async function handleTurnStart(
   id: string | number,
   params: TurnStartParamsShape,
@@ -3115,37 +3222,62 @@ async function handleTurnStart(
           sandboxControl: session.sandboxControl,
         });
 
-        const cyberAccessProgram = await resolveTurnCyberAccessProgram(
-          session,
-          connection,
-          codexThreadId,
-          decoded,
-        );
+        const command = goalCommand(input);
 
-        const previousPermissions = session.turnPermissionSettings;
-        session.turnPermissionSettings = permissionSettings;
-        result = await connection
-          .request({
-            method: "turn/start",
-            params: {
-              threadId: codexThreadId,
-              input: await resolveCodexSkillInput(session, input),
-              ...permissionSettings,
-              model: decoded.sessionOptions.model ?? undefined,
-              serviceTier: toCodexServiceTier(
-                decoded.sessionOptions.serviceTier,
-              ),
-              ...(cyberAccessProgram === null ? {} : { cyberAccessProgram }),
-            },
-            resultSchema: ignoredChildResultSchema,
-          })
-          .catch((error: unknown) => {
-            if (session.turnPermissionSettings === permissionSettings) {
-              session.turnPermissionSettings = previousPermissions;
-            }
+        if (command !== null) {
+          if (
+            command !== "" &&
+            command !== "pause" &&
+            command !== "clear" &&
+            !isDeepStrictEqual(
+              session.turnPermissionSettings,
+              permissionSettings,
+            )
+          ) {
+            throw new Error(
+              "Send a regular message to apply the new permissions before activating a Codex goal.",
+            );
+          }
 
-            throw error;
-          });
+          await dispatchGoalCommand(
+            session,
+            connection,
+            codexThreadId,
+            command,
+          );
+        } else {
+          const cyberAccessProgram = await resolveTurnCyberAccessProgram(
+            session,
+            connection,
+            codexThreadId,
+            decoded,
+          );
+
+          const previousPermissions = session.turnPermissionSettings;
+          session.turnPermissionSettings = permissionSettings;
+          result = await connection
+            .request({
+              method: "turn/start",
+              params: {
+                threadId: codexThreadId,
+                input: await resolveCodexSkillInput(session, input),
+                ...permissionSettings,
+                model: decoded.sessionOptions.model ?? undefined,
+                serviceTier: toCodexServiceTier(
+                  decoded.sessionOptions.serviceTier,
+                ),
+                ...(cyberAccessProgram === null ? {} : { cyberAccessProgram }),
+              },
+              resultSchema: ignoredChildResultSchema,
+            })
+            .catch((error: unknown) => {
+              if (session.turnPermissionSettings === permissionSettings) {
+                session.turnPermissionSettings = previousPermissions;
+              }
+
+              throw error;
+            });
+        }
       } finally {
         releaseSubAgentUnloads();
       }
@@ -3244,15 +3376,33 @@ async function handleTurnSteer(
       return;
     }
 
-    await session.connection.request({
-      method: "turn/steer",
-      params: {
-        threadId: session.codexThreadId,
-        expectedTurnId: params.expectedTurnId,
-        input: await resolveCodexSkillInput(session, params.input),
-      },
-      resultSchema: ignoredChildResultSchema,
-    });
+    const command = goalCommand(params.input);
+
+    if (command !== null) {
+      if (!session.openCodexTurnIds.has(params.expectedTurnId)) {
+        rejectStaleSteer(id, "The turn to steer is no longer active");
+
+        return;
+      }
+
+      await dispatchGoalCommand(
+        session,
+        session.connection,
+        session.codexThreadId,
+        command,
+      );
+    } else {
+      await session.connection.request({
+        method: "turn/steer",
+        params: {
+          threadId: session.codexThreadId,
+          expectedTurnId: params.expectedTurnId,
+          input: await resolveCodexSkillInput(session, params.input),
+        },
+        resultSchema: ignoredChildResultSchema,
+      });
+    }
+
     sendThreadDeltas(session, [
       {
         kind: "input.accepted",

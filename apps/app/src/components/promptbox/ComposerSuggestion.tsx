@@ -76,18 +76,20 @@ export function ComposerSuggestion({
       return (
         <div
           data-composer-suggestion={engaged ? "shadow" : "ready"}
-          className="flex w-full min-w-0 select-none items-center gap-2"
+          className="flex w-full min-w-0 select-none items-start gap-2"
         >
           <p
             className={cn(
-              "min-w-0 flex-1 truncate",
+              "min-w-0 flex-1 whitespace-pre-wrap wrap-anywhere",
               CONTROL_HOVER_TRANSITION,
               engaged ? SHADOW_TEXT_CLASS : READY_TEXT_CLASS,
             )}
           >
             {suggestion.text}
           </p>
-          <div className="flex shrink-0 items-center gap-0.5">{actions}</div>
+          <div className="sticky top-0 flex shrink-0 items-center gap-0.5">
+            {actions}
+          </div>
         </div>
       );
     }

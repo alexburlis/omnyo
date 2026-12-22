@@ -23,7 +23,10 @@ import {
   type ThreadClientTurnRequestKey,
   type ThreadWithPendingInteractionState,
 } from "@omnyo/db";
-import { LEGACY_CODEX_GOAL_EXTENSION_KIND } from "@omnyo/domain";
+import {
+  CLAUDE_GOAL_EXTENSION_KIND,
+  LEGACY_CODEX_GOAL_EXTENSION_KIND,
+} from "@omnyo/domain";
 import type {
   Thread,
   ThreadActivityState,
@@ -448,10 +451,15 @@ function listPromptBannerActivityCandidateRows(
   deps: ThreadPromptBannerDeps,
   threads: readonly Thread[],
 ): StoredEventRow[] {
-  const latestGoalRows = listLatestThreadStateEventRowsByThreadIds(deps.db, {
-    threadIds: threads.map((thread) => thread.id),
-    kind: LEGACY_CODEX_GOAL_EXTENSION_KIND,
-  });
+  const latestGoalRows = [
+    LEGACY_CODEX_GOAL_EXTENSION_KIND,
+    CLAUDE_GOAL_EXTENSION_KIND,
+  ].flatMap((kind) =>
+    listLatestThreadStateEventRowsByThreadIds(deps.db, {
+      threadIds: threads.map((thread) => thread.id),
+      kind,
+    }),
+  );
 
   const openAcceptedRows = listOpenTurnInputAcceptedRowsByThreadIds(deps.db, {
     threadIds: threads

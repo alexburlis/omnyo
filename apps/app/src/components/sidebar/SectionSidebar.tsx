@@ -180,6 +180,7 @@ export function SectionSidebarLabel({ children }: { children: ReactNode }) {
 }
 
 const PLUGIN_SIDEBAR_APPS: Readonly<Record<string, SidebarSpace>> = {
+  "plugin-chat-topics": "inbox",
   "plugin-automations": "bots",
   "plugin-team-chat": "team",
   "plugin-tasks": "work",

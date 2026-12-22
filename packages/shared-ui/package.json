@@ -114,6 +114,11 @@
       "types": "./src/components/ui/focus-ring.ts",
       "default": "./src/components/ui/focus-ring.ts"
     },
+    "./glass-toast": {
+      "source": "./src/components/ui/glass-toast.tsx",
+      "types": "./src/components/ui/glass-toast.tsx",
+      "default": "./src/components/ui/glass-toast.tsx"
+    },
     "./hover-card": {
       "source": "./src/components/ui/hover-card.tsx",
       "types": "./src/components/ui/hover-card.tsx",
