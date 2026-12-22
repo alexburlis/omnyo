@@ -389,11 +389,17 @@ describe("host status after a lost daemon connection", () => {
         "disconnected",
       );
 
+      hub.recordDaemonSessionPlatform(reopened.id, "win32");
       hub.registerDaemon(reopened.id, host.id, createMockHubSocket());
 
-      expect(listPublicHostsWithStatus({ db, hub })[0]?.status).toBe(
-        "connected",
-      );
+      expect(listPublicHostsWithStatus({ db, hub })[0]).toMatchObject({
+        status: "connected",
+        platform: "win32",
+      });
+      hub.unregisterDaemon(reopened.id);
+      expect(
+        listPublicHostsWithStatus({ db, hub })[0]?.platform,
+      ).toBeUndefined();
     } finally {
       db.$client.close();
     }
