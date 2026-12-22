@@ -164,8 +164,8 @@ export async function ComposerControls() {
   try {
     root.render(
       <div
-        data-app-composer-role="primary"
-        data-has-prompt="true"
+        data-follow-up-composer-anchor=""
+        data-composer-prompt-visible=""
         style={{
           position: "fixed",
           right: 12,
@@ -180,11 +180,7 @@ export async function ComposerControls() {
           </ComposerPanel>
           <ComposerPanelSlot />
           <ComposerToolbar enabled narrow>
-            <div
-              data-follow-up-composer-anchor=""
-              data-composer-prompt-visible=""
-              className="flex items-center"
-            >
+            <div className="flex items-center">
               <ComposerPanel
                 title="Dev servers"
                 icon={null}
@@ -213,8 +209,17 @@ export async function ComposerControls() {
     const row = glance.getBoundingClientRect();
     const box = editor.getBoundingClientRect();
 
-    if (row.left <= box.left || row.right >= box.right || row.bottom >= box.top)
-      throw new Error("Glance must sit inset and clear of the editor border");
+    if (row.left !== box.left || row.right !== box.right || row.top !== box.top)
+      throw new Error("Glance must fill the top row of the composer");
+
+    glance.click();
+    await settle();
+    const expanded = glance.getBoundingClientRect();
+
+    if (expanded.top !== row.top || expanded.bottom !== row.bottom)
+      throw new Error("Expanding Glance moved the composer controls");
+    glance.click();
+    await settle();
 
     assertReachable(opener);
     opener.focus();

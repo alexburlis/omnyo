@@ -1241,11 +1241,11 @@ function DefaultFollowUpComposer({
           {statusTray === null && pendingInteraction === null
             ? inlineCompanion
             : null}
-          {showsPrompt && isPrimaryComposer ? <ComposerPanelSlot /> : null}
           <div
             data-follow-up-composer-anchor=""
             data-composer-prompt-visible={showsPrompt ? "" : undefined}
           >
+            {showsPrompt && isPrimaryComposer ? <ComposerPanelSlot /> : null}
             <ComposerBannerBand>
               {showsPrompt ? composerLip : null}
               {showsPrompt ? backgroundActivity : null}
