@@ -131,20 +131,22 @@ export const inlineVisRpcContract = defineRpcContract({
 
 export const INLINE_VIS_VALIDATE_TOOL = "inline_vis_validate";
 
-export const INLINE_VIS_AGENT_INSTRUCTIONS = `Use a self-contained HTML inline-vis fence unprompted when clearer than Markdown for measured charts (multiple series or over six points), timelines (5+ dates), sortable tables (over ten rows or 3+ options on 4+ dimensions), interactive diagrams or long audits. Prefer mermaid for simple flows, Markdown or native blocks for short results and Canvas for evolving dashboards when enabled. When proposing, comparing or asking about visual design, UI, layout or interaction, show a realistic inline-vis mockup or clickable prototype in the same reply before any question. Compare designs side by side. Give the answer and recommendation first. Use at most one visual per reply unless asked, with data from this work only. Embed data. The sandbox permits HTTPS assets but blocks fetch, WebSockets, storage, downloads, dialogs and pop-ups. It cannot return input. Use theme variables, content height (never 100vh) and under ${MAX_FENCE_CHARACTERS.toLocaleString("en-US")} characters. Close the fence. For workspace HTML or Markdown put ::inline-vis{file="path"} alone on a line. Add source="thread-storage" for paths relative to $OMNYO_THREAD_STORAGE. Read the inline-vis skill before building. Validate every draft fence or directive with ${INLINE_VIS_VALIDATE_TOOL} and fix all errors before sending.`;
+export const INLINE_VIS_AGENT_INSTRUCTIONS = `Prefer a native omnyo-ui JSON fence for adjustable values, live comparisons and choices to carry into a reply. Only the reader can add settings to an unsent draft. Use a self-contained HTML inline-vis fence unprompted when clearer than Markdown for measured charts (multiple series or over six points), timelines (5+ dates), sortable tables (over ten rows or 3+ options on 4+ dimensions), custom interactive diagrams or long audits. Prefer mermaid for simple flows, Markdown or native blocks for short results and Canvas for evolving dashboards when enabled. For UI, visual design, layout or interaction proposals, comparisons or questions, show a realistic mockup or clickable prototype before any question. Compare side by side. Give the answer and recommendation first. Use at most one visual per reply unless asked, with data from this work only. HTML can load HTTPS assets but cannot fetch, store data or return input. Use theme variables, content height (never 100vh) and under ${MAX_FENCE_CHARACTERS.toLocaleString("en-US")} characters. Close fences. For HTML or Markdown files put ::inline-vis{file="path"} alone on a line. Add source="thread-storage" for paths relative to $OMNYO_THREAD_STORAGE. Read the inline-vis skill for both formats. Validate every fence and directive with ${INLINE_VIS_VALIDATE_TOOL} and fix errors before sending.`;
 
 export default async function plugin(api: PluginApi) {
   api.agents.registerTool({
     name: INLINE_VIS_VALIDATE_TOOL,
     description:
-      "Check draft inline-vis fenced blocks and ::inline-vis directives before sending: closed fences, size limit, blocked network, storage and frames, sibling-file references, script balance and directive attributes. Returns each problem with the line of its fence or directive.",
+      "Check native omnyo-ui JSON controls and bindings, inline-vis HTML fences and ::inline-vis directives before sending: closed fences, size limit, blocked network, storage and frames, sibling-file references, script balance and directive attributes. Returns each problem with the line of its fence or directive.",
     parameters: z
       .object({
         markdown: z
           .string()
           .min(1)
           .max(MAX_FENCE_CHARACTERS * 4)
-          .describe("The draft reply, or just its inline-vis blocks."),
+          .describe(
+            "The draft reply or just its omnyo-ui and inline-vis blocks.",
+          ),
       })
       .strict(),
     execute: ({ markdown }) =>

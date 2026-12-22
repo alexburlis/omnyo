@@ -32,6 +32,11 @@
     "frame.ts",
     "frame.test.ts",
     "theme.ts",
+    "reply-spec.ts",
+    "reply-state.ts",
+    "reply-views.tsx",
+    "interactive-reply.tsx",
+    "interactive-reply.test.tsx",
     "vitest.config.ts"
   ]
 }
