@@ -13,7 +13,7 @@ import { makeHost } from "@omnyo/test-helpers/domain-fixtures";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { sdk } from "@/lib/sdk";
 import { createQueryClientTestHarness } from "@/test/queryClientTestHarness";
-import { MachineHealthMonitor } from "./MachineHealthMonitor";
+import { MachineHealthMonitor, MachineHealthRow } from "./MachineHealthMonitor";
 
 vi.mock("@/lib/sdk", () => ({ sdk: { hosts: { health: vi.fn() } } }));
 
@@ -75,7 +75,14 @@ async function advance(ms: number) {
 
 async function mount() {
   const { wrapper } = createQueryClientTestHarness();
-  const view = render(<MachineHealthMonitor hosts={[host]} />, { wrapper });
+
+  const view = render(
+    <MachineHealthMonitor>
+      <MachineHealthRow host={host} />
+    </MachineHealthMonitor>,
+    { wrapper },
+  );
+
   await advance(5);
 
   return view;

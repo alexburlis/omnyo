@@ -41,7 +41,23 @@ const event = access.extend({
   decision: decision.or(z.enum(["revoke", "expired"])),
 });
 
+export const machineAccessAutomaticSchema = z.strictObject({
+  targetHostId: id,
+});
+
+const automaticGrant = z.object({
+  id,
+  targetHostId: id,
+  createdAt: z.number(),
+});
+
 export const machineAccessStateSchema = z.object({
+  automatic: z.array(automaticGrant).optional(),
+  automaticAudit: z
+    .array(
+      automaticGrant.extend({ targetName: z.string(), enabled: z.boolean() }),
+    )
+    .optional(),
   requests: z.array(request),
   grants: z.array(grant),
   audit: z.array(event),

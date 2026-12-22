@@ -120,6 +120,7 @@ export function toHostRecord(
     type: row.type,
     status,
     machineProviderId: row.machineProviderId,
+    platform: row.platform ?? undefined,
     lifecycle: {
       phase: row.phase,
       suspendedAt: row.suspendedAt,

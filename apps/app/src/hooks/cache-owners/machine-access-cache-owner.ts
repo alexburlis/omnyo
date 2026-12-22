@@ -14,14 +14,14 @@ import { machineAccessQueryKeyPrefix } from "@/hooks/queries/query-keys";
 const accessKey = machineAccessQueryKeyPrefix();
 
 export function useMachineAccess(
-  ownerId: string,
+  ownerId: string | null,
   view: "pending" | "settings",
 ) {
   const visible = useDocumentVisible();
 
   return useQuery({
     queryKey: [...accessKey, ownerId, view],
-    enabled: visible,
+    enabled: visible && ownerId !== null,
     gcTime: 0,
     retry: false,
 
@@ -43,11 +43,11 @@ export function useMachineAccess(
 type AccessApi = (typeof apiClient)["machine-access"];
 
 type Action = {
-  [K in "decide" | "authorize" | "revoke"]: {
+  [K in "decide" | "authorize" | "automatic" | "revoke"]: {
     kind: K;
     json: Parameters<AccessApi[K]["$post"]>[0]["json"];
   };
-}["decide" | "authorize" | "revoke"];
+}["decide" | "authorize" | "automatic" | "revoke"];
 
 function submitAction(action: Action) {
   const api = apiClient["machine-access"];
@@ -56,6 +56,8 @@ function submitAction(action: Action) {
   switch (action.kind) {
     case "decide":
       return request(api.decide.$post({ json: action.json }, options));
+    case "automatic":
+      return request(api.automatic.$post({ json: action.json }, options));
     case "authorize":
       return request(api.authorize.$post({ json: action.json }, options));
     case "revoke":

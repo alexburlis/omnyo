@@ -140,6 +140,7 @@ function stubSidebarBootstrapFetch(role = "owner"): void {
       if (url.includes("/api/v1/machine-access")) {
         return Response.json({
           requests: [],
+          automatic: [],
           grants: [],
           audit: [],
           automations: [],
@@ -147,7 +148,7 @@ function stubSidebarBootstrapFetch(role = "owner"): void {
       }
 
       if (url.includes("/api/v1/team/me")) {
-        return new Response(JSON.stringify({ role }), {
+        return new Response(JSON.stringify({ role, userId: "local-owner" }), {
           status: 200,
           headers: { "content-type": "application/json" },
         });
@@ -322,7 +323,7 @@ afterEach(() => {
 });
 
 describe("MachinesSettingsSection", () => {
-  it("keeps all machines in the owner's overview, including hidden sandboxes", async () => {
+  it("shows one row per machine with shared health data and owner-only access controls", async () => {
     vi.mocked(sdk.system.config).mockResolvedValue(systemConfig());
     vi.mocked(sdk.hosts.list).mockResolvedValue([
       primaryHost,
@@ -338,10 +339,43 @@ describe("MachinesSettingsSection", () => {
     });
 
     expect(await screen.findByText("No saved permissions.")).toBeDefined();
-    expect(within(monitor).getAllByRole("button")).toHaveLength(3);
-    expect(within(monitor).getByText(sandboxHost.name)).toBeDefined();
     expect(
-      screen.queryByRole("link", { name: `Open ${sandboxHost.name}` }),
+      within(monitor).getAllByRole("button", { name: /Resource usage on/ }),
+    ).toHaveLength(2);
+
+    const primary = within(monitor)
+      .getByRole("link", { name: "Open MacBook Pro" })
+      .closest("[data-machine-row]") as HTMLElement;
+
+    expect(
+      within(primary).getByRole("button", {
+        name: /Resource usage on MacBook Pro/,
+      }),
+    ).toBeDefined();
+    expect(
+      within(primary).getByRole("switch", {
+        name: "Automatic access to MacBook Pro",
+      }),
+    ).toBeDefined();
+    expect(within(monitor).getAllByText(primaryHost.name)).toHaveLength(1);
+    fireEvent.click(
+      within(primary).getByRole("button", {
+        name: /Resource usage on MacBook Pro/,
+      }),
+    );
+    expect(screen.getByTestId("location").textContent).toBe("/");
+    fireEvent.click(
+      screen.getByRole("button", { name: "Show cloud sandboxes (1)" }),
+    );
+    expect(
+      within(monitor).getByRole("button", {
+        name: /Resource usage on Modal sandbox/,
+      }),
+    ).toBeDefined();
+    expect(
+      within(monitor).queryByRole("switch", {
+        name: /Automatic access to Modal sandbox/,
+      }),
     ).toBeNull();
     expect(sdk.hosts.health).toHaveBeenCalledTimes(1);
   });
@@ -355,10 +389,11 @@ describe("MachinesSettingsSection", () => {
 
     await screen.findByRole("link", { name: "Open desk" });
     expect(screen.queryByRole("region", { name: "Machine health" })).toBeNull();
-    expect(
-      screen.queryByRole("heading", { name: "Cross-machine access" }),
-    ).toBeNull();
+    expect(screen.queryByText(/Saved rules/u)).toBeNull();
     expect(sdk.hosts.health).not.toHaveBeenCalled();
+    expect(
+      screen.queryByRole("switch", { name: /Automatic access/ }),
+    ).toBeNull();
   });
 
   it("shows Reconnect inline on offline rows without an attention banner and removes it after reconnection", async () => {
@@ -466,7 +501,7 @@ describe("MachinesSettingsSection", () => {
     expect(
       persistentLink
         .closest("[data-server-card]")
-        ?.querySelector('[data-hardware-kind="laptop"]'),
+        ?.querySelector('[data-platform="darwin"]'),
     ).not.toBeNull();
     expect(
       screen.queryByRole("link", { name: `Open ${sandboxHost.name}` }),
@@ -1253,7 +1288,7 @@ describe("MachinesSettingsSection", () => {
     });
   });
 
-  it("renders the server card, inline access footer, hardware glyphs, and connector branches", async () => {
+  it("renders the server card, inline access footer, reported operating systems, and connector branches", async () => {
     vi.mocked(sdk.system.config).mockResolvedValue({
       ...systemConfig(),
       serverAccess: {
@@ -1276,9 +1311,14 @@ describe("MachinesSettingsSection", () => {
     });
     vi.mocked(sdk.hosts.list).mockResolvedValue([
       primaryHost,
-      host({ id: "host_mini", name: "Mac mini" }),
-      host({ id: "host_gpu", name: "3090", status: "disconnected" }),
-      host({ id: "host_linux", name: "linux-box" }),
+      host({ id: "host_mini", name: "Mac mini", platform: "darwin" }),
+      host({
+        id: "host_gpu",
+        name: "3090",
+        platform: "win32",
+        status: "disconnected",
+      }),
+      host({ id: "host_linux", name: "linux-box", platform: "linux" }),
     ]);
     stubSidebarBootstrapFetch();
 
@@ -1308,18 +1348,19 @@ describe("MachinesSettingsSection", () => {
       document.querySelectorAll('[data-connector-branch="dashed"]').length,
     ).toBe(1);
 
-    expect(
-      document.querySelectorAll('[data-hardware-kind="laptop"]').length,
-    ).toBe(1);
-    expect(
-      document.querySelectorAll('[data-hardware-kind="mini"]').length,
-    ).toBe(1);
-    expect(
-      document.querySelectorAll('[data-hardware-kind="tower"]').length,
-    ).toBe(1);
-    expect(
-      document.querySelectorAll('[data-hardware-kind="server-box"]').length,
-    ).toBe(1);
+    expect(document.querySelectorAll('[data-platform="darwin"]')).toHaveLength(
+      2,
+    );
+    expect(document.querySelectorAll('[data-platform="win32"]')).toHaveLength(
+      1,
+    );
+    expect(document.querySelectorAll('[data-platform="linux"]')).toHaveLength(
+      1,
+    );
+
+    for (const row of document.querySelectorAll("[data-machine-row]")) {
+      expect(row.querySelectorAll("[data-platform]")).toHaveLength(1);
+    }
   });
 
   it("shows installed provider CLIs, running and waiting counts, and waiting-for-host chats", async () => {
@@ -1419,7 +1460,7 @@ describe("MachinesSettingsSection", () => {
     expect(screen.getByText("2 chats waiting for this machine")).toBeDefined();
   });
 
-  it("toggles Runs agents on the server card and changes permission ceiling inline", async () => {
+  it("toggles availability on the server card and changes permission ceiling inline", async () => {
     vi.mocked(sdk.system.config).mockResolvedValue(systemConfig());
     vi.mocked(sdk.hosts.list).mockResolvedValue([primaryHost, deskHost]);
     vi.mocked(sdk.hosts.experimental_setAvailability).mockResolvedValue({
@@ -1432,6 +1473,18 @@ describe("MachinesSettingsSection", () => {
       "fetch",
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = String(input);
+
+        if (url.includes("/api/v1/team/me"))
+          return Response.json({ role: "owner", userId: "local-owner" });
+
+        if (url.includes("/api/v1/machine-access"))
+          return Response.json({
+            requests: [],
+            grants: [],
+            automatic: [],
+            audit: [],
+            automations: [],
+          });
 
         if (url.includes("/permission-ceiling")) {
           permissionRequests.push({ url, body: String(init?.body ?? "") });
@@ -1451,12 +1504,17 @@ describe("MachinesSettingsSection", () => {
 
     renderSection();
 
-    const runsAgentsSwitch = await screen.findByRole("switch", {
-      name: "Run agents on MacBook Pro",
+    const availableSwitch = await screen.findByRole("switch", {
+      name: "Available for work on MacBook Pro",
     });
 
-    expect(runsAgentsSwitch.getAttribute("aria-checked")).toBe("true");
-    fireEvent.click(runsAgentsSwitch);
+    expect(availableSwitch.getAttribute("aria-checked")).toBe("true");
+    expect(
+      screen
+        .getByRole("switch", { name: "Available for work on desk" })
+        .getAttribute("aria-checked"),
+    ).toBe("true");
+    fireEvent.click(availableSwitch);
 
     await waitFor(() => {
       expect(

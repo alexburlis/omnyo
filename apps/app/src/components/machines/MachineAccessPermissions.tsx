@@ -1,4 +1,6 @@
-import { useState } from "react";
+import { Switch } from "@omnyo/shared-ui/switch";
+import { MetaChip } from "@omnyo/shared-ui/meta-chip";
+import { createContext, useContext, useState, type ReactNode } from "react";
 import type { Host } from "@omnyo/domain";
 import type {
   MachineAccessEvent,
@@ -10,7 +12,7 @@ import { DelayedLoading } from "@omnyo/shared-ui/delayed-loading";
 import {
   SettingsRow,
   SettingsRowList,
-  SettingsSection,
+  SettingsWithControl,
 } from "@/components/ui/settings-section";
 import {
   useMachineAccess,
@@ -71,6 +73,21 @@ const capabilities: MachineAccessGrant["capability"][] = [
   "inspect",
 ];
 
+function unavailableReason(host: Host) {
+  if (host.lifecycle.phase !== "active") return "This machine is inactive.";
+
+  if (host.availability !== "available") return "This machine is away.";
+
+  if (host.executionEnabled === false) return "Agent execution is off.";
+
+  if (host.maxPermissionMode !== "full") return "This requires Full Access.";
+
+  if (host.sharing?.sandboxed)
+    return "Sandboxed machines require separate approval.";
+
+  return null;
+}
+
 function AutomationPermission({
   automation,
   hosts,
@@ -88,13 +105,7 @@ function AutomationPermission({
   const [selection, setSelection] = useState("");
 
   const targets = hosts.filter(
-    (host) =>
-      host.id !== sourceHostId &&
-      host.availability === "available" &&
-      host.lifecycle.phase === "active" &&
-      host.executionEnabled !== false &&
-      host.maxPermissionMode === "full" &&
-      !host.sharing?.sandboxed,
+    (host) => host.id !== sourceHostId && unavailableReason(host) === null,
   );
 
   const target = targets.find((host) => host.id === targetId);
@@ -249,40 +260,170 @@ function AutomationAccess({
   );
 }
 
+const AccessContext = createContext<MachineAccessState | null>(null);
+
+export function MachineAutomaticAccess({
+  host,
+  detail = false,
+}: {
+  host: Host;
+  detail?: boolean;
+}) {
+  const state = useContext(AccessContext);
+
+  if (!state?.automatic || host.type !== "persistent") return null;
+  const grant = state.automatic.find((entry) => entry.targetHostId === host.id);
+
+  return (
+    <AutomaticAccessControl host={host} detail={detail} grantId={grant?.id} />
+  );
+}
+
+function AutomaticAccessControl({
+  host,
+  detail,
+  grantId,
+}: {
+  host: Host;
+  detail: boolean;
+  grantId: string | undefined;
+}) {
+  const { pending, submit, failed } = useMachineAccessAction(
+    "automatic:" + host.id,
+  );
+
+  const reason = unavailableReason(host);
+
+  const description =
+    "Chats in all projects can inspect tools, manage files and run any command here. Off keeps saved rules. Automations and child launches need separate approval.";
+
+  const help = reason ? (grantId ? "Paused. " : "") + reason : description;
+
+  const control = (
+    <Switch
+      checked={Boolean(grantId)}
+      disabled={pending || (!grantId && reason !== null)}
+      aria-label={`Automatic access to ${host.name}`}
+      aria-description={help}
+      onCheckedChange={(checked) => {
+        if (checked && !grantId)
+          submit({ kind: "automatic", json: { targetHostId: host.id } });
+        else if (!checked && grantId)
+          submit({ kind: "revoke", json: { id: grantId } });
+      }}
+    />
+  );
+
+  return (
+    <div data-row-action className="min-w-0">
+      {detail ? (
+        <SettingsWithControl
+          label="Automatic access from other machines"
+          description={help}
+        >
+          {control}
+        </SettingsWithControl>
+      ) : (
+        <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+          <span>
+            {reason && grantId ? "Auto access paused" : "Auto access"}
+          </span>
+          <MetaChip icon="Info" description={help} className="bg-transparent" />
+          {control}
+        </div>
+      )}
+      {failed && (
+        <p role="alert" className="mt-1 text-xs text-destructive-text">
+          Couldn't update access.
+        </p>
+      )}
+    </div>
+  );
+}
+
+function RecentDecisions({ state }: { state: MachineAccessState }) {
+  const history = [...state.audit, ...(state.automaticAudit ?? [])].sort(
+    (a, b) => b.createdAt - a.createdAt,
+  );
+
+  return (
+    <details className="text-sm open:space-y-2">
+      <summary className="cursor-pointer">
+        Recent decisions ({history.length})
+      </summary>
+      <div className="max-h-80 overflow-y-auto">
+        <SettingsRowList>
+          {history.map((entry) => (
+            <SettingsRow key={entry.id} className="flex-col items-start gap-1">
+              {"decision" in entry ? (
+                <>
+                  <MachineAccessSummary entry={entry} />
+                  <p className="text-xs">{decisions[entry.decision]}</p>
+                </>
+              ) : (
+                <p className="text-sm">
+                  Automatic access {entry.enabled ? "enabled" : "disabled"} ·{" "}
+                  <bdi>{entry.targetName}</bdi>
+                </p>
+              )}
+              <time className="text-xs text-muted-foreground">
+                {new Date(entry.createdAt).toLocaleString()}
+              </time>
+            </SettingsRow>
+          ))}
+        </SettingsRowList>
+      </div>
+    </details>
+  );
+}
+
 export function MachineAccessPermissions({
   ownerId,
   hosts,
+  children,
+  targetId,
 }: {
-  ownerId: string;
+  ownerId: string | null;
   hosts: readonly Host[];
+  children?: ReactNode;
+  targetId?: string;
 }) {
   const query = useMachineAccess(ownerId, "settings");
-  const state = query.data;
+  const state = ownerId && query.isSuccess ? query.data : null;
+
+  const requests =
+    state?.requests.filter(
+      (entry) => !targetId || entry.targetHostId === targetId,
+    ) ?? [];
 
   return (
-    <SettingsSection
-      title="Cross-machine access"
-      description="Saved permissions apply to the entire target machine for the selected action."
-      bodyClassName="space-y-4"
-    >
-      {query.isError ? (
+    <AccessContext.Provider value={state}>
+      {ownerId && query.isError && (
         <p role="alert" className="text-sm">
           Couldn’t load machine access. Retrying…
         </p>
-      ) : !state ? (
+      )}
+      {ownerId && query.isPending && (
         <DelayedLoading>Loading permissions…</DelayedLoading>
-      ) : (
-        <>
-          {state.requests.length > 0 && (
-            <div className="space-y-3">
-              <h3 className="text-sm font-medium">Pending requests</h3>
-              {state.requests.map((entry) => (
-                <MachineAccessRequestCard key={entry.id} entry={entry} />
-              ))}
-            </div>
-          )}
-          <div className="space-y-2">
-            <h3 className="text-sm font-medium">Current permissions</h3>
+      )}
+      {requests.length > 0 && (
+        <section
+          aria-label="Pending requests"
+          className="space-y-3 rounded-xl border border-border bg-card p-3.5"
+        >
+          <h3 className="text-sm font-medium">Pending requests</h3>
+          {requests.map((entry) => (
+            <MachineAccessRequestCard key={entry.id} entry={entry} />
+          ))}
+        </section>
+      )}
+      {children}
+      {state && !targetId && (
+        <div className="divide-y divide-border rounded-xl border border-border bg-card px-3.5">
+          <details className="py-3 text-sm open:space-y-3">
+            <summary className="cursor-pointer font-medium">
+              Saved rules ({state.grants.length})
+            </summary>
             {state.grants.length ? (
               <SettingsRowList>
                 {state.grants.map((entry) => (
@@ -294,31 +435,20 @@ export function MachineAccessPermissions({
                 No saved permissions.
               </p>
             )}
-          </div>
-          {state.automations.length > 0 && (
-            <AutomationAccess state={state} hosts={hosts} />
-          )}
-          <details className="space-y-2 text-sm">
-            <summary>Recent decisions ({state.audit.length})</summary>
-            <div className="max-h-80 overflow-y-auto">
-              <SettingsRowList>
-                {state.audit.map((entry) => (
-                  <SettingsRow
-                    key={entry.id}
-                    className="flex-col items-start gap-1"
-                  >
-                    <MachineAccessSummary entry={entry} />
-                    <p className="text-xs">
-                      {decisions[entry.decision]} ·{" "}
-                      {new Date(entry.createdAt).toLocaleString()}
-                    </p>
-                  </SettingsRow>
-                ))}
-              </SettingsRowList>
-            </div>
           </details>
-        </>
+          {state.automations.length > 0 && (
+            <details className="py-3 text-sm open:space-y-3">
+              <summary className="cursor-pointer font-medium">
+                Automation access
+              </summary>
+              <AutomationAccess state={state} hosts={hosts} />
+            </details>
+          )}
+          <div className="py-3">
+            <RecentDecisions state={state} />
+          </div>
+        </div>
       )}
-    </SettingsSection>
+    </AccessContext.Provider>
   );
 }

@@ -51,15 +51,9 @@ type Automation = MachineAccessState["automations"][number];
 
 type Subject = Pick<
   Decision,
-  | "ownerId"
-  | "threadId"
-  | "projectId"
-  | "sourceHostId"
-  | "targetHostId"
-  | "capability"
-> &
-  (
-    | { kind: "interactive" }
+  "ownerId" | "threadId" | "projectId" | "sourceHostId" | "targetHostId"
+> & { capability: Capability } & (
+    | { kind: "interactive"; automaticEligible: boolean }
     | {
         kind: "automation";
         automationId: string;
@@ -73,7 +67,7 @@ type Access = { threadId: string; decisionId: string; runId: string | null };
 type Pending = {
   subject: Subject;
   request: MachineAccessRequest;
-  settle: (result: Choice | "expired") => void;
+  settle: (result: Choice | "expired" | "machine") => void;
 };
 
 const byDatabase = new WeakMap<AppDeps["db"], Map<string, Pending>>();
@@ -93,21 +87,27 @@ function pendingFor({ db }: AppDeps) {
   return pending;
 }
 
-function available(deps: AppDeps, ownerId: string, hostId: string) {
+function availableHost(deps: AppDeps, ownerId: string, hostId: string) {
   const host = getHost(deps.db, hostId);
 
-  return (
-    host?.ownerUserId === ownerId &&
+  return host?.ownerUserId === ownerId &&
     host.phase === "active" &&
     host.destroyedAt === null &&
     host.executionEnabled === 1 &&
     host.availability === "available" &&
     host.maxPermissionMode === "full" &&
     !verifiedHostSession(deps.db, hostId, deps.hub)
-  );
+    ? host
+    : null;
 }
 
-function eligible(deps: AppDeps, subject: Subject) {
+function eligibleTarget(
+  deps: AppDeps,
+  subject: Pick<
+    Subject,
+    "ownerId" | "sourceHostId" | "targetHostId" | "projectId"
+  >,
+) {
   const { ownerId, sourceHostId, targetHostId, projectId } = subject;
   const project = getProject(deps.db, projectId);
 
@@ -115,8 +115,8 @@ function eligible(deps: AppDeps, subject: Subject) {
     project?.ownerUserId === ownerId &&
     project.deletedAt === null &&
     sourceHostId !== targetHostId &&
-    available(deps, ownerId, sourceHostId) &&
-    available(deps, ownerId, targetHostId)
+    availableHost(deps, ownerId, sourceHostId) &&
+    availableHost(deps, ownerId, targetHostId)
   );
 }
 
@@ -171,12 +171,20 @@ function resolveSubject(
   )
     return null;
 
-  const subject: Subject = {
+  const scopeIds = {
     ownerId,
-    threadId,
     projectId: thread.projectId,
     sourceHostId: environment.hostId,
     targetHostId,
+  };
+
+  const target = eligibleTarget(deps, scopeIds);
+
+  if (!target) return null;
+
+  return {
+    ...scopeIds,
+    threadId,
     capability,
     ...(run
       ? {
@@ -185,10 +193,12 @@ function resolveSubject(
           runId: run.runId,
           fingerprint: run.fingerprint,
         }
-      : { kind: "interactive" }),
+      : {
+          kind: "interactive",
+          automaticEligible:
+            thread.visibility === "visible" && target.type === "persistent",
+        }),
   };
-
-  return eligible(deps, subject) ? subject : null;
 }
 
 function key(subject: Subject, scope: MachineAccessGrant["scope"]) {
@@ -213,14 +223,30 @@ function key(subject: Subject, scope: MachineAccessGrant["scope"]) {
   );
 }
 
+function machineKey(ownerId: string, targetHostId: string) {
+  return JSON.stringify(["machine", ownerId, targetHostId]);
+}
+
+function automaticKey(subject: Subject) {
+  return subject.kind === "interactive" &&
+    subject.automaticEligible &&
+    (subject.capability === "command" ||
+      subject.capability === "read" ||
+      subject.capability === "write" ||
+      subject.capability === "inspect")
+    ? machineKey(subject.ownerId, subject.targetHostId)
+    : null;
+}
+
 function keys(subject: Subject) {
   return subject.kind === "automation"
     ? [key(subject, "automation")]
     : [key(subject, "chat"), key(subject, "project")];
 }
 
+/** Prefer narrower grants so disabling automatic access preserves their terminal bindings. */
 function findGrant(deps: AppDeps, subject: Subject) {
-  return deps.db
+  const grant = deps.db
     .select()
     .from(decisions)
     .where(
@@ -229,6 +255,16 @@ function findGrant(deps: AppDeps, subject: Subject) {
         inArray(decisions.grantKey, keys(subject)),
       ),
     )
+    .get();
+
+  const automatic = automaticKey(subject);
+
+  if (grant || !automatic) return grant;
+
+  return deps.db
+    .select()
+    .from(decisions)
+    .where(and(isNull(decisions.revokedAt), eq(decisions.grantKey, automatic)))
     .get();
 }
 
@@ -270,17 +306,12 @@ function record(deps: AppDeps, subject: Subject, decision: Choice | "expired") {
   return row;
 }
 
-function describe(
+function describe<C extends Capability>(
   deps: AppDeps,
   row: Pick<
     Decision,
-    | "threadId"
-    | "projectId"
-    | "sourceHostId"
-    | "targetHostId"
-    | "automationId"
-    | "capability"
-  >,
+    "threadId" | "projectId" | "sourceHostId" | "targetHostId" | "automationId"
+  > & { capability: C },
   automations: Automation[],
 ) {
   const {
@@ -345,9 +376,42 @@ function automationSubject(
     ...input,
   };
 
-  if (!eligible(deps, subject)) stale();
+  if (!eligibleTarget(deps, subject)) stale();
 
   return subject;
+}
+
+export function authorizeAutomaticAccess(
+  deps: AppDeps,
+  ownerId: string,
+  targetHostId: string,
+) {
+  if (availableHost(deps, ownerId, targetHostId)?.type !== "persistent")
+    stale();
+  const grantKey = machineKey(ownerId, targetHostId);
+  deps.db
+    .insert(decisions)
+    .values({
+      id: randomUUID(),
+      ownerId,
+      targetHostId,
+      grantKey,
+      sourceHostId: "",
+      projectId: "",
+      threadId: "",
+      automationId: null,
+      decision: "machine",
+      capability: "interactive",
+      createdAt: Date.now(),
+      revokedAt: null,
+    })
+    .onConflictDoNothing()
+    .run();
+  notifyOwner(deps, ownerId);
+
+  for (const pending of pendingFor(deps).values()) {
+    if (automaticKey(pending.subject) === grantKey) pending.settle("machine");
+  }
 }
 
 export function authorizeAutomation(
@@ -386,6 +450,8 @@ export function machineAccessState(
   }
 
   if (pendingOnly) return state;
+  state.automatic = [];
+  state.automaticAudit = [];
   state.automations = listAgentAutomations(deps).filter(
     (a) =>
       getProject(deps.db, a.projectId)?.ownerUserId === ownerId &&
@@ -402,7 +468,19 @@ export function machineAccessState(
     .all();
 
   for (const row of grants) {
-    if (row.capability === "spawn") continue;
+    const { capability } = row;
+
+    if (capability === "interactive") {
+      if (row.decision === "machine")
+        state.automatic.push({
+          id: row.id,
+          targetHostId: row.targetHostId,
+          createdAt: row.createdAt,
+        });
+      continue;
+    }
+
+    if (capability === "spawn") continue;
 
     if (
       row.decision !== "chat" &&
@@ -420,6 +498,7 @@ export function machineAccessState(
           key(
             {
               ...row,
+              capability,
               kind: "automation",
               automationId: a.automationId,
               fingerprint: a.fingerprint,
@@ -434,8 +513,7 @@ export function machineAccessState(
       id: row.id,
       createdAt: row.createdAt,
       scope: row.decision,
-      ...describe(deps, row, state.automations),
-      capability: row.capability,
+      ...describe(deps, { ...row, capability }, state.automations),
     });
   }
 
@@ -446,11 +524,28 @@ export function machineAccessState(
     .orderBy(desc(decisions.createdAt))
     .limit(50)
     .all()) {
+    if (row.capability === "interactive") {
+      state.automaticAudit.push({
+        id: row.id,
+        createdAt: row.createdAt,
+        targetHostId: row.targetHostId,
+        targetName:
+          getHost(deps.db, row.targetHostId)?.name ?? row.targetHostId,
+        enabled: row.decision === "machine",
+      });
+      continue;
+    }
+
+    if (row.decision === "machine") continue;
     state.audit.push({
       id: row.id,
       createdAt: row.createdAt,
       decision: row.decision,
-      ...describe(deps, row, state.automations),
+      ...describe(
+        deps,
+        { ...row, capability: row.capability },
+        state.automations,
+      ),
     });
   }
 
@@ -597,7 +692,7 @@ function waitForDecision(
     const timer = setTimeout(() => settle("expired"), ttl);
     timer.unref();
 
-    function settle(result: Choice | "expired") {
+    function settle(result: Choice | "expired" | "machine") {
       if (!pending.delete(id)) return;
       clearTimeout(timer);
 
@@ -616,7 +711,7 @@ function waitForDecision(
     const timer = setTimeout(cancel, ttl);
     timer.unref();
 
-    function settle(result: Choice | "expired") {
+    function settle(result: Choice | "expired" | "machine") {
       if (!pending.delete(id)) return;
       clearTimeout(timer);
       signal.removeEventListener("abort", cancel);
@@ -657,11 +752,17 @@ function waitForDecision(
           stillCurrent?.() === false
         )
           stale();
-        resolve(record(deps, current, result));
+
+        if (result === "machine") {
+          const grant = findGrant(deps, current);
+
+          if (!grant || !automaticKey(current)) stale();
+          resolve(grant);
+        } else resolve(record(deps, current, result));
       } catch (error) {
         reject(error);
 
-        if (result !== "expired") throw error;
+        if (result !== "expired" && result !== "machine") throw error;
       } finally {
         notifyOwner(deps, subject.ownerId);
       }
@@ -793,5 +894,6 @@ export function canReadMachineCommand(
         binding.row.projectId === subject.projectId &&
         binding.row.ownerId === subject.ownerId
     : binding.row.grantKey !== null &&
-        keys(subject).includes(binding.row.grantKey);
+        (keys(subject).includes(binding.row.grantKey) ||
+          automaticKey(subject) === binding.row.grantKey);
 }
