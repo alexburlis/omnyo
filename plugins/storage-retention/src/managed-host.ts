@@ -521,8 +521,75 @@ export function createManagedHost(options: ManagedHostOptions) {
     return fs.readFile(path.join(manifestsRoot, `${id}.json`));
   }
 
+  function validateEntriesStrict(raw: unknown): Entry[] {
+    if (!Array.isArray(raw))
+      throw new Error("The allocation capture entries must be an array.");
+
+    for (let index = 0; index < raw.length; index++) {
+      const value = raw[index] as Record<string, unknown> | null;
+
+      if (value === null || typeof value !== "object" || Array.isArray(value))
+        throw new Error("Invalid allocation capture entry.");
+
+      if (Object.keys(value).length !== 10)
+        throw new Error("Invalid allocation capture entry fields.");
+
+      const kind = value.kind;
+
+      if (
+        typeof value.relative !== "string" ||
+        (kind !== "directory" && kind !== "file" && kind !== "symlink") ||
+        typeof value.dev !== "string" ||
+        typeof value.ino !== "string" ||
+        typeof value.mode !== "string" ||
+        typeof value.nlink !== "string" ||
+        typeof value.size !== "string" ||
+        typeof value.mtimeNs !== "string" ||
+        typeof value.ctimeNs !== "string" ||
+        (value.link !== null && typeof value.link !== "string")
+      )
+        throw new Error("Invalid allocation capture entry.");
+    }
+
+    return raw as Entry[];
+  }
+
+  function validateManifest(raw: unknown): Manifest {
+    if (raw !== null && typeof raw === "object" && !Array.isArray(raw)) {
+      const record = raw as {
+        phase?: { capture?: { entries?: unknown } | null };
+      };
+
+      const phase = record.phase;
+
+      if (
+        phase !== null &&
+        typeof phase === "object" &&
+        !Array.isArray(phase) &&
+        phase.capture !== null &&
+        typeof phase.capture === "object" &&
+        !Array.isArray(phase.capture) &&
+        Array.isArray(phase.capture.entries)
+      ) {
+        const entries = validateEntriesStrict(phase.capture.entries);
+
+        const manifest = manifestSchema.parse({
+          ...record,
+          phase: { ...phase, capture: { ...phase.capture, entries: [] } },
+        });
+
+        if ("capture" in manifest.phase && manifest.phase.capture !== null)
+          manifest.phase.capture.entries = entries;
+
+        return manifest;
+      }
+    }
+
+    return manifestSchema.parse(raw);
+  }
+
   function parseManifest(id: string, raw: Buffer) {
-    const manifest = manifestSchema.parse(JSON.parse(raw.toString("utf8")));
+    const manifest = validateManifest(JSON.parse(raw.toString("utf8")));
 
     if (manifest.id !== id)
       throw new Error("The allocation manifest identity changed.");
@@ -535,7 +602,7 @@ export function createManagedHost(options: ManagedHostOptions) {
   }
 
   async function save(manifest: Manifest) {
-    manifestSchema.parse(manifest);
+    validateManifest(manifest);
     await atomicWrite(
       path.join(manifestsRoot, `${manifest.id}.json`),
       manifest,
@@ -825,8 +892,7 @@ export function createManagedHost(options: ManagedHostOptions) {
     const entries: Entry[] = [];
     let logicalBytes = 0;
 
-    const smallScanEntries = 20_000;
-    const batchSize = 8;
+    const batchSize = 32;
 
     const filePath = (relative: string) =>
       relative ? path.join(target, relative) : target;
@@ -837,9 +903,7 @@ export function createManagedHost(options: ManagedHostOptions) {
     function checkTime() {
       signal?.throwIfAborted();
 
-      const maxScanMs =
-        options.maxScanMs ??
-        (keeper || entries.length < smallScanEntries ? 2_000 : 12_000);
+      const maxScanMs = options.maxScanMs ?? (keeper ? 2_000 : 15_000);
 
       if (Date.now() - started > maxScanMs)
         throw new Held(
@@ -1151,6 +1215,7 @@ export function createManagedHost(options: ManagedHostOptions) {
       assertDeclaration(manifest, observed);
       manifest.hold = platformHold();
     } catch (error) {
+      if (signal?.aborted) throw error;
       hold(manifest, error);
     }
 
@@ -1342,7 +1407,7 @@ export function createManagedHost(options: ManagedHostOptions) {
 
     let namespace: Promise<void> | undefined;
 
-    const nextCache = new Map<string, InventoryRecord>();
+    const seenKeys = new Set<string>();
 
     async function inventory(id: string) {
       const raw = await readManifest(id);
@@ -1357,9 +1422,10 @@ export function createManagedHost(options: ManagedHostOptions) {
           parents: { id, ownerThreadId, ownerIdentity, containerIdentity },
           allocation: project(manifest, installation),
         };
+        inventoryCache.set(key, record);
       }
 
-      nextCache.set(key, record);
+      seenKeys.add(key);
       const manifest = record.parents;
       const item = structuredClone(record.allocation);
 
@@ -1467,13 +1533,15 @@ export function createManagedHost(options: ManagedHostOptions) {
         );
       page.push(entry.name.slice(0, -5));
 
-      if (page.length === 4) await readPage();
+      if (page.length === 16) await readPage();
     }
 
     await readPage();
     checkBudget();
 
-    inventoryCache = nextCache;
+    for (const cachedKey of inventoryCache.keys()) {
+      if (!seenKeys.has(cachedKey)) inventoryCache.delete(cachedKey);
+    }
 
     return result.sort(
       (left, right) =>
@@ -1695,61 +1763,104 @@ export function createManagedHost(options: ManagedHostOptions) {
           throw new Error(
             "Reconcile the interrupted physical transition before granting release.",
           );
-        const observed = await fresh(manifest, installation, signal);
-        assertDeclaration(manifest, observed);
+        let heldDeterministically = false;
 
-        if (decision.action === "release") {
-          if (
-            decision.producer &&
-            decision.producer.revision !== input.revision
-          )
-            throw new Error(
-              "The producer closeout belongs to a different allocation revision.",
+        try {
+          const observed = await fresh(manifest, installation, signal);
+          assertDeclaration(manifest, observed);
+
+          if (decision.action === "release") {
+            if (
+              decision.producer &&
+              decision.producer.revision !== input.revision
+            )
+              throw new Error(
+                "The producer closeout belongs to a different allocation revision.",
+              );
+            manifest.keeperDigest = await keeperDigest(
+              manifest,
+              installation,
+              decision.closeout,
+              signal,
             );
-          manifest.keeperDigest = await keeperDigest(
-            manifest,
-            installation,
-            decision.closeout,
-            signal,
-          );
-          manifest.closeout = decision.closeout;
-        } else if (manifest.storage?.expectedOutputs?.length) {
-          throw new Error(
-            "Declared output keepers require explicit producer closeout.",
-          );
-        } else {
-          await assertKeepers(manifest, installation, signal);
+            manifest.closeout = decision.closeout;
+          } else if (manifest.storage?.expectedOutputs?.length) {
+            throw new Error(
+              "Declared output keepers require explicit producer closeout.",
+            );
+          } else {
+            await assertKeepers(manifest, installation, signal);
+          }
+
+          if (!matchesStoredCapture(manifest, observed))
+            throw new Error(
+              "The allocation changed; inspect it before granting release.",
+            );
+
+          const grant = {
+            kind:
+              decision.action === "release" ? "native-release" : "owner-ended",
+            at: now(),
+            ...(decision.action === "release" && decision.producer
+              ? { producer: decision.producer }
+              : {}),
+          } satisfies z.infer<typeof managedGrantSchema>;
+
+          if (manifest.phase.kind === "quarantined")
+            manifest.phase = {
+              ...manifest.phase,
+              capture: observed,
+              authority: { kind: "granted", grant, reviewedAt: null },
+            };
+          else manifest.phase = { kind: "proposed", capture: observed, grant };
+          manifest.reason =
+            "reason" in decision
+              ? decision.reason
+              : "The disposable allocation owner ended authoritatively.";
+        } catch (error) {
+          if (
+            decision.action === "owner-ended" &&
+            !signal?.aborted &&
+            (hasCode(error, "ENOENT") ||
+              (error instanceof Held &&
+                [
+                  "keeper-missing",
+                  "keeper-changed",
+                  "keeper-unsafe",
+                  "storage-budget-exceeded",
+                  "storage-declaration-unknown",
+                  "root-identity",
+                  "path-identity",
+                  "repository",
+                  "retention-receipt",
+                  "mount-boundary",
+                  "special-file",
+                  "snapshot-changed",
+                ].includes(error.code)))
+          ) {
+            hold(manifest, error);
+            heldDeterministically = true;
+          } else {
+            throw error;
+          }
         }
 
-        if (!matchesStoredCapture(manifest, observed))
-          throw new Error(
-            "The allocation changed; inspect it before granting release.",
-          );
+        manifest.revision++;
 
-        const grant = {
-          kind:
-            decision.action === "release" ? "native-release" : "owner-ended",
-          at: now(),
-          ...(decision.action === "release" && decision.producer
-            ? { producer: decision.producer }
-            : {}),
-        } satisfies z.infer<typeof managedGrantSchema>;
-
-        if (manifest.phase.kind === "quarantined")
-          manifest.phase = {
-            ...manifest.phase,
-            capture: observed,
-            authority: { kind: "granted", grant, reviewedAt: null },
-          };
-        else manifest.phase = { kind: "proposed", capture: observed, grant };
-        manifest.reason =
-          "reason" in decision
-            ? decision.reason
-            : "The disposable allocation owner ended authoritatively.";
+        if (!heldDeterministically) manifest.hold = platformHold();
       }
 
-      manifest.revision++;
-      manifest.hold = platformHold();
+      if (
+        decision.action === "keep" ||
+        decision.action === "reuse" ||
+        decision.action === "owner-unarchived" ||
+        decision.action === "consumer-release" ||
+        decision.action === "consumer-register" ||
+        decision.action === "budget-extend"
+      ) {
+        manifest.revision++;
+        manifest.hold = platformHold();
+      }
 
       const beginsWork =
         decision.action === "budget-extend" ||
@@ -1864,7 +1975,7 @@ export function createManagedHost(options: ManagedHostOptions) {
     manifest: Manifest,
     installation: Installation,
     target: string,
-    entries: Entry[],
+    entriesByRelative: ReadonlyMap<string, Entry>,
     relative: string,
   ) {
     await validateParents(manifest, installation);
@@ -1878,7 +1989,7 @@ export function createManagedHost(options: ManagedHostOptions) {
     ];
 
     for (const ancestor of ancestors) {
-      const expected = entries.find((value) => value.relative === ancestor);
+      const expected = entriesByRelative.get(ancestor);
 
       if (!expected || expected.kind !== "directory")
         throw new Held(
@@ -2106,6 +2217,10 @@ export function createManagedHost(options: ManagedHostOptions) {
             let firstEntry = true;
             const unlinkedInodes = new Set<string>();
 
+            const entriesByRelative = new Map(
+              observed.entries.map((item) => [item.relative, item]),
+            );
+
             for (const expected of [...observed.entries].sort(
               (left, right) =>
                 right.relative.split(path.sep).length -
@@ -2124,7 +2239,7 @@ export function createManagedHost(options: ManagedHostOptions) {
                 manifest,
                 installation,
                 current.quarantine,
-                observed.entries,
+                entriesByRelative,
                 expected.relative,
               );
 

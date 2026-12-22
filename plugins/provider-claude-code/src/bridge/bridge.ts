@@ -3804,7 +3804,7 @@ function shutdownGracefully(message: string): void {
   void closeThreadSessionsGracefully(message)
     .then(() => compactionTelemetry?.close())
     .finally(() => {
-      process.exit(0);
+      void bridgeRuntime.finishShutdown(0);
     });
 }
 

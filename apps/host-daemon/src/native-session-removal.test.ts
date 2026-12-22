@@ -737,3 +737,82 @@ it.each(["rollout", "session index", "prompt history"] as const)(
     }
   },
 );
+
+it("serializes concurrent Codex deletions for the same CODEX_HOME and sanitizes CLI failure details", async () => {
+  const root = path.join(home, ".codex");
+  const folder = path.join(root, "sessions");
+  await fs.mkdir(folder, { recursive: true });
+  const db = new DatabaseSync(path.join(root, "state_5.sqlite"));
+
+  const header = (key: string) =>
+    JSON.stringify({
+      type: "session_meta",
+      payload: { id: key, originator: "omnyo" },
+    }) + "\n";
+
+  const order: string[] = [];
+
+  try {
+    db.exec(
+      "CREATE TABLE threads(id TEXT PRIMARY KEY, source TEXT, rollout_path TEXT)",
+    );
+
+    for (const key of [id, other]) {
+      const file = path.join(folder, "rollout-" + key + ".jsonl");
+      await fs.writeFile(file, header(key));
+      db.prepare("INSERT INTO threads VALUES(?, 'vscode', ?)").run(key, file);
+    }
+
+    execute.mockImplementation(async (_cmd, args) => {
+      const target = args[2]!;
+      order.push(`start:${target}`);
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      order.push(`end:${target}`);
+      db.prepare("DELETE FROM threads WHERE id = ?").run(target);
+      await fs.unlink(path.join(folder, "rollout-" + target + ".jsonl"));
+
+      return { stdout: "", stderr: "" };
+    });
+
+    await Promise.all([clean("codex", id), clean("codex", other)]);
+    expect(order).toEqual([
+      `start:${id}`,
+      `end:${id}`,
+      `start:${other}`,
+      `end:${other}`,
+    ]);
+
+    const secret = "sk-ant-do-not-leak-secret";
+    const third = randomUUID();
+    const thirdFile = path.join(folder, "rollout-" + third + ".jsonl");
+    await fs.writeFile(thirdFile, header(third));
+    db.prepare("INSERT INTO threads VALUES(?, 'vscode', ?)").run(
+      third,
+      thirdFile,
+    );
+    execute.mockRejectedValueOnce(
+      Object.assign(new Error(`failed: ${secret}`), {
+        code: 1,
+        signal: "SIGTERM",
+        killed: true,
+        stderr: secret,
+      }),
+    );
+
+    let thrown: unknown;
+
+    try {
+      await clean("codex", third);
+    } catch (error) {
+      thrown = error;
+    }
+
+    const message = thrown instanceof Error ? thrown.message : String(thrown);
+    expect(message).toContain(
+      "Codex native session cleanup failed (code=1, signal=SIGTERM, killed=true)",
+    );
+    expect(message).not.toContain(secret);
+  } finally {
+    db.close();
+  }
+});

@@ -241,7 +241,7 @@ const VIEW_FIXTURE_ANCHORS: Record<string, readonly FixtureAnchor[]> = {
         'data-new-chat-dock=""',
       ],
       because:
-        "Home and ⌘N show the same square project and machine tiles with workspace controls below the input.",
+        "Home and ⌘N share the project and machine selectors. Only the launcher widens machine tiles to fit longer names.",
     },
     {
       file: "apps/app/src/views/RootComposeSecondaryContent.tsx",
@@ -252,12 +252,23 @@ const VIEW_FIXTURE_ANCHORS: Record<string, readonly FixtureAnchor[]> = {
       file: "apps/app/src/components/promptbox/NewThreadPromptBox.tsx",
       mustContain: [
         '"Ask anything"',
-        "NEW_THREAD_PROMPT_BOX_MIN_HEIGHT = 80",
+        "<PromptBoxInternal",
+        'editorLayout="root-compose"',
         "<ExecutionControls {...execution} />",
         "<NewChatDock",
       ],
       because:
-        "Both desktop entry points use the same editor height and project dock.",
+        "Home and ⌘N use the root composer layout with the project dock.",
+    },
+    {
+      file: "apps/app/src/components/promptbox/PromptBoxInternal.tsx",
+      mustContain: [
+        "const minHeight = isCompactViewport ? 44 : 40",
+        "minHeight={minHeight}",
+        "layout={editorLayout}",
+      ],
+      because:
+        "The shared editor sets the minimum height for both New chat entry points.",
     },
   ],
   split: [

@@ -15,6 +15,11 @@ export async function output(
         ? formatted
         : JSON.stringify(value) + "\n";
 
+    if (Buffer.byteLength(stdout) > PLUGIN_CLI_OUTPUT_MAX_BYTES)
+      throw new Error(
+        `Output exceeds the ${PLUGIN_CLI_OUTPUT_MAX_BYTES}-byte CLI limit. Use --summary or --limit/--offset to paginate.`,
+      );
+
     return { exitCode: 0, stdout };
   } catch (error) {
     return {

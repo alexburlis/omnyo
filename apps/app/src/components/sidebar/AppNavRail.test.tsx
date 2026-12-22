@@ -593,7 +593,15 @@ describe("AppNavRail", () => {
     renderRail(THREAD_PATH);
     const footer = within(screen.getByTestId("sidebar-footer-bar"));
     expect(footer.getByText("Usage bar")).toBeDefined();
-    expect(footer.getByText("Online in Team Chat")).toBeDefined();
+    const presence = footer.getByText("Online in Team Chat");
+    const anchor = presence.closest(".relative");
+    expect(anchor).not.toBe(screen.getByTestId("sidebar-footer-bar"));
+    expect(anchor?.contains(footer.getByTestId("rail-account-button"))).toBe(
+      true,
+    );
+    expect(presence.closest(".absolute")?.classList).toContain(
+      "pointer-events-none",
+    );
     expect(
       footer.getByRole("button", { name: "Mac is offline" }),
     ).toBeDefined();

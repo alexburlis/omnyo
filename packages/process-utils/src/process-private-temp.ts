@@ -35,7 +35,12 @@ const execFileAsync = promisify(execFile);
 
 type Origin = "host-worker" | "provider-bridge";
 
-type PhysicalIdentity = { dev: number; ino: number; birthtimeMs: number };
+type PhysicalIdentity = {
+  dev: number;
+  ino: number;
+  birthtimeMs: number;
+  volumeId?: string;
+};
 
 type ProcessOwner = {
   pid: number;
@@ -87,6 +92,53 @@ function registryPath(options: RegistryOptions): string {
   return realpathSync(path);
 }
 
+const cachedVolumeIds = new Map<number, string | undefined>();
+
+async function ensureVolumeIdentity(path: string): Promise<string | undefined> {
+  if (process.platform !== "darwin") return undefined;
+
+  let dev: number;
+
+  try {
+    dev = lstatSync(path).dev;
+  } catch {
+    return undefined;
+  }
+
+  if (cachedVolumeIds.has(dev)) return cachedVolumeIds.get(dev);
+
+  let volumeId: string | undefined;
+
+  try {
+    const device = (
+      await execFileAsync("/usr/bin/stat", ["-f", "%Sd", path], {
+        encoding: "utf8",
+        timeout: 2_000,
+      })
+    ).stdout.trim();
+
+    if (/^disk\d+s\d+$/u.test(device)) {
+      const plist = (
+        await execFileAsync("/usr/sbin/diskutil", ["info", "-plist", device], {
+          encoding: "utf8",
+          timeout: 2_000,
+          maxBuffer: 256 * 1024,
+        })
+      ).stdout;
+
+      const match = plist.match(
+        /<key>DiskUUID<\/key>\s*<string>([0-9A-Fa-f-]{36})<\/string>/u,
+      );
+
+      if (match?.[1]) volumeId = match[1].toLowerCase();
+    }
+  } catch {}
+
+  cachedVolumeIds.set(dev, volumeId);
+
+  return volumeId;
+}
+
 function identity(path: string): PhysicalIdentity {
   const stat = lstatSync(path);
 
@@ -106,17 +158,46 @@ function identity(path: string): PhysicalIdentity {
       "Process temporary storage directory changed physical path",
     );
 
-  return { dev: stat.dev, ino: stat.ino, birthtimeMs: stat.birthtimeMs };
+  const volumeId = cachedVolumeIds.get(stat.dev);
+
+  return {
+    dev: stat.dev,
+    ino: stat.ino,
+    birthtimeMs: stat.birthtimeMs,
+    ...(volumeId === undefined ? {} : { volumeId }),
+  };
 }
 
 function sameIdentity(
   left: PhysicalIdentity,
   right: PhysicalIdentity,
+  options?: { allowCrossBootLegacyMatch?: boolean },
+): boolean {
+  if (left.ino !== right.ino || left.birthtimeMs !== right.birthtimeMs)
+    return false;
+
+  if (left.volumeId !== undefined && right.volumeId !== undefined)
+    return left.volumeId === right.volumeId;
+
+  if (
+    process.platform === "darwin" &&
+    right.volumeId === undefined &&
+    options?.allowCrossBootLegacyMatch === true
+  )
+    return true;
+
+  return left.dev === right.dev;
+}
+
+function isCrossBootOwner(
+  owner: ProcessOwner | null,
+  currentBoot: string | null,
 ): boolean {
   return (
-    left.dev === right.dev &&
-    left.ino === right.ino &&
-    left.birthtimeMs === right.birthtimeMs
+    currentBoot !== null &&
+    owner !== null &&
+    owner.bootIdentity !== null &&
+    currentBoot !== owner.bootIdentity
   );
 }
 
@@ -274,7 +355,8 @@ function isIdentity(value: unknown): value is PhysicalIdentity {
     typeof value.ino === "number" &&
     Number.isFinite(value.ino) &&
     typeof value.birthtimeMs === "number" &&
-    Number.isFinite(value.birthtimeMs)
+    Number.isFinite(value.birthtimeMs) &&
+    (value.volumeId === undefined || typeof value.volumeId === "string")
   );
 }
 
@@ -371,10 +453,16 @@ function readJournal(path: string): Journal {
   };
 }
 
-function validate(journal: Journal, registry: string): void {
+function validate(
+  journal: Journal,
+  registry: string,
+  options?: { allowCrossBootLegacyMatch?: boolean },
+): number {
+  const currentRoot = identity(journal.tempDir);
+
   if (
-    !sameIdentity(identity(registry), journal.registry) ||
-    !sameIdentity(identity(journal.tempDir), journal.root)
+    !sameIdentity(identity(registry), journal.registry, options) ||
+    !sameIdentity(currentRoot, journal.root, options)
   )
     throw new Error("Process temporary storage physical identity changed");
   const markerPath = join(journal.tempDir, ".omnyo-process-private.json");
@@ -390,6 +478,8 @@ function validate(journal: Journal, registry: string): void {
     readFileSync(markerPath, "utf8") !== journal.marker
   )
     throw new Error("Process temporary storage allocation marker changed");
+
+  return currentRoot.dev;
 }
 
 function inspection(
@@ -413,19 +503,20 @@ function closeout(
   registry: string,
   reason: string,
   sizeBytes: number | null = null,
-  remove: (() => void) | null = null,
+  remove: ((rootDevice: number) => void) | null = null,
+  options?: { allowCrossBootLegacyMatch?: boolean },
 ): ProcessPrivateTempInspection {
-  validate(journal, registry);
+  validate(journal, registry, options);
   identity(join(registry, "closed"));
   const path = join(registry, `${journal.allocationId}.json`);
   const removingPath = join(registry, `${journal.allocationId}.removing`);
   renameSync(path, removingPath);
   syncDirectory(registry);
-  validate(journal, registry);
+  const rootDevice = validate(journal, registry, options);
 
   if (remove === null)
     rmSync(journal.tempDir, { recursive: true, force: false });
-  else remove();
+  else remove(rootDevice);
   const result = { ...inspection(journal, "removed", reason), sizeBytes };
   durableWrite(join(registry, "closed", `${journal.allocationId}.json`), {
     ...journal,
@@ -450,6 +541,7 @@ export async function createPluginProcessTempAllocation(
   allocationId: string;
   attachChild: (child: ChildProcess) => Promise<void>;
   closeUnstarted: () => void;
+  close: () => Promise<void>;
 }> {
   if (!args.pluginId || !args.prefix || basename(args.prefix) !== args.prefix)
     throw new Error("Invalid process temporary allocation name");
@@ -463,6 +555,7 @@ export async function createPluginProcessTempAllocation(
   let registry = registryPath(args);
   mkdirSync(registry, { recursive: true, mode: 0o700 });
   registry = registryPath(args);
+  await ensureVolumeIdentity(registry);
   const registryIdentity = identity(registry);
   mkdirSync(join(registry, "closed"), { mode: 0o700, recursive: true });
   identity(join(registry, "closed"));
@@ -473,6 +566,7 @@ export async function createPluginProcessTempAllocation(
     ),
   );
 
+  await ensureVolumeIdentity(tempDir);
   const allocationId = randomUUID();
   const root = identity(tempDir);
   const marker = JSON.stringify({ allocationId, root, nonce: randomUUID() });
@@ -510,9 +604,10 @@ export async function createPluginProcessTempAllocation(
   durableWrite(path, journal);
   let attached = args.owner === "self";
   let closed = false;
+  let closing: Promise<void> | null = null;
 
   const close = (
-    remove: (() => void) | null = null,
+    remove: ((rootDevice: number) => void) | null = null,
     sizeBytes: number | null = null,
   ) => {
     if (closed) return;
@@ -520,27 +615,41 @@ export async function createPluginProcessTempAllocation(
     closed = true;
   };
 
-  const closeAfterConsumers = async () => {
-    if (closed) return;
-    validate(journal, registry);
-    const consumers = await inspectDirectoryProcesses(journal.tempDir);
+  const closeAfterConsumers = (): Promise<void> => {
+    if (closed) return Promise.resolve();
 
-    if (consumers.kind !== "idle")
-      throw new Error(
-        `Process temporary closeout held by a current or unknown consumer: ${consumers.message}`,
+    if (closing !== null) return closing;
+
+    closing = (async () => {
+      await Promise.all([
+        ensureVolumeIdentity(registry),
+        ensureVolumeIdentity(journal.tempDir),
+      ]);
+      const rootDevice = validate(journal, registry);
+      const consumers = await inspectDirectoryProcesses(journal.tempDir);
+
+      if (consumers.kind !== "idle")
+        throw new Error(
+          `Process temporary closeout held by a current or unknown consumer: ${consumers.message}`,
+        );
+      const deadline = Date.now() + 5_000;
+
+      const sizeBytes = measurePrivateTemp(
+        journal.tempDir,
+        rootDevice,
+        deadline,
       );
-    const deadline = Date.now() + 5_000;
 
-    const sizeBytes = measurePrivateTemp(
-      journal.tempDir,
-      journal.root.dev,
-      deadline,
-    );
+      close(
+        (verifiedDevice) =>
+          removePrivateTempTree(journal.tempDir, verifiedDevice, deadline),
+        sizeBytes,
+      );
+    })().finally(() => {
+      closing = null;
+    });
 
-    close(
-      () => removePrivateTempTree(journal.tempDir, journal.root.dev, deadline),
-      sizeBytes,
-    );
+    return closing;
   };
 
   if (args.owner === "self")
@@ -589,6 +698,9 @@ export async function createPluginProcessTempAllocation(
         throw new Error("Process temporary allocation already has a consumer");
       close();
     },
+    close() {
+      return closeAfterConsumers();
+    },
   };
 }
 
@@ -600,8 +712,9 @@ function closeoutAbsentTempDir(
   journal: Journal,
   registry: string,
   reason: string,
+  options?: { allowCrossBootLegacyMatch?: boolean },
 ): ProcessPrivateTempInspection {
-  if (!sameIdentity(identity(registry), journal.registry))
+  if (!sameIdentity(identity(registry), journal.registry, options))
     throw new Error("Process temporary storage physical identity changed");
   identity(join(registry, "closed"));
   const path = join(registry, `${journal.allocationId}.json`);
@@ -639,6 +752,7 @@ export async function inspectProcessPrivateTemps(
   options: RegistryOptions & {
     budgetSeconds?: number;
     maxRecoverable?: number;
+    maxAbsentRecoverable?: number;
   } = {},
 ): Promise<ProcessPrivateTempInspection[]> {
   const budgetSeconds = options.budgetSeconds ?? 30;
@@ -650,26 +764,50 @@ export async function inspectProcessPrivateTemps(
   )
     throw new Error("Invalid process temporary inspection budget");
   const maxRecoverable = options.maxRecoverable;
+  const maxAbsentRecoverable = options.maxAbsentRecoverable;
+  const separateAbsent = maxAbsentRecoverable !== undefined;
 
   if (
     maxRecoverable !== undefined &&
     (!Number.isSafeInteger(maxRecoverable) || maxRecoverable < 0)
   )
     throw new Error("Invalid process temporary inspection recovery limit");
+
+  if (
+    maxAbsentRecoverable !== undefined &&
+    (!Number.isSafeInteger(maxAbsentRecoverable) || maxAbsentRecoverable < 0)
+  )
+    throw new Error(
+      "Invalid process temporary absent inspection recovery limit",
+    );
   const deadline = Date.now() + budgetSeconds * 1_000;
   const registry = registryPath(options);
 
   if (!existsSync(registry)) return [];
+  await ensureVolumeIdentity(registry);
   identity(registry);
+  const currentBoot = await bootIdentity();
   const results: ProcessPrivateTempInspection[] = [];
   const inspectSession = createDirectoryProcessInspectionSession();
   let recoverableCount = 0;
+  let absentRecoverableCount = 0;
 
   for (const file of readdirSync(registry)
     .filter((name) => /^[0-9a-f-]{36}\.(?:json|removing)$/u.test(name))
     .sort()) {
-    if (maxRecoverable !== undefined && recoverableCount >= maxRecoverable)
+    if (separateAbsent) {
+      if (
+        (maxRecoverable === undefined || recoverableCount >= maxRecoverable) &&
+        absentRecoverableCount >= maxAbsentRecoverable
+      )
+        break;
+    } else if (
+      maxRecoverable !== undefined &&
+      recoverableCount >= maxRecoverable
+    ) {
       break;
+    }
+
     let journal: Journal;
 
     try {
@@ -690,8 +828,11 @@ export async function inspectProcessPrivateTemps(
       continue;
     }
 
+    const crossBoot = isCrossBootOwner(journal.owner, currentBoot);
+    const identityOptions = { allowCrossBootLegacyMatch: crossBoot };
+
     try {
-      if (!sameIdentity(identity(registry), journal.registry))
+      if (!sameIdentity(identity(registry), journal.registry, identityOptions))
         throw new Error("Process temporary storage physical identity changed");
 
       let tempAbsent = false;
@@ -703,7 +844,22 @@ export async function inspectProcessPrivateTemps(
         else throw error;
       }
 
-      if (!tempAbsent) validate(journal, registry);
+      if (separateAbsent) {
+        if (tempAbsent && absentRecoverableCount >= maxAbsentRecoverable)
+          continue;
+
+        if (
+          !tempAbsent &&
+          maxRecoverable !== undefined &&
+          recoverableCount >= maxRecoverable
+        )
+          continue;
+      }
+
+      if (!tempAbsent) {
+        await ensureVolumeIdentity(journal.tempDir);
+        validate(journal, registry, identityOptions);
+      }
 
       if (Date.now() >= deadline) {
         results.push(
@@ -713,14 +869,15 @@ export async function inspectProcessPrivateTemps(
             "process-temporary-time-budget-exhausted",
           ),
         );
-        continue;
+        break;
       }
 
       const state = await ownerState(journal.owner);
 
       if (tempAbsent) {
         if (state === "stopped") {
-          recoverableCount += 1;
+          if (separateAbsent) absentRecoverableCount += 1;
+          else recoverableCount += 1;
           results.push({
             ...inspection(
               journal,
@@ -864,11 +1021,70 @@ function removePrivateTempTree(
   else throw new Error("process-temporary-special-file-held");
 }
 
+export function pruneClosedProcessPrivateTempReceipts(
+  options: RegistryOptions & {
+    maxAgeMs?: number;
+    limit?: number;
+    now?: number;
+  } = {},
+): number {
+  const maxAgeMs = options.maxAgeMs ?? 7 * 86_400_000;
+  const limit = options.limit ?? 1_000;
+  const cutoff = (options.now ?? Date.now()) - maxAgeMs;
+
+  if (
+    !Number.isFinite(maxAgeMs) ||
+    maxAgeMs < 0 ||
+    !Number.isSafeInteger(limit) ||
+    limit <= 0
+  )
+    return 0;
+
+  const registry = registryPath(options);
+  const closedDir = join(registry, "closed");
+
+  if (!existsSync(closedDir)) return 0;
+  identity(registry);
+  identity(closedDir);
+
+  let pruned = 0;
+
+  for (const name of readdirSync(closedDir)) {
+    if (pruned >= limit) break;
+
+    if (!/^[0-9a-f-]{36}\.json$/u.test(name)) continue;
+    const file = join(closedDir, name);
+
+    try {
+      const stat = lstatSync(file);
+
+      if (
+        !stat.isFile() ||
+        stat.isSymbolicLink() ||
+        (process.getuid !== undefined && stat.uid !== process.getuid()) ||
+        (process.platform !== "win32" && (stat.mode & 0o077) !== 0)
+      )
+        continue;
+
+      if (stat.mtimeMs >= cutoff) continue;
+      unlinkSync(file);
+      pruned += 1;
+    } catch (error) {
+      if (!isMissingPathError(error)) continue;
+    }
+  }
+
+  if (pruned > 0) syncDirectory(closedDir);
+
+  return pruned;
+}
+
 export async function recoverProcessPrivateTemps(
   options: RegistryOptions & {
     limit?: number;
     maxBytes?: number;
     budgetSeconds?: number;
+    maxAbsentCloseouts?: number;
   } = {},
 ): Promise<ProcessPrivateTempInspection[]> {
   const registry = registryPath(options);
@@ -879,9 +1095,15 @@ export async function recoverProcessPrivateTemps(
   const maxBytes = options.maxBytes ?? Number.MAX_SAFE_INTEGER;
   const budgetSeconds = options.budgetSeconds ?? 30;
 
+  const maxAbsentCloseouts =
+    options.maxAbsentCloseouts ?? (limit > 0 ? 500 : 0);
+
   if (
     !Number.isSafeInteger(maxBytes) ||
     maxBytes < 0 ||
+    !Number.isSafeInteger(maxAbsentCloseouts) ||
+    maxAbsentCloseouts < 0 ||
+    maxAbsentCloseouts > 5_000 ||
     !Number.isFinite(budgetSeconds) ||
     budgetSeconds <= 0 ||
     budgetSeconds > 60
@@ -893,16 +1115,24 @@ export async function recoverProcessPrivateTemps(
     ...options,
     budgetSeconds: limit === 0 ? budgetSeconds : budgetSeconds / 2,
     maxRecoverable: limit > 0 ? limit : undefined,
+    ...(limit > 0 ? { maxAbsentRecoverable: maxAbsentCloseouts } : {}),
   });
 
+  const currentBoot = await bootIdentity();
   const recoverySession = createDirectoryProcessInspectionSession();
   let recovered = 0;
+  let absentClosed = 0;
   let removedBytes = 0;
 
   const output: ProcessPrivateTempInspection[] = [];
 
   for (const result of results) {
-    if (result.status !== "recoverable" || recovered >= limit) {
+    const isAbsent = result.reason === "temp-directory-already-absent";
+
+    if (
+      result.status !== "recoverable" ||
+      (isAbsent ? absentClosed >= maxAbsentCloseouts : recovered >= limit)
+    ) {
       output.push(result);
       continue;
     }
@@ -917,23 +1147,31 @@ export async function recoverProcessPrivateTemps(
         continue;
       }
 
-      if (result.reason === "temp-directory-already-absent") {
+      const identityOptions = {
+        allowCrossBootLegacyMatch: isCrossBootOwner(journal.owner, currentBoot),
+      };
+
+      await ensureVolumeIdentity(registry);
+
+      if (isAbsent) {
         const closed = closeoutAbsentTempDir(
           journal,
           registry,
           "temp-directory-already-absent",
+          identityOptions,
         );
 
-        if (closed.status === "removed") recovered += 1;
+        if (closed.status === "removed") absentClosed += 1;
         output.push(closed);
         continue;
       }
 
-      validate(journal, registry);
+      await ensureVolumeIdentity(journal.tempDir);
+      const rootDevice = validate(journal, registry, identityOptions);
 
       const sizeBytes = measurePrivateTemp(
         journal.tempDir,
-        journal.root.dev,
+        rootDevice,
         deadline,
       );
 
@@ -976,10 +1214,10 @@ export async function recoverProcessPrivateTemps(
         continue;
       }
 
-      validate(journal, registry);
+      const verifiedRootDevice = validate(journal, registry, identityOptions);
 
       if (
-        measurePrivateTemp(journal.tempDir, journal.root.dev, deadline) !==
+        measurePrivateTemp(journal.tempDir, verifiedRootDevice, deadline) !==
         sizeBytes
       ) {
         output.push(
@@ -993,8 +1231,9 @@ export async function recoverProcessPrivateTemps(
         registry,
         "stopped-generation-recovery",
         sizeBytes,
-        () =>
-          removePrivateTempTree(journal.tempDir, journal.root.dev, deadline),
+        (finalRootDevice) =>
+          removePrivateTempTree(journal.tempDir, finalRootDevice, deadline),
+        identityOptions,
       );
 
       recovered += 1;
@@ -1008,6 +1247,14 @@ export async function recoverProcessPrivateTemps(
         reason: error instanceof Error ? error.message : "recovery-failed",
       });
     }
+  }
+
+  if (limit > 0 && Date.now() < deadline) {
+    try {
+      pruneClosedProcessPrivateTempReceipts({
+        registryDirectory: registry,
+      });
+    } catch {}
   }
 
   return output;
