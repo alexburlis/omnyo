@@ -1,6 +1,15 @@
 import { Extension } from "@tiptap/core";
+import { closeHistory } from "@tiptap/pm/history";
+import { dropCursor } from "@tiptap/pm/dropcursor";
+import type { EditorView } from "@tiptap/pm/view";
+import { nanoid } from "nanoid";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
-import { Plugin, PluginKey, type Transaction } from "@tiptap/pm/state";
+import {
+  Plugin,
+  PluginKey,
+  TextSelection,
+  type Transaction,
+} from "@tiptap/pm/state";
 import type { JSONContent } from "@tiptap/react";
 import {
   promptImageAliasNumber,
@@ -14,6 +23,72 @@ export const PENDING_IMAGE_ANCHOR_PREFIX = "pending-image:";
 export const IMAGE_ANCHOR_DRAG_TYPE = "application/x-omnyo-image-anchor";
 
 const promptImageAnchorSyncKey = new PluginKey("promptImageAnchorSync");
+
+const IMAGE_MOVE_TYPE = "application/x-omnyo-move-image-anchor";
+
+const imageMoves = new WeakMap<
+  EditorView,
+  { id: string; getPos: () => number | undefined; node: ProseMirrorNode }
+>();
+
+export function beginImageMove(
+  view: EditorView,
+  getPos: () => number | undefined,
+  transfer: DataTransfer,
+) {
+  const pos = getPos();
+  const node = pos === undefined ? null : view.state.doc.nodeAt(pos);
+
+  if (!view.editable || !node || !promptImageAnchorFromAttrs(node.attrs))
+    return;
+  const id = nanoid();
+  imageMoves.set(view, { id, getPos, node });
+  transfer.effectAllowed = "move";
+  transfer.setData(IMAGE_MOVE_TYPE, id);
+}
+
+export function endImageMove(view: EditorView) {
+  imageMoves.delete(view);
+}
+
+function dropImageMove(view: EditorView, event: DragEvent): boolean {
+  const id = event.dataTransfer?.getData(IMAGE_MOVE_TYPE);
+
+  if (!id) return false;
+  event.preventDefault();
+  const move = imageMoves.get(view);
+
+  if (!view.editable || move?.id !== id) return true;
+  endImageMove(view);
+  const from = move.getPos();
+
+  const target = view.posAtCoords({
+    left: event.clientX,
+    top: event.clientY,
+  })?.pos;
+
+  if (
+    from === undefined ||
+    target === undefined ||
+    view.state.doc.nodeAt(from) !== move.node
+  )
+    return true;
+  const end = from + move.node.nodeSize;
+
+  if (target >= from && target <= end) return true;
+
+  const tr = closeHistory(view.state.tr).delete(from, end);
+  const to = tr.mapping.map(target);
+
+  if (!tr.doc.resolve(to).parent.inlineContent) return true;
+  tr.insert(to, move.node);
+  tr.setSelection(TextSelection.near(tr.doc.resolve(to + move.node.nodeSize)));
+  view.dispatch(tr.setMeta("uiEvent", "drop").scrollIntoView());
+  view.dispatch(closeHistory(view.state.tr));
+  view.focus();
+
+  return true;
+}
 
 export interface PromptImageAnchorRef {
   label: string;
@@ -123,8 +198,10 @@ export const PromptImageAnchorSync = Extension.create<{
     const getHandlers = () => this.options.handlers;
 
     return [
+      dropCursor({ color: "var(--foreground)", width: 2 }),
       new Plugin({
         key: promptImageAnchorSyncKey,
+        props: { handleDOMEvents: { drop: dropImageMove } },
         appendTransaction(transactions, oldState, newState) {
           const handlers = getHandlers();
 
