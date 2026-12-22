@@ -421,6 +421,7 @@ function makePendingChat(
     realThreadId: null,
     createdAt: 100,
     handoff: null,
+    voiceFailure: null,
     status: "creating",
     messages: [],
     request: {

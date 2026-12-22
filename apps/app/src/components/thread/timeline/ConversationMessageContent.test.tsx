@@ -23,13 +23,20 @@ import {
   type MessageDirectiveRegistry,
 } from "@/components/ui/markdown-message-directives";
 import { ConversationMessageContent } from "./ConversationMessageContent";
+import {
+  registerOptimisticVoiceEntry,
+  resetVoiceTranscriptionStoreForTest,
+} from "@/lib/voice-transcription-store";
 import { USER_MESSAGE_CHAR_CAP } from "@omnyo/client-core";
 import { renderWithProviders as render } from "@/test/renderWithProviders";
 import { makeThreadListEntry as makeThreadListEntryFixture } from "@omnyo/test-helpers/domain-fixtures";
 
 beforeAll(() => LazyMarkdownHtml.preload());
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  resetVoiceTranscriptionStoreForTest();
+});
 
 function threadListEntry(
   overrides: Partial<ThreadListEntry> = {},
@@ -907,4 +914,47 @@ it("passes saved mention resources with the trimmed quote text", () => {
   expect(onAddToChat).toHaveBeenCalledWith("Review @spec", undefined, [
     { start: 7, end: 12, resource },
   ]);
+});
+
+it("renders VoiceMessageStatusPill and hides Sent attachments and actions for pending voice messages", () => {
+  registerOptimisticVoiceEntry("user_voice_opt", {
+    jobIds: ["job-opt"],
+    durationMs: 6_000,
+    hasUploads: false,
+  });
+
+  render(
+    <MemoryRouter>
+      <ConversationMessageContent
+        role="user"
+        id="user_voice_opt"
+        turnId={null}
+        attachments={null}
+        initiator="user"
+        mentions={[]}
+        senderThreadId={null}
+        senderThreadTitle={null}
+        senderIsPluginSideChat={false}
+        systemMessageKind="unlabeled"
+        systemMessageSubject={null}
+        text=""
+        timestamp={0}
+        threadId="thr_voice"
+        onAddToChat={vi.fn()}
+        turnRequest={{
+          clientRequestId: null,
+          isGrouped: false,
+          kind: "message",
+          status: "accepted",
+        }}
+      />
+    </MemoryRouter>,
+  );
+
+  expect(
+    document.querySelector('[data-voice-message-status="transcribing"]'),
+  ).not.toBeNull();
+  expect(screen.getByText(/Transcribing voice · 0:06/)).toBeTruthy();
+  expect(screen.queryByText("Sent attachments")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Add to chat" })).toBeNull();
 });

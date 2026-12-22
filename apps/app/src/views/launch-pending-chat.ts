@@ -13,6 +13,10 @@ import {
   type PendingChatRequest,
 } from "@/lib/pending-chat-creations";
 import { movePendingChatDraft } from "@/lib/pending-chat-draft-transfer";
+import {
+  VoiceTranscriptionCancelledError,
+  VoiceTranscriptionFailedError,
+} from "@/lib/voice-transcription-store";
 import { startTypeAheadCapture } from "@/lib/typed-ahead";
 import { LazyThreadDetailView } from "@/views/thread-detail/LazyThreadDetailView";
 import { PendingThreadChat } from "@/views/thread-detail/PendingThreadChat";
@@ -91,10 +95,18 @@ export async function launchPendingChat<
   try {
     return await pending.completion;
   } catch (error: unknown) {
+    if (error instanceof VoiceTranscriptionFailedError) {
+      throw error;
+    }
+
     movePendingChatDraft(request.projectId, pending.id, {
       kind: "new-thread",
     });
-    onFailure?.(error);
+
+    if (!(error instanceof VoiceTranscriptionCancelledError)) {
+      onFailure?.(error);
+    }
+
     throw error;
   }
 }

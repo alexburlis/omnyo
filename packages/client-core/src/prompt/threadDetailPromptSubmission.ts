@@ -50,6 +50,7 @@ interface SharedThreadExecutionRequestFields {
 interface BaseFollowUpRequestArgs {
   input: PromptInput[];
   threadId: string;
+  allowEmptyInput?: boolean;
 }
 
 interface BuildAutoFollowUpRequestArgs extends BaseFollowUpRequestArgs {
@@ -206,8 +207,9 @@ export function buildAutoFollowUpRequest({
   execution,
   input,
   threadId,
+  allowEmptyInput = false,
 }: BuildAutoFollowUpRequestArgs): SendMessageMutationRequest | null {
-  if (input.length === 0) {
+  if (!allowEmptyInput && input.length === 0) {
     return null;
   }
 
@@ -234,8 +236,9 @@ function buildSteerFollowUpRequest({
   execution,
   input,
   threadId,
+  allowEmptyInput = false,
 }: BuildSteerFollowUpRequestArgs): SendMessageMutationRequest | null {
-  if (input.length === 0) {
+  if (!allowEmptyInput && input.length === 0) {
     return null;
   }
 
@@ -251,8 +254,9 @@ export function buildCreateQueuedFollowUpRequest({
   execution,
   input,
   threadId,
+  allowEmptyInput = false,
 }: BuildCreateQueuedFollowUpRequestArgs): CreateQueuedFollowUpRequest | null {
-  if (input.length === 0) {
+  if (!allowEmptyInput && input.length === 0) {
     return null;
   }
 
@@ -279,11 +283,13 @@ export function buildFollowUpShortcutRequest({
   input,
   queuedMessages,
   threadId,
+  allowEmptyInput = false,
 }: BuildFollowUpShortcutRequestArgs): FollowUpShortcutRequest | null {
   const draftRequest = buildSteerFollowUpRequest({
     execution,
     input,
     threadId,
+    allowEmptyInput,
   });
 
   if (draftRequest) {

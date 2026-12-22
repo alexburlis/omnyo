@@ -61,6 +61,7 @@ export interface UseQueuedMessageComposerHostArgs {
     ) => current is InlineQueuedMessageEditState,
   ) => void;
   onFocus: () => void;
+  onSubmit?: () => Promise<void>;
   uniqueOwnershipKey?: boolean;
 }
 
@@ -71,6 +72,7 @@ export function useQueuedMessageComposerHost({
   supportsServiceTier,
   onSetDraft,
   onFocus,
+  onSubmit,
   uniqueOwnershipKey = false,
 }: UseQueuedMessageComposerHostArgs) {
   const editSessionId = editState?.editSessionId ?? null;
@@ -181,12 +183,24 @@ export function useQueuedMessageComposerHost({
           onFocus();
         }
       },
+      ...(onSubmit === undefined
+        ? {}
+        : {
+            submit: () => {
+              if (activeIdentityRef.current !== identity) {
+                return Promise.resolve();
+              }
+
+              return onSubmit();
+            },
+          }),
     };
   }, [
     composerSelection,
     editStateRef,
     hostIdentity,
     onFocus,
+    onSubmit,
     onSetDraft,
     session,
     subscribeDraft,

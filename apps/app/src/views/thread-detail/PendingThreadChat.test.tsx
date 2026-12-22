@@ -17,6 +17,11 @@ import type { ThreadResponse } from "@omnyo/server-contract";
 import { CHROME_ROW_HEIGHT_CLASS } from "@/lib/omnyo-desktop";
 import { createPendingChat } from "@/lib/pending-chat-creations";
 import {
+  createVoiceTranscriptionJob,
+  resetVoiceTranscriptionStoreForTest,
+  VoiceTranscriptionFailedError,
+} from "@/lib/voice-transcription-store";
+import {
   startTypeAheadCapture,
   stopTypeAheadCapture,
   takeTypeAhead,
@@ -116,6 +121,7 @@ afterEach(() => {
   titleBar.hostsRightPanelToggle = false;
   wsState.connectionState = "connected";
   outboxState.entries = [];
+  resetVoiceTranscriptionStoreForTest();
   window.sessionStorage.clear();
   window.localStorage.clear();
 });
@@ -350,5 +356,107 @@ describe("PendingThreadChat", () => {
     expect(screen.getByRole("status").textContent).toBe(
       "Waiting for connection...",
     );
+  });
+
+  it("renders VoiceMessageStatusPill and hides Starting... while transcribing initial voice message", () => {
+    const job = createVoiceTranscriptionJob({
+      targetKey: "draft:ptc-voice",
+      mode: "send",
+      durationMs: 4_000,
+      onTranscribe: () => new Promise<string>(() => {}),
+    });
+
+    const pending = createPendingChat({
+      queueOwner: {},
+      request: {
+        projectId: "project-pending-thread-chat",
+        providerId: "codex",
+        model: "model",
+        reasoningLevel: "high",
+        permissionMode: "full",
+        environment: { type: "reuse", environmentId: "environment-pending" },
+        executionInputSources: { providerId: "explicit" },
+        input: [],
+        pendingVoice: {
+          jobIds: [job.id],
+          durationMs: 4_000,
+          hasUploads: false,
+        },
+        prepareInput: () => new Promise<never>(() => {}),
+      },
+      create: vi.fn(),
+      send: async () => {},
+      renderer: PendingThreadChat,
+      prepare: async () => {},
+    });
+
+    render(
+      <DefaultPaneContextProvider
+        onRequestClose={null}
+        navigateInPane={() => {}}
+      >
+        <PendingThreadChat pendingId={pending.id} />
+      </DefaultPaneContextProvider>,
+    );
+
+    expect(
+      document.querySelector('[data-voice-message-status="transcribing"]'),
+    ).not.toBeNull();
+    expect(screen.queryByText("Starting...")).toBeNull();
+    expect(screen.getByText(/Transcribing voice · 0:04/)).toBeTruthy();
+  });
+
+  it("renders VoiceMessageFailureBubble with Retry send, Download, and Dismiss on voice failure", async () => {
+    const job = createVoiceTranscriptionJob({
+      targetKey: "draft:ptc-fail",
+      mode: "send",
+      durationMs: 3_000,
+      onTranscribe: () => new Promise<string>(() => {}),
+    });
+
+    const pending = createPendingChat({
+      queueOwner: {},
+      request: {
+        projectId: "project-pending-thread-chat",
+        providerId: "codex",
+        model: "model",
+        reasoningLevel: "high",
+        permissionMode: "full",
+        environment: { type: "reuse", environmentId: "environment-pending" },
+        executionInputSources: { providerId: "explicit" },
+        input: [],
+        pendingVoice: {
+          jobIds: [job.id],
+          durationMs: 3_000,
+          hasUploads: false,
+        },
+        prepareInput: async () => {
+          throw new VoiceTranscriptionFailedError([job.id], "Service busy");
+        },
+      },
+      create: vi.fn(),
+      send: async () => {},
+      renderer: PendingThreadChat,
+      prepare: async () => {},
+    });
+
+    await pending.completion.catch(() => {});
+
+    render(
+      <DefaultPaneContextProvider
+        onRequestClose={null}
+        navigateInPane={() => {}}
+      >
+        <PendingThreadChat pendingId={pending.id} />
+      </DefaultPaneContextProvider>,
+    );
+
+    expect(
+      document.querySelector('[data-voice-message-status="failed"]'),
+    ).not.toBeNull();
+    expect(screen.getByText(/Couldn't transcribe voice \(0:03\)/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Retry send" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Download" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Dismiss" })).toBeTruthy();
   });
 });
