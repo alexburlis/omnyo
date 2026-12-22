@@ -2018,7 +2018,7 @@ function ChatPresence() {
       role="img"
       aria-label={label}
       title={label}
-      className={`mr-1 size-2 shrink-0 rounded-full ${online ? "bg-success" : known ? "border border-muted-foreground" : "bg-muted-foreground/50"}`}
+      className={`size-2 rounded-full ring-1 ring-sidebar ${online ? "bg-success" : known ? "border border-muted-foreground bg-sidebar" : "bg-muted-foreground/50"}`}
     />
   );
 }
