@@ -8,6 +8,7 @@ import {
   ComposerPanelsProvider,
   ComposerPanel,
   ComposerPanelSlot,
+  useComposerPanel,
 } from "./ComposerPanels";
 
 afterEach(() => {
@@ -95,4 +96,35 @@ it("keeps an unpinned server panel open when More closes", () => {
   expect(screen.queryByText("Pin Dev servers")).toBeNull();
   fireEvent.keyDown(button("Dev servers"), { key: "Escape" });
   expect(button("Codex goal").getAttribute("aria-expanded")).toBe("false");
+});
+
+it("exposes the panel portal host immediately before the slot mounts and disables it when enabled=false", () => {
+  const observed: boolean[] = [];
+
+  function Probe() {
+    observed.push(useComposerPanel() !== undefined);
+
+    return null;
+  }
+
+  const view = render(
+    <Provider>
+      <ComposerPanelsProvider>
+        <Probe />
+      </ComposerPanelsProvider>
+    </Provider>,
+  );
+
+  expect(observed[0]).toBe(true);
+  view.unmount();
+
+  observed.length = 0;
+  render(
+    <Provider>
+      <ComposerPanelsProvider enabled={false}>
+        <Probe />
+      </ComposerPanelsProvider>
+    </Provider>,
+  );
+  expect(observed[0]).toBe(false);
 });

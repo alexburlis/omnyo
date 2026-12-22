@@ -1,4 +1,7 @@
 import type { RenderResult } from "mermaid";
+import { z } from "zod";
+import { createLastKnownCache } from "@/lib/last-known-cache";
+import { requestBrowserIdle } from "@/lib/plugin-frontend-boot-schedule";
 import type { Theme } from "@/hooks/useTheme";
 
 export interface RenderedMermaidDiagram {
@@ -17,6 +20,106 @@ export const MERMAID_SOURCE_RENDER_DEBOUNCE_MS = 300;
 const MERMAID_VIEWPORT_ROOT_MARGIN = "256px 0px";
 
 export const MERMAID_RENDER_CACHE_LIMIT = 32;
+
+const MERMAID_HEIGHT_LIMIT = 300;
+
+const mermaidHeightCache = createLastKnownCache({
+  prefix: "omnyo.mermaid-heights",
+  version: "1",
+  schema: z.object({
+    seen: z.number(),
+    height: z.number(),
+  }),
+});
+
+const mermaidHeights = new Map<string, number>();
+
+let mermaidTrimScheduled = false;
+
+function hashMermaidSource(source: string): string {
+  let hash = 2166136261;
+
+  for (let index = 0; index < source.length; index += 1) {
+    hash ^= source.charCodeAt(index);
+    hash = Math.imul(hash, 16777619);
+  }
+
+  return `${(hash >>> 0).toString(36)}-${source.length}`;
+}
+
+function mermaidHeightScope(source: string, width: number): string {
+  const widthBucket = Math.max(100, Math.round(width / 40) * 40);
+
+  return `${hashMermaidSource(source)}.${widthBucket}`;
+}
+
+export function recallMermaidDiagramHeight(
+  source: string,
+  width: number,
+): number | null {
+  const scope = mermaidHeightScope(source, width);
+  const inMemory = mermaidHeights.get(scope);
+
+  if (inMemory !== undefined) return inMemory;
+
+  const stored =
+    mermaidHeightCache.read(mermaidHeightCache.key(scope))?.height ?? null;
+
+  if (stored !== null) mermaidHeights.set(scope, stored);
+
+  return stored;
+}
+
+export function rememberMermaidDiagramHeight(
+  source: string,
+  width: number,
+  height: number,
+): void {
+  if (
+    !Number.isFinite(width) ||
+    !Number.isFinite(height) ||
+    width <= 0 ||
+    height <= 0
+  ) {
+    return;
+  }
+
+  const normalized = Math.round(height * 10) / 10;
+  const scope = mermaidHeightScope(source, width);
+
+  if (mermaidHeights.get(scope) === normalized) return;
+  mermaidHeights.set(scope, normalized);
+  mermaidHeightCache.write(mermaidHeightCache.key(scope), {
+    seen: Date.now(),
+    height: normalized,
+  });
+
+  if (mermaidTrimScheduled) return;
+  mermaidTrimScheduled = true;
+  requestBrowserIdle(() => {
+    mermaidTrimScheduled = false;
+    const keys = mermaidHeightCache.keys();
+
+    if (keys.length <= MERMAID_HEIGHT_LIMIT) return;
+
+    const oldestFirst = keys
+      .map((key) => ({ key, seen: mermaidHeightCache.read(key)?.seen ?? 0 }))
+      .sort((left, right) => left.seen - right.seen);
+
+    for (const { key } of oldestFirst.slice(
+      0,
+      keys.length - MERMAID_HEIGHT_LIMIT,
+    )) {
+      mermaidHeightCache.remove(key);
+    }
+  });
+}
+
+export function clearMermaidHeightMemoryForTest(): void {
+  mermaidHeights.clear();
+  mermaidTrimScheduled = false;
+  mermaidHeightCache.clear();
+}
 
 const renderCache = new Map<string, RenderedMermaidDiagram>();
 

@@ -215,8 +215,6 @@ export function ThreadPaneTopOverlay({
 }) {
   const paneSlots = useContext(ThreadCompanionPaneSlotsContext);
   const stripRef = useRef<HTMLDivElement>(null);
-  const hasMeasuredRef = useRef(false);
-  const lastWidthRef = useRef(0);
 
   useLayoutEffect(() => {
     const strip = stripRef.current;
@@ -226,16 +224,10 @@ export function ThreadPaneTopOverlay({
 
     const reportWidth = (width: number) => {
       if (width <= 0) return;
-      lastWidthRef.current = width;
       paneSlots.reportPaneWidth(width);
     };
 
-    if (!hasMeasuredRef.current) {
-      hasMeasuredRef.current = true;
-      reportWidth(strip.getBoundingClientRect().width);
-    } else if (lastWidthRef.current > 0) {
-      paneSlots.reportPaneWidth(lastWidthRef.current);
-    }
+    reportWidth(strip.getBoundingClientRect().width);
 
     const observer = new ResizeObserver((entries) => {
       const entry = entries[0];

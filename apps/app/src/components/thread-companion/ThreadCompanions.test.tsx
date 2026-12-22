@@ -228,3 +228,26 @@ it("repositions for live width preferences without a resize, preserving companio
   act(() => store.set(chatWidthPreferenceAtom, 600));
   expect(within(aside()).getByRole("button").textContent).toBe("thr_1 aside 1");
 });
+
+it("re-measures pane width synchronously after mounting hidden at width 0", () => {
+  registerCompanion();
+  let currentWidth = 0;
+  const measure = HTMLElement.prototype.getBoundingClientRect;
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+    function (this: HTMLElement) {
+      return this.dataset.threadPaneTopOverlay === undefined
+        ? measure.call(this)
+        : new DOMRect(0, 0, currentWidth, 0);
+    },
+  );
+
+  const { aside, toolbar, rerender } = renderPane({ focused: true });
+  expect(within(toolbar).getByRole("button").textContent).toBe(
+    "thr_1 toolbar 0",
+  );
+
+  currentWidth = 1600;
+  rerender({ compact: true, focused: true });
+  rerender({ compact: false, focused: true });
+  expect(within(aside()).getByRole("button").textContent).toBe("thr_1 aside 0");
+});

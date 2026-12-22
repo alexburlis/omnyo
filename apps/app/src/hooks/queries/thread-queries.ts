@@ -1587,10 +1587,11 @@ export function prefetchThreadOpen(
         threadDetailBootstrapQueryKey(threadId),
       ),
     );
-    void queryClient.prefetchQuery(
-      threadPluginBootstrapQueryOptions(threadId, refreshDetail),
-    );
   });
+
+  const pluginBootstrapRequest = queryClient.prefetchQuery(
+    threadPluginBootstrapQueryOptions(threadId, refreshDetail),
+  );
 
   const timelineRequest = queryClient.prefetchQuery(
     threadTimelineQueryOptions(queryClient, threadId),
@@ -1604,6 +1605,7 @@ export function prefetchThreadOpen(
 
   return Promise.all([
     detailRequest,
+    pluginBootstrapRequest,
     timelineRequest,
     pendingInteractionsRequest,
   ])

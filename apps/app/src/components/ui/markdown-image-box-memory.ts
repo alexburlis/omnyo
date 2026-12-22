@@ -1,0 +1,122 @@
+import { z } from "zod";
+import { createLastKnownCache } from "@/lib/last-known-cache";
+import { requestBrowserIdle } from "@/lib/plugin-frontend-boot-schedule";
+
+/** Intrinsic pixel dimensions recorded for a decoded markdown image. */
+export interface MarkdownImageBox {
+  width: number;
+  height: number;
+}
+
+const IMAGE_LIMIT = 500;
+
+const boxSchema = z.object({
+  seen: z.number(),
+  width: z.number(),
+  height: z.number(),
+});
+
+const cache = createLastKnownCache({
+  prefix: "omnyo.markdown-image-boxes",
+  version: "1",
+  schema: boxSchema,
+});
+
+const boxesByUrl = new Map<string, MarkdownImageBox>();
+
+let trimScheduled = false;
+
+function canonicalImageKey(src: string): string | null {
+  if (!src) return null;
+
+  try {
+    const parsed = new URL(src, "http://omnyo.local");
+    parsed.searchParams.delete("thumbnailWidth");
+    parsed.searchParams.delete("thumbnailMode");
+    parsed.searchParams.sort();
+
+    return src.startsWith("/") && !src.startsWith("//")
+      ? `${parsed.pathname}${parsed.search}`
+      : parsed.toString();
+  } catch {
+    return src;
+  }
+}
+
+function scheduleTrim(): void {
+  if (trimScheduled) return;
+  trimScheduled = true;
+  requestBrowserIdle(() => {
+    trimScheduled = false;
+    const keys = cache.keys();
+
+    if (keys.length <= IMAGE_LIMIT) return;
+
+    const oldestFirst = keys
+      .map((key) => ({ key, seen: cache.read(key)?.seen ?? 0 }))
+      .sort((left, right) => left.seen - right.seen);
+
+    for (const { key } of oldestFirst.slice(0, keys.length - IMAGE_LIMIT)) {
+      cache.remove(key);
+    }
+  });
+}
+
+/** Recalls the last decoded intrinsic dimensions for a markdown image URL. */
+export function recallMarkdownImageBox(src: string): MarkdownImageBox | null {
+  const key = canonicalImageKey(src);
+
+  if (key === null) return null;
+  const known = boxesByUrl.get(key);
+
+  if (known !== undefined) return known;
+
+  const stored = cache.read(cache.key(key));
+
+  if (stored === null) return null;
+  const box = { width: stored.width, height: stored.height };
+  boxesByUrl.set(key, box);
+
+  return box;
+}
+
+/** Records a markdown image's decoded intrinsic dimensions in memory and localStorage. */
+export function rememberMarkdownImageBox(
+  src: string,
+  width: number,
+  height: number,
+): void {
+  const key = canonicalImageKey(src);
+
+  if (
+    key === null ||
+    !Number.isFinite(width) ||
+    !Number.isFinite(height) ||
+    width <= 0 ||
+    height <= 0
+  ) {
+    return;
+  }
+
+  const normalized = { width: Math.round(width), height: Math.round(height) };
+  const existing = boxesByUrl.get(key);
+
+  if (
+    existing !== undefined &&
+    existing.width === normalized.width &&
+    existing.height === normalized.height
+  ) {
+    return;
+  }
+
+  boxesByUrl.set(key, normalized);
+  cache.write(cache.key(key), { seen: Date.now(), ...normalized });
+  scheduleTrim();
+}
+
+/** Clears in-memory and localStorage markdown image box caches for tests. */
+export function resetMarkdownImageBoxMemoryForTest(): void {
+  boxesByUrl.clear();
+  trimScheduled = false;
+  cache.clear();
+}
