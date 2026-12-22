@@ -16,7 +16,10 @@ import { makeHost } from "@omnyo/test-helpers/domain-fixtures";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_SOLO_TEAM_ME, teamMeQueryKey } from "@/lib/team";
 import { createQueryClientTestHarness } from "@/test/queryClientTestHarness";
-import { MachineAccessPermissions } from "./MachineAccessPermissions";
+import {
+  MachineAccessPermissions,
+  MachineAutomaticAccess,
+} from "./MachineAccessPermissions";
 import { MemoryRouter } from "react-router-dom";
 import { appToast } from "@/components/ui/app-toast";
 import { MachineAccessNotifications } from "./MachineAccessNotifications";
@@ -68,12 +71,16 @@ function mount({
   member = false,
   settings = false,
   notify = false,
+  detail = false,
+  away = false,
   fail = false,
   ...snapshot
 }: Partial<MachineAccessState> & {
   member?: boolean;
   settings?: boolean;
   notify?: boolean;
+  detail?: boolean;
+  away?: boolean;
   fail?: boolean;
 }) {
   const { queryClient, wrapper } = createQueryClientTestHarness();
@@ -106,8 +113,19 @@ function mount({
 
       if (fail) return Response.json({ error: "changed" }, { status: 409 });
 
-      state.requests = [];
-      state.grants = [];
+      if (url.pathname.endsWith("/automatic"))
+        state.automatic = [
+          {
+            id: "machine-grant",
+            targetHostId: subject.targetHostId,
+            createdAt: Date.now(),
+          },
+        ];
+      else if (state.automatic?.length) state.automatic = [];
+      else {
+        state.requests = [];
+        state.grants = [];
+      }
 
       return Response.json({ ok: true });
     },
@@ -119,7 +137,14 @@ function mount({
         <MachineAccessNotifications ownerId={me.userId} />
       </MemoryRouter>
     ) : settings ? (
-      <MachineAccessPermissions ownerId={me.userId} hosts={hosts} />
+      <MachineAccessPermissions ownerId={me.userId} hosts={hosts}>
+        {detail && (
+          <MachineAutomaticAccess
+            host={away ? { ...hosts[1]!, availability: "away" } : hosts[1]!}
+            detail
+          />
+        )}
+      </MachineAccessPermissions>
     ) : (
       <ThreadMachineAccess threadId={subject.threadId} />
     ),
@@ -137,6 +162,78 @@ afterEach(() => {
 });
 
 describe("Cross-machine permissions", () => {
+  it("enables a machine without a pending request and revokes just the machine grant", async () => {
+    const { writes, state } = mount({
+      settings: true,
+      detail: true,
+      automatic: [],
+      grants: [{ ...subject, id: "chat-grant", scope: "chat" }],
+    });
+
+    const control = await screen.findByRole("switch", {
+      name: "Automatic access to Builder",
+    });
+
+    expect(control.getAttribute("aria-checked")).toBe("false");
+    fireEvent.click(control);
+    await waitFor(() =>
+      expect(control.getAttribute("aria-checked")).toBe("true"),
+    );
+    fireEvent.click(control);
+    await waitFor(() =>
+      expect(control.getAttribute("aria-checked")).toBe("false"),
+    );
+    expect(state.grants[0]?.id).toBe("chat-grant");
+    expect(writes).toEqual([
+      {
+        path: "/api/v1/machine-access/automatic",
+        body: { targetHostId: subject.targetHostId },
+      },
+      { path: "/api/v1/machine-access/revoke", body: { id: "machine-grant" } },
+    ]);
+  });
+
+  it("keeps a paused machine grant revocable and prevents enabling it while away", async () => {
+    const { writes } = mount({
+      settings: true,
+      detail: true,
+      away: true,
+      automatic: [
+        {
+          id: "machine-grant",
+          targetHostId: subject.targetHostId,
+          createdAt: Date.now(),
+        },
+      ],
+    });
+
+    const control = await screen.findByRole<HTMLButtonElement>("switch");
+    expect(control.getAttribute("aria-checked")).toBe("true");
+    expect(control.disabled).toBe(false);
+    fireEvent.click(control);
+    await waitFor(() =>
+      expect(control.getAttribute("aria-checked")).toBe("false"),
+    );
+    expect(control.disabled).toBe(true);
+    expect(writes).toEqual([
+      { path: "/api/v1/machine-access/revoke", body: { id: "machine-grant" } },
+    ]);
+  });
+
+  it("does not show an off switch for a server without per-machine access", async () => {
+    mount({ settings: true, detail: true });
+    await screen.findByText(/Saved rules/u);
+    expect(screen.queryByRole("switch")).toBeNull();
+  });
+
+  it("does not claim a grant when the server rejects the change", async () => {
+    mount({ settings: true, detail: true, automatic: [], fail: true });
+    const control = await screen.findByRole("switch");
+    fireEvent.click(control);
+    await screen.findByRole("alert");
+    expect(control.getAttribute("aria-checked")).toBe("false");
+  });
+
   it("does not fetch owner requests in a member chat", () => {
     const { reads } = mount({ member: true, requests: [request] });
     expect(reads).toEqual([]);
@@ -332,6 +429,8 @@ describe("Cross-machine permissions", () => {
       automations: [automation],
     });
 
+    fireEvent.click(await screen.findByText("Automation access"));
+
     async function choose() {
       const field = await screen.findByRole("combobox", { name: "Automation" });
 
@@ -402,6 +501,7 @@ describe("Cross-machine permissions", () => {
       ],
     });
 
+    fireEvent.click(await screen.findByText(/Saved rules/));
     const revoke = await screen.findByRole("button", { name: "Revoke" });
     expect(reads).toEqual(["/api/v1/machine-access"]);
     expect(screen.getByText("Allowed for this chat")).toBeDefined();

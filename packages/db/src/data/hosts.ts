@@ -23,6 +23,7 @@ export type HostRow = typeof hosts.$inferSelect;
 type HostWriteConnection = DbConnection | DbTransaction;
 
 export interface UpsertHostInput {
+  platform?: HostRow["platform"];
   connectMachineId?: string | null;
   id?: string;
   name: string;
@@ -129,6 +130,7 @@ export function upsertHost(
       .update(hosts)
       .set({
         type: input.type ?? existing.type,
+        platform: input.platform ?? existing.platform,
         connectMachineId:
           input.connectMachineId !== undefined
             ? input.connectMachineId
@@ -157,6 +159,7 @@ export function upsertHost(
         id,
         name: input.name,
         type: input.type ?? "persistent",
+        platform: input.platform,
         connectMachineId: input.connectMachineId ?? null,
         machineProviderId: null,
         resource: null,

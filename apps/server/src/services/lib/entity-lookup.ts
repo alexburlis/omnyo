@@ -104,14 +104,15 @@ export function toHostWithStatus(deps: HostLookupDeps, row: HostRow): Host {
 
   if (session === null) return toHostRecord(row, "disconnected", null);
 
-  return {
-    ...toHostRecord(
-      row,
-      "connected",
-      deps.hub.getDaemonSessionRuntimeVersion(session.id),
-    ),
-    platform: deps.hub.getDaemonPlatformForHost(row.id) ?? undefined,
-  };
+  const host = toHostRecord(
+    row,
+    "connected",
+    deps.hub.getDaemonSessionRuntimeVersion(session.id),
+  );
+
+  const platform = deps.hub.getDaemonPlatformForHost(row.id);
+
+  return platform && platform !== "unknown" ? { ...host, platform } : host;
 }
 
 export function toHostRecord(
@@ -125,6 +126,7 @@ export function toHostRecord(
     type: row.type,
     status,
     machineProviderId: row.machineProviderId,
+    platform: row.platform ?? undefined,
     lifecycle: {
       phase: row.phase,
       suspendedAt: row.suspendedAt,

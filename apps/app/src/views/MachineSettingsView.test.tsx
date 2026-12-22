@@ -175,6 +175,15 @@ function stubSupportingFetches(): void {
             ? input.href
             : input.url;
 
+      if (url.includes("/api/v1/machine-access"))
+        return Response.json({
+          requests: [],
+          grants: [],
+          automatic: [],
+          audit: [],
+          automations: [],
+        });
+
       const body = url.includes("/api/v1/team/me")
         ? DEFAULT_SOLO_TEAM_ME
         : { projects: [] };
@@ -265,6 +274,9 @@ describe("MachineSettingsView", () => {
     renderView();
 
     await screen.findByText("0.148.0");
+    expect(
+      await screen.findByRole("switch", { name: "Automatic access to dev-vm" }),
+    ).toBeDefined();
 
     expect(sdk.hosts.providerCliStatus).toHaveBeenCalledTimes(1);
     expect(sdk.hosts.providerCliStatus).toHaveBeenCalledWith({

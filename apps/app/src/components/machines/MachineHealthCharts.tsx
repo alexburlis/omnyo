@@ -210,7 +210,7 @@ function MetricChart({
         preserveAspectRatio="none"
         className={cn(
           "mt-1 block w-full overflow-hidden",
-          expanded ? "h-12" : "h-5",
+          expanded ? "h-12" : "h-6",
           frozen ? "text-subtle-foreground" : "text-timeline-accent",
         )}
       >
@@ -275,7 +275,7 @@ export const MachineHealthCharts = memo(function MachineHealthCharts({
         "grid min-w-0 gap-x-4 gap-y-3",
         expanded
           ? "grid-cols-[repeat(auto-fit,minmax(min(100%,11rem),1fr))] text-xs"
-          : "grid-cols-2 text-2xs @min-[27rem]/settings:grid-cols-4",
+          : "grid-cols-2 text-xs @min-[31rem]/settings:grid-cols-4",
       )}
     >
       {(expanded ? details : overview).map((metric) => (

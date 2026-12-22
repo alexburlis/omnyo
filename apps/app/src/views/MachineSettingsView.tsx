@@ -9,7 +9,10 @@ import {
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import type { Host, PermissionMode } from "@omnyo/domain";
 import type { SystemMachineProvider } from "@omnyo/server-contract";
-import type { HostPlatform } from "@omnyo/host-daemon-contract";
+import {
+  MachineAccessPermissions,
+  MachineAutomaticAccess,
+} from "@/components/machines/MachineAccessPermissions";
 import { Button } from "@omnyo/shared-ui/button";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { DelayedLoading } from "@omnyo/shared-ui/delayed-loading";
@@ -37,7 +40,10 @@ import {
   machineStatusTone,
 } from "@/components/machines/machine-status";
 import { canMoveServerHere } from "@/components/machines/server-move";
-import { MachineLabel } from "@/components/machines/MachineLabel";
+import {
+  MachineLabel,
+  PLATFORM_LABELS,
+} from "@/components/machines/MachineLabel";
 import { PageShell } from "@/components/ui/page-shell.js";
 import {
   SettingsBadge,
@@ -99,14 +105,6 @@ import {
 
 const PERMISSION_LIMIT_DESCRIPTION =
   "Highest permission mode any thread on the selected machine may run with. Threads that ask for more resolve down to it, and a provider that supports nothing this low can't run here.";
-
-const PLATFORM_LABELS: Record<HostPlatform, string | null> = {
-  darwin: "macOS",
-  linux: "Linux",
-  wsl: "WSL",
-  win32: "Windows",
-  unknown: null,
-};
 
 interface MachineProject {
   id: string;
@@ -480,14 +478,17 @@ export function MachineSettingsView() {
 
   const now = Date.now();
 
-  const platformLabel =
-    host !== null &&
+  const platform =
+    host?.platform ??
+    (host !== null &&
     host.id === localDaemonHostId &&
     localDaemonPlatform !== null
-      ? PLATFORM_LABELS[localDaemonPlatform]
-      : isPrimary && systemConfig.data?.primaryHostPlatform
-        ? PLATFORM_LABELS[systemConfig.data.primaryHostPlatform]
-        : null;
+      ? localDaemonPlatform
+      : isPrimary
+        ? systemConfig.data?.primaryHostPlatform
+        : null);
+
+  const platformLabel = platform ? PLATFORM_LABELS[platform] : null;
 
   if (hosts === undefined) {
     return (
@@ -521,7 +522,7 @@ export function MachineSettingsView() {
     <PageShell contentClassName="pt-4 md:pt-5">
       <div className="mx-auto w-full max-w-3xl space-y-6 pb-10">
         <MachineSettingsHeader
-          host={host}
+          host={platform ? { ...host, platform } : host}
           machineProvider={machineProvider}
           platformLabel={platformLabel}
           now={now}
@@ -554,60 +555,69 @@ export function MachineSettingsView() {
           onMoveServerHere={() => setMoveServerOpen(true)}
         />
 
-        <SettingsSection title="Availability">
-          <SettingsWithControl
-            label="Away"
-            description="Stops Omnyo's work on this machine and holds new turns until you turn this off."
-          >
-            <Switch
-              aria-label={`${host.name} is Away`}
-              checked={host.availability === "away"}
-              disabled={setHostAvailability.isPending}
-              onCheckedChange={(away) =>
-                setHostAvailability.mutate(
-                  {
-                    hostId: host.id,
-                    availability: away ? "away" : "available",
-                  },
-                  {
-                    onError: (error) => {
-                      showMutationErrorToast({
-                        error,
-                        fallbackMessage: `Couldn't change ${host.name}'s availability.`,
-                      });
+        <MachineAccessPermissions
+          ownerId={
+            isOwner && teamMeQuery.isSuccess ? teamMeQuery.data.userId : null
+          }
+          hosts={hosts}
+          targetId={host.id}
+        >
+          <SettingsSection title="Availability">
+            <SettingsWithControl
+              label="Away"
+              description="Stop current work and hold new turns until this machine is available."
+            >
+              <Switch
+                aria-label={`${host.name} is Away`}
+                checked={host.availability === "away"}
+                disabled={setHostAvailability.isPending}
+                onCheckedChange={(away) =>
+                  setHostAvailability.mutate(
+                    {
+                      hostId: host.id,
+                      availability: away ? "away" : "available",
                     },
-                  },
-                )
-              }
-            />
-          </SettingsWithControl>
-          <SettingsWithControl
-            label="Run agents on this machine"
-            description="Turn off to keep this machine as a controller only without running local agents."
-          >
-            <Switch
-              aria-label={`Run agents on ${host.name}`}
-              checked={host.executionEnabled ?? true}
-              disabled={setHostExecutionEnabled.isPending}
-              onCheckedChange={(executionEnabled) =>
-                setHostExecutionEnabled.mutate(
-                  {
-                    hostId: host.id,
-                    executionEnabled,
-                  },
-                  {
-                    onError: (error) => {
-                      showMutationErrorToast({
-                        error,
-                        fallbackMessage: `Couldn't update agent execution for ${host.name}.`,
-                      });
+                    {
+                      onError: (error) => {
+                        showMutationErrorToast({
+                          error,
+                          fallbackMessage: `Couldn't change ${host.name}'s availability.`,
+                        });
+                      },
                     },
-                  },
-                )
-              }
-            />
-          </SettingsWithControl>
-        </SettingsSection>
+                  )
+                }
+              />
+            </SettingsWithControl>
+            <SettingsWithControl
+              label="Run agents on this machine"
+              description="Turn off to use this machine as a controller only."
+            >
+              <Switch
+                aria-label={`Run agents on ${host.name}`}
+                checked={host.executionEnabled ?? true}
+                disabled={setHostExecutionEnabled.isPending}
+                onCheckedChange={(executionEnabled) =>
+                  setHostExecutionEnabled.mutate(
+                    {
+                      hostId: host.id,
+                      executionEnabled,
+                    },
+                    {
+                      onError: (error) => {
+                        showMutationErrorToast({
+                          error,
+                          fallbackMessage: `Couldn't update agent execution for ${host.name}.`,
+                        });
+                      },
+                    },
+                  )
+                }
+              />
+            </SettingsWithControl>
+            <MachineAutomaticAccess host={host} detail />
+          </SettingsSection>
+        </MachineAccessPermissions>
 
         {showTeammateAccess && host.type === "persistent" ? (
           <MachineTeammateAccess host={host} teammates={teammates} />

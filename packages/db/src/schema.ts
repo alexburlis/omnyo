@@ -11,6 +11,7 @@ import {
 import { sql } from "drizzle-orm";
 import type { AnySQLiteColumn } from "drizzle-orm/sqlite-core";
 import type {
+  HostPlatform,
   BotIntent,
   BotState,
   QueuedMessageDeliveryMode,
@@ -112,6 +113,7 @@ export const hosts = sqliteTable(
     id: text("id").primaryKey(),
     name: text("name").notNull(),
     type: text("type").$type<"persistent" | "ephemeral">().notNull(),
+    platform: text("platform").$type<HostPlatform>(),
     connectMachineId: text("connect_machine_id"),
     machineProviderId: text("machine_provider_id"),
     launchKey: text("launch_key"),
@@ -2230,13 +2232,14 @@ export const machineAccessDecisions = sqliteTable(
     sourceHostId: text("source_host_id").notNull(),
     targetHostId: text("target_host_id").notNull(),
     capability: text("capability", {
-      enum: ["command", "read", "write", "inspect", "spawn"],
+      enum: ["command", "read", "write", "inspect", "spawn", "interactive"],
     }).notNull(),
     decision: text("decision", {
       enum: [
         "chat",
         "project",
         "automation",
+        "machine",
         "once",
         "deny",
         "expired",
