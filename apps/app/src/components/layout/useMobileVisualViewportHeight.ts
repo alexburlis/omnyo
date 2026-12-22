@@ -1,14 +1,42 @@
 import { useEffect } from "react";
+import { getNativeShell } from "@/lib/native-shell";
 
 type AppShellElement = HTMLDivElement;
 
 export const SHELL_SAFE_AREA_BOTTOM_PROPERTY = "--omnyo-safe-area-bottom";
 
+export const KEYBOARD_DURATION_PROPERTY = "--omnyo-keyboard-duration";
+
 export const KEYBOARD_OPEN_MIN_SHRINK_PX = 80;
+
+export const KEYBOARD_CLOSE_FALLBACK_MS = 450;
 
 const IOS_VIEWPORT_STABLE_MS = 300;
 
 const IOS_VIEWPORT_MAX_SETTLE_MS = 1_500;
+
+const MIN_KEYBOARD_TRANSITION_MS = 120;
+
+const MAX_KEYBOARD_TRANSITION_MS = 400;
+
+type KeyboardTarget = "composer" | "other";
+
+type KeyboardState =
+  | { kind: "closed" }
+  | { kind: "armed"; baselineHeight: number; target: KeyboardTarget }
+  | {
+      kind: "opening";
+      baselineHeight: number;
+      target: KeyboardTarget;
+      durationMs: number | null;
+    }
+  | { kind: "open"; baselineHeight: number; target: KeyboardTarget }
+  | {
+      kind: "closing";
+      baselineHeight: number;
+      target: KeyboardTarget;
+      durationMs: number | null;
+    };
 
 interface ViewportGeometry {
   layoutHeight: number;
@@ -28,7 +56,9 @@ function sameGeometry(a: ViewportGeometry, b: ViewportGeometry) {
   );
 }
 
-export function isKeyboardFocusTarget(target: EventTarget | null): boolean {
+export function isKeyboardFocusTarget(
+  target: EventTarget | null,
+): target is HTMLElement {
   return (
     target instanceof HTMLElement &&
     (target.isContentEditable ||
@@ -36,6 +66,34 @@ export function isKeyboardFocusTarget(target: EventTarget | null): boolean {
       target instanceof HTMLTextAreaElement ||
       target instanceof HTMLSelectElement)
   );
+}
+
+function classifyKeyboardTarget(
+  target: EventTarget | null,
+  shell: HTMLElement,
+): KeyboardTarget | null {
+  if (!isKeyboardFocusTarget(target)) return null;
+
+  if (
+    target.closest(
+      '[data-app-composer-role="primary"] [data-follow-up-composer]',
+    ) !== null &&
+    shell.querySelector("[data-chat-header]") !== null &&
+    shell.querySelector(
+      '[data-app-composer-role="primary"] [data-composer-prompt-visible]',
+    ) !== null
+  ) {
+    return "composer";
+  }
+
+  return "other";
+}
+
+function clampKeyboardDuration(durationMs: number): string {
+  return `${Math.min(
+    MAX_KEYBOARD_TRANSITION_MS,
+    Math.max(MIN_KEYBOARD_TRANSITION_MS, Math.round(durationMs)),
+  )}ms`;
 }
 
 export type VisualViewportShellLayout = "compact" | "framed";
@@ -57,12 +115,18 @@ export function useMobileVisualViewportHeight(
       ? shell.ownerDocument.documentElement
       : viewportStyleRoot;
 
+    const nativeShell = getNativeShell();
+    const listensToNativeKeyboard = nativeShell?.has("keyboard") === true;
+
     let animationFrame: number | null = null;
     let appliedOverride: { top: number; height: number } | null = null;
     let shellContainingBlockHeight = 0;
     let shellContainingBlockHeightStale = true;
-    let viewportHeightBeforeKeyboard: number | null = null;
-    let appliedKeyboardInset = false;
+    let keyboardState: KeyboardState = { kind: "closed" };
+    let nativeKeyboardOpen = false;
+    let appliedKeyboardTarget: KeyboardTarget | null = null;
+    let appliedKeyboardDuration: string | null = null;
+    let closeFallbackTimer: number | null = null;
 
     let settling: {
       deadline: number;
@@ -70,19 +134,85 @@ export function useMobileVisualViewportHeight(
       geometry: ViewportGeometry;
     } | null = null;
 
-    const setKeyboardInset = (open: boolean) => {
-      if (open === appliedKeyboardInset) return;
-      appliedKeyboardInset = open;
-      viewportStyleRoot.toggleAttribute("data-software-keyboard", open);
+    const clearCloseFallbackTimer = () => {
+      if (closeFallbackTimer === null) return;
+      window.clearTimeout(closeFallbackTimer);
+      closeFallbackTimer = null;
+    };
 
-      if (open) {
-        viewportStyleRoot.style.setProperty(
-          SHELL_SAFE_AREA_BOTTOM_PROPERTY,
-          "0px",
-        );
-      } else {
+    const syncKeyboardDom = () => {
+      if (
+        keyboardState.kind === "opening" ||
+        keyboardState.kind === "open" ||
+        keyboardState.kind === "closing"
+      ) {
+        if (appliedKeyboardTarget !== keyboardState.target) {
+          viewportStyleRoot.setAttribute(
+            "data-software-keyboard",
+            keyboardState.target,
+          );
+
+          if (appliedKeyboardTarget === null) {
+            viewportStyleRoot.style.setProperty(
+              SHELL_SAFE_AREA_BOTTOM_PROPERTY,
+              "0px",
+            );
+          }
+
+          appliedKeyboardTarget = keyboardState.target;
+        }
+
+        if (
+          (keyboardState.kind === "opening" ||
+            keyboardState.kind === "closing") &&
+          keyboardState.durationMs !== null &&
+          keyboardState.durationMs > 0
+        ) {
+          const nextDuration = clampKeyboardDuration(keyboardState.durationMs);
+
+          if (appliedKeyboardDuration !== nextDuration) {
+            viewportStyleRoot.style.setProperty(
+              KEYBOARD_DURATION_PROPERTY,
+              nextDuration,
+            );
+            appliedKeyboardDuration = nextDuration;
+          }
+        }
+
+        return;
+      }
+
+      if (appliedKeyboardTarget !== null) {
+        appliedKeyboardTarget = null;
+        viewportStyleRoot.removeAttribute("data-software-keyboard");
         viewportStyleRoot.style.removeProperty(SHELL_SAFE_AREA_BOTTOM_PROPERTY);
       }
+
+      if (appliedKeyboardDuration !== null) {
+        appliedKeyboardDuration = null;
+        viewportStyleRoot.style.removeProperty(KEYBOARD_DURATION_PROPERTY);
+      }
+    };
+
+    const setKeyboardState = (next: KeyboardState) => {
+      keyboardState = next;
+
+      if (next.kind !== "closing") {
+        clearCloseFallbackTimer();
+      }
+
+      syncKeyboardDom();
+    };
+
+    const scheduleCloseFallback = (delayMs: number) => {
+      clearCloseFallbackTimer();
+      closeFallbackTimer = window.setTimeout(() => {
+        closeFallbackTimer = null;
+
+        if (keyboardState.kind !== "closing") return;
+        setKeyboardState({ kind: "closed" });
+        scheduleContainingBlockUpdate();
+      }, delayMs);
     };
 
     const clearViewportOverride = () => {
@@ -118,12 +248,38 @@ export function useMobileVisualViewportHeight(
         (geometry.offsetTop > 1 || geometry.scrollY > 0) &&
         (!settleIOSViewport || editorFocused || heightMismatch);
 
-      setKeyboardInset(
-        viewportHeightBeforeKeyboard !== null &&
-          editorFocused &&
-          viewportHeightBeforeKeyboard - viewportHeight >=
-            KEYBOARD_OPEN_MIN_SHRINK_PX,
-      );
+      const shrunk =
+        keyboardState.kind !== "closed" &&
+        keyboardState.baselineHeight - viewportHeight >=
+          KEYBOARD_OPEN_MIN_SHRINK_PX;
+
+      if (keyboardState.kind === "armed" && editorFocused && shrunk) {
+        setKeyboardState({
+          kind: "open",
+          baselineHeight: keyboardState.baselineHeight,
+          target: keyboardState.target,
+        });
+      } else if (
+        keyboardState.kind === "open" &&
+        !shrunk &&
+        !nativeKeyboardOpen
+      ) {
+        if (editorFocused) {
+          setKeyboardState({
+            kind: "armed",
+            baselineHeight: viewportHeight,
+            target: keyboardState.target,
+          });
+        } else {
+          setKeyboardState({ kind: "closed" });
+        }
+      } else if (
+        keyboardState.kind === "closing" &&
+        !shrunk &&
+        !nativeKeyboardOpen
+      ) {
+        setKeyboardState({ kind: "closed" });
+      }
 
       if (geometry.scale !== 1 || (!heightMismatch && !compensatePan)) {
         clearViewportOverride();
@@ -136,25 +292,27 @@ export function useMobileVisualViewportHeight(
       }
 
       const shellTop = Math.round(window.scrollY + visualViewport.offsetTop);
+      const topChanged = appliedOverride?.top !== shellTop;
+      const heightChanged = appliedOverride?.height !== geometry.height;
 
-      if (
-        appliedOverride?.top === shellTop &&
-        appliedOverride.height === geometry.height
-      ) {
+      if (!topChanged && !heightChanged) {
         return geometry;
       }
 
       appliedOverride = { top: shellTop, height: geometry.height };
 
       if (!framed) {
-        shell.style.top = `${shellTop}px`;
-        shell.style.height = `${geometry.height}px`;
+        if (topChanged) shell.style.top = `${shellTop}px`;
+
+        if (heightChanged) shell.style.height = `${geometry.height}px`;
       }
 
-      shellHeightRoot.style.setProperty(
-        "--omnyo-shell-height",
-        `${geometry.height}px`,
-      );
+      if (heightChanged) {
+        shellHeightRoot.style.setProperty(
+          "--omnyo-shell-height",
+          `${geometry.height}px`,
+        );
+      }
 
       return geometry;
     };
@@ -201,10 +359,10 @@ export function useMobileVisualViewportHeight(
       animationFrame ??= window.requestAnimationFrame(updateHeight);
     };
 
-    const scheduleContainingBlockUpdate = () => {
+    function scheduleContainingBlockUpdate() {
       shellContainingBlockHeightStale = true;
       scheduleUpdate();
-    };
+    }
 
     const handleVisualViewportScroll = () => {
       if (
@@ -222,8 +380,29 @@ export function useMobileVisualViewportHeight(
       if (!isKeyboardFocusTarget(event.target)) return;
 
       if (isKeyboardFocusTarget(event.relatedTarget)) return;
-      viewportHeightBeforeKeyboard = null;
-      setKeyboardInset(false);
+
+      if (keyboardState.kind === "armed") {
+        setKeyboardState({ kind: "closed" });
+      } else if (
+        keyboardState.kind === "opening" ||
+        keyboardState.kind === "open"
+      ) {
+        const shrunk =
+          keyboardState.baselineHeight - visualViewport.height >=
+          KEYBOARD_OPEN_MIN_SHRINK_PX;
+
+        if (!shrunk && !nativeKeyboardOpen) {
+          setKeyboardState({ kind: "closed" });
+        } else {
+          setKeyboardState({
+            kind: "closing",
+            baselineHeight: keyboardState.baselineHeight,
+            target: keyboardState.target,
+            durationMs: null,
+          });
+          scheduleCloseFallback(KEYBOARD_CLOSE_FALLBACK_MS);
+        }
+      }
 
       if (settleIOSViewport) {
         settling = null;
@@ -232,19 +411,149 @@ export function useMobileVisualViewportHeight(
     };
 
     const handleFocusIn = (event: FocusEvent) => {
-      if (!isKeyboardFocusTarget(event.target)) return;
-      viewportHeightBeforeKeyboard ??= visualViewport.height;
+      const target = classifyKeyboardTarget(event.target, shell);
+
+      if (target === null) return;
+
+      switch (keyboardState.kind) {
+        case "closed":
+          setKeyboardState({
+            kind: "armed",
+            baselineHeight: visualViewport.height,
+            target,
+          });
+          break;
+        case "armed":
+          setKeyboardState({
+            kind: "armed",
+            baselineHeight: keyboardState.baselineHeight,
+            target,
+          });
+          break;
+        case "opening":
+        case "open":
+        case "closing":
+          setKeyboardState({
+            kind: "open",
+            baselineHeight: keyboardState.baselineHeight,
+            target,
+          });
+          break;
+      }
+
       scheduleContainingBlockUpdate();
     };
 
+    const unsubscribeNative = listensToNativeKeyboard
+      ? nativeShell.subscribe((event) => {
+          if (event.type !== "keyboard") return;
+
+          if (event.phase === "will-show") {
+            if (event.height < KEYBOARD_OPEN_MIN_SHRINK_PX) return;
+            nativeKeyboardOpen = true;
+
+            const target =
+              classifyKeyboardTarget(document.activeElement, shell) ??
+              (keyboardState.kind !== "closed"
+                ? keyboardState.target
+                : "other");
+
+            const baselineHeight =
+              keyboardState.kind !== "closed"
+                ? keyboardState.baselineHeight
+                : visualViewport.height;
+
+            setKeyboardState({
+              kind: "opening",
+              baselineHeight,
+              target,
+              durationMs: event.durationMs,
+            });
+            scheduleUpdate();
+
+            return;
+          }
+
+          if (event.phase === "did-show") {
+            if (event.height < KEYBOARD_OPEN_MIN_SHRINK_PX) {
+              nativeKeyboardOpen = false;
+
+              if (
+                keyboardState.kind === "opening" ||
+                keyboardState.kind === "open"
+              ) {
+                if (isKeyboardFocusTarget(document.activeElement)) {
+                  setKeyboardState({
+                    kind: "armed",
+                    baselineHeight: keyboardState.baselineHeight,
+                    target: keyboardState.target,
+                  });
+                } else {
+                  setKeyboardState({ kind: "closed" });
+                }
+              }
+
+              return;
+            }
+
+            nativeKeyboardOpen = true;
+
+            const target =
+              classifyKeyboardTarget(document.activeElement, shell) ??
+              (keyboardState.kind !== "closed"
+                ? keyboardState.target
+                : "other");
+
+            const baselineHeight =
+              keyboardState.kind !== "closed"
+                ? keyboardState.baselineHeight
+                : visualViewport.height;
+
+            setKeyboardState({
+              kind: "open",
+              baselineHeight,
+              target,
+            });
+
+            return;
+          }
+
+          if (event.phase === "will-hide") {
+            nativeKeyboardOpen = false;
+
+            if (
+              keyboardState.kind === "opening" ||
+              keyboardState.kind === "open"
+            ) {
+              setKeyboardState({
+                kind: "closing",
+                baselineHeight: keyboardState.baselineHeight,
+                target: keyboardState.target,
+                durationMs: event.durationMs,
+              });
+              scheduleCloseFallback(
+                Math.max(KEYBOARD_CLOSE_FALLBACK_MS, event.durationMs + 200),
+              );
+              scheduleContainingBlockUpdate();
+            }
+
+            return;
+          }
+
+          nativeKeyboardOpen = false;
+          setKeyboardState({ kind: "closed" });
+          scheduleContainingBlockUpdate();
+        })
+      : undefined;
+
     let resizeObserver: ResizeObserver | null = null;
 
-    if (settleIOSViewport) {
-      if (typeof ResizeObserver !== "undefined") {
-        resizeObserver = new ResizeObserver(scheduleContainingBlockUpdate);
-        resizeObserver.observe(shellHeightRoot);
-      }
+    if (typeof ResizeObserver !== "undefined") {
+      resizeObserver = new ResizeObserver(scheduleContainingBlockUpdate);
+      resizeObserver.observe(shellHeightRoot);
+    }
 
+    if (settleIOSViewport) {
       scheduleUpdate();
       window.addEventListener("pageshow", scheduleContainingBlockUpdate);
       document.addEventListener(
@@ -263,6 +572,8 @@ export function useMobileVisualViewportHeight(
     document.addEventListener("focusin", handleFocusIn);
 
     return () => {
+      unsubscribeNative?.();
+      clearCloseFallbackTimer();
       resizeObserver?.disconnect();
       visualViewport.removeEventListener("resize", scheduleUpdate);
       visualViewport.removeEventListener("scroll", handleVisualViewportScroll);
@@ -283,7 +594,7 @@ export function useMobileVisualViewportHeight(
         window.cancelAnimationFrame(animationFrame);
       }
 
-      setKeyboardInset(false);
+      setKeyboardState({ kind: "closed" });
       clearViewportOverride();
     };
   }, [enabled, layout, settleIOSViewport, shell]);

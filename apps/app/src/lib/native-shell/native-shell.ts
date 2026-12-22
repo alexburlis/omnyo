@@ -30,6 +30,7 @@ interface NativeBridgeGlobal {
   subscribe(listener: (event: unknown) => void): () => void;
   safeArea?: unknown;
   fontScale?: unknown;
+  keyboard?: unknown;
 }
 
 export interface NativeShell {
@@ -85,6 +86,7 @@ const KNOWN_CAPABILITIES: Record<NativeCapability, true> = {
   "connect-sign-in": true,
   "bot-access": true,
   appearance: true,
+  keyboard: true,
 };
 
 function isKnownCapability(value: unknown): value is NativeCapability {

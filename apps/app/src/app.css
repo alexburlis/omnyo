@@ -1087,7 +1087,12 @@ html[data-window-vibrancy]
 
 /* A nested draft or a closed tray cannot join the outer editor. */
 [data-promptbox-shell][data-has-prompt="true"] {
-  > :is([data-composer-banner-stack], [data-composer-status-tray][data-shown]) {
+  > :is([data-composer-banner-stack], [data-composer-status-tray][data-shown]),
+  > [data-composer-upper-chrome]
+    > :is(
+      [data-composer-banner-stack],
+      [data-composer-status-tray][data-shown]
+    ) {
     margin-bottom: 0;
 
     @media (prefers-reduced-motion: no-preference) {
@@ -1103,12 +1108,26 @@ html[data-window-vibrancy]
     > [data-composer-status-tray][data-shown]
       > [data-composer-status-content]
       > [data-composer-queue]
+      > [data-queue-attached]:last-child,
+    > [data-composer-upper-chrome]
+      > [data-composer-banner-stack]
+      > [data-composer-queue]
+      > [data-queue-attached]:last-child,
+    > [data-composer-upper-chrome]
+      > [data-composer-status-tray][data-shown]
+      > [data-composer-status-content]
+      > [data-composer-queue]
       > [data-queue-attached]:last-child
   ) {
     > :is(
       [data-composer-banner-stack]:has(> [data-composer-queue]),
       [data-composer-status-tray][data-shown]
-    ) {
+    ),
+    > [data-composer-upper-chrome]
+      > :is(
+        [data-composer-banner-stack]:has(> [data-composer-queue]),
+        [data-composer-status-tray][data-shown]
+      ) {
       /* Only overlap the card's pb-3, after consuming the stack gap. */
       margin-bottom: calc(-0.75rem - var(--composer-gap));
     }

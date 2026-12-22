@@ -32,9 +32,11 @@ export {
 } from "./messages.js";
 
 export {
+  nativeKeyboardPhaseSchema,
   parseAppPath,
   parseShellToPageEvent,
   type BridgeResponse,
+  type NativeKeyboardPhase,
   type ShellToPageEvent,
 } from "./events.js";
 

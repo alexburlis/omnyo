@@ -3,7 +3,9 @@ import { ComposerToolbar } from "./ComposerToolbar";
 import { ComposerRailExtras } from "./ComposerRailExtras";
 import { Provider, createStore } from "jotai";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
+import { installControlledResizeObserver } from "@/test/mocks/browser-apis";
+import { ComposerBannerBand } from "./ComposerBannerStack";
 import {
   ComposerPanelsProvider,
   ComposerPanel,
@@ -14,6 +16,9 @@ afterEach(() => {
   cleanup();
   localStorage.removeItem("omnyo.composer.openPanel");
   localStorage.removeItem("omnyo.composer.unpinned");
+  document.body.removeAttribute("data-software-keyboard");
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 function example(id: string) {
@@ -95,4 +100,47 @@ it("keeps an unpinned server panel open when More closes", () => {
   expect(screen.queryByText("Pin Dev servers")).toBeNull();
   fireEvent.keyDown(button("Dev servers"), { key: "Escape" });
   expect(button("Codex goal").getAttribute("aria-expanded")).toBe("false");
+});
+
+it("skips ComposerBannerBand height glide while the software keyboard is active", () => {
+  const resizeObserver = installControlledResizeObserver();
+
+  const { container } = render(
+    <ComposerBannerBand>
+      <div>Banner</div>
+    </ComposerBannerBand>,
+  );
+
+  const band = container.querySelector<HTMLElement>(
+    "[data-composer-banner-band]",
+  );
+
+  const content = container.querySelector<HTMLElement>(
+    "[data-composer-banner-band-content]",
+  );
+
+  if (!band || !content) throw new Error("Missing banner band");
+
+  let height = 40;
+  vi.spyOn(content, "getBoundingClientRect").mockImplementation(
+    () =>
+      ({
+        width: 320,
+        height,
+        top: 0,
+        left: 0,
+        right: 320,
+        bottom: height,
+        x: 0,
+        y: 0,
+        toJSON: () => ({}),
+      }) as DOMRect,
+  );
+
+  document.body.setAttribute("data-software-keyboard", "composer");
+  height = 0;
+  resizeObserver.trigger();
+
+  expect(band.style.height).toBe("");
+  expect(band.style.transition).toBe("");
 });

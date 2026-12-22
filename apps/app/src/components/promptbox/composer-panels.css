@@ -17,6 +17,8 @@
   box-shadow: var(--material-shadow-raised);
 }
 [data-composer-panels]:has([data-panel-body])
+  + [data-follow-up-composer-anchor][data-composer-prompt-visible],
+[data-composer-upper-chrome]:has([data-composer-panels] [data-panel-body])
   + [data-follow-up-composer-anchor][data-composer-prompt-visible] {
   --composer-leading-radius: 0px;
 }
@@ -166,9 +168,22 @@
     --composer-leading-radius: 22px;
   }
   [data-app-composer-role="primary"][data-has-prompt="true"] {
+    position: relative;
     --composer-gap: 0px;
-    & > [data-composer-panels]:not(:empty) {
-      padding: 0 6px 4px;
+    & > [data-composer-upper-chrome] {
+      display: flex;
+      flex-direction: column;
+      gap: var(--composer-gap);
+      position: absolute;
+      inset: auto 0 100%;
+      z-index: 20;
+      pointer-events: none;
+      & > * {
+        pointer-events: auto;
+      }
+      & > [data-composer-panels]:not(:empty) {
+        padding: 0 6px 4px;
+      }
     }
     & [data-follow-up-composer-anchor][data-composer-prompt-visible] {
       border-bottom-left-radius: clamp(
@@ -183,47 +198,47 @@
       );
     }
     & [data-promptbox-action-row]:not([data-promptbox-compact] *) {
-      padding: 0 clamp(6px, calc(env(safe-area-inset-bottom) * 0.65), 23px)
-        clamp(6px, calc(env(safe-area-inset-bottom) * 0.32), 11px);
+      padding: 0 clamp(12px, calc(env(safe-area-inset-bottom) * 0.55), 18px)
+        clamp(6px, calc(env(safe-area-inset-bottom) * 0.25), 8px);
       gap: 1px;
     }
   }
-  [data-software-keyboard]
-    [data-app-content-shell]:has(
-      [data-app-composer-role="primary"] [data-follow-up-composer]:focus-within
-    ):has([data-chat-header]) {
+  [data-page-content-column]:has(
+    + [data-scroll-footer]
+      [data-app-composer-role="primary"][data-has-prompt="true"]
+      [data-composer-panels]:not(:empty)
+  ) {
+    padding-bottom: calc(0.75rem + 48px);
+  }
+  [data-scroll-footer]:has(
+      [data-app-composer-role="primary"][data-has-prompt="true"]
+        [data-composer-panels]:not(:empty)
+    )
+    [data-scroll-to-bottom-host] {
+    transform: translate3d(0, -48px, 0);
+  }
+  [data-app-content-shell]:has(> main:first-child):has([data-chat-header]) {
+    --omnyo-chat-header-offset: calc(
+      env(safe-area-inset-top, 0px) + var(--omnyo-app-chrome-row-height)
+    );
     padding-top: 0;
-    & [data-chat-header] {
-      display: none;
+    & [data-chat-header] > [data-app-page-header] {
+      height: var(--omnyo-chat-header-offset);
+      padding-top: env(safe-area-inset-top, 0px);
+      margin-bottom: calc(-1 * var(--omnyo-chat-header-offset));
+      z-index: 30;
     }
-    & [data-app-composer-role="primary"]:focus-within {
-      & > :not([data-follow-up-composer-anchor]),
-      & [data-composer-banner-band] {
-        display: none;
-      }
-      & [data-follow-up-composer-anchor][data-composer-prompt-visible] {
-        --composer-leading-radius: 22px;
-        border-bottom-left-radius: 0;
-        border-bottom-right-radius: 0;
-      }
-      & [data-promptbox-action-row]:not([data-promptbox-compact] *) {
-        padding: 0 12px 4px;
-      }
-    }
-    &
-      [data-bottom-anchored-scroll]:has(
-        > [data-page-scroll-viewport]
-          > div
-          > [data-scroll-footer]
-          [data-follow-up-composer]:focus-within
-      ) {
+    & [data-bottom-anchored-scroll] {
       position: relative;
       --status-inset: env(safe-area-inset-top, 0px);
       & > [data-page-scroll-viewport] {
-        scroll-padding-top: calc(var(--status-inset) + 8px);
+        scroll-padding-top: var(--omnyo-chat-header-offset);
       }
-      & > [data-page-scroll-viewport] > div > [data-page-content-column] {
-        padding-top: calc(var(--status-inset) + 8px);
+      & > [data-page-scroll-viewport] > div {
+        padding-top: var(--omnyo-chat-header-offset);
+      }
+      & > [data-page-scroll-viewport] .sticky:not([data-scroll-footer]) {
+        top: var(--omnyo-chat-header-offset);
       }
       /* Fade the paint itself. A masked opaque bar clips text at 2x scale. */
       &::before {
@@ -233,6 +248,7 @@
         inset: 0 0 auto;
         z-index: 31;
         height: calc(var(--status-inset) + 8px);
+        opacity: 0;
         background:
           linear-gradient(light-dark(#ffffff88, #0009), transparent 82%),
           linear-gradient(
@@ -242,6 +258,123 @@
             color-mix(in srgb, var(--canvas) 24%, transparent) 87%,
             transparent
           );
+      }
+    }
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    [data-app-content-shell]:has(> main:first-child):has([data-chat-header]) {
+      & [data-chat-header] > [data-app-page-header] {
+        transition:
+          transform var(--omnyo-keyboard-duration, var(--motion-duration-base))
+            var(--motion-ease-sheet),
+          opacity var(--omnyo-keyboard-duration, var(--motion-duration-base))
+            var(--motion-ease-out),
+          visibility 0s linear 0s;
+      }
+      & [data-bottom-anchored-scroll]::before {
+        transition: opacity
+          var(--omnyo-keyboard-duration, var(--motion-duration-base))
+          var(--motion-ease-out);
+      }
+    }
+    [data-testid="app-sidebar-trigger-overlay"] {
+      transition:
+        transform var(--omnyo-keyboard-duration, var(--motion-duration-base))
+          var(--motion-ease-sheet),
+        opacity var(--omnyo-keyboard-duration, var(--motion-duration-base))
+          var(--motion-ease-out),
+        visibility 0s linear 0s;
+    }
+    [data-app-composer-role="primary"][data-has-prompt="true"]
+      > [data-composer-upper-chrome] {
+      transition:
+        transform var(--omnyo-keyboard-duration, var(--motion-duration-base))
+          var(--motion-ease-sheet),
+        opacity var(--omnyo-keyboard-duration, var(--motion-duration-base))
+          var(--motion-ease-out),
+        visibility 0s linear 0s;
+    }
+    [data-scroll-to-bottom-host] {
+      transition: transform
+        var(--omnyo-keyboard-duration, var(--motion-duration-base))
+        var(--motion-ease-sheet);
+    }
+  }
+  body[data-software-keyboard="composer"] {
+    & [data-testid="app-sidebar-trigger-overlay"] {
+      transform: translate3d(0, calc(-100% - env(safe-area-inset-top, 0px)), 0);
+      opacity: 0;
+      pointer-events: none;
+      visibility: hidden;
+    }
+    &
+      [data-app-content-shell]:not(:has(> main:first-child))
+      [data-chat-header] {
+      display: none;
+    }
+    & [data-app-content-shell]:has(> main:first-child):has([data-chat-header]) {
+      & [data-chat-header] > [data-app-page-header] {
+        transform: translate3d(0, -100%, 0);
+        opacity: 0;
+        pointer-events: none;
+        visibility: hidden;
+      }
+      & [data-bottom-anchored-scroll]::before {
+        opacity: 1;
+      }
+      & [data-bottom-anchored-scroll] > [data-page-scroll-viewport] {
+        scroll-padding-top: calc(var(--status-inset) + 8px);
+      }
+      &
+        [data-bottom-anchored-scroll]
+        > [data-page-scroll-viewport]
+        .sticky:not([data-scroll-footer]) {
+        top: calc(var(--status-inset) + 8px);
+      }
+    }
+    & [data-app-composer-role="primary"][data-has-prompt="true"] {
+      & > [data-composer-upper-chrome] {
+        transform: translate3d(0, 12px, 0);
+        opacity: 0;
+        pointer-events: none;
+        visibility: hidden;
+      }
+      & [data-composer-banner-band] {
+        display: none;
+      }
+      & [data-follow-up-composer-anchor][data-composer-prompt-visible] {
+        --composer-leading-radius: 22px;
+        border-bottom-left-radius: 0;
+        border-bottom-right-radius: 0;
+        transition-duration: var(--motion-duration-fast);
+      }
+    }
+    &
+      [data-scroll-footer]:has(
+        [data-app-composer-role="primary"][data-has-prompt="true"]
+          [data-composer-panels]:not(:empty)
+      )
+      [data-scroll-to-bottom-host] {
+      transform: translate3d(0, 0, 0);
+    }
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    body[data-software-keyboard="composer"] {
+      & [data-testid="app-sidebar-trigger-overlay"],
+      &
+        [data-app-content-shell]:has(> main:first-child):has([data-chat-header])
+        [data-chat-header]
+        > [data-app-page-header],
+      &
+        [data-app-composer-role="primary"][data-has-prompt="true"]
+        > [data-composer-upper-chrome] {
+        transition:
+          transform var(--omnyo-keyboard-duration, var(--motion-duration-base))
+            var(--motion-ease-sheet),
+          opacity var(--omnyo-keyboard-duration, var(--motion-duration-base))
+            var(--motion-ease-out),
+          visibility 0s linear
+            var(--omnyo-keyboard-duration, var(--motion-duration-base));
       }
     }
   }

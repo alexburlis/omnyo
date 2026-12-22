@@ -486,3 +486,37 @@ describe("native connect sign-in bridge", () => {
     await expect(pending).resolves.toEqual({ signedIn: true });
   });
 });
+
+describe("native keyboard bridge", () => {
+  it("exposes keyboard capability and forwards keyboard events to subscribers", () => {
+    const shell = installShell({ capabilities: ["keyboard"] });
+    const nativeShell = getNativeShell();
+    expect(nativeShell?.has("keyboard")).toBe(true);
+
+    const seen: unknown[] = [];
+    const unsubscribe = nativeShell?.subscribe((event) => seen.push(event));
+
+    act(() => {
+      new Function(
+        "window",
+        buildBridgeEventScript({
+          type: "keyboard",
+          phase: "will-show",
+          height: 290,
+          durationMs: 240,
+        }),
+      )(window);
+    });
+
+    expect(seen).toEqual([
+      {
+        type: "keyboard",
+        phase: "will-show",
+        height: 290,
+        durationMs: 240,
+      },
+    ]);
+    unsubscribe?.();
+    expect(shell.messages()).toEqual([]);
+  });
+});
