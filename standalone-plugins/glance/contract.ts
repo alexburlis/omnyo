@@ -57,9 +57,7 @@ export const cardSchema = z
       .describe(
         "working; needs-you only while a native composer question needs an owner answer; blocked only for a concrete external gate; done only when the whole requested outcome is delivered and verified",
       ),
-    phase: z
-      .enum(cardPhases)
-      .describe("Current work stage; drawn as a small progress strip on the open card"),
+    phase: z.enum(cardPhases).describe("Current stage shown during active work"),
     goal: line(120)
       .optional()
       .describe(
