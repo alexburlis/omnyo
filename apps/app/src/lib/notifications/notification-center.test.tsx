@@ -138,7 +138,7 @@ it("keeps voice recovery visible and its actions available until dismissed", asy
   expect(toast.isConnected).toBe(false);
 });
 
-it("keeps the Recent request when dismissing the toast restores composer focus", async () => {
+it("dismisses a long toast and restores composer focus without opening Recent", async () => {
   vi.useFakeTimers();
   vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockReturnValue(600);
   vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(300);
@@ -158,20 +158,20 @@ it("keeps the Recent request when dismissing the toast restores composer focus",
   await act(async () => {
     await vi.advanceTimersByTimeAsync(50);
   });
-  const showMore = screen.getByRole("button", { name: "Show more" });
+  expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
+  const dismiss = screen.getByRole("button", { name: "Dismiss notification" });
   act(() => {
-    showMore.focus();
+    dismiss.focus();
   });
-  fireEvent.click(showMore);
-  expect(getNotificationCenterState().open).toBe(true);
+  fireEvent.click(dismiss);
   await act(async () => {
     await vi.advanceTimersByTimeAsync(5000);
   });
   expect(document.querySelector("[data-sonner-toast]")).toBeNull();
   expect(document.activeElement).toBe(composer);
-  expect(getNotificationCenterState().open).toBe(true);
-  expect(getNotificationCenterState().focusedId).toBe(
-    getNotifications()[0]?.id,
+  expect(getNotificationCenterState().open).toBe(false);
+  expect(getNotifications()[0]?.title).toBe(
+    "Cannot submit the thread because the workspace is occupied",
   );
 });
 

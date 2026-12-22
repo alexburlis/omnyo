@@ -18,7 +18,6 @@ export interface ChatNoticePlacement {
   readonly left: number;
   readonly top: number;
   readonly width: number;
-  readonly visible: 1 | 2;
 }
 
 const DOCK_GUTTER = 20;
@@ -27,7 +26,7 @@ const OVERLAY_INSET = 16;
 
 const COMPACT_INSET = 12;
 
-const TOP_INSET = 12;
+export const CHAT_NOTICE_GAP = 12;
 
 export function placeChatNotices({
   shell,
@@ -36,7 +35,7 @@ export function placeChatNotices({
   cardWidth,
   compact,
 }: ChatNoticeLayout): ChatNoticePlacement {
-  const top = (viewportTop ?? shell.top) + TOP_INSET;
+  const top = (viewportTop ?? shell.top) + CHAT_NOTICE_GAP;
 
   if (
     !compact &&
@@ -48,7 +47,6 @@ export function placeChatNotices({
       left: shell.left + DOCK_GUTTER,
       top,
       width: cardWidth,
-      visible: 2,
     };
 
   const inset = compact ? COMPACT_INSET : OVERLAY_INSET;
@@ -59,6 +57,5 @@ export function placeChatNotices({
     left: compact ? shell.left + (shell.width - width) / 2 : shell.left + inset,
     top,
     width,
-    visible: 1,
   };
 }

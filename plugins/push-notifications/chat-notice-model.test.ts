@@ -20,8 +20,7 @@ function context(
   return {
     live: new Map([["thr_a", live]]),
     openThreadId,
-    capacity: 2,
-    countdown: false,
+    mode: "docked",
   };
 }
 
@@ -91,7 +90,10 @@ describe("chat notice stack", () => {
   });
 
   it("holds an overlay card's countdown until the card is drawn, then counts the full 8 seconds", () => {
-    const overlay = { ...context("needs-you"), capacity: 1, countdown: true };
+    const overlay: ChatNoticeContext = {
+      ...context("needs-you"),
+      mode: "overlay",
+    };
 
     const loading = run([
       [{ type: "sync", context: overlay }, 0],
@@ -113,6 +115,31 @@ describe("chat notice stack", () => {
     ]);
   });
 
+  it("keeps the original deadline budget when keyboard focus pauses a card", () => {
+    const overlay: ChatNoticeContext = {
+      ...context("needs-you"),
+      mode: "overlay",
+    };
+
+    const focus = { type: "hold", source: "focus", noticeId: "n1" } as const;
+
+    const resumed = run([
+      [{ type: "sync", context: overlay }, 0],
+      [receive, 0],
+      [draw("n1"), 0],
+      [{ ...focus, held: true }, 3_000],
+      [{ type: "tick" }, 30_000],
+      [{ ...focus, held: false }, 30_000],
+    ]);
+
+    expect(shown(run([[{ type: "tick" }, 34_999]], resumed))).toEqual([
+      ["thr_a", "card"],
+    ]);
+    expect(shown(run([[{ type: "tick" }, 35_000]], resumed))).toEqual([
+      ["thr_a", "leaving"],
+    ]);
+  });
+
   it("makes a card that went off screen load again before it is drawn", () => {
     const twoChats: ChatNoticeContext = {
       live: new Map([
@@ -120,8 +147,7 @@ describe("chat notice stack", () => {
         ["thr_b", "needs-you"],
       ]),
       openThreadId: null,
-      capacity: 1,
-      countdown: true,
+      mode: "overlay",
     };
 
     const first = run([
@@ -170,9 +196,7 @@ describe("chat notice stack", () => {
     ]);
 
     expect(drawn(visible)).toEqual([["thr_a", true]]);
-    expect(shownChatNotices(visible).map(({ notice }) => notice.id)).toEqual([
-      "n2",
-    ]);
+    expect(shownChatNotices(visible)[0]?.notice.id).toBe("n2");
   });
 
   it("stacks quick answers when any label or total label length exceeds compact chip limits", () => {

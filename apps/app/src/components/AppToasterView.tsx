@@ -5,15 +5,10 @@ import { usePreferredTheme } from "@/hooks/useTheme";
 import { attachSonnerToast } from "./ui/app-toast-runtime";
 import { APP_OVERLAY_LAYER } from "./ui/app-overlay-layers";
 
-const COMPACT_TOAST_OFFSET: NonNullable<ToasterProps["offset"]> = {
-  top: "calc(env(safe-area-inset-top) + var(--omnyo-app-chrome-row-height) + 16px)",
+const TOAST_OFFSET: NonNullable<ToasterProps["offset"]> = {
+  top: "max(calc(env(safe-area-inset-top) + var(--omnyo-app-chrome-row-height) + 16px), var(--omnyo-chat-notice-bottom, 0px))",
   left: "calc(env(safe-area-inset-left) + 16px)",
   right: "calc(env(safe-area-inset-right) + 16px)",
-};
-
-const DESKTOP_TOAST_OFFSET: NonNullable<ToasterProps["offset"]> = {
-  right: "calc(env(safe-area-inset-right) + 1rem)",
-  bottom: "calc(env(safe-area-inset-bottom) + 1rem)",
 };
 
 const TOAST_SWIPE_DIRECTIONS: NonNullable<ToasterProps["swipeDirections"]> = [
@@ -38,10 +33,12 @@ export function AppToasterView() {
     <Toaster
       theme={theme}
       style={TOASTER_STYLE}
-      position={isCompactViewport ? "top-center" : "bottom-right"}
+      position={isCompactViewport ? "top-center" : "top-right"}
+      expand
+      visibleToasts={isCompactViewport ? 2 : 3}
       gap={6}
-      offset={isCompactViewport ? COMPACT_TOAST_OFFSET : DESKTOP_TOAST_OFFSET}
-      mobileOffset={isCompactViewport ? COMPACT_TOAST_OFFSET : undefined}
+      offset={TOAST_OFFSET}
+      mobileOffset={TOAST_OFFSET}
       swipeDirections={TOAST_SWIPE_DIRECTIONS}
     />
   );
