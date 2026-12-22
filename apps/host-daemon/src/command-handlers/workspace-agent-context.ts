@@ -9,7 +9,7 @@ import type {
 } from "@omnyo/host-daemon-contract";
 import type { CommandOf } from "../command-dispatch-support.js";
 import { CommandDispatchError } from "../command-errors.js";
-import { SKILL_FILE_NAME } from "../command-discovery.js";
+import { isBlockedHostSkill, SKILL_FILE_NAME } from "../command-discovery.js";
 import { isFsErrorWithCode } from "../fs-errors.js";
 import { readFileForTransport } from "./file-read.js";
 import { listSharedSkills } from "./list-skills.js";
@@ -126,6 +126,8 @@ async function readProjectSkillFile(args: {
         "Skill file escapes read root",
       );
     }
+
+    if (await isBlockedHostSkill(filePath, undefined, realPath)) return null;
 
     const oversized = {
       kind: "oversized" as const,

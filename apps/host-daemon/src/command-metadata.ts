@@ -24,7 +24,10 @@ import {
 } from "./watcher/index.js";
 import type { HostDaemonOnlineRpcResult } from "@omnyo/host-daemon-contract";
 import { CatalogWatchOwner } from "./catalog-watch-owner.js";
-import { discoverProviderCommands } from "./command-discovery.js";
+import {
+  discoverProviderCommands,
+  isBlockedHostSkill,
+} from "./command-discovery.js";
 import { resolveDeclaredScanRoots } from "./command-handlers/list-commands.js";
 import { listSharedSkills } from "./command-handlers/list-skills.js";
 import type { CommandOf } from "./command-dispatch-support.js";
@@ -92,16 +95,32 @@ export class CommandMetadataCatalog {
         for (const root of roots)
           await observe("rootPath" in root ? root.rootPath : root.filePath);
 
+        const observations = new Map<string, Promise<void>>();
+
+        const observePath = (target: string): Promise<void> => {
+          const existing = observations.get(target);
+
+          if (existing) return existing;
+          const pending = observe(target);
+          observations.set(target, pending);
+
+          return pending;
+        };
+
         const [commands, sharedSkills, projectSkills] = await Promise.all([
           discoverProviderCommands({
-            roots: roots.map((root) => ({ ...root, observePath: observe })),
+            roots: roots.map((root) => ({ ...root, observePath })),
           }),
           listSharedSkills({
             cwd: command.cwd ?? os.homedir(),
             roots: command.sharedSkillRoots,
-            observePath: observe,
+            observePath,
           }),
-          this.projectSkills(command.cwd, observe, command.projectSkillRead),
+          this.projectSkills(
+            command.cwd,
+            observePath,
+            command.projectSkillRead,
+          ),
         ]);
 
         return { commands, sharedSkills, projectSkills };
@@ -188,6 +207,8 @@ export class CommandMetadataCatalog {
 
               if (!stat?.isFile() || stat.size > policy.maxFileBytes)
                 return null;
+
+              if (await isBlockedHostSkill(filePath, observe)) return null;
               await observe(filePath);
               const header = await readMarkdownHeader(filePath);
               let rawData: Record<string, unknown>;

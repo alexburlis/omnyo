@@ -436,93 +436,32 @@ For review or fix pipelines, get the environment ID from
 
 ## Long-Running Commands
 
-- Use `omnyo preview register --thread <id> --url <loopback-url> [--cwd <path>]
-[--readiness-path <path-and-query>] -- <exact-command...>` for a web preview
-  that needs private remote access and one-tap recovery. Registration stores
-  its original host/environment/endpoint and exact launch without starting it.
-  Use the project's real protected launcher; never guess a recipe from an old
-  URL or put secret values in arguments or registration data.
-- `omnyo preview list --thread <id>` returns `{previews: [...]}` with --json.
-  `show <preview-id>` returns the public binding, including `url` and
-  `remoteUrl`, without its recipe. Put the original loopback URL in chat; Omnyo
-  resolves local versus private remote access from host identity.
-- `omnyo preview status <preview-id>` checks the owning machine's readiness and
-  process ownership. `restart <preview-id> [--request-id <id>]` ensures that
-  exact server is ready; a live owned run is reused and concurrent taps share
-  one start. Reuse the request ID after an uncertain request. It never kills a
-  foreign listener or substitutes another port. An offline host must reconnect.
-  Restart exits nonzero if the result is not online. After a starting result,
-  check status for readiness. `remove <preview-id>` deletes a saved recipe
-  that nothing runs, such as one whose workspace is gone, and drops it from the
-  chat's Dev servers shelf; it refuses a running or starting server and never
-  stops one. All commands accept --json;
-  the SDK equivalent is `sdk.previews.register/list/get/status/restart/experimental_remove`.
-- Use `omnyo terminal ...` for long-running commands the user may need to inspect
-  or stop later: dev servers, watch tasks, REPLs, database consoles, and similar
-  processes. The terminal is a real persistent PTY shown in the Omnyo UI.
-- `list` and `create` require exactly one explicit scope: `--thread <id>`,
-  `--environment <id>`, or `--machine <id-or-name>` (`--host` is an alias).
-  Add `--cwd <path>` only to a machine scope. Machine targets resolve to an
-  explicit host ID; terminal commands never silently fall back to the server machine.
-- Start a server with
-  `omnyo terminal create --thread <thread-id> --title "pnpm dev" --command "pnpm dev"`.
-- A terminal runs the machine's own shell: `$SHELL` (then zsh, bash, sh) on
-  macOS and Linux; PowerShell 7, then Windows PowerShell, then cmd on Windows.
-  `--command` text is parsed by that shell, so write it in that shell's syntax.
-  When the target may be Windows, pass the program and its arguments after `--`
-  instead (`omnyo terminal create --thread <id> -- pnpm test "my file.ts"`); the
-  machine quotes each argument for its shell. The terminal's exit code is the
-  command's exit code on every shell.
-- `omnyo terminal start` is an alias for create. `omnyo terminal stop` is an alias
-  for close.
-- Use `omnyo terminal show`, `attach`, and `resize` for session inspection,
-  interactive attachment, and PTY size changes. Use live help for their flags.
-- All existing-session operations need only the terminal ID; they accept and
-  ignore the scope flags of `list` and `create`. Use
-  `omnyo terminal wait <terminal-id> --contains "Local:" --timeout 120` to wait
-  for readiness from new output. Pass `--from-start` only when matching existing
-  scrollback is intentional. When the terminal exits before the text appears,
-  wait stops at once with exit code 124, the terminal's exit code, and its last
-  output.
-- For plain output, `omnyo terminal output <terminal-id> --cursor` prints
-  the next `--since-seq` value on stderr. If it reports a gap, check retained
-  scrollback with the earlier cursor and a larger byte limit before relying on
-  the excerpt. The original process may have dropped older output.
-- Use `omnyo terminal output <terminal-id> --json` to read bounded output, then
-  continue with `--since-seq <nextSeq>` when polling. The response carries
-  `status`, `exitCode`, and `closeReason`. Output stays readable for 30 minutes
-  after the command exits, until the machine's daemon restarts. Use
-  `omnyo terminal send <terminal-id> --text "..." --enter` for interactive input
-  (`--enter` presses Enter),
-  `omnyo terminal rename <terminal-id> <title>` to rename, and
-  `omnyo terminal close <terminal-id>` when the process is no longer needed.
-  `omnyo terminal foreground <terminal-id>` reports whether a command still
-  runs in the shell's foreground before you close it.
-- `omnyo terminal restart <terminal-id>` replaces the session with a shell in the
-  same scope, size, and title. It does not replay the original launch command.
+- Use `omnyo preview register --thread <id> --url <loopback-url> [--cwd <path>] [--readiness-path <path-and-query>] -- <exact-command...>` for a web preview that needs private remote access and one-tap recovery. Registration stores its original host/environment/endpoint and exact launch without starting it. Use the project's real protected launcher; never guess a recipe from an old URL or put secret values in arguments or registration data.
+- `omnyo preview list --thread <id>` returns `{previews: [...]}` with --json. `show <preview-id>` returns the public binding, including `url` and `remoteUrl`, without its recipe. Put the original loopback URL in chat; Omnyo resolves local versus private remote access from host identity.
+- `omnyo preview status <preview-id>` checks the owning machine's readiness and process ownership. `restart <preview-id> [--request-id <id>]` ensures that exact server is ready; a live owned run is reused and concurrent taps share one start. Reuse the request ID after an uncertain request. It never kills a foreign listener or substitutes another port. An offline host must reconnect. Restart exits nonzero if the result is not online. After a starting result, check status for readiness. `remove <preview-id>` deletes a saved recipe that nothing runs, such as one whose workspace is gone, and drops it from the chat's Dev servers shelf; it refuses a running or starting server and never stops one. All commands accept --json; the SDK equivalent is `sdk.previews.register/list/get/status/restart/experimental_remove`.
+- Use `omnyo terminal ...` for long-running commands the user may need to inspect or stop later: dev servers, watch tasks, REPLs, database consoles, and similar processes. The terminal is a real persistent PTY shown in the Omnyo UI.
+- `list` and `create` require exactly one explicit scope: `--thread <id>`, `--environment <id>`, or `--machine <id-or-name>` (`--host` is an alias). Add `--cwd <path>` only to a machine scope. Machine targets resolve to an explicit host ID; terminal commands never silently fall back to the server machine.
+- Start a server with `omnyo terminal create --thread <thread-id> --title "pnpm dev" --command "pnpm dev"`.
+- A terminal runs the machine's own shell: `$SHELL` (then zsh, bash, sh) on macOS and Linux; PowerShell 7, then Windows PowerShell, then cmd on Windows. `--command` text is parsed by that shell, so write it in that shell's syntax. When the target may be Windows, pass the program and its arguments after `--` instead (`omnyo terminal create --thread <id> -- pnpm test "my file.ts"`); the machine quotes each argument for its shell. The terminal's exit code is the command's exit code on every shell.
+- `omnyo terminal start` is an alias for create. `omnyo terminal stop` is an alias for close.
+- Use `omnyo terminal show`, `attach`, and `resize` for session inspection, interactive attachment, and PTY size changes. Use live help for their flags.
+- All existing-session operations need only the terminal ID; they accept and ignore the scope flags of `list` and `create`. Use `omnyo terminal wait <terminal-id> --contains "Local:" --timeout 120` to wait for readiness from new output. Pass `--from-start` only when matching existing scrollback is intentional. When the terminal exits before the text appears, wait stops at once with exit code 124, the terminal's exit code, and its last output.
+- For plain output, `omnyo terminal output <terminal-id> --cursor` prints the next `--since-seq` value on stderr. If it reports a gap, check retained scrollback with the earlier cursor and a larger byte limit before relying on the excerpt. The original process may have dropped older output.
+- Use `omnyo terminal output <terminal-id> --json` to read bounded output, then continue with `--since-seq <nextSeq>` when polling. The response carries `status`, `exitCode`, and `closeReason`. Output stays readable for 30 minutes after the command exits, until the machine's daemon restarts. Use `omnyo terminal send <terminal-id> --text "..." --enter` for interactive input (`--enter` presses Enter), `omnyo terminal rename <terminal-id> <title>` to rename, and `omnyo terminal close <terminal-id>` when the process is no longer needed. `omnyo terminal foreground <terminal-id>` reports whether a command still runs in the shell's foreground before you close it.
+- `omnyo terminal restart <terminal-id>` replaces the session with a shell in the same scope, size, and title. It does not replay the original launch command.
 
 Clearing a thread's parent with `omnyo thread update --clear-parent-thread` inherits the former parent's section unless the update explicitly supplies a section. Children released by environment archiving also inherit their former parent's section.
 
-`omnyo thread show <id> --include experimental_pluginData --json` includes opted-in plugin reads
-from the same thread response. Combine `environment,host` in the comma-separated include when needed.
+`omnyo thread show <id> --include experimental_pluginData --json` includes opted-in plugin reads from the same thread response. Combine `environment,host` in the comma-separated include when needed.
 
 Script and SDK messages show their source in chat. `omnyo thread tell --source "Runner name"` labels a script; without it CLI messages show CLI or the calling chat. SDK send and queued create accept `messageSource` as `{ kind: "script", label }` or `{ kind: "user" }`. Bound plugin SDKs record the plugin automatically. Older unmarked requests keep their recorded attribution.
 
 # Shared chat work summary
 
-`omnyo thread work [id] --json` or `omnyo thread work --self --json` reads the same
-work snapshot as the sidebar and composer. Its six primary labels preserve
-simultaneous required input, optional input, activity, failures and next actors.
-Unreadness and shelf placement do not determine work status.
+`omnyo thread work [id] --json` or `omnyo thread work --self --json` reads the same work snapshot as the sidebar and composer. Its six primary labels preserve simultaneous required input, optional input, activity, failures and next actors. Unreadness and shelf placement do not determine work status.
 
-`omnyo thread work publish [id] --plugin OWNER --value JSON --json` publishes a
-validated assessment or signals contribution and returns `{threadId, work}`.
-Assessment writes require the captured basis, which identifies the conversation:
-new input, a started turn or a completed turn moves it. Open work vetoes the
-recommendation live instead. Producer namespaces replace only their own observations. Unregistered running owners use their real job deadline
-as `signals.validUntil`; terminal failures can persist with no validity bound.
+`omnyo thread work publish [id] --plugin OWNER --value JSON --json` publishes a validated assessment or signals contribution and returns `{threadId, work}`. Assessment writes require the captured basis, which identifies the conversation: new input, a started turn or a completed turn moves it. Open work vetoes the recommendation live instead. Producer namespaces replace only their own observations. Unregistered running owners use their real job deadline as `signals.validUntil`; terminal failures can persist with no validity bound.
 
-`omnyo thread work archive-ready [id] --basis BASIS --json` rechecks current
-completion and obligations before archiving the chat and its descendants.
+`omnyo thread work archive-ready [id] --basis BASIS --json` rechecks current completion and obligations before archiving the chat and its descendants.
 
 Use `omnyo thread update ID --service-tier default|fast|ultrafast` to change session speed. Supported tiers depend on the provider and model. Active Codex and Claude sessions receive the update immediately; already-started model requests keep their captured settings. The session header shows the confirmed speed. `sdk.threads.update({ threadId, serviceTier })` uses the same path.

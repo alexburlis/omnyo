@@ -398,12 +398,6 @@ Read [thread command index](thread-command-index.md) for this topic.
 - `omnyo skill files`
 - `omnyo skill update`
 - `omnyo skill delete`
-- `omnyo skill search`
-- `omnyo skill registry`
-- `omnyo skill registry detail`
-- `omnyo skill registry stage`
-- `omnyo skill registry stage-file`
-- `omnyo skill install`
 - `omnyo skill cli-skills-status`
 - `omnyo skill install-cli-skills`
 

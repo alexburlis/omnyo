@@ -1,9 +1,12 @@
-import { REGISTRY_SKILL_PROVENANCE_FILE_NAME } from "./registry-skill-provenance.js";
 import fs from "node:fs/promises";
 import path from "node:path";
 import matter from "gray-matter";
 import { injectedSkillMetadataSchema } from "@omnyo/domain";
-import { resolveDataDirSkillsRootPath } from "@omnyo/config/skill-storage-paths";
+import {
+  isBlockedSkillDirectory,
+  REGISTRY_SKILL_PROVENANCE_FILE_NAME,
+  resolveDataDirSkillsRootPath,
+} from "@omnyo/config/skill-storage-paths";
 import {
   extractFrontmatterAuthors,
   mergeSkillAuthors,
@@ -95,6 +98,8 @@ export class ServerCommandMetadata {
               .slice(start, start + 8)
               .map(async (entry): Promise<SkillMetadataSource | null> => {
                 const candidate = path.join(root, entry.name);
+
+                if (isBlockedSkillDirectory(candidate)) return null;
                 const file = path.join(candidate, "SKILL.md");
 
                 const [dirStat, fileStat, license] = await Promise.all([
@@ -240,17 +245,16 @@ export class ServerCommandMetadata {
     });
   }
 
-  private async validTree(root: string, topLevel = true): Promise<boolean> {
+  private async validTree(root: string): Promise<boolean> {
     for (const entry of await fs.readdir(root, { withFileTypes: true })) {
-      if (topLevel && entry.name === REGISTRY_SKILL_PROVENANCE_FILE_NAME)
-        continue;
+      if (entry.name === REGISTRY_SKILL_PROVENANCE_FILE_NAME) return false;
 
       if (entry.isSymbolicLink() || (!entry.isDirectory() && !entry.isFile()))
         return false;
 
       if (
         entry.isDirectory() &&
-        !(await this.validTree(path.join(root, entry.name), false))
+        !(await this.validTree(path.join(root, entry.name)))
       )
         return false;
     }

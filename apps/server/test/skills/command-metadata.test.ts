@@ -61,6 +61,16 @@ it("lists the same eligible server skills without reading runtime trees and obse
           ({ runtimeSource }) => runtimeSource.name === "review",
         )?.runtimeSource.description,
       ).toBe("Updated metadata");
+      await writeFile(path.join(root, ".omnyo-registry-skill.json"), "{}");
+
+      const filtered = await deps.commandMetadata.resolve({
+        projectSources: [],
+        sharedSources: [],
+      });
+
+      expect(
+        filtered.some(({ runtimeSource }) => runtimeSource.name === "review"),
+      ).toBe(false);
     } finally {
       spy.mockRestore();
     }

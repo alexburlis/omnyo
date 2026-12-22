@@ -792,6 +792,29 @@ describe("injected skill staging", () => {
     },
   );
 
+  it("does not stage a local skill marked after its source was selected", async () => {
+    const dataDir = await makeTempDir();
+
+    const skillRootPath = await writeSkill({
+      rootPath: path.join(dataDir, "skills"),
+      name: "review",
+    });
+
+    const source = createDataDirSource({
+      dataDir,
+      skillRootPath,
+      skillName: "review",
+    });
+
+    const args = { dataDir, injectedSkillSources: [source] };
+    expect((await stageInjectedSkillSources(args)).skillRoots).toHaveLength(1);
+    await writeFile(
+      path.join(skillRootPath, ".omnyo-registry-skill.json"),
+      "{}",
+    );
+    expect((await stageInjectedSkillSources(args)).skillRoots).toEqual([]);
+  });
+
   it("stages a read-only shared host path for every provider", async () => {
     const dataDir = await makeTempDir();
     const sourceRoot = await makeTempDir();

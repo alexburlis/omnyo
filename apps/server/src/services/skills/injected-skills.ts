@@ -3,14 +3,17 @@ import fs from "node:fs";
 import { createHash } from "node:crypto";
 import path from "node:path";
 import matter from "gray-matter";
-import { resolveDataDirSkillsRootPath } from "@omnyo/config/skill-storage-paths";
+import {
+  isBlockedSkillDirectory,
+  REGISTRY_SKILL_PROVENANCE_FILE_NAME,
+  resolveDataDirSkillsRootPath,
+} from "@omnyo/config/skill-storage-paths";
 import type { HostDaemonInjectedSkillSource } from "@omnyo/host-daemon-contract";
 import { z } from "zod";
 import { injectedSkillMetadataSchema as skillFrontmatterSchema } from "@omnyo/domain";
 import type { ServerLogger } from "../../types.js";
 import { isFsErrorWithCode } from "../lib/fs-errors.js";
 import { joinHostPathSegments } from "../lib/host-path.js";
-import { REGISTRY_SKILL_PROVENANCE_FILE_NAME } from "./registry-skill-provenance.js";
 
 const SKILL_FILE_NAME = "SKILL.md";
 
@@ -238,11 +241,8 @@ function collectSkillTreeEntries(
   for (const entry of fs
     .readdirSync(currentPath, { withFileTypes: true })
     .sort(sortDirentsByName)) {
-    if (
-      currentPath === rootPath &&
-      entry.name === REGISTRY_SKILL_PROVENANCE_FILE_NAME
-    ) {
-      continue;
+    if (entry.name === REGISTRY_SKILL_PROVENANCE_FILE_NAME) {
+      throw new Error("Blocked registry skill");
     }
 
     const entryPath = path.join(currentPath, entry.name);
@@ -294,6 +294,8 @@ export function hashSkillTreeEntries(
 }
 
 export function readSkillTreeManifest(rootPath: string): SkillTreeManifest {
+  if (isBlockedSkillDirectory(rootPath))
+    throw new Error("Blocked registry skill");
   const entries = collectSkillTreeEntries(rootPath);
 
   return { entries, treeHash: hashSkillTreeEntries(entries) };
@@ -312,6 +314,7 @@ function toSkillFilePath(candidatePath: string): string {
 function readSkillCandidate(
   args: SkillCandidateArgs,
 ): HostDaemonInjectedSkillSource | null {
+  if (isBlockedSkillDirectory(args.candidatePath)) return null;
   const skillFilePath = toSkillFilePath(args.candidatePath);
   let skillFileStat;
 

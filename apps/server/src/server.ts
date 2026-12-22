@@ -2572,7 +2572,7 @@ export function createApp(
     pluginUpdateJobs,
     upgradeWebSocket,
   );
-  registerSkillsRegistryRoutes(publicApi, deps);
+  registerSkillsRegistryRoutes(publicApi);
   registerServerMoveRoutes(publicApi, deps, serverMove);
   registerServerMaintenanceRoutes(publicApi, maintenance);
 
