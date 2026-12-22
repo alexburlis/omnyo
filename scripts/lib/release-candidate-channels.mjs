@@ -1,4 +1,10 @@
-import { macPrepareTimeoutMs } from "./release-workers.mjs";
+import {
+  DEFAULT_MAC_PREPARE_LOCAL_MINUTES,
+  macPrepareTimeoutMs,
+} from "./release-workers.mjs";
+
+export { DEFAULT_MAC_PREPARE_LOCAL_MINUTES };
+
 import { requireDailyProof } from "../daily-native.mjs";
 import { randomUUID } from "node:crypto";
 import { cp, mkdir, readFile, readdir, realpath } from "node:fs/promises";
@@ -21,7 +27,7 @@ import {
   verifyCompanions,
 } from "./release-candidate-inputs.mjs";
 import { assertPreparedVersionParity } from "./release-version-parity.mjs";
-import { digest, readJson, run, writeJson } from "./release-review.mjs";
+import { digest, readJson, runManaged, writeJson } from "./release-review.mjs";
 
 const heavy = (
   cwd,
@@ -29,7 +35,8 @@ const heavy = (
   args,
   env = process.env,
   timeoutMs = 30 * 60_000,
-) => run(cwd, command, args, timeoutMs, env);
+  group = undefined,
+) => runManaged(cwd, command, args, timeoutMs, env, { group });
 
 const selected = (ctx, id) =>
   ctx.plan.channels.find((c) => c.id === id && c.status === "required");
@@ -40,7 +47,10 @@ const hosted = (ctx) =>
   );
 
 const queue = (cwd, fn) =>
-  withBuildQueue({ label: "candidate-preflight", build: true, cwd }, fn);
+  withBuildQueue(
+    { label: "candidate-preflight", build: true, cwd },
+    (_ticket, _signal, group) => fn(group),
+  );
 
 const relayAssets = (ctx) =>
   selected(ctx, "omnyo-relay")?.route === "upload-public-assets";
@@ -123,9 +133,11 @@ export async function fingerprints(dir) {
   return files;
 }
 
-export async function stage(ctx, id, directory) {
+export async function stage(ctx, id, directory, group = undefined) {
   const cwd = ctx.inputs.checkout;
-  const pnpm = (...args) => heavy(cwd, "pnpm", args);
+
+  const pnpm = (...args) =>
+    heavy(cwd, "pnpm", args, undefined, undefined, group);
 
   const copy = (from, to) =>
     cp(join(cwd, from), join(directory, to), {
@@ -151,6 +163,8 @@ export async function stage(ctx, id, directory) {
         VITE_OMNYO_WEBSITE_SENTRY_DSN:
           "https://74e386708d0e3e948b81b18e2786f03f@o4510702759706624.ingest.de.sentry.io/4512400759849040",
       },
+      undefined,
+      group,
     );
     await copy("apps/web/dist", "dist");
     await copy("apps/web/server.mjs", "server.mjs");
@@ -159,6 +173,8 @@ export async function stage(ctx, id, directory) {
       process.execPath,
       ["apps/landing/scripts/chibistack-test.mjs"],
       { ...process.env, SITE_TEST_ROOT: directory, SITE_TEST_PORT: "18197" },
+      undefined,
+      group,
     );
   } else if (id === "omnyo-demo") {
     await pnpm(
@@ -175,6 +191,8 @@ export async function stage(ctx, id, directory) {
       process.execPath,
       ["apps/demo-server/build-app.mjs"],
       appEnv,
+      undefined,
+      group,
     );
     await pnpm("exec", "tsx", "apps/demo-server/build-thread-list.mjs");
     await copy("apps/app/dist", "public");
@@ -196,7 +214,14 @@ export async function stage(ctx, id, directory) {
       "test",
     ])
       await copy("apps/demo-server/" + name + ".mjs", name + ".mjs");
-    await heavy(directory, process.execPath, ["test.mjs"]);
+    await heavy(
+      directory,
+      process.execPath,
+      ["test.mjs"],
+      undefined,
+      undefined,
+      group,
+    );
   } else if (id === "omnyo-relay") {
     await pnpm("--filter", "@omnyo/relay", "test");
 
@@ -216,6 +241,8 @@ export async function stage(ctx, id, directory) {
           "pnpm",
           ["--filter", "@omnyo/app", "run", "build"],
           appEnv,
+          undefined,
+          group,
         );
         await copy("apps/app/dist", "dist");
 
@@ -223,11 +250,18 @@ export async function stage(ctx, id, directory) {
           throw new Error("Relay web source mismatch");
       }
 
-      await heavy(cwd, process.execPath, [
-        "scripts/write-public-asset-manifest.mjs",
-        "--dist",
-        join(directory, "dist"),
-      ]);
+      await heavy(
+        cwd,
+        process.execPath,
+        [
+          "scripts/write-public-asset-manifest.mjs",
+          "--dist",
+          join(directory, "dist"),
+        ],
+        undefined,
+        undefined,
+        group,
+      );
     } else {
       await pnpm("--filter", "@omnyo/relay", "build");
       await copy("apps/relay/dist", "dist");
@@ -368,7 +402,7 @@ export async function prepareChannels(ctx, io = production) {
       process.execPath,
       macArgs(ctx, "prepare"),
       undefined,
-      macPrepareTimeoutMs(30),
+      macPrepareTimeoutMs(DEFAULT_MAC_PREPARE_LOCAL_MINUTES),
     );
 
     if (ctx.inputs.waitForCompanions)
@@ -417,7 +451,7 @@ export async function stageHosted(ctx, targets, io = production) {
     const nonce = randomUUID();
     const name = id + "-" + nonce;
     const directory = join(dir, name);
-    await io.queue(cwd, () => io.stage(ctx, id, directory));
+    await io.queue(cwd, (group) => io.stage(ctx, id, directory, group));
     await writeJson(
       path,
       {

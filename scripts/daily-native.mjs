@@ -1,4 +1,4 @@
-import { lstat } from "node:fs/promises";
+import { lstat, readFile, statfs } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
@@ -8,6 +8,8 @@ import { withBuildQueue } from "./build-queue.mjs";
 import { planReleaseChannels } from "./release-channel-plan.mjs";
 import { verifyCompanions } from "./lib/release-candidate-inputs.mjs";
 import { writeAtomicRecord } from "./lib/release-record.mjs";
+import { readReleaseIdentity } from "./public-mac-release.mjs";
+import { verifyHostArtifactDist } from "./public-runtime-checkpoint.mjs";
 import {
   gitAt,
   origin,
@@ -18,6 +20,14 @@ import {
   sha,
   writeJson,
 } from "./lib/release-review.mjs";
+
+export const DAILY_QUEUE_OPTIONS = Object.freeze({
+  label: "daily-native",
+  build: true,
+  preemptible: false,
+});
+
+export const DEFAULT_MIN_FREE_HEADROOM_BYTES = 16 * 1024 ** 3;
 
 const ledger = join(
   homedir(),
@@ -67,10 +77,76 @@ async function inspect({ commit, platform }) {
   };
 }
 
+async function existingParent(path) {
+  let current = resolve(path);
+
+  for (;;) {
+    try {
+      await lstat(current);
+
+      return current;
+    } catch (error) {
+      if (error?.code !== "ENOENT") {
+        throw error;
+      }
+
+      const parent = dirname(current);
+
+      if (parent === current) {
+        return current;
+      }
+
+      current = parent;
+    }
+  }
+}
+
+export async function preflightDailyBuild({
+  platform,
+  version,
+  receipt,
+  repoRoot = root,
+  minFreeHeadroomBytes = DEFAULT_MIN_FREE_HEADROOM_BYTES,
+  publicKeys,
+}) {
+  const probeDir = await existingParent(dirname(receipt));
+  const stats = await statfs(probeDir, { bigint: true });
+  const freeBytes = stats.bavail * stats.bsize;
+
+  if (freeBytes < BigInt(minFreeHeadroomBytes)) {
+    throw new Error(
+      `Insufficient free disk headroom (${freeBytes} bytes < ${minFreeHeadroomBytes} bytes) for daily ${platform} build`,
+    );
+  }
+
+  if (platform === "windows" || platform === "linux") {
+    const identity = await readReleaseIdentity({
+      root: repoRoot,
+      effects: { readText: (path) => readFile(path, "utf8") },
+    });
+
+    if (identity.version !== version) {
+      throw new Error(
+        `Release identity version mismatch (${identity.version} !== ${version})`,
+      );
+    }
+
+    const distDir = join(repoRoot, "packages", "omnyo-app", "dist");
+
+    await verifyHostArtifactDist({
+      distDir,
+      identity,
+      ...(publicKeys ? { publicKeys } : {}),
+      requireRuntimeIdentity: true,
+    });
+  }
+}
+
 const production = {
   ledger,
   now: Date.now,
   inspect,
+  preflight: preflightDailyBuild,
   verifyCompanions,
   env: process.env,
   build: ([command, ...args], slot) =>
@@ -124,9 +200,8 @@ export async function buildDaily(input, io = production) {
     throw new Error("Require a verified baseline and newer release version");
   await privateDirectory(io.ledger, true);
   await privateDirectory(dirname(receipt));
-  const day = calendar.format(io.now());
-  const slot = join(io.ledger, platform + "-" + day + ".json");
-  const claim = { day, platform, commit, version };
+  let day = calendar.format(io.now());
+  let slot = join(io.ledger, platform + "-" + day + ".json");
   const ticket = io.env.OMNYO_BUILD_QUEUE_HELD;
 
   if (!ticket) throw new Error("Daily builds require the build queue");
@@ -137,6 +212,38 @@ export async function buildDaily(input, io = production) {
   } catch (error) {
     if (error.code !== "ENOENT") throw error;
   }
+
+  try {
+    await lstat(slot);
+
+    return { status: "deferred", platform, day };
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+  }
+
+  if (typeof io.preflight === "function") {
+    await io.preflight(
+      { platform, commit, version, receipt },
+      { version, liveVersion },
+    );
+  }
+
+  const claimDay = calendar.format(io.now());
+
+  if (claimDay !== day) {
+    day = claimDay;
+    slot = join(io.ledger, platform + "-" + day + ".json");
+
+    try {
+      await lstat(slot);
+
+      return { status: "deferred", platform, day };
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
+    }
+  }
+
+  const claim = { day, platform, commit, version };
 
   try {
     await writeAtomicRecord(
@@ -211,7 +318,7 @@ if (
 
   try {
     const result = await withBuildQueue(
-      { label: "daily-native", build: true, cwd: root },
+      { ...DAILY_QUEUE_OPTIONS, cwd: root },
       () => buildDaily({ ...values, command: positionals }),
     );
 

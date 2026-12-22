@@ -1620,11 +1620,16 @@ export async function planReleaseChannels(
     publicAndroid: options.publicAndroidBase
       ? tryCommit(repository, options.publicAndroidBase)
       : androidLive.commit,
-    landing: tryCommit(
-      repository,
-      options.landingBase ?? "origin/landing-release",
-    ),
-    demo: tryCommit(repository, options.demoBase ?? "origin/demo-release"),
+    landing: Object.hasOwn(options, "landingBase")
+      ? options.landingBase
+        ? tryCommit(repository, options.landingBase)
+        : null
+      : tryCommit(repository, "origin/landing-release"),
+    demo: Object.hasOwn(options, "demoBase")
+      ? options.demoBase
+        ? tryCommit(repository, options.demoBase)
+        : null
+      : tryCommit(repository, "origin/demo-release"),
     relay: options.relayBase
       ? tryCommit(repository, options.relayBase)
       : relayLive,

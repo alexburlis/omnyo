@@ -46,27 +46,43 @@ export async function refreshPublicRuntimeIdentity({ root, identity }) {
   return refreshed;
 }
 
-export async function verifyBundledHostArtifactSignature({
-  appPath,
+export async function verifyHostArtifactDist({
+  distDir,
   identity,
   publicKeys = HOST_ARTIFACT_SIGNING_PUBLIC_KEYS,
+  requireRuntimeIdentity = false,
 }) {
-  const distDir = join(
-    appPath,
-    "Contents/Resources/app.asar.unpacked/node_modules/omnyo-app/dist",
-  );
-
   const descriptorPath = join(distDir, "host-artifact.json");
   const tarballPath = join(distDir, "host-artifact.tgz");
   const signaturePath = join(distDir, "host-artifact-signature.json");
 
-  const [descriptorRaw, tarballInfo, tarballBytes, signatureRaw] =
-    await Promise.all([
-      readFile(descriptorPath, "utf8"),
-      lstat(tarballPath),
-      readFile(tarballPath),
-      readFile(signaturePath, "utf8"),
-    ]);
+  const [descriptorRaw, tarballInfo, signatureRaw] = await Promise.all([
+    readFile(descriptorPath, "utf8"),
+    lstat(tarballPath),
+    readFile(signaturePath, "utf8"),
+  ]);
+
+  if (requireRuntimeIdentity) {
+    const identityPath = join(distDir, "runtime-identity.json");
+    const identityInfo = await lstat(identityPath);
+
+    if (!identityInfo.isFile()) {
+      throw new Error("Missing runtime-identity.json");
+    }
+
+    const runtimeIdentity = JSON.parse(await readFile(identityPath, "utf8"));
+
+    if (
+      !runtimeIdentity ||
+      typeof runtimeIdentity !== "object" ||
+      runtimeIdentity.runtimeVersion !== identity.version ||
+      runtimeIdentity.hostDaemonProtocolVersion !== identity.protocolVersion
+    ) {
+      throw new Error(
+        "Runtime identity differs from the selected release version or protocol",
+      );
+    }
+  }
 
   const descriptor = JSON.parse(descriptorRaw);
 
@@ -85,11 +101,14 @@ export async function verifyBundledHostArtifactSignature({
       "Bundled host artifact descriptor differs from the selected release",
     );
 
+  if (!tarballInfo.isFile() || tarballInfo.size !== descriptor.size)
+    throw new Error("Bundled host artifact tarball failed integrity check");
+
+  const tarballBytes = await readFile(tarballPath);
+
   if (
-    !tarballInfo.isFile() ||
-    tarballInfo.size !== descriptor.size ||
     createHash("sha256").update(tarballBytes).digest("hex") !==
-      descriptor.digest
+    descriptor.digest
   )
     throw new Error("Bundled host artifact tarball failed integrity check");
 
@@ -107,6 +126,19 @@ export async function verifyBundledHostArtifactSignature({
     );
 
   return record;
+}
+
+export async function verifyBundledHostArtifactSignature({
+  appPath,
+  identity,
+  publicKeys = HOST_ARTIFACT_SIGNING_PUBLIC_KEYS,
+}) {
+  const distDir = join(
+    appPath,
+    "Contents/Resources/app.asar.unpacked/node_modules/omnyo-app/dist",
+  );
+
+  return verifyHostArtifactDist({ distDir, identity, publicKeys });
 }
 
 async function readRelayFile(path, read) {

@@ -207,7 +207,14 @@ export async function runQueueCommand(
       }
     }
 
-    if (failure) throw Object.assign(failure, { stdout, stderr });
+    if (failure) {
+      throw Object.assign(failure, {
+        stdout,
+        stderr,
+        code: result.code,
+        signal: result.signal,
+      });
+    }
 
     return { ...result, stdout, stderr };
   } finally {

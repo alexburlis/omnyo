@@ -1,9 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  mkdir,
   mkdtemp,
   realpath,
   rm,
+  stat,
   writeFile,
   readFile,
   symlink,
@@ -439,5 +441,115 @@ test("rejects pointer-only version spoofing and live plan drift during verificat
   await assert.rejects(
     candidate("status", { out }, e),
     /input record changed/u,
+  );
+});
+
+test("status --inspect-only never mutates current.json, creates writer.lock, or runs hooks", async (t) => {
+  const { out, options, e } = await setup(t);
+  let hookCalls = 0;
+
+  const noHooks = {
+    now: () => 0,
+    observe: async () => {
+      hookCalls++;
+      throw new Error("must not call observe");
+    },
+    checks: async () => {
+      hookCalls++;
+      throw new Error("must not call checks");
+    },
+    prepare: async () => {
+      hookCalls++;
+      throw new Error("must not call prepare");
+    },
+    verify: async () => {
+      hookCalls++;
+      throw new Error("must not call verify");
+    },
+  };
+
+  const absent = await candidate(
+    "status",
+    { out, "inspect-only": true },
+    noHooks,
+  );
+
+  assert.equal(absent.phase, "absent");
+  assert.equal(absent.inspectOnly, true);
+  await assert.rejects(stat(join(out, "writer.lock")), /ENOENT/);
+
+  const first = await candidate("refresh", options, e);
+  assert.equal(first.phase, "ready");
+  const pointer = join(out, "current.json");
+  const beforeStat = await stat(pointer);
+  const beforeText = await readFile(pointer, "utf8");
+
+  await mkdir(join(first.directory, "mac"), { recursive: true });
+  await writeFile(
+    join(first.directory, "mac", "notary-submission.json"),
+    JSON.stringify({ state: "submitting", id: "notary-123" }),
+  );
+
+  const inspected = await candidate(
+    "status",
+    { out, commit: options.commit, "inspect-only": true },
+    noHooks,
+  );
+
+  assert.equal(inspected.inspectOnly, true);
+  assert.equal(inspected.phase, "ready");
+  assert.equal(inspected.reusable, true);
+  assert.equal(inspected.producerActive, false);
+  assert.equal(inspected.notaryState, "submitting");
+  assert.equal(inspected.notaryId, "notary-123");
+
+  const genPath = join(first.directory, "generation.json");
+  const originalGen = await readFile(genPath, "utf8");
+  const parsedGen = JSON.parse(originalGen);
+  await writeFile(
+    genPath,
+    JSON.stringify({ ...parsedGen, proof: { artifact: "tampered" } }),
+  );
+  assert.equal(
+    (
+      await candidate(
+        "status",
+        { out, commit: options.commit, "inspect-only": true },
+        noHooks,
+      )
+    ).reusable,
+    false,
+  );
+  await writeFile(genPath, JSON.stringify({ ...parsedGen, proof: null }));
+  assert.equal(
+    (
+      await candidate(
+        "status",
+        { out, commit: options.commit, "inspect-only": true },
+        noHooks,
+      )
+    ).reusable,
+    false,
+  );
+  await writeFile(genPath, originalGen);
+
+  const stale = await candidate(
+    "status",
+    { out, commit: "e".repeat(40), "inspect-only": true },
+    noHooks,
+  );
+
+  assert.equal(stale.phase, "stale");
+  assert.equal(stale.reusable, false);
+  assert.equal(stale.notaryState, "submitting");
+
+  assert.equal(hookCalls, 0);
+  await assert.rejects(stat(join(out, "writer.lock")), /ENOENT/);
+  assert.equal(await readFile(pointer, "utf8"), beforeText);
+  assert.equal((await stat(pointer)).mtimeMs, beforeStat.mtimeMs);
+
+  await assert.rejects(
+    candidate("refresh", { ...options, "inspect-only": true }, noHooks),
+    /only supported with status/u,
   );
 });
