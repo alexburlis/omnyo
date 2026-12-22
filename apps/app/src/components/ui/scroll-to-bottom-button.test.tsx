@@ -121,11 +121,7 @@ describe("timeline and overlay materials", () => {
     ]) {
       const source = readFileSync(join(appSourceRoot, file), "utf8");
       const filters = source.match(/backdrop-(?:blur|filter)[^\s"']*/gu) ?? [];
-      expect(filters, file).toEqual(
-        file === "components/ui/app-toast.tsx"
-          ? ["backdrop-filter-(--material-raised-filter)"]
-          : [],
-      );
+      expect(filters, file).toEqual([]);
     }
   });
 
@@ -183,15 +179,18 @@ describe("timeline and overlay materials", () => {
     ).toBe(true);
   });
 
-  it("renders toasts with the theme's raised surface and matching filter", () => {
+  it("keeps the raised toast filter in the glass stylesheet", () => {
     const view = render(<AppToastContent title="Saved" tone="success" />);
-
     const surface = view.container.querySelector("[data-app-toast-surface]");
+    expect(surface?.matches(".lg-toast-root.lg-panel--raised")).toBe(true);
 
-    expect(surface?.className).toContain("bg-(--material-raised)");
-    expect(surface?.className).toContain(
-      "backdrop-filter-(--material-raised-filter)",
+    const css = readFileSync(
+      join(appSourceRoot, "components/ui/glass-toast.css"),
+      "utf8",
     );
-    expect(surface?.className).toContain("shadow-(--material-shadow-float)");
+
+    expect(css).toContain("background: var(--popover)");
+    expect(css).toContain("backdrop-filter: blur(var(--lg-surface-blur))");
+    expect(css).toContain("var(--material-shadow-float)");
   });
 });

@@ -62,12 +62,9 @@ import { PluginThreadPanelNavigationProvider } from "@/components/plugin/plugin-
 import { usePluginSlots } from "@/lib/plugin-slots";
 import { useHomeSendSubmission } from "./home-orientation/useHomeSendSubmission";
 import { RootComposeStartingChats } from "./RootComposeStartingChats";
+import { HomeGreeting } from "./home-orientation/HomeOrientation";
 import {
-  HomeGreeting,
-  HomeStatusCards,
-} from "./home-orientation/HomeOrientation";
-import {
-  HOME_STAGE_BOTTOM_AREA_CLASS,
+  HOME_STAGE_BOTTOM_SPACER_CLASS,
   HOME_STAGE_TOP_SPACER_CLASS,
   HOME_STAGE_WIDTH_CLASS,
 } from "./home-orientation/home-stage";
@@ -1246,11 +1243,7 @@ function RootComposeSurface({
           {renderedPromptBox}
         </div>
       </div>
-      <div
-        className={`mx-auto w-full ${HOME_STAGE_WIDTH_CLASS} ${HOME_STAGE_BOTTOM_AREA_CLASS}`}
-      >
-        <HomeStatusCards />
-      </div>
+      <div aria-hidden="true" className={HOME_STAGE_BOTTOM_SPACER_CLASS} />
     </div>
   );
 

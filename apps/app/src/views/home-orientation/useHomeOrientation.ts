@@ -1,19 +1,8 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { z } from "zod";
-import {
-  INBOX_SIDEBAR_SCOPE,
-  useSetSidebarScope,
-} from "@/components/sidebar/sidebarScope";
-import { useSidebarActions } from "@/components/ui/sidebar";
-import { useInboxSnapshot } from "@/hooks/queries/use-inbox-snapshot";
 import { sdk } from "@/lib/sdk";
-import {
-  EMPTY_HOME_INBOX_SUMMARY,
-  homeInboxSummary,
-  ownerFirstName,
-  type HomeInboxSummary,
-} from "./home-orientation";
+import { ownerFirstName } from "./home-orientation";
 
 const HOME_OWNER_QUERY_KEY = ["home-orientation", "owner"] as const;
 
@@ -34,30 +23,6 @@ const accountStatusSchema = z.object({
     })
     .nullable(),
 });
-
-export interface HomeOrientationCounts extends HomeInboxSummary {
-  running: number;
-  isLoaded: boolean;
-}
-
-export function useHomeOrientationCounts(): HomeOrientationCounts {
-  const { snapshot } = useInboxSnapshot();
-
-  const summary = useMemo(
-    () =>
-      snapshot === null ? EMPTY_HOME_INBOX_SUMMARY : homeInboxSummary(snapshot),
-    [snapshot],
-  );
-
-  const running =
-    snapshot === null
-      ? 0
-      : [...snapshot.inbox, ...snapshot.running, ...snapshot.waiting].filter(
-          (entry) => entry.state === "working",
-        ).length;
-
-  return { ...summary, running, isLoaded: snapshot !== null };
-}
 
 export function useHomeOwnerFirstName(): {
   firstName: string | null;
@@ -101,14 +66,4 @@ export function useCurrentHour(): number {
   }, []);
 
   return hour;
-}
-
-export function useOpenInboxSidebar(): () => void {
-  const setSidebarScope = useSetSidebarScope();
-  const { setOpen } = useSidebarActions();
-
-  return () => {
-    setSidebarScope(INBOX_SIDEBAR_SCOPE);
-    setOpen(true);
-  };
 }

@@ -120,7 +120,7 @@ export function RootComposeCompactHome({
       <div
         ref={composerRef}
         data-testid="root-compose-compact-composer"
-        className="absolute inset-x-0 bottom-0 z-10"
+        className="new-chat-compact absolute inset-x-0 bottom-0 z-10"
       >
         <div ref={composerFadeRef} data-testid="root-compose-compact-fade">
           <OverflowFade placement="above" tone="background" size="lg" />

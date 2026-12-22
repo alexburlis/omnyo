@@ -190,37 +190,30 @@ const VIEW_FIXTURE_ANCHORS: Record<string, readonly FixtureAnchor[]> = {
         '<HomeGreeting layout="stage" />',
         "NEW_CHAT_LAUNCHER_WIDTH_CLASS",
         "NEW_CHAT_LAUNCHER_PANEL_CLASS",
-        "<HomeStatusCards />",
         "{promptBox}",
       ],
       because:
-        "The New chat projection opens on Home's stage: a display greeting, one raised composer card, its project dock and the status cards, placed at 40% of the page height.",
+        "Home places a display greeting above the glass composer and project dock.",
     },
     {
       file: "apps/app/src/views/home-orientation/home-stage.ts",
       mustContain: [
         'HOME_STAGE_WIDTH_CLASS = "max-w-stage"',
         'HOME_STAGE_TOP_SPACER_CLASS = "min-h-8 shrink-0 grow-2 basis-0"',
-        'HOME_STAGE_BOTTOM_AREA_CLASS = "flex grow-3 basis-0 flex-col"',
+        'HOME_STAGE_BOTTOM_SPACER_CLASS = "grow-3 basis-0"',
       ],
-      because:
-        "Home centers the shared composer between the greeting and status cards.",
+      because: "Home places the composer at 40% of the available space.",
     },
     {
       file: "apps/app/src/views/home-orientation/HomeOrientation.tsx",
-      mustContain: [
-        "text-display font-semibold tracking-tight text-foreground",
-        'HOME_STATUS_RESERVE_CLASS = "mt-3 min-h-22"',
-        "mt-3 overflow-hidden rounded-2xl bg-(--material-raised) shadow-(--material-shadow-raised)",
-      ],
-      because:
-        "Home sets the greeting at display size and renders its raised status panel below the stage.",
+      mustContain: ['layout === "stage" ? "text-display" : "text-xl"'],
+      because: "Home sets the desktop greeting at display size.",
     },
     {
       file: "apps/app/src/components/new-chat-launcher/new-chat-launcher.ts",
       mustContain: [
         'NEW_CHAT_LAUNCHER_WIDTH_CLASS = "max-w-[620px]"',
-        '"new-chat-glass rounded-[1.375rem] border-0 bg-(--material-raised) shadow-(--material-shadow-raised)"',
+        '"omnyo-glass-panel rounded-[1.375rem] border-0 bg-(--material-raised) shadow-(--material-shadow-raised)"',
       ],
       because: "Home and ⌘N share the same raised 620px composer surface.",
     },
@@ -254,6 +247,7 @@ const VIEW_FIXTURE_ANCHORS: Record<string, readonly FixtureAnchor[]> = {
         '"Ask anything"',
         "<PromptBoxInternal",
         'editorLayout="root-compose"',
+        'surface={docked ? "inset" : "raised"}',
         "<ExecutionControls {...execution} />",
         "<NewChatDock",
       ],

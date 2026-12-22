@@ -410,6 +410,11 @@ describe("Theme Preview", () => {
         return found as HTMLElement;
       });
 
+      expect(
+        newThread.querySelector(
+          "[data-tp-new-chat-launcher].omnyo-glass-panel .omnyo-composer-inset",
+        ),
+      ).not.toBeNull();
       expect(within(newThread).getByText("Ask anything…")).toBeDefined();
       expect(within(newThread).queryByRole("button")).toBeNull();
       expect(within(newThread).getByText("claude-fable-5")).toBeDefined();

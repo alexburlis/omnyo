@@ -216,7 +216,6 @@ vi.mock("@/hooks/queries/plugin-settings-queries", () => ({
 
 vi.mock("@/views/home-orientation/HomeOrientation", () => ({
   HomeGreeting: () => null,
-  HomeStatusCards: () => null,
 }));
 
 vi.mock("@/lib/sdk", async () => {

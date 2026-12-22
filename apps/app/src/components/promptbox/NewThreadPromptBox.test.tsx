@@ -138,6 +138,11 @@ describe("NewThreadPromptBoxUI desktop composer", () => {
 
     if (!(shell instanceof HTMLElement)) throw new Error("Composer missing");
 
+    expect(
+      editorScroll
+        ?.closest("[data-promptbox]")
+        ?.matches(".omnyo-glass-panel.omnyo-composer-inset"),
+    ).toBe(true);
     expect(screen.getByTestId("project-icon")).toBeTruthy();
     expect(shell.contains(screen.getByTestId("launcher-dock"))).toBe(true);
 

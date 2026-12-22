@@ -179,7 +179,7 @@ describe("NewChatLauncherOverlay", () => {
   it("mounts the glass lens outside the editable content", () => {
     renderOverlay();
     const dialog = screen.getByRole("dialog", { name: "New chat" });
-    expect(dialog.classList.contains("new-chat-glass")).toBe(true);
+    expect(dialog.classList.contains("omnyo-glass-panel")).toBe(true);
     expect(
       dialog.querySelectorAll("#omnyo-new-chat-pane feDisplacementMap"),
     ).toHaveLength(2);

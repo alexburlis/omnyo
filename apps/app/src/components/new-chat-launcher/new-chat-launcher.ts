@@ -6,7 +6,7 @@ import { paneContentForPathname } from "@/views/thread-detail/splitThreadNavigat
 export const NEW_CHAT_LAUNCHER_WIDTH_CLASS = "max-w-[620px]";
 
 export const NEW_CHAT_LAUNCHER_PANEL_CLASS =
-  "new-chat-glass rounded-[1.375rem] border-0 bg-(--material-raised) shadow-(--material-shadow-raised)";
+  "omnyo-glass-panel rounded-[1.375rem] border-0 bg-(--material-raised) shadow-(--material-shadow-raised)";
 
 export interface NewChatLauncherState {
   open: boolean;

@@ -384,17 +384,24 @@ function Composer({
 }) {
   return (
     <div
-      className="omnyo-glass-panel"
+      className={
+        empty ? "omnyo-glass-panel omnyo-composer-inset" : "omnyo-glass-panel"
+      }
       style={{
         borderRadius: R_BUBBLE,
-        backgroundColor: v("material-raised", v("background", v("canvas"))),
+        backgroundColor: empty
+          ? undefined
+          : v("material-raised", v("background", v("canvas"))),
         padding: "12px 12px 10px",
         display: "flex",
         flexDirection: "column",
         gap: 12,
-        boxShadow: focused
-          ? `inset 0 0 0 1px ${v("ring")}, 0 0 0 3px color-mix(in srgb, ${v("ring")} 25%, transparent)`
-          : v("material-shadow-raised", `inset 0 0 0 1px ${v("border")}`),
+        outline: empty && focused ? `1px solid ${v("ring")}` : undefined,
+        boxShadow: empty
+          ? undefined
+          : focused
+            ? `inset 0 0 0 1px ${v("ring")}, 0 0 0 3px color-mix(in srgb, ${v("ring")} 25%, transparent)`
+            : v("material-shadow-raised", `inset 0 0 0 1px ${v("border")}`),
       }}
     >
       <div
@@ -499,7 +506,7 @@ function LauncherPanel({ focused = false }: { focused?: boolean }) {
   return (
     <div
       data-tp-new-chat-launcher=""
-      className="new-chat-glass"
+      className="omnyo-glass-panel"
       style={{
         width: "100%",
         maxWidth: 620,

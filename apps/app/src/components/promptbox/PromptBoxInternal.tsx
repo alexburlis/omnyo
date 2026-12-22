@@ -644,7 +644,7 @@ export type MentionMenuPlacement = "top" | "bottom";
 
 export type PromptBoxPlusMenu = "inline" | "attachments" | "none";
 
-export type PromptBoxSurface = "raised" | "flat";
+export type PromptBoxSurface = "raised" | "inset";
 
 interface PromptBoxInternalProps {
   id?: string;
@@ -4520,8 +4520,10 @@ export function PromptBoxInternal({
         }}
         className={cn(
           "group/promptbox relative w-full rounded-2xl",
-          surface === "raised" &&
-            "omnyo-glass-panel bg-(--material-raised) shadow-(--material-shadow-raised)",
+          "omnyo-glass-panel",
+          surface === "raised"
+            ? "bg-(--material-raised) shadow-(--material-shadow-raised)"
+            : "omnyo-composer-inset",
           showCompactLayout && "overflow-hidden",
         )}
       >

@@ -245,7 +245,6 @@ apps/app/src/lib/iframe-drag-guard.tsx#IframeDragGuardOverlay positioned layer
 apps/app/src/lib/plugin-portal-retention.tsx#createPluginPortal createPortal
 apps/app/src/views/NeedsYouPage.tsx#NeedsYouItemRow ContextMenuContent
 apps/app/src/views/RootComposeStartingChats.tsx#RootComposeStartingChats ContextMenuContent
-apps/app/src/views/home-orientation/HomeOrientation.tsx#HomeNeedsRowButton ContextMenuContent
 apps/app/src/views/thread-detail/PaneHeaderContextMenu.tsx#PaneHeaderContextMenu ContextMenuContent
 apps/app/src/views/thread-detail/PaneHeaderContextMenu.tsx#PaneHeaderControls DropdownMenuContent
 apps/app/src/views/thread-detail/PaneHeaderContextMenu.tsx#PaneHeaderControls TooltipContent
