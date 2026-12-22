@@ -1659,7 +1659,7 @@ export function registerPluginRoutes(
 
     if (
       id === "team-chat" &&
-      method === "bootstrap" &&
+      (method === "bootstrap" || method === "attention.list") &&
       callerResolution.caller.kind === "client" &&
       lookup.outcome === "not-running" &&
       lookup.status === "starting"
