@@ -28,7 +28,22 @@ describe("hosts", () => {
     expect(host.id).toMatch(/^host_/);
     expect(host.name).toBe("My Machine");
     expect(host.machineProviderId).toBeNull();
+    expect(host.platform).toBeNull();
     expect(host.lastSeenAt).toBeNull();
+  });
+
+  it("keeps the most recently reported OS across unrelated metadata updates", () => {
+    const { db } = setup();
+
+    const host = upsertHost(db, noopNotifier, {
+      name: "Worker",
+      platform: "linux",
+    });
+
+    const input = { id: host.id, name: host.name };
+    expect(upsertHost(db, noopNotifier, input).platform).toBe("linux");
+    upsertHost(db, noopNotifier, { ...input, platform: "win32" });
+    expect(getHost(db, host.id)?.platform).toBe("win32");
   });
 
   it("upsert with same ID preserves the display name and lastSeenAt", () => {

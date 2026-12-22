@@ -1000,6 +1000,10 @@ describe("one-time child launch from a worker chat", () => {
 
       const first = launch();
       const id = await owner.requestId();
+      expect(
+        (await owner.submit("automatic", { targetHostId: hostB.host.id }))
+          .status,
+      ).toBe(200);
       const request = (await owner.state()).requests[0]!;
       expect(request).toMatchObject({
         capability: "spawn",
@@ -1178,6 +1182,183 @@ describe("one-time child launch from a worker chat", () => {
 });
 
 describe("machine access decisions", () => {
+  it("allows only the signed-in owner to opt in a destination and preserves narrower grants", async () => {
+    await withTestHarness(async (harness) => {
+      const { hostA, hostB, commandsB } = setupTwoHosts(harness);
+      const owner = ownerAccess(harness);
+      const targetHostId = hostB.host.id;
+      const headers = { [INBOX_CALLER_THREAD_HEADER]: hostA.thread.id };
+
+      const otherProject = seedThreadFixture(harness, {
+        session: { id: "host-third", name: "Linux" },
+      });
+
+      const hidden = seedThread(harness.deps, {
+        projectId: hostA.project.id,
+        environmentId: hostA.environment.id,
+        visibility: "hidden",
+      });
+
+      const read = (caller: Record<string, string>, hostId = targetHostId) =>
+        harness.app.request(
+          ...jsonPost(
+            "/api/v1/files/read",
+            { hostId, path: "/notes/secret.txt" },
+            caller,
+          ),
+        );
+
+      const waiting = read({
+        ...headers,
+        [MACHINE_ACCESS_REQUEST_HEADER]: "1",
+      });
+
+      expect(
+        (
+          await owner.submit("decide", {
+            id: await owner.requestId(),
+            decision: "chat",
+          })
+        ).status,
+      ).toBe(200);
+      expect((await waiting).status).toBe(200);
+      const before = await owner.state();
+      expect(before.automatic).toEqual([]);
+
+      for (const caller of [
+        headers,
+        {},
+        { ...owner.headers, ...headers },
+        { ...owner.headers, origin: "https://other.invalid" },
+      ]) {
+        expect(
+          (
+            await harness.app.request(
+              ...jsonPost(owner.route + "/automatic", { targetHostId }, caller),
+            )
+          ).status,
+        ).toBe(403);
+      }
+
+      expect(
+        (await owner.submit("automatic", { targetHostId: "missing" })).status,
+      ).toBe(409);
+      const other = { [INBOX_CALLER_THREAD_HEADER]: otherProject.thread.id };
+      expect((await read(other)).status).toBe(403);
+      const pending = read({ ...other, [MACHINE_ACCESS_REQUEST_HEADER]: "1" });
+      await owner.requestId();
+      expect((await owner.submit("automatic", { targetHostId })).status).toBe(
+        200,
+      );
+      expect((await pending).status).toBe(200);
+      expect((await read(other)).status).toBe(200);
+      expect(
+        (await read({ [INBOX_CALLER_THREAD_HEADER]: hidden.id })).status,
+      ).toBe(403);
+
+      for (const hostId of [otherProject.host.id, targetHostId]) {
+        const setLimit = (maxPermissionMode: "full" | "accept-edits") =>
+          harness.db
+            .update(hosts)
+            .set({ maxPermissionMode })
+            .where(eq(hosts.id, hostId))
+            .run();
+
+        setLimit("accept-edits");
+        expect((await read(other)).status).toBe(403);
+        setLimit("full");
+      }
+
+      expect(
+        (
+          await read(
+            { [INBOX_CALLER_THREAD_HEADER]: hostB.thread.id },
+            hostA.host.id,
+          )
+        ).status,
+      ).toBe(403);
+      expect(
+        (await read({ ...other, [INBOX_CALLER_AUTOMATION_HEADER]: "job" }))
+          .status,
+      ).toBe(403);
+      expect((await owner.submit("automatic", { targetHostId })).status).toBe(
+        200,
+      );
+      const enabled = await owner.state();
+      expect(enabled.automatic).toHaveLength(1);
+      expect(enabled.grants).toEqual(before.grants);
+      expect(enabled.requests).toEqual([]);
+      harness.db
+        .update(hosts)
+        .set({ availability: "away" })
+        .where(eq(hosts.id, targetHostId))
+        .run();
+      expect((await read(other)).status).toBe(403);
+      expect((await owner.submit("automatic", { targetHostId })).status).toBe(
+        409,
+      );
+      expect(
+        (await owner.submit("revoke", { id: enabled.automatic![0]!.id }))
+          .status,
+      ).toBe(200);
+      harness.db
+        .update(hosts)
+        .set({ availability: "available" })
+        .where(eq(hosts.id, targetHostId))
+        .run();
+      expect((await read(other)).status).toBe(403);
+      expect((await read(headers)).status).toBe(200);
+      expect((await owner.state()).grants).toEqual(before.grants);
+      const disabled = await owner.state();
+      expect(disabled.automatic).toEqual([]);
+      expect(disabled.automaticAudit).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ targetHostId, enabled: true }),
+          expect.objectContaining({ targetHostId, enabled: false }),
+        ]),
+      );
+      expect(commandsB).toHaveLength(4);
+    });
+  });
+  it("binds automatic commands to the original chat and ends access on revocation", async () => {
+    await withTestHarness(async (harness) => {
+      const { command, headers, siblingHeaders, socket, target } =
+        setupCommandGrant(harness);
+
+      harness.deps.config.crossHostTerminalGrants = [];
+      const owner = ownerAccess(harness);
+
+      const enable = () =>
+        owner.submit("automatic", { targetHostId: target.host.id });
+
+      expect((await enable()).status).toBe(200);
+
+      const creating = harness.app.request(
+        ...jsonPost("/api/v1/terminals", command, headers),
+      );
+
+      const open = await waitForDaemonMessage(socket);
+
+      if (open.type !== "terminal.open") throw new Error(open.type);
+      acknowledgeTerminalOpen(
+        { ...target, socket, harness },
+        open,
+        command.target.cwd,
+      );
+      expect((await creating).status).toBe(201);
+      const url = "/api/v1/terminals/" + open.terminalId;
+      expect((await harness.app.request(url, { headers })).status).toBe(200);
+      expect(
+        (await harness.app.request(url, { headers: siblingHeaders })).status,
+      ).toBe(403);
+      const id = (await owner.state()).automatic![0]!.id;
+      expect((await owner.submit("revoke", { id })).status).toBe(200);
+      expect((await harness.app.request(url, { headers })).status).toBe(403);
+      expect((await enable()).status).toBe(200);
+      expect((await harness.app.request(url, { headers })).status).toBe(403);
+    });
+  });
+
   it("holds the original command, consumes an owner decision once and retains only that terminal", async () => {
     await withTestHarness(async (harness) => {
       const { command, headers, siblingHeaders, socket, target } =
@@ -1445,6 +1626,9 @@ it("keeps an unattended run separate from a grant to its chat and rechecks the c
         sequence: index + 1,
       })),
     );
+    expect(
+      (await owner.submit("automatic", { targetHostId: hostB.host.id })).status,
+    ).toBe(200);
     const missing = await read();
     expect(missing.status).toBe(403);
     expect(await readJson(missing)).toMatchObject({

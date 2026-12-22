@@ -373,6 +373,32 @@ describe("host status after a lost daemon connection", () => {
     },
   );
 
+  it("keeps a saved platform before the daemon reports and after disconnect", () => {
+    const { db, host, hub } = setup();
+
+    try {
+      upsertHost(db, noopNotifier, {
+        id: host.id,
+        name: host.name,
+        platform: "linux",
+      });
+      const session = openTestSession(db, host.id);
+      hub.registerDaemon(session.id, host.id, createMockHubSocket());
+
+      expect(listPublicHostsWithStatus({ db, hub })[0]).toMatchObject({
+        status: "connected",
+        platform: "linux",
+      });
+      hub.unregisterDaemon(session.id);
+      expect(listPublicHostsWithStatus({ db, hub })[0]).toMatchObject({
+        status: "disconnected",
+        platform: "linux",
+      });
+    } finally {
+      db.$client.close();
+    }
+  });
+
   it("reports a reconnecting host as connected only once its daemon socket registers", () => {
     const { db, host, hub } = setup();
 

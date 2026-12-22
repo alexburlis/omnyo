@@ -282,11 +282,36 @@ separate authorization. Interactive
 owner sessions and paired mobile/desktop UI clients remain unrestricted, and
 cross-thread messaging (`omnyo thread tell`) continues to work across hosts.
 
+### Manage machines
+
+**Settings → Machines** groups the server and its linked machines. Each row
+shows the last reported OS, installed agents, workload and permission limit.
+A generic icon means the machine hasn't reported its OS. The dot on the OS
+icon is green when online, orange when something needs attention and red
+when offline or unreachable. Hover over the icon or focus it for details.
+
+Hover over an agent logo for its version or open the shield menu to change
+the permission limit. Open the resource charts to inspect the last 15 minutes.
+A dash means no reading. Stale charts show the last sample.
+
+Owners can enable **Auto access** on an individual destination in the list
+or under **Availability** on its detail page. It starts off. Turning it on
+allows your visible interactive chats across projects to inspect tools, manage
+files and run arbitrary commands as that machine’s account. This includes
+eligible requests still waiting for review. Expired requests stay expired.
+
+**Off** removes only that machine-wide approval. Existing chat and project
+permissions continue to apply. Revoking access never stops a running command.
+Both machines must still allow execution, be available and permit Full Access.
+The switch does not authorize unattended jobs, machine credentials, sandboxed
+workers or child chat launches. Use **Saved rules**, **Automation access** and
+**Recent decisions** to review those separate controls and the change history.
+
 ### Approve access from a chat
 
 When a chat on the coordinator uses the Omnyo CLI to reach another machine
 you own, the app notifies you. Review the request in the chat or in **Settings →
-Machines → Cross-machine access**. Review the source and destination, the
+Machines → Pending requests**. Review the source and destination, the
 operation, and the working directory or file path. The original request waits
 up to two minutes. Denial, timeout or a lost request does not queue a replay.
 
@@ -336,7 +361,7 @@ attachments and machine provisioning cannot use this approval.
 
 ### Schedule unattended work
 
-In **Settings → Machines → Cross-machine access**, select an agent automation,
+In **Settings → Machines → Automation access**, select an agent automation,
 its destination and the access it needs. Each run uses the approved automation
 definition and source, even when it sends a prompt to an existing chat.
 Project and chat approvals do not authorize a scheduled run. Changing the

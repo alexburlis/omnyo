@@ -222,11 +222,11 @@ export interface PickerCliInstall {
   checking: boolean;
 }
 
-export function usePickerCliInstalls(
+export function usePickerCliContext(
   routing: SystemProvidersQuery,
   enabled: boolean,
   disabledProviders: ReadonlyMap<string, string>,
-): ReadonlyMap<string, PickerCliInstall> {
+) {
   const environment = useEnvironment(routing.environmentId, { enabled });
 
   const hostId = routing.environmentId
@@ -249,7 +249,7 @@ export function usePickerCliInstalls(
     refreshOnOpen: true,
   });
 
-  return useMemo(() => {
+  const installs = useMemo(() => {
     const actions = new Map<string, PickerCliInstall>();
 
     if (!connected || status.isError || !status.data) return actions;
@@ -287,4 +287,6 @@ export function usePickerCliInstalls(
     status.isError,
     status.isFetching,
   ]);
+
+  return { installs, hostName: host?.name };
 }

@@ -136,6 +136,62 @@ describe("PlanAction", () => {
     expect(screen.getByRole("button", { name: "Open run" })).toBeTruthy();
   });
 
+  it("requests draft preparation once and offers Execute only after the plan is ready", async () => {
+    const sha256 = "d".repeat(64);
+    const reference = { href: "/plans/draft.md", sourceThreadId: "thread-draft" };
+    const prepareCalls: unknown[] = [];
+    let ready = false;
+    const pending = createDeferred<void>();
+
+    renderSlot({ component: PlanAction }, reference, {
+      sdk: {
+        plugins: {
+          callRpc: async ({ method, input, outputSchema }) => {
+            if (method === "pursue_plan_preview") {
+              const preview = makePlanPreview(sha256, reference.href);
+
+              return outputSchema.parse(
+                ready
+                  ? preview
+                  : {
+                      ...preview,
+                      state: "draft",
+                      execution: { kind: "draft", message: "Plan only" },
+                      selection: null,
+                    },
+              );
+            }
+
+            if (method !== "pursue_plan_prepare") throw new Error("Unexpected execution");
+            prepareCalls.push(input);
+            await pending.promise;
+
+            return outputSchema.parse({ delivery: "sent" });
+          },
+        },
+      },
+    });
+
+    await flushMicrotasks();
+    expect(screen.getByRole("status").textContent).toBe("Draft");
+    expect(screen.queryByRole("button", { name: "Execute" })).toBeNull();
+    expect(screen.queryByRole("combobox")).toBeNull();
+    const button = screen.getByRole("button", { name: "Prepare for execution" });
+    fireEvent.click(button);
+    fireEvent.click(button);
+    expect(prepareCalls).toEqual([{ ...reference, sha256, environmentId: "env-1" }]);
+    pending.resolve();
+    await flushMicrotasks();
+    expect(screen.getByRole("status").textContent).toBe("Preparation requested");
+    expect(screen.queryByRole("button", { name: "Execute" })).toBeNull();
+
+    ready = true;
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await flushMicrotasks();
+    expect(screen.getByRole("button", { name: "Execute" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Prepare for execution" })).toBeNull();
+  });
+
   it("uses the chosen machine for models and execution while keeping the source workspace", async () => {
     const preview = makePlanPreview("e".repeat(64), "/plans/machine.md");
     let available = true;

@@ -894,6 +894,26 @@ try {
     },
   );
 
+  await page.setViewportSize({ width: 360, height: 1000 });
+  await page.getByLabel("Fixture case", { exact: true }).selectOption("file-plan-draft");
+  await check(
+    "draft preparation refreshes after the source chat finishes without executing",
+    async () => {
+      const section = page.locator('[data-native-case="file-plan-draft"]');
+      const execute = section.getByRole("button", { name: "Execute", exact: true });
+      const calls = await page.evaluate(() => globalThis.inlineUiPlanCalls.length);
+      await expect(section.getByRole("status")).toHaveText("Draft");
+      await expect(execute).toHaveCount(0);
+      await noOverflow();
+      await section.getByRole("button", { name: "Prepare for execution" }).click();
+      await expect(section.getByRole("status")).toHaveText("Preparation requested");
+      await expect(execute).toHaveCount(0);
+      await page.evaluate(() => globalThis.inlineUiFinishDraft());
+      await expect(execute).toBeEnabled();
+      assert.equal(await page.evaluate(() => globalThis.inlineUiPlanCalls.length), calls);
+    },
+  );
+
   await page.setViewportSize({ width: 900, height: 1000 });
   await page.getByLabel("Fixture case", { exact: true }).selectOption("file-plan-ready");
   await check(

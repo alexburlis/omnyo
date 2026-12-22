@@ -107,6 +107,17 @@ export const overlayRegistry = [
     hover: '[aria-label="Stop run"]',
   },
   {
+    id: "MachinePermission",
+    kind: "surface",
+    sites: [
+      components +
+        "/machines/MachineRowControls.tsx#MachineControlHint TooltipContent",
+    ],
+    selector: "[data-machine-control-hint]",
+    text: "Permission limit for Build: Full Access",
+    hover: '[aria-label="Permission limit for Build: Full Access"]',
+  },
+  {
     id: "Picker",
     kind: "surface",
     sites: [
