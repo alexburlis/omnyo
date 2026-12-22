@@ -1613,7 +1613,8 @@ export function PromptBoxInternal({
     showVoiceActionGroup,
     showCompactLayout: compactRequested,
     focusScopeKey,
-    suppressSuggestion,
+    suppressSuggestion:
+      suppressSuggestion || Boolean(voice?.pendingTranscriptions?.length),
   });
 
   const showCompactLayout = compactRequested && readySuggestion === null;
