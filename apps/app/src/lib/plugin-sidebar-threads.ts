@@ -193,7 +193,10 @@ export function toPendingSidebarThread(
 
 export function toPluginSidebarThread(
   entry: ThreadListEntry,
-  hostNamesById: ReadonlyMap<string, string> = new Map(),
+  hostsById: ReadonlyMap<
+    string,
+    NonNullable<PluginSidebarThread["host"]>
+  > = new Map(),
   titleResources: ThreadTitleMentionResources = EMPTY_TITLE_MENTION_RESOURCES,
 ): PluginSidebarThread {
   const indicator = resolveThreadListIndicator(
@@ -262,12 +265,10 @@ export function toPluginSidebarThread(
     host:
       entry.environmentHostId === null
         ? null
-        : {
+        : (hostsById.get(entry.environmentHostId) ?? {
             id: entry.environmentHostId,
-            name:
-              hostNamesById.get(entry.environmentHostId) ??
-              entry.environmentHostId,
-          },
+            name: entry.environmentHostId,
+          }),
     createdAt: entry.createdAt,
     updatedAt: entry.updatedAt,
     lastReadAt: entry.lastReadAt,

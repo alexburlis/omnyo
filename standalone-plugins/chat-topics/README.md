@@ -270,8 +270,9 @@ footer capsule expands Working in place; Esc collapses it.
 - **Row chips.** A stack chip with a number shows and hides the chat's subchats;
   an arrow chip marks a chat that continues an earlier one, and "Earlier chat"
   marks the earlier one. Hover a chip to read what it means.
-- **Working.** In Minimalist, a laptop icon beside the title means the chat
-  is running on another machine. Hover over the icon to see the machine name.
+- **Working.** In Minimalist, chats running on another machine show its
+  operating system logo beside the title. Hover over it to see the machine
+  name. A laptop icon appears when the operating system is unknown.
   In Detailed, the provider, branch and remote machine share a line with the
   current step. You can hide the step and the run context independently.
   The step uses a fresh Glance summary when available and the server's running

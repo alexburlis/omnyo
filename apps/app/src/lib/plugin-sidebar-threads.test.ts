@@ -392,7 +392,7 @@ describe("toPluginSidebarThread", () => {
   it("resolves the machine name for the thread's host", () => {
     const mapped = toPluginSidebarThread(
       makeThread({ environmentHostId: "host_1" }),
-      new Map([["host_1", "Sawyer's MacBook"]]),
+      new Map([["host_1", { id: "host_1", name: "Sawyer's MacBook" }]]),
     );
 
     expect(mapped.host).toEqual({ id: "host_1", name: "Sawyer's MacBook" });
