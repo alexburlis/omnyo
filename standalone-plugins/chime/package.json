@@ -38,7 +38,7 @@
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
     "better-sqlite3": "12.10.0",
-    "cron-parser": "^5.4.0",
+    "cron-parser": "^5.10.1",
     "hono": "4.13.18",
     "jsdom": "^26.1.0",
     "oxfmt": "^0.64.0",

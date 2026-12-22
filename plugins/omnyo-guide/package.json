@@ -44,7 +44,7 @@
     "@types/better-sqlite3": "^7.6.12",
     "@types/node": "^22.0.0",
     "better-sqlite3": "12.10.0",
-    "cron-parser": "^5.5.0",
+    "cron-parser": "^5.10.1",
     "hono": "4.13.18",
     "typescript": "npm:@typescript/typescript6@^6.0.2",
     "typescript-7": "npm:typescript@^7.0.2",
