@@ -7,6 +7,7 @@ import {
   ComposerToolbar,
   ComposerControl,
 } from "../src/components/promptbox/ComposerToolbar";
+import { ComposerBannerBand } from "../src/components/promptbox/ComposerBannerStack";
 import { ComposerRailExtras } from "../src/components/promptbox/ComposerRailExtras";
 import { createRoot } from "react-dom/client";
 import { useEffect, useRef, useState } from "react";
@@ -178,7 +179,9 @@ export async function ComposerControls() {
           <ComposerPanel title="Glance" icon={null}>
             Progress
           </ComposerPanel>
-          <ComposerPanelSlot />
+          <ComposerBannerBand>
+            <ComposerPanelSlot />
+          </ComposerBannerBand>
           <ComposerToolbar enabled narrow>
             <div className="flex items-center">
               <ComposerPanel

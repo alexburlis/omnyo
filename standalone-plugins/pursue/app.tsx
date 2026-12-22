@@ -162,7 +162,8 @@ function GoalBar({ threadId }: { threadId: string }) {
     return (
       <Notice
         tone="neutral"
-        className="mb-1.5"
+        variant="bare"
+        className="px-4 py-1.5"
         heading="Pursue status unavailable"
         actions={
           <Button type="button" size="xs" variant="ghost" onClick={invalidate}>
@@ -178,12 +179,12 @@ function GoalBar({ threadId }: { threadId: string }) {
   const active = goal.status === "active";
 
   return (
-    <Notice tone={active ? "active" : "neutral"} icon={null} className="mb-1.5 p-0">
+    <Notice tone={active ? "active" : "neutral"} icon={null} variant="bare">
       <Button
         type="button"
         variant="ghost"
         size="sm"
-        className="h-8 w-full min-w-0 justify-start gap-2 rounded-xl text-xs pointer-coarse:h-9"
+        className="h-8 w-full min-w-0 justify-start gap-2 rounded-none px-4 text-xs focus-visible:ring-inset pointer-coarse:h-9"
         aria-haspopup="dialog"
         onClick={() => goalDialog.open(threadId)}
       >

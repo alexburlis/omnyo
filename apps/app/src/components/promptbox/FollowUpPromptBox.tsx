@@ -1245,8 +1245,8 @@ function DefaultFollowUpComposer({
             data-follow-up-composer-anchor=""
             data-composer-prompt-visible={showsPrompt ? "" : undefined}
           >
-            {showsPrompt && isPrimaryComposer ? <ComposerPanelSlot /> : null}
             <ComposerBannerBand>
+              {showsPrompt && isPrimaryComposer ? <ComposerPanelSlot /> : null}
               {showsPrompt ? composerLip : null}
               {showsPrompt ? backgroundActivity : null}
               {hasPluginComposerScope ? (

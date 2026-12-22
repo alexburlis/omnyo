@@ -13,7 +13,6 @@ import type { WorkSummary } from "./chat-card";
 export interface StatusBannerProps {
   threadId: string;
   work: WorkSummary | null;
-  className?: string;
   surface?: "composer" | "card";
 }
 
@@ -133,7 +132,7 @@ function actionThreadId(entry: BannerEntry, threadId: string): string | null {
 }
 
 /** Renders compact status banners that say what failed and offer only actions that work for its source. */
-export function StatusBanner({ threadId, work, className, surface = "card" }: StatusBannerProps) {
+export function StatusBanner({ threadId, work, surface = "card" }: StatusBannerProps) {
   const rpc = useRpc<GlanceRpcContract>();
   const navigate = experimental_useAppNavigate();
   const [actionState, setActionState] = useState<BannerActionState>({ kind: "idle" });
@@ -189,7 +188,7 @@ export function StatusBanner({ threadId, work, className, surface = "card" }: St
   return (
     <div
       data-glance-status-surface={surface}
-      className={className ? `flex flex-col gap-1.5 ${className}` : "flex flex-col gap-1.5"}
+      className={surface === "composer" ? "flex flex-col" : "flex flex-col gap-1.5"}
     >
       {visibleEntries.map((entry) => {
         const isRetrying = actionState.kind === "retrying" && actionState.key === entry.key;
@@ -244,6 +243,8 @@ export function StatusBanner({ threadId, work, className, surface = "card" }: St
         return (
           <Notice
             key={entry.key}
+            variant={surface === "composer" ? "bare" : "framed"}
+            className={surface === "composer" ? "px-4 py-1.5" : undefined}
             tone={entry.kind === "notice" ? entry.tone : "error"}
             icon={entryIcon(entry)}
             role={entry.kind === "notice" ? "status" : "alert"}

@@ -534,16 +534,22 @@ describe("FollowUpPromptBox", () => {
           <ComposerPanel title="Glance" icon={null}>
             Progress
           </ComposerPanel>
-          <FollowUpPromptBox {...props} />
+          <FollowUpPromptBox {...props} composerLip={<span>Needs you</span>} />
         </ComposerPanelsProvider>
       </Provider>,
     );
     const editor = screen.getByLabelText("Follow-up prompt");
     const frame = editor.closest("[data-follow-up-composer-anchor]");
     const toggle = screen.getByRole("button", { name: "Glance" });
+
+    const band = screen
+      .getByText("Needs you")
+      .closest("[data-composer-banner-band-content]");
+
     expect(frame?.contains(toggle)).toBe(true);
+    expect(band?.contains(toggle)).toBe(true);
     fireEvent.click(toggle);
-    expect(frame?.contains(screen.getByText("Progress"))).toBe(true);
+    expect(band?.contains(screen.getByText("Progress"))).toBe(true);
     fireEvent.keyDown(toggle, { key: "Escape" });
     expect(screen.queryByText("Progress")).toBeNull();
     expect(screen.getByLabelText("Follow-up prompt")).toBe(editor);
