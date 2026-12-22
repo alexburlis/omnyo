@@ -28,6 +28,9 @@ export function createVoiceConfigMock(
     stop: vi.fn(),
     send: vi.fn(),
     cancel: vi.fn(),
+    pendingTranscriptions: [],
+    canSend: true,
+    canPromoteOnSubmit: false,
     ...overrides,
   };
 }

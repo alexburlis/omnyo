@@ -69,6 +69,8 @@ import { useStreamingBlockEntrance } from "./streaming-block-entrance.js";
 import { useStreamingReplyTail } from "./streaming-reply-tail.js";
 import { TurnRequestLabel } from "./TurnRequestLabel.js";
 import { UserMessageBubble } from "./UserMessageBubble.js";
+import { VoiceMessageStatusPill } from "./VoiceMessageStatus.js";
+import { useOptimisticVoiceMeta } from "@/lib/voice-transcription-store";
 import {
   MessageActionBar,
   MessageTimestamp,
@@ -165,6 +167,7 @@ type ConversationMessageContentProps =
   | ConversationMessageContentAssistantProps;
 
 interface UserConversationMessageProps {
+  id: ConversationMessageRowIdentity["id"];
   addToChatAttachments: readonly PromptDraftAttachment[];
   attachmentItems: ConversationAttachmentItems;
   pluginActions?: readonly ThreadTimelinePluginMessageAction[];
@@ -444,6 +447,7 @@ function buildAddToChatAttachments(
 }
 
 function UserConversationMessage({
+  id,
   addToChatAttachments,
   attachmentItems,
   initiator,
@@ -484,6 +488,8 @@ function UserConversationMessage({
   const imageAnchorHighlight = useSentImageAnchorHighlight(
     attachmentItems.imageItems.some((item) => item.anchorLabel !== null),
   );
+
+  const pendingVoice = useOptimisticVoiceMeta(id);
 
   const automationDue =
     initiator === "user" ? parseAutomationDueMessage(text) : null;
@@ -572,16 +578,18 @@ function UserConversationMessage({
 
   const requestLabel = turnRequestLabel(turnRequest);
 
-  const actions = buildMessageActions({
-    messageText,
-    addToChatAttachments,
-    addToChatMentions,
-    copyImageUrl: attachmentItems.imageItems[0]?.src,
-    onAddToChat,
-    onCopyLink,
-    onEdit,
-    pluginActions,
-  });
+  const actions = pendingVoice
+    ? NO_MESSAGE_ACTIONS
+    : buildMessageActions({
+        messageText,
+        addToChatAttachments,
+        addToChatMentions,
+        copyImageUrl: attachmentItems.imageItems[0]?.src,
+        onAddToChat,
+        onCopyLink,
+        onEdit,
+        pluginActions,
+      });
 
   return (
     <UserMessageBubble
@@ -595,18 +603,28 @@ function UserConversationMessage({
         ...imageAnchorHighlight.handlers,
       }}
       actions={
-        <MessageActionBar
-          timestamp={timestamp}
-          showTimestamp={turnRequest.status === "accepted"}
-          alignment="end"
-          actions={actions}
-        />
+        pendingVoice ? null : (
+          <MessageActionBar
+            timestamp={timestamp}
+            showTimestamp={turnRequest.status === "accepted"}
+            alignment="end"
+            actions={actions}
+          />
+        )
       }
-      touchActions={{
-        actions,
-        timestamp,
-        canSelectText: messageText.length > 0,
-      }}
+      touchActions={
+        pendingVoice
+          ? {
+              actions: NO_MESSAGE_ACTIONS,
+              timestamp,
+              canSelectText: false,
+            }
+          : {
+              actions,
+              timestamp,
+              canSelectText: messageText.length > 0,
+            }
+      }
     >
       {messageText ? (
         <CollapsibleMessageText
@@ -617,9 +635,15 @@ function UserConversationMessage({
           text={text}
           mutePrefixLength={mutePrefixLength || undefined}
         />
-      ) : (
+      ) : pendingVoice ? null : (
         <p className="text-muted-foreground">Sent attachments</p>
       )}
+      {pendingVoice ? (
+        <VoiceMessageStatusPill
+          pendingVoice={pendingVoice}
+          className={messageText ? "mt-1.5" : undefined}
+        />
+      ) : null}
       <ConversationAttachments
         threadId={linkRouting?.previewThreadId}
         align="end"
@@ -867,6 +891,7 @@ export function ConversationMessageContent(
   if (props.role === "user") {
     return (
       <UserConversationMessage
+        id={props.id}
         addToChatAttachments={addToChatAttachments}
         attachmentItems={attachmentItems}
         messageDirectives={messageDirectives}

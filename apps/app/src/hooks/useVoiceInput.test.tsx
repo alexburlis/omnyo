@@ -12,6 +12,7 @@ import { appToast } from "@/components/ui/app-toast";
 import { useAudioInputDevicePreferenceValue } from "@/lib/audio-input-device-preference";
 import { useVoiceInput } from "./useVoiceInput";
 import { reportVoiceDiagnostic } from "@/lib/voice-diagnostics";
+import { resetVoiceTranscriptionStoreForTest } from "@/lib/voice-transcription-store";
 
 vi.mock("@/lib/voice-diagnostics", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/voice-diagnostics")>()),
@@ -96,6 +97,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  resetVoiceTranscriptionStoreForTest();
   vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -1051,4 +1053,72 @@ it("keeps the same recorder and captured audio when a microphone disconnects, an
   expect(lateStop).toHaveBeenCalledOnce();
   expect(transcribe).toHaveBeenCalledOnce();
   expect(result.current.stream).toBeNull();
+});
+
+it("stopToStoreJob rejects recordings under 1 second synchronously without calling appToast.loading", async () => {
+  const transcribe = vi.fn().mockResolvedValue("Too short");
+
+  const { result } = renderHook(() =>
+    useVoiceInput({
+      backgroundTranscription: true,
+      backgroundTargetKey: "draft:short",
+      onTranscribe: transcribe,
+      onTranscript: vi.fn(),
+    }),
+  );
+
+  await act(() => result.current.start());
+  act(() => vi.advanceTimersByTime(400));
+
+  let job: ReturnType<typeof result.current.stopToStoreJob> = null;
+  act(() => {
+    job = result.current.stopToStoreJob({
+      targetKey: "draft:short",
+      mode: "draft",
+    });
+  });
+
+  expect(job).toBeNull();
+  expect(result.current.state).toBe("idle");
+  expect(transcribe).not.toHaveBeenCalled();
+  expect(appToast.loading).not.toHaveBeenCalled();
+  expect(appToast.error).toHaveBeenCalledWith(
+    "Voice input failed",
+    expect.objectContaining({
+      description: "Recording too short (minimum 1 second)",
+    }),
+  );
+});
+
+it("stopToStoreJob creates a store job and transcribes audio without appToast.loading", async () => {
+  const transcribe = vi.fn().mockResolvedValue("Store transcript");
+  const deliver = vi.fn();
+
+  const { result } = renderHook(() =>
+    useVoiceInput({
+      backgroundTranscription: true,
+      backgroundTargetKey: "draft:store",
+      onTranscribe: transcribe,
+      onTranscript: deliver,
+    }),
+  );
+
+  await act(() => result.current.start());
+  act(() => vi.advanceTimersByTime(1500));
+
+  let job: ReturnType<typeof result.current.stopToStoreJob> = null;
+  await act(async () => {
+    job = result.current.stopToStoreJob({
+      targetKey: "draft:store",
+      mode: "draft",
+      onDeliverDraft: deliver,
+    });
+    await Promise.resolve();
+  });
+
+  expect(job).not.toBeNull();
+  expect(result.current.state).toBe("idle");
+  expect(transcribe).toHaveBeenCalledOnce();
+  expect(deliver).toHaveBeenCalledWith("Store transcript");
+  expect(appToast.loading).not.toHaveBeenCalled();
 });

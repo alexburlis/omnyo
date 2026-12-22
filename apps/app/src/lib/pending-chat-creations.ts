@@ -26,6 +26,15 @@ import {
   reserveComposerSend,
   type ComposerSendSlot,
 } from "./composer-send-queue";
+import {
+  cancelVoiceTranscriptionJob,
+  combineCapturedVoiceTranscriptions,
+  createCapturedVoiceForJob,
+  retryVoiceTranscriptionJob,
+  VoiceTranscriptionCancelledError,
+  VoiceTranscriptionFailedError,
+  type OptimisticVoiceMeta,
+} from "./voice-transcription-store";
 
 import { pendingThreadDraftDestinationV1 } from "./prompt-draft-recovery-v1";
 import {
@@ -50,7 +59,14 @@ export interface PendingChatMessage {
   id: string;
   input: readonly PromptInput[];
   hasAttachments: boolean;
+  pendingVoice?: OptimisticVoiceMeta;
   status: "waiting" | "accepted" | "failed";
+}
+
+export interface PendingChatVoiceFailure {
+  jobIds: readonly string[];
+  durationMs: number;
+  reason: string;
 }
 
 export type PendingChatRequest = NewThreadComposerSubmission &
@@ -69,12 +85,14 @@ export interface PendingChatSnapshot {
   request: PendingChatRequest | null;
   createdAt: number | null;
   handoff: PendingChatHandoff | null;
+  voiceFailure: PendingChatVoiceFailure | null;
   status:
     | "creating"
     | "opening"
     | "open-failed"
     | "ready"
     | "failed"
+    | "cancelled"
     | "interrupted";
   messages: readonly PendingChatMessage[];
 }
@@ -97,6 +115,7 @@ interface PendingChatEntry {
   queueOwner: object | null;
   handoffPending: boolean;
   retirement: PendingChatRetirement | null;
+  retryCreation: (() => Promise<CreatedChat>) | null;
 }
 
 interface PendingChatRetirement {
@@ -303,6 +322,7 @@ function restoreDescriptors(): void {
           request: null,
           createdAt: null,
           handoff: null,
+          voiceFailure: null,
           messages: [],
           status: descriptor.realThreadId === null ? "interrupted" : "ready",
         },
@@ -313,6 +333,7 @@ function restoreDescriptors(): void {
         queueOwner: null,
         handoffPending: false,
         retirement: null,
+        retryCreation: null,
       });
     }
 
@@ -457,7 +478,9 @@ export function createPendingChat({
     request: Omit<
       PendingChatRequest,
       | "capturedUploads"
+      | "pendingVoice"
       | "prepareInput"
+      | "retryPrepareInput"
       | "sendReservation"
       | "expectedPluginWait"
     >,
@@ -475,7 +498,9 @@ export function createPendingChat({
 
   const {
     capturedUploads: _uploads,
+    pendingVoice,
     prepareInput,
+    retryPrepareInput,
     sendReservation: _reservation,
     ...requestFields
   } = request;
@@ -484,7 +509,9 @@ export function createPendingChat({
   const { expectedPluginWait: _expectedWait, ...createFields } = captured;
   const createdAt = Date.now();
 
-  const inbox = predictPendingChatInbox(queueOwner, id, captured, createdAt);
+  let inbox = pendingVoice
+    ? null
+    : predictPendingChatInbox(queueOwner, id, captured, createdAt);
 
   const entry: PendingChatEntry = {
     snapshot: {
@@ -494,6 +521,7 @@ export function createPendingChat({
       request: captured,
       createdAt,
       handoff: capturePendingChatHandoff(captured, queueOwner),
+      voiceFailure: null,
       status: "creating",
       messages: [
         {
@@ -502,6 +530,7 @@ export function createPendingChat({
           hasAttachments:
             (_uploads?.files.length ?? 0) > 0 ||
             captured.input.some((input) => input.type !== "text"),
+          ...(pendingVoice === undefined ? {} : { pendingVoice }),
           status: "waiting",
         },
       ],
@@ -513,69 +542,217 @@ export function createPendingChat({
     queueOwner,
     handoffPending: false,
     retirement: null,
+    retryCreation: null,
   };
 
   entries.set(id, entry);
   publish();
 
-  const completion = Promise.resolve()
-    .then(async () => {
-      const input =
-        prepareInput === undefined ? captured.input : await prepareInput();
+  const runAttempt = (
+    attemptPrepareInput: (() => Promise<PromptInput[]>) | undefined,
+  ): Promise<CreatedChat> =>
+    Promise.resolve()
+      .then(async () => {
+        const input =
+          attemptPrepareInput === undefined
+            ? captured.input
+            : await attemptPrepareInput();
+
+        entry.snapshot = {
+          ...entry.snapshot,
+          request: entry.snapshot.request
+            ? { ...entry.snapshot.request, input }
+            : null,
+          messages: entry.snapshot.messages.map((message) =>
+            message.id === `${id}:initial`
+              ? {
+                  ...message,
+                  input,
+                  pendingVoice: undefined,
+                  status: "waiting",
+                }
+              : message,
+          ),
+        };
+
+        if (inbox === null) {
+          inbox = predictPendingChatInbox(
+            queueOwner,
+            id,
+            { ...captured, input },
+            createdAt,
+          );
+        }
+
+        publish();
+
+        return create(
+          { ...createFields, input },
+          { onStaged: onDurablyStaged, pendingChatId: id },
+        );
+      })
+      .then(
+        (thread) => {
+          aliasComposerSendThread(queueOwner, id, thread.id);
+          inbox?.created(thread.id);
+          entry.retryCreation = null;
+          entry.snapshot = {
+            ...entry.snapshot,
+            status: "opening",
+            voiceFailure: null,
+            realThreadId: thread.id,
+            messages: entry.snapshot.messages.map((message) =>
+              message.id === `${id}:initial`
+                ? { ...message, pendingVoice: undefined, status: "accepted" }
+                : message,
+            ),
+          };
+          publish();
+          void preparePendingChatRoute(
+            id,
+            "pendingDetails" in thread ? thread.pendingDetails : undefined,
+          ).catch(() => {});
+
+          return { id: thread.id };
+        },
+        (error: unknown) => {
+          inbox?.failed();
+          inbox = null;
+
+          if (error instanceof VoiceTranscriptionCancelledError) {
+            entry.retryCreation = null;
+            entry.snapshot = {
+              ...entry.snapshot,
+              status: "cancelled",
+              voiceFailure: null,
+              messages: [],
+            };
+            publish();
+            throw error;
+          }
+
+          const voiceFailure: PendingChatVoiceFailure | null =
+            error instanceof VoiceTranscriptionFailedError
+              ? {
+                  jobIds: error.jobIds,
+                  durationMs: pendingVoice?.durationMs ?? 0,
+                  reason: error.reason,
+                }
+              : null;
+
+          entry.snapshot = {
+            ...entry.snapshot,
+            status: "failed",
+            voiceFailure,
+            messages: entry.snapshot.messages.map((message) =>
+              message.id === `${id}:initial`
+                ? {
+                    ...message,
+                    pendingVoice: undefined,
+                    status: "failed",
+                  }
+                : { ...message, status: "failed" },
+            ),
+          };
+          publish();
+          throw error;
+        },
+      );
+
+  if (pendingVoice) {
+    entry.retryCreation = () => {
+      for (const jobId of pendingVoice.jobIds)
+        retryVoiceTranscriptionJob(jobId);
+
+      const retried = combineCapturedVoiceTranscriptions(
+        pendingVoice.jobIds.map((jobId) => createCapturedVoiceForJob(jobId)),
+      );
+
+      if (!retried) {
+        return (
+          entry.creation ??
+          Promise.reject(new Error("Missing voice recording."))
+        );
+      }
 
       entry.snapshot = {
         ...entry.snapshot,
+        status: "creating",
+        voiceFailure: null,
         messages: entry.snapshot.messages.map((message) =>
-          message.id === `${id}:initial` ? { ...message, input } : message,
+          message.id === `${id}:initial`
+            ? { ...message, pendingVoice, status: "waiting" }
+            : message,
         ),
       };
       publish();
 
-      return create(
-        { ...createFields, input },
-        { onStaged: onDurablyStaged, pendingChatId: id },
-      );
-    })
-    .then(
-      (thread) => {
-        aliasComposerSendThread(queueOwner, id, thread.id);
-        inbox.created(thread.id);
-        entry.snapshot = {
-          ...entry.snapshot,
-          status: "opening",
-          realThreadId: thread.id,
-          messages: entry.snapshot.messages.map((message) =>
-            message.id === `${id}:initial`
-              ? { ...message, status: "accepted" }
-              : message,
-          ),
-        };
-        publish();
-        void preparePendingChatRoute(
-          id,
-          "pendingDetails" in thread ? thread.pendingDetails : undefined,
-        ).catch(() => {});
+      const next = runAttempt(async () => {
+        if (retryPrepareInput) {
+          return retryPrepareInput(retried);
+        }
 
-        return { id: thread.id };
-      },
-      (error: unknown) => {
-        inbox.failed();
-        entry.snapshot = {
-          ...entry.snapshot,
-          status: "failed",
-          messages: entry.snapshot.messages.map((message) => ({
-            ...message,
-            status: "failed",
-          })),
-        };
-        publish();
-        throw error;
-      },
-    );
+        const text = await retried.wait();
+        const merged = [...captured.input];
 
+        if (text.length > 0) {
+          const last = merged[merged.length - 1];
+
+          if (last?.type === "text") {
+            const sep =
+              last.text.length > 0 && !/\s$/.test(last.text) ? " " : "";
+
+            merged[merged.length - 1] = {
+              ...last,
+              text: `${last.text}${sep}${text}`,
+            };
+          } else {
+            merged.push({ type: "text", text, mentions: [] });
+          }
+        }
+
+        return merged;
+      });
+
+      entry.creation = next;
+      next.catch(() => {});
+
+      return next;
+    };
+  }
+
+  const completion = runAttempt(prepareInput);
   entry.creation = completion;
 
   return { id, completion };
+}
+
+export function cancelPendingChat(id: string): void {
+  const entry = entries.get(id);
+
+  if (!entry || entry.snapshot.realThreadId !== null) return;
+  const initialVoice = entry.snapshot.messages[0]?.pendingVoice;
+  const failureVoice = entry.snapshot.voiceFailure;
+
+  for (const jobId of initialVoice?.jobIds ?? failureVoice?.jobIds ?? []) {
+    cancelVoiceTranscriptionJob(jobId);
+  }
+
+  entry.retryCreation = null;
+  entry.snapshot = {
+    ...entry.snapshot,
+    status: "cancelled",
+    voiceFailure: null,
+    messages: [],
+  };
+  publish();
+}
+
+export function retryPendingChat(id: string): void {
+  const entry = entries.get(id);
+
+  if (!entry?.retryCreation || entry.snapshot.status !== "failed") return;
+  void entry.retryCreation();
 }
 
 export async function preparePendingChatRoute(
@@ -703,7 +880,7 @@ export function reservePendingChatSubmission(id: string): ComposerSendSlot {
         ...entry.snapshot.messages,
         {
           id: message.id,
-          input: [{ type: "text", text: "Preparing message…", mentions: [] }],
+          input: [],
           hasAttachments: false,
           status: "waiting",
         },
@@ -733,7 +910,9 @@ export function submitPendingChatMessage(
 
   const {
     capturedUploads: _uploads,
+    pendingVoice,
     prepareInput,
+    retryPrepareInput: _retryPrepareInput,
     sendReservation,
     ...requestFields
   } = request;
@@ -754,6 +933,7 @@ export function submitPendingChatMessage(
     hasAttachments:
       (_uploads?.files.length ?? 0) > 0 ||
       captured.input.some((input) => input.type !== "text"),
+    ...(pendingVoice === undefined ? {} : { pendingVoice }),
     status: "waiting",
   };
 
@@ -780,6 +960,7 @@ export function submitPendingChatMessage(
         id: thread.id,
         sendReservation: reservation,
         input: captured.input,
+        ...(pendingVoice === undefined ? {} : { pendingVoice }),
         ...(prepareInput === undefined
           ? {}
           : {
@@ -788,7 +969,9 @@ export function submitPendingChatMessage(
                 entry.snapshot = {
                   ...entry.snapshot,
                   messages: entry.snapshot.messages.map((message) =>
-                    message.id === messageId ? { ...message, input } : message,
+                    message.id === messageId
+                      ? { ...message, input, pendingVoice: undefined }
+                      : message,
                   ),
                 };
                 publish();

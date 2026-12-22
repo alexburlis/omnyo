@@ -39,6 +39,12 @@ import {
   resetPluginLogoStoreForTest,
   setPluginLogoUrls,
 } from "@/lib/plugin-logos";
+import {
+  cancelVoiceTranscriptionJob,
+  createVoiceTranscriptionJob,
+  registerOptimisticVoiceEntry,
+  resetVoiceTranscriptionStoreForTest,
+} from "@/lib/voice-transcription-store";
 
 const bottomAnchorMocks = vi.hoisted(() => ({
   scrollElement: null as HTMLElement | null,
@@ -2405,5 +2411,36 @@ describe("queued row affordances", () => {
     expect(getByText("Ship it")).toBeTruthy();
     expect(getByText("Sending after the update")).toBeTruthy();
     expect(queryByText("Resume after update")).toBeNull();
+  });
+
+  it("renders VoiceQueueStatusRow with a single Cancel voice message button for pending voice rows", () => {
+    const job = createVoiceTranscriptionJob({
+      targetKey: "draft:q-voice",
+      mode: "send",
+      durationMs: 5_000,
+      onTranscribe: () => new Promise<string>(() => {}),
+    });
+
+    registerOptimisticVoiceEntry("optimistic-queued-voice", {
+      jobIds: [job.id],
+      durationMs: 5_000,
+      hasUploads: false,
+    });
+
+    const { getByRole, getByText, queryByRole } = renderQueuedMessages([
+      makeThreadQueuedMessage({
+        id: "optimistic-queued-voice",
+        editable: false,
+        content: [{ type: "text", text: "Prefix", mentions: [] }],
+      }),
+    ]);
+
+    expandQueue();
+
+    expect(getByText(/Prefix · Transcribing voice · 0:05/)).toBeTruthy();
+    expect(queryByRole("button", { name: "Edit queued message" })).toBeNull();
+    fireEvent.click(getByRole("button", { name: "Cancel voice message" }));
+    cancelVoiceTranscriptionJob(job.id);
+    resetVoiceTranscriptionStoreForTest();
   });
 });

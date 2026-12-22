@@ -274,6 +274,14 @@ export function useFollowUpInlineQueuedEditor({
     ],
   );
 
+  const handleInlineComposerSubmit = useCallback(() => {
+    void onSaveInlineQueuedMessage();
+  }, [onSaveInlineQueuedMessage]);
+
+  const handleQueuedHostSubmit = useCallback(async () => {
+    await onSaveInlineQueuedMessage();
+  }, [onSaveInlineQueuedMessage]);
+
   const {
     host: queuedPluginComposerHost,
     textEffects: queuedComposerTextEffects,
@@ -285,6 +293,7 @@ export function useFollowUpInlineQueuedEditor({
     supportsServiceTier,
     onSetDraft: handleSetInlineQueuedDraft,
     onFocus: focusInlineQueuedComposer,
+    onSubmit: handleQueuedHostSubmit,
     uniqueOwnershipKey: uniqueInlineHostOwnership,
   });
 
@@ -312,10 +321,6 @@ export function useFollowUpInlineQueuedEditor({
 
   const inlineExecutionConfig = inlineQueuedControls?.execution ?? null;
   const inlinePermissionConfig = inlineQueuedControls?.permission ?? null;
-
-  const handleInlineComposerSubmit = useCallback(() => {
-    void onSaveInlineQueuedMessage();
-  }, [onSaveInlineQueuedMessage]);
 
   const inlineEditor = useMemo<QueuedMessageInlineEditor | undefined>(() => {
     if (

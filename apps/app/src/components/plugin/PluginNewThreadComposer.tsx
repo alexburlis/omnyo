@@ -165,7 +165,9 @@ export function PluginNewThreadComposer(props: PluginComposerProps) {
     handleSubmit = async (request: NewThreadComposerSubmission) => {
       const {
         capturedUploads: _uploads,
+        pendingVoice: _pendingVoice,
         prepareInput,
+        retryPrepareInput: _retryPrepareInput,
         sendReservation: _reservation,
         expectedPluginWait: _expectedWait,
         ...fields

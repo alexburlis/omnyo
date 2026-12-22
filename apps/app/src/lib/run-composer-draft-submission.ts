@@ -1,6 +1,7 @@
 import type { PromptDraftState } from "@omnyo/client-core";
 import type { CapturedAttachmentUploads } from "@/components/promptbox/usePendingAttachmentUploads";
 import type { PromptDraftScope } from "@/hooks/usePromptDraftStorage";
+import type { CapturedVoiceTranscriptions } from "@/lib/voice-transcription-store";
 import type { EmbeddedConversation } from "./embedded-conversation";
 import { prepareComposerAttachmentSubmission } from "./composer-attachment-submission";
 
@@ -35,7 +36,7 @@ export interface RunComposerDraftSubmissionArgs<TResult = void> {
   draft: PromptDraftState;
   uploads: CapturedAttachmentUploads | null;
   conversation?: EmbeddedConversation;
-  pendingTranscript?: () => Promise<string>;
+  pendingVoice?: CapturedVoiceTranscriptions | null;
   sendReservation?: ComposerSubmissionReservation;
   clearDraft: ComposerDraftClearMode;
   clearAttachmentError?: () => void;
@@ -43,6 +44,7 @@ export interface RunComposerDraftSubmissionArgs<TResult = void> {
   shouldRestoreFailed?: (context: {
     clearedDraft: boolean;
     uploads: CapturedAttachmentUploads | null;
+    error: unknown;
   }) => boolean;
   onPrepare?: (
     submission: ComposerAttachmentSubmission,
@@ -68,7 +70,7 @@ export async function runComposerDraftSubmission<TResult = void>({
   draft,
   uploads,
   conversation,
-  pendingTranscript,
+  pendingVoice,
   sendReservation,
   clearDraft,
   clearAttachmentError,
@@ -89,7 +91,7 @@ export async function runComposerDraftSubmission<TResult = void>({
     conversation,
     draft,
     uploads,
-    pendingTranscript,
+    pendingVoice,
   });
 
   if (onPrepare !== undefined) {
@@ -111,7 +113,10 @@ export async function runComposerDraftSubmission<TResult = void>({
 
       return { status: "aborted" };
     }
-  } else if (submission.input.length === 0) {
+  } else if (
+    submission.input.length === 0 &&
+    submission.pendingVoice === null
+  ) {
     sendReservation?.cancel();
     uploads?.restore();
     submission.complete();
@@ -155,7 +160,7 @@ export async function runComposerDraftSubmission<TResult = void>({
     onBeforeRestoreError?.(error);
 
     const shouldRestore =
-      shouldRestoreFailed?.({ clearedDraft, uploads }) ?? true;
+      shouldRestoreFailed?.({ clearedDraft, uploads, error }) ?? true;
 
     if (shouldRestore) {
       submission.restoreFailed(restoreFailedDraft);
