@@ -1,7 +1,8 @@
-import type { CardDiff, CardPhase } from "../contract";
+import type { CardDiff } from "../contract";
 import { cleanOverviewText } from "./overview";
-import type { PresentationStatus } from "./presentation";
-import { statusLabels } from "./shared";
+import type { LoadedCard, WorkCard } from "./chat-card";
+import { isStatusOnly, type PresentationStatus } from "./presentation";
+import { phaseLabels, statusLabels } from "./shared";
 
 export type GlanceKind =
   | "failed"
@@ -13,28 +14,13 @@ export type GlanceKind =
   | "done"
   | "idle";
 
-export type GlanceStep = 1 | 2 | 3 | 4;
-
 export interface GlanceDisplay {
   kind: GlanceKind;
   statusWord: string;
   line: string;
-  step: GlanceStep | null;
-  phaseLabel: string | null;
-  complete: boolean;
-}
-
-export interface GlanceDisplayInput {
-  status: PresentationStatus;
-  phase: CardPhase | null;
-  headline: string;
-  sidebarSummary: string | null;
-  goal: string | null;
-  blocker: string | null;
+  heading: string;
+  headline: string | null;
   next: string | null;
-  workReason: string | null;
-  threadTitle: string | null;
-  readyToArchive: boolean;
 }
 
 export function resolveGlanceKind(status: PresentationStatus, readyToArchive: boolean): GlanceKind {
@@ -59,79 +45,49 @@ export function resolveGlanceKind(status: PresentationStatus, readyToArchive: bo
   }
 }
 
-export interface PhaseProgress {
-  step: GlanceStep | null;
-  phaseLabel: string | null;
-  complete: boolean;
-}
+export function resolveGlanceDisplay(
+  source: LoadedCard | WorkCard,
+  readyToArchive = false,
+): GlanceDisplay {
+  const { status, headline: raw, next: action, lastReported } = source.presentation;
+  const kind = resolveGlanceKind(status, readyToArchive);
+  const card = source.kind === "card" ? source.view.card : null;
+  const statusWord = kind === "ready-to-archive" ? "Ready to archive" : statusLabels[status];
 
-export function phaseStep(phase: CardPhase | null): PhaseProgress {
-  switch (phase) {
-    case "investigate":
-      return { step: 1, phaseLabel: "Investigate", complete: false };
-    case "build":
-      return { step: 2, phaseLabel: "Build", complete: false };
-    case "test":
-      return { step: 3, phaseLabel: "Test", complete: false };
-    case "ship":
-      return { step: 4, phaseLabel: "Ship", complete: false };
-    case "done":
-      return { step: 4, phaseLabel: "Done", complete: true };
-    case null:
-      return { step: null, phaseLabel: null, complete: false };
-  }
-}
+  const phase =
+    kind === "working" &&
+    card?.status === "working" &&
+    source.kind === "card" &&
+    !source.stale &&
+    source.view.staleSince === null &&
+    lastReported === null
+      ? card.phase
+      : null;
 
-function firstNonEmpty(...values: Array<string | null | undefined>): string | null {
-  for (const value of values) {
-    const cleaned = cleanOverviewText(value);
+  const heading = phase && phase !== "done" ? phaseLabels[phase] : statusLabels[status];
+  const text = cleanOverviewText(raw);
 
-    if (cleaned !== null) return cleaned;
-  }
+  const headline =
+    text && text !== heading && text !== statusWord && !isStatusOnly(status, text) ? text : null;
 
-  return null;
-}
-
-export function resolveGlanceDisplay(input: GlanceDisplayInput): GlanceDisplay {
-  const kind = resolveGlanceKind(input.status, input.readyToArchive);
-  const progress = phaseStep(input.phase);
+  const next = action === raw || (kind === "working" && action === "Agent") ? null : action;
 
   const line =
-    kind === "done" || kind === "ready-to-archive"
-      ? (firstNonEmpty(input.sidebarSummary, input.headline, input.goal, input.threadTitle) ??
-        statusLabels[input.status])
-      : kind === "failed"
-        ? (firstNonEmpty(input.headline, input.workReason, input.goal, input.threadTitle) ??
-          statusLabels[input.status])
-        : (firstNonEmpty(
-            input.headline,
-            input.blocker,
-            input.next,
-            input.goal,
-            input.threadTitle,
-          ) ?? statusLabels[input.status]);
+    ((kind === "done" || kind === "ready-to-archive") && !lastReported
+      ? cleanOverviewText(card?.sidebarSummary)
+      : null) ??
+    headline ??
+    source.presentation.blocker ??
+    next ??
+    heading;
 
-  return {
-    kind,
-    statusWord: kind === "ready-to-archive" ? "Ready to archive" : statusLabels[input.status],
-    line,
-    step: progress.step,
-    phaseLabel: progress.phaseLabel,
-    complete: progress.complete,
-  };
+  return { kind, statusWord, line, heading, headline, next };
 }
 
-const METRIC_VALUE_PATTERN =
-  /^[+\-\u2212~<>≈$€£¥]?\s*\d[\d,.]*(?:\s*(?:%|s|ms|min|h|d|x|×|k|m|b|kb|mb|gb|px|pt|fps))?(?:\s*\/\s*\d[\d,.]*)?$/iu;
-
-export function isWideFactValue(value: string): boolean {
-  const trimmed = value.trim();
-
-  if (trimmed.length > 12) return true;
-
-  if (METRIC_VALUE_PATTERN.test(trimmed)) return false;
-
-  return /[,.;:]/u.test(trimmed);
+export function describeStatus(status: string, line: string, detail?: string): string {
+  return [status, line === status ? null : line, detail]
+    .flatMap((text) => (text ? [/[.!?]$/u.test(text) ? text : text + "."] : []))
+    .join(" ");
 }
 
 export function changedFields(diff: CardDiff | null): ReadonlySet<string> {
