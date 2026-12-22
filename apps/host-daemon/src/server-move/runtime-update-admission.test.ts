@@ -199,4 +199,77 @@ describe("worker update admission", () => {
     expect(service.tryAcquireRuntimeUpdateHold()).toBe(true);
     service.releaseRuntimeUpdateHold();
   });
+
+  it("scopes provider holds and reserves short-lived provider drains safely", async () => {
+    let nowMs = 1_000;
+    let canDrain = true;
+    const fixture = await createFixture();
+
+    const service = fixture.createService({
+      now: () => nowMs,
+      getRuntimeUpdateActivity: () => ({
+        commands: 0,
+        runtimes: 0,
+        terminals: 0,
+        pluginHosts: 0,
+        interactions: 0,
+      }),
+      canReserveProviderUpdateDrain: () => canDrain,
+    });
+
+    expect(service.tryAcquireProviderUpdateHold(0, "prov-1")).toBe(true);
+    expect(() =>
+      service.assertDirectAccessAdmission("host.paths_exist"),
+    ).not.toThrow();
+    expect(() =>
+      service.assertDirectAccessAdmission("host.preview.status"),
+    ).not.toThrow();
+    expect(() =>
+      service.assertDirectAccessAdmission("terminal.open"),
+    ).not.toThrow();
+    expect(() => service.assertDirectAccessAdmission("thread.start")).toThrow(
+      "provider CLI update",
+    );
+    expect(() =>
+      service.assertDirectAccessAdmission("provider.health"),
+    ).toThrow("provider CLI update");
+    service.releaseRuntimeUpdateHold("prov-1");
+
+    expect(service.tryAcquireRuntimeUpdateHold(0, "rt-1")).toBe(true);
+    expect(() =>
+      service.assertDirectAccessAdmission("host.paths_exist"),
+    ).toThrow("private runtime update");
+    expect(() => service.assertDirectAccessAdmission("terminal.open")).toThrow(
+      "private runtime update",
+    );
+    expect(service.tryReserveProviderUpdateDrain(0, "prov-2")).toBe(false);
+    service.releaseRuntimeUpdateHold("rt-1");
+
+    canDrain = false;
+    expect(service.tryReserveProviderUpdateDrain(0, "prov-2")).toBe(false);
+    canDrain = true;
+    expect(service.tryReserveProviderUpdateDrain(0, "prov-2", 5_000)).toBe(
+      true,
+    );
+    expect(service.tryReserveProviderUpdateDrain(0, "prov-other", 5_000)).toBe(
+      false,
+    );
+    expect(service.tryAcquireRuntimeUpdateHold(0, "rt-2")).toBe(false);
+    expect(() =>
+      service.assertDirectAccessAdmission("provider.health"),
+    ).toThrow("draining");
+    expect(() =>
+      service.assertDirectAccessAdmission("host.paths_exist"),
+    ).not.toThrow();
+    expect(() =>
+      service.assertDirectAccessAdmission("provider.installation.start"),
+    ).not.toThrow();
+
+    nowMs += 5_000;
+    expect(() =>
+      service.assertDirectAccessAdmission("provider.health"),
+    ).not.toThrow();
+    expect(service.tryAcquireRuntimeUpdateHold(0, "rt-2")).toBe(true);
+    service.releaseRuntimeUpdateHold("rt-2");
+  });
 });

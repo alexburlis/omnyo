@@ -3,6 +3,7 @@ import type { LoggedWorkSessionDeps } from "../../types.js";
 import { createConcurrencySemaphore } from "../lib/concurrency.js";
 import { runtimeErrorLogFields } from "../lib/error-log-fields.js";
 import { listSystemProviderInfosForHost } from "../system/execution-options.js";
+import { whenProviderCliStartupSettled } from "../system/provider-cli-startup.js";
 import { isServerMoveFrozen } from "../server-move/freeze-state.js";
 
 const PER_HOST_CONCURRENCY = 2;
@@ -51,6 +52,7 @@ export function installProviderModelCatalogPrewarm(
   async function runPass(hostId: string): Promise<void> {
     const startedAt = Date.now();
     await deps.providerRegistry.whenRegistrationsSettled();
+    await whenProviderCliStartupSettled(deps.db, hostId);
     const sessionId = deps.hub.getDaemonSessionIdForHost(hostId);
     const host = getHost(deps.db, hostId);
 
