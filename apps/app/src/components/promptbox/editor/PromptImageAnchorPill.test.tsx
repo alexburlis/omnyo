@@ -219,6 +219,10 @@ describe("PromptImageAnchorPill preview", () => {
       preview("first.png").closest("[data-omnyo-portaled-overlay]"),
     ).not.toBeNull();
     expect(editor?.view.dom.contains(preview("first.png"))).toBe(false);
+    expect(
+      preview("first.png").closest("[data-omnyo-portaled-overlay]")
+        ?.textContent,
+    ).toBe("");
 
     unhover(chip("Img1"));
     hover(preview("first.png"));
@@ -294,7 +298,7 @@ describe("PromptImageAnchorPill preview", () => {
     await renderComposer();
 
     expect(fireEvent.mouseDown(chip("Img1"), { button: 2 })).toBe(true);
-    expect(fireEvent.mouseDown(chip("Img1"))).toBe(false);
+    expect(fireEvent.mouseDown(chip("Img1"))).toBe(true);
     fireEvent.click(chip("Img1"));
     expect(openPreviews()).toEqual(["first.png"]);
   });
