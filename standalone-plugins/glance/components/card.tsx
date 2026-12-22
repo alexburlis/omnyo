@@ -15,7 +15,6 @@ import {
   Markdown,
   type PluginSidebarThread,
 } from "@omnyo/plugin-sdk/app";
-import { StatusDot } from "@omnyo/shared-ui/status-dot";
 import { Button, buttonVariants } from "@omnyo/shared-ui/button";
 import { isContainerContextMenuTarget } from "@omnyo/shared-ui/context-menu";
 import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
@@ -27,24 +26,14 @@ import { useChatCard, useMarkSeen, type WorkSummary } from "./chat-card";
 import {
   changedFields,
   deliverableIconName,
-  isWideFactValue,
+  describeStatus,
   resolveGlanceDisplay,
   type GlanceDisplay,
 } from "./glance-model";
 import type { CardPresentation } from "./presentation";
 import { ProjectImagePreview } from "./project-image";
 import type { Readiness } from "./readiness";
-import {
-  GLANCE_PHASES,
-  GlancePhaseMeter,
-  GlanceStatusMark,
-  nextLines,
-  phaseLabels,
-  readyLabel,
-  StatusChip,
-  StaleStatus,
-  toneClasses,
-} from "./shared";
+import { GlanceStatusMark, nextLines, readyLabel, StaleStatus, toneClasses } from "./shared";
 import { StatusBanner } from "./status-banner";
 
 interface ProofRowProps {
@@ -52,32 +41,45 @@ interface ProofRowProps {
   link: ProofLink | undefined;
 }
 
-interface ProofStyle {
-  label: string;
-  pillClass: string;
-  explain: string;
-}
-
-const proofStyles: Record<Card["proof"][number]["kind"], ProofStyle> = {
-  reproduced: {
-    label: "Reproduced",
-    pillClass: "bg-success/12 text-success-foreground",
-    explain: "Seen directly by running it",
-  },
-  inspected: {
-    label: "Inspected",
-    pillClass: "bg-timeline-accent/12 text-timeline-accent",
-    explain: "Established by reading the code",
-  },
-  hypothesis: {
-    label: "Hypothesis",
-    pillClass: "border border-dashed border-border text-muted-foreground",
-    explain: "Not proven yet",
-  },
+const proofLabels = {
+  reproduced: "Reproduced",
+  inspected: "Inspected",
+  hypothesis: "Hypothesis",
 };
 
+function needsLink(entry: ProofRowProps["entry"], link: ProofLink | undefined) {
+  return !link?.linked && (entry.command !== undefined || entry.eventSeq !== undefined);
+}
+
+function failedRun(link: ProofLink | undefined) {
+  return (
+    link?.linked && ((link.exitCode !== null && link.exitCode !== 0) || link.status === "failed")
+  );
+}
+
+function DisclosureLabel({ children }: { children: ReactNode }) {
+  return (
+    <summary
+      data-glance-summary=""
+      className="flex min-h-8 cursor-pointer list-none items-center gap-1.5 rounded-md py-1 text-xs text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring pointer-coarse:min-h-10 [&::-webkit-details-marker]:hidden"
+    >
+      <Icon name="ChevronRight" aria-hidden className="size-3.5 shrink-0" />
+      {children}
+    </summary>
+  );
+}
+
+function Changed({ when }: { when: boolean }) {
+  return when ? (
+    <span
+      role="img"
+      aria-label="Changed since you last looked"
+      className="inline-block size-1.5 shrink-0 rounded-full bg-timeline-accent"
+    />
+  ) : null;
+}
+
 function ProofRow({ entry, link }: ProofRowProps) {
-  const style = proofStyles[entry.kind];
   const command = link?.linked && link.command !== null ? link.command : entry.command;
 
   const proofItems: ResourceOverflowMenuItem[] = [
@@ -115,51 +117,54 @@ function ProofRow({ entry, link }: ProofRowProps) {
       shouldOpen={(event) => isContainerContextMenuTarget(event.target, "pre")}
     >
       <li className="min-w-0 space-y-1 py-1.5 first:pt-0 last:pb-0 [overflow-wrap:anywhere]">
-        <p className="text-xs leading-relaxed text-foreground">
-          <span
-            title={style.explain}
-            className={`mr-1.5 inline-flex items-center rounded-full px-1.5 align-middle text-2xs font-medium leading-[18px] ${style.pillClass}`}
-          >
-            {style.label}
-          </span>
-          <span>{entry.claim}</span>
+        <p className="text-caption text-muted-foreground">
+          {proofLabels[entry.kind]}
+          {needsLink(entry, link) ? (
+            <span className="ml-2 text-warning-text">Not linked</span>
+          ) : null}
         </p>
+        <p className="text-xs leading-normal">{entry.claim}</p>
         {entry.ref === undefined ? null : (
           <p className="text-caption text-muted-foreground">{entry.ref}</p>
         )}
-        {command === undefined ? null : (
-          <pre className="whitespace-pre-wrap rounded-md bg-surface-recessed px-2 py-1.5 font-mono text-2xs text-foreground">
-            {command}
-          </pre>
-        )}
         {link?.linked ? (
-          <>
-            <p
-              className={
-                link.exitCode !== null && link.exitCode !== 0
-                  ? "text-caption text-destructive-text"
-                  : "text-caption text-muted-foreground"
-              }
-            >
-              {`Event ${link.eventSeq}`}
-              {link.status === null ? "" : ` · ${link.status}`}
-              {link.exitCode === null ? "" : ` · Exit ${link.exitCode}`}
-            </p>
-            {link.cwd === null ? null : (
-              <p className="text-caption text-subtle-foreground">{link.cwd}</p>
-            )}
-            {link.excerptUnavailable ? (
-              <p className="text-caption text-muted-foreground">Output excerpt unavailable.</p>
-            ) : link.excerpt === null || link.excerpt === "" ? (
-              <p className="text-caption text-muted-foreground">No text output.</p>
-            ) : (
-              <pre className="max-h-40 overflow-auto whitespace-pre-wrap rounded-md bg-surface-recessed px-2 py-1.5 font-mono text-2xs leading-relaxed text-readback-foreground">
-                {link.excerpt}
+          <p
+            className={
+              failedRun(link)
+                ? "text-caption text-destructive-text"
+                : "text-caption text-muted-foreground"
+            }
+          >
+            {`Event ${link.eventSeq}`}
+            {link.status === null ? "" : ` · ${link.status}`}
+            {link.exitCode === null ? "" : ` · Exit ${link.exitCode}`}
+          </p>
+        ) : null}
+        {command !== undefined || link?.linked ? (
+          <details>
+            <DisclosureLabel>{link?.linked ? "Command and output" : "Command"}</DisclosureLabel>
+            {command === undefined ? null : (
+              <pre className="whitespace-pre-wrap [overflow-wrap:anywhere] rounded-md bg-surface-recessed px-2 py-1.5 font-mono text-2xs text-foreground">
+                {command}
               </pre>
             )}
-          </>
-        ) : command !== undefined || entry.eventSeq !== undefined ? (
-          <p className="text-caption text-muted-foreground">Not linked</p>
+            {link?.linked ? (
+              <>
+                {link.cwd === null ? null : (
+                  <p className="text-caption text-subtle-foreground">{link.cwd}</p>
+                )}
+                {link.excerptUnavailable ? (
+                  <p className="text-caption text-muted-foreground">Output excerpt unavailable.</p>
+                ) : link.excerpt === null || link.excerpt === "" ? (
+                  <p className="text-caption text-muted-foreground">No text output.</p>
+                ) : (
+                  <pre className="mt-1 whitespace-pre-wrap [overflow-wrap:anywhere] rounded-md bg-surface-recessed px-2 py-1.5 font-mono text-2xs leading-relaxed text-readback-foreground">
+                    {link.excerpt}
+                  </pre>
+                )}
+              </>
+            ) : null}
+          </details>
         ) : null}
       </li>
     </ResourceContextMenu>
@@ -170,129 +175,139 @@ function escapeLinkTitle(title: string) {
   return title.replace(/[\\[\]]/gu, "\\$&");
 }
 
-function SectionLabel({
-  label,
-  count,
-  changed,
-}: {
-  label: string;
-  count?: number;
-  changed?: boolean;
-}) {
-  return (
-    <h3 className="flex items-center gap-1.5 text-caption font-medium text-subtle-foreground">
-      <span>{label}</span>
-      {count === undefined || count < 2 ? null : <span className="tabular-nums">{count}</span>}
-      {changed ? (
-        <span aria-hidden="true" className="size-1.5 rounded-full bg-timeline-accent" />
-      ) : null}
-    </h3>
-  );
-}
-
 function CardFacts({ facts, changed }: { facts: Card["facts"]; changed: boolean }) {
   if (facts.length === 0) return null;
 
   return (
-    <section className="space-y-1.5">
-      <SectionLabel label="Facts" count={facts.length} changed={changed} />
-      <dl
-        className="grid grid-cols-2 grid-flow-row-dense gap-1.5 @[30rem]:grid-cols-4"
-        aria-label="Facts"
-      >
-        {facts.map((fact) => {
-          const wide = isWideFactValue(fact.value);
+    <dl
+      className="min-w-0 space-y-1.5 border-t border-border-hairline pt-2.5 text-xs"
+      aria-label="Facts"
+    >
+      {facts.map(({ label, value, tone }, index) => {
+        const long = value.length > 24 || label.length + value.length > 35;
 
-          return (
-            <div
-              key={fact.label}
-              data-wide={wide || undefined}
-              className="min-w-0 rounded-lg bg-surface-recessed px-2.5 py-2 data-[wide]:col-span-2"
+        return (
+          <div
+            key={label}
+            className={
+              long
+                ? "min-w-0 [overflow-wrap:anywhere]"
+                : "flex flex-wrap items-baseline justify-between gap-x-2 [overflow-wrap:anywhere]"
+            }
+          >
+            <dt className="min-w-0 text-muted-foreground">
+              {label} {index === 0 ? <Changed when={changed} /> : null}
+            </dt>
+            <dd
+              className={`min-w-0 font-medium tabular-nums ${long ? "text-foreground" : toneClasses[tone]}`}
             >
-              <dd
-                className={`${wide ? "[overflow-wrap:anywhere] text-xs font-medium" : "[overflow-wrap:anywhere] text-sm font-semibold tabular-nums"} ${toneClasses[fact.tone]}`}
-              >
-                {fact.value}
-              </dd>
-              <dt className="[overflow-wrap:anywhere] text-caption text-muted-foreground">
-                {fact.label}
-              </dt>
+              {long && (tone === "warning" || tone === "negative") ? (
+                <Icon
+                  name="AlertTriangle"
+                  className={`mr-1 inline size-3.5 ${toneClasses[tone]}`}
+                  aria-label={tone === "negative" ? "Issue" : "Warning"}
+                />
+              ) : null}
+              {value}
+            </dd>
+          </div>
+        );
+      })}
+    </dl>
+  );
+}
+
+function FileList({ deliverables }: { deliverables: Card["deliverables"] }) {
+  return (
+    <ul className="space-y-1">
+      {deliverables.map((deliverable) => (
+        <li key={`${deliverable.title}:${deliverable.href}`}>
+          <ResourceContextMenu
+            label={deliverable.title}
+            items={[
+              {
+                label: "Copy target",
+                icon: "Copy",
+                onSelect: () => void experimental_copyToClipboard({ text: deliverable.href }),
+              },
+            ]}
+            shouldOpen={(event) => isContainerContextMenuTarget(event.target, "a, button")}
+          >
+            <div className="min-w-0 space-y-1.5">
+              <div className="group flex items-start gap-2 rounded-lg py-1 transition-colors hover:bg-state-hover active:bg-state-active">
+                <span className="mt-0.5 grid shrink-0 place-items-center">
+                  <Icon
+                    name={deliverableIconName(deliverable.href)}
+                    className="size-4 text-muted-foreground"
+                    aria-hidden="true"
+                  />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <Markdown
+                    content={`[${escapeLinkTitle(deliverable.title)}](<${deliverable.href}>)`}
+                    className="min-w-0 text-xs font-medium [overflow-wrap:anywhere] [&>p]:m-0 [&_a]:text-timeline-accent [&_a]:[overflow-wrap:anywhere] [&_a]:whitespace-normal [&_a]:no-underline [&_a]:hover:underline"
+                  />
+                  {deliverable.meta === undefined ? null : (
+                    <p className="[overflow-wrap:anywhere] text-caption text-muted-foreground">
+                      {deliverable.meta}
+                    </p>
+                  )}
+                </div>
+                <Icon
+                  name="ArrowUpRight"
+                  className="size-3 shrink-0 text-subtle-foreground opacity-0 transition-opacity duration-(--motion-duration-fast) group-hover:opacity-100 pointer-coarse:opacity-60"
+                  aria-hidden="true"
+                />
+              </div>
+              {deliverable.preview === undefined ? null : (
+                <ProjectImagePreview
+                  key={`${deliverable.preview.projectId}:${deliverable.preview.path}`}
+                  image={deliverable.preview}
+                  title={deliverable.title}
+                />
+              )}
             </div>
-          );
-        })}
-      </dl>
-    </section>
+          </ResourceContextMenu>
+        </li>
+      ))}
+    </ul>
   );
 }
 
 function CardDeliverables({
   deliverables,
   changed,
-  compact = false,
 }: {
-  compact?: boolean;
   deliverables: Card["deliverables"];
   changed: boolean;
 }) {
-  if (deliverables.length === 0) return null;
+  if (!deliverables.length) return null;
+  const more = deliverables.slice(2);
+  const links = more.some((file) => /^https?:/iu.test(file.href));
+  const noun = links ? "item" : "file";
 
   return (
-    <section className="space-y-1" aria-label="Deliverables">
-      {compact ? null : (
-        <SectionLabel label="Deliverables" count={deliverables.length} changed={changed} />
-      )}
-      <ul className="space-y-1">
-        {deliverables.map((deliverable) => (
-          <li key={`${deliverable.title}:${deliverable.href}`}>
-            <ResourceContextMenu
-              label={deliverable.title}
-              items={[
-                {
-                  label: "Copy target",
-                  icon: "Copy",
-                  onSelect: () => void experimental_copyToClipboard({ text: deliverable.href }),
-                },
-              ]}
-              shouldOpen={(event) => isContainerContextMenuTarget(event.target, "a, button")}
-            >
-              <div className="min-w-0 space-y-1.5">
-                <div className="group -mx-2 flex items-center gap-2 rounded-lg px-2 py-1 transition-colors hover:bg-state-hover active:bg-state-active">
-                  <span className="grid shrink-0 place-items-center">
-                    <Icon
-                      name={deliverableIconName(deliverable.href)}
-                      className="size-4 text-muted-foreground"
-                      aria-hidden="true"
-                    />
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <Markdown
-                      content={`[${escapeLinkTitle(deliverable.title)}](<${deliverable.href}>)`}
-                      className="min-w-0 text-xs font-medium [overflow-wrap:anywhere] [&>p]:m-0 [&_a]:text-timeline-accent [&_a]:no-underline [&_a]:hover:underline"
-                    />
-                    {deliverable.meta === undefined ? null : (
-                      <p className="[overflow-wrap:anywhere] text-caption text-muted-foreground">
-                        {deliverable.meta}
-                      </p>
-                    )}
-                  </div>
-                  <Icon
-                    name="ArrowUpRight"
-                    className="size-3 shrink-0 text-subtle-foreground opacity-0 transition-opacity duration-(--motion-duration-fast) group-hover:opacity-100 pointer-coarse:opacity-60"
-                    aria-hidden="true"
-                  />
-                </div>
-                {deliverable.preview === undefined ? null : (
-                  <ProjectImagePreview
-                    key={`${deliverable.preview.projectId}:${deliverable.preview.path}`}
-                    image={deliverable.preview}
-                    title={deliverable.title}
-                  />
-                )}
-              </div>
-            </ResourceContextMenu>
-          </li>
-        ))}
-      </ul>
+    <section
+      aria-label="Deliverables"
+      className="relative min-w-0 border-t border-border-hairline pt-1.5"
+    >
+      {changed ? (
+        <span className="absolute -left-2.5 top-2">
+          <Changed when />
+        </span>
+      ) : null}
+      <FileList deliverables={deliverables.slice(0, 2)} />
+      {more.length ? (
+        <details className="group/files">
+          <DisclosureLabel>
+            <span className="group-open/files:hidden">{`${more.length} more ${noun}${more.length === 1 ? "" : "s"}`}</span>
+            <span className="hidden group-open/files:inline">
+              {links ? "Show fewer items" : "Show fewer files"}
+            </span>
+          </DisclosureLabel>
+          <FileList deliverables={more} />
+        </details>
+      ) : null}
     </section>
   );
 }
@@ -308,14 +323,32 @@ function CardEvidence({
 }) {
   if (proof.length === 0) return null;
 
+  const rows = proof.map((entry, index) => ({
+    entry,
+    link: proofs.find((link) => link.index === index),
+  }));
+
+  const unlinked = rows.filter(({ entry, link }) => needsLink(entry, link)).length;
+  const failed = rows.filter(({ link }) => failedRun(link)).length;
+
   return (
-    <section className="space-y-1" aria-label="Evidence">
-      <SectionLabel label="Evidence" count={proof.length} changed={changed} />
-      <ul className="divide-y divide-border-hairline">
-        {proof.map((entry, index) => (
-          <ProofRow key={index} entry={entry} link={proofs.find((link) => link.index === index)} />
-        ))}
-      </ul>
+    <section aria-label="Evidence" className="min-w-0 border-t border-border-hairline pt-1">
+      <details>
+        <DisclosureLabel>
+          <span className="font-medium text-foreground">Evidence</span>
+          <span className="tabular-nums">{rows.length}</span>
+          <Changed when={changed} />
+          <span className="ml-auto flex flex-wrap justify-end gap-x-2 text-caption">
+            {failed ? <span className="text-destructive-text">{failed} failed</span> : null}
+            {unlinked ? <span className="text-warning-text">{unlinked} unlinked</span> : null}
+          </span>
+        </DisclosureLabel>
+        <ul className="mt-1.5 divide-y divide-border-hairline">
+          {rows.map(({ entry, link }, index) => (
+            <ProofRow key={index} entry={entry} link={link} />
+          ))}
+        </ul>
+      </details>
     </section>
   );
 }
@@ -559,80 +592,42 @@ export interface GlanceViewProps {
 }
 
 function GlanceNextSection({
-  threadId,
   variant,
   display,
   presentation,
-  work,
   readiness,
   archive,
   showArchiveAction,
   onCollapse,
 }: Pick<
   GlanceViewProps,
-  | "threadId"
   | "variant"
   | "display"
   | "presentation"
-  | "work"
   | "readiness"
   | "archive"
   | "showArchiveAction"
   | "onCollapse"
 >) {
-  if (work !== null && (work.primary.label === "failed" || (work.notices?.length ?? 0) > 0)) {
-    return <StatusBanner threadId={threadId} work={work} />;
-  }
-
-  if (display.kind === "failed") {
-    return (
-      <Notice tone="error" icon="CircleX" role="alert" heading="Failed">
-        {presentation.next ?? presentation.headline}
-      </Notice>
-    );
-  }
-
-  if (display.kind === "blocked") {
-    const blockerText = presentation.blocker ?? presentation.headline;
-
-    return (
-      <Notice
-        tone="error"
-        icon="Unavailable"
-        heading="Blocked"
-        meta={
-          presentation.next !== null && presentation.next !== blockerText ? presentation.next : null
-        }
-      >
-        <span className="text-destructive-text">{blockerText}</span>
-      </Notice>
-    );
-  }
-
   if (display.kind === "needs-you") {
-    const detail = presentation.next ?? presentation.blocker;
-
     return (
-      <Notice
-        tone="warning"
-        icon="BellDot"
-        heading="Needs you"
-        actions={
-          <Button
-            variant="soft"
-            size="xs"
-            onClick={() => {
-              focusPrimaryComposer();
-
-              if (variant === "sheet" && onCollapse !== undefined) onCollapse();
-            }}
-          >
-            Reply
-          </Button>
-        }
-      >
-        {detail ?? "Waiting for your reply."}
-      </Notice>
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+        {display.next ? (
+          <p className="min-w-0 flex-auto text-xs text-muted-foreground [overflow-wrap:anywhere]">
+            {display.next}
+          </p>
+        ) : null}
+        <Button
+          variant="soft"
+          size="xs"
+          onClick={() => {
+            if (variant !== "aside") onCollapse?.();
+            focusPrimaryComposer();
+          }}
+        >
+          Reply
+        </Button>
+      </div>
     );
   }
 
@@ -653,7 +648,10 @@ function GlanceNextSection({
     );
   }
 
-  const lines = nextLines(presentation, readiness);
+  const lines = nextLines(
+    { ...presentation, blocker: null, next: display.next },
+    display.kind === "done" ? readiness : "absent",
+  );
 
   if (lines.length === 0) return null;
 
@@ -662,109 +660,16 @@ function GlanceNextSection({
       {lines.map((line) => (
         <p
           key={line.text}
-          className={`min-w-0 text-xs leading-snug ${line.icon === null ? "space-y-0.5" : "flex items-start gap-1.5"} ${toneClasses[line.tone]}`}
+          className="flex min-w-0 items-baseline gap-1.5 text-xs leading-snug text-muted-foreground"
         >
-          {line.icon === null ? (
-            <span className="block text-caption font-medium text-subtle-foreground">Next</span>
-          ) : (
-            <Icon name={line.icon} className="mt-px size-3.5 shrink-0" aria-hidden="true" />
-          )}
-          <span className="block min-w-0 [overflow-wrap:anywhere]">{line.text}</span>
+          {line.icon ? (
+            <Icon name={line.icon} className="size-3.5 shrink-0 self-center" aria-hidden />
+          ) : line.text === display.next ? (
+            <span className="shrink-0 font-medium">Next</span>
+          ) : null}
+          <span className="min-w-0 [overflow-wrap:anywhere]">{line.text}</span>
         </p>
       ))}
-    </div>
-  );
-}
-
-function ProgressHeaderContent({
-  display,
-  presentation,
-  loopIterations,
-  showGrabber,
-  includeSrStatus,
-}: {
-  display: GlanceDisplay;
-  presentation: CardPresentation;
-  loopIterations: number | null | undefined;
-  showGrabber: boolean;
-  includeSrStatus: boolean;
-}) {
-  return (
-    <>
-      {showGrabber ? (
-        <span
-          aria-hidden="true"
-          className="mx-auto mb-2 hidden h-1 w-9 rounded-full bg-foreground/15 pointer-coarse:block"
-        />
-      ) : null}
-      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
-        <span className="flex min-w-0 items-center gap-1.5 text-xs">
-          {display.step === null ? (
-            <>
-              <GlanceStatusMark
-                kind={display.kind}
-                step={display.step}
-                complete={display.complete}
-              />
-              <StatusChip status={presentation.status} />
-            </>
-          ) : (
-            <>
-              {includeSrStatus &&
-              !(display.complete && display.statusWord === "Done") &&
-              display.kind !== "needs-you" &&
-              display.kind !== "blocked" &&
-              display.kind !== "failed" ? (
-                <span className="sr-only">{display.statusWord}</span>
-              ) : null}
-              {display.complete ? <StatusDot tone="success" /> : null}
-              <span className="font-semibold text-foreground">
-                {display.complete ? "Done" : display.phaseLabel}
-              </span>
-              <span className="text-muted-foreground tabular-nums">
-                {display.complete ? "· 4 of 4" : `· Step ${display.step} of 4`}
-              </span>
-            </>
-          )}
-        </span>
-        {loopIterations !== undefined && loopIterations !== null ? (
-          <span className="shrink-0 text-2xs tabular-nums text-subtle-foreground">
-            {`↻ ${loopIterations}`}
-          </span>
-        ) : null}
-      </div>
-    </>
-  );
-}
-
-function ProgressStrip({ display }: Pick<GlanceViewProps, "display">) {
-  if (display.step === null) return null;
-
-  return (
-    <div className="shrink-0 px-3.5 pb-2.5">
-      <GlancePhaseMeter
-        step={display.step}
-        complete={display.complete}
-        kind={display.kind}
-        className="grid grid-cols-4 gap-1"
-      />
-      <span
-        aria-hidden="true"
-        className="mt-1 hidden grid-cols-4 gap-1 text-2xs text-subtle-foreground @[20rem]:grid"
-      >
-        {GLANCE_PHASES.map((phase, index) => (
-          <span
-            key={phase}
-            className={
-              !display.complete && index + 1 === display.step
-                ? "truncate font-medium text-foreground"
-                : "truncate"
-            }
-          >
-            {phaseLabels[phase]}
-          </span>
-        ))}
-      </span>
     </div>
   );
 }
@@ -808,124 +713,116 @@ export function GlanceView({
   headerButtonProps,
 }: GlanceViewProps) {
   const changed = changedFields(diff);
-  const cleanedGoal = goal !== null && goal.trim() !== "" ? goal.trim() : null;
+  const { headline, heading, kind } = display;
+  const previous = presentation.lastReported;
+  const context = goal && goal.trim() !== headline ? goal.trim() : null;
+  const banner = work && (work.primary.label === "failed" || work.notices?.length) ? work : null;
+  const reportedFailure = banner?.primary.label === "failed" && kind === "failed";
+  const blocker = kind === "blocked" ? presentation.blocker : null;
 
-  const distinctGoal =
-    cleanedGoal !== null && cleanedGoal !== presentation.headline.trim() ? cleanedGoal : null;
+  const resources = card ? (
+    <>
+      <CardDeliverables deliverables={card.deliverables} changed={changed.has("deliverables")} />
+      <CardFacts facts={card.facts} changed={changed.has("facts")} />
+      <CardEvidence proof={card.proof} proofs={proofs} changed={changed.has("proof")} />
+    </>
+  ) : null;
 
-  const facts = card?.facts ?? [];
-  const deliverables = card?.deliverables ?? [];
-  const proof = card?.proof ?? [];
-  const complete = display.kind === "done" || display.kind === "ready-to-archive";
+  const completed = kind === "done" || kind === "ready-to-archive";
 
-  const singleLink =
-    complete &&
-    deliverables.length === 1 &&
-    deliverables[0]?.meta === undefined &&
-    deliverables[0]?.preview === undefined;
+  const next = reportedFailure ? null : (
+    <GlanceNextSection
+      variant={variant}
+      display={display}
+      presentation={presentation}
+      readiness={readiness}
+      archive={archive}
+      showArchiveAction={showArchiveAction}
+      onCollapse={onCollapse}
+    />
+  );
 
-  const hasLowerSections =
-    facts.length > 0 || (!singleLink && deliverables.length > 0) || proof.length > 0;
+  const status = (
+    <span className="inline-flex shrink-0 items-center gap-1.5 text-xs font-medium">
+      <GlanceStatusMark kind={kind} />
+      {heading}
+    </span>
+  );
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-hidden @container">
-      <div className="flex shrink-0 items-center pr-1.5 py-1.5">
-        {variant === "sheet" && headerButtonProps !== undefined ? (
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+      <div className="flex shrink-0 items-center gap-2 py-1.5 pl-3.5 pr-1.5">
+        {variant === "sheet" && headerButtonProps ? (
           <button
             type="button"
             {...headerButtonProps}
-            className="block min-w-0 flex-1 cursor-pointer pl-3.5 py-1 text-left transition-colors hover:bg-state-hover/50 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+            className="flex min-h-7 cursor-pointer items-center rounded-md text-left hover:bg-state-hover focus-visible:outline-2 focus-visible:outline-ring pointer-coarse:min-h-10"
           >
-            <ProgressHeaderContent
-              display={display}
-              presentation={presentation}
-              loopIterations={loopIterations}
-              showGrabber
-              includeSrStatus={false}
-            />
+            {status}
           </button>
         ) : (
-          <header className="min-w-0 flex-1 pl-3.5 py-1.5">
-            <ProgressHeaderContent
-              display={display}
-              presentation={presentation}
-              loopIterations={loopIterations}
-              showGrabber={false}
-              includeSrStatus
-            />
-          </header>
+          status
         )}
+        {context ? (
+          <details className="group/goal min-w-0 flex-1 text-xs text-muted-foreground">
+            <summary
+              title={context}
+              aria-label={`Goal: ${context}`}
+              className="flex cursor-pointer list-none items-center gap-1.5 py-1 hover:text-foreground [&::-webkit-details-marker]:hidden"
+            >
+              <span aria-hidden>·</span>
+              <span className="min-w-0 truncate group-open/goal:whitespace-normal group-open/goal:[overflow-wrap:anywhere]">
+                {context}
+              </span>
+            </summary>
+          </details>
+        ) : (
+          <span className="flex-1" />
+        )}
+        {loopIterations != null ? (
+          <span className="shrink-0 text-2xs tabular-nums text-subtle-foreground">{`↻ ${loopIterations}`}</span>
+        ) : null}
         {onCollapse && <CloseCardButton onClose={onCollapse} />}
       </div>
-      <ProgressStrip display={display} />
       <div
         id={bodyId}
         data-omnyo-glance-scroll=""
-        className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain px-3.5 pb-3.5 pt-0.5 [--scrollbar-inset:8px]"
+        className="min-h-0 min-w-0 flex-1 space-y-2.5 overflow-y-auto overscroll-contain px-3.5 pb-3 empty:hidden [--scrollbar-inset:8px]"
       >
         {variant === "sheet" || !stale ? null : <StaleStatus stale />}
-        {distinctGoal === null ? null : (
-          <section className="space-y-0.5">
-            <SectionLabel label="Goal" />
-            <p className="text-xs leading-snug text-muted-foreground [overflow-wrap:anywhere]">
-              {distinctGoal}
-            </p>
-          </section>
-        )}
-        <section className="space-y-0.5">
-          <SectionLabel
-            label={complete ? "Result" : "Now"}
-            changed={changed.has("headline") || (singleLink && changed.has("deliverables"))}
-          />
+        {headline && !reportedFailure ? (
           <p
-            key={presentation.headline}
+            key={headline}
             aria-live="polite"
-            className="text-sm font-medium leading-snug text-foreground text-pretty [overflow-wrap:anywhere] motion-safe:animate-[glance-text-in_var(--motion-duration-base)_var(--motion-ease-out)] motion-reduce:animate-none"
+            className="text-sm font-medium leading-snug text-pretty [overflow-wrap:anywhere]"
           >
-            {presentation.headline}
+            {headline} <Changed when={changed.has("headline")} />
           </p>
-          {singleLink ? (
-            <CardDeliverables
-              compact
-              deliverables={deliverables}
-              changed={changed.has("deliverables")}
-            />
-          ) : null}
-        </section>
-        <GlanceNextSection
-          threadId={threadId}
-          variant={variant}
-          display={display}
-          presentation={presentation}
-          work={work}
-          readiness={readiness}
-          archive={archive}
-          showArchiveAction={showArchiveAction}
-          onCollapse={onCollapse}
-        />
-        {presentation.lastReported === null || display.kind === "waiting" ? null : (
-          <section
-            aria-label="Last reported"
-            className="space-y-0.5 rounded-lg bg-surface-recessed px-2.5 py-2 text-xs text-muted-foreground"
-          >
-            <h3 className="text-2xs font-medium uppercase tracking-wide text-subtle-foreground">
-              Last reported
-            </h3>
-            <p className="break-words text-foreground">{presentation.lastReported.headline}</p>
-            {presentation.lastReported.next === null ? null : (
-              <p className="break-words">{presentation.lastReported.next}</p>
-            )}
-          </section>
-        )}
-        {hasLowerSections ? (
-          <div className="space-y-3 border-t border-border-hairline pt-3">
-            <CardFacts facts={facts} changed={changed.has("facts")} />
-            {singleLink ? null : (
-              <CardDeliverables deliverables={deliverables} changed={changed.has("deliverables")} />
-            )}
-            <CardEvidence proof={proof} proofs={proofs} changed={changed.has("proof")} />
-          </div>
         ) : null}
+        {blocker && blocker !== headline && banner?.primary.label !== "blocked" ? (
+          <p className="text-xs leading-snug text-destructive-text [overflow-wrap:anywhere]">
+            {blocker}
+          </p>
+        ) : null}
+        {banner ? <StatusBanner threadId={threadId} work={banner} /> : null}
+        {completed ? null : next}
+        {previous ? (
+          <section aria-label="Last reported">
+            <details>
+              <DisclosureLabel>Last reported</DisclosureLabel>
+              <div className="space-y-2.5 text-xs text-muted-foreground [overflow-wrap:anywhere]">
+                <p>{previous.headline}</p>
+                {kind !== "waiting" && previous.next && previous.next !== previous.headline ? (
+                  <p>{previous.next}</p>
+                ) : null}
+                {resources}
+              </div>
+            </details>
+          </section>
+        ) : (
+          resources
+        )}
+        {completed ? next : null}
         {extraFooter}
         <CardAlert error={error} seenError={seenError} refresh={refresh} className="" />
       </div>
@@ -978,8 +875,8 @@ function GlanceStatusBar({
         className="flex h-full min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-md text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
         onClick={onExpand}
       >
-        <span className="flex w-[26px] shrink-0 items-center justify-center">
-          <GlanceStatusMark kind={display.kind} step={display.step} complete={display.complete} />
+        <span className="flex w-4 shrink-0 items-center justify-center">
+          <GlanceStatusMark kind={display.kind} />
         </span>
         <span
           key={display.line}
@@ -1049,20 +946,9 @@ export function GlanceCard({ threadId, showArchiveAction = true }: GlanceCardPro
     (card.kind === "work" && card.ready && showArchiveAction);
 
   const display =
-    presentation === null
-      ? null
-      : resolveGlanceDisplay({
-          status: presentation.status,
-          phase: view?.card.phase ?? null,
-          headline: presentation.headline,
-          sidebarSummary: view?.card.sidebarSummary ?? null,
-          goal: view?.card.goal ?? null,
-          blocker: presentation.blocker,
-          next: presentation.next,
-          workReason: work?.primary.reason.text ?? null,
-          threadTitle: thread?.displayTitle ?? null,
-          readyToArchive,
-        });
+    card.kind === "card" || card.kind === "work"
+      ? resolveGlanceDisplay(card, readyToArchive)
+      : null;
 
   const attention = presentation !== null && isAttention(presentation.status);
 
@@ -1194,7 +1080,12 @@ export function GlanceCard({ threadId, showArchiveAction = true }: GlanceCardPro
   if (display === null || presentation === null) return null;
 
   const complete = archive !== null;
-  const freshness = card.kind === "card" ? card.freshness : display.line;
+
+  const description = describeStatus(
+    display.statusWord,
+    display.line,
+    card.kind === "card" ? card.freshness : undefined,
+  );
 
   const copyItems: ResourceOverflowMenuItem[] = [
     {
@@ -1261,7 +1152,7 @@ export function GlanceCard({ threadId, showArchiveAction = true }: GlanceCardPro
           <span className="sr-only">{loading ? "Checking…" : "Update unavailable"}</span>
         ) : null}
         <span id={statusDescId} className="sr-only">
-          {`${display.statusWord}. ${display.line}. ${freshness}`}
+          {description}
         </span>
         <div className="relative h-8 pointer-coarse:h-9">
           {open ? (
@@ -1271,7 +1162,7 @@ export function GlanceCard({ threadId, showArchiveAction = true }: GlanceCardPro
                 variant="sheet"
                 display={display}
                 presentation={presentation}
-                goal={view?.card.goal ?? thread?.displayTitle ?? null}
+                goal={view?.card.goal ?? (display.headline ? thread?.displayTitle : null) ?? null}
                 work={work}
                 readiness={readiness}
                 archive={archive}

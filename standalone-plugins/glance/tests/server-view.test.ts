@@ -74,12 +74,29 @@ describe("the Glance chip renders the server view", () => {
     ).toBe("working");
   });
 
-  it("uses the shared server reason with the reported next step", () => {
+  it("keeps the previous next step with its result when the server reports new work", () => {
     expect(cardPresentation(reported, undefined, null, view({ state: "working" }))).toEqual({
       status: "working",
       headline: "Result verified",
       blocker: null,
-      next: "The agent checks the device",
+      next: null,
+      lastReported: { headline: reported.headline, next: reported.next },
+    });
+  });
+
+  it("keeps the reported next step when the server still shows the same work", () => {
+    const current = { ...reported, status: "working" as const };
+
+    const active = view({
+      state: "working",
+      reason: { kind: "recap", text: "The agent is working.", threadId: "lead" },
+    });
+
+    expect(cardPresentation(current, undefined, null, active)).toEqual({
+      status: "working",
+      headline: current.headline,
+      blocker: null,
+      next: current.next,
       lastReported: null,
     });
   });

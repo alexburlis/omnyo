@@ -43,6 +43,12 @@ const currentHeadlines: Record<PresentationStatus, string> = {
   failed: "The chat has a failed operation",
 };
 
+export function isStatusOnly(status: PresentationStatus, text: string | null): boolean {
+  if (status === "working" && text === "The agent is working.") return true;
+
+  return status !== "needs-you" && status !== "unknown" && text === currentHeadlines[status];
+}
+
 function updatedStatus(source: PresentationSource, status: PresentationStatus): CardPresentation {
   return {
     status,
@@ -168,14 +174,30 @@ export function cardPresentation(
       view.state === "finished" &&
       view.reason.kind === "recap";
 
+    const status = inboxStatus(view, work);
+
+    const previous =
+      status !== source.status && !(status === "finished" && source.status === "done");
+
+    const keepWorkingUpdate =
+      status === "working" &&
+      source.status === "working" &&
+      !source.stale &&
+      isStatusOnly(status, cleanedViewReason);
+
     return {
-      status: inboxStatus(view, work),
-      headline: preserveReportedDoneHeadline
-        ? (cleanedSourceHeadline ?? cleanedViewReason ?? source.headline)
-        : (cleanedViewReason ?? cleanedSourceHeadline ?? source.headline),
-      blocker: null,
-      next: source.next ?? null,
-      lastReported: null,
+      status,
+      headline:
+        preserveReportedDoneHeadline || keepWorkingUpdate
+          ? (cleanedSourceHeadline ?? cleanedViewReason ?? source.headline)
+          : (cleanedViewReason ?? cleanedSourceHeadline ?? source.headline),
+      blocker: status === "blocked" ? (source.blocker ?? null) : null,
+      next: previous
+        ? work && workStatus(source, work) === status
+          ? formatNextActors(status, work)
+          : null
+        : (source.next ?? null),
+      lastReported: previous ? { headline: source.headline, next: source.next ?? null } : null,
     };
   }
 
