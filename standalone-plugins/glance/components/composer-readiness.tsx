@@ -25,11 +25,10 @@ function ReadinessBadge({ threadId, compact }: { threadId: string; compact: bool
 
   return (
     <>
-      <StatusBanner threadId={threadId} work={work} surface="composer" className="mb-2 w-full" />
+      <StatusBanner threadId={threadId} work={work} surface="composer" />
       {showArchive ? (
         <ArchiveRow
           thread={thread}
-          className="mb-2 w-full"
           summary={work?.assessment.recap ?? serverView?.recap ?? undefined}
           reason={work?.primary.label === "ready-to-archive" ? work.primary.reason.text : undefined}
         />

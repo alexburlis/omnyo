@@ -47,12 +47,10 @@ type VisibleCard = Exclude<ChatCard, { kind: "hidden" }>;
 
 export function ArchiveRow({
   thread,
-  className = "mt-3",
   summary,
   reason,
 }: {
   thread: PluginSidebarThread;
-  className?: string;
   summary?: string;
   reason?: string;
 }) {
@@ -63,7 +61,7 @@ export function ArchiveRow({
     <div
       role="group"
       aria-label={readyLabel}
-      className={`flex flex-wrap items-center gap-x-2 gap-y-1 rounded-xl bg-surface-recessed px-2 py-1 text-xs ${className}`}
+      className="flex min-h-9 min-w-0 flex-wrap items-center gap-x-2 gap-y-1 py-1 pl-4 pr-2 text-xs"
     >
       {hasOverview ? (
         <span

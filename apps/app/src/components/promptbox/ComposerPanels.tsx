@@ -18,7 +18,6 @@ import { atomWithStorage } from "jotai/utils";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { createJsonLocalStorage } from "@/lib/browser-storage";
 import { ComposerControl, useComposerToolbar } from "./ComposerToolbar";
-import { GlassButton } from "@/components/sidebar/glassy/glass-button";
 
 const preference = atomWithStorage<string | null>(
   "omnyo.composer.openPanel",
@@ -196,7 +195,8 @@ export function ComposerPanel({
   ) : null;
 
   const disclosure = (
-    <GlassButton
+    <button
+      type="button"
       ref={button}
       aria-label={label ?? title}
       aria-expanded={open}
@@ -213,22 +213,16 @@ export function ComposerPanel({
         className="ml-auto size-3.5 shrink-0 text-muted-foreground"
         aria-hidden
       />
-    </GlassButton>
+    </button>
   );
 
-  const content = temporary ? (
-    open ? (
-      <div data-panel-temporary="">
+  const content =
+    temporary && !open ? null : (
+      <>
         {region}
         {disclosure}
-      </div>
-    ) : null
-  ) : (
-    <>
-      {region}
-      {disclosure}
-    </>
-  );
+      </>
+    );
 
   return (
     <>

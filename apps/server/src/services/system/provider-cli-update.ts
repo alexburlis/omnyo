@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { redactCredentialText } from "@omnyo/domain";
 import { setProviderCliStartupFailure } from "./provider-cli-startup-state.js";
 import { setTimeout as sleep } from "node:timers/promises";
 import { getSessionById } from "@omnyo/db";
@@ -471,6 +472,12 @@ function launch(deps: AppDeps, job: UpdateJob): void {
             error instanceof ApiError
               ? error.body.code
               : "provider_cli_update_failed",
+          message: redactCredentialText(
+            error instanceof Error ? error.message : String(error),
+          )
+            .split(/\r?\n/u, 1)[0]
+            ?.trim()
+            .slice(0, 300),
         },
         "Provider CLI update failed",
       );

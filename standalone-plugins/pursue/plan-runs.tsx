@@ -132,7 +132,7 @@ function RunRow({ run, open }: { run: Run; open: (threadId: string) => void }) {
   );
 
   const rowClass =
-    "group flex w-full min-w-0 items-center gap-2 px-2.5 py-1.5 text-left text-xs leading-5";
+    "group flex w-full min-w-0 items-center gap-2 px-4 py-1.5 text-left text-xs leading-5";
 
   return threadId === null ? (
     <div role="listitem" className={rowClass} title={run.message ?? undefined}>
@@ -144,7 +144,7 @@ function RunRow({ run, open }: { run: Run; open: (threadId: string) => void }) {
       role="listitem"
       className={cn(
         rowClass,
-        "cursor-pointer hover:bg-state-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+        "cursor-pointer hover:bg-state-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
       )}
       title={run.message ?? `Open the chat executing ${run.title}`}
       aria-label={`${label}: ${run.title}. Open run`}
@@ -165,7 +165,7 @@ function PlanRunList({ sourceThreadId }: { sourceThreadId: string }) {
     <section
       aria-label="Plan runs"
       role="list"
-      className="mb-1.5 flex w-full min-w-0 flex-col divide-y divide-border-seam overflow-hidden rounded-xl border border-border bg-card shadow-card"
+      className="flex w-full min-w-0 flex-col divide-y divide-border-seam"
     >
       {runs.map((run) => (
         <RunRow

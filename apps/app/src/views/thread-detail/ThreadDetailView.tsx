@@ -3901,7 +3901,7 @@ function ThreadDetailViewContent(
                         }) ??
                         (hasThreadCompanions || goal != null
                           ? renderSecondaryPanelAsDrawer
-                            ? 47
+                            ? 43
                             : 36
                           : 0))
                       : 0
@@ -3993,14 +3993,26 @@ function MountedFooterHeightRecorder({
           '[data-app-composer-role="primary"]',
         );
 
-        if (!role) return;
+        if (!role || role.querySelector("[data-composer-prompt-placeholder]")) {
+          return;
+        }
 
         const panels = role.querySelector<HTMLElement>(
-          ":scope > [data-composer-panels]",
+          "[data-composer-panels]",
         );
+
+        const anchor = role.querySelector<HTMLElement>(
+          "[data-follow-up-composer-anchor]",
+        );
+
+        const band =
+          anchor?.querySelector<HTMLElement>("[data-composer-banner-band]") ??
+          null;
 
         observe(observer, role);
         observe(observer, panels);
+        observe(observer, anchor);
+        observe(observer, band);
 
         const roleHeight = role.getBoundingClientRect().height;
         const panelsHeight = panels?.getBoundingClientRect().height ?? 0;
@@ -4014,21 +4026,27 @@ function MountedFooterHeightRecorder({
         if (bodyHeight <= 0) return;
         rememberComposerBoxHeight(threadId, bucket, bodyHeight);
 
-        const anchor = role.querySelector<HTMLElement>(
-          "[data-follow-up-composer-anchor]",
-        );
-
         const anchorHeight = anchor?.getBoundingClientRect().height ?? 0;
-        const editor = anchor?.querySelector<HTMLElement>(".ProseMirror");
 
-        const hasBanner =
-          (anchor?.querySelector("[data-composer-banner-band]")
-            ?.childElementCount ?? 0) > 0;
+        const panelsInAnchor =
+          panels !== null && anchor !== null && anchor.contains(panels);
+
+        const anchorBodyHeight = panelsInAnchor
+          ? anchorHeight - panelsHeight
+          : anchorHeight;
+
+        const bandHeight = band?.getBoundingClientRect().height ?? 0;
+
+        const hasExtraBanner =
+          Math.abs(bandHeight - (panelsInAnchor ? panelsHeight : 0)) >= 1;
+
+        const editor = anchor?.querySelector<HTMLElement>(".ProseMirror");
 
         if (
           anchor !== null &&
-          Math.abs(bodyHeight - anchorHeight) < 1 &&
-          !hasBanner &&
+          anchor.hasAttribute("data-composer-prompt-visible") &&
+          Math.abs(bodyHeight - anchorBodyHeight) < 1 &&
+          !hasExtraBanner &&
           (editor === null ||
             editor === undefined ||
             (editor.textContent ?? "").trim().length === 0)

@@ -11,6 +11,7 @@ export const loadingComposer = (
   <div
     data-app-composer-role="primary"
     data-has-prompt="true"
+    data-has-dock-surface="true"
     className="flex flex-col gap-(--composer-gap) [--composer-gap:0.5rem] md:gap-0"
   >
     <div
@@ -63,6 +64,7 @@ export function ThreadComposerPlaceholder({
     <div
       data-app-composer-role="primary"
       data-has-prompt="true"
+      data-has-dock-surface="true"
       className="flex flex-col gap-(--composer-gap) [--composer-gap:0.5rem] md:gap-0"
     >
       {includePanelsSlot ? <ComposerPanelSlot /> : null}
