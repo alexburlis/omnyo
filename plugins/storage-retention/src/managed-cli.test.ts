@@ -23,6 +23,7 @@ function fixture() {
 
   const service: ManagedService = {
     state: async () => state,
+    hasKeeperInDirectory: async () => false,
     request: async (input) => {
       requests.push(input);
 

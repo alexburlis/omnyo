@@ -64,7 +64,7 @@ const openDisposableSchema = z
 
 const LIMIT = 100;
 
-const RECONCILE_MS = 20_000;
+const RECONCILE_MS = 30_000;
 
 const START_WINDOW_MS = RECONCILE_MS - 5_000;
 
@@ -1054,6 +1054,17 @@ export function createManagedService(
       .catch((error: unknown) => {
         throw new OwnerDecisionFailure("owner-ended", error);
       });
+
+    if (
+      granted.hold !== null &&
+      granted.grant === null &&
+      granted.revision === intent.revision + 1
+    ) {
+      await consumeOwnerEnd(granted, intent.token);
+      await api.storage.kv.delete(OWNER_END_INTENT_KEY + granted.id);
+
+      return granted;
+    }
 
     if (!ownerEndApplied(granted, intent))
       throw new Error("The host did not confirm the exact owner-end decision.");
@@ -2187,7 +2198,7 @@ export function createManagedService(
         state.failures.push({
           hostId: initial.hostId,
           message:
-            "Managed reconciliation reached its 20-second bound (reconciliation-deadline). Remaining allocations stay held for a later pass.",
+            "Managed reconciliation reached its 30-second bound (reconciliation-deadline). Remaining allocations stay held for a later pass.",
         });
         break;
       }
@@ -2485,6 +2496,33 @@ export function createManagedService(
     });
   }
 
+  async function hasKeeperInDirectory(
+    hostId: string,
+    directory: string,
+  ): Promise<boolean> {
+    const normalized = directory.replace(/[\\/]+$/u, "");
+    const state = await collect(disposal.signal, false);
+
+    if (state.failures.some((failure) => failure.hostId === hostId))
+      return true;
+
+    return state.allocations.some((item) => {
+      if (item.hostId !== hostId || item.phase === "removed") return false;
+
+      const keeperPaths = [
+        ...(item.closeout?.retainedOutputs.map((output) => output.path) ?? []),
+        ...(item.storage?.expectedOutputs ?? []),
+      ];
+
+      return keeperPaths.some(
+        (keeper) =>
+          keeper === normalized ||
+          keeper.startsWith(normalized + "/") ||
+          keeper.startsWith(normalized + "\\"),
+      );
+    });
+  }
+
   return {
     state: () => {
       pendingState ??= serial(() => collect()).finally(() => {
@@ -2493,6 +2531,7 @@ export function createManagedService(
 
       return pendingState;
     },
+    hasKeeperInDirectory,
     request,
     owner,
     lifecycle,

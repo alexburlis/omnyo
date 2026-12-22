@@ -32,12 +32,45 @@ if (
   );
 }
 
-const { tempDir } = await createPluginProcessTempAllocation({
+const tempAllocation = await createPluginProcessTempAllocation({
   pluginId,
   prefix: "omnyo-provider-bridge",
   origin: "provider-bridge",
   owner: "self",
 });
+
+const { tempDir } = tempAllocation;
+
+let tempClosePromise: Promise<void> | null = null;
+
+function closeTemp(): Promise<void> {
+  if (tempClosePromise !== null) return tempClosePromise;
+
+  tempClosePromise = (async () => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+
+    try {
+      await Promise.race([
+        tempAllocation.close(),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(
+            () => reject(new Error("Process temporary closeout timed out")),
+            3_000,
+          );
+          timer.unref?.();
+        }),
+      ]);
+    } catch (error) {
+      process.stderr.write(
+        `Process temporary closeout held: ${error instanceof Error ? error.message : "unknown failure"}\n`,
+      );
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
+    }
+  })();
+
+  return tempClosePromise;
+}
 
 const recorder = getBridgeRecorder();
 
@@ -74,6 +107,7 @@ try {
   );
 
   if (parsed.entry === null) {
+    await closeTemp();
     fail(
       `plugin "${pluginId}" cannot run as a provider bridge: its host artifact ${parsed.problem} (${bridgeModulePath})`,
     );
@@ -81,12 +115,13 @@ try {
 
   entry = parsed.entry;
 } catch (error) {
+  await closeTemp();
   fail(
     `plugin "${pluginId}" failed to load its provider bridge: ${error instanceof Error ? error.message : String(error)}`,
   );
 }
 
-entry.start?.({ pluginId, dataDir, tempDir });
+entry.start?.({ pluginId, dataDir, tempDir, closeTemp });
 
 if (entry.onSigterm) {
   process.once("SIGTERM", entry.onSigterm);

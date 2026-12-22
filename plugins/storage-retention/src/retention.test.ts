@@ -5,6 +5,7 @@ import {
   makeHostResponse,
 } from "@omnyo/plugin-sdk/testing";
 import { selectCandidates, type RetentionThread } from "./policy.js";
+import { createService } from "./service.js";
 import plugin from "./server.js";
 import { experimental_createHostEntryHarness } from "@omnyo/plugin-sdk/testing/host";
 import hostEntry from "./host.js";
@@ -579,6 +580,48 @@ describe("retention plugin", () => {
       expect(await host.harness.callRpc("state", null)).toMatchObject({
         lastRun: { deletedCount: 1, archivedCount: 0, failedCount: 0 },
       });
+    } finally {
+      await host.harness.dispose();
+    }
+  });
+
+  it("persists 409/502 uninspectable cooldowns across plugin restarts", async () => {
+    let storageCalls = 0;
+
+    const host = retentionHost({
+      pluginId: "storage-retention",
+      sdk: {
+        threads: {
+          list: async () => [
+            makeThreadResponse({
+              id: "thr_gone",
+              archivedAt: 1,
+              updatedAt: 10,
+            }),
+          ],
+          storageLocation: async () => {
+            storageCalls++;
+            throw new Error("HTTP 409: Thread environment is unavailable");
+          },
+          delete: async () => ({ ok: true }),
+        },
+      },
+    });
+
+    try {
+      const first = createService(host.api);
+      await first.configure({
+        archiveAfterDays: null,
+        deleteAfterDays: 30,
+        deleteStorageOnArchive: false,
+        deleteDevDataOnCheckoutRemoval: false,
+      });
+      await first.sweep();
+      expect(storageCalls).toBe(1);
+
+      const restarted = createService(host.api);
+      await restarted.sweep();
+      expect(storageCalls).toBe(1);
     } finally {
       await host.harness.dispose();
     }
