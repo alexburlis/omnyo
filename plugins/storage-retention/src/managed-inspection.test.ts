@@ -124,4 +124,72 @@ describe("managed process and bounded filesystem inspection", () => {
       await fixture.cleanup();
     }
   });
+  it("inspects large builds completely and detects changes beyond the old limit", async () => {
+    const fixture = await managedFixture();
+
+    try {
+      const allocation = await fixture.allocate();
+      const last = path.join(allocation.path, "z-last");
+
+      for (let start = 0; start < 20_000; start += 100) {
+        await Promise.all(
+          Array.from({ length: 100 }, (_, i) =>
+            fs.writeFile(path.join(allocation.path, String(start + i)), ""),
+          ),
+        );
+      }
+
+      await fs.writeFile(last, "end");
+      const first = await fixture.host.managedInspect({ id: allocation.id });
+      expect(first.snapshot?.entryCount).toBe(20_002);
+      expect(first.snapshot?.logicalBytes).toBe(3);
+      await fs.writeFile(last, "changed");
+      const next = await fixture.host.managedInspect({ id: allocation.id });
+      expect(next.snapshot?.digest).not.toBe(first.snapshot?.digest);
+      expect(next.snapshot?.logicalBytes).toBe(7);
+      await fs.mkdir(path.join(allocation.path, "zz", ".git"), {
+        recursive: true,
+      });
+      const held = await fixture.host.managedInspect({ id: allocation.id });
+      expect(held.hold?.code).toBe("repository");
+      expect(held.snapshot).toEqual(next.snapshot);
+    } finally {
+      await fixture.cleanup();
+    }
+  }, 60_000);
+  it("distinguishes empty uv cache sentinels from repository markers", async () => {
+    const fixture = await managedFixture();
+
+    try {
+      const allocation = await fixture.allocate();
+      const cache = path.join(allocation.path, "uv", "sdists-v10");
+      const marker = path.join(cache, ".git");
+      await fs.mkdir(cache, { recursive: true });
+      await fs.writeFile(marker, "");
+      const inspect = () => fixture.host.managedInspect({ id: allocation.id });
+      expect((await inspect()).snapshot?.entryCount).toBe(4);
+      await fs.writeFile(marker, "gitdir: ../repo");
+      expect((await inspect()).hold?.code).toBe("repository");
+      await fs.unlink(marker);
+      await fs.mkdir(marker);
+      expect((await inspect()).hold?.code).toBe("repository");
+      await fs.rmdir(marker);
+      const empty = path.join(cache, "empty");
+      await fs.writeFile(empty, "");
+      await fs.link(empty, marker);
+      expect((await inspect()).hold?.code).toBe("repository");
+      await fs.unlink(marker);
+
+      if (process.platform !== "win32") {
+        await fs.symlink(empty, marker);
+        expect((await inspect()).hold?.code).toBe("repository");
+        await fs.unlink(marker);
+      }
+
+      await fs.writeFile(path.join(allocation.path, ".git"), "");
+      expect((await inspect()).hold?.code).toBe("repository");
+    } finally {
+      await fixture.cleanup();
+    }
+  });
 });

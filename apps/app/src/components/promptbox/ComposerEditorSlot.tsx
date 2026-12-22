@@ -145,12 +145,12 @@ export function ComposerEditorSlot({
   scrollContainerRef,
   inputLocked,
   isCompactLayout,
-  isEmpty,
   minHeight,
   layout,
   resolveMentionLink,
   leadingInset,
   suggestion,
+  suggestionTitle,
   animateSuggestion,
   onPointerDown,
 }: {
@@ -158,21 +158,17 @@ export function ComposerEditorSlot({
   scrollContainerRef: RefObject<HTMLDivElement | null>;
   inputLocked: boolean;
   isCompactLayout: boolean;
-  isEmpty: boolean;
   minHeight: number;
   layout: ComposerEditorLayout;
   resolveMentionLink: PromptMentionLinkResolver | undefined;
   leadingInset: boolean;
   suggestion: ReactNode;
+  suggestionTitle?: string;
   animateSuggestion: boolean;
   onPointerDown: (event: PointerEvent<HTMLDivElement>) => void;
 }) {
   const style: CSSProperties = {
-    minHeight: isCompactLayout
-      ? "48px"
-      : isEmpty
-        ? "var(--composer-empty-min-height)"
-        : `${minHeight}px`,
+    minHeight: isCompactLayout ? "48px" : `${minHeight}px`,
     height: isCompactLayout ? "48px" : undefined,
     maxHeight: isCompactLayout
       ? "48px"
@@ -183,10 +179,11 @@ export function ComposerEditorSlot({
     <div
       ref={scrollContainerRef}
       data-promptbox-editor-scroll=""
+      title={suggestionTitle}
       aria-busy={inputLocked || undefined}
       onPointerDown={onPointerDown}
       className={cn(
-        "grid w-full overflow-y-auto bg-transparent px-4 py-2 outline-none [--composer-empty-min-height:40px]",
+        "relative grid w-full overflow-y-auto bg-transparent px-4 py-2 outline-none",
         leadingInset && "pl-2.5",
         COARSE_POINTER_TEXT_BASE_CLASS,
         "md:text-base",
@@ -199,7 +196,8 @@ export function ComposerEditorSlot({
         <div
           data-promptbox-suggestion=""
           className={cn(
-            "pointer-events-none min-w-0 leading-[1.7] [grid-area:1/1]",
+            "pointer-events-none absolute inset-x-4 inset-y-0 flex min-w-0 items-center leading-[1.7]",
+            leadingInset && "left-2.5",
             animateSuggestion &&
               "animate-in fade-in-0 duration-(--motion-duration-fast)",
           )}

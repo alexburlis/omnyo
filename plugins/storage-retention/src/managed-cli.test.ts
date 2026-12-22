@@ -328,3 +328,69 @@ it("pages large managed inventories without hiding failures", async () => {
     await host.harness.dispose();
   }
 });
+
+it("pages oversized UTF-8 inventories without losing any rows or repeating a policy request", async () => {
+  const { host, state, requests } = fixture();
+
+  try {
+    state.failures = [{ hostId: "host_other", message: "offline" }];
+    state.preview = {
+      digest: "a".repeat(64),
+      affectedCount: 698,
+      eligibleCount: 0,
+      quarantinedCount: 0,
+    };
+    state.allocations = Array.from({ length: 698 }, (_, i) => ({
+      id: String(i),
+      purpose: "é".repeat(900),
+    })) as ManagedState["allocations"];
+    const expected = [...state.allocations];
+    expect(Buffer.byteLength(JSON.stringify(state))).toBeGreaterThan(
+      PLUGIN_CLI_OUTPUT_MAX_BYTES,
+    );
+
+    const read = async (args: string[]) => {
+      const { exitCode, stdout } = await host.harness.runCli(args);
+      expect(exitCode).toBe(0);
+      expect(Buffer.byteLength(stdout)).toBeLessThanOrEqual(
+        PLUGIN_CLI_OUTPUT_MAX_BYTES,
+      );
+      const result = JSON.parse(stdout);
+      expect(result.policy).toEqual(state.policy);
+      expect(result.preview).toEqual(state.preview);
+      expect(result.failures).toEqual(state.failures);
+      expect(result.total).toBe(expected.length);
+
+      return result;
+    };
+
+    const first = await read(["managed-policy", "--automatic-expiry", "true"]);
+    expect(first.nextOffset).toBe(50);
+    const rows = [...first.allocations];
+    let offset = first.nextOffset;
+    state.preview = null;
+
+    while (offset !== null) {
+      const next = await read([
+        "managed",
+        "list",
+        "--limit",
+        "50",
+        "--offset",
+        String(offset),
+      ]);
+
+      expect(next.allocations.length).toBeGreaterThan(0);
+      rows.push(...next.allocations);
+      expect(rows.length).toBeLessThanOrEqual(expected.length);
+      offset = next.nextOffset;
+    }
+
+    expect(rows).toEqual(expected);
+
+    for (const request of requests.slice(1))
+      expect(request).toEqual({ action: "list" });
+  } finally {
+    await host.harness.dispose();
+  }
+});

@@ -34,6 +34,7 @@ import { measureServerOverlay } from "./overlay-dev-servers.jsx";
 
 export async function DevServerChips() {
   return [
+    await measureServerOverlay(ProjectHeader, { compact: false, count: 2 }),
     await measureServerOverlay(ProjectHeader, { compact: false, count: 3 }),
     await measureServerOverlay(ProjectHeader, { compact: false, count: 1 }),
   ];

@@ -1,4 +1,5 @@
-export const WINDOWS_DIRECTORY_PROCESS_SCRIPT = String.raw`
+export function windowsDirectoryProcessScript(allowFile: boolean) {
+  return String.raw`
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 Set-StrictMode -Version Latest
@@ -46,7 +47,7 @@ public static class OmnyoDirectoryInspection {
       return info;
     }
   }
-  public static string Inspect(string directory) {
+  public static string Inspect(string directory, bool allowFile) {
     var timer = Stopwatch.StartNew();
     var entries = new List<Entry>();
     var files = new List<string>();
@@ -69,7 +70,7 @@ public static class OmnyoDirectoryInspection {
           }
         } else files.Add(path);
       }
-      if ((entries[0].Identity.Attributes & 0x10) == 0) return "unknown";
+      if (!allowFile && (entries[0].Identity.Attributes & 0x10) == 0) return "unknown";
       if (files.Count > 0) {
         if (RmStartSession(out session, 0, new StringBuilder(33)) != 0) return "unknown";
         started = true;
@@ -106,5 +107,6 @@ public static class OmnyoDirectoryInspection {
   }
 }
 '@
-[Console]::Out.WriteLine([OmnyoDirectoryInspection]::Inspect([Console]::In.ReadToEnd()))
+[Console]::Out.WriteLine([OmnyoDirectoryInspection]::Inspect([Console]::In.ReadToEnd(), ${allowFile ? "$true" : "$false"}))
 `;
+}

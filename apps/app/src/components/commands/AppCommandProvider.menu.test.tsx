@@ -191,6 +191,34 @@ it("keeps the illustrated choices, View command and other windows in sync", asyn
   }
 });
 
+it("ignores saved folding choices when identifying a customized preset", () => {
+  localStorage.setItem(
+    "omnyo.interfaceOptions",
+    JSON.stringify({
+      composer: false,
+      idleTerminal: false,
+      idleDetails: false,
+    }),
+  );
+
+  try {
+    render(
+      <Provider>
+        <InterfaceDetailSetting />
+      </Provider>,
+    );
+    expect(screen.getByText("Interface preset")).toBeTruthy();
+    expect(screen.queryByText(/Customized/)).toBeNull();
+    expect(
+      screen.getByLabelText<HTMLInputElement>(
+        "Show context usage below the warning threshold",
+      ).checked,
+    ).toBe(true);
+  } finally {
+    localStorage.removeItem("omnyo.interfaceOptions");
+  }
+});
+
 it("changes each detail independently and asks before restoring Detailed", () => {
   render(
     <Provider>
@@ -206,7 +234,9 @@ it("changes each detail independently and asks before restoring Detailed", () =>
   try {
     fireEvent.click(screen.getByText("Customize interface"));
     const choices = screen.getAllByRole<HTMLInputElement>("checkbox");
-    expect(choices.length).toBe(24);
+    expect(choices).toHaveLength(21);
+    expect(screen.queryByLabelText("Keep the composer expanded")).toBeNull();
+    expect(screen.queryByLabelText(/in the collapsed composer/)).toBeNull();
 
     for (const choice of choices) {
       fireEvent.click(choice);

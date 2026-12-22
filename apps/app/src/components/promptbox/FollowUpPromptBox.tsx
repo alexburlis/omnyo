@@ -1,5 +1,4 @@
 import { useInterfaceOption } from "@/lib/interface-detail";
-import { useComposerSuggestion } from "@/lib/composer-suggestions";
 import {
   calculateContextWindowUsagePercent,
   CONTEXT_WARNING_PERCENT,
@@ -17,7 +16,6 @@ import type { FollowUpSubmitMode, PromptDraftState } from "@omnyo/client-core";
 import {
   memo,
   useCallback,
-  useEffect,
   useId,
   useLayoutEffect,
   useMemo,
@@ -25,16 +23,14 @@ import {
   useState,
   type ComponentProps,
   type FocusEvent as ReactFocusEvent,
-  type PointerEvent as ReactPointerEvent,
   type ReactNode,
-  type RefObject,
 } from "react";
 import type {
   PromptTextMention,
   ThreadRuntimeDisplayStatus,
   ThreadTimelineActivePromptMode,
 } from "@omnyo/domain";
-import type { ComposerView, PluginComposerScope } from "@omnyo/plugin-sdk";
+import type { PluginComposerScope } from "@omnyo/plugin-sdk";
 import type { ComposerTextEffectSource } from "@/lib/composer-text-effects";
 import { modifierSubmitShortcutLabel } from "./modifier-submit-shortcut";
 import {
@@ -160,15 +156,6 @@ function PromptBoxWithScrollAnchor({
     />
   );
 }
-
-const FOLLOW_UP_PROMPT_BOX_DEFAULT_MIN_HEIGHT = 40;
-
-const FOLLOW_UP_PROMPT_BOX_PHONE_MIN_HEIGHT = 44;
-
-const COMPOSER_CONTROL_SELECTOR = "button, [role='button'], [aria-haspopup]";
-
-const COMPOSER_OVERLAY_SELECTOR =
-  "[data-omnyo-portaled-overlay], [role='dialog'], [role='menu'], [role='listbox'], [data-radix-popper-content-wrapper]";
 
 export type { FollowUpSubmitMode } from "@omnyo/client-core";
 
@@ -417,12 +404,9 @@ function FollowUpPromptBoxWithComposer({
     setReturnedFromTerminal(!isTerminalShown);
   }
 
-  const [composerLayout, setComposerLayout] =
-    useState<ComposerView["layout"]>("expanded");
-
   const composerView = usePluginComposerViewModel({
     scope: composerScope ?? DEFAULT_COMPOSER_SCOPE,
-    layout: composerLayout,
+    layout: "expanded",
     text: composer.message,
     attachmentCount,
     isRunning: canStopRuntime || isStopping,
@@ -453,88 +437,19 @@ function FollowUpPromptBoxWithComposer({
   const isCompactViewport = useIsCompactViewport();
   const isPointerCoarse = usePointerCoarse();
   const composerInteractionRef = useRef<HTMLDivElement>(null);
-  const composerSectionRef = useRef<HTMLDivElement>(null);
-  const pressesControlRef = useRef(false);
-  const sectionPressCleanupRef = useRef<(() => void) | null>(null);
 
-  const foldComposer = !useInterfaceOption("composer");
   const showWorkingTime = useInterfaceOption("workingTime");
-  const foldsWhenIdle = isCompactViewport || foldComposer;
   const focusOnOpen = useInterfaceOption("autoFocus");
   const showContextUsage = useInterfaceOption("contextUsage");
-  const showMachineName = useInterfaceOption("machineName");
-  const idleTerminal = useInterfaceOption("idleTerminal");
   const [autoFocus] = useState(focusOnOpen || isCompactViewport);
-  const [composerActive, setComposerActive] = useState(false);
   const [statusTrayOpenState, setStatusTrayOpenState] = useState(false);
   const [composerStateKey, setComposerStateKey] = useState(collapseResetKey);
 
   if (composerStateKey !== collapseResetKey) {
     setComposerStateKey(collapseResetKey);
-    setComposerActive(false);
     setStatusTrayOpenState(false);
     setReturnedFromTerminal(false);
   }
-
-  useLayoutEffect(() => {
-    const active = document.activeElement;
-
-    if (!foldsWhenIdle) setComposerActive(false);
-    else if (
-      active instanceof HTMLElement &&
-      active.isContentEditable &&
-      composerInteractionRef.current?.contains(active)
-    )
-      setComposerActive(true);
-  }, [foldsWhenIdle]);
-
-  const isComposerEmpty =
-    !isShellMode && composer.message.trim() === "" && attachmentCount === 0;
-
-  const isComposerEmptyRef = useRef(isComposerEmpty);
-
-  const isFollowUpSubmittingRef = useRef(composer.isFollowUpSubmitting);
-
-  useLayoutEffect(() => {
-    isComposerEmptyRef.current = isComposerEmpty;
-    isFollowUpSubmittingRef.current = composer.isFollowUpSubmitting;
-  }, [composer.isFollowUpSubmitting, isComposerEmpty]);
-
-  const inlineSuggestion = useComposerSuggestion(
-    foldComposer &&
-      !isCompactViewport &&
-      !suppressSuggestion &&
-      voice.state === "idle"
-      ? (pluginComposerHost?.textEffectKey ?? null)
-      : null,
-  );
-
-  const isComposerCompact =
-    inlineSuggestion === null &&
-    foldsWhenIdle &&
-    !composerActive &&
-    isComposerEmpty &&
-    !execution.handoff?.active &&
-    !composer.isFollowUpSubmitting;
-
-  const quietDesktop = foldComposer && !isCompactViewport && isComposerCompact;
-
-  const compactConfig = useMemo(
-    () =>
-      foldsWhenIdle
-        ? {
-            isCompact: isComposerCompact,
-            showDesktopControls: quietDesktop,
-            placeholder: composer.compactPromptPlaceholder,
-          }
-        : undefined,
-    [
-      composer.compactPromptPlaceholder,
-      isComposerCompact,
-      foldsWhenIdle,
-      quietDesktop,
-    ],
-  );
 
   const showsMobileActionRow =
     isCompactViewport &&
@@ -588,52 +503,6 @@ function FollowUpPromptBoxWithComposer({
     return promptBoxRef.current !== null;
   }, []);
 
-  const cancelSectionPress = useCallback(() => {
-    sectionPressCleanupRef.current?.();
-    sectionPressCleanupRef.current = null;
-    pressesControlRef.current = false;
-  }, []);
-
-  const handleSectionPointerDown = useCallback(
-    (event: ReactPointerEvent) => {
-      cancelSectionPress();
-      const target = event.target;
-      pressesControlRef.current =
-        target instanceof Element &&
-        composerInteractionRef.current?.contains(target) === true &&
-        target.closest(COMPOSER_CONTROL_SELECTOR) !== null;
-
-      if (!pressesControlRef.current) return;
-      let releaseTimeout: number | null = null;
-
-      const cleanup = () => {
-        window.removeEventListener("pointerup", finishRelease, true);
-        window.removeEventListener("pointercancel", finishRelease, true);
-
-        if (releaseTimeout !== null) window.clearTimeout(releaseTimeout);
-        pressesControlRef.current = false;
-      };
-
-      const finishRelease = () => {
-        releaseTimeout = window.setTimeout(() => {
-          cleanup();
-          sectionPressCleanupRef.current = null;
-        });
-      };
-
-      window.addEventListener("pointerup", finishRelease, {
-        capture: true,
-        once: true,
-      });
-      window.addEventListener("pointercancel", finishRelease, {
-        capture: true,
-        once: true,
-      });
-      sectionPressCleanupRef.current = cleanup;
-    },
-    [cancelSectionPress],
-  );
-
   const handleComposerFocus = useCallback(
     (event: ReactFocusEvent) => {
       if (!event.currentTarget.contains(event.target)) return;
@@ -651,92 +520,9 @@ function FollowUpPromptBoxWithComposer({
           ]);
         }
       }
-
-      if (
-        pressesControlRef.current ||
-        (event.target instanceof Element &&
-          event.target.closest("button, [role=button]"))
-      )
-        return;
-
-      if (foldsWhenIdle && !composerActive) {
-        if (isComposerCompact)
-          promptBoxRef.current?.captureHeightForLayoutChange();
-        setComposerActive(true);
-      }
     },
-    [
-      composer,
-      foldsWhenIdle,
-      isComposerCompact,
-      composerActive,
-      takeArrivalText,
-    ],
+    [composer, takeArrivalText],
   );
-
-  useEffect(() => {
-    const composerElement = composerInteractionRef.current;
-
-    if (!foldsWhenIdle || !composerActive || !composerElement) return;
-    let pointerDown = false;
-    let settleTimeout: number | null = null;
-
-    const isInSection = (node: EventTarget | null) =>
-      node instanceof Node &&
-      (composerSectionRef.current ?? composerElement).contains(node);
-
-    const isInOverlay = (node: EventTarget | null) =>
-      node instanceof Element &&
-      node.closest(COMPOSER_OVERLAY_SELECTOR) !== null;
-
-    const settle = () => {
-      settleTimeout = null;
-      const active = document.activeElement;
-
-      if (pointerDown || isInSection(active) || isInOverlay(active)) return;
-
-      if (isComposerEmptyRef.current && !isFollowUpSubmittingRef.current)
-        promptBoxRef.current?.captureHeightForLayoutChange();
-      setComposerActive(false);
-    };
-
-    const scheduleSettle = () => {
-      if (settleTimeout !== null) window.clearTimeout(settleTimeout);
-      settleTimeout = window.setTimeout(settle);
-    };
-
-    const handlePointerDown = () => {
-      pointerDown = true;
-    };
-
-    const handlePointerEnd = (event: PointerEvent) => {
-      pointerDown = false;
-
-      if (
-        event.type === "pointerup" &&
-        !isInSection(event.target) &&
-        !isInOverlay(event.target)
-      )
-        scheduleSettle();
-    };
-
-    const handleFocusOut = (event: FocusEvent) => {
-      if (!isInSection(event.relatedTarget)) scheduleSettle();
-    };
-
-    document.addEventListener("pointerdown", handlePointerDown, true);
-    document.addEventListener("pointerup", handlePointerEnd, true);
-    document.addEventListener("pointercancel", handlePointerEnd, true);
-    composerElement.addEventListener("focusout", handleFocusOut);
-
-    return () => {
-      if (settleTimeout !== null) window.clearTimeout(settleTimeout);
-      document.removeEventListener("pointerdown", handlePointerDown, true);
-      document.removeEventListener("pointerup", handlePointerEnd, true);
-      document.removeEventListener("pointercancel", handlePointerEnd, true);
-      composerElement.removeEventListener("focusout", handleFocusOut);
-    };
-  }, [foldsWhenIdle, composerActive]);
 
   const collapseIfFocused = useCallback(() => {
     const activeElement = document.activeElement;
@@ -759,8 +545,6 @@ function FollowUpPromptBoxWithComposer({
     collapseIfFocused,
     focusDefault,
   });
-
-  useEffect(() => cancelSectionPress, [cancelSectionPress]);
 
   const steerOnPrimarySubmit =
     submitMode.kind === "queue" && composer.steerActiveThreadOnEnter;
@@ -962,19 +746,14 @@ function FollowUpPromptBoxWithComposer({
     showTerminal,
   ]);
 
-  const composerMinHeight = isCompactViewport
-    ? FOLLOW_UP_PROMPT_BOX_PHONE_MIN_HEIGHT
-    : FOLLOW_UP_PROMPT_BOX_DEFAULT_MIN_HEIGHT;
-
   const showContext =
     contextWindowUsage &&
-    (((!quietDesktop || showContextUsage) && !isCompactViewport) ||
+    ((showContextUsage && !isCompactViewport) ||
       calculateContextWindowUsagePercent(contextWindowUsage) >=
         CONTEXT_WARNING_PERCENT);
 
   const details = useComposerThreadDetails(
     composerScope?.kind,
-    quietDesktop,
     suppressPluginComposerCustomizations,
   );
 
@@ -984,23 +763,18 @@ function FollowUpPromptBoxWithComposer({
   const standaloneMachineId =
     showsPrompt && details?.machineId === machineId ? null : machineId;
 
-  const showMachineInStatus =
-    quietDesktop || isCompactViewport || hasPendingInteraction;
-
-  const machineStatus =
-    showMachineInStatus && standaloneMachineId ? (
-      <ThreadExecutionMachine
-        hostId={standaloneMachineId}
-        nonDefaultOnly={!quietDesktop || !showMachineName}
-      />
-    ) : null;
+  const machineStatus = standaloneMachineId ? (
+    <ThreadExecutionMachine
+      hostId={standaloneMachineId}
+      nonDefaultOnly={isCompactViewport || hasPendingInteraction}
+    />
+  ) : null;
 
   const composerElement = (
     <div
       ref={composerInteractionRef}
       className="relative z-20"
       data-follow-up-composer=""
-      data-follow-up-composer-expanded={isComposerCompact ? undefined : ""}
       hidden={hasPendingInteraction || showsMobileActionRow}
       onFocusCapture={handleComposerFocus}
     >
@@ -1029,7 +803,6 @@ function FollowUpPromptBoxWithComposer({
           promptBoxRef={promptBoxRef}
           onFocusCommand={extensionController.focus}
           voice={voice}
-          minHeight={composerMinHeight}
           value={composer.message}
           mentionRanges={composer.mentionRanges}
           onChange={changeComposerMessage}
@@ -1037,7 +810,6 @@ function FollowUpPromptBoxWithComposer({
           onEscape={composer.onEscape}
           blurOnPointerSubmit={isCompactViewport && isPointerCoarse}
           textEffects={textEffects}
-          onComposerLayoutChange={setComposerLayout}
           scrollToBottomOnSubmit={submitMode.kind !== "queue"}
           history={composer.history}
           inputMode={shellInputMode}
@@ -1050,12 +822,6 @@ function FollowUpPromptBoxWithComposer({
                 ? composer.compactPromptPlaceholder
                 : composer.promptPlaceholder
           }
-          containerCompactPlaceholder={
-            isShellMode
-              ? COMPOSER_SHELL_PLACEHOLDER
-              : composer.compactPromptPlaceholder
-          }
-          heightAnimationKey={isComposerCompact ? "compact" : "expanded"}
           mentionMenuPlacement="top"
           submission={
             isShellMode
@@ -1155,43 +921,24 @@ function FollowUpPromptBoxWithComposer({
               <ThreadContextWindowIndicator usage={contextWindowUsage} />
             ) : null
           }
-          statusAccessory={showsPrompt ? machineStatus : null}
+          machineAccessory={showsPrompt ? machineStatus : null}
           submitAccessory={
             isCompactViewport ? null : (
               <>
-                {!showMachineInStatus && standaloneMachineId ? (
-                  <ThreadExecutionMachine hostId={standaloneMachineId} />
-                ) : null}
                 {compactBeforeSend ? (
                   <CompactBeforeSendChip {...compactBeforeSend} />
                 ) : null}
                 {compactBeforeSend === null && autoCompaction !== null ? (
                   <AutoCompactionChip {...autoCompaction} />
                 ) : null}
-                {(!quietDesktop || idleTerminal) &&
-                composerTerminal?.session ? (
-                  <span
-                    data-promptbox-expanded-only={quietDesktop ? undefined : ""}
-                    className="contents"
-                  >
+                {composerTerminal?.session ? (
+                  <span data-promptbox-expanded-only="" className="contents">
                     <ComposerTerminalToggleButton
                       onToggle={composerTerminal.toggle}
                     />
                   </span>
                 ) : null}
-                {quietDesktop ? (
-                  <span className="flex max-w-[30cqi] min-w-0 items-center">
-                    <ExecutionControls
-                      {...execution}
-                      favoriteChips={false}
-                      disabled={executionControlsDisabled}
-                    />
-                  </span>
-                ) : null}
-                <span
-                  data-promptbox-expanded-only={quietDesktop ? undefined : ""}
-                  className="contents"
-                >
+                <span data-promptbox-expanded-only="" className="contents">
                   {permissionControl}
                 </span>
               </>
@@ -1201,7 +948,6 @@ function FollowUpPromptBoxWithComposer({
             suppressPluginComposerCustomizations
           }
           suppressSuggestion={suppressSuggestion}
-          compact={compactConfig}
           editorLayout="thread"
           modeHeader={
             execution.handoff?.active ? (
@@ -1247,7 +993,9 @@ function FollowUpPromptBoxWithComposer({
       defaultRenderer={
         <DefaultFollowUpComposer
           active={composer.threadRuntimeDisplayStatus === "active"}
-          machineStatus={machineStatus}
+          machineStatus={
+            isCompactViewport || hasPendingInteraction ? machineStatus : null
+          }
           composerElement={composerElement}
           composerLip={composerLip}
           backgroundActivity={backgroundActivity}
@@ -1262,8 +1010,6 @@ function FollowUpPromptBoxWithComposer({
             )
           }
           isPrimaryComposer={isPrimaryComposer}
-          onSectionPointerDown={handleSectionPointerDown}
-          sectionRef={composerSectionRef}
           pendingInteraction={visiblePendingInteraction}
           mobileActionRow={showsMobileActionRow ? mobileActionRow : null}
           working={working}
@@ -1300,8 +1046,6 @@ interface DefaultFollowUpComposerProps {
   showsPrompt: boolean;
   hasPluginComposerScope: boolean;
   isPrimaryComposer: boolean;
-  onSectionPointerDown: (event: ReactPointerEvent) => void;
-  sectionRef: RefObject<HTMLDivElement | null>;
   pendingInteraction?: ReactNode;
   mobileActionRow: ReactNode;
   working: ComposerWorkingState | null;
@@ -1330,8 +1074,6 @@ function DefaultFollowUpComposer({
   showsPrompt,
   hasPluginComposerScope,
   isPrimaryComposer,
-  onSectionPointerDown,
-  sectionRef,
   pendingInteraction = null,
   mobileActionRow,
   working: activity,
@@ -1385,7 +1127,7 @@ function DefaultFollowUpComposer({
 
   return (
     <MobilePendingInteractionProvider>
-      <div ref={sectionRef} onPointerDownCapture={onSectionPointerDown}>
+      <div>
         {showScrollToBottomButton ? (
           <ThreadTimelineScrollToBottomButton active={active} />
         ) : null}

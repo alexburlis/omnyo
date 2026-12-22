@@ -147,13 +147,11 @@ vi.mock("@/components/promptbox/PromptBoxInternal", async () => {
       blurOnPointerSubmit,
       promptBoxRef,
       submission,
-      statusAccessory,
+      machineAccessory,
       submitAccessory,
       contextIndicator,
       suppressPluginComposerCustomizations,
       onCollapse,
-      heightAnimationKey,
-      minHeight,
       placeholder,
       onFocusCommand,
       inputMode,
@@ -170,8 +168,6 @@ vi.mock("@/components/promptbox/PromptBoxInternal", async () => {
       modeHeader?: ReactNode;
       compact?: {
         isCompact: boolean;
-        showDesktopControls?: boolean;
-        placeholder?: string;
       };
       onSubmit: () => void;
       onEscape?: () => void;
@@ -194,13 +190,11 @@ vi.mock("@/components/promptbox/PromptBoxInternal", async () => {
         icon?: string;
         label?: string;
       };
-      statusAccessory?: ReactNode;
+      machineAccessory?: ReactNode;
       submitAccessory?: ReactNode;
       contextIndicator?: ReactNode;
       suppressPluginComposerCustomizations?: boolean;
       onCollapse?: () => void;
-      heightAnimationKey?: string | number;
-      minHeight?: number;
       placeholder?: string;
       onFocusCommand?: () => void;
     }) => (
@@ -214,9 +208,6 @@ vi.mock("@/components/promptbox/PromptBoxInternal", async () => {
           data-testid="prompt-box"
           data-promptbox=""
           data-compact={compact?.isCompact}
-          data-desktop-controls={compact?.showDesktopControls}
-          data-height-animation-key={heightAnimationKey}
-          data-min-height={minHeight}
           data-placeholder={placeholder}
           data-command-triggers={typeahead?.command.triggers.join("")}
           data-submit-icon={submission?.icon}
@@ -226,7 +217,6 @@ vi.mock("@/components/promptbox/PromptBoxInternal", async () => {
           }
         >
           {modeHeader}
-          <div data-composer-thread-status="">{statusAccessory}</div>
           {chatMenu ? (
             <PromptBoxActionsMenu onAction={() => {}} chat={chatMenu} />
           ) : null}
@@ -249,7 +239,6 @@ vi.mock("@/components/promptbox/PromptBoxInternal", async () => {
                 : null;
             }}
           />
-          {compact?.isCompact ? <span>{compact.placeholder}</span> : null}
           <button
             type="button"
             disabled={submission?.disabled}
@@ -292,7 +281,10 @@ vi.mock("@/components/promptbox/PromptBoxInternal", async () => {
               Stop run{submission.stopHint}
             </button>
           ) : null}
-          {submitAccessory}
+          <div data-promptbox-action-row="">
+            {machineAccessory}
+            {submitAccessory}
+          </div>
           {contextIndicator}
           {onCollapse ? (
             <button type="button" onClick={onCollapse}>
@@ -511,7 +503,7 @@ describe("FollowUpPromptBox", () => {
     const stackElement = screen.getByTestId("measured-stack").parentElement;
 
     if (!stackElement) throw new Error("Expected measured composer stack");
-    expect(promptBox.dataset.minHeight).toBe("40");
+    const layout = promptBox.getAttribute("style");
 
     for (const height of [64, 35, 0]) {
       act(() => {
@@ -526,11 +518,13 @@ describe("FollowUpPromptBox", () => {
           {} as ResizeObserver,
         );
       });
-      expect(promptBox.dataset.minHeight).toBe("40");
+      expect(screen.getByTestId("prompt-box")).toBe(promptBox);
+      expect(promptBox.getAttribute("style")).toBe(layout);
+      expect(mocks.captureHeight).not.toHaveBeenCalled();
     }
   });
 
-  it("opens the inline Minimalist editor for a suggestion before focus and folds on dismissal", () => {
+  it("keeps the Minimalist editor expanded when a suggestion appears and is dismissed", () => {
     const props = createFollowUpPromptBoxProps({ kind: "ready" });
 
     if (props.composer === null) throw new Error("Missing composer");
@@ -570,65 +564,106 @@ describe("FollowUpPromptBox", () => {
         </Provider>,
       );
       const prompt = screen.getByTestId("prompt-box");
-      expect(prompt.dataset.compact).toBe("true");
+      expect(prompt.dataset.compact).not.toBe("true");
       publish(true);
-      expect(prompt.dataset.compact).toBe("false");
-      expect(prompt.closest("[data-follow-up-composer-expanded]")).toBeTruthy();
+      expect(prompt.dataset.compact).not.toBe("true");
       publish(false);
-      expect(prompt.dataset.compact).toBe("true");
+      expect(prompt.dataset.compact).not.toBe("true");
     } finally {
       publish(false);
       localStorage.removeItem("omnyo.interfaceDetail");
     }
   });
 
-  it("expands Minimalist on focus and surfaces context pressure and other machines while idle", async () => {
-    const props = createFollowUpPromptBoxProps({ kind: "ready" });
+  it("keeps the expanded Minimalist toolbar and queue in place across focus and blur", async () => {
+    const props = createFollowUpPromptBoxProps({
+      kind: "queue",
+      onStop: vi.fn(),
+    });
 
     if (props.composer === null) throw new Error("Missing composer");
     props.composer.message = "";
+    localStorage.setItem("omnyo.interfaceDetail", "minimalist");
+    localStorage.setItem(
+      "omnyo.interfaceOptions",
+      JSON.stringify({ composer: false }),
+    );
 
-    const box = (percent: number, machineId = "host_test") => (
+    try {
+      render(
+        <Provider>
+          <FollowUpPromptBox
+            {...props}
+            queue={<div>2 queued messages</div>}
+            queuedMessageCount={2}
+            machineId="other"
+            contextWindowUsage={{ ...CONTEXT_WINDOW_USAGE, usedTokens: 7400 }}
+          />
+        </Provider>,
+      );
+
+      const prompt = screen.getByTestId("prompt-box");
+      const input = screen.getByRole("textbox", { name: "Follow-up prompt" });
+
+      const machine = screen.getByRole("button", {
+        name: "Execution machine: 5080",
+      });
+
+      const checkLayout = () => {
+        expect(prompt.dataset.compact).not.toBe("true");
+        expect(prompt.dataset.placeholder).toBe("Ask for a follow-up");
+        expect(screen.getByText("2 queued messages")).toBeTruthy();
+        expect(prompt.contains(machine)).toBe(true);
+        expect(machine.closest("[data-promptbox-action-row]")).toBeTruthy();
+        expect(prompt.contains(screen.getByText("Context window"))).toBe(true);
+        expect(
+          screen.getAllByRole("button", { name: "Permission mode" }),
+        ).toHaveLength(1);
+      };
+
+      checkLayout();
+      act(() => input.focus());
+      checkLayout();
+      act(() => input.blur());
+      await act(async () => {
+        await new Promise((resolve) => window.setTimeout(resolve));
+      });
+      checkLayout();
+      expect(mocks.captureHeight).not.toHaveBeenCalled();
+    } finally {
+      localStorage.removeItem("omnyo.interfaceOptions");
+      localStorage.removeItem("omnyo.interfaceDetail");
+    }
+  });
+
+  it("respects a hidden context meter until the warning threshold, even on focus", () => {
+    const props = createFollowUpPromptBoxProps({ kind: "ready" });
+    localStorage.setItem(
+      "omnyo.interfaceOptions",
+      JSON.stringify({ contextUsage: false }),
+    );
+
+    const box = (usedTokens: number) => (
       <Provider>
         <FollowUpPromptBox
           {...props}
-          machineId={machineId}
-          contextWindowUsage={{
-            ...CONTEXT_WINDOW_USAGE,
-            usedTokens: percent * 100,
-          }}
+          contextWindowUsage={{ ...CONTEXT_WINDOW_USAGE, usedTokens }}
         />
       </Provider>
     );
 
-    localStorage.setItem("omnyo.interfaceDetail", "minimalist");
-    const view = render(box(74));
-    localStorage.removeItem("omnyo.interfaceDetail");
-    const prompt = screen.getByTestId("prompt-box");
-    expect(prompt.dataset.compact).toBe("true");
-    expect(prompt.dataset.desktopControls).toBe("true");
-    expect(screen.queryByText("Context window")).toBeNull();
-    expect(
-      screen.queryByRole("button", { name: /Execution machine/ }),
-    ).toBeNull();
-    view.rerender(box(75, "other"));
-    expect(prompt.contains(screen.getByText("Context window"))).toBe(true);
-
-    const machine = screen.getByRole("button", {
-      name: "Execution machine: 5080",
-    });
-
-    expect(machine.closest("[data-promptbox]")).toBe(prompt);
-    expect(machine.closest("[data-composer-thread-status]")).toBeTruthy();
-    view.rerender(box(74));
-    const input = screen.getByRole("textbox", { name: "Follow-up prompt" });
-    act(() => input.focus());
-    expect(prompt.dataset.compact).toBe("false");
-    expect(prompt.dataset.desktopControls).toBe("false");
-    expect(prompt.contains(screen.getByText("Context window"))).toBe(true);
-    act(() => input.blur());
-    await waitFor(() => expect(prompt.dataset.compact).toBe("true"));
-    expect(screen.queryByText("Context window")).toBeNull();
+    try {
+      const view = render(box(7400));
+      expect(screen.queryByText("Context window")).toBeNull();
+      act(() =>
+        screen.getByRole("textbox", { name: "Follow-up prompt" }).focus(),
+      );
+      expect(screen.queryByText("Context window")).toBeNull();
+      view.rerender(box(7500));
+      expect(screen.getByText("Context window")).toBeTruthy();
+    } finally {
+      localStorage.removeItem("omnyo.interfaceOptions");
+    }
   });
 
   it.each([false, true])(
@@ -687,48 +722,36 @@ describe("FollowUpPromptBox", () => {
     );
     fireEvent.click(machine);
     expect(await screen.findByText(/Connected\. This chat runs/)).toBeTruthy();
-    expect(screen.getByTestId("prompt-box").dataset.compact).toBe("true");
+    expect(screen.getByTestId("prompt-box").dataset.compact).not.toBe("true");
   });
 
-  it("shows the empty phone composer as one row until it is used", async () => {
+  it("keeps the empty phone editor expanded after an outside click", async () => {
     mocks.isCompactViewport = true;
     const props = createFollowUpPromptBoxProps({ kind: "ready" });
 
     if (props.composer === null) throw new Error("Missing composer");
     props.composer.message = "";
     render(<FollowUpPromptBox {...props} />);
-    const promptBox = screen.getByTestId("prompt-box");
-
-    expect(promptBox.dataset.compact).toBe("true");
-    expect(promptBox.dataset.desktopControls).toBe("false");
-    expect(promptBox.dataset.heightAnimationKey).toBe("compact");
-    expect(promptBox.dataset.placeholder).toBe("Ask a follow-up");
-
+    const prompt = screen.getByTestId("prompt-box");
     const input = screen.getByRole("textbox", { name: "Follow-up prompt" });
+
+    const checkLayout = () => {
+      expect(prompt.dataset.compact).not.toBe("true");
+      expect(prompt.dataset.placeholder).toBe("Ask a follow-up");
+      expect(prompt.contains(input)).toBe(true);
+    };
+
+    checkLayout();
     act(() => input.focus());
-    expect(promptBox.dataset.compact).toBe("false");
-    expect(promptBox.dataset.minHeight).toBe("44");
-    expect(mocks.captureHeight).toHaveBeenCalledTimes(1);
-
-    const settle = () =>
-      act(async () => {
-        await new Promise((resolve) => window.setTimeout(resolve));
-      });
-
-    fireEvent.pointerDown(document.body);
-    fireEvent.pointerUp(document.body);
-    await settle();
-    expect(promptBox.dataset.compact).toBe("false");
-
+    checkLayout();
     fireEvent.pointerDown(document.body);
     act(() => input.blur());
-    await settle();
-    expect(promptBox.dataset.compact).toBe("false");
-
     fireEvent.pointerUp(document.body);
-    await settle();
-    expect(promptBox.dataset.compact).toBe("true");
-    expect(mocks.captureHeight).toHaveBeenCalledTimes(2);
+    await act(async () => {
+      await new Promise((resolve) => window.setTimeout(resolve));
+    });
+    checkLayout();
+    expect(mocks.captureHeight).not.toHaveBeenCalled();
   });
 
   it("keeps a phone composer with text at full size", () => {
@@ -739,7 +762,7 @@ describe("FollowUpPromptBox", () => {
       />,
     );
 
-    expect(screen.getByTestId("prompt-box").dataset.compact).toBe("false");
+    expect(screen.getByTestId("prompt-box").dataset.compact).not.toBe("true");
   });
 
   it("tucks phone status cards behind a toggle while attention stays visible", () => {
@@ -1067,7 +1090,7 @@ describe("FollowUpPromptBox", () => {
     expect(screen.queryByRole("button", { name: "Prompt actions" })).toBeNull();
   });
 
-  it("starts each phone chat with an idle composer and closed status", () => {
+  it("keeps the phone editor expanded when switching chats", () => {
     mocks.isCompactViewport = true;
     const props = createFollowUpPromptBoxProps({ kind: "ready" });
 
@@ -1081,11 +1104,11 @@ describe("FollowUpPromptBox", () => {
     act(() => {
       screen.getByRole("textbox", { name: "Follow-up prompt" }).focus();
     });
-    expect(screen.getByTestId("prompt-box").dataset.compact).toBe("false");
+    expect(screen.getByTestId("prompt-box").dataset.compact).not.toBe("true");
     rerender(<FollowUpPromptBox {...props} collapseResetKey="thr_b" />);
-    expect(screen.getByTestId("prompt-box").dataset.compact).toBe("true");
+    expect(screen.getByTestId("prompt-box").dataset.compact).not.toBe("true");
     rerender(<FollowUpPromptBox {...props} collapseResetKey="thr_a" />);
-    expect(screen.getByTestId("prompt-box").dataset.compact).toBe("true");
+    expect(screen.getByTestId("prompt-box").dataset.compact).not.toBe("true");
   });
 
   it("does not capture a height when focus keeps a drafted phone composer open", () => {
@@ -2190,7 +2213,7 @@ describe("FollowUpPromptBox", () => {
   });
 
   it.each([false, true])(
-    "keeps controls steady once used, through blur and submit (compact viewport: %s)",
+    "keeps controls steady before focus and through blur and submit (compact viewport: %s)",
     (isCompactViewport) => {
       mocks.isCompactViewport = isCompactViewport;
       mocks.isPointerCoarse = isCompactViewport;
@@ -2206,22 +2229,13 @@ describe("FollowUpPromptBox", () => {
         expect(
           screen.queryByRole("button", { name: "Permission mode" }) !== null,
         ).toBe(!isCompactViewport);
-        expect(
-          document.querySelector("[data-follow-up-composer-expanded]"),
-        ).not.toBeNull();
+        expect(screen.getAllByTestId("execution-controls")).toHaveLength(1);
+        expect(screen.getByTestId("prompt-box").dataset.compact).not.toBe(
+          "true",
+        );
       };
 
-      if (isCompactViewport) {
-        expect(
-          screen.queryByRole("button", { name: "Permission mode" }),
-        ).toBeNull();
-        expect(
-          document.querySelector("[data-follow-up-composer-expanded]"),
-        ).toBeNull();
-      } else {
-        controls();
-      }
-
+      controls();
       act(() => input.focus());
       controls();
       act(() => input.blur());
@@ -2367,11 +2381,13 @@ describe("FollowUpPromptBox", () => {
     if (props.composer === null) throw new Error("Missing composer");
     props.composer.message = "";
     props.composer.compactPromptPlaceholder = "Stopping side chat...";
-    props.composer.promptPlaceholder = "Stopping side chat...";
+    props.composer.promptPlaceholder = "Stopping side chat on desktop...";
     mocks.isCompactViewport = true;
     render(<FollowUpPromptBox {...props} />);
 
-    expect(screen.getByText("Stopping side chat...")).toBeTruthy();
+    expect(screen.getByTestId("prompt-box").dataset.placeholder).toBe(
+      "Stopping side chat...",
+    );
   });
   describe("shell commands", () => {
     const session = {

@@ -173,10 +173,13 @@ each non-null `nextOffset` as `--offset` with the same limit. Each page is a
 fresh read. Check for changes before acting on a specific allocation.
 
 Check `failures` in `omnyo storage managed list` for the machine, allocation,
-operation and safe error category. A partial pass keeps errors for allocations
-it skipped. A participant resuming work defers cleanup. A settled deletion
-after archive can preserve an existing reviewed disposable grant in quarantine
-only within the same lifecycle generation. It preserves the recovery clock.
+operation and safe error category. Continue large policy and namespace
+responses with `omnyo storage managed list --limit 50 --offset <nextOffset>`.
+A partial pass keeps errors for allocations it skipped. A participant resuming
+work defers cleanup. A settled deletion
+after archive can preserve an existing disposable owner-end grant awaiting review,
+awaiting quarantine or already quarantined within the same lifecycle generation.
+It preserves the review requirement and recovery clock.
 After a restore or revocation, deletion alone cannot renew that permission.
 The 256 KiB receipt keeps failures first. Check the coordinator log for counts
 of omitted records when the receipt fills up.
