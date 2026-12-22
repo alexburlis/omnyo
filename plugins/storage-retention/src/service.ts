@@ -15,6 +15,10 @@ const BATCH_LIMIT = 50;
 
 const UNINSPECTABLE_COOLDOWN_MS = 6 * 60 * 60_000;
 
+const UNINSPECTABLE_ROOTS_KEY = "retention.uninspectableRoots.v1";
+
+const MAX_UNINSPECTABLE_ROOTS = 500;
+
 type RetentionServiceState = "idle" | "sweeping" | "disposed";
 
 interface UninspectableRoot {
@@ -94,7 +98,47 @@ export function createService(api: PluginApi) {
 
   let serviceState: RetentionServiceState = "idle";
 
+  let uninspectableRootsLoaded = false;
+
   const uninspectableRoots = new Map<string, UninspectableRoot>();
+
+  async function ensureUninspectableRootsLoaded() {
+    if (uninspectableRootsLoaded) return;
+    uninspectableRootsLoaded = true;
+
+    try {
+      const saved = await api.storage.kv.get(UNINSPECTABLE_ROOTS_KEY);
+
+      if (saved === null || typeof saved !== "object" || Array.isArray(saved))
+        return;
+
+      for (const [rootId, raw] of Object.entries(saved)) {
+        if (
+          raw !== null &&
+          typeof raw === "object" &&
+          !Array.isArray(raw) &&
+          typeof (raw as UninspectableRoot).retryAfter === "number" &&
+          typeof (raw as UninspectableRoot).threadUpdatedAt === "number" &&
+          typeof (raw as UninspectableRoot).reason === "string"
+        ) {
+          uninspectableRoots.set(rootId, raw as UninspectableRoot);
+        }
+      }
+    } catch {}
+  }
+
+  async function saveUninspectableRoots() {
+    try {
+      const entries = [...uninspectableRoots.entries()]
+        .sort((left, right) => right[1].retryAfter - left[1].retryAfter)
+        .slice(0, MAX_UNINSPECTABLE_ROOTS);
+
+      await api.storage.kv.set(
+        UNINSPECTABLE_ROOTS_KEY,
+        Object.fromEntries(entries),
+      );
+    } catch {}
+  }
 
   const isDisposed = () => serviceState === "disposed";
 
@@ -290,12 +334,18 @@ export function createService(api: PluginApi) {
     return handoffDeletion.expiryToken;
   }
 
-  async function candidates(policy: Policy, sweepCache?: SweepInspectionCache) {
+  async function candidates(
+    policy: Policy,
+    sweepCache?: SweepInspectionCache,
+    deleteLimit?: number,
+  ) {
+    await ensureUninspectableRootsLoaded();
     const now = Date.now();
     const threads = await readThreads(api);
     const threadsById = new Map(threads.map((thread) => [thread.id, thread]));
     const result = selectCandidates(threads, policy, now);
     const deletions: typeof result.delete = [];
+    let dirtyCooldowns = false;
 
     for (const [rootId, entry] of uninspectableRoots) {
       const rootThread = threadsById.get(rootId);
@@ -307,6 +357,7 @@ export function createService(api: PluginApi) {
         rootThread.updatedAt > entry.threadUpdatedAt
       ) {
         uninspectableRoots.delete(rootId);
+        dirtyCooldowns = true;
       }
     }
 
@@ -322,6 +373,8 @@ export function createService(api: PluginApi) {
     cache.threadsById = threadsById;
 
     for (const group of result.delete) {
+      if (deleteLimit !== undefined && deletions.length >= deleteLimit) break;
+
       const rootUpdatedAt = threadsById.get(group.rootId)?.updatedAt ?? 0;
       const cooldown = uninspectableRoots.get(group.rootId);
 
@@ -341,7 +394,7 @@ export function createService(api: PluginApi) {
           continue;
 
         if (!(await retainsStorage(group.memberIds, cache))) {
-          uninspectableRoots.delete(group.rootId);
+          if (uninspectableRoots.delete(group.rootId)) dirtyCooldowns = true;
           deletions.push(group);
         }
       } catch (error) {
@@ -353,6 +406,7 @@ export function createService(api: PluginApi) {
             threadUpdatedAt: rootUpdatedAt,
             reason,
           });
+          dirtyCooldowns = true;
         }
 
         api.log.warn(
@@ -360,6 +414,8 @@ export function createService(api: PluginApi) {
         );
       }
     }
+
+    if (dirtyCooldowns) await saveUninspectableRoots();
 
     return { archive: result.archive, delete: deletions };
   }
@@ -404,7 +460,7 @@ export function createService(api: PluginApi) {
         environmentsLoaded: false,
       };
 
-      const selected = await candidates(policy, sweepCache);
+      const selected = await candidates(policy, sweepCache, BATCH_LIMIT);
 
       const run: Run = {
         ranAt: Date.now(),

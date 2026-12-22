@@ -1401,7 +1401,7 @@ export class SentryAutoSolve {
          AND (NULLIF(json_extract(payload,'$.worktreePath'),'') IS NOT NULL
            OR NULLIF(json_extract(payload,'$.branch'),'') IS NOT NULL)
          AND COALESCE(json_extract(payload,'$.teardown.status'),'pending') = 'pending'
-       ORDER BY COALESCE(json_extract(payload,'$.teardown.checkedAt'),''),id LIMIT 2`,
+       ORDER BY COALESCE(json_extract(payload,'$.teardown.checkedAt'),''),id LIMIT 5`,
         )
         .all(),
     );
