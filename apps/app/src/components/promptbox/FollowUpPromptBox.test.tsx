@@ -147,12 +147,11 @@ vi.mock("@/components/promptbox/PromptBoxInternal", async () => {
       blurOnPointerSubmit,
       promptBoxRef,
       submission,
-      statusAccessory,
+      machineAccessory,
       submitAccessory,
       contextIndicator,
       suppressPluginComposerCustomizations,
       onCollapse,
-      minHeight,
       placeholder,
       onFocusCommand,
       inputMode,
@@ -191,12 +190,11 @@ vi.mock("@/components/promptbox/PromptBoxInternal", async () => {
         icon?: string;
         label?: string;
       };
-      statusAccessory?: ReactNode;
+      machineAccessory?: ReactNode;
       submitAccessory?: ReactNode;
       contextIndicator?: ReactNode;
       suppressPluginComposerCustomizations?: boolean;
       onCollapse?: () => void;
-      minHeight?: number;
       placeholder?: string;
       onFocusCommand?: () => void;
     }) => (
@@ -210,7 +208,6 @@ vi.mock("@/components/promptbox/PromptBoxInternal", async () => {
           data-testid="prompt-box"
           data-promptbox=""
           data-compact={compact?.isCompact}
-          data-min-height={minHeight}
           data-placeholder={placeholder}
           data-command-triggers={typeahead?.command.triggers.join("")}
           data-submit-icon={submission?.icon}
@@ -220,7 +217,6 @@ vi.mock("@/components/promptbox/PromptBoxInternal", async () => {
           }
         >
           {modeHeader}
-          <div data-composer-thread-status="">{statusAccessory}</div>
           {chatMenu ? (
             <PromptBoxActionsMenu onAction={() => {}} chat={chatMenu} />
           ) : null}
@@ -285,7 +281,10 @@ vi.mock("@/components/promptbox/PromptBoxInternal", async () => {
               Stop run{submission.stopHint}
             </button>
           ) : null}
-          {submitAccessory}
+          <div data-promptbox-action-row="">
+            {machineAccessory}
+            {submitAccessory}
+          </div>
           {contextIndicator}
           {onCollapse ? (
             <button type="button" onClick={onCollapse}>
@@ -504,7 +503,7 @@ describe("FollowUpPromptBox", () => {
     const stackElement = screen.getByTestId("measured-stack").parentElement;
 
     if (!stackElement) throw new Error("Expected measured composer stack");
-    expect(promptBox.dataset.minHeight).toBe("40");
+    const layout = promptBox.getAttribute("style");
 
     for (const height of [64, 35, 0]) {
       act(() => {
@@ -519,7 +518,9 @@ describe("FollowUpPromptBox", () => {
           {} as ResizeObserver,
         );
       });
-      expect(promptBox.dataset.minHeight).toBe("40");
+      expect(screen.getByTestId("prompt-box")).toBe(promptBox);
+      expect(promptBox.getAttribute("style")).toBe(layout);
+      expect(mocks.captureHeight).not.toHaveBeenCalled();
     }
   });
 
@@ -613,7 +614,7 @@ describe("FollowUpPromptBox", () => {
         expect(prompt.dataset.placeholder).toBe("Ask for a follow-up");
         expect(screen.getByText("2 queued messages")).toBeTruthy();
         expect(prompt.contains(machine)).toBe(true);
-        expect(machine.closest("[data-composer-thread-status]")).toBeNull();
+        expect(machine.closest("[data-promptbox-action-row]")).toBeTruthy();
         expect(prompt.contains(screen.getByText("Context window"))).toBe(true);
         expect(
           screen.getAllByRole("button", { name: "Permission mode" }),
@@ -736,7 +737,6 @@ describe("FollowUpPromptBox", () => {
 
     const checkLayout = () => {
       expect(prompt.dataset.compact).not.toBe("true");
-      expect(prompt.dataset.minHeight).toBe("44");
       expect(prompt.dataset.placeholder).toBe("Ask a follow-up");
       expect(prompt.contains(input)).toBe(true);
     };

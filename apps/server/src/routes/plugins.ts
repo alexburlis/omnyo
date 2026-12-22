@@ -1659,7 +1659,7 @@ export function registerPluginRoutes(
 
     if (
       ((id === "team-chat" &&
-          (method === "bootstrap" || method === "attention.list")) ||
+        (method === "bootstrap" || method === "attention.list")) ||
         (id === "omnyo--chat-importer" &&
           (method === "live" || method === "readLive"))) &&
       callerResolution.caller.kind === "client" &&

@@ -157,10 +157,6 @@ function PromptBoxWithScrollAnchor({
   );
 }
 
-const FOLLOW_UP_PROMPT_BOX_DEFAULT_MIN_HEIGHT = 40;
-
-const FOLLOW_UP_PROMPT_BOX_PHONE_MIN_HEIGHT = 44;
-
 export type { FollowUpSubmitMode } from "@omnyo/client-core";
 
 export interface FollowUpComposerProps {
@@ -750,10 +746,6 @@ function FollowUpPromptBoxWithComposer({
     showTerminal,
   ]);
 
-  const composerMinHeight = isCompactViewport
-    ? FOLLOW_UP_PROMPT_BOX_PHONE_MIN_HEIGHT
-    : FOLLOW_UP_PROMPT_BOX_DEFAULT_MIN_HEIGHT;
-
   const showContext =
     contextWindowUsage &&
     ((showContextUsage && !isCompactViewport) ||
@@ -771,12 +763,12 @@ function FollowUpPromptBoxWithComposer({
   const standaloneMachineId =
     showsPrompt && details?.machineId === machineId ? null : machineId;
 
-  const showMachineInStatus = isCompactViewport || hasPendingInteraction;
-
-  const machineStatus =
-    showMachineInStatus && standaloneMachineId ? (
-      <ThreadExecutionMachine hostId={standaloneMachineId} nonDefaultOnly />
-    ) : null;
+  const machineStatus = standaloneMachineId ? (
+    <ThreadExecutionMachine
+      hostId={standaloneMachineId}
+      nonDefaultOnly={isCompactViewport || hasPendingInteraction}
+    />
+  ) : null;
 
   const composerElement = (
     <div
@@ -811,7 +803,6 @@ function FollowUpPromptBoxWithComposer({
           promptBoxRef={promptBoxRef}
           onFocusCommand={extensionController.focus}
           voice={voice}
-          minHeight={composerMinHeight}
           value={composer.message}
           mentionRanges={composer.mentionRanges}
           onChange={changeComposerMessage}
@@ -930,13 +921,10 @@ function FollowUpPromptBoxWithComposer({
               <ThreadContextWindowIndicator usage={contextWindowUsage} />
             ) : null
           }
-          statusAccessory={showsPrompt ? machineStatus : null}
+          machineAccessory={showsPrompt ? machineStatus : null}
           submitAccessory={
             isCompactViewport ? null : (
               <>
-                {!showMachineInStatus && standaloneMachineId ? (
-                  <ThreadExecutionMachine hostId={standaloneMachineId} />
-                ) : null}
                 {compactBeforeSend ? (
                   <CompactBeforeSendChip {...compactBeforeSend} />
                 ) : null}
@@ -1005,7 +993,9 @@ function FollowUpPromptBoxWithComposer({
       defaultRenderer={
         <DefaultFollowUpComposer
           active={composer.threadRuntimeDisplayStatus === "active"}
-          machineStatus={machineStatus}
+          machineStatus={
+            isCompactViewport || hasPendingInteraction ? machineStatus : null
+          }
           composerElement={composerElement}
           composerLip={composerLip}
           backgroundActivity={backgroundActivity}

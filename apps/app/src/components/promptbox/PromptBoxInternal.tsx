@@ -139,10 +139,7 @@ import {
 } from "@omnyo/client-core";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import { ComposerSuggestion } from "./ComposerSuggestion";
-import {
-  COMPOSER_SUGGESTION_CARD_SELECTOR,
-  ComposerSuggestionCard,
-} from "./ComposerSuggestionCard";
+import { ComposerSuggestionCard } from "./ComposerSuggestionCard";
 import { PROMPT_STACK_EDGE_CARET_BUTTON_WIDTH_CLASS } from "./banner/PromptStackCard";
 import {
   AttachmentPreview,
@@ -237,8 +234,6 @@ import {
   COMPOSER_TOOL_BUTTON_CLASS,
 } from "./composer-tool-button";
 
-const PROMPTBOX_MIN_HEIGHT = 68;
-
 const NARROW_ACTION_ROW_RETEST_STEP_PX = 16;
 
 function actionRowOverflow(leading: HTMLElement): number {
@@ -251,26 +246,11 @@ function actionRowOverflow(leading: HTMLElement): number {
   return overflow;
 }
 
-function actionGroupContentWidth(group: HTMLElement): number {
-  const first = group.firstElementChild;
-  const last = group.lastElementChild;
-
-  if (first === null || last === null) return 0;
-
-  return (
-    last.getBoundingClientRect().right - first.getBoundingClientRect().left
-  );
-}
-
-const INLINE_THREAD_STATUS_MIN_WIDTH = 560;
-
 function useActionRowLayout(
   rowRef: RefObject<HTMLDivElement | null>,
   enabled: boolean,
 ) {
-  const [stackStatus, setStackStatus] = useState(false);
   const [latchedWidth, setLatchedWidth] = useState<number | null>(null);
-  const latchedContentWidthRef = useRef<number | null>(null);
   const awaitingResizeReportRef = useRef(false);
 
   useLayoutEffect(() => {
@@ -284,37 +264,22 @@ function useActionRowLayout(
 
     if (leading === null) return;
 
+    let measuredWidth = 0;
+
     const measure = (fromObserver: boolean) => {
       const width = row.clientWidth;
 
-      if (width === 0) return;
-
-      setStackStatus(width < INLINE_THREAD_STATUS_MIN_WIDTH);
-      let next = latchedWidth;
+      if (width === 0 || width === measuredWidth) return;
+      measuredWidth = width;
 
       if (latchedWidth === null) {
-        if (actionRowOverflow(leading) > 1) next = width;
-      } else {
-        const contentWidth = actionGroupContentWidth(leading);
-        const latchedContentWidth = latchedContentWidthRef.current;
-
-        if (latchedContentWidth === null) {
-          latchedContentWidthRef.current = contentWidth;
-        } else if (
-          width >= latchedWidth &&
-          contentWidth < latchedContentWidth - 1
-        ) {
-          next = null;
-        }
-
-        if (width >= latchedWidth + NARROW_ACTION_ROW_RETEST_STEP_PX) {
-          next = null;
-        }
+        if (actionRowOverflow(leading) <= 1) return;
+      } else if (width < latchedWidth + NARROW_ACTION_ROW_RETEST_STEP_PX) {
+        return;
       }
 
-      if (next === latchedWidth) return;
+      const next = latchedWidth === null ? width : null;
 
-      latchedContentWidthRef.current = null;
       awaitingResizeReportRef.current = next === null;
 
       if (fromObserver) {
@@ -336,14 +301,10 @@ function useActionRowLayout(
 
     observer.observe(row);
 
-    for (const child of row.children) observer.observe(child);
-
-    for (const child of leading.children) observer.observe(child);
-
     return () => observer.disconnect();
   }, [enabled, latchedWidth, rowRef]);
 
-  return { narrowActionRow: enabled && latchedWidth !== null, stackStatus };
+  return enabled && latchedWidth !== null;
 }
 
 const PROMPTBOX_SELECTION_REVEAL_MARGIN = 12;
@@ -696,11 +657,10 @@ interface PromptBoxInternalProps {
   plusMenu?: PromptBoxPlusMenu;
   chatMenu?: PromptBoxChatMenu;
   footerStart?: ReactNode;
-  statusAccessory?: ReactNode;
+  machineAccessory?: ReactNode;
   submitAccessory?: ReactNode;
   contextIndicator?: ReactNode;
   submission?: PromptBoxSubmissionConfig;
-  minHeight?: number;
   typeahead: TypeaheadConfig;
   mentionMenuPlacement: MentionMenuPlacement;
   attachments?: AttachmentsConfig;
@@ -757,7 +717,6 @@ const PROMPTBOX_INTERACTIVE_TARGET_SELECTOR = [
   "[role='link']",
   "[role='menuitem']",
   "[role='option']",
-  COMPOSER_SUGGESTION_CARD_SELECTOR,
 ].join(",");
 
 export function arePromptEditorValuesEqual(
@@ -1400,11 +1359,10 @@ export function PromptBoxInternal({
   plusMenu = "inline",
   chatMenu,
   footerStart,
-  statusAccessory = null,
+  machineAccessory = null,
   submitAccessory,
   contextIndicator,
   submission = {},
-  minHeight = PROMPTBOX_MIN_HEIGHT,
   typeahead,
   mentionMenuPlacement,
   attachments: attachmentConfig = {},
@@ -1606,10 +1564,11 @@ export function PromptBoxInternal({
 
   const editorLabel = replyField?.label ?? effectivePlaceholder;
   const isCompactViewport = useIsCompactViewport();
+  const minHeight = isCompactViewport ? 44 : 40;
 
   const actionRowRef = useRef<HTMLDivElement>(null);
 
-  const { narrowActionRow, stackStatus } = useActionRowLayout(
+  const narrowActionRow = useActionRowLayout(
     actionRowRef,
     !showCompactLayout && !isCompactViewport && plusMenu !== "attachments",
   );
@@ -4403,20 +4362,14 @@ export function PromptBoxInternal({
     suppressPluginComposerCustomizations,
   );
 
-  const separateStatus =
-    statusAccessory !== null ||
-    (threadDetails !== null &&
-      (isCompactViewport ||
-        showCompactLayout ||
-        narrowActionRow ||
-        stackStatus));
+  const machineInDetails =
+    machineAccessory === null && threadDetails?.machineId != null;
 
-  const statusActions = suppressPluginComposerCustomizations ? (
-    statusAccessory
-  ) : (
+  const machine = machineInDetails ? threadDetails.content : machineAccessory;
+
+  const statusActions = suppressPluginComposerCustomizations ? null : (
     <>
-      {threadDetails?.content}
-      {statusAccessory}
+      {!machineInDetails ? threadDetails?.content : null}
       <ComposerStatusActionsSlot />
     </>
   );
@@ -4444,7 +4397,6 @@ export function PromptBoxInternal({
       scrollContainerRef={editorScrollContainerRef}
       inputLocked={composerInputLocked}
       isCompactLayout={showCompactLayout}
-      isEmpty={value.length === 0}
       minHeight={minHeight}
       layout={editorLayout}
       resolveMentionLink={resolveEditorMentionLink}
@@ -4459,6 +4411,17 @@ export function PromptBoxInternal({
           />
         ) : null
       }
+      suggestionTitle={
+        suggestionOverlayShown && suggestion
+          ? suggestion.status === "ready"
+            ? suggestion.text
+            : suggestion.status === "failed"
+              ? suggestion.message
+              : suggestion.status === "none"
+                ? suggestion.reason
+                : undefined
+          : undefined
+      }
       animateSuggestion={suggestionReveal.animate}
       onPointerDown={handleEditorScrollPointerDown}
     />
@@ -4466,6 +4429,7 @@ export function PromptBoxInternal({
 
   return (
     <PromptImageAnchorContext.Provider value={imageAnchorContext}>
+      {suggestionCard}
       <form
         ref={formRef}
         data-promptbox=""
@@ -4532,17 +4496,6 @@ export function PromptBoxInternal({
           >
             {modeHeader}
           </div>
-        ) : null}
-        {suggestionCard}
-        {separateStatus && !showVoiceActionGroup ? (
-          <PluginComposerViewProvider value={composerView}>
-            <div
-              className="flex min-w-0 items-center gap-x-1 overflow-x-auto px-2 empty:hidden *:mt-1 [scrollbar-width:none] [&>[data-plugin-composer-status]]:max-w-[72%]"
-              data-composer-thread-status=""
-            >
-              {statusActions}
-            </div>
-          </PluginComposerViewProvider>
         ) : null}
         <div
           data-promptbox-layout=""
@@ -4748,11 +4701,8 @@ export function PromptBoxInternal({
                 className={cn(
                   "relative flex min-w-0 shrink-0 select-none flex-row flex-nowrap items-center gap-1 pb-2 pl-3.5 pr-[13px] pt-1.5",
                   !showCompactLayout &&
-                    "max-md:flex-nowrap max-md:gap-1 max-md:px-1.5 max-md:pb-1 max-md:pt-0",
+                    "min-h-11.5 max-md:min-h-9 max-md:flex-nowrap max-md:gap-1 max-md:px-1.5 max-md:pb-1 max-md:pt-0 max-md:pointer-coarse:min-h-11",
                   narrowActionRow && "flex-wrap",
-                  !showCompactLayout &&
-                    isVoiceActionPresent &&
-                    "min-h-11 max-md:pointer-coarse:min-h-13",
                   showCompactLayout && "flex-nowrap gap-0 p-0 pr-2",
                   showCompactLayout &&
                     showVoiceActionGroup &&
@@ -4790,6 +4740,7 @@ export function PromptBoxInternal({
                     data-promptbox-standard-actions=""
                     className={cn(
                       "flex min-w-0 flex-row flex-nowrap items-center gap-1 transition-[opacity,translate] motion-reduce:transition-none",
+                      "overflow-x-auto overscroll-x-contain [scrollbar-width:none]",
                       narrowActionRow
                         ? "basis-full empty:hidden"
                         : plusMenu === "attachments"
@@ -4829,18 +4780,30 @@ export function PromptBoxInternal({
                       : narrowActionRow
                         ? "min-w-0 shrink basis-full"
                         : "md:flex-auto",
+                    !showCompactLayout &&
+                      isCompactViewport &&
+                      threadDetails &&
+                      "min-w-0 max-w-[65%]",
                     showVoiceActionGroup
                       ? "pointer-events-none translate-y-1 opacity-0 duration-(--motion-duration-fast)"
                       : "translate-y-0 opacity-100 duration-(--motion-duration-base)",
                   )}
                   inert={showVoiceActionGroup ? true : undefined}
                 >
+                  {machine ? (
+                    <div
+                      data-composer-machine=""
+                      className="flex max-w-[clamp(2rem,20cqi,9rem)] min-w-0 shrink-0 items-center empty:hidden [&>button]:max-w-full"
+                    >
+                      {machine}
+                    </div>
+                  ) : null}
                   {showCompactLayout ? (
                     submitAccessory
                   ) : (
                     <ComposerRailExtras
                       fillsRow={narrowActionRow}
-                      pinned={separateStatus ? null : statusActions}
+                      pinned={statusActions}
                     >
                       <ComposerActionsSlot
                         includePluginContributions={

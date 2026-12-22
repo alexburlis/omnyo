@@ -26,9 +26,6 @@ import {
 } from "@omnyo/shared-ui/tooltip";
 import { glidePromptBoxHeight } from "./prompt-box-height-glide";
 
-export const COMPOSER_SUGGESTION_CARD_SELECTOR =
-  "[data-composer-suggestion-card]";
-
 export interface ComposerSuggestionCardSend {
   blockedReason: string | null;
   onSend: () => void;

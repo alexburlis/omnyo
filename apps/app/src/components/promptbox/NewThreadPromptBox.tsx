@@ -71,8 +71,6 @@ import { useSystemConfig } from "@/hooks/queries/system-queries";
 import { useSystemMachineProviders } from "@/hooks/queries/machine-provider-queries";
 import { useHostDaemon } from "@/hooks/useHostDaemon";
 
-const NEW_THREAD_PROMPT_BOX_MIN_HEIGHT = 80;
-
 export interface NewThreadEnvironmentConfig {
   value: string;
   sources: readonly ProjectSource[];
@@ -351,7 +349,6 @@ const DefaultNewThreadComposer = memo(function DefaultNewThreadComposer({
       onFocusCommand={onFocusCommand}
       editorLayout="root-compose"
       surface={docked ? "flat" : "raised"}
-      minHeight={NEW_THREAD_PROMPT_BOX_MIN_HEIGHT}
       placeholder={placeholder}
       header={modeConfig.header}
       leading={

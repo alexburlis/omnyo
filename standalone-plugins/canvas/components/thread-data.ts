@@ -57,11 +57,7 @@ export function useCanvasMode(threadId: string | null) {
   const read = useCallback(async () => {
     if (threadId === null) return null;
 
-    const value = await rpc.call(
-      "mode.get",
-      { threadId },
-      { pageLoad: true, timeoutMs: 10_000 },
-    );
+    const value = await rpc.call("mode.get", { threadId }, { pageLoad: true, timeoutMs: 10_000 });
 
     const previous = modes.read(threadId).value;
 
