@@ -1004,7 +1004,9 @@ function FollowUpPromptBoxWithComposer({
         <DefaultFollowUpComposer
           active={composer.threadRuntimeDisplayStatus === "active"}
           machineStatus={
-            isCompactViewport || hasPendingInteraction ? machineStatus : null
+            hasPendingInteraction && !showsMobileActionRow
+              ? machineStatus
+              : null
           }
           composerElement={composerElement}
           composerLip={composerLip}
@@ -1110,6 +1112,8 @@ function DefaultFollowUpComposer({
   const announceActivity =
     activity && activity !== "timeline" && (!statusTray || !working);
 
+  const hasDockSurface = showsPrompt || mobileActionRow !== null;
+
   const statusContent = (
     <ComposerBannersSlot
       enabled={hasPluginComposerScope}
@@ -1146,6 +1150,7 @@ function DefaultFollowUpComposer({
           data-app-composer-role={isPrimaryComposer ? "primary" : "secondary"}
           data-promptbox-shell=""
           data-has-prompt={showsPrompt}
+          data-has-dock-surface={hasDockSurface}
           className={cn(
             "flex flex-col gap-(--composer-gap)",
             statusTray === null
@@ -1234,7 +1239,6 @@ function DefaultFollowUpComposer({
                   </p>
                 )}
                 {statusContent}
-                {mobileActionRow === null ? null : inlineCompanion}
               </ComposerStatusTray>
             </>
           )}
@@ -1245,6 +1249,9 @@ function DefaultFollowUpComposer({
           <div
             data-follow-up-composer-anchor=""
             data-composer-prompt-visible={showsPrompt ? "" : undefined}
+            data-composer-mobile-action={
+              mobileActionRow !== null ? "" : undefined
+            }
           >
             <ComposerBannerBand>
               {showsPrompt ? composerLip : null}
@@ -1256,7 +1263,10 @@ function DefaultFollowUpComposer({
             {mobileActionRow === null ? null : (
               <div
                 data-mobile-composer-action-row=""
-                className="flex min-w-0 items-center gap-1"
+                className={cn(
+                  "flex min-w-0 items-center gap-1",
+                  trayToggle && "pr-2",
+                )}
               >
                 <div className="min-w-0 flex-1">{mobileActionRow}</div>
                 {trayToggle}

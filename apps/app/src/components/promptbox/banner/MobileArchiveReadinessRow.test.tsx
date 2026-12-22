@@ -145,6 +145,21 @@ describe("mobile archive readiness", () => {
     },
   );
 
+  it("renders a two-button card with 44px touch targets", () => {
+    render(<Harness />);
+    const group = screen.getByRole("group", { name: "Ready to archive" });
+    const notReady = screen.getByRole("button", { name: "Not ready" });
+    const archive = screen.getByRole("button", { name: "Archive" });
+
+    expect(group.classList.contains("flex-col")).toBe(true);
+    expect(notReady.classList.contains("h-11")).toBe(true);
+    expect(archive.classList.contains("h-11")).toBe(true);
+    expect(notReady.parentElement?.classList.contains("grid-cols-2")).toBe(
+      true,
+    );
+    expect(archive.parentElement).toBe(notReady.parentElement);
+  });
+
   it("prevents duplicate actions while the dismissal is pending", async () => {
     let finish:
       | ((value: { threadId: string; dismissed: boolean }) => void)
