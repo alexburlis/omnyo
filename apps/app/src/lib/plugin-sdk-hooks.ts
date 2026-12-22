@@ -216,12 +216,14 @@ function serializePluginRpcInput(value: unknown): string {
   return JSON.stringify(value);
 }
 
+type PluginRpcReadOptions = Parameters<PluginRpcClient["call"]>[2];
+
 export async function callPluginRpc(
   fetchImpl: FetchLike,
   pluginId: string,
   method: string,
   input?: unknown,
-  options?: { readonly pageLoad: true },
+  options?: PluginRpcReadOptions,
 ): Promise<unknown> {
   const controller = options?.pageLoad ? new AbortController() : undefined;
 
@@ -242,6 +244,12 @@ export async function callPluginRpc(
         cause instanceof Error ? Reflect.get(cause, "status") : null;
 
       const receivedHeaders = typeof status === "number";
+
+      if (!receivedHeaders && options?.retryOnHeaderTimeout) {
+        return callPluginRpc(fetchImpl, pluginId, method, input, {
+          pageLoad: true,
+        });
+      }
 
       const reason = receivedHeaders
         ? "The response body did not finish within 5 seconds"
@@ -404,7 +412,7 @@ export function useRpc<
       call: (
         method: string,
         input?: unknown,
-        options?: { readonly pageLoad: true },
+        options?: PluginRpcReadOptions,
       ) => {
         const finishInitialLoad =
           initialLoad === null

@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { setPluginErrorReporter } from "./plugin-request-error";
 import {
   callPluginRpc,
   fetchPluginSdkSettings,
@@ -35,6 +36,18 @@ function jsonResponse(body: unknown, ok = true, status = 200) {
   };
 }
 
+function stalledRead(init?: RequestInit) {
+  const signal = init?.signal;
+
+  if (!signal) throw new Error("Missing page read deadline");
+
+  return new Promise<never>((_resolve, reject) =>
+    signal.addEventListener("abort", () => reject(signal.reason), {
+      once: true,
+    }),
+  );
+}
+
 describe("callPluginRpc", () => {
   it("posts JSON to the plugin's rpc route and returns the result", async () => {
     const fetchImpl = vi.fn<FetchLike>(async () =>
@@ -65,15 +78,7 @@ describe("callPluginRpc", () => {
 
       try {
         const fetchImpl = vi.fn<FetchLike>(async (_url, init) => {
-          const signal = init?.signal;
-
-          if (!signal) throw new Error("Missing page read deadline");
-
-          const stalled = new Promise<never>((_resolve, reject) =>
-            signal.addEventListener("abort", () => reject(signal.reason), {
-              once: true,
-            }),
-          );
+          const stalled = stalledRead(init);
 
           return phase === "headers"
             ? stalled
@@ -106,6 +111,60 @@ describe("callPluginRpc", () => {
         await expect(read()).resolves.toBe("loaded");
         expect(vi.getTimerCount()).toBe(0);
       } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it.each(["recovered", "stalled"])(
+    "retries an opted-in unread lookup once before reporting a header timeout (%s)",
+    async (outcome) => {
+      vi.useFakeTimers();
+      const report = vi.fn();
+      setPluginErrorReporter(report);
+
+      try {
+        const fetchImpl = vi.fn<FetchLike>(async (_url, init) => {
+          return stalledRead(init);
+        });
+
+        const result = callPluginRpc(
+          fetchImpl,
+          "canvas",
+          "project.unseen",
+          { projectId: "proj_test" },
+          { pageLoad: true, retryOnHeaderTimeout: true },
+        ).catch((error: unknown) => error);
+
+        const unread = { sectionIds: ["sec_b"] };
+
+        if (outcome === "recovered")
+          fetchImpl.mockResolvedValueOnce(
+            jsonResponse({ ok: true, result: unread }),
+          );
+
+        await vi.advanceTimersByTimeAsync(5_000);
+        expect(report).not.toHaveBeenCalled();
+        expect(fetchImpl).toHaveBeenCalledTimes(2);
+        expect(fetchImpl.mock.calls[1]?.[1]?.body).toBe(
+          fetchImpl.mock.calls[0]?.[1]?.body,
+        );
+
+        if (outcome === "recovered") {
+          expect(await result).toEqual(unread);
+        } else {
+          await vi.advanceTimersByTimeAsync(5_000);
+          expect(fetchImpl).toHaveBeenCalledTimes(2);
+          expect(await result).toMatchObject({
+            code: "timeout",
+            stage: "transport",
+          });
+          expect(report).toHaveBeenCalledOnce();
+        }
+
+        expect(vi.getTimerCount()).toBe(0);
+      } finally {
+        setPluginErrorReporter(undefined);
         vi.useRealTimers();
       }
     },
