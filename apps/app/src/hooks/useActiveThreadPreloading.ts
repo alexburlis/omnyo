@@ -1,6 +1,7 @@
 import {
   QueryObserver,
   useQueryClient,
+  type Query,
   type QueryClient,
 } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
@@ -94,31 +95,38 @@ export function shouldPreloadOtherChats(): boolean {
   return !isSaveDataEnabled();
 }
 
-function isForegroundThreadFetching(queryClient: QueryClient): boolean {
-  if (isForegroundThreadOpenBusy()) return true;
-
+function createActiveThreadPreloader(queryClient: QueryClient) {
   const timelinePrefix = allThreadTimelineQueryKeyPrefix()[0];
   const bootstrapPrefix = allThreadDetailBootstrapQueryKeyPrefix()[0];
   const pluginBootstrapPrefix = allThreadPluginBootstrapQueryKeyPrefix()[0];
+  const activeForegroundQueryHashes = new Set<string>();
 
-  for (const query of queryClient.getQueryCache().getAll()) {
-    const kind = query.queryKey[0];
+  const isForegroundThreadKind = (kind: unknown): boolean =>
+    kind === timelinePrefix ||
+    kind === bootstrapPrefix ||
+    kind === pluginBootstrapPrefix;
+
+  const syncForegroundQuery = (query: Query, removed = false): void => {
+    if (!isForegroundThreadKind(query.queryKey[0])) return;
 
     if (
-      (kind === timelinePrefix ||
-        kind === bootstrapPrefix ||
-        kind === pluginBootstrapPrefix) &&
+      !removed &&
       query.isActive() &&
       query.state.fetchStatus === "fetching"
     ) {
-      return true;
+      activeForegroundQueryHashes.add(query.queryHash);
+    } else {
+      activeForegroundQueryHashes.delete(query.queryHash);
     }
+  };
+
+  for (const query of queryClient.getQueryCache().getAll()) {
+    syncForegroundQuery(query);
   }
 
-  return false;
-}
+  const isForegroundThreadFetchingNow = (): boolean =>
+    isForegroundThreadOpenBusy() || activeForegroundQueryHashes.size > 0;
 
-function createActiveThreadPreloader(queryClient: QueryClient) {
   function isTimelineActive(threadId: string): boolean {
     return (
       queryClient
@@ -266,7 +274,7 @@ function createActiveThreadPreloader(queryClient: QueryClient) {
       !shouldPreloadOtherChats() ||
       isMobileViewportOrShell() ||
       !isDocumentVisible() ||
-      isForegroundThreadFetching(queryClient) ||
+      isForegroundThreadFetchingNow() ||
       queued.size > 0 ||
       running.size > 0 ||
       olderFlight !== null
@@ -337,7 +345,7 @@ function createActiveThreadPreloader(queryClient: QueryClient) {
       return;
     }
 
-    if (isForegroundThreadFetching(queryClient)) {
+    if (isForegroundThreadFetchingNow()) {
       cancelOlder();
 
       return;
@@ -492,6 +500,7 @@ function createActiveThreadPreloader(queryClient: QueryClient) {
 
   const unsubscribeCache = queryClient.getQueryCache().subscribe((event) => {
     const [kind] = event.query.queryKey;
+    syncForegroundQuery(event.query, event.type === "removed");
 
     if (
       kind === threadOpenRuntimeIdentityQueryKey()[0] &&

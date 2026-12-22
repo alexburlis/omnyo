@@ -3746,21 +3746,42 @@ function ThreadTimelineRowsForTimelineView(props: ThreadTimelineRowsProps) {
 
   const absorbedProseIds = useCollapsedProseDecisionIds(props.threadId);
 
-  const collapsedDecisionProse = useMemo(
-    () =>
-      selectCollapsedDecisionProseIds({
-        rows: props.timelineRows,
-        pendingInteractions: props.displayedPendingInteractions,
-        nativeQuestions: resolvedNativeQuestions,
-        absorbedProseIds,
-      }),
-    [
+  const previousCollapsedDecisionProseRef = useRef<
+    ReadonlyMap<string, CollapsedDecisionProseReason> | undefined
+  >(undefined);
+
+  const collapsedDecisionProse = useMemo(() => {
+    const next = selectCollapsedDecisionProseIds({
+      rows: props.timelineRows,
+      pendingInteractions: props.displayedPendingInteractions,
+      nativeQuestions: resolvedNativeQuestions,
       absorbedProseIds,
-      props.displayedPendingInteractions,
-      props.timelineRows,
-      resolvedNativeQuestions,
-    ],
-  );
+    });
+
+    const previous = previousCollapsedDecisionProseRef.current;
+
+    if (previous !== undefined && previous.size === next.size) {
+      let identical = true;
+
+      for (const [id, reason] of next) {
+        if (previous.get(id) !== reason) {
+          identical = false;
+          break;
+        }
+      }
+
+      if (identical) return previous;
+    }
+
+    previousCollapsedDecisionProseRef.current = next;
+
+    return next;
+  }, [
+    absorbedProseIds,
+    props.displayedPendingInteractions,
+    props.timelineRows,
+    resolvedNativeQuestions,
+  ]);
 
   const staticContextValue = useMemo<TimelineRendererStaticContextValue>(
     () => ({

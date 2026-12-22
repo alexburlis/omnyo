@@ -36,16 +36,10 @@ import {
 } from "./source-code-budget";
 import type { OmnyoSourceCodeProps } from "./code-rendering";
 
-interface SourceCodeWorkerPoolStats {
+interface SourceCodeWorkerPoolReadiness {
   managerState: "waiting" | "initializing" | "initialized";
   workersFailed: boolean;
-  totalWorkers: number;
-  busyWorkers: number;
-  queuedTasks: number;
-  activeTasks: number;
-  themeSubscribers: number;
-  fileCacheSize: number;
-  diffCacheSize: number;
+  highlighted: boolean;
 }
 
 const SOURCE_LINE_HEIGHT_PX = 18;
@@ -279,12 +273,15 @@ function OmnyoSourceCode({
   const containerRef = useRef<HTMLDivElement>(null);
   const isWorkerPoolReady = useRequirePierreWorkerPool();
   const workerPool = usePierreWorkerPool();
-  const lastWorkerPoolStatsKeyRef = useRef<string | null>(null);
 
-  const [workerPoolStats, setWorkerPoolStats] =
-    useState<SourceCodeWorkerPoolStats | null>(null);
+  const [workerPoolReadiness, setWorkerPoolReadiness] =
+    useState<SourceCodeWorkerPoolReadiness | null>(null);
 
-  const [, rerenderAfterWorkerPoolChange] = useState(0);
+  const workerPoolReadinessRef = useRef<SourceCodeWorkerPoolReadiness | null>(
+    null,
+  );
+
+  const renderedFileRef = useRef<PierreFileContents | null>(null);
   const fileIdentity = fileCacheKey;
   const truncation = useMemo(() => truncateSourceCode(content), [content]);
 
@@ -376,6 +373,8 @@ function OmnyoSourceCode({
       ? fileCacheKey
       : `${fileCacheKey}:head`;
 
+  renderedFileRef.current = renderedFile;
+
   const pendingViewportScrollTopRef = useRef<number | null>(null);
 
   const handleLoadFullFile = () => {
@@ -411,41 +410,62 @@ function OmnyoSourceCode({
 
   useEffect(() => {
     if (!workerPool) {
-      setWorkerPoolStats(null);
+      if (workerPoolReadinessRef.current !== null) {
+        workerPoolReadinessRef.current = null;
+        setWorkerPoolReadiness(null);
+      }
 
       return;
     }
 
-    lastWorkerPoolStatsKeyRef.current = null;
+    const syncFromStats = (stats: {
+      managerState: "waiting" | "initializing" | "initialized";
+      workersFailed: boolean;
+    }) => {
+      const currentFile = renderedFileRef.current;
 
-    return workerPool.subscribeToStatChanges((stats) => {
-      setWorkerPoolStats(stats);
+      const highlighted =
+        currentFile !== null &&
+        workerPool.getFileResultCache(currentFile) !== undefined;
 
-      const statsKey = [
-        stats.managerState,
-        stats.workersFailed,
-        stats.busyWorkers,
-        stats.queuedTasks,
-        stats.activeTasks,
-        stats.fileCacheSize,
-      ].join(":");
+      const previous = workerPoolReadinessRef.current;
 
-      if (lastWorkerPoolStatsKeyRef.current === statsKey) {
+      if (
+        previous !== null &&
+        previous.managerState === stats.managerState &&
+        previous.workersFailed === stats.workersFailed &&
+        previous.highlighted === highlighted
+      ) {
         return;
       }
 
-      lastWorkerPoolStatsKeyRef.current = statsKey;
-      rerenderAfterWorkerPoolChange((version) => version + 1);
-    });
-  }, [file.contents, file.name, workerPool]);
+      const next: SourceCodeWorkerPoolReadiness = {
+        managerState: stats.managerState,
+        workersFailed: stats.workersFailed,
+        highlighted,
+      };
+
+      workerPoolReadinessRef.current = next;
+      setWorkerPoolReadiness(next);
+    };
+
+    const currentStats = workerPool.getStats?.();
+
+    if (currentStats !== undefined) {
+      syncFromStats(currentStats);
+    }
+
+    return workerPool.subscribeToStatChanges(syncFromStats);
+  }, [renderedFile, workerPool]);
 
   const shouldWaitForWorkerPool =
     workerPool !== undefined &&
-    workerPoolStats?.managerState !== "initialized" &&
-    workerPoolStats?.workersFailed !== true;
+    workerPoolReadiness?.managerState !== "initialized" &&
+    workerPoolReadiness?.workersFailed !== true;
 
   const workerHighlightCacheState =
-    workerPool?.getFileResultCache(renderedFile) !== undefined
+    workerPool?.getFileResultCache(renderedFile) !== undefined ||
+    workerPoolReadiness?.highlighted === true
       ? "highlighted"
       : "plain";
 
@@ -524,7 +544,7 @@ function OmnyoSourceCode({
         <SourceCodeViewport>
           <PierreFile
             key={renderedFileMountKey}
-            disableWorkerPool={workerPoolStats?.workersFailed === true}
+            disableWorkerPool={workerPoolReadiness?.workersFailed === true}
             file={renderedFile}
             metrics={SOURCE_VIRTUAL_FILE_METRICS}
             options={options}

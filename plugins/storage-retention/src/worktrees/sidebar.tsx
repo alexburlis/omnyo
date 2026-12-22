@@ -179,8 +179,52 @@ export function SidebarStatus() {
       );
     }
 
-    const observer = new MutationObserver(() => {
-      if (!frame) frame = requestAnimationFrame(reconcile);
+    function nodeTouchesSidebarProjectGroup(nodes: NodeList): boolean {
+      for (let index = 0; index < nodes.length; index += 1) {
+        const node = nodes[index];
+
+        if (
+          node instanceof Element &&
+          (node.matches("[data-sidebar-project-id]") ||
+            node.querySelector("[data-sidebar-project-id]") !== null)
+        ) {
+          return true;
+        }
+      }
+
+      return false;
+    }
+
+    const observer = new MutationObserver((records) => {
+      if (frame) return;
+
+      let relevant = false;
+
+      for (const record of records) {
+        if (record.type === "attributes") {
+          relevant = true;
+          break;
+        }
+
+        if (
+          nodeTouchesSidebarProjectGroup(record.addedNodes) ||
+          nodeTouchesSidebarProjectGroup(record.removedNodes)
+        ) {
+          relevant = true;
+          break;
+        }
+      }
+
+      if (!relevant) {
+        for (const [parent, mount] of owned) {
+          if (!parent.isConnected || !mount.element.isConnected) {
+            relevant = true;
+            break;
+          }
+        }
+      }
+
+      if (relevant) frame = requestAnimationFrame(reconcile);
     });
 
     observer.observe(document.body, {

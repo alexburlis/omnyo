@@ -12,6 +12,7 @@ import { areTimelineHistorySnapshotsCompatible } from "@omnyo/client-core";
 import { getMediaQuerySnapshot } from "@omnyo/shared-ui/hooks/use-media-query";
 import { POINTER_COARSE_QUERY } from "@omnyo/shared-ui/hooks/use-pointer-coarse";
 import { getLocalStorage } from "@/lib/browser-storage";
+import { clearThreadUiState } from "@/lib/thread-ui-state-cleanup";
 import {
   isForegroundThreadOpenBusy,
   whenForegroundThreadIdle,
@@ -285,7 +286,81 @@ function enforceThreadTimelineBudget(
   }
 }
 
-function timelineRowTextLength(row: TimelineRow): number {
+function estimateJsonValueBytes(
+  value: unknown,
+  depth = 0,
+  budget = { remainingNodes: 256 },
+): number {
+  if (value === null || value === undefined || budget.remainingNodes <= 0) {
+    return 0;
+  }
+
+  budget.remainingNodes -= 1;
+
+  if (typeof value === "string") return value.length;
+
+  if (typeof value === "number" || typeof value === "boolean") return 8;
+
+  if (depth >= 6 || typeof value !== "object") return 0;
+
+  if (Array.isArray(value)) {
+    let total = 32;
+
+    for (const item of value) {
+      if (budget.remainingNodes <= 0) break;
+      total += estimateJsonValueBytes(item, depth + 1, budget);
+    }
+
+    return total;
+  }
+
+  let total = 64;
+
+  for (const [key, entry] of Object.entries(value)) {
+    if (budget.remainingNodes <= 0) break;
+    total += key.length + estimateJsonValueBytes(entry, depth + 1, budget);
+  }
+
+  return total;
+}
+
+function jsonValueStringLength(
+  value: unknown,
+  depth = 0,
+  budget = { remainingNodes: 256 },
+): number {
+  if (value === null || value === undefined || budget.remainingNodes <= 0) {
+    return 0;
+  }
+
+  budget.remainingNodes -= 1;
+
+  if (typeof value === "string") return value.length;
+
+  if (depth >= 6 || typeof value !== "object") return 0;
+
+  if (Array.isArray(value)) {
+    let total = 0;
+
+    for (const item of value) {
+      if (budget.remainingNodes <= 0) break;
+      total += jsonValueStringLength(item, depth + 1, budget);
+    }
+
+    return total;
+  }
+
+  let total = 0;
+
+  for (const entry of Object.values(value)) {
+    if (budget.remainingNodes <= 0) break;
+    total += jsonValueStringLength(entry, depth + 1, budget);
+  }
+
+  return total;
+}
+
+function timelineRowBaseTextLength(row: TimelineRow): number {
   let total = row.id.length;
 
   if ("title" in row && typeof row.title === "string") {
@@ -312,8 +387,54 @@ function timelineRowTextLength(row: TimelineRow): number {
     total += row.diff.length;
   }
 
+  if (row.kind === "work") {
+    if (row.workKind === "file-change") {
+      total += row.change.path.length;
+
+      if (row.change.diff !== null) total += row.change.diff.length;
+
+      if (row.stdout !== null) total += row.stdout.length;
+
+      if (row.stderr !== null) total += row.stderr.length;
+    } else if (row.workKind === "workflow") {
+      total += row.description.length;
+
+      if (row.summary !== null) total += row.summary.length;
+
+      if (row.error !== null) total += row.error.length;
+    }
+  } else if (row.kind === "conversation" && row.attachments !== null) {
+    for (const url of row.attachments.imageUrls) total += url.length;
+
+    for (const path of row.attachments.localImagePaths) total += path.length;
+
+    for (const path of row.attachments.localFilePaths) total += path.length;
+  }
+
   return total;
 }
+
+function timelineRowTextLength(row: TimelineRow): number {
+  let total = timelineRowBaseTextLength(row);
+
+  if (row.kind === "work") {
+    if (row.workKind === "tool" && row.toolArgs !== null) {
+      total += jsonValueStringLength(row.toolArgs);
+    } else if (
+      (row.workKind === "extension" || row.workKind === "form") &&
+      row.payload !== null
+    ) {
+      total += jsonValueStringLength(row.payload);
+    }
+  }
+
+  return total;
+}
+
+const estimatedTimelineRowBytesCache = new WeakMap<
+  TimelineRow,
+  Map<number, number>
+>();
 
 function exceedsTextBudget(
   rows: readonly TimelineRow[],
@@ -329,7 +450,23 @@ function exceedsTextBudget(
 }
 
 function estimateTimelineRowBytes(row: TimelineRow, depth = 0): number {
-  let total = 192 + timelineRowTextLength(row);
+  const cachedByDepth = estimatedTimelineRowBytesCache.get(row);
+  const cached = cachedByDepth?.get(depth);
+
+  if (cached !== undefined) return cached;
+
+  let total = 192 + timelineRowBaseTextLength(row);
+
+  if (row.kind === "work") {
+    if (row.workKind === "tool" && row.toolArgs !== null) {
+      total += estimateJsonValueBytes(row.toolArgs);
+    } else if (
+      (row.workKind === "extension" || row.workKind === "form") &&
+      row.payload !== null
+    ) {
+      total += estimateJsonValueBytes(row.payload);
+    }
+  }
 
   if (depth < 4) {
     if ("children" in row && Array.isArray(row.children)) {
@@ -344,6 +481,15 @@ function estimateTimelineRowBytes(row: TimelineRow, depth = 0): number {
       }
     }
   }
+
+  let target = cachedByDepth;
+
+  if (target === undefined) {
+    target = new Map();
+    estimatedTimelineRowBytesCache.set(row, target);
+  }
+
+  target.set(depth, total);
 
   return total;
 }
@@ -628,6 +774,37 @@ function utf8Bytes(
   return serializedByteLength(JSON.stringify(value));
 }
 
+const timelineRowUtf8BytesCache = new WeakMap<TimelineRow, number>();
+
+function rowUtf8Bytes(row: TimelineRow): number {
+  const cached = timelineRowUtf8BytesCache.get(row);
+
+  if (cached !== undefined) return cached;
+  const bytes = serializedByteLength(JSON.stringify(row));
+  timelineRowUtf8BytesCache.set(row, bytes);
+
+  return bytes;
+}
+
+function visitedPageUtf8Bytes(page: ThreadTimelineVisitedPage): number {
+  if (Object.keys(page).length !== 2) return utf8Bytes(page);
+
+  let total = serializedByteLength(
+    JSON.stringify({ rows: [], olderCursor: page.olderCursor }),
+  );
+
+  for (let index = 0; index < page.rows.length; index += 1) {
+    const row = page.rows[index];
+
+    if (!row) continue;
+
+    if (index > 0) total += 1;
+    total += rowUtf8Bytes(row);
+  }
+
+  return total;
+}
+
 function persistedDisplayScope(
   origin: string,
   runtimeId: string,
@@ -868,7 +1045,7 @@ function selectPersistedDisplayRows(
     if (!row || !isCompletedDisplayRow(row)) continue;
 
     if (timelineRowTextLength(row) > maxBytes - retainedBytes) break;
-    const rowBytes = utf8Bytes([row]) - 2;
+    const rowBytes = rowUtf8Bytes(row);
     const separatorBytes = retained.length === 0 ? 0 : 1;
     const candidateBytes = retainedBytes + rowBytes + separatorBytes;
 
@@ -1070,6 +1247,29 @@ export function schedulePersistedThreadTimelineDisplay({
       THREAD_TIMELINE_DISPLAY_CACHE_MAX_THREAD_BYTES ||
       !isCompletedDisplayRow(last))
   ) {
+    const matching: ThreadTimelineResponse[] = [];
+
+    for (const [existingResponse, existingCandidate] of candidates) {
+      if (
+        existingCandidate.queryClient === candidate.queryClient &&
+        existingCandidate.targetCount === candidate.targetCount &&
+        existingCandidate.surfaceKey === candidate.surfaceKey &&
+        existingCandidate.historySnapshot === candidate.historySnapshot &&
+        existingResponse.contextBoundarySeq === response.contextBoundarySeq
+      ) {
+        matching.push(existingResponse);
+      }
+    }
+
+    if (matching.length >= 2) {
+      // INVARIANT: Keep the oldest matching entry as a small-size fallback while dropping superseded intermediate responses.
+      for (let index = 1; index < matching.length; index += 1) {
+        const superseded = matching[index];
+
+        if (superseded !== undefined) candidates.delete(superseded);
+      }
+    }
+
     candidates.set(response, candidate);
   }
 
@@ -1368,7 +1568,7 @@ export function normalizeThreadTimelineVisitedPages(
       exceedsTextBudget(page.rows, THREAD_TIMELINE_PAGE_CACHE_MAX_BYTES - bytes)
     )
       break;
-    const pageBytes = utf8Bytes(page);
+    const pageBytes = visitedPageUtf8Bytes(page);
 
     if (
       retained.length === 0 &&
@@ -1726,6 +1926,7 @@ export function forgetThreadOpenCache(
   queryClient: QueryClient,
   threadId: string,
 ): void {
+  clearThreadUiState(threadId);
   threadOpenCacheTouchesByClient.get(queryClient)?.delete(threadId);
   purgeThreadOpenHistoryCache(queryClient, threadId, { removeTimeline: true });
   queryClient.removeQueries({

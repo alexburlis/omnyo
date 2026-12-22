@@ -904,9 +904,9 @@ describe("theme.css shimmer and scroll-anchor paint scope", () => {
     expect(seconds).toBeCloseTo(1, 5);
   });
 
-  it("drops the mask and releases the layer under inert or aria-hidden hosts", () => {
+  it("drops the mask and releases the layer under inert, aria-hidden, hidden, or retention-hidden hosts", () => {
     const rule = css.match(
-      /\[inert\] \.animate-shine,\s*\[inert\] \.animate-shine-icon,\s*\[aria-hidden="true"\] \.animate-shine,\s*\[aria-hidden="true"\] \.animate-shine-icon \{([^}]*)\}/,
+      /\[inert\] \.animate-shine,\s*\[inert\] \.animate-shine-icon,\s*\[aria-hidden="true"\] \.animate-shine,\s*\[aria-hidden="true"\] \.animate-shine-icon,\s*\[hidden\] \.animate-shine,\s*\[hidden\] \.animate-shine-icon,\s*\[data-omnyo-retention-hidden\] \.animate-shine,\s*\[data-omnyo-retention-hidden\] \.animate-shine-icon \{([^}]*)\}/,
     )?.[1];
 
     expect(rule).toBeDefined();

@@ -53,6 +53,62 @@ function WorkingTodoStepMarker({ status }: { status: WorkingStepStatus }) {
   );
 }
 
+function formatElapsedFromStart(now: number, startedAt: number): string {
+  const elapsed = Math.max(0, Math.floor((now - startedAt) / 1000));
+
+  return formatElapsedCompact(elapsed);
+}
+
+function LiveElapsedText({ startedAt }: { startedAt: number }) {
+  const now = useSecondTick();
+
+  return <>{formatElapsedFromStart(now, startedAt)}</>;
+}
+
+function LiveWorkingTitleRow({
+  resolvedLabel,
+  startedAt,
+}: {
+  resolvedLabel: string;
+  startedAt: number;
+}) {
+  const now = useSecondTick();
+  const displayLabel = `${resolvedLabel} · ${formatElapsedFromStart(now, startedAt)}`;
+
+  const title: TimelineTitle = {
+    segments: [
+      { text: displayLabel, em: false, shimmer: true, truncate: true },
+    ],
+    decorations: [],
+    tone: "default",
+    action: null,
+    plain: displayLabel,
+  };
+
+  return (
+    <span className="inline-flex min-w-0 max-w-full items-center gap-1.5">
+      <TimelineWorkingDot />
+      <TimelineTitleView title={title} />
+    </span>
+  );
+}
+
+function LiveTimelineWorkingStatus({
+  resolvedLabel,
+  startedAt,
+}: {
+  resolvedLabel: string;
+  startedAt: number;
+}) {
+  const now = useSecondTick();
+
+  return (
+    <TimelineWorkingStatus
+      label={`${resolvedLabel} · ${formatElapsedFromStart(now, startedAt)}`}
+    />
+  );
+}
+
 export function TimelineWorkingIndicator({
   className,
   label,
@@ -67,18 +123,7 @@ export function TimelineWorkingIndicator({
     className,
   );
 
-  const now = useSecondTick();
   const resolvedLabel = label ?? (isThinking ? "Thinking…" : "Working...");
-
-  const elapsed =
-    startedAt === undefined
-      ? null
-      : Math.max(0, Math.floor((now - startedAt) / 1000));
-
-  const elapsedText = elapsed === null ? null : formatElapsedCompact(elapsed);
-
-  const displayLabel =
-    elapsedText === null ? resolvedLabel : `${resolvedLabel} · ${elapsedText}`;
 
   const hasDetails = (details?.trim().length ?? 0) > 0;
   const todoItems = pendingTodos?.items ?? [];
@@ -112,12 +157,12 @@ export function TimelineWorkingIndicator({
           <TimelineWorkingDot />
           <TimelineTitleView title={stepTitle} />
         </span>
-        {elapsedText === null ? null : (
+        {startedAt === undefined ? null : (
           <span
             aria-hidden="true"
             className="shrink-0 text-xs tabular-nums text-muted-foreground"
           >
-            {elapsedText}
+            <LiveElapsedText startedAt={startedAt} />
           </span>
         )}
       </span>
@@ -183,12 +228,12 @@ export function TimelineWorkingIndicator({
   if (isThinking || hasDetails) {
     const title: TimelineTitle = {
       segments: [
-        { text: displayLabel, em: false, shimmer: true, truncate: true },
+        { text: resolvedLabel, em: false, shimmer: true, truncate: true },
       ],
       decorations: [],
       tone: "default",
       action: null,
-      plain: displayLabel,
+      plain: resolvedLabel,
     };
 
     return (
@@ -204,10 +249,17 @@ export function TimelineWorkingIndicator({
           headerClassName={TIMELINE_INDICATOR_ROW_CLASS}
           title={title}
           titleContent={
-            <span className="inline-flex min-w-0 max-w-full items-center gap-1.5">
-              <TimelineWorkingDot />
-              <TimelineTitleView title={title} />
-            </span>
+            startedAt === undefined ? (
+              <span className="inline-flex min-w-0 max-w-full items-center gap-1.5">
+                <TimelineWorkingDot />
+                <TimelineTitleView title={title} />
+              </span>
+            ) : (
+              <LiveWorkingTitleRow
+                resolvedLabel={resolvedLabel}
+                startedAt={startedAt}
+              />
+            )
           }
           renderBody={() => <TimelineReasoningDetail text={details ?? ""} />}
         />
@@ -220,7 +272,14 @@ export function TimelineWorkingIndicator({
       <span role="status" aria-live="polite" className="sr-only">
         {`Status: ${resolvedLabel}`}
       </span>
-      <TimelineWorkingStatus label={displayLabel} />
+      {startedAt === undefined ? (
+        <TimelineWorkingStatus label={resolvedLabel} />
+      ) : (
+        <LiveTimelineWorkingStatus
+          resolvedLabel={resolvedLabel}
+          startedAt={startedAt}
+        />
+      )}
     </div>
   );
 }

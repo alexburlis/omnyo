@@ -417,12 +417,20 @@ function isOwnMutation(record: MutationRecord): boolean {
   );
 }
 
+const ANCESTOR_ATTR_FILTER = [
+  "inert",
+  "hidden",
+  "data-collapsible",
+  "data-omnyo-retention-hidden",
+];
+
 export class CallbackLinksDecorator {
   private data: LinkData | null = null;
   private activeId: string | null = null;
   private roots: Element[] = [];
   private rowObserver: MutationObserver | null = null;
   private shellObserver: MutationObserver | null = null;
+  private ancestorAttrObserver: MutationObserver | null = null;
   private resizeObserver: ResizeObserver | null = null;
   /**
    * The connector lives inside the scrolled list, so it moves with the rows
@@ -488,29 +496,16 @@ export class CallbackLinksDecorator {
       this.rowObserver = new MutationObserver((records) => {
         if (records.some((record) => !isOwnMutation(record))) this.schedule();
       });
-      this.shellObserver = new MutationObserver((records) => {
+      this.shellObserver = new MutationObserver(() => {
         if (
           this.roots.length > 0 &&
-          this.roots.every((root) => root.isConnected) &&
-          !records.some(
-            (record) =>
-              record.type === "attributes" &&
-              this.roots.some((root) => record.target.contains(root)),
-          )
+          this.roots.every((root) => root.isConnected)
         )
           return;
         this.schedule();
       });
-      this.shellObserver.observe(document.body, {
-        ...OBSERVER_INIT,
-        attributes: true,
-        attributeFilter: [
-          "inert",
-          "hidden",
-          "data-collapsible",
-          "data-omnyo-retention-hidden",
-        ],
-      });
+      this.shellObserver.observe(document.body, OBSERVER_INIT);
+      this.ancestorAttrObserver = new MutationObserver(() => this.schedule());
       this.resizeObserver = new ResizeObserver(() => this.schedule());
       document.addEventListener("pointerover", this.onPointerBoundary, true);
       document.addEventListener("pointerout", this.onPointerBoundary, true);
@@ -553,9 +548,11 @@ export class CallbackLinksDecorator {
     this.frame = 0;
     this.rowObserver?.disconnect();
     this.shellObserver?.disconnect();
+    this.ancestorAttrObserver?.disconnect();
     this.resizeObserver?.disconnect();
     this.rowObserver = null;
     this.shellObserver = null;
+    this.ancestorAttrObserver = null;
     this.resizeObserver = null;
 
     for (const root of this.roots)
@@ -617,13 +614,31 @@ export class CallbackLinksDecorator {
     for (const root of this.roots)
       root.removeEventListener("scroll", this.onLayout);
     this.rowObserver?.disconnect();
+    this.ancestorAttrObserver?.disconnect();
     this.resizeObserver?.disconnect();
     this.roots = roots;
+
+    const ancestors = new Set<Element>();
 
     for (const root of roots) {
       this.rowObserver?.observe(root, OBSERVER_INIT);
       this.resizeObserver?.observe(root);
       root.addEventListener("scroll", this.onLayout, { passive: true });
+
+      for (
+        let ancestor: Element | null = root;
+        ancestor !== null && ancestor !== document.documentElement;
+        ancestor = ancestor.parentElement
+      ) {
+        ancestors.add(ancestor);
+      }
+    }
+
+    for (const ancestor of ancestors) {
+      this.ancestorAttrObserver?.observe(ancestor, {
+        attributes: true,
+        attributeFilter: ANCESTOR_ATTR_FILTER,
+      });
     }
   }
   private hide(): void {

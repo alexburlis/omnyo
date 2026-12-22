@@ -1128,11 +1128,24 @@ export function ThreadTableOfContents({
     };
   }, [compact, railVisible, open, rootElement]);
 
+  const tocItemsRef = useRef({ agentItems, userItems });
+  tocItemsRef.current = { agentItems, userItems };
+  const scheduleActiveItemsUpdateRef = useRef<(() => void) | null>(null);
+
   useEffect(() => {
-    if (!outlineVisible || !initialLoadRevealed) return;
+    if (!outlineVisible || !initialLoadRevealed) {
+      scheduleActiveItemsUpdateRef.current = null;
+
+      return;
+    }
+
     const scrollElement = bottomAnchor?.getScrollElement();
 
-    if (!scrollElement) return;
+    if (!scrollElement) {
+      scheduleActiveItemsUpdateRef.current = null;
+
+      return;
+    }
 
     const publishActiveItems = (nextActiveIds: ActiveItemIds) => {
       const currentActiveIds = activeIdsRef.current;
@@ -1153,8 +1166,13 @@ export function ThreadTableOfContents({
     };
 
     const updateActiveItems = () => {
+      const currentItems = tocItemsRef.current;
       publishActiveItems(
-        findActiveItemIds({ agentItems, scrollElement, userItems }),
+        findActiveItemIds({
+          agentItems: currentItems.agentItems,
+          scrollElement,
+          userItems: currentItems.userItems,
+        }),
       );
     };
 
@@ -1171,6 +1189,7 @@ export function ThreadTableOfContents({
       }, TOC_ACTIVE_UPDATE_IDLE_MS);
     };
 
+    scheduleActiveItemsUpdateRef.current = scheduleActiveItemsUpdate;
     scheduleActiveItemsUpdate();
     scrollElement.addEventListener("scroll", scheduleActiveItemsUpdate, {
       passive: true,
@@ -1184,6 +1203,7 @@ export function ThreadTableOfContents({
     resizeObserver?.observe(scrollElement);
 
     return () => {
+      scheduleActiveItemsUpdateRef.current = null;
       scrollElement.removeEventListener("scroll", scheduleActiveItemsUpdate);
       resizeObserver?.disconnect();
 
@@ -1191,13 +1211,12 @@ export function ThreadTableOfContents({
         window.clearTimeout(updateTimeout);
       }
     };
-  }, [
-    agentItems,
-    bottomAnchor,
-    initialLoadRevealed,
-    outlineVisible,
-    userItems,
-  ]);
+  }, [bottomAnchor, initialLoadRevealed, outlineVisible]);
+
+  useEffect(() => {
+    if (!outlineVisible || !initialLoadRevealed) return;
+    scheduleActiveItemsUpdateRef.current?.();
+  }, [agentItems, initialLoadRevealed, outlineVisible, userItems]);
 
   const handleSelect = useCallback(
     async (id: string) => {

@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   MACHINE_HISTORY_MS,
   MACHINE_PING_MS,
@@ -48,15 +48,39 @@ function age(timestamp: number, now: number) {
     : formatRelativeTime({ timestamp, now });
 }
 
+function LiveRelativeAge({ timestamp }: { timestamp: number }) {
+  const now = useSecondTick();
+
+  return <>{age(timestamp, now)}</>;
+}
+
+function useStaleDeadline(
+  baseAt: number | undefined,
+  active: boolean,
+): boolean {
+  const [, bump] = useState(0);
+
+  const stale =
+    active && baseAt !== undefined && Date.now() - baseAt >= MACHINE_STALE_MS;
+
+  useEffect(() => {
+    if (!active || baseAt === undefined || stale) return;
+    const delay = Math.max(0, baseAt + MACHINE_STALE_MS - Date.now());
+    const timer = window.setTimeout(() => bump((value) => value + 1), delay);
+
+    return () => window.clearTimeout(timer);
+  }, [active, baseAt, stale]);
+
+  return stale;
+}
+
 function MachineHealthRow({
   host,
   health,
-  now,
   unavailable,
 }: {
   host: Host;
   health: MachineHealth | undefined;
-  now: number;
   unavailable: boolean;
 }) {
   const samples = health?.samples ?? NO_SAMPLES;
@@ -69,8 +93,7 @@ function MachineHealthRow({
     host.lastSeenAt ?? 0,
   );
 
-  const stale =
-    lastSample !== undefined && now - lastSample >= MACHINE_STALE_MS;
+  const stale = useStaleDeadline(lastSample, lastSample !== undefined);
 
   const status = health?.status ?? "unknown";
 
@@ -104,7 +127,12 @@ function MachineHealthRow({
           {frozen || lastSample === undefined ? (
             <span className="basis-full text-2xs tabular-nums text-muted-foreground">
               {lastSample === undefined ? "No readings" : "Stale"}
-              {lastSeen > 0 ? ` · Last seen ${age(lastSeen, now)}` : null}
+              {lastSeen > 0 ? (
+                <>
+                  {" · Last seen "}
+                  <LiveRelativeAge timestamp={lastSeen} />
+                </>
+              ) : null}
             </span>
           ) : null}
         </span>
@@ -133,7 +161,7 @@ function MachineHealthRow({
             </h4>
             {lastSample !== undefined ? (
               <span className="tabular-nums text-muted-foreground">
-                Last sample {age(lastSample, now)}
+                Last sample <LiveRelativeAge timestamp={lastSample} />
               </span>
             ) : null}
           </div>
@@ -149,7 +177,7 @@ function MachineHealthRow({
               <div key={event} className="flex gap-1.5">
                 <dt>{event}</dt>
                 <dd className="tabular-nums text-foreground">
-                  {at == null ? "—" : age(at, now)}
+                  {at == null ? "—" : <LiveRelativeAge timestamp={at} />}
                 </dd>
               </div>
             ))}
@@ -162,17 +190,18 @@ function MachineHealthRow({
 
 export function MachineHealthMonitor({ hosts }: { hosts: readonly Host[] }) {
   const query = useMachineHealth();
-  const now = useSecondTick();
 
   const byHost = useMemo(
     () => new Map(query.data?.hosts.map((health) => [health.hostId, health])),
     [query.data],
   );
 
-  const unavailable =
-    query.isError ||
-    query.isPaused ||
-    (query.data !== undefined && now - query.dataUpdatedAt >= MACHINE_STALE_MS);
+  const queryStale = useStaleDeadline(
+    query.dataUpdatedAt,
+    query.data !== undefined,
+  );
+
+  const unavailable = query.isError || query.isPaused || queryStale;
 
   return (
     <Card
@@ -203,7 +232,6 @@ export function MachineHealthMonitor({ hosts }: { hosts: readonly Host[] }) {
           key={host.id}
           host={host}
           health={byHost.get(host.id)}
-          now={now}
           unavailable={unavailable}
         />
       ))}

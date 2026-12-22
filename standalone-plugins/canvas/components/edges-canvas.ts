@@ -49,6 +49,13 @@ export class EdgeCanvasRenderer {
   private lastHeight = 0;
   private lastDpr = 0;
   private hasDrawn = false;
+  private layersRevision = 0;
+  private lastDrawLayersRevision = -1;
+  private lastDrawX = Number.NaN;
+  private lastDrawY = Number.NaN;
+  private lastDrawZoom = Number.NaN;
+  private lastDrawThemeKey = "";
+  private lastDrawOverridesSize = 0;
   private cachedThemeKey = "";
   private strokeColor = "rgba(128, 128, 128, 0.35)";
   private labelColor = "#71717a";
@@ -61,6 +68,12 @@ export class EdgeCanvasRenderer {
     this.lastHeight = 0;
     this.lastDpr = 0;
     this.hasDrawn = false;
+    this.lastDrawLayersRevision = -1;
+    this.lastDrawX = Number.NaN;
+    this.lastDrawY = Number.NaN;
+    this.lastDrawZoom = Number.NaN;
+    this.lastDrawThemeKey = "";
+    this.lastDrawOverridesSize = 0;
   }
 
   setLayer(
@@ -71,7 +84,7 @@ export class EdgeCanvasRenderer {
     offset?: { x: number; y: number },
   ): void {
     if (edges.length === 0) {
-      this.layers.delete(layerId);
+      if (this.layers.delete(layerId)) this.layersRevision += 1;
 
       return;
     }
@@ -83,10 +96,11 @@ export class EdgeCanvasRenderer {
       offsetX: offset?.x ?? 0,
       offsetY: offset?.y ?? 0,
     });
+    this.layersRevision += 1;
   }
 
   removeLayer(layerId: string): void {
-    this.layers.delete(layerId);
+    if (this.layers.delete(layerId)) this.layersRevision += 1;
   }
 
   hasEdges(): boolean {
@@ -95,6 +109,8 @@ export class EdgeCanvasRenderer {
 
   invalidateTheme(): void {
     this.cachedThemeKey = "";
+    this.lastDrawThemeKey = "";
+    this.lastDrawLayersRevision = -1;
   }
 
   private resolveColors(): void {
@@ -130,15 +146,40 @@ export class EdgeCanvasRenderer {
         ctx.setTransform(1, 0, 0, 1, 0, 0);
         ctx.clearRect(0, 0, canvas.width, canvas.height);
         this.hasDrawn = false;
+        this.lastDrawLayersRevision = -1;
+        this.lastDrawOverridesSize = 0;
       }
 
       return;
     }
 
+    const hasOverrides =
+      dragOverrides !== undefined && dragOverrides !== null && dragOverrides.size > 0;
+
     const rawDpr = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;
     const dpr = Math.min(2.5, Math.max(1, rawDpr));
     const pixelWidth = Math.max(1, Math.round(size.width * dpr));
     const pixelHeight = Math.max(1, Math.round(size.height * dpr));
+    const themeKey = readRootThemeKey();
+
+    if (
+      this.hasDrawn &&
+      !hasOverrides &&
+      this.lastDrawOverridesSize === 0 &&
+      pixelWidth === this.lastWidth &&
+      pixelHeight === this.lastHeight &&
+      dpr === this.lastDpr &&
+      canvas.width === pixelWidth &&
+      canvas.height === pixelHeight &&
+      viewport.x === this.lastDrawX &&
+      viewport.y === this.lastDrawY &&
+      viewport.zoom === this.lastDrawZoom &&
+      this.layersRevision === this.lastDrawLayersRevision &&
+      themeKey === this.lastDrawThemeKey &&
+      this.cachedThemeKey !== ""
+    ) {
+      return;
+    }
 
     if (pixelWidth !== this.lastWidth || pixelHeight !== this.lastHeight || dpr !== this.lastDpr) {
       canvas.width = pixelWidth;
@@ -170,9 +211,6 @@ export class EdgeCanvasRenderer {
 
     ctx.beginPath();
     const labels: Array<{ text: string; x: number; y: number }> = [];
-
-    const hasOverrides =
-      dragOverrides !== undefined && dragOverrides !== null && dragOverrides.size > 0;
 
     for (const layer of this.layers.values()) {
       let overriddenLayout: BoardLayout | null = null;
@@ -267,5 +305,12 @@ export class EdgeCanvasRenderer {
         ctx.fillText(entry.text, entry.x, entry.y);
       }
     }
+
+    this.lastDrawLayersRevision = this.layersRevision;
+    this.lastDrawX = viewport.x;
+    this.lastDrawY = viewport.y;
+    this.lastDrawZoom = viewport.zoom;
+    this.lastDrawThemeKey = themeKey;
+    this.lastDrawOverridesSize = hasOverrides ? dragOverrides.size : 0;
   }
 }

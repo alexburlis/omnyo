@@ -66,6 +66,8 @@ export const HtmlFrame = memo(function HtmlFrame({
 
   const [height, setHeight] = useState(() => Math.max(40, Math.round(initialHeight ?? 160)));
 
+  const lastBuiltInputsRef = useRef({ html, accent, canvasNavigation, data });
+
   const [loaded, setLoaded] = useState<{ source: string; generation: number }>(() => ({
     source: buildFrameSource(html, accent, canvasNavigation, data),
     generation: 1,
@@ -74,6 +76,18 @@ export const HtmlFrame = memo(function HtmlFrame({
   const source = loaded.source;
 
   useEffect(() => {
+    const previous = lastBuiltInputsRef.current;
+
+    if (
+      Object.is(previous.html, html) &&
+      Object.is(previous.accent, accent) &&
+      Object.is(previous.canvasNavigation, canvasNavigation) &&
+      Object.is(previous.data, data)
+    ) {
+      return;
+    }
+
+    lastBuiltInputsRef.current = { html, accent, canvasNavigation, data };
     const next = buildFrameSource(html, accent, canvasNavigation, data);
 
     setLoaded((current) =>
