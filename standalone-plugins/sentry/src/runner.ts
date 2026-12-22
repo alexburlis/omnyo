@@ -1246,7 +1246,11 @@ export class SentryRunner {
             path,
             branch,
           },
-          { hostId: context.hostId ?? run.route.hostId, signal: context.signal, timeoutMs: 60000 },
+          {
+            hostId: context.hostId ?? run.route.hostId,
+            signal: context.signal,
+            timeoutMs: 270_000,
+          },
         );
 
         if (currentResource && removed.preservedSha !== null)

@@ -478,28 +478,146 @@ describe("live usage in the app footer", () => {
     expect(rings(trigger)).toBe("20%");
   });
 
-  it("shows one ring per provider for the account serving now and names every account for assistive tech", async () => {
-    const mounted = mount(
-      () =>
-        snapshot([
-          withBars("claude", [
-            { remainingPercent: 60 },
-            { remainingPercent: 17, serving: "serving" },
-          ]),
-          group("codex", 40),
-        ]),
-      { experimental_placement: "footer" },
-    );
+  it("shows separate plan-weighted weeks even when a smaller account is serving or next", async () => {
+    const claude = withBars("claude", [
+      { plan: "Pro", remainingPercent: 100, serving: "serving" },
+      { plan: "Max", remainingPercent: 60 },
+      { plan: "Ultra", remainingPercent: 0 },
+    ]);
 
-    const trigger = await mounted.findByRole("button", {
-      name: /^claude: claude 1 60% of the week left; claude 2 17% of the week left, serving now\. codex: codex work 40% of the week left\. show usage details$/i,
+    const codex = withBars("codex", [
+      { plan: "plus", remainingPercent: 100, serving: "next" },
+      { plan: "prolite", remainingPercent: 80 },
+      { plan: "pro", remainingPercent: 40 },
+      { plan: "promax", remainingPercent: 10 },
+    ]);
+
+    const mounted = mount(() => snapshot([claude, codex]), {
+      experimental_placement: "footer",
     });
 
-    expect(rings(trigger)).toBe("17%40%");
+    const trigger = await mounted.findByRole("button", {
+      name: /claude.*25%.*claude 1 100% of the week left, serving now.*codex.*27%.*codex 4 10%/i,
+    });
+
+    expect(rings(trigger)).toBe("25%≈27%");
     expect(ring(trigger, "claude").getAttribute("title")).toMatch(
-      /claude 2.*serving a request right now/i,
+      /4 of 16 Pro weeks/i,
     );
+    expect(ring(trigger, "codex").getAttribute("title")).toMatch(
+      /22 of 81 Plus weeks/i,
+    );
+    expect(
+      ring(trigger, "codex").querySelector("circle[stroke-dasharray='27 100']"),
+    ).not.toBeNull();
     expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(trigger);
+    const dialog = await mounted.findByRole("dialog");
+    expect(within(dialog).getByText(/4 of 16 Pro weeks/i)).toBeDefined();
+    expect(within(dialog).getByText(/22 of 81 Plus weeks/i)).toBeDefined();
+    expect(within(dialog).getByText("codex 4")).toBeDefined();
+    expect(
+      avatarWeeklyUsageSummary(snapshot([claude, codex]), Date.now(), (id) => ({
+        id,
+      }))?.percent,
+    ).toBe(26);
+  });
+
+  it("uses the freshest copy of a shared plan and falls back to another current machine", () => {
+    const claude = withBars("claude", [
+      { plan: "Max", remainingPercent: 20 },
+      { plan: "Max", remainingPercent: 80, sharedQuotaId: "claude-0" },
+      { plan: "Pro", remainingPercent: 100 },
+    ]);
+
+    const now = Date.now();
+    claude.accounts[0]!.observedAt = now - 60_000;
+    claude.accounts[1]!.observedAt = now;
+    expect(providerTotal(claude, "Claude", now)).toMatchObject({
+      percent: 83,
+      volume: { remaining: 5, capacity: 6 },
+      partial: false,
+    });
+    claude.accounts[1]!.stale = true;
+    expect(providerTotal(claude, "Claude", now)).toMatchObject({
+      percent: 33,
+      volume: { remaining: 2, capacity: 6 },
+      partial: false,
+    });
+  });
+
+  it("shows a stale icon when every weekly reading is out of date", async () => {
+    const stale = withBars("claude", [
+      { remainingPercent: 70 },
+      { remainingPercent: 50, serving: "serving" },
+    ]);
+
+    for (const account of stale.accounts) {
+      account.stale = true;
+      account.observedAt = Date.now() - 20 * 60_000;
+    }
+
+    const mounted = mount(() => snapshot([stale]), {
+      experimental_placement: "footer",
+    });
+
+    const trigger = await mounted.findByRole("button", {
+      name: /claude 2 has a stale reading/i,
+    });
+
+    const claude = ring(trigger, "claude");
+    expect(claude.getAttribute("title")).toMatch(/^Stale reading from 20m ago/);
+    expect(claude.querySelectorAll("[data-usage-stale]")).toHaveLength(1);
+    expect(claude.textContent).toBe("");
+  });
+
+  it("counts a spent plan in full and keeps separate credits out of the weekly percentage", () => {
+    const codex = withBars("codex", [
+      {
+        plan: "ChatGPT Pro 500",
+        remainingPercent: 0,
+        serving: "serving",
+        credits: {
+          balance: { unit: "points", amount: 1250 },
+          unlimited: false,
+          observedAt: Date.now(),
+        },
+      },
+      { plan: "Pro 100", remainingPercent: 60 },
+      { plan: "Pro 200", remainingPercent: 50 },
+    ]);
+
+    expect(providerTotal(codex, "Codex", Date.now())).toMatchObject({
+      percent: 20,
+      credits: null,
+    });
+  });
+
+  it("includes weekly quota during a short cooldown and ignores unavailable or incomparable readings", () => {
+    const claude = withBars("claude", [
+      { plan: "Claude Max 5x", remainingPercent: 0 },
+      {
+        plan: "Max 20x",
+        remainingPercent: 90,
+        fiveHourWarning: {
+          remainingPercent: 0,
+          exhausted: true,
+          resetAt: Date.now() + 60_000,
+        },
+      },
+      { plan: "Max", remainingPercent: 100, status: "error" },
+      { plan: "Ultra", remainingPercent: 100, status: "no-access" },
+      { plan: "Ultra", remainingPercent: 100, status: "disabled" },
+      { plan: "Ultra", remainingPercent: 100, resetAt: Date.now() - 1 },
+      { plan: "Ultra", remainingPercent: 100, windowMinutes: 43200 },
+      { plan: "Custom", remainingPercent: 100 },
+      { plan: "Ultra", remainingPercent: null },
+    ]);
+
+    expect(providerTotal(claude, "Claude", Date.now())).toMatchObject({
+      percent: 60,
+      partial: true,
+    });
   });
 
   it("summarises a provider with nothing usable as its next capacity", async () => {
@@ -690,7 +808,8 @@ describe("live usage in the app footer", () => {
     expect(trigger.getAttribute("aria-label")).toMatch(
       /claude 2 hit its 5-hour limit, resets in 1h 40m/i,
     );
-    expect(rings(trigger)).toBe("65%");
+    expect(rings(trigger)).toBe("80%");
+    expect(ring(trigger, "claude").getAttribute("title")).toMatch(/partial/i);
     fireEvent.click(trigger);
 
     const details = await mounted.findByRole("dialog", {
@@ -738,7 +857,10 @@ describe("live usage in the app footer", () => {
       name: /claude 1 83% of the week left, serving now; claude 2 100% of the week left;/i,
     });
 
-    expect(rings(trigger)).toBe("83%");
+    expect(rings(trigger)).toBe("≈47%");
+    expect(ring(trigger, "claude").getAttribute("title")).toMatch(
+      /unweighted/i,
+    );
     fireEvent.click(trigger);
 
     const details = await mounted.findByRole("dialog", {
@@ -788,7 +910,7 @@ describe("live usage in the app footer", () => {
     expect(claude.getAttribute("title")).toMatch(/5-hour usage limit: 6% left/);
   });
 
-  it("marks a stale serving reading apart from a missing one and says how old it is", async () => {
+  it("shows a partial total instead of letting stale serving or missing readings hide fresh quota", async () => {
     const stale = withBars("claude", [
       { remainingPercent: 70 },
       { remainingPercent: 50, serving: "serving" },
@@ -808,9 +930,9 @@ describe("live usage in the app footer", () => {
 
     const claude = ring(trigger, "claude");
 
-    expect(claude.getAttribute("title")).toMatch(/^Stale reading from 20m ago/);
-    expect(claude.querySelectorAll("[data-usage-stale]")).toHaveLength(1);
-    expect(claude.textContent).toBe("");
+    expect(claude.getAttribute("title")).toMatch(/partial.*1 of 3/i);
+    expect(claude.textContent).toBe("70%");
+    expect(claude.querySelector("[data-usage-partial]")).not.toBeNull();
   });
 
   it("opens the details on hover, keeps them open when clicked and closes them when the pointer leaves", async () => {

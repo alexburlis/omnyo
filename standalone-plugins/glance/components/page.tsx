@@ -11,7 +11,14 @@ import {
 import { StatusDot } from "@omnyo/shared-ui/status-dot";
 import { useIndex } from "./data";
 import { useReadinessMap } from "./readiness";
-import { nextLines, PhaseLane, readyLabel, statusLabels, statusTones, SummaryRows } from "./shared";
+import {
+  nextLines,
+  phaseLabels,
+  readyLabel,
+  statusLabels,
+  statusTones,
+  SummaryRows,
+} from "./shared";
 import { useInboxStates } from "./inbox-views";
 import { cardPresentation, type PresentationStatus } from "./presentation";
 import { ProjectImagePreview } from "./project-image";
@@ -255,9 +262,14 @@ export function GlancePage() {
                                     <Icon name="Archive" className="size-3" aria-hidden="true" />
                                     {readyLabel}
                                   </span>
-                                ) : (
-                                  <PhaseLane phase={card.phase} status={presentation.status} />
-                                )}
+                                ) : presentation.status === "working" &&
+                                  card.status === "working" &&
+                                  !card.stale &&
+                                  card.phase !== "done" ? (
+                                  <span className="shrink-0 text-xs text-muted-foreground">
+                                    {phaseLabels[card.phase]}
+                                  </span>
+                                ) : null}
                                 {card.unseen ? (
                                   <span
                                     role="img"

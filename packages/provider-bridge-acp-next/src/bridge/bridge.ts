@@ -298,7 +298,7 @@ const bridgeRuntime = createBridgeRuntime({
   onShutdown: (reason) => {
     if (reason !== "close") return;
     void stopAllSessions().finally(() => {
-      process.exit(0);
+      void bridgeRuntime.finishShutdown(0);
     });
   },
 });
