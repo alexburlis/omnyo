@@ -453,7 +453,7 @@ afterEach(() => {
 });
 
 describe("ThreadDecisionViewLayer", () => {
-  it("replaces the full pane including header with one question form and no context column when the agent gave none", () => {
+  it("replaces the full pane including header with one question form and no empty context when the agent gave none", () => {
     renderLayer([nativeQuestion()]);
 
     const view = decisionView();
@@ -462,8 +462,11 @@ describe("ThreadDecisionViewLayer", () => {
     expect(view?.closest("[data-pane-takeover]")).not.toBeNull();
     expect(view?.dataset.decisionLayout).toBe("single");
     expect(document.querySelectorAll("[data-question-form]")).toHaveLength(1);
+    expect(document.activeElement).toBe(
+      view?.querySelector("[data-question-form]"),
+    );
     expect(
-      screen.queryByRole("region", { name: "What this decision refers to" }),
+      screen.queryByRole("region", { name: "What this question refers to" }),
     ).toBeNull();
     expect(isInert(screen.getByTestId("pane-header"))).toBe(true);
     expect(isInert(screen.getByText("Transcript row"))).toBe(true);
@@ -586,6 +589,7 @@ describe("ThreadDecisionViewLayer", () => {
 
     expect(view).not.toBeNull();
     expect(view?.dataset.decisionKind).toBe("approval");
+    expect(view?.dataset.decisionLayout).toBe("single");
     expect(view?.textContent).toContain("git push");
     expect(view?.textContent).toContain("/repo");
     expect(isInert(screen.getByTestId("pane-header"))).toBe(true);
@@ -598,6 +602,7 @@ describe("ThreadDecisionViewLayer", () => {
 
     expect(view).not.toBeNull();
     expect(view?.dataset.decisionKind).toBe("plan_review");
+    expect(view?.dataset.decisionLayout).toBe("single");
     expect(view?.textContent).toContain("Rollout plan");
     expect(view?.textContent).toContain("docs/plan.md");
 
@@ -731,6 +736,7 @@ describe("ThreadDecisionViewLayer", () => {
 
     expect(view).not.toBeNull();
     expect(view?.dataset.decisionKind).toBe("prose_ask");
+    expect(view?.dataset.decisionLayout).toBe("single");
     expect(view?.textContent).toContain("Approve publishing the release notes");
     fireEvent.click(screen.getByRole("button", { name: "Send reply" }));
     expect(mocks.sendMessage).toHaveBeenCalledWith({
@@ -908,7 +914,7 @@ describe("ThreadDecisionViewLayer", () => {
       ],
     });
 
-    expect(decisionView()?.dataset.decisionLayout).not.toBe("single");
+    expect(decisionView()?.dataset.decisionLayout).toBe("single");
     expect(screen.getByText("What Codex said before asking")).toBeTruthy();
     expect(screen.getByTestId("background-message").textContent).toContain(
       "a sidebar scales further",
@@ -925,12 +931,46 @@ describe("ThreadDecisionViewLayer", () => {
     expect(row.classList.contains("omnyo-search-flash")).toBe(true);
   });
 
-  it("offers Background and Compare options when previews and a background both exist", () => {
-    const withPreviews = nativeQuestion();
+  it.each([false, true])(
+    "keeps the prompt, brief and one set of choices in reading order (compact=%s)",
+    (compact) => {
+      const ask = nativeQuestion({
+        prompt: "Where should `Search` go?",
+        context: "**Constraint**\n\n- Keep every section reachable.",
+      });
 
-    withPreviews.question.options = withPreviews.question.options.map(
-      (option) => ({ ...option, preview: `${option.label} preview` }),
-    );
+      ask.question.options[0]!.description = "Use **tabs** for `Search`.";
+      renderLayer([ask], { compact });
+      const view = decisionView()!;
+      const title = screen.getByRole("heading", { name: /Where should/u });
+
+      const context = screen.getByRole("region", {
+        name: "What this question refers to",
+      });
+
+      const choices = screen.getByRole("radiogroup");
+      expect(view.dataset.decisionLayout).toBe("single");
+      expect(title.querySelector("code")?.textContent).toBe("Search");
+      expect(context.querySelector("strong")?.textContent).toBe("Constraint");
+      expect(context.querySelector("li")?.textContent).toContain("reachable");
+      expect(choices.querySelector("strong")?.textContent).toBe("tabs");
+      expect(choices.querySelector("code")?.textContent).toBe("Search");
+      expect(
+        title.compareDocumentPosition(context) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+      expect(
+        context.compareDocumentPosition(choices) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "Show all" })).toBeNull();
+    },
+  );
+
+  it("keeps background visible and makes previews the only set of choices", () => {
+    const withPreviews = nativeQuestion();
+    withPreviews.question.options[0]!.preview = "Tabs preview";
+    withPreviews.question.options[1]!.description = "Room for **search**";
 
     renderLayer([withPreviews], {
       timelineRows: [
@@ -943,11 +983,55 @@ describe("ThreadDecisionViewLayer", () => {
       ],
     });
 
-    const context = screen.getByRole("radiogroup", { name: "Context" });
-
-    expect(context.textContent).toContain("Background");
-    expect(context.textContent).toContain("Compare options");
+    expect(screen.getByText("Here are both layouts.")).toBeTruthy();
     expect(screen.getByText("Tabs preview")).toBeTruthy();
+    expect(screen.getByText("search").tagName).toBe("STRONG");
+    expect(screen.queryByText("No preview")).toBeNull();
+    expect(screen.getAllByRole("radio")).toHaveLength(2);
+    const tabs = screen.getByRole("radio", { name: "Tabs" });
+    const sidebar = screen.getByRole("radio", { name: "Sidebar" });
+    fireEvent.click(tabs);
+    expect(tabs.getAttribute("aria-checked")).toBe("true");
+    fireEvent.keyDown(tabs, { key: "ArrowRight" });
+    expect(sidebar.getAttribute("aria-checked")).toBe("true");
+    expect(document.activeElement).toBe(sidebar);
+    expect(
+      screen
+        .getByRole("button", { name: "Submit answer" })
+        .hasAttribute("disabled"),
+    ).toBe(false);
+  });
+
+  it("advances from a preview answer once and restores the choice on Back", () => {
+    const first = nativeQuestion({
+      id: "preview-nav",
+      context: "Choose a navigation pattern.",
+    });
+
+    first.question.options[0]!.preview = "Preview tabs";
+
+    const second = nativeQuestion({
+      id: "search",
+      shortLabel: "Search",
+      prompt: "Where should search go?",
+    });
+
+    renderLayer([first, second]);
+
+    const tabs = screen.getByRole("radio", { name: "Tabs" });
+
+    expect(document.activeElement).toBe(tabs.closest("[data-question-form]"));
+    tabs.focus();
+    fireEvent.keyDown(tabs, { key: "Enter" });
+    act(() => vi.advanceTimersByTime(200));
+    expect(
+      screen.getByRole("heading", { name: "Where should search go?" }),
+    ).toBeTruthy();
+    expect(screen.queryByText("Choose a navigation pattern.")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    expect(
+      screen.getByRole("radio", { name: "Tabs" }).getAttribute("aria-checked"),
+    ).toBe("true");
   });
 
   it("puts the agent's own context ahead of the transcript", () => {
@@ -969,7 +1053,9 @@ describe("ThreadDecisionViewLayer", () => {
       },
     );
 
-    expect(screen.getByText("Context from Codex")).toBeTruthy();
+    expect(
+      screen.getByRole("region", { name: "What this question refers to" }),
+    ).toBeTruthy();
     expect(screen.getByText(/keep the page under 600px/u)).toBeTruthy();
     expect(screen.queryByTestId("background-message")).toBeNull();
   });
