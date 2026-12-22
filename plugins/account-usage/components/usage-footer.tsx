@@ -20,7 +20,6 @@ import {
 } from "../lib/format.ts";
 import {
   ProviderGauges,
-  countsTowardUsage,
   creditsLeft,
   readGroup,
   remainingTone,
@@ -37,6 +36,7 @@ import {
   signedOut,
   type AccountSignIn,
 } from "./account-repair.tsx";
+import { weeklyCapacity } from "./weekly-capacity.ts";
 import { fiveHourLabel } from "./weekly-strip.tsx";
 import { SpeedAllowance } from "./speed-allowance.tsx";
 import {
@@ -155,33 +155,42 @@ const FIVE_HOUR_TAG: Record<Tone, string> = {
   none: "bg-sidebar-foreground/10 text-subtle-foreground",
 };
 
-export function providerTotal(
-  group: Group,
-  providerName: string,
-  now: number,
-): {
-  percent: number | null;
-  usable: number;
-  credits: { value: string; tone: Tone } | null;
-} {
-  const counted = readGroup(group, providerName, now).filter(countsTowardUsage);
+export function providerTotal(group: Group, providerName: string, now: number) {
+  const entries = readGroup(group, providerName, now);
+  const weekly = weeklyCapacity(group, entries);
+  const usable = weekly.counted.filter((entry) => !isResting(entry));
 
-  if (counted.length === 0) return { percent: null, usable: 0, credits: null };
+  const credits = usable.some((entry) => !entry.reading.credits)
+    ? null
+    : totalCredits(weekly.counted);
 
-  const sum = counted.reduce(
-    (total, { bar }) => total + (bar.remainingPercent ?? 0),
-    0,
-  );
+  return { ...weekly, entries, usable: usable.length, credits };
+}
 
-  const included = counted.filter(
-    (entry) => !isResting(entry) && !entry.reading.credits,
-  );
+type ProviderTotal = ReturnType<typeof providerTotal>;
 
-  return {
-    percent: Math.round(sum / counted.length),
-    usable: counted.filter((entry) => !isResting(entry)).length,
-    credits: included.length === 0 ? totalCredits(counted) : null,
-  };
+function capacityLabel(total: ProviderTotal): string {
+  const { percent, volume, estimated, partial, counted } = total;
+
+  if (percent === null) return "No current weekly reading";
+
+  const parts = [`${estimated ? "≈" : ""}${percent}% left this week`];
+
+  if (volume) {
+    const amount = Number(volume.remaining.toFixed(2));
+    const estimate = volume.unit === "Plus" ? "≈" : "";
+    const unit = volume.capacity === 1 ? "week" : "weeks";
+    parts.push(
+      `${estimate}${amount} of ${volume.capacity} ${volume.unit} ${unit}`,
+    );
+  }
+
+  if (total.unweighted) parts.push("Unweighted average");
+
+  if (partial)
+    parts.push(`Partial · ${counted.length} of ${total.total} plans`);
+
+  return parts.join(" · ");
 }
 
 function totalCredits(
@@ -223,7 +232,12 @@ function totalCredits(
 }
 
 type RingValue =
-  | { kind: "percent"; percent: number; fiveHour: Tone | null }
+  | {
+      kind: "percent";
+      percent: number;
+      fiveHour: Tone | null;
+      estimated?: boolean;
+    }
   | { kind: "credits"; text: string }
   | { kind: "resting"; text: string; tone: "quiet" | "critical" }
   | { kind: "stale" }
@@ -245,14 +259,6 @@ const RING_ARC: Record<Tone, string> = {
   none: "stroke-subtle-foreground",
 };
 
-function headlineEntry(entries: BarReading[]): BarReading | null {
-  return (
-    entries.find(({ bar }) => bar.serving === "serving") ??
-    entries.find(({ bar }) => bar.serving === "next") ??
-    (entries.length === 1 ? entries[0]! : null)
-  );
-}
-
 function accountRing(entry: BarReading): RingModel {
   const { bar, reading } = entry;
 
@@ -264,7 +270,7 @@ function accountRing(entry: BarReading): RingModel {
     unknown: reading.unknown || reading.disabled,
   };
 
-  if (bar.status === "error")
+  if (bar.status === "error" || bar.status === "no-access")
     return {
       ...base,
       arc: null,
@@ -306,11 +312,12 @@ function accountRing(entry: BarReading): RingModel {
 function summaryRing(
   group: Group,
   providerName: string,
+  total: ProviderTotal,
   now: number,
 ): RingModel {
-  const { percent, usable, credits } = providerTotal(group, providerName, now);
+  const { percent, usable, credits, estimated } = total;
   const tone = remainingTone(percent);
-  const accounts = group.weeklyBars.length;
+  const label = providerName + " · " + capacityLabel(total);
 
   const base = {
     arc: percent,
@@ -320,31 +327,35 @@ function summaryRing(
   };
 
   if (percent === null) {
+    const stale = total.entries.find(({ reading }) => reading.stale);
+
+    if (stale) return accountRing(stale);
+
     return {
       ...base,
-      label: `${providerName} · no current reading`,
+      label,
       value: { kind: "none", text: "–" },
     };
   }
 
-  if (credits !== null) {
+  if (credits !== null && percent < 3) {
     return {
       ...base,
       arc: credits.tone === "critical" ? 0 : 100,
       tone: credits.tone,
-      label: `${providerName} · included usage spent on every account · credits ${credits.value}`,
+      label: label + " · credits " + credits.value,
       value: { kind: "credits", text: credits.value },
     };
   }
 
-  if (usable === 0) {
+  if (usable === 0 && percent < 3) {
     const next = formatUntil(group.nextCapacityAt, now);
 
     return {
       ...base,
       label: `${providerName} · no account usable · ${
         next === null ? "return time unknown" : untilPhrase("back", next)
-      }`,
+      } · ${capacityLabel(total)}`,
       value: {
         kind: "resting",
         text: untilLabel(group.nextCapacityAt, now),
@@ -355,8 +366,13 @@ function summaryRing(
 
   return {
     ...base,
-    label: `${providerName} · no account in use · ${percent}% of the week left on average across ${accounts} accounts`,
-    value: { kind: "percent", percent, fiveHour: null },
+    label,
+    value: {
+      kind: "percent",
+      percent,
+      estimated,
+      fiveHour: usable === 0 ? "critical" : null,
+    },
   };
 }
 
@@ -411,6 +427,7 @@ function RingValueText({
   return (
     <span className="flex items-center gap-1">
       <span className={FOOTER_VALUE_TONE[tone]}>
+        {value.estimated ? "≈" : null}
         {value.percent}
         <span className="text-subtle-foreground @max-[17rem]/app-footer:hidden">
           %
@@ -430,19 +447,18 @@ function RingValueText({
 function ProviderRing({
   group,
   provider,
+  total,
   now,
 }: {
   group: Group;
   provider: ProviderRecord;
+  total: ProviderTotal;
   now: number;
 }): React.ReactElement {
-  const providerName = providerDisplayName(provider);
-  const headline = headlineEntry(readGroup(group, providerName, now));
-
   const ring =
-    headline === null
-      ? summaryRing(group, providerName, now)
-      : accountRing(headline);
+    total.entries.length === 1
+      ? accountRing(total.entries[0]!)
+      : summaryRing(group, providerDisplayName(provider), total, now);
 
   const arc = ring.arc === null ? 0 : Math.min(Math.max(ring.arc, 0), 100);
 
@@ -489,6 +505,12 @@ function ProviderRing({
           className="relative size-2.5 shrink-0 opacity-80"
           aria-hidden={true}
         />
+        {total.partial && total.percent !== null ? (
+          <span
+            data-usage-partial=""
+            className="absolute -top-0.5 -right-0.5 size-1.5 rounded-full bg-warning ring-1 ring-sidebar"
+          />
+        ) : null}
       </span>
       <RingValueText value={ring.value} tone={ring.tone} />
     </span>
@@ -1122,6 +1144,7 @@ function DetailAccount({
 function DetailGroup({
   group,
   provider,
+  total,
   domain,
   now,
   onUsageChanged,
@@ -1130,6 +1153,7 @@ function DetailGroup({
 }: {
   group: Group;
   provider: ProviderRecord;
+  total: ProviderTotal;
   domain: string | null;
   now: number;
   onUsageChanged: () => Promise<void>;
@@ -1180,8 +1204,13 @@ function DetailGroup({
           {summary}
         </span>
       </h3>
+      {total.entries.length > 1 ? (
+        <p className="m-0 px-2 pb-1 text-2xs leading-4 text-muted-foreground tabular-nums">
+          {capacityLabel(total)}
+        </p>
+      ) : null}
       <ul className="m-0 flex list-none flex-col p-0">
-        {readGroup(group, providerName, now).map((entry) => (
+        {total.entries.map((entry) => (
           <DetailAccount
             key={entry.bar.accountId}
             entry={entry}
@@ -1232,14 +1261,23 @@ export function FooterUsage({
   const shown = groups.filter((group) => group.weeklyBars.length > 0);
   const domain = sharedDomain(shown);
 
-  const readings = shown
-    .map((group) => {
-      const provider = providerFor(group.providerId);
-      const name = providerDisplayName(provider);
+  const providers = shown.map((group) => {
+    const provider = providerFor(group.providerId);
+    const name = providerDisplayName(provider);
 
-      return `${name}: ${readGroup(group, name, now)
+    return { group, provider, name, total: providerTotal(group, name, now) };
+  });
+
+  const readings = providers
+    .map(({ name, total }) => {
+      const accounts = total.entries
         .map((entry) => accountPhrase(entry, now))
-        .join("; ")}`;
+        .join("; ");
+
+      const capacity =
+        total.entries.length > 1 ? capacityLabel(total) + ". " : "";
+
+      return name + ": " + capacity + accounts;
     })
     .join(". ");
 
@@ -1326,11 +1364,12 @@ export function FooterUsage({
               data-usage-layout="rings"
               className="flex items-center gap-3 @max-[17rem]/app-footer:gap-2"
             >
-              {shown.map((group) => (
+              {providers.map(({ group, provider, total }) => (
                 <ProviderRing
                   key={group.providerId}
                   group={group}
-                  provider={providerFor(group.providerId)}
+                  provider={provider}
+                  total={total}
                   now={now}
                 />
               ))}
@@ -1401,11 +1440,12 @@ export function FooterUsage({
             </p>
           ) : null}
           {shown.length > 0 ? <DetailColumns /> : null}
-          {groups.map((group) => (
+          {providers.map(({ group, provider, total }) => (
             <DetailGroup
               key={group.providerId}
               group={group}
-              provider={providerFor(group.providerId)}
+              provider={provider}
+              total={total}
               domain={domain}
               now={now}
               onUsageChanged={onUsageChanged}

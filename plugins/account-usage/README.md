@@ -1,7 +1,10 @@
 # Account Usage
 
-Bundled into the private Omnyo distribution as `omnyo--account-usage`. Live Claude and
-Codex usage stays visible in the bottom rail as one small ring per provider.
+The sidebar shows one ring each for Claude and Codex. Each percentage
+covers the provider’s combined weekly allowance. Larger plans count more,
+even when idle or spent. Hover or tap to see the amount left in standard
+plan weeks and the breakdown by account.
+
 Claude usage comes from native profiles on the coordinator Mac and enrolled
 Linux workers. Each row names the machine. Disconnected machines show their
 last known reading until they reconnect.
@@ -17,18 +20,28 @@ The first profile check also looks for an existing denial in up to eight
 unresolved Inbox failures. Only the profile identifier, machine and denial
 time are saved for this check.
 
-For pooled accounts, the ring shows the account serving a request now, or else the most recently
-used one; a provider with a single account always shows that account. With
-neither, the ring shows the average weekly percentage left, or the next
-capacity time when nothing is usable. The ring stays quiet while capacity is
-healthy and turns amber or red at 20% or 5% left or less. A clock marks a
+One **Pro week** means the weekly allowance on Claude Pro. [Claude](https://claude.com/pricing)
+gives Max five times that allowance and Ultra ten times, including former
+Max 20x subscriptions. One **Plus week** means the weekly allowance on
+ChatGPT Plus. Codex estimates use 10, 20 and 50 Plus weeks for Pro 100,
+200 and 500. These are [October estimates](https://arte.itlibra.com/en/articles/chatgpt-pro-plans-comparison)
+based on [OpenAI’s allowance changes](https://help.openai.com/en/articles/9793128-about-chatgpt-pro-tiers).
+The new shared limits may differ. The ≈ symbol marks an estimate.
+
+Each subscription counts once, using its freshest current weekly reading.
+An amber dot marks a partial total. Details show how many plans counted.
+Disabled accounts and accounts without access do not count. Missing, stale,
+failed and nonweekly readings stay out of the total. If plan sizes are
+missing, the ring uses known sizes where available. If none are known,
+details label the equal-weight average. Five-hour limits affect availability
+without reducing the amount left for the week.
+
+The ring turns amber at 20% left and red at 5%. A clock marks a
 waiting account and shows when it returns, a `5h` tag marks a nearly spent
 five-hour window, a refresh arrow marks a stale reading, `–` means no current
-reading and `off` a disabled account. Hovering a ring names the account,
-window, capacity left and reset time, and the bar's label reads every account
-aloud. Hovering the rings with a mouse, or clicking or tapping them, opens
-the details, as a bottom sheet on phones, sized to fit every account without
-scrolling. A click keeps hover-opened details open. Each account gets one
+reading and `off` a disabled account. The accessible label includes
+each provider total and each account. Hover, click or tap to see the details.
+On phones, the details open in a bottom sheet. A click keeps hover-opened details open. Each account gets one
 line: its plan, a weekly bar with a tick for
 the time left in the week, the percentage left, and the next change that
 matters. That is when a spent account returns, a reached or nearly spent
@@ -102,7 +115,7 @@ that UI saved them only after confirmation. No saved attempt retries automatical
 
 When an account has spent its included allowance and Account Pooler reports
 credits, its ring and detail line show the credits left instead of the reset
-time, with no warning color while credits remain and red at zero. The provider average
+time, with no warning color while credits remain and red at zero. The provider ring
 shows the provider's total credits when no account has included allowance left. Accounts
 without a credit reading keep the reset countdown.
 
