@@ -449,6 +449,40 @@ describe("app.css chat reading size", () => {
 });
 
 describe("theme.css body text", () => {
+  it("keeps dark chat between the window backdrop and canvas with readable text", () => {
+    expect(modeTokens("light").has("chat-background")).toBe(false);
+
+    const tokens = modeTokens("dark");
+    const canvas = parseOklch(resolvedValue(tokens, "background"));
+    const backdrop = parseOklch(resolvedValue(tokens, "window-backdrop"));
+
+    const weight = tokenValue(tokens, "chat-background").match(
+      /^color-mix\(in oklab, var\(--background\) ([\d.]+)%, black\)$/,
+    )?.[1];
+
+    const chat = {
+      ...canvas,
+      lightness: (canvas.lightness * Number(weight)) / 100,
+      chroma: (canvas.chroma * Number(weight)) / 100,
+    };
+
+    expect(relativeLuminance(chat)).toBeGreaterThan(
+      relativeLuminance(backdrop),
+    );
+    expect(relativeLuminance(chat)).toBeLessThan(relativeLuminance(canvas));
+
+    for (const token of [
+      "foreground",
+      "muted-foreground",
+      "subtle-foreground",
+    ]) {
+      expect(
+        contrastRatio(parseOklch(resolvedValue(tokens, token)), chat),
+        `--${token}`,
+      ).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
   for (const mode of MODES) {
     it(`keeps ${mode} body text above the AA text floor on the canvas`, () => {
       const tokens = modeTokens(mode);

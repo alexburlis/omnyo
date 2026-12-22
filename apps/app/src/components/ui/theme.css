@@ -1189,6 +1189,8 @@ html[data-native-platform="ios"]
   --canvas: oklch(0.21 0.011 268);
   --ink: oklch(0.897 0.01 267);
   --background: var(--canvas);
+  /* Resolve once against the chosen palette, including in nested chats. */
+  --chat-background: color-mix(in oklab, var(--background) 84%, black);
   --foreground: var(--ink);
   /* Cards stay flush with the canvas; floating overlays lift in dark mode so
    * menus, popovers, dialogs, and sheets separate cleanly without harsh lines. */
