@@ -98,16 +98,17 @@ function swipeToast(
   fireEvent.pointerUp(pointerTarget, terminalEventInit);
 }
 
+const expectedTop =
+  "max(calc(env(safe-area-inset-top) + var(--omnyo-app-chrome-row-height) + 16px), var(--omnyo-chat-notice-bottom, 0px))";
+
 describe("AppToaster", () => {
   it("places compact viewport toasts at the top center", async () => {
     const toaster = await renderToaster(true);
     expect(toaster?.getAttribute("data-x-position")).toBe("center");
     expect(toaster?.getAttribute("data-y-position")).toBe("top");
-    expect(toaster?.style.getPropertyValue("--offset-top")).toBe(
-      "calc(env(safe-area-inset-top) + var(--omnyo-app-chrome-row-height) + 16px)",
-    );
+    expect(toaster?.style.getPropertyValue("--offset-top")).toBe(expectedTop);
     expect(toaster?.style.getPropertyValue("--mobile-offset-top")).toBe(
-      "calc(env(safe-area-inset-top) + var(--omnyo-app-chrome-row-height) + 16px)",
+      expectedTop,
     );
     expect(toaster?.style.getPropertyValue("--mobile-offset-left")).toBe(
       "calc(env(safe-area-inset-left) + 16px)",
@@ -117,17 +118,38 @@ describe("AppToaster", () => {
     );
   });
 
-  it("places desktop toasts at the bottom right above the safe area", async () => {
+  it("places desktop toasts below the toolbar on the right, clear of the composer", async () => {
     const toaster = await renderToaster(false);
     expect(toaster?.getAttribute("data-x-position")).toBe("right");
-    expect(toaster?.getAttribute("data-y-position")).toBe("bottom");
-    expect(toaster?.style.getPropertyValue("--offset-bottom")).toBe(
-      "calc(env(safe-area-inset-bottom) + 1rem)",
-    );
+    expect(toaster?.getAttribute("data-y-position")).toBe("top");
+    expect(toaster?.style.getPropertyValue("--offset-top")).toBe(expectedTop);
     expect(toaster?.style.getPropertyValue("--offset-right")).toBe(
-      "calc(env(safe-area-inset-right) + 1rem)",
+      "calc(env(safe-area-inset-right) + 16px)",
     );
   });
+
+  it.each([false, true])(
+    "stacks readable toasts without hover in compact mode %s",
+    async (compact) => {
+      await renderToaster(compact);
+      act(() => {
+        toast("Second", { duration: Infinity });
+
+        if (!compact) toast("Third", { duration: Infinity });
+      });
+      await waitFor(() => {
+        const visible = document.querySelectorAll(
+          '[data-sonner-toast][data-visible="true"][data-expanded="true"]',
+        );
+
+        expect(Array.from(visible, (node) => node.textContent)).toEqual(
+          compact
+            ? ["Second", "Position test"]
+            : ["Third", "Second", "Position test"],
+        );
+      });
+    },
+  );
 
   it.each([
     ["left", 200, 120],

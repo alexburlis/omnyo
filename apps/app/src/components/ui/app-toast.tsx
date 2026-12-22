@@ -1,19 +1,13 @@
-import {
-  useLayoutEffect,
-  useRef,
-  useState,
-  type MouseEvent,
-  type ReactNode,
-} from "react";
+import type { MouseEvent, ReactNode } from "react";
 import type { Action, ExternalToast } from "sonner";
 import { Button } from "@omnyo/shared-ui/button";
+import { GlassToast } from "@omnyo/shared-ui/glass-toast";
 import { useMediaQuery } from "@omnyo/shared-ui/hooks/use-media-query";
 import { Icon, type IconName } from "@omnyo/shared-ui/icon";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import {
   dismissNotification,
   dismissPersistentNotification,
-  openNotificationCenter,
   recordNotification,
   type AppNotificationAction,
 } from "@/lib/notifications/notification-store";
@@ -64,14 +58,6 @@ interface AppToastContentProps {
   title: ReactNode;
   tone: AppToastTone;
   undo?: () => void;
-}
-
-interface AppToastOverflowTextProps {
-  className?: string;
-  content: ReactNode;
-  notificationId: string | null;
-  onShowMore: () => void;
-  testId: string;
 }
 
 interface ShowAppToastParams {
@@ -157,64 +143,6 @@ function AppToastActionButton({
   );
 }
 
-function AppToastOverflowText({
-  className,
-  content,
-  notificationId,
-  onShowMore,
-  testId,
-}: AppToastOverflowTextProps) {
-  const bodyRef = useRef<HTMLDivElement | null>(null);
-  const [truncated, setTruncated] = useState(false);
-
-  useLayoutEffect(() => {
-    const body = bodyRef.current;
-
-    if (body === null) {
-      return;
-    }
-
-    const measure = () => {
-      setTruncated(
-        body.scrollHeight - body.clientHeight > 1 ||
-          body.scrollWidth - body.clientWidth > 1,
-      );
-    };
-
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(body);
-
-    return () => observer.disconnect();
-  }, [content]);
-
-  return (
-    <div className="min-w-0 w-full">
-      <div
-        ref={bodyRef}
-        data-testid={testId}
-        className={cn(
-          "line-clamp-4 whitespace-pre-wrap break-words [overflow-wrap:anywhere]",
-          className,
-        )}
-      >
-        {content}
-      </div>
-      {truncated && notificationId !== null ? (
-        <Button
-          type="button"
-          variant="link"
-          size="sm"
-          className="h-auto shrink-0 px-0 py-0 text-xs text-muted-foreground underline underline-offset-4 hover:text-foreground"
-          onClick={onShowMore}
-        >
-          Show more
-        </Button>
-      ) : null}
-    </div>
-  );
-}
-
 export function AppToastContent({
   action,
   cancel,
@@ -232,11 +160,6 @@ export function AppToastContent({
 
   const hasActions =
     action !== undefined || undo !== undefined || cancel !== undefined;
-
-  const showNotification = () => {
-    if (!persistent) dismissToast(id);
-    openNotificationCenter(notificationId);
-  };
 
   const actions = hasActions ? (
     <>
@@ -277,10 +200,10 @@ export function AppToastContent({
   ) : null;
 
   return (
-    <div
+    <GlassToast
       data-app-toast-surface=""
       className={cn(
-        "max-w-[calc(100vw-32px)] shrink-0 rounded-2xl bg-(--material-raised) backdrop-filter-(--material-raised-filter) py-2.5 pr-2.5 pl-3 text-popover-foreground shadow-(--material-shadow-float)",
+        "max-w-[calc(100vw-32px)] shrink-0 py-2.5 pr-2.5 pl-3",
         narrowViewport
           ? "w-[calc(100vw-32px-env(safe-area-inset-left)-env(safe-area-inset-right))]"
           : "w-[var(--width,320px)]",
@@ -301,29 +224,24 @@ export function AppToastContent({
           />
         </div>
         <div className="min-w-0 flex-1">
-          <div className="flex min-w-0 items-center gap-2">
-            <AppToastOverflowText
+          <div className="max-h-[min(10rem,18dvh)] overflow-y-auto overscroll-contain whitespace-pre-wrap [overflow-wrap:anywhere]">
+            <div
+              data-testid="app-toast-title"
               className="text-sm font-medium leading-5"
-              content={title}
-              notificationId={notificationId}
-              onShowMore={showNotification}
-              testId="app-toast-title"
-            />
-          </div>
-          {description || hasActions ? (
-            <div className="mt-0.5 flex min-w-0 flex-col items-start gap-2 text-xs leading-5 text-muted-foreground">
-              {description ? (
-                <AppToastOverflowText
-                  content={description}
-                  notificationId={notificationId}
-                  onShowMore={showNotification}
-                  testId="app-toast-description"
-                />
-              ) : null}
-              {hasActions ? (
-                <div className="flex flex-wrap gap-1.5">{actions}</div>
-              ) : null}
+            >
+              {title}
             </div>
+            {description ? (
+              <div
+                data-testid="app-toast-description"
+                className="mt-0.5 text-xs leading-5 text-muted-foreground"
+              >
+                {description}
+              </div>
+            ) : null}
+          </div>
+          {hasActions ? (
+            <div className="mt-2 flex flex-wrap gap-1.5">{actions}</div>
           ) : null}
         </div>
         {dismissible ? (
@@ -331,7 +249,7 @@ export function AppToastContent({
             type="button"
             variant="ghost"
             size="icon"
-            className="size-5 shrink-0 rounded-md text-muted-foreground"
+            className="-my-1 -mr-1 size-7 shrink-0 rounded-full text-muted-foreground"
             aria-label="Dismiss notification"
             onClick={() => (onDismiss ? onDismiss() : dismissToast(id))}
           >
@@ -344,7 +262,7 @@ export function AppToastContent({
           </Button>
         ) : null}
       </div>
-    </div>
+    </GlassToast>
   );
 }
 

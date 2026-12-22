@@ -33,6 +33,7 @@
     "empty-state",
     "file-drop-zone",
     "form",
+    "glass-toast",
     "hooks/use-document-visibility",
     "hooks/use-minute-now",
     "hover-card",

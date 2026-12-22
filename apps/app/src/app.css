@@ -1,6 +1,7 @@
 @import "@/components/ui/theme.css";
 @import "@/components/sidebar/lit.css";
 @import "@/components/ui/glass.css";
+@import "@/components/ui/glass-toast.css";
 @import "@/components/new-chat-launcher/new-chat.css";
 @import "@omnyo/shared-ui/spinner.css";
 
@@ -829,18 +830,6 @@
 
 @layer base {
   /*
-   * Sonner clips collapsed native toasts on the toast node. Our custom card
-   * lives inside that node, so clip it there too when it is behind the front
-   * toast in the stack.
-   */
-  :where(
-    [data-sonner-toast].omnyo-app-toast[data-expanded="false"][data-front="false"]
-  ) {
-    overflow: hidden;
-    border-radius: var(--radius-xl);
-  }
-
-  /*
    * Opt out of the global thin scrollbar for horizontally-scrolling strips
    * (e.g. the secondary-panel tab strip) where the scrollbar would clutter a
    * short row. The element still scrolls; only the scrollbar chrome is hidden.
@@ -1606,11 +1595,38 @@ html[data-window-vibrancy]
 }
 
 [data-sonner-toaster] [data-sonner-toast][data-styled="true"] {
+  gap: 10px;
+  padding: 10px 12px;
   border: 0;
-  border-radius: var(--radius-xl);
-  background: var(--popover);
+}
+
+[data-sonner-toaster] [data-sonner-toast][data-styled="true"] [data-content] {
+  min-width: 0;
+  max-height: min(10rem, 18dvh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+}
+
+[data-sonner-toaster]
+  [data-sonner-toast][data-styled="true"]
+  [data-description] {
+  color: var(--muted-foreground);
+  font-size: 0.75rem;
+}
+
+[data-sonner-toaster] [data-sonner-toast][data-styled="true"] [data-button] {
+  height: 28px;
+  border-radius: 9999px;
+  background: var(--state-hover);
   color: var(--popover-foreground);
-  box-shadow: var(--material-shadow-float);
+  font-weight: 500;
+}
+
+[data-sonner-toaster]
+  [data-sonner-toast][data-styled="true"]
+  [data-button]:hover {
+  background: var(--state-active);
 }
 
 [data-sonner-toaster] [data-sonner-toast][data-styled="true"]:focus-visible {

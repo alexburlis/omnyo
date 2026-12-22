@@ -138,6 +138,10 @@
       "type": "registry:ui"
     },
     {
+      "name": "glass-toast",
+      "type": "registry:ui"
+    },
+    {
       "name": "hover-card",
       "type": "registry:ui"
     },

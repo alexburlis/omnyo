@@ -4,6 +4,7 @@ import type {
   PluginSidebarThreadsState,
 } from "@omnyo/plugin-sdk/app";
 import { MOTION_DURATION_MS } from "@/components/ui/motion";
+import type { ChatNoticePlacement } from "./chat-notice-placement.js";
 import { canShowChatNotification } from "./notification-eligibility.js";
 
 export const COUNTDOWN_MS = 8_000;
@@ -72,8 +73,7 @@ export interface ShownChatNotice extends ChatNoticeEntry {
 export interface ChatNoticeContext {
   readonly live: ReadonlyMap<string, LiveChatNotice> | null;
   readonly openThreadId: string | null;
-  readonly capacity: number;
-  readonly countdown: boolean;
+  readonly mode: ChatNoticePlacement["mode"];
 }
 
 export interface ChatNoticeStack {
@@ -111,7 +111,7 @@ export interface TimedChatNoticeAction {
 }
 
 export const EMPTY_CHAT_NOTICE_STACK: ChatNoticeStack = {
-  context: { live: null, openThreadId: null, capacity: 1, countdown: true },
+  context: { live: null, openThreadId: null, mode: "overlay" },
   entries: [],
 };
 
@@ -216,18 +216,23 @@ export function isDrawnChatNotice(entry: ChatNoticeEntry): boolean {
   return !entry.holds.includes("loading");
 }
 
+function capacity(mode: ChatNoticePlacement["mode"]): number {
+  return mode === "docked" ? 2 : 1;
+}
+
 export function shownChatNotices(
   stack: ChatNoticeStack,
 ): readonly ShownChatNotice[] {
   return stack.entries
     .filter(isShownChatNotice)
-    .slice(0, stack.context.capacity);
+    .slice(0, capacity(stack.context.mode));
 }
 
 export function hiddenChatNoticeCount(stack: ChatNoticeStack): number {
   return Math.max(
     0,
-    stack.entries.filter(isShownChatNotice).length - stack.context.capacity,
+    stack.entries.filter(isShownChatNotice).length -
+      capacity(stack.context.mode),
   );
 }
 
@@ -283,8 +288,7 @@ function sameContext(
 ): boolean {
   return (
     left.openThreadId === right.openThreadId &&
-    left.capacity === right.capacity &&
-    left.countdown === right.countdown &&
+    left.mode === right.mode &&
     sameLive(left.live, right.live)
   );
 }
@@ -353,20 +357,21 @@ function runCountdown(
 
 function present(
   entry: ChatNoticeEntry,
-  countdown: boolean,
+  mode: ChatNoticePlacement["mode"],
   now: number,
 ): ChatNoticeEntry {
   const { phase } = entry;
 
   if (phase.kind !== "card") return entry;
 
-  const next = countdown
-    ? runCountdown(
-        phase.countdown ?? { remaining: COUNTDOWN_MS, runningSince: null },
-        entry.holds.length === 0,
-        now,
-      )
-    : null;
+  const next =
+    mode === "overlay"
+      ? runCountdown(
+          phase.countdown ?? { remaining: COUNTDOWN_MS, runningSince: null },
+          entry.holds.length === 0,
+          now,
+        )
+      : null;
 
   return next === phase.countdown
     ? entry
@@ -391,7 +396,7 @@ function settleEntries(
   entries: readonly ChatNoticeEntry[],
   now: number,
 ): readonly ChatNoticeEntry[] {
-  let slots = context.capacity;
+  let slots = capacity(context.mode);
   let changed = false;
   const settled: ChatNoticeEntry[] = [];
 
@@ -404,13 +409,11 @@ function settleEntries(
       continue;
     }
 
-    const shown = isShownChatNotice(current) && slots > 0;
+    const shown = slots > 0 && isShownChatNotice(current);
 
-    if (shown) slots -= 1;
+    if (shown) slots--;
 
-    const next = shown
-      ? present(current, context.countdown, now)
-      : conceal(current);
+    const next = shown ? present(current, context.mode, now) : conceal(current);
 
     if (next !== entry) changed = true;
     settled.push(next);
@@ -461,8 +464,7 @@ function cycle(stack: ChatNoticeStack): readonly ChatNoticeEntry[] {
     (entry) => entry.phase.kind === "card",
   );
 
-  if (first === undefined || hiddenChatNoticeCount(stack) === 0)
-    return stack.entries;
+  if (!first || hiddenChatNoticeCount(stack) === 0) return stack.entries;
 
   return [...stack.entries.filter((entry) => entry !== first), first];
 }
@@ -534,7 +536,10 @@ export function chatNoticeReducer(
     case "send":
       return update(action.noticeId, (entry) =>
         entry.phase.kind === "card"
-          ? { ...entry, phase: { kind: "sending", tone: entry.phase.tone } }
+          ? {
+              ...entry,
+              phase: { kind: "sending", tone: entry.phase.tone },
+            }
           : entry,
       );
     case "sent":

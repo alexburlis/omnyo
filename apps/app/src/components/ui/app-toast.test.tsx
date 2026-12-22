@@ -20,6 +20,10 @@ describe("AppToastContent", () => {
     );
 
     const surface = container.querySelector("[data-app-toast-surface]");
+    expect(surface?.matches(".lg-toast-root[data-lg-refraction='soft']")).toBe(
+      true,
+    );
+
     const desktop = "w-[var(--width,320px)]";
 
     const narrow =
@@ -55,13 +59,13 @@ describe("AppToastContent", () => {
     expect(
       screen
         .getByText("A deliberately long visual bell title that can wrap")
-        .classList.contains("line-clamp-4"),
-    ).toBe(true);
+        .closest(".overflow-y-auto"),
+    ).not.toBeNull();
     expect(
       screen
         .getByText("A deliberately long detail that can wrap")
-        .classList.contains("line-clamp-4"),
-    ).toBe(true);
+        .closest(".overflow-y-auto"),
+    ).not.toBeNull();
     expect(
       screen
         .getByRole("button", { name: "View log" })

@@ -996,7 +996,7 @@ describe("chat notice cards", () => {
     ]);
   });
 
-  it("shows an approval card instead of a toast and opens its whole surface", async () => {
+  it("shows an approval immediately without navigating and opens the chat from its title", async () => {
     foreground();
     render(<Toaster />);
 
@@ -1010,14 +1010,18 @@ describe("chat notice cards", () => {
     );
 
     const shown = await screen.findByRole("article", { name: "Deploy plan" });
+    expect(shown.matches(".lg-toast-root[data-lg-refraction='soft']")).toBe(
+      true,
+    );
     expect(shown.textContent).toContain("Needs you · omnyo · now");
+
+    const body = within(shown).getByText("Approve command: pnpm deploy");
+    expect(body.closest("[hidden]")).toBeNull();
+    expect(shown.querySelector("[aria-expanded]")).toBeNull();
     expect(
-      within(shown).getByText("Approve command: pnpm deploy"),
-    ).toBeTruthy();
-    expect(
-      within(shown).getByRole("button", { name: "Open chat" }),
-    ).toBeTruthy();
-    expect(within(shown).getByRole("button", { name: "Later" })).toBeTruthy();
+      within(shown).queryByRole("button", { name: /details/i }),
+    ).toBeNull();
+    expect(view.inspection.navigateCalls).toEqual([]);
     expect(document.querySelectorAll("[data-sonner-toast]")).toHaveLength(0);
     fireEvent.click(
       within(shown).getByRole("button", { name: "Open chat: Deploy plan" }),
@@ -1029,6 +1033,40 @@ describe("chat notice cards", () => {
         options: { experimental_userInitiated: true },
       },
     ]);
+  });
+
+  it("reserves space below a card only where a toast would overlap", async () => {
+    foreground();
+
+    const view = renderCards([
+      sidebarThread("thr_ask", { displayTitle: "Deploy plan", ...needsYou }),
+    ]);
+
+    await view.behavior.emitRealtime(
+      CLIENT_NOTIFICATION_CHANNEL,
+      notice("ask", "thr_ask", "Deploy plan"),
+    );
+
+    const region = await screen.findByRole("region", {
+      name: "Chat notifications",
+    });
+
+    const clearance = () =>
+      document.documentElement.style.getPropertyValue(
+        "--omnyo-chat-notice-bottom",
+      );
+
+    placeAt(region, window.innerWidth - 324, 60, 312, 56);
+    fireEvent.resize(window);
+    expect(clearance()).toBe("128px");
+    placeAt(region, 16, 60, 312, 56);
+    fireEvent.resize(window);
+    expect(clearance()).toBe("");
+    placeAt(region, window.innerWidth - 324, 60, 312, 156);
+    fireEvent.resize(window);
+    expect(clearance()).toBe("228px");
+    view.unmount();
+    expect(clearance()).toBe("");
   });
 
   it("offers one-tap answers for an optional question a running chat asks", async () => {
@@ -1267,7 +1305,7 @@ describe("chat notice cards", () => {
     ).toHaveProperty("disabled", false);
   });
 
-  it("opens the full answer form inside the card when one tap cannot answer", async () => {
+  it("renders multiple choices immediately inside the card and sends them without opening the chat", async () => {
     foreground();
 
     const view = renderCards(
@@ -1294,6 +1332,13 @@ describe("chat notice cards", () => {
               ],
               callbacks: [],
             }),
+            command: async () => ({
+              questions: [],
+              callbacks: [],
+              cleared: true,
+              callbackMarker: null,
+              routedToThreadId: null,
+            }),
           },
         },
       },
@@ -1306,14 +1351,36 @@ describe("chat notice cards", () => {
 
     const shown = await screen.findByRole("article", { name: "Release scope" });
     expect(await within(shown).findByText("Which surfaces ship?")).toBeTruthy();
-    expect(within(shown).queryByRole("button", { name: "Server" })).toBeNull();
     expect(
-      shown.querySelector('[data-native-thread-attention="thr_q"]'),
+      within(shown).queryByRole("button", { name: /details|answer here/i }),
     ).toBeNull();
-    fireEvent.click(within(shown).getByRole("button", { name: "Answer here" }));
-    expect(
-      shown.querySelector('[data-native-thread-attention="thr_q"]'),
-    ).not.toBeNull();
+
+    for (const name of ["Server", "Web"]) {
+      const choice = within(shown).getByRole("button", { name });
+      expect(choice.closest("[hidden]")).toBeNull();
+      fireEvent.click(choice);
+    }
+
+    fireEvent.click(
+      within(shown).getByRole("button", { name: "Submit answer" }),
+    );
+    expect(await within(shown).findByText("Sent")).toBeTruthy();
+    expect(view.inspection.sdkCalls).toContainEqual(
+      expect.objectContaining({
+        method: "experimental_attention.command",
+        args: [
+          {
+            threadId: "thr_q",
+            command: {
+              action: "answer",
+              id: "q1",
+              revision: 3,
+              answer: { selected: ["server", "web"] },
+            },
+          },
+        ],
+      }),
+    );
     expect(view.inspection.navigateCalls).toEqual([]);
   });
 
@@ -1403,7 +1470,7 @@ describe("chat notice cards", () => {
     fireEvent.click(screen.getByRole("button", { name: "+2 more waiting" }));
     await waitFor(() => expect(cards()).toEqual(["Second"]));
     fireEvent.click(
-      within(card("Second")).getByRole("button", { name: "Later" }),
+      within(card("Second")).getByRole("button", { name: "Dismiss" }),
     );
     await waitFor(() => expect(cards()).toEqual(["Third"]));
     expect(
@@ -1417,7 +1484,7 @@ describe("chat notice cards", () => {
     expect(view.inspection.navigateCalls).toEqual([]);
   });
 
-  it("docks two cards beside the chat and keeps them without a countdown", async () => {
+  it("docks two complete cards with no countdown and cycles waiting chats", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
 
     try {
@@ -1438,11 +1505,24 @@ describe("chat notice cards", () => {
 
       expect(cards()).toEqual(["First", "Second"]);
       expect(document.querySelector("[data-countdown-ring]")).toBeNull();
+
+      for (const name of ["First", "Second"]) {
+        expect(
+          within(card(name))
+            .getByText("Waiting for your input")
+            .closest("[hidden]"),
+        ).toBeNull();
+        expect(card(name).querySelector("[aria-expanded]")).toBeNull();
+      }
+
       await act(() => vi.advanceTimersByTimeAsync(60_000));
       expect(cards()).toEqual(["First", "Second"]);
-      expect(
-        screen.getByRole("button", { name: "+1 more waiting" }),
-      ).toBeTruthy();
+      await act(async () => {
+        fireEvent.click(
+          screen.getByRole("button", { name: "+1 more waiting" }),
+        );
+      });
+      expect(cards()).toEqual(["Second", "Third"]);
     } finally {
       vi.useRealTimers();
     }
@@ -1745,7 +1825,9 @@ describe("chat notice cards", () => {
 
     await waitFor(() => expect(cards()).toEqual(["First chat", "Second chat"]));
     fireEvent.click(
-      within(card("First chat")).getByRole("button", { name: "Open chat" }),
+      within(card("First chat")).getByRole("button", {
+        name: "Open chat: First chat",
+      }),
     );
     expect(view.inspection.navigateCalls).toEqual([
       {
