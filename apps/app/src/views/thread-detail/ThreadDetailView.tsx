@@ -179,7 +179,7 @@ import {
   selectWorkspaceChangedFilesSection,
   type WorkspaceChangedFileSelection,
 } from "@/components/workspace/workspace-change-summary";
-import { FloatingThreadGoal } from "@/components/promptbox/banner/ThreadGoalCard";
+import { ThreadGoal } from "@/components/promptbox/banner/ThreadGoalCard";
 import { resolveComposerWorkingState } from "@/components/promptbox/composer-activity";
 import {
   ThreadCompanionHost,
@@ -3258,13 +3258,16 @@ function ThreadDetailViewContent(
       />
       <ThreadPaneTopOverlay
         goal={
-          <FloatingThreadGoal
-            key={thread.id}
-            goal={goal}
-            threadId={thread.id}
-          />
+          hasComposer ? null : (
+            <ThreadGoal
+              key={thread.id}
+              placement="header"
+              goal={goal}
+              threadId={thread.id}
+            />
+          )
         }
-        goalShown={goal?.status === "active"}
+        goalShown={!hasComposer && goal != null && goal.status !== "complete"}
       />
     </>
   );
@@ -3343,6 +3346,23 @@ function ThreadDetailViewContent(
         value={hasComposer ? chatDetails : null}
       >
         <ThreadDetailPromptArea
+          goalBanner={
+            hasComposer && goal ? (
+              <ThreadGoal
+                key={thread.id}
+                placement="composer"
+                goal={goal}
+                threadId={thread.id}
+                activity={
+                  composerWorking === "timeline"
+                    ? (timelineTodos?.items.find(
+                        (item) => item.status === "in_progress",
+                      )?.text ?? (activeThinking ? "Thinking" : null))
+                    : composerWorking?.label
+                }
+              />
+            ) : null
+          }
           activeBackgroundAgentCount={thread.activeBackgroundAgentCount}
           contextWindowUsage={contextWindowUsage}
           canRestoreEnvironment={thread.canRestoreEnvironment}

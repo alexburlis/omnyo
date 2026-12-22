@@ -253,6 +253,7 @@ const EMPTY_QUEUED_MESSAGES: readonly ThreadQueuedMessage[] = [];
 
 export interface ThreadDetailPromptAreaProps {
   ownerRecovery?: ReactNode;
+  goalBanner?: ReactNode;
   activeBackgroundAgentCount: number;
   canRestoreEnvironment: boolean;
   contextWindowUsage?: ThreadTimelineResponse["contextWindowUsage"];
@@ -351,6 +352,7 @@ export function ThreadDetailPromptArea({
   onReplyWithComment,
   thread,
   working,
+  goalBanner,
 }: ThreadDetailPromptAreaProps) {
   const readOnlyViewerPermission = useReadOnlyViewerPermission(
     thread.id,
@@ -2839,26 +2841,31 @@ export function ThreadDetailPromptArea({
         suppressSuggestion={hasDirectNeedsYouAction}
         mobileActionRow={mobileNeedsYouRow ?? archiveReadinessRow}
         composerLip={
-          shouldHideComposer || hasMobileNeedsYou ? null : (
-            <ThreadInboxReason
-              section="needs-you"
-              layout="attached"
-              threadId={thread.id}
-              parentThreadId={inboxReasonParentId}
-              dismissed={needsYouDismissed}
-              onDismiss={handleDismissNeedsYou}
-              onSendExactReply={
-                canActOnNeedsYou ? handleSendExactAskReply : undefined
-              }
-              onEditExactReply={
-                canActOnNeedsYou ? handleEditExactAskReply : undefined
-              }
-              onFocusComposer={focusBottomPluginComposer}
-              onOpenDecision={
-                canOpenProseAskDecision ? handleOpenProseAskDecision : undefined
-              }
-            />
-          )
+          <>
+            {goalBanner}
+            {shouldHideComposer || hasMobileNeedsYou ? null : (
+              <ThreadInboxReason
+                section="needs-you"
+                layout="attached"
+                threadId={thread.id}
+                parentThreadId={inboxReasonParentId}
+                dismissed={needsYouDismissed}
+                onDismiss={handleDismissNeedsYou}
+                onSendExactReply={
+                  canActOnNeedsYou ? handleSendExactAskReply : undefined
+                }
+                onEditExactReply={
+                  canActOnNeedsYou ? handleEditExactAskReply : undefined
+                }
+                onFocusComposer={focusBottomPluginComposer}
+                onOpenDecision={
+                  canOpenProseAskDecision
+                    ? handleOpenProseAskDecision
+                    : undefined
+                }
+              />
+            )}
+          </>
         }
         attention={
           <>

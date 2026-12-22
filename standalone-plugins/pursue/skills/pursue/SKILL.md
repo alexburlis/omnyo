@@ -1,43 +1,41 @@
 ---
 name: pursue
-description: "Pursue an objective until an independent judge says it is met, or have Omnyo wake the chat with a prompt until something changes. Use when work has a checkable completion condition, or when something must be re-checked on a schedule that survives a thread restart."
+description: "Use a native Codex or Claude Code goal, run a saved plan or schedule an Omnyo check for external state."
 ---
 
 # Goals
 
-`omnyo pursue` acts on the thread you run it in, and works on every provider.
+Check `omnyo pursue status` first. Reuse an existing goal. For a new goal
+in Codex use `get_goal` and `create_goal`. In Claude Code use `ProposeGoal`
+when available. Report unavailable native support. Never substitute a
+separate judge or loop. Only claim activation after provider confirmation.
 
-## Goals
+Use the chat provider’s native goal to work toward a checkable result. In a
+Codex or Claude Code chat, send `/goal All date parser tests pass` or
+`Create a goal: All date parser tests pass` as a standalone message.
+Use `/goal` for current state and `/goal clear` to remove it. Codex also
+accepts `/goal pause` and `/goal resume`.
 
-```
-omnyo pursue goal <objective>           # pursue it until met
-omnyo pursue goal <objective> --max 5   # cap the number of checks (default 12)
+The composer shows the objective, provider, reported state and current chat
+activity when available. Open the row for Codex time and tokens or Claude
+Code’s iteration count and last reason. A clear removes the row. Codex
+completion also hides it. Claude Code runs its own evaluator. Omnyo creates
+no judge or continuation for new chat goals.
+
+The CLI sends the same native command. A sent request can still be queued
+or rejected. Use status to see the last state reported to Omnyo.
+
+```sh
+omnyo pursue goal "All date parser tests pass"
+omnyo pursue status --json
 omnyo pursue goal clear
 ```
 
-After every turn this thread completes, a separate hidden judge thread reads
-the objective and your closing message, inspects the workspace read-only, and
-answers `MET` or `UNMET: <what is missing>`. Unmet sends you a continuation and
-you keep working; met clears the goal — you get no message, the pill
-disappears, and nothing nudges the thread again.
-
-Omnyo holds each turn's result for the verdict, so the owner sees one Inbox card
-when the goal is met, hits its limit, is cleared or the judge fails, not one
-per turn. The owner's request that set the goal is answered by that card.
-Archiving the chat ends the goal.
-
-The judge is deliberately not you. Do not treat the continuation as a
-suggestion to argue with — either the objective is met and the judge will say
-so, or it names something real that is missing.
-
-Set a goal when the finish line is checkable by someone other than you: tests
-green, a file in a given state, an endpoint answering. Do not set one for open
--ended work ("improve the docs") — the judge has nothing to check and you will
-burn every iteration.
-
-Stop and say so if you are blocked on something only the user can resolve.
-The loop cannot unblock a missing credential or an unmade decision, and
-iterating against one wastes the budget.
+Providers without an integration return an error. Native goals have no
+Pursue check budget. Passing `--max` rejects the request. The list command
+covers plugin-managed goals and loops. Saved plans and previously stored
+Pursue goals retain their judge, limits and recovery behavior. Clear or
+dismiss an existing Pursue goal before starting a native one.
 
 ## Loops
 
@@ -47,8 +45,8 @@ omnyo pursue loop 1h ... --max 24                          # stop after 24 check
 omnyo pursue loop stop
 ```
 
-A loop is a Omnyo check wait on this thread. Omnyo wakes you with the prompt; the
-message starts with the wait's marker and its id.
+A loop creates a check wait on this thread. Omnyo wakes you with the prompt.
+The message starts with the wait’s marker and ID.
 
 - **Nothing changed:** run `omnyo wait rearm <id>` and stop. The turn stays
   silent, and Omnyo checks again after twice the interval, up to a day.
@@ -68,7 +66,7 @@ remote queue). Do not use one to poll work the harness already reports back.
 
 ```
 omnyo pursue status          # this thread
-omnyo pursue list [--json]   # every active goal and loop
+omnyo pursue list [--json]   # saved-plan goals, earlier Pursue goals and loops
 ```
 
 ## Execute saved plans
