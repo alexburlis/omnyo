@@ -18,7 +18,7 @@ import {
 } from "@omnyo/db";
 import { completeThreadHandoff } from "../../src/services/threads/thread-create-helpers.js";
 import { eq } from "drizzle-orm";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   advanceProjectDeletion,
   beginProjectDeletion,
@@ -1099,6 +1099,68 @@ describe("repeated thread storage deletion", () => {
           deleted.filter((thread) => getThread(harness.db, thread.id) !== null),
         )
         .toEqual([]);
+    });
+  });
+
+  it("drains deleted chat content while native cleanup waits, then retries the same identity", async () => {
+    await withTestHarness(async (h) => {
+      const { project, environment, host } = seedHostProject(h);
+
+      const thread = seedThread(h.deps, {
+        environmentId: environment.id,
+        projectId: project.id,
+        status: "idle",
+      });
+
+      const nativeId = "550e8400-e29b-41d4-a716-446655440088";
+      seedThreadRuntimeState(h.deps, {
+        threadId: thread.id,
+        environmentId: environment.id,
+        providerThreadId: nativeId,
+        inputText: "pending native cleanup",
+      });
+
+      const remaining = () =>
+        h.db.$client
+          .prepare(
+            "SELECT count(*) FROM events WHERE thread_id=? AND type!='thread/identity'",
+          )
+          .pluck()
+          .get(thread.id);
+
+      expect(remaining()).toBeGreaterThan(0);
+      markThreadDeleted(h.db, h.hub, { threadId: thread.id });
+      await runThreadLifecycleSweep(h.deps);
+      const first = await waitForStorageDelete(h, thread.id);
+      await reportQueuedCommandError(h, first, {
+        errorCode: "native_cleanup_pending",
+        errorMessage: "Native session may still be in use",
+      });
+      await runThreadLifecycleSweep(h.deps);
+      expect(remaining()).toBe(0);
+      expect(storageDeleteThreadIds(h)).toEqual([]);
+      expect(getThread(h.db, thread.id)?.storageDeletedAt).toBeNull();
+      expect(
+        deletedThreadNativeSessions(h.db, thread.id, host.id)?.sessionIds,
+      ).toEqual([nativeId]);
+
+      const now = Date.now();
+      const clock = vi.spyOn(Date, "now").mockReturnValue(now + 61_000);
+
+      try {
+        await runThreadLifecycleSweep(h.deps);
+        const retry = await waitForStorageDelete(h, thread.id);
+        expect(retry.command).toMatchObject({
+          nativeSessions: { sessionIds: [nativeId] },
+        });
+        await reportQueuedCommandSuccess(h, retry, {
+          providerCheckpointId: null,
+          nativeSessionCleanup: { preserved: 0 },
+        });
+        expect(getThread(h.db, thread.id)).toBeNull();
+      } finally {
+        clock.mockRestore();
+      }
     });
   });
 

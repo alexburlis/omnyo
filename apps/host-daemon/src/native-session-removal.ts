@@ -402,6 +402,10 @@ async function requireNoCodexResidue(root: string, id: string) {
   if (await hasCodexProjection(root, id))
     throw new Error("Codex retained the session in its history projection");
 
+  await requireNoCodexFiles(root, id);
+}
+
+async function requireNoCodexFiles(root: string, id: string) {
   if (
     (await hasCodexJsonlIndexEntry(
       path.join(root, "session_index.jsonl"),
@@ -429,9 +433,26 @@ async function codexRolloutPaths(root: string, id: string) {
   const db = new DatabaseSync(state, { readOnly: true });
 
   try {
-    const row = db
-      .prepare("SELECT source, rollout_path FROM threads WHERE id = ?")
-      .get(id);
+    const columns = new Set(
+      db
+        .prepare("PRAGMA table_info(threads)")
+        .all()
+        .map((row) => row.name),
+    );
+
+    const ownership = [
+      "originator",
+      "history_mode",
+      "archived",
+      "is_pinned",
+      "updated_at_ms",
+    ];
+
+    const query = ownership.every((key) => columns.has(key))
+      ? "SELECT source, rollout_path, originator, history_mode, archived, is_pinned, updated_at_ms FROM threads WHERE id = ?"
+      : "SELECT source, rollout_path FROM threads WHERE id = ?";
+
+    const row = db.prepare(query).get(id);
 
     if (!row) return null;
 
@@ -454,7 +475,18 @@ async function codexRolloutPaths(root: string, id: string) {
 
     const plain = file.endsWith(".zst") ? file.slice(0, -4) : file;
 
-    return [plain, plain + ".zst"] as const;
+    const archivedRevision =
+      row.history_mode === "paginated" &&
+      (row.originator === "omnyo" || row.originator === "bb") &&
+      row.archived === 1 &&
+      row.is_pinned === 0 &&
+      typeof row.updated_at_ms === "number" &&
+      path.dirname(file) === path.join(root, "archived_sessions") &&
+      isCodexRollout(path.basename(file), id)
+        ? [row.originator, row.updated_at_ms, row.rollout_path].join(":")
+        : null;
+
+    return { paths: [plain, plain + ".zst"] as const, archivedRevision };
   } finally {
     db.close();
   }
@@ -475,13 +507,35 @@ async function codexRollout(paths: readonly [string, string]) {
 }
 
 async function verifyCodexRollout(root: string, id: string) {
-  const paths = await codexRolloutPaths(root, id);
+  const indexed = await codexRolloutPaths(root, id);
 
-  if (!paths || paths === "preserved") return paths;
+  if (!indexed || indexed === "preserved") return indexed;
+  const { paths, archivedRevision } = indexed;
   const before = await codexRollout(paths);
 
   if (!before) {
-    if (await hasCodexProjection(root, id))
+    const projected = await hasCodexProjection(root, id);
+
+    if (archivedRevision !== null) {
+      await requireNoCodexFiles(root, id);
+
+      const [after, current] = await Promise.all([
+        codexRollout(paths),
+        codexRolloutPaths(root, id),
+      ]);
+
+      if (
+        after ||
+        !current ||
+        current === "preserved" ||
+        current.archivedRevision !== archivedRevision
+      )
+        throw new Error("Codex session changed during cleanup");
+
+      return paths;
+    }
+
+    if (projected)
       throw new Error("Missing Codex rollout with retained history projection");
 
     throw new Error("Missing Codex rollout");
@@ -499,7 +553,8 @@ async function verifyCodexRollout(root: string, id: string) {
     !after ||
     after.file !== before.file ||
     !sameIdentity(before.stat, after.stat) ||
-    current?.[0] !== paths[0]
+    current === "preserved" ||
+    current?.paths[0] !== paths[0]
   )
     throw new Error("Codex rollout changed during cleanup");
 

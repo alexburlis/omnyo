@@ -120,6 +120,18 @@ function serveFiles(
   return commands;
 }
 
+function seedLocalHostThread(harness: TestHarness) {
+  const { host, session, thread } = seedThreadFixture(harness);
+  seedPrimaryHost(harness.deps, host.id);
+  harness.db
+    .update(hostDaemonSessions)
+    .set({ dataDir: harness.deps.config.dataDir })
+    .where(eq(hostDaemonSessions.id, session.id))
+    .run();
+
+  return { host, session, thread };
+}
+
 describe("file content routes", () => {
   it.each(["workspace", "thread-storage"])(
     "streams Windows %s HTML and sibling scripts without allowing escapes",
@@ -1348,6 +1360,43 @@ describe("thread host-file thumbnails", () => {
     });
   });
 
+  it.each(["EPERM", "EACCES"])(
+    "returns 403 when opening a local host file fails with %s",
+    async (code) => {
+      await withTestHarness(async (harness) => {
+        const { thread } = seedLocalHostThread(harness);
+
+        const file = pathModule.join(
+          harness.deps.config.dataDir,
+          "private.txt",
+        );
+
+        await fs.writeFile(file, "private");
+
+        const open = vi
+          .spyOn(fs, "open")
+          .mockRejectedValueOnce(
+            Object.assign(new Error(`Cannot open ${file}`), { code }),
+          );
+
+        try {
+          const response = await harness.app.request(
+            `/api/v1/threads/${thread.id}/host-files${file}`,
+          );
+
+          expect(response.status).toBe(403);
+          expect(await readJson(response)).toEqual({
+            code: "forbidden",
+            message: "File access denied",
+            retryable: false,
+          });
+        } finally {
+          open.mockRestore();
+        }
+      });
+    },
+  );
+
   it("serves primary local server host files directly from disk with zero RPCs, Range/304, and confinement checks", async () => {
     const tempDir = await fs.mkdtemp(
       pathModule.join(os.tmpdir(), "omnyo-local-host-"),
@@ -1355,13 +1404,7 @@ describe("thread host-file thumbnails", () => {
 
     try {
       await withTestHarness(async (harness) => {
-        const { host, session, thread } = seedThreadFixture(harness);
-        seedPrimaryHost(harness.deps, host.id);
-        harness.db
-          .update(hostDaemonSessions)
-          .set({ dataDir: harness.deps.config.dataDir })
-          .where(eq(hostDaemonSessions.id, session.id))
-          .run();
+        const { host, session, thread } = seedLocalHostThread(harness);
 
         const localPngPath = pathModule.join(tempDir, "local-retina.png");
         const pngBytes = await imagePattern(750, 1334);

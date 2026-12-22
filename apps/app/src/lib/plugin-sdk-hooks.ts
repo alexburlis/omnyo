@@ -42,6 +42,7 @@ import type {
   PluginRealtimeConnectionState,
   PluginRpcContract,
   PluginRpcClient,
+  PluginRpcPageLoadOptions,
   experimental_PluginBrowserSdk,
   PluginEnvironmentProvider,
   PluginEnvironmentProvidersState,
@@ -221,12 +222,15 @@ export async function callPluginRpc(
   pluginId: string,
   method: string,
   input?: unknown,
-  options?: { readonly pageLoad: true },
+  options?: PluginRpcPageLoadOptions,
 ): Promise<unknown> {
   const controller = options?.pageLoad ? new AbortController() : undefined;
 
+  const timeoutMs =
+    options?.timeoutMs === 10_000 ? 10_000 : PLUGIN_READ_DEADLINE_MS;
+
   const deadline =
-    controller && setTimeout(() => controller.abort(), PLUGIN_READ_DEADLINE_MS);
+    controller && setTimeout(() => controller.abort(), timeoutMs);
 
   try {
     return await sendPluginRpc(
@@ -243,9 +247,18 @@ export async function callPluginRpc(
 
       const receivedHeaders = typeof status === "number";
 
+      if (!receivedHeaders && options?.retryOnHeaderTimeout) {
+        return callPluginRpc(fetchImpl, pluginId, method, input, {
+          pageLoad: true,
+          timeoutMs: options.timeoutMs,
+        });
+      }
+
+      const seconds = timeoutMs / 1000;
+
       const reason = receivedHeaders
-        ? "The response body did not finish within 5 seconds"
-        : "The server sent no response within 5 seconds";
+        ? `The response body did not finish within ${seconds} seconds`
+        : `The server sent no response within ${seconds} seconds`;
 
       throw identifyPluginError(
         pluginId,
@@ -404,7 +417,7 @@ export function useRpc<
       call: (
         method: string,
         input?: unknown,
-        options?: { readonly pageLoad: true },
+        options?: PluginRpcPageLoadOptions,
       ) => {
         const finishInitialLoad =
           initialLoad === null

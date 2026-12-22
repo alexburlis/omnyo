@@ -280,6 +280,19 @@ describe("composer suggestion", () => {
     },
   );
 
+  it("keeps the same space for long suggestions when the editor is pressed", async () => {
+    renderComposer();
+    const reply = "Review the changes before sending. ".repeat(20).trim();
+    publish(ready(reply));
+    const text = await screen.findByText(reply);
+    const preview = text.closest("[data-promptbox-suggestion]");
+    expect(preview?.classList.contains("absolute")).toBe(true);
+    fireEvent.pointerDown(editorElement());
+    expect(text.isConnected).toBe(true);
+    expect(text.closest("[data-promptbox-suggestion]")).toBe(preview);
+    expect(insertButton()).toBeTruthy();
+  });
+
   it("keeps the text and its controls as a shadow after the user clicks in, and Tab inserts it", async () => {
     const { submitDraft } = renderComposer();
     publish(ready());
@@ -641,6 +654,7 @@ describe("composer suggestion card on compact viewports", () => {
 
     await waitFor(() => card());
     expect(card().textContent).toContain(LONG);
+    expect(card().closest("[data-promptbox]")).toBeNull();
     expect(
       screen.queryByRole("button", { name: "Send suggestion" }),
     ).toBeNull();

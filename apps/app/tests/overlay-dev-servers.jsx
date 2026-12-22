@@ -37,7 +37,12 @@ function makeShelf(threadId, count) {
           remoteUrl: "https://preview.example.invalid/" + port,
           createdAt: checkedAt,
         },
-        status: { state: "stopped", checkedAt, detail: null, runId: null },
+        status: {
+          state: count === 2 && index === 0 ? "online" : "stopped",
+          checkedAt,
+          detail: null,
+          runId: null,
+        },
         lastObservedOnlineAt: null,
       };
     }),
@@ -194,7 +199,9 @@ export async function measureServerOverlay(ProjectHeader, { compact, count }) {
       ? '[aria-label="Dev servers, 0 running, 3 total"]'
       : individual
         ? '[aria-label="localhost:4100, Stopped. Server details"]'
-        : '[aria-label="0 of 3 dev servers running. Show dev servers"]';
+        : count === 2
+          ? '[aria-label="1 of 2 dev servers running. Show dev servers"]'
+          : '[aria-label="0 of 3 dev servers running. Show dev servers"]';
 
     const opener = node.querySelector(openerLabel);
     assertReachable(opener);
@@ -209,13 +216,29 @@ export async function measureServerOverlay(ProjectHeader, { compact, count }) {
     if (!panel || node.contains(panel) || panel.textContent.includes(lateError))
       throw new Error("Missing initial Glance dev server overlay " + label);
 
+    if (count === 2) {
+      if (document.activeElement !== panel)
+        throw new Error("Opening the server list focused an action");
+
+      if (node.querySelector('[aria-label^="Restart localhost:"]'))
+        throw new Error("Two servers should share a single composer control");
+
+      for (const name of [
+        "Open localhost:4100",
+        "Restart localhost:4100",
+        "Restart localhost:4101",
+      ]) {
+        assertReachable(panel.querySelector(`[aria-label="${name}"]`));
+      }
+    }
+
     const last = Array.from(
       panel.querySelectorAll("button:not(:disabled),a[href]"),
     ).at(-1);
 
     const expectedAction = individual
       ? "Copy URL"
-      : "Copy URL for localhost:4102";
+      : `Copy URL for localhost:${4100 + count - 1}`;
 
     if (
       (last?.getAttribute("aria-label") ?? last?.textContent) !== expectedAction

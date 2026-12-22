@@ -1671,6 +1671,16 @@ export function settleThreadStorageDeleteCommandResult(
         })
         .where(eq(threads.id, row.id))
         .run();
+    } else if (
+      args.command.nativeSessions &&
+      args.report.errorCode === "native_cleanup_pending" &&
+      row.environmentId === target.environmentId
+    ) {
+      threadStorageDeletionWaits.set(row.id, {
+        hostId: target.hostId,
+        phase: "pending",
+        retryAt: Date.now() + 60_000,
+      });
     }
 
     return emptyCommandResultSideEffects();
@@ -1753,6 +1763,7 @@ export const THREAD_STORAGE_RETENTION_RETRY_MS = 60 * 60 * 1000;
 interface ThreadStorageDeletionWait {
   hostId: string;
   phase: "pending" | "purging" | "drained";
+  retryAt: number | null;
 }
 
 const threadStorageDeletionWaits = new Map<string, ThreadStorageDeletionWait>();
@@ -1927,14 +1938,15 @@ export function requestThreadStorageDeletion(
   const wait = threadStorageDeletionWaits.get(thread.id);
 
   if (wait?.hostId === environment.hostId) {
-    if (!deps.hub.hasDaemonForHost(environment.hostId)) {
-      return;
+    if (wait.retryAt !== null) {
+      if (Date.now() < wait.retryAt) return;
+    } else {
+      if (!deps.hub.hasDaemonForHost(environment.hostId)) return;
+      deps.logger.info(
+        hostLogFields,
+        "Thread storage deletion resumed after its host reconnected",
+      );
     }
-
-    deps.logger.info(
-      hostLogFields,
-      "Thread storage deletion resumed after its host reconnected",
-    );
   }
 
   threadStorageDeletionWaits.delete(thread.id);
@@ -2003,6 +2015,7 @@ export function requestThreadStorageDeletion(
           threadStorageDeletionWaits.set(thread.id, {
             hostId: environment.hostId,
             phase: "pending",
+            retryAt: null,
           });
           deps.logger.warn(
             { ...hostLogFields, err: error },

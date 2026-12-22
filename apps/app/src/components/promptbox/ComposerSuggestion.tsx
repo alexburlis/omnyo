@@ -73,33 +73,21 @@ export function ComposerSuggestion({
         </>
       );
 
-      // INVARIANT: max-height, not line-clamp, caps the text at two lines (WebKit's -webkit-box drops the floats); touch padding fits the 2rem buttons.
       return (
         <div
           data-composer-suggestion={engaged ? "shadow" : "ready"}
-          className="pointer-events-none flex min-w-0 select-none"
+          className="flex w-full min-w-0 select-none items-center gap-2"
         >
           <p
             className={cn(
-              "min-w-0 flex-1 whitespace-pre-wrap break-words",
-              touch && "pb-[max(0px,(2rem-1lh)/2)]",
-              !engaged &&
-                (touch
-                  ? "max-h-[calc(2lh+max(0px,(2rem-1lh)/2))] overflow-hidden"
-                  : "max-h-[2lh] overflow-hidden"),
+              "min-w-0 flex-1 truncate",
               CONTROL_HOVER_TRANSITION,
               engaged ? SHADOW_TEXT_CLASS : READY_TEXT_CLASS,
             )}
           >
-            <span
-              aria-hidden="true"
-              className="float-right h-[calc(100%-1lh)]"
-            />
-            <span className="float-right clear-right flex h-lh items-center gap-0.5 pl-2">
-              {actions}
-            </span>
             {suggestion.text}
           </p>
+          <div className="flex shrink-0 items-center gap-0.5">{actions}</div>
         </div>
       );
     }
@@ -135,20 +123,6 @@ export function ComposerSuggestion({
               {label}
             </>
           }
-          body={
-            <span
-              aria-hidden="true"
-              className="flex flex-col gap-2 py-1.5 animate-shine-icon"
-            >
-              <span className="h-2 w-full rounded-full bg-state-active" />
-            </span>
-          }
-          caption={
-            <span
-              aria-hidden="true"
-              className="block h-2 w-3/5 rounded-full bg-state-active animate-shine-icon"
-            />
-          }
           actions={stop}
         />
       );
@@ -179,10 +153,7 @@ export function ComposerSuggestion({
             </>
           }
           caption={
-            <span
-              role="alert"
-              className="block pl-6 text-xs text-subtle-foreground"
-            >
+            <span role="alert" className="text-xs text-subtle-foreground">
               {suggestion.message}
             </span>
           }
@@ -216,7 +187,7 @@ export function ComposerSuggestion({
             </>
           }
           caption={
-            <span className="block pl-6 text-xs text-subtle-foreground">
+            <span className="text-xs text-subtle-foreground">
               {suggestion.reason}
             </span>
           }
@@ -230,33 +201,24 @@ export function ComposerSuggestion({
 function SuggestionBlock({
   status,
   title,
-  body,
   caption,
   actions,
 }: {
   status: "loading" | "failed" | "none";
-  title?: ReactNode;
-  body?: ReactNode;
+  title: ReactNode;
   caption?: ReactNode;
   actions: ReactNode;
 }) {
   return (
     <div
       data-composer-suggestion={status}
-      className="pointer-events-none min-w-0 select-none"
+      className="flex w-full min-w-0 select-none items-center gap-2"
     >
-      {title === undefined ? null : (
-        <div className="flex min-h-6 items-center gap-2 text-muted-foreground">
-          {title}
-        </div>
-      )}
-      {body}
-      <div className="mt-1 flex min-h-6 items-center justify-end gap-2">
-        {caption === undefined ? null : (
-          <div className="flex min-w-0 flex-1 items-center">{caption}</div>
-        )}
-        <div className="flex shrink-0 items-center gap-0.5">{actions}</div>
+      <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden whitespace-nowrap text-muted-foreground [&>span]:truncate [&>svg]:shrink-0">
+        {title}
+        {caption}
       </div>
+      <div className="flex shrink-0 items-center gap-0.5">{actions}</div>
     </div>
   );
 }

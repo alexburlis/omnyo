@@ -19,7 +19,8 @@ import {
   type DevServerShelf,
   type GlanceRpcContract,
 } from "../contract";
-import { Button, buttonVariants } from "@omnyo/shared-ui/button";
+import { Button } from "@omnyo/shared-ui/button";
+import { DISCLOSURE_CHEVRON_TRANSITION } from "@omnyo/shared-ui/motion";
 import { Popover, PopoverContent, PopoverTrigger } from "@omnyo/shared-ui/popover";
 import { StatusDot, type StatusTone } from "@omnyo/shared-ui/status-row";
 import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
@@ -95,7 +96,8 @@ function serverGuidance(state: ServerState, detail: string | null, fresh: boolea
 interface ServerView {
   state: ServerState;
   endpoint: string;
-  short: string;
+  hostname: string;
+  port: string;
   detail: string | null;
   guidance: ServerGuidance;
 }
@@ -109,23 +111,28 @@ function serverView(row: DevServerRow, fresh: boolean, restarting: boolean): Ser
   return {
     state,
     endpoint: `${label.host}${label.pathname === "/" ? "" : label.pathname}${label.search}${label.hash}`,
-    short: label.host,
+    hostname: label.hostname,
+    port: label.port,
     detail: fresh ? row.status.detail : null,
     guidance: serverGuidance(state, row.status.detail, fresh),
   };
 }
 
 const chipClass =
-  "inline-flex h-7 min-w-0 max-w-60 items-center gap-1.5 rounded-md px-2 text-xs text-muted-foreground transition-colors hover:bg-state-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none";
+  "inline-flex h-7 min-w-0 max-w-60 items-center rounded-md bg-surface-recessed text-xs text-muted-foreground ring-1 ring-inset ring-border-hairline";
 
-const splitChipButtonClass =
-  "inline-flex h-7 min-w-0 items-center gap-1.5 rounded-l-md pl-2 pr-1 text-xs text-muted-foreground transition-colors hover:bg-state-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none";
+const controlClass =
+  "inline-flex items-center justify-center rounded-md transition-colors hover:bg-state-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none data-[state=open]:bg-state-active data-[state=open]:text-foreground disabled:opacity-50";
 
-const splitChipMiddleClass =
-  "inline-flex h-7 shrink-0 items-center justify-center px-1 text-xs text-muted-foreground transition-colors hover:bg-state-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none";
+const chipActionClass = `${controlClass} h-7 w-6 shrink-0`;
 
-const splitChipEndClass =
-  "inline-flex h-7 shrink-0 items-center justify-center rounded-r-md pl-1 pr-2 text-xs text-muted-foreground transition-colors hover:bg-state-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none";
+const iconControlClass = `${controlClass} size-7 shrink-0 pointer-coarse:size-9`;
+
+const listActionClass = `${controlClass} h-7 gap-1 px-2 font-medium text-foreground pointer-coarse:h-9`;
+
+function canRestart(state: ServerState) {
+  return state === "online" || state === "stopped" || state === "error";
+}
 
 const serverPopoverClass =
   "max-h-(--radix-popover-content-available-height) max-w-[calc(100vw-2rem)] overflow-y-auto p-1.5";
@@ -151,7 +158,7 @@ function ServerMetaRow({
   history: string | null;
 }) {
   return (
-    <div className="mt-0.5 flex flex-wrap items-center gap-x-1 text-[11px] text-muted-foreground">
+    <div className="mt-0.5 flex flex-wrap items-center gap-x-1 text-caption text-muted-foreground wrap-anywhere">
       {view.state === "stopped" ? null : (
         <>
           <ServerStatusText view={view} />
@@ -185,12 +192,9 @@ function ServerChip({
   onRefresh: () => void;
 }) {
   const [open, setOpen] = useState(false);
-  const { state, endpoint, short, guidance } = view;
+  const { state, endpoint, hostname, port, guidance } = view;
 
-  const canRestart =
-    (state === "online" || state === "stopped" || state === "error") && serverError === null;
-
-  const hasInlineRestart = canRestart;
+  const restartable = canRestart(state) && serverError === null;
 
   const title =
     state === "stopped"
@@ -201,12 +205,10 @@ function ServerChip({
   const remoteHref = new URL(row.preview.remoteUrl, window.location.href).href;
   const note = guidance.error ?? guidance.hint;
 
-  const triggerClass = state === "online" || hasInlineRestart ? splitChipButtonClass : chipClass;
-
   const trigger = (
     <button
       type="button"
-      className={triggerClass}
+      className={`${controlClass} h-full min-w-0 gap-1 pl-1.5 pr-1`}
       aria-busy={state === "starting" ? "true" : undefined}
       aria-label={`${endpoint}, ${statusLabels[state]}. Server details`}
       title={title}
@@ -220,7 +222,10 @@ function ServerChip({
       ) : (
         <StatusDot tone={statusTones[state]} />
       )}
-      <span className="min-w-0 truncate tabular-nums">{short}</span>
+      <span className="flex min-w-0 tabular-nums">
+        <span className="truncate">{hostname}</span>
+        {port ? <span className="shrink-0">:{port}</span> : null}
+      </span>
       {state === "online" || state === "stopped" ? null : (
         <span className="shrink-0">{statusLabels[state]}</span>
       )}
@@ -228,7 +233,7 @@ function ServerChip({
   );
 
   return (
-    <div className="inline-flex h-7 min-w-0 max-w-60 items-center">
+    <div className={chipClass}>
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverTrigger asChild>{trigger}</PopoverTrigger>
         <PopoverContent
@@ -242,7 +247,7 @@ function ServerChip({
           <div className="px-2 py-1">
             <div className="flex items-center gap-1.5 text-xs font-medium text-foreground">
               <StatusDot tone={statusTones[state]} />
-              <span className="min-w-0 truncate tabular-nums" title={row.preview.url}>
+              <span className="min-w-0 tabular-nums wrap-anywhere" title={row.preview.url}>
                 {endpoint}
               </span>
             </div>
@@ -275,11 +280,11 @@ function ServerChip({
                 <span>Open</span>
               </UrlLink>
             ) : null}
-            {canRestart || state === "starting" ? (
+            {restartable || state === "starting" ? (
               <button
                 type="button"
                 className={popoverActionRowClass}
-                disabled={!canRestart}
+                disabled={!restartable}
                 aria-busy={state === "starting"}
                 aria-label={`Restart ${endpoint}`}
                 onClick={() => {
@@ -326,20 +331,23 @@ function ServerChip({
           </div>
         </PopoverContent>
       </Popover>
+      {restartable ? (
+        <span aria-hidden="true" className="h-3.5 border-l border-border-hairline" />
+      ) : null}
       {state === "online" ? (
         <UrlLink
           href={remoteHref}
-          className={splitChipMiddleClass}
+          className={chipActionClass}
           aria-label={`Open ${endpoint}`}
           title={`Open ${endpoint}`}
         >
           <Icon name="ArrowUpRight" className="size-3.5 shrink-0" aria-hidden="true" />
         </UrlLink>
       ) : null}
-      {hasInlineRestart ? (
+      {restartable ? (
         <button
           type="button"
-          className={splitChipEndClass}
+          className={chipActionClass}
           aria-label={`Restart ${endpoint}`}
           title={`Restart ${endpoint}`}
           onClick={onRestart}
@@ -363,73 +371,82 @@ function ServerListRow({
   restart: () => void;
 }) {
   const { state, endpoint, guidance } = view;
-  const canRestart = state === "online" || state === "stopped" || state === "error";
+  const restartable = canRestart(state);
   const history = serverHistory(row, recent);
   const remoteHref = new URL(row.preview.remoteUrl, window.location.href).href;
   const note = guidance.error ?? guidance.hint;
 
   return (
-    <li className="flex items-start gap-2 rounded-md px-2 py-1.5 hover:bg-state-hover">
-      <div className="mt-1 shrink-0">
-        <StatusDot tone={statusTones[state]} />
-      </div>
-      <div className="min-w-0 flex-1">
-        <div className="truncate text-xs font-medium text-foreground" title={row.preview.url}>
-          {endpoint}
+    <li className="rounded-lg bg-surface-recessed px-2.5 py-2 text-xs">
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="flex min-w-0 flex-[1_1_8rem] items-start gap-1.5">
+          <StatusDot tone={statusTones[state]} className="mt-0.5" label={statusLabels[state]} />
+          <div className="min-w-0">
+            <div
+              className="font-medium tabular-nums text-foreground wrap-anywhere"
+              title={row.preview.url}
+            >
+              {endpoint}
+            </div>
+            <ServerMetaRow row={row} view={view} history={null} />
+          </div>
         </div>
-        <ServerMetaRow row={row} view={view} history={history} />
-        {note !== null ? (
-          <p
-            className={`mt-0.5 text-[11px] ${
-              guidance.error !== null ? "text-destructive-text" : "text-muted-foreground"
-            }`}
-          >
-            {note}
-          </p>
-        ) : null}
-      </div>
-      <div className="flex shrink-0 items-center gap-1">
-        {state === "online" ? (
-          <UrlLink
-            href={remoteHref}
-            className={buttonVariants({ variant: "soft", size: "xs" })}
-            aria-label={`Open ${endpoint}`}
-          >
-            Open
-            <Icon name="ArrowUpRight" className="size-3.5" aria-hidden="true" />
-          </UrlLink>
-        ) : null}
-        {canRestart || state === "starting" ? (
-          <Button
-            variant="soft"
-            size="xs"
-            disabled={!canRestart}
-            aria-busy={state === "starting"}
-            aria-label={`Restart ${endpoint}`}
-            onClick={restart}
-          >
-            {state === "starting" ? (
-              <Icon
-                name="Spinner"
-                className="size-3.5 motion-safe:animate-spin"
-                aria-hidden="true"
-              />
-            ) : (
-              <Icon name="RotateCcw" className="size-3.5" aria-hidden="true" />
-            )}
-            {state === "starting" ? "Starting…" : "Restart"}
-          </Button>
-        ) : null}
-        <button
-          type="button"
-          className="inline-flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-state-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-          aria-label={`Copy URL for ${endpoint}`}
-          title="Copy URL"
-          onClick={() => void experimental_copyToClipboard({ text: row.preview.url })}
+        <div
+          role="group"
+          aria-label={`Actions for ${endpoint}`}
+          className="ml-auto flex shrink-0 items-center rounded-md bg-surface-raised text-muted-foreground ring-1 ring-inset ring-border-hairline"
         >
-          <Icon name="Copy" className="size-3.5" aria-hidden="true" />
-        </button>
+          {state === "online" ? (
+            <UrlLink href={remoteHref} className={listActionClass} aria-label={`Open ${endpoint}`}>
+              Open
+              <Icon name="ArrowUpRight" className="size-3.5" aria-hidden="true" />
+            </UrlLink>
+          ) : null}
+          {restartable || state === "starting" ? (
+            <button
+              type="button"
+              className={state === "online" ? iconControlClass : listActionClass}
+              disabled={!restartable}
+              aria-busy={state === "starting"}
+              aria-label={`Restart ${endpoint}`}
+              title={`Restart ${endpoint}`}
+              onClick={restart}
+            >
+              {state === "starting" ? (
+                <Icon
+                  name="Spinner"
+                  className="size-3.5 motion-safe:animate-spin"
+                  aria-hidden="true"
+                />
+              ) : (
+                <Icon name="RotateCcw" className="size-3.5" aria-hidden="true" />
+              )}
+              {state === "stopped" || state === "error" ? "Restart" : null}
+            </button>
+          ) : null}
+          <button
+            type="button"
+            className={iconControlClass}
+            aria-label={`Copy URL for ${endpoint}`}
+            title="Copy URL"
+            onClick={() => void experimental_copyToClipboard({ text: row.preview.url })}
+          >
+            <Icon name="Copy" className="size-3.5" aria-hidden="true" />
+          </button>
+        </div>
       </div>
+      {history === null ? null : (
+        <p className="mt-1 pl-4.5 text-caption text-muted-foreground">{history}</p>
+      )}
+      {note !== null ? (
+        <p
+          className={`mt-1 pl-4.5 text-caption wrap-anywhere ${
+            guidance.error !== null ? "text-destructive-text" : "text-muted-foreground"
+          }`}
+        >
+          {note}
+        </p>
+      ) : null}
     </li>
   );
 }
@@ -973,7 +990,7 @@ function DevServersList({
         </p>
       ) : null}
       {views.length === 0 ? null : (
-        <ul aria-label="Dev servers" className="flex flex-col gap-0.5">
+        <ul aria-label="Dev servers" className="flex flex-col gap-1.5">
           {views.map(({ row, view }) => (
             <ServerListRow
               key={row.preview.id}
@@ -1009,54 +1026,91 @@ export function DevServers({ threadId }: { threadId: string }) {
   );
 }
 
-const MAX_SERVER_CHIPS = 2;
-
 function DevServerChips({ threadId }: { threadId: string }) {
+  const panel = useRef<HTMLDivElement>(null);
   const { shelf, views, error, restart, refresh } = useServerViews(threadId);
 
   if (views.length === 0 && error === null) return null;
 
+  const single = views.length === 1 ? views[0] : null;
   const running = views.filter(({ view }) => view.state === "online").length;
-  const hasRed = views.some(({ view }) => view.state === "stopped" || view.state === "error");
+  const summary = `${running} of ${views.length}`;
+  const unavailable = views.some(({ view }) => view.state === "unknown");
+
+  const label =
+    error ?? (unavailable ? "Server status unknown." : `${summary} dev servers running.`);
 
   return (
     <section aria-label="Dev servers" className="flex min-w-0 items-center">
-      {(error !== null && views.length === 0) || views.length > MAX_SERVER_CHIPS ? (
+      {single ? (
+        <ServerChip
+          key={single.row.preview.id}
+          row={single.row}
+          view={single.view}
+          recent={single.row.preview.id === shelf?.recent?.preview.id}
+          serverError={error}
+          onRestart={() => void restart(single.row.preview.id, single.view.state === "online")}
+          onRefresh={() => void refresh()}
+        />
+      ) : (
         <Popover>
           <PopoverTrigger asChild>
             <button
               type="button"
-              className={chipClass}
-              aria-label={
-                error !== null
-                  ? `${error} Show dev servers`
-                  : `${running} of ${views.length} dev servers running. Show dev servers`
-              }
+              className={`group/servers ${chipClass} ${controlClass} gap-1.5 px-2`}
+              aria-label={`${label} Show dev servers`}
+              title={label}
             >
-              <StatusDot
-                tone={
-                  error !== null
-                    ? "warning"
-                    : running === views.length
-                      ? "active"
-                      : running === 0 && hasRed
-                        ? "error"
-                        : "neutral"
-                }
-              />
-              <span className="min-w-0 truncate">
-                {error !== null ? "Dev servers" : `${views.length} servers`}
+              {error !== null ? (
+                <StatusDot tone="warning" />
+              ) : views.length > 3 ? (
+                <Icon name="Terminal" className="size-3.5 shrink-0" aria-hidden="true" />
+              ) : (
+                <span aria-hidden="true" className="flex items-center gap-1">
+                  {views.map(({ row, view }) => (
+                    <StatusDot
+                      key={row.preview.id}
+                      tone={statusTones[view.state]}
+                      className="size-2.5"
+                    />
+                  ))}
+                </span>
+              )}
+              <span className="min-w-0 truncate font-medium tabular-nums">
+                {views.length ? `${views.length} servers` : "Dev servers"}
               </span>
+              <Icon
+                name="ChevronUp"
+                className={`size-3.5 shrink-0 group-data-[state=open]/servers:rotate-180 ${DISCLOSURE_CHEVRON_TRANSITION}`}
+                aria-hidden="true"
+              />
             </button>
           </PopoverTrigger>
           <PopoverContent
             align="end"
             side="top"
             sideOffset={6}
+            ref={panel}
+            autoFocusRef={panel}
             mobileTitle="Dev servers"
             aria-label="Dev servers"
-            className={`w-72 ${serverPopoverClass}`}
+            className={`w-80 ${serverPopoverClass}`}
           >
+            <div className="flex items-center justify-between gap-2 px-2 pt-1 pb-2 text-xs">
+              <span className="flex items-center gap-1.5 font-medium text-foreground">
+                <Icon
+                  name="Terminal"
+                  className="size-3.5 text-muted-foreground"
+                  aria-hidden="true"
+                />
+                Dev servers
+              </span>
+              {error !== null ? null : (
+                <span className="text-caption tabular-nums text-muted-foreground">
+                  {unavailable ? "Status unknown" : `${summary} running`}
+                </span>
+              )}
+            </div>
             <DevServersList
               shelf={shelf}
               views={views}
@@ -1066,18 +1120,6 @@ function DevServerChips({ threadId }: { threadId: string }) {
             />
           </PopoverContent>
         </Popover>
-      ) : (
-        views.map(({ row, view }) => (
-          <ServerChip
-            key={row.preview.id}
-            row={row}
-            view={view}
-            recent={row.preview.id === shelf?.recent?.preview.id}
-            serverError={error}
-            onRestart={() => void restart(row.preview.id, view.state === "online")}
-            onRefresh={() => void refresh()}
-          />
-        ))
       )}
     </section>
   );
@@ -1169,7 +1211,7 @@ function ServerHeader({ threadId }: { threadId: string }) {
           aria-label={label}
           title={label}
         >
-          <Icon name="Server" className="size-4" aria-hidden="true" />
+          <Icon name="Terminal" className="size-4" aria-hidden="true" />
           <StatusDot
             tone={running > 0 ? "active" : starting ? "pending" : hasRed ? "error" : "neutral"}
           />
@@ -1182,7 +1224,7 @@ function ServerHeader({ threadId }: { threadId: string }) {
         sideOffset={6}
         mobileTitle="Dev servers"
         aria-label="Dev servers"
-        className={`w-72 ${serverPopoverClass}`}
+        className={`w-80 ${serverPopoverClass}`}
       >
         <DevServersList
           shelf={shelf}

@@ -13,7 +13,6 @@ import type {
   SystemEnvironmentProvider,
   SystemMachineProvider,
 } from "@omnyo/server-contract";
-import type { ComposerView } from "@omnyo/plugin-sdk";
 import type { ComposerTextEffectSource } from "@/lib/composer-text-effects";
 import { ComposerBannersSlot } from "@/components/plugin/PluginComposerBanners";
 import { ComposerBannerStack } from "./ComposerBannerStack";
@@ -71,8 +70,6 @@ import {
 import { useSystemConfig } from "@/hooks/queries/system-queries";
 import { useSystemMachineProviders } from "@/hooks/queries/machine-provider-queries";
 import { useHostDaemon } from "@/hooks/useHostDaemon";
-
-const NEW_THREAD_PROMPT_BOX_MIN_HEIGHT = 80;
 
 export interface NewThreadEnvironmentConfig {
   value: string;
@@ -198,12 +195,9 @@ export const NewThreadPromptBoxUI = memo(function NewThreadPromptBoxUI({
   const voice = usePromptVoice(promptBoxRef, pluginComposerHost ?? undefined);
   const attachmentCount = attachments.items?.length ?? 0;
 
-  const [composerLayout, setComposerLayout] =
-    useState<ComposerView["layout"]>("expanded");
-
   const composerView = usePluginComposerViewModel({
     scope: pluginComposerHost?.scope ?? DEFAULT_COMPOSER_SCOPE,
-    layout: composerLayout,
+    layout: "expanded",
     text: value,
     attachmentCount,
     isRunning: false,
@@ -243,7 +237,6 @@ export const NewThreadPromptBoxUI = memo(function NewThreadPromptBoxUI({
           execution={execution}
           dock={dock}
           voice={voice}
-          onComposerLayoutChange={setComposerLayout}
           onFocusCommand={controller.focus}
         />
       }
@@ -257,7 +250,6 @@ interface DefaultNewThreadComposerProps extends Omit<
 > {
   promptBoxRef: RefObject<PromptBoxHandle | null>;
   voice: ReturnType<typeof usePromptVoice>;
-  onComposerLayoutChange: (layout: ComposerView["layout"]) => void;
   onFocusCommand: () => void;
 }
 
@@ -284,7 +276,6 @@ const DefaultNewThreadComposer = memo(function DefaultNewThreadComposer({
   execution,
   dock,
   voice,
-  onComposerLayoutChange,
   onFocusCommand,
 }: DefaultNewThreadComposerProps) {
   const isProjectlessPrompt = project?.value === null;
@@ -342,7 +333,6 @@ const DefaultNewThreadComposer = memo(function DefaultNewThreadComposer({
       onChange={onChange}
       onSubmit={onSubmit}
       textEffects={textEffects}
-      onComposerLayoutChange={onComposerLayoutChange}
       history={history}
       typeahead={typeahead}
       mentionMenuPlacement={mentionMenuPlacement}
@@ -359,7 +349,6 @@ const DefaultNewThreadComposer = memo(function DefaultNewThreadComposer({
       onFocusCommand={onFocusCommand}
       editorLayout="root-compose"
       surface={docked ? "flat" : "raised"}
-      minHeight={NEW_THREAD_PROMPT_BOX_MIN_HEIGHT}
       placeholder={placeholder}
       header={modeConfig.header}
       leading={

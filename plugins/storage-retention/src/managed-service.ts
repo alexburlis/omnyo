@@ -1327,13 +1327,14 @@ export function createManagedService(
     )
       item = await revokeGrant(item, signal);
 
-    const completedArchive =
+    const sameArchiveGrant =
       item.grant?.kind === "owner-ended" &&
       item.disposition === "disposable-when-owner-ends" &&
       item.storage !== null &&
       item.snapshot !== null &&
-      item.phase === "quarantined" &&
-      item.reviewedAt !== null &&
+      ((item.phase === "proposed" && item.reviewedAt === null) ||
+        ((item.phase === "approved" || item.phase === "quarantined") &&
+          item.reviewedAt !== null)) &&
       owner.message === null &&
       (owner.thread === null || sameOwner) &&
       consumed?.kind === "archived" &&
@@ -1345,7 +1346,7 @@ export function createManagedService(
       item.grant !== null &&
       !item.grant.producer &&
       !freshlyAccepted(item) &&
-      !completedArchive &&
+      !sameArchiveGrant &&
       !(token !== null && consumed !== null && sameEnd(token, consumed));
 
     if (unproven) item = await revokeGrant(item, signal);

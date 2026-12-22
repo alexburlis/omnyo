@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { WINDOWS_DIRECTORY_PROCESS_SCRIPT } from "./windows-directory-process-script.js";
+import { windowsDirectoryProcessScript } from "./windows-directory-process-script.js";
 import { resolveWorkloadQosLaunch } from "./workload-qos.js";
 
 export type DirectoryProcessInspection =
@@ -27,6 +27,7 @@ export type DirectoryProcessInspector = (
   options?: {
     timeoutMs?: number;
     session?: DirectoryProcessInspectionSession;
+    allowFile?: boolean;
   },
 ) => Promise<DirectoryProcessInspection>;
 
@@ -299,7 +300,8 @@ async function inspectLinux(
 
 async function inspectWindows(
   directory: string,
-  signal?: AbortSignal,
+  signal: AbortSignal | undefined,
+  allowFile: boolean,
 ): Promise<DirectoryProcessInspection> {
   return new Promise((resolve) => {
     const launch = resolveWorkloadQosLaunch({
@@ -315,9 +317,10 @@ async function inspectWindows(
         "-NoProfile",
         "-NonInteractive",
         "-EncodedCommand",
-        Buffer.from(WINDOWS_DIRECTORY_PROCESS_SCRIPT, "utf16le").toString(
-          "base64",
-        ),
+        Buffer.from(
+          windowsDirectoryProcessScript(allowFile),
+          "utf16le",
+        ).toString("base64"),
       ],
     });
 
@@ -386,7 +389,8 @@ export const inspectDirectoryProcesses: DirectoryProcessInspector = (
 
   if (process.platform === "linux") return inspectLinux(directory, signal);
 
-  if (process.platform === "win32") return inspectWindows(directory, signal);
+  if (process.platform === "win32")
+    return inspectWindows(directory, signal, options?.allowFile === true);
 
   return Promise.resolve({
     kind: "unknown",
