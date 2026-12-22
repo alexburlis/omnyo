@@ -16,8 +16,9 @@ lists its chats in sections:
 - **Needs you** first: questions, then failed chats, each with its reason
 - **Working**
 - **Pinned**
-- **Open**, ending with waiting, then finished chats
-- a folded **Shelf** last
+- **Open**
+- folded **Waiting** bar (live status; click to peek)
+- folded **Shelf** last
 
 Sub-chats and handoffs stay with their source chat. A running chat's dot counts
 its subagents.
@@ -52,8 +53,8 @@ Working rows show the current step and todo progress. Click a card to open its c
 | 1–9          | Pick from the open menu, or answer a question's choice |
 | Z            | Undo the last move                                     |
 
-The Inbox groups chats into Needs you, Working, Open and Shelf,
-and Waiting counts replies since you last wrote to or moved the chat. Omnyo
+The Inbox groups chats into Needs you, Working, Open, Waiting and Shelf.
+Waiting starts folded with a live next-check whisper; click a row to peek. Omnyo
 hides empty sections by default and remembers which you fold. Drag
 headings to reorder them. Right-click a heading or use **Inbox sections** in
 Settings to choose which sections appear. If refresh fails, Omnyo shows the

@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import type { GlanceCard } from "../lib/feed.ts";
+import { upcomingLabel, type GlanceCard } from "../lib/feed.ts";
 import {
   archiveRequest,
   asksWhileWorking,
   bulkArchive,
   busyRoots,
+  cancelWaitId,
   cardActionLine,
   cardLines,
   cardSummary,
@@ -41,6 +42,8 @@ import {
   waitingKind,
   waitingLane,
   waitingNextAt,
+  waitingRowCopy,
+  waitingWhisper,
   type InboxEntry,
   type InboxFailure,
   type InboxPrimary,
@@ -1315,5 +1318,99 @@ describe("runningStep", () => {
     assert.equal(runningStep(running(), glance({ status: "done" })), "Editing files");
     assert.equal(runningStep(running(), null), "Editing files");
     assert.equal(runningStep(running({ running: null }), null), null);
+  });
+});
+
+describe("waiting autopilot helpers", () => {
+  it("builds a live whisper from checking state, next timestamp, or wait category", () => {
+    assert.deepEqual(waitingWhisper([], NOW), { text: null, checking: false });
+    assert.deepEqual(
+      waitingWhisper(
+        [waiting("a", { checking: true }), waiting("b", { checkAt: NOW + 60_000 })],
+        NOW,
+      ),
+      { text: "Checking now", checking: true },
+    );
+    assert.deepEqual(waitingWhisper([waiting("a", { checkAt: NOW + 12 * 60_000 })], NOW), {
+      text: "next in 12m",
+      checking: false,
+    });
+    assert.deepEqual(waitingWhisper([waiting("a", { checkAt: NOW + 2 * 3_600_000 })], NOW), {
+      text: "next in 2h",
+      checking: false,
+    });
+    assert.deepEqual(waitingWhisper([waiting("a", { checkAt: NOW + 3 * 86_400_000 })], NOW), {
+      text: "next in 3d",
+      checking: false,
+    });
+    assert.deepEqual(waitingWhisper([waiting("a", { checkAt: NOW + 10_000 })], NOW), {
+      text: "due soon",
+      checking: false,
+    });
+    assert.deepEqual(waitingWhisper([waiting("a", { checkAt: NOW - 1_000 })], NOW), {
+      text: "check due",
+      checking: false,
+    });
+    assert.deepEqual(
+      waitingWhisper([waiting("a", { kind: "chat", behind: "Key rotation" })], NOW),
+      {
+        text: "on another chat",
+        checking: false,
+      },
+    );
+    assert.deepEqual(waitingWhisper([waiting("a", { group: "on-you" })], NOW), {
+      text: "on you",
+      checking: false,
+    });
+    assert.deepEqual(waitingWhisper([waiting("a", { kind: "event" })], NOW), {
+      text: "watching",
+      checking: false,
+    });
+  });
+
+  it("puts the wait condition first and keeps the chat title second when available", () => {
+    const check = waiting("Fix upload", {
+      kind: "check",
+      reason: "CI workflow on PR #418",
+      checkCount: 2,
+      checkAt: NOW + 12 * 60_000,
+    });
+
+    assert.deepEqual(waitingRowCopy(check, NOW), {
+      primary: "CI workflow on PR #418 · checked 2×",
+      secondary: "Fix upload",
+      peekDetail: `Checking · CI workflow on PR #418 · checked 2× · next ${upcomingLabel(NOW, NOW + 12 * 60_000)}`,
+    });
+
+    const scheduled = waiting("Release follow-up", {
+      kind: "scheduled",
+      reason: "Scheduled",
+      returnAt: TOMORROW_NINE,
+    });
+
+    assert.equal(waitingRowCopy(scheduled, NOW).primary, "Release follow-up");
+    assert.match(waitingRowCopy(scheduled, NOW).secondary ?? "", /^back tomorrow/u);
+    assert.equal(
+      waitingRowCopy(scheduled, NOW).peekDetail,
+      `Scheduled · back ${upcomingLabel(NOW, TOMORROW_NINE)}`,
+    );
+
+    const retrying = waiting("Flaky deploy", {
+      kind: "retry",
+      reason: "Waiting",
+      retry: { at: NOW + 60_000, attempt: 1, maxAttempts: 3 },
+    });
+
+    assert.equal(waitingRowCopy(retrying, NOW).primary, "Flaky deploy");
+    assert.match(waitingRowCopy(retrying, NOW).secondary ?? "", /^Retrying/u);
+  });
+
+  it("returns cancelWaitId only for autonomous waits with a waitId", () => {
+    assert.equal(
+      cancelWaitId(waiting("auto", { group: "comes-back", waitId: "wait-1" })),
+      "wait-1",
+    );
+    assert.equal(cancelWaitId(waiting("auto", { group: "comes-back", waitId: null })), null);
+    assert.equal(cancelWaitId(waiting("owner", { group: "on-you", waitId: "wait-2" })), null);
   });
 });

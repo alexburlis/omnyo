@@ -188,7 +188,7 @@ describe("inbox section storage", () => {
 });
 
 describe("inbox section folds", () => {
-  it("folds only the Shelf by default", () => {
+  it("folds Waiting and the Shelf by default", () => {
     assert.deepEqual(
       INBOX_SECTION_KEYS.map((key) => [key, defaultInboxSectionFolded(key)]),
       [
@@ -197,16 +197,17 @@ describe("inbox section folds", () => {
         ["finished", false],
         ["ready", false],
         ["run", false],
-        ["waiting", false],
+        ["waiting", true],
         ["shelf", true],
       ],
     );
   });
 
-  it("keeps stored open and closed choices, including the existing Shelf key", () => {
+  it("keeps stored open and closed choices, including Waiting and Shelf keys", () => {
     const stored = {
       "section:inbox:need": true,
       "section:inbox:finished": false,
+      "section:inbox:waiting": false,
       "section:inbox:shelved": false,
     };
 
