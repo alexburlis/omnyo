@@ -523,6 +523,63 @@ describe("CommandRouter", () => {
     expect(markThrough).toHaveBeenCalledTimes(1);
   });
 
+  it("joins host and provider startup timings without forwarding arbitrary metadata", async () => {
+    const harness = createHarness({ workspacePath: "/tmp/env-router" });
+    const router = createRouter(harness);
+    const command = createThreadStartCommand();
+
+    const provider = {
+      prepareSession: 1,
+      spawn: 2,
+      initialize: 3,
+      skillRoots: 4,
+      sandbox: 5,
+      prepareThread: 6,
+      threadRequest: 90,
+      finalize: 7,
+    };
+
+    harness.runtime.startThread = async () => ({
+      providerThreadId: "provider-test",
+      startupMs: {
+        processReady: 8,
+        prepareSession: 9,
+        threadConstruction: 120,
+        provider: { ...provider, unexpected: "private" },
+      },
+    });
+
+    const response = await runRouterCommand({
+      command,
+      requestId: "thread-trace-env-router",
+      router,
+    });
+
+    if (!response.ok) throw new Error("Expected thread.start to succeed");
+
+    const result = parseHostDaemonCommandResultForCommand(
+      command,
+      response.result,
+    );
+
+    expect(result.startupMs).toEqual({
+      providerCheck: expect.any(Number),
+      stageInput: expect.any(Number),
+      resolveBridge: expect.any(Number),
+      resolveWorkspace: expect.any(Number),
+      processReady: 8,
+      prepareSession: 9,
+      threadConstruction: 120,
+      provider,
+    });
+    expect(
+      parseHostDaemonCommandResultForCommand(command, {
+        ...result,
+        startupMs: { ...result.startupMs, providerCheck: -1 },
+      }).startupMs,
+    ).toBeUndefined();
+  });
+
   it("returns turn.submit spans recorded across the execution lanes", async () => {
     const harness = createHarness({ workspacePath: "/tmp/env-router" });
     const router = createRouter(harness);

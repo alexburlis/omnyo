@@ -3009,8 +3009,9 @@ Pair a phone through Settings → Mobile (`/settings/mobile`) → **Add mobile d
 `OMNYO_PERF_DIAGNOSTICS=1` permits opt-in CPU profiling and detailed server
 performance logs; the default is false. Restart to change it. The launcher
 flag `pnpm start --perf-diagnostics` (also `pnpm start:worktree` and `omnyo-app`)
-grants permission for that launch; the experiment must also be on. See [diagnostics](debugging-and-qa.md#opt-in-server-performance-diagnostics)
-for capture retention, overhead, and interpretation.
+grants permission for that launch. The experiment must also be on. See
+[diagnostics](../plugins/omnyo-guide/skills/omnyo-cli/references/configuration.md#opt-in-server-performance-diagnostics)
+for capture retention and overhead.
 
 Diagnostics require **both** startup permission (`--perf-diagnostics` or
 `OMNYO_PERF_DIAGNOSTICS=1`) and the `performanceDiagnostics` experiment. The
@@ -3021,6 +3022,33 @@ experiment takes effect live on that server. Without startup permission it
 cannot start collection. Turning it off restores normal logging thresholds,
 stops the sampler and flushes the in-flight profile; existing files remain.
 The launch flag only grants permission and still requires a restart to change.
+
+#### Reading Codex startup timings
+
+With diagnostics enabled, find the server log entry named `Turn trace` for
+the request and check that `turnTrace.commandType` is `thread.start`.
+All durations are in milliseconds. Use `turnTrace.turnPhasesMs` to locate
+the delay.
+
+- `provisionToConfig`, `runtimeConfig` and `configToDispatch` cover setup
+  before Omnyo sends the host command.
+- `dispatchToThreadStarted` ends when the server receives the thread start
+  event. `threadStartedToAccepted` covers the wait for input acceptance.
+- `acceptedToOutput` ends at the first text, reasoning or plan delta.
+  It includes any internal Codex preparation, model time and delivery.
+  `requestedToOutput` covers the full interval from the recorded request.
+
+For a new Codex session, expand `turnTrace.startupMs` to see the provider
+check, input staging, bridge and workspace resolution, process readiness,
+session preparation and thread construction. The nested `provider` timings
+break down `threadConstruction`. Check `initialize`, `skillRoots`, `sandbox`
+and `threadRequest` first. `threadStartedAfterRequest` measures the time
+from sending the native request to receiving its start notification.
+It can overlap the request, so do not add it to the request duration.
+
+Missing or null timings mean a boundary was unavailable. Older hosts and
+providers can omit the breakdown. Timing fields contain no prompt content,
+paths or credentials.
 
 ## Prompt Library
 

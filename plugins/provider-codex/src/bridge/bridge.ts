@@ -1473,6 +1473,8 @@ const childInitializeResultSchema = z
   .catch({});
 
 interface InitializedChild {
+  initializedAt: number;
+  configuredRoots: boolean;
   clientVersion: string | null;
   supportsAgentsEnabled: boolean;
 }
@@ -1487,16 +1489,21 @@ async function initializeChild(
     timeoutMs: CHILD_REQUEST_TIMEOUT_MS,
   });
 
-  if (configuredSkillExtraRoots !== null) {
+  const initializedAt = performance.now();
+  const extraRoots = configuredSkillExtraRoots;
+
+  if (extraRoots !== null) {
     await connection.request({
       method: "skills/extraRoots/set",
-      params: { extraRoots: configuredSkillExtraRoots },
+      params: { extraRoots },
       resultSchema: ignoredChildResultSchema,
       timeoutMs: CHILD_REQUEST_TIMEOUT_MS,
     });
   }
 
   return {
+    initializedAt,
+    configuredRoots: extraRoots !== null,
     clientVersion:
       userAgent?.match(/^\S+\/(\d+\.\d+\.\d+)(?:[-+]\S+)?(?:\s|$)/u)?.[1] ??
       null,
@@ -1876,11 +1883,13 @@ interface ConstructThreadSessionArgs {
 interface ConstructedCodexSession {
   session: CodexBridgeSession;
   codexThreadId: string;
+  providerStartupMs?: Record<string, number>;
 }
 
 async function constructThreadSession(
   args: ConstructThreadSessionArgs,
 ): Promise<ConstructedCodexSession> {
+  const startedAt = performance.now();
   const existing = sessionsByOmnyoThreadId.get(args.threadId);
   const decoded = decodeCodexOptions(args.options);
   sessionSerialCounter += 1;
@@ -1990,6 +1999,8 @@ async function constructThreadSession(
   const pooled = codexPoolProvider(launchEnv) !== null;
   let readingSavedProvider = pooled && args.request.kind !== "start";
 
+  let threadStartedAt: number | undefined;
+
   const createSessionConnection = (
     legacyAdmission: LegacyPoolProviderAdmissionV1 | null,
   ) =>
@@ -2001,6 +2012,8 @@ async function constructThreadSession(
       recordThreadId: args.threadId,
       onNotification: (method, params) => {
         if (readingSavedProvider) return;
+
+        if (method === "thread/started") threadStartedAt ??= performance.now();
 
         if (pooled && method === "rawResponseItem/completed") {
           const readyAtMs = Date.now();
@@ -2059,12 +2072,15 @@ async function constructThreadSession(
       },
     });
 
+  const spawnAt = performance.now();
   let connection = createSessionConnection(null);
   session.connection = connection;
 
   try {
-    let { clientVersion, supportsAgentsEnabled } =
-      await initializeChild(connection);
+    const spawnedAt = performance.now();
+    const initialized = await initializeChild(connection);
+    const readyAt = performance.now();
+    let { clientVersion, supportsAgentsEnabled } = initialized;
 
     if (readingSavedProvider && args.request.kind !== "start") {
       const nativeThreadId =
@@ -2141,6 +2157,7 @@ async function constructThreadSession(
       connection,
       args.cwd,
     );
+    const sandboxReadyAt = performance.now();
 
     const preparedGitRoots = translator.prepareWorkspaceWriteGitRoots({
       supportsAgentsEnabled,
@@ -2239,11 +2256,15 @@ async function constructThreadSession(
       }
     }
 
+    const requestAt = performance.now();
+
     const result = await requestThreadConstructionWithWriterRetry(
       connection,
       method,
       params,
     );
+
+    const repliedAt = performance.now();
 
     const codexThreadId = result.thread.id;
     session.codexThreadId = codexThreadId;
@@ -2293,7 +2314,28 @@ async function constructThreadSession(
     ).catch(() => null);
     clearLegacyDaybreakState(session);
 
-    return { session, codexThreadId };
+    if (args.request.kind !== "start") return { session, codexThreadId };
+
+    return {
+      session,
+      codexThreadId,
+      providerStartupMs: {
+        prepareSession: Math.round(spawnAt - startedAt),
+        spawn: Math.round(spawnedAt - spawnAt),
+        initialize: Math.round(initialized.initializedAt - spawnedAt),
+        ...(initialized.configuredRoots && {
+          skillRoots: Math.round(readyAt - initialized.initializedAt),
+        }),
+        sandbox: Math.round(sandboxReadyAt - readyAt),
+        prepareThread: Math.round(requestAt - sandboxReadyAt),
+        threadRequest: Math.round(repliedAt - requestAt),
+        ...(threadStartedAt !== undefined &&
+          threadStartedAt >= requestAt && {
+            threadStartedAfterRequest: Math.round(threadStartedAt - requestAt),
+          }),
+        finalize: Math.round(performance.now() - repliedAt),
+      },
+    };
   } catch (error) {
     const released = session.closing;
 
@@ -2672,6 +2714,7 @@ async function handleThreadConstruction(
     sendResult(id, {
       providerThreadId: constructed.codexThreadId,
       sessionRestorable: true,
+      providerStartupMs: constructed.providerStartupMs,
     });
   } catch (error) {
     sendConstructionError(id, error, request.kind === "resume");

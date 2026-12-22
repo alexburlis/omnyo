@@ -103,6 +103,7 @@ interface RequireSupportedProviderCliArgs {
 }
 
 interface ThreadStartRuntime {
+  bridgeReadyAt: number;
   bridgeLaunch: AgentRuntimeBridgeLaunch;
   entry: RuntimeEntry;
 }
@@ -240,6 +241,8 @@ async function resolveThreadStartRuntime(
     options,
   );
 
+  const bridgeReadyAt = performance.now();
+
   const entry = await requireResolvedWorkspaceForCommand({
     environmentId: command.environmentId,
     injectedSkillSources: command.injectedSkillSources,
@@ -248,7 +251,7 @@ async function resolveThreadStartRuntime(
     workspaceContext: command.workspaceContext,
   });
 
-  return { bridgeLaunch, entry };
+  return { bridgeLaunch, bridgeReadyAt, entry };
 }
 
 async function resumeThreadRuntimeIfMissing(
@@ -293,7 +296,9 @@ export async function startThread(
   command: CommandOf<"thread.start">,
   options: CommandDispatchOptions,
 ): Promise<HostDaemonCommandResult<"thread.start">> {
+  const startedAt = performance.now();
   await requireSupportedProviderCliForThreadStart({ command, options });
+  const checkedAt = performance.now();
 
   if (command.threadStoragePath) {
     const confined = requireContainedPath(
@@ -316,10 +321,12 @@ export async function startThread(
   try {
     markTurnSubmitTraceSpan("input.staged");
 
-    const { bridgeLaunch, entry } = await resolveThreadStartRuntime(
-      command,
-      options,
-    );
+    const stagedAt = performance.now();
+
+    const { bridgeLaunch, bridgeReadyAt, entry } =
+      await resolveThreadStartRuntime(command, options);
+
+    const workspaceReadyAt = performance.now();
 
     const ownershipUnavailable = () => {
       options.logger.warn(
@@ -384,7 +391,19 @@ export async function startThread(
 
     const trace = currentTurnSubmitTrace();
 
-    return trace.spans.length ? { ...result, trace } : result;
+    return {
+      providerThreadId: result.providerThreadId,
+      ...(trace.spans.length && { trace }),
+      ...(result.startupMs && {
+        startupMs: {
+          providerCheck: Math.round(checkedAt - startedAt),
+          stageInput: Math.round(stagedAt - checkedAt),
+          resolveBridge: Math.round(bridgeReadyAt - stagedAt),
+          resolveWorkspace: Math.round(workspaceReadyAt - bridgeReadyAt),
+          ...result.startupMs,
+        },
+      }),
+    };
   } catch (error) {
     await cleanupAfterPostStagingFailure(staged.cleanup);
     throw error;

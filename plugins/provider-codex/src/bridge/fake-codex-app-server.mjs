@@ -710,6 +710,12 @@ async function handleRequest(message) {
         await new Promise(() => undefined);
       }
 
+      if (script?.threadStartDelayMs) {
+        await new Promise((done) =>
+          setTimeout(done, script.threadStartDelayMs),
+        );
+      }
+
       threadCounter += 1;
       const threadId = `codex-fx-${processInstanceId}-${threadCounter}`;
       loadedThreads.set(threadId, { parentThreadId: null, status: "idle" });
