@@ -179,6 +179,11 @@
       "types": "./src/components/ui/mcp-elicitation-form.tsx",
       "default": "./src/components/ui/mcp-elicitation-form.tsx"
     },
+    "./machine-platform-icon": {
+      "source": "./src/components/ui/machine-platform-icon.tsx",
+      "types": "./src/components/ui/machine-platform-icon.tsx",
+      "default": "./src/components/ui/machine-platform-icon.tsx"
+    },
     "./menu-item-hover": {
       "source": "./src/components/ui/menu-item-hover.tsx",
       "types": "./src/components/ui/menu-item-hover.tsx",

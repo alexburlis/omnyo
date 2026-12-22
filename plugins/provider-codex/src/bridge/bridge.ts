@@ -164,7 +164,7 @@ const bridgeRuntime = experimental_createBridgeRuntime({
   },
   onShutdown: () => {
     void killAllChildren().finally(() => {
-      process.exit(0);
+      void bridgeRuntime.finishShutdown(0);
     });
   },
 });

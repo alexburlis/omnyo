@@ -13,6 +13,8 @@ export type PromptImageAnchorStatus =
   | { status: "missing" };
 
 export interface PromptImageAnchorState {
+  onView?: (attachment: PromptDraftAttachment) => void;
+  onRemove?: (attachment: PromptDraftAttachment) => void;
   activeKey: string | null;
   setActiveKey: (key: string | null) => void;
   resolve: (anchor: { path: string; label: string }) => PromptImageAnchorStatus;

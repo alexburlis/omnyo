@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  loggedJson,
   runCliCase,
   runCommand,
   setupCommandOutputTestEnvironment,
@@ -23,6 +24,94 @@ describe("file read context controls", () => {
   };
 
   const api = { "v1.files.read.$post": file };
+  it("overlaps scoped reads and retains input order, content and omission counts", async () => {
+    let release!: () => void;
+
+    const pending = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+
+    const read = vi.fn(async ({ json }: { json: { path: string } }) => {
+      if (json.path === file.path) await pending;
+      else release();
+
+      return { ...file, path: json.path };
+    });
+
+    const response = await runCliCase({
+      register,
+      args: [
+        "file",
+        "read",
+        file.path,
+        "b.txt",
+        "--host",
+        "host-1",
+        "--root",
+        "/src",
+        "--lines",
+        "1:1,4:4",
+        "--json",
+      ],
+      api: { "v1.files.read.$post": read },
+    });
+
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(read).toHaveBeenCalledWith({
+      json: { hostId: "host-1", rootPath: "/src", path: "b.txt" },
+      query: { lines: "4:4" },
+    });
+    expect(response.json()).toMatchObject({
+      elapsedMs: expect.any(Number),
+      results: [
+        {
+          path: file.path,
+          content: "start\r\n",
+          sha256: file.sha256,
+          linePage: { omittedAfter: 3 },
+        },
+        {
+          path: "b.txt",
+          content: "end",
+          sha256: file.sha256,
+          linePage: { omittedBefore: 3 },
+        },
+      ],
+    });
+  });
+  it.each([
+    { args: ["a", "b"] },
+    { args: ["a", "b", "--lines", "1:2,3:1"] },
+    { args: ["a", "b", "--lines", "1:1,2:2,3:3"] },
+    { args: ["a", "b", "--lines", "1:2", "--if-changed", file.sha256] },
+    { args: [...Array<string>(9).fill("a"), "--lines", "1:2"] },
+  ])("rejects invalid batches before starting any read", async ({ args }) => {
+    const read = vi.fn();
+    stubServerApi({ "v1.files.read.$post": read });
+    await expect(
+      runCommand(["file", "read", ...args], register),
+    ).rejects.toThrow("process.exit");
+    expect(read).not.toHaveBeenCalled();
+  });
+  it("never presents a failed batch as complete", async () => {
+    const read = vi
+      .fn()
+      .mockResolvedValueOnce(file)
+      .mockResolvedValueOnce(new Response("denied", { status: 403 }));
+
+    stubServerApi({ "v1.files.read.$post": read });
+    await expect(
+      runCommand(
+        ["file", "read", "a", "b", "--lines", "1:1", "--json"],
+        register,
+      ),
+    ).rejects.toThrow("process.exit");
+    expect(console.log).toHaveBeenCalledTimes(1);
+    expect(loggedJson()).toEqual({
+      ok: false,
+      error: { code: "http_403", message: "HTTP 403: denied" },
+    });
+  });
   it.each([
     ["1:1", "start\r\n", 0, 3],
     ["2:3", "🚀\r\n\n", 1, 1],

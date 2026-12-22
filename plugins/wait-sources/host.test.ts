@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { experimental_createHostEntryHarness } from "@omnyo/plugin-sdk/testing/host";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import hostEntry, { runCommand } from "./host.js";
+import hostEntry, { capacitySample, runCommand } from "./host.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -21,6 +21,31 @@ afterEach(async () => {
 });
 
 describe("wait sources host entry", () => {
+  it("uses available blocks and rejects an unknown pressure reading", () => {
+    const fs = { bavail: 3, bsize: 4096, blocks: 100 };
+    expect(capacitySample("1\n", fs)).toEqual({
+      pressure: "normal",
+      availableBytes: 12288,
+      totalBytes: 409600,
+    });
+    expect(capacitySample("2", fs).pressure).toBe("warning");
+    expect(capacitySample("4", fs).pressure).toBe("critical");
+    expect(() => capacitySample("", fs)).toThrow(/Unknown/);
+  });
+  it.runIf(process.platform === "darwin")(
+    "reads a real sample on the selected volume",
+    async () => {
+      const harness = experimental_createHostEntryHarness(hostEntry);
+
+      const sample = await harness.experimental_call("macCapacity", {
+        path: directory,
+      });
+
+      expect(["normal", "warning", "critical"]).toContain(sample.pressure);
+      expect(sample.totalBytes).toBeGreaterThan(0);
+      expect(sample.availableBytes).toBeLessThanOrEqual(sample.totalBytes);
+    },
+  );
   it("reports whether a path exists, and what it is", async () => {
     const harness = experimental_createHostEntryHarness(hostEntry);
     const file = join(directory, "done.txt");

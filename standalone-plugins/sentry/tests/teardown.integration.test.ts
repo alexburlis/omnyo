@@ -366,6 +366,50 @@ describe("owned worktree teardown preserves source independently of verification
     expect(git(f.source, "rev-parse", "refs/heads/" + f.branch)).toBe(f.head);
   });
 
+  it("retires a checkout with plugin-sdk and omnyo-app generated outputs while holding unknown files", async () => {
+    const f = await fixture(
+      [
+        "/packages/plugin-sdk/bundled-types/",
+        "/packages/plugin-sdk/private-artifact/",
+        "/packages/omnyo-app/bundled-types/",
+        "/packages/omnyo-app/app/",
+        "/packages/omnyo-app/host-daemon/",
+        "/packages/omnyo-app/server/",
+      ].join("\n") + "\n",
+      ["packages/plugin-sdk/package.json", "packages/omnyo-app/package.json"],
+    );
+
+    const files = [
+      "packages/plugin-sdk/bundled-types/omnyo-plugin-sdk.d.ts",
+      "packages/plugin-sdk/bundled-types/omnyo-plugin-sdk-host.d.ts",
+      "packages/plugin-sdk/private-artifact/manifest.json",
+      "packages/plugin-sdk/private-artifact/omnyo-plugin-sdk-0.6.64-010d543a20a8.tgz",
+      "packages/omnyo-app/bundled-types/index.d.ts",
+      "packages/omnyo-app/bundled-types/index.d.ts.meta.json",
+      "packages/omnyo-app/app/dist/index.js",
+      "packages/omnyo-app/host-daemon/dist/daemon-bundle.mjs",
+      "packages/omnyo-app/server/dist/index.js",
+    ];
+
+    for (const file of files) {
+      const target = join(f.path, file);
+      await mkdir(dirname(target), { recursive: true });
+      await writeFile(target, "generated\n");
+    }
+
+    const retire = () =>
+      new GitHost().autoSolveCleanupWorktree(f.source, f.path, f.branch, f.baseSha);
+
+    const unknown = join(f.path, "packages/omnyo-app/app/keep.txt");
+    await writeFile(unknown, "keep\n");
+    await expect(retire()).rejects.toThrow("uncommitted, untracked or ignored content");
+    await rm(unknown);
+
+    await expect(retire()).resolves.toEqual({ removed: true, preservedSha: f.head });
+    await expect(access(f.path)).rejects.toThrow();
+    expect(git(f.source, "rev-parse", "refs/heads/" + f.branch)).toBe(f.head);
+  });
+
   it.each([
     "apps/server/src/generated/omnyo-official-marketplace/keeper.json",
     "packages/plugin-build/src/generated/.cache/keeper.ts",

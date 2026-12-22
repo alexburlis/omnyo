@@ -17,7 +17,7 @@ import {
   NotReadyButton,
 } from "./card";
 import { useChatCard, useMarkSeen, type ChatCard } from "./chat-card";
-import { resolveGlanceDisplay } from "./glance-model";
+import { describeStatus, resolveGlanceDisplay } from "./glance-model";
 import { LoopBadge, LoopSection, useChatLoop, type LoopSource } from "./loop";
 import { archiveOverview } from "./overview";
 import type { PresentationStatus } from "./presentation";
@@ -131,21 +131,9 @@ function CompanionSurface({
   const view = card.kind === "card" ? card.view : null;
   const presentation = card.presentation;
   const work = card.work;
-  const thread = card.thread;
   const readiness = card.kind === "card" ? card.readiness : card.ready ? "ready" : "absent";
 
-  const display = resolveGlanceDisplay({
-    status: presentation.status,
-    phase: view?.card.phase ?? null,
-    headline: presentation.headline,
-    sidebarSummary: view?.card.sidebarSummary ?? null,
-    goal: view?.card.goal ?? null,
-    blocker: presentation.blocker,
-    next: presentation.next,
-    workReason: work?.primary.reason.text ?? null,
-    threadTitle: thread?.displayTitle ?? null,
-    readyToArchive: false,
-  });
+  const display = resolveGlanceDisplay(card);
 
   return (
     <>
@@ -156,7 +144,7 @@ function CompanionSurface({
         onCollapse={onClose}
         display={display}
         presentation={presentation}
-        goal={view?.card.goal ?? thread?.displayTitle ?? null}
+        goal={view?.card.goal ?? (display.headline ? card.thread?.displayTitle : null) ?? null}
         work={work}
         readiness={readiness}
         archive={null}
@@ -169,7 +157,7 @@ function CompanionSurface({
         seenError={seenError}
         refresh={refresh}
         loopIterations={loop.loop?.iterations ?? null}
-        extraFooter={<LoopSection source={loop} />}
+        extraFooter={loop.loop ? <LoopSection source={loop} /> : null}
       />
     </>
   );
@@ -251,7 +239,7 @@ function pillSummary(card: VisibleCard): PillSummary {
 
   return {
     status: card.presentation.status,
-    line: card.line,
+    line: resolveGlanceDisplay(card).line,
     updating: card.updating,
     stale: card.stale,
   };
@@ -361,7 +349,11 @@ export function ToolbarCardView({
           <StaleStatus stale={stale} />
           {loop.loop === null ? null : <LoopBadge loop={loop.loop} now={loop.now} />}
           <span id={statusId} className="sr-only">
-            {`${statusLabels[status]}. ${line}.${loop.loop === null ? "" : " Loop running."}`}
+            {describeStatus(
+              statusLabels[status],
+              line,
+              loop.loop === null ? undefined : "Loop running.",
+            )}
           </span>
         </button>
       </PopoverTrigger>

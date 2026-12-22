@@ -70,6 +70,8 @@ export const overlayRegistry = [
     sites: [
       components +
         "/promptbox/editor/PromptImageAnchorPill.tsx#PromptImageAnchorPill HoverCardContent",
+      components +
+        "/promptbox/AttachmentImageMenu.tsx#AttachmentImageMenu ContextMenuContent",
     ],
   },
   {

@@ -4,6 +4,7 @@ export interface ProviderBridgeContext {
   pluginId: string;
   dataDir: string;
   tempDir: string;
+  closeTemp?: () => Promise<void>;
 }
 
 export interface ProviderBridgeDefinition {

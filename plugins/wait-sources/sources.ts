@@ -312,6 +312,24 @@ export function parseHostTarget(
   return { ok: true, value: { hostId, value } };
 }
 
+export function parseCapacityTarget(
+  target: string,
+): Parsed<HostTarget & { percent: number }> {
+  const parsed = parseHostTarget(target, "capacity");
+
+  if (!parsed.ok) return parsed;
+  const { hostId, value } = parsed.value;
+  const match = /^([1-9][0-9]?):(\/.*)$/u.exec(value);
+
+  if (!match || !match[2] || value.includes("\0"))
+    return failed("expected <hostId>:<1-99>:</absolute/path>");
+
+  return {
+    ok: true,
+    value: { hostId, percent: Number(match[1]), value: match[2] },
+  };
+}
+
 export function parseFileTarget(target: string): Parsed<HostTarget> {
   const parsed = parseHostTarget(target, "path");
 

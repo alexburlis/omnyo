@@ -144,6 +144,7 @@ import { ComposerSuggestionCard } from "./ComposerSuggestionCard";
 import { PROMPT_STACK_EDGE_CARET_BUTTON_WIDTH_CLASS } from "./banner/PromptStackCard";
 import {
   AttachmentPreview,
+  isImageAttachment,
   resolveAttachmentPreviewSrc,
 } from "./AttachmentPreview";
 import {
@@ -2752,9 +2753,17 @@ export function PromptBoxInternal({
   const hasSubmittableInput =
     !inputEmpty || (acceptWhileUploading && (pendingUploads?.length ?? 0) > 0);
 
-  const { orderedAttachments, hasUnclearImages } = useMemo(() => {
+  const onRemoveAttachment = onUpdateAttachments
+    ? removeAttachment
+    : attachmentConfig.onRemoveReference;
+
+  const { orderedAttachments, inlineImages, hasUnclearImages } = useMemo(() => {
     if (attachments.length === 0 || mentionRanges.length === 0)
-      return { orderedAttachments: attachments, hasUnclearImages: false };
+      return {
+        orderedAttachments: attachments,
+        inlineImages: undefined,
+        hasUnclearImages: false,
+      };
 
     let hasUnclearImages = false;
     const firstAnchor = new Map<PromptDraftAttachment, number>();
@@ -2785,11 +2794,25 @@ export function PromptBoxInternal({
               (firstAnchor.get(right) ?? Number.POSITIVE_INFINITY),
           );
 
-    return { orderedAttachments, hasUnclearImages };
-  }, [attachments, mentionRanges, value]);
+    const inlineImages = new Set(
+      [...firstAnchor.keys()].filter(
+        (item) => !imagePreviews || imagePreviews.get(item.path),
+      ),
+    );
+
+    return { orderedAttachments, inlineImages, hasUnclearImages };
+  }, [attachments, imagePreviews, mentionRanges, value]);
 
   const imageAnchorContext = useMemo<PromptImageAnchorState>(
     () => ({
+      onRemove: onRemoveAttachment,
+      onView: (attachment) => {
+        const index = orderedAttachments
+          .filter(isImageAttachment)
+          .indexOf(attachment);
+
+        if (index >= 0) setExpandedImageIndex(index);
+      },
       activeKey: activeImageKey,
       setActiveKey: setActiveImageKey,
       resolve: (anchor) => {
@@ -2815,7 +2838,14 @@ export function PromptBoxInternal({
         };
       },
     }),
-    [activeImageKey, attachmentProjectId, attachments, imagePreviews],
+    [
+      activeImageKey,
+      attachmentProjectId,
+      attachments,
+      imagePreviews,
+      onRemoveAttachment,
+      orderedAttachments,
+    ],
   );
 
   const revealEditorSelectionAfterSync = useCallback(
@@ -4535,11 +4565,7 @@ export function PromptBoxInternal({
                 attachmentProjectId={attachmentProjectId}
                 expandedImageIndex={expandedImageIndex}
                 onExpandedImageIndexChange={setExpandedImageIndex}
-                onRemoveAttachment={
-                  onUpdateAttachments
-                    ? removeAttachment
-                    : attachmentConfig.onRemoveReference
-                }
+                onRemoveAttachment={onRemoveAttachment}
               />
             ) : null}
             <div
@@ -4678,17 +4704,14 @@ export function PromptBoxInternal({
                 inert={showVoiceActionGroup ? true : undefined}
               >
                 <AttachmentPreview
+                  inlineImages={inlineImages}
                   attachments={orderedAttachments}
                   imagePreviews={imagePreviews}
                   pendingUploads={pendingUploads}
                   attachmentProjectId={attachmentProjectId}
                   expandedImageIndex={expandedImageIndex}
                   onExpandedImageIndexChange={setExpandedImageIndex}
-                  onRemoveAttachment={
-                    onUpdateAttachments
-                      ? removeAttachment
-                      : attachmentConfig.onRemoveReference
-                  }
+                  onRemoveAttachment={onRemoveAttachment}
                 />
               </div>
             ) : null}

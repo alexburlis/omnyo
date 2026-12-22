@@ -123,7 +123,6 @@ function ProjectHeader({ failed, onRetry, peer, children }) {
             setOpen={setOpen}
             card={{
               kind: "card",
-              line: headline,
               readiness: "absent",
               work: null,
               stale: false,
@@ -133,6 +132,9 @@ function ProjectHeader({ failed, onRetry, peer, children }) {
                   phase: "done",
                   goal: "Make action-item editing work",
                   headline,
+                  facts: [],
+                  deliverables: [],
+                  proof: [],
                 },
                 proofs: [],
               },
@@ -291,7 +293,10 @@ export async function HeaderInteraction() {
     trigger.click();
     await settle();
 
-    if (!card()?.textContent.includes("4 of 4"))
+    if (
+      !card()?.textContent.includes("Done") ||
+      !card()?.textContent.includes("Action-item editing is ready")
+    )
       throw new Error("Missing completed Glance card");
 
     // INVARIANT: Radix can retain the closed tooltip through its exit animation.
