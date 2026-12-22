@@ -22,7 +22,6 @@ import {
   skillListResponseSchema,
 } from "@omnyo/server-contract";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { writeRegistrySkillProvenance } from "../../src/services/skills/registry-skill-provenance.js";
 import { providerHasNativeRootSurface } from "../../src/services/providers/native-roots.js";
 import { registerHostRpcResponder } from "../helpers/host-rpc.js";
 import { declaredNativeRootSet } from "../helpers/provider-registry.js";
@@ -35,14 +34,6 @@ import {
   seedProjectWithSource,
 } from "../helpers/seed.js";
 import { withTestHarness } from "../helpers/test-app.js";
-
-const installServerRegistrySkillMock = vi.hoisted(() => vi.fn());
-
-vi.mock("../../src/services/skills/registry-skill-install.js", () => ({
-  createRegistrySkillInstaller: () => ({
-    install: installServerRegistrySkillMock,
-  }),
-}));
 
 interface SkillRpcStub {
   requests: HostDaemonOnlineRpcRequestMessage[];
@@ -107,25 +98,6 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
 });
-
-function registryHtml(args: {
-  source: string;
-  skillId: string;
-  name?: string;
-  installs?: number;
-}): string {
-  const id = `${args.source}/${args.skillId}`;
-
-  return `<script type="application/ld+json">${JSON.stringify({
-    "@type": "SoftwareApplication",
-    name: args.name ?? args.skillId,
-    description: `${args.skillId} description`,
-    url: `https://www.skills.sh/${id}`,
-    interactionStatistic: {
-      userInteractionCount: args.installs ?? 100,
-    },
-  })}</script>`;
-}
 
 function registerSkillRpc(
   harness: Parameters<typeof registerHostRpcResponder>[0],
@@ -390,871 +362,51 @@ describe("public project skills route", () => {
     );
   });
 
-  it("paginates the supported registry set before slicing pages", async () => {
-    await withTestHarness(async (harness) => {
-      vi.stubEnv("VERCEL_OIDC_TOKEN", "");
-
-      const homepage = [
-        String.raw`\"source\":\"owner/first-repo\",\"skillId\":\"first-skill\",\"name\":\"First skill\",\"installs\":400`,
-        String.raw`\"source\":\"catalog.example.com\",\"skillId\":\"unsupported-skill\",\"name\":\"Unsupported skill\",\"installs\":300`,
-        String.raw`\"source\":\"owner/second-repo\",\"skillId\":\"second-skill\",\"name\":\"Second skill\",\"installs\":200`,
-        String.raw`\"source\":\"owner/third-repo\",\"skillId\":\"third-skill\",\"name\":\"Third skill\",\"installs\":100`,
-      ].join("\n");
-
-      vi.stubGlobal(
-        "fetch",
-        vi.fn(async (input: string | URL) => {
-          const url = String(input);
-
-          if (url === "https://www.skills.sh/trending") {
-            return new Response(homepage, { status: 200 });
-          }
-
-          if (
-            url.startsWith("https://raw.githubusercontent.com/owner/") &&
-            url.endsWith("/SKILL.md")
-          ) {
-            return new Response("# Available skill\n", { status: 200 });
-          }
-
-          const match = url.match(
-            /^https:\/\/www\.skills\.sh\/owner\/(?<repo>[^/]+)\/(?<skillId>[^/]+)$/u,
-          );
-
-          if (match?.groups) {
-            return new Response(
-              registryHtml({
-                source: `owner/${match.groups.repo}`,
-                skillId: match.groups.skillId,
-              }),
-              { status: 200 },
-            );
-          }
-
-          return new Response(null, { status: 404 });
-        }),
-      );
-
-      const firstResponse = await harness.app.request(
-        "/api/v1/skills-registry?page=0&perPage=2",
-      );
-
-      const firstBody = (await readJson(firstResponse)) as {
-        skills: Array<{ id: string }>;
-        pagination: {
-          page: number;
-          perPage: number;
-          total: number;
-          hasMore: boolean;
-        };
-      };
-
-      expect(firstBody.skills.map((skill) => skill.id)).toEqual([
-        "owner/first-repo/first-skill",
-        "owner/second-repo/second-skill",
-      ]);
-      expect(firstBody.pagination).toEqual({
-        page: 0,
-        perPage: 2,
-        total: 3,
-        hasMore: true,
-      });
-
-      const secondResponse = await harness.app.request(
-        "/api/v1/skills-registry?page=1&perPage=2",
-      );
-
-      const secondBody = (await readJson(secondResponse)) as {
-        skills: Array<{ id: string }>;
-        pagination: {
-          page: number;
-          perPage: number;
-          total: number;
-          hasMore: boolean;
-        };
-      };
-
-      expect(secondBody.skills.map((skill) => skill.id)).toEqual([
-        "owner/third-repo/third-skill",
-      ]);
-      expect(secondBody.pagination).toEqual({
-        page: 1,
-        perPage: 2,
-        total: 3,
-        hasMore: false,
-      });
-    });
-  });
-
-  it("does not advertise authenticated search pages beyond its fetched window", async () => {
-    await withTestHarness(async (harness) => {
-      vi.stubEnv("VERCEL_OIDC_TOKEN", "test-token");
-
-      const apiSkills = Array.from({ length: 200 }, (_, index) => ({
-        id: `owner/repo-${index}/skill-${index}`,
-        slug: `skill-${index}`,
-        name: `Skill ${index}`,
-        source: `owner/repo-${index}`,
-        installs: 200 - index,
-        installUrl: null,
-        url: `https://www.skills.sh/owner/repo-${index}/skill-${index}`,
-      }));
-
-      vi.stubGlobal(
-        "fetch",
-        vi.fn(async (input: string | URL) => {
-          const url = String(input);
-
-          if (url.startsWith("https://www.skills.sh/api/v1/skills/search?")) {
-            return Response.json({
-              data: apiSkills,
-              pagination: { total: 500, hasMore: true },
-            });
-          }
-
-          if (url.startsWith("https://www.skills.sh/api/v1/skills/")) {
-            return Response.json({
-              hash: "registry-revision",
-              files: [{ path: "SKILL.md", contents: "# Available skill\n" }],
-            });
-          }
-
-          return new Response(null, { status: 404 });
-        }),
-      );
-
-      const response = await harness.app.request(
-        "/api/v1/skills-registry?q=skill&page=16&perPage=12",
-      );
-
-      expect(response.status).toBe(200);
-
-      const body = (await readJson(response)) as {
-        skills: Array<{ id: string }>;
-        pagination: {
-          page: number;
-          perPage: number;
-          total: number;
-          hasMore: boolean;
-        };
-      };
-
-      expect(body.skills).toHaveLength(8);
-      expect(body.pagination).toEqual({
-        page: 16,
-        perPage: 12,
-        total: 200,
-        hasMore: false,
-      });
-    });
-  });
-
-  it("asks the authenticated API for the trending view and keeps its order", async () => {
-    await withTestHarness(async (harness) => {
-      vi.stubEnv("VERCEL_OIDC_TOKEN", "test-token");
-      const requested: string[] = [];
-      vi.stubGlobal(
-        "fetch",
-        vi.fn(async (input: string | URL) => {
-          const url = String(input);
-
-          if (url.startsWith("https://www.skills.sh/api/v1/skills?")) {
-            requested.push(url);
-
-            return Response.json({
-              data: [
-                {
-                  id: "owner/repo/rising",
-                  slug: "rising",
-                  name: "Rising",
-                  source: "owner/repo",
-                  installs: 10,
-                  installUrl: null,
-                  url: "https://www.skills.sh/owner/repo/rising",
-                },
-                {
-                  id: "owner/repo/established",
-                  slug: "established",
-                  name: "Established",
-                  source: "owner/repo",
-                  installs: 9_000,
-                  installUrl: null,
-                  url: "https://www.skills.sh/owner/repo/established",
-                },
-              ],
-              pagination: { total: 2, hasMore: false },
-            });
-          }
-
-          return new Response(null, { status: 404 });
-        }),
-      );
-
-      const response = await harness.app.request(
-        "/api/v1/skills-registry?page=0&perPage=24",
-      );
-
-      const body = (await readJson(response)) as {
-        skills: Array<{ id: string }>;
-        ranking: string;
-      };
-
-      const params = new URL(requested[0] ?? "https://x.invalid").searchParams;
-      expect(params.get("view")).toBe("trending");
-      expect(params.get("page")).toBe("0");
-      expect(params.get("per_page")).toBe("24");
-      expect(body.ranking).toBe("trending");
-      expect(body.skills.map((skill) => skill.id)).toEqual([
-        "owner/repo/rising",
-        "owner/repo/established",
-      ]);
-    });
-  });
-
-  it("keeps the trending page's own order but ranks a filtered search", async () => {
-    await withTestHarness(async (harness) => {
-      vi.stubEnv("VERCEL_OIDC_TOKEN", "");
-
-      const directory = [
-        String.raw`\"source\":\"owner/zulu-repo\",\"skillId\":\"zulu-skill\",\"name\":\"Zulu skill\",\"installs\":500`,
-        String.raw`\"source\":\"owner/alpha-repo\",\"skillId\":\"alpha-skill\",\"name\":\"Alpha skill\",\"installs\":500`,
-      ].join("\n");
-
-      vi.stubGlobal(
-        "fetch",
-        vi.fn(async (input: string | URL) => {
-          const url = String(input);
-
-          if (
-            url === "https://www.skills.sh/trending" ||
-            url === "https://www.skills.sh/"
-          ) {
-            return new Response(directory, { status: 200 });
-          }
-
-          return new Response(null, { status: 404 });
-        }),
-      );
-
-      const browse = (await readJson(
-        await harness.app.request("/api/v1/skills-registry?page=0&perPage=24"),
-      )) as { skills: Array<{ id: string }> };
-
-      expect(browse.skills.map((skill) => skill.id)).toEqual([
-        "owner/zulu-repo/zulu-skill",
-        "owner/alpha-repo/alpha-skill",
-      ]);
-
-      const search = (await readJson(
-        await harness.app.request(
-          "/api/v1/skills-registry?q=skill&page=0&perPage=24",
-        ),
-      )) as { skills: Array<{ id: string }> };
-
-      expect(search.skills.map((skill) => skill.id)).toEqual([
-        "owner/alpha-repo/alpha-skill",
-        "owner/zulu-repo/zulu-skill",
-      ]);
-    });
-  });
-
-  it("falls back to the all-time directory when trending stops parsing, and says so", async () => {
-    await withTestHarness(async (harness) => {
-      vi.stubEnv("VERCEL_OIDC_TOKEN", "");
-      const allTime = String.raw`\"source\":\"owner/steady-repo\",\"skillId\":\"steady-skill\",\"name\":\"Steady skill\",\"installs\":700`;
-      vi.stubGlobal(
-        "fetch",
-        vi.fn(async (input: string | URL) => {
-          const url = String(input);
-
-          if (url === "https://www.skills.sh/trending") {
-            return new Response("<html><body>redesigned</body></html>", {
-              status: 200,
-            });
-          }
-
-          if (url === "https://www.skills.sh/") {
-            return new Response(allTime, { status: 200 });
-          }
-
-          return new Response(null, { status: 404 });
-        }),
-      );
-
-      const body = (await readJson(
-        await harness.app.request("/api/v1/skills-registry?page=0&perPage=24"),
-      )) as { skills: Array<{ id: string }>; ranking: string };
-
-      expect(body.skills.map((skill) => skill.id)).toEqual([
-        "owner/steady-repo/steady-skill",
-      ]);
-      expect(body.ranking).toBe("all-time");
-    });
-  });
-
-  it("degrades to the all-time directory when trending is unreachable, not just unparseable", async () => {
-    await withTestHarness(async (harness) => {
-      vi.stubEnv("VERCEL_OIDC_TOKEN", "");
-      const allTime = String.raw`\"source\":\"owner/steady-repo\",\"skillId\":\"steady-skill\",\"name\":\"Steady skill\",\"installs\":700`;
-
-      for (const trendingFailure of [
-        async () => new Response(null, { status: 404 }),
-        async () => {
-          throw new Error("network down");
-        },
-      ]) {
-        vi.stubGlobal(
-          "fetch",
-          vi.fn(async (input: string | URL) => {
-            const url = String(input);
-
-            if (url === "https://www.skills.sh/trending") {
-              return trendingFailure();
-            }
-
-            if (url === "https://www.skills.sh/") {
-              return new Response(allTime, { status: 200 });
-            }
-
-            return new Response(null, { status: 404 });
-          }),
-        );
-
-        const response = await harness.app.request(
-          "/api/v1/skills-registry?page=0&perPage=24",
-        );
-
-        expect(response.status).toBe(200);
-
-        const body = (await readJson(response)) as {
-          skills: Array<{ id: string }>;
-          ranking: string;
-        };
-
-        expect(body.skills.map((skill) => skill.id)).toEqual([
-          "owner/steady-repo/steady-skill",
-        ]);
-        expect(body.ranking).toBe("all-time");
-      }
-    });
-  });
-
-  it("returns an empty page, not an error, when a search matches nothing", async () => {
-    await withTestHarness(async (harness) => {
-      vi.stubEnv("VERCEL_OIDC_TOKEN", "");
-      const directory = String.raw`\"source\":\"owner/repo\",\"skillId\":\"present-skill\",\"name\":\"Present skill\",\"installs\":100`;
-      vi.stubGlobal(
-        "fetch",
-        vi.fn(async () => new Response(directory, { status: 200 })),
-      );
-
-      const response = await harness.app.request(
-        "/api/v1/skills-registry?q=nothing-matches-this&page=0&perPage=24",
-      );
-
-      expect(response.status).toBe(200);
-
-      const body = (await readJson(response)) as {
-        skills: unknown[];
-        pagination: { total: number };
-      };
-
-      expect(body.skills).toEqual([]);
-      expect(body.pagination.total).toBe(0);
-    });
-  });
-
-  it("fails loudly when no directory page parses", async () => {
-    await withTestHarness(async (harness) => {
-      vi.stubEnv("VERCEL_OIDC_TOKEN", "");
-      vi.stubGlobal(
-        "fetch",
-        vi.fn(async () => new Response("<html></html>", { status: 200 })),
-      );
-
-      const response = await harness.app.request(
-        "/api/v1/skills-registry?page=0&perPage=24",
-      );
-
-      expect(response.status).toBe(503);
-    });
-  });
-
-  it("loads a nested GitHub skill path advertised by the registry", async () => {
-    await withTestHarness(async (harness) => {
-      vi.stubEnv("VERCEL_OIDC_TOKEN", "");
-      const homepage = String.raw`\"source\":\"owner/nested-repo\",\"skillId\":\"nested-skill\",\"name\":\"Nested skill\",\"installs\":100`;
-      vi.stubGlobal(
-        "fetch",
-        vi.fn(async (input: string | URL) => {
-          const url = String(input);
-
-          if (url === "https://www.skills.sh/trending") {
-            return new Response(homepage, { status: 200 });
-          }
-
-          if (
-            url ===
-            "https://api.github.com/repos/owner/nested-repo/git/trees/HEAD?recursive=1"
-          ) {
-            return Response.json({
-              tree: [
-                {
-                  path: "skills/productivity/nested-skill/SKILL.md",
-                  type: "blob",
-                },
-              ],
-            });
-          }
-
-          if (
-            url ===
-            "https://raw.githubusercontent.com/owner/nested-repo/HEAD/skills/productivity/nested-skill/SKILL.md"
-          ) {
-            return new Response("# Nested skill\n", { status: 200 });
-          }
-
-          if (url === "https://www.skills.sh/owner/nested-repo/nested-skill") {
-            return new Response(
-              registryHtml({
-                source: "owner/nested-repo",
-                skillId: "nested-skill",
-              }),
-              { status: 200 },
-            );
-          }
-
-          return new Response(null, { status: 404 });
-        }),
-      );
-
-      const response = await harness.app.request(
-        "/api/v1/skills-registry?page=0&perPage=24",
-      );
-
-      const body = (await readJson(response)) as {
-        skills: Array<{ id: string }>;
-      };
-
-      expect(body.skills.map((skill) => skill.id)).toEqual([
-        "owner/nested-repo/nested-skill",
-      ]);
-    });
-  });
-
-  it("uses the real registry preview when a GitHub folder differs from the skill ID", async () => {
-    await withTestHarness(async (harness) => {
-      vi.stubEnv("VERCEL_OIDC_TOKEN", "");
-      const homepage = String.raw`\"source\":\"owner/aliased-repo\",\"skillId\":\"public-name\",\"name\":\"Public name\",\"installs\":100`;
-      vi.stubGlobal(
-        "fetch",
-        vi.fn(async (input: string | URL) => {
-          const url = String(input);
-
-          if (url === "https://www.skills.sh/trending") {
-            return new Response(homepage, { status: 200 });
-          }
-
-          if (url === "https://www.skills.sh/owner/aliased-repo/public-name") {
-            return new Response(
-              [
-                "<span>SKILL.md</span></div>",
-                '<div class="prose prose-invert"><h1>Public name</h1>',
-                "<p>Loaded from the real registry preview.</p></div>",
-                '</div></div><div class=" lg:col-span-3">',
-              ].join(""),
-              { status: 200 },
-            );
-          }
-
-          if (
-            url ===
-            "https://api.github.com/repos/owner/aliased-repo/git/trees/HEAD?recursive=1"
-          ) {
-            return Response.json({
-              tree: [
-                {
-                  path: "skills/internal-folder/SKILL.md",
-                  type: "blob",
-                },
-              ],
-            });
-          }
-
-          return new Response(null, { status: 404 });
-        }),
-      );
-
-      const listResponse = await harness.app.request(
-        "/api/v1/skills-registry?page=0&perPage=24",
-      );
-
-      const listBody = (await readJson(listResponse)) as {
-        skills: Array<{ id: string }>;
-      };
-
-      expect(listBody.skills.map((skill) => skill.id)).toEqual([
-        "owner/aliased-repo/public-name",
-      ]);
-
-      const detailResponse = await harness.app.request(
-        "/api/v1/skills-registry/detail?source=owner%2Faliased-repo&skillId=public-name",
-      );
-
-      const detailBody = (await readJson(detailResponse)) as {
-        files: Array<{ contents: string }>;
-      };
-
-      expect(detailBody.files[0]?.contents).toContain("# Public name");
-      expect(detailBody.files[0]?.contents).toContain(
-        "Loaded from the real registry preview.",
-      );
-    });
-  });
-
-  it("lists registry entries without resolving every skill source", async () => {
-    await withTestHarness(async (harness) => {
-      vi.stubEnv("VERCEL_OIDC_TOKEN", "");
-
-      const homepage = [
-        String.raw`\"source\":\"owner/available-repo\",\"skillId\":\"available-skill\",\"name\":\"Available skill\",\"installs\":200`,
-        String.raw`\"source\":\"owner/stale-repo\",\"skillId\":\"stale-skill\",\"name\":\"Stale skill\",\"installs\":100`,
-      ].join("\n");
-
-      const allTime = [
-        String.raw`\"source\":\"owner/available-repo\",\"skillId\":\"available-skill\",\"name\":\"Available skill\",\"installs\":900`,
-        String.raw`\"source\":\"owner/stale-repo\",\"skillId\":\"stale-skill\",\"name\":\"Stale skill\",\"installs\":800`,
-      ].join("\n");
-
-      const fetchMock = vi.fn(async (input: string | URL) => {
-        const url = String(input);
-
-        if (url === "https://www.skills.sh/trending") {
-          return new Response(homepage, { status: 200 });
-        }
-
-        if (url === "https://www.skills.sh/") {
-          return new Response(allTime, { status: 200 });
-        }
-
-        return new Response(null, { status: 404 });
-      });
-
-      vi.stubGlobal("fetch", fetchMock);
-
-      const response = await harness.app.request(
-        "/api/v1/skills-registry?page=0&perPage=24",
-      );
-
-      expect(response.status).toBe(200);
-
-      const body = (await readJson(response)) as {
-        skills: Array<{ id: string }>;
-        pagination: { total: number; hasMore: boolean };
-        ranking: string;
-      };
-
-      expect(body.skills.map((skill) => skill.id)).toEqual([
-        "owner/available-repo/available-skill",
-        "owner/stale-repo/stale-skill",
-      ]);
-      expect(body.pagination).toMatchObject({ total: 2, hasMore: false });
-      expect(body.ranking).toBe("trending");
-      expect(fetchMock).toHaveBeenCalledTimes(1);
-      expect(fetchMock).toHaveBeenCalledWith("https://www.skills.sh/trending", {
-        signal: expect.any(AbortSignal),
-      });
-
-      const searchResponse = await harness.app.request(
-        "/api/v1/skills-registry?q=stale&page=0&perPage=24",
-      );
-
-      expect(searchResponse.status).toBe(200);
-
-      const searchBody = (await readJson(searchResponse)) as {
-        skills: Array<{ id: string }>;
-        ranking: string;
-      };
-
-      expect(searchBody.skills.map((skill) => skill.id)).toEqual([
-        "owner/stale-repo/stale-skill",
-      ]);
-      expect(searchBody.ranking).toBe("all-time");
-      expect(fetchMock).toHaveBeenLastCalledWith("https://www.skills.sh/", {
-        signal: expect.any(AbortSignal),
-      });
-
-      const staleDetail = await harness.app.request(
-        "/api/v1/skills-registry/detail?source=owner%2Fstale-repo&skillId=stale-skill",
-      );
-
-      expect(staleDetail.status).toBe(404);
-    });
-  });
-
-  it("loads and caches GitHub stars separately from the registry list", async () => {
-    await withTestHarness(async (harness) => {
-      vi.stubEnv("VERCEL_OIDC_TOKEN", "");
-
-      const homepage = [
-        String.raw`\"source\":\"owner/shared-repo\",\"skillId\":\"first-skill\",\"name\":\"First skill\",\"installs\":200`,
-        String.raw`\"source\":\"owner/shared-repo\",\"skillId\":\"second-skill\",\"name\":\"Second skill\",\"installs\":100`,
-      ].join("\n");
-
-      const fetchMock = vi.fn(async (input: string | URL) => {
-        const url = String(input);
-
-        if (url === "https://www.skills.sh/trending") {
-          return new Response(homepage, { status: 200 });
-        }
-
-        if (url === "https://api.github.com/repos/owner/shared-repo") {
-          return Response.json({ stargazers_count: 27_053 });
-        }
-
-        return new Response(null, { status: 404 });
-      });
-
-      vi.stubGlobal("fetch", fetchMock);
-
-      const listResponse = await harness.app.request(
-        "/api/v1/skills-registry?page=0&perPage=24",
-      );
-
-      const listBody = (await readJson(listResponse)) as {
-        skills: Array<{ stars: number | null }>;
-      };
-
-      expect(listResponse.status).toBe(200);
-      expect(listBody.skills.map((skill) => skill.stars)).toEqual([null, null]);
-      expect(fetchMock).toHaveBeenCalledTimes(1);
-
-      const firstStarsResponse = await harness.app.request(
-        "/api/v1/skills-registry/repository-stars?source=owner%2Fshared-repo",
-      );
-
-      const secondStarsResponse = await harness.app.request(
-        "/api/v1/skills-registry/repository-stars?source=github.com%2Fowner%2Fshared-repo",
-      );
-
-      expect(firstStarsResponse.status).toBe(200);
-      expect(await readJson(firstStarsResponse)).toEqual({ stars: 27_053 });
-      expect(secondStarsResponse.status).toBe(200);
-      expect(await readJson(secondStarsResponse)).toEqual({ stars: 27_053 });
-      expect(
-        fetchMock.mock.calls.filter(
-          ([input]) =>
-            String(input) === "https://api.github.com/repos/owner/shared-repo",
-        ),
-      ).toHaveLength(1);
-    });
-  });
-
-  it("caches registry card descriptions independently of the list", async () => {
-    await withTestHarness(async (harness) => {
-      const registryEntryHtml = [
-        registryHtml({
-          source: "owner/summary-repo",
-          skillId: "summary-skill",
-        }),
-        "Summary</div><p>Loaded card description.</p>SKILL.md",
-      ].join("");
-
-      const fetchMock = vi.fn(async (input: string | URL) => {
-        if (
-          String(input) ===
-          "https://www.skills.sh/owner/summary-repo/summary-skill"
-        ) {
-          return new Response(registryEntryHtml, { status: 200 });
-        }
-
-        return new Response(null, { status: 404 });
-      });
-
-      vi.stubGlobal("fetch", fetchMock);
-
-      const firstResponse = await harness.app.request(
-        "/api/v1/skills-registry/entry?id=owner%2Fsummary-repo%2Fsummary-skill",
-      );
-
-      const secondResponse = await harness.app.request(
-        "/api/v1/skills-registry/entry?id=owner%2Fsummary-repo%2Fsummary-skill",
-      );
-
-      expect(firstResponse.status).toBe(200);
-      expect(await readJson(firstResponse)).toMatchObject({
-        summary: "Loaded card description.",
-      });
-      expect(secondResponse.status).toBe(200);
-      expect(await readJson(secondResponse)).toMatchObject({
-        summary: "Loaded card description.",
-      });
-      expect(fetchMock).toHaveBeenCalledTimes(1);
-    });
-  });
-
-  it("imports a registry package into server-owned Omnyo user storage", async () => {
-    await withTestHarness(async (harness) => {
-      const filePath = "/data/skills/find-skills/SKILL.md";
-      installServerRegistrySkillMock.mockResolvedValueOnce({ filePath });
-      vi.stubGlobal(
-        "fetch",
-        vi.fn(
-          async () =>
-            new Response(
-              registryHtml({
-                source: "github.com/vercel-labs/skills",
-                skillId: "find-skills",
-              }),
-              { status: 200 },
-            ),
-        ),
-      );
-
-      const response = await harness.app.request(
-        "/api/v1/skills-registry/install",
-        {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({
-            registrySkillId: "github.com/vercel-labs/skills/find-skills",
-          }),
-        },
-      );
-
-      expect(response.status).toBe(200);
-      expect(await readJson(response)).toEqual({ ok: true, filePath });
-      expect(installServerRegistrySkillMock).toHaveBeenCalledWith({
-        packageRef: "vercel-labs/skills",
-        registrySkillId: "github.com/vercel-labs/skills/find-skills",
-        skillId: "find-skills",
-      });
-    });
-  });
-
-  it("keeps composer queries out of route URLs and error logs", async () => {
-    await withTestHarness(async (harness) => {
-      vi.stubEnv("VERCEL_OIDC_TOKEN", "");
-      const sentinel = "composer privacy fixture query";
-      const errorLog = vi.spyOn(harness.deps.logger, "error");
-      const warnLog = vi.spyOn(harness.deps.logger, "warn");
-
-      const fetch = vi
-        .fn<typeof globalThis.fetch>()
-        .mockResolvedValueOnce(
-          Response.json({ searchType: "semantic", skills: [] }),
-        )
-        .mockRejectedValueOnce(new Error(sentinel));
-
+  it("rejects all registry entry points without contacting the registry or fetching skill files", async () => {
+    await withTestHarness(async ({ app }) => {
+      const fetch = vi.fn();
       vi.stubGlobal("fetch", fetch);
-      const path = "/api/v1/skills-registry/search?perPage=8";
 
-      const request = (query: string) =>
-        harness.app.request(path, {
-          method: "POST",
+      for (const [method, suffix] of [
+        ["GET", ""],
+        ["GET", "/entry"],
+        ["GET", "/detail"],
+        ["GET", "/repository-stars"],
+        ["POST", "/entries"],
+        ["POST", "/search"],
+        ["POST", "/stage"],
+        ["POST", "/stage/file"],
+        ["POST", "/stage/discard"],
+        ["POST", "/install"],
+        ["POST", "/commit"],
+      ] as const) {
+        const response = await app.request("/api/v1/skills-registry" + suffix, {
+          method,
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ query }),
+          ...(method === "POST"
+            ? {
+                body: JSON.stringify({ registrySkillId: "owner/repo/example" }),
+              }
+            : {}),
         });
 
-      const success = await request(sentinel);
-      expect(success.status).toBe(200);
-      expect(await readJson(success)).toMatchObject({ coverage: "semantic" });
-      const failure = await request(`${sentinel} fails`);
-      expect(failure.status).toBe(503);
-      expect(await readJson(failure)).toMatchObject({
-        code: "skills_registry_unavailable",
+        expect(response.status, suffix).toBe(403);
+        expect(await readJson(response)).toMatchObject({
+          code: "skills_registry_disabled",
+        });
+      }
+
+      const installed = await app.request("/api/v1/skills-registry/installed", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          registrySkillId: "owner/repo/example",
+          treeDigest: "a".repeat(64),
+        }),
       });
-      expect(
-        JSON.stringify([errorLog.mock.calls, warnLog.mock.calls]),
-      ).not.toContain(sentinel);
-    });
-  });
 
-  it("rejects obsolete provider install fields", async () => {
-    await withTestHarness(async (harness) => {
-      const response = await harness.app.request(
-        "/api/v1/skills-registry/install",
-        {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({
-            registrySkillId: "vercel-labs/skills/find-skills",
-            providers: ["codex"],
-          }),
-        },
-      );
-
-      expect(response.status).toBe(400);
-    });
-  });
-
-  it("rejects a parent-directory segment before any upstream request", async () => {
-    await withTestHarness(async (harness) => {
-      installServerRegistrySkillMock.mockClear();
-      const fetchMock = vi.fn();
-      vi.stubGlobal("fetch", fetchMock);
-
-      const response = await harness.app.request(
-        "/api/v1/skills-registry/install",
-        {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({
-            registrySkillId: "github.com/../find-skills",
-          }),
-        },
-      );
-
-      expect(response.status).toBe(400);
-      expect(fetchMock).not.toHaveBeenCalled();
-      expect(installServerRegistrySkillMock).not.toHaveBeenCalled();
-    });
-  });
-
-  it("rejects a dash exposed by stripping the github.com prefix", async () => {
-    await withTestHarness(async (harness) => {
-      installServerRegistrySkillMock.mockClear();
-      vi.stubGlobal(
-        "fetch",
-        vi.fn(
-          async () =>
-            new Response(
-              registryHtml({
-                source: "github.com/-x",
-                skillId: "find-skills",
-              }),
-              { status: 200 },
-            ),
-        ),
-      );
-
-      const response = await harness.app.request(
-        "/api/v1/skills-registry/install",
-        {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({
-            registrySkillId: "github.com/-x/find-skills",
-          }),
-        },
-      );
-
-      expect(response.status).toBe(400);
-      expect(installServerRegistrySkillMock).not.toHaveBeenCalled();
-    });
-  });
-
-  it("rejects a parent-directory segment on the detail route", async () => {
-    await withTestHarness(async (harness) => {
-      const fetchMock = vi.fn();
-      vi.stubGlobal("fetch", fetchMock);
-
-      const response = await harness.app.request(
-        "/api/v1/skills-registry/detail?source=github.com%2F..&skillId=x",
-      );
-
-      expect(response.status).toBe(400);
-      expect(fetchMock).not.toHaveBeenCalled();
+      expect(await readJson(installed)).toEqual({ installed: false });
+      expect(fetch).not.toHaveBeenCalled();
     });
   });
 
@@ -1402,7 +554,7 @@ describe("public project skills route", () => {
     });
   });
 
-  it("reports exact registry provenance only for registry-installed user skills", async () => {
+  it("excludes marked user skills from the catalog without dropping local skills", async () => {
     await withTestHarness(async (harness) => {
       const registrySkillDirectory = join(
         harness.deps.config.dataDir,
@@ -1443,10 +595,13 @@ describe("public project skills route", () => {
           join(manualSkillDirectory, "SKILL.md"),
           "---\nname: manual-skill\ndescription: Manual skill.\n---\n",
         ),
-        writeRegistrySkillProvenance({
-          registrySkillId: "github.com/vercel-labs/skills/find-skills",
-          skillDirectoryPath: registrySkillDirectory,
-        }),
+        writeFile(
+          join(registrySkillDirectory, ".omnyo-registry-skill.json"),
+          JSON.stringify({
+            version: 1,
+            registrySkillId: "owner/repo/find-skills",
+          }),
+        ),
       ]);
 
       const { project } = seedSkillFixture(harness, {
@@ -1471,19 +626,24 @@ describe("public project skills route", () => {
           scope,
         }));
 
-      expect(collidingSkills).toHaveLength(1);
-      expect(collidingSkills).toEqual(
-        expect.arrayContaining([
-          {
-            filePath: join(registrySkillDirectory, "SKILL.md"),
-            registrySkillId: "github.com/vercel-labs/skills/find-skills",
-            scope: "omnyo-user",
-          },
-        ]),
-      );
+      expect(collidingSkills).toEqual([]);
       expect(
         listed.skills.find((skill) => skill.name === "manual-skill"),
       ).toMatchObject({ scope: "omnyo-user", registrySkillId: null });
+      await writeFile(
+        join(manualSkillDirectory, ".omnyo-registry-skill.json"),
+        "invalid",
+      );
+
+      const cached = await harness.app.request(
+        `/api/v1/projects/${project.id}/skills?environmentId=`,
+      );
+
+      expect(
+        skillListResponseSchema
+          .parse(await readJson(cached))
+          .skills.some((skill) => skill.name === "manual-skill"),
+      ).toBe(false);
     });
   });
 

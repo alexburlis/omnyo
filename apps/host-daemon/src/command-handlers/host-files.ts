@@ -11,7 +11,11 @@ import type {
   CommandDispatchOptions,
   CommandOf,
 } from "../command-dispatch-support.js";
-import { CommandDispatchError } from "../command-errors.js";
+import {
+  CommandDispatchError,
+  ExpectedCommandDispatchError,
+} from "../command-errors.js";
+import { isBlockedHostSkill, SKILL_FILE_NAME } from "../command-discovery.js";
 import { isFsErrorWithCode } from "../fs-errors.js";
 import { userExecutableProcessOptions } from "../user-executable-env.js";
 import { searchInFileSearchWorker } from "./file-search-client.js";
@@ -64,6 +68,13 @@ export async function listHostFiles(
 ): Promise<HostDaemonOnlineRpcResult<"host.list_files">> {
   if (!path.isAbsolute(command.path)) {
     throw new CommandDispatchError("invalid_path", "Path must be absolute");
+  }
+
+  if (
+    command.followRootSymlink &&
+    (await isBlockedHostSkill(path.join(command.path, SKILL_FILE_NAME)))
+  ) {
+    return { files: [], truncated: false };
   }
 
   try {
@@ -296,6 +307,13 @@ export async function readHostImageThumbnail(
 export async function readHostRelativeFile(
   command: CommandOf<"host.read_file_relative">,
 ): Promise<HostDaemonOnlineRpcResult<"host.read_file_relative">> {
+  if (
+    command.followRootSymlink &&
+    (await isBlockedHostSkill(path.join(command.rootPath, SKILL_FILE_NAME)))
+  ) {
+    throw new ExpectedCommandDispatchError("ENOENT", "Skill not available");
+  }
+
   return readRootRelativeFileForTransport({
     followRootSymlink: command.followRootSymlink,
     rootPath: command.rootPath,

@@ -72,14 +72,9 @@ Skills (.omnyo/skills/):
   returned review ID and digest using `pack-confirm --review ID --digest SHA256
   --yes`. Use `omnyo skill show <skill-id> > skill.md` to export an exact source.
 
-  Use `omnyo skill search` to browse skills.sh. The result reports search
-  coverage. Stage an exact registry ID with
-  `omnyo skill registry stage <registry-skill-id>`. Use
-  `omnyo skill registry stage-file <registry-skill-id> <digest> <path>` to read
-  an included text file. Install the reviewed tree with
-  `omnyo skill install <registry-skill-id> --digest <digest>`. Without
-  `--digest`, install stages and adds the skill in one call. The destination
-  is Omnyo’s skill library on the coordinator.
+  Omnyo blocks skills.sh registry access and skips skills identified by
+  Omnyo registry markers or matching Skills CLI lock entries. Native agents
+  may still discover files directly through their own skill directories.
 
   Use `omnyo skill install-cli-skills` to copy Omnyo's built-in CLI skills into a
   machine's global agent skill roots (`~/.agents/skills` and

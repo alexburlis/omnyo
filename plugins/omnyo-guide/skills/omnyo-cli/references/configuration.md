@@ -88,21 +88,9 @@ server move does not rewrite aliases. `omnyo-app config` applies the change live
 - `omnyo skill show <skill-id> --json` returns the revision. Pass that revision,
   plus `--file`, to `omnyo skill update <skill-id>`. Use update or delete only when
   the list says editable.
-- Use `omnyo skill search [query]` for live skills.sh results. With no query it
-  lists what is trending. The page defaults to zero, and the page size defaults
-  to 24. The `ranking` field names the selected leaderboard. The `coverage`
-  field identifies semantic, catalog-name, or leaderboard-name matches.
-- In JSON, `installs` is the ranking-window count. `lifetimeInstalls` is the
-  resolved lifetime count or `null`. Resolution covers at most 48 rows and can
-  fail at any page size. Human output prints `—` for an unresolved lifetime
-  count.
-- Stage the exact registry ID with `omnyo skill registry stage <registry-skill-id>`.
-  Read an included text file with
-  `omnyo skill registry stage-file <registry-skill-id> <digest> <path>`.
-  Install with `omnyo skill install <registry-skill-id> --digest <digest>` to add
-  the reviewed tree to Omnyo’s skill library on the coordinator. Omit
-  `--digest` to stage and install in one call. The command reports the installed
-  digest.
+- Omnyo blocks skills.sh registry access and skips skills identified by
+  Omnyo registry markers or matching Skills CLI lock entries. Native agents
+  may still discover files directly through their own skill directories.
 - `omnyo skill install-cli-skills` copies Omnyo's built-in CLI skills into a machine's
   global agent skill roots (`~/.agents/skills` and `~/.claude/skills`) so agents
   outside Omnyo can drive Omnyo. It targets every connected machine unless you pass

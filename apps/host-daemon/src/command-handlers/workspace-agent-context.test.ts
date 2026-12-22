@@ -172,6 +172,48 @@ describe("readWorkspaceAgentContext", () => {
     ]);
   });
 
+  it("omits registry installs from project files and shared skill discovery", async () => {
+    const root = await makeWorkspace();
+    const skills = path.join(root, ".omnyo", "skills");
+    const shared = path.join(root, ".agents", "skills");
+    await writeFile(
+      path.join(skills, "blocked", "SKILL.md"),
+      skillMarkdown("blocked"),
+    );
+    await writeFile(
+      path.join(skills, "blocked", ".omnyo-registry-skill.json"),
+      "{}",
+    );
+    await writeFile(
+      path.join(skills, "local", "SKILL.md"),
+      skillMarkdown("local"),
+    );
+    await writeFile(
+      path.join(shared, "locked", "SKILL.md"),
+      skillMarkdown("locked"),
+    );
+    await writeFile(
+      path.join(root, "skills-lock.json"),
+      JSON.stringify({
+        skills: { locked: { source: "owner/repo", sourceType: "github" } },
+      }),
+    );
+
+    const context = await readWorkspaceAgentContext({
+      type: "host.read_workspace_agent_context",
+      ...readOptions,
+      rootPath: root,
+      sharedSkillRoots: normalizeProviderNativeRoots({
+        project: [".agents/skills"],
+      }),
+    });
+
+    expect(context.projectSkills).toEqual([
+      { kind: "file", directoryName: "local", content: skillMarkdown("local") },
+    ]);
+    expect(context.sharedSkills).toEqual([]);
+  });
+
   it("excludes ignored directories and requires exact-case SKILL.md", async () => {
     const root = await makeWorkspace();
 

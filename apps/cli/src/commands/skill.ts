@@ -1,12 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { Command } from "commander";
 import { PERSONAL_PROJECT_ID } from "@omnyo/domain";
-import type {
-  RegistryRanking,
-  RegistrySkill,
-  SkillSummary,
-} from "@omnyo/server-contract";
-import type { SkillsRegistryArea } from "@omnyo/sdk";
+import type { SkillSummary } from "@omnyo/server-contract";
 import { action } from "../action.js";
 import { createCliOmnyoSdk } from "../client.js";
 import { resolveMachineId, selectMachines } from "./machine.js";
@@ -16,7 +11,6 @@ import {
   collectOption,
   confirmDestructiveAction,
   outputJson,
-  parseNonNegativeIntegerOption,
   type JsonOutputOptions,
 } from "./helpers.js";
 
@@ -38,11 +32,6 @@ interface SkillInstallCliSkillsOptions extends JsonOutputOptions {
   machine: string[];
 }
 
-interface SkillSearchOptions extends JsonOutputOptions {
-  page?: string;
-  perPage?: string;
-}
-
 function projectId(
   options: SkillWorkspaceOptions,
   context: ContextSnapshot,
@@ -54,10 +43,6 @@ function environmentId(options: SkillWorkspaceOptions): string | null {
   return options.environment ?? null;
 }
 
-function parseNonnegativeInteger(value: string | undefined, fallback: number) {
-  return parseNonNegativeIntegerOption(value, "value", fallback);
-}
-
 function addWorkspaceOptions(command: Command): Command {
   return command
     .option(
@@ -66,110 +51,6 @@ function addWorkspaceOptions(command: Command): Command {
     )
     .option("--environment <id>", "Project environment workspace")
     .option("--json", "Print machine-readable JSON output");
-}
-
-const REGISTRY_ENRICH_CONCURRENCY = 6;
-
-const REGISTRY_ENRICH_LIMIT = 48;
-
-async function mapWithConcurrency<T, R>(
-  items: readonly T[],
-  limit: number,
-  run: (item: T) => Promise<R>,
-): Promise<R[]> {
-  const results: R[] = new Array(items.length);
-  let next = 0;
-
-  const workers = Array.from(
-    { length: Math.max(1, Math.min(limit, items.length)) },
-    async () => {
-      while (next < items.length) {
-        const index = next++;
-        results[index] = await run(items[index]!);
-      }
-    },
-  );
-
-  await Promise.all(workers);
-
-  return results;
-}
-
-async function enrichRegistryStars(
-  registry: SkillsRegistryArea,
-  skills: readonly RegistrySkill[],
-): Promise<RegistrySkill[]> {
-  const sources = [
-    ...new Map(
-      skills
-        .filter((skill) => skill.stars === null)
-        .map((skill) => [skill.source.toLowerCase(), skill.source]),
-    ).entries(),
-  ].slice(0, REGISTRY_ENRICH_LIMIT);
-
-  const starsBySource = new Map(
-    await mapWithConcurrency(
-      sources,
-      REGISTRY_ENRICH_CONCURRENCY,
-      async ([sourceKey, source]) => {
-        const stars = await registry
-          .repositoryStars({ source })
-          .then((result) => result.stars)
-          .catch(() => null);
-
-        return [sourceKey, stars] as const;
-      },
-    ),
-  );
-
-  return skills.map((skill) => {
-    if (skill.stars !== null) return skill;
-    const stars = starsBySource.get(skill.source.toLowerCase());
-
-    return stars === null || stars === undefined ? skill : { ...skill, stars };
-  });
-}
-
-interface EnrichedRegistrySkill extends RegistrySkill {
-  lifetimeInstalls: number | null;
-}
-
-async function enrichRegistryEntries(
-  registry: SkillsRegistryArea,
-  skills: readonly RegistrySkill[],
-  ranking: RegistryRanking,
-): Promise<EnrichedRegistrySkill[]> {
-  const needsLifetimeInstalls = ranking === "trending";
-
-  const missing = skills
-    .filter((skill) => skill.summary === null || needsLifetimeInstalls)
-    .slice(0, REGISTRY_ENRICH_LIMIT);
-
-  const entryById = new Map(
-    await mapWithConcurrency(
-      missing,
-      REGISTRY_ENRICH_CONCURRENCY,
-      async (skill) => {
-        const entry = await registry
-          .get({ registrySkillId: skill.id })
-          .catch(() => null);
-
-        return [skill.id, entry] as const;
-      },
-    ),
-  );
-
-  return skills.map((skill) => {
-    const entry = entryById.get(skill.id) ?? null;
-
-    return {
-      ...skill,
-      summary: entry?.summary ?? skill.summary,
-      lifetimeInstalls: needsLifetimeInstalls
-        ? (entry?.installs ?? null)
-        : skill.installs,
-    };
-  });
 }
 
 function skillProviderLabel(
@@ -310,193 +191,6 @@ export function registerSkillCommands(
         if (outputJson(options, result)) return;
         console.log(`Deleted ${result.deletedPath}`);
       }),
-    );
-
-  skill
-    .command("search [query]")
-    .description(
-      "Search the skills.sh registry, or list what is trending with no query",
-    )
-    .option("--page <number>", "Zero-based result page", "0")
-    .option(
-      "--per-page <number>",
-      `Results per page; above ${REGISTRY_ENRICH_LIMIT} leaves lifetime install counts unresolved`,
-      "24",
-    )
-    .option("--json", "Print machine-readable JSON output")
-    .action(
-      action(async (query: string | undefined, options: SkillSearchOptions) => {
-        const registry = createCliOmnyoSdk(getUrl()).skills.registry;
-
-        const result = await registry.search({
-          query,
-          page: parseNonnegativeInteger(options.page, 0),
-          perPage: parseNonnegativeInteger(options.perPage, 24),
-        });
-
-        const enrichedSkills = await enrichRegistryEntries(
-          registry,
-          await enrichRegistryStars(registry, result.skills),
-          result.ranking,
-        );
-
-        const enrichedResult = { ...result, skills: enrichedSkills };
-
-        const unresolvedCount = enrichedSkills.filter(
-          (entry) => entry.lifetimeInstalls === null,
-        ).length;
-
-        if (unresolvedCount > 0) {
-          console.error(
-            `Lifetime install counts unresolved for ${unresolvedCount} of ` +
-              `${enrichedSkills.length} skills — a detail page could not be ` +
-              `fetched, or the page exceeds the ${REGISTRY_ENRICH_LIMIT}-row ` +
-              `enrichment cap. Those rows carry lifetimeInstalls: null and ` +
-              `print as "—"; installs still counts the ranking's window.`,
-          );
-        }
-
-        if (outputJson(options, enrichedResult)) return;
-        console.log(`Coverage: ${result.coverage ?? "unknown"}`);
-        console.log(
-          renderBorderlessTable(
-            {
-              head: ["ID", "INSTALLS", "STARS", "SUMMARY"],
-              colWidths: [48, 12, 10, 48],
-              trimTrailingWhitespace: true,
-            },
-            enrichedResult.skills.map((entry) => [
-              entry.id,
-              entry.lifetimeInstalls === null
-                ? "—"
-                : String(entry.lifetimeInstalls),
-              entry.stars === null ? "—" : String(entry.stars),
-              entry.summary ?? "",
-            ]),
-          ),
-        );
-      }),
-    );
-
-  const registryCommands = skill
-    .command("registry")
-    .description("Inspect skills.sh registry entries");
-
-  registryCommands
-    .command("detail <registry-skill-id>")
-    .description("Show registry metadata and the bounded file preview")
-    .option("--json", "Print machine-readable JSON output")
-    .action(
-      action(async (registrySkillId: string, options: JsonOutputOptions) => {
-        const registry = createCliOmnyoSdk(getUrl()).skills.registry;
-        const skillEntry = await registry.get({ registrySkillId });
-
-        const [detail, [enrichedSkillEntry]] = await Promise.all([
-          registry.detail({
-            source: skillEntry.source,
-            skillId: skillEntry.skillId,
-          }),
-          enrichRegistryStars(registry, [skillEntry]),
-        ]);
-
-        const result = { skill: enrichedSkillEntry ?? skillEntry, detail };
-
-        if (outputJson(options, result)) return;
-        console.log(`Name: ${result.skill.name}`);
-        console.log(`ID: ${result.skill.id}`);
-        console.log(`Source: ${result.skill.source}`);
-        console.log(`Installs: ${result.skill.installs}`);
-        console.log(`Stars: ${result.skill.stars ?? "—"}`);
-        console.log(`URL: ${result.skill.url}`);
-
-        if (result.skill.summary)
-          console.log(`Summary: ${result.skill.summary}`);
-        console.log(`Revision: ${detail.hash ?? "unknown"}`);
-
-        if (detail.files === null) {
-          console.log("Files: unavailable");
-
-          return;
-        }
-
-        for (const file of detail.files) {
-          console.log(`\n--- ${file.path} ---`);
-          process.stdout.write(file.contents);
-
-          if (!file.contents.endsWith("\n")) process.stdout.write("\n");
-        }
-      }),
-    );
-
-  registryCommands
-    .command("stage <registry-skill-id>")
-    .description("Download a skill for review in Omnyo's skill library")
-    .option("--json", "Print the complete manifest as JSON")
-    .action(
-      action(async (registrySkillId: string, options: JsonOutputOptions) => {
-        const manifest = await createCliOmnyoSdk(
-          getUrl(),
-        ).skills.registry.stage({ registrySkillId });
-
-        if (outputJson(options, manifest)) return;
-        console.log(`Source: ${manifest.source}`);
-        console.log("Destination: Omnyo's skill library on the coordinator");
-        console.log(`Digest: ${manifest.treeDigest}`);
-
-        if (manifest.license) console.log(`License: ${manifest.license}`);
-
-        if (manifest.licenseFiles.length)
-          console.log(`License files: ${manifest.licenseFiles.join(", ")}`);
-
-        if (manifest.conflict) console.error(manifest.conflict);
-
-        for (const file of manifest.files)
-          console.log(`${file.sha256}  ${file.size}  ${file.path}`);
-        console.log(`\n${manifest.skillMarkdown}`);
-      }),
-    );
-
-  registryCommands
-    .command("stage-file <registry-skill-id> <digest> <path>")
-    .description("Read a staged skill's text file")
-    .action(
-      action(
-        async (registrySkillId: string, treeDigest: string, path: string) => {
-          const file = await createCliOmnyoSdk(
-            getUrl(),
-          ).skills.registry.stageFile({ registrySkillId, treeDigest, path });
-
-          process.stdout.write(file.contents);
-        },
-      ),
-    );
-
-  skill
-    .command("install <registry-skill-id>")
-    .description("Install a canonical skills.sh entry into Omnyo user skills")
-    .option("--digest <sha256>", "Require the tree digest from a staged review")
-    .option("--json", "Print machine-readable JSON output")
-    .action(
-      action(
-        async (
-          registrySkillId: string,
-          options: JsonOutputOptions & { digest?: string },
-        ) => {
-          const result = await createCliOmnyoSdk(
-            getUrl(),
-          ).skills.registry.install({
-            registrySkillId,
-            ...(options.digest === undefined
-              ? {}
-              : { treeDigest: options.digest }),
-          });
-
-          if (outputJson(options, result)) return;
-          console.log(`Installed ${result.filePath}`);
-
-          if (result.treeDigest) console.log(`Digest: ${result.treeDigest}`);
-        },
-      ),
     );
 
   skill

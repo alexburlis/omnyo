@@ -10,7 +10,7 @@ import {
   generatedDirectoryName,
   isPathWithinDirectory,
 } from "@omnyo/process-utils";
-import { SKILL_FILE_NAME } from "./command-discovery.js";
+import { isBlockedHostSkill, SKILL_FILE_NAME } from "./command-discovery.js";
 import { isFsErrorWithCode } from "./fs-errors.js";
 import { runInSerialLane } from "./serial-lane.js";
 import type { FetchSkillTree } from "./skill-trees.js";
@@ -382,6 +382,9 @@ async function collectSkillDirectory(
       `Injected skill file is not a regular file: ${args.skillFilePath}`,
     );
   }
+
+  if (await isBlockedHostSkill(args.skillFilePath))
+    throw new Error("Injected skill source is blocked by the skill policy");
 
   const state: SkillTreeCollectionState = {
     directories: [],

@@ -4,6 +4,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import {
   resolveDataDirSkillsRootPath,
+  isBlockedSkillDirectory,
   legacyOwnedSkillIdentitySeedV1,
 } from "@omnyo/config/skill-storage-paths";
 import { replaceFile } from "@omnyo/process-utils/file-transfer";
@@ -31,7 +32,6 @@ import {
 import type { ProjectCommandWorkspace as CommandWorkspace } from "../projects/project-workspace.js";
 import { resolveServerOwnedSkillCatalogEntries } from "./injected-skills.js";
 import { resolveSkillCatalog } from "./skill-catalog.js";
-import { readRegistrySkillProvenance } from "./registry-skill-provenance.js";
 import { hostPathDirname, resolveSharedSkills } from "./shared-skills.js";
 import {
   DEFAULT_PATH_LIST_EXCLUDE_NAMES,
@@ -221,7 +221,7 @@ function listServerOwnedSkills(deps: AppDeps): SkillSummary[] {
         pluginId: null,
         filePath: path.join(rootPath, runtimeSource.entryPath),
         manageable: true,
-        registrySkillId: readRegistrySkillProvenance(rootPath),
+        registrySkillId: null,
       };
     })
     .filter((skill): skill is SkillSummary => skill !== null)
@@ -347,7 +347,7 @@ export async function listProjectSkills(
 ): Promise<SkillSummary[]> {
   const key = `${args.workspace.hostId}\0${args.workspace.cwd ?? ""}`;
 
-  return getProjectSkillsCache(deps).run(key, async () => {
+  const skills = await getProjectSkillsCache(deps).run(key, async () => {
     const skillProviders = deps.providerRegistry
       .list()
       .filter(providerHasNativeRootSurface);
@@ -380,6 +380,12 @@ export async function listProjectSkills(
       ...listPluginSkills(deps),
     ].sort(compareSkillSummaries);
   });
+
+  return skills.filter(
+    (skill) =>
+      !isServerOwnedSkill(deps, skill) ||
+      !isBlockedSkillDirectory(path.dirname(skill.filePath)),
+  );
 }
 
 function isServerOwnedSkill(deps: AppDeps, skill: SkillSummary): boolean {

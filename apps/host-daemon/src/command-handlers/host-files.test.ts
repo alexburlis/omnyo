@@ -17,6 +17,7 @@ import {
 } from "../command-dispatch-support.js";
 import {
   browseHostDirectory,
+  listHostFiles,
   readHostFile,
   readHostFileChunk,
   readHostRelativeFile,
@@ -314,6 +315,38 @@ describe("readHostFile (no ref — disk read)", () => {
       name: "ExpectedCommandDispatchError",
     });
     expect(isExpectedCommandDispatchError(thrown)).toBe(true);
+  });
+
+  it("rechecks provenance when a previously listed skill is read", async () => {
+    const rootPath = await makeTempDir("omnyo-skill-read-");
+    await fs.writeFile(path.join(rootPath, "SKILL.md"), "Local");
+
+    const command = {
+      type: "host.read_file_relative",
+      followRootSymlink: true,
+      rootPath,
+      path: "SKILL.md",
+      dotfiles: "deny",
+    } as const;
+
+    await expect(readHostRelativeFile(command)).resolves.toMatchObject({
+      content: "Local",
+    });
+    await fs.writeFile(path.join(rootPath, ".omnyo-registry-skill.json"), "{}");
+    await expect(
+      listHostFiles({
+        type: "host.list_files",
+        followRootSymlink: true,
+        path: rootPath,
+        limit: 200,
+        includeHidden: false,
+        respectGitIgnore: false,
+        excludeNames: [],
+      }),
+    ).resolves.toEqual({ files: [], truncated: false });
+    await expect(readHostRelativeFile(command)).rejects.toMatchObject({
+      code: "ENOENT",
+    });
   });
 
   it("marks missing relative read roots as expected", async () => {
