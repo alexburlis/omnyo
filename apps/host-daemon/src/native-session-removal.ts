@@ -364,7 +364,7 @@ async function hasUnindexedCodexRollout(root: string, id: string) {
     depth: 0,
   }));
 
-  const deadline = performance.now() + 5_000;
+  const deadline = performance.now() + 15_000;
   let inspected = 0;
   const canonicalId = id.toLowerCase();
 
@@ -374,7 +374,7 @@ async function hasUnindexedCodexRollout(root: string, id: string) {
     if (!(await checkedPath(current.dir, true))) continue;
 
     for await (const entry of await fs.opendir(current.dir)) {
-      if (++inspected > 100_000 || performance.now() > deadline)
+      if (++inspected > 250_000 || performance.now() > deadline)
         throw new Error(
           "Codex rollout inventory exceeded the inspection bound",
         );
@@ -561,6 +561,62 @@ async function verifyCodexRollout(root: string, id: string) {
   return paths;
 }
 
+const codexHomeQueues = new Map<string, Promise<unknown>>();
+
+function serializeCodexHome<T>(
+  root: string,
+  action: () => Promise<T>,
+): Promise<T> {
+  const key = path.resolve(root);
+  const previous = codexHomeQueues.get(key) ?? Promise.resolve();
+
+  const next = previous.catch(() => undefined).then(action);
+  codexHomeQueues.set(key, next);
+  void next
+    .finally(() => {
+      if (codexHomeQueues.get(key) === next) codexHomeQueues.delete(key);
+    })
+    .catch(() => undefined);
+
+  return next;
+}
+
+function formatCodexFailure(error: unknown): string {
+  const details: string[] = [];
+
+  if (typeof error === "object" && error !== null) {
+    const record = error as {
+      code?: unknown;
+      signal?: unknown;
+      killed?: unknown;
+      errno?: unknown;
+      treeTermination?: unknown;
+    };
+
+    if (typeof record.code === "number" || typeof record.code === "string")
+      details.push(`code=${String(record.code).slice(0, 64)}`);
+
+    if (typeof record.signal === "string" && record.signal)
+      details.push(`signal=${record.signal.slice(0, 32)}`);
+
+    if (typeof record.killed === "boolean")
+      details.push(`killed=${record.killed}`);
+
+    if (typeof record.errno === "number" || typeof record.errno === "string")
+      details.push(`errno=${String(record.errno).slice(0, 32)}`);
+
+    if (typeof record.treeTermination === "string" && record.treeTermination)
+      details.push(`treeTermination=${record.treeTermination.slice(0, 64)}`);
+
+    if (record.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER")
+      details.push("bufferOverflow=true");
+  }
+
+  return details.length > 0
+    ? `Codex native session cleanup failed (${details.join(", ")})`
+    : "Codex native session cleanup failed";
+}
+
 export async function removeNativeSessions(
   sessions: Sessions,
   dataDir: string,
@@ -585,11 +641,11 @@ export async function removeNativeSessions(
       await execPortableFile("codex", ["delete", "--force", id], {
         cwd: home,
         env: { ...env, CODEX_HOME: root },
-        maxBuffer: 64 * 1024,
-        timeout: 15_000,
+        maxBuffer: 256 * 1024,
+        timeout: 60_000,
       });
-    } catch {
-      throw new Error("Codex native session cleanup failed");
+    } catch (error) {
+      throw new Error(formatCodexFailure(error));
     }
   }
 
@@ -612,29 +668,35 @@ export async function removeNativeSessions(
       if (!path.isAbsolute(root))
         throw new Error("Cannot verify a relative Codex home");
 
-      const paths = await verifyCodexRollout(root, id);
+      const canonicalRoot = await fs.realpath(root).catch(() => root);
 
-      if (!paths) {
+      await serializeCodexHome(canonicalRoot, async () => {
+        const paths = await verifyCodexRollout(root, id);
+
+        if (!paths) {
+          await requireNoCodexResidue(root, id);
+
+          return;
+        }
+
+        if (paths === "preserved") {
+          preservedSessionIds.push(id);
+
+          return;
+        }
+
+        await runCodex(root, id);
+
+        const [indexed, remaining] = await Promise.all([
+          codexRolloutPaths(root, id),
+          codexRollout(paths),
+        ]);
+
+        if (indexed || remaining)
+          throw new Error("Codex retained the deleted session");
+
         await requireNoCodexResidue(root, id);
-        continue;
-      }
-
-      if (paths === "preserved") {
-        preservedSessionIds.push(id);
-        continue;
-      }
-
-      await runCodex(root, id);
-
-      const [indexed, remaining] = await Promise.all([
-        codexRolloutPaths(root, id),
-        codexRollout(paths),
-      ]);
-
-      if (indexed || remaining)
-        throw new Error("Codex retained the deleted session");
-
-      await requireNoCodexResidue(root, id);
+      });
     } else {
       throw new Error(
         "Native session cleanup is unsupported for this provider",

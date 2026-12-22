@@ -389,6 +389,41 @@ it.each(["single", "missing-footer", "extra-child"])(
   },
 );
 
+it("allows an in-place update to a verified binary while rejecting mid-operation swaps", async () => {
+  await owned();
+  const binary = path.join(home, "agy");
+  const updated = "#!/bin/sh\n# verified update\nexit 1\n";
+  await fs.writeFile(binary, updated, { mode: 0o700 });
+  const updatedDigest = createHash("sha256").update(updated).digest("hex");
+
+  const midSwap = provider({
+    onPreview: async () => {
+      await fs.writeFile(binary, fixture, { mode: 0o700 });
+    },
+  });
+
+  const swapResult = await removeAntigravitySessions(scope(), {
+    ...midSwap,
+    digests: new Set([updatedDigest]),
+  });
+
+  expect(swapResult.antigravityRemovedSessionIds).toEqual([]);
+  expect(
+    midSwap.run.mock.calls.some(([, args]) => args.includes("--yes")),
+  ).toBe(false);
+
+  await fs.writeFile(binary, updated, { mode: 0o700 });
+  const ok = provider();
+
+  const result = await removeAntigravitySessions(scope(), {
+    ...ok,
+    digests: new Set([updatedDigest]),
+  });
+
+  expect(result.antigravityHolds).toEqual([]);
+  expect(result.antigravityRemovedSessionIds).toEqual([id]);
+});
+
 const native = process.env.OMNYO_TEST_AGY_PATH;
 
 it.runIf(process.platform === "darwin" && !!native)(

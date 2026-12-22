@@ -774,6 +774,12 @@ export function createHousekeepingHost(options: {
         continue;
 
       if (
+        item.reason === "temp-directory-already-absent" &&
+        item.sizeBytes === 0
+      )
+        continue;
+
+      if (
         run.mode === "preview" &&
         (selected.length >= budget.maxItems ||
           (item.sizeBytes ?? 0) > budget.maxBytes - measuredBytes)

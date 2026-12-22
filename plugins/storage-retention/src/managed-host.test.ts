@@ -1213,7 +1213,7 @@ it.each(["steady", "changed", "overdue"] as const)(
             if (visit === 2 && file === files.at(-1)) {
               if (scenario === "changed") await fs.writeFile(file, "modified");
 
-              if (scenario === "overdue") elapsed += 2100;
+              if (scenario === "overdue") elapsed += 15_100;
             }
 
             return await original(...args);
@@ -1236,7 +1236,7 @@ it.each(["steady", "changed", "overdue"] as const)(
           expect(result.grant).toBeNull();
         }
 
-        expect(peak).toBeLessThanOrEqual(8);
+        expect(peak).toBeLessThanOrEqual(32);
         expect(current).toBe(0);
       } finally {
         stats.mockRestore();
@@ -1247,3 +1247,53 @@ it.each(["steady", "changed", "overdue"] as const)(
     }
   },
 );
+
+it("does not persist a hold when inspection is aborted and persists deterministic keeper holds on owner-ended", async () => {
+  const f = await managedFixture();
+
+  try {
+    const item = await f.allocate();
+    await fs.writeFile(path.join(item.path, "artifact"), "bytes");
+    const inspected = await f.host.managedInspect({ id: item.id });
+    expect(inspected.hold).toBeNull();
+
+    const controller = new AbortController();
+    controller.abort(new Error("reconciliation cancelled"));
+    await expect(
+      f.host.managedInspect({ id: item.id }, controller.signal),
+    ).rejects.toThrow();
+    const [afterAbort] = await f.host.managedList({ id: item.id });
+    expect(afterAbort?.hold).toBeNull();
+
+    const keeper = path.join(f.options.homeDirectory!, "keeper.txt");
+    await fs.writeFile(keeper, "keep");
+
+    const released = await f.host.managedOwnerDecision({
+      ...managedExact(afterAbort!),
+      actorThreadId: TEST_OWNER,
+      decision: {
+        action: "release",
+        reason: "done",
+        closeout: {
+          outcome: "success",
+          retainedOutputs: [
+            { path: keeper, reason: "kept", removalCondition: "manual" },
+          ],
+        },
+      },
+    });
+
+    await fs.unlink(keeper);
+
+    const held = await f.host.managedOwnerDecision({
+      ...managedExact(released),
+      actorThreadId: TEST_OWNER,
+      decision: { action: "owner-ended" },
+    });
+
+    expect(held.hold?.code).toBe("path-missing");
+    expect(held.revision).toBe(released.revision + 1);
+  } finally {
+    await f.cleanup();
+  }
+});

@@ -73,6 +73,18 @@ blocks until a thread reaches a status.
 
 ### Resume when a command terminal exits
 
+For a new, authorized long command use one invocation. Substitute the current
+thread ID and the command you intend to run.
+
+```sh
+omnyo terminal create --thread <id> --resume "Check exit status and read the output" -- pnpm test
+```
+
+This registers a single exit event. Check the returned terminal and wait IDs
+and end the turn. If registration fails, keep the terminal ID, inspect existing
+waits and register only the missing event. Never restart a command just to
+recover its wait. Interactive shells and `--attach` cannot use this option.
+
 For an existing build or other single-command terminal in this chat, use its
 terminal ID to register one continuation, then end the turn.
 
@@ -382,6 +394,13 @@ For review or fix pipelines, get the environment ID from
 
 - Use `omnyo file read|write|list|paths|mkdir|move|remove` for SDK-equivalent host
   file access. `--host` targets another machine; `--root` confines mutations.
+- Batch independent workspace checks, searches and source excerpts in one tool
+  request. Keep approvals and dependent reads separate. Use
+  `omnyo file read AGENTS.md package.json --lines 1:40 --json` for a shared
+  range, or `omnyo file read a.ts b.ts --lines 20:40,80:92 --json` for one
+  range per path. Two to eight paths share one host and root. Each read checks
+  access. Results include omission counts and timings in input order. If any
+  read fails the command fails. Use one path for `--if-changed`.
 - For long UTF-8 files, `omnyo file read <path> --lines 20:40` prints those
   lines, counting from one and including both endpoints. It reports omitted
   line counts and the full file's SHA-256 on stderr. Use `--json` for structured

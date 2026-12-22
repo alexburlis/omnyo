@@ -23,6 +23,13 @@ both renderer and native checks. `--typecheck` owns its prerequisite and overlay
 selection, so use it without those two flags. Required merge and release checks
 still run separately.
 
+For dependent checks, use `pnpm verify:change --fail-fast --typecheck -- <files>`.
+Each step requires the preceding step to pass. The report counts selected,
+executed, blocked and skipped steps. A blocked or skipped check never counts
+as a pass. Without `--fail-fast`, independent checks can still run after a
+failure. Keep any necessary install under its own build admission and chain it
+to verification only on success.
+
 The second command gives a custom check five minutes to run after admission.
 Use the queue’s execution timeout instead of wrapping a new command. The queue
 recognizes direct installs and builds inside common `timeout`, `gtimeout` and
@@ -70,3 +77,28 @@ it uses only samples longer than elapsed time and subtracts that time once.
 The sample count is the smallest eligible set across jobs ahead. Fewer than
 five samples, an unknown class or uncertain ownership leave the estimate
 unavailable. The estimate has no effect on admission.
+
+## Measuring model round trips
+
+Use existing local Codex JSONL rollouts. Select inclusive, one-based turn
+numbers for each complete task, including every automatic wake. For example,
+
+```sh
+node scripts/measure-round-trips.mjs --before "old.jsonl#2-4" --after "new.jsonl#1"
+```
+
+Omit `--after` for a baseline. No prompts, commands or tool outputs appear
+in the report. Compare equivalent work with the same model, effort, service
+tier, repository inputs, required checks and verified result. Count failures
+and retries. Include user-visible elapsed time between turns. Active time sums
+the turns, including tool waits. Usage events are a proxy for model activity.
+They do not count provider requests directly. Empty waits count only recognized
+Codex running-cell replies with no output. Script errors exclude command exit
+codes, so verify the actual command results separately.
+
+For each change, alternate the order across at least five pairs. Report the
+median and range for wall time and tool calls. Check the ordered file contents
+and omission counts, the verification report and the final exit status. For
+capacity and terminal waits check the number of wake turns and confirm that
+a failed probe or command was surfaced. Treat different coverage or results
+as a failed comparison. A lower call count alone cannot show a speedup.
