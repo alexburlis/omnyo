@@ -28,6 +28,7 @@ function fixture() {
     window: false,
     hold: false,
     rows: [{}],
+    feed: "version: " + version,
     mac: "omnyo-" + version + "-arm64.zip",
     main: commit,
   };
@@ -57,6 +58,20 @@ function fixture() {
       calls.push([program, op, ...rest].join(" "));
 
       switch (op) {
+        case "release":
+          assert.equal(program, "gh");
+          assert.deepEqual(rest, [
+            "download",
+            "macos",
+            "--repo",
+            repo,
+            "--pattern",
+            "public-beta-mac.yml",
+            "--output",
+            "-",
+          ]);
+
+          return data.feed;
         case "show":
           return JSON.stringify({ version });
         case "ls-remote":
@@ -219,6 +234,27 @@ test("default read verifies all live surfaces without writes, including alias an
     hostedRelease([...args, "--relay", "--deploy", "--verify-only"], io),
     /Specify/u,
   );
+  assert.deepEqual(mutations(), []);
+});
+
+test("the website can ship ahead of Mac and must still link the live feed version", async () => {
+  const { io, data, mutations } = fixture();
+  data.tip = commit;
+  data.feed = "version: 1.0.372";
+  data.mac = "omnyo-1.0.372-arm64.zip";
+  await hostedRelease([...args, "--landing"], io);
+  data.mac = "omnyo-" + version + "-arm64.zip";
+  await assert.rejects(hostedRelease([...args, "--landing"], io), /download/u);
+
+  for (const feed of [
+    "",
+    "version: bogus",
+    "version: " + version + "\nversion: 1.0.372",
+  ]) {
+    data.feed = feed;
+    await assert.rejects(hostedRelease([...args, "--landing"], io), /feed/u);
+  }
+
   assert.deepEqual(mutations(), []);
 });
 
