@@ -1,3 +1,4 @@
+@import "./components/promptbox/composer-panels.css";
 @import "@/components/ui/theme.css";
 @import "@/components/sidebar/lit.css";
 @import "@/components/ui/glass.css";
@@ -999,6 +1000,10 @@
 }
 
 [data-follow-up-composer-anchor] {
+  --composer-background: light-dark(
+    var(--material-raised),
+    oklch(from var(--canvas) max(0.115, calc(l * 0.965 - 0.029)) c h)
+  );
   --composer-leading-radius: 1rem;
   border-radius: var(--composer-leading-radius) var(--composer-leading-radius)
     1rem 1rem;
@@ -1012,7 +1017,7 @@
 ) {
   position: relative;
   z-index: 20;
-  background-color: var(--material-raised);
+  background-color: var(--composer-background, var(--material-raised));
   box-shadow: var(--material-shadow-raised);
 }
 

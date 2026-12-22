@@ -1,3 +1,4 @@
+import { ComposerPanelsProvider } from "@/components/promptbox/ComposerPanels";
 import { isCompactSidebarDrawerShowing } from "@/components/ui/sidebar-mobile-drawer-visibility";
 import { pendingSideChatTab, usePendingSideChat } from "./usePendingSideChat";
 import { MobileNeedsYouProvider } from "@/components/thread/mobile-needs-you";
@@ -3169,7 +3170,7 @@ function ThreadDetailViewContent(
   });
 
   const timelineHeader = (
-    <>
+    <div data-chat-header="" className="contents">
       <ThreadDetailHeader
         actionsMenu={({
           includeResponsiveActions,
@@ -3269,7 +3270,7 @@ function ThreadDetailViewContent(
         }
         goalShown={!hasComposer && goal != null && goal.status !== "complete"}
       />
-    </>
+    </div>
   );
 
   const ownerUnavailable =
@@ -3771,16 +3772,18 @@ function ThreadDetailViewContent(
               value={fileOpenTargets}
             >
               <AttachmentOpenerContext.Provider value={openAttachment}>
-                <ThreadCompanionHost
-                  secondaryPanelOpen={isSecondaryPanelOpen}
-                  threadId={thread.id}
-                  projectId={thread.projectId}
-                  focused={isFocused}
-                >
-                  <ThreadInspectorProvider value={inspectorState}>
-                    {threadDetailContent}
-                  </ThreadInspectorProvider>
-                </ThreadCompanionHost>
+                <ComposerPanelsProvider>
+                  <ThreadCompanionHost
+                    secondaryPanelOpen={isSecondaryPanelOpen}
+                    threadId={thread.id}
+                    projectId={thread.projectId}
+                    focused={isFocused}
+                  >
+                    <ThreadInspectorProvider value={inspectorState}>
+                      {threadDetailContent}
+                    </ThreadInspectorProvider>
+                  </ThreadCompanionHost>
+                </ComposerPanelsProvider>
               </AttachmentOpenerContext.Provider>
             </MarkdownLocalFileOpenTargetsContext.Provider>
           </PluginDetailPanelContext.Provider>

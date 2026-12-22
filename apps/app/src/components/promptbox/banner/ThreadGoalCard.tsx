@@ -1,3 +1,4 @@
+import { ComposerPanel } from "../ComposerPanels";
 import { useState } from "react";
 import type { ThreadTimelineGoal } from "@omnyo/domain";
 import { Button } from "@omnyo/shared-ui/button";
@@ -91,32 +92,31 @@ export function ThreadGoal({
     return null;
   }
 
-  return (
-    <div
-      className={
-        placement === "header" ? "absolute right-3 top-2" : "min-w-0 pb-1.5"
+  const card = (
+    <ThreadGoalCard
+      goal={goal}
+      placement={placement}
+      activity={activity}
+      isClearPending={clearThreadGoal.isPending}
+      isExpanded={isExpanded}
+      onClearGoal={
+        "provider" in goal || goal.status !== "active" || placement === "header"
+          ? undefined
+          : () => {
+              setIsExpanded(false);
+              clearThreadGoal.mutate(threadId);
+            }
       }
-      data-thread-goal={placement}
-    >
-      <ThreadGoalCard
-        goal={goal}
-        placement={placement}
-        activity={activity}
-        isClearPending={clearThreadGoal.isPending}
-        isExpanded={isExpanded}
-        onClearGoal={
-          "provider" in goal ||
-          goal.status !== "active" ||
-          placement === "header"
-            ? undefined
-            : () => {
-                setIsExpanded(false);
-                clearThreadGoal.mutate(threadId);
-              }
-        }
-        onExpandedChange={setIsExpanded}
-      />
+      onExpandedChange={setIsExpanded}
+    />
+  );
+
+  return placement === "header" ? (
+    <div className="absolute right-3 top-2" data-thread-goal="header">
+      {card}
     </div>
+  ) : (
+    card
   );
 }
 
@@ -152,18 +152,118 @@ export function ThreadGoalCard({
   const current = goal.status === "active" ? activity : null;
   const composer = placement === "composer";
 
+  const accessibleName = [label, status, objective, current]
+    .filter(Boolean)
+    .join(", ");
+
+  const details = (
+    <>
+      <p className="whitespace-pre-wrap px-3.5 pt-3 wrap-anywhere text-sm leading-relaxed text-foreground">
+        {objective.length > 0 ? objective : "No goal objective."}
+      </p>
+      {"provider" in goal ? (
+        <div className="space-y-1 px-3.5 py-3 text-xs text-muted-foreground">
+          <p>
+            {goal.iterations}{" "}
+            {goal.iterations === 1 ? "iteration" : "iterations"}
+          </p>
+          {goal.lastReason ? (
+            <p className="max-h-32 overflow-auto wrap-anywhere">
+              {goal.lastReason}
+            </p>
+          ) : null}
+        </div>
+      ) : (
+        <dl className="flex flex-wrap gap-x-6 gap-y-1 px-3.5 pb-3 pt-3 text-xs">
+          <div className="min-w-0">
+            <dt className="text-subtle-foreground">Tokens used</dt>
+            <dd className="mt-0.5 wrap-anywhere font-medium tabular-nums text-foreground">
+              {goal.tokensUsed.toLocaleString()}
+              {goal.tokenBudget === null ? null : (
+                <span className="font-normal text-muted-foreground">
+                  {` of ${goal.tokenBudget.toLocaleString()}`}
+                </span>
+              )}
+            </dd>
+            {goal.tokenBudget === null ? null : (
+              <Progress
+                aria-label={formatTokenUsage(goal)}
+                className="mt-1.5 h-1"
+                value={budgetPercent(goal.tokensUsed, goal.tokenBudget)}
+              />
+            )}
+          </div>
+          <div className="min-w-0">
+            <dt className="text-subtle-foreground">Time spent</dt>
+            <dd className="mt-0.5 font-medium tabular-nums text-foreground">
+              {formatDuration(goal.timeUsedSeconds)}
+            </dd>
+          </div>
+        </dl>
+      )}
+      {composer && !onClearGoal ? (
+        <p className="px-3.5 pb-3 text-xs text-muted-foreground">
+          {goal.status === "paused" ? (
+            <>
+              Send <code>/goal resume</code> to resume.{" "}
+            </>
+          ) : null}
+          Send <code>/goal clear</code> to clear this goal.
+        </p>
+      ) : null}
+      {onClearGoal ? (
+        <div className="flex justify-end border-t border-border-hairline px-3.5 py-2.5">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="h-7 px-2.5 max-sm:h-11"
+            disabled={isClearPending}
+            onClick={onClearGoal}
+          >
+            {isClearPending ? "Clearing goal…" : "Clear goal"}
+          </Button>
+        </div>
+      ) : null}
+    </>
+  );
+
+  if (composer)
+    return (
+      <ComposerPanel
+        panelKey="goal"
+        title={label}
+        label={accessibleName}
+        icon={<Icon name="Target" className="size-4 shrink-0" aria-hidden />}
+        status={
+          <span className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
+            <span
+              className={cn(
+                "size-1.5 shrink-0 rounded-full bg-current",
+                goal.status === "active" && "text-timeline-accent",
+              )}
+            />
+            <span className="truncate">{status}</span>
+          </span>
+        }
+      >
+        {details}
+        {current && current !== objective ? (
+          <p className="px-3.5 pb-2 text-xs text-muted-foreground wrap-anywhere">
+            {current}
+          </p>
+        ) : null}
+      </ComposerPanel>
+    );
+
   return (
     <Popover open={isExpanded} onOpenChange={onExpandedChange}>
       <PopoverTrigger asChild>
         <button
           type="button"
-          aria-label={[label, status, objective, current]
-            .filter(Boolean)
-            .join(", ")}
+          aria-label={accessibleName}
           className={cn(
             "inline-flex h-7 max-w-56 items-center gap-1.5 rounded-full border border-border bg-card/95 px-2.5 text-xs text-foreground shadow-sm hover:bg-state-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring max-sm:h-11 max-sm:px-3",
-            composer &&
-              "h-auto min-h-9 w-full max-w-none rounded-xl px-3 py-1.5 text-left shadow-none max-sm:h-auto max-sm:min-h-11",
             CONTROL_PRESS_TRANSITION,
             CONTROL_PRESS_FEEDBACK,
             className,
@@ -178,16 +278,7 @@ export function ThreadGoalCard({
           <StatusBadge tone={goal.status === "active" ? "active" : "neutral"}>
             {status}
           </StatusBadge>
-          {composer ? (
-            <span className="min-w-0 flex-1">
-              <span className="block truncate">{objective}</span>
-              {current ? (
-                <span className="block truncate text-muted-foreground">
-                  {current}
-                </span>
-              ) : null}
-            </span>
-          ) : "timeUsedSeconds" in goal ? (
+          {"timeUsedSeconds" in goal ? (
             <span className="tabular-nums text-muted-foreground">
               {formatElapsed(goal.timeUsedSeconds)}
             </span>
@@ -204,7 +295,7 @@ export function ThreadGoalCard({
         </button>
       </PopoverTrigger>
       <PopoverContent
-        align={composer ? "start" : "end"}
+        align="end"
         sideOffset={6}
         mobileTitle="Goal"
         aria-label="Goal"
@@ -232,73 +323,7 @@ export function ThreadGoalCard({
             ) : null}
           </div>
         </div>
-        <p className="mx-3.5 max-h-36 overflow-y-auto whitespace-pre-wrap rounded-lg bg-surface-recessed px-3 py-2 text-sm leading-relaxed text-foreground">
-          {objective.length > 0 ? objective : "No goal objective."}
-        </p>
-        {"provider" in goal ? (
-          <div className="space-y-1 px-3.5 py-3 text-xs text-muted-foreground">
-            <p>
-              {goal.iterations}{" "}
-              {goal.iterations === 1 ? "iteration" : "iterations"}
-            </p>
-            {goal.lastReason ? (
-              <p className="max-h-32 overflow-auto wrap-anywhere">
-                {goal.lastReason}
-              </p>
-            ) : null}
-          </div>
-        ) : (
-          <dl className="grid grid-cols-2 gap-3 px-3.5 pb-3 pt-3 text-xs">
-            <div className="min-w-0">
-              <dt className="text-subtle-foreground">Tokens used</dt>
-              <dd className="mt-0.5 truncate font-medium tabular-nums text-foreground">
-                {goal.tokensUsed.toLocaleString()}
-                {goal.tokenBudget === null ? null : (
-                  <span className="font-normal text-muted-foreground">
-                    {` of ${goal.tokenBudget.toLocaleString()}`}
-                  </span>
-                )}
-              </dd>
-              {goal.tokenBudget === null ? null : (
-                <Progress
-                  aria-label={formatTokenUsage(goal)}
-                  className="mt-1.5 h-1"
-                  value={budgetPercent(goal.tokensUsed, goal.tokenBudget)}
-                />
-              )}
-            </div>
-            <div className="min-w-0">
-              <dt className="text-subtle-foreground">Time spent</dt>
-              <dd className="mt-0.5 font-medium tabular-nums text-foreground">
-                {formatDuration(goal.timeUsedSeconds)}
-              </dd>
-            </div>
-          </dl>
-        )}
-        {composer && !onClearGoal ? (
-          <p className="px-3.5 pb-3 text-xs text-muted-foreground">
-            {goal.status === "paused" ? (
-              <>
-                Send <code>/goal resume</code> to resume.{" "}
-              </>
-            ) : null}
-            Send <code>/goal clear</code> to clear this goal.
-          </p>
-        ) : null}
-        {onClearGoal ? (
-          <div className="flex justify-end border-t border-border-hairline px-3.5 py-2.5">
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              className="h-7 px-2.5 max-sm:h-11"
-              disabled={isClearPending}
-              onClick={onClearGoal}
-            >
-              {isClearPending ? "Clearing goal…" : "Clear goal"}
-            </Button>
-          </div>
-        ) : null}
+        {details}
       </PopoverContent>
     </Popover>
   );

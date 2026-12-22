@@ -252,15 +252,15 @@ describe("modelPickerNavEntries", () => {
     expect(modelPickerVisibleRows(groups)).toEqual([solRow, astraRow, opusRow]);
   });
 
-  it("ends the favorites view with the All models entry", () => {
+  it("starts the favorites view with the All models entry", () => {
     expect(
       modelPickerNavEntries([favoriteRow], true, []).map((entry) => [
         entry.kind,
         entry.key,
       ]),
     ).toEqual([
-      ["favorite", favoriteRow.key],
       ["all", MODEL_PICKER_ALL_MODELS_KEY],
+      ["favorite", favoriteRow.key],
     ]);
   });
 

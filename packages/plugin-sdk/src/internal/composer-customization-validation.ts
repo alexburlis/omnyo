@@ -328,9 +328,23 @@ function parseRegions(
       );
     }
 
+    const panelTrigger = entry?.experimental_panelTrigger;
+
+    if (
+      panelTrigger !== undefined &&
+      (typeof panelTrigger !== "boolean" || placement !== "status")
+    ) {
+      throw new Error(
+        `${entryKind}: "experimental_panelTrigger" requires a boolean and status placement`,
+      );
+    }
+
     return {
       id,
       ...(placement !== undefined ? { experimental_placement: placement } : {}),
+      ...(panelTrigger !== undefined
+        ? { experimental_panelTrigger: panelTrigger }
+        : {}),
       component: requireComponent(entryKind, entry?.component),
     };
   });

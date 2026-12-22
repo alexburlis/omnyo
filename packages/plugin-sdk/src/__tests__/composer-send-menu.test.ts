@@ -74,6 +74,13 @@ describe("composer action placement", () => {
       {
         id: "actions",
         actions: [
+          {
+            id: "panel",
+            experimental_placement: "status",
+            experimental_panelTrigger: true,
+            component,
+          },
+          { id: "invalid-panel", experimental_panelTrigger: true, component },
           { id: "status", experimental_placement: "status", component },
           { id: "unknown", experimental_placement: "start", component },
           { id: "default", component },
@@ -84,10 +91,17 @@ describe("composer action placement", () => {
     );
 
     expect(registration?.actions).toEqual([
+      {
+        id: "panel",
+        experimental_placement: "status",
+        experimental_panelTrigger: true,
+        component,
+      },
       { id: "status", experimental_placement: "status", component },
       { id: "default", component },
     ]);
     expect(onRejected.mock.calls.flat()).toEqual([
+      expect.stringContaining('"experimental_panelTrigger" requires'),
       expect.stringContaining('"experimental_placement" must be "status"'),
     ]);
   });

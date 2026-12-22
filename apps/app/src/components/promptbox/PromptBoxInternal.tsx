@@ -1,3 +1,4 @@
+import { ComposerToolbar, ComposerControl } from "./ComposerToolbar";
 import { PromptStopButton } from "./PromptStopButton";
 import { shellHaptic } from "@/lib/native-shell/native-shell";
 import { useHostDaemon } from "@/hooks/useHostDaemon";
@@ -469,8 +470,11 @@ function PromptSubmitButton({
 
   const suppressTouchClickRef = useRef(false);
 
+  const reasonId = useId();
+
   const button = (
     <Button
+      aria-describedby={disabledReason ? reasonId : undefined}
       data-promptbox-submit-action=""
       type="submit"
       size={isCompact ? "icon" : "sm"}
@@ -546,7 +550,7 @@ function PromptSubmitButton({
         <Icon name="Loading" className="size-4 animate-spin" />
       ) : (
         <>
-          <Icon name={icon ?? "ArrowUp"} className="size-4" />
+          <Icon name={icon ?? "ArrowRight"} className="size-4" />
           {label !== undefined && !isCompact ? (
             <span data-promptbox-submit-label="">{label}</span>
           ) : null}
@@ -565,6 +569,9 @@ function PromptSubmitButton({
           className="inline-flex shrink-0"
         >
           {button}
+          <span id={reasonId} className="sr-only">
+            {disabledReason}
+          </span>
         </span>
       </TooltipTrigger>
       <TooltipContent side="top">{disabledReason}</TooltipContent>
@@ -1556,11 +1563,11 @@ export function PromptBoxInternal({
 
   const inputEmpty = isPromptDraftInputEmpty({ text: value, attachments });
 
-  const showCompactLayout =
+  const compactRequested =
     compact?.isCompact === true &&
     (!showVoiceActionGroup || (inputEmpty && !pendingUploads?.length));
 
-  const effectivePlaceholder = showCompactLayout
+  const effectivePlaceholder = compactRequested
     ? (compact.placeholder ?? placeholder)
     : placeholder;
 
@@ -1569,11 +1576,6 @@ export function PromptBoxInternal({
   const minHeight = isCompactViewport ? 44 : 40;
 
   const actionRowRef = useRef<HTMLDivElement>(null);
-
-  const narrowActionRow = useActionRowLayout(
-    actionRowRef,
-    !showCompactLayout && !isCompactViewport && plusMenu !== "attachments",
-  );
 
   const pluginComposerHost = usePluginComposerHost();
 
@@ -1594,7 +1596,6 @@ export function PromptBoxInternal({
     setSuggestionEngagedKey,
     setSentSuggestion,
     suggestionAvailable,
-    suggestionShown,
     readySuggestion,
     suggestionVisible,
     suggestionOverlayShown,
@@ -1610,10 +1611,17 @@ export function PromptBoxInternal({
     composerInputLocked,
     inputModeActive: inputMode?.active === true,
     showVoiceActionGroup,
-    showCompactLayout,
+    showCompactLayout: compactRequested,
     focusScopeKey,
     suppressSuggestion,
   });
+
+  const showCompactLayout = compactRequested && readySuggestion === null;
+
+  const narrowActionRow = useActionRowLayout(
+    actionRowRef,
+    !showCompactLayout && !isCompactViewport && plusMenu !== "attachments",
+  );
 
   const placeholderRef = useLatestRef(
     suggestionOverlayShown ? "" : effectivePlaceholder,
@@ -3522,13 +3530,10 @@ export function PromptBoxInternal({
         ? (submitDisabledReason ?? "This composer can't submit right now.")
         : null;
 
-  const suggestionSendable =
+  const canSendSuggestion =
     readySuggestion !== null &&
     pluginComposerHost?.submitDraft !== undefined &&
-    suggestionSendBlockedReason === null &&
-    (suggestionCardMode || suggestionShown);
-
-  const canSendSuggestion = suggestionSendable && !suggestionCardMode;
+    suggestionSendBlockedReason === null;
 
   const canModifierSubmit = canSubmitAction(modifierSubmitAction);
 
@@ -3667,7 +3672,7 @@ export function PromptBoxInternal({
   const stopRun =
     isRunning && !isAttaching && !showVoiceActionGroup ? onStop : undefined;
 
-  const showStop = !canSubmit && stopRun !== undefined;
+  const showStop = !canSubmit && !canSendSuggestion && stopRun !== undefined;
 
   const canStartVoiceInput =
     voice !== undefined && voice.isSupported && !isSubmitting;
@@ -3677,7 +3682,7 @@ export function PromptBoxInternal({
     isPointerCoarse &&
     !isAttaching &&
     !hasSubmittableInput &&
-    !canSendSuggestion &&
+    readySuggestion === null &&
     canStartVoiceInput;
 
   const showCompactVoiceAction =
@@ -3723,7 +3728,7 @@ export function PromptBoxInternal({
     const host = pluginComposerHost;
 
     if (
-      !suggestionSendable ||
+      !canSendSuggestion ||
       readySuggestion === null ||
       host?.submitDraft === undefined
     )
@@ -3753,7 +3758,7 @@ export function PromptBoxInternal({
     pluginComposerHost,
     readySuggestion,
     setSentSuggestion,
-    suggestionSendable,
+    canSendSuggestion,
   ]);
 
   const submitPrompt = useCallback(() => {
@@ -4213,12 +4218,16 @@ export function PromptBoxInternal({
 
       if (!isSubmitKey) return false;
       event.preventDefault();
-      submitPrompt();
+
+      if (canSendSuggestion) sendSuggestion();
+      else submitPrompt();
 
       return true;
     },
     [
       activeHistoryIndex,
+      canSendSuggestion,
+      sendSuggestion,
       activeSuggestions,
       activeTriggerKind,
       applyHistoryDraft,
@@ -4410,25 +4419,23 @@ export function PromptBoxInternal({
 
   const statusActions = suppressPluginComposerCustomizations ? null : (
     <>
-      {!machineInDetails ? threadDetails?.content : null}
-      <ComposerStatusActionsSlot />
+      {!machineInDetails && threadDetails ? (
+        <ComposerControl name="Chat details" fold>
+          {threadDetails.content}
+        </ComposerControl>
+      ) : null}
+      <ComposerStatusActionsSlot panelTrigger={false} />
     </>
   );
 
   const suggestionCard =
-    suggestionCardMode && suggestionVisible && suggestion !== null ? (
+    suggestionCardMode &&
+    suggestionVisible &&
+    suggestion !== null &&
+    suggestion.status !== "ready" ? (
       <ComposerSuggestionCard
         suggestion={suggestion}
         animate={suggestionReveal.animate}
-        send={
-          pluginComposerHost?.submitDraft === undefined
-            ? null
-            : {
-                blockedReason: suggestionSendBlockedReason,
-                onSend: sendSuggestion,
-              }
-        }
-        onEdit={insertSuggestion}
       />
     ) : null;
 
@@ -4734,261 +4741,286 @@ export function PromptBoxInternal({
             />
 
             <PluginComposerViewProvider value={composerView}>
-              <div
-                ref={actionRowRef}
-                data-promptbox-action-row=""
-                className={cn(
-                  "relative flex min-w-0 shrink-0 select-none flex-row flex-nowrap items-center gap-1 pb-2 pl-3.5 pr-[13px] pt-1.5",
-                  !showCompactLayout &&
-                    "min-h-11.5 max-md:min-h-9 max-md:flex-nowrap max-md:gap-1 max-md:px-1.5 max-md:pb-1 max-md:pt-0 max-md:pointer-coarse:min-h-11",
-                  narrowActionRow && "flex-wrap",
-                  showCompactLayout && "flex-nowrap gap-0 p-0 pr-2",
-                  showCompactLayout &&
-                    showVoiceActionGroup &&
-                    "absolute inset-0",
-                )}
+              <ComposerToolbar
+                enabled={
+                  !showCompactLayout && !replyField && plusMenu === "inline"
+                }
+                narrow={
+                  footerStart != null && (isCompactViewport || narrowActionRow)
+                }
               >
-                {voice && isVoiceActionPresent ? (
+                <div
+                  ref={actionRowRef}
+                  data-promptbox-action-row=""
+                  className={cn(
+                    "relative flex min-w-0 shrink-0 select-none flex-row flex-nowrap items-center gap-1 pb-2 pl-3.5 pr-[13px] pt-1.5",
+                    !showCompactLayout &&
+                      "min-h-11.5 max-md:min-h-9 max-md:flex-nowrap max-md:gap-1 max-md:px-1.5 max-md:pb-1 max-md:pt-0 max-md:pointer-coarse:min-h-11",
+                    narrowActionRow && "flex-wrap",
+                    showCompactLayout && "flex-nowrap gap-0 p-0 pr-2",
+                    showCompactLayout &&
+                      showVoiceActionGroup &&
+                      "absolute inset-0",
+                  )}
+                >
+                  {voice && isVoiceActionPresent ? (
+                    <div
+                      data-promptbox-voice-controls=""
+                      data-voice-transition={voiceActionTransition}
+                      inert={isVoiceActionVisible ? undefined : true}
+                      aria-hidden={isVoiceActionVisible ? undefined : true}
+                      className={cn(
+                        "absolute inset-0 z-10 min-w-0 origin-center transition-[opacity,translate,scale] will-change-[opacity,transform] motion-reduce:transition-none",
+                        isVoiceActionVisible
+                          ? "pointer-events-auto translate-y-0 scale-100 opacity-100 duration-(--motion-duration-base)"
+                          : "pointer-events-none translate-y-1 scale-[0.985] opacity-0 duration-(--motion-duration-fast)",
+                      )}
+                    >
+                      <VoiceRecordingBar
+                        isCompact={showCompactLayout}
+                        state={renderedVoiceActionState}
+                        stream={voice.stream}
+                        microphoneWarning={voice.microphoneWarning}
+                        submitIcon={submitIcon ?? "ArrowRight"}
+                        onConfirm={voice.stop}
+                        onSend={
+                          replyField || voice.canSend === false
+                            ? undefined
+                            : voice.send
+                        }
+                        onCancel={cancelVoiceInput}
+                      />
+                    </div>
+                  ) : null}
+                  {!showCompactLayout ? (
+                    <div
+                      data-promptbox-expanded-only=""
+                      data-promptbox-standard-actions=""
+                      className={cn(
+                        "flex min-w-0 flex-row flex-nowrap items-center gap-1 transition-[opacity,translate] motion-reduce:transition-none",
+                        "overflow-x-auto overscroll-x-contain [scrollbar-width:none]",
+                        narrowActionRow
+                          ? "basis-full empty:hidden"
+                          : plusMenu === "attachments"
+                            ? "flex-1"
+                            : "flex-1 md:flex-initial",
+                        showVoiceActionGroup
+                          ? "pointer-events-none translate-y-1 opacity-0 duration-(--motion-duration-fast)"
+                          : "translate-y-0 opacity-100 duration-(--motion-duration-base)",
+                      )}
+                      inert={showVoiceActionGroup ? true : undefined}
+                    >
+                      {plusMenu === "attachments" && onAttachFiles && (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon"
+                          className={COMPOSER_TOOL_BUTTON_CLASS}
+                          disabled={replyField?.disabled}
+                          aria-label={
+                            replyField ? "Add image" : "Add screenshots"
+                          }
+                          onClick={() => attachmentInputRef.current?.click()}
+                        >
+                          <Icon name="Plus" className="size-4" aria-hidden />
+                        </Button>
+                      )}
+                      {plusButton && (
+                        <ComposerControl name="Add">
+                          {plusButton}
+                        </ComposerControl>
+                      )}
+                      {footerStart}
+                    </div>
+                  ) : null}
                   <div
-                    data-promptbox-voice-controls=""
-                    data-voice-transition={voiceActionTransition}
-                    inert={isVoiceActionVisible ? undefined : true}
-                    aria-hidden={isVoiceActionVisible ? undefined : true}
-                    className={cn(
-                      "absolute inset-0 z-10 min-w-0 origin-center transition-[opacity,translate,scale] will-change-[opacity,transform] motion-reduce:transition-none",
-                      isVoiceActionVisible
-                        ? "pointer-events-auto translate-y-0 scale-100 opacity-100 duration-(--motion-duration-base)"
-                        : "pointer-events-none translate-y-1 scale-[0.985] opacity-0 duration-(--motion-duration-fast)",
-                    )}
-                  >
-                    <VoiceRecordingBar
-                      isCompact={showCompactLayout}
-                      state={renderedVoiceActionState}
-                      stream={voice.stream}
-                      microphoneWarning={voice.microphoneWarning}
-                      submitIcon={submitIcon ?? "ArrowUp"}
-                      onConfirm={voice.stop}
-                      onSend={
-                        replyField || voice.canSend === false
-                          ? undefined
-                          : voice.send
-                      }
-                      onCancel={cancelVoiceInput}
-                    />
-                  </div>
-                ) : null}
-                {!showCompactLayout ? (
-                  <div
-                    data-promptbox-expanded-only=""
                     data-promptbox-standard-actions=""
                     className={cn(
-                      "flex min-w-0 flex-row flex-nowrap items-center gap-1 transition-[opacity,translate] motion-reduce:transition-none",
-                      "overflow-x-auto overscroll-x-contain [scrollbar-width:none]",
-                      narrowActionRow
-                        ? "basis-full empty:hidden"
-                        : plusMenu === "attachments"
-                          ? "flex-1"
-                          : "flex-1 md:flex-initial",
+                      "ml-auto flex shrink-0 flex-row flex-nowrap items-center justify-end gap-1 transition-[opacity,translate] motion-reduce:transition-none max-md:flex-nowrap max-md:gap-0",
+                      showCompactLayout
+                        ? "max-w-full flex-none"
+                        : narrowActionRow
+                          ? "min-w-0 shrink basis-full"
+                          : "md:flex-auto",
+                      !showCompactLayout &&
+                        isCompactViewport &&
+                        threadDetails &&
+                        "min-w-0 max-w-[65%]",
                       showVoiceActionGroup
                         ? "pointer-events-none translate-y-1 opacity-0 duration-(--motion-duration-fast)"
                         : "translate-y-0 opacity-100 duration-(--motion-duration-base)",
                     )}
                     inert={showVoiceActionGroup ? true : undefined}
                   >
-                    {plusMenu === "attachments" && onAttachFiles && (
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon"
-                        className={COMPOSER_TOOL_BUTTON_CLASS}
-                        disabled={replyField?.disabled}
-                        aria-label={
-                          replyField ? "Add image" : "Add screenshots"
-                        }
-                        onClick={() => attachmentInputRef.current?.click()}
+                    {machine ? (
+                      <ComposerControl name="Machine" fold>
+                        <div
+                          data-composer-machine=""
+                          className="flex max-w-[clamp(2rem,20cqi,9rem)] min-w-0 shrink-0 items-center empty:hidden [&>button]:max-w-full"
+                        >
+                          {machine}
+                        </div>
+                      </ComposerControl>
+                    ) : null}
+                    {!showCompactLayout &&
+                      !suppressPluginComposerCustomizations && (
+                        <ComposerStatusActionsSlot panelTrigger />
+                      )}
+                    {showCompactLayout ? (
+                      submitAccessory
+                    ) : (
+                      <ComposerRailExtras
+                        fillsRow={narrowActionRow}
+                        pinned={statusActions}
                       >
-                        <Icon name="Plus" className="size-4" aria-hidden />
-                      </Button>
-                    )}
-                    {plusButton}
-                    {footerStart}
-                  </div>
-                ) : null}
-                <div
-                  data-promptbox-standard-actions=""
-                  className={cn(
-                    "ml-auto flex shrink-0 flex-row flex-nowrap items-center justify-end gap-1 transition-[opacity,translate] motion-reduce:transition-none max-md:flex-nowrap max-md:gap-0",
-                    showCompactLayout
-                      ? "max-w-full flex-none"
-                      : narrowActionRow
-                        ? "min-w-0 shrink basis-full"
-                        : "md:flex-auto",
-                    !showCompactLayout &&
-                      isCompactViewport &&
-                      threadDetails &&
-                      "min-w-0 max-w-[65%]",
-                    showVoiceActionGroup
-                      ? "pointer-events-none translate-y-1 opacity-0 duration-(--motion-duration-fast)"
-                      : "translate-y-0 opacity-100 duration-(--motion-duration-base)",
-                  )}
-                  inert={showVoiceActionGroup ? true : undefined}
-                >
-                  {machine ? (
-                    <div
-                      data-composer-machine=""
-                      className="flex max-w-[clamp(2rem,20cqi,9rem)] min-w-0 shrink-0 items-center empty:hidden [&>button]:max-w-full"
-                    >
-                      {machine}
-                    </div>
-                  ) : null}
-                  {showCompactLayout ? (
-                    submitAccessory
-                  ) : (
-                    <ComposerRailExtras
-                      fillsRow={narrowActionRow}
-                      pinned={statusActions}
-                    >
-                      <ComposerActionsSlot
-                        includePluginContributions={
-                          !suppressPluginComposerCustomizations
-                        }
-                        includeStatusActions={false}
-                      >
-                        {submitAccessory}
-                      </ComposerActionsSlot>
-                    </ComposerRailExtras>
-                  )}
-                  {contextIndicator}
-                  {(!showCompactLayout || showCompactVoiceAction) &&
-                  voice &&
-                  !showVoiceActionGroup &&
-                  (!showVoiceAsPrimaryAction || showStop) ? (
-                    <VoiceInputButton
-                      warning={voice?.microphoneWarning ?? null}
-                      data-promptbox-expanded-only={
-                        showCompactLayout ? undefined : ""
-                      }
-                      type="button"
-                      size="icon"
-                      variant="ghost"
-                      aria-label={
-                        !voice.isSupported
-                          ? voiceUnsupportedMessage(
-                              voice.unsupportedReason ?? null,
-                            )
-                          : "Start voice input"
-                      }
-                      disabled={!canStartVoiceInput}
-                      onPointerDown={handleVoicePointerDown}
-                      onClick={startVoiceInput}
-                      className={
-                        showCompactLayout
-                          ? COMPACT_PROMPT_ACTION_BUTTON_CLASS
-                          : COMPOSER_TOOL_BUTTON_CLASS
-                      }
-                    >
-                      <Icon name="Mic" className="size-4" />
-                    </VoiceInputButton>
-                  ) : null}
-                  {!replyField && (
-                    <div
-                      data-promptbox-submit-group=""
-                      className="flex shrink-0 flex-row items-center"
-                    >
-                      {showStop ? (
-                        <PromptStopButton
-                          onStop={stopRun}
-                          hint={stopHint}
-                          className={
-                            showCompactLayout
-                              ? COMPACT_PROMPT_SEND_BUTTON_CLASS
-                              : cn("ml-1", COMPOSER_SEND_BUTTON_CLASS)
+                        <ComposerActionsSlot
+                          includePluginContributions={
+                            !suppressPluginComposerCustomizations
                           }
-                        />
-                      ) : showVoiceAsPrimaryAction ? (
+                          includeStatusActions={false}
+                        >
+                          {submitAccessory}
+                        </ComposerActionsSlot>
+                      </ComposerRailExtras>
+                    )}
+                    {contextIndicator && (
+                      <ComposerControl name="Context" fold>
+                        {contextIndicator}
+                      </ComposerControl>
+                    )}
+                    {(!showCompactLayout || showCompactVoiceAction) &&
+                    voice &&
+                    !showVoiceActionGroup &&
+                    (!showVoiceAsPrimaryAction || showStop) ? (
+                      <ComposerControl name="Voice">
                         <VoiceInputButton
                           warning={voice?.microphoneWarning ?? null}
-                          data-promptbox-submit-action=""
+                          data-promptbox-expanded-only={
+                            showCompactLayout ? undefined : ""
+                          }
                           type="button"
-                          size={showCompactLayout ? "icon" : "sm"}
-                          variant="default"
-                          aria-label="Start voice input"
+                          size="icon"
+                          variant="ghost"
+                          aria-label={
+                            !voice.isSupported
+                              ? voiceUnsupportedMessage(
+                                  voice.unsupportedReason ?? null,
+                                )
+                              : "Start voice input"
+                          }
+                          disabled={!canStartVoiceInput}
                           onPointerDown={handleVoicePointerDown}
                           onClick={startVoiceInput}
-                          className={cn(
+                          className={
                             showCompactLayout
-                              ? COMPACT_PROMPT_SEND_BUTTON_CLASS
-                              : ["ml-1", COMPOSER_SEND_BUTTON_CLASS],
-                          )}
+                              ? COMPACT_PROMPT_ACTION_BUTTON_CLASS
+                              : COMPOSER_TOOL_BUTTON_CLASS
+                          }
                         >
                           <Icon name="Mic" className="size-4" />
                         </VoiceInputButton>
-                      ) : (
-                        <>
-                          {stopRun ? (
-                            <PromptStopButton
-                              inline
-                              onStop={stopRun}
-                              hint={stopHint}
-                              className={
-                                showCompactLayout
-                                  ? COMPACT_PROMPT_ACTION_BUTTON_CLASS
-                                  : COMPOSER_TOOL_BUTTON_CLASS
-                              }
-                            />
-                          ) : null}
-                          <ComposerSendMenu
-                            actions={canSubmit ? menuActions : undefined}
-                            isPointerCoarse={isPointerCoarse}
-                            includePluginContributions={
-                              !suppressPluginComposerCustomizations
+                      </ComposerControl>
+                    ) : null}
+                    {!replyField && (
+                      <div
+                        data-promptbox-submit-group=""
+                        className="flex shrink-0 flex-row items-center"
+                      >
+                        {showStop ? (
+                          <PromptStopButton
+                            onStop={stopRun}
+                            hint={stopHint}
+                            className={
+                              showCompactLayout
+                                ? COMPACT_PROMPT_SEND_BUTTON_CLASS
+                                : cn("ml-1", COMPOSER_SEND_BUTTON_CLASS)
                             }
-                            queue={swapSubmitActions}
-                            hasInput={hasSubmittableInput}
-                            canSubmit={canSubmit}
-                            canSend={canSubmit || canSendSuggestion}
-                            onSubmit={
-                              showModifierSubmitAction && onModifierSubmit
-                                ? submitModifierPrompt
-                                : undefined
-                            }
+                          />
+                        ) : showVoiceAsPrimaryAction ? (
+                          <VoiceInputButton
+                            warning={voice?.microphoneWarning ?? null}
+                            data-promptbox-submit-action=""
+                            type="button"
+                            size={showCompactLayout ? "icon" : "sm"}
+                            variant="default"
+                            aria-label="Start voice input"
+                            onPointerDown={handleVoicePointerDown}
+                            onClick={startVoiceInput}
+                            className={cn(
+                              showCompactLayout
+                                ? COMPACT_PROMPT_SEND_BUTTON_CLASS
+                                : ["ml-1", COMPOSER_SEND_BUTTON_CLASS],
+                            )}
                           >
-                            <PromptSubmitButton
-                              canSubmit={canSubmit || canSendSuggestion}
-                              icon={submitIcon}
-                              label={
-                                canSendSuggestion ? undefined : submitLabel
+                            <Icon name="Mic" className="size-4" />
+                          </VoiceInputButton>
+                        ) : (
+                          <>
+                            {stopRun ? (
+                              <PromptStopButton
+                                inline
+                                onStop={stopRun}
+                                hint={stopHint}
+                                className={
+                                  showCompactLayout
+                                    ? COMPACT_PROMPT_ACTION_BUTTON_CLASS
+                                    : COMPOSER_TOOL_BUTTON_CLASS
+                                }
+                              />
+                            ) : null}
+                            <ComposerSendMenu
+                              actions={canSubmit ? menuActions : undefined}
+                              isPointerCoarse={isPointerCoarse}
+                              includePluginContributions={
+                                !suppressPluginComposerCustomizations
                               }
-                              className={cn(
-                                showCompactLayout
-                                  ? COMPACT_PROMPT_SEND_BUTTON_CLASS
-                                  : ["ml-1", COMPOSER_SEND_BUTTON_CLASS],
-                              )}
-                              disabledReason={
-                                !canSubmit && !canSendSuggestion
-                                  ? uploadsBlockSubmission
-                                    ? attachmentUploadTitle
-                                    : submitDisabledReason
+                              queue={swapSubmitActions}
+                              hasInput={hasSubmittableInput}
+                              canSubmit={canSubmit}
+                              canSend={canSubmit || canSendSuggestion}
+                              onSubmit={
+                                showModifierSubmitAction && onModifierSubmit
+                                  ? submitModifierPrompt
                                   : undefined
                               }
-                              isBusy={isSubmitting || uploadsBlockSubmission}
-                              isCompact={showCompactLayout}
-                              onPointerDown={handleSubmitPointerDown}
-                              onClick={handleSubmitClick}
-                              onTouchSubmit={handleTouchSubmit}
-                              title={
-                                canSendSuggestion
-                                  ? "Send suggestion"
-                                  : effectiveSubmitTitle
-                              }
-                            />
-                          </ComposerSendMenu>
-                        </>
-                      )}
-                    </div>
-                  )}
+                            >
+                              <PromptSubmitButton
+                                canSubmit={canSubmit || canSendSuggestion}
+                                icon={submitIcon}
+                                label={
+                                  canSendSuggestion ? undefined : submitLabel
+                                }
+                                className={cn(
+                                  showCompactLayout
+                                    ? COMPACT_PROMPT_SEND_BUTTON_CLASS
+                                    : ["ml-1", COMPOSER_SEND_BUTTON_CLASS],
+                                )}
+                                disabledReason={
+                                  !canSubmit && !canSendSuggestion
+                                    ? uploadsBlockSubmission
+                                      ? attachmentUploadTitle
+                                      : submitDisabledReason
+                                    : undefined
+                                }
+                                isBusy={isSubmitting || uploadsBlockSubmission}
+                                isCompact={showCompactLayout}
+                                onPointerDown={handleSubmitPointerDown}
+                                onClick={handleSubmitClick}
+                                onTouchSubmit={handleTouchSubmit}
+                                title={
+                                  readySuggestion !== null
+                                    ? "Send suggestion"
+                                    : effectiveSubmitTitle
+                                }
+                              />
+                            </ComposerSendMenu>
+                          </>
+                        )}
+                      </div>
+                    )}
+                  </div>
                 </div>
-              </div>
+              </ComposerToolbar>
             </PluginComposerViewProvider>
           </div>
         </div>

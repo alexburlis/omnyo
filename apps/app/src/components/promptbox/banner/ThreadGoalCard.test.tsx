@@ -123,12 +123,15 @@ describe("ThreadGoalCard", () => {
       />,
     );
 
-    expect(screen.getByText(goal.objective)).toBeTruthy();
+    expect(screen.queryByText(goal.objective)).toBeNull();
     fireEvent.click(
       screen.getByRole("button", {
         name: /Codex goal, Active, Finish the activity model, Running tests/,
       }),
     );
+    expect(screen.getAllByText(goal.objective)).toHaveLength(1);
+    expect(screen.getAllByText("Running tests")).toHaveLength(1);
+    expect(screen.queryByRole("dialog")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Clear goal" }));
     expect(mocks.clearThreadGoal.mutate).toHaveBeenCalledWith("thr_goal");
   });
@@ -144,7 +147,7 @@ describe("ThreadGoalCard", () => {
           activity="Running tests"
         />,
       );
-      expect(screen.getByText(goal.objective)).toBeTruthy();
+      expect(screen.queryByText(goal.objective)).toBeNull();
       expect(screen.queryByText("Running tests")).toBeNull();
       fireEvent.click(screen.getByRole("button", { name: /Codex goal/ }));
       expect(screen.queryByRole("button", { name: "Clear goal" })).toBeNull();

@@ -113,7 +113,8 @@ it.each(["default", "ultrafast"])(
 
     const bolts = button.querySelectorAll<SVGElement>('[data-icon="Zap"]');
     expect(bolts).toHaveLength(2);
-    expect(button.className).not.toContain("bg-");
+    expect(button.classList.contains("hover:bg-state-hover")).toBe(true);
+    expect(button.className).not.toMatch(/(?:^|\s)bg-/);
 
     for (const bolt of bolts) {
       if (value === "default") {

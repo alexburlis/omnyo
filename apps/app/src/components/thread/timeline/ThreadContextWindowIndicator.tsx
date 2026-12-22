@@ -8,7 +8,8 @@ import {
   PopoverTrigger,
 } from "@omnyo/shared-ui/popover";
 import type { ThreadContextWindowUsage } from "@omnyo/server-contract";
-import { useHoverPopover } from "../../ui/hooks/use-hover-popover.js";
+import { useAtomValue } from "jotai";
+import { contextPercentageAtom } from "../../promptbox/ComposerToolbar";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import {
   CONTROL_HOVER_TRANSITION,
@@ -37,8 +38,6 @@ interface ThreadContextWindowIndicatorProps {
   usage: ThreadContextWindowUsage;
   defaultOpen?: boolean;
 }
-
-const CONTEXT_WINDOW_POPOVER_CLOSE_DELAY_MS = 60;
 
 export function ThreadContextWindowCard({
   usage,
@@ -214,23 +213,8 @@ export function ThreadContextWindowIndicator({
   usage,
   defaultOpen,
 }: ThreadContextWindowIndicatorProps) {
-  const isCompactViewport = useIsCompactViewport();
-
-  const {
-    open: hoverOpen,
-    triggerHoverProps,
-    contentHoverProps,
-    handleOpenChange,
-  } = useHoverPopover({
-    closeDelayMs:
-      usage.snapshot?.categories.length || !isCompactViewport
-        ? 200
-        : CONTEXT_WINDOW_POPOVER_CLOSE_DELAY_MS,
-    hoverableContent:
-      !isCompactViewport || Boolean(usage.snapshot?.categories.length),
-  });
-
-  const open = defaultOpen || hoverOpen;
+  const [open, handleOpenChange] = useState(defaultOpen ?? false);
+  const percent = useAtomValue(contextPercentageAtom);
   const usedPercent = calculateContextWindowUsagePercent(usage);
   const toneClass = contextUsageTone(usedPercent);
 
@@ -243,37 +227,41 @@ export function ThreadContextWindowIndicator({
           type="button"
           variant="ghost"
           size="icon"
-          {...triggerHoverProps}
           className={COARSE_POINTER_PROMPT_ICON_ACTION_BUTTON_CLASS}
           aria-label={`Context window ${usedPercent}% used`}
         >
-          <svg
-            viewBox="0 0 16 16"
-            className={cn("size-4", toneClass)}
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2"
-            aria-hidden="true"
-          >
-            <circle cx="8" cy="8" r="6.5" opacity="0.2" />
-            <circle
-              cx="8"
-              cy="8"
-              r="6.5"
-              pathLength="100"
-              strokeDasharray="100"
-              strokeDashoffset={100 - usedPercent}
-              transform="rotate(-90 8 8)"
-              className="transition-[stroke-dashoffset] duration-(--motion-duration-slow) ease-(--motion-ease-smooth) motion-reduce:transition-none"
-            />
-          </svg>
+          {percent ? (
+            <span className={cn("text-xs tabular-nums", toneClass)}>
+              {usedPercent}%
+            </span>
+          ) : (
+            <svg
+              viewBox="0 0 16 16"
+              className={cn("size-4", toneClass)}
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              aria-hidden="true"
+            >
+              <circle cx="8" cy="8" r="6.5" opacity="0.2" />
+              <circle
+                cx="8"
+                cy="8"
+                r="6.5"
+                pathLength="100"
+                strokeDasharray="100"
+                strokeDashoffset={100 - usedPercent}
+                transform="rotate(-90 8 8)"
+                className="transition-[stroke-dashoffset] duration-(--motion-duration-slow) ease-(--motion-ease-smooth) motion-reduce:transition-none"
+              />
+            </svg>
+          )}
         </Button>
       </PopoverTrigger>
       <PopoverContent
         side="top"
         align="end"
         sideOffset={8}
-        {...contentHoverProps}
         mobileTitle={titleLabel}
         className="w-auto border-0 bg-transparent p-0 shadow-none max-md:p-0"
       >

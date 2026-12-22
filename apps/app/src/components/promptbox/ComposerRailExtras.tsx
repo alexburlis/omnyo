@@ -1,3 +1,4 @@
+import { ToolbarPreferences, useComposerToolbar } from "./ComposerToolbar";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Button } from "@omnyo/shared-ui/button";
 import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
@@ -46,45 +47,15 @@ function resolveRailLayoutMode({
   return "all-collapsed";
 }
 
-export function ComposerRailExtras({
+export { OverflowingComposerRailExtras as ComposerRailExtras };
+
+function OverflowingComposerRailExtras({
   pinned,
   fillsRow = false,
   children,
 }: {
   pinned?: ReactNode;
   fillsRow?: boolean;
-  children: ReactNode;
-}) {
-  const isCompactViewport = useIsCompactViewport();
-
-  if (isCompactViewport) {
-    return (
-      <div
-        data-composer-rail-extras=""
-        className="flex min-w-0 flex-1 overflow-x-auto overscroll-x-contain [scrollbar-width:none]"
-      >
-        <div className="ml-auto flex w-max shrink-0 items-center gap-1">
-          {pinned}
-          {children}
-        </div>
-      </div>
-    );
-  }
-
-  return (
-    <OverflowingComposerRailExtras pinned={pinned} fillsRow={fillsRow}>
-      {children}
-    </OverflowingComposerRailExtras>
-  );
-}
-
-function OverflowingComposerRailExtras({
-  pinned,
-  fillsRow,
-  children,
-}: {
-  pinned?: ReactNode;
-  fillsRow: boolean;
   children: ReactNode;
 }) {
   const hasPinnedProp =
@@ -98,13 +69,26 @@ function OverflowingComposerRailExtras({
   const extrasWidthRef = useRef(0);
   const [mode, setMode] = useState<RailLayoutMode>("inline");
   const [hasPinnedContent, setHasPinnedContent] = useState(false);
-  const [open, setOpen] = useState(false);
+  const toolbar = useComposerToolbar();
+  const compact = useIsCompactViewport() && toolbar?.narrow !== false;
+  const [localOpen, setLocalOpen] = useState(false);
+  const open = toolbar ? toolbar.menu.kind !== "closed" : localOpen;
+
+  const setOpen = (next: boolean) =>
+    toolbar
+      ? toolbar.setMenu({ kind: next ? "more" : "closed" })
+      : setLocalOpen(next);
+
+  const forceMenu =
+    !!toolbar && (toolbar.hidden.length > 0 || toolbar.narrow || open);
+
+  const showMenu = mode !== "inline" || forceMenu;
   const [measuredFillsRow, setMeasuredFillsRow] = useState(fillsRow);
 
   if (measuredFillsRow !== fillsRow) {
     setMeasuredFillsRow(fillsRow);
     setMode("inline");
-    setOpen(false);
+    setLocalOpen(false);
   }
 
   const measuresExtrasInHidden = mode !== "inline" && !open;
@@ -131,20 +115,25 @@ function OverflowingComposerRailExtras({
       const nextHasPinned = hasPinnedProp && pinnedWidthRef.current > 0;
       setHasPinnedContent(nextHasPinned);
 
-      const nextMode = resolveRailLayoutMode({
-        containerWidth: container.clientWidth,
-        pinnedWidth: nextHasPinned ? pinnedWidthRef.current : 0,
-        extrasWidth: extrasWidthRef.current,
-        overflowTriggerWidth:
-          overflowTriggerRef.current?.offsetWidth || OVERFLOW_TRIGGER_WIDTH_PX,
-      });
+      const nextMode = compact
+        ? "all-collapsed"
+        : resolveRailLayoutMode({
+            containerWidth: container.clientWidth,
+            pinnedWidth: nextHasPinned ? pinnedWidthRef.current : 0,
+            extrasWidth: extrasWidthRef.current,
+            overflowTriggerWidth:
+              overflowTriggerRef.current?.offsetWidth ||
+              OVERFLOW_TRIGGER_WIDTH_PX,
+          });
 
       setMode(nextMode);
 
-      if (nextMode === "inline") setOpen(false);
+      if (nextMode === "inline") setLocalOpen(false);
     };
 
     measure();
+
+    if (typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(measure);
     observer.observe(container);
 
@@ -156,7 +145,13 @@ function OverflowingComposerRailExtras({
       observer.observe(overflowTriggerRef.current);
 
     return () => observer.disconnect();
-  }, [hasPinnedProp, measuresExtrasInHidden, measuresPinnedInHidden, mode]);
+  }, [
+    compact,
+    hasPinnedProp,
+    measuresExtrasInHidden,
+    measuresPinnedInHidden,
+    mode,
+  ]);
 
   return (
     <div
@@ -180,7 +175,8 @@ function OverflowingComposerRailExtras({
         <div ref={extrasRef} className="flex w-max shrink-0 items-center gap-1">
           {children}
         </div>
-      ) : (
+      ) : null}
+      {showMenu && (
         <>
           <Popover open={open} onOpenChange={setOpen}>
             <PopoverTrigger asChild>
@@ -208,8 +204,16 @@ function OverflowingComposerRailExtras({
               aria-label="Composer controls"
               className="flex w-max max-w-[min(28rem,calc(100vw-2rem))] flex-wrap items-center gap-2 p-2"
             >
-              {mode === "all-collapsed" ? pinned : null}
-              {children}
+              {toolbar?.menu.kind !== "customize" && (
+                <>
+                  {mode === "all-collapsed" ? pinned : null}
+                  {mode !== "inline" && children}
+                  {toolbar && (
+                    <div className="contents" ref={toolbar.setTarget} />
+                  )}
+                </>
+              )}
+              {toolbar && <ToolbarPreferences toolbar={toolbar} />}
             </PopoverContent>
           </Popover>
           {measuresExtrasInHidden ? (

@@ -1,3 +1,5 @@
+import { ComposerControl } from "@/components/promptbox/ComposerToolbar";
+import { useComposerPanel } from "@/components/promptbox/ComposerPanels";
 import { getComposerEditorBridge } from "@/lib/composer-editor-registry";
 import { memo, useMemo, useState, type ReactNode } from "react";
 import type { ComposerPlusMenuItem, ComposerView } from "@omnyo/plugin-sdk";
@@ -50,9 +52,11 @@ export interface PluginComposerPlusMenuSelection {
 }
 
 export function ComposerStatusActionsSlot({
+  panelTrigger,
   view,
   includePluginContributions = true,
 }: {
+  panelTrigger?: boolean;
   view?: ComposerView;
   includePluginContributions?: boolean;
 }) {
@@ -71,9 +75,12 @@ export function ComposerStatusActionsSlot({
   const statusActions = useMemo(
     () =>
       actions.filter(
-        ({ action }) => action.experimental_placement === "status",
+        ({ action }) =>
+          action.experimental_placement === "status" &&
+          (panelTrigger === undefined ||
+            Boolean(action.experimental_panelTrigger) === panelTrigger),
       ),
-    [actions],
+    [actions, panelTrigger],
   );
 
   if (statusActions.length === 0 || scopeKey === null) return null;
@@ -123,6 +130,10 @@ export function ComposerActionsSlot({
   );
 }
 
+function actionLabel(id: string) {
+  return id.charAt(0).toUpperCase() + id.slice(1).replace(/[-_]/g, " ");
+}
+
 const PluginComposerStatusActionList = memo(
   function PluginComposerStatusActionList({
     statusActions,
@@ -131,6 +142,8 @@ const PluginComposerStatusActionList = memo(
     statusActions: readonly PluginComposerActionContribution[];
     scopeKey: string;
   }) {
+    const panel = useComposerPanel();
+
     return (
       <>
         {statusActions.map(({ key, pluginId, customizationId, action }) => (
@@ -146,7 +159,13 @@ const PluginComposerStatusActionList = memo(
               slotId={`${customizationId}/${action.id}`}
               crashFallback={<></>}
             >
-              <action.component />
+              {action.experimental_panelTrigger && panel ? (
+                <action.component experimental_panel={panel} />
+              ) : (
+                <ComposerControl name={actionLabel(action.id)}>
+                  <action.component />
+                </ComposerControl>
+              )}
             </PluginSlotMount>
           </div>
         ))}
@@ -312,7 +331,9 @@ function PluginComposerActionGroupMount({
             slotId={`${customizationId}/${action.id}`}
             crashFallback={<></>}
           >
-            <action.component />
+            <ComposerControl name={actionLabel(action.id)}>
+              <action.component />
+            </ComposerControl>
           </PluginSlotMount>
         </div>
       ))}

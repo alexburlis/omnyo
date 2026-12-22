@@ -675,13 +675,10 @@ describe("ModelReasoningPicker", () => {
     expect(onReasoningChange).not.toHaveBeenCalled();
   });
 
-  it("uses the lower-emphasis chrome token for the composer caret", () => {
+  it("keeps the composer trigger free of a redundant caret", () => {
     renderPicker({ muted: true });
     const trigger = getTrigger();
-
-    expect(
-      trigger.querySelector('[data-icon="ChevronDown"]')?.classList,
-    ).toContain("text-subtle-foreground");
+    expect(trigger.querySelector('[data-icon="ChevronDown"]')).toBeNull();
     expect(trigger.classList).toContain("font-normal");
   });
 
@@ -3307,7 +3304,7 @@ describe("ModelReasoningPicker favorites switcher", () => {
     expect(switcher()).toBeNull();
   });
 
-  it("shows speed once, as the ⚡ toggle before ⌄, and keeps it beside the fallback button", async () => {
+  it("shows speed once before both the favorites track and fallback model button", async () => {
     const fast = { id: "fast", label: "Fast" };
 
     const tiers = {
@@ -3331,16 +3328,18 @@ describe("ModelReasoningPicker favorites switcher", () => {
       "Medium*",
       "High",
       "Add to favorites",
-      "Fast mode, faster responses*",
       "All models",
     ]);
     expect(within(track).queryByRole("img", { name: "Fast mode" })).toBeNull();
 
-    fireEvent.click(
-      within(track).getByRole("button", {
-        name: "Fast mode, faster responses",
-      }),
-    );
+    const speed = screen.getByRole("button", {
+      name: "Fast mode, faster responses",
+    });
+
+    expect(
+      speed.compareDocumentPosition(track) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    fireEvent.click(speed);
     expect(onServiceTierChange).toHaveBeenCalledExactlyOnceWith("default");
     expect(
       screen.queryByRole("button", { name: "Choose chat speed" }),
@@ -3355,10 +3354,10 @@ describe("ModelReasoningPicker favorites switcher", () => {
     });
 
     expect(
-      pill.parentElement?.contains(
-        screen.getByRole("button", { name: "Fast mode, faster responses" }),
-      ),
-    ).toBe(true);
+      screen
+        .getByRole("button", { name: "Fast mode, faster responses" })
+        .compareDocumentPosition(pill) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
   });
 
   it.each([

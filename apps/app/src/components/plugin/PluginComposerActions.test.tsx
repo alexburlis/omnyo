@@ -236,6 +236,46 @@ describe("ComposerActionsSlot overflow", () => {
     ).toEqual(["Plugin action", "Omnyo action"]);
   });
 
+  it("keeps a panel trigger outside the measured status items", () => {
+    setPluginSlotRegistrations(
+      "status-plugin",
+      makePluginRegistrationSet({
+        composerCustomizations: [
+          {
+            id: "status",
+            actions: [
+              {
+                id: "changes",
+                experimental_placement: "status",
+                component: () => <span>Changed files</span>,
+              },
+              {
+                id: "servers",
+                experimental_placement: "status",
+                experimental_panelTrigger: true,
+                component: () => <span>Servers</span>,
+              },
+            ],
+          },
+        ],
+      }),
+    );
+
+    const view = render(
+      <>
+        <div data-testid="toolbar">
+          <ComposerStatusActionsSlot panelTrigger view={VIEW} />
+        </div>
+        <div data-testid="other">
+          <ComposerStatusActionsSlot panelTrigger={false} view={VIEW} />
+        </div>
+      </>,
+    );
+
+    expect(view.getByTestId("toolbar").textContent).toBe("Servers");
+    expect(view.getByTestId("other").textContent).toBe("Changed files");
+  });
+
   it("renders status actions separately when includeStatusActions is false", () => {
     registerPlugin("alpha", ["Plugin action"]);
     setPluginSlotRegistrations(

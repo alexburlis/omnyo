@@ -255,12 +255,6 @@ describe("composer suggestion", () => {
       publish(ready());
       await screen.findByText("Update the README, then push.");
 
-      if (compactViewport) {
-        fireEvent.click(
-          screen.getByRole("button", { name: "Show suggested reply" }),
-        );
-      }
-
       fireEvent.click(screen.getByRole("button", { name: "Send suggestion" }));
 
       expect(submitDraft).toHaveBeenCalledTimes(1);
@@ -286,7 +280,8 @@ describe("composer suggestion", () => {
     publish(ready(reply));
     const text = await screen.findByText(reply);
     const preview = text.closest("[data-promptbox-suggestion]");
-    expect(preview?.classList.contains("absolute")).toBe(true);
+    expect(preview?.classList.contains("absolute")).toBe(false);
+    expect(text.classList.contains("truncate")).toBe(false);
     fireEvent.pointerDown(editorElement());
     expect(text.isConnected).toBe(true);
     expect(text.closest("[data-promptbox-suggestion]")).toBe(preview);
@@ -312,10 +307,9 @@ describe("composer suggestion", () => {
     expect(editorElement().getAttribute("data-placeholder")).toBe("");
     expect(
       screen
-        .getByRole("button", { name: "Submit (Enter)" })
+        .getByRole("button", { name: "Send suggestion" })
         .hasAttribute("disabled"),
-    ).toBe(true);
-
+    ).toBe(false);
     fireEvent.keyDown(editorElement(), { key: "Tab" });
 
     await waitFor(() =>
@@ -367,14 +361,14 @@ describe("composer suggestion", () => {
     );
   });
 
-  it("does not send the suggestion with Enter in an empty editor", async () => {
+  it("sends the visible suggestion with Enter in an empty editor", async () => {
     const { submitDraft, onSubmit } = renderComposer();
     publish(ready());
     await screen.findByText("Update the README, then push.");
 
     fireEvent.keyDown(editorElement(), { key: "Enter" });
 
-    expect(submitDraft).not.toHaveBeenCalled();
+    expect(submitDraft).toHaveBeenCalledTimes(1);
     expect(onSubmit).not.toHaveBeenCalled();
   });
 
@@ -648,28 +642,19 @@ describe("composer suggestion card on compact viewports", () => {
   const LONG =
     "Looks good.\n\nBefore pushing:\n- check the iPad layout\n- run the composer tests again";
 
-  it("previews the phone suggestion above the editor and reveals the full card on request", async () => {
-    renderComposer("", { compactViewport: true });
+  it("wraps the full phone suggestion in the editor and sends all lines", async () => {
+    const { submitDraft } = renderComposer("", { compactViewport: true });
     publish(ready(LONG));
-
-    await waitFor(() => card());
-    expect(card().textContent).toContain(LONG);
-    expect(card().closest("[data-promptbox]")).toBeNull();
+    const send = await screen.findByRole("button", { name: "Send suggestion" });
     expect(
-      screen.queryByRole("button", { name: "Send suggestion" }),
+      document.querySelector("[data-composer-suggestion-card]"),
     ).toBeNull();
-    fireEvent.click(
-      screen.getByRole("button", { name: "Show suggested reply" }),
-    );
     expect(
-      card().querySelector("[data-composer-suggestion-text]")?.textContent,
+      document.querySelector("[data-composer-suggestion] p")?.textContent,
     ).toBe(LONG);
-    expect(document.querySelector("[data-promptbox-suggestion]")).toBeNull();
-    expect(editorElement().getAttribute("data-placeholder")).toBe("Reply");
-    expect(
-      card().compareDocumentPosition(editorElement()) &
-        Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
+    expect(editorElement().getAttribute("data-placeholder")).toBe("");
+    fireEvent.click(send);
+    expect(submitDraft.mock.calls[0]?.[0]).toMatchObject({ text: LONG });
   });
 
   it("sends the revealed suggestion after the editor was pressed", async () => {
@@ -678,16 +663,13 @@ describe("composer suggestion card on compact viewports", () => {
     });
 
     publish(ready());
-    await waitFor(() => card());
-    fireEvent.click(
-      screen.getByRole("button", { name: "Show suggested reply" }),
-    );
+    await screen.findByText("Update the README, then push.");
 
     fireEvent.pointerDown(editorElement());
     act(() => editorElement().focus());
 
     const send = screen.getByRole("button", { name: "Send suggestion" });
-    expect(card().contains(send)).toBe(true);
+    expect(send.closest("[data-promptbox]")).toBeTruthy();
     expect(send.hasAttribute("disabled")).toBe(false);
     fireEvent.click(send);
 
@@ -702,12 +684,9 @@ describe("composer suggestion card on compact viewports", () => {
     const { submitDraft } = renderComposer("", { compactViewport: true });
     const suggestion = ready();
     publish(suggestion);
-    await waitFor(() => card());
-    fireEvent.click(
-      screen.getByRole("button", { name: "Show suggested reply" }),
-    );
+    await screen.findByText("Update the README, then push.");
 
-    fireEvent.click(screen.getByRole("button", { name: "Edit suggestion" }));
+    fireEvent.click(screen.getByRole("button", { name: "Insert suggestion" }));
 
     await waitFor(() =>
       expect(editorElement().textContent).toBe("Update the README, then push."),
@@ -720,15 +699,12 @@ describe("composer suggestion card on compact viewports", () => {
     expect(suggestion.onDismiss).not.toHaveBeenCalled();
   });
 
-  it("dismisses and regenerates from the card header", async () => {
+  it("dismisses and regenerates from the ghost text", async () => {
     renderComposer("", { compactViewport: true });
     const onRegenerate = vi.fn();
     const suggestion = { ...ready(), onRegenerate };
     publish(suggestion);
-    await waitFor(() => card());
-    fireEvent.click(
-      screen.getByRole("button", { name: "Show suggested reply" }),
-    );
+    await screen.findByText("Update the README, then push.");
 
     fireEvent.click(
       screen.getByRole("button", { name: "Suggest another reply" }),
@@ -746,10 +722,7 @@ describe("composer suggestion card on compact viewports", () => {
     });
 
     publish(ready());
-    await waitFor(() => card());
-    fireEvent.click(
-      screen.getByRole("button", { name: "Show suggested reply" }),
-    );
+    await screen.findByText("Update the README, then push.");
 
     const send = screen.getByRole("button", { name: "Send suggestion" });
     expect(send.hasAttribute("disabled")).toBe(true);
@@ -763,7 +736,7 @@ describe("composer suggestion card on compact viewports", () => {
     expect(submitDraft).not.toHaveBeenCalled();
   });
 
-  it("leaves the composer row to voice: one mic as the primary action and no suggestion send", async () => {
+  it("keeps voice alongside the primary suggestion send action", async () => {
     const restoreMatchMedia = stubMatchMedia((query) =>
       query.includes("pointer: coarse"),
     );
@@ -771,10 +744,7 @@ describe("composer suggestion card on compact viewports", () => {
     try {
       renderComposer("", { compactViewport: true });
       publish(ready());
-      await waitFor(() => card());
-      fireEvent.click(
-        screen.getByRole("button", { name: "Show suggested reply" }),
-      );
+      await screen.findByText("Update the README, then push.");
 
       const row = document.querySelector("[data-promptbox-action-row]");
       expect(row).not.toBeNull();
@@ -784,14 +754,12 @@ describe("composer suggestion card on compact viewports", () => {
       );
 
       expect(mics).toHaveLength(1);
-      expect(mics[0]?.hasAttribute("data-promptbox-submit-action")).toBe(true);
+      expect(mics[0]?.hasAttribute("data-promptbox-submit-action")).toBe(false);
       expect(
         screen.getAllByRole("button", { name: "Send suggestion" }),
       ).toHaveLength(1);
       expect(
-        card().contains(
-          screen.getByRole("button", { name: "Send suggestion" }),
-        ),
+        row?.contains(screen.getByRole("button", { name: "Send suggestion" })),
       ).toBe(true);
     } finally {
       restoreMatchMedia();

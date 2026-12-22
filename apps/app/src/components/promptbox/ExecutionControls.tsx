@@ -33,20 +33,18 @@ import type {
 const EMPTY_SERVICE_TIER_OPTIONS: readonly ProviderOptionDescriptor[] = [];
 
 /**
- * Below 26rem of prompt shell in a desktop split pane the model trigger drops
- * to its provider icon: the model label (short or single), reasoning chip and
- * chevron go, so the composer toolbar keeps attach, model, voice and send on
+ * Below 18rem of prompt shell in a desktop split pane the model trigger drops
+ * to its provider icon. The label and reasoning chip disappear, so the composer toolbar keeps attach, model, voice and send on
  * one calm row. Phones (compact viewport) never collapse: a single full-width
  * pane there keeps its labels. The picker marks the trigger collapsible only
  * when it has a provider icon, so it never collapses to an empty button. The
  * trigger's accessible name and tooltip still carry the full selection.
  */
 const NARROW_MODEL_TRIGGER_CLASS_NAME = [
-  "@max-[26rem]/promptbox-shell:[&[data-model-trigger-collapsible]_[data-promptbox-compact-label]]:hidden",
-  "@max-[26rem]/promptbox-shell:[&[data-model-trigger-collapsible]_[data-model-trigger-single-label]]:hidden",
-  "@max-[26rem]/promptbox-shell:[&[data-model-trigger-collapsible]_[data-promptbox-compact-chip]]:hidden",
-  "@max-[26rem]/promptbox-shell:[&[data-model-trigger-collapsible]_[data-model-picker-reasoning-same]]:hidden",
-  "@max-[26rem]/promptbox-shell:[&[data-model-trigger-collapsible]_[data-model-picker-chevron]]:hidden",
+  "@max-[18rem]/promptbox-shell:[&[data-model-trigger-collapsible]_[data-promptbox-compact-label]]:hidden",
+  "@max-[18rem]/promptbox-shell:[&[data-model-trigger-collapsible]_[data-model-trigger-single-label]]:hidden",
+  "@max-[18rem]/promptbox-shell:[&[data-model-trigger-collapsible]_[data-promptbox-compact-chip]]:hidden",
+  "@max-[18rem]/promptbox-shell:[&[data-model-trigger-collapsible]_[data-model-picker-reasoning-same]]:hidden",
 ].join(" ");
 
 interface ExecutionProviderConfig {
