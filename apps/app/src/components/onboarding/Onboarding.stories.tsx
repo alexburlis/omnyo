@@ -359,7 +359,7 @@ const PLUGINS: readonly OnboardingInstalledPlugin[] = [
     id: "pursue",
     name: "Pursue",
     description:
-      "Pursue a goal until an independent judge says it is met, and run durable interval loops \u2014 for any provider.",
+      "Use native Codex and Claude Code goals, execute saved plans and run durable interval loops.",
     icon: "Explore",
     enabled: true,
   },

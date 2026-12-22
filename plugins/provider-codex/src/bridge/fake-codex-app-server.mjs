@@ -1386,6 +1386,35 @@ async function handleRequest(message) {
       });
 
       return;
+    case "thread/goal/get":
+      respond(id, { goal: script?.goal ?? null });
+
+      return;
+    case "thread/goal/set": {
+      if (script?.goalSetError) {
+        respondError(id, -32601, script.goalSetError);
+
+        return;
+      }
+
+      const goal = {
+        objective: "Previous objective",
+        tokenBudget: null,
+        tokensUsed: 0,
+        timeUsedSeconds: 0,
+        ...params,
+      };
+
+      notify("thread/goal/updated", {
+        threadId: params.threadId,
+        turnId: null,
+        goal,
+      });
+      respond(id, { goal });
+
+      return;
+    }
+
     case "thread/goal/clear":
       if (script?.goalClearError) {
         respondError(id, -32600, script.goalClearError);

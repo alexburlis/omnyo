@@ -16,7 +16,7 @@ a time.
 
 | Situation                                                     | Use                                                     | On wake                              |
 | ------------------------------------------------------------- | ------------------------------------------------------- | ------------------------------------ |
-| Own producer (sub-chat, workflow, Resources job, pursue goal) | Nothing; its completion route wakes the chat            | Agent                                |
+| Own producer (sub-chat, workflow, Resources job, saved plan) | Nothing; its completion route wakes the chat            | Agent                                |
 | Another Omnyo chat will deliver                               | `--chat <id>`, delivered through the server             | Agent, with the result               |
 | Omnyo can observe the event                                   | `--event <key>` with a registered key                   | Agent                                |
 | The agent can check it itself                                 | `--check "<what>" --at <when>`                          | Agent: one evaluation turn at a time |

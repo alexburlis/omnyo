@@ -38,6 +38,8 @@ import {
 import { z } from "zod";
 import { listPooledModelCatalog } from "./pool-model-list.js";
 import {
+  CODEX_GOAL_EXTENSION_KIND,
+  codexGoalSchema,
   CODEX_MACOS_PERMISSION_EXTENSION_KIND,
   summarizeCodexMacOsPermissions,
 } from "../extension-kinds.js";
@@ -3086,6 +3088,68 @@ async function resolveCodexSkillInput(
   );
 }
 
+function goalCommand(input: readonly PromptInput[]): string | null {
+  const item = input[0];
+
+  if (input.length !== 1 || item?.type !== "text" || item.mentions.length !== 0)
+    return null;
+  const text = item.text.trim();
+
+  return /^\/goal(?:\s|$)/u.test(text) ? text.slice(5).trim() : null;
+}
+
+async function dispatchGoalCommand(
+  session: CodexBridgeSession,
+  connection: CodexAppServerConnection,
+  threadId: string,
+  command: string,
+): Promise<void> {
+  const options = { timeoutMs: CHILD_REQUEST_TIMEOUT_MS };
+
+  if (command === "") {
+    const { goal } = await connection.request({
+      ...options,
+      method: "thread/goal/get",
+      params: { threadId },
+      resultSchema: z.object({ goal: codexGoalSchema.nullable() }),
+    });
+
+    sendThreadDeltas(session, [
+      {
+        kind: "extension.state",
+        extensionKind: CODEX_GOAL_EXTENSION_KIND,
+        payload: goal,
+      },
+    ]);
+
+    return;
+  }
+
+  if (command === "clear") {
+    await connection.request({
+      ...options,
+      method: "thread/goal/clear",
+      params: { threadId },
+      resultSchema: z.object({ cleared: z.boolean() }),
+    });
+
+    return;
+  }
+
+  await connection.request({
+    ...options,
+    method: "thread/goal/set",
+    params: {
+      threadId,
+      status: command === "pause" ? "paused" : "active",
+      ...(command === "pause" || command === "resume"
+        ? {}
+        : { objective: command }),
+    },
+    resultSchema: z.object({ goal: codexGoalSchema }),
+  });
+}
+
 async function handleTurnStart(
   id: string | number,
   params: TurnStartParamsShape,
@@ -3158,37 +3222,62 @@ async function handleTurnStart(
           sandboxControl: session.sandboxControl,
         });
 
-        const cyberAccessProgram = await resolveTurnCyberAccessProgram(
-          session,
-          connection,
-          codexThreadId,
-          decoded,
-        );
+        const command = goalCommand(input);
 
-        const previousPermissions = session.turnPermissionSettings;
-        session.turnPermissionSettings = permissionSettings;
-        result = await connection
-          .request({
-            method: "turn/start",
-            params: {
-              threadId: codexThreadId,
-              input: await resolveCodexSkillInput(session, input),
-              ...permissionSettings,
-              model: decoded.sessionOptions.model ?? undefined,
-              serviceTier: toCodexServiceTier(
-                decoded.sessionOptions.serviceTier,
-              ),
-              ...(cyberAccessProgram === null ? {} : { cyberAccessProgram }),
-            },
-            resultSchema: ignoredChildResultSchema,
-          })
-          .catch((error: unknown) => {
-            if (session.turnPermissionSettings === permissionSettings) {
-              session.turnPermissionSettings = previousPermissions;
-            }
+        if (command !== null) {
+          if (
+            command !== "" &&
+            command !== "pause" &&
+            command !== "clear" &&
+            !isDeepStrictEqual(
+              session.turnPermissionSettings,
+              permissionSettings,
+            )
+          ) {
+            throw new Error(
+              "Send a regular message to apply the new permissions before activating a Codex goal.",
+            );
+          }
 
-            throw error;
-          });
+          await dispatchGoalCommand(
+            session,
+            connection,
+            codexThreadId,
+            command,
+          );
+        } else {
+          const cyberAccessProgram = await resolveTurnCyberAccessProgram(
+            session,
+            connection,
+            codexThreadId,
+            decoded,
+          );
+
+          const previousPermissions = session.turnPermissionSettings;
+          session.turnPermissionSettings = permissionSettings;
+          result = await connection
+            .request({
+              method: "turn/start",
+              params: {
+                threadId: codexThreadId,
+                input: await resolveCodexSkillInput(session, input),
+                ...permissionSettings,
+                model: decoded.sessionOptions.model ?? undefined,
+                serviceTier: toCodexServiceTier(
+                  decoded.sessionOptions.serviceTier,
+                ),
+                ...(cyberAccessProgram === null ? {} : { cyberAccessProgram }),
+              },
+              resultSchema: ignoredChildResultSchema,
+            })
+            .catch((error: unknown) => {
+              if (session.turnPermissionSettings === permissionSettings) {
+                session.turnPermissionSettings = previousPermissions;
+              }
+
+              throw error;
+            });
+        }
       } finally {
         releaseSubAgentUnloads();
       }
@@ -3287,15 +3376,33 @@ async function handleTurnSteer(
       return;
     }
 
-    await session.connection.request({
-      method: "turn/steer",
-      params: {
-        threadId: session.codexThreadId,
-        expectedTurnId: params.expectedTurnId,
-        input: await resolveCodexSkillInput(session, params.input),
-      },
-      resultSchema: ignoredChildResultSchema,
-    });
+    const command = goalCommand(params.input);
+
+    if (command !== null) {
+      if (!session.openCodexTurnIds.has(params.expectedTurnId)) {
+        rejectStaleSteer(id, "The turn to steer is no longer active");
+
+        return;
+      }
+
+      await dispatchGoalCommand(
+        session,
+        session.connection,
+        session.codexThreadId,
+        command,
+      );
+    } else {
+      await session.connection.request({
+        method: "turn/steer",
+        params: {
+          threadId: session.codexThreadId,
+          expectedTurnId: params.expectedTurnId,
+          input: await resolveCodexSkillInput(session, params.input),
+        },
+        resultSchema: ignoredChildResultSchema,
+      });
+    }
+
     sendThreadDeltas(session, [
       {
         kind: "input.accepted",

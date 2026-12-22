@@ -10,7 +10,7 @@ export const meta: FeatureMeta = {
   visual: "waits",
   seoTitle: "Goals and Waits: Agents That Follow Through | Omnyo",
   seoDescription:
-    "Give an Omnyo chat a goal that a separate judge checks after every turn, or let it wait for another chat, a date, a URL or a file and wake on its own.",
+    "Set a native Codex or Claude Code goal in Omnyo and follow its progress in chat. You can also wait for another chat, a date, a URL or a file.",
   keyword: null,
   tile: "regular",
 };

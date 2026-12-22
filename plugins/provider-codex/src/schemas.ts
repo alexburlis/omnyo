@@ -7,7 +7,10 @@ import {
   jsonRpcEnvelopeSchema,
 } from "@omnyo/plugin-sdk/provider-bridge";
 import { z } from "zod";
-import { codexAsyncQuestionSchema } from "./extension-kinds.js";
+import {
+  codexAsyncQuestionSchema,
+  codexGoalSchema,
+} from "./extension-kinds.js";
 import type { CodexErrorInfo as GeneratedCodexErrorInfo } from "./generated/codex-app-server/schema/v2/CodexErrorInfo.js";
 
 const codexTurnStatusSchema = z.enum([
@@ -35,22 +38,7 @@ const codexPlanStepStatusSchema = z.enum([
   "failed",
 ]);
 
-const codexThreadGoalStatusSchema = z.enum([
-  "active",
-  "paused",
-  "budgetLimited",
-  "complete",
-]);
-
-const codexThreadGoalSchema = z
-  .object({
-    objective: z.string(),
-    status: codexThreadGoalStatusSchema,
-    tokenBudget: z.number().nullable(),
-    tokensUsed: z.number(),
-    timeUsedSeconds: z.number(),
-  })
-  .passthrough();
+const codexThreadGoalSchema = codexGoalSchema.passthrough();
 
 type ZodObjectSchema = z.ZodObject<z.ZodRawShape>;
 
