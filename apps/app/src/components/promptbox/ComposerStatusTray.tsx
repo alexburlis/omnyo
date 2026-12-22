@@ -198,7 +198,7 @@ export function ComposerStatusTrayToggle({
         onMouseDown={(event) => event.preventDefault()}
         onClick={onToggle}
         className={cn(
-          "flex h-7 min-w-0 cursor-pointer items-center gap-1.5 rounded-md px-2 text-xs text-muted-foreground hover:bg-state-hover hover:text-foreground aria-expanded:bg-state-active aria-expanded:text-foreground",
+          "flex h-7 min-w-0 cursor-pointer items-center gap-1.5 rounded-full px-2.5 text-xs text-muted-foreground hover:bg-state-hover hover:text-foreground aria-expanded:bg-state-active aria-expanded:text-foreground",
           CONTROL_PRESS_TRANSITION,
           CONTROL_PRESS_FEEDBACK,
         )}

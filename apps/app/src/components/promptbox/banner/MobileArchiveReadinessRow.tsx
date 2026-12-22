@@ -143,7 +143,8 @@ export function MobileArchiveReadinessRow({
     <div
       role="group"
       aria-label="Ready to archive"
-      className="flex min-w-0 flex-col gap-2.5 rounded-2xl border border-border bg-surface-raised-solid p-3 shadow-lift"
+      data-mobile-archive-readiness=""
+      className="flex min-w-0 flex-col gap-2.5 px-3.5 py-3"
     >
       <div className="flex min-w-0 items-center gap-2 px-0.5">
         <Icon
@@ -160,7 +161,7 @@ export function MobileArchiveReadinessRow({
           type="button"
           variant="soft"
           size="default"
-          className="h-11 pointer-coarse:h-11 w-full gap-1.5 rounded-xl px-3 text-sm font-medium"
+          className="h-11 pointer-coarse:h-11 w-full gap-1.5 rounded-2xl px-3 text-sm font-medium"
           disabled={busy}
           onClick={onNotReady}
         >
@@ -171,7 +172,7 @@ export function MobileArchiveReadinessRow({
           type="button"
           variant="default"
           size="default"
-          className="h-11 pointer-coarse:h-11 w-full gap-1.5 rounded-xl px-3 text-sm font-medium"
+          className="h-11 pointer-coarse:h-11 w-full gap-1.5 rounded-2xl px-3 text-sm font-medium"
           disabled={busy}
           onClick={onArchive}
         >

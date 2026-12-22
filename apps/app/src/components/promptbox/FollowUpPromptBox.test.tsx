@@ -1465,6 +1465,21 @@ describe("FollowUpPromptBox", () => {
     );
 
     expect(
+      container
+        .querySelector("[data-promptbox-shell]")
+        ?.getAttribute("data-has-dock-surface"),
+    ).toBe("true");
+    expect(
+      container
+        .querySelector("[data-promptbox-shell]")
+        ?.getAttribute("data-has-prompt"),
+    ).toBe("false");
+    expect(
+      container
+        .querySelector("[data-follow-up-composer-anchor]")
+        ?.hasAttribute("data-composer-mobile-action"),
+    ).toBe(true);
+    expect(
       screen.queryByRole("button", { name: /Execution machine/ }),
     ).toBeNull();
     expect(screen.queryByTestId("glance-inline-bar")).toBeNull();
