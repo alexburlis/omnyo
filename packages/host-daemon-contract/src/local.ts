@@ -1,3 +1,4 @@
+import { hostPlatformSchema } from "@omnyo/domain";
 import type { Hono } from "hono";
 import { hc } from "hono/client";
 import { z } from "zod";
@@ -157,15 +158,7 @@ export const pathsExistResponseSchema = z.object({
 
 export type PathsExistResponse = z.infer<typeof pathsExistResponseSchema>;
 
-export const hostPlatformSchema = z.enum([
-  "darwin",
-  "linux",
-  "wsl",
-  "win32",
-  "unknown",
-]);
-
-export type HostPlatform = z.infer<typeof hostPlatformSchema>;
+export { hostPlatformSchema, type HostPlatform } from "@omnyo/domain";
 
 export const statusResponseSchema = z.object({
   hostId: z.string().min(1),
