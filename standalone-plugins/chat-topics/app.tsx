@@ -19,6 +19,7 @@ import {
 } from "@omnyo/plugin-sdk/app";
 import type { PluginSidebarThread, PluginThreadListProps } from "@omnyo/plugin-sdk/app";
 import { DecisionInbox } from "./components/decision-inbox.tsx";
+import { InboxSidebar } from "./components/inbox-sidebar.tsx";
 import { ProjectItems } from "./components/project-items.tsx";
 import {
   coworkerClaims,
@@ -1777,6 +1778,7 @@ export default definePluginApp((app) => {
     icon: "Mail",
     path: "inbox",
     component: DecisionInbox,
+    experimental_sidebar: InboxSidebar,
   });
   app.slots.experimental_threadList({
     id: "topics",

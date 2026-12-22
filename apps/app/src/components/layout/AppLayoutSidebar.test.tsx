@@ -505,4 +505,62 @@ describe("AppLayoutSidebar", () => {
 
     expect(remountedScrollable?.scrollTop).toBe(185);
   });
+
+  it("mounts the chat-topics inbox sidebar under the inbox space key and header app", () => {
+    const inboxPanel: PluginNavPanelSlot = {
+      pluginId: "chat-topics",
+      id: "inbox",
+      title: "Inbox",
+      icon: "Mail",
+      path: "inbox",
+      component: () => null,
+      generation: 1,
+      experimental_sidebar: () => (
+        <div data-testid="inbox-sidebar-content">Inbox queue</div>
+      ),
+    };
+
+    function InboxSidebarHarness() {
+      const [active, setActive] = useState<"inbox" | "app">("inbox");
+
+      return (
+        <MemoryRouter>
+          <CompactViewportOverrideProvider isCompactViewport={false}>
+            <SidebarProvider>
+              <button type="button" onClick={() => setActive("app")}>
+                Show chats
+              </button>
+              <AppLayoutSidebar
+                mode="app"
+                pluginSidebar={
+                  active === "inbox" ? { panel: inboxPanel, subPath: "" } : null
+                }
+                onResizeMouseDown={() => {}}
+                isResizing={false}
+                settingsToggleRoutePath="/settings"
+              />
+            </SidebarProvider>
+          </CompactViewportOverrideProvider>
+        </MemoryRouter>
+      );
+    }
+
+    render(<InboxSidebarHarness />);
+
+    expect(getAppSidebarBody().hidden).toBe(true);
+
+    const cached = document.querySelector<HTMLElement>(
+      '[data-cached-list-key="inbox:inbox"]',
+    );
+
+    expect(cached).not.toBeNull();
+    expect(
+      cached?.querySelector<HTMLElement>('[data-testid="sidebar-list-header"]')
+        ?.dataset.app,
+    ).toBe("inbox");
+    expect(screen.getByTestId("inbox-sidebar-content")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Show chats" }));
+    expect(getAppSidebarBody().hidden).toBe(false);
+  });
 });
