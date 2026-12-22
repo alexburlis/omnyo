@@ -72,7 +72,6 @@ apps/app/src/components/plugin/management/PluginRowSignal.tsx#PluginRowSignalVie
 apps/app/src/components/plugin/management/UpdatePluginDialog.tsx#UpdatePluginDialog DialogContent
 apps/app/src/components/project/ProjectActionsMenu.tsx#ProjectActionsMenu DropdownMenuContent
 apps/app/src/components/promptbox/AttachmentPreview.tsx#AttachmentPreview ContextMenuContent
-apps/app/src/components/promptbox/AttachmentPreview.tsx#AttachmentPreview ContextMenuContent #2
 apps/app/src/components/promptbox/CompactBeforeSendChip.tsx#CompactBeforeSendChip TooltipContent
 apps/app/src/components/promptbox/ComposerPopupHost.tsx#ComposerPopupHost ResponsiveDrawerShell
 apps/app/src/components/promptbox/ComposerRailExtras.tsx#OverflowingComposerRailExtras PopoverContent

@@ -2,12 +2,14 @@ import {
   useEffect,
   useRef,
   useState,
+  type DragEvent,
   type FocusEvent,
   type KeyboardEvent,
   type MouseEvent,
   type PointerEvent,
 } from "react";
-import { NodeViewWrapper } from "@tiptap/react";
+import { NodeViewWrapper, type NodeViewProps } from "@tiptap/react";
+import { AttachmentImageMenu } from "../AttachmentImageMenu";
 import { Icon } from "@omnyo/shared-ui/icon";
 import {
   HoverCard,
@@ -19,7 +21,11 @@ import { PROMPT_MENTION_PILL_CLASS } from "@/components/promptbox/mentions/promp
 import { promptMentionClipboardDataAttributes } from "@/components/promptbox/mentions/prompt-mention-clipboard";
 import { promptImageAnchorText } from "@omnyo/client-core";
 import { usePromptImageAnchors } from "../attachment-anchor-focus";
-import type { PromptImageAnchorRef } from "./prompt-image-anchor";
+import {
+  beginImageMove,
+  endImageMove,
+  type PromptImageAnchorRef,
+} from "./prompt-image-anchor";
 
 const UNCLEAR_LABEL = "Image link unclear. Remove it and add the image again.";
 
@@ -112,14 +118,17 @@ function useAnchorPreview() {
 export function PromptImageAnchorPill({
   anchor,
   isSelected,
-}: {
+  view,
+  getPos,
+}: Partial<Pick<NodeViewProps, "view" | "getPos">> & {
   anchor: PromptImageAnchorRef;
   isSelected: boolean;
 }) {
   const anchors = usePromptImageAnchors();
   const preview = useAnchorPreview();
-  const chipRef = useRef<HTMLElement | null>(null);
+  const chipRef = useRef<HTMLSpanElement | null>(null);
   const previewRef = useRef<HTMLDivElement | null>(null);
+  const restoreEditorFocus = useRef(false);
   const state = anchors?.resolve(anchor) ?? { status: "missing" as const };
   const boundKey = state.status === "bound" ? state.key : null;
   const setActiveKey = anchors?.setActiveKey;
@@ -160,11 +169,30 @@ export function PromptImageAnchorPill({
               return;
             }
 
+            if (event.detail && restoreEditorFocus.current) view?.focus();
             preview.toggle();
           },
           onMouseDown: (event: MouseEvent<HTMLElement>) => {
-            if (event.button === 0) event.preventDefault();
+            if (event.button === 0)
+              restoreEditorFocus.current = view?.hasFocus() ?? false;
           },
+          draggable: Boolean(view && getPos),
+          onDragStart: (event: DragEvent<HTMLElement>) => {
+            if (!view?.editable || !getPos) {
+              event.preventDefault();
+
+              return;
+            }
+
+            event.stopPropagation();
+            preview.hide();
+            setActiveKey?.(null);
+            beginImageMove(view, getPos, event.dataTransfer);
+          },
+          onDragEnd: () => {
+            if (view) endImageMove(view);
+          },
+          onContextMenu: preview.hide,
           onKeyDown: (event: KeyboardEvent<HTMLElement>) => {
             if (event.key !== "Enter" && event.key !== " ") return;
             event.preventDefault();
@@ -188,15 +216,17 @@ export function PromptImageAnchorPill({
       : { role: "img" };
 
   const chip = (
-    <NodeViewWrapper
-      as="span"
+    <span
       className={cn(
         PROMPT_MENTION_PILL_CLASS,
         "selection:bg-transparent [&_*]:selection:bg-transparent",
         isSelected && "prompt-mention-pill--selected",
         isActive && "ring-2 ring-ring",
         state.status === "bound" &&
-          "cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+          "cursor-grab select-none active:cursor-grabbing focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+        state.status === "bound" &&
+          anchors?.onRemove &&
+          "pr-5 max-md:pointer-coarse:pr-7",
         isUnclear &&
           "border-attention/50 bg-surface-attention text-warning-text",
       )}
@@ -237,20 +267,70 @@ export function PromptImageAnchorPill({
         />
       )}
       <span className="truncate">{anchor.label}</span>
+    </span>
+  );
+
+  const wrapper = (remove?: () => void) => (
+    <NodeViewWrapper
+      as="span"
+      className="relative mx-1 inline-flex max-w-full items-center"
+    >
+      {state.status === "bound" ? (
+        <HoverCardTrigger asChild>{chip}</HoverCardTrigger>
+      ) : (
+        chip
+      )}
+      {remove ? (
+        <button
+          type="button"
+          aria-label={`Remove ${anchor.label}`}
+          className="absolute right-0.5 inline-flex size-4 max-md:pointer-coarse:right-0 max-md:pointer-coarse:size-7 items-center justify-center rounded-full text-muted-foreground hover:bg-state-hover hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring"
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={(event) => {
+            event.stopPropagation();
+            preview.hide();
+            remove();
+          }}
+        >
+          <Icon name="X" className="size-3" />
+        </button>
+      ) : null}
     </NodeViewWrapper>
   );
 
-  if (state.status !== "bound") return chip;
+  if (state.status !== "bound") return wrapper();
+
+  const image = (
+    <img
+      src={state.previewSrc}
+      alt={state.attachment.name}
+      className="block max-h-[min(24rem,calc(var(--radix-hover-card-content-available-height)_-_0.5rem))] max-w-[min(32rem,calc(var(--radix-hover-card-content-available-width)_-_0.5rem))] rounded-lg object-contain"
+    />
+  );
+
+  const viewImage = anchors?.onView;
 
   return (
     <HoverCard open={preview.open}>
-      <HoverCardTrigger asChild>{chip}</HoverCardTrigger>
+      {viewImage ? (
+        <AttachmentImageMenu
+          inline
+          attachment={state.attachment}
+          imageSrc={state.previewSrc}
+          onView={() => viewImage(state.attachment)}
+          onRemove={anchors?.onRemove}
+        >
+          {wrapper}
+        </AttachmentImageMenu>
+      ) : (
+        wrapper()
+      )}
       <HoverCardContent
         ref={previewRef}
         data-omnyo-native-occlusion={preview.passive ? "passive" : undefined}
         inert={!preview.open}
         side="top"
-        className="w-auto max-w-[min(16rem,var(--radix-hover-card-content-available-width))] p-1.5"
+        className="w-auto overflow-hidden p-1"
         onPointerEnter={preview.enterPreview}
         onPointerLeave={preview.leave}
         onEscapeKeyDown={(event) => {
@@ -272,14 +352,21 @@ export function PromptImageAnchorPill({
           preview.hide();
         }}
       >
-        <img
-          src={state.previewSrc}
-          alt={state.attachment.name}
-          className="max-h-40 max-w-full rounded-sm object-contain"
-        />
-        <p className="mt-1 truncate px-0.5 text-xs text-muted-foreground">
-          {anchor.label} · {state.attachment.name}
-        </p>
+        {viewImage ? (
+          <button
+            type="button"
+            aria-label="View image"
+            className="block cursor-zoom-in"
+            onClick={() => {
+              preview.hide();
+              viewImage(state.attachment);
+            }}
+          >
+            {image}
+          </button>
+        ) : (
+          image
+        )}
       </HoverCardContent>
     </HoverCard>
   );
