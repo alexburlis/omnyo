@@ -246,6 +246,42 @@ describe("per-account weekly bars", () => {
     ]);
   });
 
+  it("links duplicate subscriptions without collapsing their detail rows", () => {
+    const bars = barsOf([
+      account({ id: "mac:a", kind: "native-claude", email: "Me@example.com" }),
+      account({
+        id: "worker:b",
+        priority: 2,
+        kind: "native-claude",
+        email: "me@example.com",
+      }),
+      account({
+        id: "worker:c",
+        priority: 3,
+        kind: "native-claude",
+        email: null,
+      }),
+    ]);
+
+    expect(bars.map((bar) => bar.sharedQuotaId)).toEqual([
+      undefined,
+      "mac:a",
+      undefined,
+    ]);
+
+    const codex = barsOf([
+      account({ id: "a", provider: "codex", codexAccountId: "one" }),
+      account({ id: "b", provider: "codex", codexAccountId: "two" }),
+      account({ id: "c", provider: "codex", codexAccountId: "one" }),
+    ]);
+
+    expect(codex.map((bar) => bar.sharedQuotaId)).toEqual([
+      undefined,
+      undefined,
+      "a",
+    ]);
+  });
+
   it("carries the window length so the bar can place a time marker", () => {
     const [bar] = barsOf([
       account({ sevenDayUtilization: 0.5, sevenDayResetAt: NOW + 3_600_000 }),
