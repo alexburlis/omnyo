@@ -329,10 +329,20 @@ export class SdkSession {
     void this.consumeStream();
   }
 
-  pushInput(
+  async pushInput(
     text: string,
     promptId?: NonNullable<SDKUserMessage["uuid"]>,
   ): Promise<void> {
+    if (/^\/goal(?:\s|$)/u.test(text.trimStart())) {
+      const commands = await this.query?.supportedCommands();
+
+      if (!commands?.some((command) => command.name === "goal")) {
+        throw new Error(
+          "This Claude Code session does not support native /goal.",
+        );
+      }
+    }
+
     const message: SDKUserMessage = {
       type: "user",
       message: { role: "user", content: text },

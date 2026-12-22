@@ -1,5 +1,6 @@
 import {
   LEGACY_CODEX_GOAL_EXTENSION_KIND,
+  CLAUDE_GOAL_EXTENSION_KIND,
   parseStoredThreadEvent,
   threadScope,
 } from "@omnyo/domain";
@@ -82,6 +83,50 @@ function legacyGoalRow(
 }
 
 describe("extractThreadTimelineGoal", () => {
+  it.each(["blocked", "usageLimited"])("retains a Codex %s goal", (status) => {
+    const row = goalUpdatedEvent({ seq: 1, objective: "Fix lint" });
+
+    if (row.event.type !== "thread/extensionState/updated")
+      throw new Error("Missing state");
+    row.event.payload = {
+      objective: "Fix lint",
+      status,
+      tokenBudget: null,
+      tokensUsed: 12,
+      timeUsedSeconds: 3,
+    };
+    expect(extractThreadTimelineGoal([row])?.status).toBe(status);
+  });
+
+  it("shows Claude native state and drops it on clear", () => {
+    const row = goalClearedEvent(1);
+    const clear = goalClearedEvent(2);
+
+    if (
+      row.event.type !== "thread/extensionState/updated" ||
+      clear.event.type !== "thread/extensionState/updated"
+    )
+      throw new Error("Missing state");
+    row.event.kind = CLAUDE_GOAL_EXTENSION_KIND;
+    clear.event.kind = CLAUDE_GOAL_EXTENSION_KIND;
+
+    const goal = {
+      provider: "claude-code",
+      objective: "Fix lint",
+      status: "active",
+      iterations: 2,
+      lastReason: "One warning",
+    };
+
+    row.event.payload = goal;
+    expect(extractThreadTimelineGoal([row])).toEqual({
+      ...goal,
+      sourceSeq: 1,
+      updatedAt: 100,
+    });
+    expect(extractThreadTimelineGoal([clear, row])).toBeNull();
+  });
+
   it("returns the latest goal update", () => {
     expect(
       extractThreadTimelineGoal([

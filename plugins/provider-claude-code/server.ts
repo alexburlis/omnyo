@@ -1,3 +1,4 @@
+import { claudeGoalStateSchema } from "./src/native-goal.js";
 import { registerWorkflowModelService } from "./src/workflow-model-service.js";
 import { registerUsageSource } from "./src/usage-source.js";
 import type { PluginApi } from "@omnyo/plugin-sdk";
@@ -73,6 +74,7 @@ export default function plugin(api: PluginApi) {
 
   api.providers.register({
     id: "claude-code",
+    extensionKinds: { goal: { state: claudeGoalStateSchema } },
     displayName: "Claude Code",
     icon: "./icons/claude-code.svg",
     strings: {
@@ -117,7 +119,7 @@ export default function plugin(api: PluginApi) {
           "Faster responses on supported Opus models at a higher cost per token.",
       },
     ],
-    composerActions: ["plan"],
+    composerActions: ["plan", "goal"],
     completedTurnDisplay: "flat",
     env: {
       passthrough: ["OMNYO_CLAUDE_CODE_EXECUTABLE", "CLAUDE_CODE_OAUTH_TOKEN"],

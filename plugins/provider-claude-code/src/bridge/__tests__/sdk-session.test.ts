@@ -1,3 +1,4 @@
+import { claudeGoalDelta } from "../../native-goal.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
   Options,
@@ -7,6 +8,7 @@ import type {
 
 const mockQueryInstance = {
   applyFlagSettings: vi.fn(),
+  supportedCommands: vi.fn(),
   close: vi.fn(),
   interrupt: vi.fn(),
   setModel: vi.fn(),
@@ -91,6 +93,54 @@ describe("SdkSession", () => {
 
   afterEach(() => {
     vi.restoreAllMocks();
+  });
+
+  it("only sends /goal as a supported native Claude command", async () => {
+    keepSdkStreamOpen();
+    const session = new SdkSession(defaultOptions, vi.fn(), vi.fn());
+    session.start();
+    mockQueryInstance.supportedCommands.mockResolvedValueOnce([]);
+    await expect(session.pushInput("/goal Unknown")).rejects.toThrow(
+      /does not support/,
+    );
+    mockQueryInstance.supportedCommands.mockResolvedValueOnce([
+      { name: "goal" },
+    ]);
+    const next = getLatestPrompt()[Symbol.asyncIterator]().next();
+    await session.pushInput("/goal Fix the build");
+    await expect(next).resolves.toMatchObject({
+      value: { message: { content: "/goal Fix the build" } },
+    });
+    session.stop();
+  });
+
+  it("keeps the Claude goal reason and distinguishes a clear from unrelated data", () => {
+    expect(
+      claudeGoalDelta({
+        type: "active_goal",
+        value: {
+          condition: "Fix the build",
+          iterations: 2,
+          last_reason: "One failure",
+          set_at: 123,
+          tokens_at_start: 1,
+        },
+      }),
+    ).toEqual({
+      kind: "extension.state",
+      extensionKind: "provider-claude-code/goal",
+      payload: {
+        provider: "claude-code",
+        status: "active",
+        objective: "Fix the build",
+        iterations: 2,
+        lastReason: "One failure",
+      },
+    });
+    expect(claudeGoalDelta({ type: "active_goal", value: null })).toMatchObject(
+      { payload: null },
+    );
+    expect(claudeGoalDelta({ type: "other", value: null })).toBeNull();
   });
 
   it("rejects queued input when the SDK input stream closes before consumption", async () => {

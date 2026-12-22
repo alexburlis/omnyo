@@ -2,14 +2,14 @@ import type { FeaturePageBody } from "../feature-types";
 
 export const page: FeaturePageBody = {
   headline: "Agents that follow through on their own",
-  lede: "Give a chat a goal that a separate judge checks after every turn, or let it wait for another chat, a time or a URL and wake up by itself.",
+  lede: "Set a goal in Codex or Claude Code and follow its progress in chat. You can also have a chat wake up at a specific time or when something changes.",
   sections: [
     {
-      heading: "A judge decides when the goal is met",
-      body: "Start one with `omnyo pursue goal`. After each turn, a hidden judge chat inspects the workspace read-only and answers MET or UNMET, and an unmet verdict tells the worker what is still missing.",
+      heading: "See what the agent is working toward",
+      body: "Send `/goal All date parser tests pass` in a Codex or Claude Code chat. The provider tracks the goal. Its status and the current activity appear above the chat input.",
       bullets: [
-        "Stops after 12 checks by default, with a report",
-        "The Goal pill shows the count and the last check",
+        "Open the goal for Codex token usage or Claude Code’s latest check",
+        "Send `/goal clear` to remove it",
       ],
       visual: "goals-and-waits-judge",
     },
@@ -37,12 +37,13 @@ export const page: FeaturePageBody = {
     },
     {
       label: "Agents",
-      value: "Goals and loops work on Claude Code, Codex, Pi and ACP chats.",
+      value:
+        "Native goals work in Codex and Claude Code. Loops also work in Pi and ACP chats.",
     },
     {
       label: "Limits",
       value:
-        "A wait without a deadline ends after 7 days. Goals stop at their check budget.",
+        "A wait without a deadline ends after 7 days. Your provider sets goal limits.",
     },
     {
       label: "CLI",
@@ -56,9 +57,9 @@ export const page: FeaturePageBody = {
   ],
   faq: [
     {
-      question: "Does the agent grade its own work?",
+      question: "Who decides when a goal is complete?",
       answer:
-        "No. A separate hidden judge chat inspects the workspace read-only and answers MET or UNMET. A judge can still be wrong, so a met goal is a strong signal, not a guarantee.",
+        "The provider handles completion. Claude Code runs its own evaluator. Codex tracks the goal on the thread. Omnyo shows the reported state without starting another chat.",
     },
     {
       question: "Can an agent poll a URL or run a command without asking me?",

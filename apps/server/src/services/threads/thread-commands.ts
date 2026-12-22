@@ -1,3 +1,4 @@
+import { nativeGoalInput } from "./native-goal-input.js";
 import {
   environments,
   getThread,
@@ -326,10 +327,7 @@ export async function buildThreadStartCommand(
     providerId: args.providerId,
     bridgeLaunch,
     requestId: args.requestId,
-    input: args.input,
-    ...(args.inputGroups !== undefined
-      ? { inputGroups: args.inputGroups }
-      : {}),
+    ...nativeGoalInput(deps.providerRegistry.get(args.providerId)?.info, args),
     options: toRuntimeExecutionOptions({
       ...args,
       deps,
@@ -368,10 +366,10 @@ function buildPreparedTurnSubmitCommandPayload(
     environmentId: args.environmentId,
     threadId: args.threadId,
     bridgeLaunch,
-    input: args.input,
-    ...(args.inputGroups !== undefined
-      ? { inputGroups: args.inputGroups }
-      : {}),
+    ...nativeGoalInput(
+      args.deps.providerRegistry.get(args.runtimeContext.providerId)?.info,
+      args,
+    ),
     options: toRuntimeExecutionOptions({
       ...args,
       input: args.input,

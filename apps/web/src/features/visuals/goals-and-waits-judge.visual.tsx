@@ -1,5 +1,5 @@
 export const label =
-  "A chat working toward the goal All date parser tests pass. After its turn a separate judge inspects the workspace read-only and answers UNMET with what is missing, the chat gets a continuation and the count moves from 3 to 4 of 12, and the next check answers MET.";
+  "A Codex goal tracks the date parser tests. The chat fixes two failing formats and reports all nine tests passing.";
 
 function Compass() {
   return (
@@ -19,15 +19,15 @@ export function Visual() {
           <span className="fv-gj-pill">
             <span className="is-3">
               <Compass />
-              Goal 3/12
+              Codex goal
             </span>
             <span className="is-4">
               <Compass />
-              Goal 4/12
+              Active
             </span>
             <span className="is-met">
               <Compass />
-              Goal met
+              Complete
             </span>
           </span>
         </header>
@@ -36,7 +36,7 @@ export function Visual() {
             Fixed parseDate for dd.mm.yyyy. 7 of 9 tests pass.
           </p>
           <div className="fv-gj-nudge fv-gj-reveal is-r2">
-            <small>Goal not met yet</small>
+            <small>Running tests</small>
             dd/mm/yy and d.m.yyyy still fail.
           </div>
           <p className="fv-gj-say fv-gj-reveal is-r3">
@@ -49,31 +49,31 @@ export function Visual() {
       </section>
       <aside className="fv-gj-judge">
         <h4>
-          Judge
-          <small>Separate chat · read-only</small>
+          Codex goal
+          <small>All date parser tests pass</small>
         </h4>
         <div className="fv-gj-check is-c1">
-          <small>Check 4 of 12</small>
+          <small>Testing formats</small>
           <span className="fv-gj-verdict">
             <span className="is-spin">
               <i />
-              Inspecting…
+              Running…
             </span>
-            <span className="is-unmet">UNMET: 2 formats fail</span>
+            <span className="is-unmet">2 formats fail</span>
           </span>
         </div>
         <div className="fv-gj-check is-c2">
-          <small>Check 5 of 12</small>
+          <small>Rerunning tests</small>
           <span className="fv-gj-verdict">
             <span className="is-spin">
               <i />
-              Inspecting…
+              Running…
             </span>
-            <span className="is-met">MET</span>
+            <span className="is-met">9 passed</span>
           </span>
         </div>
         <p className="fv-gj-budget">
-          Budget: 12 checks. At the cap the chat reports where it got to.
+          Open the goal to see time and tokens used.
         </p>
       </aside>
     </div>

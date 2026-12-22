@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { claudeGoalDelta } from "../native-goal.js";
 import { ClaudeContextUsageCollector } from "./context-usage.js";
 import {
   startCompactionTelemetryReceiver,
@@ -1993,6 +1994,14 @@ function createOnSdkMessage(
     });
 
     if (!threadSession) return;
+
+    if (String(message.type) === "active_goal") {
+      const delta = claudeGoalDelta(message);
+
+      if (delta) sendThreadDeltas(args.threadIdRef.current, [delta]);
+
+      return;
+    }
 
     if (
       message.type === "assistant" ||

@@ -1,18 +1,13 @@
-// Thread-header control for Pursue.
-//
-// Shows a pill in the thread header whenever the thread has a goal, with the
-// objective text, progress, and edit/cancel controls. On phones the host hides
-// header controls, so the same goal is a thread-actions menu item. Both open one
-// dialog, mounted once through an app overlay. Loops show in Glance's
-// chat card instead. Every action
-// here touches plugin state only — the thread's turn is never interrupted, so
-// you can retarget or call off a goal while the agent is mid-run.
+// The composer, header and thread menu open the same goal dialog. Loops live in Glance.
 import * as React from "react";
 import {
   definePluginApp,
   experimental_THREAD_ACTION_GROUPS,
-  useRpc,
+  useComposer,
+  usePluginResource,
   useRealtime,
+  useRealtimeConnectionState,
+  useRpc,
 } from "@omnyo/plugin-sdk/app";
 
 import { z } from "zod";
@@ -37,6 +32,7 @@ import { PlanSettings } from "./plan-settings";
 import { Button } from "@omnyo/shared-ui/button";
 import { Input } from "@omnyo/shared-ui/input";
 import { Icon } from "@omnyo/shared-ui/icon";
+import { Notice } from "@omnyo/shared-ui/notice";
 import {
   Dialog,
   DialogContent,
@@ -47,6 +43,26 @@ import {
 } from "@omnyo/shared-ui/dialog";
 
 const goalDialog = createGoalDialogStore();
+
+const goalChange = z.object({ threadId: z.string() });
+
+function useGoalChanges(onChange: (threadId: string) => void, onReconnect: () => void) {
+  const connection = useRealtimeConnectionState();
+  const previous = React.useRef(connection);
+
+  useRealtime("pursue-changed", (payload) => {
+    const changed = goalChange.safeParse(payload);
+
+    if (changed.success) onChange(changed.data.threadId);
+  });
+
+  React.useEffect(() => {
+    const reconnected = previous.current !== "connected" && connection === "connected";
+    previous.current = connection;
+
+    if (reconnected) onReconnect();
+  }, [connection, onReconnect]);
+}
 
 function useGoalStates(threadIds: readonly string[]) {
   const rpc = useRpc<typeof rpcContract>();
@@ -91,13 +107,14 @@ function useGoalStates(threadIds: readonly string[]) {
     if (missing.length > 0) void load(missing);
   }, [key, load]);
 
-  useRealtime("pursue-changed", (payload) => {
-    const changed = z.object({ threadId: z.string() }).safeParse(payload);
-
-    if (changed.success && requested.current.has(changed.data.threadId)) {
-      void load([changed.data.threadId]);
-    }
-  });
+  useGoalChanges(
+    (id) => {
+      if (requested.current.has(id)) void load([id]);
+    },
+    () => {
+      if (key !== "") void load(key.split("\n"));
+    },
+  );
 
   const apply = React.useCallback((threadId: string, goal: ThreadGoal | null) => {
     if (!mountedRef.current) return;
@@ -110,14 +127,84 @@ function useGoalStates(threadIds: readonly string[]) {
   return { goals, failed, apply };
 }
 
-function PursueHeaderAction({ threadId }: { threadId: string }) {
-  const { goals } = useGoalStates([threadId]);
-  const goal = goals.get(threadId) ?? null;
+// The header and composer can mount together. Share their read, and revalidate
+// on return because changes while a chat is closed have no listeners.
+function useThreadGoal(threadId: string) {
+  const rpc = useRpc<typeof rpcContract>();
 
-  // A met goal is deleted by the backend, so a goal that is still here but no
-  // longer active stopped for a reason the user should see — it stays in the
-  // header, static and dismissible, rather than silently disappearing.
-  if (goal === null) return null;
+  const resource = usePluginResource({
+    key: ["goal", threadId],
+    staleTime: 0,
+    load: async () => {
+      const { goals } = await rpc.call("pursue_goals", { threadIds: [threadId] });
+
+      return goals[threadId] ?? null;
+    },
+  });
+
+  useGoalChanges((id) => {
+    if (id === threadId) resource.invalidate();
+  }, resource.invalidate);
+
+  return resource;
+}
+
+function PursueComposerGoal() {
+  const { scope } = useComposer();
+
+  return scope.kind === "thread" ? <GoalBar threadId={scope.threadId} /> : null;
+}
+
+function GoalBar({ threadId }: { threadId: string }) {
+  const { data: goal, status, invalidate } = useThreadGoal(threadId);
+
+  if (status === "error") {
+    return (
+      <Notice
+        tone="neutral"
+        className="mb-1.5"
+        heading="Pursue status unavailable"
+        actions={
+          <Button type="button" size="xs" variant="ghost" onClick={invalidate}>
+            Retry
+          </Button>
+        }
+      />
+    );
+  }
+
+  if (!goal || goal.status === "complete") return null;
+
+  const active = goal.status === "active";
+
+  return (
+    <Notice tone={active ? "active" : "neutral"} icon={null} className="mb-1.5 p-0">
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        className="h-8 w-full min-w-0 justify-start gap-2 rounded-xl text-xs pointer-coarse:h-9"
+        aria-haspopup="dialog"
+        onClick={() => goalDialog.open(threadId)}
+      >
+        <Icon name="Target" aria-hidden />
+        <span className="shrink-0 font-medium">{active ? "Pursue active" : "Pursue stopped"}</span>
+        <span className="min-w-0 flex-1 truncate text-left">{goal.objective}</span>
+        {active ? (
+          <span className="shrink-0 tabular-nums text-muted-foreground">
+            {goal.iterations}/{goal.maxIterations} checks
+          </span>
+        ) : null}
+        <Icon name="ChevronRight" className="text-muted-foreground" aria-hidden />
+      </Button>
+    </Notice>
+  );
+}
+
+function PursueHeaderAction({ threadId }: { threadId: string }) {
+  const { data: goal, status } = useThreadGoal(threadId);
+
+  if (!goal || status === "error") return null;
 
   const label = goalLabel(goal);
   const active = goal.status === "active";
@@ -314,6 +401,12 @@ export default definePluginApp((app) => {
         chrome: "bare",
         experimental_placement: "adjacent-to-composer",
         component: PlanRunBar,
+      },
+      {
+        id: "goal",
+        chrome: "bare",
+        experimental_placement: "adjacent-to-composer",
+        component: PursueComposerGoal,
       },
     ],
   });

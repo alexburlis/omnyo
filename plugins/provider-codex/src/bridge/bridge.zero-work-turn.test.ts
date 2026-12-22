@@ -162,6 +162,91 @@ afterEach(async () => {
   rmSync(workspaceDir, { recursive: true, force: true });
 });
 
+it.each([
+  [
+    "/goal Fix the build",
+    "thread/goal/set",
+    { objective: "Fix the build", status: "active" },
+  ],
+  ["/goal pause", "thread/goal/set", { status: "paused" }],
+  ["/goal resume", "thread/goal/set", { status: "active" }],
+  ["/goal clear", "thread/goal/clear", {}],
+  ["/goal", "thread/goal/get", {}],
+] as const)(
+  "dispatches %s as a native command with no duplicate turn",
+  async (input, method, params) => {
+    const log = configureScript({});
+    const threadId = await startSession();
+    const response = await startTurn(threadId, input, "creq_native2345");
+    expect(response.error).toBeUndefined();
+
+    const events = await waitForEvents((all) =>
+      all.some((e) => e.type === "turn/completed"),
+    );
+
+    expect(eventsOf(events, "turn/input/accepted")).toHaveLength(1);
+
+    if (method === "thread/goal/set") {
+      expect(events).toContainEqual(
+        expect.objectContaining({
+          type: "thread/extensionState/updated",
+          kind: "provider-codex/goal",
+          payload: expect.objectContaining(params),
+        }),
+      );
+    }
+
+    const commands = readFileSync(log, "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line))
+      .filter(
+        ({ method }) =>
+          method.startsWith("thread/goal/") || method === "turn/start",
+      );
+
+    expect(commands).toEqual([{ method, params: { threadId, ...params } }]);
+  },
+  15_000,
+);
+
+it("reports native goal rejection without submitting the command as chat text", async () => {
+  const log = configureScript({ goalSetError: "Native goals disabled" });
+  const threadId = await startSession();
+
+  const response = await startTurn(
+    threadId,
+    "/goal Fix the build",
+    "creq_native2345",
+  );
+
+  expect(response.error?.message).toContain("Native goals disabled");
+  expect(readFileSync(log, "utf8")).not.toContain('"method":"turn/start"');
+}, 15_000);
+
+it("steers a goal command into the provider without steering it as text", async () => {
+  const log = configureScript({});
+  const providerThreadId = await startSession();
+  await startTurn(providerThreadId, "/wait-for-interrupt", "creq_first23456");
+
+  await waitForEvents((all) => all.some((e) => e.type === "turn/started"));
+
+  const response = await rpc("turn/steer", {
+    threadId: THREAD_ID,
+    providerThreadId,
+    expectedTurnId: "turn-fx-1",
+    clientRequestId: "creq_steer23456",
+    input: [{ type: "text", text: "/goal pause", mentions: [] }],
+    options: { ...FULL_ACCESS_SESSION_OPTIONS },
+  });
+
+  expect(response.error).toBeUndefined();
+  const requests = readFileSync(log, "utf8");
+  expect(requests).toContain('"method":"thread/goal/set"');
+  expect(requests).not.toContain('"method":"turn/steer"');
+  await interruptTurn(providerThreadId);
+}, 15_000);
+
 it("settles a prompt the app-server accepts without any turn activity", async () => {
   const providerThreadId = await startSession();
 
