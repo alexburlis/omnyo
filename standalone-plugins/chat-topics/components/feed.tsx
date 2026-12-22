@@ -81,6 +81,7 @@ import {
   archiveRequest,
   bulkArchive,
   busyRoots,
+  cancelWaitId,
   cardActionLine,
   chainsBehindPending,
   cardKind,
@@ -111,6 +112,8 @@ import {
   waitingIn,
   waitingLane,
   waitingNextAt,
+  waitingRowCopy,
+  waitingWhisper,
   WAITING_LANES,
   WAITING_LANE_LABEL,
   type ChoiceItem,
@@ -215,8 +218,11 @@ const EMPTY_GROUP: Readonly<Record<InboxGroupKey, string>> = {
   need: "Nothing needs you right now",
   run: "Nothing is running",
   open: "No open chats",
+  waiting: "Nothing is waiting",
   shelf: "The Shelf is empty",
 };
+
+const ACTIVE_INBOX_GROUPS: ReadonlySet<InboxGroupKey> = new Set(["need", "run", "open"]);
 
 const FEED_SECTION: Readonly<Record<InboxSectionKey, string>> = {
   need: "inbox",
@@ -326,6 +332,8 @@ interface FeedContext {
   prefetchThread: (threadId: string) => void;
   shelfDrag: ShelfDrag;
   shelfRoots: ReadonlySet<string>;
+  peekedWaitKey: string | null;
+  toggleWaitPeek: (item: Item) => void;
   stepOf: (entry: InboxEntry) => string | null;
   answerOf: (item: Item) => AnswerModel | null;
   answerFlights: AnswerFlights;
@@ -407,11 +415,15 @@ export function openFromClick(
   open(intent === "beside", intent);
 }
 
+function isInlinePeekWaitItem(item: Item): boolean {
+  return item.section === "waiting" && !item.nested && itemThreadId(item) === item.entry.threadId;
+}
+
 const ROW_CLICK_EXCLUDED =
-  "a, button, input, textarea, select, form, [role]:not([role='status']), [contenteditable], .ctf-card-body:not(.ctf-answer)";
+  "a, button, input, textarea, select, form, [role]:not([role='status']), [contenteditable], .ctf-card-body:not(.ctf-answer), .ctf-wait-peek";
 
 const ROW_POINTER_EXCLUDED =
-  "a, button, input, textarea, select, [role='button'], [contenteditable], .ctf-card-body";
+  "a, button, input, textarea, select, [role='button'], [contenteditable], .ctf-card-body, .ctf-wait-peek";
 
 function beginSurfaceSplitDrag(
   event: ReactPointerEvent<HTMLDivElement>,
@@ -839,6 +851,66 @@ function KidRow({ node, thread, context }: KidRowProps) {
   );
 }
 
+export function WaitingIndicator({ checking }: { checking: boolean }) {
+  if (checking) {
+    return (
+      <svg className="ctf-wait-watch" data-checking="" viewBox="0 0 12 12" fill="none" aria-hidden>
+        <circle
+          cx="6"
+          cy="6"
+          r="4.5"
+          stroke="currentColor"
+          strokeWidth="1.35"
+          pathLength="8"
+          strokeDasharray="0.62 0.38"
+        />
+      </svg>
+    );
+  }
+
+  return <span className="ctf-wait-pulse" aria-hidden />;
+}
+
+export function WaitPeekPanel({
+  threadId,
+  detail,
+  meta = null,
+  action = null,
+  disabled = false,
+  onOpenChat,
+}: {
+  threadId: string;
+  detail: string;
+  meta?: string | null;
+  action?: { label: string; primary?: boolean; onClick: () => void } | null;
+  disabled?: boolean;
+  onOpenChat: () => void;
+}) {
+  return (
+    <div className="ctf-wait-peek" data-wait-peek={threadId}>
+      <p className="ctf-wait-peek-detail">{detail}</p>
+      {meta === null ? null : <p className="ctf-wait-peek-meta">{meta}</p>}
+      <div className="ctf-wait-peek-actions">
+        {action === null ? null : (
+          <button
+            type="button"
+            className="ctf-wait-peek-btn"
+            data-primary={action.primary ? "" : undefined}
+            disabled={disabled}
+            onClick={action.onClick}
+          >
+            {action.label}
+          </button>
+        )}
+        <button type="button" className="ctf-wait-peek-btn" data-open-chat="" onClick={onOpenChat}>
+          Open chat
+          <Icon name="ArrowUpRight" aria-hidden className="size-3" />
+        </button>
+      </div>
+    </div>
+  );
+}
+
 interface ItemLinkProps extends Omit<ComponentPropsWithRef<"a">, "children" | "title"> {
   item: Item;
   label: string;
@@ -846,6 +918,7 @@ interface ItemLinkProps extends Omit<ComponentPropsWithRef<"a">, "children" | "t
   summary: string | null;
   editing: boolean;
   splitProps: PluginSidebarThreadSplit["splitProps"];
+  onPeek?: () => void;
   context: FeedContext;
   children: ReactNode;
 }
@@ -857,6 +930,7 @@ function ItemLink({
   summary,
   editing,
   splitProps,
+  onPeek,
   context,
   children,
   ...trigger
@@ -914,7 +988,10 @@ function ItemLink({
       }
       aria-keyshortcuts={shortcut?.ariaKeyshortcuts}
       onClick={(event) =>
-        openFromClick(event, (_split, openIntent) => context.open(item, openIntent))
+        openFromClick(event, (_split, openIntent) => {
+          if (onPeek !== undefined && openIntent === "here") onPeek();
+          else context.open(item, openIntent);
+        })
       }
     >
       {unread ? <UnreadDot /> : null}
@@ -1209,20 +1286,39 @@ function FeedCard(props: FeedMemberProps) {
 function reportEventMenuItems(item: Item, context: FeedContext): PluginThreadActionsInlineItem[] {
   const { entry } = item;
 
-  if (itemThreadId(item) !== entry.threadId || happenedWaitId(entry) === null) return [];
+  if (itemThreadId(item) !== entry.threadId) return [];
 
-  return [
-    {
-      key: "chat-topics/inbox-happened",
-      group: INBOX_MENU_GROUP,
-      action: {
-        label: "Report event and resume",
-        icon: "Check",
-        disabled: context.pending.has(entry.threadId),
-        run: () => context.command("happened", item, true),
+  if (happenedWaitId(entry) !== null) {
+    return [
+      {
+        key: "chat-topics/inbox-happened",
+        group: INBOX_MENU_GROUP,
+        action: {
+          label: "Report event and resume",
+          icon: "Check",
+          disabled: context.pending.has(entry.threadId),
+          run: () => context.command("happened", item, true),
+        },
       },
-    },
-  ];
+    ];
+  }
+
+  if (cancelWaitId(entry) !== null) {
+    return [
+      {
+        key: "chat-topics/inbox-cancel-wait",
+        group: INBOX_MENU_GROUP,
+        action: {
+          label: "Stop waiting",
+          icon: "X",
+          disabled: context.pending.has(entry.threadId),
+          run: () => context.command("cancel-wait", item, true),
+        },
+      },
+    ];
+  }
+
+  return [];
 }
 
 function inboxMenuItems(
@@ -1347,9 +1443,25 @@ function FeedRow({
   const title = card === null ? (item.family?.thread.displayTitle ?? entry.title) : entry.title;
   const changedAt = card === null ? undefined : context.changes.get(threadId);
   const waiting = item.section === "waiting" && threadId === entry.threadId;
-  const detail = waiting ? waitingSubtitle(entry, groupedWait) : rowDetail;
+  const isPeekWait = waiting && !item.nested;
+  const peekOpen = isPeekWait && context.peekedWaitKey === item.key;
+  const waitCopy = isPeekWait ? waitingRowCopy(entry, context.now) : null;
+  const displayTitle = waitCopy !== null ? waitCopy.primary : title;
 
-  const description = waiting ? (waitingLabel(entry, context.now) ?? detail) : detail;
+  const detail =
+    waitCopy !== null
+      ? waitCopy.secondary
+      : waiting
+        ? waitingSubtitle(entry, groupedWait)
+        : rowDetail;
+
+  const description =
+    waitCopy !== null
+      ? waitCopy.peekDetail
+      : waiting
+        ? (waitingLabel(entry, context.now) ?? detail)
+        : detail;
+
   const titleEdit = useInlineTitleEdit(thread);
   const { splitProps } = experimental_useSidebarThreadSplit(threadId);
   const rename = context.touch ? undefined : titleEdit.start;
@@ -1362,6 +1474,8 @@ function FeedRow({
 
   const waitsOnYou = needsYou(item);
   const showRunContext = card === null && thread && item.section === "running" && !waitsOnYou;
+  const waitHappenedId = isPeekWait ? happenedWaitId(entry) : null;
+  const waitCancelId = isPeekWait && waitHappenedId === null ? cancelWaitId(entry) : null;
 
   const failed =
     entry.state === "failed" ||
@@ -1389,6 +1503,8 @@ function FeedRow({
         data-inbox-card={card === null ? undefined : threadId}
         data-kind={card?.kind}
         data-inbox-row={card === null ? item.section : undefined}
+        data-wait-quiet={isPeekWait ? "" : undefined}
+        data-wait-peek-open={peekOpen ? "" : undefined}
         data-working={mark === "run" || undefined}
         data-needs-you={waitsOnYou ? "" : undefined}
         data-state={dot}
@@ -1415,7 +1531,10 @@ function FeedRow({
             beginSurfaceSplitDrag(event, titleEdit.isEditing, splitProps.onPointerDown)
           }
           onClick={(event) =>
-            openRowFromClick(event, (_split, openIntent) => context.open(item, openIntent))
+            openRowFromClick(event, (_split, openIntent) => {
+              if (isPeekWait && openIntent === "here") context.toggleWaitPeek(item);
+              else context.open(item, openIntent);
+            })
           }
         >
           {changedAt === undefined ? null : (
@@ -1425,10 +1544,12 @@ function FeedRow({
             <ItemLink
               item={item}
               aria-current={active ? "page" : undefined}
+              aria-expanded={isPeekWait ? peekOpen : undefined}
               unread={unread}
               editing={titleEdit.isEditing}
               splitProps={splitProps}
-              label={[title, dotLabel, description].filter(Boolean).join(". ")}
+              onPeek={isPeekWait ? () => context.toggleWaitPeek(item) : undefined}
+              label={[displayTitle, dotLabel, description].filter(Boolean).join(". ")}
               summary={summary}
               context={context}
             >
@@ -1443,7 +1564,7 @@ function FeedRow({
                   <Icon name="Bot" className="size-3 shrink-0" aria-hidden />
                 </span>
               ) : null}
-              {titleEdit.editor ?? <span className="ctf-title">{title}</span>}
+              {titleEdit.editor ?? <span className="ctf-title">{displayTitle}</span>}
               {showRunContext && !titleEdit.isEditing ? (
                 <RemoteMachineIcon thread={thread} />
               ) : null}
@@ -1492,6 +1613,29 @@ function FeedRow({
               {action}
             </p>
           )}
+          {peekOpen && waitCopy !== null ? (
+            <WaitPeekPanel
+              threadId={threadId}
+              detail={waitCopy.peekDetail}
+              meta={entry.pendingResults > 0 ? newRepliesHint(entry.pendingResults) : null}
+              disabled={context.pending.has(entry.threadId)}
+              action={
+                waitHappenedId !== null
+                  ? {
+                      label: "It happened",
+                      primary: true,
+                      onClick: () => context.command("happened", item, true),
+                    }
+                  : waitCancelId !== null
+                    ? {
+                        label: "Stop waiting",
+                        onClick: () => context.command("cancel-wait", item, true),
+                      }
+                    : null
+              }
+              onOpenChat={() => context.open(item, "here")}
+            />
+          ) : null}
           {progress === null ? null : <RunProgress progress={progress} />}
           {showRunContext ? <RunContext thread={thread} /> : null}
           {card !== null || (item.family === null && item.section !== "shelf") ? (
@@ -1550,7 +1694,7 @@ function FeedMember(props: FeedMemberProps) {
                 : null
       }
       action={
-        waitId === null ? null : (
+        waitId === null || isInlinePeekWaitItem(item) ? null : (
           <button
             type="button"
             className="ctf-row-act"
@@ -1650,6 +1794,8 @@ interface FeedHeadingProps {
   motionKey: string;
   groupKey?: InboxGroupKey;
   subtitle?: string;
+  lead?: ReactNode;
+  whisper?: string | null;
   count: number;
   tone?: NeedsYouTone | null;
   open: boolean;
@@ -1663,6 +1809,8 @@ function FeedHeading({
   motionKey,
   groupKey,
   subtitle,
+  lead = null,
+  whisper = null,
   count,
   tone = null,
   open,
@@ -1672,10 +1820,11 @@ function FeedHeading({
 }: FeedHeadingProps) {
   const Heading = groupKey === undefined ? "h4" : "h3";
   const title = <span className="ctf-heading-label">{label}</span>;
+  const isWaitBar = groupKey === "waiting";
 
   return (
     <Heading
-      className="ctf-heading"
+      className={isWaitBar ? "ctf-heading ctf-wait-heading" : "ctf-heading"}
       data-group-heading={groupKey}
       data-chat-motion-key={motionKey}
       {...drag}
@@ -1685,20 +1834,33 @@ function FeedHeading({
       ) : (
         <button
           type="button"
-          className="ctf-shelf-toggle"
+          className={isWaitBar ? "ctf-shelf-toggle ctf-wait-bar" : "ctf-shelf-toggle"}
           data-feed-running={groupKey === "run" ? "" : undefined}
           aria-expanded={open}
-          aria-label={[label, subtitle, plural(count, "chat")].filter(Boolean).join(", ")}
+          aria-label={[label, subtitle, plural(count, "chat"), whisper ?? undefined]
+            .filter(Boolean)
+            .join(", ")}
           onClick={onToggle}
         >
+          {lead}
           {title}
-          <Icon name="ChevronRight" aria-hidden className="ctf-shelf-chevron" />
-          {subtitle && <span className="ctf-heading-context">{subtitle}</span>}
-          {groupKey === undefined && actions ? null : (
-            <span className="ctf-heading-count" data-tone={tone ?? undefined}>
-              {tone === "failed" ? <StatusDot tone="error" /> : null}
-              {count}
-            </span>
+          {isWaitBar ? (
+            <>
+              <span className="ctf-wait-count">{count}</span>
+              <Icon name="ChevronRight" aria-hidden className="ctf-shelf-chevron" />
+              {whisper === null ? null : <span className="ctf-wait-whisper">{whisper}</span>}
+            </>
+          ) : (
+            <>
+              <Icon name="ChevronRight" aria-hidden className="ctf-shelf-chevron" />
+              {subtitle && <span className="ctf-heading-context">{subtitle}</span>}
+              {groupKey === undefined && actions ? null : (
+                <span className="ctf-heading-count" data-tone={tone ?? undefined}>
+                  {tone === "failed" ? <StatusDot tone="error" /> : null}
+                  {count}
+                </span>
+              )}
+            </>
           )}
         </button>
       )}
@@ -1775,6 +1937,8 @@ export function InboxFeed({
   const toggleSection = (key: InboxFoldKey, open: boolean) => {
     setArriving(open ? null : key);
 
+    if (key === "waiting" && open) setPeekedWaitKey(null);
+
     if (key === "run") setRunningExpanded(!open);
     else onToggleSection(key);
   };
@@ -1833,6 +1997,7 @@ export function InboxFeed({
   } = useSyncedInboxStatusOrder();
 
   const [overlay, setOverlay] = useState<Overlay | null>(null);
+  const [peekedWaitKey, setPeekedWaitKey] = useState<string | null>(null);
   const [toast, dispatchToast] = useReducer(transitionToast, { kind: "none" });
   const [notice, setNotice] = useState<string | null>(null);
   const [composerFor, setComposerFor] = useState<string | null>(null);
@@ -2019,6 +2184,26 @@ export function InboxFeed({
 
     return visible;
   }, [rootItems, memberItems, nextStatusOrder, groupLayout, running, tree, byId, expanded, now]);
+
+  const allWaitingEntries = useMemo(() => {
+    const entries: InboxEntry[] = [];
+
+    for (const item of rootItems) {
+      if (!item.nested && feedItemSection(item) === "waiting") entries.push(item.entry);
+    }
+
+    return entries;
+  }, [rootItems]);
+
+  const whisper = useMemo(() => waitingWhisper(allWaitingEntries, now), [allWaitingEntries, now]);
+
+  const activePeekKey =
+    peekedWaitKey !== null &&
+    items.some(
+      (item) => !item.nested && feedItemSection(item) === "waiting" && item.key === peekedWaitKey,
+    )
+      ? peekedWaitKey
+      : null;
 
   const shelfSlots = useMemo(() => {
     const shelved = new Set(tree.shelf);
@@ -2472,6 +2657,15 @@ export function InboxFeed({
         return true;
       }
 
+      case "cancel-wait": {
+        const waitId = cancelWaitId(entry);
+
+        if (waitId === null) return false;
+        void send(item, { action: "cancel-wait", threadId: entry.threadId, waitId });
+
+        return true;
+      }
+
       case "retry": {
         const primary = card?.primary;
 
@@ -2483,13 +2677,30 @@ export function InboxFeed({
     }
   };
 
+  const toggleWaitPeek = useCallback(
+    (item: Item) => {
+      const threadId = itemThreadId(item);
+
+      setCursor({ section: item.section, threadId });
+      setOverlay(null);
+      setPeekedWaitKey((current) => (current === item.key ? null : item.key));
+      scheduleFocus(item.key);
+    },
+    [scheduleFocus],
+  );
+
   const primary = (item: Item, focused: boolean): boolean => {
     const shown = item.shown;
     const card = item.entry.card;
     const threadId = item.entry.threadId;
 
     if (shown === null || card === null) {
-      select(item, true, false);
+      if (isInlinePeekWaitItem(item)) {
+        if (activePeekKey === item.key) select(item, true, false);
+        else toggleWaitPeek(item);
+      } else {
+        select(item, true, false);
+      }
 
       return true;
     }
@@ -2691,12 +2902,25 @@ export function InboxFeed({
 
     const next = items[Math.max(0, Math.min(items.length - 1, index + step))];
 
-    if (next !== undefined) select(next, true, false);
+    if (next !== undefined) {
+      if (isInlinePeekWaitItem(next)) {
+        select(next, false, false);
+        setPeekedWaitKey(next.key);
+      } else {
+        select(next, true, false);
+      }
+    }
   };
 
   const escape = (): boolean => {
     if (activeOverlay !== null) {
       setOverlay(null);
+
+      return true;
+    }
+
+    if (activePeekKey !== null) {
+      setPeekedWaitKey(null);
 
       return true;
     }
@@ -2920,6 +3144,8 @@ export function InboxFeed({
     stop: (item) => void send(item, archiveRequest(item.entry, true, true)),
     shelfDrag,
     shelfRoots,
+    peekedWaitKey: activePeekKey,
+    toggleWaitPeek,
   };
 
   if (load.status === "error" && snapshot === null)
@@ -3082,21 +3308,24 @@ export function InboxFeed({
     );
   };
 
-  const groupBlocks = groupLayout.flatMap(({ key, count, open, sections: filled, waitingOnly }) => {
+  const groupBlocks = groupLayout.flatMap(({ key, count, open, sections: filled }) => {
     if (count === 0 && !showEmpty) return [];
 
     const failedCount =
       key === "need" && filled.some(({ section }) => section === "failed") ? counts.failed : 0;
 
     const retryLabel = `Retry ${failedCount} failed`;
+    const isWaitGroup = key === "waiting";
 
     return [
       <section
         key={key}
         {...groupDrag.section(key)}
-        className="ctf-cluster"
+        className={isWaitGroup ? "ctf-cluster ctf-wait-cluster" : "ctf-cluster"}
         data-feed-group={key}
-        data-feed-section={key === "need" ? FEED_SECTION.need : undefined}
+        data-feed-section={
+          key === "need" ? FEED_SECTION.need : isWaitGroup ? FEED_SECTION.waiting : undefined
+        }
         data-open={open}
         aria-label={`${INBOX_GROUP_LABEL[key]}, ${count}`}
       >
@@ -3104,7 +3333,8 @@ export function InboxFeed({
           groupKey={key}
           label={INBOX_GROUP_LABEL[key]}
           motionKey={`group:${key}`}
-          subtitle={waitingOnly ? INBOX_SECTION_LABEL.waiting : undefined}
+          lead={isWaitGroup && count > 0 ? <WaitingIndicator checking={whisper.checking} /> : null}
+          whisper={isWaitGroup && count > 0 ? whisper.text : null}
           count={count}
           tone={key === "need" ? needsYouTone(count, failedCount) : null}
           open={open}
@@ -3128,12 +3358,20 @@ export function InboxFeed({
           <p className="ctf-section-empty">{EMPTY_GROUP[key]}</p>
         ) : key === "need" ? (
           needsList(failedCount)
+        ) : isWaitGroup ? (
+          <div className="ctf-wait-tray">{memberBody.waiting()}</div>
         ) : (
           filled.map(memberSection)
         )}
       </section>,
     ];
   });
+
+  const hasActiveGroups = groupLayout.some(
+    ({ key, count }) => ACTIVE_INBOX_GROUPS.has(key) && count > 0,
+  );
+
+  const showInboxZero = !showEmpty && !hasActiveGroups;
 
   return (
     <div ref={rootRef} className="ctf-root" onKeyDown={onKeyDown}>
@@ -3149,21 +3387,25 @@ export function InboxFeed({
               <Icon name="ArrowUp" aria-hidden className="size-3" />
             </button>
           )}
-          {groupBlocks}
-          {groupBlocks.length > 0 ? null : (
+          {showInboxZero ? (
             <div className="ctf-empty" data-inbox-empty="">
               <Icon name="CircleCheck" aria-hidden className="ctf-empty-glyph" />
               <p className="ctf-empty-title">Nothing needs you</p>
               <span>
-                {sections.hidden.size === 0
-                  ? "New questions, finished work and waits show up here."
-                  : `${plural(sections.hidden.size, "section")} ${sections.hidden.size === 1 ? "is" : "are"} hidden.`}
+                {counts.waiting > 0
+                  ? counts.waiting === 1
+                    ? "1 chat is on autopilot — Omnyo will surface it when ready."
+                    : `${counts.waiting} chats are on autopilot — Omnyo will surface them when ready.`
+                  : sections.hidden.size === 0
+                    ? "New questions, finished work and waits show up here."
+                    : `${plural(sections.hidden.size, "section")} ${sections.hidden.size === 1 ? "is" : "are"} hidden.`}
               </span>
-              {touch ? null : (
+              {touch || groupBlocks.length > 0 ? null : (
                 <span className="ctf-empty-hint">Right-click to choose which sections show.</span>
               )}
             </div>
-          )}
+          ) : null}
+          {groupBlocks}
         </>
       </ListMotion>
     </div>

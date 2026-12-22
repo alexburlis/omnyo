@@ -5,15 +5,6 @@
   }
 }
 
-@keyframes glance-sweep {
-  from {
-    transform: translateX(-100%);
-  }
-  to {
-    transform: translateX(200%);
-  }
-}
-
 @keyframes glance-attention {
   from {
     background-color: color-mix(in oklab, var(--warning) 16%, transparent);
@@ -26,4 +17,8 @@
   [data-glance-status-surface="card"]
   > [data-glance-status-shared] {
   display: none;
+}
+
+details[open] > [data-glance-summary] > svg:first-child {
+  transform: rotate(90deg);
 }

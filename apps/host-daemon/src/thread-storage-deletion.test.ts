@@ -16,6 +16,57 @@ import { RuntimeManager } from "./runtime-manager.js";
 import { CommandRouter } from "./command-router.js";
 import { IsolatedFilesystemMutator } from "./workspace-read-client.js";
 
+it("reports native cleanup as pending only after the chat directory is gone", async () => {
+  const root = await fs.realpath(
+    await fs.mkdtemp(path.join(os.tmpdir(), "omnyo-pending-")),
+  );
+
+  const threadStorageRootPath = path.join(root, "thread-storage");
+  const threadId = "thr_pending";
+  const storage = path.join(threadStorageRootPath, threadId);
+  const runtimeManager = new RuntimeManager();
+
+  const shell = vi
+    .spyOn(runtimeManager, "getShellEnv")
+    .mockReturnValue({ CODEX_HOME: root });
+
+  try {
+    await fs.mkdir(storage, { recursive: true });
+
+    const options = makeDispatchOptions({
+      dataDir: root,
+      runtimeManager,
+      threadStorageRootPath,
+    });
+
+    const command = {
+      type: "thread.storage.delete" as const,
+      threadId,
+      environmentId: "env_pending",
+      processPolicy: "wait-for-idle" as const,
+      nativeSessions: {
+        providerId: "codex" as const,
+        sessionIds: ["702f3c6b-09b5-48ac-bde9-36e5fe721b09"],
+      },
+    };
+
+    const receipt = path.join(storage, "storage-retention.json");
+    await fs.writeFile(receipt, "{}");
+    await expect(dispatchCommand(command, options)).rejects.toMatchObject({
+      code: "command_failed",
+    });
+    await fs.unlink(receipt);
+    await expect(dispatchCommand(command, options)).rejects.toMatchObject({
+      code: "native_cleanup_pending",
+      message: "Missing Codex session index",
+    });
+    await expect(fs.stat(storage)).rejects.toMatchObject({ code: "ENOENT" });
+  } finally {
+    shell.mockRestore();
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});
+
 it("completes Omnyo storage deletion while retaining an Antigravity ID without a local launch receipt", async () => {
   const root = await fs.realpath(
     await fs.mkdtemp(path.join(os.tmpdir(), "omnyo-agy-hold-")),

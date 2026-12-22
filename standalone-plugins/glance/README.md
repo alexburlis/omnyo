@@ -1,10 +1,9 @@
 # Glance
 
-Glance keeps an agent-written card beside each chat that answers three
-questions at a glance: **Goal** (what the chat was asked to do), **Now** (where it
-stands) and **Next** (who acts next, or **Ready to archive** once Tidy marks the
-chat). When work finishes, **Result** replaces **Now**. The open card shows
-facts, links and evidence directly. Long output scrolls within the card.
+Glance shows the current status beside each chat. A short header gives the
+activity and optional goal. Select a long goal to read it in full. The full
+headline comes first, followed by any action, files, facts and evidence.
+An agent that has no update yet gets a single Working indicator.
 The Glance navigation page groups cards and supports Lines and Cards
 views. It makes no model calls and creates no provider accounts or services.
 
@@ -134,8 +133,8 @@ See [the skill](skills/glance/SKILL.md) for field limits and examples.
 
 `goal` is optional (at most 120 characters, ideally 80). Agents set it from the
 owner's original request on the first card. A later card that omits `goal` keeps
-the previous one, so a new goal is sent only when the request changes. Chats
-without any goal show the chat title in the Goal row. `headline` is the Now row and `next` the Next row; the skill asks for at most
+the previous one, so a new goal is sent only when the request changes.
+For the headline and next action the skill asks for at most
 90 and 80 characters.
 
 Completed cards can supply `sidebarSummary`: the single outcome of the chat's main
@@ -180,8 +179,7 @@ Older stored cards remain readable as status; their legacy decision fields do
 not reappear in cards, the overview or change history. Original revisions stay
 in storage.
 
-The card has two states. Minimized, it is one line: status pill, Now line, a
-**Ready to archive** pill when Tidy marked the chat, update time and a chevron.
+The minimized card shows one line with the current status icon and summary.
 A completed card that Tidy confirms is ready uses a soft success treatment,
 a check mark and a visible **Archive** button beside the result. A last loaded
 card gets it too while its fresh read is pending, so the card opens in its final
@@ -191,12 +189,12 @@ opens immediately, the server confirms in the background, and Omnyo's Undo toast
 follows. Nothing animates. If Omnyo rolls the archive back, the chat returns and
 Omnyo shows its error toast. Continuing work removes the completion treatment.
 A minimized completed card uses `sidebarSummary` when available. Open the
-card to read the full headline under **Result**. A single link without a
-preview or description appears with the result. Other files and links have
-their own section. The card shows the evidence claim, reference, command
-and available execution details together. A blocked card shows its blocker
-in red. A completed card without a next step shows archive readiness when
-Tidy provides it.
+card to read the full headline. Each file title and description wraps, even for
+long filenames. The first two links appear directly below the result. Expand
+the count for additional files and links. Evidence opens separately. Its summary
+flags unlinked commands and failed runs. Expand a command to read the redacted
+output within the same scrolling card. A previous report stays under
+**Last reported** when a new activity replaces it.
 
 Glance reads Tidy's presentation of Omnyo's current work summary, live, just like
 the Inbox. Core combines a source-bound completion assessment with current
@@ -212,8 +210,8 @@ nothing answers, Tidy reports a stale snapshot, or Tidy sends
 `omnyo-tidy:readiness-ended` on unload. Older snapshots cannot restore readiness
 after a newer stale snapshot. Core's current obligations and completion assessment
 govern whether Tidy recommends archiving.
-Phone widths hide the phase name and keep the four-step strip. The header button
-describes the Ready to archive pill and phase strip to screen readers.
+A current working phase appears as an activity such as Testing. A new status
+takes precedence over an earlier phase.
 
 Cards that carry `goal` cannot be read by Glance 0.1.16 or older, whose card
 schema rejects unknown fields. Roll forward from 0.1.17 instead of reinstalling
@@ -318,24 +316,19 @@ fresh, and refresh settles after the card and history requests finish.
 
 ## Dev servers
 
-On desktop, the composer toolbar keeps this chat's active managed previews and one
-recent stopped server pinned inline next to the submit button with explicit `localhost:<port>`
-addresses. A running server renders as an inline chip with a direct arrow link (`Open`), an
-inline restart button (`Restart`), and a details trigger opening a small anchored popover with
-status metadata, **Open**, **Restart**, and **Copy URL**; stopped servers show a red status dot
-and inline restart button without a visible "Stopped" label (both on the chip and in the
-compact anchored popover/list), failed servers show their state and inline restart button on
-the chip with the same compact anchored popover, while other non-running states (`Port in use`,
-`Computer offline`, `Status unknown`) show their state
-and open the anchored popover without a full-width composer panel. More than two servers or a
-refresh error share one compact chip that opens an anchored list popover. On mobile, a server button in the chat
-header shows the count and status; tap it to open the same compact controls in Omnyo's drawer.
-The mobile composer has no server chips. Each compact entry shows its status dot,
-address, status, machine and actions without truncating controls out of view. **Open** opens a running preview, and **Restart** either
-starts a stopped or failed server again or stops and restarts an owned running server on
-its owning machine. A failed server shows its exit message only as tooltip detail and keeps restart available. Host-offline, unknown and occupied-port states stay visible with
-a plain explanation and no unsafe open or restart. Live server registrations, crashes, and
-handoffs/forks within the same workspace update the shelf automatically over realtime.
+The desktop composer shows one control for the chat’s active previews and its
+most recent inactive server. For a single server, select the address to see
+details or use the buttons beside it to open or restart the preview. With two
+or more servers, select the server count to see how many are running. Each row
+groups the address, status and machine with that server’s actions. On mobile,
+tap the server count in the chat header to open the list.
+
+**Open** opens a running preview. **Restart** starts a stopped or failed server
+or restarts an owned running preview on its machine. **Copy URL** copies the
+original address. Hover over a failed server’s error to see its exit message.
+If the computer is offline, the status is unknown or the port is in use, the
+row explains why Open and Restart are unavailable. Registrations, crashes,
+handoffs and forks in the same workspace update the list automatically.
 
 The shelf remembers online observations in Glance's database across reloads. The
 recent stopped server shows **Last seen running …** with the time it was last

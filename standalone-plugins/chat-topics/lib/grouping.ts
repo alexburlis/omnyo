@@ -451,7 +451,7 @@ export interface RootEntry {
   node: ChatNode;
 }
 
-export type ProjectSectionKey = "need" | "run" | "pinned" | "open" | "shelf";
+export type ProjectSectionKey = "need" | "run" | "pinned" | "open" | "waiting" | "shelf";
 
 interface SectionDefinition {
   key: ProjectSectionKey;
@@ -464,6 +464,7 @@ export const PROJECT_SECTIONS: readonly SectionDefinition[] = [
   { key: "run", label: "Working", folded: false },
   { key: "pinned", label: "Pinned", folded: false },
   { key: "open", label: "Open", folded: false },
+  { key: "waiting", label: "Waiting", folded: true },
 ];
 
 export const SHELF_SECTION: SectionDefinition = { key: "shelf", label: "Shelf", folded: false };
@@ -473,8 +474,8 @@ const PLACEMENT_SECTION: Readonly<Record<ChatState, ProjectSectionKey>> = {
   failed: "need",
   blk: "need",
   run: "run",
-  que: "open",
-  ext: "open",
+  que: "waiting",
+  ext: "waiting",
   done: "open",
   idle: "open",
 };

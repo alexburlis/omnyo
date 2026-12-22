@@ -2826,6 +2826,40 @@ describe("PromptBoxInternal input mode", () => {
 
 describe("PromptBoxInternal size controls", () => {
   it.each([
+    { editorLayout: "thread", phone: false },
+    { editorLayout: "root-compose", phone: false },
+    { editorLayout: "thread", phone: true },
+    { editorLayout: "root-compose", phone: true },
+  ] as const)(
+    "keeps the $editorLayout editor minimum through the first and last character (phone=$phone)",
+    ({ editorLayout, phone }) => {
+      const props = createPromptBoxProps({ editorLayout, autoFocus: false });
+
+      const box = (value: string) => (
+        <CompactViewportOverrideProvider isCompactViewport={phone}>
+          <PromptBoxInternal {...props} value={value} />
+        </CompactViewportOverrideProvider>
+      );
+
+      const view = render(box(""));
+
+      const scroller = document.querySelector<HTMLElement>(
+        "[data-promptbox-editor-scroll]",
+      );
+
+      if (!scroller) throw new Error("Missing editor");
+      const minimum = phone ? "44px" : "40px";
+      expect(scroller.style.minHeight).toBe(minimum);
+
+      for (const value of ["a", ""]) {
+        view.rerender(box(value));
+        expect(scroller.isConnected).toBe(true);
+        expect(scroller.style.minHeight).toBe(minimum);
+      }
+    },
+  );
+
+  it.each([
     [
       "thread",
       "min(calc(var(--omnyo-shell-height, 100dvh) * 0.5 - 3rem), var(--composer-editor-available-height, 100dvh))",
@@ -2994,12 +3028,12 @@ describe("PromptBoxInternal plugin composer actions", () => {
   });
 
   it.each([
-    { compact: false, phone: false },
-    { compact: true, phone: true },
-    { compact: true, phone: false },
-  ])(
-    "keeps file changes visible and reveals workspace details on desktop expansion (compact=$compact, phone=$phone)",
-    ({ compact, phone }) => {
+    { detail: "minimalist", phone: false },
+    { detail: "detailed", phone: false },
+    { detail: "minimalist", phone: true },
+  ] as const)(
+    "keeps file changes and chat details together ($detail, phone=$phone)",
+    ({ detail, phone }) => {
       setPluginSlotRegistrations(
         "changes",
         pluginRegistrationSet([
@@ -3023,10 +3057,7 @@ describe("PromptBoxInternal plugin composer actions", () => {
       );
 
       const store = createStore();
-      store.set(
-        interfaceDetailPreferenceAtom,
-        compact && !phone ? "minimalist" : "detailed",
-      );
+      store.set(interfaceDetailPreferenceAtom, detail);
 
       render(
         <CompactViewportOverrideProvider isCompactViewport={phone}>
@@ -3039,13 +3070,7 @@ describe("PromptBoxInternal plugin composer actions", () => {
             >
               <PromptBoxInternal
                 {...createPromptBoxProps({
-                  compact: {
-                    isCompact: compact,
-                    showDesktopControls: compact && !phone,
-                  },
-                  statusAccessory: compact ? (
-                    <button type="button">5080</button>
-                  ) : null,
+                  machineAccessory: <button type="button">5080</button>,
                   attachments: { items: [], onAttachFiles: vi.fn() },
                 })}
               />
@@ -3056,47 +3081,65 @@ describe("PromptBoxInternal plugin composer actions", () => {
       );
       const changes = screen.getByRole("button", { name: "3 files" });
 
-      if (compact) {
-        const row = changes.closest("[data-composer-thread-status]");
-        expect(row?.closest("[data-promptbox]")).toBeTruthy();
-        const machine = screen.getByRole("button", { name: "5080" });
-        expect(machine.parentElement).toBe(row);
-        expect(machine.nextElementSibling?.contains(changes)).toBe(true);
-      }
-
-      if (compact && !phone) {
-        expect(
-          screen.queryByRole("button", { name: "Chat details" }),
-        ).toBeNull();
-        expect(
-          screen.getByRole("button", { name: "Prompt actions" }),
-        ).toBeTruthy();
-        expect(changes.closest("[data-composer-thread-status]")).not.toBeNull();
-
-        return;
-      }
-
+      const row = changes.closest("[data-promptbox-action-row]");
+      const machine = screen.getByRole("button", { name: "5080" });
       const details = screen.getByRole("button", { name: "Chat details" });
-      expect(details.parentElement?.contains(changes)).toBe(true);
-      expect(details.closest("[data-promptbox]")).not.toBeNull();
+      const editor = getPromptEditorElement();
 
-      if (compact)
-        expect(details.closest("[data-composer-thread-status]")).not.toBeNull();
+      const checkToolbar = () => {
+        expect(machine.closest("[data-composer-machine]")).toBeTruthy();
+        expect(row?.contains(machine)).toBe(true);
+        expect(row?.contains(details)).toBe(true);
+        expect(row?.contains(changes)).toBe(true);
+        expect(
+          editor.compareDocumentPosition(machine) &
+            Node.DOCUMENT_POSITION_FOLLOWING,
+        ).toBeTruthy();
+      };
+
+      checkToolbar();
+      act(() => editor.focus());
+      checkToolbar();
+      act(() => editor.blur());
+      checkToolbar();
     },
   );
 
+  it("keeps the machine shown by chat details out of the overflow menu", () => {
+    const host = createComposerHostMock(
+      { kind: "thread", threadId: "thread-1" },
+      { textEffectKey: "promptbox-machine" },
+    );
+
+    render(
+      <PluginComposerHostProvider value={host}>
+        <ComposerThreadDetailsContext.Provider
+          value={{
+            content: <button type="button">5080, chat details</button>,
+            machineId: "other",
+          }}
+        >
+          <PromptBoxInternal {...createPromptBoxProps()} />
+        </ComposerThreadDetailsContext.Provider>
+      </PluginComposerHostProvider>,
+      { router: true },
+    );
+    const machine = screen.getByRole("button", { name: "5080, chat details" });
+    expect(machine.closest("[data-promptbox-action-row]")).toBeTruthy();
+    expect(machine.closest("[data-composer-rail-extras]")).toBeNull();
+  });
+
   it("shows machine status without plugins or a file count", () => {
     renderBox({
-      compact: { isCompact: true },
       suppressPluginComposerCustomizations: true,
-      statusAccessory: (
+      machineAccessory: (
         <button type="button">Build machine with a long name</button>
       ),
     });
     const machine = screen.getByRole("button", { name: /Build machine/ });
     expect(
       machine
-        .closest("[data-composer-thread-status]")
+        .closest("[data-promptbox-action-row]")
         ?.closest("[data-promptbox]"),
     ).toBeTruthy();
   });
@@ -3355,28 +3398,6 @@ describe("PromptBoxInternal compact layout", () => {
       ).toBeTruthy();
     }));
 
-  it("publishes the container-compact placeholder for CSS", () => {
-    const baseProps = createPromptBoxProps();
-
-    const view = render(
-      <PromptBoxInternal
-        {...baseProps}
-        containerCompactPlaceholder="Reconnecting..."
-      />,
-    );
-
-    const form = requireElement<HTMLFormElement>("[data-promptbox]");
-
-    expect(
-      form.style.getPropertyValue("--promptbox-container-compact-placeholder"),
-    ).toBe('"Reconnecting..."');
-
-    view.rerender(<PromptBoxInternal {...baseProps} />);
-    expect(
-      form.style.getPropertyValue("--promptbox-container-compact-placeholder"),
-    ).toBe("");
-  });
-
   it.each([
     {
       trigger: "the compact layout",
@@ -3439,9 +3460,8 @@ describe("PromptBoxInternal compact layout", () => {
     expect(form.style.height).toBe("");
   });
 
-  it("keeps prompt actions and execution controls reachable on a compact desktop", () => {
+  it("keeps prompt actions and execution controls reachable together on desktop", () => {
     renderBox({
-      compact: { isCompact: true, showDesktopControls: true },
       promptActions,
       submitAccessory: <button type="button">Model selector</button>,
     });
@@ -5660,7 +5680,7 @@ describe("PromptBoxInternal prompt actions", () => {
     },
   );
 
-  it("waits for a resize report before stacking the toolbar again after a release", () => {
+  it("rechecks toolbar wrapping on pane resize and holds it steady as controls change", () => {
     let rowWidth = 200;
     let leadingOverflows = true;
     const observers: Array<() => void> = [];
@@ -5718,6 +5738,19 @@ describe("PromptBoxInternal prompt actions", () => {
       leadingOverflows = false;
       reportResize();
       expect(actionRow?.classList.contains("flex-wrap")).toBe(false);
+
+      leadingOverflows = true;
+      reportResize();
+      expect(actionRow?.classList.contains("flex-wrap")).toBe(false);
+      expect(
+        actionRow
+          ?.querySelector("[data-promptbox-expanded-only]")
+          ?.classList.contains("overflow-x-auto"),
+      ).toBe(true);
+
+      rowWidth = 210;
+      reportResize();
+      expect(actionRow?.classList.contains("flex-wrap")).toBe(true);
     } finally {
       vi.unstubAllGlobals();
       clientWidth.mockRestore();

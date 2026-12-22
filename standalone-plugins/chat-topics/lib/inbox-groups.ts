@@ -1,11 +1,13 @@
 import {
+  INBOX_SECTION_KEYS,
   moveSection,
+  sameOrder,
   type DropPlace,
   type InboxFoldKey,
   type InboxSectionKey,
 } from "./inbox-order.ts";
 
-export const INBOX_GROUP_KEYS = ["need", "run", "open", "shelf"] as const;
+export const INBOX_GROUP_KEYS = ["need", "run", "open", "waiting", "shelf"] as const;
 
 export type InboxGroupKey = (typeof INBOX_GROUP_KEYS)[number];
 
@@ -13,6 +15,7 @@ export const INBOX_GROUP_LABEL: Readonly<Record<InboxGroupKey, string>> = {
   need: "Needs you",
   run: "Working",
   open: "Open",
+  waiting: "Waiting",
   shelf: "Shelf",
 };
 
@@ -21,15 +24,8 @@ const GROUP_OF: Readonly<Record<InboxSectionKey, InboxGroupKey>> = {
   failed: "need",
   run: "run",
   finished: "open",
-  waiting: "open",
   ready: "open",
-  shelf: "shelf",
-};
-
-const GROUP_ANCHOR: Readonly<Record<InboxGroupKey, InboxSectionKey>> = {
-  need: "need",
-  run: "run",
-  open: "waiting",
+  waiting: "waiting",
   shelf: "shelf",
 };
 
@@ -42,12 +38,29 @@ export function inboxGroupOf(section: InboxSectionKey): InboxGroupKey {
   return GROUP_OF[section];
 }
 
+function groupPosition(key: InboxGroupKey, order: readonly InboxSectionKey[]): number {
+  let best = Number.POSITIVE_INFINITY;
+
+  for (const [index, section] of order.entries()) {
+    if (GROUP_OF[section] === key && index < best) best = index;
+  }
+
+  return best;
+}
+
 export function inboxGroups(
   order: readonly InboxSectionKey[],
   hidden: ReadonlySet<InboxSectionKey> = new Set(),
 ): InboxGroup[] {
+  const useDefault = sameOrder(order, INBOX_SECTION_KEYS);
+
   return [...INBOX_GROUP_KEYS]
-    .sort((a, b) => order.indexOf(GROUP_ANCHOR[a]) - order.indexOf(GROUP_ANCHOR[b]))
+    .sort((a, b) =>
+      useDefault
+        ? INBOX_GROUP_KEYS.indexOf(a) - INBOX_GROUP_KEYS.indexOf(b)
+        : groupPosition(a, order) - groupPosition(b, order) ||
+          INBOX_GROUP_KEYS.indexOf(a) - INBOX_GROUP_KEYS.indexOf(b),
+    )
     .flatMap((key) => {
       const members = order.filter((section) => GROUP_OF[section] === key && !hidden.has(section));
 
@@ -69,18 +82,19 @@ export function inboxGroupLayout(
 ) {
   return groups.map(({ key, members }) => {
     const filled = members.filter((section) => counts[section] > 0);
-    const waitingOnly = filled.length === 1 && filled[0] === "waiting";
 
     return {
       key,
-      waitingOnly,
       open: key === "run" ? runningExpanded : !isFolded(key),
       count: filled.reduce((total, section) => total + counts[section], 0),
       sections: filled.map((section, index): InboxMemberLayout => {
-        if (section === "ready" || (section === "waiting" && !waitingOnly))
-          return { section, heading: "toggle", open: !isFolded(section) };
+        if (section === "ready") return { section, heading: "toggle", open: !isFolded(section) };
 
-        return { section, heading: index === 0 ? null : "label", open: true };
+        return {
+          section,
+          heading: key === "waiting" || index === 0 ? null : "label",
+          open: true,
+        };
       }),
     };
   });

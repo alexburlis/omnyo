@@ -67,7 +67,15 @@ export const VIEW_LABEL: Readonly<Record<InboxView, string>> = {
   archive: "Archive",
 };
 
-export type InboxCommand = "archive" | "wait" | "reply" | "shelf" | "happened" | "open" | "retry";
+export type InboxCommand =
+  | "archive"
+  | "wait"
+  | "reply"
+  | "shelf"
+  | "happened"
+  | "cancel-wait"
+  | "open"
+  | "retry";
 
 export interface ChoiceItem {
   digit: number;
@@ -487,6 +495,12 @@ export function happenedWaitId(entry: InboxEntry): string | null {
   return entry.card?.primary.kind === "remind-later" ? entry.card.primary.waitId : null;
 }
 
+export function cancelWaitId(entry: InboxEntry): string | null {
+  if (entry.waiting === null || entry.waiting.group === "on-you") return null;
+
+  return entry.waiting.waitId;
+}
+
 export function replyTarget(entry: InboxEntry): string {
   return entry.card?.failure?.threadId ?? entry.threadId;
 }
@@ -716,6 +730,105 @@ export function waitingCondition(row: InboxWaitingRow): string | null {
   if (kind === "check" && row.checkCount > 0) return `${row.reason} · checked ${row.checkCount}×`;
 
   return row.reason;
+}
+
+export interface WaitingWhisper {
+  text: string | null;
+  checking: boolean;
+}
+
+export function waitingWhisper(entries: readonly InboxEntry[], now: number): WaitingWhisper {
+  if (entries.length === 0) return { text: null, checking: false };
+
+  let nextAt: number | null = null;
+  let hasChat = false;
+  let allOnYou = true;
+
+  for (const entry of entries) {
+    const row = entry.waiting;
+
+    if (row === null) {
+      allOnYou = false;
+      continue;
+    }
+
+    if (row.checking) return { text: "Checking now", checking: true };
+
+    if (row.group !== "on-you") allOnYou = false;
+
+    if (waitingLane(row) === "chat") hasChat = true;
+
+    const at = waitingNextAt(row, now);
+
+    if (at !== null && (nextAt === null || at < nextAt)) nextAt = at;
+  }
+
+  if (nextAt !== null) {
+    if (nextAt <= now) return { text: "check due", checking: false };
+    const rel = waitingIn(now, nextAt);
+
+    return { text: rel === "now" ? "due soon" : `next ${rel}`, checking: false };
+  }
+
+  if (hasChat) return { text: "on another chat", checking: false };
+
+  if (allOnYou) return { text: "on you", checking: false };
+
+  return { text: "watching", checking: false };
+}
+
+export interface WaitingRowCopy {
+  primary: string;
+  secondary: string | null;
+  peekDetail: string;
+}
+
+function meaningfulWaitText(text: string | null, title: string, category: string): string | null {
+  const cleaned = cleanNeedsYouSubtitle(text, title);
+
+  if (cleaned === null) return null;
+  const lower = cleaned.toLocaleLowerCase();
+
+  if (lower === "waiting" || lower === category.toLocaleLowerCase()) return null;
+
+  return cleaned;
+}
+
+export function waitingRowCopy(entry: InboxEntry, now: number): WaitingRowCopy {
+  const row = entry.waiting;
+  const lane = waitingLane(row);
+  const category = WAITING_LANE_LABEL[lane];
+  const rawCondition = row === null ? fallbackWaitReason(entry) : waitingCondition(row);
+  const condition = meaningfulWaitText(rawCondition, entry.title, category);
+  const detail = row === null ? null : waitingDetail(row, now);
+  const parts: string[] = [category];
+
+  const pushUnique = (value: string | null) => {
+    if (value === null) return;
+    const trimmed = value.trim();
+
+    if (trimmed === "") return;
+    const lower = trimmed.toLocaleLowerCase();
+
+    if (lower === "waiting" || parts.some((part) => part.toLocaleLowerCase() === lower)) return;
+    parts.push(trimmed);
+  };
+
+  pushUnique(row === null ? fallbackWaitReason(entry) : row.reason);
+
+  if (row !== null && row.behind !== null) pushUnique(`Behind ${row.behind}`);
+  pushUnique(detail);
+
+  const peekDetail =
+    parts.length > 1
+      ? parts.join(" · ")
+      : entry.reason.text.trim() || "Waiting to resume automatically.";
+
+  if (condition !== null) {
+    return { primary: condition, secondary: entry.title, peekDetail };
+  }
+
+  return { primary: entry.title, secondary: detail ?? category, peekDetail };
 }
 
 function earliest(values: readonly (number | null)[]): number | null {

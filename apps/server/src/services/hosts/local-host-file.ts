@@ -50,6 +50,26 @@ function isFsErrorWithCode(error: unknown, code: string): boolean {
   );
 }
 
+function remapLocalPathError(error: unknown, filePath: string): never {
+  if (isFsErrorWithCode(error, "EPERM") || isFsErrorWithCode(error, "EACCES")) {
+    throw new ApiError(403, "forbidden", "File access denied", false);
+  }
+
+  if (
+    isFsErrorWithCode(error, "ENOENT") ||
+    isFsErrorWithCode(error, "ENOTDIR")
+  ) {
+    throw new ApiError(
+      404,
+      "ENOENT",
+      `Path does not exist: ${filePath}`,
+      false,
+    );
+  }
+
+  throw error;
+}
+
 function computeFileRevision(stat: BigIntStats): string {
   return createHash("sha256")
     .update(
@@ -89,6 +109,7 @@ async function resolveReadableLocalPath(
   }
 
   let realRootPath: string;
+  let realResolvedPath: string;
 
   try {
     const rootStat = await fs.lstat(rootPath);
@@ -112,24 +133,9 @@ async function resolveReadableLocalPath(
     }
 
     realRootPath = await fs.realpath(rootPath);
-  } catch (error) {
-    if (isFsErrorWithCode(error, "ENOENT") || isFsErrorWithCode(error, "ENOTDIR")) {
-      throw new ApiError(404, "ENOENT", `Path does not exist: ${filePath}`, false);
-    }
-
-    throw error;
-  }
-
-  let realResolvedPath: string;
-
-  try {
     realResolvedPath = await fs.realpath(filePath);
   } catch (error) {
-    if (isFsErrorWithCode(error, "ENOENT") || isFsErrorWithCode(error, "ENOTDIR")) {
-      throw new ApiError(404, "ENOENT", `Path does not exist: ${filePath}`, false);
-    }
-
-    throw error;
+    return remapLocalPathError(error, filePath);
   }
 
   if (!isPathWithinDirectory(realRootPath, realResolvedPath)) {
@@ -241,10 +247,6 @@ export async function serveLocalHostFileStream(
       constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
     );
   } catch (error) {
-    if (isFsErrorWithCode(error, "ENOENT") || isFsErrorWithCode(error, "ENOTDIR")) {
-      throw new ApiError(404, "ENOENT", `Path does not exist: ${target.path}`, false);
-    }
-
     if (isFsErrorWithCode(error, "EISDIR")) {
       throw new ApiError(
         400,
@@ -263,7 +265,7 @@ export async function serveLocalHostFileStream(
       );
     }
 
-    throw error;
+    return remapLocalPathError(error, target.path);
   }
 
   let streamOwnsHandle = false;

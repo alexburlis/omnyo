@@ -20,7 +20,7 @@ const styles = installed ? null : await readFile(resolve("dist/app.css"), "utf8"
 
 const READ_POSTS = new Set(["/api/v1/threads/plugin-metadata", "/api/v1/files/list"]);
 
-const GROUP_ORDER = ["need", "run", "open", "shelf"];
+const GROUP_ORDER = ["need", "run", "open", "waiting", "shelf"];
 
 const result = { origin, installed, at: new Date().toISOString(), checks: [], blocked: {} };
 
@@ -252,12 +252,14 @@ try {
   await card(running).waitFor();
   result.checks.push("Working starts open");
 
-  for (const key of ["ready", "waiting"]) {
-    const toggle = feed.locator(`[data-feed-section="${key}"] .ctf-shelf-toggle`);
-    assert.equal(await toggle.getAttribute("aria-expanded"), "true", `${key} starts open`);
-  }
+  const readyToggle = feed.locator('[data-feed-section="ready"] .ctf-shelf-toggle');
+  assert.equal(await readyToggle.getAttribute("aria-expanded"), "true", "ready starts open");
+  const waitingToggle = feed.locator('[data-feed-section="waiting"] .ctf-shelf-toggle');
+  assert.equal(await waitingToggle.getAttribute("aria-expanded"), "false", "waiting starts folded");
+  await waitingToggle.click();
+  await card(waits).waitFor();
 
-  result.checks.push("Finished, Ready to archive and Waiting start open inside Open");
+  result.checks.push("Finished and Ready to archive start open inside Open; Waiting starts folded");
   assert.deepEqual(
     {
       need: await sectionOf(need),
@@ -385,6 +387,8 @@ try {
     filledGroups,
     "Reset to default restores the default groups",
   );
+  await waitingToggle.click();
+  await card(waits).waitFor();
   assert.equal(
     await running$.getAttribute("aria-expanded"),
     "true",

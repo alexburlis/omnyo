@@ -33,7 +33,6 @@ export interface LoadedCard {
   presentation: CardPresentation;
   archive: PluginSidebarThread | null;
   changed: boolean;
-  line: string;
   updating: boolean;
   age: string;
   freshness: string;
@@ -46,7 +45,6 @@ export interface WorkCard {
   thread: PluginSidebarThread | undefined;
   ready: boolean;
   presentation: CardPresentation;
-  line: string;
   stale: boolean;
   updating: boolean;
 }
@@ -83,7 +81,6 @@ function chatCard(
       thread,
       ready: readiness === "ready" && (serverView === null || serverView.archiveReady),
       presentation,
-      line: presentation.headline,
       stale: serverView?.stale ?? false,
       updating: waitsForServerUpdate(work) && presentation.headline === work.primary.reason.text,
     };
@@ -120,10 +117,6 @@ function chatCard(
       diff !== null &&
       diff.seenRevision !== null &&
       (diff.seenRevision < view.revision || diff.newReplies > 0 || diff.moreActivity),
-    line:
-      presentation.status === "done" && view.card.sidebarSummary !== undefined
-        ? view.card.sidebarSummary
-        : presentation.headline,
     updating: waitsForServerUpdate(work) && presentation.headline === work?.primary.reason.text,
     age,
     stale: serverView?.stale ?? false,
