@@ -7,6 +7,7 @@ import {
 } from "@omnyo/plugin-sdk/app";
 import { realtimeChannel, type CanvasRpcContract } from "../contract";
 import { projectRealtimeChannel, type ProjectCanvas } from "../project-contract";
+import { readProjectCanvas } from "./shared-rpc";
 import { ModelCache } from "./model-cache";
 import { LOCAL_OWNER } from "../access-contract";
 import { useCanvasViewerState } from "./access-data";
@@ -147,7 +148,7 @@ export function useProjectSidebarData(
       if (!failedOnly || project.error || project.value === null)
         projectsCache.load(
           projectId,
-          () => readProject(() => rpc.call("project.get", { projectId }, { pageLoad: true })),
+          () => readProject(() => readProjectCanvas(rpc, projectId)),
           force,
         );
 

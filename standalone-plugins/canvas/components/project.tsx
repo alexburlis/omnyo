@@ -70,7 +70,7 @@ import { WorldSurface, type BoardCommands, type WorldNode } from "./world";
 import { useSemanticDetail } from "./semantic-detail";
 import { ProjectChatSurface, type CanvasChatTarget } from "./project-chat";
 import { ProjectSectionLayer, type ProjectLayerModel } from "./project-section";
-import { readCachedProjectInfo, readCachedWorkspace } from "./shared-rpc";
+import { readCachedProjectInfo, readCachedWorkspace, readProjectCanvas } from "./shared-rpc";
 import {
   CanvasAccessProvider,
   useCanvasAccessState,
@@ -716,7 +716,7 @@ function ProjectCanvasBody({
   const refresh = useCallback(() => {
     const requestId = ++projectRequestRef.current;
 
-    void rpc.call("project.get", { projectId }, { pageLoad: true }).then(
+    void readProjectCanvas(rpc, projectId).then(
       (value) => {
         if (mountedRef.current && requestId === projectRequestRef.current) {
           accept(value);

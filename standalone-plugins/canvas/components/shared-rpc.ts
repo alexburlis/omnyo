@@ -45,6 +45,10 @@ export function readCachedWorkspace(rpc: Rpc, threadId: string): Promise<NodeWor
   );
 }
 
+export function readProjectCanvas(rpc: Rpc, projectId: string) {
+  return rpc.call("project.get", { projectId }, { pageLoad: true, timeoutMs: 10_000 });
+}
+
 export function readCachedProjectInfo(
   rpc: Rpc,
   projectId: string,
