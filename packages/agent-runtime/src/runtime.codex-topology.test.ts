@@ -177,6 +177,41 @@ describe("codex process topology", () => {
     return providerThreadId;
   }
 
+  it("attributes a delayed native thread/start to the provider request", async () => {
+    const { runtime } = createCodexTopologyRuntime({
+      fakeScript: { threadStartDelayMs: 80 },
+    });
+
+    const result = await runtime.startThread({
+      environmentId: "env-1",
+      projectId: "p1",
+      providerId: "codex",
+      threadId: "t1",
+      options: fullRuntimeOptions,
+    });
+
+    const startup = result.startupMs;
+    expect(startup).toBeDefined();
+
+    if (!startup) throw new Error("Missing startup timings");
+    expect(startup.provider.threadRequest).toBeGreaterThanOrEqual(70);
+    expect(startup.provider.threadStartedAfterRequest).toBeGreaterThanOrEqual(
+      70,
+    );
+    expect(startup.provider.threadStartedAfterRequest).toBeLessThanOrEqual(
+      startup.provider.threadRequest,
+    );
+    expect(startup.threadConstruction).toBeGreaterThanOrEqual(
+      startup.provider.threadRequest,
+    );
+    expect(
+      Object.values(startup.provider).every(
+        (ms) => Number.isFinite(ms) && ms >= 0,
+      ),
+    ).toBe(true);
+    expect(JSON.stringify(startup)).not.toContain(workspaceDir);
+  });
+
   it.each(["account-pool", "other-plugin"] as const)(
     "routes native tool-image readiness only through the account pool callback (%s)",
     async (plugin) => {

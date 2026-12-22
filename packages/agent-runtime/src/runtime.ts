@@ -78,6 +78,7 @@ import type {
   ReapedIdleProviderSession,
   RunTurnArgs,
   RunTurnResult,
+  StartThreadResult,
 } from "./types.js";
 import {
   resolveContributedEnvValue,
@@ -1811,12 +1812,16 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
       return runThreadOperation({
         threadId,
         work: async () => {
+          const startedAt = performance.now();
+
           const { processKey, proc } = await ensureReadyProviderProcess({
             bridgeLaunch,
             providerId,
             skillRoots: sessionSkillRoots,
             options: execOpts,
           });
+
+          const readyAt = performance.now();
 
           const { resolvedEnvironment, executionContext } =
             initializeThreadSession({
@@ -1839,6 +1844,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
             threadRewinds.markRetainedForForks(fork.sourceProviderThreadId);
           }
 
+          let startupMs: StartThreadResult["startupMs"];
           let resolved: string;
 
           try {
@@ -1865,6 +1871,8 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
                   instructionMode,
                 });
 
+            const requestAt = performance.now();
+
             const result = await sendCommand({
               proc,
               message: cmd,
@@ -1881,6 +1889,15 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
                   }
                 : {}),
             });
+
+            if (result.providerStartupMs) {
+              startupMs = {
+                processReady: Math.round(readyAt - startedAt),
+                prepareSession: Math.round(requestAt - readyAt),
+                threadConstruction: Math.round(performance.now() - requestAt),
+                provider: result.providerStartupMs,
+              };
+            }
 
             updateSessionRestoreCapability(threadId, result.sessionRestorable);
             recordProviderThreadIdentity(
@@ -1931,7 +1948,10 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
 
           markHostedProviderSessionIdle(threadId);
 
-          return { providerThreadId: resolved };
+          return {
+            providerThreadId: resolved,
+            ...(startupMs && { startupMs }),
+          };
         },
       });
     },
