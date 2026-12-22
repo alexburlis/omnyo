@@ -13,7 +13,12 @@ import { makeHost } from "@omnyo/test-helpers/domain-fixtures";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { sdk } from "@/lib/sdk";
 import { createQueryClientTestHarness } from "@/test/queryClientTestHarness";
-import { MachineHealthMonitor } from "./MachineHealthMonitor";
+import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
+import {
+  MachineHealthMonitor,
+  MachineHealthRow,
+  MachineStatusMark,
+} from "./MachineHealthMonitor";
 
 vi.mock("@/lib/sdk", () => ({ sdk: { hosts: { health: vi.fn() } } }));
 
@@ -73,9 +78,21 @@ async function advance(ms: number) {
   });
 }
 
-async function mount() {
+async function mount(machine = host) {
   const { wrapper } = createQueryClientTestHarness();
-  const view = render(<MachineHealthMonitor hosts={[host]} />, { wrapper });
+
+  const view = render(
+    <TooltipProvider>
+      <MachineHealthMonitor>
+        <MachineStatusMark host={machine} now={NOW} platformLabel="Linux">
+          <span />
+        </MachineStatusMark>
+        <MachineHealthRow host={machine} />
+      </MachineHealthMonitor>
+    </TooltipProvider>,
+    { wrapper },
+  );
+
   await advance(5);
 
   return view;
@@ -91,7 +108,22 @@ function visibility(state: "hidden" | "visible") {
   });
 }
 
+function expectMark(name: string | RegExp, color: string) {
+  const mark = screen.getByRole("img", { name });
+  expect(mark.querySelectorAll(".rounded-full")).toHaveLength(1);
+  expect(mark.querySelector(".rounded-full")?.classList.contains(color)).toBe(
+    true,
+  );
+}
+
 describe("Machine health", () => {
+  it("prioritizes disconnection over a cached healthy sample", async () => {
+    await mount({ ...host, status: "disconnected" });
+    expectMark("Linux · Offline", "bg-destructive");
+    expect(screen.queryByText("Healthy")).toBeNull();
+    expect(screen.getByText(/Stale/)).toBeDefined();
+  });
+
   it("shows measured zero, missing readings, raw peaks and capacities in the right time window", async () => {
     vi.mocked(sdk.hosts.health).mockResolvedValue({
       hosts: [
@@ -112,7 +144,9 @@ describe("Machine health", () => {
     await mount();
 
     const row = screen.getByRole("button");
-    expect(within(row).getByText("Busy")).toBeDefined();
+    expectMark("Linux · Online · Busy · GPU busy", "bg-warning");
+    expect(within(row).queryByText("Busy")).toBeNull();
+    expect(screen.queryByText("GPU busy")).toBeNull();
     expect(within(row).getByText("12.5%")).toBeDefined();
     expect(within(row).getByText("75%")).toBeDefined();
     expect(within(row).getByText("0%")).toBeDefined();
@@ -168,7 +202,8 @@ describe("Machine health", () => {
 
   it("polls once per five seconds, freezes unchanged samples and resumes after the tab returns", async () => {
     const view = await mount();
-    expect(screen.getByText("Healthy")).toBeDefined();
+    expectMark("Linux · Online", "bg-success");
+    expect(screen.queryByText("Healthy")).toBeNull();
     await advance(4_990);
     expect(sdk.hosts.health).toHaveBeenCalledTimes(1);
     await advance(10);
@@ -178,7 +213,7 @@ describe("Machine health", () => {
     expect(sdk.hosts.health).toHaveBeenCalledTimes(2);
     visibility("visible");
     await advance(5);
-    expect(screen.getByText("Unknown")).toBeDefined();
+    expectMark("Linux · Online · Health unknown", "bg-warning");
     expect(screen.getByText("Stale · Last seen 25s ago")).toBeDefined();
     expect(screen.getByText("12.5%")).toBeDefined();
 
@@ -193,7 +228,7 @@ describe("Machine health", () => {
     });
     await advance(5_000);
     expect(screen.getByText("41%")).toBeDefined();
-    expect(screen.getByText("Degraded")).toBeDefined();
+    expectMark("Linux · Online · Degraded", "bg-warning");
     expect(screen.queryByText(/Stale/)).toBeNull();
     const calls = vi.mocked(sdk.hosts.health).mock.calls.length;
     view.unmount();
@@ -214,14 +249,15 @@ describe("Machine health", () => {
       })
       .mockRejectedValueOnce(new Error("network"));
     await mount();
-    expect(screen.getByText("Unreachable")).toBeDefined();
+    expectMark("Linux · Unreachable · No worker heartbeat", "bg-destructive");
     expect(screen.getByText(/Last seen/)).toBeDefined();
     await advance(5_000);
     expect(screen.getByText(/Couldn't refresh machine health/)).toBeDefined();
-    expect(screen.getByText("Unknown")).toBeDefined();
+    expectMark("Linux · Online · Health unknown", "bg-warning");
     expect(screen.getByText("12.5%")).toBeDefined();
     await advance(5_000);
-    expect(screen.getByText("Healthy")).toBeDefined();
+    expectMark("Linux · Online", "bg-success");
+    expect(screen.queryByText("Healthy")).toBeNull();
     expect(screen.queryByText(/Couldn't refresh/)).toBeNull();
   });
 });

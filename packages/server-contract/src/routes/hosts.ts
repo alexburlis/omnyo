@@ -34,6 +34,7 @@ import {
   type ExperimentalDesktopRendererProfile,
 } from "../api/desktop-browsers.js";
 import {
+  machineAccessAutomaticSchema,
   machineAccessQuerySchema,
   machineAccessDecisionSchema,
   machineAccessAuthorizationSchema,
@@ -194,6 +195,11 @@ export const machineAccessRoutes = {
   decide: postRoute(
     "/machine-access/decide",
     jsonRequest(machineAccessDecisionSchema),
+    jsonResponse<{ ok: true }>(),
+  ),
+  automatic: postRoute(
+    "/machine-access/automatic",
+    jsonRequest(machineAccessAutomaticSchema),
     jsonResponse<{ ok: true }>(),
   ),
   authorize: postRoute(

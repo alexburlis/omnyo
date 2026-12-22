@@ -555,7 +555,10 @@ describe("internal session protocol version", () => {
         fetch(`${server.baseUrl}/api/v1/hosts/host-protocol`, {
           headers: { "x-omnyo-local-token": server.localAuthToken },
         }).then((result) => result.json()),
-      ).resolves.toMatchObject({ lastRejectedProtocolVersion: null });
+      ).resolves.toMatchObject({
+        lastRejectedProtocolVersion: null,
+        platform: "darwin",
+      });
     } finally {
       await server.close();
     }

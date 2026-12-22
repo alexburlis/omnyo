@@ -9,6 +9,7 @@ import { browserRequestProblem } from "../browser-request-guard.js";
 import { ApiError } from "../errors.js";
 import { getRequestAuthSource, requireOwnerRole } from "../request-context.js";
 import {
+  authorizeAutomaticAccess,
   authorizeAutomation,
   decideMachineAccess,
   machineAccessState,
@@ -55,6 +56,11 @@ export function registerMachineAccessRoutes(app: Hono, deps: AppDeps) {
   );
   post(routes.decide, (context, { id, decision }) => {
     decideMachineAccess(deps, owner(context), id, decision);
+
+    return context.json({ ok: true as const });
+  });
+  post(routes.automatic, (context, { targetHostId }) => {
+    authorizeAutomaticAccess(deps, owner(context), targetHostId);
 
     return context.json({ ok: true as const });
   });

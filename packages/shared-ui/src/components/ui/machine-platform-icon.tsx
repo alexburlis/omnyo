@@ -12,7 +12,7 @@ export function AppleMark() {
   );
 }
 
-function PlatformMark({
+export function PlatformMark({
   platform,
 }: {
   platform: keyof typeof PLATFORM_LABELS;

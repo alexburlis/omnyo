@@ -6,7 +6,26 @@ import { describe, expect, it } from "vitest";
 import { MachineLabel } from "./MachineLabel";
 
 describe("MachineLabel", () => {
-  it("uses the laptop icon and host name for a persistent machine", () => {
+  it.each([
+    ["wsl", "WSL"],
+    ["linux", "Linux"],
+    ["win32", "Windows"],
+    ["darwin", "macOS"],
+  ] as const)(
+    "uses the reported %s logo regardless of name",
+    (platform, label) => {
+      const { container } = render(
+        <MachineLabel host={makeHost({ name: "GPU", platform })} />,
+      );
+
+      expect(
+        screen.getByRole("img", { name: label }).getAttribute("data-platform"),
+      ).toBe(platform);
+      expect(container.querySelectorAll("svg")).toHaveLength(1);
+    },
+  );
+
+  it("uses a neutral icon until a machine reports its platform", () => {
     const { container } = render(
       <MachineLabel host={makeHost({ name: "MacBook Pro" })} />,
     );

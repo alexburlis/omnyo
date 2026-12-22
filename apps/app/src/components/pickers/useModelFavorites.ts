@@ -18,7 +18,7 @@ import {
   describeFavorite,
   favoriteKey,
   favoriteSelection,
-  FAVORITE_MODELS_FAILED,
+  favoriteLoadFailure,
   findCatalogRow,
   matchingFavorite,
   resolveFavoriteAvailability,
@@ -37,7 +37,7 @@ import { useModelPickerFavorites } from "./modelPickerPreferences";
 import type { PickerOption } from "./OptionPicker";
 import {
   useModelPickerRegistry,
-  usePickerCliInstalls,
+  usePickerCliContext,
   type PickerCliInstall,
   useModelPickerCatalogs,
 } from "./useModelPickerCatalogs";
@@ -147,7 +147,7 @@ export function useModelFavorites({
 
   const { registered, disabledProviders } = useModelPickerRegistry();
 
-  const installs = usePickerCliInstalls(
+  const { installs, hostName } = usePickerCliContext(
     routing,
     checkCliStatus,
     disabledProviders,
@@ -268,6 +268,12 @@ export function useModelFavorites({
     [effectiveServiceTier, modelValue, reasoningValue, selectedProviderId],
   );
 
+  const selectedLabel =
+    selectedInfo?.displayName ??
+    providerOptions.find((option) => option.value === selectedProviderId)
+      ?.label ??
+    selectedProviderId;
+
   const favoriteAvailability = useCallback(
     (favorite: ModelPickerFavorite): FavoriteAvailability => {
       const unavailable = missingCliAvailability(
@@ -279,7 +285,7 @@ export function useModelFavorites({
       if (!catalogs.has(favorite.providerId)) {
         if (favorite.providerId === selectedProviderId) {
           return selectedStatus === "failed"
-            ? { state: "unavailable", reason: FAVORITE_MODELS_FAILED }
+            ? favoriteLoadFailure(selectedLoadError, selectedLabel, hostName)
             : PENDING_AVAILABILITY;
         }
 
@@ -292,6 +298,7 @@ export function useModelFavorites({
       }
 
       return resolveFavoriteAvailability(favorite, {
+        hostName,
         catalogs,
         disabledProviders,
         allowFastServiceTier: allowsFastServiceTier(
@@ -307,6 +314,9 @@ export function useModelFavorites({
       installs,
       providerOptions,
       providersSettled,
+      hostName,
+      selectedLoadError,
+      selectedLabel,
       selectedProviderId,
       selectedStatus,
     ],
@@ -411,7 +421,12 @@ export function useModelFavorites({
 
     return {
       selection: pick,
-      unavailable: missingCliAvailability(installs.get(selectedProviderId)),
+      unavailable:
+        missingCliAvailability(installs.get(selectedProviderId)) ??
+        (selectedStatus === "failed" &&
+        selectedLoadError?.code === "auth_required"
+          ? favoriteLoadFailure(selectedLoadError, selectedLabel, hostName)
+          : undefined),
       description: describeFavorite(pick, catalogs.get(selectedProviderId)),
       icon: providerOptions.find(
         (option) => option.value === selectedProviderId,
@@ -427,6 +442,10 @@ export function useModelFavorites({
     providerHasServiceTiers,
     providerOptions,
     reasoningOptions,
+    hostName,
+    selectedLabel,
+    selectedLoadError,
+    selectedStatus,
     selectedProviderId,
   ]);
 
