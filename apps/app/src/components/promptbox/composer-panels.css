@@ -152,39 +152,30 @@
   [data-panel-toggle] .lg-button__label {
     gap: 6px;
   }
-  [data-app-content-shell]:has([data-chat-header]):has(
-      [data-app-composer-role="primary"] [data-composer-prompt-visible]
-    ) {
+  [data-app-content-shell]:has([data-compact-bottom-bar]) {
     padding-bottom: 0;
   }
   .chat-prompt-box:has(
     [data-app-composer-role="primary"] [data-composer-prompt-visible]
   ) {
-    padding: 0;
-  }
-  [data-app-composer-role="primary"] > [data-follow-up-composer-anchor] {
-    --composer-leading-radius: 22px;
+    padding: 0 12px 2px;
   }
   [data-app-composer-role="primary"][data-has-prompt="true"] {
     --composer-gap: 0px;
     & > [data-composer-panels]:not(:empty) {
-      padding: 0 6px 4px;
+      padding-bottom: 5px;
     }
-    & [data-follow-up-composer-anchor][data-composer-prompt-visible] {
-      border-bottom-left-radius: clamp(
-        0px,
-        calc(env(safe-area-inset-bottom) * 1.6),
-        55px
+    & > [data-follow-up-composer-anchor] {
+      --composer-leading-radius: 20px;
+      --composer-background: light-dark(
+        var(--material-raised),
+        color-mix(in oklab, var(--canvas), var(--ink) 5%)
       );
-      border-bottom-right-radius: clamp(
-        0px,
-        calc(env(safe-area-inset-bottom) * 1.6),
-        55px
-      );
+      border-bottom-left-radius: 20px;
+      border-bottom-right-radius: 20px;
     }
     & [data-promptbox-action-row]:not([data-promptbox-compact] *) {
-      padding: 0 clamp(6px, calc(env(safe-area-inset-bottom) * 0.65), 23px)
-        clamp(6px, calc(env(safe-area-inset-bottom) * 0.32), 11px);
+      padding: 0 8px 8px;
       gap: 1px;
     }
   }
@@ -200,14 +191,6 @@
       & > :not([data-follow-up-composer-anchor]),
       & [data-composer-banner-band] {
         display: none;
-      }
-      & [data-follow-up-composer-anchor][data-composer-prompt-visible] {
-        --composer-leading-radius: 22px;
-        border-bottom-left-radius: 0;
-        border-bottom-right-radius: 0;
-      }
-      & [data-promptbox-action-row]:not([data-promptbox-compact] *) {
-        padding: 0 12px 4px;
       }
     }
     &
@@ -249,9 +232,9 @@
 
 @media (width < 48rem) {
   [data-follow-up-composer] [data-promptbox-editor-scroll] {
-    padding: 8px 18px 2px;
-    min-height: 31px !important;
-    max-height: 73px !important;
+    padding: 10px 16px 4px;
+    min-height: 35px !important;
+    max-height: 77px !important;
     line-height: 21px;
     overscroll-behavior: contain;
     overflow-y: auto;

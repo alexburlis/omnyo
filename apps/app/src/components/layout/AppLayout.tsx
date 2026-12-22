@@ -420,6 +420,7 @@ function SidebarTriggerOverlay({
       data-native-tab-leading={
         tab !== undefined && canGoBack ? "pair" : undefined
       }
+      data-compact-sidebar-trigger=""
       data-testid="app-sidebar-trigger-overlay"
       data-panel-shelf={panelShelfState}
       style={{
