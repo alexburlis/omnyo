@@ -193,8 +193,9 @@ the user's theme and light/dark mode live, without reloading the page:
 - Shape and type: `--radius`, `--shadow-xs`, `--shadow-sm`, `--shadow-md`,
   `--shadow-lg`, `--font-sans`, `--font-mono`.
 
-The base stylesheet sets the page's background, colour and font from these
-(14px system sans), sets `body` margin to 0 and hides the page's scrollbar.
+The page is transparent so the thread shows through. The base stylesheet
+sets the text colour and font (14px system sans) from these variables,
+sets the `body` margin to 0 and hides the page's scrollbar.
 Your own CSS overrides it.
 
 A variable the theme leaves empty is absent, so write fallbacks such as

@@ -20,7 +20,7 @@ import {
 } from "./frame";
 
 const theme = frameTheme("dark", (token) =>
-  token === "--background" ? " oklch(0.2 0 0) " : `value-of(${token})`,
+  token === "--chat-background" ? " oklch(0.2 0 0) " : `value-of(${token})`,
 );
 
 const options = {
@@ -41,6 +41,36 @@ it("reads every variable from an app token and adds the chart series", () => {
   expect(Object.keys(missing.variables)).toHaveLength(5);
   expect(frameThemesEqual(theme, { ...theme })).toBe(true);
   expect(frameThemesEqual(theme, missing)).toBe(false);
+});
+
+it("uses the chat surface for drawn details and lets the host paint the page", () => {
+  const tokens: Record<string, string> = {
+    "--background": "#17181d",
+    "--chat-background": "#0e1014",
+  };
+
+  const readToken = (name: string) => tokens[name] ?? "";
+  const themed = frameTheme("dark", readToken);
+
+  expect(themed.variables["--background"]).toBe("#0e1014");
+  expect(frameTheme("light", readToken).variables["--background"]).toBe(
+    "#17181d",
+  );
+
+  const document = new DOMParser().parseFromString(
+    frameDocument("<p>Diagram</p>", { theme: themed }),
+    "text/html",
+  );
+
+  expect(document.querySelector("#omnyo-theme")?.textContent).not.toContain(
+    "background:var(--background)",
+  );
+
+  const fallback = frameTheme("dark", (name) =>
+    name === "--background" ? "#17181d" : "",
+  );
+
+  expect(fallback.variables["--background"]).toBe("#17181d");
 });
 
 it("puts the policy, the base URL, the theme and the bootstrap right after the doctype", () => {

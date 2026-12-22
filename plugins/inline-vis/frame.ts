@@ -73,6 +73,11 @@ export function frameTheme(
     if (value.length > 0) variables[name] = value;
   }
 
+  const chatBackground =
+    appearance === "dark" ? readToken("--chat-background").trim() : "";
+
+  if (chatBackground) variables["--background"] = chatBackground;
+
   CHART_SERIES_AFTER_THE_ACCENT[appearance].forEach((color, index) => {
     variables[`--chart-${index + 2}`] = color;
   });
@@ -207,7 +212,7 @@ const FOCUS_OUTLINE_INSIDE_THE_ELEMENT =
   ":where(:focus-visible){outline:2px solid var(--ring)}:focus-visible{outline-width:2px!important;outline-offset:-2px!important}";
 
 const BASE_CSS =
-  "html{background:var(--background);color:var(--foreground);font-family:var(--font-sans);font-size:14px;line-height:1.5;-webkit-font-smoothing:antialiased;-webkit-text-size-adjust:100%}" +
+  "html{color:var(--foreground);font-family:var(--font-sans);font-size:14px;line-height:1.5;-webkit-font-smoothing:antialiased;-webkit-text-size-adjust:100%}" +
   "body{margin:0}code,kbd,pre,samp{font-family:var(--font-mono)}" +
   SCROLLS_WITHOUT_A_SCROLLBAR +
   FOCUS_OUTLINE_INSIDE_THE_ELEMENT;
