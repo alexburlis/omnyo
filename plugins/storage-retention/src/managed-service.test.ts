@@ -2816,6 +2816,125 @@ it("acknowledges a persisted owner-end grant after the coordinator stops before 
   ).toHaveLength(1);
 });
 
+it.each(["proposed", "approved"] as const)(
+  "keeps a %s archive grant across deletion while review or capacity is pending",
+  async (phase) => {
+    const f = await fixture();
+    const mode = phase === "proposed" ? "review" : "owner-approved";
+    await f.configure({
+      mode,
+      automaticExpiry: true,
+      quarantineBudgetBytes: 1,
+    });
+    const item = await f.allocate("disposable-when-owner-ends");
+    await fs.writeFile(path.join(item.path, "proof"), "recover");
+    const archived = { ...f.threads.get(OWNER)!, archivedAt: 1000 };
+    f.threads.set(OWNER, archived);
+
+    const original = (await f.service.lifecycle("thread.archived", archived))
+      .allocations[0]!;
+
+    expect(original.phase).toBe(phase);
+    expect(original.grant?.kind).toBe("owner-ended");
+
+    f.setClock(2000);
+    f.unavailable.add(OWNER);
+    f.restart();
+    f.calls.length = 0;
+    await f.service.lifecycle("thread.deleted", {
+      ...archived,
+      deletedAt: 2000,
+    });
+    f.restart();
+    const waiting = (await f.service.reconcile()).allocations[0]!;
+    expect(waiting).toMatchObject({
+      phase,
+      revision: original.revision,
+      reviewedAt: original.reviewedAt,
+      grant: original.grant,
+      quarantinedAt: null,
+    });
+    expect(f.calls).not.toContain("managedTransition");
+
+    f.setClock(3000);
+    await f.configure({
+      mode,
+      automaticExpiry: true,
+      quarantineBudgetBytes: 1000,
+    });
+    const ready = (await f.service.reconcile()).allocations[0]!;
+
+    if (phase === "proposed") {
+      expect(ready.phase).toBe("proposed");
+      await f.service.request({ action: "review", ...adminExact(ready) });
+    }
+
+    expect((await f.native.managedList())[0]).toMatchObject({
+      phase: "quarantined",
+      grant: original.grant,
+      quarantinedAt: 3000,
+      purgeEligibleAt: 3000 + MANAGED_HOLDING_MS,
+    });
+    expect(f.calls).not.toContain("managedOwnerDecision");
+  },
+);
+
+it.each(["changed", "revoked", "missing keeper"] as const)(
+  "never moves a %s allocation when a held archive approval reaches deletion",
+  async (scenario) => {
+    const f = await fixture();
+    const policy = { mode: "owner-approved", automaticExpiry: true } as const;
+    await f.configure({ ...policy, quarantineBudgetBytes: 1 });
+    const item = await f.allocate("disposable-when-owner-ends");
+    const proof = path.join(item.path, "proof");
+    const keeper = path.join(f.directory, "keeper");
+    await fs.writeFile(proof, "recover");
+
+    if (scenario === "missing keeper") {
+      await fs.copyFile(proof, keeper);
+      await f.release(item, [
+        { path: keeper, reason: "Evidence", removalCondition: "Review ends" },
+      ]);
+      f.restart();
+      await f.service.reconcile();
+    }
+
+    f.setClock(2000);
+    const archived = { ...f.threads.get(OWNER)!, archivedAt: 2000 };
+    f.threads.set(OWNER, archived);
+
+    const approved = (await f.service.lifecycle("thread.archived", archived))
+      .allocations[0]!;
+
+    expect(approved.phase).toBe("approved");
+
+    if (scenario === "missing keeper") await fs.unlink(keeper);
+    else await fs.writeFile(proof, "new bytes");
+
+    if (scenario === "revoked") {
+      expect((await f.inspect(approved)).grant).toBeNull();
+    }
+
+    f.restart();
+    f.unavailable.add(OWNER);
+    f.setClock(3000);
+    await f.configure({ ...policy, quarantineBudgetBytes: 1000 });
+    await f.service.lifecycle("thread.deleted", {
+      ...archived,
+      deletedAt: 3000,
+    });
+    f.restart();
+    const held = (await f.service.reconcile()).allocations[0]!;
+    expect(held.quarantinedAt).toBeNull();
+    expect(held.hold).not.toBeNull();
+
+    if (scenario === "revoked") expect(held.grant).toBeNull();
+    expect(await fs.readFile(proof, "utf8")).toBe(
+      scenario === "missing keeper" ? "recover" : "new bytes",
+    );
+  },
+);
+
 it("carries an archived owner's reviewed quarantine through settled deletion without revoking it on restart", async () => {
   const f = await fixture();
   await f.configure({

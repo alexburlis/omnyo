@@ -154,6 +154,52 @@ describe("managed allocation conservation", () => {
     }
   });
 
+  it("reuses validation only for identical manifest bytes and rechecks live quarantine state", async () => {
+    const f = await managedFixture();
+
+    try {
+      const item = await f.allocate();
+      await fs.writeFile(path.join(item.path, "proof"), "original");
+      const q = await f.transition(await f.approve(item), "quarantine");
+
+      const file = path.join(
+        f.options.dataDir,
+        "managed-cleanup",
+        "allocations",
+        q.id + ".json",
+      );
+
+      const source = await fs.readFile(file, "utf8");
+      const parsed = vi.spyOn(JSON, "parse");
+
+      try {
+        const [listed] = await f.host.managedList();
+        listed!.snapshot!.logicalBytes = 0;
+        const aside = path.dirname(q.path) + ".aside";
+        await fs.rename(q.path, aside);
+        const [missing] = await f.host.managedList();
+        expect(missing?.hold?.code).toBe("quarantine-missing");
+        expect(missing?.snapshot).toEqual(q.snapshot);
+        await fs.rename(aside, q.path);
+        expect(await f.host.managedList()).toEqual([q]);
+        expect(
+          parsed.mock.calls.filter(([raw]) => raw === source),
+        ).toHaveLength(1);
+      } finally {
+        parsed.mockRestore();
+      }
+
+      const changed = source.replace('"kind":"file"', '"kind":"oops"');
+      expect(changed).not.toBe(source);
+      await fs.writeFile(file, changed);
+      await expect(f.host.managedList()).rejects.toThrow();
+      await fs.writeFile(file, source);
+      expect(await f.host.managedList()).toEqual([q]);
+    } finally {
+      await f.cleanup();
+    }
+  });
+
   it("holds exceeded and legacy budgets without deleting files or inventing approval", async () => {
     const fixture = await managedFixture();
 

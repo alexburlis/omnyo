@@ -518,11 +518,11 @@ export function createManagedHost(options: ManagedHostOptions) {
   function readManifest(id: string) {
     managedIdSchema.parse(id);
 
-    return fs.readFile(path.join(manifestsRoot, `${id}.json`), "utf8");
+    return fs.readFile(path.join(manifestsRoot, `${id}.json`));
   }
 
-  function parseManifest(id: string, raw: string) {
-    const manifest = manifestSchema.parse(JSON.parse(raw));
+  function parseManifest(id: string, raw: Buffer) {
+    const manifest = manifestSchema.parse(JSON.parse(raw.toString("utf8")));
 
     if (manifest.id !== id)
       throw new Error("The allocation manifest identity changed.");

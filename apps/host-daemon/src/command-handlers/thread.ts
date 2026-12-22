@@ -74,13 +74,22 @@ export async function deleteThreadStorage(
   });
 
   if (command.nativeSessions) {
-    return removeNativeSessions(
-      command.nativeSessions,
-      options.dataDir,
-      undefined,
-      { ...process.env, ...options.runtimeManager.getShellEnv() },
-      command.threadId,
-    );
+    try {
+      return await removeNativeSessions(
+        command.nativeSessions,
+        options.dataDir,
+        undefined,
+        { ...process.env, ...options.runtimeManager.getShellEnv() },
+        command.threadId,
+      );
+    } catch (error) {
+      throw new ExpectedCommandDispatchError(
+        "native_cleanup_pending",
+        error instanceof Error
+          ? error.message
+          : "Native session cleanup failed",
+      );
+    }
   }
 }
 

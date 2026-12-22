@@ -20,6 +20,10 @@ export async function checkedPath(target: string, directory = false) {
 }
 
 export async function requireIdle(target: string) {
-  if ((await inspectDirectoryProcesses(target)).kind !== "idle")
+  const inspection = await inspectDirectoryProcesses(target, undefined, {
+    allowFile: true,
+  });
+
+  if (inspection.kind !== "idle")
     throw new Error("Native session may still be in use");
 }
