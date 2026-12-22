@@ -1071,7 +1071,7 @@ describe("InlineVisFence", () => {
   }
 
   it("registers the inline-vis fence language", () => {
-    expect(app.codeFenceRenderers).toHaveLength(1);
+    expect(app.codeFenceRenderers).toHaveLength(2);
     expect(app.codeFenceRenderers[0]!.id).toBe("inline-vis");
     expect(app.codeFenceRenderers[0]!.languages).toEqual(["inline-vis"]);
   });

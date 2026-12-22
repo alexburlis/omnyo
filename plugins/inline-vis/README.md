@@ -1,9 +1,22 @@
 # omnyo-plugin-inline-vis
 
-Builtin plugin that shows HTML pages and Markdown documents inside assistant
+Builtin plugin that shows interactive controls, HTML pages and Markdown documents inside assistant
 messages. It fills two slots: the assistant **message directive** slot
 (`app.slots.messageDirective`) and the **code fence renderer** slot
 (`app.slots.experimental_codeFenceRenderer`).
+
+## Native controls
+
+A closed `omnyo-ui` JSON fence renders native React controls, comparisons,
+tables and previews. See [the format and examples](skills/inline-vis/SKILL.md#interactive-replies).
+The agent validator and renderer share the same strict schema. HTML frames
+have no access to the controls, storage or composer.
+
+The plugin remembers up to 64 sets of values for this device, scoped to
+project, chat, message, fence index and panel ID. Reset restores the original
+settings. Only a click adds a snapshot to the matching thread composer.
+Updating it requires another click. A changed line is left intact and a new
+selection can be appended. The host still owns submission.
 
 ## Fenced block
 
