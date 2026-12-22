@@ -430,14 +430,9 @@ await sdk.threads.markUnread({ threadId: id });
 await sdk.threads.update({ threadId: id, title: "New title" }); // silent; for inline editing
 ```
 
-Archive and delete go through Omnyo's thread menu (below), which owns the
-confirmations: archiving a thread with children asks first and counts them,
-and deletion always asks.
+Archive and delete go through Omnyo's thread menu (below), which owns the confirmations: archiving a thread with children asks first and counts them, and deletion always asks.
 
-Unit-test a list with `renderSlot(...)` from `@omnyo/plugin-sdk/testing/app`:
-seed rows with the `sidebarThreads` option (plus `sidebarDraftThreadIds`,
-`sidebarRowStatuses`, and `sidebarShortcuts` for the per-row hooks) and assert against
-`inspection.navigateCalls` and `inspection.sdkCalls`.
+Unit-test a list with `renderSlot(...)` from `@omnyo/plugin-sdk/testing/app`: seed rows with the `sidebarThreads` option (plus `sidebarDraftThreadIds`, `sidebarRowStatuses`, and `sidebarShortcuts` for the per-row hooks) and assert against `inspection.navigateCalls` and `inspection.sdkCalls`.
 
 **Splits.** Rows can drag out to the split area:
 
@@ -451,14 +446,9 @@ const { splitProps, isAvailable, layout } =
 </a>;
 ```
 
-The host owns the gesture rules, including the one that matters if your list
-has its own drag-to-reorder: a split drag engages only once the pointer leaves
-the sidebar.
+The host owns the gesture rules, including the one that matters if your list has its own drag-to-reorder: a split drag engages only once the pointer leaves the sidebar.
 
-**Omnyo's menu on your row.** Render `experimental_ThreadActionsMenu` and
-`experimental_ThreadActionsContextMenu` around your row for Omnyo's own thread
-menu (archive and delete confirmation included) plus every plugin's thread
-actions; see [thread-menu actions](frontend-registration.md#an-action-in-every-thread-menu).
+**Omnyo's menu on your row.** Render `experimental_ThreadActionsMenu` and `experimental_ThreadActionsContextMenu` around your row for Omnyo's own thread menu (archive and delete confirmation included) plus every plugin's thread actions; see [thread-menu actions](frontend-registration.md#an-action-in-every-thread-menu).
 
 **Omnyo's status glyph on your row.** Render `experimental_ThreadStatusGlyph`
 with the resolved `indicator` and `useSidebarThreadRowStatus(threadId)` as

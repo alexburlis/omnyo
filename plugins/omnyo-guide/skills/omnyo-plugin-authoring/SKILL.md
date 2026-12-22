@@ -44,8 +44,9 @@ the same change.
 - Read references/backend-sdk.md for projects, environments, threads,
   interactions, provider models, browser sessions, event history, and calls to
   another plugin's RPC.
-- Read references/backend-api-index.md to check every public backend, host,
-  AI-service, and test export.
+- Read references/backend-api-index.md for backend and AI-service exports.
+- Read references/backend-provider-index.md for environment provider, machine
+  provider, host and testing exports.
 - Read references/backend-events.md for lifecycle events, environment providers,
   HTTP, RPC, realtime, background services, and schedules.
 - Read references/backend-background.md for background service and schedule lifecycle.

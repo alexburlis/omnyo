@@ -94,7 +94,7 @@ or when following a sequence matters. Preserve the mobile reading order.
 - One-module islands, more than eight islands, or islands grouped by data source.
 - Repeated frames around modules or decorative backgrounds. Leave modules transparent by default. Use `canvas-surface` for a needed neutral 6% tint and `canvas-popover` for an opaque, theme-matched overlay. Use island accents for data and meaningful highlights.
 - Ornamental gradients, decorative badges, icons without meaning and oversized empty headings.
-- Menus, tabs or filters that hide the primary comparison. Use them for secondary actions, alternate views and lists readers need to narrow. See the [interactive HTML examples](../canvas/references/interactive-modules.md).
+- Menus, tabs or filters that hide the primary comparison. Use them for secondary actions, alternate views and lists readers need to narrow. See [Interactive HTML](../canvas/SKILL.md#interactive-html) in the Canvas skill for examples.
 - Whole-board rewrites for local polish. Rearrange one island with `canvas_compose({"island": ...})`.
 
 ## Author semantic views
