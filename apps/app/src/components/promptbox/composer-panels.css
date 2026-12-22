@@ -185,6 +185,16 @@
         padding: 0 6px 4px;
       }
     }
+    & [data-composer-banner-band] {
+      display: grid;
+      grid-template-rows: 1fr;
+      overflow: hidden;
+      & > [data-composer-banner-band-clip] {
+        display: block;
+        min-height: 0;
+        overflow: hidden;
+      }
+    }
     & [data-follow-up-composer-anchor][data-composer-prompt-visible] {
       border-bottom-left-radius: clamp(
         0px,
@@ -217,20 +227,16 @@
     [data-scroll-to-bottom-host] {
     transform: translate3d(0, -48px, 0);
   }
-  [data-app-content-shell]:has(> main:first-child):has([data-chat-header]) {
-    --omnyo-chat-header-offset: calc(
-      env(safe-area-inset-top, 0px) + var(--omnyo-app-chrome-row-height)
-    );
-    padding-top: 0;
+  [data-app-content-shell]:has([data-chat-header]) {
+    --omnyo-chat-header-offset: var(--omnyo-app-chrome-row-height);
+    --status-inset: 0px;
     & [data-chat-header] > [data-app-page-header] {
       height: var(--omnyo-chat-header-offset);
-      padding-top: env(safe-area-inset-top, 0px);
       margin-bottom: calc(-1 * var(--omnyo-chat-header-offset));
       z-index: 30;
     }
     & [data-bottom-anchored-scroll] {
       position: relative;
-      --status-inset: env(safe-area-inset-top, 0px);
       & > [data-page-scroll-viewport] {
         scroll-padding-top: var(--omnyo-chat-header-offset);
       }
@@ -261,8 +267,22 @@
       }
     }
   }
+  [data-app-content-shell]:not(:has(> main:first-child)):has([data-chat-header])
+    > main {
+    overflow-y: clip;
+  }
+  [data-app-content-shell]:has(> main:first-child):has([data-chat-header]) {
+    --omnyo-chat-header-offset: calc(
+      env(safe-area-inset-top, 0px) + var(--omnyo-app-chrome-row-height)
+    );
+    --status-inset: env(safe-area-inset-top, 0px);
+    padding-top: 0;
+    & [data-chat-header] > [data-app-page-header] {
+      padding-top: env(safe-area-inset-top, 0px);
+    }
+  }
   @media (prefers-reduced-motion: no-preference) {
-    [data-app-content-shell]:has(> main:first-child):has([data-chat-header]) {
+    [data-app-content-shell]:has([data-chat-header]) {
       & [data-chat-header] > [data-app-page-header] {
         transition:
           transform var(--omnyo-keyboard-duration, var(--motion-duration-base))
@@ -294,6 +314,16 @@
           var(--motion-ease-out),
         visibility 0s linear 0s;
     }
+    [data-app-composer-role="primary"][data-has-prompt="true"]
+      [data-composer-banner-band] {
+      transition:
+        grid-template-rows
+          var(--omnyo-keyboard-duration, var(--motion-duration-base))
+          var(--motion-ease-sheet),
+        opacity var(--omnyo-keyboard-duration, var(--motion-duration-base))
+          var(--motion-ease-out),
+        visibility 0s linear 0s;
+    }
     [data-scroll-to-bottom-host] {
       transition: transform
         var(--omnyo-keyboard-duration, var(--motion-duration-base))
@@ -307,12 +337,7 @@
       pointer-events: none;
       visibility: hidden;
     }
-    &
-      [data-app-content-shell]:not(:has(> main:first-child))
-      [data-chat-header] {
-      display: none;
-    }
-    & [data-app-content-shell]:has(> main:first-child):has([data-chat-header]) {
+    & [data-app-content-shell]:has([data-chat-header]) {
       & [data-chat-header] > [data-app-page-header] {
         transform: translate3d(0, -100%, 0);
         opacity: 0;
@@ -340,7 +365,10 @@
         visibility: hidden;
       }
       & [data-composer-banner-band] {
-        display: none;
+        grid-template-rows: 0fr;
+        opacity: 0;
+        pointer-events: none;
+        visibility: hidden;
       }
       & [data-follow-up-composer-anchor][data-composer-prompt-visible] {
         --composer-leading-radius: 22px;
@@ -362,7 +390,7 @@
     body[data-software-keyboard="composer"] {
       & [data-testid="app-sidebar-trigger-overlay"],
       &
-        [data-app-content-shell]:has(> main:first-child):has([data-chat-header])
+        [data-app-content-shell]:has([data-chat-header])
         [data-chat-header]
         > [data-app-page-header],
       &
@@ -370,6 +398,18 @@
         > [data-composer-upper-chrome] {
         transition:
           transform var(--omnyo-keyboard-duration, var(--motion-duration-base))
+            var(--motion-ease-sheet),
+          opacity var(--omnyo-keyboard-duration, var(--motion-duration-base))
+            var(--motion-ease-out),
+          visibility 0s linear
+            var(--omnyo-keyboard-duration, var(--motion-duration-base));
+      }
+      &
+        [data-app-composer-role="primary"][data-has-prompt="true"]
+        [data-composer-banner-band] {
+        transition:
+          grid-template-rows
+            var(--omnyo-keyboard-duration, var(--motion-duration-base))
             var(--motion-ease-sheet),
           opacity var(--omnyo-keyboard-duration, var(--motion-duration-base))
             var(--motion-ease-out),

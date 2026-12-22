@@ -93,8 +93,10 @@ export function ComposerBannerBand({ children }: { children: ReactNode }) {
 
   return (
     <div ref={bandRef} data-composer-banner-band="">
-      <div ref={contentRef} data-composer-banner-band-content="">
-        {children}
+      <div data-composer-banner-band-clip="">
+        <div ref={contentRef} data-composer-banner-band-content="">
+          {children}
+        </div>
       </div>
     </div>
   );

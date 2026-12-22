@@ -7,6 +7,12 @@ export const SHELL_SAFE_AREA_BOTTOM_PROPERTY = "--omnyo-safe-area-bottom";
 
 export const KEYBOARD_DURATION_PROPERTY = "--omnyo-keyboard-duration";
 
+export const KEYBOARD_BASELINE_HEIGHT_PROPERTY =
+  "--omnyo-keyboard-baseline-height";
+
+export const KEYBOARD_BASELINE_SAFE_BOTTOM_PROPERTY =
+  "--omnyo-keyboard-baseline-safe-bottom";
+
 export const KEYBOARD_OPEN_MIN_SHRINK_PX = 80;
 
 export const KEYBOARD_CLOSE_FALLBACK_MS = 450;
@@ -21,22 +27,37 @@ const MAX_KEYBOARD_TRANSITION_MS = 400;
 
 type KeyboardTarget = "composer" | "other";
 
+interface KeyboardBaseline {
+  baselineHeight: number;
+  baselineWidth: number;
+  baselineEffectiveSafeBottom: string;
+}
+
 type KeyboardState =
   | { kind: "closed" }
-  | { kind: "armed"; baselineHeight: number; target: KeyboardTarget }
-  | {
+  | ({ kind: "armed"; target: KeyboardTarget } & KeyboardBaseline)
+  | ({
       kind: "opening";
-      baselineHeight: number;
       target: KeyboardTarget;
       durationMs: number | null;
-    }
-  | { kind: "open"; baselineHeight: number; target: KeyboardTarget }
-  | {
+    } & KeyboardBaseline)
+  | ({ kind: "open"; target: KeyboardTarget } & KeyboardBaseline)
+  | ({
       kind: "closing";
-      baselineHeight: number;
       target: KeyboardTarget;
       durationMs: number | null;
-    };
+    } & KeyboardBaseline);
+
+function readEffectiveSafeBottom(root: HTMLElement): string {
+  try {
+    return window
+      .getComputedStyle(root)
+      .getPropertyValue("--omnyo-effective-safe-bottom")
+      .trim();
+  } catch {
+    return "";
+  }
+}
 
 interface ViewportGeometry {
   layoutHeight: number;
@@ -126,6 +147,10 @@ export function useMobileVisualViewportHeight(
     let nativeKeyboardOpen = false;
     let appliedKeyboardTarget: KeyboardTarget | null = null;
     let appliedKeyboardDuration: string | null = null;
+    let appliedBaselineHeight: string | null = null;
+    let appliedBaselineHeightPx: number | null = null;
+    let appliedBaselineSafeBottom: string | null = null;
+    let baselineFrozen = false;
     let closeFallbackTimer: number | null = null;
 
     let settling: {
@@ -140,7 +165,98 @@ export function useMobileVisualViewportHeight(
       closeFallbackTimer = null;
     };
 
-    const syncKeyboardDom = () => {
+    const currentBaseline = (): KeyboardBaseline =>
+      keyboardState.kind !== "closed"
+        ? {
+            baselineHeight: keyboardState.baselineHeight,
+            baselineWidth: keyboardState.baselineWidth,
+            baselineEffectiveSafeBottom:
+              keyboardState.baselineEffectiveSafeBottom,
+          }
+        : {
+            baselineHeight: visualViewport.height,
+            baselineWidth: visualViewport.width,
+            baselineEffectiveSafeBottom:
+              readEffectiveSafeBottom(viewportStyleRoot),
+          };
+
+    const clearKeyboardDuration = () => {
+      if (appliedKeyboardDuration === null) return;
+      appliedKeyboardDuration = null;
+      viewportStyleRoot.style.removeProperty(KEYBOARD_DURATION_PROPERTY);
+    };
+
+    const syncKeyboardDom = (forceClearBaseline = false) => {
+      const stillBelowBaseline =
+        !forceClearBaseline &&
+        baselineFrozen &&
+        appliedBaselineHeightPx !== null &&
+        visualViewport.height < appliedBaselineHeightPx - 1;
+
+      const shouldFreezeBaseline =
+        keyboardState.kind !== "closed" || stillBelowBaseline;
+
+      if (shouldFreezeBaseline) {
+        if (!baselineFrozen) {
+          viewportStyleRoot.setAttribute("data-software-keyboard-baseline", "");
+          baselineFrozen = true;
+        }
+
+        if (keyboardState.kind !== "closed") {
+          const roundedBaseline = Math.round(keyboardState.baselineHeight);
+          const nextBaselineHeight = `${roundedBaseline}px`;
+          appliedBaselineHeightPx = roundedBaseline;
+
+          if (appliedBaselineHeight !== nextBaselineHeight) {
+            viewportStyleRoot.style.setProperty(
+              KEYBOARD_BASELINE_HEIGHT_PROPERTY,
+              nextBaselineHeight,
+            );
+            appliedBaselineHeight = nextBaselineHeight;
+          }
+
+          const nextBaselineSafeBottom =
+            keyboardState.baselineEffectiveSafeBottom;
+
+          if (
+            nextBaselineSafeBottom !== "" &&
+            appliedBaselineSafeBottom !== nextBaselineSafeBottom
+          ) {
+            viewportStyleRoot.style.setProperty(
+              KEYBOARD_BASELINE_SAFE_BOTTOM_PROPERTY,
+              nextBaselineSafeBottom,
+            );
+            appliedBaselineSafeBottom = nextBaselineSafeBottom;
+          } else if (
+            nextBaselineSafeBottom === "" &&
+            appliedBaselineSafeBottom !== null
+          ) {
+            appliedBaselineSafeBottom = null;
+            viewportStyleRoot.style.removeProperty(
+              KEYBOARD_BASELINE_SAFE_BOTTOM_PROPERTY,
+            );
+          }
+        }
+      } else if (baselineFrozen) {
+        baselineFrozen = false;
+        appliedBaselineHeightPx = null;
+        viewportStyleRoot.removeAttribute("data-software-keyboard-baseline");
+
+        if (appliedBaselineHeight !== null) {
+          appliedBaselineHeight = null;
+          viewportStyleRoot.style.removeProperty(
+            KEYBOARD_BASELINE_HEIGHT_PROPERTY,
+          );
+        }
+
+        if (appliedBaselineSafeBottom !== null) {
+          appliedBaselineSafeBottom = null;
+          viewportStyleRoot.style.removeProperty(
+            KEYBOARD_BASELINE_SAFE_BOTTOM_PROPERTY,
+          );
+        }
+      }
+
       if (
         keyboardState.kind === "opening" ||
         keyboardState.kind === "open" ||
@@ -187,21 +303,19 @@ export function useMobileVisualViewportHeight(
         viewportStyleRoot.removeAttribute("data-software-keyboard");
         viewportStyleRoot.style.removeProperty(SHELL_SAFE_AREA_BOTTOM_PROPERTY);
       }
-
-      if (appliedKeyboardDuration !== null) {
-        appliedKeyboardDuration = null;
-        viewportStyleRoot.style.removeProperty(KEYBOARD_DURATION_PROPERTY);
-      }
     };
 
-    const setKeyboardState = (next: KeyboardState) => {
+    const setKeyboardState = (
+      next: KeyboardState,
+      forceClearBaseline = false,
+    ) => {
       keyboardState = next;
 
       if (next.kind !== "closing") {
         clearCloseFallbackTimer();
       }
 
-      syncKeyboardDom();
+      syncKeyboardDom(forceClearBaseline);
     };
 
     const scheduleCloseFallback = (delayMs: number) => {
@@ -210,7 +324,7 @@ export function useMobileVisualViewportHeight(
         closeFallbackTimer = null;
 
         if (keyboardState.kind !== "closing") return;
-        setKeyboardState({ kind: "closed" });
+        setKeyboardState({ kind: "closed" }, true);
         scheduleContainingBlockUpdate();
       }, delayMs);
     };
@@ -241,6 +355,41 @@ export function useMobileVisualViewportHeight(
 
       const editorFocused = isKeyboardFocusTarget(document.activeElement);
 
+      if (
+        keyboardState.kind !== "closed" &&
+        Math.abs(visualViewport.width - keyboardState.baselineWidth) > 1
+      ) {
+        const nextBaselineHeight =
+          shellContainingBlockHeight > 0
+            ? Math.max(shellContainingBlockHeight, viewportHeight)
+            : viewportHeight;
+
+        const nextBaseline: KeyboardBaseline = {
+          baselineHeight: nextBaselineHeight,
+          baselineWidth: visualViewport.width,
+          baselineEffectiveSafeBottom:
+            keyboardState.baselineEffectiveSafeBottom,
+        };
+
+        if (
+          !nativeKeyboardOpen &&
+          nextBaselineHeight - viewportHeight < KEYBOARD_OPEN_MIN_SHRINK_PX
+        ) {
+          setKeyboardState(
+            editorFocused
+              ? {
+                  kind: "armed",
+                  ...nextBaseline,
+                  target: keyboardState.target,
+                }
+              : { kind: "closed" },
+            !editorFocused,
+          );
+        } else {
+          setKeyboardState({ ...keyboardState, ...nextBaseline });
+        }
+      }
+
       const heightMismatch =
         Math.abs(geometry.layoutHeight - geometry.height) > 1;
 
@@ -257,6 +406,9 @@ export function useMobileVisualViewportHeight(
         setKeyboardState({
           kind: "open",
           baselineHeight: keyboardState.baselineHeight,
+          baselineWidth: keyboardState.baselineWidth,
+          baselineEffectiveSafeBottom:
+            keyboardState.baselineEffectiveSafeBottom,
           target: keyboardState.target,
         });
       } else if (
@@ -268,6 +420,9 @@ export function useMobileVisualViewportHeight(
           setKeyboardState({
             kind: "armed",
             baselineHeight: viewportHeight,
+            baselineWidth: visualViewport.width,
+            baselineEffectiveSafeBottom:
+              keyboardState.baselineEffectiveSafeBottom,
             target: keyboardState.target,
           });
         } else {
@@ -279,6 +434,10 @@ export function useMobileVisualViewportHeight(
         !nativeKeyboardOpen
       ) {
         setKeyboardState({ kind: "closed" });
+      }
+
+      if (baselineFrozen && keyboardState.kind === "closed") {
+        syncKeyboardDom();
       }
 
       if (geometry.scale !== 1 || (!heightMismatch && !compensatePan)) {
@@ -397,6 +556,9 @@ export function useMobileVisualViewportHeight(
           setKeyboardState({
             kind: "closing",
             baselineHeight: keyboardState.baselineHeight,
+            baselineWidth: keyboardState.baselineWidth,
+            baselineEffectiveSafeBottom:
+              keyboardState.baselineEffectiveSafeBottom,
             target: keyboardState.target,
             durationMs: null,
           });
@@ -419,7 +581,7 @@ export function useMobileVisualViewportHeight(
         case "closed":
           setKeyboardState({
             kind: "armed",
-            baselineHeight: visualViewport.height,
+            ...currentBaseline(),
             target,
           });
           break;
@@ -427,6 +589,9 @@ export function useMobileVisualViewportHeight(
           setKeyboardState({
             kind: "armed",
             baselineHeight: keyboardState.baselineHeight,
+            baselineWidth: keyboardState.baselineWidth,
+            baselineEffectiveSafeBottom:
+              keyboardState.baselineEffectiveSafeBottom,
             target,
           });
           break;
@@ -436,6 +601,9 @@ export function useMobileVisualViewportHeight(
           setKeyboardState({
             kind: "open",
             baselineHeight: keyboardState.baselineHeight,
+            baselineWidth: keyboardState.baselineWidth,
+            baselineEffectiveSafeBottom:
+              keyboardState.baselineEffectiveSafeBottom,
             target,
           });
           break;
@@ -458,14 +626,9 @@ export function useMobileVisualViewportHeight(
                 ? keyboardState.target
                 : "other");
 
-            const baselineHeight =
-              keyboardState.kind !== "closed"
-                ? keyboardState.baselineHeight
-                : visualViewport.height;
-
             setKeyboardState({
               kind: "opening",
-              baselineHeight,
+              ...currentBaseline(),
               target,
               durationMs: event.durationMs,
             });
@@ -486,6 +649,9 @@ export function useMobileVisualViewportHeight(
                   setKeyboardState({
                     kind: "armed",
                     baselineHeight: keyboardState.baselineHeight,
+                    baselineWidth: keyboardState.baselineWidth,
+                    baselineEffectiveSafeBottom:
+                      keyboardState.baselineEffectiveSafeBottom,
                     target: keyboardState.target,
                   });
                 } else {
@@ -504,14 +670,9 @@ export function useMobileVisualViewportHeight(
                 ? keyboardState.target
                 : "other");
 
-            const baselineHeight =
-              keyboardState.kind !== "closed"
-                ? keyboardState.baselineHeight
-                : visualViewport.height;
-
             setKeyboardState({
               kind: "open",
-              baselineHeight,
+              ...currentBaseline(),
               target,
             });
 
@@ -523,11 +684,15 @@ export function useMobileVisualViewportHeight(
 
             if (
               keyboardState.kind === "opening" ||
-              keyboardState.kind === "open"
+              keyboardState.kind === "open" ||
+              keyboardState.kind === "closing"
             ) {
               setKeyboardState({
                 kind: "closing",
                 baselineHeight: keyboardState.baselineHeight,
+                baselineWidth: keyboardState.baselineWidth,
+                baselineEffectiveSafeBottom:
+                  keyboardState.baselineEffectiveSafeBottom,
                 target: keyboardState.target,
                 durationMs: event.durationMs,
               });
@@ -594,7 +759,8 @@ export function useMobileVisualViewportHeight(
         window.cancelAnimationFrame(animationFrame);
       }
 
-      setKeyboardState({ kind: "closed" });
+      setKeyboardState({ kind: "closed" }, true);
+      clearKeyboardDuration();
       clearViewportOverride();
     };
   }, [enabled, layout, settleIOSViewport, shell]);

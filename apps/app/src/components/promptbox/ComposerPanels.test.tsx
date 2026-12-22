@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { ComposerToolbar } from "./ComposerToolbar";
 import { ComposerRailExtras } from "./ComposerRailExtras";
 import { Provider, createStore } from "jotai";
@@ -115,11 +117,17 @@ it("skips ComposerBannerBand height glide while the software keyboard is active"
     "[data-composer-banner-band]",
   );
 
+  const clip = container.querySelector<HTMLElement>(
+    "[data-composer-banner-band-clip]",
+  );
+
   const content = container.querySelector<HTMLElement>(
     "[data-composer-banner-band-content]",
   );
 
-  if (!band || !content) throw new Error("Missing banner band");
+  if (!band || !clip || !content) throw new Error("Missing banner band");
+  expect(content.parentElement).toBe(clip);
+  expect(clip.parentElement).toBe(band);
 
   let height = 40;
   vi.spyOn(content, "getBoundingClientRect").mockImplementation(
@@ -143,4 +151,29 @@ it("skips ComposerBannerBand height glide while the software keyboard is active"
 
   expect(band.style.height).toBe("");
   expect(band.style.transition).toBe("");
+});
+
+it("avoids display: none inside body[data-software-keyboard=composer] and freezes closed drawers", () => {
+  const panelsCss = readFileSync(
+    resolve(import.meta.dirname, "composer-panels.css"),
+    "utf8",
+  );
+
+  const keyboardSection = panelsCss.slice(
+    panelsCss.indexOf('body[data-software-keyboard="composer"]'),
+  );
+
+  expect(keyboardSection.length).toBeGreaterThan(0);
+  expect(keyboardSection).not.toMatch(/display:\s*none\b/u);
+  expect(keyboardSection).toContain("grid-template-rows: 0fr");
+
+  const appCss = readFileSync(
+    resolve(import.meta.dirname, "../../app.css"),
+    "utf8",
+  );
+
+  expect(appCss).toContain("body[data-software-keyboard-baseline]");
+  expect(appCss).toContain("--omnyo-keyboard-baseline-height");
+  expect(appCss).toContain("--omnyo-keyboard-baseline-safe-bottom");
+  expect(appCss).toContain("[data-composer-banner-band-clip]");
 });

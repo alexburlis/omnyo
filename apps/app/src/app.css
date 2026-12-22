@@ -994,6 +994,10 @@
   justify-content: flex-end;
 }
 
+[data-composer-banner-band-clip] {
+  display: contents;
+}
+
 [data-composer-banner-band-content] {
   display: flow-root;
   flex: none;
@@ -2051,6 +2055,23 @@ html[data-window-vibrancy]
       transparent
     )
     top / 100% 1px no-repeat border-box;
+}
+
+@media (width < 48rem) {
+  body[data-software-keyboard-baseline]
+    :is(
+      [data-sidebar="panel"][data-vaul-drawer-direction][data-state="closed"]:not(
+          [data-sidebar-mobile-dragging]
+        ),
+      [data-testid="secondary-panel-shelf"][data-state="closed"]
+    ) {
+    height: var(--omnyo-keyboard-baseline-height, var(--omnyo-shell-height));
+    --omnyo-effective-safe-bottom: var(
+      --omnyo-keyboard-baseline-safe-bottom,
+      env(safe-area-inset-bottom, 0px)
+    );
+    contain: layout style;
+  }
 }
 
 @media (max-width: 767px) and (pointer: coarse) {
