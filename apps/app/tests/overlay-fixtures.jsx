@@ -164,6 +164,8 @@ export async function ComposerControls() {
   try {
     root.render(
       <div
+        data-app-composer-role="primary"
+        data-has-prompt="true"
         style={{
           position: "fixed",
           right: 12,
@@ -173,9 +175,16 @@ export async function ComposerControls() {
         }}
       >
         <ComposerPanelsProvider>
+          <ComposerPanel title="Glance" icon={null}>
+            Progress
+          </ComposerPanel>
           <ComposerPanelSlot />
           <ComposerToolbar enabled narrow>
-            <div className="flex items-center">
+            <div
+              data-follow-up-composer-anchor=""
+              data-composer-prompt-visible=""
+              className="flex items-center"
+            >
               <ComposerPanel
                 title="Dev servers"
                 icon={null}
@@ -198,6 +207,15 @@ export async function ComposerControls() {
     );
     await settle();
     const opener = node.querySelector("[data-panel-trigger]");
+    const editor = node.querySelector("[data-follow-up-composer-anchor]");
+    const glance = node.querySelector('[data-panel-toggle="Glance"]');
+    assertReachable(glance);
+    const row = glance.getBoundingClientRect();
+    const box = editor.getBoundingClientRect();
+
+    if (row.left <= box.left || row.right >= box.right || row.bottom >= box.top)
+      throw new Error("Glance must sit inset and clear of the editor border");
+
     assertReachable(opener);
     opener.focus();
     opener.click();

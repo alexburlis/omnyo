@@ -11,6 +11,10 @@
     display: none;
   }
 }
+[data-app-composer-role="primary"][data-has-prompt="true"]
+  > [data-composer-panels]:not(:empty) {
+  padding: 0 6px 4px;
+}
 [data-composer-panels]:has([data-panel-body]) {
   background: var(--surface-raised-solid);
   border-radius: 1rem 1rem 0 0;
@@ -167,9 +171,6 @@
   }
   [data-app-composer-role="primary"][data-has-prompt="true"] {
     --composer-gap: 0px;
-    & > [data-composer-panels]:not(:empty) {
-      padding: 0 6px 4px;
-    }
     & [data-follow-up-composer-anchor][data-composer-prompt-visible] {
       border-bottom-left-radius: clamp(
         0px,
