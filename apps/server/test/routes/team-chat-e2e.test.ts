@@ -37,44 +37,48 @@ async function openWs(
 }
 
 describe("team-chat live two-user HTTP + WS E2E", () => {
-  it("dispatches bootstrap once when an existing client requests it during startup", async () => {
-    const server = await startTestServer();
-    const plugins = server.pluginService;
-    const invoke = vi.spyOn(plugins, "invokeRpcHandler");
-    const starting = plugins.setEnabled("team-chat", true);
+  it.each([
+    { method: "bootstrap", input: { initialChannelId: GENERAL_CHANNEL_ID } },
+    { method: "attention.list", input: {} },
+  ])(
+    "dispatches $method once when an existing client requests it during startup",
+    async ({ method, input }) => {
+      const server = await startTestServer();
+      const plugins = server.pluginService;
+      const invoke = vi.spyOn(plugins, "invokeRpcHandler");
+      const starting = plugins.setEnabled("team-chat", true);
 
-    try {
-      await vi.waitFor(
-        () => {
-          expect(plugins.getRpcHandler("team-chat", "bootstrap")).toMatchObject(
-            {
+      try {
+        await vi.waitFor(
+          () => {
+            expect(plugins.getRpcHandler("team-chat", method)).toMatchObject({
               outcome: "not-running",
               status: "starting",
-            },
-          );
-        },
-        { interval: 1 },
-      );
-
-      const response = await fetch(
-        `${server.baseUrl}/api/v1/plugins/team-chat/rpc/bootstrap`,
-        {
-          method: "POST",
-          headers: {
-            "x-omnyo-local-token": server.localAuthToken,
-            "content-type": "application/json",
+            });
           },
-          body: JSON.stringify({ initialChannelId: GENERAL_CHANNEL_ID }),
-        },
-      );
+          { interval: 1 },
+        );
 
-      expect(response.status).toBe(200);
-      expect(await response.json()).toMatchObject({ ok: true });
-      expect(invoke).toHaveBeenCalledTimes(1);
-    } finally {
-      await starting.finally(() => server.close());
-    }
-  });
+        const response = await fetch(
+          `${server.baseUrl}/api/v1/plugins/team-chat/rpc/${method}`,
+          {
+            method: "POST",
+            headers: {
+              "x-omnyo-local-token": server.localAuthToken,
+              "content-type": "application/json",
+            },
+            body: JSON.stringify(input),
+          },
+        );
+
+        expect(response.status).toBe(200);
+        expect(await response.json()).toMatchObject({ ok: true });
+        expect(invoke).toHaveBeenCalledTimes(1);
+      } finally {
+        await starting.finally(() => server.close());
+      }
+    },
+  );
 
   it("delivers real-time messages, Slack threads, chunked PNG/SVG attachments, presence, search, and private isolation", async () => {
     const server = await startTestServer();
