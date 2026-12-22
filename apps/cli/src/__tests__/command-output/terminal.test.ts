@@ -160,6 +160,130 @@ describe("omnyo terminal command output", () => {
     },
   );
 
+  it("arms a single exit event on the exact command, even after a fast exit", async () => {
+    const session = makeTerminalSession({
+      id: "term_7j8z3w6xy5",
+      threadId: "thr_self",
+      status: "exited",
+      exitCode: 7,
+      closeReason: "process-exit",
+    });
+
+    const key = "terminal-exit:" + session.id;
+
+    const wait = {
+      id: "wait-1",
+      key,
+      generation: 1,
+      kind: "event",
+      status: "live",
+      forText: "Command terminal " + session.id + " exits",
+      marker: "[omnyo wait 11111111-2222-3333-4444-555555555555]",
+      deadline: Date.now() + 10000,
+      nextCheckAt: null,
+      checkCount: 0,
+      createdBy: "agent",
+      ownerAccepted: false,
+      conditions: [{ key, kind: "event", label: "exit", met: false }],
+    };
+
+    const result = await runCliCase({
+      args: [
+        "terminal",
+        "create",
+        "--thread",
+        "thr_self",
+        "--resume",
+        "Check results",
+        "--json",
+        "--",
+        "pnpm",
+        "test",
+      ],
+      register,
+      env: { OMNYO_THREAD_ID: "thr_self" },
+      api: {
+        "v1.terminals.$post": session,
+        "v1.threads.:id.waits.$post": { wait, existing: false },
+      },
+    });
+
+    expect(result.spies["v1.terminals.$post"]).toHaveBeenCalledOnce();
+    const post = result.spies["v1.threads.:id.waits.$post"];
+    expect(post).toHaveBeenCalledOnce();
+    expect(post).toHaveBeenCalledWith(
+      expect.objectContaining({
+        param: { id: "thr_self" },
+        json: expect.objectContaining({
+          key,
+          events: [key],
+          check: null,
+          resume: "Check results",
+        }),
+      }),
+    );
+    expect(result.json()).toMatchObject({
+      session: { id: session.id, exitCode: 7 },
+      wait: { key },
+    });
+  });
+
+  it.each([
+    { args: ["--thread", "thr_other", "--command", "echo hi"] },
+    { args: ["--thread", "thr_self"] },
+    { args: ["--thread", "thr_self", "--attach", "--command", "echo hi"] },
+    { args: ["--environment", "env-1", "--command", "echo hi"] },
+    { args: ["--thread", "thr_self", "--command", "echo hi", "--resume", " "] },
+  ])(
+    "rejects unsafe resume combinations before starting a command",
+    async ({ args }) => {
+      vi.stubEnv("OMNYO_THREAD_ID", "thr_self");
+      const start = vi.fn();
+      stubServerApi({ "v1.terminals.$post": start });
+      await expect(
+        runCommand(
+          ["terminal", "create", "--resume", "Check", ...args],
+          register,
+        ),
+      ).rejects.toThrow("process.exit");
+      expect(start).not.toHaveBeenCalled();
+    },
+  );
+
+  it("identifies the existing command if registration fails without starting it twice", async () => {
+    vi.stubEnv("OMNYO_THREAD_ID", "thr_self");
+
+    const start = vi.fn(async () =>
+      makeTerminalSession({ id: "term_7j8z3w6xy5", threadId: "thr_self" }),
+    );
+
+    stubServerApi({
+      "v1.terminals.$post": start,
+      "v1.threads.:id.waits.$post": vi.fn(
+        async () => new Response("unavailable", { status: 503 }),
+      ),
+    });
+    await expect(
+      runCommand(
+        [
+          "terminal",
+          "create",
+          "--thread",
+          "thr_self",
+          "--command",
+          "echo hi",
+          "--resume",
+          "Check",
+        ],
+        register,
+      ),
+    ).rejects.toThrow("process.exit");
+    expect(start).toHaveBeenCalledOnce();
+    expect(collectLogLines(vi.mocked(console.error)).join(" ")).toContain(
+      "terminal-exit:term_7j8z3w6xy5",
+    );
+  });
+
   it("sends positional command arguments unquoted for the machine to quote", async () => {
     const { spies } = await runCliCase({
       args: [

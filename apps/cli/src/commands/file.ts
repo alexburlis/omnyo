@@ -69,6 +69,22 @@ function parseLimit(value: string | undefined): number | undefined {
   return parsed;
 }
 
+function reportRange(
+  page: { omittedBefore: number; omittedAfter: number; totalLines: number },
+  sha256: string,
+) {
+  console.error(
+    "Omitted " +
+      page.omittedBefore +
+      " earlier and " +
+      page.omittedAfter +
+      " later lines of " +
+      page.totalLines +
+      ". SHA-256 " +
+      sha256,
+  );
+}
+
 function commonTarget(opts: FileTargetOptions) {
   return {
     ...(opts.host ? { hostId: opts.host } : {}),
@@ -85,11 +101,13 @@ export function registerFileCommands(
     .description("Read and manage files on Omnyo machines");
 
   file
-    .command("read <path>")
-    .description("Read a file")
+    .command("read <paths...>")
+    .description(
+      "Read a file or up to eight independent UTF-8 excerpts together",
+    )
     .option(
       "--lines <start:end>",
-      "Print only this inclusive UTF-8 line range and report omissions",
+      "Inclusive UTF-8 range, shared or comma-separated in path order",
     )
     .option(
       "--if-changed <sha256>",
@@ -99,15 +117,28 @@ export function registerFileCommands(
     .option("--root <path>", "Confining root path")
     .option("--json", "Print machine-readable JSON output")
     .action(
-      action(async (path: string, opts: FileReadOptions) => {
-        const lineRange =
-          opts.lines === undefined ? undefined : parseFileLineRange(opts.lines);
+      action(async (paths: string[], opts: FileReadOptions) => {
+        if (paths.length > 8)
+          throw new Error("Read at most eight paths together.");
 
-        if (opts.lines !== undefined && lineRange === undefined) {
+        if (paths.length > 1 && (!opts.lines || opts.ifChanged !== undefined))
           throw new Error(
-            "--lines requires a positive inclusive range such as 10:25",
+            "Multiple paths require --lines and do not support --if-changed.",
           );
-        }
+
+        const ranges = opts.lines?.split(",").map((value) => {
+          const range = parseFileLineRange(value);
+
+          if (!range)
+            throw new Error(
+              "--lines requires a positive inclusive range such as 10:25",
+            );
+
+          return range;
+        });
+
+        if (ranges && ranges.length !== 1 && ranges.length !== paths.length)
+          throw new Error("Specify one range or one range per path.");
 
         if (
           opts.ifChanged !== undefined &&
@@ -115,23 +146,62 @@ export function registerFileCommands(
         )
           throw new Error("--if-changed requires a SHA-256 digest");
 
-        const result = await createCliOmnyoSdk(getUrl())
-          .files.readContext({
-            path,
-            ...commonTarget(opts),
-            lineRange,
-            ifChanged: opts.ifChanged,
-          })
-          .catch((error: unknown) => {
-            if (
-              error instanceof OmnyoHttpError &&
-              error.code === "file_not_utf8"
-            ) {
-              throw new Error("--lines requires a UTF-8 file");
+        const { files } = createCliOmnyoSdk(getUrl());
+
+        const read = (path: string, index: number) =>
+          files
+            .readContext({
+              path,
+              ...commonTarget(opts),
+              lineRange: ranges?.[index] ?? ranges?.[0],
+              ifChanged: opts.ifChanged,
+            })
+            .catch((error: unknown) => {
+              if (
+                error instanceof OmnyoHttpError &&
+                error.code === "file_not_utf8"
+              ) {
+                throw new Error("--lines requires a UTF-8 file");
+              }
+
+              throw error;
+            });
+
+        if (paths.length > 1) {
+          const start = performance.now();
+
+          const results = await Promise.all(
+            paths.map(async (path, index) => {
+              const began = performance.now();
+              const file = await read(path, index);
+
+              if ("unchanged" in file || !file.linePage)
+                throw new Error("Missing file excerpt for " + path);
+
+              return {
+                ...file,
+                linePage: file.linePage,
+                elapsedMs: Math.round(performance.now() - began),
+              };
+            }),
+          );
+
+          const elapsedMs = Math.round(performance.now() - start);
+
+          if (!outputJson(opts, { results, elapsedMs })) {
+            for (const { path, content, linePage, sha256 } of results) {
+              console.log("==> " + JSON.stringify(path) + " <==");
+              console.log(content);
+              reportRange(linePage, sha256);
             }
 
-            throw error;
-          });
+            console.error(results.length + " reads in " + elapsedMs + " ms.");
+          }
+
+          return;
+        }
+
+        const result = await read(paths[0]!, 0);
 
         if ("unchanged" in result) {
           if (!outputJson(opts, result)) {
@@ -146,16 +216,7 @@ export function registerFileCommands(
         if (linePage !== undefined) {
           if (!outputJson(opts, { ...file, ...linePage })) {
             process.stdout.write(file.content);
-            console.error(
-              "Omitted " +
-                linePage.omittedBefore +
-                " earlier and " +
-                linePage.omittedAfter +
-                " later lines of " +
-                linePage.totalLines +
-                ". SHA-256 " +
-                result.sha256,
-            );
+            reportRange(linePage, result.sha256);
           }
 
           return;
