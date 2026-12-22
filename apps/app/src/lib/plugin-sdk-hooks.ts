@@ -247,6 +247,13 @@ export async function callPluginRpc(
 
       const receivedHeaders = typeof status === "number";
 
+      if (!receivedHeaders && options?.retryOnHeaderTimeout) {
+        return callPluginRpc(fetchImpl, pluginId, method, input, {
+          pageLoad: true,
+          timeoutMs: options.timeoutMs,
+        });
+      }
+
       const seconds = timeoutMs / 1000;
 
       const reason = receivedHeaders

@@ -158,7 +158,13 @@ export function useProjectSidebarData(
           () =>
             readUnseen(
               async () =>
-                (await rpc.call("project.unseen", { projectId }, { pageLoad: true })).sectionIds,
+                (
+                  await rpc.call(
+                    "project.unseen",
+                    { projectId },
+                    { pageLoad: true, retryOnHeaderTimeout: true },
+                  )
+                ).sectionIds,
             ),
           force,
         );
