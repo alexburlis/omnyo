@@ -3,6 +3,7 @@ import {
   experimental_Icon as Icon,
   experimental_ProviderModelPicker as ProviderModelPicker,
   experimental_useAppNavigate,
+  experimental_useThreadWork,
   useSdk,
   useRealtime,
 } from "@omnyo/plugin-sdk/app";
@@ -404,6 +405,108 @@ const labels = {
   draft: "Draft",
 };
 
+const preparationResult = z.object({ delivery: z.enum(["sent", "queued", "stored", "waiting"]) });
+
+const preparationLabels = {
+  sent: "Preparation requested",
+  queued: "Preparation queued",
+  stored: "Preparation request saved",
+  waiting: "Waiting to prepare",
+};
+
+type Preparation =
+  | { kind: "idle" }
+  | { kind: "sending" }
+  | { kind: "requested"; delivery: z.infer<typeof preparationResult>["delivery"] }
+  | { kind: "failed"; message: string };
+
+function PrepareDraft({
+  reference,
+  plan,
+  refresh,
+}: {
+  reference: PlanReference;
+  plan: Plan;
+  refresh: () => void;
+}) {
+  const sdk = useSdk();
+  const work = experimental_useThreadWork(reference.sourceThreadId);
+
+  const busy =
+    work?.activity.some((item) => item.kind === "turn" || item.kind === "queue") ?? false;
+
+  const wasBusy = useRef(busy);
+  const [state, setState] = useState<Preparation>({ kind: "idle" });
+
+  useEffect(() => {
+    if (wasBusy.current && !busy) {
+      setState({ kind: "idle" });
+      refresh();
+    }
+
+    wasBusy.current = busy;
+  }, [busy, refresh]);
+
+  const prepare = async () => {
+    if (state.kind !== "idle" || busy) return;
+    setState({ kind: "sending" });
+
+    try {
+      const result = await sdk.plugins.callRpc({
+        pluginId: "pursue",
+        method: "pursue_plan_prepare",
+        input: { ...reference, environmentId: plan.environmentId, sha256: plan.sha256 },
+        outputSchema: preparationResult,
+      });
+
+      setState({ kind: "requested", delivery: result.delivery });
+    } catch (cause) {
+      setState({
+        kind: "failed",
+        message: cause instanceof Error ? cause.message : "Could not request preparation.",
+      });
+    }
+  };
+
+  if (state.kind === "failed" || state.kind === "requested")
+    return (
+      <>
+        <span className="omnyo-inline-file__meta" role="status">
+          {state.kind === "failed" ? state.message : preparationLabels[state.delivery]}
+        </span>
+        <button
+          className="omnyo-inline-file__execute"
+          onClick={() => {
+            setState({ kind: "idle" });
+            refresh();
+          }}
+        >
+          Refresh
+        </button>
+      </>
+    );
+
+  return (
+    <>
+      <span className="omnyo-inline-file__meta" role="status">
+        Draft
+      </span>
+      <button
+        className="omnyo-inline-file__execute"
+        disabled={busy || state.kind === "sending"}
+        title={
+          busy
+            ? "Wait for this chat to finish."
+            : "Ask this chat to update only the plan. Execution stays separate."
+        }
+        onClick={() => void prepare()}
+      >
+        {state.kind === "sending" ? "Requesting…" : "Prepare for execution"}
+      </button>
+    </>
+  );
+}
+
 export function PlanAction({ href, sourceThreadId }: { href: string; sourceThreadId: string }) {
   const sdk = useSdk();
   const navigate = experimental_useAppNavigate();
@@ -655,6 +758,8 @@ export function PlanAction({ href, sourceThreadId }: { href: string; sourceThrea
           align="end"
           disabled={starting}
         />
+      ) : execution.kind === "draft" && plan.state === "draft" && run === null ? (
+        <PrepareDraft key={plan.sha256} reference={reference} plan={plan} refresh={refresh} />
       ) : execution.kind !== "actionable" ? (
         <span
           className="omnyo-inline-file__meta"
