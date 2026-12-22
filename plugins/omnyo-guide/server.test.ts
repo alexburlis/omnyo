@@ -41,6 +41,10 @@ it("introduces Omnyo without user-question guidance", async () => {
     expect(introduction).toContain("answer your parent in your final response");
     expect(introduction).toContain("keep every required gate");
     expect(introduction).toContain("--if-changed");
+    expect(introduction).toContain("Batch independent workspace checks");
+    expect(introduction).toContain("Chain dependent checks on success only");
+    expect(introduction).toContain("--resume <step>");
+    expect(introduction).toContain("mac-capacity");
     expect(introduction?.length).toBeLessThan(2100);
     expect(introduction).toBe(introduction?.trim());
   } finally {
