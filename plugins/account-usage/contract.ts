@@ -84,6 +84,7 @@ export type AccountRow = z.infer<typeof accountRowSchema>;
 
 export const weeklyBarSchema = z.object({
   accountId: z.string(),
+  sharedQuotaId: z.string().optional(),
 
   name: z.string(),
   plan: z.string().nullable(),

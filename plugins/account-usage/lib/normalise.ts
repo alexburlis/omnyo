@@ -374,6 +374,8 @@ export function weeklyBars(
   now: number,
   threshold = DEFAULT_SWITCH_THRESHOLD,
 ): WeeklyBar[] {
+  const quotaIds = new Map<string, string>();
+
   return accounts.map((account) => {
     if (!account.enabled) {
       return {
@@ -390,6 +392,15 @@ export function weeklyBars(
       };
     }
 
+    const identity =
+      account.provider === "codex"
+        ? account.codexAccountId
+        : account.email?.trim().toLowerCase();
+
+    const sharedQuotaId = identity ? quotaIds.get(identity) : undefined;
+
+    if (identity && !sharedQuotaId) quotaIds.set(identity, account.id);
+
     const reading = weeklyRemaining(account, now);
 
     const fiveHour = normaliseWindows(account, threshold, now).find(
@@ -404,6 +415,7 @@ export function weeklyBars(
 
     return {
       accountId: account.id,
+      ...(sharedQuotaId ? { sharedQuotaId } : {}),
       name: displayName(account),
       plan: planLabel(account),
       remainingPercent:
