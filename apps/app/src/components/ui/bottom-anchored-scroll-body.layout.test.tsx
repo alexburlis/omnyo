@@ -94,8 +94,8 @@ describe("BottomAnchoredScrollBody grid", () => {
   });
 });
 
-describe("BottomAnchoredScrollBody footer resize snap", () => {
-  it("snaps immediately to bottom when sticky footer height changes while animateFollowLatest is enabled", () => {
+describe("BottomAnchoredScrollBody footer resize follow", () => {
+  it("delegates sticky footer growth to animated follow without a synchronous scrollTop jump", () => {
     const resizeCallbacks: ResizeObserverCallback[] = [];
     vi.stubGlobal(
       "ResizeObserver",
@@ -152,11 +152,13 @@ describe("BottomAnchoredScrollBody footer resize snap", () => {
 
     fireResize();
     viewport.scrollTop = 500;
+    vi.mocked(requestAnimationFrame).mockClear();
 
     footerHeight = 140;
     scrollHeight = 1050;
     fireResize();
 
-    expect(viewport.scrollTop).toBe(550);
+    expect(viewport.scrollTop).toBe(500);
+    expect(requestAnimationFrame).toHaveBeenCalled();
   });
 });

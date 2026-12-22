@@ -23,6 +23,11 @@ import { CopyButton } from "./copy-button.js";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { loadMermaid } from "./markdown-mermaid-loader.js";
 import {
+  readIsAtBottom,
+  useBottomAnchoredScrollActions,
+} from "./bottom-anchored-scroll-body.js";
+import { useThreadInitialLoad } from "@/components/thread/ThreadInitialLoad";
+import {
   buildMermaidRenderCacheKey,
   MERMAID_SOURCE_RENDER_DEBOUNCE_MS,
   observeMermaidViewportEntry,
@@ -1017,6 +1022,8 @@ function MermaidDiagramDialog({
   );
 }
 
+const INITIAL_LOAD_MERMAID_HOLD_CAP_MS = 600;
+
 export function MarkdownMermaidDiagram({
   preferredTheme,
   source,
@@ -1235,6 +1242,90 @@ export function MarkdownMermaidDiagram({
       return () => observer.disconnect();
     }
   }, [displayMode, renderState, source]);
+
+  const bottomAnchor = useBottomAnchoredScrollActions();
+  const initialLoad = useThreadInitialLoad();
+  const initialLoadHoldRef = useRef<{ release: () => void } | null>(null);
+
+  useEffect(
+    () => () => {
+      initialLoadHoldRef.current?.release();
+      initialLoadHoldRef.current = null;
+    },
+    [],
+  );
+
+  useLayoutEffect(() => {
+    if (renderState.kind !== "loading") {
+      if (initialLoadHoldRef.current !== null) {
+        if (bottomAnchor !== null && readIsAtBottom(bottomAnchor)) {
+          bottomAnchor.scrollToBottom();
+        }
+
+        initialLoadHoldRef.current.release();
+        initialLoadHoldRef.current = null;
+      }
+
+      return;
+    }
+
+    if (
+      initialLoad === null ||
+      initialLoad.isRevealed() ||
+      initialLoadHoldRef.current !== null
+    ) {
+      return;
+    }
+
+    const container = containerElementRef.current;
+
+    if (!container) return;
+
+    const width = container.getBoundingClientRect().width;
+
+    if (width > 0 && recallMermaidDiagramHeight(source, width) !== null) {
+      return;
+    }
+
+    const scrollArea = container.closest<HTMLElement>(
+      "[data-page-scroll-viewport]",
+    );
+
+    const contentColumn = container.closest<HTMLElement>(
+      "[data-page-content-column]",
+    );
+
+    if (
+      scrollArea === null ||
+      contentColumn === null ||
+      scrollArea.clientHeight <= 0
+    ) {
+      return;
+    }
+
+    const distanceFromContentBottom =
+      contentColumn.getBoundingClientRect().bottom -
+      container.getBoundingClientRect().top;
+
+    if (distanceFromContentBottom > scrollArea.clientHeight + 120) {
+      return;
+    }
+
+    setHasEnteredViewport(true);
+    const finish = initialLoad.begin(true);
+    let released = false;
+    let timer = 0;
+
+    const release = () => {
+      if (released) return;
+      released = true;
+      window.clearTimeout(timer);
+      finish();
+    };
+
+    timer = window.setTimeout(release, INITIAL_LOAD_MERMAID_HOLD_CAP_MS);
+    initialLoadHoldRef.current = { release };
+  }, [bottomAnchor, initialLoad, renderState.kind, source]);
 
   return (
     <MermaidDiagramContainer ref={containerElementRef}>

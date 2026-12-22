@@ -70,6 +70,18 @@ export function recallMermaidDiagramHeight(
   return stored;
 }
 
+export function hasRememberedMermaidDiagramHeight(source: string): boolean {
+  const prefix = `${hashMermaidSource(source)}.`;
+
+  for (const key of mermaidHeights.keys()) {
+    if (key.startsWith(prefix)) return true;
+  }
+
+  const storagePrefix = mermaidHeightCache.key(prefix);
+
+  return mermaidHeightCache.keys().some((key) => key.startsWith(storagePrefix));
+}
+
 export function rememberMermaidDiagramHeight(
   source: string,
   width: number,

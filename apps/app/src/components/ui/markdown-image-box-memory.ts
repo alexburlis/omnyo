@@ -80,6 +80,44 @@ export function recallMarkdownImageBox(src: string): MarkdownImageBox | null {
   return box;
 }
 
+/** Seeds known intrinsic image dimensions into memory without writing localStorage. */
+export function seedMarkdownImageBoxes(
+  dimensions: Readonly<Record<string, MarkdownImageBox>> | undefined,
+): void {
+  if (!dimensions) return;
+
+  for (const [src, box] of Object.entries(dimensions)) {
+    const key = canonicalImageKey(src);
+
+    if (
+      key === null ||
+      !Number.isFinite(box.width) ||
+      !Number.isFinite(box.height) ||
+      box.width <= 0 ||
+      box.height <= 0
+    ) {
+      continue;
+    }
+
+    const normalized = {
+      width: Math.round(box.width),
+      height: Math.round(box.height),
+    };
+
+    const existing = boxesByUrl.get(key);
+
+    if (
+      existing !== undefined &&
+      existing.width === normalized.width &&
+      existing.height === normalized.height
+    ) {
+      continue;
+    }
+
+    boxesByUrl.set(key, normalized);
+  }
+}
+
 /** Records a markdown image's decoded intrinsic dimensions in memory and localStorage. */
 export function rememberMarkdownImageBox(
   src: string,

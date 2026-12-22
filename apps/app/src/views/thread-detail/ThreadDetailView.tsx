@@ -10,6 +10,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import {
   environmentPullRequestQueryKey,
   threadListQueryKey,
+  threadTimelineQueryKey,
 } from "@/hooks/queries/query-keys";
 import { useLatestRef } from "@/hooks/useLatestRef";
 import {
@@ -31,6 +32,7 @@ import {
 import {
   hasPersistedThreadTimelineDisplay,
   hasThreadOpenDisplay,
+  peekPersistedThreadTimelineDisplay,
 } from "@/hooks/cache-owners/thread-open-cache-owner";
 import { getPanelTabHistoryKey } from "@/components/secondary-panel/recentlyClosedPanelTabs";
 import type { ThreadTimelineAddToChatHandler } from "@/components/thread/timeline";
@@ -74,6 +76,7 @@ import {
 import type {
   PullRequestMergeMethod,
   TerminalSession,
+  ThreadTimelineResponse,
   TimelineRow,
 } from "@omnyo/server-contract";
 import { appToast } from "@/components/ui/app-toast";
@@ -134,11 +137,14 @@ import {
   ThreadComposerPlaceholder,
   ThreadDetailPromptArea,
 } from "./LazyThreadDetailPromptArea";
+import { seedMarkdownImageBoxes } from "@/components/ui/markdown-image-box-memory";
 import {
   recallComposerPanelsHeight,
+  recallInlineCompanionHeight,
   rememberComposerBoxHeight,
   rememberComposerPanelsHeight,
   rememberDefaultComposerBoxHeight,
+  rememberInlineCompanionHeight,
   rememberReadOnlyFooterHeight,
 } from "@/lib/composer-footer-height-memory";
 import { useChatWidthClassName } from "@/lib/chat-width-preference";
@@ -280,6 +286,9 @@ import { PluginThreadPanelNavigationProvider } from "@/components/plugin/plugin-
 import { ThreadTimelineNavigationProvider } from "@/components/thread/timeline/ThreadTimelineNavigationContext";
 import { AttachmentOpenerContext } from "@/components/secondary-panel/AttachmentOpenerContext";
 import { usePluginSlots } from "@/lib/plugin-slots";
+import { usePluginFrontendsSettledOnce } from "@/lib/plugin-frontend-boot-state";
+import { INITIAL_TIMELINE_ROWS } from "@/components/thread/timeline/useInitialTimelineWindow";
+import { timelineTailHasUnmeasuredMermaid } from "@/components/thread/timeline/unmeasured-tail-mermaid";
 import { Icon } from "@omnyo/shared-ui/icon";
 import {
   getOmnyoDesktopInfo,
@@ -807,15 +816,32 @@ function LoadingThreadDetailView(
   const { isBoundedPane } = usePaneContext();
   const queryClient = useQueryClient();
 
+  const hasOpenDisplay =
+    hasThreadOpenDisplay(queryClient, props.projectId, props.threadId) ||
+    (props.timelineEnabled &&
+      hasPersistedThreadTimelineDisplay(props.threadId));
+
+  const cachedRows = hasOpenDisplay
+    ? (queryClient.getQueryData<ThreadTimelineResponse>(
+        threadTimelineQueryKey(props.threadId),
+      )?.rows ??
+      (props.timelineEnabled && typeof window !== "undefined"
+        ? peekPersistedThreadTimelineDisplay({
+            origin: window.location.origin,
+            threadId: props.threadId,
+          })?.rows
+        : undefined))
+    : undefined;
+
+  const initiallyReady =
+    hasOpenDisplay &&
+    !timelineTailHasUnmeasuredMermaid(cachedRows, INITIAL_TIMELINE_ROWS);
+
   return (
     <ThreadInitialLoad
       key={props.threadId}
       threadId={props.threadId}
-      initiallyReady={
-        hasThreadOpenDisplay(queryClient, props.projectId, props.threadId) ||
-        (props.timelineEnabled &&
-          hasPersistedThreadTimelineDisplay(props.threadId))
-      }
+      initiallyReady={initiallyReady}
       fallback={
         <ThreadRouteLoadingSkeleton isBoundedPane={isBoundedPane}>
           <ThreadTimelineLoadingSkeleton />
@@ -965,6 +991,7 @@ function ThreadDetailViewContent(
   const isCoarsePointer = usePointerCoarse();
   const chatWidthClassName = useChatWidthClassName();
   const hasThreadCompanions = usePluginSlots().threadCompanions.length > 0;
+  const pluginFrontendsSettledOnce = usePluginFrontendsSettledOnce();
 
   const secondaryPanelDrawerVisibility =
     useThreadSecondaryPanelDrawerVisibility({
@@ -1279,6 +1306,7 @@ function ThreadDetailViewContent(
     timelineError,
     timelineLoading,
     isReadOnlyDisplay,
+    imageDimensions,
     timelineRows,
     threadNotFound,
   } = useThreadTimelineController({
@@ -1286,6 +1314,10 @@ function ThreadDetailViewContent(
     enabled: timelineEnabled,
     notFound: confirmedThreadNotFound,
   });
+
+  useLayoutEffect(() => {
+    seedMarkdownImageBoxes(imageDimensions);
+  }, [imageDimensions]);
 
   const completionWork = useSidebarThreadEntry(threadId)?.work ?? undefined;
 
@@ -3816,6 +3848,32 @@ function ThreadDetailViewContent(
     </MarkdownLocalFileContextMenuContext.Provider>
   );
 
+  const inlineCompanionBucket = {
+    compact: renderSecondaryPanelAsDrawer,
+    coarse: isCoarsePointer,
+    roomy: !isBoundedPane,
+  };
+
+  const recalledInlineCompanionHeight =
+    !hasComposer && renderSecondaryPanelAsDrawer
+      ? recallInlineCompanionHeight(thread.id, inlineCompanionBucket)
+      : null;
+
+  const reservedInlineCompanionHeight =
+    !hasComposer && renderSecondaryPanelAsDrawer
+      ? pluginFrontendsSettledOnce && !hasThreadCompanions
+        ? 0
+        : (recalledInlineCompanionHeight ??
+          (thread.work != null &&
+          (hasThreadCompanions ||
+            recallComposerPanelsHeight(thread.id, inlineCompanionBucket) !==
+              null)
+            ? isCoarsePointer
+              ? 36
+              : 32
+            : 0))
+      : 0;
+
   return (
     <ThreadGitProvider value={threadGitContextValue}>
       <ThreadArchiveCommandHandler thread={threadActionTarget} />
@@ -3866,6 +3924,7 @@ function ThreadDetailViewContent(
                   ) : null}
                   <ThreadCompanionHost
                     secondaryPanelOpen={isSecondaryPanelOpen}
+                    reservedInlineHeight={reservedInlineCompanionHeight}
                     threadId={thread.id}
                     projectId={thread.projectId}
                     focused={isFocused}
@@ -4000,6 +4059,20 @@ function MountedFooterHeightRecorder({
 
       if (innerHeight > 0) {
         rememberReadOnlyFooterHeight(threadId, bucket, innerHeight);
+      }
+
+      const inlineEl = promptBox.querySelector<HTMLElement>(
+        "[data-thread-companion-inline]",
+      );
+
+      observe(observer, inlineEl);
+
+      if (inlineEl && inlineEl.childElementCount > 0) {
+        const inlineHeight = inlineEl.getBoundingClientRect().height;
+
+        if (inlineHeight > 0) {
+          rememberInlineCompanionHeight(threadId, bucket, inlineHeight);
+        }
       }
     };
 

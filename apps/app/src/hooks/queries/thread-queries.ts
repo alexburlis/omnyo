@@ -13,6 +13,7 @@ import {
   type QueryClient,
 } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo } from "react";
+import { seedMarkdownImageBoxes } from "@/components/ui/markdown-image-box-memory";
 import { isPendingChatId } from "@/lib/pending-chat-creations";
 import { lookupCachedThread } from "@/lib/thread-cache-resolution";
 import {
@@ -1266,7 +1267,17 @@ async function mergeThreadTimelineDelta(
       : null;
 
   if (merged !== null) {
-    return { ...response, rows: merged, delta: undefined };
+    const imageDimensions =
+      previous?.imageDimensions || response.imageDimensions
+        ? { ...previous?.imageDimensions, ...response.imageDimensions }
+        : undefined;
+
+    return {
+      ...response,
+      rows: merged,
+      delta: undefined,
+      ...(imageDimensions === undefined ? {} : { imageDimensions }),
+    };
   }
 
   return fetchFull();
@@ -1491,6 +1502,7 @@ async function fetchThreadTimeline({
       });
 
     settlePendingSentMessages(timeline);
+    seedMarkdownImageBoxes(timeline.imageDimensions);
 
     return timeline;
   } finally {

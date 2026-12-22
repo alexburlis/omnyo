@@ -4,10 +4,12 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   recallComposerBoxHeight,
   recallComposerPanelsHeight,
+  recallInlineCompanionHeight,
   recallReadOnlyFooterHeight,
   rememberComposerBoxHeight,
   rememberComposerPanelsHeight,
   rememberDefaultComposerBoxHeight,
+  rememberInlineCompanionHeight,
   rememberReadOnlyFooterHeight,
   resetComposerFooterHeightMemoryForTest,
 } from "./composer-footer-height-memory";
@@ -58,5 +60,14 @@ describe("composer-footer-height-memory", () => {
     rememberComposerPanelsHeight("thr_none", DESKTOP_ROOMY, 0);
     expect(recallComposerPanelsHeight("thr_none", DESKTOP_ROOMY)).toBe(0);
     expect(recallComposerPanelsHeight("thr_q", DESKTOP_ROOMY)).toBe(36);
+  });
+
+  it("keeps inline companion heights strictly per thread without a bucket fallback", () => {
+    expect(recallInlineCompanionHeight("thr_a", MOBILE_COARSE)).toBeNull();
+    rememberInlineCompanionHeight("thr_a", MOBILE_COARSE, 52.5);
+    expect(recallInlineCompanionHeight("thr_a", MOBILE_COARSE)).toBe(52.5);
+    expect(recallInlineCompanionHeight("thr_b", MOBILE_COARSE)).toBeNull();
+    rememberInlineCompanionHeight("thr_a", MOBILE_COARSE, 0);
+    expect(recallInlineCompanionHeight("thr_a", MOBILE_COARSE)).toBe(52.5);
   });
 });

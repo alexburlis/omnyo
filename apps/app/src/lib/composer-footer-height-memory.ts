@@ -75,7 +75,7 @@ function scheduleTrim(): void {
 function readThreadHeight(
   threadId: string,
   bucket: ComposerLayoutBucket,
-  kind: "composer" | "footer" | "panels",
+  kind: "composer" | "footer" | "panels" | "inline-companion",
 ): number | null {
   const scope = `${threadId}.${bucketKey(bucket)}.${kind}`;
   const inMemory = threadHeights.get(scope);
@@ -136,6 +136,34 @@ export function recallReadOnlyFooterHeight(
   bucket: ComposerLayoutBucket,
 ): number | null {
   return readThreadHeight(threadId, bucket, "footer");
+}
+
+/** Recalls the last settled inline companion height strictly per thread. */
+export function recallInlineCompanionHeight(
+  threadId: string,
+  bucket: ComposerLayoutBucket,
+): number | null {
+  return readThreadHeight(threadId, bucket, "inline-companion");
+}
+
+/** Records a settled inline companion height strictly per thread (no bucket fallback). */
+export function rememberInlineCompanionHeight(
+  threadId: string,
+  bucket: ComposerLayoutBucket,
+  height: number,
+): void {
+  const normalized = normalizeHeight(height);
+
+  if (!threadId || normalized === null) return;
+  const scope = `${threadId}.${bucketKey(bucket)}.inline-companion`;
+
+  if (threadHeights.get(scope) === normalized) return;
+  threadHeights.set(scope, normalized);
+  threadCache.write(threadCache.key(scope), {
+    seen: Date.now(),
+    height: normalized,
+  });
+  scheduleTrim();
 }
 
 /** Records a settled `[data-composer-panels]` height (including `0` when no panel renders). */

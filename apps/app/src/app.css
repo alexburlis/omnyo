@@ -978,9 +978,9 @@
   display: grid;
 }
 
-[data-thread-companion-inline]:not(
-  :has([data-omnyo-plugin-root] > :not([hidden]))
-),
+[data-thread-companion-inline]:not([data-thread-companion-inline-reserved]):not(
+    :has([data-omnyo-plugin-root] > :not([hidden]))
+  ),
 [data-thread-companion-inline]
   > [data-thread-companion]:not(
     :has(> [data-omnyo-plugin-root] > :not([hidden]))

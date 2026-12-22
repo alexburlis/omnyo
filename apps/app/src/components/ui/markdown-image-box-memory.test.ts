@@ -5,6 +5,7 @@ import {
   recallMarkdownImageBox,
   rememberMarkdownImageBox,
   resetMarkdownImageBoxMemoryForTest,
+  seedMarkdownImageBoxes,
 } from "./markdown-image-box-memory";
 
 afterEach(() => {
@@ -32,5 +33,25 @@ describe("markdown-image-box-memory", () => {
     rememberMarkdownImageBox("/img.png", 100, -10);
 
     expect(recallMarkdownImageBox("/img.png")).toBeNull();
+  });
+
+  it("seeds canonical dimensions into memory without writing localStorage", () => {
+    seedMarkdownImageBoxes({
+      "/api/v1/projects/p1/attachments/content?path=cold.png&thumbnailWidth=640&thumbnailMode=fast":
+        { width: 640, height: 420 },
+      "/bad.png": { width: 0, height: 10 },
+    });
+
+    expect(
+      recallMarkdownImageBox(
+        "/api/v1/projects/p1/attachments/content?path=cold.png",
+      ),
+    ).toEqual({ width: 640, height: 420 });
+    expect(recallMarkdownImageBox("/bad.png")).toBeNull();
+    expect(
+      Object.keys(window.localStorage).filter((key) =>
+        key.includes("markdown-image-boxes"),
+      ),
+    ).toHaveLength(0);
   });
 });

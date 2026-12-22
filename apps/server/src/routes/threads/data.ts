@@ -8,6 +8,7 @@ import {
   loadThreadMessageBody,
   loadTimelineTurnSummaryDetails,
 } from "../../services/threads/timeline-page-builder.js";
+import { resolveTimelineImageDimensions } from "../../services/threads/timeline-image-dimensions.js";
 import { shapeThreadEventListResponse } from "../../services/threads/timeline-response-shaping.js";
 import {
   purgeHistoryCacheThread,
@@ -643,8 +644,19 @@ export function registerThreadDataRoutes(
 
     const versioned = appendMode ? { ...response, revision } : response;
 
+    const imageDimensions = await resolveTimelineImageDimensions({
+      db: deps.db,
+      dataDir: deps.config.dataDir,
+      thread,
+      ownerUserId,
+      rows: full.rows,
+    });
+
+    const payload =
+      runtimeId === undefined ? versioned : { ...versioned, runtimeId };
+
     return context.json(
-      runtimeId === undefined ? versioned : { ...versioned, runtimeId },
+      imageDimensions === undefined ? payload : { ...payload, imageDimensions },
     );
   });
 

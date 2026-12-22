@@ -1276,8 +1276,7 @@ export function BottomAnchoredScrollBody({
             if (
               modeRef.current.kind === "following-bottom" &&
               (timelineWidth.active ||
-                scrollArea.clientHeight !== lastClientHeightRef.current ||
-                footerHeightRef.current !== lastFooterHeightRef.current)
+                scrollArea.clientHeight !== lastClientHeightRef.current)
             ) {
               onLayoutChange(true);
 
