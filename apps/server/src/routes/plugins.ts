@@ -1658,8 +1658,9 @@ export function registerPluginRoutes(
     let lookup = plugins.getRpcHandler(id, method);
 
     if (
-      id === "team-chat" &&
-      method === "bootstrap" &&
+      ((id === "team-chat" && method === "bootstrap") ||
+        (id === "omnyo--chat-importer" &&
+          (method === "live" || method === "readLive"))) &&
       callerResolution.caller.kind === "client" &&
       lookup.outcome === "not-running" &&
       lookup.status === "starting"
