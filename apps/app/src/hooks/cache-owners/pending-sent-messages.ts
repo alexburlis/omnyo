@@ -1,8 +1,11 @@
 import type { QueryClient } from "@tanstack/react-query";
+import type { PromptInput } from "@omnyo/domain";
 import type {
+  TimelineConversationAttachments,
   TimelineRow,
   TimelineUserConversationRow,
 } from "@omnyo/server-contract";
+import { collectPromptAttachments } from "@/lib/prompt-attachments";
 
 export interface PendingSentMessage {
   row: TimelineUserConversationRow;
@@ -77,6 +80,53 @@ export function addPendingSentMessage(
   const entries = new Map(store.threads.get(threadId)?.entries);
   entries.set(row.id, { row, accepted: false, supersededAtSeq: null });
   publish(store, threadId, entries);
+}
+
+export function updatePendingSentMessageInput(
+  queryClient: QueryClient,
+  threadId: string,
+  rowId: string,
+  input: readonly PromptInput[],
+): void {
+  const visible = input.filter((part) => part.visibility !== "agent-only");
+
+  const text = visible
+    .filter(
+      (entry): entry is Extract<typeof entry, { type: "text" }> =>
+        entry.type === "text",
+    )
+    .map((entry) => entry.text)
+    .join("\n\n");
+
+  const attachments = collectPromptAttachments(visible);
+
+  const timelineAttachments: TimelineConversationAttachments | null =
+    attachments
+      ? {
+          webImages: attachments.webImages,
+          localImages: attachments.localImages,
+          localFiles: attachments.localFiles,
+          imageUrls: attachments.imageUrls ?? [],
+          localImagePaths: attachments.localImagePaths ?? [],
+          localFilePaths: attachments.localFilePaths ?? [],
+          localFileDetails: attachments.localFileDetails ?? [],
+        }
+      : null;
+
+  updateEntries(queryClient, threadId, (entries) => {
+    const entry = entries.get(rowId);
+
+    if (entry === undefined) return null;
+
+    return new Map(entries).set(rowId, {
+      ...entry,
+      row: {
+        ...entry.row,
+        text,
+        attachments: timelineAttachments,
+      },
+    });
+  });
 }
 
 export function acceptPendingSentMessage(

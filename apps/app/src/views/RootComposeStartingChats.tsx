@@ -62,6 +62,9 @@ export function RootComposeStartingChats({ projectId }: { projectId: string }) {
       {chats.map((chat) => {
         const preview = readPromptPreview(chat);
 
+        const isTranscribingVoice =
+          chat.messages[0]?.pendingVoice !== undefined;
+
         return (
           <ContextMenu key={chat.id}>
             <ContextMenuTrigger asChild>
@@ -74,15 +77,19 @@ export function RootComposeStartingChats({ projectId }: { projectId: string }) {
                 )}
               >
                 <Icon
-                  name="Loading"
+                  name={isTranscribingVoice ? "Mic" : "Loading"}
                   aria-hidden="true"
                   className={cn(
-                    "size-3.5 shrink-0 animate-spin",
-                    SIDEBAR_WORKING_STATUS_COLOR_CLASS,
+                    "size-3.5 shrink-0",
+                    isTranscribingVoice
+                      ? "text-muted-foreground"
+                      : cn("animate-spin", SIDEBAR_WORKING_STATUS_COLOR_CLASS),
                   )}
                 />
                 <span className="shrink-0 text-muted-foreground">
-                  Starting chat…
+                  {isTranscribingVoice
+                    ? "Transcribing voice…"
+                    : "Starting chat…"}
                 </span>
                 {preview.length > 0 ? (
                   <span className="min-w-0 truncate">{preview}</span>
@@ -91,7 +98,9 @@ export function RootComposeStartingChats({ projectId }: { projectId: string }) {
             </ContextMenuTrigger>
             <ContextMenuContent aria-label="Starting chat actions">
               <ContextMenuItem
-                onSelect={() => navigateInPane({ projectId, threadId: chat.id })}
+                onSelect={() =>
+                  navigateInPane({ projectId, threadId: chat.id })
+                }
               >
                 <Icon name="ArrowUpRight" aria-hidden />
                 Open chat

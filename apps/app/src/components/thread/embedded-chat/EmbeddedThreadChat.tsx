@@ -1,4 +1,11 @@
 import { useLiveThreadSpeed } from "@/hooks/useLiveThreadSpeed";
+import {
+  capturePendingVoiceTranscriptions,
+  VoiceTranscriptionCancelledError,
+  VoiceTranscriptionFailedError,
+  type CapturedVoiceTranscriptions,
+  type OptimisticVoiceMeta,
+} from "@/lib/voice-transcription-store";
 import { isRunningThreadRuntimeDisplayStatus } from "@omnyo/client-core";
 import { useQueuedMessagesExpanded } from "@/components/promptbox/banner/queued-messages-expanded";
 import { createCoreComposerActions } from "@/lib/plugin-composer-handle";
@@ -473,11 +480,13 @@ function EmbeddedThreadChatWithComposer({
       input: PromptInput[],
       prepareInput?: () => Promise<PromptInput[]>,
       options?: { sendNow?: true },
+      pendingVoice?: OptimisticVoiceMeta | null,
     ) => {
       if (shouldQueueFollowUpMessage(displayStatus) && !options?.sendNow) {
         await createQueuedMessage.mutateAsync({
           id: threadId,
           input,
+          ...(pendingVoice ? { pendingVoice } : {}),
           prepareInput,
           ...executionRequestFields,
         });
@@ -488,6 +497,7 @@ function EmbeddedThreadChatWithComposer({
       const result = await sendThreadMessage.mutateAsync({
         id: threadId,
         input,
+        ...(pendingVoice ? { pendingVoice } : {}),
         prepareInput,
         mode: "queue-if-active",
         ...options,
@@ -517,22 +527,26 @@ function EmbeddedThreadChatWithComposer({
       sendReservation?: ComposerSendSlot,
       capturedUploads: CapturedAttachmentUploads | null = null,
       clearCurrentDraft = false,
-      pendingTranscript?: () => Promise<string>,
+      pendingVoice: CapturedVoiceTranscriptions | null = null,
     ) => {
       await runComposerDraftSubmission({
         scope: composer.draftScope,
         conversation,
         draft: submittedDraft,
         uploads: capturedUploads,
-        pendingTranscript,
+        pendingVoice,
         sendReservation,
         clearDraft: clearCurrentDraft
           ? { kind: "always", clear: clearSubmittedDraft }
           : { kind: "none" },
         clearAttachmentError: () => setBottomAttachmentError(null),
         restoreFailedDraft,
+        shouldRestoreFailed: () => pendingVoice === null,
         onPrepare: (submission) => {
-          if (submission.input.length === 0) {
+          if (
+            submission.input.length === 0 &&
+            submission.pendingVoice === null
+          ) {
             throw new Error("Type a message before submitting it.");
           }
 
@@ -543,6 +557,9 @@ function EmbeddedThreadChatWithComposer({
             id: threadId,
             ...(sendReservation === undefined ? {} : { sendReservation }),
             input: submission.input,
+            ...(submission.pendingVoice === null
+              ? {}
+              : { pendingVoice: submission.pendingVoice }),
             prepareInput: submission.prepareInput,
             mode: "queue-if-active",
             ...executionRequestFields,
@@ -600,11 +617,16 @@ function EmbeddedThreadChatWithComposer({
 
   const handleSubmit = useCallback(
     (options?: { sendNow?: true }) => {
+      const capturedVoice = capturePendingVoiceTranscriptions(
+        promptDraft.storageKey,
+      );
+
       void runComposerDraftSubmission({
         scope: composer.draftScope,
         conversation,
         draft: promptDraft.getCurrent(),
         uploads: captureBottomUploads(),
+        pendingVoice: capturedVoice,
         clearDraft: {
           kind: "match",
           clearIfCurrentMatches: promptDraft.clearIfCurrentMatches,
@@ -616,8 +638,17 @@ function EmbeddedThreadChatWithComposer({
             submission.input,
             submission.prepareInput,
             options,
+            submission.pendingVoice,
           ),
         onError: (error) => {
+          if (error instanceof VoiceTranscriptionCancelledError) return;
+
+          if (error instanceof VoiceTranscriptionFailedError) {
+            capturedVoice?.restore();
+
+            return;
+          }
+
           showMutationErrorToast({
             error,
             fallbackMessage: "Failed to send message",
@@ -672,11 +703,16 @@ function EmbeddedThreadChatWithComposer({
         return;
       }
 
+      const capturedVoice = capturePendingVoiceTranscriptions(
+        promptDraft.storageKey,
+      );
+
       void runComposerDraftSubmission({
         scope: composer.draftScope,
         conversation,
         draft: promptDraft.getCurrent(),
         uploads: captureBottomUploads(),
+        pendingVoice: capturedVoice,
         clearDraft: {
           kind: "match",
           clearIfCurrentMatches: promptDraft.clearIfCurrentMatches,
@@ -684,7 +720,10 @@ function EmbeddedThreadChatWithComposer({
         clearAttachmentError: () => setBottomAttachmentError(null),
         restoreFailedDraft: promptDraft.restoreFailedDraft,
         onPrepare: (submission) => {
-          if (submission.input.length === 0) {
+          if (
+            submission.input.length === 0 &&
+            submission.pendingVoice === null
+          ) {
             const nextQueuedMessage = queuedMessages[0];
 
             if (nextQueuedMessage) {
@@ -704,6 +743,9 @@ function EmbeddedThreadChatWithComposer({
           const result = await sendThreadMessage.mutateAsync({
             id: threadId,
             input: submission.input,
+            ...(submission.pendingVoice === null
+              ? {}
+              : { pendingVoice: submission.pendingVoice }),
             prepareInput: submission.prepareInput,
             mode: "steer-if-active",
             ...options,
@@ -717,6 +759,14 @@ function EmbeddedThreadChatWithComposer({
           );
         },
         onError: (error) => {
+          if (error instanceof VoiceTranscriptionCancelledError) return;
+
+          if (error instanceof VoiceTranscriptionFailedError) {
+            capturedVoice?.restore();
+
+            return;
+          }
+
           showMutationErrorToast({
             error,
             fallbackMessage: "Failed to send message",
@@ -830,7 +880,12 @@ function EmbeddedThreadChatWithComposer({
       submit: (options, pluginSubmission) =>
         submitProgrammaticallyRef.current(options, pluginSubmission),
       submitDraft: submitDraftProgrammatically,
-      submitVoiceDraft: (draft, transcript, sendReservation, capturedUploads) =>
+      submitVoiceDraft: (
+        draft,
+        pendingVoice,
+        sendReservation,
+        capturedUploads,
+      ) =>
         submitDraftProgrammatically(
           draft,
           { experimental_data: null },
@@ -838,9 +893,11 @@ function EmbeddedThreadChatWithComposer({
           sendReservation,
           capturedUploads ?? null,
           false,
-          transcript,
+          pendingVoice,
         ),
       captureAttachments: captureBottomUploads,
+      captureVoiceTranscriptions: () =>
+        capturePendingVoiceTranscriptions(promptDraft.storageKey),
       reserveSubmission: () => reserveMessageSend(threadId),
       focus: () => {
         if (activeBottomComposerIdentityRef.current === identity) {
@@ -857,6 +914,7 @@ function EmbeddedThreadChatWithComposer({
     getSelection,
     setStoredPromptDraft,
     storedPromptDraftKey,
+    promptDraft.storageKey,
     submitProgrammaticallyRef,
     submitDraftProgrammatically,
     reserveMessageSend,

@@ -425,6 +425,8 @@ function FollowUpPromptBoxWithComposer({
             submit: pluginComposerHost?.submit,
             submitDraft: pluginComposerHost?.submitDraft,
             submitVoiceDraft: pluginComposerHost?.submitVoiceDraft,
+            captureVoiceTranscriptions:
+              pluginComposerHost?.captureVoiceTranscriptions,
             reserveSubmission: pluginComposerHost?.reserveSubmission,
             captureAttachments: pluginComposerHost?.captureAttachments,
           }

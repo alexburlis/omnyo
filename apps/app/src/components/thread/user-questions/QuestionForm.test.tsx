@@ -11,6 +11,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { sdk } from "@/lib/sdk";
 import { useVoiceInput } from "@/hooks/useVoiceInput";
 import {
+  createVoiceTranscriptionJob,
+  resetVoiceTranscriptionStoreForTest,
+} from "@/lib/voice-transcription-store";
+import {
   QuestionForm,
   QuestionPreview,
   useAppQuestionFormController,
@@ -80,6 +84,7 @@ beforeEach(() => {
     isListening: false,
     start: vi.fn(async () => {}),
     stop: vi.fn(),
+    stopToStoreJob: vi.fn(() => null),
     cancel: vi.fn(),
   });
   Object.defineProperty(window, "matchMedia", {
@@ -1011,17 +1016,28 @@ describe("question answer dictation", () => {
     expect(slot.getByRole("textbox")).toHaveProperty("value", "Keep this");
   });
 
-  it("blocks navigation and submission while transcription is pending", () => {
+  it("blocks navigation and submission while recording, then allows editing and cancelling inline while transcribing", () => {
     const idle = vi.mocked(useVoiceInput)({
       onTranscript: vi.fn(),
       onTranscribe: vi.fn(),
     });
 
+    const stopToStoreJob = vi.fn(
+      (jobOptions: { targetKey: string; mode: "draft" | "send" }) =>
+        createVoiceTranscriptionJob({
+          targetKey: jobOptions.targetKey,
+          mode: jobOptions.mode,
+          durationMs: 2_000,
+          onTranscribe: () => new Promise<string>(() => {}),
+        }),
+    );
+
     vi.mocked(useVoiceInput).mockReturnValue({
       ...idle,
-      state: "transcribing",
-      isProcessing: true,
+      state: "recording",
+      isRecording: true,
       isListening: true,
+      stopToStoreJob,
     });
     const submit = vi.fn(async () => undefined);
     const slot = render(singleSelect, { submit });
@@ -1030,8 +1046,22 @@ describe("question answer dictation", () => {
     expect(getButtonByText(slot, "Submit answer").disabled).toBe(true);
     fireEvent.keyDown(input, { key: "Enter", metaKey: true });
     expect(submit).not.toHaveBeenCalled();
+
+    vi.mocked(useVoiceInput).mockReturnValue({
+      ...idle,
+      state: "idle",
+      isRecording: false,
+      isListening: false,
+      stopToStoreJob,
+    });
+    fireEvent.click(slot.getByRole("button", { name: "Stop and add text" }));
+    expect(stopToStoreJob).toHaveBeenCalledOnce();
+    expect(getButtonByText(slot, "Submit answer").disabled).toBe(false);
     fireEvent.click(slot.getByRole("button", { name: "Cancel transcription" }));
-    expect(idle.cancel).toHaveBeenCalledOnce();
+    expect(
+      slot.queryByRole("button", { name: "Cancel transcription" }),
+    ).toBeNull();
+    resetVoiceTranscriptionStoreForTest();
   });
 });
 

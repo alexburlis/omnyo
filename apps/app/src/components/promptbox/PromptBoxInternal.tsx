@@ -153,6 +153,7 @@ import {
 import { useAttachmentOpener } from "@/components/secondary-panel/AttachmentOpenerContext";
 import { isProjectAttachmentPath } from "@/lib/file-content-urls";
 import { VoiceRecordingBar } from "./VoiceRecordingBar";
+import { VoiceDraftChips } from "./VoiceDraftChips";
 import {
   ComposerPlusMenuSlot,
   type PromptBoxAction,
@@ -2741,8 +2742,18 @@ export function PromptBoxInternal({
     });
   }, [heightAnimationKey, showCompactLayout]);
 
+  const hasActivePendingVoiceTranscription =
+    voice?.canPromoteOnSubmit === true &&
+    (voice.pendingTranscriptions?.some(
+      (job) =>
+        job.phase.kind === "capturing" || job.phase.kind === "transcribing",
+    ) ??
+      false);
+
   const hasSubmittableInput =
-    !inputEmpty || (acceptWhileUploading && (pendingUploads?.length ?? 0) > 0);
+    !inputEmpty ||
+    (acceptWhileUploading && (pendingUploads?.length ?? 0) > 0) ||
+    hasActivePendingVoiceTranscription;
 
   const { orderedAttachments, hasUnclearImages } = useMemo(() => {
     if (attachments.length === 0 || mentionRanges.length === 0)
@@ -4694,6 +4705,11 @@ export function PromptBoxInternal({
               </div>
             ) : null}
 
+            <VoiceDraftChips
+              jobs={voice?.pendingTranscriptions}
+              compact={showCompactLayout}
+            />
+
             <PluginComposerViewProvider value={composerView}>
               <div
                 ref={actionRowRef}
@@ -4729,7 +4745,11 @@ export function PromptBoxInternal({
                       microphoneWarning={voice.microphoneWarning}
                       submitIcon={submitIcon ?? "ArrowUp"}
                       onConfirm={voice.stop}
-                      onSend={replyField ? undefined : voice.send}
+                      onSend={
+                        replyField || voice.canSend === false
+                          ? undefined
+                          : voice.send
+                      }
                       onCancel={cancelVoiceInput}
                     />
                   </div>

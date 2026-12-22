@@ -105,25 +105,44 @@ function buildPendingSidebarThread(
 
   if (chat.status !== "creating" && chat.status !== "failed") return null;
   const failed = chat.status === "failed";
-  const preview = pendingChatPreview(request);
-  const held = failed ? null : pendingChatHeldMessage(chat.id, request);
-  const work = pendingChatWork(chat, failed, held);
-  const status = failed ? "error" : held === null ? "starting" : "idle";
 
-  const indicator = resolveThreadListIndicator({
-    work,
-    hasUnsubmittedDraft: false,
-  });
+  const isTranscribingVoice =
+    !failed && chat.messages[0]?.pendingVoice !== undefined;
+
+  const preview = pendingChatPreview(request);
+
+  const held =
+    failed || isTranscribingVoice
+      ? null
+      : pendingChatHeldMessage(chat.id, request);
+
+  const work = pendingChatWork(chat, failed, held);
+
+  const status = failed
+    ? "error"
+    : isTranscribingVoice
+      ? "idle"
+      : held === null
+        ? "starting"
+        : "idle";
+
+  const indicator = isTranscribingVoice
+    ? "open"
+    : resolveThreadListIndicator({
+        work,
+        hasUnsubmittedDraft: false,
+      });
 
   const pinned = request.pinned ?? false;
 
   return {
-    experimental_work: work,
+    experimental_work: isTranscribingVoice ? null : work,
     id: chat.id,
     projectId: chat.projectId,
     title: null,
     titleFallback: preview,
-    displayTitle: preview ?? "New chat",
+    displayTitle:
+      preview ?? (isTranscribingVoice ? "Transcribing voice…" : "New chat"),
     experimental_subtitle: null,
     parentThreadId: null,
     lifecycleOwnerThreadId: null,

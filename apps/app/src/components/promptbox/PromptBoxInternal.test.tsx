@@ -7521,3 +7521,79 @@ describe("ComposerBox pill word boundaries", () => {
     });
   });
 });
+
+describe("ComposerBox voice draft chips and send affordances", () => {
+  it("renders inline VoiceDraftChips with cancel/retry and enables submit when canPromoteOnSubmit is true", () => {
+    const cancel = vi.fn();
+    const retry = vi.fn();
+
+    render(
+      <PromptBoxInternal
+        {...createPromptBoxProps({
+          voice: createVoiceConfigMock({
+            canPromoteOnSubmit: true,
+            pendingTranscriptions: [
+              {
+                id: "chip-1",
+                targetKey: "draft:chip",
+                mode: "draft",
+                durationMs: 3_000,
+                createdAtMs: 1,
+                phase: { kind: "transcribing", attempt: 1 },
+                hasAudio: true,
+                cancel,
+                retry,
+                download: vi.fn(),
+                dismiss: vi.fn(),
+              },
+              {
+                id: "chip-2",
+                targetKey: "draft:chip",
+                mode: "draft",
+                durationMs: 2_000,
+                createdAtMs: 2,
+                phase: { kind: "failed", reason: "Timeout", retryable: true },
+                hasAudio: true,
+                cancel: vi.fn(),
+                retry,
+                download: vi.fn(),
+                dismiss: vi.fn(),
+              },
+            ],
+          }),
+        })}
+      />,
+    );
+
+    expect(screen.getByText(/Transcribing · 0:03/)).toBeTruthy();
+    expect(screen.getByText("Timeout")).toBeTruthy();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Cancel transcription" }),
+    );
+    expect(cancel).toHaveBeenCalledOnce();
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(retry).toHaveBeenCalledOnce();
+    expect(
+      screen
+        .getByRole("button", { name: "Submit (Enter)" })
+        .hasAttribute("disabled"),
+    ).toBe(false);
+  });
+
+  it("hides the Send button inside VoiceRecordingBar when canSend is false", () => {
+    render(
+      <PromptBoxInternal
+        {...createPromptBoxProps({
+          voice: createVoiceConfigMock({
+            state: "recording",
+            canSend: false,
+          }),
+        })}
+      />,
+    );
+
+    expect(
+      screen.queryByRole("button", { name: "Send voice message" }),
+    ).toBeNull();
+  });
+});

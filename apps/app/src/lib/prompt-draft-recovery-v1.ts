@@ -127,6 +127,7 @@ export function pendingThreadDraftDestinationV1(
       | "open-failed"
       | "ready"
       | "failed"
+      | "cancelled"
       | "interrupted";
   } | null,
 ): PromptDraftScope {

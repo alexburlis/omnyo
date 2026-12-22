@@ -51,6 +51,7 @@ interface BuildThreadHandoffCreateRequestArgs {
   execution: ThreadHandoffExecutionSelection;
   seed: ThreadHandoffCreateSeed;
   sendAt?: number;
+  allowEmptyInput?: boolean;
 }
 
 function threadHandoffPrefixLength(
@@ -142,10 +143,14 @@ export function buildThreadHandoffCreateRequest({
   execution,
   seed,
   sendAt,
+  allowEmptyInput = false,
 }: BuildThreadHandoffCreateRequestArgs): AppCreateThreadRequest | null {
   const input = promptDraftToInput(draft);
 
-  if (execution.model.length === 0 || input.length === 0) {
+  if (
+    execution.model.length === 0 ||
+    (!allowEmptyInput && input.length === 0)
+  ) {
     return null;
   }
 
