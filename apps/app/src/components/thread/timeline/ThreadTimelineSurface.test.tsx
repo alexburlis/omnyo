@@ -1,6 +1,14 @@
 // @vitest-environment jsdom
 
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { Provider } from "jotai";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { BottomAnchorContext } from "@/components/ui/bottom-anchored-scroll-body.js";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -19,6 +27,7 @@ vi.mock("@/hooks/queries/system-queries", () => ({
 
 afterEach(() => {
   cleanup();
+  localStorage.removeItem("omnyo.interfaceDetail");
   vi.unstubAllGlobals();
 });
 
@@ -141,6 +150,64 @@ it("switches from running a command to writing as the latest reply streams", () 
   expect(onWorkingVisibilityChange.mock.calls).toEqual([[true]]);
   view.unmount();
   expect(onWorkingVisibilityChange.mock.calls).toEqual([[true], [false]]);
+});
+
+it("shows one Minimalist activity while a command runs and folds the checklist between commands", () => {
+  localStorage.setItem("omnyo.interfaceDetail", "minimalist");
+  const client = new QueryClient();
+
+  const surface = (timelineRows: TimelineRow[]) => (
+    <Provider>
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <TooltipProvider>
+            <ThreadTimelineSurface
+              activeThinking={null}
+              contextBoundarySeq={null}
+              isThreadTimelinePending={false}
+              showOngoingIndicator
+              pendingTodos={{
+                sourceSeq: 1,
+                updatedAt: 1,
+                items: [
+                  { id: "one", text: "Check changes", status: "in_progress" },
+                  { id: "two", text: "Report results", status: "pending" },
+                ],
+              }}
+              threadId="thread-1"
+              threadRuntimeDisplayStatus="active"
+              timelineError={false}
+              timelineRows={timelineRows}
+              workspaceRootPath={undefined}
+            />
+          </TooltipProvider>
+        </MemoryRouter>
+      </QueryClientProvider>
+    </Provider>
+  );
+
+  const request = conversationRow({ role: "user", text: "Test this", seq: 1 });
+
+  const command = commandRow({
+    command: "pnpm test",
+    status: "pending",
+    seq: 2,
+  });
+
+  const view = render(surface([request, command]));
+  expect(
+    screen
+      .getByRole("button", { name: /Running pnpm test/ })
+      .getAttribute("aria-expanded"),
+  ).toBe("false");
+  expect(screen.queryByText(/Check changes/)).toBeNull();
+
+  view.rerender(surface([request]));
+  const steps = screen.getByRole("button", { name: /Check changes/ });
+  expect(steps.getAttribute("aria-expanded")).toBe("false");
+  expect(screen.queryByText("Report results")).toBeNull();
+  fireEvent.click(steps);
+  expect(screen.getByText("Report results")).toBeTruthy();
 });
 
 describe("ThreadTimelineSurface load failure", () => {

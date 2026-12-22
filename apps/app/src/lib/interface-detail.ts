@@ -147,3 +147,10 @@ export function interfaceOptionAtom(key: InterfaceOption) {
 export function useInterfaceOption(key: InterfaceOption) {
   return useAtomValue(interfaceOptionAtom(key));
 }
+
+export const minimalistLiveActivityAtom = atom(
+  (get) =>
+    get(interfaceDetailAtom) === "minimalist" &&
+    !get(interfaceOptionAtom("liveSteps")) &&
+    !get(interfaceOptionAtom("stepGroups")),
+);

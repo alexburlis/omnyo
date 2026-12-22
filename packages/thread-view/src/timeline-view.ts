@@ -82,6 +82,7 @@ export interface TimelineBundleSummaryRow extends TimelineRowBase {
   kind: "bundle-summary";
   status: TimelineRowStatus;
   children: TimelineWorkSummaryChild[];
+  liveStep?: TimelineWorkSummaryChild;
 }
 
 export type TimelineWorkSummaryRow =
@@ -793,6 +794,82 @@ function isSummarizableActivityRow(
     row.workKind !== "workflow" &&
     (row.workKind !== "command" || parseSentThreadMessage(row) === null)
   );
+}
+
+/** Keep messages and decisions in place while the active turn shares one disclosure. */
+export function foldLiveTimelineActivity(
+  rows: readonly ThreadTimelineViewRow[],
+): readonly ThreadTimelineViewRow[] {
+  let start = rows.length;
+  let turnId: string | null = null;
+
+  while (start > 0) {
+    const row = rows[start - 1]!;
+
+    if (row.kind === "turn") break;
+
+    if (row.kind === "conversation" && row.role === "user") {
+      if (row.turnRequest.status !== "pending") break;
+    } else if (row.turnId !== null) {
+      if (turnId !== null && row.turnId !== turnId) break;
+      turnId = row.turnId;
+    }
+
+    start--;
+  }
+
+  const children: TimelineWorkSummaryChild[] = [];
+  const visible: ThreadTimelineViewRow[] = [];
+  let insertAt = 0;
+  let pending: TimelineWorkSummaryChild | undefined;
+
+  for (const row of rows.slice(start)) {
+    const steps =
+      row.kind === "bundle-summary" || row.kind === "step-summary"
+        ? row.children
+        : [row];
+
+    for (const step of steps) {
+      if (
+        isSummarizableActivityRow(step) &&
+        !(step.kind === "work" && step.workKind === "form") &&
+        !(
+          "approvalStatus" in step &&
+          step.approvalStatus === "waiting_for_approval"
+        )
+      ) {
+        if (step.status === "pending") pending = step;
+        children.push(step);
+        insertAt = visible.length;
+      } else {
+        visible.push(step);
+      }
+    }
+  }
+
+  if (children.length === 0) {
+    return visible.length === rows.length - start
+      ? rows
+      : [...rows.slice(0, start), ...visible];
+  }
+
+  const last = children[children.length - 1]!;
+
+  if (children.length === 1) {
+    visible.splice(insertAt, 0, last);
+  } else {
+    const range = summarizeRange(children);
+    visible.splice(insertAt, 0, {
+      ...range,
+      id: range.id + ":live",
+      kind: "bundle-summary",
+      status: pending ? "pending" : range.status,
+      liveStep: pending ?? last,
+      children,
+    });
+  }
+
+  return [...rows.slice(0, start), ...visible];
 }
 
 function isTimelineStepBoundary(row: ThreadTimelineViewRow): boolean {

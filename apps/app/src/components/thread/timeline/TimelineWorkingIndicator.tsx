@@ -1,3 +1,5 @@
+import { useAtomValue } from "jotai";
+import { minimalistLiveActivityAtom } from "@/lib/interface-detail";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import { StatusDot, type StatusTone } from "@omnyo/shared-ui/status-dot";
 import type { ThreadTimelinePendingTodos } from "@omnyo/domain";
@@ -67,6 +69,7 @@ export function TimelineWorkingIndicator({
     className,
   );
 
+  const minimalistLiveActivity = useAtomValue(minimalistLiveActivityAtom);
   const now = useSecondTick();
   const resolvedLabel = label ?? (isThinking ? "Thinking…" : "Working...");
 
@@ -123,12 +126,47 @@ export function TimelineWorkingIndicator({
       </span>
     );
 
+    const checklist = (
+      <ul
+        data-testid="timeline-working-steps"
+        className="mt-1 space-y-1 text-xs"
+      >
+        {todoItems.map((item, index) => (
+          <li
+            key={item.id}
+            data-working-step-status={item.status}
+            className="flex min-w-0 items-center gap-1.5"
+          >
+            <span
+              aria-hidden="true"
+              className="w-3.5 shrink-0 select-none text-subtle-foreground"
+            >
+              {index === 0 ? "⎿" : ""}
+            </span>
+            <WorkingTodoStepMarker status={item.status} />
+            <span
+              className={cn(
+                "min-w-0 truncate",
+                item.status === "in_progress"
+                  ? "font-medium text-foreground"
+                  : item.status === "completed"
+                    ? "text-subtle-foreground"
+                    : "text-muted-foreground",
+              )}
+            >
+              {item.text}
+            </span>
+          </li>
+        ))}
+      </ul>
+    );
+
     return (
       <div className={cardClassName}>
         <span role="status" aria-live="polite" className="sr-only">
           {`${completedCount} of ${todoItems.length} steps completed: ${activeStepText ?? resolvedLabel}`}
         </span>
-        {hasDetails ? (
+        {hasDetails || minimalistLiveActivity ? (
           <ExpandableTimelineRow
             expansionKey={reasoningId}
             expandable
@@ -137,45 +175,21 @@ export function TimelineWorkingIndicator({
             headerClassName={TIMELINE_INDICATOR_ROW_CLASS}
             title={stepTitle}
             titleContent={headerRow}
-            renderBody={() => <TimelineReasoningDetail text={details ?? ""} />}
+            renderBody={() => (
+              <>
+                {hasDetails ? (
+                  <TimelineReasoningDetail text={details ?? ""} />
+                ) : null}
+                {minimalistLiveActivity ? checklist : null}
+              </>
+            )}
           />
         ) : (
           <div className={cn("flex", TIMELINE_INDICATOR_ROW_CLASS)}>
             {headerRow}
           </div>
         )}
-        <ul
-          data-testid="timeline-working-steps"
-          className="mt-1 space-y-1 text-xs"
-        >
-          {todoItems.map((item, index) => (
-            <li
-              key={item.id}
-              data-working-step-status={item.status}
-              className="flex min-w-0 items-center gap-1.5"
-            >
-              <span
-                aria-hidden="true"
-                className="w-3.5 shrink-0 select-none text-subtle-foreground"
-              >
-                {index === 0 ? "⎿" : ""}
-              </span>
-              <WorkingTodoStepMarker status={item.status} />
-              <span
-                className={cn(
-                  "min-w-0 truncate",
-                  item.status === "in_progress"
-                    ? "font-medium text-foreground"
-                    : item.status === "completed"
-                      ? "text-subtle-foreground"
-                      : "text-muted-foreground",
-                )}
-              >
-                {item.text}
-              </span>
-            </li>
-          ))}
-        </ul>
+        {minimalistLiveActivity ? null : checklist}
       </div>
     );
   }
@@ -199,7 +213,7 @@ export function TimelineWorkingIndicator({
         <ExpandableTimelineRow
           expansionKey={reasoningId}
           expandable={hasDetails}
-          autoExpanded={hasDetails}
+          autoExpanded={hasDetails && !minimalistLiveActivity}
           horizontalPadding="flush"
           headerClassName={TIMELINE_INDICATOR_ROW_CLASS}
           title={title}
