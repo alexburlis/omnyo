@@ -92,7 +92,14 @@ const omnyoProject = newChatProjectNamed("omnyo");
 const stratoclash = newChatProjectNamed("Stratoclash");
 
 const hosts = makeNewChatHosts({
-  rtx5080: { status: "disconnected", lastSeenAt: NEW_CHAT_NOW - 3 * DAY_MS },
+  macPro: { platform: "darwin" },
+  macAir: { platform: "darwin" },
+  rtx3090: { platform: "linux" },
+  rtx5080: {
+    platform: "win32",
+    status: "disconnected",
+    lastSeenAt: NEW_CHAT_NOW - 3 * DAY_MS,
+  },
 });
 
 const launcherEnvironment: ReuseThreadOption = {
@@ -362,10 +369,39 @@ describe("NewChatDock", () => {
     ).not.toBeNull();
   });
 
+  it("shows each reported OS independently of location and keeps unknown hosts generic", () => {
+    renderDock({ projectless: true });
+
+    const tile = (name: string) =>
+      screen.getByRole("button", { name: `Machine: ${name}` });
+
+    for (const [name, platform] of [
+      ["Mac Pro", "darwin"],
+      ["Mac Air", "darwin"],
+      ["3090", "linux"],
+      ["5080", "win32"],
+    ] as const) {
+      expect(
+        tile(name).querySelector(`svg[data-platform="${platform}"] path`),
+      ).not.toBeNull();
+      expect(
+        tile(name).querySelector(
+          '[data-icon="Laptop"],[data-icon="ComputerCloud"]',
+        ),
+      ).toBeNull();
+    }
+
+    expect(
+      tile("omnyo-vps").querySelector('[data-icon="ComputerCloud"]'),
+    ).not.toBeNull();
+  });
+
   it("disables an offline tile and explains how long it has been offline", () => {
     const { select } = renderDock();
     const offline = screen.getByRole("button", { name: "Machine: 5080" });
     expect(offline.hasAttribute("disabled")).toBe(true);
+    expect(offline.querySelector('[data-platform="win32"]')).not.toBeNull();
+    expect(offline.querySelector('[data-icon="CloudOff"]')).not.toBeNull();
     expect(offline.getAttribute("aria-description")).toContain(
       "Offline · last seen 3d ago",
     );
@@ -376,6 +412,8 @@ describe("NewChatDock", () => {
   it("routes an unconfigured machine to setup instead of starting there", () => {
     const { select, props } = renderDock();
     const machine = screen.getByRole("button", { name: "Machine: Mac Air" });
+    expect(machine.querySelector('[data-platform="darwin"]')).not.toBeNull();
+    expect(machine.querySelector('[data-icon="Plus"]')).not.toBeNull();
     fireEvent.click(machine);
     expect(
       props.environment.onRequestMachineSetup,
@@ -435,6 +473,7 @@ describe("NewChatDock", () => {
       ...host,
       id: `machine-${index}`,
       name: `Host ${index}`,
+      platform: index === 8 ? ("win32" as const) : ("wsl" as const),
       status: "connected" as const,
     }));
 
@@ -452,8 +491,11 @@ describe("NewChatDock", () => {
       pressed: true,
     });
 
+    expect(more.querySelector('[data-platform="win32"]')).not.toBeNull();
     fireEvent.pointerDown(more, { button: 0 });
-    fireEvent.click(await screen.findByRole("menuitem", { name: "Host 9" }));
+    const next = await screen.findByRole("menuitem", { name: "Host 9" });
+    expect(next.querySelector('[data-platform="wsl"]')).not.toBeNull();
+    fireEvent.click(next);
     expect(select).toHaveBeenCalledExactlyOnceWith({
       environment: expect.objectContaining({ hostId: "machine-9" }),
     });
