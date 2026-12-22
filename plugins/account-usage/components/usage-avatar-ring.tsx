@@ -1,10 +1,6 @@
-import type { Group, Snapshot } from "../contract.ts";
-import {
-  ARC_TONE,
-  countsTowardUsage,
-  readGroup,
-  remainingTone,
-} from "./usage-rail.tsx";
+import { weeklyCapacity } from "./weekly-capacity.ts";
+import type { Snapshot } from "../contract.ts";
+import { ARC_TONE, readGroup, remainingTone } from "./usage-rail.tsx";
 
 const SIZE = 30;
 
@@ -21,24 +17,22 @@ export function avatarWeeklyUsageSummary(
 ): { percent: number; tone: keyof typeof ARC_TONE } | null {
   if (snapshot === null) return null;
 
-  const counted = snapshot.groups.flatMap((group: Group) =>
-    readGroup(
+  const providers = snapshot.groups.flatMap((group) => {
+    const entries = readGroup(
       group,
       providerFor(group.providerId).displayName ?? group.providerId,
       now,
-    ).filter(countsTowardUsage),
-  );
+    );
 
-  if (counted.length === 0) return null;
+    const { percent } = weeklyCapacity(group, entries);
 
-  const total = counted.reduce(
-    (sum, { bar }) => sum + (bar.remainingPercent ?? 0),
-    0,
-  );
+    return percent === null ? [] : [percent];
+  });
 
-  const percent = Math.max(
-    0,
-    Math.min(100, Math.round(total / counted.length)),
+  if (providers.length === 0) return null;
+
+  const percent = Math.round(
+    providers.reduce((sum, value) => sum + value, 0) / providers.length,
   );
 
   return { percent, tone: remainingTone(percent) };
