@@ -719,3 +719,127 @@ it.skipIf(process.platform === "win32")(
   },
   20_000,
 );
+
+it.skipIf(process.platform === "win32")(
+  "supports explicit idempotent close() before process exit",
+  async () => {
+    const options = await fixture();
+
+    const allocation = await createPluginProcessTempAllocation({
+      ...options,
+      pluginId: "explicit-close-fixture",
+      prefix: "omnyo-temp-test",
+      origin: "provider-bridge",
+      owner: "self",
+    });
+
+    await writeFile(join(allocation.tempDir, "payload"), "bridge scratch");
+    await allocation.close();
+    await allocation.close();
+    expect(existsSync(allocation.tempDir)).toBe(false);
+    expect(await inspectProcessPrivateTemps(options)).toEqual([]);
+
+    const receipt = JSON.parse(
+      await readFile(
+        join(
+          options.registryDirectory,
+          "closed",
+          `${allocation.allocationId}.json`,
+        ),
+        "utf8",
+      ),
+    );
+
+    expect(receipt.result).toMatchObject({
+      status: "removed",
+      reason: "producer-exit",
+    });
+  },
+);
+
+it.skipIf(process.platform === "win32")(
+  "separates absent journal closeouts from physical recovery limit and prunes old closed receipts",
+  async () => {
+    const options = await fixture();
+    const absent = await realProducer(options);
+    const present = await realProducer(options);
+    await stop(absent.child);
+    await stop(present.child);
+    await rm(absent.tempDir, { recursive: true, force: true });
+    await writeFile(join(present.tempDir, "payload"), "bytes");
+
+    const results = await recoverProcessPrivateTemps({
+      ...options,
+      limit: 1,
+      maxAbsentCloseouts: 10,
+    });
+
+    expect(
+      results.find((r) => r.allocationId === absent.allocationId),
+    ).toMatchObject({
+      status: "removed",
+      reason: "temp-directory-already-absent",
+    });
+    expect(
+      results.find((r) => r.allocationId === present.allocationId),
+    ).toMatchObject({
+      status: "removed",
+      reason: "stopped-generation-recovery",
+    });
+    expect(existsSync(present.tempDir)).toBe(false);
+
+    const { pruneClosedProcessPrivateTempReceipts } =
+      await import("../src/process-private-temp.js");
+
+    expect(
+      pruneClosedProcessPrivateTempReceipts({
+        ...options,
+        maxAgeMs: 60_000,
+      }),
+    ).toBe(0);
+    expect(
+      pruneClosedProcessPrivateTempReceipts({
+        ...options,
+        maxAgeMs: 0,
+        now: Date.now() + 1_000,
+      }),
+    ).toBe(2);
+    expect(await readdir(join(options.registryDirectory, "closed"))).toEqual(
+      [],
+    );
+  },
+  20_000,
+);
+
+it.skipIf(process.platform === "darwin" ? false : true)(
+  "recovers a legacy journal across a simulated reboot device-ID change",
+  async () => {
+    const options = await fixture();
+    const producer = await realProducer(options);
+    await stop(producer.child);
+    await writeFile(join(producer.tempDir, "payload"), "old boot");
+
+    const journalFile = join(
+      options.registryDirectory,
+      `${producer.allocationId}.json`,
+    );
+
+    const journal = JSON.parse(await readFile(journalFile, "utf8"));
+    delete journal.root.volumeId;
+    delete journal.registry.volumeId;
+    journal.root.dev = journal.root.dev + 999;
+    journal.registry.dev = journal.registry.dev + 999;
+    journal.owner.bootIdentity = "1:0";
+    await writeFile(journalFile, JSON.stringify(journal), { mode: 0o600 });
+
+    expect(await recoverProcessPrivateTemps(options)).toMatchObject([
+      {
+        allocationId: producer.allocationId,
+        status: "removed",
+        reason: "stopped-generation-recovery",
+      },
+    ]);
+    expect(existsSync(producer.tempDir)).toBe(false);
+  },
+  20_000,
+);

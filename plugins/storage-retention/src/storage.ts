@@ -317,6 +317,13 @@ export function createStorage(
   api: PluginApi,
   devCleanupEnabled: () => Promise<boolean>,
   worktrees: WorktreeAccess,
+  options?: {
+    isThreadProtected?: (
+      hostId: string,
+      rootPath: string,
+      threadId: string,
+    ) => Promise<boolean>;
+  },
 ) {
   const db = api.storage.database();
   api.storage.migrate(db, [
@@ -1982,6 +1989,16 @@ export function createStorage(
         if (archivedAt !== null) return { ok: true as const };
         throw new Error(
           `This thread’s storage contains the workspace ${workspace.path}, which an environment still uses`,
+        );
+      }
+
+      if (
+        options?.isThreadProtected &&
+        (await options.isThreadProtected(hostId, rootPath, threadId))
+      ) {
+        if (archivedAt !== null) return { ok: true as const };
+        throw new Error(
+          "This thread’s storage contains an active managed-cleanup keeper",
         );
       }
 

@@ -372,6 +372,45 @@ it("cancels only the selected pending file", () => {
   cleanup();
 });
 
+it("keeps unplaced images and files reachable without duplicating inline images or changing gallery indices", () => {
+  const placed = {
+    type: "localImage" as const,
+    path: "one.png",
+    name: "one.png",
+    alias: "Img1",
+  };
+
+  const unplaced = {
+    type: "localImage" as const,
+    path: "two.png",
+    name: "two.png",
+    alias: "Img2",
+  };
+
+  const viewImage = vi.fn();
+
+  const view = render(
+    <AttachmentPreview
+      attachments={[
+        placed,
+        unplaced,
+        { type: "localFile", name: "data.txt", path: "data.txt" },
+      ]}
+      inlineImages={new Set([placed])}
+      expandedImageIndex={null}
+      onExpandedImageIndexChange={viewImage}
+    />,
+  );
+
+  expect(view.queryByRole("button", { name: "Img1, one.png" })).toBeNull();
+  const remaining = view.getByRole("button", { name: "Img2, two.png" });
+  expect(remaining.textContent).toBe("");
+  expect(view.getByText("data.txt")).toBeTruthy();
+  fireEvent.click(remaining);
+  expect(viewImage).toHaveBeenCalledWith(1);
+  cleanup();
+});
+
 it("labels anchored images and pairs them with the composer highlight", () => {
   const setActiveKey = vi.fn();
 

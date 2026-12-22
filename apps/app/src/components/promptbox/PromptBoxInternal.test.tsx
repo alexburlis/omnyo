@@ -5397,8 +5397,83 @@ describe("PromptBoxInternal inline image anchors", () => {
       },
     ]);
     expect(
-      screen.getByRole("button", { name: "Img1, photo.png" }),
+      screen.getByRole("button", { name: "Image 1, photo.png" }),
     ).toBeTruthy();
+    expect(
+      screen.queryByRole("button", { name: "Img1, photo.png" }),
+    ).toBeNull();
+    expect(getPromptEditorElement().querySelector("img")).toBeTruthy();
+    expect(
+      screen
+        .getByRole("button", { name: "Remove Img1" })
+        .closest(".ProseMirror"),
+    ).toBeTruthy();
+  });
+
+  it("moves only the dragged image to the drop caret in one undoable edit", async () => {
+    const { attachmentPaths, changes, promptBoxRef } = renderPromptBox(
+      "abcd ",
+      {
+        upload: async (files) => uploadedImages(files),
+      },
+    );
+
+    await pasteImage(promptBoxRef, "move.png");
+
+    const chip = await screen.findByRole("button", {
+      name: "Image 1, move.png",
+    });
+
+    expect(chip.draggable).toBe(true);
+    const element = getPromptEditorElement() as TiptapEditorHTMLElement;
+    const editor = element.editor;
+
+    if (!editor) throw new Error("Editor was not mounted");
+    const data = new Map<string, string>();
+
+    const dataTransfer = {
+      files: [],
+      types: [],
+      setData: (type: string, value: string) => data.set(type, value),
+      getData: (type: string) => data.get(type) ?? "",
+    };
+
+    const position = vi.spyOn(editor.view, "posAtCoords");
+
+    const move = (target: number) => {
+      position.mockReturnValue({ pos: target, inside: 0 });
+      const source = screen.getByRole("button", { name: "Image 1, move.png" });
+      fireEvent.dragStart(source, { dataTransfer });
+      fireEvent.drop(element, { dataTransfer });
+      fireEvent.dragEnd(source, { dataTransfer });
+    };
+
+    try {
+      move(3);
+      await waitFor(() => expect(latestValue(changes)).toBe("ab [Img1] cd "));
+      expect(latestChange(changes)?.mentions).toMatchObject([
+        {
+          start: 3,
+          end: 9,
+          resource: { label: "Img1", path: "uploads/move.png" },
+        },
+      ]);
+      expect(editor.state.doc.nodeAt(3)?.type.name).toBe("mention");
+      expect(editor.state.doc.textContent).toBe("abcd ");
+      expect(editor.state.selection.from).toBe(4);
+      expect(attachmentPaths()).toEqual(["uploads/move.png"]);
+      move(4);
+      move(7);
+      await waitFor(() => expect(latestValue(changes)).toBe("abcd [Img1]"));
+      expect(editor.state.selection.from).toBe(7);
+      pressUndo();
+      await waitFor(() => expect(latestValue(changes)).toBe("ab [Img1] cd "));
+      pressUndo();
+      await waitFor(() => expect(latestValue(changes)).toBe("abcd [Img1]"));
+      expect(attachmentPaths()).toEqual(["uploads/move.png"]);
+    } finally {
+      position.mockRestore();
+    }
   });
 
   it("removes the image with its last label and undo restores both", async () => {
@@ -5587,7 +5662,7 @@ describe("PromptBoxInternal inline image anchors", () => {
     await waitFor(() => expect(latestValue(changes)).toBe("[Img5]"));
   });
 
-  it("removes every label of a removed thumbnail and never reuses its name", async () => {
+  it("removes every label of a removed inline image and never reuses its name", async () => {
     const { attachmentItems, changes, promptBoxRef } = renderPromptBox(
       "Look ",
       { upload: async (files) => uploadedImages(files) },

@@ -38,12 +38,18 @@ export function SidebarFooterBar({
       data-testid="sidebar-footer-bar"
       className="sidebar-tray @container/app-footer flex shrink-0 items-center gap-0.5 text-xs text-muted-foreground select-none"
     >
-      <RailAccountButton
-        isSettingsActive={isSettingsActive}
-        settingsToggleRoutePath={settingsToggleRoutePath}
-        hasUpdatesButton={canOpenUpdates}
-      />
-      {presence ? <PluginSidebarFooterCards placement="presence" /> : null}
+      <div className="relative flex shrink-0">
+        <RailAccountButton
+          isSettingsActive={isSettingsActive}
+          settingsToggleRoutePath={settingsToggleRoutePath}
+          hasUpdatesButton={canOpenUpdates}
+        />
+        {presence ? (
+          <div className="pointer-events-none absolute top-1 left-1 flex">
+            <PluginSidebarFooterCards placement="presence" />
+          </div>
+        ) : null}
+      </div>
       <FooterStatusLine fadePx={12}>
         {isChatOnlyMember || !usage ? null : (
           <PluginSidebarFooterCards placement="usage" />

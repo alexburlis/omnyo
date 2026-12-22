@@ -21,6 +21,8 @@ const EDITOR_MENTION_PILL_CLASS = cn(
 
 export function PromptMentionPillNodeView({
   node,
+  view,
+  getPos,
   decorations,
 }: NodeViewProps) {
   const resolveLink = useContext(PromptMentionLinkContext);
@@ -44,7 +46,12 @@ export function PromptMentionPillNodeView({
 
   if (imageAnchor) {
     return (
-      <PromptImageAnchorPill anchor={imageAnchor} isSelected={isSelected} />
+      <PromptImageAnchorPill
+        anchor={imageAnchor}
+        isSelected={isSelected}
+        view={view}
+        getPos={getPos}
+      />
     );
   }
 

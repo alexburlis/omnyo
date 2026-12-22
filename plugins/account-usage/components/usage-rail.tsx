@@ -314,10 +314,7 @@ function AccountGauge({
 export interface BarReading {
   bar: WeeklyBar;
   reading: Reading;
-}
-
-export function countsTowardUsage({ bar, reading }: BarReading): boolean {
-  return bar.status !== "error" && !reading.disabled && !reading.unknown;
+  observedAt: number | null;
 }
 
 export function readGroup(
@@ -335,6 +332,7 @@ export function readGroup(
 
     return {
       bar,
+      observedAt: account?.observedAt ?? null,
       reading: readGauge(
         bar,
         providerName,

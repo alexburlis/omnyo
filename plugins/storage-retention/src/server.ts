@@ -111,7 +111,16 @@ export default function plugin(api: PluginApi) {
     removeFolders: (hostId, items) => worktrees.removeFolders(hostId, items),
   };
 
-  const storage = createStorage(api, devCleanupEnabled, worktreeAccess);
+  const storage = createStorage(api, devCleanupEnabled, worktreeAccess, {
+    isThreadProtected: (hostId, rootPath, threadId) => {
+      const sep = rootPath.includes("\\") ? "\\" : "/";
+
+      return managed.hasKeeperInDirectory(
+        hostId,
+        rootPath.replace(/[\\/]+$/u, "") + sep + threadId,
+      );
+    },
+  });
 
   const worktrees = registerWorktrees(api, (hostId, paths) =>
     storage.forgetExternalWorktrees(hostId, paths),
