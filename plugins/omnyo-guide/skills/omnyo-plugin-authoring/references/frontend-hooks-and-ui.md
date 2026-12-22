@@ -207,7 +207,12 @@ sendMenu?, banners?, richText? })`. Omitted `scopes` means all thread,
   before native voice/submit and are unavailable in compact layout; banners
   render above the composer. A banner's `chrome` is `"card"` by default or
   `"bare"`.
-- An action with `experimental_placement: "status"` is a passive status chip
+- To open a composer panel beside the model controls, set
+  `experimental_placement: "status"` and `experimental_panelTrigger: true`.
+  The action receives the optional `experimental_panel` component described
+  under `experimental_threadCompanion` in [Core slots](frontend-core-slots.md).
+  The action stays mounted when the overflow menu closes.
+- By default, an action with `experimental_placement: "status"` is a passive status chip
   (changed files, a running server), not a button. The host shows it first and
   always inline: it does not count toward the three-plugin inline limit and
   never moves into the overflow menu. Render nothing while there is no status.

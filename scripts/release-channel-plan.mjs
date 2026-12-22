@@ -1607,6 +1607,11 @@ export async function planReleaseChannels(
         : null,
     ]);
 
+  const {
+    landingBase = "origin/landing-release",
+    demoBase = "origin/demo-release",
+  } = options;
+
   const baselines = {
     publicMac: options.publicMacBase
       ? tryCommit(repository, options.publicMacBase)
@@ -1620,16 +1625,8 @@ export async function planReleaseChannels(
     publicAndroid: options.publicAndroidBase
       ? tryCommit(repository, options.publicAndroidBase)
       : androidLive.commit,
-    landing: Object.hasOwn(options, "landingBase")
-      ? options.landingBase
-        ? tryCommit(repository, options.landingBase)
-        : null
-      : tryCommit(repository, "origin/landing-release"),
-    demo: Object.hasOwn(options, "demoBase")
-      ? options.demoBase
-        ? tryCommit(repository, options.demoBase)
-        : null
-      : tryCommit(repository, "origin/demo-release"),
+    landing: tryCommit(repository, landingBase),
+    demo: tryCommit(repository, demoBase),
     relay: options.relayBase
       ? tryCommit(repository, options.relayBase)
       : relayLive,

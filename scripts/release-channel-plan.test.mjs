@@ -260,6 +260,16 @@ test("CLI can emit JSON and its Markdown summary from the same plan", (t) => {
   const repo = createRepoFixture();
   t.after(repo.cleanup);
 
+  for (const app of ["landing", "demo"]) {
+    execFileSync(
+      "git",
+      ["update-ref", `refs/remotes/origin/${app}-release`, repo.base],
+      {
+        cwd: repo.root,
+      },
+    );
+  }
+
   const script = fileURLToPath(
     new URL("./release-channel-plan.mjs", import.meta.url),
   );
@@ -280,6 +290,9 @@ test("CLI can emit JSON and its Markdown summary from the same plan", (t) => {
   assert.equal(result.status, 0, result.stderr);
   const plan = JSON.parse(result.stdout);
   assert.equal(plan.candidate, repo.base);
+  const channels = repo.channelMap(plan);
+  assert.equal(channels["omnyo-landing"].baseline, repo.base);
+  assert.equal(channels["omnyo-demo"].baseline, repo.base);
   assert.equal(result.stderr, `${formatSummaryTable(plan)}\n`);
 });
 
