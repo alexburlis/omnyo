@@ -291,7 +291,7 @@ describe("Dev server shelf", () => {
     ).toBeTruthy();
     expect(screen.queryByRole("list", { name: "Dev servers" })).toBeNull();
 
-    shelf = { active: [server("first", "online")], recent: server("saved", "stopped") };
+    shelf = { active: [], recent: server("saved", "stopped") };
     fireEvent.focus(window);
 
     const stopped = await screen.findByRole("button", {
@@ -301,7 +301,7 @@ describe("Dev server shelf", () => {
     expect(stopped.textContent).toBe("localhost:4310");
     expect(stopped.querySelector('[data-tone="error"]')).not.toBeNull();
     expect(screen.queryByText("Stopped")).toBeNull();
-    expect(screen.getAllByRole("link")).toHaveLength(1);
+    expect(screen.queryByRole("link")).toBeNull();
 
     const stoppedRestart = screen.getByRole("button", {
       name: "Restart localhost:4310/saved?fixture=1#ready",
@@ -338,21 +338,100 @@ describe("Dev server shelf", () => {
 
     fireEvent.keyDown(document, { key: "Escape" });
 
-    shelf = {
-      active: [server("first", "online"), server("second", "online"), server("third", "online")],
-      recent: null,
-    };
-    fireEvent.focus(window);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("toggles one menu for two servers and keeps each action with its own address", async () => {
+    const live = server("live", "online");
+    live.preview.url = "http://127.0.0.1:4100";
+    const saved = server("saved", "stopped");
+    saved.preview.url = "http://127.0.0.1:4101";
+    const shelf = { active: [live], recent: saved };
+    const pending = deferred<DevServerShelf>();
+    const restart = vi.fn(() => pending.promise);
+    renderComposerServers(ComposerDevServers, () => shelf, "thread-one", restart);
+
+    const toggle = await screen.findByRole("button", {
+      name: "1 of 2 dev servers running. Show dev servers",
+    });
+
+    expect(toggle.textContent).toContain("2 servers");
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.getAllByRole("button")).toHaveLength(1);
+    expect(screen.queryByRole("link")).toBeNull();
+    fireEvent.click(toggle);
+
+    const menu = await screen.findByRole("dialog", { name: "Dev servers" });
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(within(menu).getByText("1 of 2 running")).toBeTruthy();
+    const rows = within(menu).getAllByRole("listitem");
+    expect(rows).toHaveLength(2);
+    const [first, second] = rows;
+
+    if (!first || !second) throw new Error("Missing server rows");
+    const running = within(first);
+    const stopped = within(second);
+    expect(running.getByText("localhost:4100")).toBeTruthy();
+    expect(running.getByRole("link", { name: "Open localhost:4100" }).getAttribute("href")).toBe(
+      new URL(live.preview.remoteUrl, window.location.href).href,
+    );
+    expect(running.getByRole("button", { name: "Restart localhost:4100" })).toBeTruthy();
+    expect(stopped.getByText("localhost:4101")).toBeTruthy();
+    expect(stopped.queryByRole("link")).toBeNull();
+    expect(stopped.getByRole("button", { name: "Copy URL for localhost:4101" })).toBeTruthy();
+    const start = stopped.getByRole("button", { name: "Restart localhost:4101" });
+    fireEvent.click(start);
+    expect(start.getAttribute("aria-busy")).toBe("true");
+    await waitFor(() => expect(restart).toHaveBeenCalledTimes(1));
+    expect(restart).toHaveBeenCalledWith({
+      threadId: "thread-one",
+      previewId: "saved",
+      requestId: expect.stringMatching(/^[a-f0-9-]{36}$/u),
+    });
+    expect(running.getByRole("link")).toBeTruthy();
+    await act(async () =>
+      pending.resolve({
+        active: [live, { ...saved, status: { ...saved.status, state: "online" } }],
+        recent: null,
+      }),
+    );
+    expect(stopped.getByRole("link", { name: "Open localhost:4101" })).toBeTruthy();
+    expect(
+      screen.getByRole("button", { name: "2 of 2 dev servers running. Show dev servers" }),
+    ).toBe(toggle);
+    fireEvent.click(toggle);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("keeps a longer list compact and drops stale running counts", async () => {
+    let failing = false;
+    renderComposerServers(ComposerDevServers, () => {
+      if (failing) throw new Error("offline");
+
+      return {
+        active: [server("first", "online"), server("second", "online"), server("third", "online")],
+        recent: null,
+      };
+    });
 
     const summary = await screen.findByRole("button", {
       name: "3 of 3 dev servers running. Show dev servers",
     });
 
-    expect(summary.textContent).toBe("3 servers");
+    expect(summary.textContent).toContain("3 servers");
     expect(screen.queryByRole("link")).toBeNull();
     fireEvent.click(summary);
     const list = await screen.findByRole("list", { name: "Dev servers" });
-    expect(await within(list).findAllByRole("listitem")).toHaveLength(3);
+    expect(within(list).getAllByRole("listitem")).toHaveLength(3);
+    failing = true;
+    fireEvent.focus(window);
+    await screen.findByRole("button", { name: "Could not check dev servers. Show dev servers" });
+    expect(screen.queryByRole("link")).toBeNull();
+    expect(screen.queryByText(/3 of 3 running/u)).toBeNull();
+    failing = false;
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findAllByRole("link")).toHaveLength(3);
   });
 
   it("removes the composer shelf and its polling on mobile, and restores it after resizing", async () => {

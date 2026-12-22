@@ -318,24 +318,19 @@ fresh, and refresh settles after the card and history requests finish.
 
 ## Dev servers
 
-On desktop, the composer toolbar keeps this chat's active managed previews and one
-recent stopped server pinned inline next to the submit button with explicit `localhost:<port>`
-addresses. A running server renders as an inline chip with a direct arrow link (`Open`), an
-inline restart button (`Restart`), and a details trigger opening a small anchored popover with
-status metadata, **Open**, **Restart**, and **Copy URL**; stopped servers show a red status dot
-and inline restart button without a visible "Stopped" label (both on the chip and in the
-compact anchored popover/list), failed servers show their state and inline restart button on
-the chip with the same compact anchored popover, while other non-running states (`Port in use`,
-`Computer offline`, `Status unknown`) show their state
-and open the anchored popover without a full-width composer panel. More than two servers or a
-refresh error share one compact chip that opens an anchored list popover. On mobile, a server button in the chat
-header shows the count and status; tap it to open the same compact controls in Omnyo's drawer.
-The mobile composer has no server chips. Each compact entry shows its status dot,
-address, status, machine and actions without truncating controls out of view. **Open** opens a running preview, and **Restart** either
-starts a stopped or failed server again or stops and restarts an owned running server on
-its owning machine. A failed server shows its exit message only as tooltip detail and keeps restart available. Host-offline, unknown and occupied-port states stay visible with
-a plain explanation and no unsafe open or restart. Live server registrations, crashes, and
-handoffs/forks within the same workspace update the shelf automatically over realtime.
+The desktop composer shows one control for the chat’s active previews and its
+most recent inactive server. For a single server, select the address to see
+details or use the buttons beside it to open or restart the preview. With two
+or more servers, select the server count to see how many are running. Each row
+groups the address, status and machine with that server’s actions. On mobile,
+tap the server count in the chat header to open the list.
+
+**Open** opens a running preview. **Restart** starts a stopped or failed server
+or restarts an owned running preview on its machine. **Copy URL** copies the
+original address. Hover over a failed server’s error to see its exit message.
+If the computer is offline, the status is unknown or the port is in use, the
+row explains why Open and Restart are unavailable. Registrations, crashes,
+handoffs and forks in the same workspace update the list automatically.
 
 The shelf remembers online observations in Glance's database across reloads. The
 recent stopped server shows **Last seen running …** with the time it was last
