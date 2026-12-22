@@ -1359,6 +1359,13 @@
       "when": 1797850916520,
       "tag": "0193_machine_access",
       "breakpoints": true
+    },
+    {
+      "idx": 194,
+      "version": "6",
+      "when": 1797938639731,
+      "tag": "0194_host_platform",
+      "breakpoints": true
     }
   ]
 }

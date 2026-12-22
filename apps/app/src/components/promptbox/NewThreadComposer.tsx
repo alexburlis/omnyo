@@ -1,3 +1,11 @@
+import {
+  capturePendingVoiceTranscriptions,
+  useDraftVoiceTranscriptions,
+  VoiceTranscriptionCancelledError,
+  VoiceTranscriptionFailedError,
+  type CapturedVoiceTranscriptions,
+  type OptimisticVoiceMeta,
+} from "@/lib/voice-transcription-store";
 import { registerNewChatStagedCallback } from "@/lib/send-outbox/new-chat-staging";
 import { activatePluginDeferredSurface } from "@/lib/plugin-frontend-lazy";
 import { createCoreComposerActions } from "@/lib/plugin-composer-handle";
@@ -288,7 +296,11 @@ export interface NewThreadComposerState {
 
 export interface NewThreadComposerSubmission extends NewThreadRequest {
   capturedUploads?: CapturedAttachmentUploads;
+  pendingVoice?: OptimisticVoiceMeta;
   prepareInput?: () => Promise<NewThreadRequest["input"]>;
+  retryPrepareInput?: (
+    voice: CapturedVoiceTranscriptions,
+  ) => Promise<NewThreadRequest["input"]>;
   sendReservation?: ComposerSendSlot;
   pluginSubmission?: CreateThreadRequest["pluginSubmission"];
   sendAt?: number;
@@ -1888,6 +1900,15 @@ export function NewThreadComposer({
 
   const promptInputEmpty = usePromptDraftInputEmpty(promptDraft);
 
+  const pendingVoiceTranscriptions = useDraftVoiceTranscriptions(
+    promptDraft.storageKey,
+  );
+
+  const hasActiveVoiceTranscription = pendingVoiceTranscriptions.some(
+    (job) =>
+      job.phase.kind === "capturing" || job.phase.kind === "transcribing",
+  );
+
   const submitProgrammaticallyRef = useRef<
     (
       options: ExperimentalComposerSubmitOptions,
@@ -1957,7 +1978,9 @@ export function NewThreadComposer({
 
   const submitDisabledReason =
     (isSubmitting ? "Starting thread..." : submissionReadinessReason) ??
-    (promptInputEmpty && pendingUploads.length === 0
+    (promptInputEmpty &&
+    pendingUploads.length === 0 &&
+    !hasActiveVoiceTranscription
       ? "Enter a prompt or attach a file."
       : null);
 
@@ -1969,6 +1992,7 @@ export function NewThreadComposer({
       explicitDraft?: PromptDraftState,
       explicitUploads?: CapturedAttachmentUploads | null,
       sendReservation?: ComposerSendSlot,
+      explicitPendingVoice?: CapturedVoiceTranscriptions | null,
     ) => {
       const submittedDraft = explicitDraft ?? promptDraft.getCurrent();
       const input = promptDraftToInput(submittedDraft);
@@ -1982,6 +2006,13 @@ export function NewThreadComposer({
           hintError instanceof Error ? hintError.message : String(hintError);
       }
 
+      const pendingVoice =
+        explicitPendingVoice !== undefined
+          ? explicitPendingVoice
+          : explicitDraft === undefined
+            ? capturePendingVoiceTranscriptions(promptDraft.storageKey)
+            : null;
+
       const hasPendingUploads =
         explicitDraft === undefined
           ? pendingUploads.length > 0
@@ -1991,7 +2022,7 @@ export function NewThreadComposer({
         blockedReason !== null ||
         invalidHint !== null ||
         submissionReadinessReason !== null ||
-        (input.length === 0 && !hasPendingUploads) ||
+        (input.length === 0 && !hasPendingUploads && pendingVoice === null) ||
         (explicitDraft === undefined && isSubmittingRef.current) ||
         projectDefaultsUnavailable ||
         submissionEnvironment === null ||
@@ -1999,6 +2030,7 @@ export function NewThreadComposer({
         !selectedThreadModel
       ) {
         sendReservation?.cancel();
+        pendingVoice?.restore();
 
         if (explicitDraft !== undefined) {
           explicitUploads?.restore();
@@ -2035,6 +2067,7 @@ export function NewThreadComposer({
         scope: draftStorage,
         draft: submittedDraft,
         uploads,
+        pendingVoice,
         clearDraft:
           explicitDraft === undefined
             ? {
@@ -2050,10 +2083,15 @@ export function NewThreadComposer({
               resolvePendingThreadDraftScope(draftStorage),
             failedDraft,
           ),
-        shouldRestoreFailed: ({ clearedDraft, uploads: submittedUploads }) =>
-          clearedDraft ||
-          explicitDraft !== undefined ||
-          submittedUploads !== null,
+        shouldRestoreFailed: ({
+          clearedDraft,
+          uploads: submittedUploads,
+          error,
+        }) =>
+          !(error instanceof VoiceTranscriptionFailedError) &&
+          (clearedDraft ||
+            explicitDraft !== undefined ||
+            submittedUploads !== null),
         onPrepare: () => {
           if (explicitDraft === undefined) {
             isSubmittingRef.current = true;
@@ -2083,12 +2121,16 @@ export function NewThreadComposer({
             environment: submissionEnvironment,
             input: attachmentSubmission.input,
             ...(sendReservation === undefined ? {} : { sendReservation }),
-            ...(uploads === null
+            ...(attachmentSubmission.pendingVoice === null
               ? {}
-              : {
-                  capturedUploads: uploads,
-                  prepareInput: attachmentSubmission.prepareInput,
-                }),
+              : { pendingVoice: attachmentSubmission.pendingVoice }),
+            ...(uploads === null ? {} : { capturedUploads: uploads }),
+            ...(attachmentSubmission.prepareInput === undefined
+              ? {}
+              : { prepareInput: attachmentSubmission.prepareInput }),
+            ...(attachmentSubmission.prepareWithVoice === undefined
+              ? {}
+              : { retryPrepareInput: attachmentSubmission.prepareWithVoice }),
             ...(submitOptions?.sendAt === undefined
               ? {}
               : { sendAt: submitOptions.sendAt }),
@@ -2184,6 +2226,27 @@ export function NewThreadComposer({
     [submitDraft],
   );
 
+  const submitVoiceDraft = useCallback<
+    NonNullable<PluginComposerHost["submitVoiceDraft"]>
+  >(
+    (draft, pendingVoice, reservation, uploads) =>
+      submitDraft(
+        null,
+        null,
+        undefined,
+        draft,
+        uploads,
+        reservation,
+        pendingVoice,
+      ),
+    [submitDraft],
+  );
+
+  const captureVoiceTranscriptions = useCallback(
+    () => capturePendingVoiceTranscriptions(promptDraft.storageKey),
+    [promptDraft.storageKey],
+  );
+
   const handleSubmit = useCallback(
     async (blockedReason: string | null) => {
       try {
@@ -2191,6 +2254,8 @@ export function NewThreadComposer({
       } catch (error) {
         if (
           error instanceof BlockedSubmissionError ||
+          error instanceof VoiceTranscriptionCancelledError ||
+          error instanceof VoiceTranscriptionFailedError ||
           (typeof error === "object" &&
             error !== null &&
             callerHandledSubmissionErrors.has(error))
@@ -2456,7 +2521,9 @@ export function NewThreadComposer({
       focus: focusPromptBox,
       submit: submitProgrammaticallyThroughRef,
       submitDraft: submitExplicitDraft,
+      submitVoiceDraft,
       captureAttachments: capturePendingUploads,
+      captureVoiceTranscriptions,
       ...(draftStorage.kind === "thread" &&
       isPendingChatId(draftStorage.threadId)
         ? {
@@ -2479,7 +2546,9 @@ export function NewThreadComposer({
       subscribeSelection,
       submitProgrammaticallyThroughRef,
       submitExplicitDraft,
+      submitVoiceDraft,
       capturePendingUploads,
+      captureVoiceTranscriptions,
     ],
   );
 

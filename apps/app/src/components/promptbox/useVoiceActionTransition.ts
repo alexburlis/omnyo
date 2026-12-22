@@ -10,6 +10,7 @@ import {
   prefersReducedMotion,
 } from "@omnyo/shared-ui/motion";
 import type { VoiceUnsupportedReason } from "@/hooks/voice-input-support";
+import type { VoiceTranscriptionSnapshot } from "@/lib/voice-transcription-store";
 
 export const VOICE_ACTION_EXIT_MS = MOTION_DURATION_MS.fast;
 
@@ -32,6 +33,9 @@ export interface PromptVoiceConfig {
   stop: () => void;
   send: () => void;
   cancel: () => void;
+  pendingTranscriptions?: readonly VoiceTranscriptionSnapshot[];
+  canSend?: boolean;
+  canPromoteOnSubmit?: boolean;
 }
 
 function shouldFinishVoiceCompletionTransitionImmediately(): boolean {

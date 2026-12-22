@@ -48,16 +48,22 @@ import {
 } from "@omnyo/shared-ui/tooltip";
 import { AddMachineDialog } from "@/components/dialogs/AddMachineDialog";
 import {
-  MachineHardwareGraphic,
-  inferMachineHardwareKind,
-} from "@/components/machines/MachineHardwareGraphic";
-import { MachineAccessPermissions } from "@/components/machines/MachineAccessPermissions";
-import { MachineHealthMonitor } from "@/components/machines/MachineHealthMonitor";
-import { MachineIcon, MachineLabel } from "@/components/machines/MachineLabel";
+  MachineAccessPermissions,
+  MachineAutomaticAccess,
+} from "@/components/machines/MachineAccessPermissions";
+import {
+  MachineHealthMonitor,
+  MachineHealthRow,
+  MachineStatusMark,
+} from "@/components/machines/MachineHealthMonitor";
+import {
+  MachineIcon,
+  MachineLabel,
+  PLATFORM_LABELS,
+} from "@/components/machines/MachineLabel";
 import { machineLifecycleAction } from "@/components/machines/MachineLifecycleActions";
 import { MachineReconnectDialog } from "@/components/machines/MachineReconnectDialog";
 import { MachineRemoveDialog } from "@/components/machines/MachineRemoveDialog";
-import { MachineStatusDot } from "@/components/machines/MachineStatusDot";
 import { StatusDot } from "@omnyo/shared-ui/status-dot";
 import { MoveServerDialog } from "@/components/machines/MoveServerDialog";
 import {
@@ -67,7 +73,6 @@ import {
 import {
   machinePhaseLabel,
   machineStatusLabel,
-  machineStatusSummary,
   machineStatusTone,
 } from "@/components/machines/machine-status";
 import { canMoveServerHere } from "@/components/machines/server-move";
@@ -77,7 +82,7 @@ import {
   machineSharingSummary,
 } from "@/components/settings/MachineAccessSettings";
 import { MachineRenameDialog } from "@/components/settings/MachineRenameDialog";
-import { ProviderIconMark } from "@/components/settings/ProviderIconMark";
+import { ProviderIcon } from "@/components/plugin/ProviderIcon";
 import { ShowMoreToggle } from "@/components/settings/ShowMoreToggle";
 import { appToast } from "@/components/ui/app-toast";
 import {
@@ -107,36 +112,16 @@ import {
 } from "@/hooks/queries/system-queries";
 import { useHostDaemon } from "@/hooks/useHostDaemon";
 import { showMutationErrorToast } from "@/lib/mutation-errors";
-import { PERMISSION_MODE_OPTIONS } from "@/lib/permission-mode-options";
-import { getProviderIconInfo } from "@/lib/provider-icon";
+import {
+  MachineRowSwitch,
+  MachinePermissionPicker,
+} from "@/components/machines/MachineRowControls";
 import {
   getSettingsMachineRoutePath,
   getSettingsRoutePath,
 } from "@/lib/route-paths";
 import { useTeamMe } from "@/lib/team";
 import { usePageBackgroundRefresh } from "@/lib/page-refresh-activity";
-
-const PERMISSION_MODE_PRESENTATION: Record<
-  PermissionMode,
-  (typeof PERMISSION_MODE_OPTIONS)[number]
-> = Object.fromEntries(
-  PERMISSION_MODE_OPTIONS.map((option) => [option.value, option]),
-) as Record<PermissionMode, (typeof PERMISSION_MODE_OPTIONS)[number]>;
-
-const PLATFORM_LABELS: Record<HostPlatform, string | null> = {
-  darwin: "macOS",
-  linux: "Linux",
-  wsl: "WSL",
-  win32: "Windows",
-  unknown: null,
-};
-
-const INFERRED_PLATFORM_LABELS: Record<string, HostPlatform> = {
-  macOS: "darwin",
-  Linux: "linux",
-  WSL: "wsl",
-  Windows: "win32",
-};
 
 interface HostThreadSummary {
   runningCount: number;
@@ -149,13 +134,13 @@ interface MachineConnectorBranch {
   isLast: boolean;
 }
 
-export interface MachineDisplaySharedProps {
+export interface MachineRowProps {
   host: Host;
   isPrimary: boolean;
   isThisMachine: boolean;
   isDefaultTarget?: boolean;
   showTeammateAccess?: boolean;
-  platformLabel: string | null;
+  platform: HostPlatform | null;
   projectCount: number;
   runningThreadCount?: number;
   waitingThreadCount?: number;
@@ -180,15 +165,9 @@ export interface MachineDisplaySharedProps {
   retryUpdatePending: boolean;
   permissionPending?: boolean;
   machineProvider: SystemMachineProvider | null;
-}
-
-export interface MachineServerCardProps extends MachineDisplaySharedProps {
   onToggleAvailability?: (availability: HostAvailability) => void;
   availabilityPending?: boolean;
   footer?: ReactNode;
-}
-
-export interface MachineRowProps extends MachineDisplaySharedProps {
   connectorBranch?: MachineConnectorBranch;
 }
 
@@ -214,19 +193,6 @@ function selectPrimaryRowAction(
   }
 
   return null;
-}
-
-function resolveHardwareKind(host: Host, platformLabel: string | null) {
-  const inferredPlatform =
-    platformLabel === null
-      ? null
-      : (INFERRED_PLATFORM_LABELS[platformLabel] ?? null);
-
-  return inferMachineHardwareKind({
-    name: host.name,
-    platform: inferredPlatform,
-    type: host.type,
-  });
 }
 
 function MachineErrorDetails({ message }: { message: string }) {
@@ -259,59 +225,6 @@ function MachineErrorDetails({ message }: { message: string }) {
         <p className="whitespace-pre-wrap py-1">{message}</p>
       </CollapsibleContent>
     </Collapsible>
-  );
-}
-
-function MachinePermissionPicker({
-  hostName,
-  value,
-  disabled,
-  onChange,
-}: {
-  hostName: string;
-  value: PermissionMode;
-  disabled: boolean;
-  onChange?: (mode: PermissionMode) => void;
-}) {
-  const permission = PERMISSION_MODE_PRESENTATION[value];
-
-  return (
-    <OptionPicker
-      modal={false}
-      align="end"
-      label={`Permission limit for ${hostName}`}
-      value={value}
-      disabled={disabled || onChange === undefined}
-      onChange={(next) => onChange?.(next)}
-      options={PERMISSION_MODE_OPTIONS.map((option) => ({
-        value: option.value,
-        label: option.label,
-        description: option.description,
-        tone: option.tone,
-        menuIconName: option.iconName,
-      }))}
-      trigger={
-        <button
-          type="button"
-          aria-label={`Permission limit for ${hostName}: ${permission.label}`}
-          disabled={disabled || onChange === undefined}
-          className={cn(
-            "inline-flex h-6 shrink-0 cursor-pointer items-center gap-0.5 rounded-full px-1.5 text-xs font-medium outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50",
-            CONTROL_HOVER_TRANSITION,
-            permission.tone === "warning"
-              ? "bg-warning/15 text-warning-text hover:bg-warning/25"
-              : "bg-state-hover text-muted-foreground hover:bg-state-active hover:text-foreground",
-          )}
-        >
-          <Icon
-            name={permission.iconName}
-            aria-hidden
-            className="size-3 shrink-0"
-          />
-          <Icon name="ChevronDown" aria-hidden className="size-3 shrink-0" />
-        </button>
-      }
-    />
   );
 }
 
@@ -348,55 +261,41 @@ function MachineAgentClis({
   }
 
   return (
-    <span className="inline-flex flex-wrap items-center gap-1.5">
+    <span className="inline-flex flex-wrap items-center gap-0.5">
       {installedEntries.map(([providerId, entry]) => {
         const provider = providerRoster?.find(
           (candidate) => candidate.id === providerId,
         );
 
-        const iconInfo = getProviderIconInfo(
-          "agent",
-          providerId,
-          provider ?? null,
-        );
-
-        const iconNode = iconInfo ? (
-          <span
-            data-provider-icon={providerId}
-            aria-hidden="true"
-            className="flex size-3 shrink-0 items-center justify-center"
-          >
-            {provider === undefined ? (
-              <iconInfo.icon className="size-3" />
-            ) : (
-              <ProviderIconMark
-                provider={provider}
-                icon={iconInfo.icon}
-                className="size-3"
-              />
-            )}
+        const iconNode = (
+          <span data-provider-icon={providerId} className="flex">
+            <ProviderIcon
+              providerKind="agent"
+              provider={provider ?? { id: providerId }}
+              className="size-4"
+            />
           </span>
-        ) : null;
+        );
 
         if (isOwner && (entry.needsUpdate || entry.versionUnsupported)) {
           const tooltipText =
             entry.currentVersion && entry.latestVersion
-              ? `Installed ${entry.currentVersion}, latest ${entry.latestVersion}`
-              : "Update available in Updates";
+              ? `${entry.displayName} · Installed ${entry.currentVersion}, latest ${entry.latestVersion}`
+              : `${entry.displayName} needs an update`;
 
           return (
             <Tooltip key={providerId}>
               <TooltipTrigger asChild>
                 <Link
                   to={getSettingsRoutePath("updates")}
+                  aria-label={`${entry.displayName} needs update`}
                   data-row-action
                   className={cn(
-                    "inline-flex h-5 shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-surface-attention px-1.5 text-xs font-medium text-warning-text outline-none hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring",
+                    "inline-flex size-6 shrink-0 items-center justify-center rounded-md bg-surface-attention text-warning-text outline-none hover:bg-warning/20 focus-visible:ring-1 focus-visible:ring-ring",
                     CONTROL_HOVER_TRANSITION,
                   )}
                 >
                   {iconNode}
-                  <span>{entry.displayName} needs update</span>
                 </Link>
               </TooltipTrigger>
               <TooltipContent side="top">{tooltipText}</TooltipContent>
@@ -413,12 +312,8 @@ function MachineAgentClis({
                 ? `${entry.displayName} ${entry.currentVersion}`
                 : entry.displayName
             }
-            label={
-              <span className="inline-flex items-center gap-1">
-                {iconNode}
-                <span>{entry.displayName}</span>
-              </span>
-            }
+            className="size-6 justify-center rounded-md bg-transparent p-0 before:inset-0 pointer-coarse:before:inset-0"
+            label={iconNode}
           />
         );
       })}
@@ -512,8 +407,6 @@ function MachineSecondaryLine({
 
     if (projectCount > 0) {
       workloadItems.push(<span key="projects">{projectLabel}</span>);
-    } else if (runningThreadCount === 0 && waitingThreadCount === 0) {
-      workloadItems.push(<span key="idle">idle</span>);
     }
 
     return (
@@ -552,13 +445,13 @@ function MachineSecondaryLine({
   );
 }
 
-export function MachineServerCard({
+export function MachineRowContent({
   host,
   isPrimary,
   isThisMachine,
   isDefaultTarget = false,
   showTeammateAccess = false,
-  platformLabel,
+  platform,
   projectCount,
   runningThreadCount = 0,
   waitingThreadCount = 0,
@@ -586,11 +479,19 @@ export function MachineServerCard({
   availabilityPending = false,
   machineProvider,
   footer,
-}: MachineServerCardProps) {
+  connectorBranch,
+}: MachineRowProps) {
   const navigate = useNavigate();
   const detailPath = getSettingsMachineRoutePath(host.id);
-  const isOnline = host.status === "connected";
-  const hardwareKind = resolveHardwareKind(host, platformLabel);
+  const os = platform ?? host.platform;
+  const phase = machinePhaseLabel(host.lifecycle);
+
+  const showPhase = phase
+    ? phase !== "Cleanup failed"
+    : machineStatusTone(host) === "attention";
+
+  const availabilityHelp =
+    "Turning this off stops current work and holds new turns until the machine is available again.";
 
   const actions = machineActions({
     host,
@@ -629,8 +530,8 @@ export function MachineServerCard({
           {
             label:
               host.availability !== "away"
-                ? "Stop running agents"
-                : "Allow running agents",
+                ? "Mark as away"
+                : "Mark as available",
             icon: "Power" as const,
             disabled: availabilityPending,
             onSelect: () =>
@@ -643,237 +544,7 @@ export function MachineServerCard({
     ...(actions.length > 0 ? [{ kind: "separator" as const }, ...actions] : []),
   ];
 
-  return (
-    <Card
-      variant="default"
-      data-server-card="true"
-      className="overflow-hidden rounded-xl"
-    >
-      <ResourceContextMenu label={host.name} items={contextMenuItems}>
-        <div
-          data-machine-row
-          onClick={(event) => {
-            if (targetsResourceAction(event)) return;
-            navigate(detailPath);
-          }}
-          className="group grid cursor-pointer grid-cols-1 gap-3 p-3.5 @min-[36rem]/settings:grid-cols-[3.5rem_minmax(0,1fr)_auto] @min-[36rem]/settings:items-start"
-        >
-          <div className="flex h-12 w-14 shrink-0 items-center justify-center rounded-lg border border-border/60 bg-muted/30">
-            <MachineHardwareGraphic
-              kind={hardwareKind}
-              size="card"
-              online={isOnline}
-              active={runningThreadCount > 0}
-              isServer
-            />
-          </div>
-          <div className="min-w-0 space-y-1">
-            <div className="text-[11px] leading-none text-subtle-foreground">
-              Server
-            </div>
-            <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5">
-              <Link
-                to={detailPath}
-                {...getSettingsRouteIntent(detailPath)}
-                aria-label={`Open ${host.name}`}
-                className="min-w-0 truncate rounded-sm text-sm font-medium text-foreground outline-none hover:underline focus-visible:ring-1 focus-visible:ring-ring"
-              >
-                <MachineLabel
-                  host={host}
-                  machineProvider={machineProvider}
-                  showIcon={false}
-                />
-              </Link>
-              {isThisMachine ? (
-                <SettingsBadge>this machine</SettingsBadge>
-              ) : null}
-              {isDefaultTarget ? <SettingsBadge>default</SettingsBadge> : null}
-              {showTeammateAccess ? <MachineSharingBadge host={host} /> : null}
-              <MachineStatusDot
-                tone={machineStatusTone(host)}
-                label={machineStatusSummary(host)}
-                className="ml-1"
-                decorative
-              />
-              <span className="text-xs text-subtle-foreground">
-                {machineStatusLabel({ host, now })}
-              </span>
-              {platformLabel !== null ? (
-                <>
-                  <span
-                    aria-hidden="true"
-                    className="text-xs text-subtle-foreground"
-                  >
-                    ·
-                  </span>
-                  <span className="text-xs text-subtle-foreground">
-                    {platformLabel}
-                  </span>
-                </>
-              ) : null}
-            </div>
-            <MachineSecondaryLine
-              host={host}
-              detailPath={detailPath}
-              projectCount={projectCount}
-              runningThreadCount={runningThreadCount}
-              waitingThreadCount={waitingThreadCount}
-              waitingForHostCount={waitingForHostCount}
-              providerStatus={providerStatus}
-              providerRoster={providerRoster}
-            />
-          </div>
-          <div className="flex flex-wrap items-center justify-between gap-2 @min-[36rem]/settings:flex-nowrap @min-[36rem]/settings:justify-end">
-            <div
-              data-row-action
-              className="flex flex-wrap items-center gap-2 @min-[36rem]/settings:flex-nowrap"
-            >
-              {primaryAction ? (
-                <Button
-                  type="button"
-                  size="xs"
-                  variant="soft"
-                  disabled={primaryAction.disabled}
-                  onClick={primaryAction.onSelect}
-                >
-                  {primaryAction.label}
-                </Button>
-              ) : null}
-              <label className="flex w-full cursor-pointer items-center gap-1.5 text-xs text-subtle-foreground @min-[36rem]/settings:w-auto">
-                <span>Runs agents</span>
-                <Switch
-                  aria-label={`Run agents on ${host.name}`}
-                  checked={host.availability !== "away"}
-                  disabled={
-                    availabilityPending || onToggleAvailability === undefined
-                  }
-                  onCheckedChange={(checked) =>
-                    onToggleAvailability?.(checked ? "available" : "away")
-                  }
-                />
-              </label>
-              <MachinePermissionPicker
-                hostName={host.name}
-                value={host.maxPermissionMode}
-                disabled={permissionPending}
-                onChange={onUpdatePermission}
-              />
-              <ResourceOverflowMenu
-                label={`${host.name} actions`}
-                items={actions}
-              />
-            </div>
-            <span className="flex size-5 shrink-0 items-center justify-center">
-              <ResourceRowDetailChevron />
-            </span>
-          </div>
-        </div>
-      </ResourceContextMenu>
-      {permissionsAttention !== null ? (
-        <div
-          data-row-action
-          className="border-t border-border/70 px-3.5 py-2 text-xs"
-        >
-          <Notice
-            variant="bare"
-            tone="warning"
-            actions={
-              <Button asChild size="xs" variant="soft">
-                <Link to={permissionsAttention.targetPath ?? detailPath}>
-                  Review permissions
-                  <Icon name="ArrowRight" />
-                </Link>
-              </Button>
-            }
-          >
-            {permissionsAttention.label}
-          </Notice>
-        </div>
-      ) : null}
-      <div
-        data-row-action
-        className="border-t border-border/70 px-3.5 py-2 text-xs"
-      >
-        {footer ?? <MachineAccessInline />}
-      </div>
-    </Card>
-  );
-}
-
-export function MachineRowContent({
-  host,
-  isPrimary,
-  isThisMachine,
-  isDefaultTarget = false,
-  showTeammateAccess = false,
-  platformLabel,
-  projectCount,
-  runningThreadCount = 0,
-  waitingThreadCount = 0,
-  waitingForHostCount = 0,
-  providerStatus,
-  providerRoster,
-  macosPermissions,
-  now,
-  onRename,
-  onRemove,
-  onReconnect,
-  onRetryUpdate,
-  onSuspend,
-  onResume,
-  onRetryCleanup,
-  onUpdatePermission,
-  onSetDefault,
-  canMoveServerHere,
-  onMoveServerHere,
-  serverMoveEnabled,
-  lifecycleActionPending,
-  retryUpdatePending,
-  permissionPending = false,
-  machineProvider,
-  connectorBranch,
-}: MachineRowProps) {
-  const navigate = useNavigate();
-  const detailPath = getSettingsMachineRoutePath(host.id);
-  const isOnline = host.status === "connected";
-  const hardwareKind = resolveHardwareKind(host, platformLabel);
-
-  const actions = machineActions({
-    host,
-    machineProvider,
-    isPrimary,
-    canMoveServerHere,
-    serverMoveEnabled,
-    lifecycleActionPending,
-    retryUpdatePending,
-    onRename,
-    onReconnect,
-    onRetryUpdate,
-    onSuspend,
-    onResume,
-    onRetryCleanup,
-    onMoveServerHere,
-    onSetDefault,
-    onRemove,
-  });
-
-  const primaryAction = selectPrimaryRowAction(actions, host, machineProvider);
-
-  const permissionsAttention = macosPermissionsAttentionIssue(
-    host,
-    macosPermissions,
-  );
-
-  const contextMenuItems: ResourceOverflowMenuItem[] = [
-    {
-      label: `Open ${host.name}`,
-      icon: "ExternalLink",
-      onSelect: () => navigate(detailPath),
-    },
-    ...(actions.length > 0 ? [{ kind: "separator" as const }, ...actions] : []),
-  ];
-
-  return (
+  const row = (
     <ResourceContextMenu label={host.name} items={contextMenuItems}>
       <div
         data-machine-row
@@ -882,7 +553,7 @@ export function MachineRowContent({
           navigate(detailPath);
         }}
         className={cn(
-          "group relative grid cursor-pointer grid-cols-[1.75rem_minmax(0,1fr)] items-start gap-x-2 gap-y-2 px-3 py-2.5 first:rounded-t-xl last:rounded-b-xl hover:bg-state-hover @min-[36rem]/settings:grid-cols-[2rem_minmax(0,1fr)_auto] @min-[36rem]/settings:items-center @min-[36rem]/settings:gap-x-2.5",
+          "group relative grid cursor-pointer grid-cols-[1.75rem_minmax(0,1fr)_auto] items-center gap-x-2 gap-y-2 px-3 py-2.5 first:rounded-t-xl last:rounded-b-xl hover:bg-state-hover @min-[40rem]/settings:grid-cols-[1.75rem_minmax(0,1fr)_auto_auto] @min-[36rem]/settings:gap-x-3",
           LIST_HOVER_TRANSITION,
         )}
       >
@@ -892,7 +563,7 @@ export function MachineRowContent({
               aria-hidden="true"
               className={cn(
                 "pointer-events-none absolute top-0 -left-4 hidden border-l border-border @min-[36rem]/settings:block",
-                connectorBranch.isLast ? "bottom-1/2" : "bottom-0",
+                connectorBranch.isLast ? "h-6" : "bottom-0",
               )}
             />
             <span
@@ -901,31 +572,29 @@ export function MachineRowContent({
                 connectorBranch.isOnline ? "solid" : "dashed"
               }
               className={cn(
-                "pointer-events-none absolute -left-4 top-1/2 hidden w-4 border-t border-border @min-[36rem]/settings:block",
+                "pointer-events-none absolute -left-4 top-6 hidden w-4 border-t border-border @min-[36rem]/settings:block",
                 !connectorBranch.isOnline && "border-dashed",
               )}
             />
           </>
         ) : null}
 
-        <div className="flex size-7 shrink-0 items-center justify-center @min-[36rem]/settings:size-8">
-          {host.type === "ephemeral" ? (
-            <MachineIcon
-              host={host}
-              machineProvider={machineProvider}
-              className={cn("size-4", !isOnline && "text-subtle-foreground")}
-            />
-          ) : (
-            <MachineHardwareGraphic
-              kind={hardwareKind}
-              size="row"
-              online={isOnline}
-              active={runningThreadCount > 0}
-            />
-          )}
-        </div>
+        <MachineStatusMark
+          host={host}
+          now={now}
+          platformLabel={os ? PLATFORM_LABELS[os] : null}
+        >
+          <MachineIcon
+            host={platform ? { ...host, platform } : host}
+            machineProvider={machineProvider}
+            className={cn(
+              "size-5",
+              host.status !== "connected" && "text-subtle-foreground",
+            )}
+          />
+        </MachineStatusMark>
 
-        <div className="min-w-0 space-y-0.5">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
           <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5">
             <Link
               to={detailPath}
@@ -939,35 +608,30 @@ export function MachineRowContent({
                 showIcon={false}
               />
             </Link>
+            {isPrimary ? <SettingsBadge>Server</SettingsBadge> : null}
             {isThisMachine ? <SettingsBadge>this machine</SettingsBadge> : null}
             {isDefaultTarget ? <SettingsBadge>default</SettingsBadge> : null}
             {host.type === "persistent" && host.availability === "away" ? (
               <SettingsBadge>away</SettingsBadge>
             ) : null}
             {showTeammateAccess ? <MachineSharingBadge host={host} /> : null}
-            <MachineStatusDot
-              tone={machineStatusTone(host)}
-              label={machineStatusSummary(host)}
-              className="ml-1"
-              decorative
-            />
-            <span className="text-xs text-subtle-foreground">
-              {machineStatusLabel({ host, now })}
-            </span>
-            {platformLabel !== null ? (
-              <>
-                <span
-                  aria-hidden="true"
-                  className="text-xs text-subtle-foreground"
-                >
-                  ·
-                </span>
-                <span className="text-xs text-subtle-foreground">
-                  {platformLabel}
-                </span>
-              </>
+            {showPhase ? (
+              <span className="text-xs text-warning-text wrap-anywhere">
+                {machineStatusLabel({ host, now })}
+              </span>
             ) : null}
           </div>
+          {primaryAction ? (
+            <Button
+              type="button"
+              size="xs"
+              variant="soft"
+              disabled={primaryAction.disabled}
+              onClick={primaryAction.onSelect}
+            >
+              {primaryAction.label}
+            </Button>
+          ) : null}
           <MachineSecondaryLine
             host={host}
             detailPath={detailPath}
@@ -980,22 +644,29 @@ export function MachineRowContent({
           />
         </div>
 
-        <div className="col-start-2 flex flex-wrap items-center justify-between gap-1.5 @min-[36rem]/settings:col-start-3 @min-[36rem]/settings:flex-nowrap @min-[36rem]/settings:justify-end">
-          <div
-            data-row-action
-            className="flex flex-wrap items-center gap-1.5 @min-[36rem]/settings:flex-nowrap"
-          >
-            {primaryAction ? (
-              <Button
-                type="button"
-                size="xs"
-                variant="soft"
-                disabled={primaryAction.disabled}
-                onClick={primaryAction.onSelect}
-              >
-                {primaryAction.label}
-              </Button>
-            ) : null}
+        <div
+          data-row-action
+          className="col-span-full row-start-2 flex min-w-0 flex-wrap items-center gap-2 empty:hidden @min-[40rem]/settings:col-span-1 @min-[40rem]/settings:col-start-3 @min-[40rem]/settings:row-start-1"
+        >
+          {onToggleAvailability ? (
+            <div className="flex-1 @min-[40rem]/settings:flex-none">
+              <MachineRowSwitch label="Available" help={availabilityHelp}>
+                <Switch
+                  aria-label={`Available for work on ${host.name}`}
+                  aria-description={availabilityHelp}
+                  checked={host.availability !== "away"}
+                  disabled={availabilityPending}
+                  onCheckedChange={(checked) =>
+                    onToggleAvailability(checked ? "available" : "away")
+                  }
+                />
+              </MachineRowSwitch>
+            </div>
+          ) : null}
+          <MachineAutomaticAccess host={host} />
+        </div>
+        <div className="col-end-[-1] row-start-1 flex items-center gap-1.5">
+          <div data-row-action className="flex items-center gap-1.5">
             {host.type === "persistent" ? (
               <MachinePermissionPicker
                 hostName={host.name}
@@ -1009,9 +680,15 @@ export function MachineRowContent({
               items={actions}
             />
           </div>
-          <span className="flex size-5 shrink-0 items-center justify-center">
+          <span className="hidden size-5 shrink-0 items-center justify-center @min-[40rem]/settings:flex">
             <ResourceRowDetailChevron />
           </span>
+        </div>
+        <div
+          data-row-action
+          className="col-span-full min-w-0 cursor-default empty:hidden"
+        >
+          <MachineHealthRow host={host} />
         </div>
         {permissionsAttention !== null ? (
           <div
@@ -1037,24 +714,20 @@ export function MachineRowContent({
       </div>
     </ResourceContextMenu>
   );
-}
 
-function ServerCardWithCliStatus(
-  props: Omit<MachineServerCardProps, "providerStatus">,
-) {
-  const canCheck =
-    props.host.status === "connected" && props.host.type === "persistent";
-
-  const cliQuery = useHostProviderCliStatus({
-    hostId: props.host.id,
-    enabled: canCheck,
-  });
-
-  return (
-    <MachineServerCard
-      {...props}
-      providerStatus={canCheck ? cliQuery.data : undefined}
-    />
+  return isPrimary ? (
+    <Card
+      variant="default"
+      data-server-card="true"
+      className="overflow-hidden rounded-xl"
+    >
+      {row}
+      <div className="border-t border-border/70 px-3.5 py-2 text-xs">
+        {footer ?? <MachineAccessInline />}
+      </div>
+    </Card>
+  ) : (
+    row
   );
 }
 
@@ -1294,7 +967,7 @@ export function MachinesSettingsSection() {
 
   const buildSharedProps = (
     host: Host,
-  ): Omit<MachineDisplaySharedProps, "providerStatus"> => {
+  ): Omit<MachineRowProps, "providerStatus"> => {
     const isPrimary = host.id === serverPrimaryHostId;
     const threadSummary = activeThreadsByHostId.get(host.id);
 
@@ -1305,12 +978,13 @@ export function MachinesSettingsSection() {
       isDefaultTarget: defaultThreadMachineId === host.id,
       showTeammateAccess:
         teamMe !== undefined && (teamMe.hasTeam || teamMe.connectPaired),
-      platformLabel:
-        host.id === localDaemonHostId && localDaemonPlatform !== null
-          ? PLATFORM_LABELS[localDaemonPlatform]
-          : isPrimary && primaryHostPlatform !== null
-            ? PLATFORM_LABELS[primaryHostPlatform]
-            : null,
+      platform:
+        host.platform ??
+        (host.id === localDaemonHostId && localDaemonPlatform !== null
+          ? localDaemonPlatform
+          : isPrimary
+            ? primaryHostPlatform
+            : null),
       projectCount: projectCountByHostId.get(host.id) ?? 0,
       macosPermissions: macosPermissionsByHost.get(host.id) ?? null,
       runningThreadCount: threadSummary?.runningCount ?? 0,
@@ -1348,6 +1022,24 @@ export function MachinesSettingsSection() {
         retryHostCleanup.mutate(host.id, {
           onSuccess: () => appToast.success(`Cleanup retried for ${host.name}`),
         }),
+      availabilityPending: setHostAvailability.isPending,
+      onToggleAvailability:
+        isOwner &&
+        host.type === "persistent" &&
+        host.lifecycle.phase === "active"
+          ? (availability) =>
+              setHostAvailability.mutate(
+                { hostId: host.id, availability },
+                {
+                  onError: (error) => {
+                    showMutationErrorToast({
+                      error,
+                      fallbackMessage: `Couldn't change ${host.name}'s availability.`,
+                    });
+                  },
+                },
+              )
+          : undefined,
       onUpdatePermission:
         host.type === "persistent"
           ? (maxPermissionMode) =>
@@ -1363,7 +1055,9 @@ export function MachinesSettingsSection() {
                 },
               )
           : undefined,
-      permissionPending: false,
+      permissionPending:
+        updateHostPermissionCeiling.isPending &&
+        updateHostPermissionCeiling.variables.hostId === host.id,
       onSetDefault:
         isOwner &&
         host.type === "persistent" &&
@@ -1396,11 +1090,18 @@ export function MachinesSettingsSection() {
     };
   };
 
+  const ownerId =
+    isOwner && teamMeQuery.isSuccess ? teamMeQuery.data.userId : null;
+
   return (
     <>
       <SettingsSection
         title="Machines"
-        description="Your chats and settings are stored on the server. Your other machines connect to it to run agents."
+        description={
+          ownerId
+            ? "Auto access lets your chats across projects manage files and run commands without asking."
+            : undefined
+        }
         bodyClassName="space-y-3 border-0 bg-transparent p-0"
         action={
           <Button
@@ -1413,175 +1114,155 @@ export function MachinesSettingsSection() {
           </Button>
         }
       >
-        {isOwner && hosts && hosts.length > 0 ? (
-          <MachineHealthMonitor hosts={hosts} />
-        ) : null}
-        {hosts === undefined ? (
-          <div className="min-h-5">
-            <DelayedLoading>
-              <p className="text-sm text-muted-foreground">Loading…</p>
-            </DelayedLoading>
-          </div>
-        ) : persistentHosts === undefined || persistentHosts.length === 0 ? (
-          <p className="text-sm text-subtle-foreground">No machines yet.</p>
-        ) : (
-          <div className="space-y-3">
-            {primaryHost !== null ? (
-              <ServerCardWithCliStatus
-                {...buildSharedProps(primaryHost)}
-                availabilityPending={false}
-                onToggleAvailability={(availability) =>
-                  setHostAvailability.mutate(
-                    { hostId: primaryHost.id, availability },
-                    {
-                      onError: (error) => {
-                        showMutationErrorToast({
-                          error,
-                          fallbackMessage: `Couldn't change ${primaryHost.name}'s availability.`,
-                        });
-                      },
-                    },
-                  )
-                }
-              />
-            ) : isOwner ? (
-              <Card variant="flat" className="px-3.5 py-2 text-xs">
-                <MachineAccessInline />
-              </Card>
-            ) : null}
+        <MachineAccessPermissions ownerId={ownerId} hosts={hosts ?? []}>
+          <MachineHealthMonitor
+            enabled={ownerId !== null && Boolean(hosts?.length)}
+          >
+            {hosts === undefined ? (
+              <div className="min-h-5">
+                <DelayedLoading>
+                  <p className="text-sm text-muted-foreground">Loading…</p>
+                </DelayedLoading>
+              </div>
+            ) : persistentHosts === undefined ||
+              persistentHosts.length === 0 ? (
+              <p className="text-sm text-subtle-foreground">No machines yet.</p>
+            ) : (
+              <div className="space-y-3">
+                {primaryHost !== null ? (
+                  <MachineRowWithCliStatus {...buildSharedProps(primaryHost)} />
+                ) : isOwner ? (
+                  <Card variant="flat" className="px-3.5 py-2 text-xs">
+                    <MachineAccessInline />
+                  </Card>
+                ) : null}
 
-            {primaryHost !== null && connectedPersistentHosts.length === 0 ? (
-              <p className="px-1 text-xs text-subtle-foreground">
-                Only this machine is connected. Add a Mac or Linux machine to
-                run agents on it too.
-              </p>
-            ) : null}
+                {primaryHost !== null &&
+                connectedPersistentHosts.length === 0 ? (
+                  <p className="px-1 text-xs text-subtle-foreground">
+                    Only this machine is connected.
+                  </p>
+                ) : null}
 
-            {connectedPersistentHosts.length > 0 ? (
-              <div className="space-y-1.5">
-                <div
-                  className={cn(
-                    "relative flex flex-wrap items-center justify-between gap-2 text-xs text-subtle-foreground",
-                    primaryHost !== null && "@min-[36rem]/settings:ml-7",
-                  )}
-                >
-                  {primaryHost !== null &&
-                  displayedConnectedHosts.length > 0 ? (
-                    <span
-                      aria-hidden="true"
-                      className="pointer-events-none absolute -top-3 -bottom-2 -left-[15px] hidden border-l border-border @min-[36rem]/settings:block"
-                    />
-                  ) : null}
-                  <span className="text-[11px] text-subtle-foreground">
-                    Connected machines
-                  </span>
-                  {isOwner && persistentHosts.length > 1 ? (
-                    <div className="flex items-center gap-1.5">
-                      <span>New chats start on</span>
-                      <OptionPicker
-                        modal={false}
-                        align="end"
-                        label="New chats start on"
-                        value={defaultThreadMachineId ?? "automatic"}
-                        options={[
-                          { value: "automatic", label: "Automatic" },
-                          ...persistentHosts.map((host) => ({
-                            value: host.id,
-                            label: host.name,
-                          })),
-                        ]}
-                        disabled={!systemConfig.data}
-                        onChange={(value) =>
-                          updateGeneralSettings.mutate({
-                            defaultThreadMachineId:
-                              value === "automatic" ? null : value,
-                          })
-                        }
-                        className="h-6 px-1.5 text-xs font-medium text-foreground"
-                      />
-                    </div>
-                  ) : null}
-                </div>
-
-                <div
-                  className={cn(
-                    "space-y-2",
-                    primaryHost !== null && "@min-[36rem]/settings:pl-7",
-                  )}
-                >
-                  {displayedConnectedHosts.length > 0 ? (
-                    <Card
-                      variant="flat"
-                      className="divide-y divide-border/60 rounded-xl"
+                {connectedPersistentHosts.length > 0 ? (
+                  <div className="space-y-1.5">
+                    <div
+                      className={cn(
+                        "relative flex flex-wrap items-center justify-between gap-2 text-xs text-subtle-foreground",
+                        primaryHost !== null && "@min-[36rem]/settings:ml-7",
+                      )}
                     >
-                      {displayedConnectedHosts.map((host, index) => (
-                        <MachineRowWithCliStatus
-                          key={host.id}
-                          {...buildSharedProps(host)}
-                          connectorBranch={
-                            primaryHost !== null
-                              ? {
-                                  isOnline: host.status === "connected",
-                                  isLast:
-                                    index ===
-                                    displayedConnectedHosts.length - 1,
-                                }
-                              : undefined
-                          }
+                      {primaryHost !== null &&
+                      displayedConnectedHosts.length > 0 ? (
+                        <span
+                          aria-hidden="true"
+                          className="pointer-events-none absolute -top-3 -bottom-2 -left-[15px] hidden border-l border-border @min-[36rem]/settings:block"
                         />
-                      ))}
-                    </Card>
-                  ) : null}
+                      ) : null}
+                      <span className="text-[11px] text-subtle-foreground">
+                        {primaryHost ? "Linked machines" : "Other machines"}
+                      </span>
+                      {isOwner && persistentHosts.length > 1 ? (
+                        <div className="flex items-center gap-1.5">
+                          <span>New chats start on</span>
+                          <OptionPicker
+                            modal={false}
+                            align="end"
+                            label="New chats start on"
+                            value={defaultThreadMachineId ?? "automatic"}
+                            options={[
+                              { value: "automatic", label: "Automatic" },
+                              ...persistentHosts.map((host) => ({
+                                value: host.id,
+                                label: host.name,
+                              })),
+                            ]}
+                            disabled={!systemConfig.data}
+                            onChange={(value) =>
+                              updateGeneralSettings.mutate({
+                                defaultThreadMachineId:
+                                  value === "automatic" ? null : value,
+                              })
+                            }
+                            className="h-6 px-1.5 text-xs font-medium text-foreground"
+                          />
+                        </div>
+                      ) : null}
+                    </div>
 
-                  {shouldCollapseOffline ? (
-                    <ShowMoreToggle
-                      expanded={showOfflineMachines}
-                      onExpandedChange={setShowOfflineMachines}
-                      collapsedLabel={`Show ${collapsedOfflineHosts.length} offline machines`}
-                      expandedLabel="Hide offline machines"
-                    />
-                  ) : null}
-                </div>
+                    <div
+                      className={cn(
+                        "space-y-2",
+                        primaryHost !== null && "@min-[36rem]/settings:pl-7",
+                      )}
+                    >
+                      {displayedConnectedHosts.length > 0 ? (
+                        <Card
+                          variant="flat"
+                          className="divide-y divide-border/60 rounded-xl"
+                        >
+                          {displayedConnectedHosts.map((host, index) => (
+                            <MachineRowWithCliStatus
+                              key={host.id}
+                              {...buildSharedProps(host)}
+                              connectorBranch={
+                                primaryHost !== null
+                                  ? {
+                                      isOnline: host.status === "connected",
+                                      isLast:
+                                        index ===
+                                        displayedConnectedHosts.length - 1,
+                                    }
+                                  : undefined
+                              }
+                            />
+                          ))}
+                        </Card>
+                      ) : null}
+
+                      {shouldCollapseOffline ? (
+                        <ShowMoreToggle
+                          expanded={showOfflineMachines}
+                          onExpandedChange={setShowOfflineMachines}
+                          collapsedLabel={`Show ${collapsedOfflineHosts.length} offline machines`}
+                          expandedLabel="Hide offline machines"
+                        />
+                      ) : null}
+                    </div>
+                  </div>
+                ) : null}
+              </div>
+            )}
+
+            {sandboxHosts !== undefined && sandboxHosts.length > 0 ? (
+              <div className="space-y-2">
+                <ShowMoreToggle
+                  expanded={showSandboxes}
+                  onExpandedChange={setShowSandboxes}
+                  collapsedLabel={`Show cloud sandboxes (${sandboxHosts.length})`}
+                  expandedLabel="Hide cloud sandboxes"
+                />
+                {showSandboxes ? (
+                  <Card
+                    variant="flat"
+                    className={cn(
+                      "divide-y divide-border/60 rounded-xl",
+                      REVEALED_CONTENT_MOTION,
+                    )}
+                  >
+                    {sandboxHosts.map((host) => (
+                      <MachineRowWithCliStatus
+                        key={host.id}
+                        {...buildSharedProps(host)}
+                      />
+                    ))}
+                  </Card>
+                ) : null}
               </div>
             ) : null}
-          </div>
-        )}
-
-        {sandboxHosts !== undefined && sandboxHosts.length > 0 ? (
-          <div className="space-y-2">
-            <ShowMoreToggle
-              expanded={showSandboxes}
-              onExpandedChange={setShowSandboxes}
-              collapsedLabel={`Show cloud sandboxes (${sandboxHosts.length})`}
-              expandedLabel="Hide cloud sandboxes"
-            />
-            {showSandboxes ? (
-              <Card
-                variant="flat"
-                className={cn(
-                  "divide-y divide-border/60 rounded-xl",
-                  REVEALED_CONTENT_MOTION,
-                )}
-              >
-                {sandboxHosts.map((host) => (
-                  <MachineRowWithCliStatus
-                    key={host.id}
-                    {...buildSharedProps(host)}
-                  />
-                ))}
-              </Card>
-            ) : null}
-          </div>
-        ) : null}
+          </MachineHealthMonitor>
+        </MachineAccessPermissions>
       </SettingsSection>
-
-      {isOwner && teamMeQuery.isSuccess ? (
-        <MachineAccessPermissions
-          key={teamMe.userId}
-          ownerId={teamMe.userId}
-          hosts={hosts ?? []}
-        />
-      ) : null}
 
       <AddMachineDialog open={addDialogOpen} onOpenChange={setAddDialogOpen} />
 

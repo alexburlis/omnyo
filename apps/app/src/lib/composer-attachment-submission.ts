@@ -10,6 +10,10 @@ import {
 import type { PromptInput } from "@omnyo/domain";
 import type { CapturedAttachmentUploads } from "@/components/promptbox/usePendingAttachmentUploads";
 import type { PromptDraftScope } from "@/hooks/usePromptDraftStorage";
+import type {
+  CapturedVoiceTranscriptions,
+  OptimisticVoiceMeta,
+} from "@/lib/voice-transcription-store";
 import {
   addConversationInput,
   type EmbeddedConversation,
@@ -68,20 +72,18 @@ export function appendPromptText(
   return { ...draft, text: `${draft.text}${separator}${text}` };
 }
 
-export const PENDING_VOICE_TRANSCRIPT_LABEL = "Transcribing voice message…";
-
 export function prepareComposerAttachmentSubmission({
   draft,
   scope,
   uploads,
   conversation,
-  pendingTranscript,
+  pendingVoice,
 }: {
   draft: PromptDraftState;
   scope: PromptDraftScope;
   uploads: CapturedAttachmentUploads | null;
   conversation?: EmbeddedConversation;
-  pendingTranscript?: () => Promise<string>;
+  pendingVoice?: CapturedVoiceTranscriptions | null;
 }) {
   let acceptedDraft = draft;
   let journal = beginComposerSubmission({ scope, draft });
@@ -94,21 +96,18 @@ export function prepareComposerAttachmentSubmission({
     journal = nextJournal;
   };
 
-  const input: PromptInput[] = pendingTranscript
-    ? addConversationInput(
-        [
-          ...knownInput,
-          {
-            type: "text",
-            text:
-              uploads === null
-                ? PENDING_VOICE_TRANSCRIPT_LABEL
-                : "Preparing voice message and attachments…",
-            mentions: [],
-          },
-        ],
-        conversation,
-      )
+  const voiceMeta: OptimisticVoiceMeta | null = pendingVoice
+    ? {
+        jobIds: pendingVoice.ids,
+        durationMs: pendingVoice.durationMs,
+        hasUploads: uploads !== null,
+      }
+    : null;
+
+  const input: PromptInput[] = pendingVoice
+    ? knownInput.length > 0
+      ? addConversationInput(knownInput, conversation)
+      : addConversationInput([], conversation)
     : knownInput.length > 0 || uploads === null
       ? addConversationInput(knownInput, conversation)
       : [
@@ -119,42 +118,55 @@ export function prepareComposerAttachmentSubmission({
           },
         ];
 
+  let uploadsResolved = false;
+
+  const runPrepare = async (
+    activeVoice: CapturedVoiceTranscriptions | null,
+  ): Promise<PromptInput[]> => {
+    const [upload, transcript] = await Promise.allSettled([
+      (async () => {
+        if (uploads === null || uploadsResolved) return;
+        const result = await uploads.wait();
+        uploadsResolved = true;
+        acceptDraft(
+          bindUploadedImageAnchors(acceptedDraft, result.attachments),
+        );
+
+        if (result.error !== null) throw new Error(result.error);
+      })(),
+      (async () => {
+        if (!activeVoice) return;
+        const text = await activeVoice.wait();
+        acceptDraft(appendPromptText(acceptedDraft, text));
+      })(),
+    ]);
+
+    if (transcript.status === "rejected") throw transcript.reason;
+
+    if (upload.status === "rejected") throw upload.reason;
+
+    const preparedInput = promptDraftToInput(acceptedDraft);
+
+    if (preparedInput.length === 0)
+      throw new Error("The attachment did not finish uploading.");
+
+    return addConversationInput(preparedInput, conversation);
+  };
+
   const prepareInput =
-    uploads === null && !pendingTranscript
+    uploads === null && !pendingVoice
       ? undefined
-      : async () => {
-          const [upload, transcript] = await Promise.allSettled([
-            (async () => {
-              if (uploads === null) return;
-              const result = await uploads.wait();
-              acceptDraft(
-                bindUploadedImageAnchors(acceptedDraft, result.attachments),
-              );
+      : () => runPrepare(pendingVoice ?? null);
 
-              if (result.error !== null) throw new Error(result.error);
-            })(),
-            (async () => {
-              if (!pendingTranscript) return;
-              const text = await pendingTranscript();
-              acceptDraft(appendPromptText(acceptedDraft, text));
-            })(),
-          ]);
-
-          if (upload.status === "rejected") throw upload.reason;
-
-          if (transcript.status === "rejected") throw transcript.reason;
-
-          const preparedInput = promptDraftToInput(acceptedDraft);
-
-          if (preparedInput.length === 0)
-            throw new Error("The attachment did not finish uploading.");
-
-          return addConversationInput(preparedInput, conversation);
-        };
+  const prepareWithVoice = pendingVoice
+    ? (nextVoice: CapturedVoiceTranscriptions) => runPrepare(nextVoice)
+    : undefined;
 
   return {
     input,
+    pendingVoice: voiceMeta,
     prepareInput,
+    prepareWithVoice,
     getDraft: () => acceptedDraft,
     complete: () => journal.complete(),
     restoreFailed(restore: (failedDraft: PromptDraftState) => void) {

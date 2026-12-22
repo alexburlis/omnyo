@@ -13,6 +13,7 @@ import { createDeferredPromise } from "@omnyo/test-helpers";
 import type { ThreadResponse } from "@omnyo/server-contract";
 import type { NewThreadComposerSubmission } from "@/components/promptbox/NewThreadComposer";
 import { createPendingChat } from "@/lib/pending-chat-creations";
+import { resetVoiceTranscriptionStoreForTest } from "@/lib/voice-transcription-store";
 import { makeThreadResponse } from "@/test/fixtures/thread-responses";
 import { RootComposeStartingChats } from "./RootComposeStartingChats";
 import {
@@ -83,6 +84,7 @@ function startChat({
 
 afterEach(() => {
   cleanup();
+  resetVoiceTranscriptionStoreForTest();
   window.sessionStorage.clear();
 });
 
@@ -155,5 +157,39 @@ describe("RootComposeStartingChats", () => {
     renderStartingChats("project-starting-here");
 
     expect(screen.queryByRole("status", { name: "Starting chats" })).toBeNull();
+  });
+
+  it("shows Transcribing voice… while an initial voice message is transcribing", () => {
+    const projectId = "project-starting-voice";
+
+    createPendingChat({
+      queueOwner: {},
+      request: {
+        projectId,
+        providerId: "codex",
+        model: "model",
+        reasoningLevel: "high",
+        permissionMode: "full",
+        environment: { type: "reuse", environmentId: "environment-starting" },
+        executionInputSources: { providerId: "explicit" },
+        input: [],
+        pendingVoice: {
+          jobIds: ["job-start"],
+          durationMs: 2_000,
+          hasUploads: false,
+        },
+        prepareInput: () => new Promise<never>(() => {}),
+      },
+      create: vi.fn(),
+      send: async () => {},
+      renderer: () => null,
+      prepare: async () => {},
+    });
+
+    renderStartingChats(projectId);
+    expect(
+      screen.getByRole("button", { name: /Transcribing voice…/ }),
+    ).toBeTruthy();
+    expect(screen.queryByText(/Starting chat…/)).toBeNull();
   });
 });

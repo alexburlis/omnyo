@@ -155,6 +155,7 @@ import {
 import { useAttachmentOpener } from "@/components/secondary-panel/AttachmentOpenerContext";
 import { isProjectAttachmentPath } from "@/lib/file-content-urls";
 import { VoiceRecordingBar } from "./VoiceRecordingBar";
+import { VoiceDraftChips } from "./VoiceDraftChips";
 import {
   ComposerPlusMenuSlot,
   type PromptBoxAction,
@@ -1612,7 +1613,8 @@ export function PromptBoxInternal({
     showVoiceActionGroup,
     showCompactLayout: compactRequested,
     focusScopeKey,
-    suppressSuggestion,
+    suppressSuggestion:
+      suppressSuggestion || Boolean(voice?.pendingTranscriptions?.length),
   });
 
   const showCompactLayout = compactRequested && readySuggestion === null;
@@ -2750,8 +2752,18 @@ export function PromptBoxInternal({
     });
   }, [heightAnimationKey, showCompactLayout]);
 
+  const hasActivePendingVoiceTranscription =
+    voice?.canPromoteOnSubmit === true &&
+    (voice.pendingTranscriptions?.some(
+      (job) =>
+        job.phase.kind === "capturing" || job.phase.kind === "transcribing",
+    ) ??
+      false);
+
   const hasSubmittableInput =
-    !inputEmpty || (acceptWhileUploading && (pendingUploads?.length ?? 0) > 0);
+    !inputEmpty ||
+    (acceptWhileUploading && (pendingUploads?.length ?? 0) > 0) ||
+    hasActivePendingVoiceTranscription;
 
   const onRemoveAttachment = onUpdateAttachments
     ? removeAttachment
@@ -4724,6 +4736,11 @@ export function PromptBoxInternal({
               </div>
             ) : null}
 
+            <VoiceDraftChips
+              jobs={voice?.pendingTranscriptions}
+              compact={showCompactLayout}
+            />
+
             <PluginComposerViewProvider value={composerView}>
               <ComposerToolbar
                 enabled={
@@ -4767,7 +4784,11 @@ export function PromptBoxInternal({
                         microphoneWarning={voice.microphoneWarning}
                         submitIcon={submitIcon ?? "ArrowRight"}
                         onConfirm={voice.stop}
-                        onSend={replyField ? undefined : voice.send}
+                        onSend={
+                          replyField || voice.canSend === false
+                            ? undefined
+                            : voice.send
+                        }
                         onCancel={cancelVoiceInput}
                       />
                     </div>

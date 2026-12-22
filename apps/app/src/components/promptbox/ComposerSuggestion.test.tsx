@@ -78,12 +78,14 @@ function renderComposer(
   initialText = "",
   {
     compactViewport = false,
+    voice = compactViewport ? IDLE_VOICE : undefined,
     submission,
     send = async () => {},
     inDialog = false,
     initialSuppressSuggestion = false,
   }: {
     compactViewport?: boolean;
+    voice?: PromptVoiceConfig;
     submission?: PromptBoxSubmissionConfig;
     send?: () => Promise<void>;
     inDialog?: boolean;
@@ -148,7 +150,7 @@ function renderComposer(
                 ? { isCompact: value === "", placeholder: "Reply" }
                 : undefined
             }
-            voice={compactViewport ? IDLE_VOICE : undefined}
+            voice={voice}
             typeahead={{
               mention: {
                 results: EMPTY_ORDERED_MENTION_SUGGESTIONS,
@@ -215,6 +217,41 @@ afterEach(() => {
 });
 
 describe("composer suggestion", () => {
+  it("reserves Send for the voice draft while transcription is pending", () => {
+    renderComposer("", {
+      voice: {
+        ...IDLE_VOICE,
+        canPromoteOnSubmit: true,
+        pendingTranscriptions: [
+          {
+            id: "voice",
+            targetKey: "draft:voice",
+            mode: "draft",
+            durationMs: 3000,
+            createdAtMs: 1,
+            phase: { kind: "transcribing", attempt: 1 },
+            hasAudio: true,
+            cancel: vi.fn(),
+            retry: vi.fn(),
+            download: vi.fn(),
+            dismiss: vi.fn(),
+          },
+        ],
+      },
+    });
+    publish(ready());
+    expect(screen.queryByText("Update the README, then push.")).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Send suggestion" }),
+    ).toBeNull();
+    expect(screen.getByText(/Transcribing · 0:03/)).toBeTruthy();
+    expect(
+      screen
+        .getByRole("button", { name: "Submit (Enter)" })
+        .hasAttribute("disabled"),
+    ).toBe(false);
+  });
+
   it("shows a ready suggestion inside the empty composer and sends it with one click", async () => {
     const { submitDraft, onSubmit } = renderComposer();
     publish(ready());

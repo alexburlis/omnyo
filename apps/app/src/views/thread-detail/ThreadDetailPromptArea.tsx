@@ -1,4 +1,10 @@
 import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
+import {
+  capturePendingVoiceTranscriptions,
+  VoiceTranscriptionCancelledError,
+  VoiceTranscriptionFailedError,
+  type CapturedVoiceTranscriptions,
+} from "@/lib/voice-transcription-store";
 import { Button } from "@omnyo/shared-ui/button";
 import { ResponsiveDrawerShell } from "@omnyo/shared-ui/responsive-overlay";
 import {
@@ -1175,8 +1181,13 @@ export function ThreadDetailPromptArea({
       pluginSubmission?: SendMessageRequest["pluginSubmission"],
       capturedUploads: CapturedAttachmentUploads | null = null,
       heldWait?: ExpectedPluginWait,
+      pendingVoice: CapturedVoiceTranscriptions | null = null,
     ) => {
-      if (isPromptDraftInputEmpty(submittedDraft) && capturedUploads === null)
+      if (
+        isPromptDraftInputEmpty(submittedDraft) &&
+        capturedUploads === null &&
+        pendingVoice === null
+      )
         return false;
 
       const sourcePathname = window.location.pathname;
@@ -1185,6 +1196,7 @@ export function ThreadDetailPromptArea({
         scope: { kind: "thread", projectId, threadId: thread.id },
         draft: submittedDraft,
         uploads: capturedUploads,
+        pendingVoice,
         clearDraft: { kind: "always", clear: clearSubmittedDraft },
         clearAttachmentError: () => setBottomAttachmentError(null),
         restoreFailedDraft,
@@ -1201,10 +1213,12 @@ export function ThreadDetailPromptArea({
             },
             draft:
               submission.input.length > 0 &&
-              isPromptDraftInputEmpty(submittedDraft)
+              isPromptDraftInputEmpty(submittedDraft) &&
+              pendingVoice === null
                 ? { ...submittedDraft, text: "Uploading attachments" }
                 : submittedDraft,
             seed: handoffSeed,
+            allowEmptyInput: pendingVoice !== null,
             ...(sendAt === undefined ? {} : { sendAt }),
           });
 
@@ -1236,6 +1250,9 @@ export function ThreadDetailPromptArea({
             request: {
               ...request,
               ...(capturedUploads === null ? {} : { capturedUploads }),
+              ...(submission.pendingVoice === null
+                ? {}
+                : { pendingVoice: submission.pendingVoice }),
               ...(submission.prepareInput === undefined
                 ? {}
                 : { prepareInput: submission.prepareInput }),
@@ -1289,12 +1306,18 @@ export function ThreadDetailPromptArea({
       const submittedDraft = promptDraft.getCurrent();
       const capturedUploads = captureBottomUploads();
 
+      const capturedVoice = capturePendingVoiceTranscriptions(
+        promptDraft.storageKey,
+      );
+
       if (isHandoffSelection) {
         await createHandoffThread(
           submittedDraft,
           undefined,
           undefined,
           capturedUploads,
+          undefined,
+          capturedVoice,
         ).catch(ignoreToastedCreateThreadError);
 
         return;
@@ -1307,6 +1330,7 @@ export function ThreadDetailPromptArea({
         scope: { kind: "thread", projectId, threadId: thread.id },
         draft: submittedDraft,
         uploads: capturedUploads,
+        pendingVoice: capturedVoice,
         clearDraft: {
           kind: "match",
           clearIfCurrentMatches: promptDraft.clearIfCurrentMatches,
@@ -1315,6 +1339,7 @@ export function ThreadDetailPromptArea({
         restoreFailedDraft: promptDraft.restoreFailedDraft,
         onDispatch: async (submission, { markStaged }) => {
           if (
+            capturedVoice === null &&
             !options?.sendNow &&
             !compactFirst &&
             !(
@@ -1340,12 +1365,16 @@ export function ThreadDetailPromptArea({
               threadId: thread.id,
               input: submission.input,
               execution: followUpExecutionSelection,
+              allowEmptyInput: submission.pendingVoice !== null,
             });
 
             if (request) {
               await createQueuedMessage.mutateAsync({
                 ...request,
                 ...options,
+                ...(submission.pendingVoice === null
+                  ? {}
+                  : { pendingVoice: submission.pendingVoice }),
                 prepareInput: submission.prepareInput,
               });
             }
@@ -1355,12 +1384,16 @@ export function ThreadDetailPromptArea({
               threadId: thread.id,
               input: submission.input,
               execution: followUpExecutionSelection,
+              allowEmptyInput: submission.pendingVoice !== null,
             });
 
             if (request) {
               await sendMessage.mutateAsync({
                 ...request,
                 ...options,
+                ...(submission.pendingVoice === null
+                  ? {}
+                  : { pendingVoice: submission.pendingVoice }),
                 prepareInput: submission.prepareInput,
               });
               setFullHistoryThreadId(null);
@@ -1368,6 +1401,14 @@ export function ThreadDetailPromptArea({
           }
         },
         onError: (nextError) => {
+          if (nextError instanceof VoiceTranscriptionCancelledError) return;
+
+          if (nextError instanceof VoiceTranscriptionFailedError) {
+            capturedVoice?.restore();
+
+            return;
+          }
+
           showMutationErrorToast({
             error: nextError,
             fallbackMessage: isQueuingMessage
@@ -1406,7 +1447,7 @@ export function ThreadDetailPromptArea({
       sendReservation?: ComposerSendSlot,
       capturedUploads: CapturedAttachmentUploads | null = null,
       clearCurrentDraft = false,
-      pendingTranscript?: () => Promise<string>,
+      pendingVoice: CapturedVoiceTranscriptions | null = null,
       restoreOnFailure = true,
     ) => {
       const rejectProgrammaticSubmit = (message?: string | unknown) => {
@@ -1452,6 +1493,7 @@ export function ThreadDetailPromptArea({
             pluginSubmission,
             capturedUploads,
             heldWait,
+            pendingVoice,
           );
         } catch (submitError) {
           throw new Error(
@@ -1476,7 +1518,7 @@ export function ThreadDetailPromptArea({
         scope: { kind: "thread", projectId, threadId: thread.id },
         draft: submittedDraft,
         uploads: capturedUploads,
-        pendingTranscript,
+        pendingVoice,
         sendReservation,
         clearDraft: clearCurrentDraft
           ? { kind: "always", clear: clearSubmittedDraft }
@@ -1490,6 +1532,7 @@ export function ThreadDetailPromptArea({
             threadId: thread.id,
             input: submission.input,
             execution: followUpExecutionSelection,
+            allowEmptyInput: submission.pendingVoice !== null,
           });
 
           if (request === null) {
@@ -1503,6 +1546,9 @@ export function ThreadDetailPromptArea({
 
           await sendMessageAsync({
             ...request,
+            ...(submission.pendingVoice === null
+              ? {}
+              : { pendingVoice: submission.pendingVoice }),
             prepareInput: submission.prepareInput,
             ...(sendReservation === undefined ? {} : { sendReservation }),
             ...(submitOptions.sendAt === undefined
@@ -1579,26 +1625,25 @@ export function ThreadDetailPromptArea({
       focus: focusBottomPluginComposer,
       submit: submitProgrammaticallyThroughRef,
       submitDraft: submitDraftProgrammatically,
-      ...(isHandoffSelection
-        ? {}
-        : {
-            submitVoiceDraft: (
-              draft,
-              transcript,
-              sendReservation,
-              capturedUploads,
-            ) =>
-              submitDraftProgrammatically(
-                draft,
-                { experimental_data: null },
-                undefined,
-                sendReservation,
-                capturedUploads ?? null,
-                false,
-                transcript,
-              ),
-          }),
+      submitVoiceDraft: (
+        draft,
+        pendingVoice,
+        sendReservation,
+        capturedUploads,
+      ) =>
+        submitDraftProgrammatically(
+          draft,
+          { experimental_data: null },
+          undefined,
+          sendReservation,
+          capturedUploads ?? null,
+          false,
+          pendingVoice,
+          false,
+        ),
       captureAttachments: captureBottomUploads,
+      captureVoiceTranscriptions: () =>
+        capturePendingVoiceTranscriptions(promptDraft.storageKey),
       reserveSubmission: isHandoffSelection
         ? undefined
         : () => reserveMessageSend(thread.id),
@@ -1635,12 +1680,18 @@ export function ThreadDetailPromptArea({
         return;
       }
 
+      const capturedVoice = capturePendingVoiceTranscriptions(
+        promptDraft.storageKey,
+      );
+
       if (isHandoffSelection) {
         await createHandoffThread(
           promptDraft.getCurrent(),
           undefined,
           undefined,
           captureBottomUploads(),
+          undefined,
+          capturedVoice,
         ).catch(ignoreToastedCreateThreadError);
 
         return;
@@ -1654,6 +1705,7 @@ export function ThreadDetailPromptArea({
         scope: { kind: "thread", projectId, threadId: thread.id },
         draft: promptDraft.getCurrent(),
         uploads: captureBottomUploads(),
+        pendingVoice: capturedVoice,
         clearDraft: {
           kind: "match",
           clearIfCurrentMatches: promptDraft.clearIfCurrentMatches,
@@ -1666,6 +1718,7 @@ export function ThreadDetailPromptArea({
             input: submission.input,
             queuedMessages: queuedMessagesRef.current,
             threadId: thread.id,
+            allowEmptyInput: submission.pendingVoice !== null,
           });
 
           return shortcutRef.current?.kind === "draft" ? "continue" : "abort";
@@ -1676,10 +1729,21 @@ export function ThreadDetailPromptArea({
           await sendMessage.mutateAsync({
             ...shortcutRef.current.request,
             ...options,
+            ...(submission.pendingVoice === null
+              ? {}
+              : { pendingVoice: submission.pendingVoice }),
             prepareInput: submission.prepareInput,
           });
         },
         onError: (nextError) => {
+          if (nextError instanceof VoiceTranscriptionCancelledError) return;
+
+          if (nextError instanceof VoiceTranscriptionFailedError) {
+            capturedVoice?.restore();
+
+            return;
+          }
+
           showMutationErrorToast({
             error: nextError,
             fallbackMessage: "Failed to send message",
@@ -2078,9 +2142,13 @@ export function ThreadDetailPromptArea({
         isAvailable: () =>
           sentMessageEditRef.current?.operationId === operationId,
         focus: focusInlinePluginComposer,
+        submit: async () => {
+          handleSentMessageEditSubmit();
+        },
       };
     }, [
       focusInlinePluginComposer,
+      handleSentMessageEditSubmit,
       sentMessageComposerSelection,
       sentMessageEditOperationId,
       sentMessageEditRef,

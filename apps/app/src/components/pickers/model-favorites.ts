@@ -29,6 +29,7 @@ export type FavoriteLanding =
   | Exclude<FavoriteAvailability, { state: "ready" }>;
 
 export interface FavoriteAvailabilityContext {
+  hostName?: string;
   catalogs: ReadonlyMap<string, ModelPickerProviderCatalog>;
   disabledProviders: ReadonlyMap<string, string>;
   allowFastServiceTier: boolean;
@@ -54,7 +55,18 @@ export interface ModelFavoriteChipItem {
 
 export const FAVORITE_NOT_ON_THIS_MACHINE = "Not on this machine";
 
-export const FAVORITE_MODELS_FAILED = "Models didn't load";
+export function favoriteLoadFailure(
+  error: ModelPickerProviderCatalog["loadError"],
+  provider: string,
+  hostName?: string,
+): Extract<FavoriteAvailability, { state: "unavailable" }> {
+  const reason =
+    error?.code === "auth_required"
+      ? `Sign in to ${provider} on ${hostName ?? "the selected machine"}.`
+      : "Models didn't load";
+
+  return { state: "unavailable", reason };
+}
 
 export const FAVORITE_PENDING_REASON = "Loading models";
 
@@ -221,7 +233,16 @@ export function resolveFavoriteAvailability(
 
   if (catalog.status === "loading") return PENDING;
 
-  if (catalog.status === "failed") return unavailable(FAVORITE_MODELS_FAILED);
+  if (catalog.status === "failed") {
+    return favoriteLoadFailure(
+      catalog.loadError?.providerId === favorite.providerId
+        ? catalog.loadError
+        : null,
+      catalog.provider.displayName,
+      context.hostName,
+    );
+  }
+
   const row = findCatalogRow(catalog, favorite.model);
 
   if (row === undefined) return unavailable(FAVORITE_NOT_ON_THIS_MACHINE);

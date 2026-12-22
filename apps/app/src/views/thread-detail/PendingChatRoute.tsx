@@ -31,6 +31,7 @@ type PendingChatRenderer = ComponentType<{ pendingId: string }>;
 type PendingChatRouteView =
   | { kind: "starting"; Renderer: PendingChatRenderer }
   | { kind: "failed"; Renderer: PendingChatRenderer }
+  | { kind: "cancelled" }
   | {
       kind: "handoff";
       Renderer: PendingChatRenderer;
@@ -55,6 +56,10 @@ function resolvePendingChatRouteView(
     return Renderer === null
       ? { kind: "redirect", destination }
       : { kind: "handoff", Renderer, destination };
+  }
+
+  if (pending?.status === "cancelled") {
+    return { kind: "cancelled" };
   }
 
   if (Renderer === null) return { kind: "recovery" };
@@ -131,9 +136,14 @@ export function PendingChatRoute({
 
     if (view.kind === "failed")
       movePendingChatDraft(projectId, threadId, { kind: "new-thread" });
-  }, [openRealChat, projectId, threadId, view]);
+
+    if (view.kind === "cancelled")
+      navigate(getProjectComposeRoutePath(projectId), { replace: true });
+  }, [navigate, openRealChat, projectId, threadId, view]);
 
   switch (view.kind) {
+    case "cancelled":
+      return null;
     case "starting":
     case "failed":
     case "handoff":

@@ -3,16 +3,14 @@
 import { createDeferredPromise } from "@omnyo/test-helpers";
 import type { PromptDraftAttachment } from "@omnyo/client-core";
 import { describe, expect, it, vi } from "vitest";
-import {
-  PENDING_VOICE_TRANSCRIPT_LABEL,
-  prepareComposerAttachmentSubmission,
-} from "./composer-attachment-submission";
+import { prepareComposerAttachmentSubmission } from "./composer-attachment-submission";
 import { getPromptDraftAccessor } from "@/hooks/usePromptDraftStorage";
 import { recoverInterruptedComposerSubmissions } from "./composer-submission-journal";
 import {
   recordUploadedAttachmentSource,
   registerPendingImageAnchorFile,
 } from "@/components/promptbox/usePendingAttachmentUploads";
+import type { CapturedVoiceTranscriptions } from "./voice-transcription-store";
 
 const scope = {
   kind: "thread",
@@ -27,27 +25,77 @@ const attachment: PromptDraftAttachment = {
   mimeType: "application/pdf",
 };
 
+function makeCapturedVoice(
+  overrides: Partial<CapturedVoiceTranscriptions> & {
+    wait: () => Promise<string>;
+  },
+): CapturedVoiceTranscriptions {
+  return {
+    ids: ["job-1"],
+    durationMs: 3_000,
+    cancel: vi.fn(),
+    restore: vi.fn(),
+    ...overrides,
+  };
+}
+
 describe("composer attachment submission", () => {
-  it("shows a pending voice transcript at once and sends the transcript once ready", async () => {
+  it("keeps submission input strictly real content and exposes optimistic pendingVoice metadata", async () => {
     const spoken = createDeferredPromise<string>();
 
     const submission = prepareComposerAttachmentSubmission({
       scope,
       draft: { text: "Before", mentions: [], attachments: [] },
       uploads: null,
-      pendingTranscript: () => spoken.promise,
+      pendingVoice: makeCapturedVoice({
+        ids: ["job-a"],
+        durationMs: 4_500,
+        wait: () => spoken.promise,
+      }),
     });
 
     expect(submission.input).toEqual([
       { type: "text", text: "Before", mentions: [] },
-      { type: "text", text: PENDING_VOICE_TRANSCRIPT_LABEL, mentions: [] },
     ]);
+    expect(submission.pendingVoice).toEqual({
+      jobIds: ["job-a"],
+      durationMs: 4_500,
+      hasUploads: false,
+    });
     const prepared = submission.prepareInput?.();
     spoken.resolve("spoken words");
     await expect(prepared).resolves.toEqual([
       { type: "text", text: "Before spoken words", mentions: [] },
     ]);
     expect(submission.getDraft().text).toBe("Before spoken words");
+    submission.complete();
+  });
+
+  it("leaves submission input empty for voice-only sends with no placeholder text", async () => {
+    const spoken = createDeferredPromise<string>();
+
+    const submission = prepareComposerAttachmentSubmission({
+      scope,
+      draft: { text: "", mentions: [], attachments: [] },
+      uploads: null,
+      pendingVoice: makeCapturedVoice({
+        ids: ["job-empty"],
+        durationMs: 2_000,
+        wait: () => spoken.promise,
+      }),
+    });
+
+    expect(submission.input).toEqual([]);
+    expect(submission.pendingVoice).toEqual({
+      jobIds: ["job-empty"],
+      durationMs: 2_000,
+      hasUploads: false,
+    });
+    const prepared = submission.prepareInput?.();
+    spoken.resolve("just audio");
+    await expect(prepared).resolves.toEqual([
+      { type: "text", text: "just audio", mentions: [] },
+    ]);
     submission.complete();
   });
 
@@ -60,7 +108,9 @@ describe("composer attachment submission", () => {
         wait: async () => ({ attachments: [], error: "Upload failed" }),
         restore: vi.fn(),
       },
-      pendingTranscript: async () => "spoken words",
+      pendingVoice: makeCapturedVoice({
+        wait: async () => "spoken words",
+      }),
     });
 
     await expect(submission.prepareInput?.()).rejects.toThrow("Upload failed");
@@ -71,6 +121,86 @@ describe("composer attachment submission", () => {
       mentions: [],
       attachments: [],
     });
+  });
+
+  it("preserves uploaded attachments and anchors when retrying voice via prepareWithVoice", async () => {
+    const file = new File(["png"], "shot.png", { type: "image/png" });
+    const pendingPath = "pending-image:retry:0";
+    const text = "See [Img1]";
+    const start = text.indexOf("[Img1]");
+
+    const uploadedImage: PromptDraftAttachment = {
+      type: "localImage",
+      path: "uploads/shot.png",
+      name: "shot.png",
+    };
+
+    registerPendingImageAnchorFile(file, pendingPath);
+    recordUploadedAttachmentSource(uploadedImage, file);
+
+    const uploadWait = vi.fn(async () => ({
+      attachments: [uploadedImage],
+      error: null,
+    }));
+
+    const submission = prepareComposerAttachmentSubmission({
+      scope,
+      draft: {
+        text,
+        mentions: [
+          {
+            start,
+            end: start + 6,
+            resource: { kind: "attachment", path: pendingPath, label: "Img1" },
+          },
+        ],
+        attachments: [],
+        imageAliasHighWater: 1,
+      },
+      uploads: {
+        files: [file],
+        wait: uploadWait,
+        restore: vi.fn(),
+      },
+      pendingVoice: makeCapturedVoice({
+        wait: async () => {
+          throw new Error("Transient failure");
+        },
+      }),
+    });
+
+    await expect(submission.prepareInput?.()).rejects.toThrow(
+      "Transient failure",
+    );
+    expect(uploadWait).toHaveBeenCalledTimes(1);
+
+    const retried = await submission.prepareWithVoice?.(
+      makeCapturedVoice({
+        wait: async () => "retried caption",
+      }),
+    );
+
+    expect(uploadWait).toHaveBeenCalledTimes(1);
+    expect(retried).toEqual([
+      {
+        type: "text",
+        text: "See [Img1]",
+        mentions: [
+          {
+            start,
+            end: start + 6,
+            resource: {
+              kind: "attachment",
+              path: "uploads/shot.png",
+              label: "Img1",
+            },
+          },
+        ],
+      },
+      { type: "localImage", path: "uploads/shot.png" },
+      { type: "text", text: " retried caption", mentions: [] },
+    ]);
+    submission.complete();
   });
 
   it("keeps the main draft independent from a conversation and tags prepared attachment input", async () => {
@@ -117,6 +247,7 @@ describe("composer attachment submission", () => {
     main.setDraft({ text: "", mentions: [], attachments: [] });
     region.setDraft({ text: "", mentions: [], attachments: [] });
   });
+
   it("shows file-only preparation locally and journals actual attachment input before delivery", async () => {
     const uploaded = createDeferredPromise<{
       attachments: PromptDraftAttachment[];

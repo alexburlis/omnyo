@@ -844,6 +844,34 @@ describe("ModelReasoningPicker", () => {
     expect(onSelectionChange).not.toHaveBeenCalled();
   });
 
+  it("names the provider and machine when an installed favorite needs sign-in", async () => {
+    const host = makeHost({ name: "Worker" });
+    const providerId = "acp-antigravity";
+
+    const { queryClient, onSelectionChange } = renderPicker({
+      selectedProviderId: providerId,
+      providerRouting: { hostId: host.id },
+      pickerProviderOptions: [{ value: providerId, label: "Antigravity" }],
+      favorites: [favoriteOf("gemini-4-neon", "high", "default", providerId)],
+      modelOptions: [],
+      modelLoadError: { providerId, code: "auth_required", detail: null },
+      compact: true,
+    });
+
+    queryClient.setQueryData(hostsQueryKey(false), [host]);
+    openFavorites();
+
+    const reasons = await screen.findAllByTitle(
+      "Sign in to Antigravity on Worker.",
+    );
+
+    const pick = reasons[0]!.closest("button")!;
+    expect(pick.getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(pick);
+    expect(onSelectionChange).not.toHaveBeenCalled();
+    expect(screen.queryByText("Install Antigravity")).toBeNull();
+  });
+
   it("blocks an unpinned current pick while its CLI is missing", () => {
     const host = makeHost({ name: "Laptop" });
 
