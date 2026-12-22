@@ -1,7 +1,9 @@
+import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
   lstat,
   mkdir,
+  readFile,
   readdir,
   realpath,
   rename,
@@ -12,7 +14,7 @@ import {
 import { dirname, isAbsolute, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { parseArgs } from "node:util";
+import { parseArgs, promisify } from "node:util";
 import {
   digest,
   gitAt,
@@ -33,18 +35,53 @@ import {
 
 const hash = /^[a-f0-9]{64}$/u;
 
-const producerAlive = (pid) => {
+const execFileAsync = promisify(execFile);
+
+async function readProcessStart(pid) {
+  if (!Number.isSafeInteger(pid) || pid < 1) return null;
+
+  try {
+    const { stdout } = await execFileAsync(
+      "/bin/ps",
+      ["-p", String(pid), "-o", "lstart="],
+      {
+        env: { ...process.env, LC_ALL: "C" },
+        encoding: "utf8",
+        timeout: 5_000,
+      },
+    );
+
+    const trimmed = stdout.trim();
+
+    return trimmed.length > 0 ? trimmed : null;
+  } catch {
+    return null;
+  }
+}
+
+const producerAlive = async (pid, expectedProcessStart = null) => {
   if (!Number.isSafeInteger(pid) || pid < 1)
     throw new Error("Missing candidate owner");
 
   try {
     process.kill(pid, 0);
-
-    return true;
   } catch (error) {
     if (error.code === "ESRCH") return false;
     throw error;
   }
+
+  if (
+    typeof expectedProcessStart === "string" &&
+    expectedProcessStart.length > 0
+  ) {
+    const observed = await readProcessStart(pid);
+
+    if (observed !== null && observed !== expectedProcessStart) {
+      return false;
+    }
+  }
+
+  return true;
 };
 
 async function transaction(out, fn) {
@@ -69,7 +106,7 @@ async function transaction(out, fn) {
           if (
             name &&
             /^[1-9]\d*-[0-9a-f-]{36}$/u.test(name) &&
-            !producerAlive(Number(name.split("-")[0]))
+            !(await producerAlive(Number(name.split("-")[0])))
           ) {
             await unlink(join(path, name));
             await rmdir(path);
@@ -362,12 +399,142 @@ async function verifyGeneration(dir, entry, proof) {
   return generation;
 }
 
+const VALID_NOTARY_STATES = new Set([
+  "submitting",
+  "submitted",
+  "accepted",
+  "rejected",
+  "invalid",
+]);
+
+async function readNotarySnapshot(candidateDir) {
+  const path = join(candidateDir, "mac", "notary-submission.json");
+
+  try {
+    const info = await lstat(path);
+
+    if (!info.isFile() || (await realpath(path)) !== path) {
+      return { notaryState: "unreadable", notaryId: null };
+    }
+
+    const data = JSON.parse(await readFile(path, "utf8"));
+
+    if (
+      !data ||
+      typeof data !== "object" ||
+      Array.isArray(data) ||
+      typeof data.state !== "string" ||
+      !VALID_NOTARY_STATES.has(data.state)
+    ) {
+      return { notaryState: "unreadable", notaryId: null };
+    }
+
+    const id = data.id ?? data.submissionId ?? null;
+
+    if (id !== null && (typeof id !== "string" || !id.trim())) {
+      return { notaryState: "unreadable", notaryId: null };
+    }
+
+    return { notaryState: data.state, notaryId: id };
+  } catch (error) {
+    if (error?.code === "ENOENT") {
+      return null;
+    }
+
+    return { notaryState: "unreadable", notaryId: null };
+  }
+}
+
+async function readGenerationMatches(candidateDir, previous) {
+  if (
+    previous.phase !== "ready" ||
+    !/^[a-f0-9]{64}$/u.test(previous.generation ?? "") ||
+    !/^[a-f0-9]{64}$/u.test(previous.key ?? "")
+  ) {
+    return { valid: false, hostedProofs: [] };
+  }
+
+  try {
+    const path = join(candidateDir, "generation.json");
+    const info = await lstat(path);
+
+    if (!info.isFile() || (await realpath(path)) !== path) {
+      return { valid: false, hostedProofs: [] };
+    }
+
+    const sealed = JSON.parse(await readFile(path, "utf8"));
+
+    if (
+      !sealed ||
+      typeof sealed !== "object" ||
+      Array.isArray(sealed) ||
+      !sealed.proof ||
+      typeof sealed.proof !== "object" ||
+      Array.isArray(sealed.proof) ||
+      sealed.generation !== previous.generation ||
+      sealed.key !== previous.key ||
+      digest({ key: sealed.key, proof: sealed.proof }) !== sealed.generation
+    ) {
+      return { valid: false, hostedProofs: [] };
+    }
+
+    if (
+      Array.isArray(previous.destinations) &&
+      previous.destinations.includes("public-mac")
+    ) {
+      const mac = sealed.proof.mac;
+
+      if (
+        !mac ||
+        typeof mac !== "object" ||
+        Array.isArray(mac) ||
+        !mac.archive ||
+        !mac.feed
+      ) {
+        return { valid: false, hostedProofs: [] };
+      }
+    }
+
+    const hostedProofs = [];
+
+    if (Array.isArray(sealed.proof.hosted)) {
+      for (const entry of sealed.proof.hosted) {
+        if (!entry || typeof entry !== "object" || !entry.id) continue;
+        let stage = null;
+
+        try {
+          const rec = await readJson(join(candidateDir, `${entry.id}.json`));
+
+          if (
+            rec &&
+            typeof rec.stage === "string" &&
+            rec.commit === entry.commit &&
+            rec.digest === entry.digest
+          ) {
+            stage = rec.stage;
+          }
+        } catch {}
+
+        hostedProofs.push({ ...entry, ...(stage ? { stage } : {}) });
+      }
+    }
+
+    return { valid: true, hostedProofs };
+  } catch {
+    return { valid: false, hostedProofs: [] };
+  }
+}
+
 export async function candidate(mode, options, e = production, record) {
   const { out } = options;
   const refresh = mode === "refresh";
+  const inspectOnly = Boolean(options["inspect-only"]);
 
   if (!refresh && mode !== "status")
     throw new Error("Only refresh and status are supported");
+
+  if (inspectOnly && refresh)
+    throw new Error("--inspect-only is only supported with status");
 
   if (
     refresh &&
@@ -383,14 +550,57 @@ export async function candidate(mode, options, e = production, record) {
     await privateDirectory(out, refresh);
   } catch (error) {
     if (!refresh && error.code === "ENOENT")
-      return unavailable("absent", "No candidate");
+      return {
+        ...unavailable("absent", "No candidate"),
+        ...(inspectOnly ? { inspectOnly: true } : {}),
+      };
     throw error;
   }
 
   const previous = await current(out);
 
-  if (!refresh && !previous) return unavailable("absent", "No candidate");
+  if (!refresh && !previous)
+    return {
+      ...unavailable("absent", "No candidate"),
+      ...(inspectOnly ? { inspectOnly: true } : {}),
+    };
   const commit = options.commit ?? previous.commit;
+
+  if (inspectOnly) {
+    const candidateDir = join(out, previous.id);
+
+    const producerActive = Boolean(
+      previous.owner &&
+      (await producerAlive(previous.pid, previous.processStart ?? null)),
+    );
+
+    const notary = await readNotarySnapshot(candidateDir);
+    const generationCheck = await readGenerationMatches(candidateDir, previous);
+
+    if (commit !== previous.commit) {
+      return {
+        ...previous,
+        phase: "stale",
+        requestedCommit: commit,
+        reason: "Different requested commit",
+        reusable: false,
+        inspectOnly: true,
+        producerActive,
+        hostedProofs: [],
+        ...(notary ?? {}),
+      };
+    }
+
+    return {
+      ...previous,
+      directory: candidateDir,
+      reusable: previous.phase === "ready" && generationCheck.valid,
+      inspectOnly: true,
+      producerActive,
+      hostedProofs: generationCheck.hostedProofs,
+      ...(notary ?? {}),
+    };
+  }
 
   if (!refresh && commit !== previous.commit)
     return unavailable("stale", "Different requested commit", commit);
@@ -426,7 +636,10 @@ export async function candidate(mode, options, e = production, record) {
     let next;
 
     if (live?.key === key) {
-      if (live.owner && producerAlive(live.pid))
+      if (
+        live.owner &&
+        (await producerAlive(live.pid, live.processStart ?? null))
+      )
         return unavailable(
           live.phase,
           "Joined active producer " + live.pid,
@@ -469,6 +682,7 @@ export async function candidate(mode, options, e = production, record) {
       ...next,
       owner,
       pid: process.pid,
+      processStart: await readProcessStart(process.pid),
       phase: next.prepared ? "awaiting-checks" : "preparing",
       reason: undefined,
     };
@@ -493,6 +707,7 @@ export async function candidate(mode, options, e = production, record) {
       if (phase !== "awaiting-checks" || changes.reason) {
         delete next.owner;
         delete next.pid;
+        delete next.processStart;
       }
 
       await writeJson(join(out, "current.json"), next);
@@ -572,6 +787,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
         commit: string,
         inputs: string,
         json: flag,
+        "inspect-only": flag,
         "approve-prepare": flag,
       },
     });
@@ -579,7 +795,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     const result = await candidate(process.argv[2], values);
     console.log(JSON.stringify(result, null, 2));
 
-    if (!result.reusable) process.exitCode = 1;
+    if (!result.reusable && !values["inspect-only"]) process.exitCode = 1;
   } catch (error) {
     console.error(safeMessage(error));
     process.exitCode = 1;
