@@ -30,6 +30,7 @@ type Scope = {
 const verifiedBinaries: ReadonlySet<string> = new Set([
   "7cd27f5a70f4ac8987f71f63bd46cea9be4eb02eb7782495dce665c7b37adc11",
   "e130e3cffb6889ae5ecde7e156f88d1cad228d453c9ee1992970f64865998dd8",
+  "9c31842f91de3cdf2ea6569debb2d22784ba75cefe0d7fc010c1153be94e2acd",
 ]);
 
 const launchSpec = z.object({
@@ -104,15 +105,18 @@ function databasePath(root: string, id: string) {
   return path.join(root, "conversations", id + ".db");
 }
 
-function sameStore(
+function sameStoreLocation(
   a: Awaited<ReturnType<typeof resolveStore>>,
   b: Awaited<ReturnType<typeof resolveStore>>,
 ) {
-  return (
-    a.root === b.root &&
-    a.executable === b.executable &&
-    a.installation === b.installation
-  );
+  return a.root === b.root && a.executable === b.executable;
+}
+
+function sameInstallation(
+  a: Awaited<ReturnType<typeof resolveStore>>,
+  b: Awaited<ReturnType<typeof resolveStore>>,
+) {
+  return sameStoreLocation(a, b) && a.installation === b.installation;
 }
 
 export async function beginAntigravityLaunch(args: {
@@ -158,7 +162,7 @@ export async function beginAntigravityLaunch(args: {
     if (
       sessionId !== sessionId.toLowerCase() ||
       existing.has(sessionId) ||
-      !sameStore(location, await resolveStore(scope))
+      !sameInstallation(location, await resolveStore(scope))
     ) {
       throw new Error("Antigravity session is not a new local launch");
     }
@@ -305,10 +309,13 @@ async function erase(
       return "not-exclusive";
     const { root, executable } = receipt;
     const file = databasePath(root, id);
+    const current = await resolveStore(scope);
+
+    if (!sameStoreLocation(receipt, current)) return failure;
 
     async function checkStore() {
       if (
-        !sameStore(receipt, await resolveStore(scope)) ||
+        !sameInstallation(current, await resolveStore(scope)) ||
         snapshot(stat) !== snapshot(await checkedPath(owner)) ||
         identity(await checkedPath(path.join(root, "conversations"), true)) !==
           receipt.store

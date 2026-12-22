@@ -27,9 +27,9 @@ state with a visible Status stale mark. Saved card revisions remain unchanged.
   `pursue_state` RPC (on mount, every 30 seconds and when the pill opens) and adds
   the pill's countdown badge and the aside/popover Loop section, which edits and
   stops it through `pursue_edit_loop` and `pursue_clear_loop`.
-  The minimized composer shows one line. The open card labels the headline
-  **Now** during work and **Result** on completion. It displays the goal,
-  next step or archive readiness, supporting facts, files and evidence.
+  The minimized composer shows one line. The open card leads with a status
+  and full headline. Files beyond the first two, evidence and individual
+  command outputs expand independently. Facts use label and value rows.
   `components/readiness.ts` follows Tidy's `omnyo-tidy:readiness` events and
   reads `ready_ids` on load, reconnect and focus.
   Older hosts without the subtitle setter stay usable.

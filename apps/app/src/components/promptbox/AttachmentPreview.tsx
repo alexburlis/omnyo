@@ -22,15 +22,13 @@ import {
   toUserAttachmentImageSrc,
   userAttachmentThumbnailSources,
 } from "@/lib/user-attachment-images";
-import {
-  getLocalAttachmentPreviewSrc,
-  releaseLocalAttachmentPreview,
-} from "@/lib/attachment-local-previews";
+import { getLocalAttachmentPreviewSrc } from "@/lib/attachment-local-previews";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import {
   promptAttachmentKey,
   usePromptImageAnchors,
 } from "./attachment-anchor-focus";
+import { AttachmentImageMenu } from "./AttachmentImageMenu";
 import { IMAGE_ANCHOR_DRAG_TYPE } from "./editor/prompt-image-anchor";
 
 export function resolveAttachmentPreviewSrc(
@@ -114,6 +112,7 @@ export function isImageAttachment(attachment: PromptDraftAttachment): boolean {
 }
 
 interface AttachmentPreviewProps {
+  inlineImages?: ReadonlySet<PromptDraftAttachment>;
   imagePreviews?: ReadonlyMap<string, string>;
   attachments: PromptDraftAttachment[];
   pendingUploads?: readonly PendingAttachmentUpload[];
@@ -292,6 +291,7 @@ function FileUploadPreview({
 }
 
 export function AttachmentPreview({
+  inlineImages,
   imagePreviews,
   attachments,
   pendingUploads = [],
@@ -303,6 +303,10 @@ export function AttachmentPreview({
 }: AttachmentPreviewProps) {
   const anchors = usePromptImageAnchors();
   const imageAttachments = attachments.filter(isImageAttachment);
+
+  const thumbnails = imageAttachments
+    .map((attachment, index) => ({ attachment, index }))
+    .filter(({ attachment }) => !inlineImages?.has(attachment));
 
   const nonImageAttachments = attachments.filter(
     (attachment) => !isImageAttachment(attachment),
@@ -396,11 +400,14 @@ export function AttachmentPreview({
             <Icon name="Loading" className="size-3.5 animate-spin" />
           ) : null}
         </span>
-      ) : (
+      ) : thumbnails.length +
+          nonImageAttachments.length +
+          pendingUploads.length >
+        0 ? (
         <div className="mx-3 mb-1 mt-1">
-          {imageAttachments.length > 0 || imageUploads.length > 0 ? (
+          {thumbnails.length > 0 || imageUploads.length > 0 ? (
             <div className="mb-1.5 flex flex-wrap gap-2">
-              {imageAttachments.map((attachment, index) => {
+              {thumbnails.map(({ attachment, index }) => {
                 const key = promptAttachmentKey(attachment);
                 const isActive = anchors?.activeKey === key;
 
@@ -408,16 +415,14 @@ export function AttachmentPreview({
                   attachmentImageItems[index]?.src ?? attachment.path;
 
                 return (
-                  <ContextMenu key={`${attachment.path}-${index}`}>
-                    <ContextMenuTrigger
-                      asChild
-                      shouldOpen={(event) =>
-                        isContainerContextMenuTarget(
-                          event.target,
-                          "button[aria-label^='Remove']",
-                        )
-                      }
-                    >
+                  <AttachmentImageMenu
+                    key={`${attachment.path}-${index}`}
+                    attachment={attachment}
+                    imageSrc={imageSrc}
+                    onView={() => onExpandedImageIndexChange(index)}
+                    onRemove={onRemoveAttachment}
+                  >
+                    {(remove) => (
                       <div className="relative">
                         <button
                           type="button"
@@ -463,23 +468,14 @@ export function AttachmentPreview({
                             decoding="async"
                             draggable={false}
                           />
-                          {attachment.alias ? (
-                            <span
-                              aria-hidden="true"
-                              className="absolute bottom-1 left-1 rounded-sm bg-background/85 px-1 text-xs font-medium leading-4 text-foreground"
-                            >
-                              {attachment.alias}
-                            </span>
-                          ) : null}
                         </button>
-                        {onRemoveAttachment ? (
+                        {remove ? (
                           <button
                             type="button"
                             onMouseDown={(event) => event.preventDefault()}
                             onClick={(event) => {
                               event.currentTarget.blur();
-                              releaseLocalAttachmentPreview(attachment.path);
-                              onRemoveAttachment(attachment);
+                              remove();
                             }}
                             className="group/attachment-remove-image absolute right-1 top-1 z-10 inline-flex size-4 items-center justify-center rounded-full text-white focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring max-md:pointer-coarse:-right-1 max-md:pointer-coarse:-top-1 max-md:pointer-coarse:size-7"
                             aria-label={`Remove ${attachment.alias ?? attachment.name}`}
@@ -490,58 +486,8 @@ export function AttachmentPreview({
                           </button>
                         ) : null}
                       </div>
-                    </ContextMenuTrigger>
-                    <ContextMenuContent
-                      size="compact"
-                      aria-label={truncateMenuLabel(
-                        `${attachment.name} options`,
-                      )}
-                    >
-                      <ContextMenuItem
-                        onSelect={() => onExpandedImageIndexChange(index)}
-                      >
-                        <Icon name="Maximize2" aria-hidden="true" />
-                        View image
-                      </ContextMenuItem>
-                      <ContextMenuItem
-                        onSelect={() => {
-                          void copyToClipboardWithToast("", {
-                            imageUrl: imageSrc,
-                            successMessage: "Copied image",
-                            errorMessage: "Failed to copy image",
-                          });
-                        }}
-                      >
-                        <Icon name="Copy" aria-hidden="true" />
-                        Copy image
-                      </ContextMenuItem>
-                      <ContextMenuItem
-                        onSelect={() => {
-                          void copyToClipboardWithToast(attachment.path, {
-                            successMessage: "Copied path",
-                          });
-                        }}
-                      >
-                        <Icon name="Copy" aria-hidden="true" />
-                        Copy path
-                      </ContextMenuItem>
-                      {onRemoveAttachment ? (
-                        <>
-                          <ContextMenuSeparator />
-                          <ContextMenuItem
-                            variant="destructive"
-                            onSelect={() => {
-                              releaseLocalAttachmentPreview(attachment.path);
-                              onRemoveAttachment(attachment);
-                            }}
-                          >
-                            <Icon name="Trash2" aria-hidden="true" />
-                            Remove
-                          </ContextMenuItem>
-                        </>
-                      ) : null}
-                    </ContextMenuContent>
-                  </ContextMenu>
+                    )}
+                  </AttachmentImageMenu>
                 );
               })}
               {imageUploads.map((upload) => (
@@ -651,7 +597,7 @@ export function AttachmentPreview({
             </div>
           ) : null}
         </div>
-      )}
+      ) : null}
 
       <ImageLightbox
         imageSrc={currentAttachmentImage?.src ?? null}

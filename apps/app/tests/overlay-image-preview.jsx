@@ -29,8 +29,8 @@ const attachments = [
 
 function previewImage(color) {
   const canvas = document.createElement("canvas");
-  canvas.width = 144;
-  canvas.height = 112;
+  canvas.width = 864;
+  canvas.height = 220;
   const paint = canvas.getContext("2d");
   paint.fillStyle = color;
   paint.fillRect(0, 0, canvas.width, canvas.height);
@@ -38,12 +38,13 @@ function previewImage(color) {
   return canvas.toDataURL();
 }
 
-function ImagePills({ sources, showSecond }) {
+function ImagePills({ sources, showSecond, onView }) {
   const [activeKey, setActiveKey] = useState(null);
 
   const anchors = {
     activeKey,
     setActiveKey,
+    onView,
     resolve: ({ path }) => {
       const attachment = attachments.find((item) => item.path === path);
 
@@ -122,8 +123,18 @@ export async function* imagePreview() {
   const node = document.body.appendChild(document.createElement("div"));
   const root = createRoot(node);
 
+  let viewed = null;
+
   const render = (showSecond) =>
-    root.render(<ImagePills sources={sources} showSecond={showSecond} />);
+    root.render(
+      <ImagePills
+        sources={sources}
+        showSecond={showSecond}
+        onView={(attachment) => {
+          viewed = attachment;
+        }}
+      />,
+    );
 
   const chip = ({ alias }) =>
     node.querySelector(`[data-image-anchor="${alias}"]`);
@@ -151,7 +162,7 @@ export async function* imagePreview() {
       openCards.length !== 1 ||
       openCards[0] !== attachment ||
       chip(attachment)?.getAttribute("aria-expanded") !== "true" ||
-      !card.textContent.includes(`${attachment.alias} · ${attachment.name}`) ||
+      card.textContent.trim() !== "" ||
       document.activeElement !== focused
     )
       throw new Error(
@@ -182,7 +193,8 @@ export async function* imagePreview() {
       card.hasAttribute("data-omnyo-native-overlap") ||
       !card.checkVisibility({ visibilityProperty: true }) ||
       !geometry.panels ||
-      !geometry.texts ||
+      image.getBoundingClientRect().width <=
+        Math.min(256, window.innerWidth - 32) ||
       geometry.issues.length
     )
       throw new Error(
@@ -284,6 +296,48 @@ export async function* imagePreview() {
     await verifyClosed(secondary);
     yield {
       label: "outside pointer down releases both native views",
+      browser: true,
+      find: true,
+    };
+
+    const box = secondary.getBoundingClientRect();
+    secondary.dispatchEvent(
+      new MouseEvent("contextmenu", {
+        bubbles: true,
+        cancelable: true,
+        button: 2,
+        clientX: box.left + box.width / 2,
+        clientY: box.top + box.height / 2,
+      }),
+    );
+    await settle();
+
+    const menu = document.querySelector(
+      '[role="menu"][aria-label="second.png options"]',
+    );
+
+    if (!menu?.closest("[data-omnyo-portaled-overlay]") || node.contains(menu))
+      throw new Error("Missing portaled image menu");
+    const items = [...menu.querySelectorAll('[role="menuitem"]')];
+
+    for (const item of items) assertReachable(item);
+
+    const view = items.find((item) => item.textContent.trim() === "View image");
+    assertReachable(view);
+    view.click();
+
+    if (viewed !== second)
+      throw new Error("Image menu failed to open the selected image");
+
+    const dismissed = () =>
+      !menu.isConnected && document.activeElement === secondary;
+
+    for (let i = 0; i < 80 && !dismissed(); i++) await nextFrame();
+
+    if (menu.isConnected) throw new Error("Image menu stayed open");
+    await verifyClosed(secondary);
+    yield {
+      label: "image menu opens the selected attachment and dismisses",
       browser: true,
       find: true,
     };

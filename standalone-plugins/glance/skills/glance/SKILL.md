@@ -12,8 +12,8 @@ The card does not replace the answer. Make no additional model or provider call.
 
 ## The three rows
 
-The open card is a status pill with a small phase strip, then three short rows.
-A busy owner should understand the chat from these rows alone:
+The header shows the current status and optional goal. The headline leads
+the card. Include a next step when it helps the reader act.
 
 | Row  | Field      | Answers                               | Length     | Example                                         |
 | ---- | ---------- | ------------------------------------- | ---------- | ----------------------------------------------- |
@@ -24,16 +24,14 @@ A busy owner should understand the chat from these rows alone:
 - **Goal:** the original request as a plain phrase, not the chat title copied
   verbatim and not the current step. Set it on the first card. Later cards
   that omit `goal` keep the previous one; send a new goal only when the owner
-  changes the request. Without any goal, the card shows the chat title instead.
+  changes the request.
 - **Now:** where the chat's main request stands and its impact in the fewest plain words a CTO can scan, for example `Checkout works on iPhone again; no lost
 orders`. Say what is true now and why it matters. Report side requests in facts, not this row. Never include commit SHAs, file paths, HTTP status codes, raw log lines, gates, check counts, timestamps, commands, event IDs or internal version strings unless the reader must act on that exact value.
 - **Next:** who acts next and what they do, for example `The owner picks the
 release scope` or `The agent runs the device check`. Omit it once the chat is
-  done. When the Tidy plugin is installed, its **Ready to archive** mark replaces
-  the Next row when Omnyo's current work summary recommends archiving; until then
-  a done card shows **Not marked ready to archive yet**. Without Tidy, a done card
-  shows no Next row. Agents cannot set readiness.
-- **Blocker:** only for `blocked`. It appears in red in the Next row, so name what
+  done. Tidy shows **Ready to archive** when Omnyo recommends archiving.
+  Agents cannot set readiness.
+- **Blocker:** only for `blocked`. Name what
   cannot proceed and who or what unblocks it once; put the concrete action in
   `next` without restating the explanation.
 - **Decisions:** use Omnyo native questions through `AskUserQuestion` or
@@ -47,8 +45,10 @@ Keep each claim short. Avoid repeating the main rows. Commands, run results and 
 short, concrete, no jargon, one point per row. Never join unrelated outcomes
 with `·` or `and`.
 
-The side card, title-bar popover and expanded phone card show `headline` as
-**Now** during work and **Result** on completion. Use `blocked` with a blocker
+The side card, title-bar popover and expanded phone card show the full
+headline. Put the most useful files first. The first two appear immediately.
+Additional links, evidence and command output open on demand.
+Use `blocked` with a blocker
 when the chat ends without the requested outcome. On phones, working and done
 cards start minimized. A completed card can use `sidebarSummary` for that line.
 Attention statuses open on each new revision.

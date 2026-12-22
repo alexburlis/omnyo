@@ -1242,3 +1242,42 @@ it("rotates older terminal housekeeping run artifacts while keeping protected fi
     expect(remaining).toContain(`run-${keptId}.json`);
   }
 });
+
+it("excludes zero-byte absent temp closures from charging downstream housekeeping budgets", async () => {
+  const dataDir = await directory();
+  const closed = completion();
+
+  const native = createHousekeepingHost({
+    dataDir,
+    now: () => 2000,
+    retainWorker: () => ({ dispose: closed.resolve }),
+    recoverTemps: async () => [
+      {
+        allocationId: "00000000-0000-4000-8000-000000000001",
+        pluginId: "fixture",
+        origin: "provider-bridge",
+        tempDir: "/tmp/absent",
+        status: "removed",
+        reason: "temp-directory-already-absent",
+        sizeBytes: 0,
+      },
+    ],
+  });
+
+  const req = run({
+    startedAt: 2000,
+    budget: { maxItems: 1, maxBytes: 100, budgetSeconds: 30 },
+  });
+
+  await native.start({ run: req });
+  await closed.promise;
+  const receipt = await native.run({ id: req.id });
+  expect(receipt.stages[0]).toMatchObject({
+    name: "process-private-temp",
+    items: 0,
+    bytes: 0,
+  });
+  expect(housekeepingStageBudget(receipt, "local-policy", 2000).maxItems).toBe(
+    1,
+  );
+});

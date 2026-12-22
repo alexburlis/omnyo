@@ -161,6 +161,7 @@ export interface BridgeRuntime {
   handleLine: (line: string) => void;
   providerBridge: ProviderBridgeEntry;
   triggerShutdown: (reason: "close" | "sigterm" | "sigint") => void;
+  finishShutdown: (code?: number) => Promise<void>;
 }
 
 export function createBridgeRuntime<TCommand extends { method: string }>(args: {
@@ -189,6 +190,7 @@ export function createBridgeRuntime<TCommand extends { method: string }>(args: {
   const runtimeRequestBroker = createBridgeRuntimeRequestBroker({ send });
   const decodeCommand = createBridgeCommandDecoder(args.commandSchema);
   let shuttingDown = false;
+  let closeTemp: (() => Promise<void>) | undefined;
 
   const sendNotification = (
     method: string,
@@ -299,9 +301,34 @@ export function createBridgeRuntime<TCommand extends { method: string }>(args: {
     args.onShutdown?.(reason);
   };
 
+  const finishShutdown = async (code = 0): Promise<void> => {
+    try {
+      if (closeTemp !== undefined) {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+
+        try {
+          await Promise.race([
+            closeTemp(),
+            new Promise<void>((resolve) => {
+              timer = setTimeout(resolve, 3_000);
+              timer.unref?.();
+            }),
+          ]);
+        } finally {
+          if (timer !== undefined) clearTimeout(timer);
+        }
+      }
+    } catch {}
+
+    process.exit(code);
+  };
+
   const providerBridge = experimental_defineProviderBridge({
     handleLine,
-    start: args.onStart,
+    start: (context) => {
+      closeTemp = context.closeTemp;
+      args.onStart?.(context);
+    },
     onClose: () => triggerShutdown("close"),
     onSigterm: () => triggerShutdown("sigterm"),
     onSigint: () => triggerShutdown("sigint"),
@@ -320,5 +347,6 @@ export function createBridgeRuntime<TCommand extends { method: string }>(args: {
     handleLine,
     providerBridge,
     triggerShutdown,
+    finishShutdown,
   };
 }
