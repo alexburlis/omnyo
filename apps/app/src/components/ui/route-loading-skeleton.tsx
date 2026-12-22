@@ -10,6 +10,7 @@ interface RouteLoadingSkeletonProps {
   className?: string;
   maxWidthClassName?: string;
   isBoundedPane: boolean;
+  showHeader?: boolean;
 }
 
 let mountedRouteLoadingSkeletons = 0;
@@ -28,9 +29,10 @@ export function RouteLoadingSkeleton({
   className,
   isBoundedPane,
   maxWidthClassName = "max-w-[760px]",
+  showHeader,
 }: RouteLoadingSkeletonProps) {
   const isCompactViewport = useIsCompactViewport();
-  const hasHeaderRow = isBoundedPane || isCompactViewport;
+  const hasHeaderRow = showHeader ?? (isBoundedPane || isCompactViewport);
 
   useEffect(() => {
     mountedRouteLoadingSkeletons += 1;
@@ -56,9 +58,13 @@ export function RouteLoadingSkeleton({
         <div
           className={cn(
             CHROME_ROW_CLASS,
-            HEADER_SEAM_CLASS,
+            isCompactViewport && HEADER_SEAM_CLASS,
             "shrink-0 gap-2",
-            isBoundedPane ? "px-4" : "px-3 pl-12",
+            isBoundedPane
+              ? "px-4"
+              : isCompactViewport
+                ? "px-3 pl-12 [html[data-native-tab-leading=pair]_&]:pl-[88px]"
+                : "px-4",
           )}
         >
           <Skeleton className="h-4 w-40 max-w-[50%]" />
@@ -78,7 +84,7 @@ export function RouteLoadingSkeleton({
           maxWidthClassName,
         )}
       >
-        <Skeleton className="h-24 w-full rounded-2xl" />
+        <Skeleton className="thread-composer-placeholder w-full rounded-2xl" />
       </div>
     </div>
   );

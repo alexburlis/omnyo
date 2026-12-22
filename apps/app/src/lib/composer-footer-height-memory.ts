@@ -1,0 +1,267 @@
+import { z } from "zod";
+import { createLastKnownCache } from "@/lib/last-known-cache";
+import { requestBrowserIdle } from "@/lib/plugin-frontend-boot-schedule";
+
+/** Layout bucket matching composer placeholder breakpoints in app.css and composer-panels.css. */
+export interface ComposerLayoutBucket {
+  compact: boolean;
+  coarse: boolean;
+  roomy: boolean;
+}
+
+const THREAD_LIMIT = 300;
+
+const MIN_VALID_HEIGHT_PX = 1;
+
+const MAX_VALID_HEIGHT_PX = 1200;
+
+const entrySchema = z.object({
+  seen: z.number(),
+  height: z.number(),
+});
+
+const threadCache = createLastKnownCache({
+  prefix: "omnyo.composer-heights",
+  version: "1",
+  schema: entrySchema,
+});
+
+const defaultCache = createLastKnownCache({
+  prefix: "omnyo.composer-default-heights",
+  version: "1",
+  schema: entrySchema,
+});
+
+const threadHeights = new Map<string, number>();
+
+const defaultHeights = new Map<string, number>();
+
+let trimScheduled = false;
+
+function bucketKey(bucket: ComposerLayoutBucket): string {
+  return `${bucket.compact ? "c" : "d"}-${bucket.coarse ? "t" : "f"}-${bucket.roomy ? "r" : "n"}`;
+}
+
+function normalizeHeight(height: number): number | null {
+  if (!Number.isFinite(height)) return null;
+  const rounded = Math.round(height * 10) / 10;
+
+  if (rounded < MIN_VALID_HEIGHT_PX || rounded > MAX_VALID_HEIGHT_PX) {
+    return null;
+  }
+
+  return rounded;
+}
+
+function scheduleTrim(): void {
+  if (trimScheduled) return;
+  trimScheduled = true;
+  requestBrowserIdle(() => {
+    trimScheduled = false;
+    const keys = threadCache.keys();
+
+    if (keys.length <= THREAD_LIMIT) return;
+
+    const oldestFirst = keys
+      .map((key) => ({ key, seen: threadCache.read(key)?.seen ?? 0 }))
+      .sort((left, right) => left.seen - right.seen);
+
+    for (const { key } of oldestFirst.slice(0, keys.length - THREAD_LIMIT)) {
+      threadCache.remove(key);
+    }
+  });
+}
+
+function readThreadHeight(
+  threadId: string,
+  bucket: ComposerLayoutBucket,
+  kind: "composer" | "footer" | "panels" | "inline-companion",
+): number | null {
+  const scope = `${threadId}.${bucketKey(bucket)}.${kind}`;
+  const inMemory = threadHeights.get(scope);
+
+  if (inMemory !== undefined) return inMemory;
+
+  const stored = threadCache.read(threadCache.key(scope))?.height ?? null;
+
+  if (stored !== null) {
+    threadHeights.set(scope, stored);
+  }
+
+  return stored;
+}
+
+function readDefaultHeight(
+  bucket: ComposerLayoutBucket,
+  kind: "composer" | "panels" = "composer",
+): number | null {
+  const key = `${bucketKey(bucket)}.${kind}`;
+  const inMemory = defaultHeights.get(key);
+
+  if (inMemory !== undefined) return inMemory;
+
+  const stored = defaultCache.read(defaultCache.key(key))?.height ?? null;
+
+  if (stored !== null) {
+    defaultHeights.set(key, stored);
+  }
+
+  return stored;
+}
+
+/** Recalls the last settled composer body height (excluding `[data-composer-panels]`). */
+export function recallComposerBoxHeight(
+  threadId: string,
+  bucket: ComposerLayoutBucket,
+): number | null {
+  return (
+    readThreadHeight(threadId, bucket, "composer") ?? readDefaultHeight(bucket)
+  );
+}
+
+/** Recalls the last settled `[data-composer-panels]` height for a thread. */
+export function recallComposerPanelsHeight(
+  threadId: string,
+  bucket: ComposerLayoutBucket,
+): number | null {
+  return (
+    readThreadHeight(threadId, bucket, "panels") ??
+    readDefaultHeight(bucket, "panels")
+  );
+}
+
+/** Recalls the last settled footer height for non-composer (archived / read-only) chats. */
+export function recallReadOnlyFooterHeight(
+  threadId: string,
+  bucket: ComposerLayoutBucket,
+): number | null {
+  return readThreadHeight(threadId, bucket, "footer");
+}
+
+/** Recalls the last settled inline companion height strictly per thread. */
+export function recallInlineCompanionHeight(
+  threadId: string,
+  bucket: ComposerLayoutBucket,
+): number | null {
+  return readThreadHeight(threadId, bucket, "inline-companion");
+}
+
+/** Records a settled inline companion height strictly per thread (no bucket fallback). */
+export function rememberInlineCompanionHeight(
+  threadId: string,
+  bucket: ComposerLayoutBucket,
+  height: number,
+): void {
+  const normalized = normalizeHeight(height);
+
+  if (!threadId || normalized === null) return;
+  const scope = `${threadId}.${bucketKey(bucket)}.inline-companion`;
+
+  if (threadHeights.get(scope) === normalized) return;
+  threadHeights.set(scope, normalized);
+  threadCache.write(threadCache.key(scope), {
+    seen: Date.now(),
+    height: normalized,
+  });
+  scheduleTrim();
+}
+
+/** Records a settled `[data-composer-panels]` height (including `0` when no panel renders). */
+export function rememberComposerPanelsHeight(
+  threadId: string,
+  bucket: ComposerLayoutBucket,
+  height: number,
+): void {
+  if (!threadId || !Number.isFinite(height) || height < 0) return;
+  const rounded = Math.round(height * 10) / 10;
+
+  if (rounded > MAX_VALID_HEIGHT_PX) return;
+  const scope = `${threadId}.${bucketKey(bucket)}.panels`;
+
+  if (threadHeights.get(scope) === rounded) return;
+  threadHeights.set(scope, rounded);
+  threadCache.write(threadCache.key(scope), {
+    seen: Date.now(),
+    height: rounded,
+  });
+  scheduleTrim();
+
+  if (rounded > 0) {
+    const defaultKey = `${bucketKey(bucket)}.panels`;
+
+    if (defaultHeights.get(defaultKey) !== rounded) {
+      defaultHeights.set(defaultKey, rounded);
+      defaultCache.write(defaultCache.key(defaultKey), {
+        seen: Date.now(),
+        height: rounded,
+      });
+    }
+  }
+}
+
+/** Records a settled composer body height for a thread (excluding `[data-composer-panels]`). */
+export function rememberComposerBoxHeight(
+  threadId: string,
+  bucket: ComposerLayoutBucket,
+  height: number,
+): void {
+  const normalized = normalizeHeight(height);
+
+  if (!threadId || normalized === null) return;
+  const scope = `${threadId}.${bucketKey(bucket)}.composer`;
+
+  if (threadHeights.get(scope) === normalized) return;
+  threadHeights.set(scope, normalized);
+  threadCache.write(threadCache.key(scope), {
+    seen: Date.now(),
+    height: normalized,
+  });
+  scheduleTrim();
+}
+
+/** Records a settled footer height for a non-composer (archived / read-only) thread. */
+export function rememberReadOnlyFooterHeight(
+  threadId: string,
+  bucket: ComposerLayoutBucket,
+  height: number,
+): void {
+  const normalized = normalizeHeight(height);
+
+  if (!threadId || normalized === null) return;
+  const scope = `${threadId}.${bucketKey(bucket)}.footer`;
+
+  if (threadHeights.get(scope) === normalized) return;
+  threadHeights.set(scope, normalized);
+  threadCache.write(threadCache.key(scope), {
+    seen: Date.now(),
+    height: normalized,
+  });
+  scheduleTrim();
+}
+
+/** Records the resting baseline height of an empty composer for a layout bucket. */
+export function rememberDefaultComposerBoxHeight(
+  bucket: ComposerLayoutBucket,
+  height: number,
+): void {
+  const normalized = normalizeHeight(height);
+
+  if (normalized === null) return;
+  const key = `${bucketKey(bucket)}.composer`;
+
+  if (defaultHeights.get(key) === normalized) return;
+  defaultHeights.set(key, normalized);
+  defaultCache.write(defaultCache.key(key), {
+    seen: Date.now(),
+    height: normalized,
+  });
+}
+
+/** Clears in-memory and localStorage composer height caches for tests. */
+export function resetComposerFooterHeightMemoryForTest(): void {
+  threadHeights.clear();
+  defaultHeights.clear();
+  trimScheduled = false;
+  threadCache.clear();
+  defaultCache.clear();
+}

@@ -10,6 +10,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import {
   environmentPullRequestQueryKey,
   threadListQueryKey,
+  threadTimelineQueryKey,
 } from "@/hooks/queries/query-keys";
 import { useLatestRef } from "@/hooks/useLatestRef";
 import {
@@ -31,6 +32,7 @@ import {
 import {
   hasPersistedThreadTimelineDisplay,
   hasThreadOpenDisplay,
+  peekPersistedThreadTimelineDisplay,
 } from "@/hooks/cache-owners/thread-open-cache-owner";
 import { getPanelTabHistoryKey } from "@/components/secondary-panel/recentlyClosedPanelTabs";
 import type { ThreadTimelineAddToChatHandler } from "@/components/thread/timeline";
@@ -40,6 +42,7 @@ import {
   memo,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -73,6 +76,7 @@ import {
 import type {
   PullRequestMergeMethod,
   TerminalSession,
+  ThreadTimelineResponse,
   TimelineRow,
 } from "@omnyo/server-contract";
 import { appToast } from "@/components/ui/app-toast";
@@ -124,15 +128,35 @@ import { isTransientReadError } from "@/hooks/queries/query-helpers";
 import { getPromptDraftAccessor } from "@/hooks/usePromptDraftStorage";
 import { subscribeComposerFocusRequests } from "@/lib/composer-focus-requests";
 import { ThreadGitActionDialog } from "@/components/dialogs/ThreadGitActionDialog";
-import { PageShell } from "@/components/ui/page-shell.js";
 import {
-  loadingComposer,
+  PageShell,
+  THREAD_TIMELINE_SHELL_PROPS,
+  threadPageFrameClassName,
+} from "@/components/ui/page-shell.js";
+import {
+  ThreadComposerPlaceholder,
   ThreadDetailPromptArea,
 } from "./LazyThreadDetailPromptArea";
-import { BottomAnchoredScrollBody } from "@/components/ui/bottom-anchored-scroll-body";
+import { seedMarkdownImageBoxes } from "@/components/ui/markdown-image-box-memory";
+import {
+  recallComposerPanelsHeight,
+  recallInlineCompanionHeight,
+  rememberComposerBoxHeight,
+  rememberComposerPanelsHeight,
+  rememberDefaultComposerBoxHeight,
+  rememberInlineCompanionHeight,
+  rememberReadOnlyFooterHeight,
+} from "@/lib/composer-footer-height-memory";
+import { useChatWidthClassName } from "@/lib/chat-width-preference";
+import { usePointerCoarse } from "@omnyo/shared-ui/hooks/use-pointer-coarse";
+import { CHROME_ROW_CLASS } from "@/lib/omnyo-desktop";
+import { Skeleton } from "@omnyo/shared-ui/skeleton";
 import { ThreadRouteLoadingSkeleton } from "./ThreadRouteLoadingSkeleton";
 import { ThreadTimelineLoadingSkeleton } from "@/components/thread/timeline/ThreadTimelineLoadingSkeleton";
-import { HEADER_ICON_BUTTON_CLASS } from "@/components/layout/AppPageHeader";
+import {
+  HEADER_ICON_BUTTON_CLASS,
+  HEADER_SEAM_CLASS,
+} from "@/components/layout/AppPageHeader";
 import type { PluginThreadActionsInlineItem } from "@omnyo/plugin-sdk";
 import { ThreadActionsMenu } from "@/components/thread/ThreadActionsMenu";
 import { toThreadActionTarget } from "@/lib/thread-actions/thread-action-target";
@@ -262,6 +286,9 @@ import { PluginThreadPanelNavigationProvider } from "@/components/plugin/plugin-
 import { ThreadTimelineNavigationProvider } from "@/components/thread/timeline/ThreadTimelineNavigationContext";
 import { AttachmentOpenerContext } from "@/components/secondary-panel/AttachmentOpenerContext";
 import { usePluginSlots } from "@/lib/plugin-slots";
+import { usePluginFrontendsSettledOnce } from "@/lib/plugin-frontend-boot-state";
+import { INITIAL_TIMELINE_ROWS } from "@/components/thread/timeline/useInitialTimelineWindow";
+import { timelineTailHasUnmeasuredMermaid } from "@/components/thread/timeline/unmeasured-tail-mermaid";
 import { Icon } from "@omnyo/shared-ui/icon";
 import {
   getOmnyoDesktopInfo,
@@ -789,15 +816,32 @@ function LoadingThreadDetailView(
   const { isBoundedPane } = usePaneContext();
   const queryClient = useQueryClient();
 
+  const hasOpenDisplay =
+    hasThreadOpenDisplay(queryClient, props.projectId, props.threadId) ||
+    (props.timelineEnabled &&
+      hasPersistedThreadTimelineDisplay(props.threadId));
+
+  const cachedRows = hasOpenDisplay
+    ? (queryClient.getQueryData<ThreadTimelineResponse>(
+        threadTimelineQueryKey(props.threadId),
+      )?.rows ??
+      (props.timelineEnabled && typeof window !== "undefined"
+        ? peekPersistedThreadTimelineDisplay({
+            origin: window.location.origin,
+            threadId: props.threadId,
+          })?.rows
+        : undefined))
+    : undefined;
+
+  const initiallyReady =
+    hasOpenDisplay &&
+    !timelineTailHasUnmeasuredMermaid(cachedRows, INITIAL_TIMELINE_ROWS);
+
   return (
     <ThreadInitialLoad
       key={props.threadId}
       threadId={props.threadId}
-      initiallyReady={
-        hasThreadOpenDisplay(queryClient, props.projectId, props.threadId) ||
-        (props.timelineEnabled &&
-          hasPersistedThreadTimelineDisplay(props.threadId))
-      }
+      initiallyReady={initiallyReady}
       fallback={
         <ThreadRouteLoadingSkeleton isBoundedPane={isBoundedPane}>
           <ThreadTimelineLoadingSkeleton />
@@ -944,6 +988,10 @@ function ThreadDetailViewContent(
 
   const activeFixedSecondaryTabId = activeFixedSecondaryTab?.id ?? null;
   const renderSecondaryPanelAsDrawer = useIsCompactViewport();
+  const isCoarsePointer = usePointerCoarse();
+  const chatWidthClassName = useChatWidthClassName();
+  const hasThreadCompanions = usePluginSlots().threadCompanions.length > 0;
+  const pluginFrontendsSettledOnce = usePluginFrontendsSettledOnce();
 
   const secondaryPanelDrawerVisibility =
     useThreadSecondaryPanelDrawerVisibility({
@@ -1258,6 +1306,7 @@ function ThreadDetailViewContent(
     timelineError,
     timelineLoading,
     isReadOnlyDisplay,
+    imageDimensions,
     timelineRows,
     threadNotFound,
   } = useThreadTimelineController({
@@ -1265,6 +1314,10 @@ function ThreadDetailViewContent(
     enabled: timelineEnabled,
     notFound: confirmedThreadNotFound,
   });
+
+  useLayoutEffect(() => {
+    seedMarkdownImageBoxes(imageDimensions);
+  }, [imageDimensions]);
 
   const completionWork = useSidebarThreadEntry(threadId)?.work ?? undefined;
 
@@ -2975,8 +3028,55 @@ function ThreadDetailViewContent(
         timelineRows.length > 0));
 
   if (showReadOnlyCachedTimeline) {
+    if (timelineRows.length === 0) {
+      return (
+        <ThreadRouteLoadingSkeleton isBoundedPane={isBoundedPane}>
+          {isThreadBootstrapUnavailable ||
+          threadQueryState.status === "unavailable" ? (
+            <ThreadLoadFailure
+              error={threadLoadError}
+              onRetry={handleRetryThreadLoad}
+            />
+          ) : null}
+          <ThreadTimelineLoadingSkeleton />
+        </ThreadRouteLoadingSkeleton>
+      );
+    }
+
+    const cachedHeader = (
+      <div
+        data-chat-header=""
+        className={cn(
+          CHROME_ROW_CLASS,
+          renderSecondaryPanelAsDrawer && HEADER_SEAM_CLASS,
+          "shrink-0 gap-2",
+          isBoundedPane
+            ? "px-4"
+            : renderSecondaryPanelAsDrawer
+              ? "px-3 pl-12 [html[data-native-tab-leading=pair]_&]:pl-[88px]"
+              : "px-4",
+        )}
+      >
+        <Skeleton className="h-4 w-40 max-w-[50%]" />
+      </div>
+    );
+
+    const cachedFooter = (
+      <ThreadComposerPlaceholder
+        threadId={threadId}
+        hasComposer={thread !== undefined && thread.archivedAt === null}
+        isCompactViewport={renderSecondaryPanelAsDrawer}
+        isCoarsePointer={isCoarsePointer}
+        isRoomyPane={!isBoundedPane}
+      />
+    );
+
     return (
-      <ThreadRouteLoadingSkeleton isBoundedPane={isBoundedPane}>
+      <div
+        className={threadPageFrameClassName(isBoundedPane)}
+        data-cached-thread-timeline-display=""
+      >
+        {cachedHeader}
         {isThreadBootstrapUnavailable ||
         threadQueryState.status === "unavailable" ? (
           <ThreadLoadFailure
@@ -2984,48 +3084,40 @@ function ThreadDetailViewContent(
             onRetry={handleRetryThreadLoad}
           />
         ) : null}
-        {timelineRows.length > 0 ? (
-          <div
-            className="flex min-h-0 flex-1 flex-col"
-            data-cached-thread-timeline-display=""
-          >
-            <BottomAnchoredScrollBody
-              footer={null}
-              maxWidthClassName="max-w-none"
-              contentClassName="px-0"
-              animateFollowLatest
-            >
-              <ThreadTimelineSurface
-                activeThinking={null}
-                contextBoundarySeq={null}
-                isThreadTimelinePending={false}
-                timelineError={timelineError !== null}
-                timelineErrorText={
-                  timelineError === null
-                    ? undefined
-                    : formatErrorForDisplay(
-                        timelineError,
-                        "The server did not say why.",
-                      )
-                }
-                onRetry={() => {
-                  void refetchLatestTimeline();
-                }}
-                projectId={projectId}
-                includePluginMessageActions={false}
-                showOngoingIndicator={false}
-                timelineRows={timelineRows}
-                threadId={threadId}
-                readOnly
-                unreadDividerPlacement={null}
-                workspaceRootPath={undefined}
-              />
-            </BottomAnchoredScrollBody>
-          </div>
-        ) : (
-          <ThreadTimelineLoadingSkeleton />
-        )}
-      </ThreadRouteLoadingSkeleton>
+        <PageShell
+          scrollBehavior="bottom-anchor"
+          {...THREAD_TIMELINE_SHELL_PROPS}
+          maxWidthClassName={chatWidthClassName}
+          footer={cachedFooter}
+          animateFollowLatest
+        >
+          <ThreadTimelineSurface
+            activeThinking={null}
+            contextBoundarySeq={null}
+            isThreadTimelinePending={false}
+            timelineError={timelineError !== null}
+            timelineErrorText={
+              timelineError === null
+                ? undefined
+                : formatErrorForDisplay(
+                    timelineError,
+                    "The server did not say why.",
+                  )
+            }
+            onRetry={() => {
+              void refetchLatestTimeline();
+            }}
+            projectId={projectId}
+            includePluginMessageActions={false}
+            showOngoingIndicator={false}
+            timelineRows={timelineRows}
+            threadId={threadId}
+            readOnly
+            unreadDividerPlacement={null}
+            workspaceRootPath={undefined}
+          />
+        </PageShell>
+      </div>
     );
   }
 
@@ -3339,31 +3431,31 @@ function ThreadDetailViewContent(
 
   const composerFooter = (
     <AfterThreadReadPaint
-      fallback={loadingComposer}
+      fallback={
+        <ThreadComposerPlaceholder
+          threadId={thread.id}
+          hasComposer={hasComposer}
+          isCompactViewport={renderSecondaryPanelAsDrawer}
+          isCoarsePointer={isCoarsePointer}
+          isRoomyPane={!isBoundedPane}
+          includePanelsSlot={hasComposer}
+        />
+      }
       preload={ThreadDetailPromptArea.preload}
       isEditorLoaded={ThreadDetailPromptArea.isLoaded}
     >
+      <MountedFooterHeightRecorder
+        threadId={thread.id}
+        hasComposer={hasComposer}
+        isCompactViewport={renderSecondaryPanelAsDrawer}
+        isCoarsePointer={isCoarsePointer}
+        isRoomyPane={!isBoundedPane}
+      />
       <ComposerThreadDetailsContext.Provider
         value={hasComposer ? chatDetails : null}
       >
         <ThreadDetailPromptArea
-          goalBanner={
-            hasComposer && goal ? (
-              <ThreadGoal
-                key={thread.id}
-                placement="composer"
-                goal={goal}
-                threadId={thread.id}
-                activity={
-                  composerWorking === "timeline"
-                    ? (timelineTodos?.items.find(
-                        (item) => item.status === "in_progress",
-                      )?.text ?? (activeThinking ? "Thinking" : null))
-                    : composerWorking?.label
-                }
-              />
-            ) : null
-          }
+          goalBanner={null}
           activeBackgroundAgentCount={thread.activeBackgroundAgentCount}
           contextWindowUsage={contextWindowUsage}
           canRestoreEnvironment={thread.canRestoreEnvironment}
@@ -3756,6 +3848,32 @@ function ThreadDetailViewContent(
     </MarkdownLocalFileContextMenuContext.Provider>
   );
 
+  const inlineCompanionBucket = {
+    compact: renderSecondaryPanelAsDrawer,
+    coarse: isCoarsePointer,
+    roomy: !isBoundedPane,
+  };
+
+  const recalledInlineCompanionHeight =
+    !hasComposer && renderSecondaryPanelAsDrawer
+      ? recallInlineCompanionHeight(thread.id, inlineCompanionBucket)
+      : null;
+
+  const reservedInlineCompanionHeight =
+    !hasComposer && renderSecondaryPanelAsDrawer
+      ? pluginFrontendsSettledOnce && !hasThreadCompanions
+        ? 0
+        : (recalledInlineCompanionHeight ??
+          (thread.work != null &&
+          (hasThreadCompanions ||
+            recallComposerPanelsHeight(thread.id, inlineCompanionBucket) !==
+              null)
+            ? isCoarsePointer
+              ? 36
+              : 32
+            : 0))
+      : 0;
+
   return (
     <ThreadGitProvider value={threadGitContextValue}>
       <ThreadArchiveCommandHandler thread={threadActionTarget} />
@@ -3772,9 +3890,41 @@ function ThreadDetailViewContent(
               value={fileOpenTargets}
             >
               <AttachmentOpenerContext.Provider value={openAttachment}>
-                <ComposerPanelsProvider>
+                <ComposerPanelsProvider
+                  enabled={hasComposer}
+                  reservedHeight={
+                    hasComposer
+                      ? (recallComposerPanelsHeight(thread.id, {
+                          compact: renderSecondaryPanelAsDrawer,
+                          coarse: isCoarsePointer,
+                          roomy: !isBoundedPane,
+                        }) ??
+                        (hasThreadCompanions || goal != null
+                          ? renderSecondaryPanelAsDrawer
+                            ? 43
+                            : 36
+                          : 0))
+                      : 0
+                  }
+                >
+                  {hasComposer && goal ? (
+                    <ThreadGoal
+                      key={thread.id}
+                      placement="composer"
+                      goal={goal}
+                      threadId={thread.id}
+                      activity={
+                        composerWorking === "timeline"
+                          ? (timelineTodos?.items.find(
+                              (item) => item.status === "in_progress",
+                            )?.text ?? (activeThinking ? "Thinking" : null))
+                          : composerWorking?.label
+                      }
+                    />
+                  ) : null}
                   <ThreadCompanionHost
                     secondaryPanelOpen={isSecondaryPanelOpen}
+                    reservedInlineHeight={reservedInlineCompanionHeight}
                     threadId={thread.id}
                     projectId={thread.projectId}
                     focused={isFocused}
@@ -3791,4 +3941,168 @@ function ThreadDetailViewContent(
       </ThreadProviderContext.Provider>
     </ThreadGitProvider>
   );
+}
+
+function MountedFooterHeightRecorder({
+  threadId,
+  hasComposer,
+  isCompactViewport,
+  isCoarsePointer,
+  isRoomyPane,
+}: {
+  threadId: string;
+  hasComposer: boolean;
+  isCompactViewport: boolean;
+  isCoarsePointer: boolean;
+  isRoomyPane: boolean;
+}) {
+  const markerRef = useRef<HTMLSpanElement>(null);
+
+  useLayoutEffect(() => {
+    const promptBox =
+      markerRef.current?.closest<HTMLElement>(".chat-prompt-box");
+
+    if (!promptBox) return;
+
+    const bucket = {
+      compact: isCompactViewport,
+      coarse: isCoarsePointer,
+      roomy: isRoomyPane,
+    };
+
+    const observed = new Set<Element>();
+
+    const observe = (
+      observer: ResizeObserver | null,
+      element: Element | null,
+    ) => {
+      if (!observer || !element || observed.has(element)) return;
+      observed.add(element);
+      observer.observe(element);
+    };
+
+    let observer: ResizeObserver | null = null;
+
+    const record = () => {
+      if (document.documentElement.hasAttribute("data-software-keyboard")) {
+        return;
+      }
+
+      if (hasComposer) {
+        const role = promptBox.querySelector<HTMLElement>(
+          '[data-app-composer-role="primary"]',
+        );
+
+        if (!role || role.querySelector("[data-composer-prompt-placeholder]")) {
+          return;
+        }
+
+        const panels = role.querySelector<HTMLElement>(
+          "[data-composer-panels]",
+        );
+
+        const anchor = role.querySelector<HTMLElement>(
+          "[data-follow-up-composer-anchor]",
+        );
+
+        const band =
+          anchor?.querySelector<HTMLElement>("[data-composer-banner-band]") ??
+          null;
+
+        observe(observer, role);
+        observe(observer, panels);
+        observe(observer, anchor);
+        observe(observer, band);
+
+        const roleHeight = role.getBoundingClientRect().height;
+        const panelsHeight = panels?.getBoundingClientRect().height ?? 0;
+
+        if (panels && panels.childElementCount > 0 && panelsHeight > 0) {
+          rememberComposerPanelsHeight(threadId, bucket, panelsHeight);
+        }
+
+        const bodyHeight = roleHeight - panelsHeight;
+
+        if (bodyHeight <= 0) return;
+        rememberComposerBoxHeight(threadId, bucket, bodyHeight);
+
+        const anchorHeight = anchor?.getBoundingClientRect().height ?? 0;
+
+        const panelsInAnchor =
+          panels !== null && anchor !== null && anchor.contains(panels);
+
+        const anchorBodyHeight = panelsInAnchor
+          ? anchorHeight - panelsHeight
+          : anchorHeight;
+
+        const bandHeight = band?.getBoundingClientRect().height ?? 0;
+
+        const hasExtraBanner =
+          Math.abs(bandHeight - (panelsInAnchor ? panelsHeight : 0)) >= 1;
+
+        const editor = anchor?.querySelector<HTMLElement>(".ProseMirror");
+
+        if (
+          anchor !== null &&
+          anchor.hasAttribute("data-composer-prompt-visible") &&
+          Math.abs(bodyHeight - anchorBodyHeight) < 1 &&
+          !hasExtraBanner &&
+          (editor === null ||
+            editor === undefined ||
+            (editor.textContent ?? "").trim().length === 0)
+        ) {
+          rememberDefaultComposerBoxHeight(bucket, bodyHeight);
+        }
+
+        return;
+      }
+
+      if (
+        promptBox.querySelector(
+          '[role="status"][aria-label="Loading chat controls"]',
+        ) ||
+        promptBox.querySelector(
+          '[role="status"][aria-label="Loading composer"]',
+        )
+      ) {
+        return;
+      }
+
+      const styles = window.getComputedStyle(promptBox);
+      const padTop = Number.parseFloat(styles.paddingTop) || 0;
+      const padBottom = Number.parseFloat(styles.paddingBottom) || 0;
+
+      const innerHeight =
+        promptBox.getBoundingClientRect().height - padTop - padBottom;
+
+      if (innerHeight > 0) {
+        rememberReadOnlyFooterHeight(threadId, bucket, innerHeight);
+      }
+
+      const inlineEl = promptBox.querySelector<HTMLElement>(
+        "[data-thread-companion-inline]",
+      );
+
+      observe(observer, inlineEl);
+
+      if (inlineEl && inlineEl.childElementCount > 0) {
+        const inlineHeight = inlineEl.getBoundingClientRect().height;
+
+        if (inlineHeight > 0) {
+          rememberInlineCompanionHeight(threadId, bucket, inlineHeight);
+        }
+      }
+    };
+
+    if (typeof ResizeObserver !== "undefined") {
+      observer = new ResizeObserver(record);
+      observe(observer, promptBox);
+    }
+
+    record();
+
+    return () => observer?.disconnect();
+  }, [hasComposer, isCoarsePointer, isCompactViewport, isRoomyPane, threadId]);
+
+  return <span ref={markerRef} hidden aria-hidden="true" />;
 }

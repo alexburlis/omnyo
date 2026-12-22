@@ -65,4 +65,24 @@ describe("RouteLoadingSkeleton", () => {
     expect(bodySlot?.className).toContain("flex-1");
     expect(bodySlot?.className).toContain("overflow-hidden");
   });
+
+  it("reserves the native tab pair leading inset on compact headers and supports showHeader on desktop", () => {
+    viewport.compact = true;
+    const compactView = render(<RouteLoadingSkeleton isBoundedPane={false} />);
+
+    expect(
+      compactView.getByTestId("route-loading-skeleton").firstElementChild
+        ?.className,
+    ).toContain("[html[data-native-tab-leading=pair]_&]:pl-[88px]");
+    compactView.unmount();
+
+    viewport.compact = false;
+    render(<RouteLoadingSkeleton isBoundedPane={false} showHeader />);
+
+    const desktopHeader = screen.getByTestId(
+      "route-loading-skeleton",
+    ).firstElementChild;
+
+    expect(desktopHeader?.className).toContain("px-4");
+  });
 });

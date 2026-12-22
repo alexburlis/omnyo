@@ -62,10 +62,12 @@ function Pane({
   compact,
   focused,
   secondaryPanelOpen,
+  reservedInlineHeight,
 }: {
   compact: boolean;
   focused: boolean;
   secondaryPanelOpen?: boolean;
+  reservedInlineHeight?: number;
 }) {
   return (
     <CompactViewportOverrideProvider isCompactViewport={compact}>
@@ -74,6 +76,7 @@ function Pane({
         projectId="proj_1"
         focused={focused}
         secondaryPanelOpen={secondaryPanelOpen}
+        reservedInlineHeight={reservedInlineHeight}
       >
         <header>
           <ThreadCompanionToolbarSlot />
@@ -227,4 +230,50 @@ it("repositions for live width preferences without a resize, preserving companio
   expect(aside().childElementCount).toBe(0);
   act(() => store.set(chatWidthPreferenceAtom, 600));
   expect(within(aside()).getByRole("button").textContent).toBe("thr_1 aside 1");
+});
+
+it("re-measures pane width synchronously after mounting hidden at width 0", () => {
+  registerCompanion();
+  let currentWidth = 0;
+  const measure = HTMLElement.prototype.getBoundingClientRect;
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+    function (this: HTMLElement) {
+      return this.dataset.threadPaneTopOverlay === undefined
+        ? measure.call(this)
+        : new DOMRect(0, 0, currentWidth, 0);
+    },
+  );
+
+  const { aside, toolbar, rerender } = renderPane({ focused: true });
+  expect(within(toolbar).getByRole("button").textContent).toBe(
+    "thr_1 toolbar 0",
+  );
+
+  currentWidth = 1600;
+  rerender({ compact: true, focused: true });
+  rerender({ compact: false, focused: true });
+  expect(within(aside()).getByRole("button").textContent).toBe("thr_1 aside 0");
+});
+
+it("reserves inline companion height only when requested", () => {
+  const unreserved = render(<Pane compact focused />);
+
+  const unreservedSlot = unreserved.container.querySelector<HTMLElement>(
+    "[data-thread-companion-inline]",
+  )!;
+
+  expect(unreservedSlot.dataset.threadCompanionInlineReserved).toBeUndefined();
+  expect(unreservedSlot.style.minHeight).toBe("");
+  expect(unreservedSlot.className).toContain("empty:hidden");
+  unreserved.unmount();
+
+  const reserved = render(<Pane compact focused reservedInlineHeight={52.5} />);
+
+  const reservedSlot = reserved.container.querySelector<HTMLElement>(
+    "[data-thread-companion-inline]",
+  )!;
+
+  expect(reservedSlot.dataset.threadCompanionInlineReserved).toBe("true");
+  expect(reservedSlot.style.minHeight).toBe("52.5px");
+  expect(reservedSlot.className).not.toContain("empty:hidden");
 });

@@ -30,14 +30,18 @@ function useComposerContentRef(onContentChange: (hasContent: boolean) => void) {
     if (content === null || typeof ResizeObserver === "undefined") return;
     let reported: boolean | null = null;
 
+    const report = (hasContent: boolean) => {
+      if (hasContent === reported) return;
+      reported = hasContent;
+      onContentChange(hasContent);
+    };
+
+    report(content.getBoundingClientRect().height > 0);
+
     const unobserve = observeSharedResize(content, {
       read: (entry) =>
         entry !== undefined && (observedBorderBoxBlockSize(entry) ?? 0) > 0,
-      write: (hasContent) => {
-        if (hasContent === reported) return;
-        reported = hasContent;
-        onContentChange(hasContent);
-      },
+      write: report,
     });
 
     return () => {

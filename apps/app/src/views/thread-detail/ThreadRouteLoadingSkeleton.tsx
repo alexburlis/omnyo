@@ -13,6 +13,7 @@ export function ThreadRouteLoadingSkeleton(
       {...props}
       className="thread-route-loading"
       maxWidthClassName={useChatWidthClassName()}
+      showHeader
     />
   );
 }

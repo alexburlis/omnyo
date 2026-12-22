@@ -4,7 +4,7 @@
   min-width: 0;
   font-size: var(--text-sm);
 
-  &:empty {
+  &:empty:not([data-composer-panels-reserved]) {
     display: none;
   }
 }
@@ -53,13 +53,21 @@
   }
   [data-app-content-shell]:has([data-chat-header]):has(
       [data-app-composer-role="primary"]
-        :is([data-composer-prompt-visible], [data-composer-mobile-action])
+        :is(
+          [data-composer-prompt-visible],
+          [data-composer-mobile-action],
+          [data-composer-prompt-placeholder]
+        )
     ) {
     padding-bottom: 0;
   }
   .chat-prompt-box:has(
     [data-app-composer-role="primary"]
-      :is([data-composer-prompt-visible], [data-composer-mobile-action])
+      :is(
+        [data-composer-prompt-visible],
+        [data-composer-mobile-action],
+        [data-composer-prompt-placeholder]
+      )
   ) {
     padding: 0;
   }

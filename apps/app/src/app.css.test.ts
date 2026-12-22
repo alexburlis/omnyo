@@ -29,13 +29,25 @@ describe("chat style invalidation", () => {
 });
 
 describe("app.css compact prompt controls", () => {
-  it("reserves the full composer height only in roomy desktop thread panes", () => {
+  it("matches the resting composer height on mobile and desktop without layout shift", () => {
     const rules = css.replace(/\s+/gu, " ");
     expect(rules).toContain(
-      ".thread-composer-placeholder { min-height: 4rem; }",
+      ".thread-composer-placeholder { min-height: calc( 71px + clamp(6px, calc(env(safe-area-inset-bottom) * 0.32), 11px) ); }",
     );
     expect(rules).toContain(
-      "@media (width >= 48rem) { @container thread-pane (width > 30rem) and (height > 26rem) { .thread-composer-placeholder { min-height: 8rem; }",
+      "@media (width >= 48rem) { .thread-composer-placeholder { min-height: 87.5px; }",
+    );
+
+    const panelsCss = readFileSync(
+      join(
+        dirname(fileURLToPath(import.meta.url)),
+        "components/promptbox/composer-panels.css",
+      ),
+      "utf8",
+    ).replace(/\s+/gu, " ");
+
+    expect(panelsCss).toContain(
+      ":is( [data-composer-prompt-visible], [data-composer-mobile-action], [data-composer-prompt-placeholder] )",
     );
   });
 
@@ -245,7 +257,7 @@ describe("mobile composer dock rounding and queue attachment", () => {
 
   it("keeps mobile dock surfaces edge-to-edge with 22px floor rounding and 0px keyboard corners", () => {
     expect(composerPanelsCss).toContain(
-      '.chat-prompt-box:has( [data-app-composer-role="primary"] :is([data-composer-prompt-visible], [data-composer-mobile-action]) ) { padding: 0; }',
+      '.chat-prompt-box:has( [data-app-composer-role="primary"] :is( [data-composer-prompt-visible], [data-composer-mobile-action], [data-composer-prompt-placeholder] ) ) { padding: 0; }',
     );
     expect(composerPanelsCss).toContain(
       "[data-follow-up-composer-anchor]:is( [data-composer-prompt-visible], [data-composer-mobile-action] ) { border-bottom-left-radius: clamp( 22px, calc(env(safe-area-inset-bottom) * 1.6), 55px ); border-bottom-right-radius: clamp( 22px, calc(env(safe-area-inset-bottom) * 1.6), 55px ); }",
