@@ -36,6 +36,11 @@ import type { HostDaemonLogger } from "./logger.js";
 import type { EventSink } from "./event-sink.js";
 import { RuntimeManager } from "./runtime-manager.js";
 import type { PluginHostManager } from "./plugin-host-manager.js";
+import {
+  isProviderMaintenanceProbeCommand,
+  isProviderUpdateConflictingCommand,
+} from "./server-move/provider-update-scope.js";
+import type { WorkerUpdateScope } from "./server-move/service.js";
 import { runInSerialLane } from "./serial-lane.js";
 import {
   markTurnSubmitTraceSpan,
@@ -90,6 +95,7 @@ export interface CommandRouterOptions {
   providerUsage: CommandDispatchOptions["providerUsage"];
   providerInstallationStatus: CommandDispatchOptions["providerInstallationStatus"];
   providerInstallationRun: CommandDispatchOptions["providerInstallationRun"];
+  streamProviderInstallation?: CommandDispatchOptions["streamProviderInstallation"];
   refreshShellEnv: CommandDispatchOptions["refreshShellEnv"];
   resolveInteractiveRequest?: CommandDispatchOptions["resolveInteractiveRequest"];
   pluginHostManager?: PluginHostManager;
@@ -144,8 +150,22 @@ export class CommandRouter {
   private readonly logger;
   private readonly filesystemMutator: IsolatedFilesystemMutator;
   private activeCommands = 0;
+  private activeProviderUpdateCommands = 0;
+  private activeProviderMaintenanceCommands = 0;
   getDirectAccessActivityCount(): number {
     return this.activeCommands;
+  }
+  getRuntimeUpdateActivityCount(scope: WorkerUpdateScope = "runtime"): number {
+    return scope === "provider"
+      ? this.activeProviderUpdateCommands
+      : this.activeCommands;
+  }
+  getProviderExecutionCommandCount(): number {
+    return Math.max(
+      0,
+      this.activeProviderUpdateCommands -
+        this.activeProviderMaintenanceCommands,
+    );
   }
   private readonly environmentLanes = new Map<string, ReadWriteLaneState>();
   private readonly threadUnarchiveBarriers = new Map<string, Promise<void>>();
@@ -172,7 +192,19 @@ export class CommandRouter {
       !message.command.type.startsWith("server_access.") ||
       message.command.type === "server_access.prove_current_primary";
 
+    const trackedForProviderUpdate = isProviderUpdateConflictingCommand(
+      message.command.type,
+    );
+
+    const trackedForProviderMaintenance = isProviderMaintenanceProbeCommand(
+      message.command.type,
+    );
+
     if (tracked) this.activeCommands++;
+
+    if (trackedForProviderUpdate) this.activeProviderUpdateCommands++;
+
+    if (trackedForProviderMaintenance) this.activeProviderMaintenanceCommands++;
 
     try {
       const result = await runWithTurnSubmitTrace(message.command, () =>
@@ -231,6 +263,11 @@ export class CommandRouter {
       };
     } finally {
       if (tracked) this.activeCommands--;
+
+      if (trackedForProviderUpdate) this.activeProviderUpdateCommands--;
+
+      if (trackedForProviderMaintenance)
+        this.activeProviderMaintenanceCommands--;
     }
   }
 
@@ -453,6 +490,11 @@ export class CommandRouter {
       providerUsage: this.options.providerUsage,
       providerInstallationStatus: this.options.providerInstallationStatus,
       providerInstallationRun: this.options.providerInstallationRun,
+      ...(this.options.streamProviderInstallation !== undefined
+        ? {
+            streamProviderInstallation: this.options.streamProviderInstallation,
+          }
+        : {}),
       refreshShellEnv: this.options.refreshShellEnv,
       emitEnvironmentHookProgress: this.options.emitEnvironmentHookProgress,
       resolveInteractiveRequest: this.options.resolveInteractiveRequest,

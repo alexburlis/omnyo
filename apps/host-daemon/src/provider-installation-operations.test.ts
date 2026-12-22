@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { createDeferredPromise } from "@omnyo/test-helpers";
 import type {
   HostDaemonOnlineRpcCommand,
+  HostDaemonRpcCommand,
   ProviderCliInstallEvent,
 } from "@omnyo/host-daemon-contract";
 import type { ProviderInstallationStatus } from "@omnyo/provider-bridge-protocol";
@@ -11,6 +12,7 @@ import {
 } from "./command-dispatch.js";
 import {
   createHarness,
+  createThreadStartCommand as createThreadStartCommandForTest,
   DISPATCH_TEST_BRIDGE_LAUNCH,
   noopEventSink,
 } from "../test/command/dispatch-helpers.js";
@@ -283,6 +285,9 @@ describe("provider installation operations", () => {
       held: true,
       holdOwner: "installation-one",
     });
+    expect(harness.providerStatus).toHaveBeenCalledWith(
+      expect.objectContaining({ checkUpdates: false }),
+    );
     harness.verification.resolve(installedStatus);
     await vi.waitFor(async () =>
       expect(await harness.get()).toMatchObject({
@@ -456,7 +461,7 @@ describe("provider installation operations", () => {
       providerInstallationRun: providerRun,
     });
 
-    const request = (command: HostDaemonOnlineRpcCommand) =>
+    const request = (command: HostDaemonRpcCommand) =>
       router.handleOnlineRpcRequest({
         type: "host-rpc.request",
         requestId: "installation-rpc",
@@ -486,6 +491,17 @@ describe("provider installation operations", () => {
     });
     expect(
       await request({ type: "host.paths_exist", paths: ["/fixture"] }),
+    ).not.toMatchObject({ ok: false, errorCode: "runtime_update_held" });
+    expect(await request(createThreadStartCommandForTest())).toMatchObject({
+      ok: false,
+      errorCode: "runtime_update_held",
+    });
+    expect(
+      await request({
+        type: "provider.health",
+        providerId: "codex",
+        bridgeLaunch: DISPATCH_TEST_BRIDGE_LAUNCH,
+      }),
     ).toMatchObject({ ok: false, errorCode: "runtime_update_held" });
     await vi.waitFor(() => expect(providerRun).toHaveBeenCalledOnce());
     plan.resolve({
@@ -512,5 +528,254 @@ describe("provider installation operations", () => {
         },
       }),
     );
+  });
+
+  it("drains concurrent provider probes without starving provider.installation.start or run", async () => {
+    const fixture = await createFixture();
+    const harness = createHarness();
+    let router: CommandRouter;
+    let runtimeBusy = false;
+    let blockProbe = false;
+    const probeStarted = createDeferredPromise<void>();
+    const releaseProbe = createDeferredPromise<void>();
+
+    const admission = fixture.createService({
+      getRuntimeUpdateActivity: ({ scope }) => ({
+        commands: router.getRuntimeUpdateActivityCount(scope),
+        runtimes:
+          (runtimeBusy ? 1 : 0) +
+          harness.manager.getRuntimeUpdateActivityCount(scope),
+        terminals: 0,
+        pluginHosts: 0,
+        interactions: 0,
+      }),
+      canReserveProviderUpdateDrain: ({ ownCommands }) =>
+        router.getProviderExecutionCommandCount() === ownCommands &&
+        !runtimeBusy &&
+        harness.manager.getProviderExecutionActivityCount("provider") === 0,
+    });
+
+    const providerRun = vi.fn(async () => ({
+      available: true as const,
+      command: {
+        command: "fixture-installer",
+        args: [],
+        displayCommand: "fixture-installer",
+      },
+      verification: { kind: "installed" as const },
+    }));
+
+    const providerStatus = vi.fn(async () => installedStatus);
+
+    const stream = vi.fn(
+      () =>
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            const encoder = new TextEncoder();
+            controller.enqueue(
+              encoder.encode(
+                `${JSON.stringify({
+                  type: "completed",
+                  provider: "codex",
+                  exitCode: 0,
+                  signal: null,
+                  success: true,
+                })}\n`,
+              ),
+            );
+            controller.close();
+          },
+        }),
+    );
+
+    router = new CommandRouter({
+      ...harness.dispatchOptions({ dataDir: fixture.options.dataDir }),
+      eventSink: noopEventSink,
+      serverMove: admission,
+      providerInstallationRun: providerRun,
+      providerInstallationStatus: providerStatus,
+      streamProviderInstallation: stream,
+      providerHealth: async () => {
+        if (blockProbe) {
+          probeStarted.resolve();
+          await releaseProbe.promise;
+        }
+
+        return { supported: false };
+      },
+    });
+
+    const request = (command: HostDaemonOnlineRpcCommand) =>
+      router.handleOnlineRpcRequest({
+        type: "host-rpc.request",
+        requestId: "drain-rpc",
+        command,
+      });
+
+    runtimeBusy = true;
+    expect(await request(startCommand("busy-runtime"))).toMatchObject({
+      ok: false,
+      errorCode: "runtime_update_busy",
+    });
+    expect(
+      await request({
+        type: "provider.health",
+        providerId: "codex",
+        bridgeLaunch: DISPATCH_TEST_BRIDGE_LAUNCH,
+      }),
+    ).toMatchObject({ ok: true });
+    runtimeBusy = false;
+
+    blockProbe = true;
+
+    const inflightProbe = request({
+      type: "provider.health",
+      providerId: "codex",
+      bridgeLaunch: DISPATCH_TEST_BRIDGE_LAUNCH,
+    });
+
+    await probeStarted.promise;
+    expect(await request(startCommand("drain-start"))).toMatchObject({
+      ok: false,
+      errorCode: "runtime_update_busy",
+    });
+    expect(
+      await request({
+        type: "provider.health",
+        providerId: "codex",
+        bridgeLaunch: DISPATCH_TEST_BRIDGE_LAUNCH,
+      }),
+    ).toMatchObject({ ok: false, errorCode: "runtime_update_held" });
+
+    releaseProbe.resolve();
+    await inflightProbe;
+    expect(await request(startCommand("drain-start"))).toMatchObject({
+      ok: true,
+      result: { state: "installing" },
+    });
+    await vi.waitFor(async () =>
+      expect(
+        await request({
+          type: "provider.installation.get",
+          operationId: "drain-start",
+        }),
+      ).toMatchObject({
+        ok: true,
+        result: { operation: { state: "completed" }, held: false },
+      }),
+    );
+    expect(providerStatus).toHaveBeenCalledWith(
+      expect.objectContaining({ checkUpdates: false }),
+    );
+  });
+
+  it("allows provider.installation.run to wait out an in-flight probe under drain", async () => {
+    const fixture = await createFixture();
+    const harness = createHarness();
+    let router: CommandRouter;
+    const probeStarted = createDeferredPromise<void>();
+    const releaseProbe = createDeferredPromise<void>();
+
+    const admission = fixture.createService({
+      getRuntimeUpdateActivity: ({ scope }) => ({
+        commands: router.getRuntimeUpdateActivityCount(scope),
+        runtimes: harness.manager.getRuntimeUpdateActivityCount(scope),
+        terminals: 0,
+        pluginHosts: 0,
+        interactions: 0,
+      }),
+      canReserveProviderUpdateDrain: ({ ownCommands }) =>
+        router.getProviderExecutionCommandCount() === ownCommands &&
+        harness.manager.getProviderExecutionActivityCount("provider") === 0,
+    });
+
+    const stream = vi.fn(
+      () =>
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(
+              new TextEncoder().encode(
+                `${JSON.stringify({
+                  type: "completed",
+                  provider: "codex",
+                  exitCode: 0,
+                  signal: null,
+                  success: true,
+                })}\n`,
+              ),
+            );
+            controller.close();
+          },
+        }),
+    );
+
+    router = new CommandRouter({
+      ...harness.dispatchOptions({ dataDir: fixture.options.dataDir }),
+      eventSink: noopEventSink,
+      serverMove: admission,
+      providerInstallationRun: async () => ({
+        available: true as const,
+        command: {
+          command: "fixture-installer",
+          args: [],
+          displayCommand: "fixture-installer",
+        },
+        verification: { kind: "installed" as const },
+      }),
+      providerInstallationStatus: async () => installedStatus,
+      streamProviderInstallation: stream,
+      providerHealth: async () => {
+        probeStarted.resolve();
+        await releaseProbe.promise;
+
+        return { supported: false };
+      },
+    });
+
+    const inflightProbe = router.handleOnlineRpcRequest({
+      type: "host-rpc.request",
+      requestId: "probe",
+      command: {
+        type: "provider.health",
+        providerId: "codex",
+        bridgeLaunch: DISPATCH_TEST_BRIDGE_LAUNCH,
+      },
+    });
+
+    await probeStarted.promise;
+
+    const runPromise = router.handleOnlineRpcRequest({
+      type: "host-rpc.request",
+      requestId: "run",
+      command: {
+        type: "provider.installation.run",
+        providerId: "codex",
+        action: "update",
+        bridgeLaunch: DISPATCH_TEST_BRIDGE_LAUNCH,
+      },
+    });
+
+    await vi.waitFor(async () =>
+      expect(
+        await router.handleOnlineRpcRequest({
+          type: "host-rpc.request",
+          requestId: "fenced-probe",
+          command: {
+            type: "provider.health",
+            providerId: "codex",
+            bridgeLaunch: DISPATCH_TEST_BRIDGE_LAUNCH,
+          },
+        }),
+      ).toMatchObject({ ok: false, errorCode: "runtime_update_held" }),
+    );
+
+    releaseProbe.resolve();
+    await inflightProbe;
+    expect(await runPromise).toMatchObject({
+      ok: true,
+      result: {
+        events: [expect.objectContaining({ type: "completed", success: true })],
+      },
+    });
   });
 });

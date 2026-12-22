@@ -1,6 +1,8 @@
+import { randomUUID } from "node:crypto";
 import { PassThrough, type Readable } from "node:stream";
 import { spawn as spawnProcess } from "node:child_process";
 import { homedir } from "node:os";
+import { setTimeout as sleep } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
 import semver from "semver";
 import type {
@@ -318,6 +320,8 @@ function providerCliEnvFromShellEnv(
   });
 
   delete sanitized.ELECTRON_RUN_AS_NODE;
+  delete sanitized.CLAUDECODE;
+  delete sanitized.CLAUDE_CODE_ENTRYPOINT;
 
   return sanitized;
 }
@@ -449,28 +453,38 @@ export async function runProviderInstallationOnHost(
   options: CommandDispatchOptions,
 ): Promise<HostDaemonOnlineRpcResult<"provider.installation.run">> {
   const admission = requireServerMove(options);
+  const ownCommands = options.runtimeUpdateOwnCommands ?? 0;
+  const ownerId = randomUUID();
+  let acquired = admission.tryAcquireProviderUpdateHold(ownCommands, ownerId);
 
   if (
-    !admission.tryAcquireProviderUpdateHold(
-      options.runtimeUpdateOwnCommands ?? 0,
-    )
+    !acquired &&
+    !admission.runtimeUpdateStatus("provider").held &&
+    admission.tryReserveProviderUpdateDrain(ownCommands, ownerId, 15_000)
   ) {
+    const deadline = Date.now() + 15_000;
+
+    try {
+      while (!acquired && Date.now() < deadline) {
+        await sleep(100);
+        acquired = admission.tryAcquireProviderUpdateHold(ownCommands, ownerId);
+      }
+    } finally {
+      if (!acquired) admission.releaseProviderUpdateDrainReservation(ownerId);
+    }
+  }
+
+  if (!acquired) {
     throw new ExpectedCommandDispatchError(
       "runtime_update_busy",
-      runtimeUpdateBusyMessage(
-        admission,
-        options.runtimeUpdateOwnCommands ?? 0,
-        null,
-        [],
-        "provider",
-      ),
+      runtimeUpdateBusyMessage(admission, ownCommands, ownerId, [], "provider"),
     );
   }
 
   try {
     return await executeProviderInstallationOnHost(command, options);
   } finally {
-    admission.releaseRuntimeUpdateHold();
+    admission.releaseRuntimeUpdateHold(ownerId);
   }
 }
 
@@ -536,8 +550,10 @@ async function executeProviderInstallationOnHost(
       await options.runtimeManager.invalidateProviderMaintenanceRuntime();
 
       try {
-        const status =
-          await options.providerInstallationStatus(maintenanceArgs);
+        const status = await options.providerInstallationStatus({
+          ...maintenanceArgs,
+          checkUpdates: false,
+        });
 
         if (!installationVerificationPassed(run.verification, status)) {
           events = failProviderInstallationVerification({
@@ -686,18 +702,21 @@ export async function startProviderInstallationOnHost(
     return installationOperationSnapshot(previous.operation);
   }
 
+  const ownCommands = options.runtimeUpdateOwnCommands ?? 0;
+
   if (
-    admission.runtimeUpdateStatus().held ||
-    !admission.tryAcquireProviderUpdateHold(
-      options.runtimeUpdateOwnCommands ?? 0,
-      command.operationId,
-    )
+    admission.runtimeUpdateStatus("provider").held ||
+    !admission.tryAcquireProviderUpdateHold(ownCommands, command.operationId)
   ) {
+    if (!admission.runtimeUpdateStatus("provider").held) {
+      admission.tryReserveProviderUpdateDrain(ownCommands, command.operationId);
+    }
+
     throw new ExpectedCommandDispatchError(
       "runtime_update_busy",
       runtimeUpdateBusyMessage(
         admission,
-        options.runtimeUpdateOwnCommands ?? 0,
+        ownCommands,
         command.operationId,
         [],
         "provider",
