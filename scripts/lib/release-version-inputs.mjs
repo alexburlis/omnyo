@@ -180,6 +180,7 @@ const unpackagedInputs = new Set([
   "scripts/lib/verification-inputs.mjs",
   "scripts/lib/verification-sweep.mjs",
   "scripts/lib/verify-templates.mjs",
+  "scripts/measure-round-trips.mjs",
   "scripts/migrate-macos-coordinator-tcc.mjs",
   "scripts/overlay-legacy.txt",
   "scripts/oxlint-plugin.mjs",

@@ -444,7 +444,12 @@ const FRONTEND_SLOT_PROP_FIELDS = {
   ],
   experimental_threadInfoSection: ["threadId", "projectId"],
   experimental_needsYouSource: [],
-  experimental_threadCompanion: ["threadId", "projectId", "placement"],
+  experimental_threadCompanion: [
+    "threadId",
+    "projectId",
+    "placement",
+    "experimental_panel",
+  ],
   experimental_threadView: [
     "threadId",
     "projectId",

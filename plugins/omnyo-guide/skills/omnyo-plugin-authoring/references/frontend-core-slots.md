@@ -268,8 +268,13 @@ tooltip, useStatus? }`. The host draws one labeled row directly under "New
 tooltip: string | null, state: "paused" | "error" | null }`. The row shows a
   dot, never a number; a throw shows a muted "!" and keeps the label. Only the
   first enabled plugin's entry shows. Experimental: see `docs/api_to_audit.md`.
-- `experimental_threadCompanion` → `{ threadId, projectId, placement }`. A
-  live companion for the open thread. `ExperimentalThreadCompanionRegistration`
+- `experimental_threadCompanion` → `{ threadId, projectId, placement, experimental_panel? }`.
+  This slot shows a live companion for the open thread. When the host provides
+  `experimental_panel`, render it as a React component (`ExperimentalComposerPanel`)
+  with `title`, `icon` and children to show details in the composer. Supply
+  `trigger` and `triggerLabel` for a temporary panel. Closing it restores the
+  previous card. Keep the companion usable when the prop is absent.
+  `ExperimentalThreadCompanionRegistration`
   takes `{ id, title, icon, component }`. Omnyo owns `placement`: `"aside"` (a
   288px card beside the chat column while the user's aside preference is on
   and the pane has room), `"toolbar"` (inside the chat header),
