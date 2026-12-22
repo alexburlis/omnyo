@@ -46,7 +46,11 @@ import {
   groupUnattendedTurns,
   splitTurnGroupRows,
 } from "./timeline-turn-groups";
-import { useInterfaceOption } from "@/lib/interface-detail";
+import { useAtomValue } from "jotai";
+import {
+  minimalistLiveActivityAtom,
+  useInterfaceOption,
+} from "@/lib/interface-detail";
 import { collectLiveTimelineExpansionRowIds } from "./timeline-live-expansion";
 import {
   isFailedTimelineWork,
@@ -84,6 +88,7 @@ import {
   createTimelineViewRowsCache,
   hasTimelineExplorationIntent,
   findActiveLatestBundleId,
+  foldLiveTimelineActivity,
   isHumanThreadInput,
   isChildActivityRow,
   isPreviewActivityRow,
@@ -571,6 +576,16 @@ function buildTimelineRowTitleRenderState(
         titles,
       };
     }
+  }
+
+  if (row.kind === "bundle-summary" && row.liveStep?.status === "pending") {
+    return {
+      kind: "row-title",
+      title: buildTimelineRowTitle(row.liveStep, {
+        summaryStyle: "bundle",
+        workStyle: "default",
+      }),
+    };
   }
 
   const rawTitle = buildTimelineRowTitle(
@@ -2632,6 +2647,11 @@ function TimelineExpandableRowView({
 
   const foldedTurn = isFoldedTurnRow(row) ? row : null;
   const limitLiveExpansion = !useInterfaceOption("liveSteps");
+  const minimalistLiveActivity = useAtomValue(minimalistLiveActivityAtom);
+
+  const liveBundle =
+    row.kind === "bundle-summary" && row.liveStep !== undefined;
+
   const ledgerRow = isTimelineLedgerRow(row);
 
   const isSummary =
@@ -2641,27 +2661,27 @@ function TimelineExpandableRowView({
 
   const summaryNote = useMemo(
     () =>
-      (row.kind === "step-summary" || row.kind === "bundle-summary") &&
-      row.status !== "pending"
+      isSummary && (liveBundle || row.status !== "pending")
         ? timelineWorkSummaryNote(row.children)
         : null,
-    [row],
+    [row, isSummary, liveBundle],
   );
 
   const compactSummary =
-    limitLiveExpansion &&
-    isSummary &&
-    !row.children.some(
-      (child) =>
-        child.status === "pending" ||
-        ("approvalStatus" in child && child.approvalStatus !== null) ||
-        (child.status !== "interrupted" &&
-          !isFailedTimelineWork(child) &&
-          needsLiveDetail(child)),
-    );
+    liveBundle ||
+    (limitLiveExpansion &&
+      isSummary &&
+      !row.children.some(
+        (child) =>
+          child.status === "pending" ||
+          ("approvalStatus" in child && child.approvalStatus !== null) ||
+          (child.status !== "interrupted" &&
+            !isFailedTimelineWork(child) &&
+            needsLiveDetail(child)),
+      ));
 
   const displayTitle = useMemo(() => {
-    if (compactSummary) {
+    if (compactSummary && isSummary && row.status !== "pending") {
       const { breakdown } = summarizeMiddleFoldedRows([row]);
 
       return {
@@ -2681,7 +2701,7 @@ function TimelineExpandableRowView({
             (decoration) => decoration.kind !== "status",
           ),
         };
-  }, [compactSummary, result, row, title]);
+  }, [compactSummary, isSummary, result, row, title]);
 
   const renderBody = useCallback(
     () => (
@@ -2707,8 +2727,19 @@ function TimelineExpandableRowView({
 
   const inCompactSummary = useContext(CompactSummaryContext);
 
+  if (
+    minimalistLiveActivity &&
+    scopeActive &&
+    row.kind === "turn" &&
+    row.status === "pending"
+  ) {
+    return renderBody();
+  }
+
   const collapseDetails =
-    compactSummary || (inCompactSummary && isFailedTimelineWork(row));
+    compactSummary ||
+    ((inCompactSummary || (scopeActive && minimalistLiveActivity)) &&
+      isFailedTimelineWork(row));
 
   const visibleResult =
     result !== null &&
@@ -2769,7 +2800,7 @@ function TimelineExpandableRowView({
           <TimelineTitleView
             title={displayTitle}
             onTitleAction={onTitleAction}
-            ledger={isSummary ? "sentence" : "row"}
+            ledger={isSummary && !liveBundle ? "sentence" : "row"}
             monoEmphasis={row.kind === "work" && row.workKind === "command"}
           />
         ) : undefined
@@ -3248,16 +3279,21 @@ function TimelineRowsList({
       ? unreadDividerPlacement.cutoffAt
       : null;
 
-  const displayRows = useMemo(
-    () =>
-      isTopLevelList
-        ? groupUnattendedTurns(
-            foldWarningsIntoFinishedTurns(rows),
-            unreadCutoffAt,
-          )
-        : rows,
-    [isTopLevelList, rows, unreadCutoffAt],
-  );
+  const minimalistLiveActivity = useAtomValue(minimalistLiveActivityAtom);
+
+  const foldLive =
+    minimalistLiveActivity && scopeActive && spacing !== "bundle";
+
+  const displayRows = useMemo(() => {
+    const grouped = isTopLevelList
+      ? groupUnattendedTurns(
+          foldWarningsIntoFinishedTurns(rows),
+          unreadCutoffAt,
+        )
+      : rows;
+
+    return foldLive ? foldLiveTimelineActivity(grouped) : grouped;
+  }, [foldLive, isTopLevelList, rows, unreadCutoffAt]);
 
   const searchExpandedRowIds = useTimelineSearchExpansionRowIds(displayRows);
   const stableSearchExpandedRowIds = useStableReadonlySet(searchExpandedRowIds);

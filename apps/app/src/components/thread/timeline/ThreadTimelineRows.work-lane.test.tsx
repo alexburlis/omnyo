@@ -53,7 +53,15 @@ function renderRows(
   return render(rowsView(rows, status));
 }
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  localStorage.removeItem("omnyo.interfaceDetail");
+  localStorage.removeItem("omnyo.interfaceOptions");
+});
+
+function activeRows(rows: TimelineRow[]) {
+  return <Provider>{rowsView(rows, "active")}</Provider>;
+}
 
 describe("timeline ledger summaries", () => {
   it("reads folded work as one sentence with a plain failure note", () => {
@@ -132,7 +140,6 @@ describe("timeline ledger summaries", () => {
       ];
 
       const { container } = render(<Provider>{rowsView(rows)}</Provider>);
-      localStorage.removeItem("omnyo.interfaceDetail");
 
       const summary = screen.getByRole("button", { name: /2 commands/ });
       expect(summary.textContent).toContain("1 failed");
@@ -184,73 +191,219 @@ describe("timeline ledger rows", () => {
       ],
     });
 
-    render(<Provider>{rowsView([active], "active")}</Provider>);
-    localStorage.removeItem("omnyo.interfaceDetail");
+    render(activeRows([active]));
     expect(await screen.findByText("Checking the results")).toBeTruthy();
     expect(screen.queryByText("Running suite")).toBeNull();
   });
 
-  it("folds routine actions but preserves results, failures, approvals and live controls in Minimalist", async () => {
+  it("shows only the latest running action across failures and other pending work in Minimalist", async () => {
     localStorage.setItem("omnyo.interfaceDetail", "minimalist");
 
-    const { container } = render(
-      <Provider>
-        {rowsView(
-          [
-            commandRow({ id: "one", command: "echo one", seq: 1 }),
-            fileChangeRow({ id: "two", path: "changed.ts", seq: 2 }),
-            commandRow({
-              id: "tests",
-              command: "pnpm test",
-              seq: 3,
-              output: " Tests  6 passed (6)",
-              exitCode: 0,
-            }),
-            commandRow({
-              id: "broken",
-              command: "pnpm build",
-              seq: 4,
-              output: "boom",
-              status: "error",
-              exitCode: 2,
-            }),
-            commandRow({
-              id: "ask",
-              command: "git push",
-              seq: 5,
-              status: "pending",
-              approvalStatus: "waiting_for_approval",
-            }),
-            commandRow({
-              id: "live",
-              command: "echo running",
-              seq: 6,
-              status: "pending",
-              output: "output",
-            }),
-          ],
-          "active",
-        )}
-      </Provider>,
+    const broken = commandRow({
+      id: "broken",
+      command: "pnpm build",
+      seq: 1,
+      output: "build failed",
+      status: "error",
+      exitCode: 2,
+    });
+
+    const earlier = commandRow({
+      id: "earlier",
+      command: "pnpm lint",
+      seq: 2,
+      status: "pending",
+    });
+
+    const latest = commandRow({
+      id: "latest",
+      command: "pnpm test",
+      seq: 4,
+      status: "pending",
+      output: "Running suite",
+    });
+
+    const rows = [
+      broken,
+      earlier,
+      toolRow({ id: "tool", seq: 3, toolName: "check_files" }),
+      latest,
+      {
+        ...broken,
+        id: "retry",
+        callId: "retry",
+        sourceSeqStart: 5,
+        sourceSeqEnd: 5,
+      },
+    ];
+
+    const { container, rerender } = render(activeRows(rows));
+
+    const header = screen.getByRole("button", { name: /Running pnpm test/ });
+    expect(header.getAttribute("aria-expanded")).toBe("false");
+    expect(header.textContent).toContain("2 failed");
+    expect(container.querySelectorAll("[data-timeline-row-id]")).toHaveLength(
+      1,
+    );
+    expect(screen.queryByText("Running suite")).toBeNull();
+    expect(screen.queryByText("build failed")).toBeNull();
+
+    rerender(
+      activeRows(
+        rows.map((row) =>
+          row === latest
+            ? { ...latest, status: "completed", exitCode: 0 }
+            : row,
+        ),
+      ),
+    );
+    expect(screen.getByRole("button", { name: /Running pnpm lint/ })).toBe(
+      header,
+    );
+    expect(header.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(header);
+
+    const failed = container.querySelector<HTMLButtonElement>(
+      '[data-timeline-row-id="broken"] button[aria-expanded]',
     );
 
-    localStorage.removeItem("omnyo.interfaceDetail");
-    const toggle = screen.getByTestId("timeline-middle-fold");
-    expect(toggle.textContent).toContain("1 edit, 1 command");
-    expect(screen.queryByText("echo one")).toBeNull();
-    expect(await screen.findByText("6 passed")).toBeTruthy();
+    expect(failed?.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(failed!);
+    expect(await screen.findByText("build failed")).toBeTruthy();
+  });
+
+  it("keeps decisions and progress messages visible alongside a single Minimalist action", async () => {
+    localStorage.setItem("omnyo.interfaceDetail", "minimalist");
+
+    const steps = [
+      commandRow({ id: "one", command: "echo one", seq: 1 }),
+      fileChangeRow({ id: "two", path: "changed.ts", seq: 2 }),
+      conversationRow({
+        id: "note",
+        role: "assistant",
+        text: "Checking the build",
+        seq: 3,
+      }),
+      commandRow({
+        id: "tests",
+        command: "pnpm test",
+        seq: 4,
+        output: " Tests  6 passed (6)",
+        exitCode: 0,
+      }),
+      commandRow({
+        id: "ask",
+        command: "git push",
+        seq: 5,
+        status: "pending",
+        approvalStatus: "waiting_for_approval",
+      }),
+      commandRow({
+        id: "live",
+        command: "echo running",
+        seq: 6,
+        status: "pending",
+        output: "output",
+      }),
+    ];
+
+    render(
+      activeRows([
+        turnRow({ status: "pending", durationMs: null, children: steps }),
+      ]),
+    );
+    expect(await screen.findByText("· Checking the build")).toBeTruthy();
+    expect(screen.queryByText("Working")).toBeNull();
     expect(screen.getByText("needs approval")).toBeTruthy();
-
-    const expanded = (id: string) =>
-      container
-        .querySelector(`[data-timeline-row-id="${id}"] button[aria-expanded]`)
-        ?.getAttribute("aria-expanded");
-
-    expect(expanded("broken")).toBe("true");
-    expect(expanded("live")).toBe("false");
-    fireEvent.click(toggle);
+    fireEvent.click(screen.getByRole("button", { name: "Show raw" }));
+    expect(await screen.findByText("Checking the build")).toBeTruthy();
+    const header = screen.getByRole("button", { name: /Running echo running/ });
+    expect(header.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByText("echo one")).toBeNull();
+    expect(screen.queryByText("6 passed")).toBeNull();
+    fireEvent.click(header);
+    expect(await screen.findByText("6 passed")).toBeTruthy();
     expect(screen.getByText("echo one")).toBeTruthy();
   });
+
+  it("switches the same running chat between Detailed and Minimalist", () => {
+    const rows = [
+      commandRow({
+        id: "lint",
+        command: "pnpm lint",
+        status: "pending",
+        seq: 1,
+      }),
+      commandRow({
+        id: "test",
+        command: "pnpm test",
+        status: "pending",
+        seq: 2,
+      }),
+    ];
+
+    const { container } = render(activeRows(rows));
+
+    const switchMode = (mode: string) => {
+      const key = "omnyo.interfaceDetail";
+      localStorage.setItem(key, mode);
+      fireEvent(
+        window,
+        new StorageEvent("storage", {
+          storageArea: localStorage,
+          key,
+          newValue: mode,
+        }),
+      );
+    };
+
+    const steps = () =>
+      container.querySelectorAll('[data-timeline-row-kind="work"]');
+
+    expect(steps()).toHaveLength(2);
+    switchMode("minimalist");
+    expect(steps()).toHaveLength(0);
+    expect(
+      screen
+        .getByRole("button", { name: /Running pnpm test/ })
+        .getAttribute("aria-expanded"),
+    ).toBe("false");
+    switchMode("detailed");
+    expect(steps()).toHaveLength(2);
+  });
+
+  it("leaves a lone failed command closed in Minimalist", () => {
+    localStorage.setItem("omnyo.interfaceDetail", "minimalist");
+    render(
+      activeRows([
+        commandRow({ command: "pnpm test", status: "error", exitCode: 1 }),
+      ]),
+    );
+    const header = screen.getByRole("button", { name: /pnpm test/ });
+    expect(header.getAttribute("aria-expanded")).toBe("false");
+    expect(header.textContent).toContain("exit 1");
+  });
+
+  it.each([
+    ["detailed", { liveSteps: false, stepGroups: false }],
+    ["minimalist", { liveSteps: true }],
+    ["minimalist", { stepGroups: true }],
+  ] as const)("respects the %s preset with overrides %j", (mode, options) => {
+    localStorage.setItem("omnyo.interfaceDetail", mode);
+    localStorage.setItem("omnyo.interfaceOptions", JSON.stringify(options));
+
+    const { container } = render(
+      activeRows([
+        commandRow({ command: "pnpm lint", status: "pending", seq: 1 }),
+        toolRow({ status: "pending", seq: 2 }),
+      ]),
+    );
+
+    expect(
+      container.querySelectorAll('[data-timeline-row-kind="work"]'),
+    ).toHaveLength(2);
+  });
+
   it.each([
     ["finished", { status: "completed" }, "success"],
     ["stopped", { status: "interrupted" }, "neutral"],

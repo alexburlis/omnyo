@@ -1,3 +1,5 @@
+import { useAtomValue } from "jotai";
+import { minimalistLiveActivityAtom } from "@/lib/interface-detail";
 import { PreviewAnnouncementsProvider } from "@/components/ui/preview-announcements";
 import {
   useCallback,
@@ -253,8 +255,16 @@ export function ThreadTimelineSurface({
 
   const messagesAwaitingCompaction = useQueuedMessagesAwaitingCompaction();
 
+  const minimalistLiveActivity = useAtomValue(minimalistLiveActivityAtom);
+
   const showWorkingIndicator =
-    showOngoingIndicator && messagesAwaitingCompaction.length === 0;
+    showOngoingIndicator &&
+    messagesAwaitingCompaction.length === 0 &&
+    !(
+      minimalistLiveActivity &&
+      liveActivity.hasPendingWork &&
+      ongoingIndicatorLabel === undefined
+    );
 
   const timelineRowsWithPendingStop = useTimelineRowsWithPendingStop(
     visibleTimelineRows,
@@ -394,7 +404,8 @@ export function ThreadTimelineSurface({
           ) : null}
           {showCatchUpIndicator ? <DelayedCatchUpIndicator /> : null}
           <HeightTransition visible={isOngoingIndicatorVisible}>
-            {ongoingIndicatorPlacement === "timeline" ? (
+            {ongoingIndicatorPlacement === "timeline" &&
+            (!minimalistLiveActivity || isOngoingIndicatorVisible) ? (
               <TimelineWorkingIndicator
                 key={activityKey}
                 className={
