@@ -256,7 +256,7 @@ test("live discovery overlaps GitHub tags and stops a pair on a failed first fee
   assert.equal(channels["public-android"].baseline, release);
 });
 
-test("CLI can emit JSON and its Markdown summary from the same plan", (t) => {
+test("CLI can emit JSON and its Markdown summary from the same plan", async (t) => {
   const repo = createRepoFixture();
   t.after(repo.cleanup);
 
@@ -294,6 +294,16 @@ test("CLI can emit JSON and its Markdown summary from the same plan", (t) => {
   assert.equal(channels["omnyo-landing"].baseline, repo.base);
   assert.equal(channels["omnyo-demo"].baseline, repo.base);
   assert.equal(result.stderr, `${formatSummaryTable(plan)}\n`);
+
+  const missing = await planReleaseChannels({
+    ...parseArgs(["--offline", "--source-directory", repo.root]),
+    landingBase: null,
+    demoBase: null,
+  });
+
+  const unconfirmed = repo.channelMap(missing);
+  assert.equal(unconfirmed["omnyo-landing"].baseline, null);
+  assert.equal(unconfirmed["omnyo-demo"].baseline, null);
 });
 
 async function planWithHot(repo, base, head, overrides = {}) {
