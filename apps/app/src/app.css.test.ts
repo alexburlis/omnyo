@@ -231,3 +231,42 @@ describe("desktop popup entry", () => {
     expect(rules.match(/--spotlight-enter-opacity:/gu)).toHaveLength(1);
   });
 });
+
+describe("mobile composer dock rounding and queue attachment", () => {
+  const composerPanelsCss = readFileSync(
+    join(
+      dirname(fileURLToPath(import.meta.url)),
+      "components/promptbox/composer-panels.css",
+    ),
+    "utf8",
+  ).replace(/\s+/gu, " ");
+
+  const flatAppCss = css.replace(/\s+/gu, " ");
+
+  it("keeps mobile dock surfaces edge-to-edge with 22px floor rounding and 0px keyboard corners", () => {
+    expect(composerPanelsCss).toContain(
+      '.chat-prompt-box:has( [data-app-composer-role="primary"] :is([data-composer-prompt-visible], [data-composer-mobile-action]) ) { padding: 0; }',
+    );
+    expect(composerPanelsCss).toContain(
+      "[data-follow-up-composer-anchor]:is( [data-composer-prompt-visible], [data-composer-mobile-action] ) { border-bottom-left-radius: clamp( 22px, calc(env(safe-area-inset-bottom) * 1.6), 55px ); border-bottom-right-radius: clamp( 22px, calc(env(safe-area-inset-bottom) * 1.6), 55px ); }",
+    );
+    expect(composerPanelsCss).toContain(
+      "border-bottom-left-radius: 0; border-bottom-right-radius: 0;",
+    );
+    expect(composerPanelsCss).toContain(
+      "& [data-queue-attached] { border-top-left-radius: 22px; border-top-right-radius: 22px; }",
+    );
+  });
+
+  it("squares the dock top edge for both prompts and mobile action rows when a queue attaches", () => {
+    expect(flatAppCss).toContain(
+      '[data-queue-attached]:not([data-has-dock-surface="false"] *)',
+    );
+    expect(flatAppCss).toContain(
+      '[data-promptbox-shell][data-has-dock-surface="true"]',
+    );
+    expect(flatAppCss).toContain(
+      "> :is([data-composer-prompt-visible], [data-composer-mobile-action]) { --composer-leading-radius: 0px; }",
+    );
+  });
+});

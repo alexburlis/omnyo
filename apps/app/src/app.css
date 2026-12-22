@@ -1021,6 +1021,7 @@
 }
 
 [data-follow-up-composer-anchor][data-composer-prompt-visible],
+[data-follow-up-composer-anchor][data-composer-mobile-action],
 [data-follow-up-composer-anchor]:has(
   [data-composer-banner-attached]
     > [data-omnyo-plugin-root]
@@ -1058,7 +1059,7 @@ html[data-window-vibrancy]
 [data-follow-up-composer-anchor][data-composer-prompt-visible]
   > [data-follow-up-composer]
   [data-promptbox] {
-  border-radius: 0 0 1rem 1rem;
+  border-radius: inherit;
   background: transparent;
   box-shadow: none;
 }
@@ -1078,14 +1079,14 @@ html[data-window-vibrancy]
   }
 }
 
-[data-queue-attached]:not([data-has-prompt="false"] *) {
+[data-queue-attached]:not([data-has-dock-surface="false"] *) {
   border-bottom-width: 0;
   border-bottom-right-radius: 0;
   border-bottom-left-radius: 0;
 }
 
 /* A nested draft or a closed tray cannot join the outer editor. */
-[data-promptbox-shell][data-has-prompt="true"] {
+[data-promptbox-shell][data-has-dock-surface="true"] {
   > :is([data-composer-banner-stack], [data-composer-status-tray][data-shown]) {
     margin-bottom: 0;
 
@@ -1112,7 +1113,7 @@ html[data-window-vibrancy]
       margin-bottom: calc(-0.75rem - var(--composer-gap));
     }
 
-    > [data-composer-prompt-visible] {
+    > :is([data-composer-prompt-visible], [data-composer-mobile-action]) {
       --composer-leading-radius: 0px;
     }
   }

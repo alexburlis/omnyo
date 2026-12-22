@@ -33,6 +33,13 @@ const CLAUDE_INSTALL_SCRIPT_URL = "https://claude.ai/install.sh";
 
 const CLAUDE_POWERSHELL_INSTALL_SCRIPT_URL = "https://claude.ai/install.ps1";
 
+const CLAUDE_RELEASES_BASE_URL =
+  "https://downloads.claude.ai/claude-code-releases";
+
+const CLAUDE_PROBE_ENV = { DISABLE_AUTOUPDATER: "1" } as const;
+
+const ANSI_ESCAPE_PATTERN = /\u001b\[[0-9;]*[A-Za-z]/gu;
+
 const claudeAuthStatusSchema = z.object({
   loggedIn: z.boolean(),
   authMethod: z.string().nullish().catch(null),
@@ -126,17 +133,54 @@ function claudeDistTags(value: string | null): {
   }
 }
 
+async function fetchNativeClaudeDistTags(): Promise<{
+  latest: string;
+  stable: string | null;
+} | null> {
+  async function fetchChannel(channel: "latest" | "stable") {
+    try {
+      const response = await fetch(`${CLAUDE_RELEASES_BASE_URL}/${channel}`, {
+        signal: AbortSignal.timeout(5_000),
+      });
+
+      if (!response.ok) return null;
+
+      return versionFrom(await response.text());
+    } catch {
+      return null;
+    }
+  }
+
+  const [latest, stable] = await Promise.all([
+    fetchChannel("latest"),
+    fetchChannel("stable"),
+  ]);
+
+  if (latest === null) return null;
+
+  return {
+    latest,
+    stable: stable ?? latest,
+  };
+}
+
 function claudeDoctor(value: string | null): {
   installMethod: "native" | "npm-global" | "package-manager" | "unknown" | null;
   updateChannel: "latest" | "stable" | null;
 } {
+  const cleaned =
+    value === null ? null : value.replace(ANSI_ESCAPE_PATTERN, "");
+
   const running =
-    value === null ? null : /^Running:\s+([^\s(]+)/mu.exec(value)?.[1];
+    cleaned === null
+      ? null
+      : (/^Running:\s+([^\s(]+)/mu.exec(cleaned)?.[1] ??
+        /^Config install method:\s+([^\s(]+)/mu.exec(cleaned)?.[1]);
 
   const channel =
-    value === null
+    cleaned === null
       ? null
-      : /^Auto-update channel:\s+(latest|stable)\s*$/mu.exec(value)?.[1];
+      : /^Auto-update channel:\s+(latest|stable)\b/mu.exec(cleaned)?.[1];
 
   return {
     installMethod:
@@ -176,7 +220,7 @@ export async function getClaudeProviderInstallationStatus(
     doctorOutput,
   ] = await Promise.all([
     resolveExecutablePath(command),
-    commandOutput(command, ["--version"]),
+    commandOutput(command, ["--version"], { env: CLAUDE_PROBE_ENV }),
     checkUpdates
       ? commandOutput(npmCommand(), [
           "view",
@@ -188,13 +232,21 @@ export async function getClaudeProviderInstallationStatus(
     checkUpdates
       ? probeNpmGlobalPackage(CLAUDE_NPM_PACKAGE)
       : { npmBin: null, npmGlobalPackageVersion: null },
-    checkUpdates ? commandOutput(command, ["doctor"]) : null,
+    checkUpdates
+      ? commandOutput(command, ["doctor"], { env: CLAUDE_PROBE_ENV })
+      : null,
   ]);
 
   const installed = resolvedExecutable !== null || versionOutput !== null;
   const currentVersion = versionFrom(versionOutput);
   const doctor = claudeDoctor(doctorOutput);
-  const tags = claudeDistTags(tagsOutput);
+
+  const tags =
+    tagsOutput !== null
+      ? claudeDistTags(tagsOutput)
+      : checkUpdates && installed
+        ? await fetchNativeClaudeDistTags()
+        : null;
 
   const latestVersion =
     doctor.updateChannel === null || tags === null
@@ -296,7 +348,7 @@ async function claudeAuthStatus(
       command,
       args: ["auth", "status"],
       stdio: ["ignore", "pipe", "ignore"],
-      ...(env === undefined ? {} : { env }),
+      env: { ...process.env, ...env, ...CLAUDE_PROBE_ENV },
     });
 
     const timeout = setTimeout(stop, 10_000);

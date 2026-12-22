@@ -72,11 +72,15 @@ export async function resolveExecutablePath(
 export async function commandOutput(
   command: string,
   args: readonly string[],
+  options?: { env?: NodeJS.ProcessEnv },
 ): Promise<string | null> {
   try {
     const { stdout, stderr } = await execPortableFile(command, [...args], {
       cwd: process.cwd(),
-      env: process.env,
+      env:
+        options?.env === undefined
+          ? process.env
+          : { ...process.env, ...options.env },
       maxBuffer: 1024 * 1024,
       timeout: INSTALLATION_CHECK_TIMEOUT_MS,
     });

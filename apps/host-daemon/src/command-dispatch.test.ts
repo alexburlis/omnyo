@@ -1570,6 +1570,12 @@ describe("dispatchCommand", () => {
     const streamProviderInstallation = vi.fn(() => {
       expect(() =>
         admission.assertDirectAccessAdmission("terminal.create"),
+      ).not.toThrow();
+      expect(() =>
+        admission.assertDirectAccessAdmission("thread.start"),
+      ).toThrow();
+      expect(() =>
+        admission.assertDirectAccessAdmission("provider.health"),
       ).toThrow();
 
       return createProviderCliInstallEventStream(events);

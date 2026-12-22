@@ -52,31 +52,52 @@
     gap: 6px;
   }
   [data-app-content-shell]:has([data-chat-header]):has(
-      [data-app-composer-role="primary"] [data-composer-prompt-visible]
+      [data-app-composer-role="primary"]
+        :is([data-composer-prompt-visible], [data-composer-mobile-action])
     ) {
     padding-bottom: 0;
   }
   .chat-prompt-box:has(
-    [data-app-composer-role="primary"] [data-composer-prompt-visible]
+    [data-app-composer-role="primary"]
+      :is([data-composer-prompt-visible], [data-composer-mobile-action])
   ) {
     padding: 0;
   }
   [data-app-composer-role="primary"] > [data-follow-up-composer-anchor] {
     --composer-leading-radius: 22px;
   }
-  [data-app-composer-role="primary"][data-has-prompt="true"] {
+  [data-app-composer-role="primary"][data-has-dock-surface="true"] {
     --composer-gap: 0px;
-    & [data-follow-up-composer-anchor][data-composer-prompt-visible] {
+    & > [data-composer-status-line] {
+      padding: 0 10px 6px;
+    }
+    & [data-queue-attached] {
+      border-top-left-radius: 22px;
+      border-top-right-radius: 22px;
+    }
+    &
+      [data-follow-up-composer-anchor]:is(
+        [data-composer-prompt-visible],
+        [data-composer-mobile-action]
+      ) {
       border-bottom-left-radius: clamp(
-        0px,
+        22px,
         calc(env(safe-area-inset-bottom) * 1.6),
         55px
       );
       border-bottom-right-radius: clamp(
-        0px,
+        22px,
         calc(env(safe-area-inset-bottom) * 1.6),
         55px
       );
+    }
+    & [data-mobile-archive-readiness] {
+      padding: 12px clamp(14px, calc(env(safe-area-inset-bottom) * 0.65), 23px)
+        clamp(12px, calc(env(safe-area-inset-bottom) * 0.65), 22px);
+    }
+    & [data-mobile-needs-you-row] {
+      padding: 10px clamp(14px, calc(env(safe-area-inset-bottom) * 0.65), 23px)
+        clamp(10px, calc(env(safe-area-inset-bottom) * 0.65), 22px);
     }
     & [data-promptbox-action-row]:not([data-promptbox-compact] *) {
       padding: 0 clamp(6px, calc(env(safe-area-inset-bottom) * 0.65), 23px)
