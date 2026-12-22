@@ -9,6 +9,7 @@ import {
 import { age, createdLabel } from "../lib/feed.ts";
 import { replacesAge, type RowMark } from "../lib/inbox.ts";
 import { subchatAriaLabel, subchatHint } from "../lib/subchat-label.ts";
+import { MachinePlatformIcon, PLATFORM_LABELS } from "@omnyo/shared-ui/machine-platform-icon";
 import { StatusDot } from "@omnyo/shared-ui/status-dot";
 import { ChipHint } from "./hint.tsx";
 import type { DotKind } from "./state-dot.tsx";
@@ -52,22 +53,32 @@ export const ViewerHostIdContext = createContext<string | null>(null);
 function useRemoteMachine({ host }: PluginSidebarThread) {
   const localHostId = useContext(ViewerHostIdContext);
 
-  return localHostId && host?.id && host.id !== localHostId ? host.name : null;
+  return localHostId && host?.id && host.id !== localHostId ? host : null;
 }
 
 export function RemoteMachineIcon({ thread }: { thread: PluginSidebarThread }) {
   const machine = useRemoteMachine(thread);
 
-  return machine ? (
-    <span className="ct-remote-machine" role="img" aria-label={machine} title={machine}>
-      <Icon name="Laptop" className="size-3.5" aria-hidden />
+  if (!machine) return null;
+  const { name, platform } = machine;
+
+  const label =
+    platform && platform !== "unknown" ? `${name} · ${PLATFORM_LABELS[platform]}` : name;
+
+  return (
+    <span className="ct-remote-machine" role="img" aria-label={label} title={label}>
+      {platform && platform !== "unknown" ? (
+        <MachinePlatformIcon platform={platform} className="size-3.5" />
+      ) : (
+        <Icon name="Laptop" className="size-3.5" aria-hidden />
+      )}
     </span>
-  ) : null;
+  );
 }
 
 export function RunContext({ thread }: { thread: PluginSidebarThread }) {
   const { providers } = experimental_useProviders();
-  const machine = useRemoteMachine(thread);
+  const machine = useRemoteMachine(thread)?.name;
   const provider = providers.find((item) => item.id === thread.providerId);
   const agent = provider?.displayName ?? thread.providerId;
   const branch = thread.environment?.branchName;

@@ -52,7 +52,18 @@ export const hostSharingSchema = z.object({
 
 export type HostSharing = z.infer<typeof hostSharingSchema>;
 
+export const hostPlatformSchema = z.enum([
+  "darwin",
+  "linux",
+  "wsl",
+  "win32",
+  "unknown",
+]);
+
+export type HostPlatform = z.infer<typeof hostPlatformSchema>;
+
 export const hostSchema = z.object({
+  platform: hostPlatformSchema.optional(),
   id: z.string(),
   name: z.string(),
   type: hostTypeSchema,

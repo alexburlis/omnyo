@@ -18,6 +18,7 @@ import type {
   ReactNode,
 } from "react";
 import type {
+  HostPlatform,
   InboxSnapshot,
   PermissionMode,
   PromptInput,
@@ -1375,7 +1376,7 @@ export interface PluginSidebarThread {
    * the known-hosts list. Useful where a thread has no branch to show — a
    * personal-project thread has a machine but no worktree.
    */
-  host: { id: string; name: string } | null;
+  host: { id: string; name: string; platform?: HostPlatform } | null;
 
   createdAt: number;
   updatedAt: number;
