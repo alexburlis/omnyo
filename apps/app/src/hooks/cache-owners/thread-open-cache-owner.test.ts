@@ -9,12 +9,17 @@ import {
   makeThreadTimelineResponse,
 } from "@/test/fixtures/thread-responses";
 import {
+  commandRow,
+  conversationRow,
+} from "@/test/fixtures/thread-timeline-rows";
+import {
   threadDetailBootstrapQueryKey,
   threadOpenRuntimeIdentityQueryKey,
   threadTimelineQueryKey,
 } from "../queries/query-keys";
 import {
   clearPersistedThreadTimelineDisplays,
+  forgetThreadOpenCache,
   hasThreadOpenDisplay,
   normalizeThreadTimelineVisitedPages,
   peekPersistedThreadTimelineDisplay,
@@ -28,6 +33,7 @@ import {
   THREAD_TIMELINE_DISPLAY_CACHE_MAX_TOTAL_BYTES,
   touchThreadOpenCache,
 } from "./thread-open-cache-owner";
+import { registerThreadUiStateCleanup } from "@/lib/thread-ui-state-cleanup";
 
 const clients: QueryClient[] = [];
 
@@ -440,5 +446,107 @@ describe("persisted display writes for opened chats", () => {
     expect(retained.length).toBeGreaterThan(0);
     expect(retained.length).toBeLessThanOrEqual(THREAD_OPEN_CACHE_MAX_THREADS);
     expect(retained).toEqual(threadIds.slice(-retained.length));
+  });
+
+  it("matches exact UTF-8 JSON byte length for multi-row visited pages with multibyte text", () => {
+    const page = {
+      rows: [row("thread", "alpha 🗂"), row("thread-2", "über 日本語 🚀")],
+      olderCursor: null,
+    };
+
+    const result = normalizeThreadTimelineVisitedPages([page]);
+
+    expect(result?.bytes).toBe(
+      new TextEncoder().encode(JSON.stringify(page)).length,
+    );
+  });
+
+  it("coalesces intermediate streaming display writes while keeping the oldest small fallback and newest response", () => {
+    const client = new QueryClient();
+    clients.push(client);
+    rememberThreadOpenRuntimeId(client, "runtime");
+
+    const scheduleResponse = (
+      text: string,
+      kind: "assistant" | "running-command" = "assistant",
+    ) => {
+      const targetRow =
+        kind === "assistant"
+          ? conversationRow({
+              id: "stream:row",
+              role: "assistant",
+              threadId: "stream",
+              turnId: "turn-1",
+              seq: 1,
+              text,
+            })
+          : commandRow({
+              id: "stream:row",
+              threadId: "stream",
+              turnId: "turn-1",
+              seq: 1,
+              command: "stream-cmd",
+              output: text,
+              status: "pending",
+            });
+
+      schedulePersistedThreadTimelineDisplay({
+        origin,
+        runtimeId: "runtime",
+        threadId: "stream",
+        surfaceKey: "stream",
+        queryClient: client,
+        response: {
+          ...makeThreadTimelineResponse({ runtimeId: "runtime" }),
+          rows: [targetRow],
+          timelinePage: {
+            ...makeThreadTimelineResponse().timelinePage,
+            historySnapshot: "stream-snapshot",
+          },
+        },
+      });
+    };
+
+    scheduleResponse("oldest-fallback");
+    scheduleResponse("intermediate-should-be-dropped");
+    scheduleResponse(
+      "x".repeat(THREAD_TIMELINE_DISPLAY_CACHE_MAX_TOTAL_BYTES + 1),
+      "running-command",
+    );
+
+    for (const write of idleWrites.splice(0)) write();
+
+    const persisted = peekPersistedThreadTimelineDisplay({
+      origin,
+      threadId: "stream",
+    });
+
+    expect(persisted?.rows).toHaveLength(1);
+    expect(persisted?.rows[0]).toMatchObject({ text: "oldest-fallback" });
+
+    scheduleResponse("oldest-2");
+    scheduleResponse("intermediate-2");
+    scheduleResponse("newest-wins");
+
+    for (const write of idleWrites.splice(0)) write();
+
+    expect(
+      peekPersistedThreadTimelineDisplay({ origin, threadId: "stream" })
+        ?.rows[0],
+    ).toMatchObject({ text: "newest-wins" });
+  });
+
+  it("triggers registered UI state cleanup listeners when forgetting a thread cache", () => {
+    const client = warmThread();
+    const cleanup = vi.fn();
+    const unregister = registerThreadUiStateCleanup(cleanup);
+
+    try {
+      forgetThreadOpenCache(client, "thread");
+      expect(cleanup).toHaveBeenCalledTimes(1);
+      expect(cleanup).toHaveBeenCalledWith("thread");
+    } finally {
+      unregister();
+    }
   });
 });

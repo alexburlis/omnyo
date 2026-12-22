@@ -107,6 +107,7 @@ import {
   TooltipTrigger,
 } from "@omnyo/shared-ui/tooltip";
 import { dispatchBrowserViewBoundsSync } from "@/lib/browser-view-bounds-sync";
+import { registerThreadUiStateCleanup } from "@/lib/thread-ui-state-cleanup";
 import type { SplitSide } from "@/lib/split-layout";
 import { PaneArrangementButton } from "@/views/thread-detail/PaneMaximizeButton";
 import {
@@ -139,6 +140,14 @@ const scopedFilePreviewScrollPositions = new Map<
   string,
   FilePreviewScrollPositions
 >();
+
+export function clearThreadFilePreviewScrollPositions(
+  panelStateId: string,
+): void {
+  scopedFilePreviewScrollPositions.delete(panelStateId);
+}
+
+registerThreadUiStateCleanup(clearThreadFilePreviewScrollPositions);
 
 function getScopedFilePreviewScrollPositions(
   panelStateId: string,

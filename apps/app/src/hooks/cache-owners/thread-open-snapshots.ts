@@ -143,6 +143,19 @@ function openDatabase(): Promise<IDBDatabase | null> {
 
 let snapshotsPromise: Promise<Map<string, SnapshotRecord>> | null = null;
 
+let startupLoadCompleted = false;
+
+let activeStartupSeeders = 0;
+
+const attemptedSeedIdsByClient = new WeakMap<QueryClient, Set<string>>();
+
+export function resetThreadOpenSnapshotsForTest(): void {
+  databasePromise = null;
+  snapshotsPromise = null;
+  startupLoadCompleted = false;
+  activeStartupSeeders = 0;
+}
+
 export function loadThreadOpenSnapshots(): Promise<
   Map<string, SnapshotRecord>
 > {
@@ -362,11 +375,31 @@ async function writeRecords(
 
     for (const key of deletedKeys) store.delete(key);
 
-    await new Promise<void>((resolve) => {
-      transaction.oncomplete = () => resolve();
-      transaction.onerror = () => resolve();
-      transaction.onabort = () => resolve();
+    const committed = await new Promise<boolean>((resolve) => {
+      transaction.oncomplete = () => resolve(true);
+      transaction.onerror = () => resolve(false);
+      transaction.onabort = () => resolve(false);
     });
+
+    if (committed && snapshotsPromise !== null) {
+      const pendingSnapshots = snapshotsPromise;
+      const origin = currentOrigin();
+
+      void pendingSnapshots.then((snapshots) => {
+        if (snapshotsPromise !== pendingSnapshots || origin === null) return;
+
+        for (const key of deletedKeys) {
+          const prefix = `${origin}\u0000`;
+
+          if (key.startsWith(prefix))
+            snapshots.delete(key.slice(prefix.length));
+        }
+
+        for (const record of records) {
+          if (record.origin === origin) snapshots.set(record.threadId, record);
+        }
+      });
+    }
   } catch {
     return;
   }
@@ -505,30 +538,104 @@ export const THREAD_OPEN_SNAPSHOT_SEED_BATCH = 8;
 
 export const THREAD_OPEN_SNAPSHOT_SEED_STEP_MS = 16;
 
+function attemptedSeedIds(queryClient: QueryClient): Set<string> {
+  let ids = attemptedSeedIdsByClient.get(queryClient);
+
+  if (ids === undefined) {
+    ids = new Set();
+    attemptedSeedIdsByClient.set(queryClient, ids);
+  }
+
+  return ids;
+}
+
 export async function seedThreadOpenSnapshots(
   queryClient: QueryClient,
   threadIds: readonly string[],
   isCurrent: () => boolean,
 ): Promise<void> {
-  const snapshots = await loadThreadOpenSnapshots();
-  const queue = threadIds.filter((threadId) => snapshots.has(threadId));
+  const attempted = attemptedSeedIds(queryClient);
 
-  while (queue.length > 0 && isCurrent()) {
-    await new Promise<void>((resolve) =>
-      setTimeout(resolve, THREAD_OPEN_SNAPSHOT_SEED_STEP_MS),
+  if (startupLoadCompleted && snapshotsPromise === null) {
+    const queue = threadIds.filter(
+      (threadId) =>
+        !attempted.has(threadId) &&
+        queryClient.getQueryData(threadDetailBootstrapQueryKey(threadId)) ===
+          undefined &&
+        queryClient.getQueryData(threadTimelineQueryKey(threadId)) ===
+          undefined,
     );
 
-    if (isForegroundThreadOpenBusy()) {
-      await whenForegroundThreadIdle();
+    while (queue.length > 0 && isCurrent()) {
+      await new Promise<void>((resolve) =>
+        setTimeout(resolve, THREAD_OPEN_SNAPSHOT_SEED_STEP_MS),
+      );
 
-      if (!isCurrent()) return;
+      if (isForegroundThreadOpenBusy()) {
+        await whenForegroundThreadIdle();
+
+        if (!isCurrent()) return;
+      }
+
+      const batch = queue.splice(0, THREAD_OPEN_SNAPSHOT_SEED_BATCH);
+
+      const records = await Promise.all(
+        batch.map(async (threadId) => ({
+          threadId,
+          record: await readThreadOpenSnapshot(threadId),
+        })),
+      );
+
+      for (const { threadId, record } of records) {
+        if (!isCurrent()) return;
+        attempted.add(threadId);
+
+        if (record !== null)
+          seedThreadOpenSnapshot(queryClient, threadId, record);
+      }
     }
 
-    for (const threadId of queue.splice(0, THREAD_OPEN_SNAPSHOT_SEED_BATCH)) {
-      const record = snapshots.get(threadId);
+    return;
+  }
 
-      if (record !== undefined && isCurrent())
-        seedThreadOpenSnapshot(queryClient, threadId, record);
+  activeStartupSeeders += 1;
+
+  try {
+    const snapshots = await loadThreadOpenSnapshots();
+
+    const queue = threadIds.filter((threadId) => {
+      if (snapshots.has(threadId)) return true;
+      attempted.add(threadId);
+
+      return false;
+    });
+
+    while (queue.length > 0 && isCurrent()) {
+      await new Promise<void>((resolve) =>
+        setTimeout(resolve, THREAD_OPEN_SNAPSHOT_SEED_STEP_MS),
+      );
+
+      if (isForegroundThreadOpenBusy()) {
+        await whenForegroundThreadIdle();
+
+        if (!isCurrent()) return;
+      }
+
+      for (const threadId of queue.splice(0, THREAD_OPEN_SNAPSHOT_SEED_BATCH)) {
+        const record = snapshots.get(threadId);
+
+        if (record !== undefined && isCurrent()) {
+          attempted.add(threadId);
+          seedThreadOpenSnapshot(queryClient, threadId, record);
+        }
+      }
+    }
+  } finally {
+    activeStartupSeeders -= 1;
+
+    if (activeStartupSeeders === 0) {
+      startupLoadCompleted = true;
+      snapshotsPromise = null;
     }
   }
 }

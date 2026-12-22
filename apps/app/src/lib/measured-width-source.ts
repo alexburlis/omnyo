@@ -1,7 +1,8 @@
 import { useCallback, useRef, useState, useSyncExternalStore } from "react";
+import { observeSharedResize } from "./shared-resize-observer";
 
 /**
- * A live element width kept outside React state. A ResizeObserver writes it
+ * A live element width kept outside React state. A shared ResizeObserver writes it
  * on every frame of a window or pane resize; components read it through
  * `useSyncExternalStore` with a selector, so they re-render only when the
  * value they derive from the width (a breakpoint, a fit count) changes.
@@ -56,12 +57,12 @@ export function useMeasuredWidthSource({
   source: MeasuredWidthSource;
 } {
   const [source] = useState(createMeasuredWidthSource);
-  const observerRef = useRef<ResizeObserver | null>(null);
+  const stopObservingRef = useRef<(() => void) | null>(null);
 
   const measureRef = useCallback(
     (node: HTMLElement | null) => {
-      observerRef.current?.disconnect();
-      observerRef.current = null;
+      stopObservingRef.current?.();
+      stopObservingRef.current = null;
 
       if (!enabled || node === null || typeof ResizeObserver === "undefined") {
         source.write(undefined);
@@ -77,31 +78,35 @@ export function useMeasuredWidthSource({
         return;
       }
 
-      const observer = new ResizeObserver(([entry]) => {
-        const inlineSize = entry?.contentBoxSize?.[0]?.inlineSize;
+      stopObservingRef.current = observeSharedResize(target, {
+        read: (entry) => {
+          const inlineSize = entry?.contentBoxSize?.[0]?.inlineSize;
 
-        const rawWidth =
-          typeof inlineSize === "number" &&
-          Number.isFinite(inlineSize) &&
-          inlineSize > 0
-            ? inlineSize
-            : entry?.contentRect?.width;
+          const rawWidth =
+            typeof inlineSize === "number" &&
+            Number.isFinite(inlineSize) &&
+            inlineSize > 0
+              ? inlineSize
+              : entry?.contentRect?.width;
 
-        if (
-          typeof rawWidth === "number" &&
-          Number.isFinite(rawWidth) &&
-          rawWidth > 0
-        ) {
-          const nextWidth = Math.floor(rawWidth);
+          if (
+            typeof rawWidth === "number" &&
+            Number.isFinite(rawWidth) &&
+            rawWidth > 0
+          ) {
+            const nextWidth = Math.floor(rawWidth);
 
-          if (nextWidth > 0) {
+            return nextWidth > 0 ? nextWidth : undefined;
+          }
+
+          return undefined;
+        },
+        write: (nextWidth) => {
+          if (nextWidth !== undefined) {
             source.write(nextWidth);
           }
-        }
+        },
       });
-
-      observer.observe(target);
-      observerRef.current = observer;
     },
     [enabled, resolveTarget, source],
   );

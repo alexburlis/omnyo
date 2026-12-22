@@ -370,5 +370,5 @@ export function selectCollapsedDecisionProseIds({
     }
   }
 
-  return collapsed;
+  return collapsed.size === 0 ? EMPTY_MAP : collapsed;
 }

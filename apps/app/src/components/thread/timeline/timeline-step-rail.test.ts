@@ -84,4 +84,33 @@ describe("timelineStepRails", () => {
     expect(rails[2]).toMatchObject({ line: "none", startsRun: true });
     expect(rails[3]).toBeNull();
   });
+
+  it("returns stable interned rail references across calls", () => {
+    const first = timelineStepRails([
+      other,
+      head,
+      work,
+      work,
+      head,
+      work,
+      head,
+    ]);
+
+    const second = timelineStepRails([
+      other,
+      head,
+      work,
+      work,
+      head,
+      work,
+      head,
+    ]);
+
+    expect(first[0]).toBeNull();
+    expect(second[0]).toBeNull();
+
+    for (let index = 1; index < first.length; index += 1) {
+      expect(second[index]).toBe(first[index]);
+    }
+  });
 });

@@ -2099,7 +2099,11 @@ body.sidebar-resizing [data-sidebar="panel"] {
   [inert] .animate-shine,
   [inert] .animate-shine-icon,
   [aria-hidden="true"] .animate-shine,
-  [aria-hidden="true"] .animate-shine-icon {
+  [aria-hidden="true"] .animate-shine-icon,
+  [hidden] .animate-shine,
+  [hidden] .animate-shine-icon,
+  [data-omnyo-retention-hidden] .animate-shine,
+  [data-omnyo-retention-hidden] .animate-shine-icon {
     -webkit-mask-image: none;
     mask-image: none;
     will-change: auto;

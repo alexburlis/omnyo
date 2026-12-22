@@ -5,12 +5,19 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { registerThreadUiStateCleanup } from "@/lib/thread-ui-state-cleanup";
 
 const ReasoningExpansionContext = createContext<Map<string, boolean> | null>(
   null,
 );
 
 const sessionOverridesByThread = new Map<string, Map<string, boolean>>();
+
+export function clearThreadReasoningExpansionOverrides(threadId: string): void {
+  sessionOverridesByThread.delete(threadId);
+}
+
+registerThreadUiStateCleanup(clearThreadReasoningExpansionOverrides);
 
 export function resetTimelineReasoningExpansionForTest(): void {
   sessionOverridesByThread.clear();

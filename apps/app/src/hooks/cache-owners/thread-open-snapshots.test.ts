@@ -12,11 +12,16 @@ import {
   threadTimelineQueryKey,
 } from "../queries/query-keys";
 import {
+  clearThreadOpenCachesForRuntimeChange,
   getThreadOpenRuntimeId,
   hasThreadOpenDisplay,
   rememberThreadOpenRuntimeId,
 } from "./thread-open-cache-owner";
-import { seedThreadOpenSnapshot } from "./thread-open-snapshots";
+import {
+  resetThreadOpenSnapshotsForTest,
+  seedThreadOpenSnapshot,
+  seedThreadOpenSnapshots,
+} from "./thread-open-snapshots";
 
 const clients: QueryClient[] = [];
 
@@ -55,6 +60,9 @@ function record(overrides: { runtimeId?: string; archivedAt?: number } = {}) {
 
 afterEach(() => {
   for (const queryClient of clients.splice(0)) queryClient.clear();
+  resetThreadOpenSnapshotsForTest();
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 
 describe("thread open snapshots", () => {
@@ -211,5 +219,113 @@ describe("thread open snapshots", () => {
     expect(
       queryClient.getQueryData(threadDetailBootstrapQueryKey("thread")),
     ).toBeUndefined();
+  });
+
+  it("shares one startup getAll() and uses single-key get() for post-startup unattempted threads", async () => {
+    const makeRecord = (threadId: string) => ({
+      schema: 2 as const,
+      key: `${window.location.origin}\u0000${threadId}`,
+      origin: window.location.origin,
+      threadId,
+      runtimeId: "runtime",
+      savedAt: 1_000,
+      bootstrap: {
+        ...makeThreadResponse({
+          id: threadId,
+          projectId: "project",
+          archivedAt: null,
+        }),
+        environment: null,
+        host: null,
+      },
+      timeline: makeThreadTimelineResponse({ runtimeId: "runtime", maxSeq: 5 }),
+    });
+
+    const storeData = new Map<string, ReturnType<typeof makeRecord>>([
+      [`${window.location.origin}\u0000t1`, makeRecord("t1")],
+      [`${window.location.origin}\u0000t2`, makeRecord("t2")],
+    ]);
+
+    let getAllCalls = 0;
+    const getKeys: string[] = [];
+
+    const makeRequest = <T>(result: T) => {
+      const request = {
+        result,
+        error: null,
+        onsuccess: null as null | (() => void),
+        onerror: null as null | (() => void),
+      };
+
+      queueMicrotask(() => request.onsuccess?.());
+
+      return request;
+    };
+
+    const objectStore = {
+      getAll: () => {
+        getAllCalls += 1;
+
+        return makeRequest([...storeData.values()]);
+      },
+      get: (key: string) => {
+        getKeys.push(key);
+
+        return makeRequest(storeData.get(key));
+      },
+    };
+
+    const database = {
+      objectStoreNames: { contains: () => true },
+      createObjectStore: () => objectStore,
+      transaction: () => ({ objectStore: () => objectStore }),
+    };
+
+    vi.stubGlobal("indexedDB", {
+      open: () => {
+        const request = {
+          result: database,
+          error: null,
+          onupgradeneeded: null as null | (() => void),
+          onsuccess: null as null | (() => void),
+          onerror: null as null | (() => void),
+          onblocked: null as null | (() => void),
+        };
+
+        queueMicrotask(() => request.onsuccess?.());
+
+        return request;
+      },
+    });
+
+    const queryClient = client();
+    rememberThreadOpenRuntimeId(queryClient, "runtime");
+
+    await Promise.all([
+      seedThreadOpenSnapshots(queryClient, ["t1"], () => true),
+      seedThreadOpenSnapshots(queryClient, ["t1", "missing"], () => true),
+    ]);
+
+    expect(getAllCalls).toBe(1);
+    expect(getKeys).toEqual([]);
+    expect(
+      queryClient.getQueryData(threadTimelineQueryKey("t1")),
+    ).toBeDefined();
+
+    await seedThreadOpenSnapshots(queryClient, ["t2", "missing"], () => true);
+    expect(getAllCalls).toBe(1);
+    expect(getKeys).toEqual([`${window.location.origin}\u0000t2`]);
+    expect(
+      queryClient.getQueryData(threadTimelineQueryKey("t2")),
+    ).toBeDefined();
+
+    clearThreadOpenCachesForRuntimeChange(queryClient, "newer-runtime");
+    queryClient.removeQueries({ queryKey: threadTimelineQueryKey("t2") });
+    queryClient.removeQueries({
+      queryKey: threadDetailBootstrapQueryKey("t2"),
+    });
+    await seedThreadOpenSnapshots(queryClient, ["t2", "missing"], () => true);
+    expect(getAllCalls).toBe(1);
+    expect(getKeys).toEqual([`${window.location.origin}\u0000t2`]);
   });
 });

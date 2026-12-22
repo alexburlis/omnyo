@@ -274,6 +274,57 @@ export function prependMountedHistoryPage(
 export function rowsFromMountedHistory(
   ranges: readonly MountedTimelineRange[],
 ): TimelineRow[] {
+  if (ranges.length === 0) return [];
+
+  if (ranges.length === 1) {
+    const only = ranges[0]!;
+    const seenIds = new Set<string>();
+
+    for (const row of only.rows) {
+      if (seenIds.has(row.id)) {
+        return prependOlderTimelineRows({
+          loadedRows: only.rows,
+          olderRows: [],
+        });
+      }
+
+      seenIds.add(row.id);
+    }
+
+    return [...only.rows];
+  }
+
+  const seenIds = new Set<string>();
+  let totalRows = 0;
+  let hasDuplicates = false;
+
+  for (const range of ranges) {
+    for (const row of range.rows) {
+      totalRows += 1;
+
+      if (seenIds.has(row.id)) {
+        hasDuplicates = true;
+        break;
+      }
+
+      seenIds.add(row.id);
+    }
+
+    if (hasDuplicates) break;
+  }
+
+  if (!hasDuplicates && seenIds.size === totalRows) {
+    const rows: TimelineRow[] = [];
+
+    for (const range of ranges) {
+      for (const row of range.rows) {
+        rows.push(row);
+      }
+    }
+
+    return rows;
+  }
+
   let rows: TimelineRow[] = [];
 
   for (const range of ranges)
