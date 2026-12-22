@@ -63,23 +63,29 @@ describe("shared work grouping", () => {
     });
   }
 
-  it("orders open, external and finished chats inside Open in Projects and keeps them apart in the Inbox", () => {
+  it("orders open and finished chats inside Open, puts external chats in folded Waiting, and keeps them apart in the Inbox", () => {
     const tree = buildTree([
       chat("done", "ready-to-archive", { createdAt: 1 }),
       chat("ext", "external", { createdAt: 2 }),
       chat("open", "open", { createdAt: 3 }),
+      chat("wait", "waiting", { createdAt: 4 }),
     ]);
 
     assert.deepEqual(
       sectionProject(tree.roots).map((section) => [
         section.label,
+        section.folded,
         section.entries.map((entry) => entry.node.thread.id),
       ]),
-      [["Open", ["open", "ext", "done"]]],
+      [
+        ["Open", false, ["open", "done"]],
+        ["Waiting", true, ["ext", "wait"]],
+      ],
     );
     assert.deepEqual(
       inboxSections(tree).map((section) => [section.label, section.roots[0]?.thread.id]),
       [
+        ["Waiting", "wait"],
         ["Open", "open"],
         ["External", "ext"],
         ["Ready to archive", "done"],

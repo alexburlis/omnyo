@@ -13,11 +13,12 @@ import { INBOX_SECTION_KEYS, normalizeOrder } from "../lib/inbox-order.ts";
 const keys = (groups: ReturnType<typeof inboxGroups>) => groups.map((group) => group.key);
 
 describe("inbox groups", () => {
-  it("reads the default order as what needs you, what is moving, what is open, what is put away", () => {
+  it("reads the default order as what needs you, what is moving, what is open, what is waiting, what is put away", () => {
     assert.deepEqual(inboxGroups(INBOX_SECTION_KEYS), [
       { key: "need", members: ["need", "failed"] },
       { key: "run", members: ["run"] },
-      { key: "open", members: ["finished", "ready", "waiting"] },
+      { key: "open", members: ["finished", "ready"] },
+      { key: "waiting", members: ["waiting"] },
       { key: "shelf", members: ["shelf"] },
     ]);
   });
@@ -25,47 +26,56 @@ describe("inbox groups", () => {
   it("keeps an owner's saved order inside and between groups", () => {
     const groups = inboxGroups(normalizeOrder(["shelf", "waiting", "ready", "run", "need"]));
 
-    assert.deepEqual(keys(groups), ["shelf", "open", "run", "need"]);
-    assert.deepEqual(groups[1].members, ["waiting", "ready", "finished"]);
+    assert.deepEqual(keys(groups), ["shelf", "waiting", "open", "run", "need"]);
+    assert.deepEqual(groups[2].members, ["ready", "finished"]);
   });
 
   it("drops a group only when every section in it is hidden", () => {
     assert.deepEqual(
-      keys(inboxGroups(INBOX_SECTION_KEYS, new Set(["failed", "shelf", "ready"] as const))),
+      keys(
+        inboxGroups(INBOX_SECTION_KEYS, new Set(["failed", "shelf", "waiting", "ready"] as const)),
+      ),
       ["need", "run", "open"],
     );
   });
 
-  it("uses the Open fold for a lone Waiting section and restores separate folds when other chats return", () => {
-    const counts = { need: 0, failed: 0, run: 0, finished: 1, waiting: 2, ready: 0, shelf: 0 };
+  it("keeps Waiting as its own toggleable group while Open holds Finished and Ready to archive", () => {
+    const counts = { need: 0, failed: 0, run: 0, finished: 1, waiting: 2, ready: 1, shelf: 0 };
 
-    const layout = (hidden: boolean, folded: string) => {
-      const groups = inboxGroups(
-        ["waiting", "finished", "ready"],
-        new Set(hidden ? ["finished"] : []),
-      );
+    const layout = (hiddenFinished: boolean, folded: string) => {
+      const groups = inboxGroups(INBOX_SECTION_KEYS, new Set(hiddenFinished ? ["finished"] : []));
 
-      return inboxGroupLayout(groups, counts, (key) => key === folded, false)[0];
+      return inboxGroupLayout(groups, counts, (key) => key === folded, false);
     };
 
-    assert.deepEqual(layout(true, "waiting"), {
+    const full = layout(false, "waiting");
+    const openGroup = full.find((group) => group.key === "open");
+    const waitingGroup = full.find((group) => group.key === "waiting");
+
+    assert.deepEqual(openGroup, {
       key: "open",
       count: 2,
-      waitingOnly: true,
       open: true,
+      sections: [
+        { section: "finished", heading: null, open: true },
+        { section: "ready", heading: "toggle", open: true },
+      ],
+    });
+    assert.deepEqual(waitingGroup, {
+      key: "waiting",
+      count: 2,
+      open: false,
       sections: [{ section: "waiting", heading: null, open: true }],
     });
-    assert.equal(layout(true, "open").open, false);
-    assert.deepEqual(layout(false, "waiting").sections, [
-      { section: "waiting", heading: "toggle", open: false },
-      { section: "finished", heading: "label", open: true },
-    ]);
+
+    const readyOnly = layout(true, "ready").find((group) => group.key === "open");
+    assert.deepEqual(readyOnly?.sections, [{ section: "ready", heading: "toggle", open: false }]);
   });
 
   it("moves a whole group without losing a section", () => {
     const moved = moveInboxGroupOrder(INBOX_SECTION_KEYS, "open", "need", "before");
 
-    assert.deepEqual(keys(inboxGroups(moved)), ["open", "need", "run", "shelf"]);
+    assert.deepEqual(keys(inboxGroups(moved)), ["open", "need", "run", "waiting", "shelf"]);
     assert.deepEqual([...moved].sort(), [...INBOX_SECTION_KEYS].sort());
   });
 
@@ -75,15 +85,16 @@ describe("inbox groups", () => {
     assert.deepEqual(keys(inboxGroups(stepInboxGroupOrder(order, "shelf", -1))), [
       "need",
       "run",
-      "shelf",
       "open",
+      "shelf",
+      "waiting",
     ]);
     assert.deepEqual(stepInboxGroupOrder(order, "need", -1), order);
     assert.deepEqual(inboxGroups(stepInboxMemberOrder(order, "ready", -1))[2].members, [
       "ready",
       "finished",
-      "waiting",
     ]);
+    assert.deepEqual(stepInboxMemberOrder(order, "waiting", 1), order);
     assert.deepEqual(stepInboxMemberOrder(order, "run", 1), order);
   });
 });

@@ -82,6 +82,10 @@
 [data-sidebar="panel"][data-vaul-drawer-direction][data-state="closed"] .ctf-orbit::before {
   animation: none;
 }
+[data-sidebar="panel"][data-vaul-drawer-direction][data-state="closed"] .ctf-wait-pulse,
+[data-sidebar="panel"][data-vaul-drawer-direction][data-state="closed"] .ctf-wait-watch {
+  animation: none;
+}
 [data-sidebar="panel"][data-vaul-drawer-direction] .ct-toolbar {
   background: color-mix(in oklab, var(--sidebar, var(--background)) 88%, transparent);
 
@@ -1996,6 +2000,190 @@
   white-space: nowrap;
   color: var(--ctf-label2);
 }
+.ctf-wait-heading {
+  padding: 6px 4px 2px;
+}
+.ctf-wait-cluster[data-open="true"] > .ctf-wait-heading {
+  padding-bottom: 0;
+}
+.ctf-wait-heading > .ctf-wait-bar,
+.ct-section-waiting {
+  gap: 6px;
+  min-height: 30px;
+  padding: 4px 9px;
+  border: 1px dashed color-mix(in oklab, var(--border) 95%, transparent);
+  border-radius: 9px;
+  background: var(--surface-recessed, color-mix(in oklab, var(--foreground) 4%, transparent));
+  color: var(--muted-foreground);
+  font-weight: 550;
+  transition:
+    background var(--motion-duration-fast, 150ms)
+      var(--motion-ease-standard, cubic-bezier(0.25, 0.1, 0.25, 1)),
+    color var(--motion-duration-fast, 150ms)
+      var(--motion-ease-standard, cubic-bezier(0.25, 0.1, 0.25, 1));
+}
+.ctf-wait-heading > .ctf-wait-bar:hover,
+.ct-section-waiting:hover {
+  background: var(--state-hover, var(--ctf-fill));
+  color: var(--foreground);
+}
+.ctf-wait-heading > .ctf-wait-bar[aria-expanded="true"] {
+  border-style: solid;
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
+}
+.ct-section-waiting[aria-expanded="true"] {
+  border-style: solid;
+}
+.ct-section-row[data-section="waiting"] {
+  padding: 4px 2px 2px;
+}
+.ctf-wait-heading > .ctf-wait-bar .ctf-shelf-chevron,
+.ct-section-waiting .ct-section-fold {
+  margin-inline: 0;
+  opacity: 1;
+}
+.ctf-wait-count {
+  flex-shrink: 0;
+  font-size: 11px;
+  font-weight: 550;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.72;
+}
+.ctf-wait-whisper {
+  flex-shrink: 0;
+  margin-inline-start: auto;
+  font-size: 10.5px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: var(--ctf-label3, var(--subtle-foreground, var(--muted-foreground)));
+}
+.ctf-wait-pulse {
+  flex-shrink: 0;
+  width: 6px;
+  height: 6px;
+  border-radius: 9999px;
+  background: var(--success-foreground, var(--success));
+  opacity: 0.72;
+  animation: ctf-wait-breathe 2.4s var(--motion-ease-in-out, ease-in-out) infinite;
+}
+.ctf-wait-watch {
+  flex-shrink: 0;
+  width: 12px;
+  height: 12px;
+  color: var(--success-foreground, var(--success));
+}
+.ctf-wait-watch[data-checking] {
+  animation: ct-status-spin 2s linear infinite;
+}
+@keyframes ctf-wait-breathe {
+  0%,
+  100% {
+    opacity: 0.35;
+    transform: scale(0.92);
+  }
+  50% {
+    opacity: 0.9;
+    transform: scale(1.08);
+  }
+}
+.ctf-wait-tray {
+  margin: 0 4px 4px;
+  padding: 4px;
+  border: 1px solid color-mix(in oklab, var(--border) 95%, transparent);
+  border-top: 0;
+  border-bottom-left-radius: 9px;
+  border-bottom-right-radius: 9px;
+  background: var(--surface-recessed, color-mix(in oklab, var(--foreground) 3%, transparent));
+}
+.ctf-row[data-wait-quiet] .ctf-title,
+.ct-row[data-wait-quiet] .ct-row-title {
+  color: var(--muted-foreground);
+}
+.ctf-row[data-wait-quiet]:hover .ctf-title,
+.ctf-row[data-wait-quiet][data-wait-peek-open] .ctf-title,
+.ct-row[data-wait-quiet]:hover .ct-row-title,
+.ct-row[data-wait-quiet][data-wait-peek-open] .ct-row-title {
+  color: var(--foreground);
+}
+.ctf-row[data-wait-peek-open] > .ctf-row-surface,
+.ct-row[data-wait-peek-open] {
+  background: color-mix(in oklab, var(--foreground) 4%, transparent);
+}
+.ct-row[data-wait-peek-open] {
+  flex-wrap: wrap;
+  align-items: stretch;
+}
+.ctf-wait-peek {
+  display: flex;
+  flex: 1 0 100%;
+  flex-direction: column;
+  gap: 6px;
+  margin: 2px 8px 6px 34px;
+  padding: 7px 9px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-raised, var(--card));
+  font-size: 11px;
+  line-height: 15px;
+  color: var(--muted-foreground);
+}
+.ct-row[data-wait-peek-open] > .ctf-wait-peek {
+  margin: 2px 8px 6px 10px;
+}
+.ctf-wait-peek-detail,
+.ctf-wait-peek-meta {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.ctf-wait-peek-meta {
+  color: var(--ctf-label3, var(--subtle-foreground, var(--muted-foreground)));
+}
+.ctf-wait-peek-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.ctf-wait-peek-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 22px;
+  padding: 2px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--foreground);
+  font: inherit;
+  font-size: 10.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background var(--motion-duration-fast, 150ms)
+    var(--motion-ease-standard, cubic-bezier(0.25, 0.1, 0.25, 1));
+}
+.ctf-wait-peek-btn:hover:not(:disabled) {
+  background: var(--state-hover, var(--accent));
+}
+.ctf-wait-peek-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.ctf-wait-peek-btn[data-primary] {
+  border-color: transparent;
+  background: var(--foreground);
+  color: var(--background);
+}
+.ctf-wait-peek-btn[data-primary]:hover:not(:disabled) {
+  background: color-mix(in oklab, var(--foreground) 86%, var(--background));
+}
+@media (pointer: coarse) {
+  .ctf-wait-peek-btn {
+    min-height: 30px;
+    padding: 4px 10px;
+  }
+}
 .ctf-wait-chip {
   display: inline-flex;
   flex-shrink: 0;
@@ -2070,7 +2258,8 @@
 .ctf-choice:focus-visible,
 .ctf-row-act:focus-visible,
 .ctf-pill:focus-visible,
-.ctf-shelf-toggle:focus-visible {
+.ctf-shelf-toggle:focus-visible,
+.ctf-wait-peek-btn:focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: -2px;
 }
@@ -2135,10 +2324,17 @@
   }
   .ct-dot-ring,
   .ctf-shelf-chevron,
+  .ctf-wait-bar,
+  .ct-section-waiting,
+  .ctf-wait-peek-btn,
   .ct-list,
   .ct-hint,
   .ct-section-fold {
     transition: none;
+  }
+  .ctf-wait-pulse {
+    animation: none;
+    opacity: 0.72;
   }
   .ctf-section[data-arrive] > :is(.ctf-row, .ctf-group),
   .ctf-section[data-arrive] > [data-chat-row-menu] > .ctf-row {

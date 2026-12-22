@@ -106,10 +106,12 @@ The combined project list also shows each chat's status before the title.
 - Ready to archive has a grey check. External has a grey ring with a centre pip.
 - Open has no status mark.
 
-A project's chats sort into Needs you, Working, Pinned, Open and Shelf. Needs you
+A project's chats sort into Needs you, Working, Pinned, Open, Waiting and Shelf. Needs you
 includes failed and blocked chats, in that order after questions. Open holds
-everything else, with waiting chats and then chats that are ready to archive at
-its end. External chats have only an outside
+everything else, with chats that are ready to archive at its end. Waiting holds
+waiting and external chats in a folded bar with a live next-check whisper;
+clicking a row peeks inline with `It happened` / `Stop waiting` and an explicit
+`Open chat` button. External chats have only an outside
 event left that nobody in the chat can speed up, such as App Store review; the
 row reads "Awaiting" and names that event. Every view reads the same server-owned work
 summary. The row shows its recorded reason. A running chat in Projects shows
@@ -144,8 +146,10 @@ gestures and Command+A skip them. The Inbox ignores groups.
 
 The Inbox renders the server's cards and work views, one line per card. The
 capsule reveals the Working group. Opening a chat that needs your answer shows
-the question in the chat that asked it. Waiting sits inside Open and starts open;
-click its heading to fold it. Waiting chats do not count as Inbox cards or enter Archive done chats.
+the question in the chat that asked it. Waiting is its own group after Open and
+starts folded with a live next-check whisper; click the bar to reveal rows and
+click a row to peek inline. Waiting chats do not block Inbox Zero, count as
+Inbox cards or enter Archive done chats.
 Saved Glance prose does not create an approval or a required reply.
 Rows move to their new section and position the moment a chat changes, with no
 animation or delay, including while you hover the list or a menu is open.
@@ -201,13 +205,13 @@ does.
 Coworkers (state machines and other bots) live in the Bots space, not here. Chats
 they own stay out of the list in both views.
 
-The list has four groups, each with a heading and count, by default in this order:
-Needs you, Working, Open and Shelf. They hold the seven sections that Omnyo
-stores: Failed sits in Needs you, and Finished, Waiting and Ready to archive sit
-in Open. When only Waiting has visible chats in Open, one heading shows both
-names and a single count. Open controls those rows until another section
-appears, when Waiting gets its own toggle back. This device remembers each
-folding choice. Groups start expanded except for Shelf, and empty groups
+The list has five groups, each with a heading and count, by default in this order:
+Needs you, Working, Open, Waiting and Shelf. They hold the seven sections that Omnyo
+stores: Failed sits in Needs you, and Finished and Ready to archive sit
+in Open. Waiting has its own folded autopilot bar with a live next-check whisper
+(e.g. `next in 12m` or `Checking now`), so active Inbox Zero appears above it
+when Needs you, Working and Open are empty. This device remembers each
+folding choice. Groups start expanded except for Waiting and Shelf, and empty groups
 stay hidden by default. Ready to archive has an Archive all button. Like Shift+E,
 it asks you to confirm in that heading. When every shown section is empty,
 the list says so. Drag a heading above or below
@@ -252,13 +256,17 @@ footer capsule expands Working in place; Esc collapses it.
   done runs", or "Keep latest · archive N older" when none is done; Undo restores
   the whole set. Its menu's Runs submenu lists each run with that run's own
   primary.
-- **Waiting.** A single chat or several chats in one category form a flat list.
-  Each row names the category beside the reason. When several categories appear,
-  each gets a heading instead. Chats appear soonest first within each category.
-  The countdown at the right shows when a chat checks again or returns.
-  A chip shows an active check or retry attempt. Choose It happened to resume a
-  chat waiting on you. The speech bubble counts replies since you last wrote to
-  the chat or moved it in the Inbox.
+- **Waiting.** Starts folded as an autopilot bar with a breathing indicator
+  (or spinning dashed watch ring while checking) and a live whisper showing
+  the soonest check or wait type. Inside the recessed tray, a single chat or
+  several chats in one category form a flat list; when several categories
+  appear, each gets a heading. Each row puts the wait condition first with the
+  chat title quieter beneath it, and the countdown at the right shows when it
+  checks again or returns. Clicking a waiting row opens an inline peek with full
+  status, `It happened` (for On you waits) or `Stop waiting` (for autonomous
+  waits), and an explicit `Open chat` button. Chats appear soonest first within
+  each category. The speech bubble counts replies since you last wrote to the
+  chat or moved it in the Inbox.
 - **Row chips.** A stack chip with a number shows and hides the chat's subchats;
   an arrow chip marks a chat that continues an earlier one, and "Earlier chat"
   marks the earlier one. Hover a chip to read what it means.

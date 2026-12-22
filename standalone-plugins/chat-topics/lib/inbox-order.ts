@@ -16,7 +16,7 @@ export type InboxSectionKey = (typeof INBOX_SECTION_KEYS)[number];
 export type InboxFoldKey = InboxSectionKey | "open";
 
 export function defaultInboxSectionFolded(key: InboxFoldKey): boolean {
-  return key === "shelf";
+  return key === "shelf" || key === "waiting";
 }
 
 export function inboxSectionFoldKey(key: InboxFoldKey): string {

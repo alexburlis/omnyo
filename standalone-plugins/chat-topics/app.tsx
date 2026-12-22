@@ -8,6 +8,7 @@ import { z } from "zod";
 import {
   definePluginApp,
   experimental_Icon as Icon,
+  experimental_useInboxSnapshot,
   experimental_useSidebarThreadSplit,
   experimental_useAppNavigate,
   experimental_useProjectSidebarItems,
@@ -32,7 +33,21 @@ import { useInlineTitleEdit } from "./components/title-edit.tsx";
 import { useShelfDrag, type ShelfRowDrag } from "./components/shelf-drag.ts";
 import { ContinuationMark } from "./components/continuation-mark.tsx";
 import { NeedsYouAction, NeedsYouFoot } from "./components/needs-you.tsx";
-import { FocusComposer, InboxFeed, openFromClick } from "./components/feed.tsx";
+import {
+  FocusComposer,
+  InboxFeed,
+  WaitPeekPanel,
+  WaitingIndicator,
+  openFromClick,
+} from "./components/feed.tsx";
+import {
+  cancelWaitId,
+  happenedWaitId,
+  waitingRowCopy,
+  waitingWhisper,
+  type InboxActRequest,
+  type InboxEntry,
+} from "./lib/inbox.ts";
 import { needsYouTone, type NeedsYouTone } from "./lib/needs-you.ts";
 import { cleanNeedsYouSubtitle } from "./lib/subtitle.ts";
 import { SharedChatSpinners } from "./components/shared-chat-spinners.tsx";
@@ -163,6 +178,8 @@ interface SectionItem {
   collapsed: boolean;
   tone: NeedsYouTone | null;
   failedThreadIds: readonly string[];
+  whisper: string | null;
+  checking: boolean;
 }
 
 interface ChatItem {
@@ -346,6 +363,12 @@ interface ChatRowProps {
   onHintEnd: () => void;
   shelfDrag: ShelfRowDrag;
   onShelfPointerDown: (event: ReactPointerEvent<HTMLElement>) => void;
+  waitEntry?: InboxEntry | null;
+  waitPeekOpen?: boolean;
+  waitNow?: number;
+  waitActionPending?: boolean;
+  onToggleWaitPeek?: (threadId: string) => void;
+  onWaitAction?: (request: InboxActRequest) => void;
 }
 
 const ChatRow = memo(function ChatRow({
@@ -367,6 +390,12 @@ const ChatRow = memo(function ChatRow({
   onHintEnd,
   shelfDrag,
   onShelfPointerDown,
+  waitEntry = null,
+  waitPeekOpen = false,
+  waitNow = 0,
+  waitActionPending = false,
+  onToggleWaitPeek,
+  onWaitAction,
 }: ChatRowProps) {
   const { thread, node, depth, section, shelfList, folder } = item;
   const indent = folder === null ? depth : depth + 1;
@@ -404,6 +433,15 @@ const ChatRow = memo(function ChatRow({
   const label = detail.reason ?? "Work summary unavailable";
   const waitsOnYou = rowWaitsOnYou(item, scoped);
   const summary = secondLine(item, scoped);
+  const isPeekWait = section === "waiting" && depth === 0;
+  const peekOpen = isPeekWait && waitPeekOpen;
+  const waitCopy = isPeekWait && waitEntry !== null ? waitingRowCopy(waitEntry, waitNow) : null;
+  const displayTitle = waitCopy !== null ? waitCopy.primary : title;
+  const displaySummary = waitCopy !== null ? waitCopy.secondary : summary;
+  const waitHappenedId = isPeekWait && waitEntry !== null ? happenedWaitId(waitEntry) : null;
+
+  const waitCancelId =
+    isPeekWait && waitEntry !== null && waitHappenedId === null ? cancelWaitId(waitEntry) : null;
 
   const rowFailure = titleEdit.error ?? failure;
 
@@ -436,6 +474,8 @@ const ChatRow = memo(function ChatRow({
         data-active={active}
         data-open-in-pane={openInPane ? "" : undefined}
         data-state={shelved ? "shelf" : asking ? "need" : node.state}
+        data-wait-quiet={isPeekWait ? "" : undefined}
+        data-wait-peek-open={peekOpen ? "" : undefined}
         data-working={dot === "run" || undefined}
         data-asking={asking}
         data-needs-you={waitsOnYou ? "" : undefined}
@@ -463,15 +503,17 @@ const ChatRow = memo(function ChatRow({
           data-parent-thread-id={thread.parentThreadId ?? undefined}
           data-chat-depth={depth}
           aria-current={active ? "page" : undefined}
-          aria-label={chatRowLabel(title, unread, selected)}
-          aria-description={label}
+          aria-expanded={isPeekWait ? peekOpen : undefined}
+          aria-label={chatRowLabel(displayTitle, unread, selected)}
+          aria-description={waitCopy !== null ? waitCopy.peekDetail : label}
           aria-keyshortcuts={shortcut?.ariaKeyshortcuts}
           onPointerEnter={(event) => {
             prefetchHandlers.onPointerEnter(event);
 
             if (isRenaming) return;
 
-            if (event.pointerType === "mouse") onHint(event.currentTarget, title, summary);
+            if (event.pointerType === "mouse")
+              onHint(event.currentTarget, displayTitle, displaySummary);
           }}
           onPointerLeave={() => {
             prefetchHandlers.onPointerLeave();
@@ -492,6 +534,13 @@ const ChatRow = memo(function ChatRow({
 
             openFromClick(event, (_split, openIntent) => {
               onHintEnd();
+
+              if (isPeekWait && openIntent === "here" && onToggleWaitPeek !== undefined) {
+                onToggleWaitPeek(thread.id);
+
+                return;
+              }
+
               onNavigate();
               navigate.toThread(thread.id, chatTapOptions(openIntent));
             });
@@ -515,9 +564,11 @@ const ChatRow = memo(function ChatRow({
             </span>
           ) : null}
           <span className="ct-row-text">
-            {titleEdit.editor ?? <span className="omnyo-thread-title ct-row-title">{title}</span>}
-            {!isRenaming && summary !== null ? (
-              <span className="ct-row-summary text-xs">{summary}</span>
+            {titleEdit.editor ?? (
+              <span className="omnyo-thread-title ct-row-title">{displayTitle}</span>
+            )}
+            {!isRenaming && displaySummary !== null ? (
+              <span className="ct-row-summary text-xs">{displaySummary}</span>
             ) : null}
             {showRunContext ? <RunContext thread={thread} /> : null}
             <ThreadUsage usage={usage} threadId={thread.id} status={thread.status} />
@@ -619,6 +670,45 @@ const ChatRow = memo(function ChatRow({
             />
           }
         />
+        {peekOpen ? (
+          <WaitPeekPanel
+            threadId={thread.id}
+            detail={waitCopy?.peekDetail ?? label}
+            disabled={waitActionPending}
+            action={
+              waitEntry !== null && onWaitAction !== undefined
+                ? waitHappenedId !== null
+                  ? {
+                      label: "It happened",
+                      primary: true,
+                      onClick: () =>
+                        onWaitAction({
+                          action: "happened",
+                          threadId: waitEntry.threadId,
+                          waitId: waitHappenedId,
+                          note: null,
+                        }),
+                    }
+                  : waitCancelId !== null
+                    ? {
+                        label: "Stop waiting",
+                        onClick: () =>
+                          onWaitAction({
+                            action: "cancel-wait",
+                            threadId: waitEntry.threadId,
+                            waitId: waitCancelId,
+                          }),
+                      }
+                    : null
+                : null
+            }
+            onOpenChat={() => {
+              onHintEnd();
+              onNavigate();
+              navigate.toThread(thread.id, chatTapOptions("here"));
+            }}
+          />
+        ) : null}
       </div>
     </ChatRowMenu>
   );
@@ -757,7 +847,55 @@ function ChatList(props: PluginThreadListProps) {
 
   const [inspectTarget, setInspectTarget] = useState<string | null>(null);
   const [composerFor, setComposerFor] = useState<string | null>(null);
+  const [peekedWaitId, setPeekedWaitId] = useState<string | null>(null);
+  const [pendingWaitId, setPendingWaitId] = useState<string | null>(null);
+  const [waitError, setWaitError] = useState<string | null>(null);
+  const [now, setNow] = useState(() => Date.now());
   const endReply = useCallback(() => setComposerFor(null), []);
+  const { snapshot: inboxSnapshot, refresh: refreshInbox } = experimental_useInboxSnapshot();
+
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 60_000);
+
+    return () => clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
+    setPeekedWaitId(null);
+    setWaitError(null);
+  }, [scopeKey, view]);
+
+  const waitingByThreadId = useMemo(() => {
+    const map = new Map<string, InboxEntry>();
+
+    for (const entry of inboxSnapshot?.waiting ?? []) map.set(entry.threadId, entry);
+
+    return map;
+  }, [inboxSnapshot]);
+
+  const toggleWaitPeek = useCallback((threadId: string) => {
+    setPeekedWaitId((current) => (current === threadId ? null : threadId));
+  }, []);
+
+  const runWaitAction = useCallback(
+    (request: InboxActRequest) => {
+      setWaitError(null);
+      setPendingWaitId(request.threadId);
+      void sdk.experimental_inbox
+        .act({ request })
+        .then(() => {
+          setPeekedWaitId((current) => (current === request.threadId ? null : current));
+          refreshInbox();
+        })
+        .catch(() => {
+          setWaitError("Couldn't update that wait.");
+        })
+        .finally(() => {
+          setPendingWaitId((current) => (current === request.threadId ? null : current));
+        });
+    },
+    [sdk, refreshInbox],
+  );
 
   const visible = useMemo(
     () => threads.filter((thread) => !thread.isHidden && !thread.isArchived),
@@ -942,6 +1080,30 @@ function ChatList(props: PluginThreadListProps) {
           : [];
 
       const waits = section.key === "need" && scopedGroup !== null;
+      const waitEntries: InboxEntry[] = [];
+
+      if (section.key === "waiting") {
+        for (const row of section.rows) {
+          if (row.kind === "chat") {
+            const match = waitingByThreadId.get(row.entry.node.thread.id);
+
+            if (match !== undefined) waitEntries.push(match);
+          } else {
+            for (const member of row.members) {
+              const match = waitingByThreadId.get(member.node.thread.id);
+
+              if (match !== undefined) waitEntries.push(match);
+            }
+          }
+        }
+      }
+
+      const waitWhisper =
+        section.key === "waiting"
+          ? waitEntries.length > 0
+            ? waitingWhisper(waitEntries, now)
+            : { text: "watching", checking: false }
+          : null;
 
       result.push({
         kind: "section",
@@ -954,6 +1116,8 @@ function ChatList(props: PluginThreadListProps) {
         collapsed,
         tone: waits ? needsYouTone(section.count, failedThreadIds.length) : null,
         failedThreadIds: waits && !collapsed ? [] : failedThreadIds,
+        whisper: waitWhisper?.text ?? null,
+        checking: waitWhisper?.checking ?? false,
       });
 
       if (collapsed) return;
@@ -1067,6 +1231,8 @@ function ChatList(props: PluginThreadListProps) {
     isFolded,
     shelfPages,
     chatGroups,
+    waitingByThreadId,
+    now,
   ]);
 
   useEffect(() => {
@@ -1138,7 +1304,18 @@ function ChatList(props: PluginThreadListProps) {
 
       if (item.kind === "needs-foot") return 25;
 
-      return item.kind === "chat" && secondLine(item, scopeProjectId !== null) !== null ? 46 : 32;
+      const peekExtra =
+        item.kind === "chat" &&
+        item.section === "waiting" &&
+        item.depth === 0 &&
+        peekedWaitId === item.thread.id
+          ? 68
+          : 0;
+
+      const base =
+        item.kind === "chat" && secondLine(item, scopeProjectId !== null) !== null ? 46 : 32;
+
+      return base + peekExtra;
     },
     overscan: 12,
   });
@@ -1274,7 +1451,17 @@ function ChatList(props: PluginThreadListProps) {
   );
 
   return (
-    <div className="ct-shell" role="navigation" aria-label={listLabel}>
+    <div
+      className="ct-shell"
+      role="navigation"
+      aria-label={listLabel}
+      onKeyDown={(event) => {
+        if (event.key === "Escape" && view === "projects" && peekedWaitId !== null) {
+          event.preventDefault();
+          setPeekedWaitId(null);
+        }
+      }}
+    >
       {composerFor === null ? null : (
         <FocusComposer key={composerFor} threadId={composerFor} onDone={endReply} />
       )}
@@ -1306,6 +1493,11 @@ function ChatList(props: PluginThreadListProps) {
               Could not load shelved chats. Refresh Omnyo to try again.
             </p>
           ) : null}
+          {waitError === null ? null : (
+            <p role="alert" className="ct-notice">
+              {waitError}
+            </p>
+          )}
           {shelfReorder.failed ? (
             <p role="alert" className="ct-notice">
               Could not move that chat on the Shelf. Try again.
@@ -1407,6 +1599,20 @@ function ChatList(props: PluginThreadListProps) {
                         onHintEnd={endHint}
                         shelfDrag={shelfDrag.stateOf(item.thread.id)}
                         onShelfPointerDown={shelfDrag.begin}
+                        waitEntry={
+                          item.section === "waiting" && item.depth === 0
+                            ? (waitingByThreadId.get(item.thread.id) ?? null)
+                            : null
+                        }
+                        waitPeekOpen={
+                          item.section === "waiting" &&
+                          item.depth === 0 &&
+                          peekedWaitId === item.thread.id
+                        }
+                        waitNow={now}
+                        waitActionPending={pendingWaitId === item.thread.id}
+                        onToggleWaitPeek={toggleWaitPeek}
+                        onWaitAction={runWaitAction}
                       />
                     ) : item.kind === "group" ? (
                       <ChatGroupRow
@@ -1455,22 +1661,57 @@ function ChatList(props: PluginThreadListProps) {
                       <div className="ct-section-row" data-section={item.section}>
                         <button
                           type="button"
-                          className="ct-section"
+                          className={
+                            item.section === "waiting"
+                              ? "ct-section ct-section-waiting"
+                              : "ct-section"
+                          }
                           data-section={item.section}
                           aria-expanded={!item.collapsed}
-                          aria-label={`${item.label}, ${chatCount(item.count, item.more)}`}
-                          onClick={() => toggleFold(item.key, item.folded)}
+                          aria-label={[
+                            item.label,
+                            chatCount(item.count, item.more),
+                            item.whisper ?? undefined,
+                          ]
+                            .filter(Boolean)
+                            .join(", ")}
+                          onClick={() => {
+                            if (item.section === "waiting" && !item.collapsed)
+                              setPeekedWaitId(null);
+                            toggleFold(item.key, item.folded);
+                          }}
                         >
-                          <span className="ct-section-name">{item.label}</span>
-                          <Icon
-                            name="ChevronRight"
-                            aria-hidden
-                            className="ct-section-fold size-3"
-                          />
-                          <span className="ct-count" data-tone={item.tone ?? undefined}>
-                            {item.count}
-                            {item.more ? "+" : ""}
-                          </span>
+                          {item.section === "waiting" ? (
+                            <>
+                              <WaitingIndicator checking={item.checking} />
+                              <span className="ct-section-name">{item.label}</span>
+                              <span className="ctf-wait-count">
+                                {item.count}
+                                {item.more ? "+" : ""}
+                              </span>
+                              <Icon
+                                name="ChevronRight"
+                                aria-hidden
+                                className="ct-section-fold size-3"
+                              />
+                              {item.whisper === null ? null : (
+                                <span className="ctf-wait-whisper">{item.whisper}</span>
+                              )}
+                            </>
+                          ) : (
+                            <>
+                              <span className="ct-section-name">{item.label}</span>
+                              <Icon
+                                name="ChevronRight"
+                                aria-hidden
+                                className="ct-section-fold size-3"
+                              />
+                              <span className="ct-count" data-tone={item.tone ?? undefined}>
+                                {item.count}
+                                {item.more ? "+" : ""}
+                              </span>
+                            </>
+                          )}
                         </button>
                         {item.failedThreadIds.length > 1 ? (
                           <button

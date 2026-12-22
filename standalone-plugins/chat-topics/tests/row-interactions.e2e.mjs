@@ -1868,6 +1868,12 @@ try {
     );
 
     if ((await finishedToggle.count()) > 0) await finishedToggle.click();
+
+    const waitingToggle = page.locator(
+      '[data-feed-section="waiting"] .ctf-shelf-toggle[aria-expanded="false"]',
+    );
+
+    if ((await waitingToggle.count()) > 0) await waitingToggle.click();
     const parent = page.locator('[data-feed-row="active"]');
     await parent.waitFor();
     assert.equal(await parent.getAttribute("data-state"), "run");
@@ -1943,10 +1949,16 @@ try {
     );
 
     if ((await finishedToggle.count()) > 0) await finishedToggle.click();
+
+    const waitingToggle = page.locator(
+      '[data-feed-section="waiting"] .ctf-shelf-toggle[aria-expanded="false"]',
+    );
+
+    if ((await waitingToggle.count()) > 0) await waitingToggle.click();
     assert.equal(
       await page
         .locator(
-          '[data-feed-section] > [data-feed-row="callback"], [data-feed-section] > [data-chat-row-menu] > [data-feed-row="callback"]',
+          ':is([data-feed-section], .ctf-wait-tray) > [data-feed-row="callback"], :is([data-feed-section], .ctf-wait-tray) > [data-chat-row-menu] > [data-feed-row="callback"]',
         )
         .count(),
       0,
@@ -1955,7 +1967,7 @@ try {
     assert.equal(
       await page
         .locator(
-          '[data-feed-section] > [data-feed-row="active"], [data-feed-section] > [data-chat-row-menu] > [data-feed-row="active"]',
+          ':is([data-feed-section], .ctf-wait-tray) > [data-feed-row="active"], :is([data-feed-section], .ctf-wait-tray) > [data-chat-row-menu] > [data-feed-row="active"]',
         )
         .count(),
       1,
@@ -2006,7 +2018,7 @@ try {
     assert.equal(
       await page
         .locator(
-          '[data-feed-section] > [data-feed-row="callback"], [data-feed-section] > [data-chat-row-menu] > [data-feed-row="callback"]',
+          ':is([data-feed-section], .ctf-wait-tray) > [data-feed-row="callback"], :is([data-feed-section], .ctf-wait-tray) > [data-chat-row-menu] > [data-feed-row="callback"]',
         )
         .count(),
       0,
@@ -3190,8 +3202,9 @@ try {
       ["inbox", "run", "finished", "waiting"],
       "Groups with chats show in order and the empty Ready to archive and Shelf stay out",
     );
-    await waiting.locator('[data-feed-row="callback"]').waitFor();
-    assert.equal(await toggle.getAttribute("aria-expanded"), "true");
+    assert.equal(await toggle.getAttribute("aria-expanded"), "false");
+    assert.equal(await waiting.locator('[data-feed-row="callback"]').count(), 0);
+    assert.equal(await toggle.locator(".ctf-wait-whisper").textContent(), "watching");
 
     if (process.argv.includes("--touch")) {
       await page.evaluate(() => {
@@ -3217,20 +3230,28 @@ try {
         }),
       );
       await page.locator('[data-feed-row="active"] .ctf-progress').waitFor();
+      assert.equal(await toggle.getAttribute("aria-expanded"), "false");
+      await toggle.click();
+      await waiting.locator('[data-feed-row="callback"]').waitFor();
       assert.equal(await page.locator(".ctf-peek-button").count(), 0);
       assert.equal(await page.locator(".ctf-peek-ring").count(), 0);
       assert.equal(await page.locator("[data-peek]").count(), 0);
+      assert.equal(await page.locator("[data-wait-peek]").count(), 0);
       assert.equal(await page.locator('[data-feed-row="active"] .ctf-orbit').count(), 1);
       assert.equal(await page.locator('[data-feed-row="active"] .ctf-progress').count(), 1);
       assert.equal(await page.locator('[data-feed-row="active"] .cg-row-menu').count(), 1);
       assert.equal(await page.locator('[data-feed-row="callback"] .cg-row-menu').count(), 1);
       await finishRun({
         reportedChecks: [
-          "Compact touch rows omit the trailing peek ring and details button even with running todo progress",
+          "Compact touch rows start Waiting folded with a live whisper and omit the peek until tapped",
         ],
         digest: true,
       });
     }
+
+    await toggle.click();
+    assert.equal(await toggle.getAttribute("aria-expanded"), "true");
+    await waiting.locator('[data-feed-row="callback"]').waitFor();
 
     const title = page.locator('[data-feed-row="human"] .ctf-title').first();
     await title.dblclick();
@@ -3252,33 +3273,14 @@ try {
       "When something happens",
     ]);
     assert.equal(await waiting.locator(".ctf-timeline").count(), 0);
-    assert.deepEqual(await waiting.locator(".ctf-row-detail-text").allTextContents(), [
+    assert.deepEqual(await waiting.locator(".ctf-title").allTextContents(), [
       "Deploy result",
       "Deploy result",
     ]);
-    await waiting.getByRole("button", { name: "It happened", exact: true }).waitFor();
-
-    const headings = await page.locator("[data-feed] .ctf-heading").evaluateAll((nodes) =>
-      nodes.map((node) => {
-        const style = getComputedStyle(node);
-
-        return [
-          style.padding,
-          style.fontWeight,
-          style.color,
-          node.querySelector(".ctf-heading-label").getBoundingClientRect().left,
-        ];
-      }),
-    );
-
-    assert.ok(headings.length >= 4);
-
-    for (const style of headings)
-      assert.deepEqual(
-        style,
-        headings[0],
-        "All headers share spacing, weight, color and alignment",
-      );
+    assert.deepEqual(await waiting.locator(".ctf-row-detail-text").allTextContents(), [
+      "pinned",
+      "callback",
+    ]);
 
     const left = (id) =>
       page
@@ -3287,9 +3289,9 @@ try {
         .evaluate((node) => node.getBoundingClientRect().left);
 
     assert.equal(
-      await left("callback"),
-      await left("human"),
-      "Waiting uses the normal title inset",
+      Math.round(await left("callback")),
+      Math.round((await left("human")) + 9),
+      "Waiting rows align inside the recessed tray",
     );
 
     for (const section of ["finished", "waiting"]) {
@@ -3303,6 +3305,54 @@ try {
     }
 
     await page.mouse.move(1200, 700);
+
+    await setActive("human");
+    await waiting.locator('[data-feed-row="callback"] .ctf-title').click();
+    await waiting.locator('[data-wait-peek="callback"]').waitFor();
+    assert.equal(
+      await activeId(),
+      "human",
+      "clicking a waiting row peeks inline instead of opening the chat",
+    );
+    await waiting
+      .locator('[data-wait-peek="callback"]')
+      .getByRole("button", { name: "Stop waiting", exact: true })
+      .waitFor();
+    await waiting
+      .locator('[data-wait-peek="callback"]')
+      .getByRole("button", { name: "Open chat", exact: true })
+      .click();
+    await page.waitForFunction(() => globalThis.__rowInteractions.active === "callback");
+
+    await setActive("human");
+    await waiting.locator('[data-feed-row="pinned"] .ctf-title').click();
+    const pinnedPeek = waiting.locator('[data-wait-peek="pinned"]');
+    await pinnedPeek.waitFor();
+    assert.equal(await activeId(), "human");
+    await page.keyboard.press("Escape");
+    await pinnedPeek.waitFor({ state: "detached" });
+
+    await waiting.locator('[data-feed-row="pinned"] .ctf-title').click();
+    await pinnedPeek.getByRole("button", { name: "It happened", exact: true }).click();
+    await page.waitForFunction(() => globalThis.__rowInteractions.inboxActions.length > 0);
+    assert.deepEqual(await page.evaluate(() => globalThis.__rowInteractions.inboxActions.at(-1)), {
+      action: "happened",
+      threadId: "pinned",
+      waitId: "wait-2",
+      note: null,
+    });
+
+    await waiting.locator('[data-feed-row="callback"] .ctf-title').click();
+    await waiting
+      .locator('[data-wait-peek="callback"]')
+      .getByRole("button", { name: "Stop waiting", exact: true })
+      .click();
+    await page.waitForFunction(() => globalThis.__rowInteractions.inboxActions.length > 1);
+    assert.deepEqual(await page.evaluate(() => globalThis.__rowInteractions.inboxActions.at(-1)), {
+      action: "cancel-wait",
+      threadId: "callback",
+      waitId: "wait-1",
+    });
 
     const parent = waiting.locator('[data-feed-row="callback"] > .ctf-row-surface > .ctf-row-main');
     const kids = parent.locator(".ct-kids");
@@ -3328,12 +3378,9 @@ try {
     );
     assert.match(
       (await toggle.getAttribute("aria-label")) ?? "",
-      /^Waiting, 2 chats$/u,
-      "a folded Waiting heading still counts every waiting chat",
+      /^Waiting, 2 chats, watching$/u,
+      "a folded Waiting bar still counts every waiting chat and shows its whisper",
     );
-    await toggle.click();
-    await waiting.locator('[data-feed-row="pinned"]').waitFor();
-    await waiting.locator('[data-feed-row="callback"]').waitFor();
 
     await page.evaluate(() => {
       const fixture = globalThis.__rowInteractions;
@@ -3350,13 +3397,17 @@ try {
 
     await supplyInbox(inboxSnapshot({ waiting: [checking("callback", 22)] }));
     await page.locator('[data-feed-section="inbox"]').waitFor({ state: "detached" });
-    const combined = page.getByRole("button", { name: "Open, Waiting, 1 chat", exact: true });
-    await combined.waitFor();
-    assert.equal(await waiting.locator(".ctf-heading, .ctf-group").count(), 0);
-    assert.equal(
-      await waiting.locator(".ctf-row-detail-text").first().textContent(),
-      "Checking · Deploy result",
+    await page.locator("[data-inbox-empty]").waitFor();
+    assert.match(
+      (await page.locator("[data-inbox-empty]").textContent()) ?? "",
+      /Nothing needs you.*1 chat is on autopilot/u,
     );
+    assert.equal(await page.locator('[data-feed-group="open"]').count(), 0);
+    assert.equal(await waiting.locator(".ctf-wait-whisper").textContent(), "next in 22h");
+    await toggle.click();
+    await waiting.locator('[data-feed-row="callback"]').waitFor();
+    assert.equal(await waiting.locator(".ctf-group").count(), 0);
+    assert.equal(await waiting.locator(".ctf-title").first().textContent(), "Deploy result");
     assert.equal(await waiting.locator(".ctf-wait-time").textContent(), "in 22h");
 
     const widthCheck = await waiting.evaluate((section) => {
@@ -3373,24 +3424,24 @@ try {
     });
 
     assert.ok(widthCheck, "The countdown clears the title at a 260px sidebar width");
-    await combined.click();
-    assert.equal(await combined.getAttribute("aria-expanded"), "false");
-    assert.equal(await waiting.count(), 0);
-    await combined.press("Enter");
+    await toggle.click();
+    assert.equal(await toggle.getAttribute("aria-expanded"), "false");
+    assert.equal(await waiting.locator("[data-feed-row]").count(), 0);
+    await toggle.press("Enter");
     await waiting.locator('[data-feed-row="callback"]').waitFor();
     await patchThread("pinned", { isPinned: false });
     await supplyInbox(
       inboxSnapshot({ waiting: [checking("callback", 22), checking("pinned", 2)] }),
     );
-    await page.getByRole("button", { name: "Open, Waiting, 2 chats", exact: true }).waitFor();
-    assert.equal(await waiting.locator(".ctf-heading, .ctf-group").count(), 0);
+    assert.equal(await waiting.locator(".ctf-wait-whisper").textContent(), "next in 2h");
+    assert.equal(await waiting.locator(".ctf-group").count(), 0);
     assert.deepEqual(await waiting.locator(".ctf-wait-time").allTextContents(), [
       "in 2h",
       "in 22h",
     ]);
-    assert.deepEqual(await waiting.locator(".ctf-row-detail-text").allTextContents(), [
-      "Checking · Deploy result",
-      "Checking · Deploy result",
+    assert.deepEqual(await waiting.locator(".ctf-title").allTextContents(), [
+      "Deploy result",
+      "Deploy result",
     ]);
 
     await page.evaluate(() => {
@@ -3407,7 +3458,7 @@ try {
       .waitFor({ timeout: 5000 });
     assert.equal(await waiting.locator("[data-feed-row]").count(), 0);
     checks.push(
-      "Waiting shares header and row geometry, groups mixed categories, folds with Open when alone and sorts a flat list by countdown",
+      "Waiting splits out of Open, folds with live whisper, allows Inbox Zero, peeks inline on click, and sends happened/cancel-wait explicitly",
     );
 
     if (process.env.OMNYO_TEST_SCREENSHOT)
@@ -3599,6 +3650,12 @@ try {
     );
 
     if ((await finishedToggle.count()) > 0) await finishedToggle.click();
+
+    const waitingToggle = page.locator(
+      '[data-feed-section="waiting"] .ctf-shelf-toggle[aria-expanded="false"]',
+    );
+
+    if ((await waitingToggle.count()) > 0) await waitingToggle.click();
     const running = page.locator('[data-feed-section="run"] [data-feed-row="active"]');
     await running.waitFor();
     assert.equal(await running.locator(".ctf-title").textContent(), "Active chat");
@@ -3608,12 +3665,13 @@ try {
       "a running chat shows its current step, without its optional question or pending results",
     );
     const waiting = page.locator('[data-feed-row="callback"]');
+    assert.equal(await waiting.locator(".ctf-title").textContent(), "Deploy result");
     assert.match(
       (await waiting.locator(":scope > .ctf-row-surface > .ctf-row-detail").allTextContents()).join(
         " | ",
       ),
-      /Deploy result/u,
-      "a waiting chat keeps what it waits for",
+      /callback/iu,
+      "a waiting chat keeps its chat title beneath the wait condition",
     );
     assert.equal(
       await waiting
@@ -3847,6 +3905,12 @@ try {
     );
 
     if ((await finishedToggle.count()) > 0) await finishedToggle.click();
+
+    const waitingToggle = page.locator(
+      '[data-feed-section="waiting"] .ctf-shelf-toggle[aria-expanded="false"]',
+    );
+
+    if ((await waitingToggle.count()) > 0) await waitingToggle.click();
     const mother = page.locator('[data-feed-row="human"]');
     await mother.waitFor();
     const questionHeader = mother.locator(":scope > .ctf-row-surface > .ctf-row-main");
@@ -5728,6 +5792,12 @@ try {
     );
 
     if ((await finishedToggle.count()) > 0) await finishedToggle.click();
+
+    const waitingToggle = page.locator(
+      '[data-feed-section="waiting"] .ctf-shelf-toggle[aria-expanded="false"]',
+    );
+
+    if ((await waitingToggle.count()) > 0) await waitingToggle.click();
     await page.locator('[data-feed-row="human"] .ctf-orbit').waitFor();
 
     for (const width of [240, 320, 480]) {
