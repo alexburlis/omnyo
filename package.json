@@ -28,6 +28,7 @@
     "public:mac-release": "node scripts/public-mac-release.mjs",
     "release:batch": "node scripts/release-batch.mjs",
     "release:candidate": "node scripts/release-candidate.mjs",
+    "release:coordinator": "node scripts/release-coordinator.mjs",
     "release:prepare": "node scripts/prepared-release.mjs prepare",
     "release:ready": "node scripts/prepared-release.mjs ready",
     "release:publish": "node scripts/prepared-release.mjs publish",

@@ -22,6 +22,23 @@ const execute = promisify(execFile);
 
 const terminalMinutes = workerMinutes + 3;
 
+export const MAC_PREPARE_STAGE_MINUTES = Object.freeze({
+  runtime: 30,
+  hostSigning: 2,
+  desktop: 45,
+  submit: 15,
+  appleWait: 31,
+  localChecksOverflow: 15,
+  stapleRepackage: 40,
+  extract: 15,
+  finalizeVerify: 10,
+  queueBuffer: 27,
+});
+
+export const DEFAULT_MAC_PREPARE_LOCAL_MINUTES = Object.values(
+  MAC_PREPARE_STAGE_MINUTES,
+).reduce((sum, minutes) => sum + minutes, 0);
+
 export function macPrepareTimeoutMs(localMinutes, path = configPath) {
   const extraMinutes = existsSync(path) ? terminalMinutes + 4 : 0;
 

@@ -4,6 +4,8 @@ import { lstat, mkdir, readFile, realpath } from "node:fs/promises";
 import { isAbsolute, resolve } from "node:path";
 import { promisify } from "node:util";
 import { RELEASES_REPOSITORY } from "../../packages/config/src/public-mac-release.mjs";
+import { withBuildQueue } from "../build-queue.mjs";
+import { runQueueCommand } from "./queue-command.mjs";
 import { writeAtomicRecord } from "./release-record.mjs";
 import { planReleaseChannels } from "../release-channel-plan.mjs";
 import {
@@ -36,6 +38,57 @@ export async function run(
   });
 
   return stdout.trim();
+}
+
+export async function runManaged(
+  cwd,
+  command,
+  args,
+  timeout = 30_000,
+  env = process.env,
+  { group } = {},
+) {
+  let result;
+
+  try {
+    const executeCommand = (inheritedGroup) =>
+      runQueueCommand(command, args, {
+        cwd,
+        env,
+        stdio: "pipe",
+        timeoutMs: timeout,
+        group: inheritedGroup,
+      });
+
+    result =
+      group === undefined && env?.OMNYO_BUILD_QUEUE_HELD?.trim()
+        ? await withBuildQueue(
+            { label: "release-managed", cwd },
+            (_ticket, _signal, inherited) => executeCommand(inherited),
+          )
+        : await executeCommand(group);
+  } catch (error) {
+    if (!error.cmd) {
+      error.cmd = [command, ...args].join(" ");
+    }
+
+    throw error;
+  }
+
+  if (result.signal || result.code !== 0) {
+    const error = new Error(
+      `Command failed (${result.signal || "exit " + result.code}): ${command}`,
+    );
+
+    error.cmd = [command, ...args].join(" ");
+    error.code = result.code;
+    error.signal = result.signal;
+    error.stdout = result.stdout;
+    error.stderr = result.stderr;
+    throw error;
+  }
+
+  return result.stdout.trim();
 }
 
 export const gitAt =
