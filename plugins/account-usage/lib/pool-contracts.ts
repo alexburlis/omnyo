@@ -72,6 +72,7 @@ export const accountSummarySchema = z.object({
   label: z.string().nullable(),
   email: z.string().nullable(),
   subscriptionType: z.string().nullable(),
+  codexAccountId: z.string().optional(),
   enabled: z.boolean(),
   priority: z.number(),
   lastUsedAt: z.number().nullable(),
