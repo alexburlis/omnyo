@@ -1,5 +1,5 @@
+import { MachineRowSwitch } from "./MachineRowControls";
 import { Switch } from "@omnyo/shared-ui/switch";
-import { MetaChip } from "@omnyo/shared-ui/meta-chip";
 import { createContext, useContext, useState, type ReactNode } from "react";
 import type { Host } from "@omnyo/domain";
 import type {
@@ -315,7 +315,10 @@ function AutomaticAccessControl({
   );
 
   return (
-    <div data-row-action className="min-w-0">
+    <div
+      data-row-action
+      className={detail ? "min-w-0" : "flex-1 @min-[40rem]/settings:flex-none"}
+    >
       {detail ? (
         <SettingsWithControl
           label="Automatic access from other machines"
@@ -324,13 +327,12 @@ function AutomaticAccessControl({
           {control}
         </SettingsWithControl>
       ) : (
-        <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-          <span>
-            {reason && grantId ? "Auto access paused" : "Auto access"}
-          </span>
-          <MetaChip icon="Info" description={help} className="bg-transparent" />
+        <MachineRowSwitch
+          label={reason && grantId ? "Auto access paused" : "Auto access"}
+          help={help}
+        >
           {control}
-        </div>
+        </MachineRowSwitch>
       )}
       {failed && (
         <p role="alert" className="mt-1 text-xs text-destructive-text">

@@ -54,6 +54,7 @@ import {
 import {
   MachineHealthMonitor,
   MachineHealthRow,
+  MachineStatusMark,
 } from "@/components/machines/MachineHealthMonitor";
 import {
   MachineIcon,
@@ -63,7 +64,6 @@ import {
 import { machineLifecycleAction } from "@/components/machines/MachineLifecycleActions";
 import { MachineReconnectDialog } from "@/components/machines/MachineReconnectDialog";
 import { MachineRemoveDialog } from "@/components/machines/MachineRemoveDialog";
-import { MachineStatusDot } from "@/components/machines/MachineStatusDot";
 import { StatusDot } from "@omnyo/shared-ui/status-dot";
 import { MoveServerDialog } from "@/components/machines/MoveServerDialog";
 import {
@@ -73,7 +73,6 @@ import {
 import {
   machinePhaseLabel,
   machineStatusLabel,
-  machineStatusSummary,
   machineStatusTone,
 } from "@/components/machines/machine-status";
 import { canMoveServerHere } from "@/components/machines/server-move";
@@ -83,7 +82,7 @@ import {
   machineSharingSummary,
 } from "@/components/settings/MachineAccessSettings";
 import { MachineRenameDialog } from "@/components/settings/MachineRenameDialog";
-import { ProviderIconMark } from "@/components/settings/ProviderIconMark";
+import { ProviderIcon } from "@/components/plugin/ProviderIcon";
 import { ShowMoreToggle } from "@/components/settings/ShowMoreToggle";
 import { appToast } from "@/components/ui/app-toast";
 import {
@@ -113,21 +112,16 @@ import {
 } from "@/hooks/queries/system-queries";
 import { useHostDaemon } from "@/hooks/useHostDaemon";
 import { showMutationErrorToast } from "@/lib/mutation-errors";
-import { PERMISSION_MODE_OPTIONS } from "@/lib/permission-mode-options";
-import { getProviderIconInfo } from "@/lib/provider-icon";
+import {
+  MachineRowSwitch,
+  MachinePermissionPicker,
+} from "@/components/machines/MachineRowControls";
 import {
   getSettingsMachineRoutePath,
   getSettingsRoutePath,
 } from "@/lib/route-paths";
 import { useTeamMe } from "@/lib/team";
 import { usePageBackgroundRefresh } from "@/lib/page-refresh-activity";
-
-const PERMISSION_MODE_PRESENTATION: Record<
-  PermissionMode,
-  (typeof PERMISSION_MODE_OPTIONS)[number]
-> = Object.fromEntries(
-  PERMISSION_MODE_OPTIONS.map((option) => [option.value, option]),
-) as Record<PermissionMode, (typeof PERMISSION_MODE_OPTIONS)[number]>;
 
 interface HostThreadSummary {
   runningCount: number;
@@ -234,60 +228,6 @@ function MachineErrorDetails({ message }: { message: string }) {
   );
 }
 
-function MachinePermissionPicker({
-  hostName,
-  value,
-  disabled,
-  onChange,
-}: {
-  hostName: string;
-  value: PermissionMode;
-  disabled: boolean;
-  onChange?: (mode: PermissionMode) => void;
-}) {
-  const permission = PERMISSION_MODE_PRESENTATION[value];
-
-  return (
-    <OptionPicker
-      modal={false}
-      align="end"
-      label={`Permission limit for ${hostName}`}
-      value={value}
-      disabled={disabled || onChange === undefined}
-      onChange={(next) => onChange?.(next)}
-      options={PERMISSION_MODE_OPTIONS.map((option) => ({
-        value: option.value,
-        label: option.label,
-        description: option.description,
-        tone: option.tone,
-        menuIconName: option.iconName,
-      }))}
-      trigger={
-        <button
-          type="button"
-          aria-label={`Permission limit for ${hostName}: ${permission.label}`}
-          disabled={disabled || onChange === undefined}
-          className={cn(
-            "inline-flex h-6 shrink-0 cursor-pointer items-center gap-0.5 rounded-full px-1.5 text-xs font-medium outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50",
-            CONTROL_HOVER_TRANSITION,
-            permission.tone === "warning"
-              ? "bg-warning/15 text-warning-text hover:bg-warning/25"
-              : "bg-state-hover text-muted-foreground hover:bg-state-active hover:text-foreground",
-          )}
-        >
-          <Icon
-            name={permission.iconName}
-            aria-hidden
-            className="size-3 shrink-0"
-          />
-          <span>{permission.label}</span>
-          <Icon name="ChevronDown" aria-hidden className="size-3 shrink-0" />
-        </button>
-      }
-    />
-  );
-}
-
 function MachineAgentClis({
   detailPath,
   providerStatus,
@@ -321,55 +261,41 @@ function MachineAgentClis({
   }
 
   return (
-    <span className="inline-flex flex-wrap items-center gap-1.5">
+    <span className="inline-flex flex-wrap items-center gap-0.5">
       {installedEntries.map(([providerId, entry]) => {
         const provider = providerRoster?.find(
           (candidate) => candidate.id === providerId,
         );
 
-        const iconInfo = getProviderIconInfo(
-          "agent",
-          providerId,
-          provider ?? null,
-        );
-
-        const iconNode = iconInfo ? (
-          <span
-            data-provider-icon={providerId}
-            aria-hidden="true"
-            className="flex size-3 shrink-0 items-center justify-center"
-          >
-            {provider === undefined ? (
-              <iconInfo.icon className="size-3" />
-            ) : (
-              <ProviderIconMark
-                provider={provider}
-                icon={iconInfo.icon}
-                className="size-3"
-              />
-            )}
+        const iconNode = (
+          <span data-provider-icon={providerId} className="flex">
+            <ProviderIcon
+              providerKind="agent"
+              provider={provider ?? { id: providerId }}
+              className="size-4"
+            />
           </span>
-        ) : null;
+        );
 
         if (isOwner && (entry.needsUpdate || entry.versionUnsupported)) {
           const tooltipText =
             entry.currentVersion && entry.latestVersion
-              ? `Installed ${entry.currentVersion}, latest ${entry.latestVersion}`
-              : "Update available in Updates";
+              ? `${entry.displayName} · Installed ${entry.currentVersion}, latest ${entry.latestVersion}`
+              : `${entry.displayName} needs an update`;
 
           return (
             <Tooltip key={providerId}>
               <TooltipTrigger asChild>
                 <Link
                   to={getSettingsRoutePath("updates")}
+                  aria-label={`${entry.displayName} needs update`}
                   data-row-action
                   className={cn(
-                    "inline-flex h-5 shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-surface-attention px-1.5 text-xs font-medium text-warning-text outline-none hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring",
+                    "inline-flex size-6 shrink-0 items-center justify-center rounded-md bg-surface-attention text-warning-text outline-none hover:bg-warning/20 focus-visible:ring-1 focus-visible:ring-ring",
                     CONTROL_HOVER_TRANSITION,
                   )}
                 >
                   {iconNode}
-                  <span>{entry.displayName} needs update</span>
                 </Link>
               </TooltipTrigger>
               <TooltipContent side="top">{tooltipText}</TooltipContent>
@@ -386,12 +312,8 @@ function MachineAgentClis({
                 ? `${entry.displayName} ${entry.currentVersion}`
                 : entry.displayName
             }
-            label={
-              <span className="inline-flex items-center gap-1">
-                {iconNode}
-                <span>{entry.displayName}</span>
-              </span>
-            }
+            className="size-6 justify-center rounded-md bg-transparent p-0 before:inset-0 pointer-coarse:before:inset-0"
+            label={iconNode}
           />
         );
       })}
@@ -561,7 +483,15 @@ export function MachineRowContent({
 }: MachineRowProps) {
   const navigate = useNavigate();
   const detailPath = getSettingsMachineRoutePath(host.id);
-  const platformLabel = platform ? PLATFORM_LABELS[platform] : null;
+  const os = platform ?? host.platform;
+  const phase = machinePhaseLabel(host.lifecycle);
+
+  const showPhase = phase
+    ? phase !== "Cleanup failed"
+    : machineStatusTone(host) === "attention";
+
+  const availabilityHelp =
+    "Turning this off stops current work and holds new turns until the machine is available again.";
 
   const actions = machineActions({
     host,
@@ -623,7 +553,7 @@ export function MachineRowContent({
           navigate(detailPath);
         }}
         className={cn(
-          "group relative grid cursor-pointer grid-cols-[1.75rem_minmax(0,1fr)] items-start gap-x-2 gap-y-2 px-3 py-2.5 first:rounded-t-xl last:rounded-b-xl hover:bg-state-hover @min-[40rem]/settings:grid-cols-[2rem_minmax(0,1fr)_auto] @min-[36rem]/settings:items-center @min-[36rem]/settings:gap-x-2.5",
+          "group relative grid cursor-pointer grid-cols-[1.75rem_minmax(0,1fr)_auto] items-center gap-x-2 gap-y-2 px-3 py-2.5 first:rounded-t-xl last:rounded-b-xl hover:bg-state-hover @min-[40rem]/settings:grid-cols-[1.75rem_minmax(0,1fr)_auto_auto] @min-[36rem]/settings:gap-x-3",
           LIST_HOVER_TRANSITION,
         )}
       >
@@ -649,7 +579,11 @@ export function MachineRowContent({
           </>
         ) : null}
 
-        <div className="flex size-7 shrink-0 items-center justify-center">
+        <MachineStatusMark
+          host={host}
+          now={now}
+          platformLabel={os ? PLATFORM_LABELS[os] : null}
+        >
           <MachineIcon
             host={platform ? { ...host, platform } : host}
             machineProvider={machineProvider}
@@ -658,9 +592,9 @@ export function MachineRowContent({
               host.status !== "connected" && "text-subtle-foreground",
             )}
           />
-        </div>
+        </MachineStatusMark>
 
-        <div className="min-w-0 space-y-0.5">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
           <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5">
             <Link
               to={detailPath}
@@ -681,29 +615,23 @@ export function MachineRowContent({
               <SettingsBadge>away</SettingsBadge>
             ) : null}
             {showTeammateAccess ? <MachineSharingBadge host={host} /> : null}
-            <MachineStatusDot
-              tone={machineStatusTone(host)}
-              label={machineStatusSummary(host)}
-              className="ml-1"
-              decorative
-            />
-            <span className="text-xs text-subtle-foreground">
-              {machineStatusLabel({ host, now })}
-            </span>
-            {platformLabel !== null ? (
-              <>
-                <span
-                  aria-hidden="true"
-                  className="text-xs text-subtle-foreground"
-                >
-                  ·
-                </span>
-                <span className="text-xs text-subtle-foreground">
-                  {platformLabel}
-                </span>
-              </>
+            {showPhase ? (
+              <span className="text-xs text-warning-text wrap-anywhere">
+                {machineStatusLabel({ host, now })}
+              </span>
             ) : null}
           </div>
+          {primaryAction ? (
+            <Button
+              type="button"
+              size="xs"
+              variant="soft"
+              disabled={primaryAction.disabled}
+              onClick={primaryAction.onSelect}
+            >
+              {primaryAction.label}
+            </Button>
+          ) : null}
           <MachineSecondaryLine
             host={host}
             detailPath={detailPath}
@@ -716,41 +644,29 @@ export function MachineRowContent({
           />
         </div>
 
-        <div className="col-span-full flex min-w-0 flex-wrap items-center justify-between gap-1.5 @min-[40rem]/settings:col-span-1 @min-[40rem]/settings:col-start-3 @min-[40rem]/settings:justify-end">
-          <div
-            data-row-action
-            className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2"
-          >
-            {primaryAction ? (
-              <Button
-                type="button"
-                size="xs"
-                variant="soft"
-                disabled={primaryAction.disabled}
-                onClick={primaryAction.onSelect}
-              >
-                {primaryAction.label}
-              </Button>
-            ) : null}
-            {onToggleAvailability ? (
-              <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                <span>Available</span>
-                <MetaChip
-                  icon="Info"
-                  description="Turning this off stops current work and holds new turns until the machine is available again."
-                  className="bg-transparent"
-                />
+        <div
+          data-row-action
+          className="col-span-full row-start-2 flex min-w-0 flex-wrap items-center gap-2 empty:hidden @min-[40rem]/settings:col-span-1 @min-[40rem]/settings:col-start-3 @min-[40rem]/settings:row-start-1"
+        >
+          {onToggleAvailability ? (
+            <div className="flex-1 @min-[40rem]/settings:flex-none">
+              <MachineRowSwitch label="Available" help={availabilityHelp}>
                 <Switch
                   aria-label={`Available for work on ${host.name}`}
+                  aria-description={availabilityHelp}
                   checked={host.availability !== "away"}
                   disabled={availabilityPending}
                   onCheckedChange={(checked) =>
                     onToggleAvailability(checked ? "available" : "away")
                   }
                 />
-              </div>
-            ) : null}
-            <MachineAutomaticAccess host={host} />
+              </MachineRowSwitch>
+            </div>
+          ) : null}
+          <MachineAutomaticAccess host={host} />
+        </div>
+        <div className="col-end-[-1] row-start-1 flex items-center gap-1.5">
+          <div data-row-action className="flex items-center gap-1.5">
             {host.type === "persistent" ? (
               <MachinePermissionPicker
                 hostName={host.name}
@@ -770,7 +686,7 @@ export function MachineRowContent({
         </div>
         <div
           data-row-action
-          className="col-span-full min-w-0 cursor-default @min-[36rem]/settings:pl-8"
+          className="col-span-full min-w-0 cursor-default empty:hidden"
         >
           <MachineHealthRow host={host} />
         </div>

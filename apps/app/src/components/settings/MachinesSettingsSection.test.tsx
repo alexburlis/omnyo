@@ -294,6 +294,10 @@ function providerCliStatusResponse(): ProviderCliStatusResponse {
       needsUpdate: true,
     }),
     "claude-code": providerCliStatus("claude-code", "2.1.0"),
+    "acp-antigravity": providerCliStatus("acp-antigravity", "1.0.0", {
+      displayName: "Antigravity",
+      executableName: "agy",
+    }),
     "acp-cursor": providerCliStatus("acp-cursor", "1.4.6", {
       installed: false,
       executablePath: null,
@@ -357,6 +361,16 @@ describe("MachinesSettingsSection", () => {
         name: "Automatic access to MacBook Pro",
       }),
     ).toBeDefined();
+
+    for (const [label, name] of [
+      ["Available", "Available for work on MacBook Pro"],
+      ["Auto access", "Automatic access to MacBook Pro"],
+    ] as const) {
+      const control = within(primary).getByRole("switch", { name });
+      expect(control.closest("label")?.textContent).toBe(label);
+      expect(control.getAttribute("aria-description")).toBeTruthy();
+    }
+
     expect(within(monitor).getAllByText(primaryHost.name)).toHaveLength(1);
     fireEvent.click(
       within(primary).getByRole("button", {
@@ -552,7 +566,7 @@ describe("MachinesSettingsSection", () => {
     ).toBeNull();
   });
 
-  it("renders machine status, project, and permission metadata as visible text", async () => {
+  it("puts status on the OS icon and keeps the permission menu icon-only", async () => {
     vi.mocked(sdk.system.config).mockResolvedValue(systemConfig());
     vi.mocked(sdk.hosts.list).mockResolvedValue([primaryHost, offlineHost]);
     stubSidebarBootstrapFetch();
@@ -567,8 +581,13 @@ describe("MachinesSettingsSection", () => {
     const serverCard = document.querySelector("[data-server-card='true']");
     expect(serverCard).not.toBeNull();
     expect(within(serverCard as HTMLElement).getByText("Server")).toBeDefined();
-    expect(screen.getByText("Online")).toBeDefined();
-    expect(screen.getByText(/^Offline · last seen/u)).toBeDefined();
+    expect(screen.getByRole("img", { name: "macOS · Online" })).toBeDefined();
+    expect(
+      screen.getByRole("img", { name: /^Offline · last seen/u }),
+    ).toBeDefined();
+    expect(
+      screen.queryByText(/^(Online|Offline|Healthy|macOS|Full Access)$/u),
+    ).toBeNull();
     expect(await screen.findByText("2 projects")).toBeDefined();
     expect(screen.getByText("1 project")).toBeDefined();
     expect(
@@ -576,7 +595,14 @@ describe("MachinesSettingsSection", () => {
         name: /^Permission limit for .*: Full Access$/u,
       }),
     ).toHaveLength(2);
-    expect(screen.getByText("macOS")).toBeDefined();
+
+    const permission = screen.getByRole("button", {
+      name: "Permission limit for MacBook Pro: Full Access",
+    });
+
+    expect(permission.textContent).toBe("");
+    expect(permission.querySelector('[data-icon="ShieldOff"]')).not.toBeNull();
+    expect(permission.querySelector('[data-icon="ChevronDown"]')).toBeNull();
     expect(
       screen
         .getByRole("link", { name: "Open MacBook Pro" })
@@ -605,7 +631,10 @@ describe("MachinesSettingsSection", () => {
     expect(within(serverCard).queryByText("this machine")).toBeNull();
     expect(within(localRow).getByText("this machine")).toBeDefined();
     expect(within(localRow).queryByText("Server")).toBeNull();
-    expect(screen.getByText("Linux")).toBeDefined();
+    expect(
+      within(localRow).getByRole("img", { name: /^Linux · Offline/ }),
+    ).toBeDefined();
+    expect(screen.queryByText("Linux")).toBeNull();
   });
 
   it("does not infer client-local identity when no daemon is reachable", async () => {
@@ -1372,6 +1401,7 @@ describe("MachinesSettingsSection", () => {
     vi.mocked(sdk.providers.list).mockResolvedValue([
       makeProviderInfo({ id: "codex", displayName: "Codex" }),
       makeProviderInfo({ id: "claude-code", displayName: "Claude Code" }),
+      makeProviderInfo({ id: "acp-antigravity", displayName: "Antigravity" }),
     ]);
 
     vi.stubGlobal(
@@ -1455,6 +1485,25 @@ describe("MachinesSettingsSection", () => {
     });
 
     expect(updateLink.getAttribute("href")).toBe("/settings/updates");
+    expect(updateLink.textContent).toBe("");
+    expect(
+      screen.getByRole("img", { name: "Antigravity 1.0.0" }),
+    ).toBeDefined();
+    expect(screen.queryByText(/^(Claude Code|Antigravity|Codex)$/)).toBeNull();
+    await waitFor(() => {
+      for (const id of ["codex", "claude-code", "acp-antigravity"]) {
+        const logo = document.querySelector(
+          `[data-provider-icon="${id}"] [data-provider-logo]`,
+        );
+
+        expect(logo?.getAttribute("data-provider-logo")).toBe(
+          `/api/v1/system/providers/${id}/logo`,
+        );
+      }
+    });
+    expect(
+      document.querySelector('[data-provider-icon="acp-cursor"]'),
+    ).toBeNull();
     expect(screen.getByText("2 running")).toBeDefined();
     expect(screen.getByText("1 waiting")).toBeDefined();
     expect(screen.getByText("2 chats waiting for this machine")).toBeDefined();

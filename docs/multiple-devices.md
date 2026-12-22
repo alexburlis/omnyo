@@ -285,10 +285,14 @@ cross-thread messaging (`omnyo thread tell`) continues to work across hosts.
 ### Manage machines
 
 **Settings → Machines** groups the server and its linked machines. Each row
-shows the last reported operating system, connection status, workload and
-permission limit. A generic icon means the machine hasn't reported its OS.
-Open the resource charts to inspect the last 15 minutes. A dash means no
-reading. Stale charts show the last sample.
+shows the last reported OS, installed agents, workload and permission limit.
+A generic icon means the machine hasn't reported its OS. The dot on the OS
+icon is green when online, orange when something needs attention and red
+when offline or unreachable. Hover over the icon or focus it for details.
+
+Hover over an agent logo for its version or open the shield menu to change
+the permission limit. Open the resource charts to inspect the last 15 minutes.
+A dash means no reading. Stale charts show the last sample.
 
 Owners can enable **Auto access** on an individual destination in the list
 or under **Availability** on its detail page. It starts off. Turning it on

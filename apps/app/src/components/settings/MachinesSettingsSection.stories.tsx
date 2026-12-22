@@ -1,6 +1,11 @@
 import type { Host, MachineLifecycle } from "@omnyo/domain";
 import type { ProviderCliStatusResponse } from "@omnyo/host-daemon-contract";
-import { makeHost } from "@omnyo/test-helpers/domain-fixtures";
+import {
+  makeHost,
+  makeProviderInfo,
+} from "@omnyo/test-helpers/domain-fixtures";
+import codexLogoUrl from "../../../../../plugins/provider-codex/icons/codex.svg";
+import claudeCodeLogoUrl from "../../../../../plugins/provider-claude-code/icons/claude-code.svg";
 import { MachineRowContent } from "./MachinesSettingsSection";
 import { MachineAccessInlineContent } from "./MachineAccessSettings";
 import {
@@ -19,6 +24,19 @@ export default {
 const noop = () => {};
 
 const now = Date.parse("2026-09-09T12:00:00Z");
+
+const providerRoster = [
+  makeProviderInfo({
+    id: "codex",
+    displayName: "Codex",
+    logoUrl: codexLogoUrl,
+  }),
+  makeProviderInfo({
+    id: "claude-code",
+    displayName: "Claude Code",
+    logoUrl: claudeCodeLogoUrl,
+  }),
+];
 
 const SAMPLE_CLI_STATUS = {
   "claude-code": makeProviderCliStatus("claude-code", {
@@ -124,6 +142,7 @@ export function Rows() {
           machineProvider={MANUAL_MACHINE_PROVIDER}
           platform="darwin"
           projectCount={1}
+          providerRoster={providerRoster}
           providerStatus={NEEDS_UPDATE_CLI_STATUS}
           canMoveServerHere
           serverMoveEnabled
@@ -221,6 +240,7 @@ export function SingleMachine() {
         projectCount={19}
         runningThreadCount={3}
         waitingThreadCount={1}
+        providerRoster={providerRoster}
         providerStatus={SAMPLE_CLI_STATUS}
         now={now}
         onRename={noop}
@@ -267,6 +287,7 @@ export function Cluster() {
         projectCount={19}
         runningThreadCount={3}
         waitingThreadCount={1}
+        providerRoster={providerRoster}
         providerStatus={SAMPLE_CLI_STATUS}
         now={now}
         onRename={noop}
@@ -310,6 +331,7 @@ export function Cluster() {
               isThisMachine={false}
               platform="darwin"
               projectCount={1}
+              providerRoster={providerRoster}
               providerStatus={NEEDS_UPDATE_CLI_STATUS}
               now={now}
               onRename={noop}
@@ -381,6 +403,7 @@ export function NarrowWidth() {
         platform="darwin"
         projectCount={19}
         runningThreadCount={2}
+        providerRoster={providerRoster}
         providerStatus={SAMPLE_CLI_STATUS}
         now={now}
         onRename={noop}

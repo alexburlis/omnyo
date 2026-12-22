@@ -21,7 +21,9 @@ import {
   LIST_HOVER_TRANSITION,
 } from "@omnyo/shared-ui/motion";
 import { Notice } from "@omnyo/shared-ui/notice";
-import { StatusBadge, type StatusTone } from "@omnyo/shared-ui/status-row";
+import { MetaChip } from "@omnyo/shared-ui/meta-chip";
+import { MachineStatusDot } from "./MachineStatusDot";
+import { machineStatusLabel, machineStatusTone } from "./machine-status";
 import { useMachineHealth } from "@/hooks/queries/host-queries";
 import { useSecondTick } from "@/hooks/useSecondTick";
 import { formatRelativeTime } from "@/lib/relative-time";
@@ -29,16 +31,12 @@ import { MachineHealthCharts } from "./MachineHealthCharts";
 
 const NO_SAMPLES: readonly MachineSample[] = [];
 
-const statuses: Record<
-  MachineHealth["status"],
-  { label: string; tone: StatusTone }
-> = {
-  healthy: { label: "Healthy", tone: "success" },
-  busy: { label: "Busy", tone: "active" },
-  degraded: { label: "Degraded", tone: "warning" },
-  unreachable: { label: "Unreachable", tone: "error" },
-  unknown: { label: "Unknown", tone: "neutral" },
-};
+const issueLabels = {
+  busy: "Busy",
+  degraded: "Degraded",
+  unreachable: "Unreachable",
+  unknown: "Health unknown",
+} satisfies Record<Exclude<MachineHealth["status"], "healthy">, string>;
 
 function age(timestamp: number, now: number) {
   const seconds = Math.max(0, Math.floor((now - timestamp) / 1000));
@@ -54,34 +52,89 @@ const HealthContext = createContext<{
   now: number;
 } | null>(null);
 
-export function MachineHealthRow({ host }: { host: Host }) {
+function useReadings(host: Host) {
   const snapshot = useContext(HealthContext);
 
   if (!snapshot) return null;
 
+  const { byHost, now, unavailable } = snapshot;
+  const health = byHost.get(host.id);
+  const samples = health?.samples ?? NO_SAMPLES;
+  const lastSample = samples.at(-1)?.at;
+
+  const stale =
+    lastSample !== undefined && now - lastSample >= MACHINE_STALE_MS;
+
+  const status =
+    unavailable ||
+    (stale && (health?.status === "healthy" || health?.status === "busy"))
+      ? "unknown"
+      : health?.status;
+
+  const frozen =
+    unavailable ||
+    stale ||
+    status === "unreachable" ||
+    host.status !== "connected";
+
+  return { health, samples, lastSample, status, frozen, now, unavailable };
+}
+
+export function MachineStatusMark({
+  host,
+  now,
+  platformLabel,
+  children,
+}: {
+  host: Host;
+  now: number;
+  platformLabel: string | null;
+  children: ReactNode;
+}) {
+  const readings = useReadings(host);
+  const status = readings?.status;
+  const offline = host.status !== "connected" || status === "unreachable";
+  const issue = status && status !== "healthy" ? issueLabels[status] : null;
+  const tone = machineStatusTone(host);
+  const attention = issue !== null || tone !== "online";
+  const connection = machineStatusLabel({ host, now });
+
+  const description = [
+    platformLabel,
+    status === "unreachable" && tone === "online" ? null : connection,
+    issue,
+    status === readings?.health?.status && !readings?.unavailable
+      ? readings?.health?.reason
+      : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+
   return (
-    <HealthReadings
-      host={host}
-      health={snapshot.byHost.get(host.id)}
-      now={snapshot.now}
-      unavailable={snapshot.unavailable}
+    <MetaChip
+      description={description}
+      className="size-7 justify-center bg-transparent p-0 text-foreground"
+      label={
+        <span className="relative flex size-7 items-center justify-center">
+          {children}
+          <MachineStatusDot
+            tone={offline ? "failed" : attention ? "attention" : "online"}
+            className={cn(
+              "absolute -right-0.5 -bottom-0.5 size-2 ring-2 ring-card",
+              !offline && attention && "bg-warning",
+            )}
+          />
+        </span>
+      }
     />
   );
 }
 
-function HealthReadings({
-  host,
-  health,
-  now,
-  unavailable,
-}: {
-  host: Host;
-  health: MachineHealth | undefined;
-  now: number;
-  unavailable: boolean;
-}) {
-  const samples = health?.samples ?? NO_SAMPLES;
-  const lastSample = samples.at(-1)?.at;
+export function MachineHealthRow({ host }: { host: Host }) {
+  const readings = useReadings(host);
+
+  if (!readings) return null;
+  const { health, samples, lastSample, frozen, now, unavailable } = readings;
 
   const lastSeen = Math.max(
     health?.lastPingAt ?? 0,
@@ -89,22 +142,6 @@ function HealthReadings({
     lastSample ?? 0,
     host.lastSeenAt ?? 0,
   );
-
-  const stale =
-    lastSample !== undefined && now - lastSample >= MACHINE_STALE_MS;
-
-  const status = health?.status ?? "unknown";
-
-  const { label, tone } =
-    unavailable || (stale && (status === "healthy" || status === "busy"))
-      ? statuses.unknown
-      : statuses[status];
-
-  const frozen =
-    unavailable ||
-    stale ||
-    status === "unreachable" ||
-    host.status !== "connected";
 
   const events = [
     ["Last ping", health?.lastPingAt],
@@ -115,34 +152,29 @@ function HealthReadings({
   return (
     <Collapsible data-row-action className="min-w-0">
       <CollapsibleTrigger
-        aria-label={`Resource usage on ${host.name}, ${label}`}
+        aria-label={`Resource usage on ${host.name}`}
         className={cn(
-          "group/health grid w-full min-w-0 cursor-pointer grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 rounded-lg px-2 py-1.5 text-left hover:bg-state-hover @min-[36rem]/settings:grid-cols-[minmax(5rem,1fr)_minmax(0,4fr)_auto]",
+          "group/health grid w-full min-w-0 cursor-pointer grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 rounded-lg px-1.5 py-1.5 text-left hover:bg-state-hover",
           INSET_FOCUS_RING_CLASS,
           LIST_HOVER_TRANSITION,
         )}
       >
-        <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 @min-[36rem]/settings:flex-col @min-[36rem]/settings:items-start">
-          <StatusBadge tone={tone}>{label}</StatusBadge>
+        <span className="min-w-0 space-y-1">
           {frozen || lastSample === undefined ? (
-            <span className="basis-full text-2xs tabular-nums text-muted-foreground">
+            <span className="block text-2xs tabular-nums text-muted-foreground">
               {lastSample === undefined ? "No readings" : "Stale"}
               {lastSeen > 0 ? ` · Last seen ${age(lastSeen, now)}` : null}
             </span>
           ) : null}
-        </span>
-        {lastSample !== undefined ? (
-          <span className="col-span-full row-start-2 @min-[36rem]/settings:col-span-1 @min-[36rem]/settings:col-start-2 @min-[36rem]/settings:row-start-1">
+          {lastSample !== undefined ? (
             <MachineHealthCharts samples={samples} frozen={frozen} />
-          </span>
-        ) : (
-          <span className="hidden @min-[36rem]/settings:block" />
-        )}
+          ) : null}
+        </span>
         <Icon
           name="ChevronRight"
           aria-hidden
           className={cn(
-            "col-start-2 row-start-1 size-3.5 text-subtle-foreground group-data-[state=open]/health:rotate-90 @min-[36rem]/settings:col-start-3",
+            "size-3.5 text-subtle-foreground group-data-[state=open]/health:rotate-90",
             DISCLOSURE_CHEVRON_TRANSITION,
           )}
         />

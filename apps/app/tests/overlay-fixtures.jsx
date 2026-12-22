@@ -18,6 +18,7 @@ import { ProjectActionsBarView } from "../../../standalone-plugins/project-actio
 import "../../../standalone-plugins/project-actions/app.css";
 import { QueryProvider } from "../../../standalone-plugins/state-machines/src/ui/data/query";
 import { UpgradeInstanceDialog } from "../../../standalone-plugins/state-machines/src/ui/instance/UpgradeInstanceDialog";
+import { MachinePermissionPicker } from "../src/components/machines/MachineRowControls";
 import { OptionPicker } from "../src/components/pickers/OptionPicker";
 import {
   AutomationsStep,
@@ -269,6 +270,21 @@ export function ComposerStop() {
           className="size-7"
           onStop={() => {}}
           hint={<span className="block">Running pnpm test</span>}
+        />
+      </TooltipProvider>
+    </div>
+  );
+}
+
+export function MachinePermission() {
+  return (
+    <div style={strip}>
+      <TooltipProvider delayDuration={0}>
+        <MachinePermissionPicker
+          hostName="Build"
+          value="full"
+          disabled={false}
+          onChange={() => {}}
         />
       </TooltipProvider>
     </div>
