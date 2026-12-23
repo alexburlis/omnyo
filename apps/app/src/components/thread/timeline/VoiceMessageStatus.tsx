@@ -56,11 +56,6 @@ export function VoiceMessageStatusPill({
       )}
     >
       <VoiceEqualizerBars />
-      <Icon
-        name="Spinner"
-        className="hidden size-3.5 shrink-0 animate-spin motion-reduce:block"
-        aria-hidden="true"
-      />
       <span className="min-w-0 truncate tabular-nums">{label}</span>
       <Button
         type="button"
@@ -231,11 +226,6 @@ export function VoiceQueueStatusRow({
       )}
     >
       <VoiceEqualizerBars className="h-2.5" />
-      <Icon
-        name="Spinner"
-        className="hidden size-3 shrink-0 animate-spin motion-reduce:block"
-        aria-hidden="true"
-      />
       <span className="min-w-0 truncate tabular-nums">
         {prefixText ? `${prefixText} · ${label}` : label}
       </span>

@@ -12,7 +12,7 @@ export function VoiceEqualizerBars({ className }: { className?: string }) {
     <span
       aria-hidden="true"
       className={cn(
-        "inline-flex h-3 shrink-0 items-center gap-[2px] motion-reduce:hidden",
+        "inline-flex h-3 shrink-0 items-center gap-[2px]",
         className,
       )}
     >
@@ -125,11 +125,6 @@ export function VoiceDraftChips({
             className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-border bg-surface-recessed py-1 pl-2 pr-1 text-xs text-muted-foreground"
           >
             <VoiceEqualizerBars />
-            <Icon
-              name="Spinner"
-              className="hidden size-3.5 shrink-0 animate-spin motion-reduce:block"
-              aria-hidden="true"
-            />
             <span className="min-w-0 truncate tabular-nums">{label}</span>
             <Button
               type="button"
