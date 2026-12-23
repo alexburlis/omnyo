@@ -72,6 +72,12 @@
     box-shadow:
       inset 0 1px rgb(255 255 255 / 14%),
       var(--material-shadow-float);
+    backdrop-filter: blur(22px) var(--new-chat-lens,) saturate(165%);
+
+    /* Only Chromium composites an SVG lens into the backdrop. */
+    @supports (-webkit-app-region: drag) {
+      --new-chat-lens: url("#omnyo-new-chat-pane");
+    }
   }
 
   .dark .omnyo-new-chat-launcher {
@@ -87,16 +93,14 @@
     font-weight: 500;
   }
 
-  :root:not([data-slow-frames]) .omnyo-new-chat-backdrop {
+  /* Fade the filtered layer once. Input can change the slow-frame flag mid-fade. */
+  .omnyo-new-chat-backdrop {
     backdrop-filter: blur(3px);
-  }
+    --spotlight-enter-opacity: 0.25;
+    --spotlight-backdrop-duration: var(--motion-duration-fast);
 
-  :root:not([data-slow-frames]) .omnyo-new-chat-launcher {
-    backdrop-filter: blur(22px) var(--new-chat-lens,) saturate(165%);
-
-    /* Only Chromium composites an SVG lens into the backdrop. */
-    @supports (-webkit-app-region: drag) {
-      --new-chat-lens: url("#omnyo-new-chat-pane");
+    @media (prefers-reduced-motion: no-preference) {
+      --spotlight-backdrop-duration: calc(var(--motion-duration-base) * 2);
     }
   }
 }
