@@ -432,12 +432,7 @@ export function createWaitSourcesPlugin(
         const parsed = parseCapacityTarget(target);
 
         return parsed.ok
-          ? "Normal macOS memory pressure and more than " +
-              parsed.value.percent +
-              "% free on the volume containing " +
-              parsed.value.value +
-              " on " +
-              parsed.value.hostId
+          ? `RAM pressure to drop and free disk space to exceed ${parsed.value.percent}%`
           : target;
       },
       poll: {

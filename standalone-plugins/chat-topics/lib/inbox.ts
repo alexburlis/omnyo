@@ -798,7 +798,8 @@ export function waitingRowCopy(entry: InboxEntry, now: number): WaitingRowCopy {
   const row = entry.waiting;
   const lane = waitingLane(row);
   const category = WAITING_LANE_LABEL[lane];
-  const rawCondition = row === null ? fallbackWaitReason(entry) : waitingCondition(row);
+  const reason = row === null ? fallbackWaitReason(entry) : row.reason;
+  const rawCondition = row === null ? reason : waitingCondition(row);
   const condition = meaningfulWaitText(rawCondition, entry.title, category);
   const detail = row === null ? null : waitingDetail(row, now);
   const parts: string[] = [category];
@@ -814,15 +815,16 @@ export function waitingRowCopy(entry: InboxEntry, now: number): WaitingRowCopy {
     parts.push(trimmed);
   };
 
-  pushUnique(row === null ? fallbackWaitReason(entry) : row.reason);
+  pushUnique(reason);
 
   if (row !== null && row.behind !== null) pushUnique(`Behind ${row.behind}`);
   pushUnique(detail);
 
-  const peekDetail =
-    parts.length > 1
-      ? parts.join(" · ")
-      : entry.reason.text.trim() || "Waiting to resume automatically.";
+  if (lane === "event" && /^Waiting for /iu.test(reason ?? "")) parts.shift();
+
+  const peekDetail = parts.some((part) => part !== category)
+    ? parts.join(" · ")
+    : entry.reason.text.trim() || "Waiting to resume automatically.";
 
   if (condition !== null) {
     return { primary: condition, secondary: entry.title, peekDetail };

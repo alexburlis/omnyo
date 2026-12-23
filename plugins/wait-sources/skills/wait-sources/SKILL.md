@@ -35,7 +35,7 @@ model checks. Substitute the exact host, existing absolute workspace path
 and required integer free percentage (1 to 99). For example,
 
 ```sh
-omnyo wait --self --key mac-ready --for "Normal pressure and over 3% free" \
+omnyo wait --self --key mac-ready --for "Waiting for RAM pressure to drop and over 3% free disk space" \
   --event "mac-capacity:host_j3eq7xguuw:3:/Users" --by 2h \
   --resume "Recheck admission and the queue before submitting once"
 ```

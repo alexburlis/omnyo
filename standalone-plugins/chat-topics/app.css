@@ -2115,6 +2115,22 @@
   flex-wrap: wrap;
   align-items: stretch;
 }
+.ctf-wait-details {
+  display: inline-grid;
+  place-items: center;
+  align-self: center;
+  flex: none;
+  width: 24px;
+  height: 26px;
+  border-radius: 5px;
+  color: var(--muted-foreground);
+  cursor: pointer;
+}
+.ctf-wait-details:hover,
+.ctf-wait-details[aria-expanded="true"] {
+  background: var(--state-hover, var(--accent));
+  color: var(--foreground);
+}
 .ctf-wait-peek {
   display: flex;
   flex: 1 0 100%;
@@ -2130,6 +2146,8 @@
   color: var(--muted-foreground);
 }
 .ct-row[data-wait-peek-open] > .ctf-wait-peek {
+  flex: 1 1 100%;
+  min-width: 0;
   margin: 2px 8px 6px 10px;
 }
 .ctf-wait-peek-detail,
@@ -2179,6 +2197,10 @@
   background: color-mix(in oklab, var(--foreground) 86%, var(--background));
 }
 @media (pointer: coarse) {
+  .ctf-wait-details {
+    width: 32px;
+    height: 32px;
+  }
   .ctf-wait-peek-btn {
     min-height: 30px;
     padding: 4px 10px;
@@ -2259,6 +2281,7 @@
 .ctf-row-act:focus-visible,
 .ctf-pill:focus-visible,
 .ctf-shelf-toggle:focus-visible,
+.ctf-wait-details:focus-visible,
 .ctf-wait-peek-btn:focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: -2px;
