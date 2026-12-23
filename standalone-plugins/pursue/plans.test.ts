@@ -74,8 +74,6 @@ function fixture(t: TestContext) {
     providerAvailable: true,
     ownerStatus: makeThreadResponse().status,
     ownerBlocked: false,
-    producers: new Array<{ threadId: string; kind: string; label: string }>(),
-    verdicts: new Array<{ threadId: string; producerId: string; verdict: string }>(),
     onSpawn: async (_child: ReturnType<typeof makeThreadResponse>) => {},
   };
 
@@ -133,20 +131,7 @@ function fixture(t: TestContext) {
           source: "thread",
         }),
         spawn: async (input) => {
-          if (input.visibility === "hidden") {
-            const judge = makeThreadResponse({
-              id: "thr_judge",
-              projectId: "proj_test",
-              environmentId: state.environmentId,
-              originPluginId: "pursue",
-              status: "idle",
-            });
-
-            children.set(judge.id, judge);
-
-            return judge;
-          }
-
+          assert.notEqual(input.visibility, "hidden");
           state.spawnCount += 1;
 
           if (state.spawnError === "before") throw new Error("Transport outcome unknown");
@@ -183,10 +168,6 @@ function fixture(t: TestContext) {
         }),
         list: async () =>
           [...children.values()].filter((child) => child.parentThreadId === "thr_source"),
-        output: async () => ({ output: "MET" }),
-        send: async () => {
-          throw new Error("Unexpected continuation");
-        },
       },
       projects: {
         get: async ({ projectId }) => ({
@@ -247,42 +228,6 @@ function fixture(t: TestContext) {
           sizeBytes: Buffer.byteLength(state.content),
           sha256: createHash("sha256").update(state.content).digest("hex"),
         }),
-      },
-      experimental_inbox: {
-        startProducer: async ({ threadId, kind, label }) => {
-          state.producers.push({ threadId, kind, label });
-
-          return {
-            producer: {
-              id: `producer_${state.producers.length}`,
-              threadId,
-              kind,
-              label,
-              status: "active",
-              heldUntil: null,
-              endedReason: null,
-            },
-            receiptId: null,
-          };
-        },
-        settleProducer: async ({ threadId, producerId, verdict }) => {
-          state.verdicts.push({ threadId, producerId, verdict });
-          const started = state.producers[Number(producerId.slice("producer_".length)) - 1];
-          const ended = verdict !== "unmet";
-
-          return {
-            producer: {
-              id: producerId,
-              threadId,
-              kind: "goal",
-              label: started?.label ?? "",
-              status: ended ? "ended" : "active",
-              heldUntil: null,
-              endedReason: ended ? verdict : null,
-            },
-            receiptId: ended ? `receipt_${producerId}` : null,
-          };
-        },
       },
       providers: {
         models: async ({ providerId }) => ({
@@ -406,7 +351,7 @@ test("prepare asks the source chat to edit only the selected draft without start
   assert.match(prompt, /Validation and Acceptance/u);
   assert.match(prompt, /Do not execute/u);
   assert.equal(f.state.spawnCount, 0);
-  assert.equal(f.state.producers.length, 0);
+  assert.equal(inspection.sdk.callsTo("experimental_inbox.startProducer").length, 0);
   assert.deepEqual(await f.host.api.storage.kv.list("plan-run:"), []);
 });
 
@@ -970,22 +915,19 @@ test("early idle and repeated events never start a second chat or install a goal
   assert.equal(result.kind, "started");
   const child = f.children.get(result.threadId);
   assert.ok(child);
-  assert.equal(
-    (await f.host.api.storage.kv.get<Record<string, { objective: string }>>("goals"))?.[child.id],
-    undefined,
-  );
+  assert.equal(await f.host.api.storage.kv.get("goals"), undefined);
   await f.host.harness.behavior.emitThreadEvent("thread.created", { thread: child });
   await f.host.harness.behavior.emitThreadEvent("thread.idle", {
     thread: child,
     lastAssistantText: "Already complete.",
   });
-  assert.equal(
-    (await f.host.api.storage.kv.get<Record<string, { objective: string }>>("goals"))?.[child.id],
-    undefined,
-  );
-  assert.deepEqual(f.state.producers, []);
-  assert.deepEqual(f.state.verdicts, []);
-  assert.equal(f.host.harness.inspection.sdk.callsTo("threads.spawn").length, 1);
+  assert.equal(await f.host.api.storage.kv.get("goals"), undefined);
+  const { sdk } = f.host.harness.inspection;
+
+  assert.equal(sdk.callsTo("experimental_inbox.startProducer").length, 0);
+  assert.equal(sdk.callsTo("experimental_inbox.settleProducer").length, 0);
+  assert.equal(sdk.callsTo("threads.send").length, 0);
+  assert.equal(sdk.callsTo("threads.spawn").length, 1);
 });
 
 test("an unavailable saved default remains selectable without a substitute or automatic execution", async (t) => {

@@ -110,7 +110,6 @@ describe("scheduler, SQLite and native worker recovery", () => {
       );
       expect(prompt()).toContain("the enabled route authorizes this draft PR; do not ask again");
       expect(prompt()).toContain("Objective: Sentry run ");
-      expect(prompt()).not.toContain("omnyo pursue goal --max");
       expect(prompt()).not.toContain("omnyo pursue");
       expect(prompt()).toContain(
         "every authorized delivery and Sentry reconciliation step is verified",

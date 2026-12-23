@@ -58,8 +58,6 @@ export const rpcContract = defineRpcContract({
   },
 });
 
-const LOOP_CHANGED = "pursue-changed";
-
 const LOOPS_KEY = "loops";
 
 const MIN_INTERVAL_MS = 30_000;
@@ -256,7 +254,6 @@ export default async function plugin(api: PluginApi) {
     const loops = await readLoops();
     loops[loop.threadId] = loop;
     await api.storage.kv.set(LOOPS_KEY, loops);
-    api.realtime.publish(LOOP_CHANGED, { threadId: loop.threadId });
     await publishLoopWork(loop.threadId, true);
   }
 
@@ -266,7 +263,6 @@ export default async function plugin(api: PluginApi) {
     if (loops[threadId] === undefined) return false;
     delete loops[threadId];
     await api.storage.kv.set(LOOPS_KEY, loops);
-    api.realtime.publish(LOOP_CHANGED, { threadId });
 
     if (publish) await publishLoopWork(threadId, false);
 

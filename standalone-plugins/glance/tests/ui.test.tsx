@@ -2585,7 +2585,7 @@ describe("Glance user journeys", () => {
     expect(pill.querySelector("[data-glance-update-progress]")).toBeNull();
   });
 
-  it("shows a Pursue loop in the title-bar pill and lets the card edit and stop it", async () => {
+  it("shows a recurring check in the title-bar pill and lets the card edit and stop it", async () => {
     const { rpc } = fixtures();
 
     let loop: { prompt: string; nextAtMs: number | null } | null = {
@@ -2607,7 +2607,6 @@ describe("Glance user journeys", () => {
             loop = { ...loop, prompt: "Check the soak again" };
 
           return args.outputSchema.parse({
-            goal: null,
             loop:
               loop === null
                 ? null

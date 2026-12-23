@@ -122,7 +122,7 @@ const fixtureSdk = {
       input: PlanReference | ExecutePlan;
       outputSchema: z.ZodType<T>;
     }) => {
-      if (input.href.includes("plan-unavailable")) throw new Error("Pursue is unavailable.");
+      if (input.href.includes("plan-unavailable")) throw new Error("Plan preview is unavailable.");
 
       if (method === "pursue_plan_preview" && !fileExists(input.href)) {
         missingFilePreviews.push(input.href);

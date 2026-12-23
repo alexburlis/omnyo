@@ -469,7 +469,6 @@ export function createPlanService(api: PluginApi) {
 
   async function saveDefaults(value: PlanDefaults) {
     await api.storage.kv.set("plan-defaults", defaultsSchema.parse(value));
-    api.realtime.publish("pursue-plan-defaults-changed", null);
 
     return value;
   }
@@ -640,7 +639,7 @@ export function createPlanService(api: PluginApi) {
       if (record === null || !(await ownedBy(record, thread)))
         throw new Error("The execution thread does not match its saved plan.");
 
-      // A new checkout may still be provisioning at thread.created. The idle hook retries setup.
+      // A recovered checkout can still be provisioning. Check ownership again on idle.
       if (thread.environmentId === null) return;
 
       switch (record.lifecycle.kind) {

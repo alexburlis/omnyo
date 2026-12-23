@@ -4101,8 +4101,8 @@ reimplementing it, and `indicatorLabel` carries the matching accessible string.
 
 ## `app.slots.experimental_threadHeaderAction` (`@omnyo/plugin-sdk/app`)
 
-**Experimental.** Branch Tree, Canvas, Chat Groups, Glance, Project Actions
-and Pursue register controls here.
+**Experimental.** Branch Tree, Canvas, Chat Groups, Glance and Project Actions
+register controls here.
 
 **What it does.** Renders a plugin component in the thread's header controls.
 Each wide pane renders the controls in its in-card header row. Phone-width
@@ -5943,7 +5943,7 @@ message sent after the wait was armed. `wait({threadId, waitId})`
 `closedReason`; a check that ended without a rearm reads `resumed`.
 
 `startProducer({threadId, kind: "goal", label})` (`POST
-/threads/:id/producers`) records the chat's own producer, such as a pursue goal.
+/threads/:id/producers`) records the chat's own producer.
 Only a plugin may call it, and it returns the active producer for the same
 plugin and kind when one exists. The chat counts as Running under `label`. The
 owner inputs of the turn that started it move to the producer. While it is
@@ -5992,8 +5992,8 @@ cancel of a wait the owner created or accepted becomes a proposal.
 Core callers use the same path: the public `inbox` routes are the
 implementation, `omnyo inbox`, `omnyo inbox act|undo` and every `omnyo wait` command
 call these members, Chat Topics renders and acts through the same snapshot and
-act routes, and pursue registers its loops as check waits and its goals as
-producers. Stabilization requires `omnyo inbox --json` and
+act routes, and Plans and waits registers recurring checks as waits.
+Stabilization requires `omnyo inbox --json` and
 the UI to render the same snapshot in the same order, the ported invariant
 model to pass as a property test against the real projection, coverage of latch
 and displayed-receipt races, Undo restoring exactly the move's write set, owner,
