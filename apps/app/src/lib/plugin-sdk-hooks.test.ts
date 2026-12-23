@@ -201,16 +201,23 @@ describe("callPluginRpc", () => {
     },
   );
 
-  it.each(["recovered", "stalled"])(
-    "retries an opted-in unread lookup once before reporting a header timeout (%s)",
-    async (outcome) => {
+  it.each([
+    { phase: "headers", outcome: "recovered" },
+    { phase: "headers", outcome: "stalled" },
+    { phase: "body", outcome: "recovered" },
+    { phase: "body", outcome: "stalled" },
+  ])(
+    "retries an opted-in unread lookup once on a $phase timeout ($outcome)",
+    async ({ phase, outcome }) => {
       vi.useFakeTimers();
       const report = vi.fn();
       setPluginErrorReporter(report);
 
       try {
         const fetchImpl = vi.fn<FetchLike>(async (_url, init) => {
-          return stalledRead(init);
+          return phase === "headers"
+            ? stalledRead(init)
+            : { ok: true, status: 200, json: () => stalledRead(init) };
         });
 
         const result = callPluginRpc(
@@ -218,7 +225,11 @@ describe("callPluginRpc", () => {
           "canvas",
           "project.unseen",
           { projectId: "proj_test" },
-          { pageLoad: true, retryOnHeaderTimeout: true },
+          {
+            pageLoad: true,
+            retryOnHeaderTimeout: true,
+            retryOnBodyTimeout: true,
+          },
         ).catch((error: unknown) => error);
 
         const unread = { sectionIds: ["sec_b"] };
@@ -242,7 +253,8 @@ describe("callPluginRpc", () => {
           expect(fetchImpl).toHaveBeenCalledTimes(2);
           expect(await result).toMatchObject({
             code: "timeout",
-            stage: "transport",
+            stage: phase === "headers" ? "transport" : "response",
+            status: phase === "headers" ? null : 200,
           });
           expect(report).toHaveBeenCalledOnce();
         }
@@ -250,6 +262,44 @@ describe("callPluginRpc", () => {
         expect(vi.getTimerCount()).toBe(0);
       } finally {
         setPluginErrorReporter(undefined);
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it.each([
+    { status: 200, retryOnBodyTimeout: undefined },
+    { status: 403, retryOnBodyTimeout: true as const },
+  ])(
+    "does not retry a stalled HTTP $status body without a successful response and explicit opt-in",
+    async ({ status, retryOnBodyTimeout }) => {
+      vi.useFakeTimers();
+
+      try {
+        const fetchImpl = vi.fn<FetchLike>(async (_url, init) => ({
+          ok: status === 200,
+          status,
+          json: () => stalledRead(init),
+        }));
+
+        const read = callPluginRpc(
+          fetchImpl,
+          "canvas",
+          "project.unseen",
+          {},
+          {
+            pageLoad: true,
+            retryOnHeaderTimeout: true,
+            retryOnBodyTimeout,
+          },
+        );
+
+        await Promise.all([
+          expect(read).rejects.toMatchObject({ code: "timeout", status }),
+          vi.advanceTimersByTimeAsync(10_000),
+        ]);
+        expect(fetchImpl).toHaveBeenCalledOnce();
+      } finally {
         vi.useRealTimers();
       }
     },
