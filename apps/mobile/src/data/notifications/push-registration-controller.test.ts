@@ -135,6 +135,21 @@ describe("createPushRegistrationController", () => {
     await Promise.all(tokenEvents);
   });
 
+  it("ignores an initial device-token event emitted while cold-start sync is active", async () => {
+    const { controller, store, notifications, tokenGate, emitDeviceToken } =
+      setup();
+
+    store.setEnabled(profile.id, true);
+    const active = controller.sync(profile);
+    await vi.waitFor(() => {
+      expect(notifications.getExpoPushToken).toHaveBeenCalledTimes(1);
+    });
+    emitDeviceToken("initial-device-token");
+    tokenGate.resolve("expo-token");
+    await active;
+    expect(notifications.getExpoPushToken).toHaveBeenCalledTimes(1);
+  });
+
   it("fetches the Expo push token once per device token, not on every resume sync", async () => {
     const {
       controller,

@@ -997,6 +997,7 @@ async function runServerWithDataDirLock(
       await commandMetadata.dispose();
       serverMove.dispose();
       appUpdate.dispose();
+      pendingInteractions.dispose();
       eventLoopStallMonitor.stop();
       await performanceDiagnostics.stop();
       stopDaemonLivenessChecks();

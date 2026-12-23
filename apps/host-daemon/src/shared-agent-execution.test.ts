@@ -532,7 +532,7 @@ describe.runIf(process.platform === "darwin")("shared daemon execution", () => {
 });
 
 describe("SharedAgentExecution lifecycle state machine", () => {
-  it("keeps revoking locked across overlapping revokeAll calls and hides closing runs from forThread", async () => {
+  it("keeps revoking locked across overlapping revokeAll calls, preserves Seatbelt verification, and keeps closing runs visible to forThread", async () => {
     const manager = {
       getRuntimeUpdateActivityCount: () => 0,
       shutdownAll: async () => {},
@@ -589,13 +589,34 @@ describe("SharedAgentExecution lifecycle state machine", () => {
     const run2 = makeRun("r2", "t2", secondClose);
     internal.runs.set("r1", run1);
     const revoke1 = controller.revokeAll();
-    expect(controller.forThread("t1")).toBeUndefined();
+    expect(controller.isolationReport).toEqual({
+      backend: "darwin-seatbelt",
+      version: 1,
+      verified: true,
+    });
+    expect(controller.hasProtectedWorkspaces).toBe(true);
+    expect(controller.activeManagers()).toEqual([]);
+    expect(controller.forThread("t1")).toBe(run1);
+    expect(() =>
+      controller.require(run1.context, "t1", run1.workspacePath),
+    ).toThrow("not bound");
+    expect(() =>
+      controller.prepare(
+        {
+          ...run1.context,
+          runId: "r3",
+          threadId: "t3",
+        },
+        "/tmp/src",
+      ),
+    ).toThrow();
 
     internal.runs.set("r2", run2);
     const revoke2 = controller.revokeAll();
     releaseFirst();
     await revoke1;
 
+    expect(controller.forThread("t2")).toBe(run2);
     expect(() =>
       controller.require(run2.context, "t2", run2.workspacePath),
     ).toThrow("not bound");

@@ -36,6 +36,7 @@ interface ConnectionFixtureArgs extends CreateServerClientFixtureArgs {
   serverHeaders?: Record<string, string>;
   protocolSelfUpdater?: ProtocolSelfUpdater;
   onSelfUpdateInstalled?: () => void | Promise<void>;
+  onSessionOpened?: ServerConnectionOptions["onSessionOpened"];
   onMachineShutdown?: () => void | Promise<void>;
   onCatalogRetain?: ServerConnectionOptions["onCatalogRetain"];
   onDiagnosticsPolicy?: ServerConnectionOptions["onDiagnosticsPolicy"];
@@ -215,6 +216,7 @@ function createConnectionFixture(args: ConnectionFixtureArgs = {}) {
     serverUrl: "http://127.0.0.1:3334",
     protocolSelfUpdater: args.protocolSelfUpdater,
     onSelfUpdateInstalled: args.onSelfUpdateInstalled,
+    onSessionOpened: args.onSessionOpened,
     onMachineShutdown: args.onMachineShutdown,
     onCatalogRetain: args.onCatalogRetain,
     onDiagnosticsPolicy: args.onDiagnosticsPolicy,
@@ -1527,5 +1529,57 @@ describe("ServerConnection", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("rejects start() if shutdown() runs while onSessionOpened is pending", async () => {
+    let releaseOpened!: () => void;
+    let enteredOpened!: () => void;
+    const openedEntered = new Promise<void>((r) => (enteredOpened = r));
+    const openedGate = new Promise<void>((r) => (releaseOpened = r));
+
+    const { connection } = createConnectionFixture({
+      onSessionOpened: async () => {
+        enteredOpened();
+        await openedGate;
+      },
+    });
+
+    const startPromise = connection.start();
+    await openedEntered;
+    await connection.shutdown();
+    await expect(startPromise).rejects.toThrow("Connection shut down");
+    releaseOpened();
+  });
+
+  it("resolves start() after reconnecting during a pending onSessionOpened", async () => {
+    let openCalls = 0;
+    let releaseFirst!: () => void;
+    let firstEntered!: () => void;
+    const firstOpenedEntered = new Promise<void>((r) => (firstEntered = r));
+    const firstOpenedGate = new Promise<void>((r) => (releaseFirst = r));
+
+    const { connection, webSocket } = createConnectionFixture({
+      sessionIds: ["session-1", "session-2"],
+      onSessionOpened: async () => {
+        openCalls += 1;
+
+        if (openCalls === 1) {
+          firstEntered();
+          await firstOpenedGate;
+        }
+      },
+    });
+
+    const startPromise = connection.start();
+    await firstOpenedEntered;
+
+    webSocket.sockets[0]!.reconnect();
+    releaseFirst();
+
+    await expect(startPromise).resolves.toMatchObject({
+      sessionId: "session-2",
+    });
+    expect(openCalls).toBe(2);
+    await connection.shutdown();
   });
 });

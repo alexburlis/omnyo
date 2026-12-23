@@ -410,8 +410,8 @@ describe("automatic coordinator repair", () => {
     expect(check.terminate).not.toHaveBeenCalled();
   });
 
-  it("releases all holds when stopped while awaiting supervisor exit and clears uncertain on current", async () => {
-    const { deps, repair, check } = await setup();
+  it("keeps holds frozen when stopped while awaiting supervisor exit and clears uncertain on current", async () => {
+    const { deps, repair, check, admission } = await setup();
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
 
     try {
@@ -422,9 +422,15 @@ describe("automatic coordinator repair", () => {
       expect(isServerRestartDraining(deps.db)).toBe(true);
 
       await repair.stop();
-      expect(maintenanceAdmissionReserved(deps.db)).toBe(false);
-      expect(isMaintenanceFrozen(deps.db)).toBe(false);
-      expect(isServerRestartDraining(deps.db)).toBe(false);
+      expect(maintenanceAdmissionReserved(deps.db)).toBe(true);
+      expect(isMaintenanceFrozen(deps.db)).toBe(true);
+      expect(isServerRestartDraining(deps.db)).toBe(true);
+      expect(admission).not.toHaveBeenCalledWith(
+        expect.objectContaining({ type: "runtime_update.release" }),
+      );
+
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(maintenanceAdmissionReserved(deps.db)).toBe(true);
     } finally {
       vi.useRealTimers();
     }

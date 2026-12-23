@@ -551,4 +551,52 @@ describe("useEnvironmentDiffPatches cache retention", () => {
       vi.useRealTimers();
     }
   });
+
+  it("aborts superseded in-flight requests and prevents stale same-generation cache clobber", async () => {
+    const { wrapper, queryClient } = createQueryClientTestHarness();
+    const first = createDeferredPromise<EnvironmentDiffPatchResponse>();
+    const second = createDeferredPromise<EnvironmentDiffPatchResponse>();
+    const signals: (AbortSignal | undefined)[] = [];
+
+    vi.mocked(sdk.environments.diffPatch).mockImplementation(async (args) => {
+      signals.push(args.signal);
+
+      return signals.length === 1 ? first.promise : second.promise;
+    });
+
+    const { result, unmount } = renderHook(
+      () => useEnvironmentDiffPatches(ENVIRONMENT_ID, { target: TARGET }),
+      { wrapper },
+    );
+
+    act(() => result.current.loadPath(PATH));
+    act(() => result.current.retry(PATH));
+    expect(signals).toHaveLength(2);
+    expect(signals[0]?.aborted).toBe(true);
+
+    const freshPatch: DiffPatchEntry = {
+      path: PATH,
+      patch: "new",
+      truncated: false,
+    };
+
+    const stalePatch: DiffPatchEntry = {
+      path: PATH,
+      patch: "old",
+      truncated: false,
+    };
+
+    await act(async () => {
+      second.resolve(availableResponse(freshPatch));
+      await second.promise;
+    });
+    expect(queryClient.getQueryData(patchKey())).toEqual(freshPatch);
+
+    await act(async () => {
+      first.resolve(availableResponse(stalePatch));
+      await first.promise;
+    });
+    expect(queryClient.getQueryData(patchKey())).toEqual(freshPatch);
+    unmount();
+  });
 });

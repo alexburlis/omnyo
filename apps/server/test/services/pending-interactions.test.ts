@@ -2222,7 +2222,7 @@ it("rejects a late answer when an abort callback settled the waiter but failed t
   });
 });
 
-it("disarms timeout and abort listener as soon as a plugin interaction enters submitting", async () => {
+it("disarms timeout while submitting and cancels on caller abort during describeSubmission", async () => {
   vi.useFakeTimers();
 
   try {
@@ -2248,7 +2248,7 @@ it("disarms timeout and abort listener as soon as a plugin interaction enters su
           describeSubmission: async () => {
             await new Promise<void>((r) => (releaseDescribe = r));
 
-            return { summary: "Saved" };
+            return { detail: "Saved" };
           },
           timeoutMs: 1_000,
           signal: controller.signal,
@@ -2269,7 +2269,6 @@ it("disarms timeout and abort listener as soon as a plugin interaction enters su
         });
 
       await vi.advanceTimersByTimeAsync(2_000);
-      controller.abort();
       releaseDescribe();
 
       const resolved = await respond;
@@ -2278,8 +2277,117 @@ it("disarms timeout and abort listener as soon as a plugin interaction enters su
         outcome: "submitted",
         value: "ok",
       });
+
+      const abortController = new AbortController();
+      let releaseAbortDescribe!: () => void;
+
+      const abortPending =
+        harness.deps.pendingInteractions.requestPluginInteraction({
+          pluginId: "test-plugin",
+          threadId: thread.id,
+          rendererId: "form",
+          title: "Form 2",
+          payload: {},
+          presentation: {
+            label: {
+              pending: "Waiting for Form 2",
+              completed: "Submitted Form 2",
+            },
+            icon: { glyph: "Toolbox" },
+          },
+          describeSubmission: async () => {
+            await new Promise<void>((r) => (releaseAbortDescribe = r));
+
+            return { detail: "Saved 2" };
+          },
+          timeoutMs: 10_000,
+          signal: abortController.signal,
+          owner: { pluginId: "test-plugin" },
+        });
+
+      const [second] =
+        harness.deps.pendingInteractions.listPendingThreadInteractions(
+          thread.id,
+        );
+
+      const abortRespond =
+        harness.deps.pendingInteractions.respondToPluginInteraction({
+          threadId: thread.id,
+          interactionId: second!.id,
+          value: "late",
+        });
+
+      abortController.abort();
+      releaseAbortDescribe();
+      await expect(abortPending).resolves.toEqual({
+        outcome: "cancelled",
+        reason: "request-aborted",
+      });
+      await expect(abortRespond).rejects.toMatchObject({ status: 409 });
     });
   } finally {
     vi.useRealTimers();
   }
+});
+
+it("does not let a stale host_unavailable overwrite a newer redelivering execution", async () => {
+  await withTestHarness(async (harness) => {
+    const { thread, interaction } = seedAndRegister(
+      harness.deps,
+      "stale-host-unavail",
+      createCommandApprovalPayload({
+        itemId: "item-stale-1",
+        reason: "Needs approval",
+        command: "git status",
+        cwd: "/tmp/project",
+      }),
+      { turnId: "turn-stale-1" },
+    );
+
+    const internal = harness.deps.pendingInteractions as unknown as {
+      answerDeliveryStates: Map<
+        string,
+        | { kind: "awaiting-daemon" }
+        | { kind: "redelivering"; executionId: string }
+      >;
+    };
+
+    internal.answerDeliveryStates.set(interaction.id, {
+      kind: "redelivering",
+      executionId: "rpc_new",
+    });
+
+    const command = {
+      type: "interactive.resolve" as const,
+      environmentId: thread.environmentId!,
+      threadId: thread.id,
+      interactionId: interaction.id,
+      providerId: "codex" as const,
+      providerThreadId: "provider-thread-1",
+      providerRequestId: "req-1",
+      resolution: createAllowOnceResolution(),
+    };
+
+    harness.db.transaction((tx) => {
+      harness.deps.pendingInteractions.settleInteractiveResolveCommandResultInTransaction(
+        {
+          deps: { ...harness.deps, db: tx, hub: harness.deps.hub },
+          command,
+          report: {
+            type: "interactive.resolve",
+            completedAt: Date.now(),
+            executionId: "rpc_old",
+            ok: false,
+            errorCode: "host_unavailable",
+            errorMessage: "old failure",
+          },
+        },
+      );
+    });
+
+    expect(internal.answerDeliveryStates.get(interaction.id)).toEqual({
+      kind: "redelivering",
+      executionId: "rpc_new",
+    });
+  });
 });

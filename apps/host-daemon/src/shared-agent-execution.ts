@@ -147,7 +147,10 @@ export class SharedAgentExecution {
   }
 
   private get isVerified(): boolean {
-    return this.hostState.kind === "verified";
+    return (
+      this.hostState.kind === "verified" ||
+      (this.hostState.kind === "revoking" && this.hostState.restoreVerified)
+    );
   }
 
   get isolationReport(): HostDaemonIsolationReport | undefined {
@@ -774,8 +777,7 @@ export class SharedAgentExecution {
 
   forThread(threadId: string): SharedRun | undefined {
     return [...this.runs.values()].find(
-      (run) =>
-        run.context.threadId === threadId && run.lifecycle.kind === "active",
+      (run) => run.context.threadId === threadId,
     );
   }
 

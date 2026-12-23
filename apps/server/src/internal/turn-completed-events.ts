@@ -160,8 +160,10 @@ export function applyTurnCompletedEvent(
     afterCommit(() => {
       const current = turnCoordinationByThreadId.get(payload.threadId);
 
-      if (current !== undefined && current.generation === generation) {
-        current.deferred = { ...completion, afterIdle };
+      if (current !== undefined) {
+        if (current.generation === generation) {
+          current.deferred = { ...completion, afterIdle };
+        }
 
         return;
       }

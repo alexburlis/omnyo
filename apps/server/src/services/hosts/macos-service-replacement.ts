@@ -546,7 +546,7 @@ export function createMacosServiceRepair(
 
       if (phase.kind === "awaiting-exit") {
         clearTimeout(phase.timer);
-        await startReleasing(phase.releaseHolds, "stopped");
+        phase = { kind: "stopped" };
 
         return;
       }

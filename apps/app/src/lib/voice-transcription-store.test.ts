@@ -20,6 +20,7 @@ import {
   registerOptimisticVoiceEntry,
   resetVoiceTranscriptionStoreForTest,
   retryVoiceTranscriptionJob,
+  subscribeVoiceTranscriptionJob,
   unregisterOptimisticVoiceEntry,
   useDraftVoiceTranscriptions,
   useFailedVoiceSends,
@@ -508,5 +509,31 @@ describe("voice-transcription-store", () => {
       cancelVoiceTranscriptionJob(other.id);
     });
     expect(unrelatedRenders).toBe(baseline);
+  });
+
+  it("does not pop a failure toast if a subscriber synchronously cancels", () => {
+    const toastErrorSpy = vi.mocked(appToast.error);
+    toastErrorSpy.mockClear();
+
+    const job = createVoiceTranscriptionJob({
+      targetKey: "draft:hidden-sync-cancel",
+      mode: "draft",
+      durationMs: 1_000,
+      onTranscribe: async () => "ok",
+    });
+
+    const unsub = subscribeVoiceTranscriptionJob(job.id, () => {
+      if (getVoiceTranscriptionJob(job.id)?.phase.kind === "failed") {
+        cancelVoiceTranscriptionJob(job.id);
+      }
+    });
+
+    try {
+      failVoiceJobCapture(job.id, "Temporary failure");
+      expect(getVoiceTranscriptionJob(job.id)?.phase.kind).toBe("cancelled");
+      expect(toastErrorSpy).not.toHaveBeenCalled();
+    } finally {
+      unsub();
+    }
   });
 });

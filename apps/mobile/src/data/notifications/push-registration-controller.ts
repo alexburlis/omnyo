@@ -334,7 +334,16 @@ export function createPushRegistrationController(
     },
     async handleTokenRolled(profiles, deviceToken) {
       if (deviceToken === lastDeviceToken) return;
+      const isInitialObservation = lastDeviceToken === null;
       lastDeviceToken = deviceToken;
+
+      if (
+        isInitialObservation &&
+        [...slots.values()].some((slot) => slot.kind !== "idle")
+      ) {
+        return;
+      }
+
       tokenEpoch += 1;
       expoPushToken = null;
 

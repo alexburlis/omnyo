@@ -535,6 +535,7 @@ function publish(
       const previous = entry.snapshot;
       const next = deriveSnapshot(entry);
       entry.snapshot = next;
+      snapshots = [...entries.values()].map((item) => item.snapshot);
 
       if (!notifyAll && listViewChanged(previous, next)) {
         notifyAll = true;
@@ -544,9 +545,7 @@ function publish(
     for (const entry of entries.values()) {
       entry.snapshot = deriveSnapshot(entry);
     }
-  }
 
-  if (notifyAll) {
     snapshots = [...entries.values()].map((entry) => entry.snapshot);
   }
 
@@ -871,6 +870,10 @@ export function createPendingChat({
           return { id: thread.id };
         },
         (error: unknown) => {
+          if (entry.lifecycle.kind === "cancelled") {
+            throw new VoiceTranscriptionCancelledError();
+          }
+
           if (
             entry.lifecycle.kind !== "creating" ||
             entry.lifecycle.attemptId !== attemptId

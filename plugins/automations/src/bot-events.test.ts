@@ -602,4 +602,31 @@ describe("Automations and the durable State Machines subscription", () => {
       unbind();
     }
   });
+
+  it("stays active across repeated sweeps while lookup returns active, then completes", async () => {
+    const f = eventFixture();
+    f.enable("investigate");
+
+    let lookupCalls = 0;
+    f.owners.start = async () => ({ kind: "active" });
+    f.owners.lookup = async () => {
+      lookupCalls += 1;
+
+      return lookupCalls <= 2
+        ? { kind: "active" }
+        : { kind: "report", reportId: "done-1" };
+    };
+
+    f.host.advance(1);
+    await f.events.sweep();
+    await f.events.sweep();
+    await f.events.sweep();
+    expect(f.rows()).toMatchObject([
+      { phase: "active", detail: "Private worker running." },
+    ]);
+    expect(f.view().status).toBe("Private worker running.");
+
+    await f.events.sweep();
+    expect(f.rows()).toMatchObject([{ phase: "done" }]);
+  });
 });

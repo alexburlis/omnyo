@@ -165,7 +165,16 @@ export function useEnvironmentDiffPatches(
 
   const targetIdentityRef = useRef(targetIdentity);
   const stateRef = useRef<Map<string, DiffPatchEntryState>>(new Map());
+  const activeControllersRef = useRef<Set<AbortController>>(new Set());
   const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const abortAllActiveControllers = useCallback(() => {
+    for (const controller of activeControllersRef.current) {
+      controller.abort();
+    }
+
+    activeControllersRef.current.clear();
+  }, []);
 
   const commitStateUpdate = useCallback(
     (mutate: (states: Map<string, DiffPatchEntryState>) => boolean) => {
@@ -185,20 +194,25 @@ export function useEnvironmentDiffPatches(
       debounceTimerRef.current = null;
     }
 
-    if (stateRef.current.size > 0) {
-      abortPatchStates(stateRef.current);
-      setStateSnapshot(new Map());
-    }
-  }, [targetIdentity]);
+    abortAllActiveControllers();
+    abortPatchStates(stateRef.current);
+    setStateSnapshot((prev) => (prev.size === 0 ? prev : new Map()));
+  }, [targetIdentity, abortAllActiveControllers]);
 
   useEffect(() => {
     const states = stateRef.current;
+    const controllers = activeControllersRef.current;
 
     return () => {
       if (debounceTimerRef.current !== null) {
         clearTimeout(debounceTimerRef.current);
       }
 
+      for (const controller of controllers) {
+        controller.abort();
+      }
+
+      controllers.clear();
       abortPatchStates(states);
     };
   }, []);
@@ -256,6 +270,16 @@ export function useEnvironmentDiffPatches(
           const returnedPaths = new Set<string>();
 
           for (const entry of response.patches) {
+            const live = stateRef.current.get(entry.path);
+
+            if (
+              live?.kind !== "loading" ||
+              live.generation !== freshnessGeneration ||
+              live.controller !== controller
+            ) {
+              continue;
+            }
+
             writeDiffPatchEntry({
               queryClient,
               identity,
@@ -318,6 +342,8 @@ export function useEnvironmentDiffPatches(
             error: message,
           }),
         );
+      } finally {
+        activeControllersRef.current.delete(controller);
       }
     },
     [environmentId, target, identity, queryClient, commitStateUpdate],
@@ -380,6 +406,7 @@ export function useEnvironmentDiffPatches(
     });
 
     for (const { page, controller } of pages) {
+      activeControllersRef.current.add(controller);
       void fetchPage(
         page,
         targetIdentity,
@@ -421,8 +448,24 @@ export function useEnvironmentDiffPatches(
       const generationTarget = targetIdentityRef.current;
       const loadingGeneration = getDiffPatchFreshnessGeneration(environmentId);
       const controller = new AbortController();
+      const superseded: AbortController[] = [];
 
       commitStateUpdate((states) => {
+        const previous = states.get(path);
+
+        if (previous?.kind === "loading") {
+          const shared = [...states.entries()].some(
+            ([otherPath, entry]) =>
+              otherPath !== path &&
+              entry.kind === "loading" &&
+              entry.controller === previous.controller,
+          );
+
+          if (!shared) {
+            superseded.push(previous.controller);
+          }
+        }
+
         states.set(path, {
           kind: "loading",
           generation: loadingGeneration,
@@ -431,6 +474,13 @@ export function useEnvironmentDiffPatches(
 
         return true;
       });
+
+      for (const prev of superseded) {
+        prev.abort();
+        activeControllersRef.current.delete(prev);
+      }
+
+      activeControllersRef.current.add(controller);
       void fetchPage([path], generationTarget, loadingGeneration, controller);
     },
     [environmentId, fetchPage, commitStateUpdate],

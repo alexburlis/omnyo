@@ -95,7 +95,7 @@ const RECEIPT_TRANSITIONS: Record<
   accepting: ["ready", "expired", "held", "closed"],
   ready: ["issuing", "expired", "held", "done", "closed"],
   issuing: ["active", "done", "held", "failed"],
-  active: ["done", "held", "failed"],
+  active: ["active", "done", "held", "failed"],
   done: [],
   held: [],
   expired: [],

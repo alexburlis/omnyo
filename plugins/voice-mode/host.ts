@@ -29,6 +29,18 @@ type HostVoiceSessionState =
 
 let sessionState: HostVoiceSessionState = { kind: "idle" };
 
+const CANCELLED_CALL_TTL_MS = 60_000;
+
+const cancelledCallIds = new Map<string, number>();
+
+function pruneCancelledCallIds(now = Date.now()): void {
+  for (const [callId, expiresAt] of cancelledCallIds) {
+    if (expiresAt <= now) {
+      cancelledCallIds.delete(callId);
+    }
+  }
+}
+
 function end(session: ActiveSession): Promise<void> {
   if (sessionState.kind === "closing" && sessionState.id === session.id) {
     return sessionState.promise;
@@ -83,6 +95,12 @@ async function start(
   offer: string,
   context: ExperimentalHostRpcContext,
 ) {
+  pruneCancelledCallIds();
+
+  if (cancelledCallIds.delete(id)) {
+    throw new Error("Voice Mode call was cancelled.");
+  }
+
   if (sessionState.kind !== "idle") {
     throw new Error("Another Voice Mode call is in progress.");
   }
@@ -230,12 +248,24 @@ export default experimental_defineHostEntry({
       return true;
     },
     stop: async ({ id }) => {
+      pruneCancelledCallIds();
+
       if (
         (sessionState.kind === "starting" || sessionState.kind === "live") &&
         sessionState.session.id === id
       ) {
         await end(sessionState.session);
+
+        return null;
       }
+
+      if (sessionState.kind === "closing" && sessionState.id === id) {
+        await sessionState.promise;
+
+        return null;
+      }
+
+      cancelledCallIds.set(id, Date.now() + CANCELLED_CALL_TTL_MS);
 
       return null;
     },

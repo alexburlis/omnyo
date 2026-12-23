@@ -158,6 +158,7 @@ type ServerConnectionLifecycle =
       privateUpdateInterval: ReturnType<typeof setInterval> | null;
       privateUpdateCheck: Promise<void> | null;
       invalidationInProgress: boolean;
+      pendingStart: PendingStartSettle | null;
     }
   | {
       kind: "reconnecting";
@@ -167,6 +168,7 @@ type ServerConnectionLifecycle =
       protocolMismatchObserved: boolean;
       privateUpdateInterval: ReturnType<typeof setInterval> | null;
       privateUpdateCheck: Promise<void> | null;
+      pendingStart: PendingStartSettle | null;
     };
 
 export class ServerConnection {
@@ -248,10 +250,21 @@ export class ServerConnection {
     this.clearSession(previous.kind === "open" ? previous.session : null);
     this.pendingRecoverableMessages.clear();
 
-    if (previous.kind === "connecting" && previous.settle !== null) {
-      const { reject } = previous.settle;
+    const pendingStart =
+      previous.kind === "connecting"
+        ? previous.settle
+        : previous.kind === "stopped"
+          ? null
+          : previous.pendingStart;
+
+    if (previous.kind === "connecting") {
       previous.settle = null;
-      reject(new Error("Connection shut down"));
+    } else if (previous.kind !== "stopped") {
+      previous.pendingStart = null;
+    }
+
+    if (pendingStart !== null) {
+      pendingStart.reject(new Error("Connection shut down"));
     }
   }
 
@@ -656,12 +669,29 @@ export class ServerConnection {
     let isCurrent = () => false;
 
     const failStartup = (error: unknown) => {
-      if (!isCurrent() || this.lifecycle.kind !== "connecting") {
+      if (!isCurrent()) {
         return;
       }
 
-      const settle = this.lifecycle.settle;
-      this.lifecycle.settle = null;
+      const settle =
+        this.lifecycle.kind === "connecting"
+          ? this.lifecycle.settle
+          : this.lifecycle.kind === "reconnecting"
+            ? this.lifecycle.pendingStart
+            : null;
+
+      if (this.lifecycle.kind === "connecting") {
+        this.lifecycle.settle = null;
+      } else if (this.lifecycle.kind === "reconnecting") {
+        this.lifecycle.pendingStart = null;
+      } else {
+        return;
+      }
+
+      if (settle === null && this.lifecycle.kind !== "connecting") {
+        return;
+      }
+
       void this.shutdown();
       settle?.reject(normalizeCaughtError(error));
     };
@@ -773,7 +803,11 @@ export class ServerConnection {
         }
 
         if (this.lifecycle.fatalConnectError) {
-          if (this.lifecycle.kind === "connecting") {
+          if (
+            this.lifecycle.kind === "connecting" ||
+            (this.lifecycle.kind === "reconnecting" &&
+              this.lifecycle.pendingStart !== null)
+          ) {
             failStartup(this.lifecycle.fatalConnectError);
           }
 
@@ -817,11 +851,18 @@ export class ServerConnection {
 
         const previous = this.lifecycle;
 
-        const settle = previous.kind === "connecting" ? previous.settle : null;
+        const pendingStart =
+          previous.kind === "connecting"
+            ? previous.settle
+            : previous.kind === "reconnecting"
+              ? previous.pendingStart
+              : null;
 
         if (previous.kind === "connecting") {
           clearTimeout(previous.startupTimer);
           previous.settle = null;
+        } else if (previous.kind === "reconnecting") {
+          previous.pendingStart = null;
         }
 
         this.pendingSession = null;
@@ -834,6 +875,7 @@ export class ServerConnection {
           privateUpdateInterval: previous.privateUpdateInterval,
           privateUpdateCheck: previous.privateUpdateCheck,
           invalidationInProgress: false,
+          pendingStart,
         };
 
         const handleOpen = async () => {
@@ -847,11 +889,26 @@ export class ServerConnection {
 
           if (!isCurrent() || generation !== this.connectionGeneration) return;
           this.flushPendingRecoverableMessages();
+
+          const settle =
+            this.lifecycle.kind === "open" ? this.lifecycle.pendingStart : null;
+
+          if (this.lifecycle.kind === "open") {
+            this.lifecycle.pendingStart = null;
+          }
+
           settle?.resolve(session);
         };
 
         void handleOpen().catch((error) => {
           if (!isCurrent() || generation !== this.connectionGeneration) return;
+
+          const settle =
+            this.lifecycle.kind === "open" ? this.lifecycle.pendingStart : null;
+
+          if (this.lifecycle.kind === "open") {
+            this.lifecycle.pendingStart = null;
+          }
 
           if (settle !== null) {
             void this.shutdown();
@@ -1192,6 +1249,7 @@ export class ServerConnection {
       protocolMismatchObserved: false,
       privateUpdateInterval: previous.privateUpdateInterval,
       privateUpdateCheck: previous.privateUpdateCheck,
+      pendingStart: previous.pendingStart,
     };
     this.clearSession(previous.session);
   }

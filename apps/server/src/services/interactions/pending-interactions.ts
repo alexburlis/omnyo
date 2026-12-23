@@ -63,6 +63,7 @@ import {
 } from "./pending-interaction-serialization.js";
 import {
   LIVE_DAEMON_COMMAND_TIMEOUT_MS,
+  createLiveHostCommandExecution,
   startLiveHostCommand,
 } from "../hosts/live-command.js";
 import {
@@ -162,6 +163,7 @@ type PluginInteractionWaiter =
       kind: "submitting";
       owner: PluginInteractionOwner;
       resolve: (result: PluginInteractionResult) => void;
+      removeAbortListener: () => void;
     };
 
 const DESCRIBE_SUBMISSION_TIMEOUT_MS = 2_000;
@@ -365,7 +367,7 @@ export class PendingInteractionLifecycle {
   private readonly pluginWaiters = new Map<string, PluginInteractionWaiter>();
   private readonly answerDeliveryStates = new Map<
     string,
-    "awaiting-daemon" | "redelivering"
+    { kind: "awaiting-daemon" } | { kind: "redelivering"; executionId: string }
   >();
   private pluginDirectory: PendingInteractionPluginDirectory | null = null;
   private started = false;
@@ -824,12 +826,12 @@ export class PendingInteractionLifecycle {
     }
 
     clearTimeout(waiter.timer);
-    waiter.removeAbortListener();
 
     const submittingWaiter: PluginInteractionWaiter = {
       kind: "submitting",
       owner: waiter.owner,
       resolve: waiter.resolve,
+      removeAbortListener: waiter.removeAbortListener,
     };
 
     this.pluginWaiters.set(current.id, submittingWaiter);
@@ -1049,17 +1051,27 @@ export class PendingInteractionLifecycle {
   ): void {
     if (!args.report.ok) {
       if (args.report.errorCode === "host_unavailable") {
-        this.answerDeliveryStates.set(
+        const existing = this.answerDeliveryStates.get(
           args.command.interactionId,
-          "awaiting-daemon",
         );
+
+        if (
+          existing?.kind === "redelivering" &&
+          existing.executionId !== args.report.executionId
+        ) {
+          return;
+        }
+
+        this.answerDeliveryStates.set(args.command.interactionId, {
+          kind: "awaiting-daemon",
+        });
 
         return;
       }
 
       if (
         args.report.errorCode === "stale_interactive_request" &&
-        this.answerDeliveryStates.get(args.command.interactionId) ===
+        this.answerDeliveryStates.get(args.command.interactionId)?.kind ===
           "redelivering"
       ) {
         this.answerDeliveryStates.delete(args.command.interactionId);
@@ -1217,11 +1229,13 @@ export class PendingInteractionLifecycle {
   private startInteractiveResolveCommand(
     command: ReturnType<typeof buildInteractiveResolveCommand>,
     hostId: string,
-  ): void {
+    execution = createLiveHostCommandExecution(hostId),
+  ): string {
     startLiveHostCommand(
       { ...this.deps, pendingInteractions: this },
       {
         command,
+        execution,
         hostId,
         timeoutMs: LIVE_DAEMON_COMMAND_TIMEOUT_MS,
         onError: ({ error }) => {
@@ -1232,6 +1246,8 @@ export class PendingInteractionLifecycle {
         },
       },
     );
+
+    return execution.id;
   }
 
   completeResolvingInteractionWithoutAck(interactionId: string): void {
@@ -1256,7 +1272,7 @@ export class PendingInteractionLifecycle {
 
   redeliverAnswersAwaitingDaemon(hostId: string): void {
     for (const [interactionId, state] of [...this.answerDeliveryStates]) {
-      if (state !== "awaiting-daemon") continue;
+      if (state.kind !== "awaiting-daemon") continue;
       const row = getPendingInteraction(this.deps.db, interactionId);
 
       if (row === null || row.status !== "resolving") {
@@ -1278,7 +1294,13 @@ export class PendingInteractionLifecycle {
     const environment = this.interactionEnvironment(row);
 
     if (environment === null || interaction.resolution === null) return;
-    this.answerDeliveryStates.set(interactionId, "redelivering");
+
+    const execution = createLiveHostCommandExecution(environment.hostId);
+
+    this.answerDeliveryStates.set(interactionId, {
+      kind: "redelivering",
+      executionId: execution.id,
+    });
     this.startInteractiveResolveCommand(
       buildInteractiveResolveCommand({
         environmentId: environment.id,
@@ -1286,6 +1308,7 @@ export class PendingInteractionLifecycle {
         resolution: interaction.resolution,
       }),
       environment.hostId,
+      execution,
     );
   }
 
@@ -1526,8 +1549,9 @@ export class PendingInteractionLifecycle {
 
     if (waiter.kind === "awaiting") {
       clearTimeout(waiter.timer);
-      waiter.removeAbortListener();
     }
+
+    waiter.removeAbortListener();
 
     waiter.resolve(result);
   }

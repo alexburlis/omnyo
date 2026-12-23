@@ -515,6 +515,8 @@ export function createTunnelRegistry(
       closeSocketArgs?: { code: number; reason: string };
       terminateSocket?: boolean;
       logClosedCode?: number;
+      recordPresence?: boolean;
+      stopSweep?: boolean;
     },
   ): void {
     const wasTracked = entries.get(entry.routingKey) === entry;
@@ -548,7 +550,9 @@ export function createTunnelRegistry(
     }
 
     if (wasTracked) {
-      markPresence(entry.owner);
+      if (closeOptions.recordPresence !== false) {
+        markPresence(entry.owner);
+      }
 
       if (!closeOptions.clean) recordLoss(entry.routingKey);
 
@@ -561,7 +565,9 @@ export function createTunnelRegistry(
         });
       }
 
-      stopSweepWhenIdle();
+      if (closeOptions.stopSweep !== false) {
+        stopSweepWhenIdle();
+      }
     }
   }
 
@@ -580,6 +586,7 @@ export function createTunnelRegistry(
       wsCode: GOING_AWAY_CLOSE_CODE,
       offline: false,
       terminateSocket: true,
+      logClosedCode: ABNORMAL_CLOSE_CODE,
     });
   }
 
@@ -1740,8 +1747,7 @@ export function createTunnelRegistry(
   }
 
   function onTunnelClosed(entry: TunnelEntry, code: number): void {
-    const clean =
-      entry.lifecycle.kind === "retiring" || code === CLEAN_CLOSE_CODE;
+    const clean = code === CLEAN_CLOSE_CODE;
 
     closeTunnelEntry(entry, {
       clean,
@@ -1781,6 +1787,7 @@ export function createTunnelRegistry(
         wsCode: GOING_AWAY_CLOSE_CODE,
         offline: false,
         terminateSocket: true,
+        logClosedCode: ABNORMAL_CLOSE_CODE,
       });
     }
   }
@@ -1807,6 +1814,8 @@ export function createTunnelRegistry(
       reason: string;
       abandonReason: string;
       offline: boolean;
+      recordPresence?: boolean;
+      stopSweep?: boolean;
     },
   ): void {
     if (entry.lifecycle.kind === "active") {
@@ -1830,6 +1839,8 @@ export function createTunnelRegistry(
         wsCode: options.offline ? options.code : GOING_AWAY_CLOSE_CODE,
         offline: options.offline,
         terminateSocket: true,
+        recordPresence: options.recordPresence,
+        stopSweep: options.stopSweep,
       });
 
       return;
@@ -1841,6 +1852,8 @@ export function createTunnelRegistry(
       wsCode: options.offline ? options.code : GOING_AWAY_CLOSE_CODE,
       offline: options.offline,
       closeSocketArgs: { code: options.code, reason: options.reason },
+      recordPresence: options.recordPresence,
+      stopSweep: options.stopSweep,
     });
   }
 
@@ -1865,6 +1878,8 @@ export function createTunnelRegistry(
         reason: TUNNEL_REPLACED_CLOSE_REASON,
         abandonReason: "tunnel reconnected mid-request",
         offline: false,
+        recordPresence: false,
+        stopSweep: false,
       });
       log.info("tunnel.replaced", { routingKey });
     }
@@ -1965,6 +1980,8 @@ export function createTunnelRegistry(
         reason,
         abandonReason: reason,
         offline: true,
+        recordPresence: false,
+        stopSweep: false,
       });
     }
 

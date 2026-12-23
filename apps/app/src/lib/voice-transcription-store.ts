@@ -789,7 +789,14 @@ function enqueueDraftDelivery(job: VoiceJobRecord, text: string): void {
 }
 
 function showFailureToastIfHidden(job: VoiceJobRecord, reason: string): void {
-  if (isSurfaceVisibleForJob(job)) return;
+  if (
+    job.state.kind !== "failed" ||
+    isJobDismissed(job.delivery) ||
+    isSurfaceVisibleForJob(job)
+  ) {
+    return;
+  }
+
   const audio = getJobAudio(job.state);
 
   appToast.error("Voice input failed", {
@@ -1499,6 +1506,29 @@ function snapshotListMatches(
   return true;
 }
 
+export function subscribeVoiceTranscriptionJob(
+  id: string,
+  listener: () => void,
+): () => void {
+  let listeners = jobListenersById.get(id);
+
+  if (!listeners) {
+    listeners = new Set();
+    jobListenersById.set(id, listeners);
+  }
+
+  listeners.add(listener);
+
+  return () => {
+    const current = jobListenersById.get(id);
+
+    if (!current) return;
+    current.delete(listener);
+
+    if (current.size === 0) jobListenersById.delete(id);
+  };
+}
+
 export function useVoiceTranscriptionJobsByIds(
   jobIds: readonly string[],
 ): readonly VoiceTranscriptionSnapshot[] {
@@ -1513,27 +1543,13 @@ export function useVoiceTranscriptionJobsByIds(
     () => (listener: () => void) => {
       if (key.length === 0) return () => {};
 
-      const ids = key.split("\0");
-
-      for (const id of ids) {
-        let listeners = jobListenersById.get(id);
-
-        if (!listeners) {
-          listeners = new Set();
-          jobListenersById.set(id, listeners);
-        }
-
-        listeners.add(listener);
-      }
+      const unsubscribes = key
+        .split("\0")
+        .map((id) => subscribeVoiceTranscriptionJob(id, listener));
 
       return () => {
-        for (const id of ids) {
-          const listeners = jobListenersById.get(id);
-
-          if (!listeners) continue;
-          listeners.delete(listener);
-
-          if (listeners.size === 0) jobListenersById.delete(id);
+        for (const unsubscribe of unsubscribes) {
+          unsubscribe();
         }
       };
     },

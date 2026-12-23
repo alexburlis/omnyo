@@ -539,7 +539,10 @@ export function createDesktopAutoUpdateService(
         return;
       }
 
-      if (current.kind === "selected" && current.fallback !== null) {
+      if (
+        (current.kind === "selected" || current.kind === "preparing") &&
+        current.fallback !== null
+      ) {
         args.logger.warn(
           `Desktop updater error while checking newer update${detail}; keeping previous verified download.`,
         );

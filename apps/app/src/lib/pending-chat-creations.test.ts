@@ -27,6 +27,7 @@ import {
   reservePendingChatSubmission,
   takePendingChatHandoff,
   usePendingChat,
+  usePendingChats,
 } from "./pending-chat-creations";
 import {
   attachVoiceJobAudio,
@@ -878,6 +879,64 @@ describe("pending chats in the Inbox", () => {
       makeThreadResponse({ id: "real-second", projectId: REQUEST.projectId }),
     );
     await second.completion;
+
+    const thirdGate = createDeferredPromise<ThreadResponse>();
+    const thirdStarted = createDeferredPromise<void>();
+
+    const third = createPendingChat({
+      queueOwner: {},
+      request: REQUEST,
+      create: () => {
+        thirdStarted.resolve();
+
+        return thirdGate.promise;
+      },
+      send: async () => {},
+      renderer,
+      prepare: async () => {},
+    });
+
+    await thirdStarted.promise;
+    cancelPendingChat(third.id);
+    thirdGate.reject(new Error("upload failed after cancel"));
+    await expect(third.completion).rejects.toBeInstanceOf(
+      VoiceTranscriptionCancelledError,
+    );
+
+    const fourthGate = createDeferredPromise<ThreadResponse>();
+
+    const fourth = createPendingChat({
+      queueOwner: {},
+      request: REQUEST,
+      create: () => fourthGate.promise,
+      send: async () => {},
+      renderer,
+      prepare: async () => {},
+    });
+
+    let listRenders = 0;
+
+    const listHook = renderHook(() => {
+      listRenders += 1;
+
+      return usePendingChats();
+    });
+
+    const beforeFollowupRenders = listRenders;
+
+    act(() => {
+      reservePendingChatSubmission(fourth.id);
+    });
+    expect(listRenders).toBe(beforeFollowupRenders);
+
+    listHook.rerender();
+    const freshList = renderHook(() => usePendingChats());
+    const found = freshList.result.current.find((c) => c.id === fourth.id);
+    expect(found?.messages).toHaveLength(2);
+    fourthGate.resolve(
+      makeThreadResponse({ id: "real-fourth", projectId: REQUEST.projectId }),
+    );
+    await fourth.completion;
   });
 });
 
