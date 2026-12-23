@@ -1,6 +1,7 @@
 import type { PluginRequestError } from "@omnyo/plugin-sdk";
 import type { ErrorDiagnosticContext } from "@omnyo/process-utils/error-reporting-privacy";
 import { redactCredentialText } from "@omnyo/domain";
+import { isFetchFailureMessage } from "./http-error";
 import { createRandomUuid } from "./random-uuid";
 
 export const PLUGIN_READ_DEADLINE_MS = 5_000;
@@ -39,12 +40,12 @@ type Reporter = (
   diagnostic: ErrorDiagnosticContext,
 ) => void;
 
-let reporter: Reporter | undefined;
+let reporter: { report: Reporter; deferred: WeakSet<Error> } | undefined;
 
 const identified = new WeakSet<Error>();
 
 export function setPluginErrorReporter(next: Reporter | undefined) {
-  reporter = next;
+  reporter = next ? { report: next, deferred: new WeakSet() } : undefined;
 }
 
 type Stage = PluginRequestError["stage"];
@@ -110,7 +111,7 @@ export function identifyPluginError(
   pluginId: string,
   operation: string,
   cause: unknown,
-  fallbackStage: Stage,
+  boundary: Stage | "rpc",
 ): PluginRequestError {
   const original =
     cause instanceof Error
@@ -119,7 +120,16 @@ export function identifyPluginError(
           cause,
         });
 
-  if (identified.has(original)) return original as PluginRequestError;
+  if (identified.has(original)) {
+    const failure = original as PluginRequestError;
+
+    if (boundary !== "rpc" && reporter?.deferred.delete(original))
+      reportPluginError(failure);
+
+    return failure;
+  }
+
+  const fallbackStage = boundary === "rpc" ? "input" : boundary;
   const explicitStage: unknown = Reflect.get(original, "stage");
 
   const stage =
@@ -136,6 +146,15 @@ export function identifyPluginError(
       : null;
 
   const code: unknown = Reflect.get(original, "code");
+
+  const deferReport =
+    boundary === "rpc" &&
+    stage === "transport" &&
+    status === null &&
+    code === undefined &&
+    original instanceof TypeError &&
+    isFetchFailureMessage(original.message);
+
   const errorId = createRandomUuid().replaceAll("-", "");
 
   const detail = redactCredentialText(
@@ -166,7 +185,16 @@ export function identifyPluginError(
   });
 
   identified.add(failure);
-  reporter?.(failure, {
+
+  if (deferReport) reporter?.deferred.add(failure);
+  else reportPluginError(failure);
+
+  return failure;
+}
+
+function reportPluginError(failure: PluginRequestError) {
+  const { stage, status, code } = failure;
+  reporter?.report(failure, {
     operation: "plugin",
     dependency: "plugin",
     outcome: "terminal",
@@ -177,6 +205,4 @@ export function identifyPluginError(
     failureClass: failureClass(stage, status, code),
     ...(status === null ? {} : { status }),
   });
-
-  return failure;
 }

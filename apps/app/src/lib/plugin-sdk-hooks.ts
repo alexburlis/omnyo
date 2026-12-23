@@ -272,7 +272,7 @@ export async function callPluginRpc(
       );
     }
 
-    throw identifyPluginError(pluginId, method, cause, "input");
+    throw identifyPluginError(pluginId, method, cause, "rpc");
   } finally {
     clearTimeout(deadline);
   }

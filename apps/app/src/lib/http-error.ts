@@ -4,6 +4,12 @@ import { OmnyoHttpError } from "@omnyo/sdk/browser";
 
 const HTTP_STATUS_PREFIX_PATTERN = /^HTTP \d{3}:\s*/u;
 
+export function isFetchFailureMessage(message: string): boolean {
+  return /^(?:Failed to fetch|Load failed|NetworkError when attempting to fetch resource)$/u.test(
+    message,
+  );
+}
+
 export function asHttpError(error: unknown): OmnyoHttpError | null {
   return error instanceof OmnyoHttpError ? error : null;
 }

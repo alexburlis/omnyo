@@ -325,6 +325,75 @@ describe("web error scrubbing", () => {
 });
 
 describe("applyWebErrorReporting", () => {
+  it("leaves a caught RPC disconnect local until a plugin boundary reports it once", async () => {
+    const { envelopes, transport } = recordingTransport();
+    applyWebErrorReporting(TARGET, transport);
+    const cause = new TypeError("Failed to fetch");
+    const fetchImpl = vi.fn().mockRejectedValue(cause);
+
+    await expect(
+      callPluginRpc(fetchImpl, "omnyo--account-usage", "snapshot"),
+    ).rejects.toBe(cause);
+    expect(fetchImpl).toHaveBeenCalledOnce();
+    expect(cause).toMatchObject({
+      stage: "transport",
+      status: null,
+      errorId: expect.stringMatching(/^[a-f0-9]{32}$/u),
+    });
+    await getClient()?.flush(1_000);
+    expect(sentEvents(envelopes)).toHaveLength(0);
+
+    const failure = identifyPluginError(
+      "omnyo--account-usage",
+      "resource",
+      cause,
+      "resource",
+    );
+
+    expect(failure).toBe(cause);
+    expect(failure.operation).toBe("snapshot");
+    expect(failure.message).toContain(failure.errorId);
+    identifyPluginError("omnyo--account-usage", "render", failure, "render");
+    await getClient()?.flush(1_000);
+    expect(sentEvents(envelopes)).toMatchObject([
+      {
+        event_id: failure.errorId,
+        contexts: {
+          diagnostic: {
+            stage: "connect",
+            failureClass: "connection",
+            outcome: "terminal",
+          },
+          pluginRequest: { plugin: "other", method: "rpc" },
+        },
+      },
+    ]);
+  });
+
+  it("does not revive a disconnect after opting back in or defer unexpected TypeErrors", async () => {
+    const { envelopes, transport } = recordingTransport();
+    applyWebErrorReporting(TARGET, transport);
+    const disconnect = new TypeError("Failed to fetch");
+    const unexpected = new TypeError("Invalid request");
+
+    const fetchImpl = vi
+      .fn()
+      .mockRejectedValueOnce(disconnect)
+      .mockRejectedValueOnce(unexpected);
+
+    const call = () => callPluginRpc(fetchImpl, "demo", "read");
+
+    await expect(call()).rejects.toBe(disconnect);
+    applyWebErrorReporting(null);
+    applyWebErrorReporting(TARGET, transport);
+    identifyPluginError("demo", "resource", disconnect, "resource");
+    await expect(call()).rejects.toBe(unexpected);
+    await getClient()?.flush(1_000);
+    const events = sentEvents(envelopes);
+    expect(events).toHaveLength(1);
+    expect(unexpected).toMatchObject({ errorId: events[0]?.event_id });
+  });
+
   it("matches each visible RPC error ID to one redacted event through both reporting boundaries", async () => {
     const { envelopes, transport } = recordingTransport();
     applyWebErrorReporting(TARGET, transport);
