@@ -33,6 +33,10 @@ const DEFAULT_WARN_STALL_MS = 60_000;
 
 const DEFAULT_WARN_THROTTLE_MS = 300_000;
 
+export const DEFAULT_TRUNCATE_THRESHOLD_BYTES = 64 * 1024 * 1024;
+
+const CHECKPOINT_WORKER_MAX_OLD_GEN_MB = 128;
+
 export interface WalCheckpointWarning {
   busy: number;
   log: number;
@@ -47,6 +51,7 @@ export interface BackgroundCheckpointOptions {
   warnThresholdPages?: number;
   warnStallMs?: number;
   warnThrottleMs?: number;
+  truncateThresholdBytes?: number;
 }
 
 export interface BackgroundCheckpointController {
@@ -179,17 +184,34 @@ if (Atomics.compareExchange(shared, ${LIFECYCLE_INDEX}, ${PENDING}, ${RUNNING}) 
         const beforeEstimate = Math.max(0, Atomics.load(shared, ${PENDING_FRAMES_INDEX}));
         const rows = db.pragma("wal_checkpoint(PASSIVE)");
         const row = Array.isArray(rows) ? rows[0] : undefined;
-        const postStat = statWal();
-        lastWalIno = postStat === null ? null : postStat.ino;
-        lastWalSize = postStat === null ? 0 : postStat.size;
-        lastWalMtimeMs = postStat === null ? null : postStat.mtimeMs;
-        externalWriteDeadlineMs = null;
+        let postStat = statWal();
         if (row && typeof row.log === "number" && typeof row.checkpointed === "number") {
           const busy = typeof row.busy === "number" ? row.busy : 0;
-          const uncheckpointedPages =
+          let uncheckpointedPages =
             row.log >= 0 && row.checkpointed >= 0
               ? Math.max(0, row.log - row.checkpointed)
               : 0;
+          if (
+            busy === 0 &&
+            uncheckpointedPages === 0 &&
+            postStat !== null &&
+            postStat.size >= workerData.truncateThresholdBytes
+          ) {
+            const truncateRows = db.pragma("wal_checkpoint(TRUNCATE)");
+            const truncateRow = Array.isArray(truncateRows) ? truncateRows[0] : undefined;
+            if (
+              truncateRow &&
+              typeof truncateRow.busy === "number" &&
+              truncateRow.busy === 0 &&
+              typeof truncateRow.log === "number" &&
+              typeof truncateRow.checkpointed === "number" &&
+              truncateRow.log >= 0 &&
+              truncateRow.checkpointed >= 0
+            ) {
+              uncheckpointedPages = Math.max(0, truncateRow.log - truncateRow.checkpointed);
+            }
+            postStat = statWal();
+          }
           lastUncheckpointed = uncheckpointedPages;
           if (
             uncheckpointedPages === 0 &&
@@ -223,6 +245,10 @@ if (Atomics.compareExchange(shared, ${LIFECYCLE_INDEX}, ${PENDING}, ${RUNNING}) 
             stalledSince = null;
           }
         }
+        lastWalIno = postStat === null ? null : postStat.ino;
+        lastWalSize = postStat === null ? 0 : postStat.size;
+        lastWalMtimeMs = postStat === null ? null : postStat.mtimeMs;
+        externalWriteDeadlineMs = null;
       } catch (error) {
         close();
         throw error;
@@ -318,6 +344,9 @@ export function startBackgroundCheckpoint(
     worker = new Worker(workerSource, {
       eval: true,
       env: {},
+      resourceLimits: {
+        maxOldGenerationSizeMb: CHECKPOINT_WORKER_MAX_OLD_GEN_MB,
+      },
       workerData: {
         lifecycle: shared.buffer,
         modulePath: createRequire(import.meta.url).resolve("better-sqlite3"),
@@ -327,6 +356,8 @@ export function startBackgroundCheckpoint(
           options?.warnThresholdPages ?? DEFAULT_WARN_THRESHOLD_PAGES,
         warnStallMs: options?.warnStallMs ?? DEFAULT_WARN_STALL_MS,
         warnThrottleMs: options?.warnThrottleMs ?? DEFAULT_WARN_THROTTLE_MS,
+        truncateThresholdBytes:
+          options?.truncateThresholdBytes ?? DEFAULT_TRUNCATE_THRESHOLD_BYTES,
       },
     });
   } catch (error) {

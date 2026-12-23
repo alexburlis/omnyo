@@ -33,7 +33,13 @@ const DIMENSION_CACHE = new Map<string, TimelineImageDimension | null>();
 let sharpModulePromise: Promise<typeof import("sharp").default> | null = null;
 
 function loadSharp(): Promise<typeof import("sharp").default> {
-  sharpModulePromise ??= import("sharp").then((mod) => mod.default);
+  sharpModulePromise ??= import("sharp").then((mod) => {
+    const sharp = mod.default;
+    sharp.concurrency(1);
+    sharp.cache({ memory: 16, files: 0, items: 8 });
+
+    return sharp;
+  });
 
   return sharpModulePromise;
 }

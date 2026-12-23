@@ -250,12 +250,18 @@ describe("client websocket protocol", () => {
     const socket = createMockHubSocket();
     const otherSocket = createMockHubSocket();
 
+    const onActivity = vi.fn();
     onClientSocketOpen(hub, socket, { userId: "local-owner", role: "owner" });
     onClientSocketOpen(hub, otherSocket, {
       userId: "local-owner",
       role: "owner",
     });
-    onClientSocketMessage(deps, socket, JSON.stringify({ type: "ping" }));
+    onClientSocketMessage(
+      deps,
+      socket,
+      JSON.stringify({ type: "ping" }),
+      onActivity,
+    );
 
     expect(socket.closed).toHaveLength(0);
     expect(socket.messages.map((message) => JSON.parse(message))).toEqual([
@@ -263,6 +269,15 @@ describe("client websocket protocol", () => {
     ]);
     expect(otherSocket.messages).toHaveLength(0);
     expect(deps.watchInterests.subscribe).not.toHaveBeenCalled();
+    expect(onActivity).not.toHaveBeenCalled();
+
+    onClientSocketMessage(
+      deps,
+      socket,
+      JSON.stringify({ type: "subscribe", target: { kind: "system" } }),
+      onActivity,
+    );
+    expect(onActivity).toHaveBeenCalledTimes(1);
   });
 
   it("disconnects a backed-up ping client without queuing a pong", () => {

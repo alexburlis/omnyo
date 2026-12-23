@@ -688,6 +688,14 @@ export class PluginHostManager {
     const startedAtMs = performance.now();
     let child: ChildProcess;
 
+    const workerExecArgv = process.execArgv.filter(
+      (arg, index, list) =>
+        !arg.startsWith("--max-old-space-size") &&
+        list[index - 1] !== "--max-old-space-size",
+    );
+
+    workerExecArgv.push("--max-old-space-size=160");
+
     try {
       child = fork(
         defaultWorkerEntryPath(),
@@ -697,6 +705,7 @@ export class PluginHostManager {
             env: process.env,
             ...(shellPath !== undefined ? { shellPath } : {}),
           }),
+          execArgv: workerExecArgv,
           stdio: ["ignore", "ignore", "pipe", "ipc"],
         }),
       );

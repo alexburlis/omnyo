@@ -76,6 +76,10 @@ const writers = new WeakMap<DbConnection, CacheWriter>();
 
 export const HISTORY_CACHE_WRITER_IDLE_MS = 60_000;
 
+const TIMELINE_WORKER_MAX_OLD_GEN_MB = 128;
+
+const TIMELINE_SOURCE_WORKER_MAX_OLD_GEN_MB = 256;
+
 export function startTimelineWorker(
   databasePath: string,
   mode: "read" | "write",
@@ -87,12 +91,18 @@ export function startTimelineWorker(
       workerData,
       execArgv: [],
       env: {},
+      resourceLimits: {
+        maxOldGenerationSizeMb: TIMELINE_WORKER_MAX_OLD_GEN_MB,
+      },
     });
 
   return createSourceWorker(new URL("./timeline-worker.ts", import.meta.url), {
     workerData,
     env: {},
     bootError: { type: "boot-error" },
+    resourceLimits: {
+      maxOldGenerationSizeMb: TIMELINE_SOURCE_WORKER_MAX_OLD_GEN_MB,
+    },
   });
 }
 

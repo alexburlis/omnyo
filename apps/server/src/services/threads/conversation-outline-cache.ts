@@ -13,7 +13,7 @@ import { ThreadHistoryCacheRegistry } from "./thread-history-cache-registry.js";
 
 const MAX_ENTRIES = 16;
 
-const MAX_CHARS = 8_000_000;
+const MAX_CHARS = 2_000_000;
 
 const MAX_PARTS = 100_000;
 

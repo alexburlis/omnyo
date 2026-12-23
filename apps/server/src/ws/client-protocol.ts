@@ -84,6 +84,7 @@ export function onClientSocketMessage(
   },
   socket: ClientSocket,
   raw: unknown,
+  onActivity?: () => void,
 ): void {
   const parsed = parseSocketMessage(socket, raw, clientMessageSchema);
 
@@ -97,6 +98,10 @@ export function onClientSocketMessage(
     socket.close(1008, "authentication-required");
 
     return;
+  }
+
+  if (parsed.type !== "ping") {
+    onActivity?.();
   }
 
   switch (parsed.type) {

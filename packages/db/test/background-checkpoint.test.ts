@@ -581,3 +581,46 @@ it("tracks INSERT ... RETURNING writes even after a prior passive checkpoint lea
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+it("truncates the WAL inside the checkpoint worker after a clean PASSIVE checkpoint exceeds truncateThresholdBytes", async () => {
+  const { dir, path } = fixture();
+  const errors: Error[] = [];
+
+  const db = createConnection(path, {
+    backgroundCheckpoint: {
+      onError: (error) => errors.push(error),
+      intervalMs: 100,
+      truncateThresholdBytes: 1024 * 1024,
+    },
+  }).$client;
+
+  const reader = createConnection(path).$client;
+
+  try {
+    await until(() => db.pragma("wal_autocheckpoint", { simple: true }) === 0);
+    db.exec("CREATE TABLE checkpoint_truncate (value BLOB)");
+    reader.exec("BEGIN");
+    reader.prepare("SELECT count(*) FROM checkpoint_truncate").get();
+    db.transaction(() => {
+      db.prepare("INSERT INTO checkpoint_truncate VALUES (?)").run(
+        Buffer.alloc(5 * 1024 * 1024, 9),
+      );
+    }).immediate();
+
+    expect(statSync(`${path}-wal`).size).toBeGreaterThan(1024 * 1024);
+    reader.exec("ROLLBACK");
+
+    await until(() => {
+      const walPath = `${path}-wal`;
+
+      return !existsSync(walPath) || statSync(walPath).size === 0;
+    });
+
+    expect(errors).toEqual([]);
+  } finally {
+    if (reader.open) reader.close();
+
+    if (db.open) db.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 20_000);

@@ -2398,11 +2398,36 @@ export async function waitForHostDaemonStatus(args: {
   );
 }
 
+const SERVER_MAX_OLD_SPACE_MB = 640;
+
+const DAEMON_MAX_OLD_SPACE_MB = 256;
+
+function withNodeHeapLimitArgs(
+  args: string[],
+  maxOldSpaceMb: number,
+  env: NodeJS.ProcessEnv,
+): string[] {
+  if (
+    /--max-old-space-size(?:=|\s)/u.test(env.NODE_OPTIONS ?? "") ||
+    args.some((arg) => arg.startsWith("--max-old-space-size"))
+  ) {
+    return args;
+  }
+
+  return [`--max-old-space-size=${maxOldSpaceMb}`, ...args];
+}
+
 function spawnNamedManagedProcess(
   args: SpawnNamedManagedProcessArgs,
 ): ChildManagedProcessRun {
+  const maxOldSpaceMb =
+    args.processName === "server"
+      ? SERVER_MAX_OLD_SPACE_MB
+      : DAEMON_MAX_OLD_SPACE_MB;
+
   const childProcess = spawnLoggedProcess({
     ...args,
+    args: withNodeHeapLimitArgs(args.args, maxOldSpaceMb, args.env),
     logName: args.processName === "server" ? "server" : "host-daemon",
   });
 
@@ -2873,19 +2898,25 @@ Exits with code 3 without starting when the server on this data directory moved 
 
   log(" ", dim(`logs: ${runtime.context.logDir}/`));
 
-  const childProcess = spawnLoggedProcess({
-    command: process.execPath,
-    args: [runtime.context.serverEntry],
-    logDir: runtime.context.logDir,
-    logName: "server",
-    env: createServerEnv({
+  const serverEnv = createServerEnv({
+    context: runtime.context,
+    env: runtime.serverEnv,
+    install: await resolveOwnAppInstall({
       context: runtime.context,
       env: runtime.serverEnv,
-      install: await resolveOwnAppInstall({
-        context: runtime.context,
-        env: runtime.serverEnv,
-      }),
     }),
+  });
+
+  const childProcess = spawnLoggedProcess({
+    command: process.execPath,
+    args: withNodeHeapLimitArgs(
+      [runtime.context.serverEntry],
+      SERVER_MAX_OLD_SPACE_MB,
+      serverEnv,
+    ),
+    logDir: runtime.context.logDir,
+    logName: "server",
+    env: serverEnv,
   });
 
   process.exitCode = toExitCode(await waitForProcessExit(childProcess));
