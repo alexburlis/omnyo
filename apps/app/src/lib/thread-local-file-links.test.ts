@@ -2,6 +2,30 @@ import { describe, expect, it } from "vitest";
 import { resolveThreadLocalFileLink } from "./thread-local-file-links";
 
 describe("resolveThreadLocalFileLink", () => {
+  it("sends folders to the directory opener instead of a file preview", () => {
+    const args = {
+      fileOpenTargetIds: [],
+      hostFileLinksAvailable: true,
+      link: {
+        kind: "directory",
+        lineRange: null,
+        openTargetId: null,
+        path: "/workspace/docs/assets",
+      },
+      threadStorageRootPath: null,
+      workspaceRootPath: "/workspace",
+    } as const;
+
+    expect(resolveThreadLocalFileLink(args)).toEqual({
+      kind: "open-directory",
+      path: "/workspace/docs/assets/",
+    });
+    expect(
+      resolveThreadLocalFileLink({ ...args, hostFileLinksAvailable: false })
+        .kind,
+    ).toBe("error");
+  });
+
   it("leaves app routes as normal navigation", () => {
     expect(
       resolveThreadLocalFileLink({

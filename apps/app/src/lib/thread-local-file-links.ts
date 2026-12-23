@@ -88,6 +88,7 @@ interface NormalizedLocalFilePathWithinRoot {
 }
 
 export type ThreadLocalFileLinkResolution =
+  | { kind: "open-directory"; path: string }
   | ThreadLocalFileLinkAppRouteResolution
   | ThreadLocalFileLinkErrorResolution
   | ThreadWorkspaceFileLinkOpenResolution
@@ -149,6 +150,17 @@ export function resolveThreadLocalFileLink(
       description: THREAD_LOCAL_FILE_LINK_INVALID_PATH_DESCRIPTION,
       kind: "error",
     };
+  }
+
+  if (args.link.kind === "directory") {
+    if (!args.hostFileLinksAvailable) {
+      return {
+        kind: "error",
+        description: THREAD_LOCAL_FILE_LINK_UNAVAILABLE_DESCRIPTION,
+      };
+    }
+
+    return { kind: "open-directory", path: normalizedPath + "/" };
   }
 
   const openTargetId = args.link.openTargetId;

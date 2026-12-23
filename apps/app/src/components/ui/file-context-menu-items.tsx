@@ -207,6 +207,7 @@ export function buildLocalFileContextMenuItems<
 >({
   path,
   copyPath = path,
+  directory = false,
   fileOpenTargets,
   matchingOpeners,
   onOpenInTarget,
@@ -215,6 +216,7 @@ export function buildLocalFileContextMenuItems<
 }: {
   path: string;
   copyPath?: string;
+  directory?: boolean;
   fileOpenTargets: readonly WorkspaceOpenTarget[];
   matchingOpeners: readonly TOpener[];
   onOpenInTarget: (target: WorkspaceOpenTarget) => void;
@@ -267,7 +269,7 @@ export function buildLocalFileContextMenuItems<
     {
       icon: <Icon name="Copy" className="size-4" />,
       id: "copy-path",
-      label: "Copy file path",
+      label: directory ? "Copy folder path" : "Copy file path",
       onSelect: () => {
         void copyFilePathToClipboard(copyPath);
       },
@@ -275,7 +277,7 @@ export function buildLocalFileContextMenuItems<
     {
       icon: <Icon name="FileText" className="size-4" />,
       id: "copy-name",
-      label: "Copy file name",
+      label: directory ? "Copy folder name" : "Copy file name",
       onSelect: () => {
         void copyFileNameToClipboard(getFileBasename(path));
       },
