@@ -7,7 +7,7 @@ import {
   type EnvironmentDiffPatchResponse,
 } from "@omnyo/server-contract";
 import { sdk } from "@/lib/sdk";
-import { extractErrorMessage } from "@omnyo/domain/core-ui";
+import { assertNever, extractErrorMessage } from "@omnyo/domain/core-ui";
 import {
   type PatchQueryIdentity,
   getDiffPatchEvictionGeneration,
@@ -68,22 +68,21 @@ interface PendingPaths {
   overscan: string[];
 }
 
-interface InFlightState {
-  loading: ReadonlyMap<string, number>;
-  errors: ReadonlyMap<string, { generation: number; message: string }>;
-}
+type DiffPatchEntryState =
+  | { kind: "loading"; generation: number; controller: AbortController }
+  | { kind: "error"; generation: number; message: string };
 
-const EMPTY_IN_FLIGHT: InFlightState = {
-  loading: new Map(),
-  errors: new Map(),
-};
+function abortPatchStates(states: Map<string, DiffPatchEntryState>): void {
+  const aborted = new Set<AbortController>();
 
-function abortPatchRequests(controllers: Set<AbortController>): void {
-  for (const controller of controllers) {
-    controller.abort();
+  for (const entry of states.values()) {
+    if (entry.kind === "loading" && !aborted.has(entry.controller)) {
+      aborted.add(entry.controller);
+      entry.controller.abort();
+    }
   }
 
-  controllers.clear();
+  states.clear();
 }
 
 function isAbortError(error: unknown): boolean {
@@ -153,7 +152,10 @@ export function useEnvironmentDiffPatches(
     [environmentId, targetType, targetKey],
   );
 
-  const [inFlight, setInFlight] = useState<InFlightState>(EMPTY_IN_FLIGHT);
+  const [stateSnapshot, setStateSnapshot] = useState<
+    ReadonlyMap<string, DiffPatchEntryState>
+  >(() => new Map());
+
   const [, setPatchCacheRevision] = useState(0);
 
   const pendingPathsRef = useRef<PendingPaths>({
@@ -162,13 +164,17 @@ export function useEnvironmentDiffPatches(
   });
 
   const targetIdentityRef = useRef(targetIdentity);
-  const inFlightRef = useRef(inFlight);
+  const stateRef = useRef<Map<string, DiffPatchEntryState>>(new Map());
   const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const abortControllersRef = useRef<Set<AbortController>>(new Set());
 
-  useEffect(() => {
-    inFlightRef.current = inFlight;
-  }, [inFlight]);
+  const commitStateUpdate = useCallback(
+    (mutate: (states: Map<string, DiffPatchEntryState>) => boolean) => {
+      if (mutate(stateRef.current)) {
+        setStateSnapshot(new Map(stateRef.current));
+      }
+    },
+    [],
+  );
 
   useEffect(() => {
     targetIdentityRef.current = targetIdentity;
@@ -179,19 +185,21 @@ export function useEnvironmentDiffPatches(
       debounceTimerRef.current = null;
     }
 
-    abortPatchRequests(abortControllersRef.current);
-    setInFlight(EMPTY_IN_FLIGHT);
+    if (stateRef.current.size > 0) {
+      abortPatchStates(stateRef.current);
+      setStateSnapshot(new Map());
+    }
   }, [targetIdentity]);
 
   useEffect(() => {
-    const abortControllers = abortControllersRef.current;
+    const states = stateRef.current;
 
     return () => {
       if (debounceTimerRef.current !== null) {
         clearTimeout(debounceTimerRef.current);
       }
 
-      abortPatchRequests(abortControllers);
+      abortPatchStates(states);
     };
   }, []);
 
@@ -208,14 +216,13 @@ export function useEnvironmentDiffPatches(
       paths: string[],
       generationTarget: string,
       freshnessGeneration: number,
+      controller: AbortController,
     ) => {
       if (!environmentId || target === undefined) {
         return;
       }
 
       const evictionGeneration = getDiffPatchEvictionGeneration(environmentId);
-      const controller = new AbortController();
-      abortControllersRef.current.add(controller);
 
       try {
         const response = await sdk.environments.diffPatch({
@@ -238,8 +245,8 @@ export function useEnvironmentDiffPatches(
             evictionGeneration ||
           getDiffPatchFreshnessGeneration(environmentId) !== freshnessGeneration
         ) {
-          setInFlight((previous) =>
-            clearLoading(previous, paths, freshnessGeneration),
+          commitStateUpdate((states) =>
+            clearLoading(states, paths, freshnessGeneration, controller),
           );
 
           return;
@@ -258,20 +265,22 @@ export function useEnvironmentDiffPatches(
             returnedPaths.add(entry.path);
           }
 
-          setInFlight((previous) =>
+          commitStateUpdate((states) =>
             settlePage({
-              previous,
+              states,
               paths,
               loadingGeneration: freshnessGeneration,
+              controller,
               returnedPaths,
             }),
           );
         } else {
-          setInFlight((previous) =>
+          commitStateUpdate((states) =>
             settlePage({
-              previous,
+              states,
               paths,
               loadingGeneration: freshnessGeneration,
+              controller,
               error: patchPageError(response),
             }),
           );
@@ -290,8 +299,8 @@ export function useEnvironmentDiffPatches(
             evictionGeneration ||
           getDiffPatchFreshnessGeneration(environmentId) !== freshnessGeneration
         ) {
-          setInFlight((previous) =>
-            clearLoading(previous, paths, freshnessGeneration),
+          commitStateUpdate((states) =>
+            clearLoading(states, paths, freshnessGeneration, controller),
           );
 
           return;
@@ -300,19 +309,18 @@ export function useEnvironmentDiffPatches(
         const message =
           extractErrorMessage(caught) ?? "Failed to load file diff";
 
-        setInFlight((previous) =>
+        commitStateUpdate((states) =>
           settlePage({
-            previous,
+            states,
             paths,
             loadingGeneration: freshnessGeneration,
+            controller,
             error: message,
           }),
         );
-      } finally {
-        abortControllersRef.current.delete(controller);
       }
     },
-    [environmentId, target, identity, queryClient],
+    [environmentId, target, identity, queryClient, commitStateUpdate],
   );
 
   const dispatchPending = useCallback(() => {
@@ -339,20 +347,9 @@ export function useEnvironmentDiffPatches(
         return false;
       }
 
-      if (
-        isLoadingForCurrentGeneration(
-          inFlightRef.current.loading,
-          path,
-          currentFreshnessGeneration,
-        )
-      ) {
-        return false;
-      }
+      const existing = stateRef.current.get(path);
 
-      if (
-        inFlightRef.current.errors.get(path)?.generation ===
-        currentFreshnessGeneration
-      ) {
+      if (existing && existing.generation >= currentFreshnessGeneration) {
         return false;
       }
 
@@ -363,14 +360,42 @@ export function useEnvironmentDiffPatches(
       return;
     }
 
-    setInFlight((previous) =>
-      markLoading(previous, toFetch, currentFreshnessGeneration),
-    );
+    const pages = chunkPaths(toFetch).map((page) => ({
+      page,
+      controller: new AbortController(),
+    }));
 
-    for (const page of chunkPaths(toFetch)) {
-      void fetchPage(page, targetIdentity, currentFreshnessGeneration);
+    commitStateUpdate((states) => {
+      for (const { page, controller } of pages) {
+        for (const path of page) {
+          states.set(path, {
+            kind: "loading",
+            generation: currentFreshnessGeneration,
+            controller,
+          });
+        }
+      }
+
+      return true;
+    });
+
+    for (const { page, controller } of pages) {
+      void fetchPage(
+        page,
+        targetIdentity,
+        currentFreshnessGeneration,
+        controller,
+      );
     }
-  }, [environmentId, target, targetIdentity, identity, queryClient, fetchPage]);
+  }, [
+    environmentId,
+    target,
+    targetIdentity,
+    identity,
+    queryClient,
+    fetchPage,
+    commitStateUpdate,
+  ]);
 
   const requestPaths = useCallback(
     (args: RequestDiffPatchPathsArgs) => {
@@ -395,17 +420,24 @@ export function useEnvironmentDiffPatches(
     (path: string) => {
       const generationTarget = targetIdentityRef.current;
       const loadingGeneration = getDiffPatchFreshnessGeneration(environmentId);
-      setInFlight((previous) =>
-        markLoading(previous, [path], loadingGeneration),
-      );
-      void fetchPage([path], generationTarget, loadingGeneration);
+      const controller = new AbortController();
+
+      commitStateUpdate((states) => {
+        states.set(path, {
+          kind: "loading",
+          generation: loadingGeneration,
+          controller,
+        });
+
+        return true;
+      });
+      void fetchPage([path], generationTarget, loadingGeneration, controller);
     },
-    [environmentId, fetchPage],
+    [environmentId, fetchPage, commitStateUpdate],
   );
 
   const retry = useCallback(
     (path: string) => {
-      setInFlight((previous) => clearError(previous, path));
       loadPathNow(path);
     },
     [loadPathNow],
@@ -423,15 +455,9 @@ export function useEnvironmentDiffPatches(
         return;
       }
 
-      if (
-        isLoadingForCurrentGeneration(
-          inFlightRef.current.loading,
-          path,
-          currentFreshnessGeneration,
-        ) ||
-        inFlightRef.current.errors.get(path)?.generation ===
-          currentFreshnessGeneration
-      ) {
+      const existing = stateRef.current.get(path);
+
+      if (existing && existing.generation >= currentFreshnessGeneration) {
         return;
       }
 
@@ -452,21 +478,25 @@ export function useEnvironmentDiffPatches(
         };
       }
 
-      const error = inFlight.errors.get(path);
+      const entry = stateSnapshot.get(path);
 
       if (
-        error?.generation === getDiffPatchFreshnessGeneration(environmentId)
+        entry === undefined ||
+        entry.generation !== getDiffPatchFreshnessGeneration(environmentId)
       ) {
-        return { status: "error", error: error.message };
+        return IDLE_STATE;
       }
 
-      if (inFlight.loading.has(path)) {
-        return { status: "loading" };
+      switch (entry.kind) {
+        case "loading":
+          return { status: "loading" };
+        case "error":
+          return { status: "error", error: entry.message };
+        default:
+          return assertNever(entry);
       }
-
-      return IDLE_STATE;
     },
-    [queryClient, identity, inFlight, environmentId],
+    [queryClient, identity, stateSnapshot, environmentId],
   );
 
   const seedInitialPatches = useCallback(
@@ -514,102 +544,81 @@ export function useEnvironmentDiffPatches(
   };
 }
 
-function markLoading(
-  previous: InFlightState,
-  paths: string[],
-  loadingGeneration: number,
-): InFlightState {
-  const loading = new Map(previous.loading);
-  const errors = new Map(previous.errors);
-
-  for (const path of paths) {
-    loading.set(path, loadingGeneration);
-    errors.delete(path);
-  }
-
-  return { loading, errors };
-}
-
-function isLoadingForCurrentGeneration(
-  loading: ReadonlyMap<string, number>,
-  path: string,
-  currentEvictionGeneration: number,
-): boolean {
-  const loadingGeneration = loading.get(path);
-
-  return (
-    loadingGeneration !== undefined &&
-    loadingGeneration >= currentEvictionGeneration
-  );
-}
-
 const MISSING_PATCH_MESSAGE = "No diff was available for this file.";
 
 interface SettlePageArgs {
-  previous: InFlightState;
+  states: Map<string, DiffPatchEntryState>;
   paths: string[];
   loadingGeneration: number;
+  controller: AbortController;
   error?: string;
   returnedPaths?: ReadonlySet<string>;
 }
 
 function settlePage({
-  previous,
+  states,
   paths,
   loadingGeneration,
+  controller,
   error,
   returnedPaths,
-}: SettlePageArgs): InFlightState {
-  const loading = new Map(previous.loading);
-  const errors = new Map(previous.errors);
+}: SettlePageArgs): boolean {
+  let changed = false;
 
   for (const path of paths) {
-    if (loading.get(path) === loadingGeneration) {
-      loading.delete(path);
+    const existing = states.get(path);
+
+    const ownsLoading =
+      existing?.kind === "loading" &&
+      existing.generation === loadingGeneration &&
+      existing.controller === controller;
+
+    if (!ownsLoading) {
+      continue;
     }
 
+    changed = true;
+
     if (error !== undefined) {
-      errors.set(path, { generation: loadingGeneration, message: error });
+      states.set(path, {
+        kind: "error",
+        generation: loadingGeneration,
+        message: error,
+      });
     } else if (returnedPaths !== undefined && !returnedPaths.has(path)) {
-      errors.set(path, {
+      states.set(path, {
+        kind: "error",
         generation: loadingGeneration,
         message: MISSING_PATCH_MESSAGE,
       });
     } else {
-      errors.delete(path);
+      states.delete(path);
     }
   }
 
-  return { loading, errors };
-}
-
-function clearError(previous: InFlightState, path: string): InFlightState {
-  if (!previous.errors.has(path)) {
-    return previous;
-  }
-
-  const errors = new Map(previous.errors);
-  errors.delete(path);
-
-  return { loading: previous.loading, errors };
+  return changed;
 }
 
 function clearLoading(
-  previous: InFlightState,
+  states: Map<string, DiffPatchEntryState>,
   paths: string[],
   loadingGeneration: number,
-): InFlightState {
-  if (!paths.some((path) => previous.loading.get(path) === loadingGeneration)) {
-    return previous;
-  }
-
-  const loading = new Map(previous.loading);
+  controller: AbortController,
+): boolean {
+  let changed = false;
 
   for (const path of paths) {
-    if (loading.get(path) === loadingGeneration) {
-      loading.delete(path);
+    const existing = states.get(path);
+
+    if (
+      existing?.kind === "loading" &&
+      existing.generation === loadingGeneration &&
+      existing.controller === controller
+    ) {
+      states.delete(path);
+      changed = true;
     }
   }
 
-  return { loading, errors: previous.errors };
+  return changed;
 }

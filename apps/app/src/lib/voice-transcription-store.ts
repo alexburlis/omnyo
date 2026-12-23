@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useSyncExternalStore } from "react";
+import { assertNever } from "@omnyo/domain/core-ui";
 import type { VoiceDiagnostic } from "@omnyo/server-contract";
 import { appToast } from "@/components/ui/app-toast";
 import { transcribeVoiceInput } from "@/lib/api";
@@ -129,6 +130,36 @@ interface VoiceJobAudio {
   durationMs: number;
 }
 
+interface VoiceJobDeferred {
+  resultPromise: Promise<string>;
+  resolveResult: (text: string) => void;
+  rejectResult: (error: Error) => void;
+}
+
+type VoiceJobState =
+  | { kind: "capturing"; deferred: VoiceJobDeferred }
+  | {
+      kind: "transcribing";
+      audio: VoiceJobAudio;
+      attempt: number;
+      generation: number;
+      controller: AbortController;
+      deferred: VoiceJobDeferred;
+    }
+  | {
+      kind: "failed";
+      audio: VoiceJobAudio | null;
+      attempt: number;
+      reason: string;
+      retryable: boolean;
+    }
+  | { kind: "resolved"; text: string; deliveredDraft: boolean }
+  | { kind: "cancelled" };
+
+type VoiceJobDelivery =
+  | { kind: "draft"; visible: boolean }
+  | { kind: "send-claimed"; restoreVisible: boolean };
+
 interface VoiceJobRecord {
   id: string;
   targetKey: string;
@@ -139,18 +170,266 @@ interface VoiceJobRecord {
   onTranscribe: VoiceTranscribeFn;
   onDeliverDraft: ((text: string) => void | Promise<void>) | undefined;
   trace: VoiceTranscriptionTrace | undefined;
-  phase: VoiceTranscriptionPhase;
-  audio: VoiceJobAudio | null;
-  controller: AbortController | null;
-  attempt: number;
-  inFlight: boolean;
-  claimed: boolean;
-  deliveredDraft: boolean;
-  dismissed: boolean;
-  resultPromise: Promise<string>;
-  resolveResult: (text: string) => void;
-  rejectResult: (error: Error) => void;
+  state: VoiceJobState;
+  delivery: VoiceJobDelivery;
+  nextGeneration: number;
   snapshot: VoiceTranscriptionSnapshot;
+}
+
+type VoiceJobEvent =
+  | {
+      type: "start-transcription";
+      audio: VoiceJobAudio;
+      controller: AbortController;
+    }
+  | { type: "bump-attempt"; generation: number }
+  | { type: "resolve"; generation: number; text: string }
+  | { type: "fail-capture"; reason: string }
+  | {
+      type: "fail-transcription";
+      generation: number;
+      reason: string;
+      retryable: boolean;
+    }
+  | { type: "cancel" }
+  | { type: "dismiss" }
+  | { type: "claim-for-send" }
+  | { type: "restore-to-draft" };
+
+type VoiceJobTransitionResult =
+  | { changed: false }
+  | {
+      changed: true;
+      generation?: number;
+      deferred?: VoiceJobDeferred;
+      controller?: AbortController;
+      attempt?: number;
+    };
+
+function createVoiceDeferred(): VoiceJobDeferred {
+  let resolveResult: (text: string) => void = () => {};
+
+  let rejectResult: (error: Error) => void = () => {};
+
+  const resultPromise = new Promise<string>((resolve, reject) => {
+    resolveResult = resolve;
+    rejectResult = reject;
+  });
+
+  resultPromise.catch(() => {});
+
+  return { resultPromise, resolveResult, rejectResult };
+}
+
+function getJobAudio(state: VoiceJobState): VoiceJobAudio | null {
+  switch (state.kind) {
+    case "transcribing":
+    case "failed":
+      return state.audio;
+    case "capturing":
+    case "resolved":
+    case "cancelled":
+      return null;
+    default:
+      return assertNever(state);
+  }
+}
+
+function derivePhase(state: VoiceJobState): VoiceTranscriptionPhase {
+  switch (state.kind) {
+    case "capturing":
+      return { kind: "capturing" };
+    case "transcribing":
+      return { kind: "transcribing", attempt: state.attempt };
+    case "failed":
+      return {
+        kind: "failed",
+        reason: state.reason,
+        retryable: state.retryable,
+      };
+    case "resolved":
+      return { kind: "resolved", text: state.text };
+    case "cancelled":
+      return { kind: "cancelled" };
+    default:
+      return assertNever(state);
+  }
+}
+
+function isJobDismissed(delivery: VoiceJobDelivery): boolean {
+  switch (delivery.kind) {
+    case "draft":
+      return !delivery.visible;
+    case "send-claimed":
+      return !delivery.restoreVisible;
+    default:
+      return assertNever(delivery);
+  }
+}
+
+function transitionVoiceJob(
+  job: VoiceJobRecord,
+  event: VoiceJobEvent,
+): VoiceJobTransitionResult {
+  switch (event.type) {
+    case "start-transcription": {
+      if (job.state.kind === "capturing") {
+        const generation = ++job.nextGeneration;
+        const attempt = 1;
+        job.state = {
+          kind: "transcribing",
+          audio: event.audio,
+          attempt,
+          generation,
+          controller: event.controller,
+          deferred: job.state.deferred,
+        };
+
+        return { changed: true, generation, attempt };
+      }
+
+      if (
+        job.state.kind === "failed" &&
+        job.state.retryable &&
+        job.state.audio !== null
+      ) {
+        const generation = ++job.nextGeneration;
+        const attempt = Math.min(100, job.state.attempt + 1);
+        job.state = {
+          kind: "transcribing",
+          audio: event.audio,
+          attempt,
+          generation,
+          controller: event.controller,
+          deferred: createVoiceDeferred(),
+        };
+        job.delivery =
+          job.delivery.kind === "draft"
+            ? { kind: "draft", visible: true }
+            : { kind: "send-claimed", restoreVisible: true };
+
+        return { changed: true, generation, attempt };
+      }
+
+      return { changed: false };
+    }
+
+    case "bump-attempt": {
+      if (
+        job.state.kind !== "transcribing" ||
+        job.state.generation !== event.generation
+      ) {
+        return { changed: false };
+      }
+
+      const attempt = Math.min(100, job.state.attempt + 1);
+      job.state = { ...job.state, attempt };
+
+      return { changed: true, attempt };
+    }
+
+    case "resolve": {
+      if (
+        job.state.kind !== "transcribing" ||
+        job.state.generation !== event.generation
+      ) {
+        return { changed: false };
+      }
+
+      const deferred = job.state.deferred;
+      job.state = { kind: "resolved", text: event.text, deliveredDraft: false };
+
+      return { changed: true, deferred };
+    }
+
+    case "fail-capture": {
+      if (job.state.kind !== "capturing") {
+        return { changed: false };
+      }
+
+      const deferred = job.state.deferred;
+      job.state = {
+        kind: "failed",
+        audio: null,
+        attempt: 0,
+        reason: event.reason,
+        retryable: false,
+      };
+
+      return { changed: true, deferred };
+    }
+
+    case "fail-transcription": {
+      if (
+        job.state.kind !== "transcribing" ||
+        job.state.generation !== event.generation
+      ) {
+        return { changed: false };
+      }
+
+      const { deferred, audio, attempt } = job.state;
+      job.state = {
+        kind: "failed",
+        audio,
+        attempt,
+        reason: event.reason,
+        retryable: event.retryable,
+      };
+
+      return { changed: true, deferred };
+    }
+
+    case "cancel": {
+      if (job.state.kind === "cancelled" || job.state.kind === "resolved") {
+        return { changed: false };
+      }
+
+      const controller =
+        job.state.kind === "transcribing" ? job.state.controller : undefined;
+
+      const deferred =
+        job.state.kind === "capturing" || job.state.kind === "transcribing"
+          ? job.state.deferred
+          : undefined;
+
+      job.state = { kind: "cancelled" };
+      job.delivery =
+        job.delivery.kind === "draft"
+          ? { kind: "draft", visible: false }
+          : { kind: "send-claimed", restoreVisible: false };
+
+      return { changed: true, controller, deferred };
+    }
+
+    case "dismiss":
+      job.delivery =
+        job.delivery.kind === "draft"
+          ? { kind: "draft", visible: false }
+          : { kind: "send-claimed", restoreVisible: false };
+
+      return { changed: true };
+
+    case "claim-for-send": {
+      const restoreVisible = !isJobDismissed(job.delivery);
+      job.mode = "send";
+      job.delivery = { kind: "send-claimed", restoreVisible };
+
+      return { changed: true };
+    }
+
+    case "restore-to-draft":
+      if (job.state.kind === "cancelled" || isJobDismissed(job.delivery)) {
+        return { changed: false };
+      }
+
+      job.mode = "draft";
+      job.delivery = { kind: "draft", visible: true };
+
+      return { changed: true };
+
+    default:
+      return assertNever(event);
+  }
 }
 
 const EMPTY_JOBS: readonly VoiceTranscriptionSnapshot[] = [];
@@ -170,7 +449,7 @@ const targetSnapshots = new Map<
 
 const draftDeliveryTails = new Map<string, Promise<void>>();
 
-const jobListeners = new Set<() => void>();
+const jobListenersById = new Map<string, Set<() => void>>();
 
 const optimisticMeta = new Map<string, OptimisticVoiceMeta>();
 
@@ -188,7 +467,7 @@ const conversationAliases = new Map<string, string>();
 
 registerWebInterfaceRefreshBlocker(() => {
   for (const job of jobs.values()) {
-    if (job.phase.kind === "capturing" || job.phase.kind === "transcribing") {
+    if (job.state.kind === "capturing" || job.state.kind === "transcribing") {
       return true;
     }
   }
@@ -331,8 +610,10 @@ function isSurfaceVisibleForJob(job: VoiceJobRecord): boolean {
 }
 
 function downloadJobAudio(job: VoiceJobRecord): void {
-  if (!job.audio) return;
-  const { file, mimeType } = job.audio;
+  const audio = getJobAudio(job.state);
+
+  if (!audio) return;
+  const { file, mimeType } = audio;
   const canNativeShare = getNativeShell()?.has("share-file");
 
   if (canNativeShare) {
@@ -362,8 +643,8 @@ function buildSnapshot(job: VoiceJobRecord): VoiceTranscriptionSnapshot {
     mode: job.mode,
     durationMs: job.durationMs,
     createdAtMs: job.createdAtMs,
-    phase: job.phase,
-    hasAudio: job.audio !== null,
+    phase: derivePhase(job.state),
+    hasAudio: getJobAudio(job.state) !== null,
     cancel: () => cancelVoiceTranscriptionJob(job.id),
     retry: () => retryVoiceTranscriptionJob(job.id),
     download: () => downloadJobAudio(job),
@@ -372,12 +653,18 @@ function buildSnapshot(job: VoiceJobRecord): VoiceTranscriptionSnapshot {
 }
 
 function isVisibleDraftJob(job: VoiceJobRecord): boolean {
-  if (job.claimed || job.dismissed || job.mode !== "draft") return false;
+  if (
+    job.mode !== "draft" ||
+    job.delivery.kind !== "draft" ||
+    !job.delivery.visible
+  ) {
+    return false;
+  }
 
   return (
-    job.phase.kind === "capturing" ||
-    job.phase.kind === "transcribing" ||
-    job.phase.kind === "failed"
+    job.state.kind === "capturing" ||
+    job.state.kind === "transcribing" ||
+    job.state.kind === "failed"
   );
 }
 
@@ -404,11 +691,18 @@ function rebuildTargetSnapshot(targetKey: string): void {
   }
 }
 
+function notifyJobIdListeners(jobId: string): void {
+  const listeners = jobListenersById.get(jobId);
+
+  if (listeners) {
+    for (const listener of [...listeners]) listener();
+  }
+}
+
 function notifyJobListeners(job: VoiceJobRecord): void {
   job.snapshot = buildSnapshot(job);
   rebuildTargetSnapshot(job.targetKey);
-
-  for (const listener of [...jobListeners]) listener();
+  notifyJobIdListeners(job.id);
 }
 
 function rebuildFailedSendSnapshot(conversationKey: string): void {
@@ -447,22 +741,6 @@ function notifyOptimisticMetaListeners(): void {
   for (const listener of [...optimisticMetaListeners]) listener();
 }
 
-function resetJobResultPromise(job: VoiceJobRecord): void {
-  let resolveResult: (text: string) => void = () => {};
-
-  let rejectResult: (error: Error) => void = () => {};
-
-  const resultPromise = new Promise<string>((resolve, reject) => {
-    resolveResult = resolve;
-    rejectResult = reject;
-  });
-
-  resultPromise.catch(() => {});
-  job.resultPromise = resultPromise;
-  job.resolveResult = resolveResult;
-  job.rejectResult = rejectResult;
-}
-
 function defaultTranscribe(
   args: Parameters<VoiceTranscribeFn>[0],
 ): Promise<string> {
@@ -474,7 +752,14 @@ function defaultTranscribe(
 }
 
 function enqueueDraftDelivery(job: VoiceJobRecord, text: string): void {
-  if (job.deliveredDraft || !job.onDeliverDraft) return;
+  if (
+    !job.onDeliverDraft ||
+    job.state.kind !== "resolved" ||
+    job.state.deliveredDraft
+  ) {
+    return;
+  }
+
   const resolvedTarget = resolveTargetKey(job.targetKey);
   const previous = draftDeliveryTails.get(resolvedTarget) ?? Promise.resolve();
   const deliver = job.onDeliverDraft;
@@ -482,10 +767,16 @@ function enqueueDraftDelivery(job: VoiceJobRecord, text: string): void {
   const next = previous
     .catch(() => {})
     .then(async () => {
-      if (job.claimed || job.mode !== "draft" || job.deliveredDraft) return;
+      if (
+        job.delivery.kind !== "draft" ||
+        job.mode !== "draft" ||
+        job.state.kind !== "resolved" ||
+        job.state.deliveredDraft
+      ) {
+        return;
+      }
 
-      if (job.phase.kind !== "resolved") return;
-      job.deliveredDraft = true;
+      job.state = { ...job.state, deliveredDraft: true };
       await deliver(text);
     });
 
@@ -499,12 +790,13 @@ function enqueueDraftDelivery(job: VoiceJobRecord, text: string): void {
 
 function showFailureToastIfHidden(job: VoiceJobRecord, reason: string): void {
   if (isSurfaceVisibleForJob(job)) return;
+  const audio = getJobAudio(job.state);
 
   appToast.error("Voice input failed", {
     id: job.id,
     description: reason,
     persistent: true,
-    ...(job.audio
+    ...(audio
       ? {
           action: {
             label: "Retry",
@@ -519,23 +811,23 @@ function showFailureToastIfHidden(job: VoiceJobRecord, reason: string): void {
   });
 }
 
-function isJobCancelled(job: VoiceJobRecord): boolean {
-  return job.phase.kind === "cancelled";
+function isGenerationActive(job: VoiceJobRecord, generation: number): boolean {
+  return (
+    job.state.kind === "transcribing" && job.state.generation === generation
+  );
 }
 
-async function runJobTranscription(job: VoiceJobRecord): Promise<void> {
-  if (job.inFlight || !job.audio) return;
-
-  if (job.phase.kind === "cancelled" || job.phase.kind === "resolved") return;
-
-  job.inFlight = true;
+async function runJobTranscription(
+  job: VoiceJobRecord,
+  generation: number,
+  abortController: AbortController,
+  audio: VoiceJobAudio,
+  initialAttempt: number,
+): Promise<void> {
   const releaseRefresh = holdWebInterfaceRefresh();
-  const abortController = new AbortController();
-  job.controller = abortController;
-  job.attempt = Math.min(100, job.attempt + 1);
+  let attempt = initialAttempt;
 
-  if (job.trace) job.trace.report.attempt = job.attempt;
-  job.phase = { kind: "transcribing", attempt: job.attempt };
+  if (job.trace) job.trace.report.attempt = attempt;
   appToast.dismiss(job.id);
   notifyJobListeners(job);
 
@@ -548,16 +840,19 @@ async function runJobTranscription(job: VoiceJobRecord): Promise<void> {
 
       try {
         const transcript = await job.onTranscribe({
-          file: job.audio.file,
+          file: audio.file,
           promptContext: job.promptContext,
           signal: abortController.signal,
           recordingId: job.id,
-          attempt: job.attempt,
+          attempt,
           willRetryProviderFailure:
             transientRetries < AUTO_RETRY_DELAYS_MS.length,
         });
 
-        if (abortController.signal.aborted || isJobCancelled(job)) {
+        if (
+          abortController.signal.aborted ||
+          !isGenerationActive(job, generation)
+        ) {
           return;
         }
 
@@ -568,8 +863,16 @@ async function runJobTranscription(job: VoiceJobRecord): Promise<void> {
           throw new Error("Voice transcription returned an empty result.");
         }
 
-        job.phase = { kind: "resolved", text: normalized };
-        job.controller = null;
+        const resolved = transitionVoiceJob(job, {
+          type: "resolve",
+          generation,
+          text: normalized,
+        });
+
+        if (!resolved.changed) {
+          return;
+        }
+
         void deleteVoiceRecordingRecovery(job.id);
         appToast.dismiss(job.id);
 
@@ -577,16 +880,19 @@ async function runJobTranscription(job: VoiceJobRecord): Promise<void> {
           emitDiagnostic(job.trace, "delivery", "recovered");
         }
 
-        job.resolveResult(normalized);
+        resolved.deferred?.resolveResult(normalized);
         notifyJobListeners(job);
 
-        if (job.mode === "draft" && !job.claimed) {
+        if (job.mode === "draft" && job.delivery.kind === "draft") {
           enqueueDraftDelivery(job, normalized);
         }
 
         return;
       } catch (error) {
-        if (abortController.signal.aborted || isJobCancelled(job)) {
+        if (
+          abortController.signal.aborted ||
+          !isGenerationActive(job, generation)
+        ) {
           return;
         }
 
@@ -599,13 +905,23 @@ async function runJobTranscription(job: VoiceJobRecord): Promise<void> {
         ) {
           authRefreshed = true;
 
-          if ((await shellRefreshAuth()) && !abortController.signal.aborted) {
-            job.attempt = Math.min(100, job.attempt + 1);
+          if (
+            (await shellRefreshAuth()) &&
+            !abortController.signal.aborted &&
+            isGenerationActive(job, generation)
+          ) {
+            const bumped = transitionVoiceJob(job, {
+              type: "bump-attempt",
+              generation,
+            });
 
-            if (job.trace) job.trace.report.attempt = job.attempt;
-            job.phase = { kind: "transcribing", attempt: job.attempt };
-            notifyJobListeners(job);
-            continue;
+            if (bumped.changed && bumped.attempt !== undefined) {
+              attempt = bumped.attempt;
+
+              if (job.trace) job.trace.report.attempt = attempt;
+              notifyJobListeners(job);
+              continue;
+            }
           }
         }
 
@@ -624,13 +940,19 @@ async function runJobTranscription(job: VoiceJobRecord): Promise<void> {
             abortController.signal,
           );
 
-          if (canRetry && !isJobCancelled(job)) {
-            job.attempt = Math.min(100, job.attempt + 1);
+          if (canRetry && isGenerationActive(job, generation)) {
+            const bumped = transitionVoiceJob(job, {
+              type: "bump-attempt",
+              generation,
+            });
 
-            if (job.trace) job.trace.report.attempt = job.attempt;
-            job.phase = { kind: "transcribing", attempt: job.attempt };
-            notifyJobListeners(job);
-            continue;
+            if (bumped.changed && bumped.attempt !== undefined) {
+              attempt = bumped.attempt;
+
+              if (job.trace) job.trace.report.attempt = attempt;
+              notifyJobListeners(job);
+              continue;
+            }
           }
 
           return;
@@ -647,9 +969,21 @@ async function runJobTranscription(job: VoiceJobRecord): Promise<void> {
               : "transport_error",
           error,
         );
-        job.controller = null;
-        job.phase = { kind: "failed", reason, retryable: true };
-        job.rejectResult(new VoiceTranscriptionFailedError([job.id], reason));
+
+        const failed = transitionVoiceJob(job, {
+          type: "fail-transcription",
+          generation,
+          reason,
+          retryable: true,
+        });
+
+        if (!failed.changed) {
+          return;
+        }
+
+        failed.deferred?.rejectResult(
+          new VoiceTranscriptionFailedError([job.id], reason),
+        );
         notifyJobListeners(job);
         showFailureToastIfHidden(job, reason);
 
@@ -657,9 +991,6 @@ async function runJobTranscription(job: VoiceJobRecord): Promise<void> {
       }
     }
   } finally {
-    job.inFlight = false;
-
-    if (job.controller === abortController) job.controller = null;
     releaseRefresh();
   }
 }
@@ -669,16 +1000,7 @@ export function createVoiceTranscriptionJob(
 ): VoiceTranscriptionSnapshot {
   const id = options.recordingId ?? createRandomUuid();
   const targetKey = resolveTargetKey(options.targetKey);
-  let resolveResult: (text: string) => void = () => {};
-
-  let rejectResult: (error: Error) => void = () => {};
-
-  const resultPromise = new Promise<string>((resolve, reject) => {
-    resolveResult = resolve;
-    rejectResult = reject;
-  });
-
-  resultPromise.catch(() => {});
+  const deferred = createVoiceDeferred();
 
   const createdAtMs = Date.now();
   const phase: VoiceTranscriptionPhase = { kind: "capturing" };
@@ -711,24 +1033,18 @@ export function createVoiceTranscriptionJob(
     onTranscribe: options.onTranscribe ?? defaultTranscribe,
     onDeliverDraft: options.onDeliverDraft,
     trace: options.trace,
-    phase,
-    audio: null,
-    controller: null,
-    attempt: 0,
-    inFlight: false,
-    claimed: options.mode === "send",
-    deliveredDraft: false,
-    dismissed: false,
-    resultPromise,
-    resolveResult,
-    rejectResult,
+    state: { kind: "capturing", deferred },
+    delivery:
+      options.mode === "send"
+        ? { kind: "send-claimed", restoreVisible: true }
+        : { kind: "draft", visible: true },
+    nextGeneration: 0,
     snapshot: initialSnapshot,
   };
 
   jobs.set(id, record);
   rebuildTargetSnapshot(targetKey);
-
-  for (const listener of [...jobListeners]) listener();
+  notifyJobIdListeners(id);
 
   return record.snapshot;
 }
@@ -736,9 +1052,24 @@ export function createVoiceTranscriptionJob(
 export function attachVoiceJobAudio(id: string, audio: VoiceJobAudio): void {
   const job = jobs.get(id);
 
-  if (!job || job.phase.kind === "cancelled") return;
+  if (!job || job.state.kind !== "capturing") return;
 
-  job.audio = audio;
+  const controller = new AbortController();
+
+  const started = transitionVoiceJob(job, {
+    type: "start-transcription",
+    audio,
+    controller,
+  });
+
+  if (
+    !started.changed ||
+    started.generation === undefined ||
+    started.attempt === undefined
+  ) {
+    return;
+  }
+
   job.durationMs = audio.durationMs;
 
   if (job.trace) {
@@ -766,7 +1097,13 @@ export function attachVoiceJobAudio(id: string, audio: VoiceJobAudio): void {
     blob: audio.file,
   });
 
-  void runJobTranscription(job);
+  void runJobTranscription(
+    job,
+    started.generation,
+    controller,
+    audio,
+    started.attempt,
+  );
 }
 
 export function failVoiceJobCapture(
@@ -776,13 +1113,16 @@ export function failVoiceJobCapture(
 ): void {
   const job = jobs.get(id);
 
-  if (!job || job.phase.kind === "cancelled") return;
+  if (!job) return;
+
+  const failed = transitionVoiceJob(job, { type: "fail-capture", reason });
+
+  if (!failed.changed) return;
 
   if (cause) emitDiagnostic(job.trace, "finalizing", cause);
-  job.controller?.abort();
-  job.controller = null;
-  job.phase = { kind: "failed", reason, retryable: false };
-  job.rejectResult(new VoiceTranscriptionFailedError([job.id], reason));
+  failed.deferred?.rejectResult(
+    new VoiceTranscriptionFailedError([job.id], reason),
+  );
   notifyJobListeners(job);
   showFailureToastIfHidden(job, reason);
 }
@@ -790,38 +1130,62 @@ export function failVoiceJobCapture(
 export function cancelVoiceTranscriptionJob(id: string): void {
   const job = jobs.get(id);
 
-  if (!job || job.phase.kind === "cancelled" || job.phase.kind === "resolved") {
-    return;
-  }
+  if (!job) return;
 
-  const controller = job.controller;
-  job.controller = null;
-  job.phase = { kind: "cancelled" };
-  job.dismissed = true;
-  controller?.abort();
+  const cancelled = transitionVoiceJob(job, { type: "cancel" });
+
+  if (!cancelled.changed) return;
+
+  cancelled.controller?.abort();
   void deleteVoiceRecordingRecovery(job.id);
   appToast.dismiss(job.id);
-  job.rejectResult(new VoiceTranscriptionCancelledError());
+  cancelled.deferred?.rejectResult(new VoiceTranscriptionCancelledError());
   notifyJobListeners(job);
 }
 
 export function retryVoiceTranscriptionJob(id: string): void {
   const job = jobs.get(id);
 
-  if (!job || !job.audio) return;
+  if (
+    !job ||
+    job.state.kind !== "failed" ||
+    !job.state.retryable ||
+    job.state.audio === null
+  ) {
+    return;
+  }
 
-  if (job.phase.kind !== "failed") return;
+  const audio = job.state.audio;
+  const controller = new AbortController();
 
-  resetJobResultPromise(job);
-  job.dismissed = false;
-  void runJobTranscription(job);
+  const started = transitionVoiceJob(job, {
+    type: "start-transcription",
+    audio,
+    controller,
+  });
+
+  if (
+    !started.changed ||
+    started.generation === undefined ||
+    started.attempt === undefined
+  ) {
+    return;
+  }
+
+  void runJobTranscription(
+    job,
+    started.generation,
+    controller,
+    audio,
+    started.attempt,
+  );
 }
 
 export function dismissVoiceTranscriptionJob(id: string): void {
   const job = jobs.get(id);
 
   if (!job) return;
-  job.dismissed = true;
+  transitionVoiceJob(job, { type: "dismiss" });
   appToast.dismiss(job.id);
   notifyJobListeners(job);
 }
@@ -845,21 +1209,21 @@ export function waitForVoiceTranscriptionJob(id: string): Promise<string> {
     return Promise.reject(new VoiceTranscriptionCancelledError());
   }
 
-  if (job.phase.kind === "resolved") {
-    return Promise.resolve(job.phase.text);
+  switch (job.state.kind) {
+    case "resolved":
+      return Promise.resolve(job.state.text);
+    case "cancelled":
+      return Promise.reject(new VoiceTranscriptionCancelledError());
+    case "failed":
+      return Promise.reject(
+        new VoiceTranscriptionFailedError([job.id], job.state.reason),
+      );
+    case "capturing":
+    case "transcribing":
+      return job.state.deferred.resultPromise;
+    default:
+      return assertNever(job.state);
   }
-
-  if (job.phase.kind === "cancelled") {
-    return Promise.reject(new VoiceTranscriptionCancelledError());
-  }
-
-  if (job.phase.kind === "failed") {
-    return Promise.reject(
-      new VoiceTranscriptionFailedError([job.id], job.phase.reason),
-    );
-  }
-
-  return job.resultPromise;
 }
 
 function buildCapturedHandle(
@@ -887,13 +1251,13 @@ function buildCapturedHandle(
       restored = true;
 
       for (const job of jobRecords) {
-        if (job.phase.kind === "cancelled" || job.dismissed) continue;
-        job.claimed = false;
-        job.mode = "draft";
+        const result = transitionVoiceJob(job, { type: "restore-to-draft" });
+
+        if (!result.changed) continue;
         notifyJobListeners(job);
 
-        if (job.phase.kind === "resolved") {
-          enqueueDraftDelivery(job, job.phase.text);
+        if (job.state.kind === "resolved") {
+          enqueueDraftDelivery(job, job.state.text);
         }
       }
     },
@@ -906,8 +1270,7 @@ export function createCapturedVoiceForJob(
   const job = jobs.get(id);
 
   if (!job) return null;
-  job.claimed = true;
-  job.mode = "send";
+  transitionVoiceJob(job, { type: "claim-for-send" });
   notifyJobListeners(job);
 
   return buildCapturedHandle([job]);
@@ -948,10 +1311,10 @@ export function capturePendingVoiceTranscriptions(
   for (const job of jobs.values()) {
     if (
       resolveTargetKey(job.targetKey) === resolvedKey &&
-      !job.claimed &&
-      !job.dismissed &&
+      job.delivery.kind === "draft" &&
+      job.delivery.visible &&
       job.mode === "draft" &&
-      (job.phase.kind === "capturing" || job.phase.kind === "transcribing")
+      (job.state.kind === "capturing" || job.state.kind === "transcribing")
     ) {
       matching.push(job);
     }
@@ -961,15 +1324,14 @@ export function capturePendingVoiceTranscriptions(
   matching.sort((left, right) => left.createdAtMs - right.createdAtMs);
 
   for (const job of matching) {
-    job.claimed = true;
-    job.mode = "send";
+    transitionVoiceJob(job, { type: "claim-for-send" });
     appToast.dismiss(job.id);
     job.snapshot = buildSnapshot(job);
   }
 
   rebuildTargetSnapshot(resolvedKey);
 
-  for (const listener of [...jobListeners]) listener();
+  for (const job of matching) notifyJobIdListeners(job.id);
 
   return buildCapturedHandle(matching);
 }
@@ -983,10 +1345,13 @@ export function moveVoiceTranscriptionJobs(
 
   if (from === to) return;
 
+  const movedIds: string[] = [];
+
   for (const job of jobs.values()) {
     if (resolveTargetKey(job.targetKey) === from) {
       job.targetKey = to;
       job.snapshot = buildSnapshot(job);
+      movedIds.push(job.id);
     }
   }
 
@@ -1008,7 +1373,7 @@ export function moveVoiceTranscriptionJobs(
   targetSnapshots.delete(from);
   rebuildTargetSnapshot(to);
 
-  for (const listener of [...jobListeners]) listener();
+  for (const id of movedIds) notifyJobIdListeners(id);
 }
 
 export function moveFailedVoiceSends(
@@ -1121,11 +1486,6 @@ export function useDraftVoiceTranscriptions(
   );
 }
 
-const jobsByIdCache = new Map<
-  string,
-  { snapshots: readonly VoiceTranscriptionSnapshot[] }
->();
-
 function snapshotListMatches(
   left: readonly VoiceTranscriptionSnapshot[],
   right: readonly VoiceTranscriptionSnapshot[],
@@ -1144,33 +1504,65 @@ export function useVoiceTranscriptionJobsByIds(
 ): readonly VoiceTranscriptionSnapshot[] {
   const key = jobIds.join("\0");
 
-  return useSyncExternalStore(
-    (listener) => {
-      if (jobIds.length === 0) return () => {};
+  const cacheRef = useRef<{
+    key: string;
+    snapshots: readonly VoiceTranscriptionSnapshot[];
+  } | null>(null);
 
-      jobListeners.add(listener);
+  const subscribe = useMemo(
+    () => (listener: () => void) => {
+      if (key.length === 0) return () => {};
+
+      const ids = key.split("\0");
+
+      for (const id of ids) {
+        let listeners = jobListenersById.get(id);
+
+        if (!listeners) {
+          listeners = new Set();
+          jobListenersById.set(id, listeners);
+        }
+
+        listeners.add(listener);
+      }
 
       return () => {
-        jobListeners.delete(listener);
+        for (const id of ids) {
+          const listeners = jobListenersById.get(id);
+
+          if (!listeners) continue;
+          listeners.delete(listener);
+
+          if (listeners.size === 0) jobListenersById.delete(id);
+        }
       };
     },
+    [key],
+  );
+
+  return useSyncExternalStore(
+    subscribe,
     () => {
       if (key.length === 0) return EMPTY_JOBS;
 
-      const next = jobIds.flatMap((id) => {
+      const next = key.split("\0").flatMap((id) => {
         const job = jobs.get(id);
 
         return job ? [job.snapshot] : [];
       });
 
-      const cached = jobsByIdCache.get(key);
+      const cached = cacheRef.current;
 
-      if (cached && snapshotListMatches(cached.snapshots, next)) {
+      if (
+        cached !== null &&
+        cached.key === key &&
+        snapshotListMatches(cached.snapshots, next)
+      ) {
         return cached.snapshots;
       }
 
       const stable = next.length === 0 ? EMPTY_JOBS : next;
-      jobsByIdCache.set(key, { snapshots: stable });
+      cacheRef.current = { key, snapshots: stable };
 
       return stable;
     },
@@ -1245,7 +1637,9 @@ export function useVoiceSurfaceVisibility(keys: readonly string[]): void {
 
 export function resetVoiceTranscriptionStoreForTest(): void {
   for (const job of jobs.values()) {
-    job.controller?.abort();
+    if (job.state.kind === "transcribing") {
+      job.state.controller.abort();
+    }
   }
 
   jobs.clear();
@@ -1253,7 +1647,7 @@ export function resetVoiceTranscriptionStoreForTest(): void {
   targetListeners.clear();
   targetSnapshots.clear();
   draftDeliveryTails.clear();
-  jobListeners.clear();
+  jobListenersById.clear();
   optimisticMeta.clear();
   optimisticMetaListeners.clear();
   failedSends.clear();
@@ -1261,5 +1655,4 @@ export function resetVoiceTranscriptionStoreForTest(): void {
   failedSendListeners.clear();
   visibleSurfaceCounts.clear();
   conversationAliases.clear();
-  jobsByIdCache.clear();
 }

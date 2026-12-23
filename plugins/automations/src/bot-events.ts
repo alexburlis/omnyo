@@ -87,6 +87,32 @@ const receiptRow = z.object({
 
 type Receipt = z.infer<typeof receiptRow>;
 
+const RECEIPT_TRANSITIONS: Record<
+  Receipt["phase"],
+  readonly Receipt["phase"][]
+> = {
+  staged: ["accepting", "ready", "expired", "held", "failed", "done", "closed"],
+  accepting: ["ready", "expired", "held", "closed"],
+  ready: ["issuing", "expired", "held", "done", "closed"],
+  issuing: ["active", "done", "held", "failed"],
+  active: ["done", "held", "failed"],
+  done: [],
+  held: [],
+  expired: [],
+  closed: [],
+  failed: [],
+};
+
+const retireablePhases = (
+  Object.entries(RECEIPT_TRANSITIONS) as [
+    Receipt["phase"],
+    readonly Receipt["phase"][],
+  ][]
+)
+  .filter(([, next]) => next.includes("closed"))
+  .map(([phase]) => `'${phase}'`)
+  .join(",");
+
 function hash(value: unknown) {
   return createHash("sha256").update(JSON.stringify(value)).digest("hex");
 }
@@ -362,7 +388,7 @@ export function createBotEvents(
       "UPDATE bot_event_rules SET enabled=0,status=? WHERE key=? AND revision=?",
     ).run(reason, rule.key, rule.revision);
     db.prepare(
-      "UPDATE bot_event_receipts SET phase='closed',detail=? WHERE key=? AND revision=? AND phase IN ('staged','accepting','ready')",
+      `UPDATE bot_event_receipts SET phase='closed',detail=? WHERE key=? AND revision=? AND phase IN (${retireablePhases})`,
     ).run(reason, rule.key, rule.revision);
   }
 
@@ -657,6 +683,12 @@ export function createBotEvents(
     detail: string,
     effect: Effect | null = null,
   ) {
+    if (!RECEIPT_TRANSITIONS[row.phase].includes(phase)) {
+      throw new Error(
+        `Invalid bot event receipt transition: ${row.phase} -> ${phase}`,
+      );
+    }
+
     return db
       .transaction(() => {
         const changed = db
@@ -1181,12 +1213,134 @@ export function createBotEvents(
     }
   }
 
-  let running: Promise<void> | undefined;
+  interface PendingWake {
+    run: () => Promise<void>;
+    resolve: () => void;
+    reject: (error: unknown) => void;
+  }
 
-  function sweep() {
-    return (running ??= cycle().finally(() => {
-      running = undefined;
-    }));
+  interface PendingSweepWaiter {
+    resolve: () => void;
+    reject: (error: unknown) => void;
+  }
+
+  type SweepCoordinatorState =
+    | { kind: "idle" }
+    | {
+        kind: "sweeping";
+        promise: Promise<void>;
+        pendingWakes: PendingWake[];
+      }
+    | {
+        kind: "waking";
+        promise: Promise<void>;
+        sweepWaiters: PendingSweepWaiter[];
+        pendingWakes: PendingWake[];
+      };
+
+  let coordinator: SweepCoordinatorState = { kind: "idle" };
+
+  function drainCoordinator(
+    pendingWakes: PendingWake[],
+    sweepWaiters: PendingSweepWaiter[],
+  ): void {
+    const nextWake = pendingWakes.shift();
+
+    if (nextWake !== undefined) {
+      startWake(nextWake, pendingWakes, sweepWaiters);
+
+      return;
+    }
+
+    if (sweepWaiters.length > 0) {
+      void startSweep(pendingWakes, sweepWaiters).catch(() => {});
+
+      return;
+    }
+
+    coordinator = { kind: "idle" };
+  }
+
+  function startSweep(
+    pendingWakes: PendingWake[],
+    waiters: PendingSweepWaiter[],
+  ): Promise<void> {
+    const promise: Promise<void> = cycle().then(
+      () => {
+        if (
+          coordinator.kind === "sweeping" &&
+          coordinator.promise === promise
+        ) {
+          drainCoordinator(coordinator.pendingWakes, []);
+        }
+
+        for (const waiter of waiters) waiter.resolve();
+      },
+      (error: unknown) => {
+        if (
+          coordinator.kind === "sweeping" &&
+          coordinator.promise === promise
+        ) {
+          drainCoordinator(coordinator.pendingWakes, []);
+        }
+
+        for (const waiter of waiters) waiter.reject(error);
+
+        throw error;
+      },
+    );
+
+    coordinator = { kind: "sweeping", promise, pendingWakes };
+
+    return promise;
+  }
+
+  function startWake(
+    wake: PendingWake,
+    pendingWakes: PendingWake[],
+    sweepWaiters: PendingSweepWaiter[],
+  ): Promise<void> {
+    const promise: Promise<void> = wake.run().then(
+      () => {
+        if (coordinator.kind === "waking" && coordinator.promise === promise) {
+          drainCoordinator(coordinator.pendingWakes, coordinator.sweepWaiters);
+        }
+
+        wake.resolve();
+      },
+      (error: unknown) => {
+        if (coordinator.kind === "waking" && coordinator.promise === promise) {
+          drainCoordinator(coordinator.pendingWakes, coordinator.sweepWaiters);
+        }
+
+        wake.reject(error);
+      },
+    );
+
+    coordinator = {
+      kind: "waking",
+      promise,
+      sweepWaiters,
+      pendingWakes,
+    };
+
+    return promise;
+  }
+
+  function sweep(): Promise<void> {
+    if (coordinator.kind === "sweeping") {
+      return coordinator.promise;
+    }
+
+    if (coordinator.kind === "waking") {
+      return new Promise<void>((resolve, reject) => {
+        if (coordinator.kind === "waking") {
+          coordinator.sweepWaiters.push({ resolve, reject });
+        }
+      });
+    }
+
+    return startSweep([], []);
   }
 
   function currentAttempt(requestId: string) {
@@ -1211,9 +1365,10 @@ export function createBotEvents(
       authorized: () => boolean,
       route: (id: string, start: () => Promise<void>) => Promise<void>,
     ) {
-      if (running || !sponsor || !authorized()) return;
+      if (!sponsor || !authorized()) return;
 
       async function review() {
+        if (!sponsor || !authorized()) return;
         const r = latest(ruleKey);
 
         if (
@@ -1260,10 +1415,19 @@ export function createBotEvents(
           await route(ready.request_id, () => dispatch(r, ready));
       }
 
-      running = review().finally(() => {
-        running = undefined;
+      if (coordinator.kind === "idle") {
+        await new Promise<void>((resolve, reject) => {
+          startWake({ run: review, resolve, reject }, [], []);
+        });
+
+        return;
+      }
+
+      await new Promise<void>((resolve, reject) => {
+        if (coordinator.kind !== "idle") {
+          coordinator.pendingWakes.push({ run: review, resolve, reject });
+        }
       });
-      await running;
     },
     bind(next: EventSponsor) {
       if (sponsor) throw new Error("A Luna event owner is already registered.");

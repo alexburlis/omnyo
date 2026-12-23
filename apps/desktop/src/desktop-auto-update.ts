@@ -260,7 +260,7 @@ export function createDesktopAutoUpdateService(
         candidate: PrivateReleaseInfo;
         fallback: PreparedUpdate | null;
       }
-    | { kind: "preparing" }
+    | { kind: "preparing"; fallback: PreparedUpdate | null }
     | { kind: "downloaded"; candidate: PreparedUpdate };
 
   let candidateState: AutoUpdateCandidateState = {
@@ -305,15 +305,29 @@ export function createDesktopAutoUpdateService(
       candidate: downloaded,
     };
     const previous = scheduler.getInfo();
-    scheduler.updateInfo({
+
+    const next = {
       ...previous,
       ...(checkedAt === undefined ? {} : { lastCheckedAt: checkedAt }),
       latestVersion: downloaded.release.version,
       pendingVersion: downloaded.release.version,
-      downloadState: "downloaded",
+      downloadState: "downloaded" as const,
       updateAvailable: true,
       updateDownloaded: true,
-    });
+    };
+
+    if (
+      previous.lastCheckedAt === next.lastCheckedAt &&
+      previous.latestVersion === next.latestVersion &&
+      previous.pendingVersion === next.pendingVersion &&
+      previous.downloadState === next.downloadState &&
+      previous.updateAvailable === next.updateAvailable &&
+      previous.updateDownloaded === next.updateDownloaded
+    ) {
+      return;
+    }
+
+    scheduler.updateInfo(next);
   }
 
   function fail(message: string): void {
@@ -466,7 +480,10 @@ export function createDesktopAutoUpdateService(
       if (current.kind !== "selected" || feed === null || isInstalling())
         return;
 
-      const preparing = { kind: "preparing" } as const;
+      const preparing: AutoUpdateCandidateState = {
+        kind: "preparing",
+        fallback: current.fallback,
+      };
 
       try {
         const release = parsePrivateReleaseInfo(
@@ -496,6 +513,17 @@ export function createDesktopAutoUpdateService(
         const state = currentCandidateState();
 
         if (state !== current && state !== preparing) return;
+
+        const fallback =
+          state.kind === "preparing" ? state.fallback : current.fallback;
+
+        if (fallback !== null && !isInstalling()) {
+          args.logger.warn(describeUpdateFailure("validation", error, true));
+          publishPreparedUpdate(fallback);
+
+          return;
+        }
+
         fail(describeUpdateFailure("validation", error, false));
       }
     });

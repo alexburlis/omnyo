@@ -91,6 +91,21 @@ function sameBinding(
   );
 }
 
+type SharedRunLifecycle =
+  | { kind: "active"; timer: ReturnType<typeof setTimeout> }
+  | { kind: "closing"; promise: Promise<void> }
+  | { kind: "close-failed" };
+
+type HostExecutionState =
+  | { kind: "unverified" }
+  | { kind: "verified" }
+  | {
+      kind: "revoking";
+      count: number;
+      restoreVerified: boolean;
+      tail: Promise<void>;
+    };
+
 interface SharedRun {
   context: HostDaemonExecutionContext;
   workspacePath: string;
@@ -98,10 +113,8 @@ interface SharedRun {
   proxy: MachineAuthProxy;
   assets: string;
   manager: RuntimeManager;
-  active: boolean;
-  timer: ReturnType<typeof setTimeout>;
+  lifecycle: SharedRunLifecycle;
   tokens: Set<string>;
-  closing?: Promise<void>;
   runtimes: Set<AgentRuntime>;
 }
 
@@ -111,8 +124,7 @@ export class SharedAgentExecution {
     string,
     Promise<{ workspacePath: string; runId: string; expiresAt: number }>
   >();
-  private verified = false;
-  private revoking = false;
+  private hostState: HostExecutionState = { kind: "unverified" };
   private retainedWorkspaces = false;
   workspaceRoot: string;
 
@@ -134,19 +146,23 @@ export class SharedAgentExecution {
     );
   }
 
+  private get isVerified(): boolean {
+    return this.hostState.kind === "verified";
+  }
+
   get isolationReport(): HostDaemonIsolationReport | undefined {
-    return this.verified
+    return this.isVerified
       ? { backend: "darwin-seatbelt", version: 1, verified: true }
       : undefined;
   }
 
   get hasProtectedWorkspaces(): boolean {
-    return this.verified || this.retainedWorkspaces;
+    return this.isVerified || this.retainedWorkspaces;
   }
 
   activeManagers(): RuntimeManager[] {
     return [...this.runs.values()]
-      .filter((run) => run.active)
+      .filter((run) => run.lifecycle.kind === "active")
       .map((run) => run.manager);
   }
 
@@ -203,8 +219,7 @@ export class SharedAgentExecution {
 
   private assertContext(context: HostDaemonExecutionContext): void {
     if (
-      this.revoking ||
-      !this.verified ||
+      this.hostState.kind !== "verified" ||
       context.sessionId !== this.options.getSessionId() ||
       context.expiresAt <= Date.now() ||
       context.expiresAt - Date.now() > 86_400_000 ||
@@ -258,7 +273,7 @@ export class SharedAgentExecution {
   }
 
   async verify(): Promise<void> {
-    this.verified = false;
+    this.hostState = { kind: "unverified" };
 
     try {
       this.workspaceRoot = await realpath(this.workspaceRoot);
@@ -405,9 +420,9 @@ export class SharedAgentExecution {
         throw new Error(
           `Native isolation check did not pass (${code}): ${Buffer.concat(stderr).toString().slice(0, 2000)}`,
         );
-      this.verified = true;
+      this.hostState = { kind: "verified" };
     } catch (error) {
-      this.verified = false;
+      this.hostState = { kind: "unverified" };
       throw error;
     } finally {
       await proxy?.close();
@@ -436,7 +451,9 @@ export class SharedAgentExecution {
     const pending = this.pending.get(context.threadId);
 
     if (pending !== undefined)
-      return pending.then(() => this.prepare(context, sourceWorkspacePath));
+      return pending
+        .catch(() => undefined)
+        .then(() => this.prepare(context, sourceWorkspacePath));
 
     const preparation = this.prepareOnce(
       context,
@@ -456,7 +473,10 @@ export class SharedAgentExecution {
   ) {
     const current = this.runs.get(context.runId);
 
-    if (current?.active && sameBinding(current.context, context)) {
+    if (
+      current?.lifecycle.kind === "active" &&
+      sameBinding(current.context, context)
+    ) {
       if (context.expiresAt < current.context.expiresAt)
         denied(
           "A shared command cannot shorten or replace the active run lease",
@@ -550,6 +570,9 @@ export class SharedAgentExecution {
     const privateState = await mkdtemp(path.join(root, "run-"));
     let sandbox: DarwinAgentSandbox | undefined;
     let proxy: MachineAuthProxy | undefined;
+    let manager: RuntimeManager | undefined;
+    let armedTimer: ReturnType<typeof setTimeout> | undefined;
+    let registeredRun = false;
     const tokens = new Set<string>();
 
     try {
@@ -610,7 +633,7 @@ export class SharedAgentExecution {
 
       const active = () =>
         run !== undefined &&
-        run.active &&
+        run.lifecycle.kind === "active" &&
         run.context.sessionId === this.options.getSessionId() &&
         Date.now() < run.context.expiresAt;
 
@@ -675,13 +698,28 @@ export class SharedAgentExecution {
         return scopedRuntime;
       };
 
-      const manager = this.options.runtimeManager.forkForSharedRun({
+      manager = this.options.runtimeManager.forkForSharedRun({
         dataDir: sandbox.sandbox.homePath,
         workspacePath,
         bridgeBundleDir: assets,
         shellEnv: safeShell(sandbox.env),
         createRuntime,
       });
+
+      this.assertContext(context);
+
+      armedTimer = setTimeout(
+        () => {
+          void this.closeRun(run).catch(() =>
+            this.options.logger?.warn(
+              { runId: run.context.runId },
+              "Could not stop and clean up an expired shared run",
+            ),
+          );
+        },
+        Math.max(1, context.expiresAt - Date.now()),
+      );
+      armedTimer.unref();
 
       run = {
         context: { ...context },
@@ -690,24 +728,12 @@ export class SharedAgentExecution {
         proxy,
         assets,
         manager,
-        active: true,
+        lifecycle: { kind: "active", timer: armedTimer },
         tokens,
         runtimes,
-        timer: setTimeout(
-          () => {
-            void this.closeRun(run).catch(() =>
-              this.options.logger?.warn(
-                { runId: run.context.runId },
-                "Could not stop and clean up an expired shared run",
-              ),
-            );
-          },
-          Math.max(1, context.expiresAt - Date.now()),
-        ),
       };
-      run.timer.unref();
-      this.assertContext(context);
       this.runs.set(context.runId, run);
+      registeredRun = true;
 
       return {
         workspacePath,
@@ -715,6 +741,10 @@ export class SharedAgentExecution {
         expiresAt: context.expiresAt,
       };
     } catch (error) {
+      if (armedTimer !== undefined) clearTimeout(armedTimer);
+
+      if (registeredRun) this.runs.delete(context.runId);
+      await manager?.shutdownAll().catch(() => {});
       await proxy?.close();
       await sandbox?.dispose();
       await rm(privateState, { recursive: true, force: true });
@@ -731,7 +761,7 @@ export class SharedAgentExecution {
     const run = this.runs.get(context.runId);
 
     if (
-      !run?.active ||
+      run?.lifecycle.kind !== "active" ||
       threadId !== context.threadId ||
       !sameBinding(run.context, context) ||
       run.context.expiresAt !== context.expiresAt ||
@@ -744,7 +774,8 @@ export class SharedAgentExecution {
 
   forThread(threadId: string): SharedRun | undefined {
     return [...this.runs.values()].find(
-      (run) => run.context.threadId === threadId,
+      (run) =>
+        run.context.threadId === threadId && run.lifecycle.kind === "active",
     );
   }
 
@@ -895,9 +926,15 @@ export class SharedAgentExecution {
   }
 
   async closeRun(run: SharedRun): Promise<void> {
-    run.active = false;
-    clearTimeout(run.timer);
-    run.closing ??= (async () => {
+    if (run.lifecycle.kind === "closing") {
+      return run.lifecycle.promise;
+    }
+
+    if (run.lifecycle.kind === "active") {
+      clearTimeout(run.lifecycle.timer);
+    }
+
+    const promise = (async () => {
       await run.proxy.close();
       await Promise.all([...run.runtimes].map((runtime) => runtime.shutdown()));
       await run.manager.shutdownAll();
@@ -905,26 +942,59 @@ export class SharedAgentExecution {
       await rm(path.dirname(run.assets), { recursive: true, force: true });
       this.runs.delete(run.context.runId);
     })().catch((error: unknown) => {
-      run.closing = undefined;
+      run.lifecycle = { kind: "close-failed" };
       throw error;
     });
 
-    return run.closing;
+    run.lifecycle = { kind: "closing", promise };
+
+    return promise;
   }
 
   revokeAll(): Promise<void> {
-    this.revoking = true;
+    const previous = this.hostState;
 
-    for (const run of this.runs.values()) {
-      run.active = false;
-    }
+    const restoreVerified =
+      previous.kind === "revoking"
+        ? previous.restoreVerified
+        : previous.kind === "verified";
 
-    return Promise.all([...this.runs.values()].map((run) => this.closeRun(run)))
+    const count = previous.kind === "revoking" ? previous.count + 1 : 1;
+
+    const closingRuns = [...this.runs.values()].map((run) =>
+      this.closeRun(run),
+    );
+
+    const pendingSnapshot = [...this.pending.values()];
+
+    const current = Promise.all(closingRuns)
       .then(async () => {
-        await Promise.allSettled([...this.pending.values()]);
+        await Promise.allSettled(pendingSnapshot);
       })
       .finally(() => {
-        this.revoking = false;
+        if (this.hostState.kind === "revoking") {
+          const remaining = this.hostState.count - 1;
+          this.hostState =
+            remaining > 0
+              ? { ...this.hostState, count: remaining }
+              : this.hostState.restoreVerified
+                ? { kind: "verified" }
+                : { kind: "unverified" };
+        }
       });
+
+    const tail =
+      previous.kind === "revoking"
+        ? Promise.allSettled([previous.tail, current]).then(() => undefined)
+        : current;
+
+    this.hostState = {
+      kind: "revoking",
+      count,
+      restoreVerified,
+      tail,
+    };
+
+    return current;
   }
 }

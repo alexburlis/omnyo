@@ -608,13 +608,14 @@ describe("ServerConnection", () => {
       onSelfUpdateInstalled,
     });
 
-    void connection.start();
+    const startPromise = connection.start();
     await vi.waitFor(() => {
       expect(handleProtocolMismatch).toHaveBeenCalledOnce();
       expect(handleProtocolMismatch).toHaveBeenCalledWith({ force: false });
       expect(onSelfUpdateInstalled).toHaveBeenCalledOnce();
     });
     await connection.shutdown();
+    await expect(startPromise).rejects.toThrow("Connection shut down");
   });
 
   it("forces a self-update attempt when the server accepted a user retry", async () => {
@@ -635,11 +636,12 @@ describe("ServerConnection", () => {
       protocolSelfUpdater: { handleProtocolMismatch },
     });
 
-    void connection.start();
+    const startPromise = connection.start();
     await vi.waitFor(() => {
       expect(handleProtocolMismatch).toHaveBeenCalledWith({ force: true });
     });
     await connection.shutdown();
+    await expect(startPromise).rejects.toThrow("Connection shut down");
   });
 
   it("keeps retrying after a protocol update failure instead of timing out startup", async () => {
@@ -662,7 +664,7 @@ describe("ServerConnection", () => {
       startupTimeoutMs: 100,
     });
 
-    void connection.start();
+    const startPromise = connection.start();
     await vi.advanceTimersByTimeAsync(200);
 
     expect(handleProtocolMismatch).toHaveBeenCalledOnce();
@@ -670,6 +672,7 @@ describe("ServerConnection", () => {
     await vi.advanceTimersByTimeAsync(5 * 60 * 1000);
     expect(checkForUpdates).toHaveBeenCalledOnce();
     await connection.shutdown();
+    await expect(startPromise).rejects.toThrow("Connection shut down");
     await vi.advanceTimersByTimeAsync(5 * 60 * 1000);
     expect(checkForUpdates).toHaveBeenCalledOnce();
   });
@@ -1479,6 +1482,50 @@ describe("ServerConnection", () => {
     } finally {
       parse.mockRestore();
       await connection.shutdown();
+    }
+  });
+
+  it("clears startup timeout on shutdown, ignores stale onerror, and suppresses post-shutdown self-update callbacks", async () => {
+    vi.useFakeTimers();
+
+    try {
+      let resolveUpdate!: (value: "updated" | "skipped") => void;
+      const onSelfUpdateInstalled = vi.fn();
+
+      const checkForUpdates = vi.fn(
+        () =>
+          new Promise<"updated" | "skipped">((resolve) => {
+            resolveUpdate = resolve;
+          }),
+      );
+
+      const { connection, webSocket } = createConnectionFixture({
+        startupTimeoutMs: 500,
+        protocolSelfUpdater: { checkForUpdates },
+        onSelfUpdateInstalled,
+      });
+
+      const first = connection.start();
+      const firstRejection = first.catch(() => {});
+      await vi.advanceTimersByTimeAsync(5 * 60 * 1000);
+      expect(checkForUpdates).toHaveBeenCalledOnce();
+
+      const oldSocket = webSocket.sockets[0];
+      await connection.shutdown();
+      await firstRejection;
+      oldSocket?.onerror?.(new Error("stale"));
+
+      await connection.start();
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(connection.sessionId).not.toBeNull();
+
+      resolveUpdate("updated");
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(onSelfUpdateInstalled).not.toHaveBeenCalled();
+      await connection.shutdown();
+    } finally {
+      vi.useRealTimers();
     }
   });
 });

@@ -687,4 +687,28 @@ describe("request headers above the control frame limit", () => {
     expect(tunnel.framesSent()).toBe(0);
     expect(fixture.registry.stats().visitorStreams).toBe(0);
   });
+
+  it("evicts a stalled tunnel immediately on drop so follow-up requests do not admit onto it or wait in return-grace", async () => {
+    const fixture = await createFixture({
+      tunnelBacklogLimitBytes: 1024,
+      returnGraceMs: 5_000,
+    });
+
+    const tunnel = await attachStalledTunnel(fixture, "drop-now");
+    const padding = "a".repeat(1200);
+    const first = openGet(fixture, "drop-now", "user", [["x-pad", padding]]);
+    await Promise.resolve();
+    expect(fixture.registry.has("drop-now")).toBe(false);
+    expect(fixture.registry.stats().tunnelBacklogBytes).toBe(0);
+    expect((await first).status).toBe(502);
+
+    const followUp = await settledWithin(
+      openGet(fixture, "drop-now", "user"),
+      100,
+    );
+
+    expect(followUp).not.toBeNull();
+    expect(followUp?.status).toBe(503);
+    tunnel.client.terminate();
+  });
 });

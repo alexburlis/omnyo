@@ -567,6 +567,7 @@ describe("pending interaction lifecycle", () => {
       expect(notifyThread).toHaveBeenCalledWith(
         thread.id,
         ["interactions-changed"],
+        { kind: "resource", resourceId: thread.id, resourceKind: "thread" },
         { hasPendingInteraction: true, projectId: project.id },
       );
 
@@ -583,6 +584,7 @@ describe("pending interaction lifecycle", () => {
       expect(notifyThread).toHaveBeenCalledWith(
         thread.id,
         ["interactions-changed"],
+        { kind: "resource", resourceId: thread.id, resourceKind: "thread" },
         { hasPendingInteraction: false, projectId: project.id },
       );
     });
@@ -2128,6 +2130,7 @@ describe("pending interaction lifecycle", () => {
       expect(notifyThread).toHaveBeenLastCalledWith(
         thread.id,
         ["interactions-changed"],
+        { kind: "resource", resourceId: thread.id, resourceKind: "thread" },
         expect.objectContaining({ hasPendingInteraction: true }),
       );
 
@@ -2139,6 +2142,7 @@ describe("pending interaction lifecycle", () => {
       expect(notifyThread).toHaveBeenLastCalledWith(
         thread.id,
         ["interactions-changed"],
+        { kind: "resource", resourceId: thread.id, resourceKind: "thread" },
         expect.objectContaining({ hasPendingInteraction: false }),
       );
     });
@@ -2216,4 +2220,66 @@ it("rejects a late answer when an abort callback settled the waiter but failed t
       }),
     ).toMatchObject({ status: "interrupted", resolution: null });
   });
+});
+
+it("disarms timeout and abort listener as soon as a plugin interaction enters submitting", async () => {
+  vi.useFakeTimers();
+
+  try {
+    await withTestHarness(async (harness) => {
+      const thread = seedPluginInteractionThread(harness.deps, "submitting");
+      const controller = new AbortController();
+      let releaseDescribe!: () => void;
+
+      const pending = harness.deps.pendingInteractions.requestPluginInteraction(
+        {
+          pluginId: "test-plugin",
+          threadId: thread.id,
+          rendererId: "form",
+          title: "Form",
+          payload: {},
+          presentation: {
+            label: {
+              pending: "Waiting for Form",
+              completed: "Submitted Form",
+            },
+            icon: { glyph: "Toolbox" },
+          },
+          describeSubmission: async () => {
+            await new Promise<void>((r) => (releaseDescribe = r));
+
+            return { summary: "Saved" };
+          },
+          timeoutMs: 1_000,
+          signal: controller.signal,
+          owner: { pluginId: "test-plugin" },
+        },
+      );
+
+      const [interaction] =
+        harness.deps.pendingInteractions.listPendingThreadInteractions(
+          thread.id,
+        );
+
+      const respond =
+        harness.deps.pendingInteractions.respondToPluginInteraction({
+          threadId: thread.id,
+          interactionId: interaction!.id,
+          value: "ok",
+        });
+
+      await vi.advanceTimersByTimeAsync(2_000);
+      controller.abort();
+      releaseDescribe();
+
+      const resolved = await respond;
+      expect(resolved.status).toBe("resolved");
+      await expect(pending).resolves.toEqual({
+        outcome: "submitted",
+        value: "ok",
+      });
+    });
+  } finally {
+    vi.useRealTimers();
+  }
 });

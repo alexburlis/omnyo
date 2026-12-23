@@ -291,6 +291,17 @@ const pendingWorkerRelease = new WeakMap<
   { ownerId: string; hostId: string; warned?: boolean }
 >();
 
+type RepairPhase =
+  | { kind: "idle" }
+  | { kind: "checking"; promise: Promise<void>; stopRequested: boolean }
+  | {
+      kind: "awaiting-exit";
+      timer: ReturnType<typeof setTimeout>;
+      releaseHolds: () => Promise<void>;
+    }
+  | { kind: "releasing"; promise: Promise<void> }
+  | { kind: "stopped" };
+
 export function createMacosServiceRepair(
   deps: Pick<ServerAppDeps, "db" | "hub" | "config" | "logger" | "appUpdate">,
   hostId: string,
@@ -305,8 +316,7 @@ export function createMacosServiceRepair(
     null;
 
   let uncertain: { key: string; retryAt: number } | undefined;
-  let checking: Promise<void> | undefined;
-  let recovery: ReturnType<typeof setTimeout> | undefined;
+  let phase: RepairPhase = { kind: "idle" };
 
   function idle(sessionId: string) {
     return (
@@ -352,6 +362,21 @@ export function createMacosServiceRepair(
     if (pendingWorkerRelease.get(db) === hold) pendingWorkerRelease.delete(db);
   }
 
+  function startReleasing(
+    releaseHolds: () => Promise<void>,
+    after: "idle" | "stopped",
+  ): Promise<void> {
+    const promise = releaseHolds().finally(() => {
+      if (phase.kind === "releasing" && phase.promise === promise) {
+        phase = { kind: after };
+      }
+    });
+
+    phase = { kind: "releasing", promise };
+
+    return promise;
+  }
+
   async function check(now: number) {
     if (pendingWorkerRelease.has(db)) {
       if (hub.hasDaemonForHost(hostId)) await releaseWorker();
@@ -384,6 +409,7 @@ export function createMacosServiceRepair(
     if (pid === null) return;
 
     if (pid === "current") {
+      uncertain = undefined;
       last = { key, state: "current" };
 
       return;
@@ -398,14 +424,21 @@ export function createMacosServiceRepair(
     if (reservation.kind !== "reserved") return;
 
     const releases = [reservation.release];
+    let releasePromise: Promise<void> | undefined;
 
-    const releaseHolds = async () => {
-      try {
-        await releaseWorker();
-      } finally {
-        for (const release of releases.reverse()) release();
-      }
+    const releaseHolds = () => {
+      releasePromise ??= (async () => {
+        try {
+          await releaseWorker();
+        } finally {
+          for (const release of releases.reverse()) release();
+        }
+      })();
+
+      return releasePromise;
     };
+
+    let awaitingExit = false;
 
     try {
       if (
@@ -461,25 +494,30 @@ export function createMacosServiceRepair(
       releases.push(() => setMaintenanceFrozen(db, false));
       last = { key, state: last?.key === key ? "exhausted" : "retry" };
       effects.terminate(pid);
-      recovery = setTimeout(() => {
+
+      const timer = setTimeout(() => {
+        if (phase.kind !== "awaiting-exit" || phase.timer !== timer) return;
         logger.warn(
           "The macOS supervisor did not exit after an idle restart request",
         );
-        recovery = undefined;
-        checking = releaseHolds().finally(() => {
-          checking = undefined;
-        });
+        void startReleasing(releaseHolds, "idle");
       }, 60_000);
-      recovery.unref();
+
+      timer.unref();
+      phase = { kind: "awaiting-exit", timer, releaseHolds };
+      awaitingExit = true;
     } finally {
-      if (!recovery) await releaseHolds();
+      if (!awaitingExit) await releaseHolds();
     }
   }
 
   return {
     maybeRun(now = Date.now()) {
-      if (lifetime.signal.aborted || recovery) return;
-      checking ??= check(now)
+      if (phase.kind === "checking") return phase.promise;
+
+      if (phase.kind !== "idle" || lifetime.signal.aborted) return;
+
+      const promise = check(now)
         .catch(() => {
           if (!lifetime.signal.aborted)
             logger.warn(
@@ -487,15 +525,37 @@ export function createMacosServiceRepair(
             );
         })
         .finally(() => {
-          checking = undefined;
+          if (phase.kind === "checking" && phase.promise === promise) {
+            phase = phase.stopRequested
+              ? { kind: "stopped" }
+              : { kind: "idle" };
+          }
         });
 
-      return checking;
+      phase = { kind: "checking", promise, stopRequested: false };
+
+      return promise;
     },
     async stop() {
       lifetime.abort();
-      await checking;
-      clearTimeout(recovery);
+
+      if (phase.kind === "checking") {
+        phase.stopRequested = true;
+        await phase.promise;
+      }
+
+      if (phase.kind === "awaiting-exit") {
+        clearTimeout(phase.timer);
+        await startReleasing(phase.releaseHolds, "stopped");
+
+        return;
+      }
+
+      if (phase.kind === "releasing") {
+        await phase.promise;
+      }
+
+      phase = { kind: "stopped" };
     },
   };
 }

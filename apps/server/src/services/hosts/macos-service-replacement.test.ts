@@ -409,4 +409,32 @@ describe("automatic coordinator repair", () => {
     await Promise.all([stopped, checkDone]);
     expect(check.terminate).not.toHaveBeenCalled();
   });
+
+  it("releases all holds when stopped while awaiting supervisor exit and clears uncertain on current", async () => {
+    const { deps, repair, check } = await setup();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+
+    try {
+      await repair.maybeRun();
+      expect(check.terminate).toHaveBeenCalledOnce();
+      expect(maintenanceAdmissionReserved(deps.db)).toBe(true);
+      expect(isMaintenanceFrozen(deps.db)).toBe(true);
+      expect(isServerRestartDraining(deps.db)).toBe(true);
+
+      await repair.stop();
+      expect(maintenanceAdmissionReserved(deps.db)).toBe(false);
+      expect(isMaintenanceFrozen(deps.db)).toBe(false);
+      expect(isServerRestartDraining(deps.db)).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+
+    const second = await setup();
+    second.check.inspect.mockResolvedValueOnce("current");
+    await second.repair.maybeRun(0);
+    second.check.installed.mockResolvedValue("16:801");
+    await second.repair.maybeRun(1_000);
+    expect(second.check.terminate).toHaveBeenCalledOnce();
+    await second.repair.stop();
+  });
 });

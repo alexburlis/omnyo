@@ -149,14 +149,20 @@ export interface PluginInteractionOwner {
   readonly pluginId: string;
 }
 
-interface PluginInteractionWaiter {
-  owner: PluginInteractionOwner;
-  resolve: (result: PluginInteractionResult) => void;
-  timer: ReturnType<typeof setTimeout>;
-  removeAbortListener: () => void;
-  describeSubmission: DescribePluginSubmission | null;
-  submitting: boolean;
-}
+type PluginInteractionWaiter =
+  | {
+      kind: "awaiting";
+      owner: PluginInteractionOwner;
+      resolve: (result: PluginInteractionResult) => void;
+      timer: ReturnType<typeof setTimeout>;
+      removeAbortListener: () => void;
+      describeSubmission: DescribePluginSubmission | null;
+    }
+  | {
+      kind: "submitting";
+      owner: PluginInteractionOwner;
+      resolve: (result: PluginInteractionResult) => void;
+    };
 
 const DESCRIBE_SUBMISSION_TIMEOUT_MS = 2_000;
 
@@ -357,8 +363,10 @@ function notifyInteractionChanged({
 export class PendingInteractionLifecycle {
   private readonly deps: CreateLifecycleDeps;
   private readonly pluginWaiters = new Map<string, PluginInteractionWaiter>();
-  private readonly answersAwaitingDaemon = new Set<string>();
-  private readonly redeliveredAnswers = new Set<string>();
+  private readonly answerDeliveryStates = new Map<
+    string,
+    "awaiting-daemon" | "redelivering"
+  >();
   private pluginDirectory: PendingInteractionPluginDirectory | null = null;
   private started = false;
   private interactionSettledListener: ThreadInteractionSettledListener | null =
@@ -601,7 +609,11 @@ export class PendingInteractionLifecycle {
       const expire = () => {
         const waiter = this.pluginWaiters.get(interaction.id);
 
-        if (waiter !== undefined && isServerMoveFrozen(this.deps.db)) {
+        if (waiter?.kind !== "awaiting") {
+          return;
+        }
+
+        if (isServerMoveFrozen(this.deps.db)) {
           waiter.timer = setTimeout(expire, SERVER_MOVE_FROZEN_RETRY_MS);
 
           return;
@@ -616,13 +628,13 @@ export class PendingInteractionLifecycle {
 
       const timer = setTimeout(expire, args.timeoutMs);
       this.pluginWaiters.set(interaction.id, {
+        kind: "awaiting",
         owner: args.owner,
         resolve,
         timer,
         removeAbortListener: () =>
           args.signal?.removeEventListener("abort", abort),
         describeSubmission: args.describeSubmission,
-        submitting: false,
       });
 
       if (args.signal?.aborted) {
@@ -803,7 +815,7 @@ export class PendingInteractionLifecycle {
       throw buildResolveConflictError(interrupted);
     }
 
-    if (waiter.submitting) {
+    if (waiter.kind === "submitting") {
       throw new ApiError(
         409,
         "invalid_request",
@@ -811,7 +823,16 @@ export class PendingInteractionLifecycle {
       );
     }
 
-    waiter.submitting = true;
+    clearTimeout(waiter.timer);
+    waiter.removeAbortListener();
+
+    const submittingWaiter: PluginInteractionWaiter = {
+      kind: "submitting",
+      owner: waiter.owner,
+      resolve: waiter.resolve,
+    };
+
+    this.pluginWaiters.set(current.id, submittingWaiter);
 
     const description = await runDescribeSubmission({
       describeSubmission: waiter.describeSubmission,
@@ -820,7 +841,7 @@ export class PendingInteractionLifecycle {
       logger: this.deps.logger,
     });
 
-    if (this.pluginWaiters.get(current.id) !== waiter) {
+    if (this.pluginWaiters.get(current.id) !== submittingWaiter) {
       throw buildResolveConflictError(this.requireInteraction(current.id));
     }
 
@@ -996,6 +1017,7 @@ export class PendingInteractionLifecycle {
       return null;
     }
 
+    this.answerDeliveryStates.delete(args.interactionId);
     const interaction = toPendingInteraction(updated);
     this.settleInteractionTerminalStateInTransaction(deps, interaction);
 
@@ -1015,6 +1037,7 @@ export class PendingInteractionLifecycle {
       return null;
     }
 
+    this.answerDeliveryStates.delete(args.interactionId);
     const interaction = toPendingInteraction(updated);
     this.settleInteractionTerminalStateInTransaction(deps, interaction);
 
@@ -1026,15 +1049,20 @@ export class PendingInteractionLifecycle {
   ): void {
     if (!args.report.ok) {
       if (args.report.errorCode === "host_unavailable") {
-        this.answersAwaitingDaemon.add(args.command.interactionId);
+        this.answerDeliveryStates.set(
+          args.command.interactionId,
+          "awaiting-daemon",
+        );
 
         return;
       }
 
       if (
         args.report.errorCode === "stale_interactive_request" &&
-        this.redeliveredAnswers.delete(args.command.interactionId)
+        this.answerDeliveryStates.get(args.command.interactionId) ===
+          "redelivering"
       ) {
+        this.answerDeliveryStates.delete(args.command.interactionId);
         this.completeResolvingInteractionInTransaction(args.deps, {
           interactionId: args.command.interactionId,
           resolution: args.command.resolution,
@@ -1043,6 +1071,7 @@ export class PendingInteractionLifecycle {
         return;
       }
 
+      this.answerDeliveryStates.delete(args.command.interactionId);
       this.interruptPendingInteractionInTransaction(args.deps, {
         interactionId: args.command.interactionId,
         reason: args.report.errorMessage,
@@ -1051,7 +1080,7 @@ export class PendingInteractionLifecycle {
       return;
     }
 
-    this.redeliveredAnswers.delete(args.command.interactionId);
+    this.answerDeliveryStates.delete(args.command.interactionId);
 
     const completed = this.completeResolvingInteractionInTransaction(
       args.deps,
@@ -1226,16 +1255,17 @@ export class PendingInteractionLifecycle {
   }
 
   redeliverAnswersAwaitingDaemon(hostId: string): void {
-    for (const interactionId of this.answersAwaitingDaemon) {
+    for (const [interactionId, state] of [...this.answerDeliveryStates]) {
+      if (state !== "awaiting-daemon") continue;
       const row = getPendingInteraction(this.deps.db, interactionId);
 
       if (row === null || row.status !== "resolving") {
-        this.answersAwaitingDaemon.delete(interactionId);
+        this.answerDeliveryStates.delete(interactionId);
         continue;
       }
 
       if (this.interactionEnvironment(row)?.hostId !== hostId) continue;
-      this.answersAwaitingDaemon.delete(interactionId);
+      this.answerDeliveryStates.delete(interactionId);
       this.redeliverResolvingInteraction(interactionId);
     }
   }
@@ -1248,7 +1278,7 @@ export class PendingInteractionLifecycle {
     const environment = this.interactionEnvironment(row);
 
     if (environment === null || interaction.resolution === null) return;
-    this.redeliveredAnswers.add(interactionId);
+    this.answerDeliveryStates.set(interactionId, "redelivering");
     this.startInteractiveResolveCommand(
       buildInteractiveResolveCommand({
         environmentId: environment.id,
@@ -1257,6 +1287,17 @@ export class PendingInteractionLifecycle {
       }),
       environment.hostId,
     );
+  }
+
+  dispose(): void {
+    for (const interactionId of [...this.pluginWaiters.keys()]) {
+      this.settlePluginWaiter(interactionId, {
+        outcome: "cancelled",
+        reason: "server-restarted",
+      });
+    }
+
+    this.answerDeliveryStates.clear();
   }
 
   private interactionEnvironment(row: PendingInteractionRow) {
@@ -1482,8 +1523,12 @@ export class PendingInteractionLifecycle {
 
     if (!waiter) return;
     this.pluginWaiters.delete(interactionId);
-    clearTimeout(waiter.timer);
-    waiter.removeAbortListener();
+
+    if (waiter.kind === "awaiting") {
+      clearTimeout(waiter.timer);
+      waiter.removeAbortListener();
+    }
+
     waiter.resolve(result);
   }
 

@@ -125,27 +125,61 @@ function summarizeServerMessagePayload(
   };
 }
 
+interface HeartbeatState {
+  interval: ReturnType<typeof setInterval>;
+  lastAcknowledgedAt: number;
+  lastTickAt: number;
+}
+
+interface PendingStartSettle {
+  resolve: (session: HostDaemonSessionOpenResponse) => void;
+  reject: (error: Error) => void;
+}
+
+type ServerConnectionLifecycle =
+  | { kind: "stopped" }
+  | {
+      kind: "connecting";
+      generation: number;
+      websocket: ReconnectingWebSocketLike | null;
+      startupTimer: ReturnType<typeof setTimeout>;
+      fatalConnectError: ServerResponseError | null;
+      protocolMismatchObserved: boolean;
+      privateUpdateInterval: ReturnType<typeof setInterval> | null;
+      privateUpdateCheck: Promise<void> | null;
+      settle: PendingStartSettle | null;
+    }
+  | {
+      kind: "open";
+      generation: number;
+      websocket: ReconnectingWebSocketLike;
+      session: HostDaemonSessionOpenResponse;
+      heartbeat: HeartbeatState | null;
+      privateUpdateInterval: ReturnType<typeof setInterval> | null;
+      privateUpdateCheck: Promise<void> | null;
+      invalidationInProgress: boolean;
+    }
+  | {
+      kind: "reconnecting";
+      generation: number;
+      websocket: ReconnectingWebSocketLike;
+      fatalConnectError: ServerResponseError | null;
+      protocolMismatchObserved: boolean;
+      privateUpdateInterval: ReturnType<typeof setInterval> | null;
+      privateUpdateCheck: Promise<void> | null;
+    };
+
 export class ServerConnection {
   private readonly createWebSocket: CreateReconnectingWebSocket;
   private readonly startupTimeoutMs: number;
 
-  private session: HostDaemonSessionOpenResponse | null = null;
+  private lifecycle: ServerConnectionLifecycle = { kind: "stopped" };
+  private lifecycleGeneration = 0;
+  private pendingSession: HostDaemonSessionOpenResponse | null = null;
   private machineEnvironmentRevision = -1;
   private diagnosticsPolicyRevision = -1;
   private connectionGeneration = 0;
-  private websocket: ReconnectingWebSocketLike | null = null;
-  private heartbeat: {
-    interval: ReturnType<typeof setInterval>;
-    lastAcknowledgedAt: number;
-    lastTickAt: number;
-  } | null = null;
-  private privateUpdateInterval: ReturnType<typeof setInterval> | null = null;
-  private privateUpdateCheck: Promise<void> | null = null;
-  private stopped = false;
   private sessionCloseHandler: SessionCloseHandler | undefined;
-  private fatalConnectError: ServerResponseError | null = null;
-  private protocolMismatchObserved = false;
-  private sessionInvalidationInProgress = false;
   private readonly pendingSocketPayloads =
     new SessionSendQueue<PendingSocketPayload>();
   private readonly streamSendWindow = new StreamSendWindow();
@@ -162,40 +196,62 @@ export class ServerConnection {
       options.startupTimeoutMs ?? DEFAULT_STARTUP_TIMEOUT_MS;
   }
 
+  private get activeSession(): HostDaemonSessionOpenResponse | null {
+    if (this.lifecycle.kind === "open") return this.lifecycle.session;
+
+    return this.pendingSession;
+  }
+
+  private get currentWebsocket(): ReconnectingWebSocketLike | null {
+    return this.lifecycle.kind === "stopped" ? null : this.lifecycle.websocket;
+  }
+
   get sessionId(): string | null {
-    return this.session?.sessionId ?? null;
+    return this.activeSession?.sessionId ?? null;
   }
 
   async start(): Promise<HostDaemonSessionOpenResponse> {
-    if (this.websocket !== null && !this.stopped) {
+    if (this.lifecycle.kind !== "stopped") {
       await this.shutdown();
     }
-
-    this.stopped = false;
-    this.startPrivateUpdateChecks();
 
     return this.connectWebSocket(null);
   }
 
   async shutdown(): Promise<void> {
-    this.stopped = true;
-    this.sessionInvalidationInProgress = false;
+    const previous = this.lifecycle;
+    this.lifecycleGeneration += 1;
+    this.lifecycle = { kind: "stopped" };
 
-    if (this.privateUpdateInterval !== null) {
-      clearInterval(this.privateUpdateInterval);
-      this.privateUpdateInterval = null;
+    if (previous.kind !== "stopped") {
+      if (previous.privateUpdateInterval !== null) {
+        clearInterval(previous.privateUpdateInterval);
+      }
+
+      if (previous.kind === "connecting") {
+        clearTimeout(previous.startupTimer);
+      }
+
+      if (previous.kind === "open" && previous.heartbeat !== null) {
+        clearInterval(previous.heartbeat.interval);
+      }
+
+      if (previous.websocket !== null) {
+        previous.websocket.onopen = null;
+        previous.websocket.onmessage = null;
+        previous.websocket.onclose = null;
+        previous.websocket.onerror = null;
+        previous.websocket.close();
+      }
     }
 
-    this.clearHeartbeat();
-    this.clearSession();
+    this.clearSession(previous.kind === "open" ? previous.session : null);
     this.pendingRecoverableMessages.clear();
 
-    if (this.websocket) {
-      const websocket = this.websocket;
-      this.websocket = null;
-      websocket.onmessage = null;
-      websocket.onclose = null;
-      websocket.close();
+    if (previous.kind === "connecting" && previous.settle !== null) {
+      const { reject } = previous.settle;
+      previous.settle = null;
+      reject(new Error("Connection shut down"));
     }
   }
 
@@ -248,7 +304,7 @@ export class ServerConnection {
       this.pendingRecoverableMessages.set(recoverableKey, parsed);
     }
 
-    const websocket = this.websocket;
+    const websocket = this.currentWebsocket;
 
     if (!websocket || websocket.readyState !== OPEN_READY_STATE) {
       if (recoverableKey !== null)
@@ -337,7 +393,7 @@ export class ServerConnection {
     try {
       websocket.send(pending.frame, (error) => {
         if (
-          this.websocket !== websocket ||
+          this.currentWebsocket !== websocket ||
           generation !== this.connectionGeneration ||
           websocket.readyState !== OPEN_READY_STATE
         )
@@ -384,17 +440,20 @@ export class ServerConnection {
   }
 
   handleSessionInvalidated(args: HandleServerSessionInvalidatedArgs): void {
-    if (this.stopped || this.sessionInvalidationInProgress) {
+    if (
+      this.lifecycle.kind !== "open" ||
+      this.lifecycle.invalidationInProgress
+    ) {
       return;
     }
 
-    const session = this.session;
+    const session = this.lifecycle.session;
 
-    if (!session || session.sessionId !== args.observedSessionId) {
+    if (session.sessionId !== args.observedSessionId) {
       return;
     }
 
-    this.sessionInvalidationInProgress = true;
+    this.lifecycle.invalidationInProgress = true;
     this.options.logger.info(
       {
         code: args.code,
@@ -403,15 +462,21 @@ export class ServerConnection {
       },
       "Server reported inactive daemon session; reconnecting",
     );
-    this.clearHeartbeat();
-    this.clearSession();
-    this.websocket?.reconnect(1000, "inactive-session");
+    const websocket = this.lifecycle.websocket;
+    this.transitionToReconnecting();
+    websocket.reconnect(1000, "inactive-session");
   }
 
   private async openSession(
     generation: number,
+    lifecycleGeneration: number,
   ): Promise<HostDaemonSessionOpenResponse> {
-    this.fatalConnectError = null;
+    if (
+      this.lifecycle.kind === "connecting" ||
+      this.lifecycle.kind === "reconnecting"
+    ) {
+      this.lifecycle.fatalConnectError = null;
+    }
 
     try {
       const session = await this.options.serverClient.openSession({
@@ -427,11 +492,15 @@ export class ServerConnection {
         loadedEnvironments: this.options.getLoadedEnvironments?.() ?? [],
       });
 
-      if (generation !== this.connectionGeneration || this.stopped) {
+      if (
+        generation !== this.connectionGeneration ||
+        lifecycleGeneration !== this.lifecycleGeneration ||
+        this.lifecycle.kind === "stopped"
+      ) {
         throw new Error("Discarded obsolete host session");
       }
 
-      this.session = session;
+      this.pendingSession = session;
       this.machineEnvironmentRevision = session.machineEnvironment.revision;
       this.options.onMachineEnvironment?.(session.machineEnvironment);
 
@@ -477,14 +546,24 @@ export class ServerConnection {
         error instanceof ServerResponseError &&
         error.code === "protocol_version_mismatch"
       ) {
-        this.protocolMismatchObserved = true;
+        if (
+          lifecycleGeneration === this.lifecycleGeneration &&
+          (this.lifecycle.kind === "connecting" ||
+            this.lifecycle.kind === "reconnecting")
+        ) {
+          this.lifecycle.protocolMismatchObserved = true;
+        }
 
         const result =
           await this.options.protocolSelfUpdater?.handleProtocolMismatch({
             force: error.protocolUpdateRetryRequested,
           });
 
-        if (result === "updated") {
+        if (
+          result === "updated" &&
+          lifecycleGeneration === this.lifecycleGeneration &&
+          this.lifecycle.kind !== "stopped"
+        ) {
           await this.options.onSelfUpdateInstalled?.();
         }
       }
@@ -494,7 +573,14 @@ export class ServerConnection {
         !error.retryable &&
         error.code !== "protocol_version_mismatch"
       ) {
-        this.fatalConnectError = error;
+        if (
+          lifecycleGeneration === this.lifecycleGeneration &&
+          (this.lifecycle.kind === "connecting" ||
+            this.lifecycle.kind === "reconnecting")
+        ) {
+          this.lifecycle.fatalConnectError = error;
+        }
+
         this.logFatalConnectError(error);
       }
 
@@ -530,100 +616,227 @@ export class ServerConnection {
     initialSessionId: string | null,
   ): Promise<HostDaemonSessionOpenResponse> {
     let nextSessionId: string | null = initialSessionId;
+    const lifecycleGeneration = ++this.lifecycleGeneration;
 
-    const websocket = this.createWebSocket(
-      async () => {
-        this.clearSession();
-        const generation = this.connectionGeneration;
+    const startupTimer = setTimeout(() => {
+      if (
+        lifecycleGeneration !== this.lifecycleGeneration ||
+        this.lifecycle.kind !== "connecting"
+      ) {
+        return;
+      }
 
-        if (!nextSessionId) {
-          nextSessionId = (await this.openSession(generation)).sessionId;
-        }
+      if (this.lifecycle.protocolMismatchObserved) {
+        return;
+      }
 
-        const sessionId = nextSessionId;
-        nextSessionId = null;
-
-        return this.buildWebSocketUrl(sessionId);
-      },
-      {
-        minReconnectionDelay: DEFAULT_MIN_RECONNECTION_DELAY,
-        maxReconnectionDelay: DEFAULT_MAX_RECONNECTION_DELAY,
-        reconnectionDelayGrowFactor: DEFAULT_RECONNECTION_DELAY_GROW_FACTOR,
-        connectionTimeout: DEFAULT_CONNECTION_TIMEOUT_MS,
-        headers: {
-          authorization: buildHostDaemonWebSocketAuthorizationHeader(
-            this.options.hostKey,
-          ),
-          ...this.options.serverHeaders,
-        },
-        maxRetries: Number.POSITIVE_INFINITY,
-        protocols: buildHostDaemonWebSocketProtocols(),
-      },
-    );
-
-    this.websocket = websocket;
-
-    return new Promise<HostDaemonSessionOpenResponse>((resolve, reject) => {
-      let settled = false;
-      let hasOpened = false;
-
-      const startupTimer = setTimeout(() => {
-        if (this.protocolMismatchObserved) {
-          return;
-        }
-
-        fail(
+      if (this.lifecycle.websocket === null) {
+        const settle = this.lifecycle.settle;
+        this.lifecycle.settle = null;
+        void this.shutdown();
+        settle?.reject(
           new Error(
             `Server connection timed out after ${this.startupTimeoutMs}ms`,
           ),
         );
-      }, this.startupTimeoutMs);
 
-      const fail = (error: unknown) => {
-        if (settled) {
+        return;
+      }
+
+      failStartup(
+        new Error(
+          `Server connection timed out after ${this.startupTimeoutMs}ms`,
+        ),
+      );
+    }, this.startupTimeoutMs);
+
+    const privateUpdateInterval =
+      this.createPrivateUpdateInterval(lifecycleGeneration);
+
+    let isCurrent = () => false;
+
+    const failStartup = (error: unknown) => {
+      if (!isCurrent() || this.lifecycle.kind !== "connecting") {
+        return;
+      }
+
+      const settle = this.lifecycle.settle;
+      this.lifecycle.settle = null;
+      void this.shutdown();
+      settle?.reject(normalizeCaughtError(error));
+    };
+
+    return new Promise<HostDaemonSessionOpenResponse>((resolve, reject) => {
+      this.lifecycle = {
+        kind: "connecting",
+        generation: lifecycleGeneration,
+        websocket: null,
+        startupTimer,
+        fatalConnectError: null,
+        protocolMismatchObserved: false,
+        privateUpdateInterval,
+        privateUpdateCheck: null,
+        settle: { resolve, reject },
+      };
+
+      const websocket = this.createWebSocket(
+        async () => {
+          if (
+            lifecycleGeneration !== this.lifecycleGeneration ||
+            this.lifecycle.kind === "stopped"
+          ) {
+            throw new Error("Discarded obsolete host session");
+          }
+
+          if (this.lifecycle.kind === "open") {
+            this.transitionToReconnecting();
+          } else {
+            this.clearSession();
+          }
+
+          const generation = this.connectionGeneration;
+
+          if (!nextSessionId) {
+            nextSessionId = (
+              await this.openSession(generation, lifecycleGeneration)
+            ).sessionId;
+          }
+
+          const sessionId = nextSessionId;
+          nextSessionId = null;
+
+          return this.buildWebSocketUrl(sessionId);
+        },
+        {
+          minReconnectionDelay: DEFAULT_MIN_RECONNECTION_DELAY,
+          maxReconnectionDelay: DEFAULT_MAX_RECONNECTION_DELAY,
+          reconnectionDelayGrowFactor: DEFAULT_RECONNECTION_DELAY_GROW_FACTOR,
+          connectionTimeout: DEFAULT_CONNECTION_TIMEOUT_MS,
+          headers: {
+            authorization: buildHostDaemonWebSocketAuthorizationHeader(
+              this.options.hostKey,
+            ),
+            ...this.options.serverHeaders,
+          },
+          maxRetries: Number.POSITIVE_INFINITY,
+          protocols: buildHostDaemonWebSocketProtocols(),
+        },
+      );
+
+      if (
+        this.lifecycle.kind !== "connecting" ||
+        this.lifecycle.generation !== lifecycleGeneration
+      ) {
+        websocket.onopen = null;
+        websocket.onmessage = null;
+        websocket.onclose = null;
+        websocket.onerror = null;
+        websocket.close();
+
+        return;
+      }
+
+      this.lifecycle.websocket = websocket;
+
+      isCurrent = () =>
+        lifecycleGeneration === this.lifecycleGeneration &&
+        this.lifecycle.kind !== "stopped" &&
+        this.lifecycle.websocket === websocket;
+
+      const handleClose = (event: { code: number; reason: string }) => {
+        if (!isCurrent()) return;
+
+        if (this.lifecycle.kind === "open") {
+          this.transitionToReconnecting();
+          this.options.logger.info(
+            { code: event.code, reason: event.reason },
+            "Disconnected from server",
+          );
+
           return;
         }
 
-        settled = true;
-        clearTimeout(startupTimer);
-        void this.shutdown();
-        reject(normalizeCaughtError(error));
+        this.clearSession();
+        this.options.logger.warn(
+          { code: event.code, reason: event.reason },
+          "Waiting for server connection...",
+        );
+      };
+
+      const handleError = (error: unknown) => {
+        if (!isCurrent()) return;
+
+        if (this.lifecycle.kind === "open") {
+          this.options.logger.warn({ err: error }, "WebSocket error");
+
+          return;
+        }
+
+        if (this.lifecycle.fatalConnectError) {
+          if (this.lifecycle.kind === "connecting") {
+            failStartup(this.lifecycle.fatalConnectError);
+          }
+
+          return;
+        }
+
+        this.options.logger.info(
+          { serverUrl: this.options.serverUrl },
+          "Waiting for server...",
+        );
       };
 
       websocket.onopen = () => {
-        if (this.websocket !== websocket || this.stopped) return;
+        if (!isCurrent()) return;
         const generation = this.connectionGeneration;
         websocket.onclose = (event) => {
-          if (generation === this.connectionGeneration) handleClose(event);
+          if (isCurrent() && generation === this.connectionGeneration)
+            handleClose(event);
         };
 
         websocket.onerror = (event) => {
-          if (generation === this.connectionGeneration) handleError(event);
+          if (isCurrent() && generation === this.connectionGeneration)
+            handleError(event);
         };
 
         websocket.onmessage = (event) => {
-          if (
-            this.websocket !== websocket ||
-            generation !== this.connectionGeneration ||
-            this.stopped
-          )
-            return;
-          this.handleWebSocketMessage(event.data);
+          if (isCurrent() && generation === this.connectionGeneration) {
+            this.handleWebSocketMessage(event.data);
+          }
         };
 
-        this.protocolMismatchObserved = false;
-        const session = this.session;
+        const session = this.pendingSession;
 
         if (!session) {
-          fail(new Error("WebSocket opened before session was available"));
+          failStartup(
+            new Error("WebSocket opened before session was available"),
+          );
 
           return;
         }
 
+        const previous = this.lifecycle;
+
+        const settle = previous.kind === "connecting" ? previous.settle : null;
+
+        if (previous.kind === "connecting") {
+          clearTimeout(previous.startupTimer);
+          previous.settle = null;
+        }
+
+        this.pendingSession = null;
+        this.lifecycle = {
+          kind: "open",
+          generation: lifecycleGeneration,
+          websocket,
+          session,
+          heartbeat: null,
+          privateUpdateInterval: previous.privateUpdateInterval,
+          privateUpdateCheck: previous.privateUpdateCheck,
+          invalidationInProgress: false,
+        };
+
         const handleOpen = async () => {
-          hasOpened = true;
-          this.sessionInvalidationInProgress = false;
-          clearTimeout(startupTimer);
           this.resetHeartbeat();
           this.options.setSession?.(session);
           this.options.logger.info(
@@ -632,20 +845,17 @@ export class ServerConnection {
           );
           await this.options.onSessionOpened?.(session);
 
-          if (generation !== this.connectionGeneration || this.stopped) return;
+          if (!isCurrent() || generation !== this.connectionGeneration) return;
           this.flushPendingRecoverableMessages();
-
-          if (!settled) {
-            settled = true;
-            resolve(session);
-          }
+          settle?.resolve(session);
         };
 
         void handleOpen().catch((error) => {
-          if (generation !== this.connectionGeneration || this.stopped) return;
+          if (!isCurrent() || generation !== this.connectionGeneration) return;
 
-          if (!settled) {
-            fail(error);
+          if (settle !== null) {
+            void this.shutdown();
+            settle.reject(normalizeCaughtError(error));
 
             return;
           }
@@ -657,51 +867,7 @@ export class ServerConnection {
         });
       };
 
-      const handleClose = (event: { code: number; reason: string }) => {
-        if (this.websocket !== websocket || this.stopped) return;
-        this.clearHeartbeat();
-        this.clearSession();
-
-        if (!hasOpened) {
-          this.options.logger.warn(
-            { code: event.code, reason: event.reason },
-            "Waiting for server connection...",
-          );
-
-          return;
-        }
-
-        this.options.logger.info(
-          { code: event.code, reason: event.reason },
-          "Disconnected from server",
-        );
-
-        if (this.stopped) {
-          return;
-        }
-      };
-
       websocket.onclose = handleClose;
-
-      const handleError = (error: unknown) => {
-        if (hasOpened) {
-          this.options.logger.warn({ err: error }, "WebSocket error");
-
-          return;
-        }
-
-        if (this.fatalConnectError) {
-          fail(this.fatalConnectError);
-
-          return;
-        }
-
-        this.options.logger.info(
-          { serverUrl: this.options.serverUrl },
-          "Waiting for server...",
-        );
-      };
-
       websocket.onerror = handleError;
     });
   }
@@ -799,8 +965,12 @@ export class ServerConnection {
     }
 
     if (message.data.type === "server.moved") {
-      this.clearHeartbeat();
-      this.clearSession();
+      if (this.lifecycle.kind === "open") {
+        this.transitionToReconnecting();
+      } else {
+        this.clearSession();
+      }
+
       const move = message.data;
       void Promise.resolve(
         this.options.onServerMoved?.({
@@ -847,8 +1017,8 @@ export class ServerConnection {
     }
 
     if (message.data.type === "heartbeat-ack") {
-      if (this.session !== null && this.heartbeat !== null) {
-        this.heartbeat.lastAcknowledgedAt = Date.now();
+      if (this.lifecycle.kind === "open" && this.lifecycle.heartbeat !== null) {
+        this.lifecycle.heartbeat.lastAcknowledgedAt = Date.now();
       }
 
       return;
@@ -872,7 +1042,7 @@ export class ServerConnection {
     }
 
     if (message.data.type === "transport.bulk-ack") {
-      const websocket = this.websocket;
+      const websocket = this.currentWebsocket;
 
       if (websocket === null) return;
 
@@ -954,12 +1124,18 @@ export class ServerConnection {
   ): void {
     if (reason === "expired") {
       this.options.logger.info(
-        { sessionId: this.session?.sessionId ?? null },
+        { sessionId: this.sessionId },
         "Server expired host daemon session; reconnecting",
       );
-      this.clearHeartbeat();
-      this.clearSession();
-      this.websocket?.reconnect(1000, "expired");
+      const websocket = this.currentWebsocket;
+
+      if (this.lifecycle.kind === "open") {
+        this.transitionToReconnecting();
+      } else {
+        this.clearSession();
+      }
+
+      websocket?.reconnect(1000, "expired");
 
       return;
     }
@@ -1000,20 +1176,40 @@ export class ServerConnection {
     });
   }
 
+  private transitionToReconnecting(): void {
+    if (this.lifecycle.kind !== "open") return;
+    const previous = this.lifecycle;
+
+    if (previous.heartbeat !== null) {
+      clearInterval(previous.heartbeat.interval);
+    }
+
+    this.lifecycle = {
+      kind: "reconnecting",
+      generation: previous.generation,
+      websocket: previous.websocket,
+      fatalConnectError: null,
+      protocolMismatchObserved: false,
+      privateUpdateInterval: previous.privateUpdateInterval,
+      privateUpdateCheck: previous.privateUpdateCheck,
+    };
+    this.clearSession(previous.session);
+  }
+
   private resetHeartbeat(): void {
     this.clearHeartbeat();
 
-    if (!this.session) {
+    if (this.lifecycle.kind !== "open") {
       return;
     }
 
+    const openState = this.lifecycle;
+    const session = openState.session;
     const startedAt = Date.now();
 
-    const heartbeat = {
+    const heartbeat: HeartbeatState = {
       interval: setInterval(() => {
-        const session = this.session;
-
-        if (!session || this.heartbeat !== heartbeat) {
+        if (this.lifecycle !== openState || openState.heartbeat !== heartbeat) {
           return;
         }
 
@@ -1037,7 +1233,7 @@ export class ServerConnection {
               heartbeatIntervalMs: session.heartbeatIntervalMs,
               leaseTimeoutMs: session.leaseTimeoutMs,
               sessionId: session.sessionId,
-              websocketReadyState: this.websocket?.readyState ?? null,
+              websocketReadyState: openState.websocket.readyState,
             },
             "Host daemon resumed after likely system suspension",
           );
@@ -1048,7 +1244,7 @@ export class ServerConnection {
               heartbeatIntervalMs: session.heartbeatIntervalMs,
               leaseTimeoutMs: session.leaseTimeoutMs,
               sessionId: session.sessionId,
-              websocketReadyState: this.websocket?.readyState ?? null,
+              websocketReadyState: openState.websocket.readyState,
             },
             "Host daemon heartbeat timer delayed",
           );
@@ -1056,7 +1252,7 @@ export class ServerConnection {
 
         heartbeat.lastTickAt = now;
 
-        if (!this.websocket || this.websocket.readyState !== OPEN_READY_STATE) {
+        if (openState.websocket.readyState !== OPEN_READY_STATE) {
           return;
         }
 
@@ -1070,43 +1266,46 @@ export class ServerConnection {
             "Server heartbeat acknowledgements stopped; reconnecting",
           );
           this.clearHeartbeat();
-          this.websocket.reconnect(1013, "heartbeat-ack-timeout");
+          openState.websocket.reconnect(1013, "heartbeat-ack-timeout");
 
           return;
         }
 
         this.sendMessage({ type: "heartbeat" });
         this.flushPendingRecoverableMessages(true);
-      }, this.session.heartbeatIntervalMs),
+      }, session.heartbeatIntervalMs),
       lastAcknowledgedAt: startedAt,
       lastTickAt: startedAt,
     };
 
-    this.heartbeat = heartbeat;
+    openState.heartbeat = heartbeat;
   }
 
-  private startPrivateUpdateChecks(): void {
-    if (
-      this.privateUpdateInterval !== null ||
-      !this.options.protocolSelfUpdater?.checkForUpdates
-    )
-      return;
+  private createPrivateUpdateInterval(
+    lifecycleGeneration: number,
+  ): ReturnType<typeof setInterval> | null {
+    if (!this.options.protocolSelfUpdater?.checkForUpdates) return null;
 
-    this.privateUpdateInterval = setInterval(
+    return setInterval(
       () => {
         const updater = this.options.protocolSelfUpdater;
 
         if (
-          this.stopped ||
-          this.privateUpdateCheck !== null ||
+          lifecycleGeneration !== this.lifecycleGeneration ||
+          this.lifecycle.kind === "stopped" ||
+          this.lifecycle.privateUpdateCheck !== null ||
           !updater?.checkForUpdates
         )
           return;
 
-        this.privateUpdateCheck = updater
+        const check = updater
           .checkForUpdates()
           .then(async (result) => {
-            if (result === "updated" && !this.stopped)
+            if (
+              result === "updated" &&
+              lifecycleGeneration === this.lifecycleGeneration &&
+              this.lifecycle.kind !== "stopped"
+            )
               await this.options.onSelfUpdateInstalled?.();
           })
           .catch((error) => {
@@ -1116,32 +1315,44 @@ export class ServerConnection {
             );
           })
           .finally(() => {
-            this.privateUpdateCheck = null;
+            if (
+              lifecycleGeneration === this.lifecycleGeneration &&
+              this.lifecycle.kind !== "stopped" &&
+              this.lifecycle.privateUpdateCheck === check
+            ) {
+              this.lifecycle.privateUpdateCheck = null;
+            }
           });
+
+        this.lifecycle.privateUpdateCheck = check;
       },
       5 * 60 * 1000,
     );
   }
 
   private clearHeartbeat(): void {
-    if (this.heartbeat !== null) {
-      clearInterval(this.heartbeat.interval);
-      this.heartbeat = null;
+    if (this.lifecycle.kind === "open" && this.lifecycle.heartbeat !== null) {
+      clearInterval(this.lifecycle.heartbeat.interval);
+      this.lifecycle.heartbeat = null;
     }
   }
 
-  private clearSession(): void {
+  private clearSession(
+    activeSession: HostDaemonSessionOpenResponse | null = null,
+  ): void {
     this.connectionGeneration += 1;
     this.diagnosticsPolicyRevision = -1;
     this.options.onDiagnosticsPolicy?.(false);
     this.clearSocketPayloads();
 
-    if (!this.session) {
+    const session = activeSession ?? this.pendingSession;
+    this.pendingSession = null;
+
+    if (!session) {
       return;
     }
 
-    cancelSessionSearches(this.session.sessionId);
-    this.session = null;
+    cancelSessionSearches(session.sessionId);
     this.options.setSession?.(null);
   }
 
