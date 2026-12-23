@@ -36,12 +36,21 @@ recognizes direct installs and builds inside common `timeout`, `gtimeout` and
 `env` invocations. Shell scripts and ambiguous wrappers require `--build`.
 Run ordinary tests directly to retain their smaller storage reservation.
 
-When macOS reports elevated memory pressure before launch, a normal request
-keeps its ticket and releases the build lock. It can retry admission after 2,
-5, 10, 20, 30 and 45 seconds within the original wait and deadline. Each attempt
-checks pressure again. Unknown readings, disk refusals, release priority and
-failures after launch never trigger this recovery. The terminal report includes
-the retry count.
+Normal jobs keep their ticket and release the build lock when a capacity
+check blocks them before launch. The original wait limit and deadline still
+apply. Cancellation and supersession remain active.
+
+- **Disk space.** The queue retries every 60 seconds. Other eligible jobs can
+  pass a blocked ticket. Each retry restores its original place in line and
+  checks capacity again. `pnpm run queue:status` shows the next check if it
+  falls within the wait limit.
+- **macOS memory pressure.** The queue retries after 2, 5, 10, 20, 30 and 45
+  seconds. Disk waits leave the memory retry budget intact.
+
+The terminal report counts disk and memory retries separately. Unknown readings,
+invalid settings and release-priority jobs fail immediately. A nested check
+cannot wait while its parent holds the lock. The queue never replays work
+that has already started.
 
 For programmatic use, supply `waitPolicy: "development"` to `withBuildQueue`
 and await each admitted ticket’s `runCommand` sequentially.
