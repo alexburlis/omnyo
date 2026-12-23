@@ -1,11 +1,161 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  audioActivationStatus,
   claimNotification,
   createAudioClient,
+  playClientSound,
   rememberSoundVersions,
+  resetAudioPlaybackForTests,
   soundUrl,
 } from "./client-audio";
+
+interface MockSourceRecord {
+  buffer: AudioBuffer | null;
+  onended: (() => void) | null;
+  connect: ReturnType<typeof vi.fn>;
+  disconnect: ReturnType<typeof vi.fn>;
+  start: ReturnType<typeof vi.fn>;
+  triggerEnded: () => void;
+}
+
+interface MockGainRecord {
+  value: number;
+  connect: ReturnType<typeof vi.fn>;
+  disconnect: ReturnType<typeof vi.fn>;
+}
+
+interface MockAudioContextOptions {
+  initialState?: AudioContextState | "interrupted";
+  resumeImpl?: (ctx: MockAudioContext) => Promise<void>;
+  autoEnd?: boolean;
+}
+
+class MockAudioContext {
+  static instances: MockAudioContext[] = [];
+  state: AudioContextState | "interrupted";
+  destination = {};
+  resumeCalls = 0;
+  suspendCalls = 0;
+  closeCalls = 0;
+  decodedLengths: number[] = [];
+  sources: MockSourceRecord[] = [];
+  gains: MockGainRecord[] = [];
+  private listeners = new Map<string, Set<() => void>>();
+  private readonly resumeImpl?: (ctx: MockAudioContext) => Promise<void>;
+  private readonly autoEnd: boolean;
+
+  constructor(options: MockAudioContextOptions = {}) {
+    this.state = options.initialState ?? "suspended";
+    this.resumeImpl = options.resumeImpl;
+    this.autoEnd = options.autoEnd ?? true;
+    MockAudioContext.instances.push(this);
+  }
+
+  addEventListener(type: string, listener: () => void): void {
+    let set = this.listeners.get(type);
+    if (!set) {
+      set = new Set();
+      this.listeners.set(type, set);
+    }
+    set.add(listener);
+  }
+
+  emitStateChange(nextState: AudioContextState | "interrupted"): void {
+    this.state = nextState;
+    for (const listener of this.listeners.get("statechange") ?? []) listener();
+  }
+
+  async resume(): Promise<void> {
+    this.resumeCalls += 1;
+    if (this.resumeImpl) {
+      await this.resumeImpl(this);
+      return;
+    }
+    this.emitStateChange("running");
+  }
+
+  async suspend(): Promise<void> {
+    this.suspendCalls += 1;
+    this.emitStateChange("suspended");
+  }
+
+  async close(): Promise<void> {
+    this.closeCalls += 1;
+    this.emitStateChange("closed");
+  }
+
+  async decodeAudioData(buffer: ArrayBuffer): Promise<AudioBuffer> {
+    const length = buffer.byteLength;
+    this.decodedLengths.push(length);
+    structuredClone(buffer, { transfer: [buffer] });
+    return { length } as unknown as AudioBuffer;
+  }
+
+  createGain(): GainNode {
+    const record: MockGainRecord = {
+      value: 1,
+      connect: vi.fn(),
+      disconnect: vi.fn(),
+    };
+    this.gains.push(record);
+    return {
+      gain: {
+        get value() {
+          return record.value;
+        },
+        set value(next: number) {
+          record.value = next;
+        },
+      },
+      connect: record.connect,
+      disconnect: record.disconnect,
+    } as unknown as GainNode;
+  }
+
+  createBufferSource(): AudioBufferSourceNode {
+    const record: MockSourceRecord = {
+      buffer: null,
+      onended: null,
+      connect: vi.fn(),
+      disconnect: vi.fn(),
+      start: vi.fn(),
+      triggerEnded() {
+        record.onended?.();
+      },
+    };
+    record.start.mockImplementation(() => {
+      if (this.autoEnd) record.triggerEnded();
+    });
+    this.sources.push(record);
+    return {
+      get buffer() {
+        return record.buffer;
+      },
+      set buffer(next: AudioBuffer | null) {
+        record.buffer = next;
+      },
+      get onended() {
+        return record.onended;
+      },
+      set onended(next: (() => void) | null) {
+        record.onended = next;
+      },
+      connect: record.connect,
+      disconnect: record.disconnect,
+      start: record.start,
+    } as unknown as AudioBufferSourceNode;
+  }
+}
+
+function createMockAudioContextClass(options: MockAudioContextOptions = {}) {
+  MockAudioContext.instances = [];
+  return class extends MockAudioContext {
+    constructor() {
+      super(options);
+    }
+  };
+}
 
 describe("audio client claims", () => {
   beforeEach(() => localStorage.clear());
@@ -25,6 +175,7 @@ describe("audio client claims", () => {
 
 describe("completion audio", () => {
   afterEach(() => {
+    resetAudioPlaybackForTests();
     document.body.replaceChildren();
     vi.useRealTimers();
     vi.unstubAllGlobals();
@@ -80,20 +231,35 @@ describe("completion audio", () => {
     );
     vi.stubGlobal("matchMedia", () => ({ matches: false }));
     const played: string[] = [];
+    const audioCtor = vi.fn();
     vi.stubGlobal(
       "Audio",
       class {
         volume = 0;
-        constructor(private readonly url: string) {}
+        constructor(private readonly url: string) {
+          audioCtor(url);
+        }
         async play() {
           if (scenario.blocked) throw new Error("Audio blocked");
           played.push(this.url);
         }
       },
     );
+    if (scenario.ios) {
+      vi.stubGlobal(
+        "AudioContext",
+        createMockAudioContextClass(
+          scenario.blocked ? { resumeImpl: async () => {} } : undefined,
+        ),
+      );
+    }
     vi.spyOn(console, "warn").mockImplementation(() => {});
     vi.stubGlobal("fetch", async (url: string) => {
       if (url.includes("/presence")) return new Response(null, { status: 204 });
+      if (url.includes("/sound-")) {
+        played.push(url);
+        return new Response(new Uint8Array([82, 73, 70, 70]), { status: 200 });
+      }
       if (url.includes("/completion")) {
         if (scenario.settled === null) return new Response(null, { status: 503 });
         return Response.json({ play: scenario.settled });
@@ -138,6 +304,9 @@ describe("completion audio", () => {
       expect(played.filter((url) => url.endsWith("sound-warm-resolve"))).toHaveLength(
         scenario.sounds,
       );
+      if (scenario.ios) {
+        expect(audioCtor).not.toHaveBeenCalled();
+      }
       expect(animateSource).toHaveBeenCalledTimes(scenario.flashes);
       expect(animateOther).not.toHaveBeenCalled();
       expect(animateLink).not.toHaveBeenCalled();
@@ -233,6 +402,7 @@ describe("sound urls", () => {
 
 describe("audio client lifecycle state machine", () => {
   afterEach(() => {
+    resetAudioPlaybackForTests();
     localStorage.clear();
     vi.useRealTimers();
     vi.unstubAllGlobals();
@@ -303,5 +473,221 @@ describe("audio client lifecycle state machine", () => {
     await vi.advanceTimersByTimeAsync(1_000);
     expect(played).toEqual([]);
     expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+describe("Web Audio playback", () => {
+  afterEach(() => {
+    resetAudioPlaybackForTests();
+    localStorage.clear();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it("plays iOS notifications and gesture activation via Web Audio without HTMLAudioElement", async () => {
+    vi.useFakeTimers();
+    const audioCtor = vi.fn(() => {
+      throw new Error("HTMLAudioElement must not be instantiated");
+    });
+    vi.stubGlobal("Audio", audioCtor);
+    vi.stubGlobal("AudioContext", createMockAudioContextClass());
+    vi.stubGlobal("omnyo", { native: { platform: "ios" } });
+    vi.stubGlobal("matchMedia", () => ({ matches: false }));
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+    const fetched: string[] = [];
+    vi.stubGlobal("fetch", async (url: string) => {
+      fetched.push(url);
+      if (url.includes("/presence")) return new Response(null, { status: 204 });
+      return new Response(new Uint8Array([1, 2, 3, 4]), { status: 200 });
+    });
+
+    const client = createAudioClient("chime-local");
+    try {
+      document.dispatchEvent(new Event("pointerdown"));
+      document.dispatchEvent(new Event("touchend"));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(audioCtor).not.toHaveBeenCalled();
+      expect(MockAudioContext.instances).toHaveLength(1);
+      const ctx = MockAudioContext.instances[0]!;
+      expect(ctx.resumeCalls).toBe(1);
+      expect(ctx.suspendCalls).toBe(1);
+      expect(audioActivationStatus()).toBe("active");
+
+      await client.receive({
+        notification: {
+          id: "ios-webaudio-1",
+          kind: "started",
+          threadId: "thread-1",
+          projectId: "project-1",
+          timestamp: Date.now(),
+        },
+        config: {
+          enabled: true,
+          volume: 0.35,
+          deliveryMode: "client",
+          muteVisibleThread: false,
+          mutedProjectIds: [],
+          eventEnabled: { started: true },
+          eventSounds: { started: "soft-rise" },
+        },
+      });
+      await vi.advanceTimersByTimeAsync(1_200);
+      expect(audioCtor).not.toHaveBeenCalled();
+      expect(fetched).toContain("/api/v1/plugins/chime-local/http/sound-soft-rise");
+      expect(ctx.sources).toHaveLength(1);
+      expect(ctx.gains[0]?.value).toBe(0.35);
+      expect(ctx.sources[0]?.disconnect).toHaveBeenCalledOnce();
+      expect(ctx.gains[0]?.disconnect).toHaveBeenCalledOnce();
+      expect(ctx.suspendCalls).toBe(2);
+      expect(audioActivationStatus()).toBe("active");
+    } finally {
+      client.dispose();
+    }
+  });
+
+  it("never falls back to HTMLAudioElement on iOS when AudioContext is unavailable", async () => {
+    const audioCtor = vi.fn(() => {
+      throw new Error("HTMLAudioElement must not be instantiated");
+    });
+    vi.stubGlobal("Audio", audioCtor);
+    vi.stubGlobal("AudioContext", undefined);
+    vi.stubGlobal("omnyo", { native: { platform: "ios" } });
+
+    const client = createAudioClient("chime-local");
+    try {
+      document.dispatchEvent(new Event("pointerdown"));
+      await expect(playClientSound("chime-local", "soft-rise", 0.5)).rejects.toThrow(
+        "Web Audio is unavailable on iOS",
+      );
+      expect(audioCtor).not.toHaveBeenCalled();
+      expect(audioActivationStatus()).toBe("blocked");
+    } finally {
+      client.dispose();
+    }
+  });
+
+  it("times out a hanging AudioContext.resume() without leaving timers or blocking retries", async () => {
+    vi.useFakeTimers();
+    let blockResume = true;
+    vi.stubGlobal(
+      "AudioContext",
+      createMockAudioContextClass({
+        resumeImpl: async (ctx) => {
+          if (blockResume) {
+            await new Promise<void>(() => undefined);
+            return;
+          }
+          ctx.emitStateChange("running");
+        },
+      }),
+    );
+    vi.stubGlobal("fetch", async () => new Response(new Uint8Array([1, 2, 3, 4]), { status: 200 }));
+
+    const blockedPlayback = playClientSound("chime-local", "soft-rise", 0.5);
+    const assertion = expect(blockedPlayback).rejects.toThrow("Audio playback blocked");
+    await vi.advanceTimersByTimeAsync(250);
+    await assertion;
+    expect(audioActivationStatus()).toBe("blocked");
+    await vi.advanceTimersByTimeAsync(1);
+    expect(vi.getTimerCount()).toBe(0);
+
+    blockResume = false;
+    await playClientSound("chime-local", "soft-rise", 0.4);
+    expect(audioActivationStatus()).toBe("active");
+    expect(MockAudioContext.instances[0]?.gains[0]?.value).toBe(0.4);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("keeps AudioContext running during overlapping playbacks and suspends only after the last ends", async () => {
+    vi.stubGlobal("AudioContext", createMockAudioContextClass({ autoEnd: false }));
+    vi.stubGlobal("fetch", async () => new Response(new Uint8Array([5, 6, 7, 8]), { status: 200 }));
+
+    await playClientSound("chime-local", "soft-rise", 0.5);
+    await playClientSound("chime-local", "warm-resolve", 0.7);
+    const ctx = MockAudioContext.instances[0]!;
+    expect(ctx.sources).toHaveLength(2);
+    expect(ctx.suspendCalls).toBe(0);
+
+    ctx.sources[0]!.triggerEnded();
+    expect(ctx.suspendCalls).toBe(0);
+
+    ctx.sources[1]!.triggerEnded();
+    expect(ctx.suspendCalls).toBe(1);
+  });
+
+  it("suspends on background and recovers or recreates an interrupted iOS context using cached WAV bytes", async () => {
+    let failInterruptedResume = false;
+    vi.stubGlobal(
+      "AudioContext",
+      createMockAudioContextClass({
+        resumeImpl: async (ctx) => {
+          if (failInterruptedResume) throw new Error("interrupted");
+          ctx.emitStateChange("running");
+        },
+      }),
+    );
+    const subscribe = vi.fn<(listener: (event: unknown) => void) => () => void>(() => () => {});
+    vi.stubGlobal("omnyo", { native: { platform: "ios", subscribe } });
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+    const fetchSpy = vi.fn(
+      async () => new Response(new Uint8Array([9, 10, 11, 12]), { status: 200 }),
+    );
+    vi.stubGlobal("fetch", fetchSpy);
+
+    const client = createAudioClient("chime-local");
+    const emit = subscribe.mock.calls[0]![0];
+    try {
+      document.dispatchEvent(new Event("pointerdown"));
+      const firstCtx = MockAudioContext.instances[0]!;
+      await vi.waitFor(() => expect(firstCtx.suspendCalls).toBe(1));
+
+      firstCtx.emitStateChange("running");
+      emit({ type: "background" });
+      expect(firstCtx.suspendCalls).toBe(2);
+
+      firstCtx.emitStateChange("interrupted");
+      emit({ type: "resume" });
+      await vi.waitFor(() => expect(firstCtx.suspendCalls).toBe(3));
+      expect(firstCtx.resumeCalls).toBe(2);
+
+      await playClientSound("chime-local", "soft-rise", 0.6);
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+      expect(firstCtx.decodedLengths).toEqual([4]);
+
+      firstCtx.emitStateChange("interrupted");
+      failInterruptedResume = true;
+      await expect(playClientSound("chime-local", "soft-rise", 0.6)).rejects.toThrow(
+        "Audio playback blocked",
+      );
+      expect(firstCtx.closeCalls).toBe(1);
+
+      failInterruptedResume = false;
+      await playClientSound("chime-local", "soft-rise", 0.8);
+      expect(MockAudioContext.instances).toHaveLength(2);
+      const secondCtx = MockAudioContext.instances[1]!;
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+      expect(secondCtx.decodedLengths).toEqual([4]);
+      expect(secondCtx.gains[0]?.value).toBe(0.8);
+    } finally {
+      client.dispose();
+    }
+  });
+
+  it("does not cache failed sound fetches so a later retry succeeds", async () => {
+    vi.stubGlobal("AudioContext", createMockAudioContextClass());
+    let attempt = 0;
+    const fetchSpy = vi.fn(async () => {
+      attempt += 1;
+      if (attempt === 1) return new Response(null, { status: 503 });
+      return new Response(new Uint8Array([1, 2, 3, 4]), { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetchSpy);
+
+    await expect(playClientSound("chime-local", "soft-rise", 0.5)).rejects.toThrow("503");
+    await playClientSound("chime-local", "soft-rise", 0.5);
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    expect(audioActivationStatus()).toBe("active");
   });
 });
