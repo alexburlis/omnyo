@@ -325,69 +325,105 @@ describe("web error scrubbing", () => {
 });
 
 describe("applyWebErrorReporting", () => {
-  it("leaves a caught RPC disconnect local until a plugin boundary reports it once", async () => {
-    const { envelopes, transport } = recordingTransport();
-    applyWebErrorReporting(TARGET, transport);
-    const cause = new TypeError("Failed to fetch");
-    const fetchImpl = vi.fn().mockRejectedValue(cause);
+  it.each([
+    ["connect", "status", undefined],
+    ["team-chat", "search.messages", { pageLoad: true }],
+  ] as const)(
+    "reports the ID even when %s keeps only the message",
+    async (plugin, method, options) => {
+      const { envelopes, transport } = recordingTransport();
+      applyWebErrorReporting(TARGET, transport);
+      const cause = new TypeError("Failed to fetch");
+      const fetchImpl = vi.fn().mockRejectedValue(cause);
 
-    await expect(
-      callPluginRpc(fetchImpl, "omnyo--account-usage", "snapshot"),
-    ).rejects.toBe(cause);
-    expect(fetchImpl).toHaveBeenCalledOnce();
-    expect(cause).toMatchObject({
-      stage: "transport",
-      status: null,
-      errorId: expect.stringMatching(/^[a-f0-9]{32}$/u),
-    });
-    await getClient()?.flush(1_000);
-    expect(sentEvents(envelopes)).toHaveLength(0);
+      const message = await callPluginRpc(
+        fetchImpl,
+        plugin,
+        method,
+        { query: "private input" },
+        options,
+      ).catch((error: Error) => error.message);
 
-    const failure = identifyPluginError(
-      "omnyo--account-usage",
-      "resource",
-      cause,
-      "resource",
-    );
-
-    expect(failure).toBe(cause);
-    expect(failure.operation).toBe("snapshot");
-    expect(failure.message).toContain(failure.errorId);
-    identifyPluginError("omnyo--account-usage", "render", failure, "render");
-    await getClient()?.flush(1_000);
-    expect(sentEvents(envelopes)).toMatchObject([
-      {
-        event_id: failure.errorId,
+      expect(fetchImpl).toHaveBeenCalledOnce();
+      expect(cause).toMatchObject({
+        stage: "transport",
+        status: null,
+        errorId: expect.stringMatching(/^[a-f0-9]{32}$/u),
+      });
+      await getClient()?.flush(1_000);
+      const events = sentEvents(envelopes);
+      expect(events).toHaveLength(1);
+      expect(message).toContain(`Error ID ${events[0]?.event_id}`);
+      expect(events[0]).toMatchObject({
         contexts: {
           diagnostic: {
             stage: "connect",
             failureClass: "connection",
             outcome: "terminal",
           },
-          pluginRequest: { plugin: "other", method: "rpc" },
+          pluginRequest:
+            plugin === "connect"
+              ? { plugin: "other", method: "rpc" }
+              : { plugin, method },
         },
-      },
-    ]);
-  });
+      });
+      expect(JSON.stringify(events)).not.toContain("private input");
+    },
+  );
 
-  it("does not revive a disconnect after opting back in or defer unexpected TypeErrors", async () => {
+  it("keeps a retrying disconnect local and reports only a failed final read", async () => {
     const { envelopes, transport } = recordingTransport();
     applyWebErrorReporting(TARGET, transport);
-    const disconnect = new TypeError("Failed to fetch");
-    const unexpected = new TypeError("Invalid request");
 
     const fetchImpl = vi
       .fn()
-      .mockRejectedValueOnce(disconnect)
-      .mockRejectedValueOnce(unexpected);
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({ ok: true, result: "loaded" }),
+      })
+      .mockRejectedValueOnce(new TypeError("Load failed"))
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"));
 
-    const call = () => callPluginRpc(fetchImpl, "demo", "read");
+    const read = (willRetry: boolean) =>
+      callPluginRpc(
+        fetchImpl,
+        "omnyo--account-usage",
+        "snapshot",
+        null,
+        willRetry ? { willRetryOnDisconnect: true } : undefined,
+      );
 
-    await expect(call()).rejects.toBe(disconnect);
-    applyWebErrorReporting(null);
+    await expect(read(true)).rejects.toMatchObject({
+      stage: "transport",
+      status: null,
+    });
+    await expect(read(false)).resolves.toBe("loaded");
+    await getClient()?.flush(1_000);
+    expect(sentEvents(envelopes)).toHaveLength(0);
+
+    await expect(read(true)).rejects.toBeInstanceOf(TypeError);
+    const message = await read(false).catch((error: Error) => error.message);
+    await getClient()?.flush(1_000);
+    const events = sentEvents(envelopes);
+    expect(events).toHaveLength(1);
+    expect(message).toContain(`Error ID ${events[0]?.event_id}`);
+  });
+
+  it("still reports unexpected TypeErrors on retryable reads", async () => {
+    const { envelopes, transport } = recordingTransport();
     applyWebErrorReporting(TARGET, transport);
-    identifyPluginError("demo", "resource", disconnect, "resource");
-    await expect(call()).rejects.toBe(unexpected);
+    const unexpected = new TypeError("Invalid request");
+    await expect(
+      callPluginRpc(
+        vi.fn().mockRejectedValue(unexpected),
+        "demo",
+        "read",
+        null,
+        { willRetryOnDisconnect: true },
+      ),
+    ).rejects.toBe(unexpected);
     await getClient()?.flush(1_000);
     const events = sentEvents(envelopes);
     expect(events).toHaveLength(1);

@@ -213,10 +213,19 @@ export interface PluginRpcPageLoadOptions {
   readonly retryOnHeaderTimeout?: true;
 }
 
+type PluginRpcCallOptions =
+  | PluginRpcPageLoadOptions
+  | {
+      readonly pageLoad?: false;
+      /** The caller automatically retries a disconnected read. Omit on the final attempt.
+       * Intermediate fetch failures reject with the transport error and no incident ID. */
+      readonly willRetryOnDisconnect: true;
+    };
+
 export type PluginRpcCallArgs<Method extends PluginRpcMethodContract> =
   null extends PluginRpcCallInput<Method>
-    ? [input?: PluginRpcCallInput<Method>, options?: PluginRpcPageLoadOptions]
-    : [input: PluginRpcCallInput<Method>, options?: PluginRpcPageLoadOptions];
+    ? [input?: PluginRpcCallInput<Method>, options?: PluginRpcCallOptions]
+    : [input: PluginRpcCallInput<Method>, options?: PluginRpcCallOptions];
 
 export type PluginRpcResult<Method extends PluginRpcMethodContract> =
   StandardSchemaV1InferOutput<Method["output"]>;

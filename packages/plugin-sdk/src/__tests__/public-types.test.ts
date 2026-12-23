@@ -211,6 +211,7 @@ const EXPECTED_RPC_ROOT_TYPE_EXPORTS = [
   "PluginRpcHandlers",
   "PluginRpcIssuePathSegment",
   "PluginRpcMethodContract",
+  "PluginRpcPageLoadOptions",
   "PluginRpcResult",
   "PluginRpcValidationIssue",
   "StandardSchemaV1",

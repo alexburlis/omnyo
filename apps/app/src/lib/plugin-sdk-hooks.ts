@@ -12,6 +12,7 @@ import {
   identifyPluginError,
   PLUGIN_READ_DEADLINE_MS,
 } from "./plugin-request-error";
+import { isFetchFailureMessage } from "./http-error";
 import { appSurfaceRequestInit } from "./app-surface";
 import { subscribeComposerSubmitted } from "./composer-submissions";
 import {
@@ -42,7 +43,6 @@ import type {
   PluginRealtimeConnectionState,
   PluginRpcContract,
   PluginRpcClient,
-  PluginRpcPageLoadOptions,
   experimental_PluginBrowserSdk,
   PluginEnvironmentProvider,
   PluginEnvironmentProvidersState,
@@ -217,17 +217,21 @@ function serializePluginRpcInput(value: unknown): string {
   return JSON.stringify(value);
 }
 
+type RpcOptions = Parameters<PluginRpcClient["call"]>[2];
+
 export async function callPluginRpc(
   fetchImpl: FetchLike,
   pluginId: string,
   method: string,
   input?: unknown,
-  options?: PluginRpcPageLoadOptions,
+  options?: RpcOptions,
 ): Promise<unknown> {
   const controller = options?.pageLoad ? new AbortController() : undefined;
 
   const timeoutMs =
-    options?.timeoutMs === 10_000 ? 10_000 : PLUGIN_READ_DEADLINE_MS;
+    options?.pageLoad && options.timeoutMs === 10_000
+      ? 10_000
+      : PLUGIN_READ_DEADLINE_MS;
 
   const deadline =
     controller && setTimeout(() => controller.abort(), timeoutMs);
@@ -247,7 +251,11 @@ export async function callPluginRpc(
 
       const receivedHeaders = typeof status === "number";
 
-      if (!receivedHeaders && options?.retryOnHeaderTimeout) {
+      if (
+        !receivedHeaders &&
+        options?.pageLoad &&
+        options.retryOnHeaderTimeout
+      ) {
         return callPluginRpc(fetchImpl, pluginId, method, input, {
           pageLoad: true,
           timeoutMs: options.timeoutMs,
@@ -272,7 +280,19 @@ export async function callPluginRpc(
       );
     }
 
-    throw identifyPluginError(pluginId, method, cause, "rpc");
+    if (
+      options &&
+      !options.pageLoad &&
+      options.willRetryOnDisconnect &&
+      cause instanceof TypeError &&
+      Reflect.get(cause, "stage") === "transport" &&
+      Reflect.get(cause, "status") === null &&
+      Reflect.get(cause, "code") === undefined &&
+      isFetchFailureMessage(cause.message)
+    )
+      throw cause;
+
+    throw identifyPluginError(pluginId, method, cause, "input");
   } finally {
     clearTimeout(deadline);
   }
@@ -414,11 +434,7 @@ export function useRpc<
 
   const client = useMemo(
     () => ({
-      call: (
-        method: string,
-        input?: unknown,
-        options?: PluginRpcPageLoadOptions,
-      ) => {
+      call: (method: string, input?: unknown, options?: RpcOptions) => {
         const finishInitialLoad =
           initialLoad === null
             ? beginThreadInitialLoad(input)

@@ -132,11 +132,21 @@ export function UsagePanel({
         try {
           if (!mounted.current || requestId.current !== id) return;
 
+          const read = () =>
+            rpc.call(
+              method,
+              null,
+              method === "snapshot" &&
+                READ_RETRY_DELAYS_MS[retryAttempt] !== undefined
+                ? { willRetryOnDisconnect: true }
+                : undefined,
+            );
+
           const call =
             method === "snapshot" && joinShared
               ? (usageSnapshotInFlight.get(rpc) ??
                 (() => {
-                  const pending = rpc.call("snapshot").finally(() => {
+                  const pending = read().finally(() => {
                     if (usageSnapshotInFlight.get(rpc) === pending) {
                       usageSnapshotInFlight.delete(rpc);
                     }
@@ -146,7 +156,7 @@ export function UsagePanel({
 
                   return pending;
                 })())
-              : rpc.call(method);
+              : read();
 
           const next = await call;
 
