@@ -404,7 +404,7 @@ export function AttachmentPreview({
           nonImageAttachments.length +
           pendingUploads.length >
         0 ? (
-        <div className="mx-3 mb-1 mt-1">
+        <div data-promptbox-attachments="" className="mx-3 mb-1 mt-1">
           {thumbnails.length > 0 || imageUploads.length > 0 ? (
             <div className="mb-1.5 flex flex-wrap gap-2">
               {thumbnails.map(({ attachment, index }) => {

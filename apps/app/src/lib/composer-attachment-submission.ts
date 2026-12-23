@@ -4,11 +4,10 @@ import {
   type PromptDraftState,
 } from "@omnyo/client-core";
 import {
-  pendingImageAnchorPathForFile,
-  uploadedAttachmentSource,
+  pendingImageAnchorPathFor,
+  type CapturedAttachmentUploads,
 } from "@/components/promptbox/usePendingAttachmentUploads";
 import type { PromptInput } from "@omnyo/domain";
-import type { CapturedAttachmentUploads } from "@/components/promptbox/usePendingAttachmentUploads";
 import type { PromptDraftScope } from "@/hooks/usePromptDraftStorage";
 import type {
   CapturedVoiceTranscriptions,
@@ -27,8 +26,7 @@ function bindUploadedImageAnchors(
   const bound = new Map<string, PromptDraftAttachment>();
 
   const uploaded = attachments.flatMap((attachment) => {
-    const file = uploadedAttachmentSource(attachment);
-    const pendingPath = file ? pendingImageAnchorPathForFile(file) : null;
+    const pendingPath = pendingImageAnchorPathFor(attachment);
 
     const anchor = draft.mentions.find(
       (mention) =>

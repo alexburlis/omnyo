@@ -131,6 +131,7 @@ export function PromptImageAnchorPill({
   const restoreEditorFocus = useRef(false);
   const state = anchors?.resolve(anchor) ?? { status: "missing" as const };
   const boundKey = state.status === "bound" ? state.key : null;
+  const upload = state.status === "pending" ? state.upload : undefined;
   const setActiveKey = anchors?.setActiveKey;
 
   useEffect(() => {
@@ -224,8 +225,8 @@ export function PromptImageAnchorPill({
         isActive && "ring-2 ring-ring",
         state.status === "bound" &&
           "cursor-grab select-none active:cursor-grabbing focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-        state.status === "bound" &&
-          anchors?.onRemove &&
+        !isUnclear &&
+          (anchors?.onRemove || upload?.cancel) &&
           "pr-5 max-md:pointer-coarse:pr-7",
         isUnclear &&
           "border-attention/50 bg-surface-attention text-warning-text",
@@ -261,8 +262,11 @@ export function PromptImageAnchorPill({
         />
       ) : (
         <Icon
-          name={isUnclear ? "AlertCircle" : "Paperclip"}
-          className="-ml-px size-4 shrink-0 self-center"
+          name={isUnclear ? "AlertCircle" : "Loading"}
+          className={cn(
+            "-ml-0.5 size-4 shrink-0 self-center",
+            !isUnclear && "animate-spin",
+          )}
           aria-hidden
         />
       )}
@@ -283,7 +287,11 @@ export function PromptImageAnchorPill({
       {remove ? (
         <button
           type="button"
-          aria-label={`Remove ${anchor.label}`}
+          aria-label={
+            upload
+              ? `Cancel upload of ${upload.file.name}`
+              : `Remove ${anchor.label}`
+          }
           className="absolute right-0.5 inline-flex size-4 max-md:pointer-coarse:right-0 max-md:pointer-coarse:size-7 items-center justify-center rounded-full text-muted-foreground hover:bg-state-hover hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring"
           onMouseDown={(event) => event.preventDefault()}
           onClick={(event) => {
@@ -298,7 +306,7 @@ export function PromptImageAnchorPill({
     </NodeViewWrapper>
   );
 
-  if (state.status !== "bound") return wrapper();
+  if (state.status !== "bound") return wrapper(upload?.cancel);
 
   const image = (
     <img
