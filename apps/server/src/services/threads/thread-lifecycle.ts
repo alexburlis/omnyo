@@ -76,6 +76,7 @@ import {
   describeInterruptionFailure,
   FAILURE_ERROR_CODES,
   resolveProviderFailureCode,
+  type ProviderErrorInfo,
   type ProvisioningTranscriptEntry,
   type SystemThreadInterruptedReason,
   type Thread,
@@ -994,6 +995,17 @@ function recordEmptyThreadStartProviderSessionInTransaction(
   });
 }
 
+export function threadCommandFailureCode(
+  code: string | undefined,
+  info: ProviderErrorInfo | undefined,
+) {
+  return (
+    code ??
+    resolveProviderFailureCode(info) ??
+    FAILURE_ERROR_CODES.threadCommandFailed
+  );
+}
+
 function settleThreadCommandFailure(
   args: SettleThreadCommandFailureArgs,
 ): CommandResultSideEffectsResult {
@@ -1080,10 +1092,10 @@ function settleThreadCommandFailure(
   const failureReason =
     args.report.errorMessage?.trim() || `Command ${args.report.type} failed`;
 
-  const failureCode =
-    args.report.errorCode ??
-    resolveProviderFailureCode(args.report.errorInfo) ??
-    FAILURE_ERROR_CODES.threadCommandFailed;
+  const failureCode = threadCommandFailureCode(
+    args.report.errorCode,
+    args.report.errorInfo,
+  );
 
   const outcome = applyLoggedThreadLifecycleEventInTransaction(
     args.deps,

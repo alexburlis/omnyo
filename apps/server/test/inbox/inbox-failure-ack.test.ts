@@ -31,11 +31,17 @@ import {
 import { startProducer } from "../../src/services/inbox/engine.js";
 import { describe, expect, it } from "vitest";
 import { failThreadProvisioning } from "../../src/services/threads/thread-provisioning-environment.js";
+import {
+  advanceThreadProvisioning,
+  requestThreadProvision,
+} from "../../src/services/threads/thread-provisioning.js";
+import { textInput } from "../helpers/prompt-input.js";
 import { buildTurnHeaderEvents } from "../helpers/timeline-scenario.js";
 import { seedThread } from "../helpers/seed.js";
 import { runInboxSweep } from "../../src/services/inbox/sweep.js";
 import { withTestHarness, type TestAppHarness } from "../helpers/test-app.js";
 import {
+  reportQueuedCommandError,
   reportQueuedCommandSuccess,
   waitForQueuedCommand,
 } from "../helpers/commands.js";
@@ -295,6 +301,91 @@ describe("exact failure acknowledgment on the real server", () => {
       expect(rows(harness)).toEqual(after);
       recordRequest(2, 100);
       expect((await retire()).status).toBe(409);
+    });
+  });
+
+  it("lets the owner dismiss only the matching failed start before the first turn", async () => {
+    await withTestHarness(async (harness) => {
+      const world = seedInboxWorld(harness, "host-start-failure");
+      const parent = seedChat(world);
+
+      const child = seedThread(harness.deps, {
+        projectId: world.projectId,
+        environmentId: world.environmentId,
+        parentThreadId: parent.id,
+        status: "starting",
+      });
+
+      requestThreadProvision(harness.deps, {
+        author: { initiator: "user", senderThreadId: null },
+        environmentIntent: {
+          type: "reuse",
+          environmentId: world.environmentId,
+        },
+        execution: {
+          model: "gpt-5",
+          serviceTier: "default",
+          reasoningLevel: "medium",
+          permissionMode: "accept-edits",
+          source: "client/turn/requested",
+        },
+        fork: null,
+        input: textInput("Check setup"),
+        startedOnBehalfOf: null,
+        thread: child,
+        titleProvided: true,
+      });
+      await advanceThreadProvisioning(harness.deps, { threadId: child.id });
+
+      const start = await waitForQueuedCommand(
+        harness,
+        ({ command }) =>
+          command.type === "thread.start" && command.threadId === child.id,
+      );
+
+      await reportQueuedCommandError(harness, start, {
+        errorCode: "command_failed",
+        errorMessage: "Could not find the Codex CLI",
+      });
+      await runInboxSweep(harness.deps, Date.now() + 31_000);
+      const before = rows(harness);
+      const [failure] = before.failures;
+
+      if (!failure) throw new Error("Missing start failure");
+      expect(failure).toMatchObject({
+        turnId: null,
+        errorCode: "command_failed",
+        state: "actionable",
+      });
+
+      const dismiss = () =>
+        ownerRequest(
+          world,
+          `/threads/${child.id}/failures/${failure.id}/acknowledge`,
+          { turnId: null, reason: "Dismissed in Glance" },
+        );
+
+      const changeRequest = (requestId: string | null) =>
+        harness.db
+          .update(threadFailures)
+          .set({ requestId })
+          .where(eq(threadFailures.id, failure.id))
+          .run();
+
+      changeRequest("other-request");
+      expect((await dismiss()).status).toBe(409);
+      changeRequest(failure.requestId);
+      const response = await dismiss();
+      expect(response.status, await response.text()).toBe(200);
+      const after = rows(harness);
+      expect(after.history).toEqual(before.history);
+      expect(after.inputs).toEqual(before.inputs);
+      expect(after.failures[0]?.resolvedBy).toBe("acknowledged");
+      expect(getThread(harness.db, child.id)?.status).toBe("idle");
+      expect(entryOf(await snapshot(world), parent.id)?.state).not.toBe(
+        "failed",
+      );
+      expect(pendingSubmitCount(world, child.id)).toBe(0);
     });
   });
 
