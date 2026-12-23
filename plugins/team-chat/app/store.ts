@@ -1036,7 +1036,11 @@ export class ChatStore {
     );
 
     void (
-      rpc.call("reads.mark", { channelId, seq }) as Promise<{
+      rpc.call(
+        "reads.mark",
+        { channelId, seq },
+        { handlesConnectionFailure: true },
+      ) as Promise<{
         channelId: string;
         lastReadSeq: number;
       }>
