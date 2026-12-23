@@ -208,7 +208,7 @@ type PluginRpcCallInput<Method extends PluginRpcMethodContract> =
 
 export interface PluginRpcPageLoadOptions {
   readonly pageLoad: true;
-  readonly timeoutMs?: 5_000 | 10_000 | 15_000;
+  readonly timeoutMs?: 5_000 | 10_000;
   /** Retry a safe read once with a fresh deadline if the first attempt times out before headers. */
   readonly retryOnHeaderTimeout?: true;
 }

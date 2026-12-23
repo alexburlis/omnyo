@@ -39,7 +39,7 @@ scope is available. Mutations are ordinary uncached RPC calls.
 Render the panel shell immediately and give each independent read its own
 resource key, skeleton and retry action. A repeatable RPC with `pageLoad: true`
 aborts after five seconds by default, including time spent reading the response
-body. For slower reads, set `timeoutMs` to `10_000` or `15_000`.
+body. Use `{ pageLoad: true, timeoutMs: 10_000 }` for reads that need up to ten seconds.
 RPC and resource errors include a display message and an `errorId`. Show the
 message beside the affected content. With crash reporting active, the same ID
 identifies the Sentry event. For a failure outside these SDK reads,
