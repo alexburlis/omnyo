@@ -1727,9 +1727,7 @@ export class RuntimeManager {
     this.entryWriteRootsByEnvironmentId.clear();
     this.pendingEntries.clear();
 
-    for (const entry of entries) {
-      await entry.runtime.shutdown();
-    }
+    await Promise.allSettled(entries.map((entry) => entry.runtime.shutdown()));
 
     await Promise.all([
       ...this.pendingMaintenanceShutdowns,

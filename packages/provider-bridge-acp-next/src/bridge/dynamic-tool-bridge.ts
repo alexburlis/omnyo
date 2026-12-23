@@ -4,15 +4,37 @@ import {
   dynamicToolBridgeRequestSchema,
   type AcpMcpServerConfig,
 } from "../acp/tool-proxy-mcp.js";
-import type {
-  BridgeToolCallContent,
-  BridgeToolCallImage,
+import type { AcpSessionMcpServer } from "./workspace-mcp-servers.js";
+import type { DynamicTool } from "@omnyo/domain";
+import {
+  buildBridgeToolCallContent,
+  providerToolCallCancellationSchema,
+  PROVIDER_TOOL_CALL_CANCELLED_METHOD,
+  type BridgeToolCallContent,
+  type BridgeToolCallImage,
 } from "@omnyo/provider-bridge-protocol/bridge-kit";
 import { randomBytes, timingSafeEqual } from "node:crypto";
+import {
+  createServer as createHttpServer,
+  type IncomingMessage,
+  type Server as HttpServer,
+  type ServerResponse,
+} from "node:http";
 import { createServer, type Server, type Socket } from "node:net";
+import { z } from "zod";
 import type { AcpSessionParams } from "../session-params.js";
 
 const MAX_DYNAMIC_TOOL_BRIDGE_REQUEST_BYTES = 4 * 1024 * 1024;
+
+const HTTP_MCP_PATH = "/mcp";
+
+const HTTP_PROGRESS_INTERVAL_MS = 15_000;
+
+const jsonRpcRequestSchema = z.object({
+  id: z.union([z.string(), z.number().int()]).optional(),
+  method: z.string().optional(),
+  params: z.unknown().optional(),
+});
 
 interface AcpDynamicToolBridge {
   host: string;
@@ -20,6 +42,88 @@ interface AcpDynamicToolBridge {
   server: Server;
   sockets: Set<Socket>;
   token: string;
+}
+
+interface AcpHttpDynamicToolBridge {
+  host: string;
+  port: number;
+  server: HttpServer;
+  sockets: Set<Socket>;
+}
+
+interface HttpSessionState {
+  threadId: string;
+  dynamicTools: readonly DynamicTool[];
+  pending: Map<string | number, AbortController>;
+}
+
+let nextHttpToolCallId = 0;
+
+function objectParams(params: unknown): Record<string, unknown> {
+  return params && typeof params === "object" && !Array.isArray(params)
+    ? (params as Record<string, unknown>)
+    : {};
+}
+
+function readProgressToken(params: unknown): string | number | null {
+  const meta = objectParams(objectParams(params)._meta).progressToken;
+
+  return typeof meta === "string" || typeof meta === "number" ? meta : null;
+}
+
+function writeJsonResponse(
+  res: ServerResponse,
+  statusCode: number,
+  body: unknown,
+): void {
+  if (res.writableEnded || res.destroyed) return;
+  const payload = JSON.stringify(body);
+  res.writeHead(statusCode, {
+    "Content-Type": "application/json",
+    "Content-Length": Buffer.byteLength(payload, "utf8"),
+  });
+  res.end(payload);
+}
+
+function writeSseEvent(res: ServerResponse, message: unknown): void {
+  if (res.writableEnded || res.destroyed) return;
+  res.write(`data: ${JSON.stringify(message)}\n\n`);
+}
+
+function readRequestBody(
+  req: IncomingMessage,
+  maxBytes: number,
+): Promise<{ ok: true; text: string } | { ok: false; reason: "too-large" }> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let totalBytes = 0;
+    let settled = false;
+
+    req.on("data", (chunk: Buffer) => {
+      if (settled) return;
+      totalBytes += chunk.byteLength;
+
+      if (totalBytes > maxBytes) {
+        settled = true;
+        chunks.length = 0;
+        resolve({ ok: false, reason: "too-large" });
+
+        return;
+      }
+
+      chunks.push(chunk);
+    });
+    req.on("end", () => {
+      if (settled) return;
+      settled = true;
+      resolve({ ok: true, text: Buffer.concat(chunks).toString("utf8") });
+    });
+    req.on("error", (error) => {
+      if (settled) return;
+      settled = true;
+      reject(error);
+    });
+  });
 }
 
 export type DynamicToolForwardResult =
@@ -51,7 +155,16 @@ export function createDynamicToolBridgeManager(deps: {
     | { kind: "ready"; bridge: AcpDynamicToolBridge }
     | { kind: "closed" };
 
+  type HttpDynamicToolBridgeState =
+    | { kind: "idle" }
+    | { kind: "starting"; promise: Promise<AcpHttpDynamicToolBridge> }
+    | { kind: "ready"; bridge: AcpHttpDynamicToolBridge }
+    | { kind: "closed" };
+
   let bridgeState: DynamicToolBridgeState = { kind: "idle" };
+  let httpBridgeState: HttpDynamicToolBridgeState = { kind: "idle" };
+  const httpSessionsByToken = new Map<string, HttpSessionState>();
+  const httpTokenByThreadId = new Map<string, string>();
 
   function dynamicToolTokensMatch(
     candidate: string,
@@ -65,6 +178,398 @@ export function createDynamicToolBridgeManager(deps: {
     }
 
     return timingSafeEqual(candidateBytes, expectedBytes);
+  }
+
+  function findHttpSessionByAuthorization(
+    authorization: string | undefined,
+  ): HttpSessionState | null {
+    if (!authorization) return null;
+    const match = /^Bearer\s+(\S+)$/i.exec(authorization.trim());
+
+    if (!match?.[1]) return null;
+    const candidate = match[1];
+    let matched: HttpSessionState | null = null;
+
+    for (const [token, session] of httpSessionsByToken) {
+      if (dynamicToolTokensMatch(candidate, token)) {
+        matched = session;
+      }
+    }
+
+    return matched;
+  }
+
+  function releaseSession(threadId: string): void {
+    const token = httpTokenByThreadId.get(threadId);
+
+    if (token === undefined) return;
+    httpTokenByThreadId.delete(threadId);
+    const session = httpSessionsByToken.get(token);
+    httpSessionsByToken.delete(token);
+
+    if (!session) return;
+
+    for (const controller of session.pending.values()) {
+      controller.abort();
+    }
+
+    session.pending.clear();
+  }
+
+  async function handleHttpMcpRequest(
+    port: number,
+    req: IncomingMessage,
+    res: ServerResponse,
+  ): Promise<void> {
+    const host = req.headers.host;
+
+    if (host !== `127.0.0.1:${port}` && host !== `localhost:${port}`) {
+      writeJsonResponse(res, 403, { error: "Forbidden host" });
+
+      return;
+    }
+
+    if (
+      req.headers.origin !== undefined ||
+      req.headers["sec-fetch-site"] !== undefined
+    ) {
+      writeJsonResponse(res, 403, { error: "Browser origins are forbidden" });
+
+      return;
+    }
+
+    let pathname: string;
+
+    try {
+      pathname = new URL(req.url ?? "/", `http://127.0.0.1:${port}`).pathname;
+    } catch {
+      writeJsonResponse(res, 400, { error: "Invalid request URL" });
+
+      return;
+    }
+
+    if (pathname !== HTTP_MCP_PATH) {
+      writeJsonResponse(res, 404, { error: "Not found" });
+
+      return;
+    }
+
+    if (req.method !== "POST") {
+      res.writeHead(405, { Allow: "POST" });
+      res.end();
+
+      return;
+    }
+
+    const session = findHttpSessionByAuthorization(req.headers.authorization);
+
+    if (!session) {
+      writeJsonResponse(res, 401, { error: "Unauthorized" });
+
+      return;
+    }
+
+    let bodyResult:
+      | { ok: true; text: string }
+      | { ok: false; reason: "too-large" };
+
+    try {
+      bodyResult = await readRequestBody(
+        req,
+        MAX_DYNAMIC_TOOL_BRIDGE_REQUEST_BYTES,
+      );
+    } catch {
+      writeJsonResponse(res, 400, { error: "Failed to read request body" });
+
+      return;
+    }
+
+    if (!bodyResult.ok) {
+      writeJsonResponse(res, 413, { error: "Dynamic tool request too large" });
+
+      return;
+    }
+
+    let rawJson: unknown;
+
+    try {
+      rawJson = JSON.parse(bodyResult.text);
+    } catch {
+      writeJsonResponse(res, 400, {
+        jsonrpc: "2.0",
+        id: null,
+        error: { code: -32700, message: "Invalid JSON" },
+      });
+
+      return;
+    }
+
+    const parsed = jsonRpcRequestSchema.safeParse(rawJson);
+
+    if (!parsed.success) {
+      writeJsonResponse(res, 400, {
+        jsonrpc: "2.0",
+        id: null,
+        error: { code: -32600, message: "Invalid JSON-RPC request" },
+      });
+
+      return;
+    }
+
+    const message = parsed.data;
+
+    if (message.method === PROVIDER_TOOL_CALL_CANCELLED_METHOD) {
+      const cancellation = providerToolCallCancellationSchema.safeParse(
+        message.params,
+      );
+
+      if (cancellation.success) {
+        session.pending.get(cancellation.data.requestId)?.abort();
+      }
+
+      res.writeHead(202);
+      res.end();
+
+      return;
+    }
+
+    if (message.method === "notifications/initialized") {
+      res.writeHead(202);
+      res.end();
+
+      return;
+    }
+
+    if (message.id === undefined || message.method === undefined) {
+      res.writeHead(202);
+      res.end();
+
+      return;
+    }
+
+    switch (message.method) {
+      case "initialize": {
+        process.stderr.write(
+          `acp bridge: "${ACP_BRIDGE_MCP_SERVER_NAME}" answered HTTP initialize for thread "${session.threadId}" (${session.dynamicTools.length} tools)\n`,
+        );
+
+        const requestedProtocol = objectParams(message.params).protocolVersion;
+
+        writeJsonResponse(res, 200, {
+          jsonrpc: "2.0",
+          id: message.id,
+          result: {
+            protocolVersion:
+              typeof requestedProtocol === "string"
+                ? requestedProtocol
+                : "2024-11-05",
+            capabilities: { tools: {} },
+            serverInfo: { name: ACP_BRIDGE_MCP_SERVER_NAME, version: "1.0.0" },
+          },
+        });
+
+        return;
+      }
+
+      case "tools/list":
+        writeJsonResponse(res, 200, {
+          jsonrpc: "2.0",
+          id: message.id,
+          result: {
+            tools: session.dynamicTools.map((tool) => ({
+              name: tool.name,
+              description: tool.description,
+              inputSchema: tool.inputSchema,
+            })),
+          },
+        });
+
+        return;
+
+      case "tools/call": {
+        if (session.pending.has(message.id)) {
+          writeJsonResponse(res, 409, {
+            jsonrpc: "2.0",
+            id: message.id,
+            error: { code: -32600, message: "Duplicate request id" },
+          });
+
+          return;
+        }
+
+        const params = objectParams(message.params);
+        const name = typeof params.name === "string" ? params.name : "";
+
+        const tool = session.dynamicTools.find(
+          (candidate) => candidate.name === name,
+        );
+
+        if (!tool) {
+          writeJsonResponse(res, 200, {
+            jsonrpc: "2.0",
+            id: message.id,
+            error: { code: -32602, message: `Unknown tool: ${name}` },
+          });
+
+          return;
+        }
+
+        const rawArguments = params.arguments;
+
+        const toolArguments =
+          rawArguments &&
+          typeof rawArguments === "object" &&
+          !Array.isArray(rawArguments)
+            ? (rawArguments as Record<string, unknown>)
+            : {};
+
+        const controller = new AbortController();
+        session.pending.set(message.id, controller);
+
+        const onClose = () => {
+          if (!res.writableEnded) controller.abort();
+        };
+
+        res.once("close", onClose);
+
+        const progressToken = readProgressToken(message.params);
+
+        const useSse =
+          progressToken !== null &&
+          (req.headers.accept ?? "").includes("text/event-stream");
+
+        let heartbeat: ReturnType<typeof setInterval> | undefined;
+
+        if (useSse) {
+          res.writeHead(200, {
+            "Content-Type": "text/event-stream",
+            "Cache-Control": "no-cache",
+            Connection: "keep-alive",
+          });
+          res.flushHeaders();
+          let progress = 0;
+
+          const configuredInterval = Number(
+            process.env.OMNYO_ACP_DYNAMIC_TOOL_PROGRESS_INTERVAL_MS,
+          );
+
+          const intervalMs =
+            Number.isFinite(configuredInterval) && configuredInterval > 0
+              ? configuredInterval
+              : HTTP_PROGRESS_INTERVAL_MS;
+
+          heartbeat = setInterval(() => {
+            if (controller.signal.aborted) return;
+            progress += 1;
+            writeSseEvent(res, {
+              jsonrpc: "2.0",
+              method: "notifications/progress",
+              params: { progressToken, progress },
+            });
+          }, intervalMs);
+        }
+
+        nextHttpToolCallId += 1;
+
+        const callId = `acp-http-mcp-${tool.name}-${Date.now()}-${nextHttpToolCallId}`;
+
+        const sendToolPayload = (payload: unknown) => {
+          if (useSse) {
+            writeSseEvent(res, payload);
+
+            if (!res.writableEnded && !res.destroyed) res.end();
+          } else {
+            writeJsonResponse(res, 200, payload);
+          }
+        };
+
+        try {
+          const result = await deps.forwardDynamicToolCall(
+            {
+              arguments: toolArguments,
+              callId,
+              threadId: session.threadId,
+              tool: tool.name,
+            },
+            controller.signal,
+          );
+
+          if (controller.signal.aborted) {
+            if (!res.headersSent && !res.destroyed) {
+              res.writeHead(204);
+              res.end();
+            } else if (!res.writableEnded && !res.destroyed) {
+              res.end();
+            }
+
+            return;
+          }
+
+          if (!result.ok) {
+            sendToolPayload({
+              jsonrpc: "2.0",
+              id: message.id,
+              result: {
+                content: [{ type: "text", text: result.error }],
+                isError: true,
+              },
+            });
+
+            return;
+          }
+
+          sendToolPayload({
+            jsonrpc: "2.0",
+            id: message.id,
+            result: {
+              content: buildBridgeToolCallContent(result),
+              ...(result.isError ? { isError: true } : {}),
+            },
+          });
+        } catch (error) {
+          if (controller.signal.aborted) {
+            if (!res.headersSent && !res.destroyed) {
+              res.writeHead(204);
+              res.end();
+            } else if (!res.writableEnded && !res.destroyed) {
+              res.end();
+            }
+
+            return;
+          }
+
+          sendToolPayload({
+            jsonrpc: "2.0",
+            id: message.id,
+            result: {
+              content: [
+                {
+                  type: "text",
+                  text: error instanceof Error ? error.message : String(error),
+                },
+              ],
+              isError: true,
+            },
+          });
+        } finally {
+          if (heartbeat !== undefined) clearInterval(heartbeat);
+          res.removeListener("close", onClose);
+          session.pending.delete(message.id);
+        }
+
+        return;
+      }
+
+      default:
+        writeJsonResponse(res, 200, {
+          jsonrpc: "2.0",
+          id: message.id,
+          error: {
+            code: -32601,
+            message: `Unsupported MCP method: ${message.method}`,
+          },
+        });
+    }
   }
 
   function handleDynamicToolBridgeSocket(
@@ -246,13 +751,123 @@ export function createDynamicToolBridgeManager(deps: {
     return startingPromise;
   }
 
+  async function ensureHttpBridge(): Promise<AcpHttpDynamicToolBridge> {
+    if (httpBridgeState.kind === "ready") {
+      return httpBridgeState.bridge;
+    }
+
+    if (httpBridgeState.kind === "starting") {
+      return httpBridgeState.promise;
+    }
+
+    if (httpBridgeState.kind === "closed") {
+      throw new Error("ACP HTTP dynamic tool bridge is closed");
+    }
+
+    const startingPromise = new Promise<AcpHttpDynamicToolBridge>(
+      (resolveBridge, rejectBridge) => {
+        const host = "127.0.0.1";
+        const sockets = new Set<Socket>();
+        let boundPort = 0;
+
+        const server = createHttpServer((req, res) => {
+          void handleHttpMcpRequest(boundPort, req, res).catch(() => {
+            if (!res.headersSent && !res.destroyed) {
+              writeJsonResponse(res, 500, { error: "Internal server error" });
+            } else if (!res.writableEnded && !res.destroyed) {
+              res.end();
+            }
+          });
+        });
+
+        server.on("connection", (socket) => {
+          sockets.add(socket);
+          socket.once("close", () => sockets.delete(socket));
+        });
+        server.once("error", rejectBridge);
+        server.listen(0, host, () => {
+          const address = server.address();
+
+          if (!address || typeof address === "string") {
+            rejectBridge(
+              new Error("ACP HTTP dynamic tool bridge did not bind a TCP port"),
+            );
+
+            return;
+          }
+
+          boundPort = address.port;
+
+          const bridge: AcpHttpDynamicToolBridge = {
+            host,
+            port: address.port,
+            server,
+            sockets,
+          };
+
+          if (
+            httpBridgeState.kind === "starting" &&
+            httpBridgeState.promise === startingPromise
+          ) {
+            httpBridgeState = { kind: "ready", bridge };
+          }
+
+          resolveBridge(bridge);
+        });
+      },
+    ).catch((error: unknown) => {
+      if (
+        httpBridgeState.kind === "starting" &&
+        httpBridgeState.promise === startingPromise
+      ) {
+        httpBridgeState = { kind: "idle" };
+      }
+
+      throw error;
+    });
+
+    if ((httpBridgeState as HttpDynamicToolBridgeState).kind === "idle") {
+      httpBridgeState = { kind: "starting", promise: startingPromise };
+    }
+
+    return startingPromise;
+  }
+
   async function buildSessionMcpServers(
     params: AcpSessionParams,
-  ): Promise<AcpMcpServerConfig[]> {
+    options?: { preferHttp?: boolean },
+  ): Promise<AcpSessionMcpServer[]> {
     const dynamicTools = params.dynamicTools ?? [];
 
     if (dynamicTools.length === 0) {
+      releaseSession(params.threadId);
+
       return [];
+    }
+
+    if (options?.preferHttp === true) {
+      const httpBridge = await ensureHttpBridge();
+      releaseSession(params.threadId);
+      const token = randomBytes(32).toString("hex");
+      httpTokenByThreadId.set(params.threadId, token);
+      httpSessionsByToken.set(token, {
+        threadId: params.threadId,
+        dynamicTools: [...dynamicTools],
+        pending: new Map(),
+      });
+
+      const config: AcpSessionMcpServer = {
+        type: "http",
+        name: ACP_BRIDGE_MCP_SERVER_NAME,
+        url: `http://${httpBridge.host}:${httpBridge.port}${HTTP_MCP_PATH}`,
+        headers: [{ name: "Authorization", value: `Bearer ${token}` }],
+      };
+
+      process.stderr.write(
+        `acp bridge: built "${config.name}" HTTP session MCP config for thread "${params.threadId}" (${dynamicTools.length} tools)\n`,
+      );
+
+      return [config];
     }
 
     const bridge = await ensureDynamicToolBridge();
@@ -277,32 +892,68 @@ export function createDynamicToolBridgeManager(deps: {
 
   async function close(): Promise<void> {
     const previous = bridgeState;
+    const previousHttp = httpBridgeState;
     bridgeState = { kind: "closed" };
+    httpBridgeState = { kind: "closed" };
 
-    const dynamicToolBridge =
-      previous.kind === "ready"
-        ? previous.bridge
-        : previous.kind === "starting"
-          ? await previous.promise.catch(() => null)
-          : null;
+    for (const session of httpSessionsByToken.values()) {
+      for (const controller of session.pending.values()) {
+        controller.abort();
+      }
 
-    if (!dynamicToolBridge) {
-      return;
+      session.pending.clear();
     }
 
-    const { server, sockets } = dynamicToolBridge;
+    httpSessionsByToken.clear();
+    httpTokenByThreadId.clear();
 
-    await new Promise<void>((resolveClose) => {
-      server.close(() => resolveClose());
+    const [dynamicToolBridge, httpDynamicToolBridge] = await Promise.all([
+      previous.kind === "ready"
+        ? Promise.resolve(previous.bridge)
+        : previous.kind === "starting"
+          ? previous.promise.catch(() => null)
+          : Promise.resolve(null),
+      previousHttp.kind === "ready"
+        ? Promise.resolve(previousHttp.bridge)
+        : previousHttp.kind === "starting"
+          ? previousHttp.promise.catch(() => null)
+          : Promise.resolve(null),
+    ]);
 
-      for (const socket of sockets) {
-        socket.destroy();
-      }
-    });
+    const closePromises: Promise<void>[] = [];
+
+    if (dynamicToolBridge) {
+      const { server, sockets } = dynamicToolBridge;
+      closePromises.push(
+        new Promise<void>((resolveClose) => {
+          server.close(() => resolveClose());
+
+          for (const socket of sockets) {
+            socket.destroy();
+          }
+        }),
+      );
+    }
+
+    if (httpDynamicToolBridge) {
+      const { server, sockets } = httpDynamicToolBridge;
+      closePromises.push(
+        new Promise<void>((resolveClose) => {
+          server.close(() => resolveClose());
+
+          for (const socket of sockets) {
+            socket.destroy();
+          }
+        }),
+      );
+    }
+
+    await Promise.all(closePromises);
   }
 
   return {
     buildSessionMcpServers,
+    releaseSession,
     close,
   };
 }
