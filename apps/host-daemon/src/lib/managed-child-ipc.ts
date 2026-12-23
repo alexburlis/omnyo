@@ -54,6 +54,7 @@ export function abandonManagedChild(
 export function forkManagedIpcChild(args: {
   baseUrl: string;
   candidates: readonly string[];
+  execArgv?: readonly string[];
   missingMessage: string;
   qosClamp?: WorkloadQosClamp | null;
   serialization?: "advanced";
@@ -65,6 +66,10 @@ export function forkManagedIpcChild(args: {
     args.missingMessage,
   );
 
+  const baseExecArgv = entry.endsWith(".ts")
+    ? ["--conditions=source", "--import", import.meta.resolve("tsx")]
+    : [];
+
   const child = fork(
     entry,
     [],
@@ -72,9 +77,10 @@ export function forkManagedIpcChild(args: {
       {
         detached: supportsProcessGroups(),
         env: sanitizeInheritedChildProcessEnv({ env: process.env }),
-        execArgv: entry.endsWith(".ts")
-          ? ["--conditions=source", "--import", import.meta.resolve("tsx")]
-          : [],
+        execArgv:
+          args.execArgv === undefined
+            ? baseExecArgv
+            : [...baseExecArgv, ...args.execArgv],
         ...(args.serialization !== undefined
           ? { serialization: args.serialization }
           : {}),

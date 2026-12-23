@@ -16,6 +16,7 @@ describe("createIdleMemoryMaintenance", () => {
       countRunningThreads: () => runningThreads,
       shrinkPluginDatabases,
       now: () => clock,
+      softShrinkMs: Number.POSITIVE_INFINITY,
     });
 
     clock += DEEP_IDLE_MEMORY_SHRINK_MS - 1;
@@ -70,5 +71,37 @@ describe("createIdleMemoryMaintenance", () => {
     expect(maintenance.maybeRun()).toBe(true);
     expect(pragma).not.toHaveBeenCalled();
     expect(shrinkPluginDatabases).toHaveBeenCalledTimes(1);
+  });
+
+  it("runs periodic soft shrink every softShrinkMs even while threads stay active", () => {
+    let clock = 10_000;
+    const pragma = vi.fn();
+    const shrinkPluginDatabases = vi.fn(() => 1);
+
+    const maintenance = createIdleMemoryMaintenance({
+      db: { $client: { open: true, pragma } },
+      countRunningThreads: () => 2,
+      shrinkPluginDatabases,
+      now: () => clock,
+    });
+
+    clock += 5 * 60_000 - 1;
+    expect(maintenance.maybeRun()).toBe(false);
+    expect(pragma).not.toHaveBeenCalled();
+
+    clock += 1;
+    expect(maintenance.maybeRun()).toBe(true);
+    expect(pragma).toHaveBeenCalledTimes(1);
+    expect(pragma).toHaveBeenCalledWith("shrink_memory");
+    expect(shrinkPluginDatabases).toHaveBeenCalledTimes(1);
+
+    clock += 60_000;
+    expect(maintenance.maybeRun()).toBe(false);
+    expect(pragma).toHaveBeenCalledTimes(1);
+
+    clock += 4 * 60_000;
+    expect(maintenance.maybeRun()).toBe(true);
+    expect(pragma).toHaveBeenCalledTimes(2);
+    expect(shrinkPluginDatabases).toHaveBeenCalledTimes(2);
   });
 });

@@ -24,9 +24,9 @@ export const HISTORY_IMAGES_PACKED = "images-zstd-v1";
 
 export const HISTORY_MISS = "miss-v1";
 
-export const MAX_HISTORY_BYTES = 128 * 1024 * 1024;
+export const MAX_HISTORY_BYTES = 64 * 1024 * 1024;
 
-export const MAX_HISTORY_PATCH_BYTES = 32 * 1024 * 1024;
+export const MAX_HISTORY_PATCH_BYTES = 16 * 1024 * 1024;
 
 const ZSTD_LIMITS = {
   maxOutputLength: MAX_HISTORY_BYTES,
@@ -38,9 +38,9 @@ const FAST_ZSTD = {
   params: { [constants.ZSTD_c_compressionLevel]: 1 },
 };
 
-const CACHE_BYTES = 256 * 1024 * 1024;
+const CACHE_BYTES = 24 * 1024 * 1024;
 
-const CACHE_ENTRIES = 32;
+const CACHE_ENTRIES = 12;
 
 const MAX_SCOPE_ENTRIES = 4;
 

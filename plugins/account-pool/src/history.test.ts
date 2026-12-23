@@ -268,7 +268,8 @@ test("evicts oldest bodies by byte budget before reaching the session limit", ()
   const defaultCache = new HistoryCache();
 
   for (let i = 0; i < 5; i++) defaultCache.set(String(i), entry);
-  expect(defaultCache.get("0")).toBe(entry);
+  expect(defaultCache.get("0")).toBeUndefined();
+  expect(defaultCache.get("3")).toBeUndefined();
   expect(defaultCache.get("4")).toBe(entry);
   defaultCache.clear();
 });
