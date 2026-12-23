@@ -57,6 +57,7 @@ interface MentionMenuProps {
   commandQuery?: string;
   commandErrorMessage?: string | null;
   mentionErrorMessage?: string | null;
+  pickingProject?: boolean;
   selectedIndex: number;
   hasExplicitSelection?: boolean;
   onApply: (item: TypeaheadSuggestion) => void;
@@ -66,6 +67,7 @@ interface MentionMenuProps {
 }
 
 interface MentionResultsProps {
+  pickingProject: boolean;
   results: OrderedMentionSuggestions;
   listboxId?: string;
   optionIdPrefix?: string;
@@ -488,6 +490,7 @@ function MenuSectionHeader({
 }
 
 function MentionResults({
+  pickingProject,
   results,
   listboxId,
   optionIdPrefix,
@@ -500,13 +503,18 @@ function MentionResults({
   if (results.groups.length === 0) {
     return (
       <MenuStatusRow onDismiss={onDismiss} className="text-muted-foreground">
-        No matching mentions
+        {pickingProject ? "No matching projects" : "No matching mentions"}
       </MenuStatusRow>
     );
   }
 
   return (
-    <div id={listboxId} role="listbox" aria-label="Mentions" className="pb-1">
+    <div
+      id={listboxId}
+      role="listbox"
+      aria-label={pickingProject ? "Projects" : "Mentions"}
+      className="pb-1"
+    >
       {results.groups.map((group, groupIndex) => (
         <div key={group.key}>
           <MenuSectionHeader
@@ -798,6 +806,7 @@ export function MentionMenu({
   commandQuery = "",
   commandErrorMessage,
   mentionErrorMessage,
+  pickingProject = false,
   selectedIndex,
   hasExplicitSelection = false,
   onApply,
@@ -909,7 +918,9 @@ export function MentionMenu({
                 </span>
               </>
             ) : (
-              <span>Searching mentions…</span>
+              <span>
+                {pickingProject ? "Loading projects…" : "Searching mentions…"}
+              </span>
             )}
           </MenuStatusRow>
         ) : innerState.kind === "error" ? (
@@ -927,7 +938,9 @@ export function MentionMenu({
               <span>
                 {state.trigger === "command"
                   ? "Couldn’t load commands."
-                  : "Couldn’t search mentions."}
+                  : pickingProject
+                    ? "Couldn’t load projects."
+                    : "Couldn’t search mentions."}
               </span>
               {state.trigger === "command" && commandErrorMessage ? (
                 <ErrorDetail text={commandErrorMessage} />
@@ -951,6 +964,7 @@ export function MentionMenu({
           />
         ) : (
           <MentionResults
+            pickingProject={pickingProject}
             results={mentionResults(state)}
             listboxId={listboxId}
             optionIdPrefix={optionIdPrefix}

@@ -4462,6 +4462,56 @@ describe("PromptBoxInternal mention triggers", () => {
     replacement: "#42 Fix login bug",
   };
 
+  it("selects a new chat project without searching files or inserting a mention", async () => {
+    const onChange = vi.fn();
+    const onQueryChange = vi.fn();
+
+    const { changes, onSubmit, promptBoxRef } = renderPromptBox("Review @", {
+      upload: async (files) => uploadedAs(files),
+      initialAttachments: [
+        { type: "localFile", name: "Beta.txt", path: "uploads/Beta.txt" },
+      ],
+      props: {
+        typeahead: {
+          ...buildTypeaheadConfig({
+            onMentionQueryChange: onQueryChange,
+            mentionSuggestions: [githubIssueSuggestion],
+          }),
+          projectPicker: {
+            projects: [
+              { id: "proj_a", name: "Alpha" },
+              { id: "proj_b", name: "Beta App" },
+            ],
+            onChange,
+          },
+        },
+      },
+    });
+
+    await focusPromptEnd(promptBoxRef);
+    expect(await screen.findAllByRole("option")).toHaveLength(2);
+    await act(async () => promptBoxRef.current?.insertTypedText("beta"));
+    expect(screen.getAllByRole("option")).toHaveLength(1);
+    expect(screen.getByRole("option", { name: /Beta App/u })).toBeTruthy();
+    expect(onQueryChange.mock.calls.every(([query]) => query === null)).toBe(
+      true,
+    );
+    fireEvent.keyDown(getPromptEditorElement(), { key: "Enter" });
+
+    expect(onChange).toHaveBeenCalledWith("proj_b");
+    expect(latestValue(changes)).toBe("Review ");
+    expect(latestChange(changes)?.mentions).toEqual([]);
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(typeaheadMenu()).toBeNull();
+
+    await act(async () => promptBoxRef.current?.insertTypedText("@"));
+    fireEvent.mouseDown(await screen.findByRole("option", { name: /Alpha/u }), {
+      button: 0,
+    });
+    expect(onChange).toHaveBeenLastCalledWith("proj_a");
+    expect(latestValue(changes)).toBe("Review ");
+  });
+
   it("applies the first result with Enter for a multiword mention query", async () => {
     const { changes, onMentionQueryChange, onSubmit, promptBoxRef } =
       renderPromptBox("Ask @fix login", {
