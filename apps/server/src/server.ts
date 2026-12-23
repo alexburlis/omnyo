@@ -1120,7 +1120,10 @@ export function createApp(
     captureTrustedRemoteAddress(context);
     const signal = context.req.raw.signal;
 
-    if (context.req.path !== "/health") {
+    if (
+      context.req.path !== "/health" &&
+      context.req.path !== "/internal/machine-health"
+    ) {
       options?.onActivity?.();
     }
 
@@ -2735,9 +2738,12 @@ export function createApp(
           } catch {}
         },
         onMessage: (event, socket) => {
-          options?.onActivity?.();
-
-          return onClientSocketMessage(deps, socket, event.data);
+          return onClientSocketMessage(
+            deps,
+            socket,
+            event.data,
+            options?.onActivity,
+          );
         },
         onClose: (_event, socket) => onClientSocketClose(deps, socket),
       };

@@ -1,5 +1,7 @@
 export const DEEP_IDLE_MEMORY_SHRINK_MS = 15 * 60_000;
 
+export const SOFT_MEMORY_SHRINK_MS = 5 * 60_000;
+
 interface ShrinkableSqliteClient {
   open: boolean;
   pragma(source: string): unknown;
@@ -11,6 +13,7 @@ export interface CreateIdleMemoryMaintenanceArgs {
   shrinkPluginDatabases: () => number;
   now?: () => number;
   idleMs?: number;
+  softShrinkMs?: number;
 }
 
 export interface IdleMemoryMaintenance {
@@ -23,7 +26,9 @@ export function createIdleMemoryMaintenance(
 ): IdleMemoryMaintenance {
   const now = args.now ?? Date.now;
   const idleMs = args.idleMs ?? DEEP_IDLE_MEMORY_SHRINK_MS;
+  const softShrinkMs = args.softShrinkMs ?? SOFT_MEMORY_SHRINK_MS;
   let lastActivityAt = now();
+  let lastSoftShrinkAt = lastActivityAt;
   let shrunkForIdleWindow = false;
 
   function markActivity(): void {
@@ -31,32 +36,45 @@ export function createIdleMemoryMaintenance(
     shrunkForIdleWindow = false;
   }
 
+  function shrinkDatabases(currentNow: number): void {
+    if (args.db.$client.open) {
+      try {
+        args.db.$client.pragma("shrink_memory");
+      } catch {}
+    }
+
+    try {
+      args.shrinkPluginDatabases();
+    } catch {}
+
+    lastSoftShrinkAt = currentNow;
+  }
+
   return {
     markActivity,
     maybeRun(): boolean {
-      if (shrunkForIdleWindow) return false;
+      const currentNow = now();
+      const runningThreads = args.countRunningThreads();
 
-      if (args.countRunningThreads() > 0) {
+      if (runningThreads > 0) {
         markActivity();
+      } else if (
+        !shrunkForIdleWindow &&
+        currentNow - lastActivityAt >= idleMs
+      ) {
+        shrinkDatabases(currentNow);
+        shrunkForIdleWindow = true;
 
-        return false;
+        return true;
       }
 
-      if (now() - lastActivityAt < idleMs) return false;
+      if (currentNow - lastSoftShrinkAt >= softShrinkMs) {
+        shrinkDatabases(currentNow);
 
-      if (args.db.$client.open) {
-        try {
-          args.db.$client.pragma("shrink_memory");
-        } catch {}
+        return true;
       }
 
-      try {
-        args.shrinkPluginDatabases();
-      } catch {}
-
-      shrunkForIdleWindow = true;
-
-      return true;
+      return false;
     },
   };
 }

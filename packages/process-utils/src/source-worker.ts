@@ -18,12 +18,16 @@ export function createSourceWorker(
     env: NonNullable<WorkerOptions["env"]>;
     workerData?: Record<string, unknown>;
     bootError?: { type: "boot-error" };
+    resourceLimits?: WorkerOptions["resourceLimits"];
   },
 ): Worker {
   return new Worker(SOURCE_WORKER, {
     eval: true,
     execArgv: ["--conditions=source"],
     env: options.env,
+    ...(options.resourceLimits !== undefined
+      ? { resourceLimits: options.resourceLimits }
+      : {}),
     workerData: {
       ...options.workerData,
       api: import.meta.resolve("tsx/esm/api"),
