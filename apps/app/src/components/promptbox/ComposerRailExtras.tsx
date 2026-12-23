@@ -67,11 +67,15 @@ function OverflowingComposerRailExtras({
   const overflowTriggerRef = useRef<HTMLButtonElement>(null);
   const pinnedWidthRef = useRef(0);
   const extrasWidthRef = useRef(0);
-  const [mode, setMode] = useState<RailLayoutMode>("inline");
-  const [hasPinnedContent, setHasPinnedContent] = useState(false);
   const toolbar = useComposerToolbar();
   const isCompactViewport = useIsCompactViewport();
   const compact = isCompactViewport && toolbar?.narrow !== false;
+
+  const [mode, setMode] = useState<RailLayoutMode>(() =>
+    compact ? "all-collapsed" : "inline",
+  );
+
+  const [hasPinnedContent, setHasPinnedContent] = useState(false);
   const [localOpen, setLocalOpen] = useState(false);
   const open = toolbar ? toolbar.menu.kind !== "closed" : localOpen;
 

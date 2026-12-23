@@ -2,6 +2,14 @@
 
 import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  ThreadInitialLoad,
+  useThreadInitialLoadPending,
+} from "@/components/thread/ThreadInitialLoad";
+import {
+  BottomAnchorActionsContext,
+  type BottomAnchorActionsContextValue,
+} from "./bottom-anchored-scroll-body.js";
 import { MarkdownMermaidDiagram } from "./markdown-mermaid-diagram";
 import {
   buildMermaidRenderCacheKey,
@@ -9,7 +17,9 @@ import {
   getMermaidRenderCacheSize,
   MERMAID_RENDER_CACHE_LIMIT,
   MERMAID_SOURCE_RENDER_DEBOUNCE_MS,
+  clearMermaidHeightMemoryForTest,
   readMermaidRenderCache,
+  rememberMermaidDiagramHeight,
   storeMermaidRenderCache,
 } from "./markdown-mermaid-render-cache";
 
@@ -404,5 +414,246 @@ describe("mermaid render cache", () => {
     expect(getMermaidRenderCacheSize()).toBe(MERMAID_RENDER_CACHE_LIMIT);
     expect(readMermaidRenderCache(keyFor(0))).toBe(diagram);
     expect(readMermaidRenderCache(keyFor(1))).toBeNull();
+  });
+});
+
+describe("MarkdownMermaidDiagram initial load coordination", () => {
+  afterEach(() => {
+    clearMermaidHeightMemoryForTest();
+    vi.restoreAllMocks();
+  });
+
+  function mockScrollGeometry({
+    viewportHeight,
+    contentBottom,
+    diagramTop,
+    diagramWidth = 600,
+  }: {
+    viewportHeight: number;
+    contentBottom: number;
+    diagramTop: number;
+    diagramWidth?: number;
+  }) {
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockImplementation(
+      function (this: HTMLElement) {
+        return this.hasAttribute("data-page-scroll-viewport")
+          ? viewportHeight
+          : 0;
+      },
+    );
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+      function (this: HTMLElement) {
+        if (this.hasAttribute("data-page-content-column")) {
+          return new DOMRect(0, 0, diagramWidth, contentBottom);
+        }
+
+        if (this.className.includes("group/block")) {
+          return new DOMRect(0, diagramTop, diagramWidth, 120);
+        }
+
+        return new DOMRect(0, 0, 0, 0);
+      },
+    );
+  }
+
+  it("holds ThreadInitialLoad until a cold near-bottom diagram renders and releases immediately", async () => {
+    let finishRender: (() => void) | undefined;
+    mermaidRender.mockImplementationOnce(
+      (id, source) =>
+        new Promise((resolve) => {
+          finishRender = () =>
+            resolve({
+              svg: `<svg id="${id}" data-source="${source}"></svg>`,
+              bindFunctions: undefined,
+            });
+        }),
+    );
+    mockScrollGeometry({
+      viewportHeight: 600,
+      contentBottom: 1000,
+      diagramTop: 700,
+    });
+
+    const view = render(
+      <ThreadInitialLoad threadId="thr_m1" fallback={<div>loading</div>}>
+        <div data-page-scroll-viewport="">
+          <div data-page-content-column="">
+            <MarkdownMermaidDiagram
+              preferredTheme="light"
+              source="graph TD; M1-->M2"
+            />
+          </div>
+        </div>
+      </ThreadInitialLoad>,
+    );
+
+    const loadRoot = view.container.querySelector("[data-thread-initial-load]");
+    expect(loadRoot?.getAttribute("aria-busy")).toBe("true");
+    await flushRenders();
+    expect(mermaidRender).toHaveBeenCalledTimes(1);
+
+    await act(async () => finishRender?.());
+    await flushRenders();
+    expect(loadRoot?.getAttribute("aria-busy")).toBe("false");
+  });
+
+  it("releases the initial load hold at the 600ms safety cap when rendering stalls", async () => {
+    mermaidRender.mockImplementationOnce(() => new Promise(() => {}));
+    mockScrollGeometry({
+      viewportHeight: 600,
+      contentBottom: 1000,
+      diagramTop: 700,
+    });
+
+    const view = render(
+      <ThreadInitialLoad threadId="thr_m2" fallback={<div>loading</div>}>
+        <div data-page-scroll-viewport="">
+          <div data-page-content-column="">
+            <MarkdownMermaidDiagram
+              preferredTheme="light"
+              source="graph TD; S1-->S2"
+            />
+          </div>
+        </div>
+      </ThreadInitialLoad>,
+    );
+
+    const loadRoot = view.container.querySelector("[data-thread-initial-load]");
+    expect(loadRoot?.getAttribute("aria-busy")).toBe("true");
+
+    await act(async () => {
+      vi.advanceTimersByTime(600);
+    });
+    expect(loadRoot?.getAttribute("aria-busy")).toBe("false");
+  });
+
+  it("does not hold ThreadInitialLoad when height is remembered or diagram is far above viewport", async () => {
+    mockScrollGeometry({
+      viewportHeight: 600,
+      contentBottom: 1000,
+      diagramTop: 700,
+    });
+    rememberMermaidDiagramHeight("graph TD; R1-->R2", 600, 180);
+
+    const remembered = render(
+      <ThreadInitialLoad threadId="thr_m3" fallback={<div>loading</div>}>
+        <div data-page-scroll-viewport="">
+          <div data-page-content-column="">
+            <MarkdownMermaidDiagram
+              preferredTheme="light"
+              source="graph TD; R1-->R2"
+            />
+          </div>
+        </div>
+      </ThreadInitialLoad>,
+    );
+
+    expect(
+      remembered.container
+        .querySelector("[data-thread-initial-load]")
+        ?.getAttribute("aria-busy"),
+    ).toBe("false");
+    remembered.unmount();
+
+    mockScrollGeometry({
+      viewportHeight: 600,
+      contentBottom: 2000,
+      diagramTop: 100,
+    });
+
+    const farAbove = render(
+      <ThreadInitialLoad threadId="thr_m4" fallback={<div>loading</div>}>
+        <div data-page-scroll-viewport="">
+          <div data-page-content-column="">
+            <MarkdownMermaidDiagram
+              preferredTheme="light"
+              source="graph TD; F1-->F2"
+            />
+          </div>
+        </div>
+      </ThreadInitialLoad>,
+    );
+
+    expect(
+      farAbove.container
+        .querySelector("[data-thread-initial-load]")
+        ?.getAttribute("aria-busy"),
+    ).toBe("false");
+  });
+
+  it("holds after parent initial load pending clears and scrolls to bottom on release", async () => {
+    let finishRender: (() => void) | undefined;
+    mermaidRender.mockImplementationOnce(
+      (id, source) =>
+        new Promise((resolve) => {
+          finishRender = () =>
+            resolve({
+              svg: `<svg id="${id}" data-source="${source}"></svg>`,
+              bindFunctions: undefined,
+            });
+        }),
+    );
+    mockScrollGeometry({
+      viewportHeight: 600,
+      contentBottom: 1000,
+      diagramTop: 700,
+    });
+
+    const scrollToBottom = vi.fn();
+
+    const anchorValue = {
+      getScrollElement: () => null,
+      scrollToBottom,
+      scrollElementIntoView: () => {},
+      scrollElementIntoViewClampedToMaxScroll: () => {},
+      holdContentPosition: () => {},
+      getIsAtBottom: () => true,
+    } satisfies BottomAnchorActionsContextValue & {
+      getIsAtBottom: () => boolean;
+    };
+
+    function Harness({ pending }: { pending: boolean }) {
+      useThreadInitialLoadPending(pending, true);
+
+      return (
+        <BottomAnchorActionsContext.Provider value={anchorValue}>
+          <div data-page-scroll-viewport="">
+            <div data-page-content-column="">
+              {pending ? null : (
+                <MarkdownMermaidDiagram
+                  preferredTheme="light"
+                  source="graph TD; P1-->P2"
+                />
+              )}
+            </div>
+          </div>
+        </BottomAnchorActionsContext.Provider>
+      );
+    }
+
+    const view = render(
+      <ThreadInitialLoad threadId="thr_m5" fallback={<div>loading</div>}>
+        <Harness pending />
+      </ThreadInitialLoad>,
+    );
+
+    const loadRoot = view.container.querySelector("[data-thread-initial-load]");
+    expect(loadRoot?.getAttribute("aria-busy")).toBe("true");
+
+    view.rerender(
+      <ThreadInitialLoad threadId="thr_m5" fallback={<div>loading</div>}>
+        <Harness pending={false} />
+      </ThreadInitialLoad>,
+    );
+
+    expect(loadRoot?.getAttribute("aria-busy")).toBe("true");
+    await flushRenders();
+    expect(mermaidRender).toHaveBeenCalledTimes(1);
+    expect(scrollToBottom).not.toHaveBeenCalled();
+
+    await act(async () => finishRender?.());
+    await flushRenders();
+    expect(scrollToBottom).toHaveBeenCalledTimes(1);
+    expect(loadRoot?.getAttribute("aria-busy")).toBe("false");
   });
 });

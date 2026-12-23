@@ -29,13 +29,25 @@ describe("chat style invalidation", () => {
 });
 
 describe("app.css compact prompt controls", () => {
-  it("reserves the full composer height only in roomy desktop thread panes", () => {
+  it("matches the resting composer height on mobile and desktop without layout shift", () => {
     const rules = css.replace(/\s+/gu, " ");
     expect(rules).toContain(
-      ".thread-composer-placeholder { min-height: 4rem; }",
+      ".thread-composer-placeholder { min-height: calc( 71px + clamp(6px, calc(env(safe-area-inset-bottom) * 0.32), 11px) ); }",
     );
     expect(rules).toContain(
-      "@media (width >= 48rem) { @container thread-pane (width > 30rem) and (height > 26rem) { .thread-composer-placeholder { min-height: 8rem; }",
+      "@media (width >= 48rem) { .thread-composer-placeholder { min-height: 87.5px; }",
+    );
+
+    const panelsCss = readFileSync(
+      join(
+        dirname(fileURLToPath(import.meta.url)),
+        "components/promptbox/composer-panels.css",
+      ),
+      "utf8",
+    ).replace(/\s+/gu, " ");
+
+    expect(panelsCss).toContain(
+      ":is( [data-composer-prompt-visible], [data-composer-mobile-action], [data-composer-prompt-placeholder] )",
     );
   });
 
@@ -245,7 +257,7 @@ describe("mobile composer dock rounding and queue attachment", () => {
 
   it("gives mobile prompts and action rows the same outer corners while typing", () => {
     expect(composerPanelsCss).toContain(
-      '.chat-prompt-box:has( [data-app-composer-role="primary"] :is([data-composer-prompt-visible], [data-composer-mobile-action]) ) { padding: 0 12px 2px; }',
+      '.chat-prompt-box:has( [data-app-composer-role="primary"] :is( [data-composer-prompt-visible], [data-composer-mobile-action], [data-composer-prompt-placeholder] ) ) { padding: 0 12px 2px; }',
     );
     expect(composerPanelsCss).toContain(
       '[data-app-composer-role="primary"][data-has-dock-surface="true"] { --composer-gap: 0px; --mobile-composer-radius: 20px;',
@@ -262,6 +274,35 @@ describe("mobile composer dock rounding and queue attachment", () => {
     expect(composerPanelsCss).toContain(
       "& [data-queue-attached] { border-top-left-radius: var(--mobile-composer-radius); border-top-right-radius: var(--mobile-composer-radius); }",
     );
+  });
+
+  it("keeps bottom navigation clear of top-header offsets and slides both bars down without display: none", () => {
+    const appPageHeaderCss = readFileSync(
+      join(
+        dirname(fileURLToPath(import.meta.url)),
+        "components/layout/AppPageHeader.css",
+      ),
+      "utf8",
+    ).replace(/\s+/gu, " ");
+
+    const keyboardSection = composerPanelsCss.slice(
+      composerPanelsCss.indexOf('body[data-software-keyboard="composer"]'),
+    );
+
+    expect(composerPanelsCss).toContain(
+      "[data-app-content-shell]:has( [data-chat-header]:not(:has([data-compact-bottom-bar])) ) {",
+    );
+    expect(keyboardSection).toContain(
+      '&:not(:has([data-compact-bottom-bar])) [data-testid="app-sidebar-trigger-overlay"]',
+    );
+    expect(keyboardSection).toContain(
+      "& [data-app-content-shell]:has([data-compact-bottom-bar]) [data-chat-header] > [data-compact-bottom-bar] { margin-bottom: calc(-1 * var(--omnyo-app-chrome-row-height)); transform: translate3d(0, 100%, 0); opacity: 0; pointer-events: none; visibility: hidden; }",
+    );
+    expect(keyboardSection).not.toMatch(/display:\s*none\b/u);
+    expect(appPageHeaderCss).toContain(
+      'body[data-software-keyboard="composer"]:has([data-compact-bottom-bar]):not( :has([data-pane-takeover] [data-decision-view]) ) [data-compact-sidebar-trigger] { transform: translate3d(0, 100%, 0); opacity: 0; pointer-events: none; visibility: hidden; }',
+    );
+    expect(appPageHeaderCss).not.toContain("display: none");
   });
 
   it("squares the dock top edge for both prompts and mobile action rows when a queue attaches", () => {

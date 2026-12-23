@@ -127,6 +127,13 @@ export function buildBridgeInjectionScript(
         if (event && event.type === "font-scale") {
           native.fontScale = event.scale;
         }
+        if (event && event.type === "keyboard") {
+          native.keyboard = {
+            phase: event.phase,
+            height: event.height,
+            durationMs: event.durationMs,
+          };
+        }
         for (var i = 0; i < listeners.length; i += 1) {
           try {
             listeners[i](event);

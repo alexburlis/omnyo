@@ -1,6 +1,7 @@
 import {
   useEffect,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -22,11 +23,18 @@ import { CopyButton } from "./copy-button.js";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { loadMermaid } from "./markdown-mermaid-loader.js";
 import {
+  readIsAtBottom,
+  useBottomAnchoredScrollActions,
+} from "./bottom-anchored-scroll-body.js";
+import { useThreadInitialLoad } from "@/components/thread/ThreadInitialLoad";
+import {
   buildMermaidRenderCacheKey,
   MERMAID_SOURCE_RENDER_DEBOUNCE_MS,
   observeMermaidViewportEntry,
   peekMermaidRenderCache,
   readMermaidRenderCache,
+  recallMermaidDiagramHeight,
+  rememberMermaidDiagramHeight,
   storeMermaidRenderCache,
   type RenderedMermaidDiagram,
 } from "./markdown-mermaid-render-cache.js";
@@ -1014,6 +1022,8 @@ function MermaidDiagramDialog({
   );
 }
 
+const INITIAL_LOAD_MERMAID_HOLD_CAP_MS = 600;
+
 export function MarkdownMermaidDiagram({
   preferredTheme,
   source,
@@ -1182,9 +1192,144 @@ export function MarkdownMermaidDiagram({
     );
   };
 
+  const [rememberedBodyHeight, setRememberedBodyHeight] = useState<
+    number | null
+  >(null);
+
+  useLayoutEffect(() => {
+    const container = containerElementRef.current;
+
+    if (!container) return;
+
+    if (renderState.kind === "loading") {
+      const width = container.getBoundingClientRect().width;
+
+      if (width > 0) {
+        const recalled = recallMermaidDiagramHeight(source, width);
+
+        if (recalled !== null) {
+          setRememberedBodyHeight(recalled);
+        }
+      }
+
+      return;
+    }
+
+    if (renderState.kind === "rendered" && displayMode === "preview") {
+      const diagramElement = diagramElementRef.current;
+
+      if (!diagramElement) return;
+
+      const record = () => {
+        const width = container.getBoundingClientRect().width;
+        const svgElement = diagramElement.querySelector("svg");
+
+        const height = (svgElement ?? diagramElement).getBoundingClientRect()
+          .height;
+
+        if (width > 0 && height > 0) {
+          rememberMermaidDiagramHeight(source, width, height);
+          setRememberedBodyHeight(height);
+        }
+      };
+
+      record();
+
+      if (typeof ResizeObserver === "undefined") return;
+      const observer = new ResizeObserver(record);
+      observer.observe(diagramElement);
+
+      return () => observer.disconnect();
+    }
+  }, [displayMode, renderState, source]);
+
+  const bottomAnchor = useBottomAnchoredScrollActions();
+  const initialLoad = useThreadInitialLoad();
+  const initialLoadHoldRef = useRef<{ release: () => void } | null>(null);
+
+  useEffect(
+    () => () => {
+      initialLoadHoldRef.current?.release();
+      initialLoadHoldRef.current = null;
+    },
+    [],
+  );
+
+  useLayoutEffect(() => {
+    if (renderState.kind !== "loading") {
+      if (initialLoadHoldRef.current !== null) {
+        if (bottomAnchor !== null && readIsAtBottom(bottomAnchor)) {
+          bottomAnchor.scrollToBottom();
+        }
+
+        initialLoadHoldRef.current.release();
+        initialLoadHoldRef.current = null;
+      }
+
+      return;
+    }
+
+    if (
+      initialLoad === null ||
+      initialLoad.isRevealed() ||
+      initialLoadHoldRef.current !== null
+    ) {
+      return;
+    }
+
+    const container = containerElementRef.current;
+
+    if (!container) return;
+
+    const width = container.getBoundingClientRect().width;
+
+    if (width > 0 && recallMermaidDiagramHeight(source, width) !== null) {
+      return;
+    }
+
+    const scrollArea = container.closest<HTMLElement>(
+      "[data-page-scroll-viewport]",
+    );
+
+    const contentColumn = container.closest<HTMLElement>(
+      "[data-page-content-column]",
+    );
+
+    if (
+      scrollArea === null ||
+      contentColumn === null ||
+      scrollArea.clientHeight <= 0
+    ) {
+      return;
+    }
+
+    const distanceFromContentBottom =
+      contentColumn.getBoundingClientRect().bottom -
+      container.getBoundingClientRect().top;
+
+    if (distanceFromContentBottom > scrollArea.clientHeight + 120) {
+      return;
+    }
+
+    setHasEnteredViewport(true);
+    const finish = initialLoad.begin(true);
+    let released = false;
+    let timer = 0;
+
+    const release = () => {
+      if (released) return;
+      released = true;
+      window.clearTimeout(timer);
+      finish();
+    };
+
+    timer = window.setTimeout(release, INITIAL_LOAD_MERMAID_HOLD_CAP_MS);
+    initialLoadHoldRef.current = { release };
+  }, [bottomAnchor, initialLoad, renderState.kind, source]);
+
   return (
     <MermaidDiagramContainer ref={containerElementRef}>
-      <div className="flex items-center justify-between pl-4 pr-2 pt-2.5">
+      <div className="flex min-h-[38px] items-center justify-between pl-4 pr-2 pt-2.5 pointer-coarse:min-h-[46px]">
         <span className="font-mono text-xs lowercase text-muted-foreground">
           mermaid
         </span>
@@ -1234,8 +1379,17 @@ export function MarkdownMermaidDiagram({
         </div>
       ) : null}
       {renderState.kind === "loading" ? (
-        <div className="flex min-h-24 items-center justify-center px-4 pb-3.5 pt-2 text-xs text-muted-foreground">
-          Rendering diagram...
+        <div className="px-4 pb-3.5 pt-2">
+          <div
+            className="flex min-h-24 items-center justify-center text-xs text-muted-foreground"
+            style={
+              rememberedBodyHeight === null
+                ? undefined
+                : { minHeight: `${rememberedBodyHeight}px` }
+            }
+          >
+            Rendering diagram...
+          </div>
         </div>
       ) : null}
       {showSource ? (

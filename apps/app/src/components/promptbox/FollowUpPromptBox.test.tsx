@@ -23,6 +23,7 @@ import {
   FollowUpPromptBox,
   type FollowUpSubmitMode,
 } from "@/components/promptbox/FollowUpPromptBox";
+import { ComposerPanel, ComposerPanelsProvider } from "./ComposerPanels";
 import { ComposerThreadDetailsContext } from "./ComposerThreadDetailsContext";
 import { makePluginRegistrationSet } from "@/test/fixtures/plugins";
 import { createQueryClientTestHarness } from "@/test/queryClientTestHarness";
@@ -523,6 +524,35 @@ describe("FollowUpPromptBox", () => {
       expect(promptBox.getAttribute("style")).toBe(layout);
       expect(mocks.captureHeight).not.toHaveBeenCalled();
     }
+  });
+
+  it("keeps collapsed and expanded panels inside the editor frame", () => {
+    const props = createFollowUpPromptBoxProps({ kind: "ready" });
+    render(
+      <Provider>
+        <ComposerPanelsProvider>
+          <ComposerPanel title="Glance" icon={null}>
+            Progress
+          </ComposerPanel>
+          <FollowUpPromptBox {...props} composerLip={<span>Needs you</span>} />
+        </ComposerPanelsProvider>
+      </Provider>,
+    );
+    const editor = screen.getByLabelText("Follow-up prompt");
+    const frame = editor.closest("[data-follow-up-composer-anchor]");
+    const toggle = screen.getByRole("button", { name: "Glance" });
+
+    const band = screen
+      .getByText("Needs you")
+      .closest("[data-composer-banner-band-content]");
+
+    expect(frame?.contains(toggle)).toBe(true);
+    expect(band?.contains(toggle)).toBe(true);
+    fireEvent.click(toggle);
+    expect(band?.contains(screen.getByText("Progress"))).toBe(true);
+    fireEvent.keyDown(toggle, { key: "Escape" });
+    expect(screen.queryByText("Progress")).toBeNull();
+    expect(screen.getByLabelText("Follow-up prompt")).toBe(editor);
   });
 
   it("keeps the Minimalist editor expanded when a suggestion appears and is dismissed", () => {
@@ -1858,8 +1888,13 @@ describe("FollowUpPromptBox", () => {
       .getByTestId("needs-you")
       .closest("[data-composer-banner-band]");
 
+    const upperChrome = screen
+      .getByTestId("queue")
+      .closest("[data-composer-upper-chrome]");
+
     expect(order).toEqual(["queue", "needs-you", "changes-tray", "prompt-box"]);
     expect(frame?.hasAttribute("data-composer-prompt-visible")).toBe(true);
+    expect(upperChrome?.nextElementSibling).toBe(frame);
     expect(band?.parentElement).toBe(frame);
     expect(band?.contains(screen.getByTestId("changes-tray"))).toBe(true);
 

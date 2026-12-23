@@ -792,15 +792,21 @@
   }
 }
 
-/* Reserve room for the editor and toolbar so the sticky footer doesn't cover the latest answer. */
+/* Reserve room for the editor and toolbar so the sticky footer matches the resting composer without shifting. */
 .thread-composer-placeholder {
-  min-height: 4rem;
+  min-height: calc(
+    71px + clamp(6px, calc(env(safe-area-inset-bottom) * 0.32), 11px)
+  );
 }
 
 @media (width >= 48rem) {
+  .thread-composer-placeholder {
+    min-height: 87.5px;
+  }
+
   @container thread-pane (width > 30rem) and (height > 26rem) {
     .thread-composer-placeholder {
-      min-height: 8rem;
+      min-height: 87.5px;
     }
   }
 }
@@ -970,11 +976,12 @@
 
 [data-composer-banner-attached] {
   display: grid;
+  row-gap: 0;
 }
 
-[data-thread-companion-inline]:not(
-  :has([data-omnyo-plugin-root] > :not([hidden]))
-),
+[data-thread-companion-inline]:not([data-thread-companion-inline-reserved]):not(
+    :has([data-omnyo-plugin-root] > :not([hidden]))
+  ),
 [data-thread-companion-inline]
   > [data-thread-companion]:not(
     :has(> [data-omnyo-plugin-root] > :not([hidden]))
@@ -992,6 +999,20 @@
   display: flex;
   flex-direction: column;
   justify-content: flex-end;
+}
+
+[data-composer-prompt-visible] > [data-composer-banner-band] {
+  overflow: clip;
+  border-radius: var(--composer-leading-radius) var(--composer-leading-radius) 0
+    0;
+  background: var(--surface-raised-solid);
+  box-shadow:
+    inset 0 0 0 var(--hairline) var(--material-line),
+    inset 0 calc(-1 * var(--hairline)) var(--border-hairline);
+}
+
+[data-composer-banner-band-clip] {
+  display: contents;
 }
 
 [data-composer-banner-band-content] {
@@ -1054,14 +1075,9 @@ html[data-window-vibrancy]
 }
 
 [data-composer-banner-band-content] > .composer-background-activity {
-  border-width: 0 0 1px;
+  border: 0;
   border-radius: 0;
   background: transparent;
-
-  &:first-child {
-    border-radius: var(--composer-leading-radius) var(--composer-leading-radius)
-      0 0;
-  }
 
   > button {
     background: transparent;
@@ -1073,13 +1089,6 @@ html[data-window-vibrancy]
   }
 }
 
-[data-composer-banner-band-content] > [data-needs-you-layout="attached"] {
-  border: 1px solid color-mix(in oklab, var(--attention) 30%, transparent);
-  border-bottom: 0;
-  border-radius: var(--composer-leading-radius) var(--composer-leading-radius) 0
-    0;
-}
-
 [data-queue-attached]:not([data-has-dock-surface="false"] *) {
   border-bottom-width: 0;
   border-bottom-right-radius: 0;
@@ -1088,7 +1097,12 @@ html[data-window-vibrancy]
 
 /* A nested draft or a closed tray cannot join the outer editor. */
 [data-promptbox-shell][data-has-dock-surface="true"] {
-  > :is([data-composer-banner-stack], [data-composer-status-tray][data-shown]) {
+  > :is([data-composer-banner-stack], [data-composer-status-tray][data-shown]),
+  > [data-composer-upper-chrome]
+    > :is(
+      [data-composer-banner-stack],
+      [data-composer-status-tray][data-shown]
+    ) {
     margin-bottom: 0;
 
     @media (prefers-reduced-motion: no-preference) {
@@ -1104,12 +1118,26 @@ html[data-window-vibrancy]
     > [data-composer-status-tray][data-shown]
       > [data-composer-status-content]
       > [data-composer-queue]
+      > [data-queue-attached]:last-child,
+    > [data-composer-upper-chrome]
+      > [data-composer-banner-stack]
+      > [data-composer-queue]
+      > [data-queue-attached]:last-child,
+    > [data-composer-upper-chrome]
+      > [data-composer-status-tray][data-shown]
+      > [data-composer-status-content]
+      > [data-composer-queue]
       > [data-queue-attached]:last-child
   ) {
     > :is(
       [data-composer-banner-stack]:has(> [data-composer-queue]),
       [data-composer-status-tray][data-shown]
-    ) {
+    ),
+    > [data-composer-upper-chrome]
+      > :is(
+        [data-composer-banner-stack]:has(> [data-composer-queue]),
+        [data-composer-status-tray][data-shown]
+      ) {
       /* Only overlap the card's pb-3, after consuming the stack gap. */
       margin-bottom: calc(-0.75rem - var(--composer-gap));
     }
@@ -1122,7 +1150,7 @@ html[data-window-vibrancy]
 
 @media (prefers-reduced-motion: no-preference) {
   [data-follow-up-composer-anchor],
-  [data-composer-banner-band-content] > [data-needs-you-layout="attached"] {
+  [data-composer-prompt-visible] > [data-composer-banner-band] {
     transition: border-radius var(--motion-duration-base)
       var(--motion-ease-smooth);
   }
@@ -2033,6 +2061,23 @@ html[data-window-vibrancy]
       transparent
     )
     top / 100% 1px no-repeat border-box;
+}
+
+@media (width < 48rem) {
+  body[data-software-keyboard-baseline]
+    :is(
+      [data-sidebar="panel"][data-vaul-drawer-direction][data-state="closed"]:not(
+          [data-sidebar-mobile-dragging]
+        ),
+      [data-testid="secondary-panel-shelf"][data-state="closed"]
+    ) {
+    height: var(--omnyo-keyboard-baseline-height, var(--omnyo-shell-height));
+    --omnyo-effective-safe-bottom: var(
+      --omnyo-keyboard-baseline-safe-bottom,
+      env(safe-area-inset-bottom, 0px)
+    );
+    contain: layout style;
+  }
 }
 
 @media (max-width: 767px) and (pointer: coarse) {

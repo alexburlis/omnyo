@@ -72,6 +72,7 @@ type CardEvent =
   | { type: "READ_FAILED"; generation: number; error: string }
   | { type: "DIFF_SUCCEEDED"; generation: number; diff: CardDiff; view: CardView | null }
   | { type: "DIFF_FAILED"; generation: number; error: string }
+  | { type: "DIFF_DISMISSED"; generation: number }
   | { type: "LAST_LISTENER_UNMOUNT" };
 
 const retainedCards = new Map<string, CardResource>();
@@ -242,11 +243,14 @@ function transitionCard(resource: CardResource, event: CardEvent): void {
         view: event.view,
         current: resource.listeners.size > 0,
       };
-      resource.diffState = {
-        kind: "loading",
-        generation: event.generation,
-        diff: retainedDiff(resource.diffState.diff, event.view),
-      };
+      resource.diffState =
+        event.view === null
+          ? { kind: "idle", diff: null }
+          : {
+              kind: "loading",
+              generation: event.generation,
+              diff: retainedDiff(resource.diffState.diff, event.view),
+            };
       break;
     case "BOOTSTRAP_REVALIDATE":
       resource.phase = {
@@ -346,6 +350,10 @@ function transitionCard(resource: CardResource, event: CardEvent): void {
         error: event.error,
       };
       break;
+    case "DIFF_DISMISSED":
+      if (event.generation !== resource.generation) return;
+      resource.diffState = { kind: "idle", diff: null };
+      break;
     case "LAST_LISTENER_UNMOUNT":
       resource.bootstrapKey = null;
 
@@ -427,6 +435,12 @@ export function useCard(threadId: string) {
         if (cardResult.status === "rejected") return;
 
         if (changeResult.status === "rejected") {
+          if (cardResult.value.view === null) {
+            transitionCard(resource, { type: "DIFF_DISMISSED", generation });
+
+            return;
+          }
+
           transitionCard(resource, {
             type: "DIFF_FAILED",
             generation,
@@ -547,8 +561,10 @@ export function useCard(threadId: string) {
         generation,
       });
 
-      const changes = rpc.call("card.diff", { threadId });
-      void settleDiff(generation, Promise.resolve(parsed.data), changes);
+      if (parsed.data.view !== null) {
+        const changes = rpc.call("card.diff", { threadId });
+        void settleDiff(generation, Promise.resolve(parsed.data), changes);
+      }
 
       return;
     }

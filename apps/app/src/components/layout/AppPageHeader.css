@@ -14,11 +14,14 @@
     }
   }
 
-  body[data-software-keyboard]:has([data-compact-bottom-bar]):has(
-      [data-app-composer-role="primary"] [data-follow-up-composer]:focus-within
+  body[data-software-keyboard="composer"]:has([data-compact-bottom-bar]):not(
+      :has([data-pane-takeover] [data-decision-view])
     )
     [data-compact-sidebar-trigger] {
-    display: none;
+    transform: translate3d(0, 100%, 0);
+    opacity: 0;
+    pointer-events: none;
+    visibility: hidden;
   }
 
   [data-chat-header]:has([data-compact-bottom-bar])
