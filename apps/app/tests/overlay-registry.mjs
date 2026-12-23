@@ -118,6 +118,17 @@ export const overlayRegistry = [
     hover: '[aria-label="Permission limit for Build: Full Access"]',
   },
   {
+    id: "InlinePreviewMenu",
+    kind: "surface",
+    sites: [
+      "plugins/inline-vis/preview-menu.tsx#PreviewMenu ContextMenuContent",
+    ],
+    selector: '[role="menu"]',
+    text: "Open in browser",
+    minActions: 2,
+    trigger: "button",
+  },
+  {
     id: "Picker",
     kind: "surface",
     sites: [

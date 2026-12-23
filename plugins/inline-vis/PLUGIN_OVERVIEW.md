@@ -12,7 +12,7 @@ and leaves your draft alone. Recent choices stay on this device.
 
 - An HTML page shown as part of the reply, on the thread's own background, fitted to its content within 70% of the viewport height.
 - The page in your theme: Omnyo's colours, radius, shadows, and font arrive as CSS variables and follow a theme or light/dark change live, without a reload.
-- A button on hover that opens a page's file in Omnyo's sidebar viewer (Cmd-click, Ctrl-click, or middle-click opens the rendered page in a browser tab), or shows the HTML source of a page written in the reply.
+- Right-click an HTML file preview to open it in the sidebar or browser. For HTML written in the reply, hover to show the source button.
 - A Markdown document in a card with its file name, 44px controls to copy it or open it in the sidebar, and a preview that expands in place with "Show more". The reader and wide tables scroll with touch or keyboard.
 - A clear inline error when a file is missing, too large, or unsupported.
 
