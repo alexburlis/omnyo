@@ -283,6 +283,11 @@ function enforceThreadTimelineBudget(
       exact: true,
       type: "inactive",
     });
+    queryClient.removeQueries({
+      queryKey: threadDetailBootstrapQueryKey(threadId),
+      exact: true,
+      type: "inactive",
+    });
   }
 }
 
@@ -297,7 +302,7 @@ function estimateJsonValueBytes(
 
   budget.remainingNodes -= 1;
 
-  if (typeof value === "string") return value.length;
+  if (typeof value === "string") return value.length * 2;
 
   if (typeof value === "number" || typeof value === "boolean") return 8;
 

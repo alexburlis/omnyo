@@ -62,7 +62,9 @@ const MOBILE_BACKGROUND_CONCURRENCY = 1;
 
 const MOBILE_BACKGROUND_PRELOAD_LIMIT = 6;
 
-const DESKTOP_OLDER_PAGE_PRELOAD_LIMIT = 12;
+export const DESKTOP_BACKGROUND_PRELOAD_LIMIT = 16;
+
+const DESKTOP_OLDER_PAGE_PRELOAD_LIMIT = 4;
 
 const BACKGROUND_REFRESH_INTERVAL_MS = 1_000;
 
@@ -483,7 +485,13 @@ function createActiveThreadPreloader(queryClient: QueryClient) {
     } else {
       retain(event.threadId);
 
-      if (!isTimelineActive(event.threadId)) enqueue(event.threadId);
+      const refreshDetail =
+        queryClient.getQueryData(
+          threadDetailBootstrapQueryKey(event.threadId),
+        ) === undefined;
+
+      if (!isTimelineActive(event.threadId))
+        enqueue(event.threadId, refreshDetail);
     }
   });
 
@@ -625,15 +633,15 @@ function createActiveThreadPreloader(queryClient: QueryClient) {
     }
 
     for (const threadId of targets) {
+      if (isThreadOpenBudgetCold(queryClient, threadId)) continue;
+
       if (olderTargets.has(threadId)) olderQueued.add(threadId);
       const state = queryClient.getQueryState(threadTimelineQueryKey(threadId));
 
       if (
-        state?.data === undefined ||
-        state.isInvalidated ||
-        state.status === "error"
+        state?.data !== undefined &&
+        (state.isInvalidated || state.status === "error")
       ) {
-        activateThreadOpenCache(queryClient, threadId);
         enqueue(threadId);
       }
     }
@@ -662,18 +670,17 @@ function createActiveThreadPreloader(queryClient: QueryClient) {
 
       eligible.sort((a, b) => b.latestAttentionAt - a.latestAttentionAt);
 
-      const snapshotTargets = new Set(eligible.map((thread) => thread.id));
       const isMobile = isMobileViewportOrShell();
+
+      const targetLimit = isMobile
+        ? MOBILE_BACKGROUND_PRELOAD_LIMIT
+        : DESKTOP_BACKGROUND_PRELOAD_LIMIT;
 
       targets = !shouldPreloadOtherChats()
         ? new Set()
-        : isMobile
-          ? new Set(
-              eligible
-                .slice(0, MOBILE_BACKGROUND_PRELOAD_LIMIT)
-                .map((thread) => thread.id),
-            )
-          : snapshotTargets;
+        : new Set(eligible.slice(0, targetLimit).map((thread) => thread.id));
+
+      const snapshotTargets = targets;
 
       olderTargets =
         !shouldPreloadOtherChats() || isMobile
@@ -725,7 +732,7 @@ function createActiveThreadPreloader(queryClient: QueryClient) {
       const generation = seedGeneration;
       void seedThreadOpenSnapshots(
         queryClient,
-        eligible.map((thread) => thread.id),
+        [...targets],
         () => !isDisposed() && generation === seedGeneration,
       );
     },

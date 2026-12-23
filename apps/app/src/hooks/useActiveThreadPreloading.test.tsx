@@ -470,7 +470,7 @@ describe("active chat message preloading", () => {
   });
 
   it.each([false, true])(
-    "warms every eligible chat beyond the pointer cache cap (coarse=%s)",
+    "caps desktop preload to the most recent eligible chats beyond the pointer cache cap (coarse=%s)",
     async (coarse) => {
       vi.useFakeTimers();
 
@@ -497,16 +497,19 @@ describe("active chat message preloading", () => {
 
         renderHook(() => useActiveThreadPreloading(threads), { wrapper });
 
+        const expectedThreads = activeThreads.slice(0, 16);
         await act(async () => vi.advanceTimersByTimeAsync(1_000));
-        expect(sdk.threads.timeline).toHaveBeenCalledTimes(53);
+        expect(sdk.threads.timeline).toHaveBeenCalledTimes(
+          expectedThreads.length,
+        );
         expect(queryClient.isFetching()).toBe(0);
         expect(
           vi
             .mocked(sdk.threads.timeline)
             .mock.calls.map(([args]) => args.threadId),
-        ).toEqual(activeThreads.map((thread) => thread.id));
+        ).toEqual(expectedThreads.map((thread) => thread.id));
 
-        for (const thread of activeThreads) {
+        for (const thread of expectedThreads) {
           expect(
             queryClient.getQueryData(threadTimelineQueryKey(thread.id)),
           ).toBeDefined();
@@ -518,7 +521,7 @@ describe("active chat message preloading", () => {
           );
         }
 
-        expect(sdk.threads.get).toHaveBeenCalledTimes(53);
+        expect(sdk.threads.get).toHaveBeenCalledTimes(expectedThreads.length);
         expect(
           find.mock.calls.filter(
             ([filters]) =>
@@ -1148,13 +1151,13 @@ describe("active chat message preloading", () => {
 
       const view = renderHook(
         ({ threads }) => useActiveThreadPreloading(threads),
-        { initialProps: { threads: activeThreads }, wrapper },
+        { initialProps: { threads: activeThreads.slice(0, 16) }, wrapper },
       );
 
       await act(async () => vi.advanceTimersByTimeAsync(1_000));
-      expect(sdk.threads.timeline).toHaveBeenCalledTimes(53);
+      expect(sdk.threads.timeline).toHaveBeenCalledTimes(16);
       expect(queryClient.isFetching()).toBe(0);
-      view.rerender({ threads: activeThreads.slice(1) });
+      view.rerender({ threads: activeThreads.slice(1, 16) });
       act(() => {
         void queryClient.invalidateQueries({
           queryKey: threadTimelineQueryKey("thread-0"),
@@ -1165,7 +1168,7 @@ describe("active chat message preloading", () => {
         }
       });
       await act(async () => vi.advanceTimersByTimeAsync(50));
-      expect(sdk.threads.timeline).toHaveBeenCalledTimes(53);
+      expect(sdk.threads.timeline).toHaveBeenCalledTimes(16);
       expect(
         queryClient.getQueryData(threadTimelineQueryKey("thread-0")),
       ).toBeUndefined();

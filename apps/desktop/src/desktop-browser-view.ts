@@ -87,6 +87,10 @@ const RENDERER_RECOVERY_DELAY_MS = 250;
 
 const RENDERER_RECOVERY_MAX_ATTEMPTS = 2;
 
+export const MAX_HIDDEN_LIVE_BROWSER_VIEWS = 3;
+
+export const HIDDEN_VIEW_SUSPEND_DELAY_MS = 5 * 60_000;
+
 function truncate(value: string, max: number): string {
   return value.length > max ? value.slice(0, max) : value;
 }
@@ -206,7 +210,20 @@ interface BrowserViewEntry {
   rendererRecoveryTimer: ReturnType<typeof setTimeout> | null;
   suppressNextFocusNotification: boolean;
   visible: boolean;
+  lastHiddenAtMs: number | null;
   activeFindRequestId: number | null;
+  agentOwned: boolean;
+}
+
+interface SuspendedBrowserEntry {
+  hostWindow: DesktopBrowserHostWindow;
+  tabId: string;
+  threadId: string;
+  generation: string;
+  url: string;
+  title: string | null;
+  lastErrorText: string | null;
+  desiredBounds: OmnyoDesktopBrowserViewBounds;
   agentOwned: boolean;
 }
 
@@ -281,6 +298,7 @@ interface HostScopedTabArgs {
 interface CreateEntryArgs {
   view?: WebContentsView;
   desiredBounds: OmnyoDesktopBrowserViewBounds;
+  generation?: string;
   hostWindow: DesktopBrowserHostWindow;
   tabId: string;
   threadId: string;
@@ -481,6 +499,7 @@ export function createDesktopBrowserViewManager(
   const partition = args.partition ?? BROWSER_PARTITION;
   const pagePreloadPath = args.pagePreloadPath;
   const entries = new Map<string, BrowserViewEntry>();
+  const suspendedEntries = new Map<string, SuspendedBrowserEntry>();
   const automationTabListeners = new Set<(opened?: OpenedChildTab) => void>();
   const popupWindows = new Set<BrowserWindow>();
   const resizingHostIds = new Set<number>();
@@ -1141,7 +1160,7 @@ export function createDesktopBrowserViewManager(
       webContents: view.webContents,
       hostWindow: args.hostWindow,
       threadId: args.threadId,
-      generation: randomUUID(),
+      generation: args.generation ?? randomUUID(),
       lastErrorText: null,
       desiredBounds: args.desiredBounds,
       popupTimestamps: [],
@@ -1151,6 +1170,7 @@ export function createDesktopBrowserViewManager(
       rendererRecoveryTimer: null,
       suppressNextFocusNotification: false,
       visible: false,
+      lastHiddenAtMs: Date.now(),
       activeFindRequestId: null,
       agentOwned: false,
     };
@@ -1224,11 +1244,130 @@ export function createDesktopBrowserViewManager(
     applyEntryVisibility(entry, hostWindow);
   }
 
+  function isSuspendEligible(entry: BrowserViewEntry): boolean {
+    return (
+      !entry.visible &&
+      !entry.agentOwned &&
+      !leasedPages.has(entry.webContents) &&
+      !automationControlled.has(entry.webContents) &&
+      !entry.webContents.isDestroyed()
+    );
+  }
+
+  function suspendEntry(
+    hostWindow: DesktopBrowserHostWindow,
+    key: string,
+    tabId: string,
+    entry: BrowserViewEntry,
+  ): void {
+    const rawUrl = entry.webContents.getURL();
+    const rawTitle = entry.webContents.getTitle();
+    const title = rawTitle.length > 0 && rawTitle !== rawUrl ? rawTitle : null;
+
+    suspendedEntries.set(key, {
+      hostWindow,
+      tabId,
+      threadId: entry.threadId,
+      generation: entry.generation,
+      url: rawUrl,
+      title,
+      lastErrorText: entry.lastErrorText,
+      desiredBounds: entry.desiredBounds,
+      agentOwned: entry.agentOwned,
+    });
+    destroyEntry(hostWindow, key);
+  }
+
+  function sweepHiddenViews(hostWindow: DesktopBrowserHostWindow): void {
+    const prefix = `${hostWindow.webContents.id}:`;
+    const now = Date.now();
+
+    const eligible: Array<{
+      key: string;
+      tabId: string;
+      entry: BrowserViewEntry;
+      hiddenAtMs: number;
+    }> = [];
+
+    for (const [key, entry] of entries) {
+      if (!key.startsWith(prefix) || !isSuspendEligible(entry)) continue;
+      eligible.push({
+        key,
+        tabId: key.slice(prefix.length),
+        entry,
+        hiddenAtMs: entry.lastHiddenAtMs ?? now,
+      });
+    }
+
+    eligible.sort((left, right) => left.hiddenAtMs - right.hiddenAtMs);
+
+    const remaining: typeof eligible = [];
+
+    for (const item of eligible) {
+      if (now - item.hiddenAtMs >= HIDDEN_VIEW_SUSPEND_DELAY_MS) {
+        suspendEntry(hostWindow, item.key, item.tabId, item.entry);
+      } else {
+        remaining.push(item);
+      }
+    }
+
+    while (remaining.length > MAX_HIDDEN_LIVE_BROWSER_VIEWS) {
+      const oldest = remaining.shift();
+
+      if (!oldest) break;
+      suspendEntry(hostWindow, oldest.key, oldest.tabId, oldest.entry);
+    }
+  }
+
+  function restoreSuspendedEntry(
+    hostWindow: DesktopBrowserHostWindow,
+    tabId: string,
+    expectedThreadId?: string,
+  ): BrowserViewEntry | null {
+    const key = browserViewKey(hostWindow, tabId);
+    const suspended = suspendedEntries.get(key);
+
+    if (!suspended) return null;
+
+    if (
+      expectedThreadId !== undefined &&
+      suspended.threadId !== expectedThreadId
+    ) {
+      return null;
+    }
+
+    suspendedEntries.delete(key);
+
+    const entry = createEntry({
+      desiredBounds: suspended.desiredBounds,
+      generation: suspended.generation,
+      hostWindow,
+      tabId,
+      threadId: suspended.threadId,
+    });
+
+    entry.agentOwned = suspended.agentOwned;
+    entry.lastErrorText = suspended.lastErrorText;
+    applyEntryDesiredBounds(entry, hostWindow);
+    applyEntryVisibility(entry, hostWindow);
+    loadIfNeeded(entry, suspended.url);
+    notifyAutomationTabs();
+
+    return entry;
+  }
+
   function withEntry(
     args: HostScopedTabArgs,
     fn: (entry: BrowserViewEntry) => void,
+    options?: { restoreSuspended?: boolean },
   ): void {
-    const entry = entries.get(browserViewKey(args.hostWindow, args.tabId));
+    const key = browserViewKey(args.hostWindow, args.tabId);
+
+    const entry =
+      entries.get(key) ??
+      (options?.restoreSuspended
+        ? restoreSuspendedEntry(args.hostWindow, args.tabId)
+        : null);
 
     if (!entry || entry.webContents.isDestroyed()) {
       return;
@@ -1237,8 +1376,29 @@ export function createDesktopBrowserViewManager(
     fn(entry);
   }
 
-  function requireNativeEntry(ref: NativeTabRef): BrowserViewEntry {
-    const entry = entries.get(`${ref.hostWebContentsId}:${ref.tabId}`);
+  function requireNativeEntry(
+    ref: NativeTabRef,
+    options?: { restoreSuspended?: boolean },
+  ): BrowserViewEntry {
+    const key = `${ref.hostWebContentsId}:${ref.tabId}`;
+    let entry = entries.get(key);
+
+    if (entry === undefined && options?.restoreSuspended) {
+      const suspended = suspendedEntries.get(key);
+
+      if (
+        suspended !== undefined &&
+        suspended.threadId === ref.threadId &&
+        suspended.generation === ref.generation
+      ) {
+        entry =
+          restoreSuspendedEntry(
+            suspended.hostWindow,
+            ref.tabId,
+            ref.threadId,
+          ) ?? undefined;
+      }
+    }
 
     if (
       entry === undefined ||
@@ -1335,22 +1495,31 @@ export function createDesktopBrowserViewManager(
     }: HostScopedRequestArgs<OmnyoDesktopBrowserSetVisibleRequest>,
     focusOnShow: boolean,
   ): void {
-    withEntry({ hostWindow, tabId: request.tabId }, (entry) => {
-      const wasVisible = entry.visible;
-      entry.visible = request.visible;
-      applyEntryVisibility(entry, hostWindow);
-      scheduleEntryRendererRecovery(entry, hostWindow, request.tabId);
+    withEntry(
+      { hostWindow, tabId: request.tabId },
+      (entry) => {
+        const wasVisible = entry.visible;
+        entry.visible = request.visible;
+        entry.lastHiddenAtMs = request.visible ? null : Date.now();
+        applyEntryVisibility(entry, hostWindow);
+        scheduleEntryRendererRecovery(entry, hostWindow, request.tabId);
 
-      if (
-        focusOnShow &&
-        request.visible &&
-        !wasVisible &&
-        !hasOtherVisibleEntry(hostWindow, request.tabId) &&
-        !entry.webContents.isDestroyed()
-      ) {
-        focusEntryWithoutNotifying(entry);
-      }
-    });
+        if (
+          focusOnShow &&
+          request.visible &&
+          !wasVisible &&
+          !hasOtherVisibleEntry(hostWindow, request.tabId) &&
+          !entry.webContents.isDestroyed()
+        ) {
+          focusEntryWithoutNotifying(entry);
+        }
+
+        if (!request.visible) {
+          sweepHiddenViews(hostWindow);
+        }
+      },
+      { restoreSuspended: request.visible },
+    );
   }
 
   return {
@@ -1369,6 +1538,8 @@ export function createDesktopBrowserViewManager(
 
       if (entries.has(key))
         throw new Error("Native browser tab already exists");
+
+      suspendedEntries.delete(key);
 
       const entry = createEntry({
         ...request,
@@ -1398,9 +1569,55 @@ export function createDesktopBrowserViewManager(
         }
       }
 
+      for (const [key, suspended] of suspendedEntries) {
+        if (
+          key.startsWith(prefix) &&
+          (threadId === null || suspended.threadId === threadId)
+        ) {
+          tabs.push({
+            tabId: suspended.tabId,
+            url: truncate(suspended.url, OMNYO_DESKTOP_BROWSER_MAX_URL_LENGTH),
+            title:
+              suspended.title === null
+                ? null
+                : truncate(
+                    suspended.title,
+                    OMNYO_DESKTOP_BROWSER_MAX_TITLE_LENGTH,
+                  ),
+            isLoading: false,
+            canGoBack: false,
+            canGoForward: false,
+            errorText:
+              suspended.lastErrorText === null
+                ? null
+                : truncate(
+                    suspended.lastErrorText,
+                    OMNYO_DESKTOP_BROWSER_MAX_TITLE_LENGTH,
+                  ),
+            threadId: suspended.threadId,
+            generation: suspended.generation,
+            presentation: "hidden",
+          });
+        }
+      }
+
       return tabs;
     },
     closeTab(ref) {
+      const key = `${ref.hostWebContentsId}:${ref.tabId}`;
+      const suspended = suspendedEntries.get(key);
+
+      if (
+        suspended !== undefined &&
+        suspended.threadId === ref.threadId &&
+        suspended.generation === ref.generation
+      ) {
+        suspendedEntries.delete(key);
+        notifyAutomationTabs();
+
+        return;
+      }
+
       const entry = requireNativeEntry(ref);
       destroyEntry(
         entry.hostWindow,
@@ -1411,7 +1628,7 @@ export function createDesktopBrowserViewManager(
       return ensureHardenedSession();
     },
     async captureTab(request) {
-      const entry = requireNativeEntry(request);
+      const entry = requireNativeEntry(request, { restoreSuspended: true });
 
       if (
         ![request.maxWidth, request.maxHeight].every(
@@ -1489,7 +1706,10 @@ export function createDesktopBrowserViewManager(
     },
     attach({ hostWindow, request }) {
       const key = browserViewKey(hostWindow, request.tabId);
-      const existing = entries.get(key) ?? null;
+
+      const existing =
+        entries.get(key) ??
+        restoreSuspendedEntry(hostWindow, request.tabId, request.threadId);
 
       if (existing === null && request.existingOnly === true) return;
 
@@ -1497,6 +1717,7 @@ export function createDesktopBrowserViewManager(
         return;
       }
 
+      suspendedEntries.delete(key);
       const wasVisible = existing?.visible ?? false;
 
       const entry =
@@ -1510,6 +1731,7 @@ export function createDesktopBrowserViewManager(
 
       setEntryDesiredBounds({ bounds: request.bounds, entry, hostWindow });
       entry.visible = request.visible;
+      entry.lastHiddenAtMs = request.visible ? null : Date.now();
       applyEntryVisibility(entry, hostWindow);
 
       if (
@@ -1526,10 +1748,16 @@ export function createDesktopBrowserViewManager(
         notifyAutomationTabs();
       }
 
+      if (!request.visible) {
+        sweepHiddenViews(hostWindow);
+      }
+
       pushState(hostWindow, request.tabId);
     },
     detach({ hostWindow, tabId }) {
-      destroyEntry(hostWindow, browserViewKey(hostWindow, tabId));
+      const key = browserViewKey(hostWindow, tabId);
+      suspendedEntries.delete(key);
+      destroyEntry(hostWindow, key);
     },
     focus({ hostWindow, tabId }) {
       withEntry({ hostWindow, tabId }, focusEntryWithoutNotifying);
@@ -1570,11 +1798,15 @@ export function createDesktopBrowserViewManager(
       }
     },
     navigate({ hostWindow, request }) {
-      withEntry({ hostWindow, tabId: request.tabId }, (entry) => {
-        resetEntryRendererRecovery(entry);
-        applyEntryVisibility(entry, hostWindow);
-        loadIfNeeded(entry, request.url);
-      });
+      withEntry(
+        { hostWindow, tabId: request.tabId },
+        (entry) => {
+          resetEntryRendererRecovery(entry);
+          applyEntryVisibility(entry, hostWindow);
+          loadIfNeeded(entry, request.url);
+        },
+        { restoreSuspended: true },
+      );
     },
     goBack({ hostWindow, tabId }) {
       withEntry({ hostWindow, tabId }, (entry) => {
@@ -1595,9 +1827,13 @@ export function createDesktopBrowserViewManager(
       });
     },
     reload({ hostWindow, tabId }) {
-      withEntry({ hostWindow, tabId }, (entry) => {
-        hardReloadEntry(entry, hostWindow);
-      });
+      withEntry(
+        { hostWindow, tabId },
+        (entry) => {
+          hardReloadEntry(entry, hostWindow);
+        },
+        { restoreSuspended: true },
+      );
     },
     setHostFocus({ hostWindow, tabId }) {
       if (tabId === null) {
@@ -1707,6 +1943,7 @@ export function createDesktopBrowserViewManager(
         }
 
         entry.visible = false;
+        entry.lastHiddenAtMs = Date.now();
         applyEntryVisibility(entry, hostWindow);
       }
     },
@@ -1714,6 +1951,12 @@ export function createDesktopBrowserViewManager(
       resizingHostIds.delete(hostWebContentsId);
       hostFocusedTabIds.delete(hostWebContentsId);
       const prefix = `${hostWebContentsId}:`;
+
+      for (const key of [...suspendedEntries.keys()]) {
+        if (key.startsWith(prefix)) {
+          suspendedEntries.delete(key);
+        }
+      }
 
       for (const [key, entry] of [...entries.entries()]) {
         if (!key.startsWith(prefix)) {
@@ -1726,6 +1969,7 @@ export function createDesktopBrowserViewManager(
     destroyAll() {
       resizingHostIds.clear();
       hostFocusedTabIds.clear();
+      suspendedEntries.clear();
 
       for (const popupWindow of [...popupWindows]) {
         if (!popupWindow.isDestroyed()) {

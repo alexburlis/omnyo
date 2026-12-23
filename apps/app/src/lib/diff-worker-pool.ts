@@ -2,7 +2,7 @@ import { POINTER_COARSE_QUERY } from "@omnyo/shared-ui/hooks/use-pointer-coarse"
 import { sameOriginWorkerUrl } from "@/lib/same-origin-worker-url";
 import pierreDiffsWorkerUrl from "@pierre/diffs/worker/worker-portable.js?worker&url";
 
-const DIFF_WORKER_POOL_MAX_SIZE = 4;
+const DIFF_WORKER_POOL_MAX_SIZE = 2;
 
 const DIFF_WORKER_POOL_CONSTRAINED_MAX_SIZE = 2;
 
