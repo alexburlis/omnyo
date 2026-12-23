@@ -1147,6 +1147,18 @@ async function handleTurnStart(
   const { text, images } = input;
 
   try {
+    if (/^\/goal(?:\s|$)/u.test(text.trimStart())) {
+      await threadSession.session.sendGoalCommand(text);
+      recordAcceptedTurnInput(params);
+      sendResult(id, { threadId: params.threadId });
+      reportPromptSettled({
+        sessionSerial: threadSession.sessionSerial,
+        threadId: params.threadId,
+      });
+
+      return;
+    }
+
     await startPiPrompt(threadSession, params.threadId, text, images);
     recordAcceptedTurnInput(params);
     sendResult(id, { threadId: params.threadId });
@@ -1188,10 +1200,13 @@ async function handleTurnSteer(
   }
 
   try {
-    await threadSession.session.steer(
-      text,
-      images.length > 0 ? images : undefined,
-    );
+    if (/^\/goal(?:\s|$)/u.test(text.trimStart())) {
+      await threadSession.session.sendGoalCommand(text);
+    } else
+      await threadSession.session.steer(
+        text,
+        images.length > 0 ? images : undefined,
+      );
     sendThreadDeltas(params.threadId, [
       { kind: "input.accepted", clientRequestId: params.clientRequestId },
     ]);

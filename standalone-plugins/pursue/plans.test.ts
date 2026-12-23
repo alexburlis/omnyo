@@ -92,19 +92,18 @@ function fixture(t: TestContext) {
     });
 
   const model = () => {
-    const entry: Awaited<ReturnType<PluginApi["sdk"]["providers"]["models"]>>["models"][number] =
-      {
-        id: state.model,
-        model: state.model,
-        displayName: "Current Model",
-        description: "Fixture model",
-        isDefault: true,
-        defaultReasoningEffort: "medium",
-        supportedReasoningEfforts: state.efforts.map((reasoningEffort) => ({
-          reasoningEffort,
-          description: reasoningEffort,
-        })),
-      };
+    const entry: Awaited<ReturnType<PluginApi["sdk"]["providers"]["models"]>>["models"][number] = {
+      id: state.model,
+      model: state.model,
+      displayName: "Current Model",
+      description: "Fixture model",
+      isDefault: true,
+      defaultReasoningEffort: "medium",
+      supportedReasoningEfforts: state.efforts.map((reasoningEffort) => ({
+        reasoningEffort,
+        description: reasoningEffort,
+      })),
+    };
 
     if (!state.inheritTiers) entry.supportedServiceTiers = state.modelTiers.map((id) => ({ id }));
 
@@ -306,17 +305,12 @@ function fixture(t: TestContext) {
     },
   });
 
-  const installed: string[] = [];
-
-  const plans = createPlanService(host.api, async (threadId, projectId, objective) => {
-    installed.push(threadId);
-    await host.api.storage.kv.set(`fixture-goal:${threadId}`, { projectId, objective });
-  });
+  const plans = createPlanService(host.api);
 
   const reference = { sourceThreadId: "thr_source", href: "docs/renamed.md" };
   t.after(() => host.harness.lifecycle.dispose());
 
-  return { host, state, plans, installed, reference, children, metadata };
+  return { host, state, plans, reference, children, metadata };
 }
 
 async function executable(f: ReturnType<typeof fixture>) {
@@ -735,7 +729,6 @@ for (const completedState of ["complete", "   CoMpLeTe   "]) {
     await assert.rejects(() => f.plans.execute(input), /plan is already complete/iu);
     assert.equal(f.host.harness.inspection.sdk.callsTo("providers.models").length, catalogCalls);
     assert.equal(f.state.spawnCount, 0);
-    assert.equal(f.installed.length, 0);
   });
 }
 
@@ -747,7 +740,6 @@ test("a ready preview cannot start a plan whose saved state has become complete"
 
   await assert.rejects(() => f.plans.execute(input), /plan is already complete/iu);
   assert.equal(f.state.spawnCount, 0);
-  assert.equal(f.installed.length, 0);
 });
 
 test("RPC and CLI reject a completed saved plan without creating a run", async (t) => {
@@ -864,7 +856,7 @@ test("rejects stale machine choices and missing target models before reserving a
   assert.deepEqual(await f.host.api.storage.kv.list("plan-run:"), []);
 });
 
-test("remote runs wait for the intended workspace before installing a goal", async (t) => {
+test("remote runs wait for the intended workspace before binding ownership", async (t) => {
   const f = fixture(t);
   f.state.provisioning = true;
   f.state.personal = true;
@@ -881,13 +873,11 @@ test("remote runs wait for the intended workspace before installing a goal", asy
     workspace: { type: "personal" },
   });
   await f.plans.initialize(child);
-  assert.deepEqual(f.installed, []);
   child.environmentId = "env_target";
   f.state.targetEnvironmentHost = "host_unmapped";
   await assert.rejects(() => f.plans.initialize(child), /does not match/u);
   f.state.targetEnvironmentHost = "host_target";
   await f.plans.initialize(child);
-  assert.deepEqual(f.installed, [child.id]);
 });
 
 test("parallel clicks and retries share one dedicated run with inherited permission and bounded authority", async (t) => {
@@ -928,45 +918,10 @@ test("parallel clicks and retries share one dedicated run with inherited permiss
   assert.match(sent.prompt ?? "", /does not approve new provider spend/u);
   assert.match(sent.prompt ?? "", /planning-only turn is historical context/u);
   assert.match(sent.prompt ?? "", /execution acceptance/u);
-  assert.match(sent.prompt ?? "", /omnyo pursue goal clear/u);
+  assert.doesNotMatch(sent.prompt ?? "", /pursue|judge|\/goal/iu);
   const child = f.children.get(result.kind === "started" ? result.threadId : "");
   assert.ok(child);
   await f.plans.initialize(child);
-  assert.equal(f.installed.length, 1);
-});
-
-test("Execute returns the started run without waiting for its goal setup", { timeout: 5000 }, async (t) => {
-  const f = fixture(t);
-  let release = () => {};
-
-  const gate = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-
-  const installed: string[] = [];
-
-  const plans = createPlanService(f.host.api, async (threadId) => {
-    await gate;
-    installed.push(threadId);
-  });
-
-  const result = await plans.execute(await executable(f));
-  assert.equal(result.kind, "started");
-  assert.deepEqual(installed, []);
-  assert.deepEqual(await plans.execute(await executable(f)), result);
-  release();
-  const child = f.children.get(result.kind === "started" ? result.threadId : "");
-  assert.ok(child);
-  await plans.initialize(child);
-  assert.deepEqual(installed, [child.id]);
-  const [key] = await f.host.api.storage.kv.list("plan-run:");
-
-  assert.equal(
-    z.object({ goalInitialized: z.boolean() }).parse(await f.host.api.storage.kv.get(key))
-      .goalInitialized,
-    true,
-  );
-  assert.equal(f.state.spawnCount, 1);
 });
 
 test("ambiguous start is never replayed and recovers a response-lost child by exact metadata", async (t) => {
@@ -998,16 +953,12 @@ test("a moved conversation never reuses a run on its old workspace or machine", 
   assert.equal(f.state.spawnCount, 2);
 });
 
-test("goal is initialized before an early idle evaluation and completion never resurrects it", async (t) => {
+test("early idle and repeated events never start a second chat or install a goal", async (t) => {
   const f = fixture(t);
   await plugin(f.host.api);
   f.state.onSpawn = async (child) => {
     await f.host.harness.behavior.emitThreadEvent("thread.created", { thread: child });
-    const goals = await f.host.api.storage.kv.get<Record<string, { objective: string }>>("goals");
-    assert.match(
-      goals?.[child.id]?.objective ?? "",
-      /complete its implementation phases and execution acceptance/u,
-    );
+    assert.equal(await f.host.api.storage.kv.get("goals"), undefined);
     await f.host.harness.behavior.emitThreadEvent("thread.idle", {
       thread: child,
       lastAssistantText: "Implementation and execution acceptance are complete.",
@@ -1032,15 +983,9 @@ test("goal is initialized before an early idle evaluation and completion never r
     (await f.host.api.storage.kv.get<Record<string, { objective: string }>>("goals"))?.[child.id],
     undefined,
   );
-  assert.deepEqual(
-    f.state.producers.map(({ threadId, kind }) => ({ threadId, kind })),
-    [{ threadId: child.id, kind: "goal" }],
-  );
-  assert.match(f.state.producers[0]?.label ?? "", /^Pursuing: /u);
-  assert.deepEqual(f.state.verdicts, [
-    { threadId: child.id, producerId: "producer_1", verdict: "met" },
-  ]);
-  assert.equal(f.host.harness.inspection.sdk.callsTo("threads.spawn").length, 2);
+  assert.deepEqual(f.state.producers, []);
+  assert.deepEqual(f.state.verdicts, []);
+  assert.equal(f.host.harness.inspection.sdk.callsTo("threads.spawn").length, 1);
 });
 
 test("an unavailable saved default remains selectable without a substitute or automatic execution", async (t) => {

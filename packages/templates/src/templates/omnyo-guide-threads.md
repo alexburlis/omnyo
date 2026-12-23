@@ -158,11 +158,11 @@ families with api.experimental_eventSources.register.
 tell --self --send-at registers a check (omnyo wait --check --at). A tell to
 another chat with --send-at shows on that chat as a dated row; if that chat is
 archived when it comes due, nothing is delivered and your root shows "Couldn't
-post to <chat>: archived". Send /goal <objective> in Codex or Claude Code
-to use its native goal. omnyo pursue goal forwards the command. Check
-omnyo pursue status for the last reported state. Only saved plans and
-existing Pursue goals use a separate judge. omnyo pursue loop is a check
-that only omnyo wait rearm keeps silent.
+post to <chat>: archived". Send /goal <objective> to the provider.
+Codex and Claude Code report goal status above the composer. Pi extensions
+and ACP agents can handle /goal if they advertise the command. Only the
+provider decides when to continue. Plain chat messages pass through unchanged.
+Use omnyo runs loop for a recurring check and omnyo wait rearm to stay silent.
 
 The shared work summary reports Needs you, Working, Blocked, Waiting, Open,
 External (only an outside event remains) or Ready to archive, with reasons, actors and simultaneous activity/input facts.

@@ -109,10 +109,9 @@ describe("scheduler, SQLite and native worker recovery", () => {
         `opens a draft PR into ${JSON.stringify(baseRef.replace(/^origin\//u, ""))} in "fixture/example"`,
       );
       expect(prompt()).toContain("the enabled route authorizes this draft PR; do not ask again");
-      expect(prompt()).toContain("maximum of 6 checks");
       expect(prompt()).toContain("Objective: Sentry run ");
       expect(prompt()).not.toContain("omnyo pursue goal --max");
-      expect(prompt()).toContain("omnyo pursue status");
+      expect(prompt()).not.toContain("omnyo pursue");
       expect(prompt()).toContain(
         "every authorized delivery and Sentry reconciliation step is verified",
       );

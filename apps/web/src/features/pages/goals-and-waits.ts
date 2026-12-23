@@ -15,7 +15,7 @@ export const page: FeaturePageBody = {
     },
     {
       heading: "Loops re-check until something changes",
-      body: "`omnyo pursue loop` wakes the chat with a prompt at an interval of 30 seconds or more. Each quiet check doubles the wait, up to a day, and the Glance card shows the next one.",
+      body: "`omnyo runs loop` wakes the chat with a prompt at an interval of 30 seconds or more. Each quiet check doubles the wait, up to a day, and the Glance card shows the next one.",
       bullets: ["Omnyo's server owns the timer, so loops survive restarts"],
       visual: "goals-and-waits-loop",
     },
@@ -38,7 +38,7 @@ export const page: FeaturePageBody = {
     {
       label: "Agents",
       value:
-        "Native goals work in Codex and Claude Code. Loops also work in Pi and ACP chats.",
+        "Codex and Claude Code report goal status. Pi extensions and ACP agents can handle /goal when they advertise it. Loops work across providers.",
     },
     {
       label: "Limits",

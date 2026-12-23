@@ -505,8 +505,6 @@ standalone-plugins/chat-topics/components/task-manager.tsx#TaskManagerToggle Pop
 standalone-plugins/chime/app.tsx#module AppOverlaySlot
 standalone-plugins/glance/app.tsx#setupGlance AppOverlaySlot
 standalone-plugins/inline-ui/chart.tsx#ChartView role=tooltip
-standalone-plugins/pursue/app.tsx#GoalDialogContent DialogContent
-standalone-plugins/pursue/app.tsx#module AppOverlaySlot
 standalone-plugins/report-bug/app.tsx#ReportBugOverlay DialogContent
 standalone-plugins/report-bug/app.tsx#ReportBugOverlay DialogContent #2
 standalone-plugins/report-bug/app.tsx#module AppOverlaySlot

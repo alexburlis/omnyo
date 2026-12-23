@@ -2564,6 +2564,26 @@ describe("acp bridge: questions the agent asks", () => {
 });
 
 describe("acp bridge: live session state", () => {
+  it("passes /goal through only after the agent advertises it", async () => {
+    const { providerThreadId } = await env.startThread();
+    await env.completeTurnWith(providerThreadId, "advertise-goal");
+    await env.completeTurnWith(providerThreadId, "/goal Verify");
+    expect(env.agentMessageTexts()).toContain("echo:/goal Verify");
+  });
+  it("does not submit an unsupported /goal as model text", async () => {
+    const { providerThreadId } = await env.startThread();
+    await env.sendTurn("turn/start", providerThreadId, {
+      input: [{ type: "text", text: "/goal Verify", mentions: [] }],
+    });
+    expect(await env.waitForTurnCompleted()).toMatchObject({
+      status: "failed",
+    });
+    expect(env.notifications("error").at(-1)?.params).toMatchObject({
+      message: expect.stringContaining("does not advertise"),
+    });
+    expect(env.agentMessageTexts()).not.toContain("echo:/goal Verify");
+  });
+
   it("publishes the agent's slash commands once per distinct list", async () => {
     const { providerThreadId } = await env.startThread();
     await env.completeTurnWith(providerThreadId, "advertise-commands");

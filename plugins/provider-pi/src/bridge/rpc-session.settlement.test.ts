@@ -34,7 +34,7 @@ function deferred() {
 function harness(settlement = true) {
   const events: PiRpcEvent[] = [];
   const aDelivered = deferred();
-  const requestOk = vi.fn(async () => undefined);
+  const requestOk = vi.fn(async (): Promise<unknown> => undefined);
   const onDone = vi.fn();
   const kill = vi.fn();
 
@@ -794,3 +794,23 @@ it.each(["stop", "aborted", "error"])(
     expect(h.events.some((e) => e.deferSettlement)).toBe(false);
   },
 );
+
+it("forwards /goal only to a registered Pi extension, without awaiting an agent run", async () => {
+  const { session, requestOk, control } = harness();
+  requestOk.mockResolvedValueOnce({
+    commands: [{ name: "goal", source: "prompt" }],
+  });
+  await expect(session.sendGoalCommand("/goal ship")).rejects.toThrow(
+    /no \/goal/,
+  );
+  expect(requestOk).toHaveBeenCalledTimes(1);
+  requestOk.mockResolvedValueOnce({
+    commands: [{ name: "goal", source: "extension" }],
+  });
+  await session.sendGoalCommand("/goal\tCheck build");
+  expect(requestOk).toHaveBeenLastCalledWith({
+    type: "prompt",
+    message: "/goal Check build",
+  });
+  expect(control.pendingRunSettlements).toHaveLength(0);
+});

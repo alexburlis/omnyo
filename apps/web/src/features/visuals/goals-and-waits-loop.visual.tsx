@@ -26,7 +26,7 @@ export function Visual() {
         <p className="fv-gl-prompt">
           Check whether staging shows the Export CSV button. Rearm if not.
         </p>
-        <p className="fv-gl-cmd">omnyo pursue loop 1m &quot;…&quot;</p>
+        <p className="fv-gl-cmd">omnyo runs loop 1m &quot;…&quot;</p>
         <p className="fv-gl-own">
           Omnyo&apos;s server keeps the timer, so the loop survives restarts.
         </p>

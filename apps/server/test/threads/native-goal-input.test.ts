@@ -23,22 +23,16 @@ it.each(["codex", "claude-code"])(
   (id) => {
     const provider = providerWithGoals(id);
 
-    for (const text of [
-      "/goal Pass all tests",
-      "Create a goal: Pass all tests",
-      "Create a goal to Pass all tests",
-    ]) {
+    for (const text of ["/goal Pass all tests", "/goal", "/goal clear"]) {
       const input = prompt(text);
       expect(
         nativeGoalInput(provider, { input, inputGroups: [input] }),
-      ).toEqual({
-        input: prompt("/goal Pass all tests"),
-        inputGroups: [prompt("/goal Pass all tests")],
-      });
-      expect(input).toEqual(prompt(text));
+      ).toEqual({ input, inputGroups: [input] });
     }
 
     for (const text of [
+      "Create a goal: Pass all tests",
+      "Create a goal to Pass all tests",
       "How do I create a goal?",
       "/goals",
       "Explain /goal",
@@ -54,7 +48,7 @@ it.each(["codex", "claude-code"])(
 it("rejects unsupported commands and ambiguous batches before dispatch", () => {
   expect(() =>
     nativeGoalInput(
-      { id: "pi", composerActions: [] },
+      { id: "other", composerActions: [] },
       { input: prompt("/goal Verify") },
     ),
   ).toThrow(/does not support/);
@@ -68,9 +62,20 @@ it("rejects unsupported commands and ambiguous batches before dispatch", () => {
       input: [...prompt("/goal Verify"), ...prompt("unrelated")],
     }),
   ).toThrow(/by itself/);
-  expect(() =>
-    nativeGoalInput(providerWithGoals("codex"), {
-      input: prompt("create a goal: clear"),
-    }),
-  ).toThrow(/Give an objective/);
+  const input = prompt("create a goal: clear");
+  expect(nativeGoalInput(providerWithGoals("codex"), { input })).toEqual({
+    input,
+  });
+});
+
+it("leaves session-specific goal commands to Pi and ACP bridges", () => {
+  for (const provider of [
+    { id: "pi" },
+    { id: "custom-agent", family: "acp" },
+  ]) {
+    const input = prompt("/goal Check this build");
+    expect(
+      nativeGoalInput({ ...provider, composerActions: [] }, { input }),
+    ).toEqual({ input });
+  }
 });
