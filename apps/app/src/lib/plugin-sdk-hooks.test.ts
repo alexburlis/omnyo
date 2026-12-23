@@ -112,6 +112,40 @@ describe("callPluginRpc", () => {
     }
   });
 
+  it("lets a Canvas project body finish after 11.5 seconds without retrying", async () => {
+    vi.useFakeTimers();
+
+    try {
+      const fetchImpl = vi.fn<FetchLike>(async (_url, init) => ({
+        ok: true,
+        status: 200,
+        async json() {
+          await new Promise((resolve) => setTimeout(resolve, 11_500));
+          init?.signal?.throwIfAborted();
+
+          return { ok: true, result: "loaded" };
+        },
+      }));
+
+      const read = callPluginRpc(
+        fetchImpl,
+        "canvas",
+        "project.get",
+        { projectId: "proj_demo00000001" },
+        { pageLoad: true, timeoutMs: 15_000 },
+      );
+
+      await Promise.all([
+        expect(read).resolves.toBe("loaded"),
+        vi.advanceTimersByTimeAsync(11_500),
+      ]);
+      expect(fetchImpl).toHaveBeenCalledOnce();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("accepts delayed Canvas mode headers within the extended page deadline", async () => {
     vi.useFakeTimers();
 
@@ -150,13 +184,16 @@ describe("callPluginRpc", () => {
   });
 
   it.each([
-    { phase: "headers", seconds: 5 },
-    { phase: "body", seconds: 5 },
-    { phase: "headers", seconds: 10 },
-    { phase: "body", seconds: 10 },
-  ])(
-    "aborts a stalled page read during $phase after $seconds seconds and permits a fresh read",
-    async ({ phase, seconds }) => {
+    { phase: "headers", timeoutMs: undefined },
+    { phase: "body", timeoutMs: undefined },
+    { phase: "headers", timeoutMs: 10_000 },
+    { phase: "body", timeoutMs: 10_000 },
+    { phase: "headers", timeoutMs: 15_000 },
+    { phase: "body", timeoutMs: 15_000 },
+  ] as const)(
+    "aborts a stalled page read during $phase (timeoutMs: $timeoutMs) and permits a fresh read",
+    async ({ phase, timeoutMs }) => {
+      const seconds = (timeoutMs ?? 5_000) / 1000;
       vi.useFakeTimers();
 
       try {
@@ -174,7 +211,7 @@ describe("callPluginRpc", () => {
             "team-chat",
             "bootstrap",
             {},
-            { pageLoad: true, timeoutMs: seconds === 10 ? 10_000 : undefined },
+            { pageLoad: true, timeoutMs },
           );
 
         const timedOut = expect(read()).rejects.toMatchObject({
@@ -187,8 +224,10 @@ describe("callPluginRpc", () => {
           errorId: expect.stringMatching(/^[a-f0-9]{32}$/u),
         });
 
-        await vi.advanceTimersByTimeAsync(seconds * 1000);
-        await timedOut;
+        await Promise.all([
+          timedOut,
+          vi.advanceTimersByTimeAsync(seconds * 1000),
+        ]);
         expect(fetchImpl).toHaveBeenCalledTimes(1);
         fetchImpl.mockResolvedValueOnce(
           jsonResponse({ ok: true, result: "loaded" }),

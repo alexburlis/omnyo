@@ -227,7 +227,9 @@ export async function callPluginRpc(
   const controller = options?.pageLoad ? new AbortController() : undefined;
 
   const timeoutMs =
-    options?.timeoutMs === 10_000 ? 10_000 : PLUGIN_READ_DEADLINE_MS;
+    options?.timeoutMs === 10_000 || options?.timeoutMs === 15_000
+      ? options.timeoutMs
+      : PLUGIN_READ_DEADLINE_MS;
 
   const deadline =
     controller && setTimeout(() => controller.abort(), timeoutMs);
