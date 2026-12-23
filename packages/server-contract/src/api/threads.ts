@@ -1836,6 +1836,15 @@ export type ThreadTimelineSessionOption = z.infer<
   typeof threadTimelineSessionOptionSchema
 >;
 
+export const timelineImageDimensionSchema = z.object({
+  width: z.number().int().positive(),
+  height: z.number().int().positive(),
+});
+
+export type TimelineImageDimension = z.infer<
+  typeof timelineImageDimensionSchema
+>;
+
 export const threadTimelineResponseSchema = z.object({
   rows: z.array(timelineRowSchema),
   contextBoundarySeq: z.number().int().nonnegative().nullable(),
@@ -1852,6 +1861,9 @@ export const threadTimelineResponseSchema = z.object({
   sessionOptions: z.array(threadTimelineSessionOptionSchema).nullable(),
   modelFallback: threadTimelineModelFallbackSchema.nullable(),
   contextWindowUsage: threadContextWindowUsageSchema.optional(),
+  imageDimensions: z
+    .record(z.string(), timelineImageDimensionSchema)
+    .optional(),
   timelinePage: timelinePageMetadataSchema,
   maxSeq: z.number().int().nonnegative(),
   revision: z.string().min(1).max(128).optional(),

@@ -39,9 +39,12 @@ import { listActiveThreadsForHost } from "../services/server-move/stop-work.js";
 import {
   withProviderCliStartupFailures,
   hasProviderCliStartupFailure,
+  setProviderCliStartupFailure,
   startupFailureMessage,
   reconcileProviderCliStartupFailures,
 } from "../services/system/provider-cli-startup-state.js";
+import { reserveHostUpdateDrain } from "../services/system/server-update-drain.js";
+import { requestQueuedMessageDispatch } from "../services/threads/queued-message-dispatch.js";
 import type { PluginService } from "../services/plugins/plugin-service.js";
 import { COMMAND_TIMEOUT_MS } from "../constants.js";
 import { withMachineAccess } from "../services/hosts/machine-access.js";
@@ -1169,43 +1172,65 @@ export function registerHostRoutes(
       );
     }
 
+    let releaseDrain: () => void;
+
+    try {
+      releaseDrain = reserveHostUpdateDrain(deps.db, hostId);
+    } catch {
+      throw new ApiError(
+        409,
+        "provider_cli_update_in_progress",
+        "Another CLI update is in progress on this machine. Wait for it to finish, then retry.",
+      );
+    }
+
     const retryDeadline = Date.now() + 15_000;
 
     let result: HostDaemonOnlineRpcResult<"provider.installation.run">;
 
-    while (true) {
-      try {
-        result = await serializeProviderInstallation(deps, hostId, () =>
-          callHostOnlineRpcForWork(deps, {
-            hostId,
-            timeoutMs: PROVIDER_CLI_INSTALL_TIMEOUT_MS,
-            command: {
-              type: "provider.installation.run",
-              providerId: payload.provider,
-              action: payload.actionKind,
-              bridgeLaunch,
-            },
-          }),
-        );
+    try {
+      while (true) {
+        try {
+          result = await serializeProviderInstallation(deps, hostId, () =>
+            callHostOnlineRpcForWork(deps, {
+              hostId,
+              timeoutMs: PROVIDER_CLI_INSTALL_TIMEOUT_MS,
+              command: {
+                type: "provider.installation.run",
+                providerId: payload.provider,
+                action: payload.actionKind,
+                bridgeLaunch,
+              },
+            }),
+          );
 
-        break;
-      } catch (error) {
-        if (
-          !(error instanceof ApiError) ||
-          error.body.code !== "runtime_update_busy" ||
-          listActiveThreadsForHost(deps, hostId).length > 0 ||
-          Date.now() >= retryDeadline
-        ) {
-          throw error;
+          break;
+        } catch (error) {
+          if (
+            !(error instanceof ApiError) ||
+            error.body.code !== "runtime_update_busy" ||
+            listActiveThreadsForHost(deps, hostId).length > 0 ||
+            Date.now() >= retryDeadline
+          ) {
+            throw error;
+          }
+
+          await new Promise((resolve) => setTimeout(resolve, 500));
         }
-
-        await new Promise((resolve) => setTimeout(resolve, 500));
       }
+    } finally {
+      releaseDrain();
+      requestQueuedMessageDispatch(deps, {
+        kind: "idle-recovery",
+        now: Date.now(),
+      });
     }
 
     if (
       result.events.some((event) => event.type === "completed" && event.success)
     ) {
+      setProviderCliStartupFailure(deps.db, hostId, payload.provider, null);
+      setProviderCliStartupFailure(deps.db, hostId, "*", null);
       deps.providerRegistry.forgetInstalledKey({
         hostId,
         providerId: payload.provider,

@@ -68,8 +68,6 @@ function chatCard(
   const { view, diff } = source;
 
   if (view === null) {
-    if (source.loading) return hidden;
-
     if (source.error !== null) return { kind: "failed", error: source.error };
 
     if (work === null) return hidden;

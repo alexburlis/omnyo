@@ -369,7 +369,7 @@ describe("QueuedMessagesList", () => {
     toggle.focus();
     fireEvent.click(toggle);
     expect(queueMode(container)).toBe("drawer");
-    expect(surface?.style.height).toBe("81px");
+    expect(surface?.style.height).toBe("122px");
     expect(
       toggle.querySelector('[data-icon="ChevronDown"]')?.getAttribute("class"),
     ).toContain("rotate-180");
@@ -445,7 +445,7 @@ describe("QueuedMessagesList", () => {
     expect(queueMode(container)).toBe("collapsed");
     fireEvent.click(toggleQueueButton());
     expect(queueMode(container)).toBe("drawer");
-    expect(surface?.style.height).toBe("163px");
+    expect(surface?.style.height).toBe("204px");
     fireEvent.click(toggleQueueButton());
     expect(queueMode(container)).toBe("collapsed");
     expect(surface?.style.height).toBe("61px");
@@ -823,6 +823,90 @@ describe("QueuedMessagesList", () => {
     expect(actions?.classList.contains("md:flex")).toBe(true);
   });
 
+  it("keeps row actions pinned to the right edge and the header in flow across queue sizes", () => {
+    const assertFixedRowActions = (container: HTMLElement) => {
+      const rows = container.querySelectorAll<HTMLElement>(
+        "[data-queued-message-row]",
+      );
+
+      expect(rows.length).toBeGreaterThan(0);
+
+      for (const row of rows) {
+        expect(row.classList.contains("px-2.5")).toBe(true);
+        expect(row.classList.contains("pr-16")).toBe(false);
+      }
+
+      const actionGroups = container.querySelectorAll<HTMLElement>(
+        "[data-queued-message-actions]",
+      );
+
+      expect(actionGroups.length).toBe(rows.length);
+
+      for (const group of actionGroups) {
+        expect(group.classList.contains("right-2.5")).toBe(true);
+        expect(group.classList.contains("right-16")).toBe(false);
+      }
+
+      const moreButtons = container.querySelectorAll<HTMLButtonElement>(
+        'button[aria-label$="actions"]',
+      );
+
+      expect(moreButtons.length).toBe(rows.length);
+
+      for (const button of moreButtons) {
+        expect(button.classList.contains("right-2.5")).toBe(true);
+        expect(button.classList.contains("right-16")).toBe(false);
+      }
+    };
+
+    const one = makeQueuedMessage("q_one", "First queued message");
+    const two = makeQueuedMessage("q_two", "Second queued message");
+    const three = makeQueuedMessage("q_three", "Third queued message");
+
+    const { container, rerender } = render(
+      <QueuedMessagesList queuedMessages={[one]} />,
+    );
+
+    assertFixedRowActions(container);
+
+    rerender(
+      <QueuedMessagesList queuedMessages={[one, two, three]} defaultExpanded />,
+    );
+    expandQueue();
+
+    const header = container.querySelector<HTMLElement>(
+      "[data-queued-messages-mode]",
+    );
+
+    const scrollFrame = container.querySelector<HTMLElement>(
+      "[data-queued-messages-scroll-frame]",
+    );
+
+    expect(header?.classList.contains("relative")).toBe(true);
+    expect(header?.classList.contains("absolute")).toBe(false);
+    expect(
+      (header?.compareDocumentPosition(scrollFrame as Node) ?? 0) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    assertFixedRowActions(container);
+
+    rerender(<QueuedMessagesList queuedMessages={[one]} />);
+    assertFixedRowActions(container);
+
+    rerender(
+      <QueuedMessagesList
+        queuedMessages={[one, two]}
+        inlineEditor={{
+          queuedMessageId: "q_one",
+          queuedMessageIndex: 0,
+          content: <div>Inline editor</div>,
+          onDismiss: noop,
+        }}
+      />,
+    );
+    assertFixedRowActions(container);
+  });
+
   it("expands one row's actions inline and resets them outside the queue", () => {
     const { getByRole, getByText, queryByRole } = renderQueuedMessages([
       makeQueuedMessage("q_one", "First queued message"),
@@ -1033,7 +1117,7 @@ describe("QueuedMessagesList", () => {
           .querySelector("[data-queued-messages-mode]")
           ?.getAttribute("data-queued-messages-mode"),
       ).toBe("drawer");
-      expect(surface?.style.height).toBe("147px");
+      expect(surface?.style.height).toBe("188px");
     });
   });
 
@@ -1122,7 +1206,7 @@ describe("QueuedMessagesList", () => {
     rerender(renderSurface(false));
 
     await waitFor(() => {
-      expect(surface?.style.height).toBe("81px");
+      expect(surface?.style.height).toBe("122px");
       expect(queueMode(container)).toBe("drawer");
     });
   });

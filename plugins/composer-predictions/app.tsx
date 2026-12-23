@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -398,7 +399,7 @@ function ThreadPrediction({
     status,
   ]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     try {
       composer.experimental_setSuggestion(suggestion);
     } catch {

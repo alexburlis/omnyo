@@ -112,6 +112,15 @@ function providerStatusCache(deps: WorkSessionDeps) {
   return cache;
 }
 
+export function invalidateProviderInstallationStatusCache(
+  deps: WorkSessionDeps,
+  hostId: string,
+): void {
+  providerStatusCache(deps).invalidateWhere((key) =>
+    key.startsWith(`${hostId} `),
+  );
+}
+
 export async function getProviderInstallations(
   deps: WorkSessionDeps,
   args: { hostId: string; strict?: boolean },

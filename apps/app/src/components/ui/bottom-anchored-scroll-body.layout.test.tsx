@@ -93,3 +93,72 @@ describe("BottomAnchoredScrollBody grid", () => {
     }
   });
 });
+
+describe("BottomAnchoredScrollBody footer resize follow", () => {
+  it("delegates sticky footer growth to animated follow without a synchronous scrollTop jump", () => {
+    const resizeCallbacks: ResizeObserverCallback[] = [];
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(cb: ResizeObserverCallback) {
+          resizeCallbacks.push(cb);
+        }
+        observe = vi.fn();
+        disconnect = vi.fn();
+      },
+    );
+
+    const view = render(
+      <BottomAnchoredScrollBody
+        footer={<div>Footer</div>}
+        maxWidthClassName="max-w-none"
+        animateFollowLatest
+      >
+        <div data-timeline-row-id="row-a">row-a</div>
+      </BottomAnchoredScrollBody>,
+    );
+
+    const viewport = view.container.querySelector<HTMLElement>(
+      "[data-page-scroll-viewport]",
+    )!;
+
+    const footer = view.container.querySelector<HTMLElement>(
+      "[data-scroll-footer]",
+    )!;
+
+    let scrollHeight = 1000;
+    let footerHeight = 90;
+    Object.defineProperty(viewport, "clientHeight", {
+      configurable: true,
+      get: () => 500,
+    });
+    Object.defineProperty(viewport, "scrollHeight", {
+      configurable: true,
+      get: () => scrollHeight,
+    });
+    Object.defineProperty(footer, "offsetHeight", {
+      configurable: true,
+      get: () => footerHeight,
+    });
+
+    const fireResize = () => {
+      for (const callback of resizeCallbacks) {
+        callback(
+          [{ target: footer } as unknown as ResizeObserverEntry],
+          {} as ResizeObserver,
+        );
+      }
+    };
+
+    fireResize();
+    viewport.scrollTop = 500;
+    vi.mocked(requestAnimationFrame).mockClear();
+
+    footerHeight = 140;
+    scrollHeight = 1050;
+    fireResize();
+
+    expect(viewport.scrollTop).toBe(500);
+    expect(requestAnimationFrame).toHaveBeenCalled();
+  });
+});

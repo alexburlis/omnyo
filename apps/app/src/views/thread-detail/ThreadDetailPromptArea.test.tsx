@@ -1639,7 +1639,9 @@ describe("ThreadDetailPromptArea", () => {
     renderPromptArea({ queuedMessageCount: 3 });
 
     screen.getByRole("status", { name: "Loading queued messages" });
-    expect(screen.getByLabelText("Queued messages").textContent).toBe("3");
+    expect(screen.getByLabelText("Queued messages").textContent).toBe(
+      "3queued messages",
+    );
   });
 
   it("keeps sent-message edit submission out of the normal send path", async () => {

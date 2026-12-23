@@ -580,4 +580,54 @@ describe("Glance conversation bootstrap adoption", () => {
     renderSlot({ component: CurrentCard }, { threadId: "thread-1" }, options);
     expect(screen.getByLabelText("Failure").textContent).toBe("None");
   });
+
+  it("ignores a diff rejection when card.read returns null", async () => {
+    const changes = deferred<CardDiff>();
+
+    const rpc = cardRpc({
+      "card.read": () => ({ view: null }),
+      "card.diff": () => changes.promise,
+    });
+
+    renderSlot(
+      { component: CurrentCard },
+      { threadId: "null-card-diff-fail" },
+      { pluginId: "null-card-diff-fail", rpc, threadBootstrapData: {} },
+    );
+
+    await waitFor(() => expect(screen.getByLabelText("Current").textContent).toBe("true"));
+    await act(async () => changes.reject(new Error("History unavailable")));
+    expect(screen.getByLabelText("Failure").textContent).toBe("None");
+    expect(screen.getByLabelText("Card").textContent).toBe("None");
+  });
+
+  it("skips card.diff when a current bootstrap reports null view", async () => {
+    const diffs = vi.fn(() => diff(1));
+
+    const rpc = cardRpc({
+      "card.read": () => ({ view: null }),
+      "card.diff": diffs,
+    });
+
+    renderSlot(
+      { component: CurrentCard },
+      { threadId: "thread-1" },
+      {
+        pluginId: "bootstrap-null-no-diff",
+        rpc,
+        threadBootstrapData: {
+          "thread-1:card.read": {
+            status: "ready",
+            current: true,
+            updatedAt: 5,
+            result: { view: null },
+          },
+        },
+      },
+    );
+
+    await act(async () => {});
+    expect(diffs).not.toHaveBeenCalled();
+    expect(screen.getByLabelText("Failure").textContent).toBe("None");
+  });
 });

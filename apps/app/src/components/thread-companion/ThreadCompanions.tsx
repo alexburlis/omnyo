@@ -42,6 +42,7 @@ function companionKey(slot: ExperimentalThreadCompanionSlot): string {
 
 interface ThreadCompanionPaneSlots {
   needsPaneWidth: boolean;
+  reservedInlineHeight: number;
   setToolbarSlot: (element: HTMLElement | null) => void;
   setAsideSlot: (element: HTMLElement | null) => void;
   setInlineSlot: (element: HTMLElement | null) => void;
@@ -54,12 +55,14 @@ const ThreadCompanionPaneSlotsContext =
 export function ThreadCompanionHost({
   children,
   secondaryPanelOpen = false,
+  reservedInlineHeight = 0,
   focused,
   projectId,
   threadId,
 }: {
   children: ReactNode;
   secondaryPanelOpen?: boolean;
+  reservedInlineHeight?: number;
   focused: boolean;
   projectId: string;
   threadId: string;
@@ -81,6 +84,7 @@ export function ThreadCompanionHost({
   const paneSlots = useMemo<ThreadCompanionPaneSlots>(
     () => ({
       needsPaneWidth,
+      reservedInlineHeight,
       setAsideSlot,
       setInlineSlot,
       setToolbarSlot: setCompanionToolbar,
@@ -89,7 +93,7 @@ export function ThreadCompanionHost({
           asideFitsBesideChat(width, previous, chatWidth),
         ),
     }),
-    [chatWidth, needsPaneWidth],
+    [chatWidth, needsPaneWidth, reservedInlineHeight],
   );
 
   const targets = useMemo<PlacementTargets>(
@@ -215,8 +219,6 @@ export function ThreadPaneTopOverlay({
 }) {
   const paneSlots = useContext(ThreadCompanionPaneSlotsContext);
   const stripRef = useRef<HTMLDivElement>(null);
-  const hasMeasuredRef = useRef(false);
-  const lastWidthRef = useRef(0);
 
   useLayoutEffect(() => {
     const strip = stripRef.current;
@@ -226,16 +228,10 @@ export function ThreadPaneTopOverlay({
 
     const reportWidth = (width: number) => {
       if (width <= 0) return;
-      lastWidthRef.current = width;
       paneSlots.reportPaneWidth(width);
     };
 
-    if (!hasMeasuredRef.current) {
-      hasMeasuredRef.current = true;
-      reportWidth(strip.getBoundingClientRect().width);
-    } else if (lastWidthRef.current > 0) {
-      paneSlots.reportPaneWidth(lastWidthRef.current);
-    }
+    reportWidth(strip.getBoundingClientRect().width);
 
     const observer = new ResizeObserver((entries) => {
       const entry = entries[0];
@@ -283,11 +279,18 @@ export function ThreadCompanionInlineSlot() {
 
   if (paneSlots === null) return null;
 
+  const reservedHeight = paneSlots.reservedInlineHeight;
+  const isReserved = reservedHeight > 0;
+
   return (
     <div
       ref={paneSlots.setInlineSlot}
       data-thread-companion-inline=""
-      className="grid min-w-0 gap-2 empty:hidden"
+      data-thread-companion-inline-reserved={isReserved ? "true" : undefined}
+      style={isReserved ? { minHeight: `${reservedHeight}px` } : undefined}
+      className={
+        isReserved ? "grid min-w-0 gap-2" : "grid min-w-0 gap-2 empty:hidden"
+      }
     />
   );
 }

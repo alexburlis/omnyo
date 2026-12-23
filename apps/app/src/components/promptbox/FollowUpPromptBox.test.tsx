@@ -23,6 +23,7 @@ import {
   FollowUpPromptBox,
   type FollowUpSubmitMode,
 } from "@/components/promptbox/FollowUpPromptBox";
+import { ComposerPanel, ComposerPanelsProvider } from "./ComposerPanels";
 import { ComposerThreadDetailsContext } from "./ComposerThreadDetailsContext";
 import { makePluginRegistrationSet } from "@/test/fixtures/plugins";
 import { createQueryClientTestHarness } from "@/test/queryClientTestHarness";
@@ -525,6 +526,35 @@ describe("FollowUpPromptBox", () => {
     }
   });
 
+  it("keeps collapsed and expanded panels inside the editor frame", () => {
+    const props = createFollowUpPromptBoxProps({ kind: "ready" });
+    render(
+      <Provider>
+        <ComposerPanelsProvider>
+          <ComposerPanel title="Glance" icon={null}>
+            Progress
+          </ComposerPanel>
+          <FollowUpPromptBox {...props} composerLip={<span>Needs you</span>} />
+        </ComposerPanelsProvider>
+      </Provider>,
+    );
+    const editor = screen.getByLabelText("Follow-up prompt");
+    const frame = editor.closest("[data-follow-up-composer-anchor]");
+    const toggle = screen.getByRole("button", { name: "Glance" });
+
+    const band = screen
+      .getByText("Needs you")
+      .closest("[data-composer-banner-band-content]");
+
+    expect(frame?.contains(toggle)).toBe(true);
+    expect(band?.contains(toggle)).toBe(true);
+    fireEvent.click(toggle);
+    expect(band?.contains(screen.getByText("Progress"))).toBe(true);
+    fireEvent.keyDown(toggle, { key: "Escape" });
+    expect(screen.queryByText("Progress")).toBeNull();
+    expect(screen.getByLabelText("Follow-up prompt")).toBe(editor);
+  });
+
   it("keeps the Minimalist editor expanded when a suggestion appears and is dismissed", () => {
     const props = createFollowUpPromptBoxProps({ kind: "ready" });
 
@@ -872,6 +902,8 @@ describe("FollowUpPromptBox", () => {
       name: "Show chat status, 2 queued messages",
     });
 
+    expect(toggle.querySelector('[data-icon="ListView"]')).not.toBeNull();
+    expect(toggle.querySelector('[data-icon="Zap"]')).toBeNull();
     expect(
       toggle.querySelector("[data-composer-status-tray-queued-count]")
         ?.textContent,
@@ -1447,6 +1479,57 @@ describe("FollowUpPromptBox", () => {
     expect(
       container.querySelector<HTMLElement>("[data-follow-up-composer]")?.hidden,
     ).toBe(false);
+  });
+
+  it("hides the floating machine icon and inline companion tray content during a mobile action row", () => {
+    mocks.isCompactViewport = true;
+    const props = createFollowUpPromptBoxProps({ kind: "ready" });
+
+    const { container, rerender } = render(
+      <FollowUpPromptBox
+        {...props}
+        machineId="host_test"
+        mobileActionRow={<button>Ready to archive</button>}
+        inlineCompanion={<button data-testid="glance-inline-bar">Done</button>}
+      />,
+    );
+
+    expect(
+      container
+        .querySelector("[data-promptbox-shell]")
+        ?.getAttribute("data-has-dock-surface"),
+    ).toBe("true");
+    expect(
+      container
+        .querySelector("[data-promptbox-shell]")
+        ?.getAttribute("data-has-prompt"),
+    ).toBe("false");
+    expect(
+      container
+        .querySelector("[data-follow-up-composer-anchor]")
+        ?.hasAttribute("data-composer-mobile-action"),
+    ).toBe(true);
+    expect(
+      screen.queryByRole("button", { name: /Execution machine/ }),
+    ).toBeNull();
+    expect(screen.queryByTestId("glance-inline-bar")).toBeNull();
+    expect(
+      container.querySelector("[data-composer-status-tray-toggle]"),
+    ).toBeNull();
+
+    rerender(
+      <FollowUpPromptBox
+        {...props}
+        machineId="host_test"
+        inlineCompanion={<button data-testid="glance-inline-bar">Done</button>}
+      />,
+    );
+
+    const bar = screen.getByTestId("glance-inline-bar");
+    expect(bar.closest("[data-composer-status-line]")).toBeTruthy();
+    expect(
+      screen.getByRole("button", { name: /Execution machine/ }),
+    ).toBeTruthy();
   });
 
   it.each([false, true])(

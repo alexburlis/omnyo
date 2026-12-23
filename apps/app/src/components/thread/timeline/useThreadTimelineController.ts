@@ -112,6 +112,7 @@ export interface UseThreadTimelineControllerResult {
   timelineError: Error | null;
   timelineLoading: boolean;
   isReadOnlyDisplay: boolean;
+  imageDimensions?: ThreadTimelineResponse["imageDimensions"];
   timelineRows: TimelineRow[];
   threadNotFound: boolean;
 }
@@ -1253,6 +1254,7 @@ export function useThreadTimelineController({
     timelineError,
     timelineLoading,
     isReadOnlyDisplay: hasDisplaySnapshot,
+    imageDimensions: latestTimeline?.imageDimensions,
     timelineRows: displayedTimelineRows,
     threadNotFound: confirmedNotFound,
   };

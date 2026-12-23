@@ -61,6 +61,10 @@ import {
   buildFastLightboxImageUrl,
 } from "@/lib/file-content-urls";
 import { prefetchImageUrl } from "@/lib/image-prefetch";
+import {
+  recallMarkdownImageBox,
+  rememberMarkdownImageBox,
+} from "./markdown-image-box-memory.js";
 import { normalizeMathFences } from "./markdown-math-fences.js";
 import { repairMessageDirectiveLines } from "./markdown-message-directive-repair.js";
 import {
@@ -1423,10 +1427,64 @@ function MarkdownRenderedImage({
 
   const fastPreview = buildFastInlineImageSources(imageUrl, "markdown");
 
+  useLayoutEffect(() => {
+    if (!imageUrl) return;
+    const img = imgRef.current;
+
+    if (img && img.complete && img.naturalWidth > 0 && img.naturalHeight > 0) {
+      rememberMarkdownImageBox(imageUrl, img.naturalWidth, img.naturalHeight);
+    }
+  }, [imageUrl]);
+
   if (!imageUrl) return null;
 
   const { srcSet, sizes, loading, fetchPriority, ...restAttributes } =
     imageAttributes;
+
+  const rememberedBox = recallMarkdownImageBox(imageUrl);
+
+  const explicitWidth =
+    restAttributes.width !== undefined
+      ? restAttributes.width
+      : rememberedBox?.width;
+
+  const explicitHeight =
+    restAttributes.height !== undefined
+      ? restAttributes.height
+      : rememberedBox?.height;
+
+  const reservedAspectRatio =
+    restAttributes.style?.aspectRatio ??
+    (rememberedBox !== null
+      ? `${rememberedBox.width} / ${rememberedBox.height}`
+      : undefined);
+
+  const numericWidth =
+    typeof explicitWidth === "number"
+      ? explicitWidth
+      : Number(explicitWidth) || 0;
+
+  const numericHeight =
+    typeof explicitHeight === "number"
+      ? explicitHeight
+      : Number(explicitHeight) || 0;
+
+  const hasIntrinsicSize = numericWidth > 0 && numericHeight > 0;
+
+  const maxHeightExpr = inImageGroup ? "min(28rem, 50vh)" : "max(384px, 50vh)";
+
+  const reservedImageStyle =
+    reservedAspectRatio === undefined
+      ? restAttributes.style
+      : {
+          ...restAttributes.style,
+          aspectRatio: reservedAspectRatio,
+          ...(hasIntrinsicSize && restAttributes.style?.width === undefined
+            ? {
+                width: `min(100%, ${numericWidth}px, calc(${maxHeightExpr} * ${numericWidth} / ${numericHeight}))`,
+              }
+            : null),
+        };
 
   const eagerPreview =
     fastPreview !== null && (loading ?? imagePriority) === "eager";
@@ -1499,6 +1557,9 @@ function MarkdownRenderedImage({
         <img
           ref={imgRef}
           {...restAttributes}
+          width={explicitWidth}
+          height={explicitHeight}
+          style={reservedImageStyle}
           src={fastPreview?.src ?? imageUrl}
           srcSet={fastPreview?.srcSet ?? srcSet}
           sizes={fastPreview?.sizes ?? sizes}
@@ -1509,6 +1570,19 @@ function MarkdownRenderedImage({
               ? "max-h-[min(28rem,50vh)]"
               : "my-2 max-h-[max(384px,50vh)]",
           )}
+          onLoad={(event) => {
+            const img = event.currentTarget;
+
+            if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+              rememberMarkdownImageBox(
+                imageUrl,
+                img.naturalWidth,
+                img.naturalHeight,
+              );
+            }
+
+            restAttributes.onLoad?.(event);
+          }}
           loading={loading ?? imagePriority}
           decoding={eagerPreview ? "sync" : "async"}
           fetchPriority={

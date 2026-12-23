@@ -3,6 +3,7 @@ import {
   useContext,
   useId,
   useEffect,
+  useLayoutEffect,
   type Dispatch,
   type SetStateAction,
   type KeyboardEvent,
@@ -17,7 +18,6 @@ import { atomWithStorage } from "jotai/utils";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { createJsonLocalStorage } from "@/lib/browser-storage";
 import { ComposerControl, useComposerToolbar } from "./ComposerToolbar";
-import { GlassButton } from "@/components/sidebar/glassy/glass-button";
 
 const preference = atomWithStorage<string | null>(
   "omnyo.composer.openPanel",
@@ -33,15 +33,56 @@ const PanelContext = createContext<{
   temporaryId: string | null;
   setTemporaryId: Dispatch<SetStateAction<string | null>>;
   target: HTMLDivElement | null;
-  setTarget: (target: HTMLDivElement | null) => void;
 } | null>(null);
 
-export function ComposerPanelsProvider({ children }: { children: ReactNode }) {
-  const [target, setTarget] = useState<HTMLDivElement | null>(null);
+function createComposerPanelsHost(reservedHeight = 0): HTMLDivElement | null {
+  if (typeof document === "undefined") return null;
+  const host = document.createElement("div");
+  host.dataset.composerPanels = "";
+
+  if (reservedHeight > 0) {
+    host.dataset.composerPanelsReserved = "true";
+    host.style.minHeight = `${reservedHeight}px`;
+  }
+
+  return host;
+}
+
+export function ComposerPanelsProvider({
+  children,
+  enabled = true,
+  reservedHeight = 0,
+}: {
+  children: ReactNode;
+  enabled?: boolean;
+  reservedHeight?: number;
+}) {
+  const [host, setHost] = useState<HTMLDivElement | null>(() =>
+    enabled ? createComposerPanelsHost(reservedHeight) : null,
+  );
+
+  if (enabled && host === null && typeof document !== "undefined") {
+    setHost(createComposerPanelsHost(reservedHeight));
+  }
+
+  const target = enabled ? host : null;
+
+  useLayoutEffect(() => {
+    if (!target) return;
+
+    if (reservedHeight > 0) {
+      target.dataset.composerPanelsReserved = "true";
+      target.style.minHeight = `${reservedHeight}px`;
+    } else {
+      delete target.dataset.composerPanelsReserved;
+      target.style.minHeight = "";
+    }
+  }, [target, reservedHeight]);
+
   const [temporaryId, setTemporaryId] = useState<string | null>(null);
 
   const value = useMemo(
-    () => ({ target, setTarget, temporaryId, setTemporaryId }),
+    () => ({ target, temporaryId, setTemporaryId }),
     [target, temporaryId],
   );
 
@@ -52,8 +93,25 @@ export function ComposerPanelsProvider({ children }: { children: ReactNode }) {
 
 export function ComposerPanelSlot() {
   const scope = useContext(PanelContext);
+  const anchorRef = useRef<HTMLTemplateElement>(null);
+  const target = scope?.target ?? null;
 
-  return scope ? <div data-composer-panels="" ref={scope.setTarget} /> : null;
+  useLayoutEffect(() => {
+    const anchor = anchorRef.current;
+
+    if (!anchor || !target) return;
+    anchor.after(target);
+
+    return () => {
+      if (target.previousSibling === anchor) {
+        target.remove();
+      }
+    };
+  }, [target]);
+
+  return target ? (
+    <template data-composer-panels-anchor="" ref={anchorRef} />
+  ) : null;
 }
 
 export function useComposerPanel() {
@@ -137,7 +195,8 @@ export function ComposerPanel({
   ) : null;
 
   const disclosure = (
-    <GlassButton
+    <button
+      type="button"
       ref={button}
       aria-label={label ?? title}
       aria-expanded={open}
@@ -154,22 +213,16 @@ export function ComposerPanel({
         className="ml-auto size-3.5 shrink-0 text-muted-foreground"
         aria-hidden
       />
-    </GlassButton>
+    </button>
   );
 
-  const content = temporary ? (
-    open ? (
-      <div data-panel-temporary="">
+  const content =
+    temporary && !open ? null : (
+      <>
         {region}
         {disclosure}
-      </div>
-    ) : null
-  ) : (
-    <>
-      {region}
-      {disclosure}
-    </>
-  );
+      </>
+    );
 
   return (
     <>
