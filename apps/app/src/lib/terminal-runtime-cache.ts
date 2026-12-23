@@ -1,4 +1,4 @@
-export const MAX_PARKED_TERMINAL_RUNTIMES = 8;
+export const MAX_PARKED_TERMINAL_RUNTIMES = 2;
 
 export interface ParkedTerminalRuntime {
   dispose(): void;

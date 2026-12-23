@@ -26,24 +26,24 @@ describe("computeDiffWorkerPoolSize", () => {
         coarsePointer: false,
         deviceMemory: 8,
       }),
-    ).toBe(4);
+    ).toBe(2);
   });
 
-  it("caps a desktop at four workers and leaves one core free below that", () => {
+  it("caps a desktop at two workers and leaves one core free below that", () => {
     expect(
       computeDiffWorkerPoolSize({
         hardwareConcurrency: 16,
         coarsePointer: false,
         deviceMemory: undefined,
       }),
-    ).toBe(4);
+    ).toBe(2);
     expect(
       computeDiffWorkerPoolSize({
         hardwareConcurrency: 4,
         coarsePointer: false,
         deviceMemory: undefined,
       }),
-    ).toBe(3);
+    ).toBe(2);
   });
 
   it("uses one worker on dual-core or unknown hardware", () => {

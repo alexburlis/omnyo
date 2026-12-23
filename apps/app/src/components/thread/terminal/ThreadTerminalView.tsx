@@ -869,6 +869,7 @@ interface TerminalRuntimeParts {
   terminal: XTermTerminal;
   themeKey: string;
   transport: TerminalWebSocketTransport;
+  webglAddonModule: TerminalWebglAddonModule | null;
 }
 
 class TerminalRuntime implements ParkedTerminalRuntime {
@@ -880,6 +881,9 @@ class TerminalRuntime implements ParkedTerminalRuntime {
   };
   parked = false;
   scheduleFit: TerminalFitScheduler | null = null;
+  webglAddon: WebglRendererAddon | null = null;
+  webglContextLossDisposable: IDisposable | null = null;
+  readonly webglAddonModule: TerminalWebglAddonModule | null;
   live: RefObject<TerminalRuntimeLive>;
   readonly dispose: () => void;
   readonly element: HTMLDivElement;
@@ -896,6 +900,76 @@ class TerminalRuntime implements ParkedTerminalRuntime {
     this.terminal = parts.terminal;
     this.themeKey = parts.themeKey;
     this.transport = parts.transport;
+    this.webglAddonModule = parts.webglAddonModule;
+  }
+}
+
+function attachTerminalWebgl(runtime: TerminalRuntime): void {
+  if (
+    runtime.parked ||
+    runtime.webglAddonModule === null ||
+    runtime.webglAddon !== null
+  ) {
+    return;
+  }
+
+  let addon: WebglRendererAddon | null = null;
+  let contextLossDisposable: IDisposable | null = null;
+
+  try {
+    addon = new runtime.webglAddonModule.WebglAddon();
+    contextLossDisposable = addon.onContextLoss(() => {
+      if (runtime.webglContextLossDisposable === contextLossDisposable) {
+        runtime.webglContextLossDisposable = null;
+      }
+
+      if (runtime.webglAddon === addon) {
+        runtime.webglAddon = null;
+      }
+
+      contextLossDisposable?.dispose();
+      addon?.dispose();
+    });
+    runtime.terminal.loadAddon(addon);
+    runtime.webglAddon = addon;
+    runtime.webglContextLossDisposable = contextLossDisposable;
+  } catch {
+    contextLossDisposable?.dispose();
+    addon?.dispose();
+  }
+}
+
+function disposeTerminalWebgl(runtime: TerminalRuntime): void {
+  const addon = runtime.webglAddon;
+  const contextLossDisposable = runtime.webglContextLossDisposable;
+  runtime.webglAddon = null;
+  runtime.webglContextLossDisposable = null;
+
+  if (addon === null && contextLossDisposable === null) {
+    return;
+  }
+
+  let webglContext: WebGLRenderingContext | WebGL2RenderingContext | null =
+    null;
+
+  for (const canvas of runtime.element.querySelectorAll("canvas")) {
+    try {
+      const ctx = canvas.getContext("webgl2") ?? canvas.getContext("webgl");
+
+      if (ctx !== null) {
+        webglContext = ctx;
+        break;
+      }
+    } catch {}
+  }
+
+  contextLossDisposable?.dispose();
+  addon?.dispose();
+
+  if (webglContext !== null) {
+    try {
+      webglContext.getExtension("WEBGL_lose_context")?.loseContext();
+    } catch {}
   }
 }
 
@@ -980,6 +1054,7 @@ function mountThreadTerminal({
     runtime.live = liveRef;
     runtime.parked = false;
     container.appendChild(runtime.element);
+    attachTerminalWebgl(runtime);
     terminalRef.current = runtime.terminal;
     runtimeRef.current = runtime;
     live.setConnectionNotice(runtime.connectionNotice);
@@ -1111,7 +1186,7 @@ function mountThreadTerminal({
       fontFamily: readTerminalFontFamily(),
       fontSize: 12,
       linkHandler: osc8LinkHandler,
-      scrollback: 10_000,
+      scrollback: 2_500,
       theme: buildTerminalTheme(),
     });
 
@@ -1143,13 +1218,6 @@ function mountThreadTerminal({
         },
       ),
     );
-
-    if (webglAddonModule !== null) {
-      loadTerminalWebglRenderer(
-        terminal,
-        () => new webglAddonModule.WebglAddon(),
-      );
-    }
 
     containerElement.appendChild(element);
     terminal.open(element);
@@ -1289,6 +1357,7 @@ function mountThreadTerminal({
           selectionAnimationFrame = null;
         }
 
+        disposeTerminalWebgl(runtime);
         replay.renderSubscription?.dispose();
         lateImeInputDisposable.dispose();
         transport.dispose();
@@ -1301,6 +1370,7 @@ function mountThreadTerminal({
       terminal,
       themeKey,
       transport,
+      webglAddonModule,
     });
 
     writeTerminalSessionStatusNotice({
@@ -1427,8 +1497,9 @@ function mountThreadTerminal({
     runtime.scheduleFit = null;
 
     if (keepRuntime(runtime)) {
-      runtime.element.remove();
       runtime.parked = true;
+      disposeTerminalWebgl(runtime);
+      runtime.element.remove();
       runtime.transport.suspend();
       parkTerminalRuntime(sessionId, runtime);
 

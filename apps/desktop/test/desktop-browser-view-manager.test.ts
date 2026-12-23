@@ -3556,4 +3556,90 @@ describe("DesktopBrowserViewManager", () => {
     );
     expect(openImportLink).toHaveBeenCalledTimes(2);
   });
+
+  it("suspends hidden eligible views past the LRU limit and restores them on existingOnly attach preserving generation", () => {
+    const hostWindow = new FakeHostWindow({
+      webContentsId: 99,
+      contentBounds: { width: 800, height: 600 },
+    });
+
+    const manager = createDesktopBrowserViewManager();
+
+    const agentTab = manager.createTab({
+      hostWindow,
+      tabId: "browser:agent-owned",
+      threadId: "thread-lru",
+      url: "https://example.com/agent",
+      viewport: { width: 800, height: 600 },
+    });
+
+    const agentView = requireFakeView(0);
+    let initialGeneration: string | undefined;
+
+    for (let index = 0; index < 4; index += 1) {
+      manager.attach({
+        hostWindow,
+        request: {
+          threadId: "thread-lru",
+          tabId: `browser:tab-${index}`,
+          url: `https://example.com/page-${index}`,
+          bounds: { x: 0, y: 0, width: 800, height: 600 },
+          visible: false,
+        },
+      });
+
+      if (index === 0) {
+        initialGeneration = manager
+          .listTabs({ hostWebContentsId: 99, threadId: "thread-lru" })
+          .find((tab) => tab.tabId === "browser:tab-0")?.generation;
+      }
+    }
+
+    expect(initialGeneration).toBeDefined();
+    expect(agentView.webContents.isDestroyed()).toBe(false);
+    expect(
+      manager
+        .listTabs({ hostWebContentsId: 99, threadId: "thread-lru" })
+        .find((tab) => tab.tabId === "browser:agent-owned")?.generation,
+    ).toBe(agentTab.generation);
+
+    const firstView = requireFakeView(1);
+    expect(firstView.webContents.isDestroyed()).toBe(true);
+    expect(requireFakeView(2).webContents.isDestroyed()).toBe(false);
+    expect(requireFakeView(3).webContents.isDestroyed()).toBe(false);
+    expect(requireFakeView(4).webContents.isDestroyed()).toBe(false);
+
+    expect(
+      manager
+        .listTabs({ hostWebContentsId: 99, threadId: "thread-lru" })
+        .find((tab) => tab.tabId === "browser:tab-0"),
+    ).toMatchObject({
+      generation: initialGeneration,
+      url: "https://example.com/page-0",
+      presentation: "hidden",
+    });
+
+    manager.attach({
+      hostWindow,
+      request: {
+        threadId: "thread-lru",
+        tabId: "browser:tab-0",
+        url: "https://example.com/ignored-on-existing-only",
+        bounds: { x: 0, y: 0, width: 800, height: 600 },
+        visible: true,
+        existingOnly: true,
+      },
+    });
+
+    const restoredView = requireFakeView(5);
+    expect(restoredView.webContents.getURL()).toBe(
+      "https://example.com/page-0",
+    );
+    expect(
+      manager
+        .listTabs({ hostWebContentsId: 99, threadId: "thread-lru" })
+        .find((tab) => tab.tabId === "browser:tab-0")?.generation,
+    ).toBe(initialGeneration);
+    expect(requireFakeView(2).webContents.isDestroyed()).toBe(false);
+  });
 });
