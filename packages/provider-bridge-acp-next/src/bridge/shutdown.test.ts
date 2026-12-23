@@ -213,7 +213,13 @@ it("destroys open dynamic-tool sockets immediately when manager.close() runs", a
     ],
   });
 
-  const portEnv = servers[0]?.env.find(
+  const firstServer = servers[0];
+
+  if (!firstServer || !("env" in firstServer)) {
+    throw new Error("Expected stdio dynamic-tool MCP server config");
+  }
+
+  const portEnv = firstServer.env.find(
     (entry) => entry.name === "OMNYO_ACP_DYNAMIC_TOOL_PORT",
   );
 
@@ -235,3 +241,113 @@ it("destroys open dynamic-tool sockets immediately when manager.close() runs", a
     socket.destroy();
   }
 });
+
+it("stops spawned agents and exits 0 on SIGTERM without closing stdin", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "omnyo-acp-sigterm-"));
+  const readyFile = join(dir, "ready");
+  const agentFile = join(dir, "agent.mjs");
+
+  writeFileSync(
+    agentFile,
+    `
+import { writeFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+setInterval(() => {}, 1000);
+const input = createInterface({ input: process.stdin });
+input.on("line", (line) => {
+  const message = JSON.parse(line);
+  if (message.method === "initialize") {
+    writeFileSync(process.env.READY_FILE, String(process.pid));
+    process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: message.id, result: { protocolVersion: 1 } }) + "\\n");
+  }
+  if (message.method === "session/new") {
+    process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: message.id, result: { sessionId: "sigterm-session" } }) + "\\n");
+  }
+});
+`,
+  );
+
+  const worker = spawn(
+    process.execPath,
+    [
+      "--conditions=source",
+      "--import",
+      import.meta.resolve("tsx"),
+      workerEntry,
+      bridgeModule,
+      "provider-acp-next",
+      dir,
+    ],
+    { stdio: ["pipe", "pipe", "pipe"] },
+  );
+
+  let stdout = "";
+  let stderr = "";
+  worker.stdout.setEncoding("utf8").on("data", (chunk: string) => {
+    stdout += chunk;
+  });
+  worker.stderr.setEncoding("utf8").on("data", (chunk: string) => {
+    stderr += chunk;
+  });
+
+  const exited = new Promise<void>((resolve, reject) => {
+    worker.once("exit", () => resolve());
+    worker.once("error", reject);
+  });
+
+  try {
+    worker.stdin.write(
+      `${JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "thread/start",
+        params: {
+          threadId: "sigterm-thread",
+          cwd: dir,
+          instructionMode: "append",
+          options: {
+            permissionMode: "full",
+            permissionScope: "full",
+            approvalReviewer: null,
+            permissionEscalation: null,
+            providerOptions: {
+              acpLaunchSpec: {
+                displayName: "SIGTERM fixture",
+                command: process.execPath,
+                args: [agentFile],
+                env: { READY_FILE: readyFile },
+              },
+            },
+          },
+        },
+      })}\n`,
+    );
+
+    await waitFor(() => stdout.includes('"id":1'));
+    expect(stdout, stderr).not.toContain('"error"');
+    await waitFor(() => existsSync(readyFile));
+    const agentPid = Number(readFileSync(readyFile, "utf8").trim());
+    expect(isPidAlive(agentPid)).toBe(true);
+
+    worker.kill("SIGTERM");
+    await waitFor(() => !isPidAlive(agentPid));
+    await Promise.race([
+      exited,
+      delay(10_000).then(() => {
+        throw new Error("Bridge did not exit on SIGTERM");
+      }),
+    ]);
+    expect(worker.exitCode, stderr).toBe(0);
+  } finally {
+    worker.stdin.destroy();
+
+    if (worker.exitCode === null && worker.signalCode === null) {
+      worker.kill("SIGKILL");
+    }
+
+    await exited;
+    worker.stdout.destroy();
+    worker.stderr.destroy();
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 30_000);
