@@ -165,11 +165,11 @@ Counts are from 17 December 2026 and leave out tests and stories. Family [`toolt
 
 **A raw button with only `title`.** Regex: `<button\b(?![^>]*\baria-label=)[^>]*\btitle=`. 40 in 29 files (11 in `apps/app/src`). None of them is icon-only: each has text or an image with `alt`. Most are rows whose `title` shows truncated text, which stay. A `title` that names an action or a reason the text does not show moves to a Tooltip, for example `apps/app/src/components/thread/timeline/TurnGitPill.tsx:163` (a commit row with `title="Copy commit SHA"`) and `apps/app/src/components/thread/ThreadInboxReason.tsx:565` (`Send: "…"`).
 
-**A hand-built hint.** Own timers and a `popover="manual"` bubble.
+**Custom hints.** Use the shared glass for a positioned hint or the shared Tooltip for an anchored control.
 
 | Site | What it does |
 | --- | --- |
-| `standalone-plugins/chat-topics/components/hint.tsx:25` | `useHint`: 350 ms delay, `.ct-tip` bubble (`position: fixed`, 6 px radius, 10 px by 6 px padding, 12 px type, `--primary` fill), `aria-hidden`; used by `row-rail.tsx:85` (`RowChip`, which is `MetaChip` by another name) and `:116` |
+| `standalone-plugins/chat-topics/app.tsx` | `HoverHint` positions a clipped title and summary in a portal. It uses `omnyo-glass-popover`. The smaller `ChipHint` uses `TooltipContent` with a 350 ms delay. |
 | `plugins/theme-preview/specimens.tsx:732` | `useDelayedTooltip`, its own timers (a specimen; check before moving) |
 
 **A nested provider.** `apps/app/src/components/layout/WindowTopRowControls.tsx:128` mounts a second `TooltipProvider` inside the app's, which splits the skip window between the top row and the rest of the app. Remove it. Nothing depends on it: the component renders only under the app's provider, and its test wraps its own.

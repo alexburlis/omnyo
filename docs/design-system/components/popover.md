@@ -158,22 +158,9 @@ Colour: `--popover`, `popover-foreground`, `background`, `border`. Material: `om
 
 ## Hand-written versions to replace
 
-Counts are from 17 December 2026 and leave out tests and stories. Family [`menus-and-popovers`](../migration/menus-and-popovers.md).
+Glance, Task Manager, Storage, the Team Chat composer and Project Actions use the shared popover. The microphone, context window and account usage panels pass layout classes and inherit the same glass.
 
-**A floating panel built by hand.** A `createPortal` or `popover="manual"` element with `role="dialog"`, positioned from `getBoundingClientRect`, an `absolute bottom-full` panel, or a `<details>` disclosure styled as a popover. Regex: `popover="manual"|<details\b[^>]*className="[a-z]+-(?:menu|filters)"|className="[a-z-]*popover\b`. It finds 7 matches in 5 files, three of which belong elsewhere: `standalone-plugins/chat-topics/components/hint.tsx:98` (a hint bubble, see [Tooltip](tooltip.md)) and `standalone-plugins/project-actions/bar-view.tsx:471` and `:484` (an overflow menu, see [Dropdown menu](dropdown-menu.md)). The 8 sites below come from the regex and by hand.
-
-| Site | What it does | Move to |
-| --- | --- | --- |
-| `standalone-plugins/glance/components/companion.tsx:397` | `createPortal` panel with `role="dialog"`, placed from `getBoundingClientRect` | `Popover` |
-| `standalone-plugins/chat-topics/components/task-manager.tsx:265` | `popover="manual"`, `role="dialog"`, placed by hand; opens on hover, focus and right-click | `Popover` |
-| `plugins/storage-retention/src/worktrees/sidebar.tsx:503` | `createPortal` `.wt-side-popover`, `position: fixed` | `Popover` |
-| `plugins/team-chat/app/MessageComposer.tsx:1265` | Emoji picker, `role="dialog"`, `absolute bottom-full` | `Popover` with `side="top"` |
-| `standalone-plugins/skill-discovery/library-page.tsx:202` | `<details className="sd-filters">` filter panel | `Popover` |
-| `standalone-plugins/project-actions/bar-view.tsx:92` | `FailurePopover`, `.pa-error-popover` with `role="alert"` | `Popover` |
-| `standalone-plugins/chat-topics/app.tsx:639` | `HoverHint`: a `createPortal` `role="tooltip"` card (`.ct-hint`, title and summary) shown after `HINT_DELAY` 2000 ms | `HoverCard` |
-| `standalone-plugins/state-machines/src/ui/graph/Canvas.tsx:1913` | `.stm-shortcuts` keyboard help, `role="dialog"` | Candidate: `Popover` |
-
-**The surface restyled by `className`.** `PopoverContent` with `shadow-*`, `bg-*`, `border-*` or `rounded-*`. Regex: `<PopoverContent\b[^>]*className="[^"]*\b(?:shadow-|bg-|border-0|rounded-)`. 3 sites: `apps/app/src/components/promptbox/MicrophonePreferencesPopoverContent.tsx:20` (`w-80 rounded-xl p-4 shadow-lg`), `apps/app/src/components/thread/timeline/ThreadContextWindowIndicator.tsx:302` (`w-auto border-0 bg-transparent p-0 shadow-none`) and `plugins/account-usage/components/usage-footer.tsx:1317` (`bg-sidebar p-0 text-sidebar-foreground`).
+Some panels have their own placement. Apply `omnyo-glass-popover` to the floating element once, as in the Skill Discovery filter, State Machines keyboard shortcuts and Team Chat reaction picker. A nested card with an opaque background will hide the glass. See [Menus and popovers](../migration/menus-and-popovers.md).
 
 Leave alone: `apps/app/src/components/thread/timeline/TimelineSelectionMenu.tsx:208` uses Radix `Popover.Root` directly with a virtual anchor at the text selection, which `PopoverAnchor` cannot do on a phone. The app's `useHoverPopover` (`apps/app/src/components/ui/hooks/use-hover-popover.ts`: open after `openDelayMs` 0, close after `closeDelayMs` 160, hoverable content) drives `PaneMaximizeButton.tsx` and `ThreadContextWindowIndicator.tsx`; see [app parts](../app-parts.md).
 
@@ -210,4 +197,3 @@ export function DisplayOptions() {
 
 - The app's `useHoverPopover` and `HoverCard` both open a panel on hover, with different delays (0 and 160 ms against Radix's 700 and 300 ms), and the hook is app only. **Until decided:** leave `PaneMaximizeButton` and `ThreadContextWindowIndicator` on the hook; build new hover previews, and every plugin one, with `HoverCard`.
 - `PopoverAnchor` renders only its children on a phone, so a virtual anchor such as the text selection in `TimelineSelectionMenu.tsx:208` has no shared path. **Until decided:** leave `TimelineSelectionMenu` on raw Radix `Popover.Root`; elsewhere anchor to a real element with `PopoverAnchor` and let the phone show the sheet.
-- Three callers restyle the surface (`shadow-lg` in `MicrophonePreferencesPopoverContent.tsx:20`, `border-0 bg-transparent p-0 shadow-none` in `ThreadContextWindowIndicator.tsx:302`, `bg-sidebar` in `usage-footer.tsx:1317`), which the [Rules](#rules) forbid, and there is no frameless variant. **Until decided:** leave those three as they are; new popovers keep the surface and change only width, padding and layout.

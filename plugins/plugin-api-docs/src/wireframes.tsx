@@ -548,9 +548,14 @@ function AppStrip() {
         <MiniIcon icon="MessageSquare" className="size-3.5" />
         Chats
       </span>
-      <span className={APP_STRIP_BUTTON_CLASS}>
-        <MiniIcon icon="Bot" />
-      </span>
+      <Mark
+        id="needs-you"
+        label="Plugin items in Needs you"
+        className={APP_STRIP_BUTTON_CLASS}
+        showChip={false}
+      >
+        <MiniIcon icon="Bell" />
+      </Mark>
       <span className={APP_STRIP_BUTTON_CLASS}>
         <MiniIcon icon="ListTodo" />
       </span>
@@ -702,6 +707,7 @@ export const ANATOMY_RENDERER_KEYS = {
 };
 
 export type AppShellRightPanelTab =
+  | "thread-inspector"
   | "browser-toolbar"
   | "thread-panel"
   | "file-opener"
@@ -714,6 +720,13 @@ function RightPanelTabLaneBadges({ mobile }: { mobile: boolean }) {
 
   return (
     <>
+      <MeasuredBadge
+        id="thread-inspector"
+        label="Plugin sections in the Info tab"
+        anchor='[data-guide-region="thread-inspector"]'
+        clipTo={clipTo}
+        at="lane"
+      />
       <MeasuredBadge
         id="code-renderers"
         label="Plugin code and diff renderers on Omnyo's Diff tab"
@@ -1119,6 +1132,7 @@ export function AppShellWireframe({
 
   useEffect(() => {
     if (
+      expandedId === "thread-inspector" ||
       expandedId === "browser-toolbar" ||
       expandedId === "code-renderers" ||
       expandedId === "thread-panel" ||
@@ -1147,6 +1161,12 @@ export function AppShellWireframe({
             label="Plugin nav panels, in the app strip"
             anchor='[data-guide-region="nav-panel"]'
             at="start"
+          />
+          <MeasuredBadge
+            id="needs-you"
+            label="Plugin items in Needs you"
+            anchor='[data-guide-region="needs-you"]'
+            at="above"
           />
           <MeasuredBadge
             id="sidebar-entry"
@@ -1445,7 +1465,7 @@ function AppShellWireframeBody({
                     <div
                       aria-hidden
                       data-guide-fixture="message-action-selection-toolbar"
-                      className="inline-flex items-center gap-0.5 rounded-md border border-border bg-popover p-0.5 text-2xs text-foreground shadow-md"
+                      className="inline-flex items-center gap-0.5 rounded-md omnyo-glass-popover p-0.5 text-2xs text-foreground"
                     >
                       <span className="flex items-center gap-1 rounded px-1.5 py-0.5">
                         <MiniIcon
@@ -1536,7 +1556,7 @@ function AppShellWireframeBody({
         id="app-overlay"
         label="App-wide floating plugin interface"
         className={cn(
-          "z-[6] flex w-44 items-center gap-2 border border-border bg-popover px-3 py-2 text-foreground shadow-md",
+          "z-[6] flex w-44 items-center gap-2 omnyo-glass-popover px-3 py-2 text-foreground",
           mobile
             ? "relative mb-4 ml-auto mr-4 shrink-0"
             : "absolute bottom-24 right-12",
@@ -1569,7 +1589,7 @@ export function AppShellRightPanel({
     const strip = tabStripRef.current;
 
     const label = strip?.querySelector<HTMLElement>(
-      `[data-guide-tab="${activeTab}"]`,
+      `[data-guide-tab="${activeTab === "thread-inspector" ? "info" : activeTab}"]`,
     );
 
     const tab = label?.closest<HTMLElement>("a, button");
@@ -1612,12 +1632,17 @@ export function AppShellRightPanel({
           data-guide-fixture="right-panel-fixed-tabs"
           className="flex shrink-0 items-center gap-1.5"
         >
-          <span
-            data-guide-tab="info"
-            className="flex h-6 items-center rounded-md px-1.5"
+          <Mark
+            id="thread-inspector"
+            label="Plugin sections in the Info tab"
+            className={cn(tabClass("thread-inspector"), "px-1.5")}
+            showChip={false}
+            onActivate={() => onTabSelect("thread-inspector")}
           >
-            <MiniIcon icon="Info" className="size-3.5" />
-          </span>
+            <span data-guide-tab="info" className="contents">
+              <MiniIcon icon="Info" className="size-3.5" />
+            </span>
+          </Mark>
           <Mark
             id="code-renderers"
             label="Plugin code and diff renderers on Omnyo's Diff tab"
@@ -1698,7 +1723,15 @@ export function AppShellRightPanel({
           compact && "text-sm leading-relaxed",
         )}
       >
-        {activeTab === "browser-toolbar" ? (
+        {activeTab === "thread-inspector" ? (
+          <div data-guide-fixture="thread-inspector" className="space-y-4">
+            <div className="font-medium text-foreground">Changes</div>
+            <div className="flex items-center gap-1.5 border-t border-border-hairline pt-3">
+              <PluginGlyph className="size-3.5" />
+              Automations
+            </div>
+          </div>
+        ) : activeTab === "browser-toolbar" ? (
           <div data-guide-fixture="browser-toolbar" className="space-y-4">
             <div className="flex items-center gap-2 border-b border-border-hairline pb-3">
               <MiniIcon icon="ChevronLeft" className="size-3.5" />
@@ -1948,7 +1981,7 @@ function StaticEmbeddedComposer({ mobile = false }: { mobile?: boolean }) {
               <span
                 aria-hidden
                 data-guide-transient-for="mention-provider"
-                className="pointer-events-none absolute bottom-full left-0 z-[60] mb-7 block w-44 overflow-hidden rounded-md border border-border bg-popover pb-1 text-xs shadow-md"
+                className="pointer-events-none absolute bottom-full left-0 z-[60] mb-7 block w-44 overflow-hidden rounded-md omnyo-glass-popover pb-1 text-xs"
               >
                 <span className="block px-3 pb-1 pt-1.5 text-muted-foreground">
                   Your plugin
@@ -1998,7 +2031,7 @@ function StaticEmbeddedComposer({ mobile = false }: { mobile?: boolean }) {
               <span
                 aria-hidden
                 data-guide-transient-for="composer-plus-menu"
-                className="pointer-events-none absolute bottom-full left-0 z-[60] mb-7 block w-44 rounded-md border border-border bg-popover p-1 shadow-md"
+                className="pointer-events-none absolute bottom-full left-0 z-[60] mb-7 block w-44 rounded-md omnyo-glass-popover p-1"
               >
                 <span className="flex h-6 items-center gap-1.5 px-1.5">
                   <MiniIcon icon="Paperclip" className="size-3.5" />
@@ -2049,7 +2082,7 @@ function StaticEmbeddedComposer({ mobile = false }: { mobile?: boolean }) {
               <span
                 aria-hidden
                 data-guide-transient-for="composer-actions"
-                className="pointer-events-none absolute bottom-full right-0 z-[60] mb-7 block w-48 rounded-md border border-border bg-popover p-2 shadow-md"
+                className="pointer-events-none absolute bottom-full right-0 z-[60] mb-7 block w-48 rounded-md omnyo-glass-popover p-2"
               >
                 <span className="block border-b border-border pb-1 text-xs text-subtle-foreground">
                   Search saved prompts

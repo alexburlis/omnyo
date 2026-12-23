@@ -24,6 +24,10 @@ import { RoomSkillPicker } from "../src/components/promptbox/RoomSkillPicker";
 import { ComposerPopupHost } from "../src/components/promptbox/ComposerPopupHost";
 import { TimelineSelectionMenu } from "../src/components/thread/timeline/TimelineSelectionMenu";
 import { installPluginRuntime } from "../src/lib/plugin-frontend";
+import {
+  RealComposerAnnotated,
+  SurfaceMapContext,
+} from "../../../plugins/plugin-api-docs/src/wireframes";
 import { ToolbarCardView } from "../../../standalone-plugins/glance/components/companion";
 import { ProjectActionsBarView } from "../../../standalone-plugins/project-actions/bar-view";
 import "../../../standalone-plugins/project-actions/app.css";
@@ -273,6 +277,52 @@ export async function ComposerControls() {
     assertReachable(more);
 
     return [sample];
+  } finally {
+    root.unmount();
+    node.remove();
+  }
+}
+
+export async function ComposerGuide() {
+  installPluginRuntime();
+  const node = document.body.appendChild(document.createElement("div"));
+  Object.assign(node.style, { position: "fixed", inset: "0" });
+  const root = createRoot(node);
+  const samples = [];
+
+  try {
+    for (const activeId of [
+      "mention-provider",
+      "composer-plus-menu",
+      "composer-actions",
+      null,
+    ]) {
+      root.render(
+        <SurfaceMapContext.Provider
+          value={{ activeId, setActiveId: () => {}, numberOf: () => 1 }}
+        >
+          <RealComposerAnnotated />
+        </SurfaceMapContext.Provider>,
+      );
+      await settle();
+      const panels = node.querySelectorAll("[data-guide-transient-for]");
+
+      if (panels.length !== (activeId ? 1 : 0))
+        throw new Error("Unexpected composer guide popover count");
+
+      if (!activeId) continue;
+
+      const panel = panels[0];
+
+      if (
+        panel.dataset.guideTransientFor !== activeId ||
+        !panel.classList.contains("omnyo-glass-popover")
+      )
+        throw new Error("Missing glass popover for " + activeId);
+      samples.push(window.inspectGeometry(panel));
+    }
+
+    return samples;
   } finally {
     root.unmount();
     node.remove();

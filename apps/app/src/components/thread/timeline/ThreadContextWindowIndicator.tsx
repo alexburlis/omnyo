@@ -69,7 +69,7 @@ export function ThreadContextWindowCard({
   return (
     <div
       className={cn(
-        "@container/context-window w-56 rounded-xl border bg-popover p-2 text-popover-foreground shadow-md max-md:pointer-coarse:px-4",
+        "@container/context-window w-56 rounded-xl p-2 text-popover-foreground max-md:pointer-coarse:px-4",
         details &&
           "transition-[width] ease-(--motion-ease-smooth) motion-reduce:transition-none",
         details && detailsDurationClass,
@@ -267,7 +267,7 @@ export function ThreadContextWindowIndicator({
       >
         <ThreadContextWindowCard
           usage={usage}
-          className="border-0 bg-transparent shadow-none max-md:w-full max-md:rounded-none max-md:px-4 max-md:pt-2 max-md:pb-[max(1rem,env(safe-area-inset-bottom))]"
+          className="max-md:w-full max-md:rounded-none max-md:px-4 max-md:pt-2 max-md:pb-[max(1rem,env(safe-area-inset-bottom))]"
         />
       </PopoverContent>
     </Popover>

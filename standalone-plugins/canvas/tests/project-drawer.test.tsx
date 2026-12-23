@@ -55,6 +55,7 @@ it("keeps desktop contents inline and removes them when closed", () => {
   const rendered = render(view(true));
   const content = screen.getByLabelText("Project content").closest("aside");
   expect(content?.getAttribute("aria-label")).toBe("Contents");
+  expect(content?.classList.contains("omnyo-glass-popover")).toBe(true);
   expect(content?.style.position).toBe("");
   expect(screen.queryByRole("dialog")).toBeNull();
   rendered.rerender(view(false));

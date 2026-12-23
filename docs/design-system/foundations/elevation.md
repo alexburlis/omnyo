@@ -103,12 +103,16 @@ element must be positioned. `DESIGN.md`: the navigation-strip thumb uses
 
 ## Floating glass
 
-Shared menus, popovers, select lists, hover cards and tooltips apply
+Shared menus, popovers, select lists, hover cards and chart or text tooltips apply
 `omnyo-glass-popover` to the floating container. [The stylesheet](../../../apps/app/src/components/ui/glass.css)
 mixes 76% `--popover` with transparency, adds the theme reflection and uses
 `blur(20px) saturate(155%)` behind the panel. The raised shadow supplies its edge.
 Increased contrast, reduced transparency, forced colours and browsers without
 backdrop blur use solid `--popover`. Compact sheets keep their own surface.
+
+Apply the same class once to the outer element of a custom floating panel.
+Keep nested lists transparent. Sticky headers can use an opaque fill to
+keep scrolling text from showing through.
 
 ## Materials
 
@@ -122,7 +126,7 @@ every material opaque.
 | --- | --- | --- | --- | --- |
 | `--material-chrome` | none (`bg-(--material-chrome)`) | `var(--sidebar)` | `color-mix(in oklab, <ink 2% (oklab)> 68%, transparent)` | The sidebar column (`sidebar.tsx`); title bar and status bar per `theming.md` |
 | `--material-chrome-solid` | none | `var(--sidebar)` | ink 1.4% | Opaque twin of chrome. Feeds `--omnyo-sidebar-shield` under sticky rows. |
-| `--material-smoke` | none | `var(--popover)` | `color-mix(in oklab, var(--canvas) 67%, var(--shadow-color))` | 0 uses. `theming.md:136` says toasts and the running-chats island use it; that is out of date: toasts use `--material-raised` (`app-toast.tsx:281`). |
+| `--material-smoke` | none | `var(--popover)` | `color-mix(in oklab, var(--canvas) 67%, var(--shadow-color))` | Toasts use [GlassToast](../../../apps/app/src/components/ui/glass-toast.css). |
 | `--material-line` | none (`border-(--material-line)`) | `var(--border)` | ink 10% α | The 0.5 px edge of every material surface; also `kbd`, question form, Decision view panes |
 | `--material-highlight` | none | `transparent` | ink 6% α | The top highlight inside the material shadows |
 | `--material-shadow` | none | `var(--shadow-color)` | same | The shadow colour inside the material shadows |
@@ -171,7 +175,7 @@ taken on 17 Dec 2026.
 | Raw value | Count | Replace with |
 | --- | --- | --- |
 | `shadow-sm`, `shadow-md` on a hand-made card | part of 23 and 23 | `shadow-card` (and `Card`) |
-| `shadow-md`, `shadow-lg` on a hand-made menu, popover or floating toolbar (for example [`tasks-editor.tsx:612`](../../../plugins/tasks/editor/tasks-editor.tsx), [`MessageComposer.tsx:913`](../../../plugins/team-chat/app/MessageComposer.tsx)) | part of 23 and 11 | `shadow-(--material-shadow-raised)` with `bg-(--material-raised)`, or the shared [Popover](../components/popover.md) |
+| `shadow-md`, `shadow-lg` on a hand-made menu, popover or floating toolbar (for example [`tasks-editor.tsx:612`](../../../plugins/tasks/editor/tasks-editor.tsx), [`MessageComposer.tsx:913`](../../../plugins/team-chat/app/MessageComposer.tsx)) | part of 23 and 11 | The shared [Popover](../components/popover.md) or [floating glass](#floating-glass) on a custom root |
 | `shadow-xl` on a modal overlay | 3 ([`OnboardingStage.tsx:449`](../../../apps/app/src/components/onboarding/OnboardingStage.tsx), [`AppCommandShortcutOverlay.tsx:685`, `:983`](../../../apps/app/src/components/commands/AppCommandShortcutOverlay.tsx)) | `shadow-(--material-shadow-float)` with `bg-surface-elevated` |
 | `shadow-xs`, `shadow-sm` on a hand-made control | part of 33 and 23 | `shadow-control` (or the shared control) |
 | `shadow-none` | 14 | Keep. It removes a component shadow on purpose. |
@@ -191,7 +195,7 @@ taken on 17 Dec 2026.
 | Raw value | Count | Replace with |
 | --- | --- | --- |
 | `bg-popover` on a hand-made floating panel | 30 in 21 files (wireframes 5, workflows 4, `ThreadTableOfContents`, `TimelineSelectionMenu`, `MentionMenu`, `NotificationCenter`, `DesktopZoomIndicator`, `PluginComposerPopup` and others) | Use the shared [Popover](../components/popover.md) / `MENU_CONTENT_BASE_CLASS` ([States](./states.md#class-tokens-menu-styles)). Keep `bg-popover` for a sticky header inside a popover. |
-| `bg-popover/95`, `/90`, `/92` | 3, 3, 2 | `bg-(--material-raised)` (92% light, 94% dark) |
+| `bg-popover/95`, `/90`, `/92` | 3, 3, 2 | [Floating glass](#floating-glass) for popovers |
 | `bg-background/80`, `/85`, `/90`, `/95` | 5, 2, 3, 1 | A frosted bar: `bg-surface-scrim` (92%). A floating button: `bg-(--material-raised)`. |
 | `bg-background/60`, `/70` | 3, 3 | Inside a card: `bg-surface-raised-solid`. Over media: `bg-surface-scrim`. |
 | `bg-background/15`, `/30`, `/50` | 2, 1, 1 | No token: ask (glass over coloured fills) |

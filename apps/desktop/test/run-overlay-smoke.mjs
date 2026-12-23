@@ -6,6 +6,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import electron from "electron";
+import { forkablePluginPaths } from "../../app/vite-forkable-plugin-paths.ts";
 import { nativeTrace, rendererTrace } from "./overlay-trace.mjs";
 
 const desktop = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -49,6 +50,7 @@ try {
     configLoader: "runner",
     server: { host: "127.0.0.1", port: 0, hmr: false, open: false },
     plugins: [
+      forkablePluginPaths(join(renderer, "src")),
       rendererTrace,
       {
         name: "overlay-test-offline",
@@ -62,6 +64,18 @@ try {
     ],
   });
   await server.listen();
+
+  const client = server.environments.client;
+  await Promise.all(
+    [
+      "/src/main.tsx",
+      "/src/app-entry.tsx",
+      "/src/app-entry.css?direct",
+      "/tests/overlay-smoke.jsx",
+    ].map((url) => client.transformRequest(url)),
+  );
+  await client.waitForRequestsIdle();
+  console.log("Prepared overlay test modules");
   const address = server.httpServer.address();
 
   const env = { ...process.env };

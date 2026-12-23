@@ -582,7 +582,7 @@ function FavoritesRowGroup({
                 "truncate text-xs text-subtle-foreground",
                 compact
                   ? "max-md:pointer-coarse:text-sm"
-                  : "pointer-events-none absolute left-2 top-full z-20 mt-0.5 max-w-[calc(100%-1rem)] rounded-sm border border-border bg-background px-1.5 py-0.5",
+                  : "pointer-events-none absolute left-2 top-full z-20 mt-0.5 max-w-[calc(100%-1rem)] rounded-sm omnyo-glass-popover px-1.5 py-0.5",
               )}
             >
               {reason}

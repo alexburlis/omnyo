@@ -269,7 +269,7 @@ pins the values.
 
 | Export | Kind | Value | Use for |
 | --- | --- | --- | --- |
-| `MENU_CONTENT_BASE_CLASS` | string | `min-w-28 overflow-hidden rounded-xl bg-(--material-raised) p-[5px] text-popover-foreground shadow-(--material-shadow-raised) [backdrop-filter:var(--material-raised-filter)]` | Menu surface: 112 px minimum width, 12 px radius, 5 px padding. |
+| `MENU_CONTENT_BASE_CLASS` | string | `min-w-28 overflow-hidden rounded-xl omnyo-glass-popover p-[5px] text-popover-foreground` | [Floating glass](./elevation.md#floating-glass) with a 112 px minimum width, 12 px radius and 5 px padding. |
 | `MENU_CONTENT_SIZE_CLASSES` | object | `auto: ""`, `compact: "min-w-40"` (160 px), `default: "min-w-44"` (176 px), `wide: "min-w-52"` (208 px) | Menu minimum widths. |
 | `MenuContentSize` | type | `"auto" \| "compact" \| "default" \| "wide"` | Keys of the object above. |
 | `MENU_CONTENT_SCROLLABLE_CLASS` | string | `max-h-[min(24rem,calc(100vh-2rem))] overflow-y-auto` | A menu that can scroll. |

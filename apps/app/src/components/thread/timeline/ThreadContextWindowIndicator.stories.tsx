@@ -44,7 +44,10 @@ function UsageCardRow({
       hint={hint}
       className="max-md:grid-cols-1 max-md:gap-y-3"
     >
-      <ThreadContextWindowCard usage={u} className="max-w-full max-md:w-80" />
+      <ThreadContextWindowCard
+        usage={u}
+        className="omnyo-glass-popover max-w-full max-md:w-80"
+      />
     </StoryRow>
   );
 }
@@ -245,7 +248,7 @@ export function Overview() {
               estimated: claudeSnapshot.estimated,
               snapshot: claudeSnapshot,
             }}
-            className="max-w-full max-md:w-80"
+            className="omnyo-glass-popover max-w-full max-md:w-80"
           />
         </div>
       </StoryRow>
