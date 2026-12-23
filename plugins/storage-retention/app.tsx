@@ -1142,8 +1142,8 @@ function StoragePage({
                       <div className="space-y-1 border-t border-border pt-3 text-xs text-muted-foreground">
                         {report.disk && (
                           <p className="tabular-nums">
-                            Disk space: {bytes(report.disk.freeBytes)} free of{" "}
-                            {bytes(report.disk.totalBytes)}
+                            Disk space: {bytes(report.disk.freeBytes)} available
+                            of {bytes(report.disk.totalBytes)}
                           </p>
                         )}
                         <p title={new Date(report.scannedAt).toLocaleString()}>
@@ -2066,7 +2066,7 @@ function MachineRow({
               `${bytes(report.developerStorage.sizeBytes)} in ${plural(report.developerStorage.entries.length, "dev instance")}`,
             ]
           : []),
-        ...(report.disk ? [`${bytes(report.disk.freeBytes)} free`] : []),
+        ...(report.disk ? [`${bytes(report.disk.freeBytes)} available`] : []),
       ]
     : [];
 
@@ -2291,8 +2291,9 @@ function StorageInsights({
     <>
       {info.lowSpace && (
         <p role="status" className="font-medium text-foreground">
-          Less than 10% free at scan time. Check available space before a large
-          build.
+          {info.minimumFreePercent === undefined
+            ? "Disk space was low at scan time."
+            : `Less than ${info.minimumFreePercent}% of disk space was available at scan time.`}
         </p>
       )}
       {info.changes.map((change) => (

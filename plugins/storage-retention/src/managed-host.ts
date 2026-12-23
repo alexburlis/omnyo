@@ -10,7 +10,7 @@ import {
   checkWorkloadStorage,
   finishReservation,
   reserveStorage,
-} from "./storage-pressure.mjs";
+} from "omnyo-environment-provider-host/storage-pressure";
 import { experimental_assertStorageAdmission as assertStorageAdmission } from "@omnyo/plugin-sdk/host";
 import {
   MANAGED_HOLDING_MS,

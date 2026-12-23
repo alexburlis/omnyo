@@ -4,7 +4,7 @@ Let a waiting chat sleep until something outside Omnyo happens: a URL answers, a
 
 - `http:<url>[#<text>]` wakes the chat when the URL answers with a 2xx status, and, after `#`, when the page contains that text.
 - `file:<hostId>:<absolute path>` wakes it when the file or folder exists on that machine.
-- `mac-capacity:<hostId>:<percent>:</path>` wakes it when macOS reports normal memory pressure and available space on that volume exceeds the given percentage. The job still has to pass admission.
+- `mac-capacity:<hostId>:<percent>:</path>` wakes it when macOS reports normal memory pressure and the volume has at least the requested percentage available, including space macOS can reclaim. The job still has to pass admission.
 - `command:<hostId>:<shell command>` wakes it when the command exits 0 on that machine. Its output becomes the result.
 
 ## How it works

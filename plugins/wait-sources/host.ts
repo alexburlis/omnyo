@@ -1,5 +1,6 @@
 import { execFile, spawn } from "node:child_process";
-import { stat, statfs } from "node:fs/promises";
+import { stat } from "node:fs/promises";
+import { volumeSpace } from "omnyo-environment-provider-host/storage-guard";
 import { devNull, homedir } from "node:os";
 import { isAbsolute } from "node:path";
 import { promisify } from "node:util";
@@ -259,7 +260,7 @@ export async function checkGitContains(
 
 export function capacitySample(
   level: string,
-  fs: { bavail: number; blocks: number; bsize: number },
+  space: { available: bigint; total: bigint },
 ) {
   const value = level.trim();
 
@@ -272,8 +273,8 @@ export function capacitySample(
 
   return {
     pressure,
-    availableBytes: fs.bavail * fs.bsize,
-    totalBytes: fs.blocks * fs.bsize,
+    availableBytes: Number(space.available),
+    totalBytes: Number(space.total),
   };
 }
 
@@ -281,16 +282,16 @@ async function macCapacity(path: string, signal: AbortSignal) {
   if (process.platform !== "darwin")
     throw new Error("This capacity check requires macOS.");
 
-  const [{ stdout }, fs] = await Promise.all([
+  const [{ stdout }, space] = await Promise.all([
     execFileAsync(
       "/usr/sbin/sysctl",
       ["-n", "kern.memorystatus_vm_pressure_level"],
       { signal, timeout: 2000 },
     ),
-    statfs(path),
+    volumeSpace(path, signal),
   ]);
 
-  return capacitySample(stdout, fs);
+  return capacitySample(stdout, space);
 }
 
 export default experimental_defineHostEntry({

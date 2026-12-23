@@ -296,7 +296,7 @@ describe("wait sources", () => {
     );
   });
 
-  it("keeps held samples silent and wakes on normal pressure strictly above the floor", async () => {
+  it("keeps held samples silent and wakes on normal pressure at or above the floor", async () => {
     const samples = [
       { pressure: "warning", availableBytes: 40 },
       { pressure: "critical", availableBytes: 40 },
@@ -320,8 +320,11 @@ describe("wait sources", () => {
 
     const target = "host_1:3:/work:a";
 
-    for (let i = 0; i < 4; i++)
+    for (let i = 0; i < 3; i++)
       expect(await check(source, [target])).toEqual([]);
+    expect(await check(source, [target])).toEqual([
+      { target, result: expect.stringContaining("3 of 100 bytes") },
+    ]);
     expect(await check(source, [target])).toEqual([
       { target, result: expect.stringContaining("4 of 100 bytes") },
     ]);

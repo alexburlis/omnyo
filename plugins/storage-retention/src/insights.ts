@@ -1,3 +1,7 @@
+import {
+  DEFAULT_FREE_PERCENT,
+  hasFreePercent,
+} from "omnyo-environment-provider-host/storage-percent";
 import { z } from "zod";
 
 const size = z.number().int().nonnegative();
@@ -15,6 +19,7 @@ export type CacheReport = z.infer<typeof cacheReportSchema>;
 const sampleSchema = z.object({
   at: z.number(),
   free: size,
+  minimumFreePercent: z.number().int().min(1).max(99).optional(),
   threads: size.nullable(),
   projects: z.array(z.tuple([z.string(), size])).nullable(),
   caches: cacheReportSchema.nullable(),
@@ -71,6 +76,7 @@ export function appendSample(
 
 export const insightsSchema = z.object({
   lowSpace: z.boolean(),
+  minimumFreePercent: z.number().int().min(1).max(99).optional(),
   caches: cacheReportSchema.nullable(),
   changes: z.array(
     z.object({
@@ -90,7 +96,15 @@ export function insights(
   names: Map<string, string>,
 ): z.infer<typeof insightsSchema> {
   const current = history.samples.at(-1)!;
-  const previous = history.samples.slice(0, -1);
+
+  const previous = history.samples
+    .slice(0, -1)
+    .filter(
+      (sample) =>
+        (sample.minimumFreePercent == null) ===
+        (current.minimumFreePercent == null),
+    );
+
   const baselines = new Set<Sample>();
   const last = previous.at(-1);
 
@@ -125,7 +139,14 @@ export function insights(
   }
 
   return {
-    lowSpace: history.capacity > 0 && current.free < history.capacity / 10,
+    lowSpace:
+      history.capacity > 0 &&
+      !hasFreePercent(
+        BigInt(current.free),
+        BigInt(history.capacity),
+        current.minimumFreePercent,
+      ),
+    minimumFreePercent: current.minimumFreePercent ?? DEFAULT_FREE_PERCENT,
     caches: current.caches,
     changes: [...baselines]
       .sort((a, b) => b.at - a.at)
