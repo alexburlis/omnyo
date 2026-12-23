@@ -2,7 +2,7 @@ import * as React from "react";
 import { Slot } from "@radix-ui/react-slot";
 import { Icon } from "./icon.js";
 import { cn } from "../../lib/utils.js";
-import { MENU_SHORTCUT_BASE_CLASS } from "./menu-styles.js";
+import { MENU_SHORTCUT_BASE_CLASS, truncateMenuLabel } from "./menu-styles.js";
 
 export function ContextMenuShortcut({
   className,
@@ -373,7 +373,7 @@ export function NativeContextMenuItem({
       build: () => ({
         type: "item",
         id,
-        label: (textValue ?? menuLabel(children)).replace(/\s+/g, " ").trim(),
+        label: truncateMenuLabel(textValue ?? menuLabel(children)),
         enabled: !disabled,
         ...(checkKind
           ? {
@@ -418,7 +418,7 @@ export function NativeContextMenuLabel({
     build: () => ({
       type: "label",
       id,
-      label: menuLabel(children).replace(/\s+/g, " ").trim(),
+      label: truncateMenuLabel(menuLabel(children)),
     }),
   }));
 

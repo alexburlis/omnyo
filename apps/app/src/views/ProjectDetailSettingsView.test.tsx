@@ -243,6 +243,28 @@ describe("ProjectDetailSettingsView", () => {
     expect(screen.queryByRole("link", { name: sandbox.name })).toBeNull();
   });
 
+  it("shares project and checkout actions with right-click, including the last checkout guard", async () => {
+    stubSidebarBootstrapFetch([
+      { hostId: primaryHost.id, path: "/repos/primary" },
+    ]);
+    renderView();
+    fireEvent.contextMenu(
+      await screen.findByRole("heading", { name: "Omnyo" }),
+    );
+    const rename = await screen.findByRole("menuitem", { name: "Rename" });
+    fireEvent.keyDown(rename, { key: "Escape" });
+    fireEvent.contextMenu(screen.getByText("/repos/primary"));
+
+    const remove = await screen.findByRole("menuitem", {
+      name: "Remove checkout",
+    });
+
+    expect(remove.getAttribute("aria-disabled")).toBe("true");
+    expect(
+      screen.getByRole("menuitem", { name: "Change folder" }),
+    ).toBeDefined();
+  });
+
   it("lists every paired machine with its checkout or a set-up action", async () => {
     stubSidebarBootstrapFetch([
       { hostId: "host_primary", path: "/Users/me/omnyo" },

@@ -160,12 +160,11 @@ Colour: `--material-raised` (from `--popover`), `popover-foreground`, `backgroun
 
 Counts are from 17 December 2026 and leave out tests and stories. Family [`menus-and-popovers`](../migration/menus-and-popovers.md).
 
-**A floating panel built by hand.** A `createPortal` or `popover="manual"` element with `role="dialog"`, positioned from `getBoundingClientRect`, an `absolute bottom-full` panel, or a `<details>` disclosure styled as a popover. Regex: `popover="manual"|<details\b[^>]*className="[a-z]+-(?:menu|filters)"|className="[a-z-]*popover\b`. It finds 7 matches in 5 files, three of which belong elsewhere: `standalone-plugins/chat-topics/components/hint.tsx:98` (a hint bubble, see [Tooltip](tooltip.md)) and `standalone-plugins/project-actions/bar-view.tsx:471` and `:484` (an overflow menu, see [Dropdown menu](dropdown-menu.md)). The 8 sites below come from the regex and by hand.
+**A floating panel built by hand.** A `createPortal` or `popover="manual"` element with `role="dialog"`, positioned from `getBoundingClientRect`, an `absolute bottom-full` panel, or a `<details>` disclosure styled as a popover. Regex: `popover="manual"|<details\b[^>]*className="[a-z]+-(?:menu|filters)"|className="[a-z-]*popover\b`. It finds 7 matches in 5 files, three of which belong elsewhere: `standalone-plugins/chat-topics/components/hint.tsx:98` (a hint bubble, see [Tooltip](tooltip.md)) and `standalone-plugins/project-actions/bar-view.tsx:471` and `:484` (an overflow menu, see [Dropdown menu](dropdown-menu.md)). The sites below come from the regex and by hand.
 
 | Site | What it does | Move to |
 | --- | --- | --- |
 | `standalone-plugins/glance/components/companion.tsx:397` | `createPortal` panel with `role="dialog"`, placed from `getBoundingClientRect` | `Popover` |
-| `standalone-plugins/chat-topics/components/task-manager.tsx:265` | `popover="manual"`, `role="dialog"`, placed by hand; opens on hover, focus and right-click | `Popover` |
 | `plugins/storage-retention/src/worktrees/sidebar.tsx:503` | `createPortal` `.wt-side-popover`, `position: fixed` | `Popover` |
 | `plugins/team-chat/app/MessageComposer.tsx:1265` | Emoji picker, `role="dialog"`, `absolute bottom-full` | `Popover` with `side="top"` |
 | `standalone-plugins/skill-discovery/library-page.tsx:202` | `<details className="sd-filters">` filter panel | `Popover` |

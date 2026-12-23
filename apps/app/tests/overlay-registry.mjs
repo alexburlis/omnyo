@@ -29,7 +29,7 @@ export const overlayRegistry = [
     sites: [
       "apps/desktop/src/desktop-browser-view.ts#createDesktopBrowserViewManager.createTabView WebContentsView",
       "apps/desktop/src/desktop-find-view.ts#createFindBarView WebContentsView",
-      "apps/desktop/src/desktop-dialog-window.ts#createDesktopDialogWindow BrowserWindow",
+      "apps/desktop/src/desktop-dialog-window.ts#createDesktopDialogWindow.window BrowserWindow",
       components + "/layout/BlockingOverlay.tsx#BlockingOverlay aria-modal",
       components +
         "/secondary-panel/CompactSecondaryPanelShelf.tsx#CompactSecondaryPanelShelf createPortal",
@@ -191,6 +191,17 @@ export const overlayRegistry = [
     text: "safe-cleanup",
     minActions: 3,
     activateLast: "click",
+  },
+  {
+    id: "ContextMenus",
+    kind: "flow",
+    minActions: 1,
+    sites: [
+      components + "/ui/GlobalContextMenuHost.tsx#GlobalContextMenuHost ContextMenuContent",
+      components + "/promptbox/ComposerToolbar.tsx#ComposerControl.control ContextMenuContent",
+      components + "/promptbox/VoiceInputButton.tsx#VoiceInputButton ContextMenuContent",
+      "standalone-plugins/chat-topics/components/task-manager.tsx#TaskManagerToggle ContextMenuContent",
+    ],
   },
   {
     id: "ComposerControls",

@@ -363,6 +363,12 @@ selection and drag-out. Controls inside window-drag regions receive no-drag
 automatically. The CSV preview has a persistent scrollbar. On macOS, scrollbars
 elsewhere follow System Settings. Windows and Linux use a thin ink-20% thumb.
 
+The innermost matching trigger owns a right-click, Shift+F10 or the menu key.
+Use the same action list for overflow buttons and right-click menus. Keep
+events from portaled children and editors out of container menus. Unclaimed
+links and surfaces go to `GlobalContextMenuHost`. Keep platform editing,
+spellcheck and media actions available.
+
 On macOS, shared right-click menus use NSMenu. An explicit `nativeMenu={false}`
 allows HTML content when a menu needs controls beyond native menu items. On
 web, Windows and Linux, shared right-click menus keep their HTML rendering.

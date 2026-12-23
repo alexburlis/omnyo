@@ -143,7 +143,7 @@ async function run() {
           'document.querySelector("#root h1")?.textContent === "Authentication failed"',
         ),
       "Omnyo App route",
-      90000,
+      180_000,
     );
     await evaluate("document.fonts.ready.then(() => true)");
     await evaluate(

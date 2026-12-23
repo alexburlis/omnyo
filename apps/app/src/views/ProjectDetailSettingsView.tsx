@@ -1,3 +1,4 @@
+import { isContainerContextMenuTarget } from "@omnyo/shared-ui/context-menu";
 import { CapabilityInventory } from "@/components/settings/CapabilityInventory";
 import { ProjectIconSettings } from "@/components/project/ProjectIconSettings";
 import { ScopedMachineEnvironmentSettings } from "@/components/settings/MachineEnvironmentSettings";
@@ -15,7 +16,11 @@ import { Button } from "@omnyo/shared-ui/button";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import { Badge } from "@omnyo/shared-ui/badge";
-import { ResourceOverflowMenu } from "@omnyo/shared-ui/resource-list";
+import {
+  ResourceContextMenu,
+  ResourceOverflowMenu,
+  type ResourceOverflowMenuItem,
+} from "@omnyo/shared-ui/resource-list";
 import { ProjectRepositories } from "@/components/project/ProjectRepositories";
 import { ProjectPathDialog } from "@/components/dialogs/ProjectPathDialog";
 import {
@@ -106,85 +111,100 @@ function CheckoutRow({
   onRemove,
 }: CheckoutRowProps) {
   const connected = host.status === "connected";
+  const label = `${host.name} checkout actions`;
+
+  const items: ResourceOverflowMenuItem[] =
+    source === null
+      ? [
+          {
+            label: "Set up",
+            disabled: pending || !connected,
+            onSelect: onSetUp,
+          },
+        ]
+      : [
+          {
+            label: "Change folder",
+            icon: "Folder",
+            disabled: !canEditPath || pending,
+            disabledReason: canEditPath
+              ? undefined
+              : "Folders on other machines are changed from that machine.",
+            onSelect: onChangePath,
+          },
+          {
+            label: "Remove checkout",
+            icon: "Trash2",
+            tone: "destructive",
+            disabled: isOnlySource || pending,
+            disabledReason: isOnlySource
+              ? "A project needs at least one checkout."
+              : undefined,
+            onSelect: onRemove,
+          },
+        ];
 
   return (
-    <SettingsRow
-      className={cn(
-        "items-start",
-        host.type === "ephemeral" && REVEALED_CONTENT_MOTION,
-      )}
+    <ResourceContextMenu
+      label={label}
+      items={items}
+      shouldOpen={(event) => isContainerContextMenuTarget(event.target)}
     >
-      <div className="min-w-0 flex-1 space-y-0.5">
-        <div className="flex min-w-0 items-center gap-1.5">
-          <Icon
-            name="Laptop"
-            className={cn(
-              "size-4 shrink-0 text-muted-foreground",
-              !connected && "opacity-60",
+      <SettingsRow
+        className={cn(
+          "items-start",
+          host.type === "ephemeral" && REVEALED_CONTENT_MOTION,
+        )}
+      >
+        <div className="min-w-0 flex-1 space-y-0.5">
+          <div className="flex min-w-0 items-center gap-1.5">
+            <Icon
+              name="Laptop"
+              className={cn(
+                "size-4 shrink-0 text-muted-foreground",
+                !connected && "opacity-60",
+              )}
+            />
+            <MachineStatusDot
+              connected={connected}
+              label={connected ? "Online" : "Offline"}
+            />
+            <Link
+              to={getSettingsMachineRoutePath(host.id)}
+              className="min-w-0 truncate text-sm font-medium text-foreground hover:underline"
+            >
+              {host.name}
+            </Link>
+            {isPrimary ? <SettingsBadge>primary</SettingsBadge> : null}
+            {isPathInvalid ? (
+              <Badge variant="destructive">Path not found</Badge>
+            ) : null}
+          </div>
+          <div className="min-w-0 truncate font-mono text-xs text-subtle-foreground">
+            {source === null ? (
+              <span className="font-sans italic">No registered checkout</span>
+            ) : (
+              source.path
             )}
-          />
-          <MachineStatusDot
-            connected={connected}
-            label={connected ? "Online" : "Offline"}
-          />
-          <Link
-            to={getSettingsMachineRoutePath(host.id)}
-            className="min-w-0 truncate text-sm font-medium text-foreground hover:underline"
-          >
-            {host.name}
-          </Link>
-          {isPrimary ? <SettingsBadge>primary</SettingsBadge> : null}
-          {isPathInvalid ? (
-            <Badge variant="destructive">Path not found</Badge>
-          ) : null}
+          </div>
         </div>
-        <div className="min-w-0 truncate font-mono text-xs text-subtle-foreground">
+        <div className="flex shrink-0 items-center gap-1">
           {source === null ? (
-            <span className="font-sans italic">No registered checkout</span>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={pending || !connected}
+              onClick={onSetUp}
+            >
+              {connected ? "Set up" : "Offline"}
+            </Button>
           ) : (
-            source.path
+            <ResourceOverflowMenu label={label} items={items} />
           )}
         </div>
-      </div>
-      <div className="flex shrink-0 items-center gap-1">
-        {source === null ? (
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            disabled={pending || !connected}
-            onClick={onSetUp}
-          >
-            {connected ? "Set up" : "Offline"}
-          </Button>
-        ) : (
-          <ResourceOverflowMenu
-            label={`${host.name} checkout actions`}
-            items={[
-              {
-                label: "Change folder",
-                icon: "Folder",
-                disabled: !canEditPath || pending,
-                disabledReason: canEditPath
-                  ? undefined
-                  : "Folders on other machines are changed from that machine.",
-                onSelect: onChangePath,
-              },
-              {
-                label: "Remove checkout",
-                icon: "Trash2",
-                tone: "destructive",
-                disabled: isOnlySource || pending,
-                disabledReason: isOnlySource
-                  ? "A project needs at least one checkout."
-                  : undefined,
-                onSelect: onRemove,
-              },
-            ]}
-          />
-        )}
-      </div>
-    </SettingsRow>
+      </SettingsRow>
+    </ResourceContextMenu>
   );
 }
 
@@ -369,6 +389,21 @@ export function ProjectDetailSettingsView() {
         )?.label ?? defaults.permissionMode);
 
   const now = Date.now();
+  const label = `${project.name} actions`;
+
+  const items: ResourceOverflowMenuItem[] = [
+    {
+      label: "Rename",
+      icon: "Edit",
+      onSelect: () => {
+        updateProject.reset();
+        setRenameTarget({
+          id: project.id,
+          currentName: project.name,
+        });
+      },
+    },
+  ];
 
   return (
     <PageShell contentClassName="pt-4 md:pt-5">
@@ -381,47 +416,34 @@ export function ProjectDetailSettingsView() {
             <Icon name="ChevronLeft" className="size-3.5" />
             Projects
           </Link>
-          <div className="flex min-w-0 items-start justify-between gap-3">
-            <div className="min-w-0">
-              <div className="flex min-w-0 items-center gap-2">
-                <Icon
-                  name="FolderGit"
-                  className="size-4 shrink-0 text-muted-foreground"
-                />
-                <h1 className="min-w-0 truncate text-sm font-semibold text-foreground">
-                  {project.name}
-                </h1>
-                {configuredCount === 0 ? (
-                  <SettingsBadge>needs setup</SettingsBadge>
-                ) : null}
+          <ResourceContextMenu label={label} items={items}>
+            <div className="flex min-w-0 items-start justify-between gap-3">
+              <div className="min-w-0">
+                <div className="flex min-w-0 items-center gap-2">
+                  <Icon
+                    name="FolderGit"
+                    className="size-4 shrink-0 text-muted-foreground"
+                  />
+                  <h1 className="min-w-0 truncate text-sm font-semibold text-foreground">
+                    {project.name}
+                  </h1>
+                  {configuredCount === 0 ? (
+                    <SettingsBadge>needs setup</SettingsBadge>
+                  ) : null}
+                </div>
+                <p className="mt-1 min-w-0 truncate text-xs text-subtle-foreground">
+                  {remoteLabel ?? "No git remote"}
+                  {" · "}
+                  {hosts.length > 1
+                    ? `${configuredCount} of ${pluralize(hosts.length, "machine")}`
+                    : pluralize(configuredCount, "machine")}
+                  {" · "}
+                  {pluralize(project.threads.length, "thread")}
+                </p>
               </div>
-              <p className="mt-1 min-w-0 truncate text-xs text-subtle-foreground">
-                {remoteLabel ?? "No git remote"}
-                {" · "}
-                {hosts.length > 1
-                  ? `${configuredCount} of ${pluralize(hosts.length, "machine")}`
-                  : pluralize(configuredCount, "machine")}
-                {" · "}
-                {pluralize(project.threads.length, "thread")}
-              </p>
+              <ResourceOverflowMenu label={label} items={items} />
             </div>
-            <ResourceOverflowMenu
-              label={`${project.name} actions`}
-              items={[
-                {
-                  label: "Rename",
-                  icon: "Edit",
-                  onSelect: () => {
-                    updateProject.reset();
-                    setRenameTarget({
-                      id: project.id,
-                      currentName: project.name,
-                    });
-                  },
-                },
-              ]}
-            />
-          </div>
+          </ResourceContextMenu>
         </div>
 
         <ProjectIconSettings project={project} />

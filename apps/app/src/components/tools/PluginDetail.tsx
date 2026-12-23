@@ -13,7 +13,6 @@ import {
   ResourceDetailReleaseSection,
   ResourceDetailStack,
   ResourceListState,
-  ResourceOverflowMenu,
   type ResourceOverflowMenuItem,
 } from "@omnyo/shared-ui/resource-list";
 import { Switch } from "@omnyo/shared-ui/switch";
@@ -505,12 +504,7 @@ export function PluginDetail({
           />
         </label>
       }
-      overflowMenu={
-        <ResourceOverflowMenu
-          label={`${pluginName} actions`}
-          items={overflowItems}
-        />
-      }
+      actionMenu={{ label: `${pluginName} actions`, items: overflowItems }}
     >
       <ResourceDetailStack>
         {catalogEntry === undefined ? (

@@ -1,6 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { captureDesktopBrowserPage } from "./desktop-browser-capture.js";
-import { showDesktopContextMenu } from "./desktop-context-menu.js";
+import {
+  registerDesktopContextMenu,
+  type DesktopContextMenuPageNavigation,
+} from "./desktop-context-menu.js";
 import { resolveDesktopReloadShortcut } from "./desktop-reload-shortcut.js";
 import {
   BrowserWindow,
@@ -675,6 +678,40 @@ export function createDesktopBrowserViewManager(
     };
   }
 
+  function pageNavigation(
+    webContents: WebContents,
+    tab?: { entry: BrowserViewEntry; hostWindow: DesktopBrowserHostWindow },
+  ): DesktopContextMenuPageNavigation {
+    function navigate(direction: "back" | "forward"): void {
+      if (webContents.isDestroyed()) return;
+      const history = webContents.navigationHistory;
+      const back = direction === "back";
+
+      if (!(back ? history.canGoBack() : history.canGoForward())) return;
+
+      if (tab) {
+        resetEntryRendererRecovery(tab.entry);
+        applyEntryVisibility(tab.entry, tab.hostWindow);
+      }
+
+      if (back) history.goBack();
+      else history.goForward();
+    }
+
+    return {
+      canGoBack: () => webContents.navigationHistory.canGoBack(),
+      canGoForward: () => webContents.navigationHistory.canGoForward(),
+      goBack: () => navigate("back"),
+      goForward: () => navigate("forward"),
+      reload: () => {
+        if (webContents.isDestroyed()) return;
+
+        if (tab) hardReloadEntry(tab.entry, tab.hostWindow);
+        else webContents.reload();
+      },
+    };
+  }
+
   function createPopupWindow(
     options: PopupCreateWindowOptions,
     url: string,
@@ -726,42 +763,11 @@ export function createDesktopBrowserViewManager(
       updatePopupTitle(popupContents.getURL());
     });
     popupContents.setWindowOpenHandler(() => ({ action: "deny" }));
-    popupContents.on("context-menu", (_event, params) => {
-      if (popupContents.isDestroyed()) {
-        return;
-      }
-
-      showDesktopContextMenu({
-        window: popupWindow,
-        params,
-        webContents: popupContents,
-        openExternalUrl: args.openExternalUrl,
-        pageNavigation: {
-          canGoBack: () => popupContents.navigationHistory.canGoBack(),
-          canGoForward: () => popupContents.navigationHistory.canGoForward(),
-          goBack: () => {
-            if (
-              !popupContents.isDestroyed() &&
-              popupContents.navigationHistory.canGoBack()
-            ) {
-              popupContents.navigationHistory.goBack();
-            }
-          },
-          goForward: () => {
-            if (
-              !popupContents.isDestroyed() &&
-              popupContents.navigationHistory.canGoForward()
-            ) {
-              popupContents.navigationHistory.goForward();
-            }
-          },
-          reload: () => {
-            if (!popupContents.isDestroyed()) {
-              popupContents.reload();
-            }
-          },
-        },
-      });
+    registerDesktopContextMenu({
+      window: popupWindow,
+      webContents: popupContents,
+      openExternalUrl: args.openExternalUrl,
+      pageNavigation: pageNavigation(popupContents),
     });
 
     if (options.webContents === undefined) {
@@ -996,47 +1002,12 @@ export function createDesktopBrowserViewManager(
       return { action: "deny" };
     });
 
-    webContents.on("context-menu", (_event, params) => {
-      if (webContents.isDestroyed()) {
-        return;
-      }
-
-      showDesktopContextMenu({
-        window: hostWindow instanceof BrowserWindow ? hostWindow : undefined,
-        params,
-        webContents,
-        openExternalUrl: args.openExternalUrl,
-        openLinkInNewTab: notifyOpenTab,
-        pageNavigation: {
-          canGoBack: () => webContents.navigationHistory.canGoBack(),
-          canGoForward: () => webContents.navigationHistory.canGoForward(),
-          goBack: () => {
-            if (
-              !webContents.isDestroyed() &&
-              webContents.navigationHistory.canGoBack()
-            ) {
-              resetEntryRendererRecovery(entry);
-              applyEntryVisibility(entry, hostWindow);
-              webContents.navigationHistory.goBack();
-            }
-          },
-          goForward: () => {
-            if (
-              !webContents.isDestroyed() &&
-              webContents.navigationHistory.canGoForward()
-            ) {
-              resetEntryRendererRecovery(entry);
-              applyEntryVisibility(entry, hostWindow);
-              webContents.navigationHistory.goForward();
-            }
-          },
-          reload: () => {
-            if (!webContents.isDestroyed()) {
-              hardReloadEntry(entry, hostWindow);
-            }
-          },
-        },
-      });
+    registerDesktopContextMenu({
+      window: hostWindow instanceof BrowserWindow ? hostWindow : undefined,
+      webContents,
+      openExternalUrl: args.openExternalUrl,
+      openLinkInNewTab: notifyOpenTab,
+      pageNavigation: pageNavigation(webContents, { entry, hostWindow }),
     });
 
     webContents.on("found-in-page", (_event, result) => {
@@ -1578,20 +1549,12 @@ export function createDesktopBrowserViewManager(
     },
     goBack({ hostWindow, tabId }) {
       withEntry({ hostWindow, tabId }, (entry) => {
-        if (entry.webContents.navigationHistory.canGoBack()) {
-          resetEntryRendererRecovery(entry);
-          applyEntryVisibility(entry, hostWindow);
-          entry.webContents.navigationHistory.goBack();
-        }
+        pageNavigation(entry.webContents, { entry, hostWindow }).goBack();
       });
     },
     goForward({ hostWindow, tabId }) {
       withEntry({ hostWindow, tabId }, (entry) => {
-        if (entry.webContents.navigationHistory.canGoForward()) {
-          resetEntryRendererRecovery(entry);
-          applyEntryVisibility(entry, hostWindow);
-          entry.webContents.navigationHistory.goForward();
-        }
+        pageNavigation(entry.webContents, { entry, hostWindow }).goForward();
       });
     },
     reload({ hostWindow, tabId }) {

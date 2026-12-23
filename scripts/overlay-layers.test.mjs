@@ -24,7 +24,7 @@ test("legacy exemptions are frozen at registry adoption", async () => {
     createHash("sha256")
       .update(snapshot.replaceAll("\r\n", "\n"))
       .digest("hex"),
-    "667f9690a29854091d15e1cb0e0f84539c7f964941c1a46fb41e4532008c3ea6",
+    "5c7e952c3a0f99c271cfe1125ab600f2bb0ead0150bf3adc0a1765ffa620a8c0",
     "Never add legacy exemptions. Review deletions before updating the checksum in this test.",
   );
 });
@@ -195,7 +195,7 @@ test("global overlay layers require explicit review under DESIGN.md", async () =
     "apps/desktop/src/desktop-browser-view.ts":
       "createDesktopBrowserViewManager.createPopupWindow.popupWindow BrowserWindow, createDesktopBrowserViewManager.createTabView WebContentsView",
     "apps/desktop/src/desktop-dialog-window.ts":
-      "createDesktopDialogWindow BrowserWindow",
+      "createDesktopDialogWindow.window BrowserWindow",
     "apps/desktop/src/desktop-find-view.ts":
       "createFindBarView WebContentsView",
     "apps/desktop/src/macos-permission-guidance.ts":

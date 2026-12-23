@@ -364,22 +364,30 @@ describe("MachineSettingsView", () => {
     expect(screen.getByText(/No sandbox and no approvals/u)).toBeDefined();
   });
 
-  it("keeps Rename in the machine title menu", async () => {
-    vi.mocked(sdk.system.config).mockResolvedValue(systemConfig());
-    vi.mocked(sdk.hosts.list).mockResolvedValue([host()]);
-    stubSupportingFetches();
+  it.each(["right click", "overflow"])(
+    "keeps Rename in the machine title menu via %s",
+    async (gesture) => {
+      vi.mocked(sdk.system.config).mockResolvedValue(systemConfig());
+      vi.mocked(sdk.hosts.list).mockResolvedValue([host()]);
+      stubSupportingFetches();
 
-    renderView();
+      renderView();
 
-    fireEvent.pointerDown(
-      await screen.findByRole("button", { name: "dev-vm actions" }),
-      { button: 0 },
-    );
-    expect(
-      await screen.findByRole("menuitem", { name: "Rename" }),
-    ).toBeDefined();
-    expect(screen.queryByRole("button", { name: "Rename" })).toBeNull();
-  });
+      if (gesture === "right click")
+        fireEvent.contextMenu(
+          await screen.findByRole("heading", { name: /dev-vm/ }),
+        );
+      else
+        fireEvent.pointerDown(
+          await screen.findByRole("button", { name: "dev-vm actions" }),
+          { button: 0 },
+        );
+      expect(
+        await screen.findByRole("menuitem", { name: "Rename" }),
+      ).toBeDefined();
+      expect(screen.queryByRole("button", { name: "Rename" })).toBeNull();
+    },
+  );
 
   it("shows an offline machine's status as text", async () => {
     vi.mocked(sdk.system.config).mockResolvedValue(systemConfig());

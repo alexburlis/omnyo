@@ -2,13 +2,17 @@ import * as React from "react";
 import * as ContextMenuPrimitive from "@radix-ui/react-context-menu";
 import { Slot } from "@radix-ui/react-slot";
 
+import {
+  isEditingContextMenuTarget,
+  openKeyboardContextMenu,
+  ownsContextMenuEvent,
+} from "./context-menu-events.js";
 import { cn } from "../../lib/utils";
 import { usePortalScopeProps } from "../../lib/portal-scope";
 import { COARSE_POINTER_CHECK_SLOT_CLASS } from "./coarse-pointer-sizing.js";
 import {
   MENU_CHECKBOX_ITEM_BASE_CLASS,
   MENU_CONTENT_BASE_CLASS,
-  MENU_CONTENT_SCROLLABLE_CLASS,
   MENU_CONTENT_SIZE_CLASSES,
   MENU_INDICATOR_SLOT_CLASS,
   MENU_ITEM_BASE_CLASS,
@@ -115,7 +119,25 @@ type ContextMenuSeparatorProps = React.ComponentPropsWithoutRef<
   typeof ContextMenuPrimitive.Separator
 >;
 
-const CONTEXT_MENU_LAYER_CLASS = "z-[70]";
+const CONTEXT_MENU_LAYER_CLASS =
+  "z-[70] max-w-[calc(100vw-1rem)] max-h-[var(--radix-context-menu-content-available-height)] overflow-y-auto overscroll-contain [overflow-wrap:anywhere]";
+
+function contextMenuContentClass(
+  size: MenuContentSize,
+  scrollable: boolean,
+  className?: string,
+) {
+  return cn(
+    MENU_CONTENT_BASE_CLASS,
+    MENU_CONTENT_SIZE_CLASSES[size],
+    CONTEXT_MENU_LAYER_CLASS,
+    scrollable &&
+      "max-h-[min(24rem,var(--radix-context-menu-content-available-height))]",
+    "origin-(--radix-context-menu-content-transform-origin)",
+    FLOATING_FADE_MOTION,
+    className,
+  );
+}
 
 type ContextMenuProps = React.ComponentProps<
   typeof ContextMenuPrimitive.Root
@@ -159,10 +181,7 @@ function isContainerContextMenuTarget(
     return false;
   }
 
-  if (
-    extraIgnoredSelector &&
-    element.closest(extraIgnoredSelector) !== null
-  ) {
+  if (extraIgnoredSelector && element.closest(extraIgnoredSelector) !== null) {
     return false;
   }
 
@@ -175,12 +194,50 @@ type ContextMenuTriggerProps = React.ComponentPropsWithoutRef<
   shouldOpen?: (event: React.MouseEvent) => boolean;
 };
 
+function HtmlContextMenuTarget({
+  asChild,
+  shouldOpen,
+  onContextMenu,
+  onPointerDown,
+  ...props
+}: React.ComponentPropsWithRef<"span"> &
+  Pick<ContextMenuTriggerProps, "asChild" | "shouldOpen">) {
+  const Target = asChild ? Slot : "span";
+
+  return (
+    <Target
+      {...props}
+      onContextMenu={(event) => {
+        if (ownsContextMenuEvent(event) && (!shouldOpen || shouldOpen(event))) {
+          onContextMenu?.(event);
+        }
+      }}
+      onPointerDown={(event) => {
+        if (
+          event.pointerType === "mouse" ||
+          (!shouldOpen && ownsContextMenuEvent(event))
+        ) {
+          onPointerDown?.(event);
+        }
+      }}
+    />
+  );
+}
+
 const ContextMenuTrigger = React.forwardRef<
   React.ComponentRef<typeof ContextMenuPrimitive.Trigger>,
   ContextMenuTriggerProps
->(({ shouldOpen, asChild, disabled, onContextMenu, children, ...props }, ref) => {
+>(({ shouldOpen, asChild, disabled, onKeyDown, children, ...props }, ref) => {
   const root = React.useContext(NativeMenuRootContext);
-  const hiddenTriggerRef = React.useRef<HTMLSpanElement | null>(null);
+
+  const handleKeyDown: React.KeyboardEventHandler<HTMLSpanElement> = (
+    event,
+  ) => {
+    onKeyDown?.(event);
+
+    if (!disabled && event.currentTarget.contains(event.target as Node))
+      openKeyboardContextMenu(event);
+  };
 
   if (root) {
     return (
@@ -189,8 +246,10 @@ const ContextMenuTrigger = React.forwardRef<
         ref={ref}
         asChild={asChild}
         disabled={disabled}
-        shouldOpen={shouldOpen}
-        onContextMenu={onContextMenu}
+        shouldOpen={(event) =>
+          ownsContextMenuEvent(event) && (!shouldOpen || shouldOpen(event))
+        }
+        onKeyDown={handleKeyDown}
         {...props}
       >
         {children}
@@ -198,57 +257,18 @@ const ContextMenuTrigger = React.forwardRef<
     );
   }
 
-  if (!shouldOpen) {
-    return (
-      <ContextMenuPrimitive.Trigger
-        ref={ref}
-        asChild={asChild}
-        disabled={disabled}
-        onContextMenu={onContextMenu}
-        {...props}
-      >
-        {children}
-      </ContextMenuPrimitive.Trigger>
-    );
-  }
-
-  const TriggerWrapper = asChild ? Slot : "span";
-
   return (
-    <>
-      <TriggerWrapper
-        ref={ref}
-        onContextMenu={(event: React.MouseEvent<HTMLSpanElement>) => {
-          onContextMenu?.(event);
-
-          if (event.defaultPrevented || disabled || !shouldOpen(event)) return;
-
-          event.preventDefault();
-          hiddenTriggerRef.current?.dispatchEvent(
-            new MouseEvent("contextmenu", {
-              bubbles: true,
-              cancelable: true,
-              clientX: event.clientX,
-              clientY: event.clientY,
-              screenX: event.screenX,
-              screenY: event.screenY,
-              button: 2,
-            }),
-          );
-        }}
-        {...props}
-      >
+    <ContextMenuPrimitive.Trigger
+      ref={ref}
+      asChild
+      disabled={disabled}
+      onKeyDown={handleKeyDown}
+      {...props}
+    >
+      <HtmlContextMenuTarget asChild={asChild} shouldOpen={shouldOpen}>
         {children}
-      </TriggerWrapper>
-      <ContextMenuPrimitive.Trigger asChild disabled={disabled}>
-        <span
-          ref={hiddenTriggerRef}
-          aria-hidden="true"
-          tabIndex={-1}
-          className="pointer-events-none fixed top-0 left-0 size-0"
-        />
-      </ContextMenuPrimitive.Trigger>
-    </>
+      </HtmlContextMenuTarget>
+    </ContextMenuPrimitive.Trigger>
   );
 });
 
@@ -331,6 +351,20 @@ const HtmlContextMenuSubTrigger = React.forwardRef<
 HtmlContextMenuSubTrigger.displayName =
   ContextMenuPrimitive.SubTrigger.displayName;
 
+function handleMenuContextMenu(
+  caller: ContextMenuContentProps["onContextMenu"],
+): React.MouseEventHandler<HTMLDivElement> {
+  return (event) => {
+    caller?.(event);
+
+    if (
+      event.target instanceof Element &&
+      !isEditingContextMenuTarget(event.target)
+    )
+      event.preventDefault();
+  };
+}
+
 const HtmlContextMenuSubContent = React.forwardRef<
   ContextMenuSubContentElement,
   ContextMenuSubContentProps
@@ -351,17 +385,11 @@ const HtmlContextMenuSubContent = React.forwardRef<
       <ContextMenuPrimitive.SubContent
         ref={ref}
         {...usePortalScopeProps()}
+        data-omnyo-context-menu=""
         collisionPadding={collisionPadding}
-        className={cn(
-          CONTEXT_MENU_LAYER_CLASS,
-          MENU_CONTENT_BASE_CLASS,
-          MENU_CONTENT_SIZE_CLASSES[size],
-          scrollable && MENU_CONTENT_SCROLLABLE_CLASS,
-          "origin-(--radix-context-menu-content-transform-origin)",
-          FLOATING_FADE_MOTION,
-          className,
-        )}
+        className={contextMenuContentClass(size, scrollable, className)}
         {...props}
+        onContextMenu={handleMenuContextMenu(props.onContextMenu)}
         onPointerUpCapture={preventSecondaryPointerUp(onPointerUpCapture)}
       >
         <MenuHoverProvider>{children}</MenuHoverProvider>
@@ -393,17 +421,11 @@ const HtmlContextMenuContent = React.forwardRef<
       <ContextMenuPrimitive.Content
         ref={ref}
         {...usePortalScopeProps()}
+        data-omnyo-context-menu=""
         collisionPadding={collisionPadding}
-        className={cn(
-          CONTEXT_MENU_LAYER_CLASS,
-          MENU_CONTENT_BASE_CLASS,
-          MENU_CONTENT_SIZE_CLASSES[size],
-          scrollable && MENU_CONTENT_SCROLLABLE_CLASS,
-          "origin-(--radix-context-menu-content-transform-origin)",
-          FLOATING_FADE_MOTION,
-          className,
-        )}
+        className={contextMenuContentClass(size, scrollable, className)}
         {...props}
+        onContextMenu={handleMenuContextMenu(props.onContextMenu)}
         onPointerUpCapture={preventSecondaryPointerUp(onPointerUpCapture)}
       >
         <MenuHoverProvider>{children}</MenuHoverProvider>
@@ -701,6 +723,8 @@ const ContextMenuSeparator = React.forwardRef<
 ContextMenuSeparator.displayName = HtmlContextMenuSeparator.displayName;
 
 export {
+  isEditingContextMenuTarget,
+  openKeyboardContextMenu,
   NativeMenuBridgeContext,
   isContainerContextMenuTarget,
   ContextMenu,

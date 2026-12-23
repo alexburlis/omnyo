@@ -343,6 +343,7 @@ Menu content: `align="end"`, `w-max`, 128 to 288 px wide.
 | | `leading`, `leadingClassName` | | none | 16 × 24 px slot before the title. |
 | | `metadata` | `ReactNode` | none | `text-xs` subtle line under the title. |
 | | `metadataLeading` | `ReactNode` | none | With `leading` and `metadata`, puts the title and metadata in a two-column grid. |
+| | `actionMenu` | `ComponentProps<typeof ResourceOverflowMenu>` | none | Use one label and item list for the overflow button and the header context menu. This takes precedence over `overflowMenu`. |
 | | `actions`, `lifecycleControl`, `overflowMenu` | `ReactNode` | none | Right of the title, in that order, 8 px apart. |
 | | `maxWidthClassName` | `string` | `"max-w-3xl"` | Page width (768 px). |
 | Section parts | `label` | `ReactNode` | required | Section `h2`. |

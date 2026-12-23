@@ -89,7 +89,7 @@ it("keeps an unpinned server panel open when More closes", () => {
     </Provider>,
   );
   fireEvent.contextMenu(button("2 servers"));
-  fireEvent.click(button("Unpin Dev servers"));
+  fireEvent.click(screen.getByRole("menuitem", { name: "Unpin Dev servers" }));
   fireEvent.click(button("More composer controls"));
   fireEvent.click(button("2 servers"));
   expect(screen.getByText("Web and API")).toBeTruthy();
