@@ -1,5 +1,7 @@
 # Materials
 
+For menus, popovers, tooltips and hover cards, use the shared components. Their [floating glass](../foundations/elevation.md#floating-glass) supersedes the older examples below for anchored panels.
+
 Hand-made frosted glass (`backdrop-blur-*`, `backdrop-saturate-*`, literal `backdrop-filter`) moves onto the raised material, whose filter turns off under Reduce Transparency and increased contrast. Target: [`--material-raised-filter`](../foundations/elevation.md#materials).
 
 The raised material is three tokens used together:

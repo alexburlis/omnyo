@@ -5,7 +5,7 @@ Hand-built menus, pickers and floating panels move onto the shared overlays, and
 The shared overlays do what the hand-built copies skip:
 
 - They add the plugin portal scope through `usePortalScopeProps()`, so the hand-written `data-omnyo-portaled-overlay`, `data-omnyo-plugin-root` and `data-omnyo-plugin` attributes can go.
-- They draw the raised material: `bg-(--material-raised)` with its blur filter, `shadow-(--material-shadow-raised)`, `rounded-xl`.
+- They apply [floating glass](../foundations/elevation.md#floating-glass) to the panel and keep phone sheets separate.
 - They handle arrow keys, Home and End, typeahead, Esc and focus return.
 - In a window under 768 px wide (`COMPACT_VIEWPORT_QUERY`, `(max-width: 767px)`, any pointer) `DropdownMenuContent` and `PopoverContent` become a bottom sheet. The sheet is announced by `mobileTitle`, which defaults to "Menu" and "Options".
 

@@ -47,6 +47,7 @@ describe("text tiers on filled surfaces", () => {
     expect(matches("hover:bg-muted")).toBe(false);
     expect(matches("", { "data-on-fill": "" })).toBe(true);
     expect(matches("omnyo-sidebar-selected-row")).toBe(true);
+    expect(matches("omnyo-glass-popover")).toBe(true);
   });
   it("applies pressed and open fills only while their corresponding state is true", () => {
     expect(matches("aria-pressed:bg-state-active")).toBe(false);

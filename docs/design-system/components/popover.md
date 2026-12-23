@@ -100,10 +100,10 @@ Radix `Popover.Anchor` props (`asChild`, `div` attributes). On a phone it render
 | Width | 384 px (`w-96`) | 256 px (`w-64`) | Full width |
 | Padding | 16 px (`p-4`) | 16 px (`p-4`) | 16 px sides, 8 px top, 16 px bottom (`px-4 pt-2 pb-4`), below a 32 px handle |
 | Radius | 12 px (`rounded-xl`) | 12 px | 16 px top corners |
-| Fill | `bg-(--material-raised)` (`--popover` at 92 % light, 94 % dark) behind `--material-raised-filter` (`blur(30px) saturate(180%)`) | same | `bg-background`, 1 px `border`; `bg-black/40` backdrop |
-| Shadow | `shadow-(--material-shadow-raised)` | same | none |
+| Fill | [Floating glass](../foundations/elevation.md#floating-glass) (`omnyo-glass-popover`) | same | `bg-background`, 1 px `border`; `bg-black/40` backdrop |
+| Shadow | `--material-shadow-raised` | same | none |
 | Text | `text-popover-foreground` | same | same |
-| Layer | `z-50` | `z-50`, in its parent's stacking context | `z-50` |
+| Layer | `z-50` in a portal | `z-50` in a portal | `z-50` |
 | Height | Content height | Content height | At most 92 % of the screen minus the keyboard; scrolls |
 
 Type is whatever you put inside; the surface sets no size.
@@ -154,7 +154,7 @@ Forced colours: the panel gets a 1 px `CanvasText` outline. With reduced transpa
 
 ## Tokens it uses
 
-Colour: `--material-raised` (from `--popover`), `popover-foreground`, `background`, `border`. Material: `--material-raised-filter`, `--material-shadow-raised`. Shape: `rounded-xl` (12 px). Motion: `FLOATING_POPOVER_MOTION`, `--motion-duration-base`, `--motion-duration-sheet`, `--motion-ease-sheet`. See [Color](../foundations/color.md), [Elevation](../foundations/elevation.md), [Size and shape](../foundations/size-and-shape.md), [Motion](../foundations/motion.md), [Layers](../foundations/layers.md), [Focus](../foundations/focus.md) and [Touch](../foundations/touch.md).
+Colour: `--popover`, `popover-foreground`, `background`, `border`. Material: `omnyo-glass-popover`, `--material-shadow-raised`. Shape: `rounded-xl` (12 px). Motion: `FLOATING_POPOVER_MOTION`, `--motion-duration-base`, `--motion-duration-sheet`, `--motion-ease-sheet`. See [Color](../foundations/color.md), [Elevation](../foundations/elevation.md), [Size and shape](../foundations/size-and-shape.md), [Motion](../foundations/motion.md), [Layers](../foundations/layers.md), [Focus](../foundations/focus.md) and [Touch](../foundations/touch.md).
 
 ## Hand-written versions to replace
 
@@ -208,7 +208,6 @@ export function DisplayOptions() {
 
 ## Open questions
 
-- `HoverCardContent` is not portaled and carries no `portal-scope` attributes (`hover-card.tsx:11-28`), so it sits in its parent's stacking context, can be clipped, and is not carved out of window drag regions (`[data-omnyo-portaled-overlay]` in `theme.css`). It also spells its blur `backdrop-filter-(--material-raised-filter)` where the other surfaces use `[backdrop-filter:var(--material-raised-filter)]`. **Until decided:** use `HoverCard` only outside the title bar and other window-drag regions, under no `overflow-hidden` parent that would clip it.
 - The app's `useHoverPopover` and `HoverCard` both open a panel on hover, with different delays (0 and 160 ms against Radix's 700 and 300 ms), and the hook is app only. **Until decided:** leave `PaneMaximizeButton` and `ThreadContextWindowIndicator` on the hook; build new hover previews, and every plugin one, with `HoverCard`.
 - `PopoverAnchor` renders only its children on a phone, so a virtual anchor such as the text selection in `TimelineSelectionMenu.tsx:208` has no shared path. **Until decided:** leave `TimelineSelectionMenu` on raw Radix `Popover.Root`; elsewhere anchor to a real element with `PopoverAnchor` and let the phone show the sheet.
 - Three callers restyle the surface (`shadow-lg` in `MicrophonePreferencesPopoverContent.tsx:20`, `border-0 bg-transparent p-0 shadow-none` in `ThreadContextWindowIndicator.tsx:302`, `bg-sidebar` in `usage-footer.tsx:1317`), which the [Rules](#rules) forbid, and there is no frameless variant. **Until decided:** leave those three as they are; new popovers keep the surface and change only width, padding and layout.

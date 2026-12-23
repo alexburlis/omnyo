@@ -337,6 +337,7 @@ describe("responsive Popover", () => {
     const compactView = renderAt(true);
     act(() => vi.advanceTimersByTime(120));
     const sheet = screen.getByTestId("width-content");
+    expect(sheet.closest(".omnyo-glass-popover")).toBeNull();
     expect(sheet.style.width).toBe("auto");
     expect(sheet.style.minWidth).toBe("auto");
     expect(sheet.style.maxWidth).toBe("none");
@@ -345,6 +346,7 @@ describe("responsive Popover", () => {
 
     renderAt(false);
     const desktop = screen.getByTestId("width-content");
+    expect(desktop.classList.contains("omnyo-glass-popover")).toBe(true);
     expect(desktop.className).toContain("w-56");
     expect(desktop.style.width).toBe("13rem");
     expect(desktop.style.maxWidth).toBe("13rem");

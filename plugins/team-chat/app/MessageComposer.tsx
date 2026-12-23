@@ -1004,7 +1004,7 @@ export const MessageComposer = memo(function MessageComposer({
             onInteractOutside={(event) => {
               if (event.target === textareaRef.current) event.preventDefault();
             }}
-            className="max-h-[min(12rem,var(--radix-popover-content-available-height))] w-72 max-w-(--radix-popover-content-available-width) overflow-y-auto overscroll-contain rounded-xl border border-border bg-card p-1 shadow-md"
+            className="max-h-[min(12rem,var(--radix-popover-content-available-height))] w-72 max-w-(--radix-popover-content-available-width) overflow-y-auto overscroll-contain p-1"
           >
             {visibleAutocomplete.items.map((item, idx) => (
               <button
@@ -1353,7 +1353,7 @@ export const MessageComposer = memo(function MessageComposer({
                       if (document.activeElement === textareaRef.current)
                         event.preventDefault();
                     }}
-                    className="max-h-(--radix-popover-content-available-height) w-60 max-w-(--radix-popover-content-available-width) overflow-y-auto overscroll-contain rounded-xl border border-border bg-card p-2 shadow-md"
+                    className="max-h-(--radix-popover-content-available-height) w-60 max-w-(--radix-popover-content-available-width) overflow-y-auto overscroll-contain p-2"
                   >
                     <div className="grid grid-cols-8 gap-1">
                       {COMMON_PICKER_EMOJIS.map((item) => (

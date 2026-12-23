@@ -3,7 +3,7 @@
 Pick a shadow, a raised edge or a material by what the thing is, not by how
 high it should look. Cards stay flush with the page and are told apart by a
 border and `shadow-card`. Things that float (menus, popovers, tooltips) use the
-raised material with a hairline edge and `--material-shadow-raised`; things
+[floating glass](#floating-glass) with a hairline edge and `--material-shadow-raised`. Things
 that take over (dialogs, sheets) use `bg-surface-elevated` with
 `--material-shadow-float`. In dark mode floating surfaces also lift in tint,
 and the drop part of every shadow turns black (inset highlights stay ink).
@@ -34,7 +34,7 @@ Notation as on [Color](./color.md#how-to-read-the-values): **ink N% α** is
 | Raised thumb, navigation strip | `bg-(--rail-thumb)` in a `bg-(--rail-track)` track | `.omnyo-rim` | `shadow-thumb` | [Navigation strip](../components/navigation-strip.md) |
 | Raised thumb, segmented control | `bg-surface-thumb` in a `bg-surface-recessed` track | none | `shadow-control` | [Segmented control](../components/segmented-control.md); the active `Tabs` trigger also uses `bg-surface-thumb` |
 | Bottom-anchored surface | its fill | its edge | `shadow-lift` (casts upward) | composer stacks |
-| Floating: menu, popover, tooltip, hover card | `bg-(--material-raised)` `[backdrop-filter:var(--material-raised-filter)]` (`hover-card` and `navigation-menu` write `backdrop-filter-(--material-raised-filter)`) | inset `--material-line` (in the shadow) | `shadow-(--material-shadow-raised)` | [Dropdown menu](../components/dropdown-menu.md), [Context menu](../components/context-menu.md), [Popover](../components/popover.md), [Tooltip](../components/tooltip.md) |
+| Floating: menu, popover, tooltip, hover card | [`omnyo-glass-popover`](#floating-glass) | inset `--material-line` (in the shadow) | `--material-shadow-raised` | [Dropdown menu](../components/dropdown-menu.md), [Context menu](../components/context-menu.md), [Popover](../components/popover.md), [Tooltip](../components/tooltip.md) |
 | Taking over: dialog, alert dialog, sheet | `bg-surface-elevated` | inset `--material-line` | `shadow-(--material-shadow-float)` | [Dialog](../components/dialog.md) |
 | Taking over: bottom drawer (`drawer.tsx`) | `bg-surface-elevated` | none | light: a hand-written upward `shadow-[0_-12px_36px_-8px_<ink 18% α>,0_-2px_10px_-2px_<ink 8% α>]`; dark: `shadow-(--material-shadow-float)` | `Drawer` |
 
@@ -101,6 +101,15 @@ with `padding: var(--hairline)` and a mask that leaves only the edge ring. The
 element must be positioned. `DESIGN.md`: the navigation-strip thumb uses
 `shadow-thumb` with `omnyo-rim`.
 
+## Floating glass
+
+Shared menus, popovers, select lists, hover cards and tooltips apply
+`omnyo-glass-popover` to the floating container. [The stylesheet](../../../apps/app/src/components/ui/glass.css)
+mixes 76% `--popover` with transparency, adds the theme reflection and uses
+`blur(20px) saturate(155%)` behind the panel. The raised shadow supplies its edge.
+Increased contrast, reduced transparency, forced colours and browsers without
+backdrop blur use solid `--popover`. Compact sheets keep their own surface.
+
 ## Materials
 
 Materials are the shell's surfaces. Light mode keeps chrome and smoke opaque
@@ -117,7 +126,7 @@ every material opaque.
 | `--material-line` | none (`border-(--material-line)`) | `var(--border)` | ink 10% α | The 0.5 px edge of every material surface; also `kbd`, question form, Decision view panes |
 | `--material-highlight` | none | `transparent` | ink 6% α | The top highlight inside the material shadows |
 | `--material-shadow` | none | `var(--shadow-color)` | same | The shadow colour inside the material shadows |
-| `--material-raised` | none (`bg-(--material-raised)`) | `color-mix(in oklab, var(--popover) 92%, transparent)` | popover 94% | Menus, popovers, tooltips, hover cards, navigation menu, inline rename editor, the composer, toasts, the notification centre |
+| `--material-raised` | none (`bg-(--material-raised)`) | `color-mix(in oklab, var(--popover) 92%, transparent)` | popover 94% | The raised composer and other raised surfaces |
 | `--material-raised-filter` | none (`[backdrop-filter:var(--material-raised-filter)]`) | `blur(30px) saturate(180%)` | same | The glass behind `--material-raised` |
 | `--material-shadow-raised` | none (`shadow-(--material-shadow-raised)`) | `inset 0 0 0 0.5px var(--material-line)`, `inset 0 0.5px 0 var(--material-highlight)`, `0 10px 28px -8px var(--material-shadow)` | same | Floating surfaces: menus, popovers, tooltips, hover cards, the composer |
 | `--material-shadow-float` | none (`shadow-(--material-shadow-float)`) | the same two insets, `0 18px 40px -10px var(--material-shadow)`, `0 3px 10px` material-shadow 75% | same | Dialogs, alert dialogs, sheets, the bottom drawer in dark mode, the lifted compact long-press menu, toasts (`app-toast.tsx`), the notification centre |
@@ -181,7 +190,7 @@ taken on 17 Dec 2026.
 
 | Raw value | Count | Replace with |
 | --- | --- | --- |
-| `bg-popover` on a hand-made floating panel | 30 in 21 files (wireframes 5, workflows 4, `ThreadTableOfContents`, `TimelineSelectionMenu`, `MentionMenu`, `NotificationCenter`, `DesktopZoomIndicator`, `PluginComposerPopup` and others) | `bg-(--material-raised)` with `[backdrop-filter:var(--material-raised-filter)]` and `shadow-(--material-shadow-raised)`, or the shared [Popover](../components/popover.md) / `MENU_CONTENT_BASE_CLASS` ([States](./states.md#class-tokens-menu-styles)). Keep `bg-popover` for a sticky header inside a popover. |
+| `bg-popover` on a hand-made floating panel | 30 in 21 files (wireframes 5, workflows 4, `ThreadTableOfContents`, `TimelineSelectionMenu`, `MentionMenu`, `NotificationCenter`, `DesktopZoomIndicator`, `PluginComposerPopup` and others) | Use the shared [Popover](../components/popover.md) / `MENU_CONTENT_BASE_CLASS` ([States](./states.md#class-tokens-menu-styles)). Keep `bg-popover` for a sticky header inside a popover. |
 | `bg-popover/95`, `/90`, `/92` | 3, 3, 2 | `bg-(--material-raised)` (92% light, 94% dark) |
 | `bg-background/80`, `/85`, `/90`, `/95` | 5, 2, 3, 1 | A frosted bar: `bg-surface-scrim` (92%). A floating button: `bg-(--material-raised)`. |
 | `bg-background/60`, `/70` | 3, 3 | Inside a card: `bg-surface-raised-solid`. Over media: `bg-surface-scrim`. |
@@ -202,9 +211,9 @@ taken on 17 Dec 2026.
 
 - A card is `Card`: `bg-card`, `border-border`, `shadow-card`. Never lift a
   card with `shadow-md` or a tint.
-- Anything that floats uses the raised material: background, filter and
-  `--material-shadow-raised` together. The shared menu, popover and tooltip
-  already do; copy `MENU_CONTENT_BASE_CLASS` if you must build one.
+- Use the shared floating components. Give a custom anchored panel
+  `omnyo-glass-popover` once on its outer container. Leave the content
+  transparent so the panel has one edge and one blur layer.
 - Anything that takes over the screen uses `bg-surface-elevated` and
   `--material-shadow-float`, through [Dialog](../components/dialog.md).
 - Build shadow colour from `--shadow-color` or `--ink`, never from black or a
@@ -245,15 +254,6 @@ No test fails on a hand-written shadow or a hand-made floating surface.
   theme-preview's token list reads them, but custom themes may set them.
   **Until decided:** leave them in `theme.css` and do not use them in new
   code.
-- **`bg-popover` vs the raised material.** 30 hand-made floating panels paint
-  opaque `bg-popover` with a scale shadow (for example
-  `tasks-editor.tsx:612`), while every shared floating surface uses the
-  translucent raised material. **Until decided:** move each one to the shared
-  [Popover](../components/popover.md) or to `bg-(--material-raised)`,
-  `[backdrop-filter:var(--material-raised-filter)]` and
-  `shadow-(--material-shadow-raised)`; keep `bg-popover` only for a sticky
-  header inside a popover, or where the translucent glass makes the panel
-  unreadable, and say why in a comment.
 - **Owner:** media scrims have no token. 38 classes use `bg-black/N` and
   `text-white` at 10 alphas (for example `AttachmentPreview.tsx:200`,
   `image-lightbox.tsx:244`). **Until decided:** leave them as they are; a new

@@ -6,7 +6,6 @@ import { fileURLToPath } from "node:url";
 import { cleanup, render } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { APP_PAGE_HEADER_SURFACE_CLASS } from "@/components/layout/AppPageHeader";
-import { AppToastContent } from "./app-toast";
 import { ScrollToBottomButton } from "./scroll-to-bottom-button";
 
 const appSourceRoot = join(dirname(fileURLToPath(import.meta.url)), "../..");
@@ -90,6 +89,41 @@ describe("timeline and overlay materials", () => {
     expect(APP_PAGE_HEADER_SURFACE_CLASS).not.toContain("backdrop-blur");
   });
 
+  it.each([
+    ["glass.css", ".omnyo-glass-popover"],
+    ["glass-toast.css", ".lg-toast-root"],
+  ])(
+    "keeps %s solid unless accessible backdrop blur is available",
+    (file, selector) => {
+      const css = readFileSync(
+        join(appSourceRoot, "components/ui", file),
+        "utf8",
+      );
+
+      const [base, enhanced] = css.split("@media ");
+
+      expect(base).toContain(selector);
+      expect(base).toMatch(/background(?:-color)?: var\(--popover\)/u);
+      expect(base).toContain("box-shadow: var(--material-shadow-");
+      expect(base).not.toContain("backdrop-filter");
+      const condition = enhanced?.split("{")[0];
+      expect(condition).toContain("(forced-colors: none)");
+      expect(condition).toContain("(prefers-contrast: no-preference)");
+      expect(condition).toContain(
+        "(not (prefers-reduced-transparency: reduce))",
+      );
+
+      const supported = enhanced?.split(
+        "@supports (backdrop-filter: blur(1px))",
+      )[1];
+
+      expect(supported).toContain(selector);
+      expect(supported?.split(selector)[1]?.split("}")[0]).toContain(
+        "backdrop-filter: blur(",
+      );
+    },
+  );
+
   it("keeps the shared overlay backdrops free of blur", () => {
     const sharedUiRoot = join(
       dirname(fileURLToPath(import.meta.url)),
@@ -121,11 +155,7 @@ describe("timeline and overlay materials", () => {
     ]) {
       const source = readFileSync(join(appSourceRoot, file), "utf8");
       const filters = source.match(/backdrop-(?:blur|filter)[^\s"']*/gu) ?? [];
-      expect(filters, file).toEqual(
-        file === "components/ui/app-toast.tsx"
-          ? ["backdrop-filter-(--material-raised-filter)"]
-          : [],
-      );
+      expect(filters, file).toEqual([]);
     }
   });
 
@@ -181,17 +211,5 @@ describe("timeline and overlay materials", () => {
           ),
       ),
     ).toBe(true);
-  });
-
-  it("renders toasts with the theme's raised surface and matching filter", () => {
-    const view = render(<AppToastContent title="Saved" tone="success" />);
-
-    const surface = view.container.querySelector("[data-app-toast-surface]");
-
-    expect(surface?.className).toContain("bg-(--material-raised)");
-    expect(surface?.className).toContain(
-      "backdrop-filter-(--material-raised-filter)",
-    );
-    expect(surface?.className).toContain("shadow-(--material-shadow-float)");
   });
 });

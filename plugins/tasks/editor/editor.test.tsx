@@ -864,9 +864,12 @@ describe("TasksEditor submit-on-Enter", () => {
       />,
     );
 
-    editor!.chain().focus().insertContent("@").run();
+    editor!.commands.insertContent("@");
     await screen.findByText("Pick me");
-    fireEvent.keyDown(getEditorSurface(screen.container), { key: "Enter" });
+    const surface = getEditorSurface(screen.container);
+    fireEvent.focusIn(surface);
+    expect(screen.queryByText("Pick me")).toBeTruthy();
+    fireEvent.keyDown(surface, { key: "Enter" });
     await waitFor(() =>
       expect(
         screen.container.querySelector('[data-task-mention="TSK-1"]'),

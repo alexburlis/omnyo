@@ -1379,11 +1379,7 @@ export function ThreadTableOfContents({
                     />
                   </button>
                 </TooltipTrigger>
-                <TooltipContent
-                  side="left"
-                  sideOffset={8}
-                  className="max-w-72 border border-border bg-popover text-popover-foreground shadow-lg"
-                >
+                <TooltipContent side="left" sideOffset={8} className="max-w-72">
                   <TocItemPreview
                     item={item}
                     senderThreadMetadataById={senderThreadMetadataById}
@@ -1421,9 +1417,7 @@ export function ThreadTableOfContents({
               FLOATING_POPOVER_MOTION,
             )}
           >
-            <div className="rounded-lg border border-border bg-popover p-1 shadow-lg">
-              {panel}
-            </div>
+            <div className="omnyo-glass-popover rounded-lg p-1">{panel}</div>
           </div>
         ) : null}
       </div>

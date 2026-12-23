@@ -122,7 +122,7 @@ One look, two trigger sizes. Height on any coarse pointer comes from `pointer-co
 | Part | Look |
 | --- | --- |
 | Trigger | `w-full`, `rounded-md` (6 px), 1 px `border-input`, transparent fill, `text-sm` (13 px; 15 px on a phone), value cut to one line, 16 px ChevronDown at 50% opacity |
-| Desktop list | `rounded-xl` (12 px), `bg-(--material-raised)` with its backdrop filter and `--material-shadow-raised`, 5 px padding, at least 128 px wide (`min-w-[8rem]`) and as wide as the trigger, at most 384 px tall (`max-h-96`), then it scrolls with chevrons |
+| Desktop list | `rounded-xl` (12 px), [floating glass](../foundations/elevation.md#floating-glass), 5 px padding, at least 128 px wide (`min-w-[8rem]`) and as wide as the trigger, at most 384 px tall (`max-h-96`), then it scrolls with chevrons |
 | Desktop row | `MENU_CHECKBOX_ITEM_BASE_CLASS`: `rounded-lg`, `px-2 py-1` with `pl-7` for the check, `text-sm leading-4`, 24 px tall; at least 36 px on a coarse pointer (`pointer-coarse:min-h-9`). The check is 14 px at `left-2`. |
 | Group label | `text-caption` (11 px), 14 px line, semibold, `--muted-foreground`, `px-2 pt-1 pb-0.5` |
 | Separator | `h-(--hairline)` in `--border-hairline`, `mx-2 my-[5px]` |
@@ -188,9 +188,9 @@ One look, two trigger sizes. Height on any coarse pointer comes from `pointer-co
 | `--muted-foreground` | `data-placeholder:text-muted-foreground` | `oklch(0.518 0.01 268)` | `oklch(0.657 0.008 267)` | Placeholder, group labels |
 | `--ring` | `focus-visible:border-ring outline-ring/35` | `--primary` | `--primary` | Trigger focus |
 | `--destructive` | `aria-invalid:border-destructive` | `oklch(0.45 0.19 25.86)` | `oklch(0.56 0.19 22.17)` | Invalid trigger |
-| `--material-raised` | `bg-(--material-raised)` | popover 92% over transparent | popover 94% over transparent | Desktop list |
-| `--material-shadow-raised` | `shadow-(--material-shadow-raised)` | 0.5 px inset `--material-line` edge, 0.5 px inset `--material-highlight` top, `0 10px 28px -8px` `--material-shadow` | same | Desktop list shadow |
-| `--material-raised-filter` | `[backdrop-filter:var(--material-raised-filter)]` | `blur(30px) saturate(180%)` | same | Desktop list backdrop. Reduced transparency and increased contrast set it to `none` and the fill to solid `--popover`. |
+| `--popover` | `omnyo-glass-popover` | [Floating glass](../foundations/elevation.md#floating-glass) | same | Desktop list |
+| `--material-shadow-raised` | `omnyo-glass-popover` | 0.5 px inset `--material-line` edge, 0.5 px inset `--material-highlight` top, `0 10px 28px -8px` `--material-shadow` | same | Desktop list shadow |
+| Backdrop | `omnyo-glass-popover` | `blur(20px) saturate(155%)` | same | Desktop list with standard transparency and contrast |
 | `--popover-foreground` | `text-popover-foreground` | `--ink` | `--ink` | Desktop list text |
 | `--system-accent`, `--system-accent-foreground` | `MENU_ITEM_NEUTRAL_STATE_CLASS` | `--primary`, `--primary-foreground` | ink 50% in canvas, `#ffffff` | Highlighted desktop row |
 | `--state-hover`, `--state-active` | `focus:bg-state-hover active:bg-state-active` | ink 5.9%, 11.8% | ink 13.8%, 22.5% | Phone rows |

@@ -263,11 +263,11 @@ export function ThreadContextWindowIndicator({
         align="end"
         sideOffset={8}
         mobileTitle={titleLabel}
-        className="w-auto border-0 bg-transparent p-0 shadow-none max-md:p-0"
+        className="w-auto p-0 max-md:p-0"
       >
         <ThreadContextWindowCard
           usage={usage}
-          className="max-md:w-full max-md:rounded-none max-md:border-0 max-md:bg-transparent max-md:px-4 max-md:pt-2 max-md:pb-[max(1rem,env(safe-area-inset-bottom))] max-md:shadow-none"
+          className="border-0 bg-transparent shadow-none max-md:w-full max-md:rounded-none max-md:px-4 max-md:pt-2 max-md:pb-[max(1rem,env(safe-area-inset-bottom))]"
         />
       </PopoverContent>
     </Popover>

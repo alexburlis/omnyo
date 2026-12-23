@@ -977,7 +977,7 @@ function ShortcutEditorPopover({
         aria-label={`Change the shortcut for ${label}`}
         aria-modal="true"
         data-omnyo-native-occlusion="window"
-        className="z-95 w-76 max-h-[max(0px,var(--radix-popover-content-available-height))] max-w-[max(0px,var(--radix-popover-content-available-width))] overflow-auto rounded-2xl bg-popover/95 p-3 text-popover-foreground shadow-xl ring-1 ring-border backdrop-blur-xl outline-none animate-in fade-in-0 zoom-in-95 duration-(--motion-duration-base)"
+        className="z-95 w-76 max-h-[max(0px,var(--radix-popover-content-available-height))] max-w-[max(0px,var(--radix-popover-content-available-width))] overflow-auto rounded-2xl omnyo-glass-popover p-3 text-popover-foreground outline-none animate-in fade-in-0 zoom-in-95 duration-(--motion-duration-base)"
         data-testid="app-shortcut-editor"
         ref={panelRef}
         role="dialog"

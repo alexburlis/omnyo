@@ -2304,11 +2304,8 @@
   flex-direction: column;
   gap: 3px;
   padding: 7px 10px 8px;
-  border: 1px solid var(--border);
   border-radius: 8px;
-  background: var(--popover);
   color: var(--popover-foreground);
-  box-shadow: var(--shadow-md);
   pointer-events: none;
   overflow-wrap: anywhere;
   animation: ct-hint-in 0.12s ease-out;

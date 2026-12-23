@@ -22,7 +22,7 @@ const HoverCardContent = React.forwardRef<
       align={align}
       sideOffset={sideOffset}
       className={cn(
-        "z-50 w-64 max-w-(--radix-hover-card-content-available-width) max-h-(--radix-hover-card-content-available-height) overflow-auto rounded-xl bg-(--material-raised) backdrop-filter-(--material-raised-filter) p-4 text-popover-foreground shadow-(--material-shadow-raised) outline-none origin-(--radix-hover-card-content-transform-origin)",
+        "z-50 w-64 max-w-(--radix-hover-card-content-available-width) max-h-(--radix-hover-card-content-available-height) overflow-auto rounded-xl omnyo-glass-popover p-4 text-popover-foreground outline-none origin-(--radix-hover-card-content-transform-origin)",
         FLOATING_POPOVER_MOTION,
         className,
       )}

@@ -1482,6 +1482,7 @@ html[data-native-platform="ios"]
 /* Filled surfaces inherit the stronger text tiers. :where keeps theme and
  * component colour overrides authoritative, including emphasized selections. */
 :where(
+  .omnyo-glass-popover,
   [class~="bg-(--material-raised)"],
   [class~="bg-(--rail-track)"],
   [class~="bg-(--state-hover)"],
@@ -1494,6 +1495,7 @@ html[data-native-platform="ios"]
   [class~="bg-accent/20"],
   [class~="bg-accent/50"],
   [class~="bg-attention/10"],
+  [class~="bg-attention/12"],
   [class~="bg-attention/17"],
   [class~="bg-background/15"],
   [class~="bg-background/30"],
@@ -1603,6 +1605,7 @@ html[data-native-platform="ios"]
   [class~="bg-status-needs-you/24"],
   [class~="bg-surface-attention"],
   [class~="bg-surface-destructive"],
+  [class~="bg-surface-destructive/60"],
   [class~="bg-surface-elevated"],
   [class~="bg-surface-raised"],
   [class~="bg-surface-raised-solid"],
@@ -1630,10 +1633,12 @@ html[data-native-platform="ios"]
   [class~="bg-timeline-accent/[0.06]"],
   [class~="bg-warning/10"],
   [class~="bg-warning/15"],
+  [class~="bg-warning/20"],
   [class~="bg-warning/25"],
   [class~="bg-warning/30"],
   [class~="bg-warning/35"],
   [class~="bg-warning/5"],
+  [class~="[&\_code]:bg-muted"] code,
   [class~="[&\_tbody>tr:hover]:bg-state-hover"] tbody > tr:hover,
   [class~="[&\_tbody>tr:nth-child(even)]:bg-surface-recessed/50"]
     tbody
@@ -1643,6 +1648,7 @@ html[data-native-platform="ios"]
   [class~="group/attachment-remove-image"]:hover
     [class~="group-hover/attachment-remove-image:bg-black/70"],
   :is(.dark, .dark *)[class~="dark:bg-black/45"],
+  :is(.dark, .dark *)[class~="dark:bg-secondary"],
   [class~="group/attachment-remove-file"]:hover
     [class~="group-hover/attachment-remove-file:bg-state-hover"],
   [class~="group/marker"]:focus-visible
@@ -1935,6 +1941,7 @@ html[data-window-focused="false"] {
   }
 
   [data-radix-popper-content-wrapper] > *,
+  .omnyo-glass-popover,
   [data-slot="progress"],
   :is([role="switch"], [role="slider"]):not(:focus-visible) {
     outline: 1px solid CanvasText;

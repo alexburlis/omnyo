@@ -149,7 +149,7 @@ In the native path only `textValue` (or the text of `children`), `disabled`, `on
 
 ## Variants and sizes
 
-The HTML menu uses the [Dropdown menu](dropdown-menu.md) classes from `menu-styles.ts`: 12 px radius, 5 px padding, `--material-raised` fill with blur, `--material-shadow-raised`; 24 px rows with 13 px type, 36 px on a touch screen; the accent highlight and `destructive` variant. The differences:
+The HTML menu uses the [Dropdown menu](dropdown-menu.md) classes from `menu-styles.ts`: 12 px radius, 5 px padding, [floating glass](../foundations/elevation.md#floating-glass), `--material-shadow-raised`; 24 px rows with 13 px type, 36 px on a touch screen; the accent highlight and `destructive` variant. The differences:
 
 | Property | Context menu | Dropdown menu |
 | --- | --- | --- |

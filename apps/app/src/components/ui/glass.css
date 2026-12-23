@@ -1,3 +1,12 @@
+/* Floating panels own one material. Keep the opaque base when the user
+   needs stronger separation or the browser cannot blur the backdrop. */
+@layer components {
+  .omnyo-glass-popover {
+    background-color: var(--popover);
+    box-shadow: var(--material-shadow-raised);
+  }
+}
+
 /* Reflect the surrounding palette in the surface paint. The sidebar keeps
    the system material. No masks or live backdrop reads on the scrolling rows,
    composer, inspector or header. */
@@ -30,6 +39,14 @@
   }
 
   @layer components {
+    @supports (backdrop-filter: blur(1px)) {
+      .omnyo-glass-popover {
+        background-color: color-mix(in oklab, var(--popover) 76%, transparent);
+        background-image: var(--glass-face);
+        backdrop-filter: blur(20px) saturate(155%);
+      }
+    }
+
     /* Material shadows already include the hairline and top highlight.
        Keep the light on the container, leaving its controls to paint their
        own hover, selection and keyboard focus. */
