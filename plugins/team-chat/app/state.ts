@@ -186,7 +186,7 @@ export function useTeamChatBootstrap() {
       const data = await rpc.call(
         "bootstrap",
         { initialChannelId },
-        { pageLoad: true },
+        { pageLoad: true, timeoutMs: 10_000 },
       );
 
       store.syncFromResource(data, false, null, () => invalidateRef.current());
