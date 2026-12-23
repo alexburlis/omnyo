@@ -1,3 +1,5 @@
+import { enableExplicitYield } from "./services/inbox/yield-boundary.js";
+import { registerExplicitYield } from "./services/inbox/explicit-dispatch.js";
 import { onCommandTerminalExited } from "./services/inbox/waits.js";
 import { isPrivateBotThread } from "@omnyo/db";
 import {
@@ -2246,6 +2248,12 @@ export function createApp(
     watchBuiltinPluginSources:
       process.env.OMNYO_MANAGED_DEV_BUILTIN_PLUGIN_HOT_RELOAD === "1",
   });
+
+  if (deps.config.featureFlags.explicitWaits) {
+    enableExplicitYield(deps.db, (tx, evidence, input) =>
+      registerExplicitYield(tx, deps, evidence, input),
+    );
+  }
 
   deps.terminalSessions.setCommandExitListener((terminal) => {
     void onCommandTerminalExited(deps, terminal, Date.now()).catch((error) => {

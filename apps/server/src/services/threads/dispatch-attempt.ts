@@ -1,3 +1,14 @@
+import {
+  canAdmitExplicitStart,
+  prepareExplicitResume,
+  withPendingOwnerSend,
+  type ExplicitStart,
+} from "./explicit-resume.js";
+import {
+  claimExplicitDispatch,
+  getExplicitClaim,
+  prepareExplicitDispatch,
+} from "../inbox/explicit-dispatch.js";
 import { assertOrdinaryThread } from "./bot-guard.js";
 import { checkWorkAttempt } from "./work-assignments.js";
 import { messageSourceNotice } from "./message-source.js";
@@ -21,6 +32,7 @@ import {
   getLastStoredTurnRequestEvent,
   getHost,
   type EnvironmentRow,
+  type DbQueryConnection,
   getThread,
   isThreadQueueAutoSendPaused,
   listRunningThreads,
@@ -279,7 +291,10 @@ export function listRunningThreadsWithIntendedHosts(
 }
 
 export type DispatchAttemptSource =
-  | { kind: "inline" }
+  | {
+      kind: "inline";
+      beforeRequestAppend?: (tx: DbQueryConnection, requestId: string) => void;
+    }
   | {
       kind: "drain";
       claimed: ClaimedQueuedThreadMessageRow[];
@@ -317,6 +332,12 @@ export interface DispatchAttemptArgs {
   trigger: "auto-dispatch" | "user";
 }
 
+type DispatchRunArgs = Omit<DispatchAttemptArgs, "source"> & {
+  source:
+    | DispatchAttemptSource
+    | { kind: "explicit-resume"; start: ExplicitStart };
+};
+
 export type DispatchAttemptOutcome =
   | { kind: "dispatched" }
   | { kind: "queued"; entry: ThreadQueuedMessage; started?: "compaction" };
@@ -333,11 +354,13 @@ export function resolveDispatchAttemptKind(
 }
 
 function dispatchStarter(
-  args: DispatchAttemptArgs,
+  args: DispatchRunArgs,
   author: { initiator: string },
   message: QueuedDispatchMessage,
   sendNow: boolean,
 ): "owner" | "owner-override" | "retry" | "other" {
+  if (args.source.kind === "explicit-resume") return "other";
+
   if (args.retryOf !== undefined || args.queuePayload.kind === "retry")
     return "retry";
 
@@ -349,14 +372,90 @@ function dispatchStarter(
   return sendNow ? "owner-override" : "owner";
 }
 
+type DispatchRunOutcome = DispatchAttemptOutcome | { kind: "deferred" };
+
+function requireImmediateRequest(): never {
+  throw new ApiError(
+    409,
+    "thread_request_deferred",
+    "The chat request needs a ready thread. No request was sent.",
+  );
+}
+
+export async function dispatchExplicitResume(
+  deps: LoggedPendingInteractionWorkSessionDeps,
+  threadId: string,
+): Promise<"dispatched" | "deferred"> {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const prepared = prepareExplicitResume(deps, threadId);
+
+      if (!prepared) return "deferred";
+
+      const outcome = await runDispatchAttempt(
+        deps,
+        {
+          thread: prepared.thread,
+          payload: prepared.payload,
+          source: { kind: "explicit-resume", start: prepared.start },
+          queuePayload: { kind: "inline" },
+          pluginSubmission: null,
+          systemNotice: null,
+          origin: null,
+          originPluginId: null,
+          startedOnBehalfOf: null,
+          trigger: "auto-dispatch",
+        },
+        { deliveryMode: "queue", reattempted: false },
+      );
+
+      if (outcome.kind === "queued")
+        throw new Error("An explicit resume cannot be queued");
+
+      return outcome.kind;
+    } catch (error) {
+      if (error instanceof DispatchThreadStatusChangedError) continue;
+
+      if (!(error instanceof ApiError)) throw error;
+      deps.logger.info(
+        { threadId, code: error.body.code },
+        "Explicit wait admission deferred",
+      );
+
+      return "deferred";
+    }
+  }
+
+  return "deferred";
+}
+
 export function attemptDispatch(
   deps: LoggedPendingInteractionWorkSessionDeps,
   args: DispatchAttemptArgs,
 ): Promise<DispatchAttemptOutcome> {
-  return runDispatchAttempt(deps, args, {
-    deliveryMode: deliveryModeForSendMode(args.payload.mode),
-    reattempted: false,
-  });
+  const dispatch = async (): Promise<DispatchAttemptOutcome> => {
+    const result = await runDispatchAttempt(deps, args, {
+      deliveryMode: deliveryModeForSendMode(args.payload.mode),
+      reattempted: false,
+    });
+
+    if (result.kind === "deferred")
+      throw new Error("Only explicit resumes defer without queueing");
+
+    return result;
+  };
+
+  return args.source.kind === "inline" &&
+    args.trigger === "user" &&
+    args.payload.senderThreadId == null &&
+    args.systemNotice === null &&
+    args.retryOf === undefined &&
+    args.queuePayload.kind === "inline" &&
+    args.startedOnBehalfOf === null &&
+    (args.payload.sendAt ?? 0) <= Date.now() &&
+    messageSourceNotice(args.payload.messageSource, null) === null
+    ? withPendingOwnerSend(deps, args.thread.id, dispatch)
+    : dispatch();
 }
 
 function deliveryModeForSendMode(
@@ -367,7 +466,7 @@ function deliveryModeForSendMode(
 
 async function runOperationDispatch(
   deps: LoggedPendingInteractionWorkSessionDeps,
-  args: DispatchAttemptArgs,
+  args: DispatchRunArgs,
   source: Extract<DispatchAttemptSource, { kind: "operation" }>,
 ): Promise<DispatchAttemptOutcome> {
   await sendThreadMessage(deps, {
@@ -396,9 +495,9 @@ interface DispatchAttemptRun {
 
 async function runDispatchAttempt(
   deps: LoggedPendingInteractionWorkSessionDeps,
-  args: DispatchAttemptArgs,
+  args: DispatchRunArgs,
   run: DispatchAttemptRun,
-): Promise<DispatchAttemptOutcome> {
+): Promise<DispatchRunOutcome> {
   const { thread } = args;
   assertOrdinaryThread(
     deps.db,
@@ -412,8 +511,39 @@ async function runDispatchAttempt(
 
   let { payload } = args;
 
+  if (
+    (args.source.kind === "operation" || payload.compactFirst) &&
+    getExplicitClaim(deps.db, thread.id)
+  )
+    throw new ApiError(
+      409,
+      "turn_start_pending",
+      "Wait until pending delivery has been reconciled",
+    );
+
   if (args.source.kind === "operation") {
     return runOperationDispatch(deps, args, args.source);
+  }
+
+  const explicit =
+    args.source.kind === "explicit-resume" ? args.source.start : null;
+
+  const needsImmediateRequest =
+    args.source.kind === "inline" ? args.source.beforeRequestAppend : undefined;
+
+  if (needsImmediateRequest) {
+    const environment =
+      thread.environmentId && getEnvironment(deps.db, thread.environmentId);
+
+    if (
+      !environment ||
+      environment.status !== "ready" ||
+      !environment.path ||
+      payload.compactFirst ||
+      isPreStartThreadStatus(thread.status) ||
+      (thread.status === "active" && getActiveTurnId(deps, thread.id) === null)
+    )
+      requireImmediateRequest();
   }
 
   ensureThreadIsWritable(thread, true);
@@ -437,7 +567,9 @@ async function runDispatchAttempt(
 
   const saved =
     (thread.status === "error" || thread.status === "idle") &&
-    args.systemNotice === null
+    args.systemNotice === null &&
+    !explicit &&
+    !needsImmediateRequest
       ? readThreadProvisionContext(deps.db, thread.id)
       : null;
 
@@ -494,7 +626,9 @@ async function runDispatchAttempt(
 
   const interruptedStartupRequest =
     recovery?.context.request ??
-    (systemNotice === null &&
+    (!explicit &&
+    !needsImmediateRequest &&
+    systemNotice === null &&
     (thread.status === "error" || thread.status === "idle") &&
     thread.environmentId === null
       ? await restoreInterruptedThreadStartupRequest(deps, thread.id)
@@ -503,6 +637,8 @@ async function runDispatchAttempt(
   const firstDispatch =
     systemNotice === null &&
     (thread.status === "pending" || interruptedStartupRequest !== null);
+
+  if (needsImmediateRequest && firstDispatch) requireImmediateRequest();
 
   const retryStartContext: PendingThreadStartContext | null =
     interruptedStartupRequest === null
@@ -519,7 +655,7 @@ async function runDispatchAttempt(
   const author = resolveDispatchAuthor({
     retrying:
       args.retryOf !== undefined || args.queuePayload.kind === "continuation",
-    systemNotice: systemNotice !== null,
+    systemNotice: systemNotice !== null || explicit?.kind === "automatic",
     senderThreadId,
     startedOnBehalfOf: args.startedOnBehalfOf,
   });
@@ -577,7 +713,11 @@ async function runDispatchAttempt(
   const waitOn = (
     waitingOn: QueuedMessageWaitingOn,
     sendAt: number | null,
-  ): DispatchAttemptOutcome => {
+  ): DispatchRunOutcome => {
+    if (explicit) return { kind: "deferred" };
+
+    if (needsImmediateRequest) requireImmediateRequest();
+
     const entry = recordQueuedMessageWait(
       { db: deps.db, hub: deps.hub, hostSessions: deps.hub },
       {
@@ -599,12 +739,19 @@ async function runDispatchAttempt(
     return { kind: "queued", entry };
   };
 
+  const owner =
+    !explicit &&
+    author.initiator === "user" &&
+    queuedMessage.systemNotice === null &&
+    args.queuePayload.kind === "inline" &&
+    args.retryOf === undefined;
+
   const admitted: { value: PendingThreadAdmission | null } = {
     value: null,
   };
 
   const continued: {
-    outcome: DispatchAttemptOutcome | null;
+    outcome: DispatchRunOutcome | null;
     reattemptThread: Thread | null;
   } = {
     outcome: null,
@@ -659,6 +806,17 @@ async function runDispatchAttempt(
       return;
     }
 
+    const pending = explicit ? null : getExplicitClaim(deps.db, thread.id);
+
+    if (
+      pending &&
+      !(owner && pending.kind === "automatic" && pending.delivery === "unsent")
+    ) {
+      continued.outcome = waitOn({ kind: "turn-starting" }, null);
+
+      return;
+    }
+
     if (thread.status === "active" && payload.mode === "start") {
       throwThreadNotWritable(
         thread,
@@ -669,6 +827,7 @@ async function runDispatchAttempt(
 
     if (
       args.source.kind === "inline" ||
+      explicit ||
       (claimed?.some((row) => overridesOpenFailure(deps.db, row)) ?? false)
     ) {
       const starter = dispatchStarter(args, author, queuedMessage, sendNow);
@@ -784,6 +943,8 @@ async function runDispatchAttempt(
       resolveDispatchAttemptKind(currentThread, payload.mode) === "join-turn" &&
       getActiveTurnId(deps, thread.id) === null
     ) {
+      if (needsImmediateRequest) requireImmediateRequest();
+
       const outcome = queueInputForStartingTurn(deps, {
         claimed,
         input: queuedMessage,
@@ -810,7 +971,7 @@ async function runDispatchAttempt(
     }
 
     if (
-      payload.mode !== "start" &&
+      (payload.mode !== "start" || explicit) &&
       deps.pendingInteractions.hasTurnBoundPendingThreadInteraction(thread.id)
     ) {
       continued.outcome = waitOn({ kind: "interaction" }, null);
@@ -859,7 +1020,7 @@ async function runDispatchAttempt(
           ? null
           : intendedThreadHostId(deps, thread.id),
       environmentIntent: intendedThreadEnvironmentIntent(deps, thread),
-      input: payload.input,
+      input: explicit?.kind === "automatic" ? [] : payload.input,
       requestedExecution: {
         providerId: thread.providerId,
         model: execution.model,
@@ -1020,9 +1181,32 @@ async function runDispatchAttempt(
 
   markTurnTraceSpan("dispatch.checkpoint.done");
   const environment = await requireThreadCommandEnvironment(deps, { thread });
+  let explicitStart = explicit;
+
+  if (owner) {
+    const prepared = prepareExplicitDispatch(deps.db, {
+      deps,
+      threadId: thread.id,
+      kind: "owner",
+      now: Date.now(),
+    });
+
+    if (prepared.kind === "blocked")
+      return waitOn({ kind: "turn-starting" }, null);
+
+    if (prepared.kind === "prepared") {
+      if (
+        prepared.requestId !== null ||
+        thread.status === "active" ||
+        !canAdmitExplicitStart(deps, deps.db, thread, "owner", Date.now())
+      )
+        return waitOn({ kind: "thread-busy" }, null);
+      explicitStart = { kind: "owner", prepared };
+    }
+  }
 
   try {
-    await sendThreadMessage(deps, {
+    const sent = await sendThreadMessage(deps, {
       preparation: {
         author,
         execution,
@@ -1036,7 +1220,10 @@ async function runDispatchAttempt(
       payload: resolvedPayload,
       thread,
       trigger: args.trigger,
-      systemContinuation: args.queuePayload.kind === "continuation",
+      systemContinuation:
+        args.queuePayload.kind === "continuation" ||
+        explicit?.kind === "automatic",
+      ...(explicitStart ? { explicitStart } : {}),
       ...(systemNotice !== null ? { systemNotice } : {}),
       ...(args.retryOf !== undefined ? { retryOf: args.retryOf } : {}),
       beforeAppendInTransaction: (acceptance) => {
@@ -1051,6 +1238,37 @@ async function runDispatchAttempt(
             !isActiveTurnMainRunIdle({ db: tx }, current))
         ) {
           throw new DispatchThreadStatusChangedError();
+        }
+
+        if (acceptance.kind === "turn") {
+          if (needsImmediateRequest)
+            needsImmediateRequest(tx, acceptance.requestId);
+
+          if (explicitStart || owner) {
+            const now = Date.now();
+
+            if (
+              explicitStart &&
+              !canAdmitExplicitStart(deps, tx, thread, explicitStart.kind, now)
+            )
+              throw new DispatchThreadStatusChangedError();
+
+            const decision = claimExplicitDispatch(tx, {
+              deps,
+              threadId: thread.id,
+              kind: explicitStart?.kind ?? "owner",
+              prepared: explicitStart?.prepared ?? { kind: "none" },
+              requestId: acceptance.requestId,
+              now,
+            });
+
+            const replay = explicitStart?.prepared.requestId != null;
+
+            if (decision !== (replay ? "reuse" : "append"))
+              throw new DispatchThreadStatusChangedError();
+          } else if (getExplicitClaim(tx, thread.id) !== null) {
+            throw new DispatchThreadStatusChangedError();
+          }
         }
 
         if (
@@ -1082,10 +1300,14 @@ async function runDispatchAttempt(
         }
       },
     });
+
+    if (sent === "deferred" && explicit) return { kind: "deferred" };
   } catch (error) {
     if (!(error instanceof DispatchThreadStatusChangedError)) {
       throw error;
     }
+
+    if (explicit) throw error;
 
     return reattemptDispatchForThreadChange(
       deps,
@@ -1107,14 +1329,16 @@ class DispatchThreadStatusChangedError extends Error {}
 
 async function reattemptDispatchForThreadChange(
   deps: LoggedPendingInteractionWorkSessionDeps,
-  args: DispatchAttemptArgs,
+  args: DispatchRunArgs,
   thread: Thread | null,
   run: DispatchAttemptRun,
   waitOn: (
     waitingOn: QueuedMessageWaitingOn,
     sendAt: number | null,
-  ) => DispatchAttemptOutcome,
-): Promise<DispatchAttemptOutcome> {
+  ) => DispatchRunOutcome,
+): Promise<DispatchRunOutcome> {
+  if (args.source.kind === "explicit-resume") return { kind: "deferred" };
+
   if (thread === null) {
     throw new ApiError(404, "thread_not_found", "Thread not found");
   }

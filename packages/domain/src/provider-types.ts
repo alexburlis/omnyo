@@ -185,7 +185,22 @@ export const toolCallOutputItemSchema = z.discriminatedUnion("type", [
   }),
 ]);
 
+export const YIELD_UNTIL_TOOL_NAME = "yieldUntil";
+
+export const yieldOriginSchema = z
+  .object({
+    version: z.literal(1),
+    providerId: z.literal("codex"),
+    providerThreadId: z.string().min(1),
+    providerTurnId: z.string().min(1),
+    providerCallId: z.string().min(1),
+  })
+  .strict();
+
+export type YieldOrigin = z.infer<typeof yieldOriginSchema>;
+
 export const toolCallRequestSchema = z.object({
+  yieldOrigin: yieldOriginSchema.optional(),
   requestId: z.union([z.string().min(1), z.number()]),
   threadId: z.string().min(1),
   providerThreadId: z.string().min(1),

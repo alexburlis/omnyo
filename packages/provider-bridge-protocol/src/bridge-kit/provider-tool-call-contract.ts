@@ -22,6 +22,9 @@ export function decodeNormalizedProviderToolCallRequest(
     providerThreadId: parsed.data.providerThreadId,
     turnId: parsed.data.turnId,
     callId: parsed.data.callId,
+    ...(parsed.data.yieldOrigin
+      ? { yieldOrigin: parsed.data.yieldOrigin }
+      : {}),
     tool: parsed.data.tool,
     ...(parsed.data.arguments !== undefined
       ? { arguments: parsed.data.arguments }

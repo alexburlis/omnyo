@@ -52,6 +52,12 @@ import {
   type WaitRow,
 } from "./store.js";
 import { getInboxThread, inboxRootOf } from "./family.js";
+import {
+  bindChatRequests,
+  getTurnMark,
+  settleBoundChatRequests,
+} from "./chat-requests.js";
+import { acceptExplicitDispatch, finishYield } from "./explicit-dispatch.js";
 import { isMaintenanceTurnRequest } from "../threads/maintenance-silence.js";
 
 export type InboxRunOutcome = "completed" | "failed" | "stopped" | "suspended";
@@ -120,6 +126,12 @@ export function onTurnInputAccepted(
 ): void {
   if (isMaintenanceTurnRequest(db, args)) return;
 
+  if (getTurnMark(db, args.threadId, args.turnId)?.endedAt != null) return;
+  const wait = findWaitByDispatchRequest(db, args.requestId);
+  const withdrawn = wait?.explicitPhase === "closed";
+  const predecessorTurnId = acceptExplicitDispatch(db, args);
+  bindChatRequests(db, { ...args, predecessorTurnId });
+
   const owner = getOwnerInputByRequest(db, args.requestId);
 
   if (owner !== null && owner.state === "running")
@@ -138,7 +150,9 @@ export function onTurnInputAccepted(
 
   updateOwnerInputs(
     db,
-    owed.map((input) => input.id),
+    owed
+      .filter((input) => !withdrawn && input.reservedWaitId === null)
+      .map((input) => input.id),
     { state: "running", turnId: args.turnId },
     args.now,
   );
@@ -155,13 +169,11 @@ export function onTurnInputAccepted(
     args.now,
   );
 
-  const wait = findWaitByDispatchRequest(db, args.requestId);
-
   insertTurnMark(db, {
     threadId: args.threadId,
     turnId: args.turnId,
-    waitId: wait?.id ?? null,
-    waitGeneration: wait?.generation ?? null,
+    waitId: withdrawn ? null : (wait?.id ?? null),
+    waitGeneration: withdrawn ? null : (wait?.generation ?? null),
     evaluation: wait?.status === "evaluating",
     now: args.now,
   });
@@ -186,7 +198,14 @@ function closeWait(
   updateWait(
     db,
     wait.id,
-    { status: "closed", closedReason: reason, closedAt: now },
+    {
+      status: "closed",
+      closedReason: reason,
+      closedAt: now,
+      ...(wait.explicitPhase
+        ? { explicitPhase: "closed", explicitDelivery: null }
+        : {}),
+    },
     now,
   );
 }
@@ -204,6 +223,7 @@ function deliveredSummary(db: DbQueryConnection, wait: WaitRow): string {
 }
 
 export interface InboxRunEndArgs {
+  turnId?: string;
   threadId: string;
   outcome: InboxRunOutcome;
   reason: string | null;
@@ -227,8 +247,8 @@ export function applyInboxRunEnd(
   const isRoot = rootId === thread.id;
   const mark = getOpenTurnMark(db, thread.id);
 
-  if (mark !== null)
-    updateTurnMark(db, mark, { endedAt: args.now, endedOutcome: args.outcome });
+  if (args.turnId && mark && mark.turnId !== args.turnId)
+    return { changedThreadIds: [] };
 
   const running = listOwnerInputs(db, {
     threadIds: [thread.id],
@@ -241,6 +261,28 @@ export function applyInboxRunEnd(
   const runningIds = running.map((input) => input.id);
   const wait = mark?.waitId ? getWait(db, mark.waitId) : null;
   const changed = [thread.id, rootId];
+  const yielded = finishYield(db, args, runningIds);
+
+  if (mark !== null)
+    updateTurnMark(db, mark, {
+      endedAt: args.now,
+      endedOutcome: yielded ? "yielded" : args.outcome,
+    });
+
+  if (yielded) {
+    if (wait !== null && wait.status === "dispatched")
+      closeWait(db, wait, "continued", args.now);
+
+    return { changedThreadIds: changed };
+  }
+
+  if (args.outcome !== "suspended")
+    changed.push(
+      ...settleBoundChatRequests(db, {
+        ...args,
+        turnId: args.turnId ?? mark?.turnId ?? null,
+      }),
+    );
 
   if (args.outcome === "stopped" || args.outcome === "suspended") {
     updateOwnerInputs(

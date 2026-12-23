@@ -1,3 +1,25 @@
+import { getExplicitClaim } from "../../src/services/inbox/explicit-dispatch.js";
+import { getWait } from "../../src/services/inbox/store.js";
+import { setServerUpdateDraining } from "../../src/services/system/server-update-drain.js";
+import { dispatchExplicitResume } from "../../src/services/threads/dispatch-attempt.js";
+import {
+  reconcileDaemonReportedThreads,
+  stopRunsWhoseTurnNeverStarted,
+  TURN_START_DEADLINE_MS,
+} from "../../src/services/threads/thread-lifecycle.js";
+import {
+  reportQueuedCommandError,
+  waitForQueuedCommand,
+} from "../helpers/commands.js";
+import { seedSuspension } from "../inbox/explicit-driver.js";
+import {
+  endTurn,
+  ownerSend,
+  pendingSubmitCount,
+  seedChat,
+  seedInboxWorld,
+  startSubmittedTurn,
+} from "../inbox/inbox-driver.js";
 import { describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
 import {
@@ -5,6 +27,7 @@ import {
   getLatestThreadSequence,
   getQueuedThreadContinuation,
   getThread,
+  listEvents,
   listQueuedThreadMessages,
   threadFailures,
 } from "@omnyo/db";
@@ -385,5 +408,219 @@ describe("auto-recovery engine", () => {
           .all().length,
       ).toBeGreaterThan(0);
     });
+  });
+});
+
+it.each(["unsent", "sent"] as const)(
+  "reconciles an explicit %s request before general startup or reconnect recovery",
+  async (delivery) => {
+    await withTestHarness(async (harness) => {
+      const hostId = "host-resume-recover-" + delivery;
+      const world = seedInboxWorld(harness, hostId);
+      const { id } = seedChat(world);
+      const wait = seedSuspension(world, id, { ready: true });
+
+      const requests = () =>
+        listEvents(harness.db, { threadId: id }).filter(
+          (row) => row.type === "client/turn/requested",
+        );
+
+      const before = requests().length;
+      harness.db.$client.exec(`
+      CREATE TEMP TABLE recovery_queue(id TEXT);
+      CREATE TEMP TRIGGER observe_recovery_queue AFTER INSERT ON queued_thread_messages
+      BEGIN INSERT INTO recovery_queue VALUES (NEW.id); END;
+    `);
+
+      const stop = harness.hub.onThreadChanged((threadId, changes) => {
+        if (
+          threadId === id &&
+          changes.includes("events-appended") &&
+          delivery === "unsent" &&
+          getExplicitClaim(harness.db, id)?.delivery === "unsent"
+        )
+          setServerUpdateDraining(harness.db, true);
+      });
+
+      try {
+        expect(await dispatchExplicitResume(harness.deps, id)).toBe(
+          delivery === "sent" ? "dispatched" : "deferred",
+        );
+      } finally {
+        stop();
+        setServerUpdateDraining(harness.db, false);
+      }
+
+      const claim = getExplicitClaim(harness.db, id);
+      expect(claim).toMatchObject({
+        delivery,
+        waitId: wait.id,
+        kind: "automatic",
+      });
+      expect(requests()).toHaveLength(before + 1);
+      expect(getThread(harness.db, id)?.status).toBe(
+        delivery === "unsent" ? "idle" : "active",
+      );
+
+      const pending = () =>
+        waitForQueuedCommand(
+          harness,
+          ({ command }) =>
+            command.type === "turn.submit" && command.threadId === id,
+        );
+
+      if (delivery === "unsent") expect(pendingSubmitCount(world, id)).toBe(0);
+      else await pending();
+
+      const reconnect = () =>
+        reconcileDaemonReportedThreads(harness.deps, {
+          hostId,
+          activeThreadIds: [],
+          undeliveredEventThreadIds: [],
+          sameDaemonInstance: false,
+        });
+
+      await reconnect();
+      await recoverServerStartupThreads(harness.deps);
+      await recoverHostReconnectThreads(harness.deps, hostId);
+      await reconnect();
+
+      const submitted = await pending();
+      expect(submitted.command).toMatchObject({
+        requestId: claim?.requestId,
+        target: { mode: "start" },
+      });
+      expect(pendingSubmitCount(world, id)).toBe(1);
+      expect(getExplicitClaim(harness.db, id)).toMatchObject({
+        requestId: claim?.requestId,
+        delivery: "sent",
+      });
+
+      await reportQueuedCommandError(harness, submitted, {
+        errorCode: "command_timeout",
+        errorMessage: "Timed out without a reply",
+      });
+      await reconnect();
+      await recoverServerStartupThreads(harness.deps);
+      await recoverHostReconnectThreads(harness.deps, hostId);
+      stopRunsWhoseTurnNeverStarted(
+        harness.deps,
+        Date.now() + TURN_START_DEADLINE_MS * 2,
+      );
+      expect(pendingSubmitCount(world, id)).toBe(0);
+      expect(getExplicitClaim(harness.db, id)).toMatchObject({
+        requestId: claim?.requestId,
+        delivery: "sent",
+      });
+      expect(getThread(harness.db, id)?.status).toBe("active");
+
+      const state = await harness.app.request(
+        `/api/v1/threads/${id}/explicit-waits`,
+      );
+
+      expect(await state.json()).toMatchObject({
+        current: { waitId: wait.id, phase: "uncertain" },
+      });
+      expect(requests()).toHaveLength(before + 1);
+      expect(
+        harness.db.$client.prepare("SELECT id FROM recovery_queue").all(),
+      ).toEqual([]);
+      expect(
+        harness.db
+          .select()
+          .from(threadFailures)
+          .where(eq(threadFailures.threadId, id))
+          .all(),
+      ).toEqual([]);
+    });
+  },
+);
+
+it("reuses the same request after proven non-delivery without a terminal rejection", async () => {
+  await withTestHarness(async (harness) => {
+    const world = seedInboxWorld(harness, "host-resume-redelivery");
+    const { id } = seedChat(world);
+    seedSuspension(world, id);
+    const before = getLatestThreadSequence(harness.db, { threadId: id });
+
+    const pending = () =>
+      waitForQueuedCommand(
+        harness,
+        ({ command }) =>
+          command.type === "turn.submit" && command.threadId === id,
+      );
+
+    await dispatchExplicitResume(harness.deps, id);
+    const requestId = getExplicitClaim(harness.db, id)?.requestId;
+    expect(requestId).toBeDefined();
+
+    for (let i = 0; i < 2; i++) {
+      const submitted = await pending();
+      expect(submitted.command).toMatchObject({ requestId });
+      await reportQueuedCommandError(harness, submitted, {
+        errorCode: "workspace_type_mismatch",
+        errorMessage: "Workspace unavailable before submission",
+      });
+      expect(getExplicitClaim(harness.db, id)).toMatchObject({
+        requestId,
+        delivery: "unsent",
+      });
+      expect(getThread(harness.db, id)?.status).toBe("idle");
+      await dispatchExplicitResume(harness.deps, id);
+    }
+
+    expect((await pending()).command).toMatchObject({ requestId });
+    await endTurn(world, await startSubmittedTurn(world, id), "completed");
+
+    const events = listEvents(harness.db, {
+      threadId: id,
+      afterSequence: before,
+    });
+
+    expect(
+      events.filter((row) => row.type === "client/turn/requested"),
+    ).toHaveLength(1);
+    expect(
+      events.filter((row) => row.type === "client/turn/rejected"),
+    ).toHaveLength(0);
+    expect(
+      events.filter((row) => row.type === "turn/input/accepted"),
+    ).toHaveLength(1);
+    expect(
+      listQueuedThreadMessages(harness.db, id, { includeClaimed: true }),
+    ).toEqual([]);
+  });
+});
+
+it("releases a rejected owner takeover without replaying the rejected owner text", async () => {
+  await withTestHarness(async (harness) => {
+    const world = seedInboxWorld(harness, "host-owner-rejection");
+    const { id } = seedChat(world);
+    const wait = seedSuspension(world, id, { ready: false });
+    await ownerSend(world, id, "Check this first");
+
+    const submitted = await waitForQueuedCommand(
+      harness,
+      ({ command }) =>
+        command.type === "turn.submit" && command.threadId === id,
+    );
+
+    expect(getExplicitClaim(harness.db, id)).toMatchObject({
+      kind: "owner",
+      delivery: "sent",
+      waitId: wait.id,
+    });
+    await reportQueuedCommandError(harness, submitted, {
+      errorCode: "workspace_type_mismatch",
+      errorMessage: "The workspace changed before submission",
+    });
+    expect(getExplicitClaim(harness.db, id)).toBeNull();
+    expect(getWait(harness.db, wait.id)?.explicitPhase).toBe("waiting");
+    expect(getThread(harness.db, id)?.status).toBe("idle");
+    await recoverServerStartupThreads(harness.deps);
+    expect(pendingSubmitCount(world, id)).toBe(0);
+    expect(
+      listQueuedThreadMessages(harness.db, id, { includeClaimed: true }),
+    ).toEqual([]);
   });
 });

@@ -60,6 +60,7 @@ export interface TerminalListArgs {
 }
 
 export interface TerminalCreateArgs {
+  explicitWaitVersion?: 1;
   cols: number;
   rows: number;
   scope: TerminalCreateScope;
@@ -229,6 +230,7 @@ export function createTerminalsArea(args: CreateSdkAreaArgs): TerminalsArea {
     transport.readJson(
       transport.api.v1.terminals.$post({
         json: {
+          explicitWaitVersion: input.explicitWaitVersion,
           cols: input.cols,
           rows: input.rows,
           start: input.start,

@@ -1,4 +1,10 @@
 import {
+  explicitCancelSchema,
+  explicitWaitQuerySchema,
+  explicitSubscribeSchema,
+  type ExplicitInspection,
+  type ExplicitHandle,
+  type ExplicitWaitState,
   inboxActRequestSchema,
   inboxEventCheckRequestSchema,
   inboxEventReportRequestSchema,
@@ -79,6 +85,25 @@ export const inboxRoutes = {
     jsonResponse<InboxFailureAcknowledgeResponse>(),
   ),
   waits: getRoute("/threads/:id/waits", jsonResponse<InboxWaitListResponse>()),
+  explicitCapability: getRoute(
+    "/threads/:id/explicit-waits",
+    jsonResponse<ExplicitWaitState>(),
+  ),
+  explicitResults: postRoute(
+    "/threads/:id/explicit-waits/results",
+    jsonRequest(explicitWaitQuerySchema),
+    jsonResponse<ExplicitInspection>(),
+  ),
+  explicitSubscribe: postRoute(
+    "/threads/:id/explicit-waits/subscribe",
+    jsonRequest(explicitSubscribeSchema),
+    jsonResponse<{ handle: ExplicitHandle }>(),
+  ),
+  explicitCancel: postRoute(
+    "/threads/:id/explicit-waits/:waitId/cancel",
+    jsonRequest(explicitCancelSchema),
+    jsonResponse<{ cancelled: boolean }>(),
+  ),
   registerWait: postRoute(
     "/threads/:id/waits",
     jsonRequest(inboxWaitRegisterRequestSchema),

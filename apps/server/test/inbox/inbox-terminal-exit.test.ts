@@ -9,6 +9,7 @@ import {
 } from "@omnyo/db";
 import {
   inboxWaitRegisterResponseSchema,
+  defaultFeatureFlags,
   type InboxWaitRegisterRequest,
   type Thread,
 } from "@omnyo/domain";
@@ -716,4 +717,353 @@ describe("thread command terminal completion waits", () => {
       expect(pendingSubmitCount(world, sibling.id)).toBe(0);
     });
   });
+});
+
+function observeContinuationTraffic(world: InboxWorld, threadId: string) {
+  const client = world.harness.db.$client;
+  client.exec(`
+    CREATE TEMP TABLE traffic(thread_id TEXT, kind TEXT);
+    CREATE TEMP TRIGGER observe_wait AFTER INSERT ON queued_thread_messages
+    WHEN json_extract(NEW.system_notice, '$.subject.source.label') = 'Wait'
+    BEGIN INSERT INTO traffic VALUES (NEW.thread_id, 'wait'); END;
+    CREATE TEMP TRIGGER observe_turn AFTER INSERT ON events
+    WHEN NEW.type IN ('client/turn/requested', 'turn/input/accepted')
+    BEGIN INSERT INTO traffic VALUES (NEW.thread_id, NEW.type); END;
+  `);
+
+  return () =>
+    client
+      .prepare(`
+    SELECT count(*) FILTER (WHERE kind = 'wait') AS wakes,
+           count(*) FILTER (WHERE kind = 'client/turn/requested') AS requests,
+           count(*) FILTER (WHERE kind = 'turn/input/accepted') AS accepted
+      FROM traffic WHERE thread_id = ?
+  `)
+      .get(threadId);
+}
+
+it("retains the legacy path for 17 exits and two callbacks before cutover", async () => {
+  await withTestHarness(async (harness) => {
+    const world = seedInboxWorld(harness, HOST_ID);
+    const root = seedChat(world);
+    await ownerSend(world, root.id, "Run the jobs");
+    await startSubmittedTurn(world, root.id);
+    const traffic = observeContinuationTraffic(world, root.id);
+    const jobs = Array.from({ length: 18 }, () => seedTerminal(world, root));
+    const waits = [];
+
+    for (const job of jobs) {
+      const response = await registerTerminalWait(world, root, job);
+      expect(response.status).toBe(200);
+      waits.push(
+        inboxWaitRegisterResponseSchema.parse(await response.json()).wait.id,
+      );
+    }
+
+    const replies = [];
+
+    for (const source of [seedChat(world), seedChat(world)]) {
+      await ownerSend(world, source.id, "Prepare a result");
+      await startSubmittedTurn(world, source.id);
+
+      const response = await agentRequest(
+        world,
+        root.id,
+        `/threads/${root.id}/attention`,
+        {
+          action: "wait",
+          sourceThreadId: source.id,
+          reason: "Return a result",
+        },
+      );
+
+      expect(response.status).toBe(200);
+
+      const { callbackMarker } = (await response.json()) as {
+        callbackMarker: string;
+      };
+
+      replies.push({ source, callbackMarker });
+    }
+
+    for (const [i, job] of jobs.slice(0, 17).entries()) {
+      deliverExit(world, job, { exitCode: i < 10 ? 0 : 7 });
+    }
+
+    for (const { source, callbackMarker } of replies) {
+      const delivered = await agentRequest(
+        world,
+        source.id,
+        `/threads/${root.id}/send`,
+        {
+          senderThreadId: source.id,
+          mode: "auto",
+          input: [
+            { type: "text", text: `${callbackMarker} complete`, mentions: [] },
+          ],
+        },
+      );
+
+      expect(await delivered.json()).toMatchObject({
+        delivery: "stored",
+        late: false,
+      });
+    }
+
+    await settleDispatch(world);
+    const observed = harness.db.select().from(threadWaitConditions).all();
+
+    const met = observed.filter(
+      (row) => row.state === "met" && row.result !== null,
+    );
+
+    expect(new Set(met.map((row) => row.waitId)).size).toBe(19);
+    expect(observed.filter((row) => row.state === "pending")).toMatchObject([
+      { waitId: waits[17], result: null },
+    ]);
+
+    for (const [i, id] of waits.slice(0, 17).entries()) {
+      expect(storedResult(world, id)).toBe(
+        i < 10 ? "Exit code 0." : "Exit code 7.",
+      );
+    }
+
+    expect(traffic()).toEqual({ wakes: 19, requests: 0, accepted: 0 });
+  });
+}, 30_000);
+
+import { getLastStoredTurnRequestEvent, threadWaits } from "@omnyo/db";
+import type {
+  ChatRequestHandle,
+  ExplicitHandle,
+  ExplicitInspection,
+} from "@omnyo/domain";
+import { parseStoredTurnRequestEvent } from "../../src/services/threads/thread-events.js";
+import { enableWaits, yieldFor } from "./explicit-driver.js";
+
+it.each([false, true])(
+  "explicit replay keeps 19 outcomes without synthetic messages (suspend %s)",
+  async (suspend) => {
+    await withTestHarness(async (harness) => {
+      const world = seedInboxWorld(harness, HOST_ID);
+      enableWaits(world);
+      const root = seedChat(world);
+      await ownerSend(world, root.id, "Run the jobs");
+      const turn = await startSubmittedTurn(world, root.id);
+      const traffic = observeContinuationTraffic(world, root.id);
+      const jobs = Array.from({ length: 18 }, () => seedTerminal(world, root));
+
+      const handles: ExplicitHandle[] = jobs
+        .slice(0, 17)
+        .map((job) => ({ kind: "terminal", id: job.id }));
+
+      const sources = [];
+
+      for (const source of [seedChat(world), seedChat(world)]) {
+        await ownerSend(world, source.id, "Prepare a result");
+        await startSubmittedTurn(world, source.id);
+        const request = getLastStoredTurnRequestEvent(harness.db, source.id)!;
+        const { requestId } = parseStoredTurnRequestEvent(request);
+
+        const res = await agentRequest(
+          world,
+          root.id,
+          `/threads/${root.id}/chat-requests`,
+          {
+            action: "attach",
+            sourceThreadId: source.id,
+            producerRequestId: requestId,
+          },
+        );
+
+        expect(res.status).toBe(200);
+        const { handle } = (await res.json()) as { handle: ChatRequestHandle };
+        sources.push({ source, handle });
+        handles.push(handle);
+      }
+
+      if (suspend) {
+        const proposal = await yieldFor(world, turn, handles);
+        expect(proposal.kind).toBe("yielding");
+        expect(harness.db.select().from(threadWaits).all()).toMatchObject([
+          { explicitPhase: "waiting", generation: 1, ownerTurnId: turn.turnId },
+        ]);
+      }
+
+      for (const [i, job] of jobs.slice(0, 17).entries())
+        deliverExit(world, job, { exitCode: i < 10 ? 0 : 7 });
+
+      for (const { source, handle } of sources) {
+        expect(traffic()).toEqual({ wakes: 0, requests: 0, accepted: 0 });
+
+        const reply = await agentRequest(
+          world,
+          source.id,
+          `/threads/${source.id}/chat-requests`,
+          {
+            action: "reply",
+            threadId: root.id,
+            handle,
+            outcome: "succeeded",
+            summary: "completed",
+          },
+        );
+
+        expect(reply.status).toBe(200);
+      }
+
+      await settleDispatch(world);
+      const pending = { kind: "terminal", id: jobs[17]!.id };
+
+      const result = await agentRequest(
+        world,
+        root.id,
+        `/threads/${root.id}/explicit-waits/results`,
+        { handles: [...handles, pending] },
+      );
+
+      expect(result.status).toBe(200);
+      const data = (await result.json()) as ExplicitInspection;
+      expect(data.pending).toEqual([pending]);
+      expect(new Set(data.results.map((r) => r.resultRef)).size).toBe(19);
+      expect(data.results.filter((r) => r.outcome === "failed")).toHaveLength(
+        7,
+      );
+      expect(
+        data.results.filter((r) => r.outcome === "succeeded"),
+      ).toHaveLength(12);
+      expect(traffic()).toEqual({
+        wakes: 0,
+        requests: Number(suspend),
+        accepted: 0,
+      });
+      expect(pendingSubmitCount(world, root.id)).toBe(Number(suspend));
+      const last = suspend ? await startSubmittedTurn(world, root.id) : turn;
+      await endTurn(world, last, "completed");
+      await settleDispatch(world);
+      expect(traffic()).toEqual({
+        wakes: 0,
+        requests: Number(suspend),
+        accepted: Number(suspend),
+      });
+      expect(pendingSubmitCount(world, root.id)).toBe(0);
+      expect(harness.db.select().from(queuedThreadMessages).all()).toHaveLength(
+        0,
+      );
+    });
+  },
+  60000,
+);
+
+it("explicit maintenance replay recovers a frozen exit and keeps a second job pending", async () => {
+  await withTestHarness(async (harness) => {
+    const world = seedInboxWorld(harness, HOST_ID);
+    enableWaits(world);
+    const root = seedChat(world);
+    await ownerSend(world, root.id, "Collect jobs");
+    const turn = await startSubmittedTurn(world, root.id);
+    const jobs = [seedTerminal(world, root), seedTerminal(world, root)];
+
+    const proposal = await yieldFor(
+      world,
+      turn,
+      jobs.map((job) => ({ kind: "terminal" as const, id: job.id })),
+    );
+
+    if (proposal.kind !== "yielding") throw new Error("Missing wait");
+    setMaintenanceFrozen(harness.db, true);
+
+    try {
+      deliverExit(world, jobs[0]!, { exitCode: 7 });
+      await settleDispatch(world);
+      expect(pendingSubmitCount(world, root.id)).toBe(0);
+    } finally {
+      setMaintenanceFrozen(harness.db, false);
+    }
+
+    await runInboxDueSweep(harness.deps, Date.now());
+    await settleDispatch(world);
+
+    const rows = harness.db
+      .select()
+      .from(threadWaitConditions)
+      .where(eq(threadWaitConditions.waitId, proposal.waitId))
+      .all();
+
+    expect(rows.filter((row) => row.state === "met")).toMatchObject([
+      { target: "terminal:" + jobs[0]!.id },
+    ]);
+    expect(pendingSubmitCount(world, root.id)).toBe(0);
+    deliverExit(world, jobs[1]!, { closeReason: "user", exitCode: null });
+    await settleDispatch(world);
+    expect(
+      getWait(harness.db, proposal.waitId)?.explicitDelivery?.context.results,
+    ).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ outcome: "cancelled" }),
+        expect.objectContaining({ outcome: "failed" }),
+      ]),
+    );
+    await endTurn(world, await startSubmittedTurn(world, root.id), "completed");
+    expect(pendingSubmitCount(world, root.id)).toBe(0);
+  });
+});
+
+it("gates old command starts and legacy wake requests on upgraded chats", async () => {
+  await withTestHarness(
+    { featureFlags: { ...defaultFeatureFlags, explicitWaits: true } },
+    async (harness) => {
+      const world = seedInboxWorld(harness, HOST_ID);
+      const root = seedChat(world);
+      const source = seedChat(world);
+      const start = vi.spyOn(harness.deps.terminalSessions, "createTerminal");
+
+      const payload = {
+        cols: 120,
+        rows: 32,
+        start: { mode: "argv", argv: ["test"] },
+        target: { kind: "thread", threadId: root.id },
+      };
+
+      const rejected = await agentRequest(
+        world,
+        root.id,
+        "/terminals",
+        payload,
+      );
+
+      expect(rejected.status).toBe(409);
+      expect(start).not.toHaveBeenCalled();
+      const job = seedTerminal(world, root);
+      expect((await registerTerminalWait(world, root, job)).status).toBe(409);
+      expect(
+        (
+          await agentRequest(world, root.id, `/threads/${root.id}/attention`, {
+            action: "wait",
+            sourceThreadId: source.id,
+            reason: "result",
+          })
+        ).status,
+      ).toBe(409);
+      start.mockResolvedValueOnce(job);
+      expect(
+        (
+          await agentRequest(world, root.id, "/terminals", {
+            ...payload,
+            explicitWaitVersion: 1,
+          })
+        ).ok,
+      ).toBe(true);
+      expect(start).toHaveBeenCalledTimes(1);
+
+      const state = await harness.app.request(
+        `/api/v1/threads/${root.id}/waits`,
+      );
+
+      expect(await state.json()).toMatchObject({
+        explicit: { enabled: true, current: null },
+        waits: [],
+      });
+    },
+  );
 });

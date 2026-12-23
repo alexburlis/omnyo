@@ -27,6 +27,7 @@ import { acceptThreadSendRequest } from "../threads/thread-send-request.js";
 import { continueThread } from "../threads/thread-continue.js";
 import { retryFailedTurn } from "../threads/turn-retry.js";
 import { getThread } from "@omnyo/db";
+import { cancelExplicitGeneration } from "./explicit-dispatch.js";
 import { OWNER_ACTOR, type InboxActor } from "./actor.js";
 import { collectInboxEntry, collectInboxSnapshot } from "./collect.js";
 import {
@@ -240,13 +241,31 @@ function closeWaitRows(
   reason: string,
   now: number,
 ): void {
-  for (const wait of waits)
+  for (const wait of waits) {
+    if (
+      wait.explicitPhase &&
+      cancelExplicitGeneration(db, {
+        threadId: wait.threadId,
+        waitId: wait.id,
+        generation: wait.generation,
+        now,
+      })
+    )
+      continue;
     updateWait(
       db,
       wait.id,
-      { status: "closed", closedReason: reason, closedAt: now },
+      {
+        status: "closed",
+        closedReason: reason,
+        closedAt: now,
+        ...(wait.explicitPhase
+          ? { explicitPhase: "closed", explicitDelivery: null }
+          : {}),
+      },
       now,
     );
+  }
 }
 
 function archiveWriteSet(
@@ -416,11 +435,32 @@ function ownerInputSince(db: DbQueryConnection, since: number): boolean {
   );
 }
 
+function requireLegacySnapshot(
+  db: DbQueryConnection,
+  snapshot: Pick<WaitRow, "id"> & Partial<WaitRow>,
+): void {
+  const row = getWait(db, snapshot.id);
+
+  if (
+    !row ||
+    row.explicitPhase ||
+    row.migrationLink ||
+    snapshot.explicitPhase ||
+    snapshot.migrationLink ||
+    (snapshot.generation !== undefined &&
+      row.generation !== snapshot.generation)
+  )
+    refused(
+      "This wait has changed. Its previous state can no longer be restored.",
+    );
+}
+
 function restoreWait(
   db: DbQueryConnection,
   snapshot: WaitRow,
   now: number,
 ): "restored" | "returned" {
+  requireLegacySnapshot(db, snapshot);
   const conditions = listConditions(db, [snapshot.id]);
 
   const deadSource = conditions.some((condition) => {
@@ -609,6 +649,10 @@ export function undoInboxMove(
         ? [{ rootId: latest.rootThreadId, set: writeSet as ArchiveWriteSet }]
         : (writeSet as RunsWriteSet).runs;
 
+    for (const { set } of sets)
+      for (const snapshot of [...set.waits, ...set.waiterWaits])
+        requireLegacySnapshot(deps.db, snapshot);
+
     for (const { rootId } of sets) {
       const root = getThread(deps.db, rootId);
 
@@ -661,7 +705,11 @@ export function undoInboxMove(
 
   deps.db.transaction(
     (tx) => {
+      for (const row of [...set.updatedWaits, ...set.cancelledWaits])
+        requireLegacySnapshot(tx, row);
+
       for (const id of set.createdWaitIds) {
+        requireLegacySnapshot(tx, { id });
         const wait = getWait(tx, id);
 
         if (wait !== null && wait.status !== "closed")
@@ -729,7 +777,12 @@ function requireWaitOn(
 ): WaitRow {
   const wait = getWait(db, waitId);
 
-  if (wait === null || !familyIdsOf(db, rootId).includes(wait.threadId))
+  if (
+    wait === null ||
+    wait.explicitPhase ||
+    wait.migrationLink ||
+    !familyIdsOf(db, rootId).includes(wait.threadId)
+  )
     throw new ApiError(404, "wait_not_found", "Wait not found");
 
   return wait;
@@ -1089,6 +1142,7 @@ export async function actOnInbox(
 
       const move = deps.db.transaction(
         (tx) => {
+          requireLegacySnapshot(tx, wait);
           const conditions = listConditions(tx, [wait.id]);
 
           const next = insertWait(tx, {

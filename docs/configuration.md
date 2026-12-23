@@ -200,6 +200,14 @@ set of startup-only server or launcher env entries is:
   `OMNYO_SENTRY_DSN`, and `OMNYO_TELEMETRY`
 - `OMNYO_SERVER_BIND_HOST`, `OMNYO_SERVER_PORT`, and all `OMNYO_FF_*` feature flags
 
+`OMNYO_FF_EXPLICIT_WAITS` defaults to false. It enables the Codex
+`yieldUntil` tool and versioned agent commands at coordinator startup.
+Upgrade coordinators, hosts and clients together. Leave the flag off until
+legacy waits, queued wakes and in-flight deliveries have been reconciled
+offline. The schema upgrade preserves those records. Enabling this flag
+does not convert them. Before rollback, pause admission and reconcile any
+outstanding deliveries to prevent a duplicate start.
+
 Setting or unsetting one still runs the reload for any other pending changes,
 but the running processes keep their current values. Apply it with a full
 launcher restart (`omnyo-app stop && omnyo-app start`) or by restarting the desktop

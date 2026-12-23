@@ -47,6 +47,7 @@ export type TurnCompletedTransition =
 
 interface ApplyTurnCompletedEventArgs {
   afterIdle: (() => Promise<void>) | null;
+  afterDeferredSettlement?: (status: ThreadStatus) => Promise<void>;
   payload: TurnCompletedEvent;
 }
 
@@ -57,6 +58,7 @@ interface TurnCompletion {
 
 interface DeferredTurnCompletion extends TurnCompletion {
   afterIdle: (() => Promise<void>) | null;
+  afterDeferredSettlement?: (status: ThreadStatus) => Promise<void>;
 }
 
 const inFlightTurnRequestCountByThreadId = new Map<string, number>();
@@ -132,19 +134,14 @@ function applyTurnCompletion(
 
 export function applyTurnCompletedEvent(
   deps: TurnCompletionDeps,
-  { afterIdle, payload }: ApplyTurnCompletedEventArgs,
+  { afterIdle, afterDeferredSettlement, payload }: ApplyTurnCompletedEventArgs,
 ): TurnCompletedTransition {
   rejectUnconfirmedSteersAfterTurnCompleted(deps, payload.threadId);
 
+  const turnId = requireThreadEventScopeTurnId(payload);
+
   const completion: TurnCompletion = {
-    inboxHint: inboxRunEndHint(
-      deps,
-      payload,
-      requireThreadEventScopeTurnId({
-        type: payload.type,
-        scope: payload.scope,
-      }),
-    ),
+    inboxHint: { ...inboxRunEndHint(deps, payload, turnId), turnId },
     lifecycleEvent: lifecycleEventForTurnCompletion(payload.status),
   };
 
@@ -153,6 +150,7 @@ export function applyTurnCompletedEvent(
       deferredTurnCompletionByThreadId.set(payload.threadId, {
         ...completion,
         afterIdle,
+        afterDeferredSettlement,
       }),
     );
 
@@ -198,6 +196,9 @@ export async function settleInFlightTurnRequest(
   }
 
   const nextStatus = applyTurnCompletion(deps, threadId, completion);
+
+  if (nextStatus !== null)
+    await completion.afterDeferredSettlement?.(nextStatus);
 
   if (nextStatus === "idle") {
     await completion.afterIdle?.();

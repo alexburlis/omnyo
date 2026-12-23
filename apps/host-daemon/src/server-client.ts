@@ -28,7 +28,11 @@ import {
   type HostDaemonSkillTree,
 } from "@omnyo/host-daemon-contract";
 import { HOST_ARTIFACT_MAX_BYTES } from "@omnyo/host-daemon-contract/protocol";
-import type { PendingInteractionCreate, ToolCallRequest } from "@omnyo/domain";
+import {
+  YIELD_UNTIL_TOOL_NAME,
+  type PendingInteractionCreate,
+  type ToolCallRequest,
+} from "@omnyo/domain";
 import type { HostDaemonLogger } from "./logger.js";
 import type { EventPostBatch, EventPostResult } from "./event-sink.js";
 import { runtimeErrorLogFields } from "./error-utils.js";
@@ -195,6 +199,7 @@ interface CreateServerClientOptions {
 
 export interface CallToolOptions {
   eventsThrough: number;
+  daemonInstanceId?: string;
   signal?: AbortSignal;
 }
 
@@ -747,6 +752,12 @@ export function createServerClient(
         turnId: request.turnId,
         callId: request.callId,
         tool: request.tool,
+        ...(request.tool === YIELD_UNTIL_TOOL_NAME
+          ? {
+              yieldOrigin: request.yieldOrigin,
+              daemonInstanceId: callOptions.daemonInstanceId,
+            }
+          : {}),
         ...(request.arguments !== undefined
           ? { arguments: request.arguments }
           : {}),

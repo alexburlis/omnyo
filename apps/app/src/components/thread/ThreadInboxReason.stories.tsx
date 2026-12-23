@@ -6,7 +6,11 @@ import {
   type InboxSnapshot,
   type InboxWaitView,
 } from "@omnyo/domain";
-import { INBOX_SNAPSHOT_QUERY_KEY } from "@/hooks/cache-owners/inbox-snapshot-cache-owner";
+import {
+  INBOX_SNAPSHOT_QUERY_KEY,
+  inboxChatWaitsKey,
+  inboxThreadWaitVersion,
+} from "@/hooks/cache-owners/inbox-snapshot-cache-owner";
 import { ThreadInboxReason } from "./ThreadInboxReason";
 import { StoryCard, StoryRow } from "../../../.ladle/story-card";
 
@@ -99,7 +103,10 @@ function seededClient(
 
   client.setQueryData(INBOX_SNAPSHOT_QUERY_KEY, snapshot, future);
   client.setQueryData(
-    ["inbox", "chat-waits", THREAD_ID, GENERATED_AT],
+    [
+      ...inboxChatWaitsKey(THREAD_ID),
+      inboxThreadWaitVersion(snapshot, THREAD_ID),
+    ],
     { waits: [...waits], waitingChatIds: [...waitingChatIds] },
     future,
   );

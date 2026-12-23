@@ -52,7 +52,10 @@ import { bumpAllDiffPatchEvictionGenerations } from "./environment-diff-patch-ca
 import { invalidateAppUpdateStatus } from "./app-update-cache-owner";
 import { invalidatePluginList } from "./plugin-cache-owner";
 import { invalidateSystemVersion } from "./system-version-cache-owner";
-import { INBOX_SNAPSHOT_QUERY_KEY } from "./inbox-snapshot-cache-owner";
+import {
+  INBOX_SNAPSHOT_QUERY_KEY,
+  inboxChatWaitsKey,
+} from "./inbox-snapshot-cache-owner";
 import {
   invalidateQueryKeys,
   refetchFailedActiveQueryKeys,
@@ -129,6 +132,7 @@ export function refetchActiveRealtimeQueriesOnResume({
 
   for (const queryKey of [
     INBOX_SNAPSHOT_QUERY_KEY,
+    inboxChatWaitsKey(),
     allThreadTimelineQueryKeyPrefix(),
     allThreadQueryKeyPrefix(),
     sidebarNavigationQueryKey(),
@@ -344,6 +348,7 @@ export function resetModelCatalogsAfterStreamerModeChange({
 function getServerReconnectInvalidationQueryKeys(): QueryKey[] {
   return [
     INBOX_SNAPSHOT_QUERY_KEY,
+    inboxChatWaitsKey(),
     threadOpenRuntimeIdentityQueryKey(),
     hostsQueryKey(),
     sidebarNavigationQueryKey(),

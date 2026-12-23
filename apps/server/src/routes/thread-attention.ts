@@ -25,6 +25,7 @@ import { getRequestPrincipal, requireOwnerRole } from "../request-context.js";
 import { requirePublicThread } from "../services/lib/entity-lookup.js";
 import {
   executeAttentionCommand,
+  executeChatRequest,
   notifyThreadAttentionChanged,
   threadAttentionSnapshot,
 } from "../services/interactions/thread-attention.js";
@@ -81,6 +82,31 @@ export function registerThreadAttentionRoutes(
       callbacks: native ? [] : listThreadCallbacks(deps.db, thread.id),
     });
   });
+  post(publicApiRoutes.attention.chatRequests, async (context, command) => {
+    const id = context.req.param("id");
+    const actor = inboxActorFromHeaders((name) => context.req.header(name));
+
+    if (
+      actor.kind !== "thread" ||
+      actor.threadId !== id ||
+      context.req.header(PLUGIN_RPC_CALLER_HEADER) !== undefined ||
+      deps.workerQuestions?.binding(id)
+    )
+      throw new ApiError(
+        403,
+        "invalid_thread_caller",
+        "Use the caller's own chat.",
+      );
+
+    const caller = requirePublicThread(
+      deps.db,
+      id,
+      getRequestPrincipal(context).userId,
+    );
+
+    return context.json(await executeChatRequest(deps, caller, command));
+  });
+
   post(publicApiRoutes.attention.command, async (context, command) => {
     const id = context.req.param("id");
     const thread = requirePublicThread(deps.db, id);

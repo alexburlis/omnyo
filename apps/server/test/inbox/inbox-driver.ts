@@ -1,4 +1,4 @@
-import { getThread } from "@omnyo/db";
+import { getSessionById, getThread } from "@omnyo/db";
 import {
   INBOX_CALLER_THREAD_HEADER,
   inboxSnapshotSchema,
@@ -111,7 +111,10 @@ export async function postDaemonEvents(
 ): Promise<void> {
   const response = await world.harness.app.request("/internal/session/events", {
     method: "POST",
-    headers: internalAuthHeaders(world.harness),
+    headers: internalAuthHeaders(world.harness, {
+      hostId: getSessionById(world.harness.db, { sessionId: world.sessionId })!
+        .hostId,
+    }),
     body: JSON.stringify({
       sessionId: world.sessionId,
       eventGroups: groupHostDaemonEvents(envelopes),
@@ -251,6 +254,7 @@ export async function ownerSend(
   world: InboxWorld,
   threadId: string,
   text: string,
+  model?: string,
 ): Promise<unknown> {
   const response = await world.harness.app.request(
     `/api/v1/threads/${threadId}/send`,
@@ -259,6 +263,7 @@ export async function ownerSend(
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
         input: [{ type: "text", text, mentions: [] }],
+        model,
         mode: "auto",
       }),
     },

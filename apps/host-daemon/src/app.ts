@@ -886,6 +886,7 @@ export async function createHostDaemonApp(
           request: () =>
             serverClient.callTool(request, {
               eventsThrough,
+              daemonInstanceId: options.instanceId,
               ...(signal === undefined ? {} : { signal }),
             }),
         });
