@@ -7,7 +7,7 @@ import type { AcpAgentCapabilities } from "../client/capabilities.js";
 
 const WORKSPACE_MCP_CONFIG_FILE = ".mcp.json";
 
-interface AcpRemoteMcpServerConfig {
+export interface AcpRemoteMcpServerConfig {
   type: "http" | "sse";
   name: string;
   url: string;

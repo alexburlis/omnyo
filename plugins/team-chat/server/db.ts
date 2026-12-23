@@ -321,8 +321,8 @@ export function openTeamChatDatabase(api: PluginApi): Database.Database {
     db.pragma("journal_mode = WAL");
     db.pragma("synchronous = NORMAL");
     db.pragma("temp_store = MEMORY");
-    db.pragma("cache_size = -32768");
-    db.pragma("mmap_size = 268435456");
+    db.pragma("cache_size = -4096");
+    db.pragma("mmap_size = 33554432");
     db.pragma("busy_timeout = 5000");
   } catch {}
 

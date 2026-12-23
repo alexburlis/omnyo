@@ -13,11 +13,18 @@ const platform = platformSchema.parse(require("./platform.json"));
 if (platform.platform !== process.platform || platform.arch !== process.arch)
   throw new Error("Canvas image codec must be prepared for this coordinator's platform");
 
-const sharp: typeof import("sharp").default = require("sharp");
+let sharpInstance: typeof import("sharp").default | null = null;
 
-sharp.concurrency(1);
+function loadSharp(): typeof import("sharp").default {
+  if (sharpInstance === null) {
+    const loaded: typeof import("sharp").default = require("sharp");
+    loaded.concurrency(1);
+    loaded.cache({ memory: 16, files: 0, items: 8 });
+    sharpInstance = loaded;
+  }
 
-sharp.cache({ memory: 16, files: 0, items: 8 });
+  return sharpInstance;
+}
 
 const maximumPixels = 16_777_216;
 
@@ -174,6 +181,7 @@ export class MediaService {
 
     if (row === undefined) throw new Error("Image not found");
     const image = asset.parse(row);
+    const sharp = loadSharp();
     const metadata = await sharp(image.content, { limitInputPixels: false }).metadata();
     const rotated = metadata.orientation !== undefined && metadata.orientation >= 5;
     const width = rotated ? metadata.height : metadata.width;

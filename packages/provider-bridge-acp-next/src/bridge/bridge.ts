@@ -41,6 +41,7 @@ import type { AcpMaintenanceDialect } from "../acp/provider-maintenance.js";
 import { promises as fs } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { basename } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
@@ -296,8 +297,11 @@ const bridgeRuntime = createBridgeRuntime({
       throw withAcpAuthRequiredRecovery(error);
     }),
   onShutdown: (reason) => {
-    if (reason !== "close") return;
-    void stopAllSessions().finally(() => {
+    if (reason !== "close" && reason !== "sigterm" && reason !== "sigint") {
+      return;
+    }
+
+    void Promise.race([stopAllSessions(), delay(3_000)]).finally(() => {
       void bridgeRuntime.finishShutdown(0);
     });
   },
@@ -513,10 +517,11 @@ async function buildSessionMcpServers(args: {
   params: AcpSessionParams;
   env: NodeJS.ProcessEnv;
   capabilities: AcpAgentCapabilities;
+  dialect: AcpDialect;
   warn: (summary: string) => void;
 }): Promise<{
   mcpServers: AcpSessionMcpServer[];
-  bridgeServer: AcpMcpServerConfig | undefined;
+  bridgeServer: AcpSessionMcpServer | undefined;
 }> {
   const workspaceServers = await readWorkspaceMcpServers({
     cwd: args.params.cwd,
@@ -534,6 +539,9 @@ async function buildSessionMcpServers(args: {
 
   const [bridgeServer] = await dynamicToolBridge.buildSessionMcpServers(
     args.params,
+    {
+      preferHttp: args.capabilities.mcp.http && args.dialect.id !== "cursor",
+    },
   );
 
   return {
@@ -935,6 +943,7 @@ function liveSessionForThread(
 
 function removeSession(session: AcpThreadSession): void {
   for (const controller of session.pendingToolCalls) controller.abort();
+  dynamicToolBridge.releaseSession(session.appThreadId);
 
   if (sessionsByOmnyoThreadId.get(session.appThreadId) === session) {
     sessionsByOmnyoThreadId.delete(session.appThreadId);
@@ -1295,6 +1304,7 @@ async function startAgentSessionWhilePending(
       params,
       env: childEnv,
       capabilities,
+      dialect,
       warn: (summary) =>
         emitStartNotification(ACP_WARNING_METHOD, {
           threadId: appThreadId,
@@ -1302,7 +1312,7 @@ async function startAgentSessionWhilePending(
         }),
     });
 
-    if (bridgeServer) {
+    if (bridgeServer && "command" in bridgeServer) {
       session.cursorMcpApproval = await approveCursorSessionMcpServer({
         agentCommand: params.agent.command,
         config: bridgeServer,

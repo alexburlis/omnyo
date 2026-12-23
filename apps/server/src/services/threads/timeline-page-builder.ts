@@ -177,7 +177,7 @@ const builders = new WeakMap<DbConnection, PageBuilder>();
 
 const MAX_QUEUED_JOBS = 32;
 
-const IDLE_MS = 10 * 60_000;
+const IDLE_MS = 45_000;
 
 const ACTIVE_JOB_MS = 60_000;
 

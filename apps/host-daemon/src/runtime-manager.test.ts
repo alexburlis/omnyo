@@ -2806,4 +2806,50 @@ describe("RuntimeManager", () => {
     expect(runtimeA.shutdown).toHaveBeenCalledTimes(1);
     expect(runtimeB.shutdown).toHaveBeenCalledTimes(1);
   });
+
+  it("shuts down tracked environments concurrently", async () => {
+    const workspaceA = createFakeWorkspace("/tmp/env-c");
+    const workspaceB = createFakeWorkspace("/tmp/env-d");
+    const runtimeA = createFakeRuntime();
+    const runtimeB = createFakeRuntime();
+    const startedA = createDeferredPromise<void>();
+    const startedB = createDeferredPromise<void>();
+    const release = createDeferredPromise<void>();
+
+    runtimeA.shutdown = vi.fn(async () => {
+      startedA.resolve();
+      await release.promise;
+    });
+    runtimeB.shutdown = vi.fn(async () => {
+      startedB.resolve();
+      await release.promise;
+    });
+
+    const manager = new RuntimeManager({
+      provisionWorkspace: createProvisionWorkspaceMock("/tmp/env-c")
+        .mockResolvedValueOnce(workspaceA)
+        .mockResolvedValueOnce(workspaceB),
+      createRuntime: vi
+        .fn()
+        .mockReturnValueOnce(runtimeA)
+        .mockReturnValueOnce(runtimeB),
+    });
+
+    await manager.ensureEnvironment({
+      environmentId: "env-c",
+      workspacePath: "/tmp/env-c",
+    });
+    await manager.ensureEnvironment({
+      environmentId: "env-d",
+      workspacePath: "/tmp/env-d",
+    });
+
+    const shutdown = manager.shutdownAll();
+    await Promise.all([startedA.promise, startedB.promise]);
+    release.resolve();
+    await shutdown;
+
+    expect(runtimeA.shutdown).toHaveBeenCalledTimes(1);
+    expect(runtimeB.shutdown).toHaveBeenCalledTimes(1);
+  });
 });

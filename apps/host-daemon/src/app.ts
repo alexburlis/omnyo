@@ -1637,25 +1637,29 @@ export async function createHostDaemonApp(
       await eventSink.flush();
     },
     shutdownRuntimes: async () => {
-      await stopMonitor?.();
       previewTransport.dispose();
-      await managedPreviews.shutdown();
-      await router.shutdownFilesystemMutations();
-      await desktopBrowserBroker.close();
       idleProviderSessionReaper.stop();
       eventLoopStallMonitor.stop();
       hostDaemonHealthMonitor.stop();
-      await pluginHostManager.shutdown();
-      await options.closeMachineAuthProxy?.();
-      await localApi?.close();
       connectTunnel.shutdown();
-      await commandMetadata.dispose();
-      await drainIsolatedFilesystemReaders();
-      await watchManager.shutdown();
-      await terminalManager.shutdownAll();
+
+      await Promise.allSettled([
+        stopMonitor?.(),
+        managedPreviews.shutdown(),
+        router.shutdownFilesystemMutations(),
+        desktopBrowserBroker.close(),
+        pluginHostManager.shutdown(),
+        options.closeMachineAuthProxy?.(),
+        localApi?.close(),
+        commandMetadata.dispose(),
+        drainIsolatedFilesystemReaders(),
+        watchManager.shutdown(),
+        terminalManager.shutdownAll(),
+        sharedExecution?.revokeAll(),
+        runtimeManager.shutdownAll(),
+      ]);
+
       terminalManager.dispose();
-      await sharedExecution?.revokeAll();
-      await runtimeManager.shutdownAll();
       agentProcessContainment?.dispose();
       await eventSink.flush();
       await eventSink.dispose();

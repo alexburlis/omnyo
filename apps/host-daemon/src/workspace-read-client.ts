@@ -272,6 +272,7 @@ class WorkspaceReadProcess {
     const { child } = forkManagedIpcChild({
       baseUrl: import.meta.url,
       candidates: READER_ENTRY_CANDIDATES,
+      execArgv: ["--max-old-space-size=160"],
       missingMessage: "Workspace read child entry is missing",
       ...(this.options.qosClamp !== undefined
         ? { qosClamp: this.options.qosClamp }
