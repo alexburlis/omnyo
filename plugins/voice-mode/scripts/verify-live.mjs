@@ -15,6 +15,7 @@ const lifetime = new AbortController();
 
 const owner = {
   callerSurface: "app",
+  experimental_caller: { kind: "client" },
   experimental_callerUser: { userId: "test-owner", role: "owner" },
   experimental_signal: lifetime.signal,
 };
@@ -39,12 +40,16 @@ const context = {
 let methods;
 
 server({
+  onDispose() {},
   hosts: {
     experimental_client: () => ({
       call: (method, input) => host.handlers[method](input, context),
     }),
   },
-  sdk: { system: { config: async () => ({ primaryHostId: "test-host" }) } },
+  sdk: {
+    plugins: { list: async () => ({ plugins: [] }) },
+    system: { config: async () => ({ primaryHostId: "test-host" }) },
+  },
   rpc: {
     register: (_contract, handlers) => {
       methods = handlers;
