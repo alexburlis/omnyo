@@ -201,7 +201,7 @@ Variant A: the catalog's Unused row. Declarations, the mobile mapping and the cn
 
 | File | Lines |
 | --- | --- |
-| [apps/app/src/components/ui/theme.css](../../../apps/app/src/components/ui/theme.css) | 89, 134, 176, 177, 1007, 1205, 1344, 1521 |
+| [apps/app/src/components/ui/theme.css](../../../apps/app/src/components/ui/theme.css) | 89, 134, 176, 177, 1015, 1213, 1352, 1529 |
 | [apps/mobile/global.css](../../../apps/mobile/global.css) | 53 |
 | [apps/mobile/scripts/generate-native-theme.ts](../../../apps/mobile/scripts/generate-native-theme.ts) | 623 |
 | [packages/shared-ui/src/lib/utils.ts](../../../packages/shared-ui/src/lib/utils.ts) | 8 |
@@ -213,7 +213,7 @@ Variants B and C: declarations nothing reads. The app.css keyframes at the glanc
 | File | Lines |
 | --- | --- |
 | [apps/app/src/app.css](../../../apps/app/src/app.css) | 18, 20, 22 |
-| [apps/app/src/components/ui/theme.css](../../../apps/app/src/components/ui/theme.css) | 1136, 1149, 1154, 1468, 1481, 1482, 2019 |
+| [apps/app/src/components/ui/theme.css](../../../apps/app/src/components/ui/theme.css) | 1144, 1157, 1162, 1476, 1489, 1490, 2027 |
 
 ### `tests` — 7 lines in 3 files
 

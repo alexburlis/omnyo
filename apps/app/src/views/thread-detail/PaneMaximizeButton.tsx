@@ -1,3 +1,4 @@
+import { FLOATING_PLACEMENT } from "@omnyo/shared-ui/surface-styles";
 import { Button } from "@omnyo/shared-ui/button";
 import { Icon } from "@omnyo/shared-ui/icon";
 import {
@@ -49,10 +50,10 @@ const MENU_ITEM_CLASS = cn(
 );
 
 const ARRANGEMENT_REGION_CLASS: Record<SplitSide, string> = {
-  left: "inset-y-[3px] left-[3px] w-2.5",
-  right: "inset-y-[3px] right-[3px] w-2.5",
-  top: "inset-x-[3px] top-[3px] h-1.5",
-  bottom: "inset-x-[3px] bottom-[3px] h-1.5",
+  left: "inset-y-0.75 left-0.75 w-2.5",
+  right: "inset-y-0.75 right-0.75 w-2.5",
+  top: "inset-x-0.75 top-0.75 h-1.5",
+  bottom: "inset-x-0.75 bottom-0.75 h-1.5",
 };
 
 export function resolvePaneArrangementLabel({
@@ -106,7 +107,7 @@ export function PaneArrangementButton({
     triggerHoverProps,
     contentHoverProps,
     handleOpenChange,
-  } = useHoverPopover({ openDelayMs: 400, closeDelayMs: 100 });
+  } = useHoverPopover();
 
   const label = resolvePaneArrangementLabel({
     isDesktopApp: getOmnyoDesktopInfo() !== null,
@@ -182,8 +183,8 @@ export function PaneArrangementButton({
         aria-label="Pane arrangement"
         side="bottom"
         align="end"
-        sideOffset={6}
-        className={cn(MENU_CONTENT_SIZE_CLASSES.wide, "space-y-1 p-[5px]")}
+        sideOffset={FLOATING_PLACEMENT.gap.loose}
+        className={cn(MENU_CONTENT_SIZE_CLASSES.wide, "space-y-1 p-1.25")}
         onKeyDown={(event) => {
           const items = Array.from(
             event.currentTarget.querySelectorAll<HTMLButtonElement>(

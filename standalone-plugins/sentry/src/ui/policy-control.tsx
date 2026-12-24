@@ -1,3 +1,4 @@
+import { Switch } from "@omnyo/shared-ui/switch";
 import { useState } from "react";
 import type { InboxStatus, ProjectPolicy } from "../../contract";
 
@@ -27,24 +28,21 @@ export function PolicyControl({
                 : "Off. You choose when each solver starts."}
           </p>
         </div>
-        <button
-          type="button"
-          className="sentry-switch"
-          role="switch"
+        <Switch
+          size="default"
+          className="after:-inset-px"
           aria-label={"Auto solve for " + name}
-          aria-checked={policy.autoSolve}
+          checked={policy.autoSolve}
           aria-busy={busy}
           disabled={busy}
-          onClick={() =>
+          onCheckedChange={(autoSolve) =>
             onSave({
               projectId: policy.projectId,
-              autoSolve: !policy.autoSolve,
+              autoSolve,
               dailyLimit: policy.dailyLimit,
             })
           }
-        >
-          <span />
-        </button>
+        />
       </div>
       <form
         className="sentry-limit"

@@ -424,7 +424,7 @@ Chat Topics' feed rows draw their running arc by hand. `RowMarkGlyph` ([`standal
     { "file": "standalone-plugins/chat-topics/components/row-rail.tsx", "symbol": "RowMarkGlyph (149)", "lines": [153], "note": "Hand-drawn running arc (`.ctf-row-mark-spin`, line 153) beside `StatusDot`s on feed rows, handed over by Spinners. `experimental_ThreadStatusGlyph` with the thread's `indicator` and `useSidebarThreadRowStatus`; delete `.ctf-row-mark-spin` (`app.css:1365`) and its entries at `:80`, `:824` and `:2184`." },
     { "file": "standalone-plugins/branch-tree/app.tsx", "symbol": "row mark (388)", "note": "Draws `useSidebarThreadRowStatus` as an icon name with its own `bt-spin`. Render `experimental_ThreadStatusGlyph` with `rowStatus` instead." },
     { "file": "apps/app/src/components/thread/timeline/TimelineRowHeader.tsx", "symbol": "TimelineRowDotGlyph hollow and toneClassName branches", "lines": [124, 128], "note": "The `hollow` branch draws a faded ring by hand (124) and the `toneClassName` branch paints a dot from the caller's class (128). Map the callers' classes to a `StatusTone` and draw `StatusDot` (a hollow, not-started dot is `pending`)." },
-    { "file": "plugins/storage-retention/src/worktrees/sidebar.tsx", "symbol": "checkout dirty, clean or unknown mark", "lines": [450], "note": "A literal `●` and a count, a `Check`, or `?`, coloured by `.wt-side-dirty`, `.wt-side-clean`, `.wt-side-unknown` (the same classes colour counts in `sidebar-details.tsx:156`, `:190`). `StatusDot` with `warning`, `success` or `neutral`; the count stays as text (see Text glyph mark)." },
+    { "file": "plugins/storage-retention/src/worktrees/sidebar.tsx", "symbol": "checkout dirty, clean or unknown mark", "lines": [451], "note": "A literal `●` and a count, a `Check`, or `?`, coloured by `.wt-side-dirty`, `.wt-side-clean`, `.wt-side-unknown` (the same classes colour counts in `sidebar-details.tsx:156`, `:190`). `StatusDot` with `warning`, `success` or `neutral`; the count stays as text (see Text glyph mark)." },
     { "file": "standalone-plugins/chat-topics/components/project-items.tsx", "symbol": "plugin item status glyph", "lines": [428], "note": "`<span title={item.status.label}><Icon name={item.status.icon} className=\"size-3\" /></span>`: a state mark whose meaning lives only in `title`. The SDK's `status` has no tone and its one producer (State Machines) sends `Check` with a timestamp label: `<StatusDot tone=\"success\" label=\"Finished\" />` for `Check`, `aria-label` on any other icon (see Text glyph mark)." },
     { "file": "plugins/storage-retention/app.tsx", "symbol": "machine online dot", "lines": [2017], "leave": true, "note": "Left alone: machine online or offline is presence, which `DESIGN.md` lets keep its own style, like `MachineStatusDot`. `dot-tone-ternaries` skips `online` on purpose." },
     { "file": "plugins/team-chat/app/ChatSidebar.tsx", "symbol": "group-DM member presence dot", "lines": [1515], "leave": true, "note": "Left alone: a person's presence in the group-DM member picker, like the presence dots at 793 and `app.tsx:484`." },
@@ -460,7 +460,7 @@ Tone maps that colour a hand-drawn dot: a state key mapped to a status `bg-*`, o
 | [apps/app/src/components/thread/timeline/PreviewActivityRow.tsx](../../../apps/app/src/components/thread/timeline/PreviewActivityRow.tsx) | 59, 60, 61, 62, 63, 64, 65, 66 |
 | [plugins/account-pool/app.tsx](../../../plugins/account-pool/app.tsx) | 463, 471, 476, 479, 481 |
 | [plugins/account-pool/NativeClaudeProfiles.tsx](../../../plugins/account-pool/NativeClaudeProfiles.tsx) | 87, 88, 89, 90, 93, 95, 96, 203, 205, 207 |
-| [plugins/account-usage/components/usage-footer.tsx](../../../plugins/account-usage/components/usage-footer.tsx) | 50, 51, 52, 53, 54, 55 |
+| [plugins/account-usage/components/usage-footer.tsx](../../../plugins/account-usage/components/usage-footer.tsx) | 52, 53, 54, 55, 56, 57 |
 | [plugins/tasks/views/detail/meta.tsx](../../../plugins/tasks/views/detail/meta.tsx) | 10, 15, 20, 30 |
 | [standalone-plugins/local-voice/app.tsx](../../../standalone-plugins/local-voice/app.tsx) | 11, 12, 14, 15 |
 
@@ -472,10 +472,10 @@ A dot coloured by a ternary or `&&`. Presence dots, corner badges, meters and st
 | --- | --- |
 | [apps/app/src/components/machines/MachineHealthMonitor.tsx](../../../apps/app/src/components/machines/MachineHealthMonitor.tsx) | 155 |
 | [apps/app/src/components/thread/terminal/TerminalFrame.tsx](../../../apps/app/src/components/thread/terminal/TerminalFrame.tsx) | 123 |
-| [apps/app/src/components/thread/timeline/TurnGitPill.tsx](../../../apps/app/src/components/thread/timeline/TurnGitPill.tsx) | 178 |
+| [apps/app/src/components/thread/timeline/TurnGitPill.tsx](../../../apps/app/src/components/thread/timeline/TurnGitPill.tsx) | 179 |
 | [apps/app/src/views/home-orientation/HomeOrientation.tsx](../../../apps/app/src/views/home-orientation/HomeOrientation.tsx) | 289 |
 | [standalone-plugins/workspace-github/app.tsx](../../../standalone-plugins/workspace-github/app.tsx) | 230 |
-| [standalone-plugins/workspace-github/components/workbench.tsx](../../../standalone-plugins/workspace-github/components/workbench.tsx) | 1300 |
+| [standalone-plugins/workspace-github/components/workbench.tsx](../../../standalone-plugins/workspace-github/components/workbench.tsx) | 1299 |
 
 ### `state-icon-maps` — 30 lines in 17 files
 
@@ -496,7 +496,7 @@ A dot coloured by a ternary or `&&`. Presence dots, corner badges, meters and st
 | [plugins/automations/overview-view.tsx](../../../plugins/automations/overview-view.tsx) | 524 |
 | [plugins/automations/workflow-draft-reader.tsx](../../../plugins/automations/workflow-draft-reader.tsx) | 305, 306 |
 | [plugins/automations/workflow-run-history.tsx](../../../plugins/automations/workflow-run-history.tsx) | 77, 79 |
-| [standalone-plugins/state-machines/src/ui/graph/Canvas.tsx](../../../standalone-plugins/state-machines/src/ui/graph/Canvas.tsx) | 1860 |
+| [standalone-plugins/state-machines/src/ui/graph/Canvas.tsx](../../../standalone-plugins/state-machines/src/ui/graph/Canvas.tsx) | 1861 |
 | [standalone-plugins/state-machines/src/ui/screens/RunOverviewScreen.tsx](../../../standalone-plugins/state-machines/src/ui/screens/RunOverviewScreen.tsx) | 74, 675 |
 | [standalone-plugins/state-machines/src/ui/sidebar/project-sidebar.tsx](../../../standalone-plugins/state-machines/src/ui/sidebar/project-sidebar.tsx) | 319 |
 | [standalone-plugins/workspace-github/components/inspector.tsx](../../../standalone-plugins/workspace-github/components/inspector.tsx) | 164, 167, 179 |
@@ -523,10 +523,10 @@ Plugin CSS classes that draw a status mark, one rule per state. Delete them with
 
 | File | Lines |
 | --- | --- |
-| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 2452, 2551, 2559, 2562, 2565, 2566 |
+| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 2458, 2557, 2565, 2568, 2571, 2572 |
 | [standalone-plugins/state-machines/src/styles/base.css](../../../standalone-plugins/state-machines/src/styles/base.css) | 306, 314, 319, 324, 329, 333 |
 | [standalone-plugins/state-machines/src/styles/graph.css](../../../standalone-plugins/state-machines/src/styles/graph.css) | 409, 417 |
-| [standalone-plugins/stats/app.css](../../../standalone-plugins/stats/app.css) | 95 |
+| [standalone-plugins/stats/app.css](../../../standalone-plugins/stats/app.css) | 94 |
 
 ### `css-named-status-dots` — 16 lines in 5 files
 
@@ -535,7 +535,7 @@ Status dots whose class names the rule above cannot guess: State Machines `.stm-
 | File | Lines |
 | --- | --- |
 | [standalone-plugins/project-actions/app.css](../../../standalone-plugins/project-actions/app.css) | 292, 299, 302, 305, 308 |
-| [standalone-plugins/state-machines/src/styles/attention.css](../../../standalone-plugins/state-machines/src/styles/attention.css) | 321 |
+| [standalone-plugins/state-machines/src/styles/attention.css](../../../standalone-plugins/state-machines/src/styles/attention.css) | 323 |
 | [standalone-plugins/state-machines/src/styles/base.css](../../../standalone-plugins/state-machines/src/styles/base.css) | 209, 259 |
 | [standalone-plugins/state-machines/src/styles/inspector.css](../../../standalone-plugins/state-machines/src/styles/inspector.css) | 232, 868, 950, 1076 |
 | [standalone-plugins/state-machines/src/styles/overview.css](../../../standalone-plugins/state-machines/src/styles/overview.css) | 167, 174, 178, 198 |
@@ -547,11 +547,11 @@ Plugin CSS marks the two rules above cannot guess by name: Canvas `.cnv-tone` an
 | File | Lines |
 | --- | --- |
 | [standalone-plugins/canvas/app.css](../../../standalone-plugins/canvas/app.css) | 460, 467, 471, 475, 479 |
-| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 2766, 2890 |
+| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 2772, 2896 |
 | [standalone-plugins/sentry/src/ui/style.css](../../../standalone-plugins/sentry/src/ui/style.css) | 151 |
-| [standalone-plugins/state-machines/src/styles/attention.css](../../../standalone-plugins/state-machines/src/styles/attention.css) | 287, 297, 347 |
-| [standalone-plugins/stats/app.css](../../../standalone-plugins/stats/app.css) | 247 |
-| [standalone-plugins/workdesk/app.css](../../../standalone-plugins/workdesk/app.css) | 382, 390, 396, 399, 402 |
+| [standalone-plugins/state-machines/src/styles/attention.css](../../../standalone-plugins/state-machines/src/styles/attention.css) | 289, 299, 349 |
+| [standalone-plugins/stats/app.css](../../../standalone-plugins/stats/app.css) | 246 |
+| [standalone-plugins/workdesk/app.css](../../../standalone-plugins/workdesk/app.css) | 385, 393, 399, 402, 405 |
 
 ### Listed by hand
 
@@ -570,7 +570,7 @@ Plugin CSS marks the two rules above cannot guess by name: Canvas `.cnv-tone` an
 | [standalone-plugins/chat-topics/components/row-rail.tsx](../../../standalone-plugins/chat-topics/components/row-rail.tsx) | `RowMarkGlyph (149)`, lines 153 | Hand-drawn running arc (`.ctf-row-mark-spin`, line 153) beside `StatusDot`s on feed rows, handed over by Spinners. `experimental_ThreadStatusGlyph` with the thread's `indicator` and `useSidebarThreadRowStatus`; delete `.ctf-row-mark-spin` (`app.css:1365`) and its entries at `:80`, `:824` and `:2184`. |
 | [standalone-plugins/branch-tree/app.tsx](../../../standalone-plugins/branch-tree/app.tsx) | `row mark (388)` | Draws `useSidebarThreadRowStatus` as an icon name with its own `bt-spin`. Render `experimental_ThreadStatusGlyph` with `rowStatus` instead. |
 | [apps/app/src/components/thread/timeline/TimelineRowHeader.tsx](../../../apps/app/src/components/thread/timeline/TimelineRowHeader.tsx) | `TimelineRowDotGlyph hollow and toneClassName branches`, lines 124, 128 | The `hollow` branch draws a faded ring by hand (124) and the `toneClassName` branch paints a dot from the caller's class (128). Map the callers' classes to a `StatusTone` and draw `StatusDot` (a hollow, not-started dot is `pending`). |
-| [plugins/storage-retention/src/worktrees/sidebar.tsx](../../../plugins/storage-retention/src/worktrees/sidebar.tsx) | `checkout dirty, clean or unknown mark`, lines 450 | A literal `●` and a count, a `Check`, or `?`, coloured by `.wt-side-dirty`, `.wt-side-clean`, `.wt-side-unknown` (the same classes colour counts in `sidebar-details.tsx:156`, `:190`). `StatusDot` with `warning`, `success` or `neutral`; the count stays as text (see Text glyph mark). |
+| [plugins/storage-retention/src/worktrees/sidebar.tsx](../../../plugins/storage-retention/src/worktrees/sidebar.tsx) | `checkout dirty, clean or unknown mark`, lines 451 | A literal `●` and a count, a `Check`, or `?`, coloured by `.wt-side-dirty`, `.wt-side-clean`, `.wt-side-unknown` (the same classes colour counts in `sidebar-details.tsx:156`, `:190`). `StatusDot` with `warning`, `success` or `neutral`; the count stays as text (see Text glyph mark). |
 | [standalone-plugins/chat-topics/components/project-items.tsx](../../../standalone-plugins/chat-topics/components/project-items.tsx) | `plugin item status glyph`, lines 428 | `<span title={item.status.label}><Icon name={item.status.icon} className="size-3" /></span>`: a state mark whose meaning lives only in `title`. The SDK's `status` has no tone and its one producer (State Machines) sends `Check` with a timestamp label: `<StatusDot tone="success" label="Finished" />` for `Check`, `aria-label` on any other icon (see Text glyph mark). |
 | [standalone-plugins/report-bug/app.tsx](../../../standalone-plugins/report-bug/app.tsx) | `sent badge (189)` | A hand-drawn green check in a tinted circle with a halo, styled by `.report-bug-badge-circle` and `.report-bug-badge-halo`. `SuccessCheck size="lg" animate` ([Success check](../components/success-check.md)); the sparkles stay. |
 

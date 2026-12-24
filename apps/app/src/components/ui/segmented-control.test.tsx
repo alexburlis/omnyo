@@ -1,8 +1,13 @@
+// @vitest-environment jsdom
+import { Toggle } from "@omnyo/shared-ui/toggle";
+import { ToggleGroup, ToggleGroupItem } from "@omnyo/shared-ui/toggle-group";
+import { Input } from "@omnyo/shared-ui/input";
+import { Textarea } from "@omnyo/shared-ui/textarea";
+import { compile } from "tailwindcss";
 import { Switch } from "@omnyo/shared-ui/switch";
 import { Checkbox } from "@omnyo/shared-ui/checkbox";
 import { RadioGroup, RadioGroupItem } from "@omnyo/shared-ui/radio-group";
 import { Select, SelectTrigger } from "@omnyo/shared-ui/select";
-// @vitest-environment jsdom
 import { useState } from "react";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
@@ -56,6 +61,23 @@ it("keeps small segmented controls keyboard accessible and marks their fill", ()
   ).toBe("true");
   expect(document.activeElement).toBe(
     screen.getByRole("radio", { name: "Last" }),
+  );
+});
+
+it("compiles one track inset for padding, indicator origin and width", async () => {
+  render(<Segments />);
+  const track = screen.getByRole("radiogroup", { name: "View" });
+  const indicator = track.querySelector('[data-slot="segmented-indicator"]')!;
+  const compiler = await compile("@tailwind utilities;");
+  const css = compiler.build([...track.classList, ...indicator.classList]);
+  expect(css).toContain("--segment-inset: calc(var(--spacing)");
+  expect(css).toContain("padding: var(--segment-inset)");
+  expect(css).toContain("left: var(--segment-inset)");
+  expect(css).toMatch(
+    /width: calc\(.*var\(--segment-inset\).*var\(--segment-count\)/u,
+  );
+  expect(indicator.classList.contains("motion-reduce:transition-none")).toBe(
+    true,
   );
 });
 
@@ -156,4 +178,74 @@ it("supports the small select trigger without passing size to the DOM", () => {
   expect(trigger.classList.contains("h-6")).toBe(true);
   expect(trigger.classList.contains("pointer-coarse:h-9")).toBe(true);
   expect(trigger.hasAttribute("size")).toBe(false);
+});
+
+it("shares toggle sizing and feedback while preserving independent selection", () => {
+  render(
+    <>
+      <Toggle size="sm" variant="outline">
+        Bold
+      </Toggle>
+      <ToggleGroup type="multiple" size="sm" variant="outline">
+        <ToggleGroupItem value="italic">Italic</ToggleGroupItem>
+      </ToggleGroup>
+    </>,
+  );
+  const bold = screen.getByRole("button", { name: "Bold" });
+  const italic = screen.getByRole("button", { name: "Italic" });
+
+  for (const toggle of [bold, italic]) {
+    expect(toggle.classList.contains("h-8")).toBe(true);
+    expect(toggle.classList.contains("max-md:pointer-coarse:min-w-9")).toBe(
+      true,
+    );
+    expect(toggle.classList.contains("border-input")).toBe(true);
+    expect(
+      toggle.classList.contains("duration-(--motion-duration-toggle)"),
+    ).toBe(true);
+  }
+
+  fireEvent.click(italic);
+  expect(italic.getAttribute("aria-pressed")).toBe("true");
+  expect(bold.getAttribute("aria-pressed")).toBe("false");
+});
+
+it("keeps shared field states and preserves touch text and custom placement", () => {
+  render(
+    <>
+      <Input aria-label="Name" aria-invalid readOnly className="px-5" />
+      <Textarea aria-label="Notes" aria-invalid readOnly />
+      <Select>
+        <SelectTrigger aria-label="Type" aria-invalid>
+          Type
+        </SelectTrigger>
+      </Select>
+    </>,
+  );
+  const name = screen.getByRole("textbox", { name: "Name" });
+  const notes = screen.getByRole("textbox", { name: "Notes" });
+  const type = screen.getByRole("combobox", { name: "Type" });
+
+  for (const field of [name, notes, type]) {
+    expect(
+      field.classList.contains("aria-invalid:focus-visible:border-destructive"),
+    ).toBe(true);
+    expect(field.classList.contains("disabled:cursor-not-allowed")).toBe(true);
+  }
+
+  for (const editable of [name, notes]) {
+    expect(editable.classList.contains("pointer-coarse:text-base")).toBe(true);
+    expect(
+      editable.classList.contains("[&[readonly]]:bg-surface-recessed"),
+    ).toBe(true);
+  }
+
+  expect(name.classList.contains("px-5")).toBe(true);
+  expect(name.classList.contains("px-2")).toBe(false);
+
+  for (const singleLine of [name, type]) {
+    expect(singleLine.classList.contains("max-md:pointer-coarse:h-10")).toBe(
+      true,
+    );
+  }
 });

@@ -181,7 +181,7 @@ Several text areas send their text to an agent: the private question in `plugins
   "sites": [
     { "file": "apps/app/src/components/promptbox/VoiceInputTextarea.tsx", "symbol": "VoiceInputTextarea", "lines": [122], "leave": true, "note": "The composer's own text area behind the voice input. Its look comes from the caller's `className` (the prompt box), and it only adds room for the microphone controls." },
     { "file": "plugins/team-chat/app/ChannelTimeline.tsx", "symbol": "message edit field", "lines": [502], "leave": true, "note": "The in-place message editor: borderless inside the message card, Return saves and Esc cancels, like the composer." },
-    { "file": "plugins/tasks/views/activity/task-activity.tsx", "symbol": "comment box frame", "lines": [525], "leave": true, "note": "A bordered frame with a `focus-within` ring around `TasksEditor`, a rich `contentEditable` editor, not a text area. `Textarea` cannot hold it; [Focus rings](focus-rings.md) counts the ring (variant F)." }
+    { "file": "plugins/tasks/views/activity/task-activity.tsx", "symbol": "comment box frame", "lines": [528], "leave": true, "note": "A bordered frame with a `focus-within` ring around `TasksEditor`, a rich `contentEditable` editor, not a text area. `Textarea` cannot hold it; [Focus rings](focus-rings.md) counts the ring (variant F)." }
   ]
 }
 ```
@@ -248,7 +248,7 @@ The SDK comment describes a native element and the voice check constructs a test
 | --- | --- | --- |
 | [apps/app/src/components/promptbox/VoiceInputTextarea.tsx](../../../apps/app/src/components/promptbox/VoiceInputTextarea.tsx) | `VoiceInputTextarea`, lines 122 | The composer's own text area behind the voice input. Its look comes from the caller's `className` (the prompt box), and it only adds room for the microphone controls. |
 | [plugins/team-chat/app/ChannelTimeline.tsx](../../../plugins/team-chat/app/ChannelTimeline.tsx) | `message edit field`, lines 502 | The in-place message editor: borderless inside the message card, Return saves and Esc cancels, like the composer. |
-| [plugins/tasks/views/activity/task-activity.tsx](../../../plugins/tasks/views/activity/task-activity.tsx) | `comment box frame`, lines 525 | A bordered frame with a `focus-within` ring around `TasksEditor`, a rich `contentEditable` editor, not a text area. `Textarea` cannot hold it; [Focus rings](focus-rings.md) counts the ring (variant F). |
+| [plugins/tasks/views/activity/task-activity.tsx](../../../plugins/tasks/views/activity/task-activity.tsx) | `comment box frame`, lines 528 | A bordered frame with a `focus-within` ring around `TasksEditor`, a rich `contentEditable` editor, not a text area. `Textarea` cannot hold it; [Focus rings](focus-rings.md) counts the ring (variant F). |
 
 <!-- inventory:end -->
 

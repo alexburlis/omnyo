@@ -250,7 +250,7 @@ Move the conditional role and the inner sweep together, retaining the accessible
 | File | Lines |
 | --- | --- |
 | [standalone-plugins/canvas/components/node.tsx](../../../standalone-plugins/canvas/components/node.tsx) | 857 |
-| [standalone-plugins/chat-topics/components/feed.tsx](../../../standalone-plugins/chat-topics/components/feed.tsx) | 1742 |
+| [standalone-plugins/chat-topics/components/feed.tsx](../../../standalone-plugins/chat-topics/components/feed.tsx) | 1756 |
 | [standalone-plugins/inline-ui/blocks.tsx](../../../standalone-plugins/inline-ui/blocks.tsx) | 151 |
 
 ### `native-progress` — 1 lines in 1 files
@@ -278,7 +278,7 @@ An indeterminate sweep in a track you drew. `<Progress value={null}>`.
 | [apps/app/src/components/secondary-panel/BrowserTabContent.tsx](../../../apps/app/src/components/secondary-panel/BrowserTabContent.tsx) | 305 |
 | [apps/app/src/components/ui/page-updating-indicator.tsx](../../../apps/app/src/components/ui/page-updating-indicator.tsx) | 98 |
 | [apps/app/src/components/ui/route-navigation-indicator.tsx](../../../apps/app/src/components/ui/route-navigation-indicator.tsx) | 88 |
-| [standalone-plugins/glance/components/companion.tsx](../../../standalone-plugins/glance/components/companion.tsx) | 337 |
+| [standalone-plugins/glance/components/companion.tsx](../../../standalone-plugins/glance/components/companion.tsx) | 338 |
 
 ### `css-progress` — 5 lines in 5 files
 
@@ -287,7 +287,7 @@ A plugin's own bar track (for State Machines, the `.stm-meter progress` rule; `.
 | File | Lines |
 | --- | --- |
 | [standalone-plugins/canvas/app.css](../../../standalone-plugins/canvas/app.css) | 535 |
-| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 1917 |
+| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 1919 |
 | [standalone-plugins/inline-ui/app.css](../../../standalone-plugins/inline-ui/app.css) | 272 |
 | [standalone-plugins/project-actions/app.css](../../../standalone-plugins/project-actions/app.css) | 66 |
 | [standalone-plugins/state-machines/src/styles/base.css](../../../standalone-plugins/state-machines/src/styles/base.css) | 520 |

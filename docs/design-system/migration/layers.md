@@ -339,10 +339,10 @@ A z-index class of 40 or more outside the shared overlays. Variants A to D. Skip
 
 | File | Lines |
 | --- | --- |
-| [apps/app/src/components/commands/AppCommandShortcutOverlay.tsx](../../../apps/app/src/components/commands/AppCommandShortcutOverlay.tsx) | 571, 666, 684, 980 |
+| [apps/app/src/components/commands/AppCommandShortcutOverlay.tsx](../../../apps/app/src/components/commands/AppCommandShortcutOverlay.tsx) | 569, 664, 682, 979 |
 | [apps/app/src/components/layout/AppShellFrame.tsx](../../../apps/app/src/components/layout/AppShellFrame.tsx) | 35 |
 | [apps/app/src/components/layout/BlockingOverlay.tsx](../../../apps/app/src/components/layout/BlockingOverlay.tsx) | 91 |
-| [apps/app/src/components/thread/timeline/TimelineSelectionMenu.tsx](../../../apps/app/src/components/thread/timeline/TimelineSelectionMenu.tsx) | 26 |
+| [apps/app/src/components/thread/timeline/TimelineSelectionMenu.tsx](../../../apps/app/src/components/thread/timeline/TimelineSelectionMenu.tsx) | 27 |
 | [apps/app/src/components/ui/route-navigation-indicator.tsx](../../../apps/app/src/components/ui/route-navigation-indicator.tsx) | 84 |
 | [apps/app/src/lib/iframe-drag-guard.tsx](../../../apps/app/src/lib/iframe-drag-guard.tsx) | 21 |
 | [apps/app/src/lib/split-resize-snap.ts](../../../apps/app/src/lib/split-resize-snap.ts) | 86, 87 |
@@ -376,7 +376,7 @@ z-[1] to z-[9]; Tailwind 4 writes them as z-1 to z-9. Variant E.
 | File | Lines |
 | --- | --- |
 | [plugins/tasks/views/activity/provider-logo.tsx](../../../plugins/tasks/views/activity/provider-logo.tsx) | 8 |
-| [plugins/tasks/views/activity/task-activity.tsx](../../../plugins/tasks/views/activity/task-activity.tsx) | 134, 257 |
+| [plugins/tasks/views/activity/task-activity.tsx](../../../plugins/tasks/views/activity/task-activity.tsx) | 135, 258 |
 | [standalone-plugins/canvas/components/project-section.tsx](../../../standalone-plugins/canvas/components/project-section.tsx) | 322 |
 | [standalone-plugins/chat-groups/app.tsx](../../../standalone-plugins/chat-groups/app.tsx) | 889 |
 

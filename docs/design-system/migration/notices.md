@@ -375,14 +375,14 @@ One class string with a status border and a status fill. Becomes `Notice` with t
 | [apps/app/src/components/plugin/management/plugin-ui.tsx](../../../apps/app/src/components/plugin/management/plugin-ui.tsx) | 339 |
 | [apps/app/src/components/settings/GitHubAppSettingsSection.tsx](../../../apps/app/src/components/settings/GitHubAppSettingsSection.tsx) | 421 |
 | [apps/app/src/components/settings/TeamSettingsPage.tsx](../../../apps/app/src/components/settings/TeamSettingsPage.tsx) | 694 |
-| [apps/app/src/components/sharing/SharePopover.tsx](../../../apps/app/src/components/sharing/SharePopover.tsx) | 506 |
+| [apps/app/src/components/sharing/SharePopover.tsx](../../../apps/app/src/components/sharing/SharePopover.tsx) | 507 |
 | [apps/app/src/components/sharing/ThreadCommentsPanel.tsx](../../../apps/app/src/components/sharing/ThreadCommentsPanel.tsx) | 244 |
 | [apps/app/src/components/thread/pending-interactions/PendingInteractionShell.tsx](../../../apps/app/src/components/thread/pending-interactions/PendingInteractionShell.tsx) | 192 |
 | [apps/app/src/components/thread/user-questions/UserQuestionInteractionContent.tsx](../../../apps/app/src/components/thread/user-questions/UserQuestionInteractionContent.tsx) | 58 |
 | [packages/shared-ui/src/components/ui/mcp-elicitation-form.tsx](../../../packages/shared-ui/src/components/ui/mcp-elicitation-form.tsx) | 117 |
 | [plugins/account-pool/app.tsx](../../../plugins/account-pool/app.tsx) | 1922 |
 | [plugins/account-usage/components/account-repair.tsx](../../../plugins/account-usage/components/account-repair.tsx) | 585 |
-| [plugins/account-usage/components/usage-footer.tsx](../../../plugins/account-usage/components/usage-footer.tsx) | 1430 |
+| [plugins/account-usage/components/usage-footer.tsx](../../../plugins/account-usage/components/usage-footer.tsx) | 1428 |
 | [plugins/connect/app.tsx](../../../plugins/connect/app.tsx) | 1490 |
 | [plugins/provider-acp-next/app.tsx](../../../plugins/provider-acp-next/app.tsx) | 125, 126 |
 | [plugins/secrets/app.tsx](../../../plugins/secrets/app.tsx) | 191 |
@@ -408,8 +408,8 @@ A plugin CSS class drawn as a notice, an error line or a plain neutral box (`.se
 | [plugins/storage-retention/src/worktrees/git-retention-panel.tsx](../../../plugins/storage-retention/src/worktrees/git-retention-panel.tsx) | 269, 285 |
 | [standalone-plugins/canvas/components/project-chat.tsx](../../../standalone-plugins/canvas/components/project-chat.tsx) | 906 |
 | [standalone-plugins/chat-topics/app.tsx](../../../standalone-plugins/chat-topics/app.tsx) | 1490, 1495, 1500, 1505, 1510 |
-| [standalone-plugins/chat-topics/components/feed.tsx](../../../standalone-plugins/chat-topics/components/feed.tsx) | 3209, 3215 |
-| [standalone-plugins/project-actions/bar-view.tsx](../../../standalone-plugins/project-actions/bar-view.tsx) | 480, 618 |
+| [standalone-plugins/chat-topics/components/feed.tsx](../../../standalone-plugins/chat-topics/components/feed.tsx) | 3223, 3229 |
+| [standalone-plugins/project-actions/bar-view.tsx](../../../standalone-plugins/project-actions/bar-view.tsx) | 479, 617 |
 | [standalone-plugins/sentry/src/ui/investigations.tsx](../../../standalone-plugins/sentry/src/ui/investigations.tsx) | 142 |
 | [standalone-plugins/sentry/src/ui/project-choices-error.tsx](../../../standalone-plugins/sentry/src/ui/project-choices-error.tsx) | 12 |
 | [standalone-plugins/sentry/src/ui/project-setup.tsx](../../../standalone-plugins/sentry/src/ui/project-setup.tsx) | 564 |

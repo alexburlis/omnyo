@@ -586,9 +586,9 @@ Variants A–E: focus drawn with a `ring-*` box shadow. Replace with `FOCUS_RING
 | [apps/app/src/components/plugin/PluginSettings.tsx](../../../apps/app/src/components/plugin/PluginSettings.tsx) | 608 |
 | [apps/app/src/components/promptbox/AttachmentPreview.tsx](../../../apps/app/src/components/promptbox/AttachmentPreview.tsx) | 105, 185, 198, 480, 538 |
 | [apps/app/src/components/promptbox/banner/QueuedMessagesList.tsx](../../../apps/app/src/components/promptbox/banner/QueuedMessagesList.tsx) | 1408 |
-| [apps/app/src/components/promptbox/banner/ThreadGoalCard.tsx](../../../apps/app/src/components/promptbox/banner/ThreadGoalCard.tsx) | 266 |
+| [apps/app/src/components/promptbox/banner/ThreadGoalCard.tsx](../../../apps/app/src/components/promptbox/banner/ThreadGoalCard.tsx) | 267 |
 | [apps/app/src/components/promptbox/dock/NewChatDock.tsx](../../../apps/app/src/components/promptbox/dock/NewChatDock.tsx) | 98, 112 |
-| [apps/app/src/components/promptbox/editor/PromptImageAnchorPill.tsx](../../../apps/app/src/components/promptbox/editor/PromptImageAnchorPill.tsx) | 227, 295 |
+| [apps/app/src/components/promptbox/editor/PromptImageAnchorPill.tsx](../../../apps/app/src/components/promptbox/editor/PromptImageAnchorPill.tsx) | 224, 292 |
 | [apps/app/src/components/promptbox/MicrophonePreferences.tsx](../../../apps/app/src/components/promptbox/MicrophonePreferences.tsx) | 165 |
 | [apps/app/src/components/secondary-panel/BrowserFindBar.tsx](../../../apps/app/src/components/secondary-panel/BrowserFindBar.tsx) | 82 |
 | [apps/app/src/components/secondary-panel/BrowserTabContent.tsx](../../../apps/app/src/components/secondary-panel/BrowserTabContent.tsx) | 209 |
@@ -624,15 +624,15 @@ Variants A–E: focus drawn with a `ring-*` box shadow. Replace with `FOCUS_RING
 | [apps/app/src/components/thread/timeline/StickyUserMessage.tsx](../../../apps/app/src/components/thread/timeline/StickyUserMessage.tsx) | 363 |
 | [apps/app/src/components/thread/timeline/TerminalOutputBlock.tsx](../../../apps/app/src/components/thread/timeline/TerminalOutputBlock.tsx) | 177 |
 | [apps/app/src/components/thread/timeline/ThreadContextWindowDetails.tsx](../../../apps/app/src/components/thread/timeline/ThreadContextWindowDetails.tsx) | 224 |
-| [apps/app/src/components/thread/timeline/ThreadContextWindowIndicator.tsx](../../../apps/app/src/components/thread/timeline/ThreadContextWindowIndicator.tsx) | 181 |
+| [apps/app/src/components/thread/timeline/ThreadContextWindowIndicator.tsx](../../../apps/app/src/components/thread/timeline/ThreadContextWindowIndicator.tsx) | 182 |
 | [apps/app/src/components/thread/timeline/ThreadTimelineRows.tsx](../../../apps/app/src/components/thread/timeline/ThreadTimelineRows.tsx) | 1676, 3444 |
 | [apps/app/src/components/thread/timeline/TimelineCodeBlock.tsx](../../../apps/app/src/components/thread/timeline/TimelineCodeBlock.tsx) | 112 |
 | [apps/app/src/components/thread/timeline/TimelineDetailScroll.tsx](../../../apps/app/src/components/thread/timeline/TimelineDetailScroll.tsx) | 65 |
 | [apps/app/src/components/thread/timeline/TimelineRowDetails.tsx](../../../apps/app/src/components/thread/timeline/TimelineRowDetails.tsx) | 138 |
-| [apps/app/src/components/thread/timeline/TimelineSelectionMenu.tsx](../../../apps/app/src/components/thread/timeline/TimelineSelectionMenu.tsx) | 24 |
+| [apps/app/src/components/thread/timeline/TimelineSelectionMenu.tsx](../../../apps/app/src/components/thread/timeline/TimelineSelectionMenu.tsx) | 25 |
 | [apps/app/src/components/thread/timeline/ToolCallDetailBlock.tsx](../../../apps/app/src/components/thread/timeline/ToolCallDetailBlock.tsx) | 96 |
-| [apps/app/src/components/thread/timeline/TurnGitPill.tsx](../../../apps/app/src/components/thread/timeline/TurnGitPill.tsx) | 58, 63, 65 |
-| [apps/app/src/components/thread/toc/ThreadTableOfContents.tsx](../../../apps/app/src/components/thread/toc/ThreadTableOfContents.tsx) | 293, 1368, 1401 |
+| [apps/app/src/components/thread/timeline/TurnGitPill.tsx](../../../apps/app/src/components/thread/timeline/TurnGitPill.tsx) | 59, 64, 66 |
+| [apps/app/src/components/thread/toc/ThreadTableOfContents.tsx](../../../apps/app/src/components/thread/toc/ThreadTableOfContents.tsx) | 295, 1374, 1411 |
 | [apps/app/src/components/thread/WorkspaceChangesList.tsx](../../../apps/app/src/components/thread/WorkspaceChangesList.tsx) | 76 |
 | [apps/app/src/components/tools/plugin-detail-table.tsx](../../../apps/app/src/components/tools/plugin-detail-table.tsx) | 47, 123 |
 | [apps/app/src/components/tools/PluginCapabilities.tsx](../../../apps/app/src/components/tools/PluginCapabilities.tsx) | 545 |
@@ -644,11 +644,11 @@ Variants A–E: focus drawn with a `ring-*` box shadow. Replace with `FOCUS_RING
 | [apps/app/src/components/ui/tab-pill.tsx](../../../apps/app/src/components/ui/tab-pill.tsx) | 18, 112 |
 | [apps/app/src/views/MachineSettingsView.tsx](../../../apps/app/src/views/MachineSettingsView.tsx) | 164, 206, 759, 789 |
 | [apps/app/src/views/NeedsYouPage.tsx](../../../apps/app/src/views/NeedsYouPage.tsx) | 105 |
-| [apps/app/src/views/thread-detail/ThreadDetailHeader.tsx](../../../apps/app/src/views/thread-detail/ThreadDetailHeader.tsx) | 613, 654 |
+| [apps/app/src/views/thread-detail/ThreadDetailHeader.tsx](../../../apps/app/src/views/thread-detail/ThreadDetailHeader.tsx) | 614, 655 |
 | [plugins/account-pool/AccountListRow.tsx](../../../plugins/account-pool/AccountListRow.tsx) | 180 |
 | [plugins/account-pool/app.tsx](../../../plugins/account-pool/app.tsx) | 1183 |
 | [plugins/account-usage/components/speed-allowance.tsx](../../../plugins/account-usage/components/speed-allowance.tsx) | 26, 206, 350 |
-| [plugins/account-usage/components/usage-footer.tsx](../../../plugins/account-usage/components/usage-footer.tsx) | 1334, 1417 |
+| [plugins/account-usage/components/usage-footer.tsx](../../../plugins/account-usage/components/usage-footer.tsx) | 1332, 1415 |
 | [plugins/agent-annotations/app.tsx](../../../plugins/agent-annotations/app.tsx) | 707 |
 | [plugins/automations/detail-view.tsx](../../../plugins/automations/detail-view.tsx) | 151, 448 |
 | [plugins/automations/metadata.tsx](../../../plugins/automations/metadata.tsx) | 36 |
@@ -667,19 +667,19 @@ Variants A–E: focus drawn with a `ring-*` box shadow. Replace with `FOCUS_RING
 | [plugins/provider-usage/app.tsx](../../../plugins/provider-usage/app.tsx) | 346, 841, 882, 935, 953 |
 | [plugins/push-notifications/chat-notices.tsx](../../../plugins/push-notifications/chat-notices.tsx) | 125, 131, 403 |
 | [plugins/storage-retention/app.tsx](../../../plugins/storage-retention/app.tsx) | 1817, 2111, 2678 |
-| [plugins/tasks/views/activity/task-activity.tsx](../../../plugins/tasks/views/activity/task-activity.tsx) | 147, 196 |
+| [plugins/tasks/views/activity/task-activity.tsx](../../../plugins/tasks/views/activity/task-activity.tsx) | 148, 197 |
 | [plugins/tasks/views/list/property-menus.tsx](../../../plugins/tasks/views/list/property-menus.tsx) | 140 |
 | [plugins/tasks/views/list/row.tsx](../../../plugins/tasks/views/list/row.tsx) | 259 |
 | [plugins/tasks/views/manage/new-task-dialog.tsx](../../../plugins/tasks/views/manage/new-task-dialog.tsx) | 703 |
-| [plugins/theme-preview/specimens.tsx](../../../plugins/theme-preview/specimens.tsx) | 191, 714 |
+| [plugins/theme-preview/specimens.tsx](../../../plugins/theme-preview/specimens.tsx) | 192, 711 |
 | [plugins/theme-preview/theme-picker.tsx](../../../plugins/theme-preview/theme-picker.tsx) | 133, 339 |
 | [standalone-plugins/glance/components/card.tsx](../../../standalone-plugins/glance/components/card.tsx) | 477, 557, 875 |
-| [standalone-plugins/glance/components/companion.tsx](../../../standalone-plugins/glance/components/companion.tsx) | 325 |
-| [standalone-plugins/glance/components/dev-servers.tsx](../../../standalone-plugins/glance/components/dev-servers.tsx) | 126, 142, 1257 |
+| [standalone-plugins/glance/components/companion.tsx](../../../standalone-plugins/glance/components/companion.tsx) | 326 |
+| [standalone-plugins/glance/components/dev-servers.tsx](../../../standalone-plugins/glance/components/dev-servers.tsx) | 127, 143, 1258 |
 | [standalone-plugins/glance/components/status-banner.tsx](../../../standalone-plugins/glance/components/status-banner.tsx) | 280 |
 | [standalone-plugins/pursue/plan-runs.tsx](../../../standalone-plugins/pursue/plan-runs.tsx) | 147 |
 | [standalone-plugins/workspace-github/components/sync-notice.tsx](../../../standalone-plugins/workspace-github/components/sync-notice.tsx) | 162 |
-| [standalone-plugins/workspace-github/components/workbench.tsx](../../../standalone-plugins/workspace-github/components/workbench.tsx) | 260, 344, 582, 838, 869, 1049, 1296, 1337 |
+| [standalone-plugins/workspace-github/components/workbench.tsx](../../../standalone-plugins/workspace-github/components/workbench.tsx) | 260, 344, 581, 837, 868, 1048, 1295, 1336 |
 
 ### `tw-ring-zero` — 4 lines in 4 files
 
@@ -724,7 +724,7 @@ Variants H and I: focus drawn with hand-built `outline-*` classes, including cop
 | [plugins/workflows/src/worker-history.tsx](../../../plugins/workflows/src/worker-history.tsx) | 12 |
 | [standalone-plugins/glance/components/card.tsx](../../../standalone-plugins/glance/components/card.tsx) | 64, 759 |
 | [standalone-plugins/local-voice/app.tsx](../../../standalone-plugins/local-voice/app.tsx) | 247 |
-| [standalone-plugins/report-bug/app.tsx](../../../standalone-plugins/report-bug/app.tsx) | 841, 922 |
+| [standalone-plugins/report-bug/app.tsx](../../../standalone-plugins/report-bug/app.tsx) | 811, 892 |
 | [standalone-plugins/self-improvement/app.tsx](../../../standalone-plugins/self-improvement/app.tsx) | 444 |
 | [standalone-plugins/tidy/app.tsx](../../../standalone-plugins/tidy/app.tsx) | 339 |
 | [standalone-plugins/workspace-github/components/bot-draft.tsx](../../../standalone-plugins/workspace-github/components/bot-draft.tsx) | 197, 207, 217 |
@@ -758,25 +758,25 @@ Variant J: plain CSS outlines. Move to the class in TSX where the plugin renders
 | [plugins/docs/app.tsx](../../../plugins/docs/app.tsx) | 474 |
 | [plugins/storage-retention/src/worktrees/style.css](../../../plugins/storage-retention/src/worktrees/style.css) | 23, 722, 869 |
 | [standalone-plugins/branch-tree/app.css](../../../standalone-plugins/branch-tree/app.css) | 194 |
-| [standalone-plugins/canvas/app.css](../../../standalone-plugins/canvas/app.css) | 130, 295, 396, 401, 726, 797, 824, 1010, 1193 |
+| [standalone-plugins/canvas/app.css](../../../standalone-plugins/canvas/app.css) | 130, 295, 396, 401, 726, 797, 824, 977, 1160 |
 | [standalone-plugins/canvas/editor.css](../../../standalone-plugins/canvas/editor.css) | 128, 636 |
-| [standalone-plugins/canvas/project.css](../../../standalone-plugins/canvas/project.css) | 197, 277, 529, 661, 745, 1073, 1281 |
+| [standalone-plugins/canvas/project.css](../../../standalone-plugins/canvas/project.css) | 197, 277, 530, 662, 746, 1076, 1284 |
 | [standalone-plugins/chat-groups/app.css](../../../standalone-plugins/chat-groups/app.css) | 38 |
-| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 634, 973, 1109, 2263, 2707 |
+| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 634, 974, 1110, 2268, 2713 |
 | [standalone-plugins/chat-topics/decision-inbox.css](../../../standalone-plugins/chat-topics/decision-inbox.css) | 39 |
 | [standalone-plugins/chat-topics/task-manager.css](../../../standalone-plugins/chat-topics/task-manager.css) | 33, 134 |
 | [standalone-plugins/inline-ui/records.css](../../../standalone-plugins/inline-ui/records.css) | 225, 247 |
 | [standalone-plugins/project-actions/app.css](../../../standalone-plugins/project-actions/app.css) | 50, 257 |
 | [standalone-plugins/sentry/src/ui/style.css](../../../standalone-plugins/sentry/src/ui/style.css) | 123 |
 | [standalone-plugins/skill-discovery/app.css](../../../standalone-plugins/skill-discovery/app.css) | 43 |
-| [standalone-plugins/state-machines/src/styles/attention.css](../../../standalone-plugins/state-machines/src/styles/attention.css) | 58 |
+| [standalone-plugins/state-machines/src/styles/attention.css](../../../standalone-plugins/state-machines/src/styles/attention.css) | 59 |
 | [standalone-plugins/state-machines/src/styles/base.css](../../../standalone-plugins/state-machines/src/styles/base.css) | 184, 433 |
-| [standalone-plugins/state-machines/src/styles/chrome.css](../../../standalone-plugins/state-machines/src/styles/chrome.css) | 300, 933 |
+| [standalone-plugins/state-machines/src/styles/chrome.css](../../../standalone-plugins/state-machines/src/styles/chrome.css) | 301, 936 |
 | [standalone-plugins/state-machines/src/styles/forms.css](../../../standalone-plugins/state-machines/src/styles/forms.css) | 175, 222, 478 |
 | [standalone-plugins/state-machines/src/styles/graph.css](../../../standalone-plugins/state-machines/src/styles/graph.css) | 283, 340 |
-| [standalone-plugins/state-machines/src/styles/inspector.css](../../../standalone-plugins/state-machines/src/styles/inspector.css) | 65, 296, 403, 611, 763, 1218 |
+| [standalone-plugins/state-machines/src/styles/inspector.css](../../../standalone-plugins/state-machines/src/styles/inspector.css) | 65, 296, 403, 611, 763, 1219 |
 | [standalone-plugins/stats/app.css](../../../standalone-plugins/stats/app.css) | 21 |
-| [standalone-plugins/workdesk/app.css](../../../standalone-plugins/workdesk/app.css) | 871 |
+| [standalone-plugins/workdesk/app.css](../../../standalone-plugins/workdesk/app.css) | 876 |
 
 ### Listed by hand
 

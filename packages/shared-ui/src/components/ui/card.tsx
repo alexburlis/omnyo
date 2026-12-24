@@ -1,3 +1,5 @@
+import { SPACE } from "./surface-styles.js";
+import { Stack, Inline } from "./layout.js";
 import * as React from "react";
 import { Slot } from "@radix-ui/react-slot";
 import { cva, type VariantProps } from "class-variance-authority";
@@ -48,11 +50,7 @@ const CardHeader = React.forwardRef<
   HTMLDivElement,
   React.HTMLAttributes<HTMLDivElement>
 >(({ className, ...props }, ref) => (
-  <div
-    ref={ref}
-    className={cn("flex flex-col gap-1 p-5", className)}
-    {...props}
-  />
+  <Stack ref={ref} gap="tight" inset="card" className={className} {...props} />
 ));
 
 CardHeader.displayName = "CardHeader";
@@ -90,7 +88,11 @@ const CardContent = React.forwardRef<
   HTMLDivElement,
   React.HTMLAttributes<HTMLDivElement>
 >(({ className, ...props }, ref) => (
-  <div ref={ref} className={cn("p-5 pt-0", className)} {...props} />
+  <div
+    ref={ref}
+    className={cn(SPACE.card.inset, "pt-0", className)}
+    {...props}
+  />
 ));
 
 CardContent.displayName = "CardContent";
@@ -99,11 +101,7 @@ const CardFooter = React.forwardRef<
   HTMLDivElement,
   React.HTMLAttributes<HTMLDivElement>
 >(({ className, ...props }, ref) => (
-  <div
-    ref={ref}
-    className={cn("flex items-center gap-2 p-5 pt-0", className)}
-    {...props}
-  />
+  <Inline ref={ref} inset="card" className={cn("pt-0", className)} {...props} />
 ));
 
 CardFooter.displayName = "CardFooter";

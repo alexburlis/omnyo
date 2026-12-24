@@ -339,9 +339,9 @@ Render `SECTION_COUNT_CLASS` or `NavBadgeMark` and delete the class with its mod
     { "file": "apps/app/src/components/native-shell/NativeShellPage.tsx", "symbol": "inbox row unread dot (137)", "leave": true, "lines": [137], "note": "Leave: the 10 px `bg-system-accent-text` unread dot on the iPhone-shell inbox row. The native shell copies iOS metrics on purpose (Text sizes excludes the file), and the dot already has `role=\"img\"` and `aria-label=\"Unread\"`." },
     { "file": "plugins/storage-retention/app.tsx", "symbol": "StorageSize (2001)", "lines": [2006], "note": "A byte size (`bytes(value)`) in a quiet `rounded-md bg-muted/50 px-1.5 py-0.5 text-xs tabular-nums` pill beside a cleanup row title. `SECTION_COUNT_CLASS`, or `Badge variant=\"secondary\"` if the wider text needs it. No rule sees it: the pill rule wants a 10 or 11 px size." },
     { "file": "standalone-plugins/decisions/app.tsx", "symbol": "OpenCount (178)", "lines": [186], "note": "The Questions nav row accessory: a bare `text-xs tabular-nums text-muted-foreground` number with `title={`${total} open`}`. Open questions wait on the person: `NavBadgeMark badge={{ count: total }}` (`attention`), with \"{total} open\" in an `sr-only` span; drop the `title`." },
-    { "file": "standalone-plugins/chat-topics/app.css", "symbol": ".ct-unread-dot (767)", "lines": [767, 778, 783], "note": "A 6 px `--success` dot pinned left of an unread chat row (4 px in the feed and beside an agent dot), drawn by `<span className=\"ct-unread-dot\" aria-hidden />` (`app.tsx:484`). Unread is work for the person: `NavBadgeMark badge={{ tone: \"attention\" }}` placed with `className`; delete the three rules." },
-    { "file": "standalone-plugins/chat-topics/app.css", "symbol": ".ct-item-dot (787)", "lines": [787, 795], "note": "A 6 px `--success` dot (8 px on pinned top-level rows) before a project item with unseen changes, `<span className=\"ct-item-dot\" aria-label=\"Unseen changes\" />` (`project-items.tsx:438`). News: `NavBadgeMark badge={{ tone: \"neutral\" }}` with \"Unseen changes\" in an `sr-only` span; delete both rules." },
-    { "file": "standalone-plugins/chat-topics/app.css", "symbol": ".ct-summary-circle (2394)", "lines": [2388, 2400, 2404, 2408], "note": "18 px count pills on `--success`, `--warning` or `--destructive` fills (`project-items.tsx:409`, whose `title` repeats its `aria-label`), from `resolveSummaryBadges` (\"N ready to check off\" on success, blocked children on warning) or a plugin's `experimental_summaryBadges`. Each counts children waiting on the person or failed: `NavBadgeMark badge={{ count, tone }}` with `success` and `warning` → `attention`, `error` → `failed`. `NavBadgeMark` is `aria-hidden` and takes no `aria-label`, so the label moves to an `sr-only` span beside it; drop the `title` and delete the four rules." }
+    { "file": "standalone-plugins/chat-topics/app.css", "symbol": ".ct-unread-dot (767)", "lines": [768, 779, 784], "note": "A 6 px `--success` dot pinned left of an unread chat row (4 px in the feed and beside an agent dot), drawn by `<span className=\"ct-unread-dot\" aria-hidden />` (`app.tsx:484`). Unread is work for the person: `NavBadgeMark badge={{ tone: \"attention\" }}` placed with `className`; delete the three rules." },
+    { "file": "standalone-plugins/chat-topics/app.css", "symbol": ".ct-item-dot (787)", "lines": [788, 796], "note": "A 6 px `--success` dot (8 px on pinned top-level rows) before a project item with unseen changes, `<span className=\"ct-item-dot\" aria-label=\"Unseen changes\" />` (`project-items.tsx:438`). News: `NavBadgeMark badge={{ tone: \"neutral\" }}` with \"Unseen changes\" in an `sr-only` span; delete both rules." },
+    { "file": "standalone-plugins/chat-topics/app.css", "symbol": ".ct-summary-circle (2394)", "lines": [2393, 2405, 2409, 2413], "note": "18 px count pills on `--success`, `--warning` or `--destructive` fills (`project-items.tsx:409`, whose `title` repeats its `aria-label`), from `resolveSummaryBadges` (\"N ready to check off\" on success, blocked children on warning) or a plugin's `experimental_summaryBadges`. Each counts children waiting on the person or failed: `NavBadgeMark badge={{ count, tone }}` with `success` and `warning` → `attention`, `error` → `failed`. `NavBadgeMark` is `aria-hidden` and takes no `aria-label`, so the label moves to an `sr-only` span beside it; drop the `title` and delete the four rules." }
   ]
 }
 ```
@@ -385,10 +385,10 @@ A 6 to 8 px dot pinned to the corner of a glyph, button or avatar. `NavBadgeMark
 | [apps/app/src/components/promptbox/composer-terminal.tsx](../../../apps/app/src/components/promptbox/composer-terminal.tsx) | 384 |
 | [apps/app/src/components/promptbox/ComposerRailExtras.tsx](../../../apps/app/src/components/promptbox/ComposerRailExtras.tsx) | 202 |
 | [apps/app/src/components/settings/UpdatesSettingsSection.tsx](../../../apps/app/src/components/settings/UpdatesSettingsSection.tsx) | 1249 |
-| [apps/app/src/components/sidebar/RailAccountButton.tsx](../../../apps/app/src/components/sidebar/RailAccountButton.tsx) | 117 |
+| [apps/app/src/components/sidebar/RailAccountButton.tsx](../../../apps/app/src/components/sidebar/RailAccountButton.tsx) | 118 |
 | [apps/app/src/components/sidebar/SidebarUpdatesBadge.tsx](../../../apps/app/src/components/sidebar/SidebarUpdatesBadge.tsx) | 66, 218 |
 | [apps/app/src/views/thread-detail/ThreadDetailView.tsx](../../../apps/app/src/views/thread-detail/ThreadDetailView.tsx) | 3316 |
-| [plugins/account-usage/components/usage-footer.tsx](../../../plugins/account-usage/components/usage-footer.tsx) | 511 |
+| [plugins/account-usage/components/usage-footer.tsx](../../../plugins/account-usage/components/usage-footer.tsx) | 513 |
 | [plugins/account-usage/components/usage-rail.tsx](../../../plugins/account-usage/components/usage-rail.tsx) | 299, 305 |
 | [plugins/provider-usage/app.tsx](../../../plugins/provider-usage/app.tsx) | 911 |
 | [standalone-plugins/canvas/components/header.tsx](../../../standalone-plugins/canvas/components/header.tsx) | 88 |
@@ -420,12 +420,12 @@ Plugin CSS count pills with their own fill and radius. Plain text counts are nam
 | File | Lines |
 | --- | --- |
 | [standalone-plugins/branch-tree/app.css](../../../standalone-plugins/branch-tree/app.css) | 74, 83 |
-| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 2023 |
+| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 2026 |
 | [standalone-plugins/chat-topics/decision-inbox.css](../../../standalone-plugins/chat-topics/decision-inbox.css) | 590 |
 | [standalone-plugins/state-machines/src/styles/graph.css](../../../standalone-plugins/state-machines/src/styles/graph.css) | 730 |
 | [standalone-plugins/state-machines/src/styles/inspector.css](../../../standalone-plugins/state-machines/src/styles/inspector.css) | 319, 335 |
-| [standalone-plugins/stats/app.css](../../../standalone-plugins/stats/app.css) | 824 |
-| [standalone-plugins/workdesk/app.css](../../../standalone-plugins/workdesk/app.css) | 189, 203, 206, 208, 789 |
+| [standalone-plugins/stats/app.css](../../../standalone-plugins/stats/app.css) | 823 |
+| [standalone-plugins/workdesk/app.css](../../../standalone-plugins/workdesk/app.css) | 191, 205, 208, 210, 793 |
 
 ### Listed by hand
 
@@ -440,9 +440,9 @@ Plugin CSS count pills with their own fill and radius. Plain text counts are nam
 | [standalone-plugins/canvas/components/project-switcher.tsx](../../../standalone-plugins/canvas/components/project-switcher.tsx) | `Other canvases count (95)` | `{list.length}` in a grey `rounded-full bg-muted text-2xs` pill with no `tabular-nums`. `SECTION_COUNT_CLASS`. |
 | [plugins/storage-retention/app.tsx](../../../plugins/storage-retention/app.tsx) | `StorageSize (2001)`, lines 2006 | A byte size (`bytes(value)`) in a quiet `rounded-md bg-muted/50 px-1.5 py-0.5 text-xs tabular-nums` pill beside a cleanup row title. `SECTION_COUNT_CLASS`, or `Badge variant="secondary"` if the wider text needs it. No rule sees it: the pill rule wants a 10 or 11 px size. |
 | [standalone-plugins/decisions/app.tsx](../../../standalone-plugins/decisions/app.tsx) | `OpenCount (178)`, lines 186 | The Questions nav row accessory: a bare `text-xs tabular-nums text-muted-foreground` number with `title={`${total} open`}`. Open questions wait on the person: `NavBadgeMark badge={{ count: total }}` (`attention`), with "{total} open" in an `sr-only` span; drop the `title`. |
-| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | `.ct-unread-dot (767)`, lines 767, 778, 783 | A 6 px `--success` dot pinned left of an unread chat row (4 px in the feed and beside an agent dot), drawn by `<span className="ct-unread-dot" aria-hidden />` (`app.tsx:484`). Unread is work for the person: `NavBadgeMark badge={{ tone: "attention" }}` placed with `className`; delete the three rules. |
-| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | `.ct-item-dot (787)`, lines 787, 795 | A 6 px `--success` dot (8 px on pinned top-level rows) before a project item with unseen changes, `<span className="ct-item-dot" aria-label="Unseen changes" />` (`project-items.tsx:438`). News: `NavBadgeMark badge={{ tone: "neutral" }}` with "Unseen changes" in an `sr-only` span; delete both rules. |
-| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | `.ct-summary-circle (2394)`, lines 2388, 2400, 2404, 2408 | 18 px count pills on `--success`, `--warning` or `--destructive` fills (`project-items.tsx:409`, whose `title` repeats its `aria-label`), from `resolveSummaryBadges` ("N ready to check off" on success, blocked children on warning) or a plugin's `experimental_summaryBadges`. Each counts children waiting on the person or failed: `NavBadgeMark badge={{ count, tone }}` with `success` and `warning` → `attention`, `error` → `failed`. `NavBadgeMark` is `aria-hidden` and takes no `aria-label`, so the label moves to an `sr-only` span beside it; drop the `title` and delete the four rules. |
+| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | `.ct-unread-dot (767)`, lines 768, 779, 784 | A 6 px `--success` dot pinned left of an unread chat row (4 px in the feed and beside an agent dot), drawn by `<span className="ct-unread-dot" aria-hidden />` (`app.tsx:484`). Unread is work for the person: `NavBadgeMark badge={{ tone: "attention" }}` placed with `className`; delete the three rules. |
+| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | `.ct-item-dot (787)`, lines 788, 796 | A 6 px `--success` dot (8 px on pinned top-level rows) before a project item with unseen changes, `<span className="ct-item-dot" aria-label="Unseen changes" />` (`project-items.tsx:438`). News: `NavBadgeMark badge={{ tone: "neutral" }}` with "Unseen changes" in an `sr-only` span; delete both rules. |
+| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | `.ct-summary-circle (2394)`, lines 2393, 2405, 2409, 2413 | 18 px count pills on `--success`, `--warning` or `--destructive` fills (`project-items.tsx:409`, whose `title` repeats its `aria-label`), from `resolveSummaryBadges` ("N ready to check off" on success, blocked children on warning) or a plugin's `experimental_summaryBadges`. Each counts children waiting on the person or failed: `NavBadgeMark badge={{ count, tone }}` with `success` and `warning` → `attention`, `error` → `failed`. `NavBadgeMark` is `aria-hidden` and takes no `aria-label`, so the label moves to an `sr-only` span beside it; drop the `title` and delete the four rules. |
 
 ## Left alone on purpose
 
@@ -456,9 +456,9 @@ Leave: plain text counts in plugin CSS (Chat Topics `.ct-count`, `.ctf-heading-c
 | --- | --- |
 | [plugins/storage-retention/src/worktrees/style.css](../../../plugins/storage-retention/src/worktrees/style.css) | 899 |
 | [standalone-plugins/chat-groups/app.css](../../../standalone-plugins/chat-groups/app.css) | 142, 199, 259 |
-| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 606, 1231, 1909 |
+| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 606, 1232, 1911 |
 | [standalone-plugins/skill-discovery/app.css](../../../standalone-plugins/skill-discovery/app.css) | 999 |
-| [standalone-plugins/state-machines/src/styles/chrome.css](../../../standalone-plugins/state-machines/src/styles/chrome.css) | 444 |
+| [standalone-plugins/state-machines/src/styles/chrome.css](../../../standalone-plugins/state-machines/src/styles/chrome.css) | 445 |
 
 ### Left alone, listed by hand
 

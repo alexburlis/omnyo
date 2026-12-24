@@ -283,7 +283,7 @@ Variant B: bg-(--token) or text-[var(--token)] where bg-token exists. Skips corn
 
 | File | Lines |
 | --- | --- |
-| [apps/app/src/components/sharing/SharePopover.tsx](../../../apps/app/src/components/sharing/SharePopover.tsx) | 445 |
+| [apps/app/src/components/sharing/SharePopover.tsx](../../../apps/app/src/components/sharing/SharePopover.tsx) | 446 |
 | [apps/app/src/components/ui/managed-preview-link.tsx](../../../apps/app/src/components/ui/managed-preview-link.tsx) | 462 |
 | [apps/app/src/views/thread-detail/SplitThreadArea.tsx](../../../apps/app/src/views/thread-detail/SplitThreadArea.tsx) | 1187, 1403 |
 | [standalone-plugins/canvas/components/node-inspector.tsx](../../../standalone-plugins/canvas/components/node-inspector.tsx) | 364, 926 |
@@ -303,7 +303,7 @@ Variant C: a text colour mixed from a text token. Skips the ghost suggestion tex
 | --- | --- |
 | [apps/app/src/components/promptbox/ComposerSuggestion.tsx](../../../apps/app/src/components/promptbox/ComposerSuggestion.tsx) | 22 |
 | [plugins/tasks/views/work/slip.tsx](../../../plugins/tasks/views/work/slip.tsx) | 40 |
-| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 132, 1017 |
+| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 132, 1018 |
 | [standalone-plugins/state-machines/src/styles/inspector.css](../../../standalone-plugins/state-machines/src/styles/inspector.css) | 681, 698 |
 
 <!-- inventory:end -->

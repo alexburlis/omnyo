@@ -21,6 +21,7 @@ import {
   HoverCardContent,
   HoverCardTrigger,
 } from "@omnyo/shared-ui/hover-card";
+import { Menubar, MenubarMenu, MenubarTrigger, MenubarContent, MenubarSub, MenubarSubTrigger, MenubarSubContent, MenubarItem } from "../../../packages/shared-ui/src/components/ui/menubar";
 import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
 import { InlineRenameEditor } from "@omnyo/shared-ui/inline-rename-editor";
 import { useRenameController } from "@omnyo/shared-ui/inline-rename";
@@ -629,6 +630,27 @@ export function InlinePreviewMenu() {
           Preview
         </button>
       </PreviewMenu>
+    </div>
+  );
+}
+
+export function MenubarSubmenu() {
+  return (
+    <div style={strip}>
+      <Menubar value="file">
+        <MenubarMenu value="file">
+          <MenubarTrigger>File</MenubarTrigger>
+          <MenubarContent>
+            <MenubarSub open>
+              <MenubarSubTrigger>Move to</MenubarSubTrigger>
+              <MenubarSubContent data-test-menubar-sub="">
+                <MenubarItem>First project</MenubarItem>
+                <MenubarItem>Second project</MenubarItem>
+              </MenubarSubContent>
+            </MenubarSub>
+          </MenubarContent>
+        </MenubarMenu>
+      </Menubar>
     </div>
   );
 }

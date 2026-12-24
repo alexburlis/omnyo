@@ -289,7 +289,7 @@ Variants A–D: a line, divider or ring colour with an opacity modifier, or mixe
 
 | File | Lines |
 | --- | --- |
-| [apps/app/src/components/commands/AppCommandShortcutOverlay.tsx](../../../apps/app/src/components/commands/AppCommandShortcutOverlay.tsx) | 597, 1020 |
+| [apps/app/src/components/commands/AppCommandShortcutOverlay.tsx](../../../apps/app/src/components/commands/AppCommandShortcutOverlay.tsx) | 595, 1021 |
 | [apps/app/src/components/layout/AppPageHeader.tsx](../../../apps/app/src/components/layout/AppPageHeader.tsx) | 45 |
 | [apps/app/src/components/machines/MachineHealthMonitor.tsx](../../../apps/app/src/components/machines/MachineHealthMonitor.tsx) | 244 |
 | [apps/app/src/components/onboarding/InterfaceStep.tsx](../../../apps/app/src/components/onboarding/InterfaceStep.tsx) | 128 |
@@ -303,7 +303,7 @@ Variants A–D: a line, divider or ring colour with an opacity modifier, or mixe
 | [apps/app/src/components/settings/MachinesSettingsSection.tsx](../../../apps/app/src/components/settings/MachinesSettingsSection.tsx) | 688, 717, 1194, 1241 |
 | [apps/app/src/components/settings/MacosSpotlightSection.tsx](../../../apps/app/src/components/settings/MacosSpotlightSection.tsx) | 125, 358 |
 | [apps/app/src/components/settings/settings-dropdown.ts](../../../apps/app/src/components/settings/settings-dropdown.ts) | 2 |
-| [apps/app/src/components/sidebar/RailAccountButton.tsx](../../../apps/app/src/components/sidebar/RailAccountButton.tsx) | 91 |
+| [apps/app/src/components/sidebar/RailAccountButton.tsx](../../../apps/app/src/components/sidebar/RailAccountButton.tsx) | 92 |
 | [apps/app/src/components/thread/terminal/TerminalMobileControls.tsx](../../../apps/app/src/components/thread/terminal/TerminalMobileControls.tsx) | 78 |
 | [apps/app/src/components/thread/timeline/ThreadTimelineRows.tsx](../../../apps/app/src/components/thread/timeline/ThreadTimelineRows.tsx) | 971, 1006 |
 | [apps/app/src/components/ui/error-detail.tsx](../../../apps/app/src/components/ui/error-detail.tsx) | 22 |
@@ -319,11 +319,11 @@ Variants A–D: a line, divider or ring colour with an opacity modifier, or mixe
 | [plugins/push-notifications/chat-notices.tsx](../../../plugins/push-notifications/chat-notices.tsx) | 134 |
 | [plugins/secrets/app.tsx](../../../plugins/secrets/app.tsx) | 198 |
 | [plugins/team-chat/app/ChannelTimeline.tsx](../../../plugins/team-chat/app/ChannelTimeline.tsx) | 749 |
-| [plugins/team-chat/app/MessageComposer.tsx](../../../plugins/team-chat/app/MessageComposer.tsx) | 956, 979 |
+| [plugins/team-chat/app/MessageComposer.tsx](../../../plugins/team-chat/app/MessageComposer.tsx) | 957, 980 |
 | [plugins/team-chat/app/SlackImportView.tsx](../../../plugins/team-chat/app/SlackImportView.tsx) | 997 |
 | [plugins/team-chat/app/ThreadsView.tsx](../../../plugins/team-chat/app/ThreadsView.tsx) | 136 |
 | [plugins/workflows/src/app.tsx](../../../plugins/workflows/src/app.tsx) | 103 |
-| [standalone-plugins/report-bug/app.tsx](../../../standalone-plugins/report-bug/app.tsx) | 972, 999, 1004 |
+| [standalone-plugins/report-bug/app.tsx](../../../standalone-plugins/report-bug/app.tsx) | 942, 969, 974 |
 
 ### `css-mixed-line` — 12 lines in 7 files
 
@@ -331,10 +331,10 @@ Variant E: a border colour mixed from a neutral in plugin CSS. Use `var(--border
 
 | File | Lines |
 | --- | --- |
-| [standalone-plugins/canvas/app.css](../../../standalone-plugins/canvas/app.css) | 352, 1300 |
+| [standalone-plugins/canvas/app.css](../../../standalone-plugins/canvas/app.css) | 352, 1267 |
 | [standalone-plugins/canvas/project.css](../../../standalone-plugins/canvas/project.css) | 291 |
-| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 100, 1991, 2071 |
-| [standalone-plugins/state-machines/src/styles/attention.css](../../../standalone-plugins/state-machines/src/styles/attention.css) | 308 |
+| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 100, 1994, 2074 |
+| [standalone-plugins/state-machines/src/styles/attention.css](../../../standalone-plugins/state-machines/src/styles/attention.css) | 310 |
 | [standalone-plugins/state-machines/src/styles/forms.css](../../../standalone-plugins/state-machines/src/styles/forms.css) | 81 |
 | [standalone-plugins/state-machines/src/styles/inspector.css](../../../standalone-plugins/state-machines/src/styles/inspector.css) | 907 |
 | [standalone-plugins/state-machines/src/styles/overview.css](../../../standalone-plugins/state-machines/src/styles/overview.css) | 134, 163, 451 |

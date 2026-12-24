@@ -87,7 +87,7 @@ The catalog puts 8 px (`gap-2`) between the box and its label. The hit area is a
 | Hover, pressed | None | |
 | Read-only, busy | None. There is no read-only box: use `disabled` and say why nearby, or show the value as text | |
 
-The mark fades in and grows from 95 % to 100 % over 250 ms (`--motion-duration-base`) on `--motion-ease-snappy`; the fill changes over 250 ms. Under reduced motion only the fade runs. The system accent is the near-black ink in light mode, ink 50 % in dark mode, the person's macOS accent when `html[data-system-accent]` is set, and grey when the window is not focused.
+The fill and mark change together over `--motion-duration-toggle` (140 ms). The mark fades in and grows from 95% to 100% on `--motion-ease-snappy`. Reduce Motion keeps the fade and skips the scale change. The system accent is the near-black ink in light mode, ink 50 % in dark mode, the person's macOS accent when `html[data-system-accent]` is set, and grey when the window is not focused.
 
 ## Keyboard and screen readers
 
@@ -118,7 +118,7 @@ The box stays 16 px and its hit area grows to 44 px on any coarse pointer, table
 
 ## Tokens it uses
 
-`--input` (border), `--system-accent` and `--system-accent-foreground` (checked fill and mark), `--destructive` (invalid border), `--ring` (focus), `--shadow-xs`, `--radius-sm` (4 px), `--motion-duration-base` (250 ms), `--motion-ease-snappy`, and `FOCUS_RING_CLASS` from `focus-ring`. See [Color](../foundations/color.md), [Focus](../foundations/focus.md), [Motion](../foundations/motion.md) and [Touch](../foundations/touch.md).
+`--input` (border), `--system-accent` and `--system-accent-foreground` (checked fill and mark), `--destructive` (invalid border), `--ring` (focus), `--shadow-xs`, `--radius-sm` (4 px), `--motion-duration-toggle` (140 ms), `--motion-ease-snappy`, and `FOCUS_RING_CLASS` from `focus-ring`. See [Color](../foundations/color.md), [Focus](../foundations/focus.md), [Motion](../foundations/motion.md) and [Touch](../foundations/touch.md).
 
 ## Hand-written versions to replace
 

@@ -165,7 +165,7 @@ export const NavStrip = forwardRef<HTMLDivElement, NavStripProps>(
         className={cn(
           "relative isolate flex min-w-0 items-center",
           variant === "inline" &&
-            "gap-0.5 rounded-xl bg-(--rail-track) p-[3px] [--nav-strip-item-radius:calc(var(--radius-xl)-3px)]",
+            "gap-0.5 rounded-xl bg-(--rail-track) p-0.75 [--nav-strip-item-radius:calc(var(--radius-xl)-var(--spacing)*0.75)]",
           variant === "captioned" &&
             "[--nav-strip-item-radius:var(--radius-xl)] [&>*]:min-w-0 [&>*]:basis-0",
           className,
@@ -280,7 +280,7 @@ const NAV_CONTROL_CLASS = cn(
 );
 
 const NAV_CAPTIONED_CLASS =
-  "h-12 w-full min-w-0 flex-col gap-[3px] rounded-(--nav-strip-item-radius) pointer-coarse:h-12 pointer-coarse:w-full [&_[data-icon-root]]:size-5.5";
+  "h-12 w-full min-w-0 flex-col gap-0.75 rounded-(--nav-strip-item-radius) pointer-coarse:h-12 pointer-coarse:w-full [&_[data-icon-root]]:size-5.5";
 
 /** One place in a `NavStrip`. */
 export const NavStripItem = forwardRef<

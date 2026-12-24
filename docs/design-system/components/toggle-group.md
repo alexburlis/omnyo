@@ -5,7 +5,7 @@ Turn related options on or off, side by side.
 | | |
 | --- | --- |
 | Family | Pickers |
-| Modules | `toggle-group` |
+| Modules | `toggle-group`, `toggle` |
 | App import | `import { ToggleGroup, ToggleGroupItem } from "@omnyo/shared-ui/toggle-group";` |
 | Plugin import | `import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";` Standalone plugins install [`packages/plugin-registry/r/toggle-group.json`](../../../packages/plugin-registry/r/toggle-group.json) (needs `@radix-ui/react-toggle-group`, `class-variance-authority`, `@omnyo/toggle`, `@omnyo/utils`). Standalone plugins inside this repo list `@omnyo/shared-ui` as a workspace dependency and import `@omnyo/shared-ui/toggle-group` like the app. |
 | Source | [`toggle-group.tsx`](../../../packages/shared-ui/src/components/ui/toggle-group.tsx), built on Radix Toggle Group 1.1.15 (`@radix-ui/react-toggle-group`). The look comes from `toggleVariants` in [`toggle.tsx`](../../../packages/shared-ui/src/components/ui/toggle.tsx). |
@@ -32,7 +32,9 @@ Turn related options on or off, side by side.
 | `ToggleGroup` | Component (`forwardRef` to the root `<div>`) | Radix `ToggleGroup.Root` with a flex row and a context that hands `variant` and `size` to its items. |
 | `ToggleGroupItem` | Component (`forwardRef` to `<button>`) | Radix `ToggleGroup.Item` styled with `toggleVariants`. |
 
-`toggleVariants` and `Toggle` live in the `toggle` module, which the group depends on.
+For a single pressed button, use `Toggle` from `@omnyo/shared-ui/toggle` or
+`@/components/ui/toggle`. Control it with `pressed` and `onPressedChange`.
+The group and individual controls use `toggleVariants` from the same module.
 
 ## Props
 
@@ -100,7 +102,7 @@ Items sit 4 px apart (`gap-1`). The group does not wrap by default.
 
 Hover and On are close in light mode (`--state-hover` is ink 5.9% over the surface; `--accent` is ink 8% in canvas), so an item under the pointer can look on until the pointer leaves. The catalog calls them the same fill.
 
-Colour changes use the Tailwind default transition (`--motion-duration-fast` on `--motion-ease-standard`).
+`TOGGLE_COLOR_TRANSITION` changes the fill and text over `--motion-duration-toggle` (140 ms) on `--motion-ease-standard`.
 
 ## Keyboard and screen readers
 

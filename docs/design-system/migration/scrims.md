@@ -226,7 +226,7 @@ A black scrim with an alpha or white text over media. AttachmentPreview and the 
 
 | File | Lines |
 | --- | --- |
-| [standalone-plugins/report-bug/app.tsx](../../../standalone-plugins/report-bug/app.tsx) | 861, 869, 944, 1099 |
+| [standalone-plugins/report-bug/app.tsx](../../../standalone-plugins/report-bug/app.tsx) | 831, 839, 914, 1069 |
 
 <!-- inventory:end -->
 

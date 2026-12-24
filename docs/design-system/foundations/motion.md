@@ -1,15 +1,18 @@
 # Motion
 
-Motion tokens set every duration and curve in the app and in plugins. The
-policy (which motion gets which curve, where nothing animates, how overlays
-enter and exit, Reduce Motion) lives in [`DESIGN.md`, Motion](../../../DESIGN.md#motion);
-this page lists every token, Tailwind mapping, keyframe, class and helper that
-carries it, and the raw values still to move. Literal durations and
-`cubic-bezier()` values belong nowhere else.
+Set durations and hover delays in
+[`design-tokens.ts`](../../../packages/shared-ui/src/components/ui/design-tokens.ts).
+Run `pnpm design:sync` at the repository root to regenerate the CSS durations,
+plugin registry and native theme. Check the results in **Foundations → Motion**.
+A red value means the CSS and JavaScript timings differ.
+
+[`DESIGN.md`, Motion](../../../DESIGN.md#motion) describes which effects to
+use and how they change under Reduce Motion.
 
 | | |
 | --- | --- |
-| Source | [`theme.css`](../../../apps/app/src/components/ui/theme.css): `@theme inline` (Tailwind mappings), unlayered `:root` (`--motion-*`), keyframes, `prefers-reduced-motion` block; named classes in [`app.css`](../../../apps/app/src/app.css) |
+| Timings | [`design-tokens.ts`](../../../packages/shared-ui/src/components/ui/design-tokens.ts) defines `MOTION_DURATION_MS` for animations and `HOVER_DELAY_MS` for pointer interactions. |
+| CSS | [`theme.css`](../../../apps/app/src/components/ui/theme.css) owns the curves, keyframes, Tailwind mappings, Reduce Motion rules and generated durations. [`app.css`](../../../apps/app/src/app.css) supplies named classes. |
 | JavaScript | [`motion.ts`](../../../packages/shared-ui/src/components/ui/motion.ts), [`sortable-motion.ts`](../../../packages/shared-ui/src/components/ui/sortable-motion.ts), [`hooks/use-media-query.ts`](../../../packages/shared-ui/src/components/ui/hooks/use-media-query.ts) |
 | App import | `import { MOTION_DURATION_MS } from "@omnyo/shared-ui/motion";` |
 | Plugin import | Bundled (`plugins/*`): `import { MOTION_DURATION_MS } from "@/components/ui/motion";` Standalone plugins in this repository: `import { MOTION_DURATION_MS } from "@omnyo/shared-ui/motion";` A plugin built outside this repository installs [`motion.json`](../../../packages/plugin-registry/r/motion.json) (and [`sortable-motion.json`](../../../packages/plugin-registry/r/sortable-motion.json) for sortable lists) first. See [Imports](../migration/README.md#imports). |
@@ -18,10 +21,12 @@ carries it, and the raw values still to move. Literal durations and
 
 The `--motion-*` tokens sit in an unlayered `:root` block so that separately
 built plugin sheets resolve the same values. Light and dark use the same
-values. Standalone plugins use one `motion.ts` helper today,
-`getDisclosureRevealClass` (`standalone-plugins/report-bug/app.tsx:34`,
-`:998`); the rest of their motion is plain CSS that reads the `--motion-*`
-tokens.
+values. Standalone plugins can use the same JavaScript helpers. Report Bug
+calls `getDisclosureRevealClass`, and Chat Topics reads `HOVER_DELAY_MS.hint`.
+
+The voice activity bars loop over `--motion-duration-voice` with
+`--motion-duration-voice-step` between bars. The spinner trail uses
+`--motion-ease-spinner` to vary its length.
 
 ## Curves
 
@@ -51,8 +56,11 @@ When each is used, in full: [`DESIGN.md`, Durations](../../../DESIGN.md#duration
 
 | Token | Tailwind utility | Light value | Dark value | JavaScript mirror | Use for |
 | --- | --- | --- | --- | --- | --- |
-| `--motion-duration-fast` | `duration-(--motion-duration-fast)`; the default for `transition-*` | `150ms` | same | `MOTION_DURATION_MS.fast` | Hover colour, press-in, every exit, menu and tooltip entrances, reduced-motion crossfades. |
-| `--motion-duration-base` | `duration-(--motion-duration-base)`; the default for `animate-in` | `250ms` | same | `.base` | Popover, hover card, dialog and scrim entrances; collapse; press release; chevrons; arrival fades. |
+| `--motion-duration-floating` | `duration-(--motion-duration-floating)` | `110ms` | same | `MOTION_DURATION_MS.floating` | Menus, selects, popovers, hover cards and delayed tooltip entrances. |
+| `--motion-duration-dismiss` | `duration-(--motion-duration-dismiss)` | `80ms` | same | `.dismiss` | Floating surface exits and Spotlight dismissal. |
+| `--motion-duration-toggle` | `duration-(--motion-duration-toggle)` | `140ms` | same | `.toggle` | Toggle colours, switch thumb, checkbox mark, radio dot and sliding segmented indicator. |
+| `--motion-duration-fast` | `duration-(--motion-duration-fast)`, the default for `transition-*` | `150ms` | same | `.fast` | Hover colour, press-in, dialog and scrim exits and reduced-motion crossfades. |
+| `--motion-duration-base` | `duration-(--motion-duration-base)`, the default for `animate-in` | `250ms` | same | `.base` | Dialog and scrim entrances, collapse, press release, chevrons and arrival fades. |
 | `--motion-duration-slow` | `duration-(--motion-duration-slow)` | `350ms` | same | `.slow` | Expand; spotlight rise; FLIP morphs; larger reveals. |
 | `--motion-duration-sheet` | `duration-(--motion-duration-sheet)` | `240ms` | same | `.sheet` | Bottom sheets and compact dialog drawers. The default ceiling of `getDragSettleMs`. |
 | `--motion-duration-drawer` | `duration-(--motion-duration-drawer)` | `180ms` | same | `.drawer` | The compact secondary-panel shelf and the page inset that moves with it. |
@@ -60,10 +68,28 @@ When each is used, in full: [`DESIGN.md`, Durations](../../../DESIGN.md#duration
 | `--motion-duration-panel` | `duration-(--motion-duration-panel)` | `90ms` | same | `.panel` | Desktop right panel show and hide. |
 | `--motion-duration-stagger` | none | `30ms` | same | `.stagger` | The step between staggered items. |
 
-[`theming.md`](../../../plugins/omnyo-guide/skills/omnyo-cli/references/theming.md)
-(lines 198–199) is out of date: it gives `--motion-duration-sheet` as 400 ms
-and `--motion-duration-drawer` as 267 ms, and omits
-`--motion-duration-stagger`. The values above are read from `theme.css`.
+The desktop **All projects** menu opens on click or keyboard activation.
+Its contents appear at full opacity on the first positioned frame. The
+`floating` duration controls the short movement from the trigger.
+Changing it leaves panel slides and hover delays alone. If two frames no
+longer fit in `dismiss`, the app skips the exit on desktop menus, anchored
+dialogs, listboxes and Spotlight.
+
+## Hover delays
+
+`HOVER_DELAY_MS` sets the wait before a hover action and the time allowed
+to move between controls. These settings apply independently of animation
+duration and Reduce Motion.
+
+| Surface | Before opening | After leaving |
+| --- | --- | --- |
+| [Hover card](../components/popover.md), pane arrangement, image previews, account usage | `preview` (300 ms) | `close` (160 ms) gives the pointer time to reach the panel. |
+| Navigation menu | `navigation` (200 ms) | `navigationSkip` (300 ms) lets the next item open immediately. |
+| [Tooltip](../components/tooltip.md) | `tooltip` (700 ms) | `tooltipSkip` (500 ms) lets the next tooltip open immediately. |
+
+Keyboard focus shows a tooltip immediately. Table-of-contents markers use
+`immediate` (0 ms) on hover. Task Manager uses `longPress` (450 ms) for touch. Chat Topics uses `hint` (350 ms) for chip
+tooltips. Only delayed tooltips play the entrance animation.
 
 ## Tailwind mappings
 
@@ -126,7 +152,7 @@ second. Both forms compile to the same curve.
 | `.omnyo-card-lift` (`CARD_LIFT_CLASS`) | `app.css` | `translate` `base` `smooth`; `::after` shadow (`--shadow-card-hover`) fades `base` `standard`; under `(hover: hover)` it lifts 1 px; `:active` returns over `fast` | No lift; the shadow still fades in |
 | `.animate-shine`, `.animate-shine-icon` | `theme.css` | A 1 s sweep through the animated mask `shine-sweep.png`; off under `[inert]` and `[aria-hidden="true"]` | Off |
 | `.animate-indeterminate-progress` | `theme.css` | `indeterminate-progress 1.5s var(--motion-ease-in-out) infinite` | Static half-width bar |
-| `.omnyo-spotlight` states | `app.css` | Open: fade `fast` `ease-out` plus rise (8 px, 0.97) `slow` `smooth`; dismiss `fast` `standard`; send lift `fast` `ease-in` | Fade over `fast` |
+| `.omnyo-spotlight` states | `app.css` | Opens with a `fast` fade on `ease-out` and a `slow` rise from 8 px and 0.97 scale on `smooth`. Closes over `dismiss` on `standard`. Send lifts over `fast` on `ease-in`. | Fade over `fast` |
 | Sonner toasts | `app.css` | Stacking on `smooth`, fades on `standard`; `.omnyo-instant-toast` has no transition | |
 
 While a panel group is resizing (`[data-panel-group]:has([data-resize-handle-active])`),
@@ -147,13 +173,17 @@ standalone plugins, then in shared-ui, tests and stories excluded.
 | `usePrefersReducedMotion` | hook | Re-export from `hooks/use-media-query`: `true` while `(prefers-reduced-motion: reduce)` matches | 19 / 6 / 0; 9 |
 | `MOTION_EASE` | object | `standard`, `inOut`, `in`, `out`, `sheet`, `smooth`, `snappy` → `"var(--motion-ease-…)"` strings. WAAPI cannot parse them; use `resolveMotionEase`. | 11 / 0 / 0; 4 |
 | `MotionEaseName` | type | Keys of `MOTION_EASE` | 0 |
-| `MOTION_DURATION_MS` | object | `fast 150`, `base 250`, `slow 350`, `sheet 240`, `sidebar 60`, `panel 90`, `drawer 180`, `stagger 30` | 55 / 12 / 0; 10 |
+| `MOTION_DURATION_MS` | object | Shared [durations](#durations) in milliseconds, re-exported from `design-tokens.ts`. | 53 / 10 / 0; 10 |
+| `HOVER_DELAY_MS` | object | Shared [hover delays](#hover-delays) in milliseconds, re-exported from `design-tokens.ts`. | 8 / 3 / 2; 9 |
 | `TRANSITION_FALLBACK_SLACK_MS` | number | `50`. Added to a duration for a `transitionend` fallback timer. | 14 / 8 / 0; 4 |
 | `CONTROL_HOVER_TRANSITION` | class | `transition-colors duration-(--motion-duration-fast)` | 85 / 18 / 0; 15 |
 | `CONTROL_PRESS_TRANSITION` | class | Transitions `color, background-color, border-color, outline-color, text-decoration-color, fill, stroke` over `fast` `standard` and `scale` over `base` `snappy`; `active:` all `fast` | 45 / 13 / 0; 2 |
 | `CONTROL_PRESS_FEEDBACK` | class | Fine pointer: `active` paints `--state-active` as a background image. Coarse pointer with motion allowed: `active` scales to 0.97. Neither while `data-[state=open]`. | 48 / 13 / 0; 7 |
 | `LIST_HOVER_TRANSITION` | class | `transition-none motion-safe:active:not-data-[state=open]:scale-100`. Rows change at once. | 47 / 14 / 0; 20 |
-| `SEGMENTED_INDICATOR_TRANSITION` | class | `transition-transform`, `base`, `smooth`; `motion-reduce:transition-none` | 0; 3 |
+| `TOGGLE_COLOR_TRANSITION` | class | Fill and border change over `toggle` on `standard`. | 0; 4 |
+| `TOGGLE_THUMB_TRANSITION` | class | Switch thumb travels over `toggle` on `snappy` and snaps under Reduce Motion. | 0; 2 |
+| `TOGGLE_MARK_TRANSITION` | class | Checkbox marks and radio dots fade and scale over `toggle` on `snappy`. Reduce Motion keeps the fade. | 0; 2 |
+| `SEGMENTED_INDICATOR_TRANSITION` | class | The indicator slides over `toggle` on `smooth` and snaps under Reduce Motion. | 0; 4 |
 | `REVEALED_CONTENT_MOTION` | class | `animate-in fade-in-0 duration-(--motion-duration-base)`. Rows revealed by Show more. | 8 / 0 / 0; 0 |
 | `STAGGER_ITEM_CLASS` | class | `"omnyo-stagger-item"` | through `getStaggerItemProps` |
 | `CARD_LIFT_CLASS` | class | `"omnyo-card-lift"` | 0; 2 (`Card variant="interactive"`) |
@@ -171,10 +201,10 @@ standalone plugins, then in shared-ui, tests and stories excluded.
 | `getDisclosureDurationMs(expanding)` | function | `350` expanding, `250` collapsing | 10 / 0 / 0 |
 | `getDisclosureDurationClass(expanding)` | function | `duration-(--motion-duration-slow)` or `duration-(--motion-duration-base)` | 3 / 0 / 0 |
 | `getDisclosureRevealClass(expanded)` | function | `grid transition-[grid-template-rows,opacity] ease-(--motion-ease-smooth)`; expanded `grid-rows-[1fr] opacity-100` over `slow`, collapsed `pointer-events-none grid-rows-[0fr] opacity-0` over `base`. Reduce Motion: opacity only, `fast`. | 12 / 11 / 2; 2 |
-| `FLOATING_MENU_MOTION` | class | Open: `animate-in fade-in-0 zoom-in-97` over `fast`, 4 px slide from the trigger side (`slide-in-from-*-1`). Closed: `animate-out fade-out-0`. | 0; 6 |
-| `FLOATING_POPOVER_MOTION` | class | Open: `fade-in-0 zoom-in-95` (default `base`), 8 px slide (`-2`). Closed: `fade-out-0 zoom-out-95`. | 4 / 0 / 0; 4 |
-| `FLOATING_FADE_MOTION` | class | Open: fade over `fast`. Closed: fade out. | 0; 7 |
-| `TOOLTIP_MOTION` | class | `data-[state=delayed-open]`: `fade-in-0 zoom-in-97` over `fast`, 4 px slide; closed fade out | 0; 2 |
+| `FLOATING_MENU_MOTION` | class | Moves 4 px from the trigger and scales from 0.97 over `floating`. Fades out over `dismiss`. | 0; 6 |
+| `FLOATING_POPOVER_MOTION` | class | Uses `FLOATING_MENU_MOTION` for popovers and hover cards. | 8 / 0 / 0; 4 |
+| `FLOATING_FADE_MOTION` | class | Context menus and submenus appear in place over `floating` and fade out over `dismiss`. | 0; 2 |
+| `TOOLTIP_MOTION` | class | `delayed-open` fades, scales from 0.97 and moves 4 px over `floating`. `instant-open` skips the entrance. Both fade out over `dismiss`. | 0; 2 |
 | `MODAL_OVERLAY_MOTION` | class | Scrim fade in and out | 2 / 0 / 0; 4 |
 | `MODAL_CONTENT_MOTION` | class | Fade and `zoom-in-95` in; fade and `zoom-out-95` out | 2 / 0 / 0; 4 |
 | `COLLAPSIBLE_CONTENT_MOTION` | class | `overflow-hidden data-[state=open]:animate-collapsible-down data-[state=closed]:animate-collapsible-up` | 0; 2 |
@@ -191,11 +221,9 @@ standalone plugins, then in shared-ui, tests and stories excluded.
 | `dragSettleTransition(properties, ms)` | function | `"none"` when `ms <= 0`; else `"<property> <ms>ms var(--motion-ease-sheet)"` joined with commas | 3 / 0 / 0; 3 |
 | `resolveMotionEase(name, element = document.documentElement)` | function | The computed value of the token for WAAPI and canvas; `""` when unresolved (skip the animation then) | 4 / 1 / 0; 2 |
 
-The compact sidebar drawer does not use `MOTION_SPRING`. Its spring is
-`SIDEBAR_MOBILE_SPRING` in `apps/app/src/components/ui/sidebar.tsx:72`:
-response 0.14 s, damping 0.92, `durationMs: 100`, and `sidebar.test.tsx`
-reads it. `DESIGN.md` (line 79) still gives response 0.22 s, settled at
-220 ms; the code is current.
+The compact sidebar drawer uses `SIDEBAR_MOBILE_SPRING` in
+[`sidebar.tsx`](../../../apps/app/src/components/ui/sidebar.tsx).
+It has a 0.14 s response, 0.92 damping and a 100 ms duration.
 
 ### `sortable-motion.ts`
 
@@ -301,14 +329,15 @@ is the full list. The ones a migration touches most:
   whole life. [Motion values](../migration/motion-values.md) counts the
   standing ones (variant H); the commented ones are under
   [Open questions](#open-questions).
-- Use the owner for each pattern: `CONTROL_*` for controls,
+- Use `CONTROL_*` for hover and press, `TOGGLE_*` for choice controls,
   `LIST_HOVER_TRANSITION` for rows, the `FLOATING_*`, `TOOLTIP_MOTION` and
   `MODAL_*` classes for overlays, `getDisclosureRevealClass` for in-flow
   disclosure, the sortable helpers for dnd-kit.
 - `MOTION_EASE` values are `var()` strings; resolve them with
   `resolveMotionEase` for WAAPI and skip the animation on `""`.
-- Every timer coupled to an animation reads `MOTION_DURATION_MS` (plus
-  `TRANSITION_FALLBACK_SLACK_MS` for a fallback) and is 0 under Reduce Motion.
+- Use `MOTION_DURATION_MS` for timers coupled to animations. Add
+  `TRANSITION_FALLBACK_SLACK_MS` for a fallback. Under Reduce Motion,
+  match the remaining fade or finish immediately if nothing animates.
 - Plugins use the same tokens and helpers and never redefine the host
   keyframes.
 
@@ -317,18 +346,16 @@ is the full list. The ones a migration touches most:
 | Guard | Checks | Scope |
 | --- | --- | --- |
 | [`theme.test.ts`](../../../apps/app/src/components/ui/theme.test.ts), "theme.css motion tokens" | JavaScript durations equal the CSS tokens; every `MOTION_EASE` value is a `cubic-bezier` or `linear()`; `smooth` never exceeds 1; `snappy` overshoots by at most 1%; retired aliases resolve; Reduce Motion remaps `snappy`; reduced disclosure keyframes have no height; defaults re-asserted unlayered; `animate-in` and `animate-out` use the Omnyo keyframes | `theme.css`, `motion.ts` |
-| [`motion-literals.test.ts`](../../../apps/app/src/components/ui/motion-literals.test.ts) | Literal timings in CSS `animation`/`transition` declarations (except `NAMED_LOOP_PATTERN`), bare easing keywords, `cubic-bezier()` outside a `--motion-ease-*` line, numeric `duration-N` / `delay-N`, `duration-[Nms]`, `transition-all`, a bare `transition` class, literal timing inside `[transition:…]` and inline timing strings | `apps/app/src` and `packages/shared-ui/src`, test files excluded. Plugins are not checked. |
+| [`motion-literals.test.ts`](../../../apps/app/src/components/ui/motion-literals.test.ts) | Shared floating and toggle timings, reduced-motion control behaviour, literal timings in CSS `animation`/`transition` declarations (except `NAMED_LOOP_PATTERN`), bare easing keywords, `cubic-bezier()` outside a `--motion-ease-*` line, numeric `duration-N` / `delay-N`, `duration-[Nms]`, `transition-all`, a bare `transition` class, literal timing inside `[transition:…]` and inline timing strings | `apps/app/src` and `packages/shared-ui/src`, test files excluded. Plugins are not checked. |
 | [`control-press-css.test.ts`](../../../apps/app/src/components/ui/control-press-css.test.ts) | `CONTROL_PRESS_FEEDBACK` compiles to fine-pointer paint and coarse-pointer scale | |
 | [`motion-spring.test.ts`](../../../apps/app/src/components/ui/motion-spring.test.ts) | The drawer spring settles, barely overshoots, carries flick velocity; momentum projection | `MOTION_SPRING.drawer` |
 | [`motion-stagger.test.ts`](../../../apps/app/src/components/ui/motion-stagger.test.ts) | Stagger step, last item within `fast`, a single item never delayed | `getStaggerDelayMs` |
 
-CI ([`ci.yml`](../../../.github/workflows/ci.yml)) runs lint, typecheck, the
-core build and `pnpm test:scripts`, not the app's Vitest suites, so these
-guards run only when someone runs the app tests. `motion-literals.test.ts`
-matches four sites on `main` today: `ChatWidthSetting.tsx:70` (`duration-150`),
-`MacosAppDragTile.tsx:80` and `MacosSpotlightSection.tsx:174` (bare
-`transition`), and `app.css:1446` (bare `ease-in-out`). Fix them as the
-table above says when you touch those files.
+Run the app's focused Vitest tests to check the motion contract. The
+[hover hook tests](../../../apps/app/src/components/ui/hooks/use-hover-popover.test.tsx)
+cover immediate activation while a preview is pending. The
+[frame sampling tests](../../../apps/app/src/lib/user-activity.test.ts)
+check that slow frames skip short exits.
 
 ## Open questions
 

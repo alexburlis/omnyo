@@ -1,3 +1,4 @@
+import { Switch } from "@omnyo/shared-ui/switch";
 import { useState } from "react";
 import { experimental_copyToClipboard, experimental_Icon as Icon } from "@omnyo/plugin-sdk/app";
 import { isContainerContextMenuTarget } from "@omnyo/shared-ui/context-menu";
@@ -221,7 +222,7 @@ export function TaskOverview({
         </button>
       </header>
       <div
-        className="grid grid-cols-3 mx-3 mb-2 pt-[7px] pb-1 rounded-md bg-[color-mix(in_oklab,var(--foreground)_4%,transparent)]"
+        className="grid grid-cols-3 mx-3 mb-2 pt-1.75 pb-1 rounded-md bg-[color-mix(in_oklab,var(--foreground)_4%,transparent)]"
         role="group"
         aria-label="Machine usage"
       >
@@ -297,7 +298,7 @@ export function TaskOverview({
       </div>
       <label className="ct-task-preference">
         <span>Show usage in sidebar</span>
-        <input type="checkbox" checked={enabled} onChange={onToggle} />
+        <Switch checked={enabled} onCheckedChange={onToggle} />
       </label>
     </>
   );

@@ -249,14 +249,14 @@ A hand-written `<kbd>`, including the two local keycap components (`KeyHint`, Wo
 | [plugins/team-chat/app.tsx](../../../plugins/team-chat/app.tsx) | 630 |
 | [standalone-plugins/branch-tree/app.tsx](../../../standalone-plugins/branch-tree/app.tsx) | 379 |
 | [standalone-plugins/canvas/components/project-chat.tsx](../../../standalone-plugins/canvas/components/project-chat.tsx) | 891 |
-| [standalone-plugins/chat-groups/app.tsx](../../../standalone-plugins/chat-groups/app.tsx) | 469 |
+| [standalone-plugins/chat-groups/app.tsx](../../../standalone-plugins/chat-groups/app.tsx) | 470 |
 | [standalone-plugins/chat-topics/app.tsx](../../../standalone-plugins/chat-topics/app.tsx) | 590 |
 | [standalone-plugins/chat-topics/components/answer-card.tsx](../../../standalone-plugins/chat-topics/components/answer-card.tsx) | 130 |
 | [standalone-plugins/chat-topics/components/decision-field.tsx](../../../standalone-plugins/chat-topics/components/decision-field.tsx) | 107 |
-| [standalone-plugins/chat-topics/components/feed.tsx](../../../standalone-plugins/chat-topics/components/feed.tsx) | 1041 |
-| [standalone-plugins/report-bug/app.tsx](../../../standalone-plugins/report-bug/app.tsx) | 1070 |
+| [standalone-plugins/chat-topics/components/feed.tsx](../../../standalone-plugins/chat-topics/components/feed.tsx) | 1055 |
+| [standalone-plugins/report-bug/app.tsx](../../../standalone-plugins/report-bug/app.tsx) | 1040 |
 | [standalone-plugins/skill-discovery/library-page.tsx](../../../standalone-plugins/skill-discovery/library-page.tsx) | 2420 |
-| [standalone-plugins/state-machines/src/ui/graph/Canvas.tsx](../../../standalone-plugins/state-machines/src/ui/graph/Canvas.tsx) | 1928 |
+| [standalone-plugins/state-machines/src/ui/graph/Canvas.tsx](../../../standalone-plugins/state-machines/src/ui/graph/Canvas.tsx) | 1929 |
 | [standalone-plugins/workspace-github/components/glyphs.tsx](../../../standalone-plugins/workspace-github/components/glyphs.tsx) | 203 |
 
 ### `plugin-css-kbd` — 15 lines in 6 files
@@ -265,11 +265,11 @@ Plugin CSS that styles a keycap (`.cnv-project-kbd`, `.sd-search kbd`, `.stm-kbd
 
 | File | Lines |
 | --- | --- |
-| [apps/app/src/app.css](../../../apps/app/src/app.css) | 1054 |
-| [standalone-plugins/canvas/project.css](../../../standalone-plugins/canvas/project.css) | 1035, 1045, 1384, 1417 |
-| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 1257, 2233, 2234, 2670, 2869, 2873 |
+| [apps/app/src/app.css](../../../apps/app/src/app.css) | 1055 |
+| [standalone-plugins/canvas/project.css](../../../standalone-plugins/canvas/project.css) | 1038, 1048, 1387, 1420 |
+| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 1258, 2238, 2239, 2676, 2875, 2879 |
 | [standalone-plugins/chat-topics/decision-inbox.css](../../../standalone-plugins/chat-topics/decision-inbox.css) | 335 |
-| [standalone-plugins/skill-discovery/app.css](../../../standalone-plugins/skill-discovery/app.css) | 120, 1193 |
+| [standalone-plugins/skill-discovery/app.css](../../../standalone-plugins/skill-discovery/app.css) | 120, 1194 |
 | [standalone-plugins/state-machines/src/styles/graph.css](../../../standalone-plugins/state-machines/src/styles/graph.css) | 766 |
 
 ### Listed by hand
@@ -289,7 +289,7 @@ Separate chord keys use two physical sizes that the shared cap lacks.
 
 | File | Lines |
 | --- | --- |
-| [apps/app/src/components/commands/AppCommandShortcutOverlay.tsx](../../../apps/app/src/components/commands/AppCommandShortcutOverlay.tsx) | 218 |
+| [apps/app/src/components/commands/AppCommandShortcutOverlay.tsx](../../../apps/app/src/components/commands/AppCommandShortcutOverlay.tsx) | 216 |
 
 ### `inline-tooltip-text` — 2 elements in 2 files
 

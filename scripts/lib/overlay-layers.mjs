@@ -164,6 +164,13 @@ function markupKind(tag, attributes) {
 }
 
 function positionedLayer(className = "", style = "", hint = className) {
+  if (
+    /\b(?:MODAL_OVERLAY_CLASS|CENTERED_PANEL_CLASS|PANEL_CLASS)\b/u.test(
+      className,
+    )
+  )
+    return true;
+
   const high = [...className.matchAll(/\bz-\[?(\d+)\b/gu)].some((match) =>
     isLayer(match[1]),
   );

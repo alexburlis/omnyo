@@ -211,25 +211,27 @@ test("global overlay layers require explicit review under DESIGN.md", async () =
     "apps/web/src/landing/site-chrome.css": ".site-nav z=50",
     "apps/web/src/landing/theme-toggle.css": ".theme-rim z=2147483647",
     "packages/shared-ui/src/components/ui/alert-dialog.tsx":
-      "AlertDialogOverlay z=50, AlertDialogContent AlertDialogPortal@body, AlertDialogContent z=50",
+      "AlertDialogContent AlertDialogPortal@body",
     "packages/shared-ui/src/components/ui/context-menu.tsx":
-      "CONTEXT_MENU_LAYER_CLASS z=70, ContextMenuPortal ContextMenuPrimitive.Portal@body, HtmlContextMenuSubContent ContextMenuPrimitive.Portal@body, HtmlContextMenuContent ContextMenuPrimitive.Portal@body",
+      "ContextMenuPortal ContextMenuPrimitive.Portal@body, HtmlContextMenuSubContent ContextMenuPrimitive.Portal@body, HtmlContextMenuContent ContextMenuPrimitive.Portal@body",
     "packages/shared-ui/src/components/ui/dialog.tsx":
-      "DialogOverlay z=50, DialogContent DialogPrimitive.Portal@body, DialogContent z=50",
+      "DialogContent DialogPrimitive.Portal@body",
     "packages/shared-ui/src/components/ui/drawer.tsx":
       "DrawerOverlay z=50, DrawerContent DrawerPortal@body, DrawerContent z=50",
     "packages/shared-ui/src/components/ui/dropdown-menu.tsx":
-      "DropdownMenuContent DropdownMenuPrimitive.Portal@body, DropdownMenuContent z=50, DropdownMenuPortal DropdownMenuPrimitive.Portal@body, DropdownMenuSubContent DropdownMenuPrimitive.Portal@body, DropdownMenuSubContent z=50",
+      "DropdownMenuContent DropdownMenuPrimitive.Portal@body, DropdownMenuPortal DropdownMenuPrimitive.Portal@body, DropdownMenuSubContent DropdownMenuPrimitive.Portal@body",
     "packages/shared-ui/src/components/ui/hover-card.tsx":
-      "HoverCardContent HoverCardPrimitive.Portal@body, HoverCardContent z=50",
+      "HoverCardContent HoverCardPrimitive.Portal@body",
     "packages/shared-ui/src/components/ui/image-lightbox.tsx":
       "ImageLightbox DialogPrimitive.Portal@document.body, ImageLightbox z=100",
     "packages/shared-ui/src/components/ui/inline-rename-editor.tsx":
       "InlineRenameEditor z=50, InlineRenameEditor PopoverPrimitive.Portal@body, InlineRenameEditor z=50",
+    "packages/shared-ui/src/components/ui/menu-styles.ts":
+      "menuContentClass z=70, menuContentClass z=50",
     "packages/shared-ui/src/components/ui/menubar.tsx":
-      "MenubarPortal MenubarPrimitive.Portal@body, MenubarSubContent z=50, MenubarContent MenubarPrimitive.Portal@body, MenubarContent z=50",
+      "MenubarPortal MenubarPrimitive.Portal@body, MenubarSubContent MenubarPrimitive.Portal@body, MenubarContent MenubarPrimitive.Portal@body",
     "packages/shared-ui/src/components/ui/popover.tsx":
-      "PopoverContent PopoverPrimitive.Portal@body, PopoverContent z=50",
+      "PopoverContent PopoverPrimitive.Portal@body",
     "packages/shared-ui/src/components/ui/question-form.tsx":
       "QuestionForm createPortal@progressTarget",
     "packages/shared-ui/src/components/ui/responsive-overlay.tsx":
@@ -237,11 +239,13 @@ test("global overlay layers require explicit review under DESIGN.md", async () =
     "packages/shared-ui/src/components/ui/select.tsx":
       "SelectContent.floating SelectPrimitive.Portal@body, SelectContent.floating z=50",
     "packages/shared-ui/src/components/ui/sheet.tsx":
-      "SheetOverlay z=50, sheetVariants z=50, SheetContent SheetPortal@body",
+      "SheetContent SheetPortal@body",
     "packages/shared-ui/src/components/ui/sidebar-row-classes.ts":
       "SIDEBAR_SECTION_DROP_TARGET_BASE_CLASS z=70",
     "packages/shared-ui/src/components/ui/sortable-motion.ts":
       "useSidebarSortable.style z=lifted?100:undefined",
+    "packages/shared-ui/src/components/ui/surface-styles.ts":
+      "FLOATING_PANEL_CLASS z=50, MODAL_OVERLAY_CLASS z=50, PANEL_CLASS z=50",
     "packages/shared-ui/src/components/ui/tooltip.tsx":
       "TooltipContent.TooltipContentComponent TooltipPrimitive.Portal@body, TooltipContent.TooltipContentComponent z=50",
     "packages/shared-ui/src/components/ui/video-preview.tsx":

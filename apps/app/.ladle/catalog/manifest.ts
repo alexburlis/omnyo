@@ -183,6 +183,7 @@ export const CATALOG: readonly CatalogEntry[] = [
     "toggle-group",
     "Toggle group",
     "Turn related options on or off, side by side.",
+    ["toggle-group", "toggle"],
   ),
   component(
     "Pickers",
@@ -246,6 +247,7 @@ export const CATALOG: readonly CatalogEntry[] = [
     "card",
     "Card",
     "Group related content on a raised, sunken or clickable surface.",
+    ["card", "layout"],
   ),
   component(
     "Panels",
@@ -434,6 +436,9 @@ export const CATALOG_EXCLUSIONS: Readonly<Record<string, string>> = {
   "mcp-elicitation-form":
     "Needs a live MCP request. See Plugins, Codex MCP elicitation.",
   "menu-item-hover": BEHAVIOUR,
+  "design-tokens": CLASS_NAMES,
+  "control-styles": CLASS_NAMES,
+  "surface-styles": CLASS_NAMES,
   "menu-styles": CLASS_NAMES,
   menubar: `${STOCK} Dropdown menu.`,
   motion: "Constants. See Foundations, Motion.",
@@ -456,7 +461,6 @@ export const CATALOG_EXCLUSIONS: Readonly<Record<string, string>> = {
   "sortable-motion": BEHAVIOUR,
   table: `${STOCK} Resource list.`,
   "thread-list-empty-state": "One app list. See Sidebar, Thread list states.",
-  toggle: `${STOCK} Button with aria-pressed.`,
   "use-dialog-state": BEHAVIOUR,
   "use-drag-click-suppression": BEHAVIOUR,
   "use-reorder-dnd": BEHAVIOUR,

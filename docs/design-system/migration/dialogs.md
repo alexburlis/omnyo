@@ -414,7 +414,7 @@ Follow the [Rename dialog example](../components/rename-dialog.md#example).
     { "file": "standalone-plugins/skill-discovery/library-page.tsx", "symbol": "Rename item (509)", "note": "\"Rename item\" in the `.sd-editor` form. Move to `RenameDialog` + `useNameValidation`." },
     { "file": "apps/app/src/components/settings/KeyboardSettingsSection.tsx", "symbol": "Shortcut already used confirm strip (role=alert)", "lines": [647], "leave": true, "note": "Inline confirm strip: \"Shortcut already used by … Replace it?\" with Replace binding and Cancel in place. Kept until the open question on inline confirm strips is answered." },
     { "file": "standalone-plugins/canvas/components/sources.tsx", "symbol": "replace definition confirm strip (role=alert)", "lines": [520], "leave": true, "note": "Inline confirm strip: \"Replace your edited definition with the … example?\" with Replace definition and Keep editing in place. Kept until the open question on inline confirm strips is answered; Notices sends it here." },
-    { "file": "standalone-plugins/project-actions/bar-view.tsx", "symbol": "force quit confirm strip (.pa-confirm, role=group)", "lines": [389], "leave": true, "note": "Inline confirm strip: the action swaps to \"Quit {label}?\" with Force quit and Cancel in place (`.pa-confirm`, `app.css:147`). Kept until the open question on inline confirm strips is answered." }
+    { "file": "standalone-plugins/project-actions/bar-view.tsx", "symbol": "force quit confirm strip (.pa-confirm, role=group)", "lines": [388], "leave": true, "note": "Inline confirm strip: the action swaps to \"Quit {label}?\" with Force quit and Cancel in place (`.pa-confirm`, `app.css:147`). Kept until the open question on inline confirm strips is answered." }
   ]
 }
 ```
@@ -500,7 +500,7 @@ The composer switches between a drawer and an anchored popup. Preserve the condi
 
 | File | Lines |
 | --- | --- |
-| [apps/app/src/components/promptbox/ComposerPopupHost.tsx](../../../apps/app/src/components/promptbox/ComposerPopupHost.tsx) | 291 |
+| [apps/app/src/components/promptbox/ComposerPopupHost.tsx](../../../apps/app/src/components/promptbox/ComposerPopupHost.tsx) | 292 |
 
 ### `guide-surface` — 1 elements in 1 files
 
@@ -534,7 +534,7 @@ Modal layers that are not dialogs: the blocking overlay (traps Tab itself and st
 | --- | --- | --- |
 | [apps/app/src/components/settings/KeyboardSettingsSection.tsx](../../../apps/app/src/components/settings/KeyboardSettingsSection.tsx) | `Shortcut already used confirm strip (role=alert)`, lines 647 | Inline confirm strip: "Shortcut already used by … Replace it?" with Replace binding and Cancel in place. Kept until the open question on inline confirm strips is answered. |
 | [standalone-plugins/canvas/components/sources.tsx](../../../standalone-plugins/canvas/components/sources.tsx) | `replace definition confirm strip (role=alert)`, lines 520 | Inline confirm strip: "Replace your edited definition with the … example?" with Replace definition and Keep editing in place. Kept until the open question on inline confirm strips is answered; Notices sends it here. |
-| [standalone-plugins/project-actions/bar-view.tsx](../../../standalone-plugins/project-actions/bar-view.tsx) | `force quit confirm strip (.pa-confirm, role=group)`, lines 389 | Inline confirm strip: the action swaps to "Quit {label}?" with Force quit and Cancel in place (`.pa-confirm`, `app.css:147`). Kept until the open question on inline confirm strips is answered. |
+| [standalone-plugins/project-actions/bar-view.tsx](../../../standalone-plugins/project-actions/bar-view.tsx) | `force quit confirm strip (.pa-confirm, role=group)`, lines 388 | Inline confirm strip: the action swaps to "Quit {label}?" with Force quit and Cancel in place (`.pa-confirm`, `app.css:147`). Kept until the open question on inline confirm strips is answered. |
 
 <!-- inventory:end -->
 

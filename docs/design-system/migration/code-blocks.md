@@ -257,12 +257,12 @@ A plugin's own code, patch, log or JSON block. Variants A to D. The `unless` ski
 | [plugins/chat-importer/src/ui/LiveTranscript.tsx](../../../plugins/chat-importer/src/ui/LiveTranscript.tsx) | 33, 42, 51 |
 | [plugins/inline-vis/interactive-reply.tsx](../../../plugins/inline-vis/interactive-reply.tsx) | 377 |
 | [standalone-plugins/canvas/components/editor-value.tsx](../../../standalone-plugins/canvas/components/editor-value.tsx) | 22, 25, 29 |
-| [standalone-plugins/canvas/components/item-share.tsx](../../../standalone-plugins/canvas/components/item-share.tsx) | 628 |
+| [standalone-plugins/canvas/components/item-share.tsx](../../../standalone-plugins/canvas/components/item-share.tsx) | 627 |
 | [standalone-plugins/canvas/components/node.tsx](../../../standalone-plugins/canvas/components/node.tsx) | 875 |
 | [standalone-plugins/canvas/components/sources.tsx](../../../standalone-plugins/canvas/components/sources.tsx) | 454 |
 | [standalone-plugins/chat-topics/components/decision-field.tsx](../../../standalone-plugins/chat-topics/components/decision-field.tsx) | 12 |
 | [standalone-plugins/glance/components/card.tsx](../../../standalone-plugins/glance/components/card.tsx) | 147, 161 |
-| [standalone-plugins/report-bug/app.tsx](../../../standalone-plugins/report-bug/app.tsx) | 1013 |
+| [standalone-plugins/report-bug/app.tsx](../../../standalone-plugins/report-bug/app.tsx) | 983 |
 | [standalone-plugins/skill-discovery/curated-browser.tsx](../../../standalone-plugins/skill-discovery/curated-browser.tsx) | 347 |
 | [standalone-plugins/skill-discovery/library-draft.tsx](../../../standalone-plugins/skill-discovery/library-draft.tsx) | 201 |
 | [standalone-plugins/skill-discovery/library-page.tsx](../../../standalone-plugins/skill-discovery/library-page.tsx) | 369, 2118 |

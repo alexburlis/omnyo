@@ -61,6 +61,13 @@ length has a class: N px is step N / 4. `py-1.25` is 5 px, `mt-0.75` is 3 px,
 `size-4.5` is 18 px, `h-13` is 52 px (checked by compiling with the repo's
 Tailwind; `left-2.375` and `py-1.3` produce nothing).
 
+Plain stylesheets in the app and plugins use the same `--spacing` unit as
+Tailwind for padding, margins and gaps. For example, `gap-1.5` and
+`gap: calc(var(--spacing) * 1.5)` both give 6 px at the default size.
+Use the named [shared defaults](../modules.md#shared-defaults) for layout groups.
+Window controls reserve `--omnyo-macos-traffic-light-inset` in `app.css`.
+That inset follows native window geometry and stays fixed when spacing changes.
+
 The catalog's spacing guide:
 
 | Step | px | Use for |

@@ -112,7 +112,7 @@ Move the field name to `Label`. Preserve the control ID and the wrapper’s layo
 | [apps/app/src/components/plugin/management/AddPluginDialog.tsx](../../../apps/app/src/components/plugin/management/AddPluginDialog.tsx) | 354 |
 | [apps/app/src/components/project/ProjectRepositories.tsx](../../../apps/app/src/components/project/ProjectRepositories.tsx) | 93, 301, 310, 337, 355, 364, 372 |
 | [apps/app/src/components/promptbox/CompactBeforeSendChip.tsx](../../../apps/app/src/components/promptbox/CompactBeforeSendChip.tsx) | 104 |
-| [apps/app/src/components/promptbox/PromptBoxActionsMenu.tsx](../../../apps/app/src/components/promptbox/PromptBoxActionsMenu.tsx) | 383 |
+| [apps/app/src/components/promptbox/PromptBoxActionsMenu.tsx](../../../apps/app/src/components/promptbox/PromptBoxActionsMenu.tsx) | 382 |
 | [apps/app/src/components/secondary-panel/NewTabContentSearch.tsx](../../../apps/app/src/components/secondary-panel/NewTabContentSearch.tsx) | 433, 477 |
 | [apps/app/src/components/settings/CapabilityInventory.tsx](../../../apps/app/src/components/settings/CapabilityInventory.tsx) | 243, 292, 307 |
 | [apps/app/src/components/settings/GitHubAppSettingsSection.tsx](../../../apps/app/src/components/settings/GitHubAppSettingsSection.tsx) | 437, 473, 486, 499, 516, 530 |
@@ -122,7 +122,7 @@ Move the field name to `Label`. Preserve the control ID and the wrapper’s layo
 | [apps/app/src/components/settings/MachineAccessSettings.tsx](../../../apps/app/src/components/settings/MachineAccessSettings.tsx) | 906, 966 |
 | [apps/app/src/components/settings/MobileUpdateLogin.tsx](../../../apps/app/src/components/settings/MobileUpdateLogin.tsx) | 232 |
 | [apps/app/src/components/settings/TeamSettingsPage.tsx](../../../apps/app/src/components/settings/TeamSettingsPage.tsx) | 709, 788, 798, 1065, 1106, 1122 |
-| [apps/app/src/components/sharing/SharePopover.tsx](../../../apps/app/src/components/sharing/SharePopover.tsx) | 597 |
+| [apps/app/src/components/sharing/SharePopover.tsx](../../../apps/app/src/components/sharing/SharePopover.tsx) | 598 |
 | [apps/app/src/components/sidebar/glassy/glass-input.tsx](../../../apps/app/src/components/sidebar/glassy/glass-input.tsx) | 38 |
 | [apps/app/src/components/sidebar/SidebarNavigationCustomize.tsx](../../../apps/app/src/components/sidebar/SidebarNavigationCustomize.tsx) | 107 |
 | [apps/app/src/components/tools/PluginDetail.tsx](../../../apps/app/src/components/tools/PluginDetail.tsx) | 495 |
@@ -180,20 +180,20 @@ Move the field name to `Label`. Preserve the control ID and the wrapper’s layo
 | [plugins/team-chat/app/SlackImportView.tsx](../../../plugins/team-chat/app/SlackImportView.tsx) | 1064, 1136, 1416, 1425, 1445, 1484, 1703 |
 | [standalone-plugins/canvas/components/connections.tsx](../../../standalone-plugins/canvas/components/connections.tsx) | 83, 108, 121 |
 | [standalone-plugins/canvas/components/editor.tsx](../../../standalone-plugins/canvas/components/editor.tsx) | 274, 283 |
-| [standalone-plugins/canvas/components/item-share.tsx](../../../standalone-plugins/canvas/components/item-share.tsx) | 992, 1001 |
+| [standalone-plugins/canvas/components/item-share.tsx](../../../standalone-plugins/canvas/components/item-share.tsx) | 991, 1000 |
 | [standalone-plugins/canvas/components/node-inspector.tsx](../../../standalone-plugins/canvas/components/node-inspector.tsx) | 408, 417, 427, 442, 457, 468, 490, 506, 529, 537, 559, 570, 581, 593, 610, 931, 955, 969, 980, 993 |
 | [standalone-plugins/canvas/components/project-chat.tsx](../../../standalone-plugins/canvas/components/project-chat.tsx) | 771 |
-| [standalone-plugins/canvas/components/project.tsx](../../../standalone-plugins/canvas/components/project.tsx) | 3015, 3429, 3450 |
+| [standalone-plugins/canvas/components/project.tsx](../../../standalone-plugins/canvas/components/project.tsx) | 3013, 3427, 3448 |
 | [standalone-plugins/canvas/components/share.tsx](../../../standalone-plugins/canvas/components/share.tsx) | 194, 204, 227 |
 | [standalone-plugins/canvas/components/sources.tsx](../../../standalone-plugins/canvas/components/sources.tsx) | 501, 539, 550, 569 |
 | [standalone-plugins/chat-topics/components/inbox-settings.tsx](../../../standalone-plugins/chat-topics/components/inbox-settings.tsx) | 86, 114 |
-| [standalone-plugins/chat-topics/components/task-overview.tsx](../../../standalone-plugins/chat-topics/components/task-overview.tsx) | 249, 298 |
+| [standalone-plugins/chat-topics/components/task-overview.tsx](../../../standalone-plugins/chat-topics/components/task-overview.tsx) | 250, 299 |
 | [standalone-plugins/chime/app.tsx](../../../standalone-plugins/chime/app.tsx) | 328, 339, 356, 370, 399, 436, 486 |
 | [standalone-plugins/inline-ui/plan-action.tsx](../../../standalone-plugins/inline-ui/plan-action.tsx) | 714 |
 | [standalone-plugins/pursue/plan-settings.tsx](../../../standalone-plugins/pursue/plan-settings.tsx) | 77 |
-| [standalone-plugins/report-bug/app.tsx](../../../standalone-plugins/report-bug/app.tsx) | 781, 1023 |
+| [standalone-plugins/report-bug/app.tsx](../../../standalone-plugins/report-bug/app.tsx) | 751, 993 |
 | [standalone-plugins/self-improvement/app.tsx](../../../standalone-plugins/self-improvement/app.tsx) | 439, 830 |
-| [standalone-plugins/sentry/src/ui/policy-control.tsx](../../../standalone-plugins/sentry/src/ui/policy-control.tsx) | 60 |
+| [standalone-plugins/sentry/src/ui/policy-control.tsx](../../../standalone-plugins/sentry/src/ui/policy-control.tsx) | 58 |
 | [standalone-plugins/sentry/src/ui/project-setup.tsx](../../../standalone-plugins/sentry/src/ui/project-setup.tsx) | 440, 462, 487, 505, 510, 532, 542, 553 |
 | [standalone-plugins/sentry/src/ui/route-editor.tsx](../../../standalone-plugins/sentry/src/ui/route-editor.tsx) | 119, 123, 127, 131, 140, 144, 157, 170, 179, 183, 190, 198, 206, 210, 215, 219, 228 |
 | [standalone-plugins/sentry/src/ui/view.tsx](../../../standalone-plugins/sentry/src/ui/view.tsx) | 537, 563, 578, 598, 614, 1114, 1127 |
@@ -237,7 +237,7 @@ The example draws the product or previews the palette with specimen styles.
 | File | Lines |
 | --- | --- |
 | [plugins/plugin-api-docs/src/wireframes.tsx](../../../plugins/plugin-api-docs/src/wireframes.tsx) | 1098 |
-| [plugins/theme-preview/specimens.tsx](../../../plugins/theme-preview/specimens.tsx) | 1154 |
+| [plugins/theme-preview/specimens.tsx](../../../plugins/theme-preview/specimens.tsx) | 1146 |
 
 ### `schema-example` — 1 elements in 1 files
 

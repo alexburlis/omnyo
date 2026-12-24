@@ -1,3 +1,4 @@
+import { FLOATING_PLACEMENT } from "@omnyo/shared-ui/surface-styles";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { PromptTextMention } from "@omnyo/domain";
 import type {
@@ -26,6 +27,7 @@ import {
 import { Icon } from "@omnyo/shared-ui/icon";
 import { copyToClipboardWithToast } from "@/lib/clipboard";
 import {
+  HOVER_DELAY_MS,
   FLOATING_POPOVER_MOTION,
   LIST_HOVER_TRANSITION,
   MOTION_DURATION_MS,
@@ -1354,7 +1356,11 @@ export function ThreadTableOfContents({
             const active = item.id === positionUserId;
 
             return (
-              <Tooltip key={item.id} delayDuration={0} disableHoverableContent>
+              <Tooltip
+                key={item.id}
+                delayDuration={HOVER_DELAY_MS.immediate}
+                disableHoverableContent
+              >
                 <TooltipTrigger asChild>
                   <button
                     type="button"
@@ -1380,7 +1386,11 @@ export function ThreadTableOfContents({
                     />
                   </button>
                 </TooltipTrigger>
-                <TooltipContent side="left" sideOffset={8} className="max-w-72">
+                <TooltipContent
+                  side="left"
+                  sideOffset={FLOATING_PLACEMENT.gap.detached}
+                  className="max-w-72"
+                >
                   <TocItemPreview
                     item={item}
                     senderThreadMetadataById={senderThreadMetadataById}

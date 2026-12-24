@@ -208,7 +208,7 @@ The no-hover fallback written by hand, or asked as pointer-coarse. Variants A to
 | [plugins/inline-vis/app.tsx](../../../plugins/inline-vis/app.tsx) | 574 |
 | [plugins/tasks/views/work/sidebar.tsx](../../../plugins/tasks/views/work/sidebar.tsx) | 80, 86 |
 | [plugins/team-chat/app/ChatSidebar.tsx](../../../plugins/team-chat/app/ChatSidebar.tsx) | 1130, 1145 |
-| [standalone-plugins/report-bug/app.tsx](../../../standalone-plugins/report-bug/app.tsx) | 869, 944 |
+| [standalone-plugins/report-bug/app.tsx](../../../standalone-plugins/report-bug/app.tsx) | 839, 914 |
 
 ### Listed by hand
 

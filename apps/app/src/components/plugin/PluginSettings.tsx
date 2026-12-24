@@ -914,7 +914,7 @@ function PluginSettingsContent({
           </div>
         </div>
         <Switch
-          className="mr-[13px]"
+          className="mr-3.25"
           checked={enabled}
           onCheckedChange={(next) => toggle.mutate(next)}
           aria-label={`${enabled ? "Disable" : "Enable"} ${plugin.name ?? plugin.id}`}

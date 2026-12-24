@@ -250,7 +250,7 @@ Decide first; see Open questions.
       "symbol": "image file name caption (317)",
       "note": "A caption on ink 55 % (`style` at 338) shown on hover or focus, handed here by Scrims and Hover reveal. Swap the inline style for `bg-media-scrim text-media-scrim-foreground` (Scrims recipe C) and keep it visible on focus."
     },
-    {"file": "apps/app/src/components/promptbox/editor/PromptImageAnchorPill.tsx", "symbol": "Inline image preview", "lines": [364], "note": "Keep the dedicated inline image preview.", "leave": true}
+    {"file": "apps/app/src/components/promptbox/editor/PromptImageAnchorPill.tsx", "symbol": "Inline image preview", "lines": [361], "note": "Keep the dedicated inline image preview.", "leave": true}
   ]
 }
 ```
@@ -299,7 +299,7 @@ Report Bug's screenshot tiles and its add and retry tiles.
 
 | File | Lines |
 | --- | --- |
-| [standalone-plugins/report-bug/app.tsx](../../../standalone-plugins/report-bug/app.tsx) | 832, 838, 883, 895, 918, 962 |
+| [standalone-plugins/report-bug/app.tsx](../../../standalone-plugins/report-bug/app.tsx) | 802, 808, 853, 865, 888, 932 |
 
 ### `composer-chip-buttons` — 4 elements in 1 files
 
@@ -323,7 +323,7 @@ The preview button that fills each Report Bug screenshot tile and the hover-reve
 
 | File | Lines |
 | --- | --- |
-| [standalone-plugins/report-bug/app.tsx](../../../standalone-plugins/report-bug/app.tsx) | 839, 866, 920, 941 |
+| [standalone-plugins/report-bug/app.tsx](../../../standalone-plugins/report-bug/app.tsx) | 809, 836, 890, 911 |
 
 ### `attach-input` — 5 lines in 5 files
 
@@ -332,7 +332,7 @@ Hidden file inputs beside chat and comment boxes. Match the Attachments pattern:
 | File | Lines |
 | --- | --- |
 | [apps/app/src/components/promptbox/PromptBoxInternal.tsx](../../../apps/app/src/components/promptbox/PromptBoxInternal.tsx) | 4598 |
-| [plugins/tasks/views/activity/task-activity.tsx](../../../plugins/tasks/views/activity/task-activity.tsx) | 569 |
+| [plugins/tasks/views/activity/task-activity.tsx](../../../plugins/tasks/views/activity/task-activity.tsx) | 572 |
 | [plugins/tasks/views/detail/index.tsx](../../../plugins/tasks/views/detail/index.tsx) | 677 |
 | [plugins/tasks/views/manage/new-task-dialog.tsx](../../../plugins/tasks/views/manage/new-task-dialog.tsx) | 755 |
 | [plugins/team-chat/app/MessageComposer.tsx](../../../plugins/team-chat/app/MessageComposer.tsx) | 1291 |
@@ -355,7 +355,7 @@ Leave: files already sent or saved (sent pills and images in a message, Tasks' s
 | File | Lines |
 | --- | --- |
 | [apps/app/src/components/thread/timeline/ConversationAttachments.tsx](../../../apps/app/src/components/thread/timeline/ConversationAttachments.tsx) | 223, 368, 382, 393 |
-| [plugins/tasks/views/activity/task-activity.tsx](../../../plugins/tasks/views/activity/task-activity.tsx) | 143, 192 |
+| [plugins/tasks/views/activity/task-activity.tsx](../../../plugins/tasks/views/activity/task-activity.tsx) | 144, 193 |
 | [plugins/tasks/views/detail/attachments.tsx](../../../plugins/tasks/views/detail/attachments.tsx) | 245, 305 |
 | [plugins/team-chat/app/ChannelTimeline.tsx](../../../plugins/team-chat/app/ChannelTimeline.tsx) | 698 |
 
@@ -363,7 +363,7 @@ Leave: files already sent or saved (sent pills and images in a message, Tasks' s
 
 | File | Where | Change |
 | --- | --- | --- |
-| [apps/app/src/components/promptbox/editor/PromptImageAnchorPill.tsx](../../../apps/app/src/components/promptbox/editor/PromptImageAnchorPill.tsx) | `Inline image preview`, lines 364 | Keep the dedicated inline image preview. |
+| [apps/app/src/components/promptbox/editor/PromptImageAnchorPill.tsx](../../../apps/app/src/components/promptbox/editor/PromptImageAnchorPill.tsx) | `Inline image preview`, lines 361 | Keep the dedicated inline image preview. |
 
 <!-- inventory:end -->
 

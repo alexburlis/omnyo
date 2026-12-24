@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Stack } from "@omnyo/shared-ui/layout";
 import { Button } from "@omnyo/shared-ui/button";
 import {
   Card,
@@ -13,7 +14,7 @@ export function CardExample() {
   const [opened, setOpened] = useState(0);
 
   return (
-    <div className="grid items-start gap-3 md:grid-cols-2">
+    <Stack gap="row" className="md:items-start md:grid md:grid-cols-2">
       <Card>
         <CardHeader>
           <CardTitle>Preview server</CardTitle>
@@ -42,6 +43,6 @@ export function CardExample() {
           </CardHeader>
         </button>
       </Card>
-    </div>
+    </Stack>
   );
 }

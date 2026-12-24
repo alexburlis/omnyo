@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
 import { act, cleanup, renderHook } from "@testing-library/react";
+import { HOVER_DELAY_MS } from "@omnyo/shared-ui/motion";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { useHoverPopover } from "./use-hover-popover";
 
@@ -14,6 +15,26 @@ afterEach(() => {
 });
 
 describe("useHoverPopover", () => {
+  it.each(["focus", "click"])(
+    "opens on %s without waiting for a pending hover",
+    (input) => {
+      vi.useFakeTimers();
+      const { result } = renderHook(() => useHoverPopover());
+      act(() => result.current.triggerHoverProps.onPointerEnter());
+      expect(result.current.open).toBe(false);
+
+      act(() => {
+        if (input === "focus") result.current.triggerHoverProps.onFocus();
+        else result.current.handleOpenChange(true);
+      });
+      expect(result.current.open).toBe(true);
+
+      act(() => result.current.handleOpenChange(false));
+      act(() => vi.advanceTimersByTime(HOVER_DELAY_MS.preview));
+      expect(result.current.open).toBe(false);
+    },
+  );
+
   it("opens after openDelayMs, closes after closeDelayMs, and cancels close on re-enter", () => {
     vi.useFakeTimers();
     let renderCount = 0;

@@ -93,7 +93,7 @@ const SCOPES = ".needs-you-links-layer, .needs-you-link-card";
 
 export const LINKS_CSS = `
 ${ROW} {
-  transition: opacity var(--motion-duration-fast, 150ms) var(--motion-ease-standard, cubic-bezier(0.25, 0.1, 0.25, 1));
+  transition: opacity var(--motion-duration-fast) var(--motion-ease-standard);
 }
 html[${ATTR_FOCUS}="hover"] ${ROW}:not(:has(${ANCHOR}[${ATTR_RELATED}])) {
   opacity: 0.55;
@@ -128,7 +128,7 @@ html[${ATTR_FOCUS}="hover"] ${ROW}:not(:has(${ANCHOR}[${ATTR_RELATED}])) {
   height: 1px;
   overflow: visible;
   pointer-events: none;
-  animation: needs-you-link-in 140ms ease-out;
+  animation: needs-you-link-in var(--motion-duration-fast) var(--motion-ease-out);
 }
 .needs-you-links-layer .nyl-spine {
   fill: none;
@@ -147,7 +147,7 @@ html[${ATTR_FOCUS}="hover"] ${ROW}:not(:has(${ANCHOR}[${ATTR_RELATED}])) {
   stroke-dasharray: 18 100;
   stroke-dashoffset: 18;
   opacity: 0;
-  animation: needs-you-link-pulse ${PULSE_MS}ms cubic-bezier(0.45, 0, 0.55, 1) infinite both;
+  animation: needs-you-link-pulse ${PULSE_MS}ms var(--motion-ease-in-out) infinite both;
 }
 .needs-you-links-layer .nyl-pulse.settle { animation-iteration-count: ${ACTIVE_PULSES}; }
 .needs-you-links-layer .nyl-bead { fill: var(--needs-you-tone); }
@@ -158,12 +158,12 @@ html[${ATTR_FOCUS}="hover"] ${ROW}:not(:has(${ANCHOR}[${ATTR_RELATED}])) {
   width: ${CARD_WIDTH}px;
   box-sizing: border-box;
   pointer-events: none;
-  padding: 10px 12px;
+  padding: calc(var(--spacing) * 2.5) calc(var(--spacing) * 3);
   border-radius: 12px;
   color: var(--popover-foreground);
   font-size: 12px;
   line-height: 16px;
-  animation: needs-you-link-in 140ms ease-out;
+  animation: needs-you-link-in var(--motion-duration-fast) var(--motion-ease-out);
 }
 body:has([data-omnyo-portaled-overlay]:is([role="dialog"], [role="menu"], [role="listbox"]):not([data-state="closed"]):not([data-omnyo-retention-hidden])) .needs-you-link-card {
   visibility: hidden;
@@ -171,15 +171,15 @@ body:has([data-omnyo-portaled-overlay]:is([role="dialog"], [role="menu"], [role=
 .needs-you-link-card .nyl-node {
   display: grid;
   grid-template-columns: 14px minmax(0, 1fr) auto;
-  column-gap: 6px;
+  column-gap: calc(var(--spacing) * 1.5);
   align-items: start;
 }
-.needs-you-link-card .nyl-node + .nyl-node { margin-top: 6px; }
+.needs-you-link-card .nyl-node + .nyl-node { margin-top: calc(var(--spacing) * 1.5); }
 .needs-you-link-card .nyl-dot {
   justify-self: center;
   width: 8px;
   height: 8px;
-  margin-top: 4px;
+  margin-top: var(--spacing);
   box-sizing: border-box;
   border: 1.5px solid var(--needs-you-tone);
   border-radius: 999px;
@@ -197,7 +197,7 @@ body:has([data-omnyo-portaled-overlay]:is([role="dialog"], [role="menu"], [role=
 }
 .needs-you-link-card .nyl-node.subject .nyl-title { font-weight: 600; }
 .needs-you-link-card .nyl-pill {
-  padding: 0 6px;
+  padding: 0 calc(var(--spacing) * 1.5);
   border-radius: 999px;
   font-size: 11px;
   font-weight: 500;
@@ -222,7 +222,7 @@ body:has([data-omnyo-portaled-overlay]:is([role="dialog"], [role="menu"], [role=
 .needs-you-link-card .nyl-flow {
   display: grid;
   grid-template-columns: 14px 1fr;
-  column-gap: 6px;
+  column-gap: calc(var(--spacing) * 1.5);
   align-items: center;
   margin: 2px 0;
   font-size: 11px;

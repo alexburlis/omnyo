@@ -20,8 +20,8 @@
 }
 
 .omnyo-lit-sidebar .sidebar-tray {
-  margin: 9px 8px 0;
-  padding-inline: 2px 5px;
+  margin: calc(var(--spacing) * 2.25) calc(var(--spacing) * 2) 0;
+  padding-inline: calc(var(--spacing) * 0.5) calc(var(--spacing) * 1.25);
   height: 40px;
   border-radius: var(--radius-xl);
 }

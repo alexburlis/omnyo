@@ -422,13 +422,13 @@ A pressed state compared with one value: one of several. Excluded files hold tab
 | --- | --- |
 | [apps/app/src/components/secondary-panel/NewTabContentSearch.tsx](../../../apps/app/src/components/secondary-panel/NewTabContentSearch.tsx) | 156 |
 | [apps/app/src/components/sidebar/RailIconSize.tsx](../../../apps/app/src/components/sidebar/RailIconSize.tsx) | 111 |
-| [apps/app/src/components/sidebar/RailToolsLauncher.tsx](../../../apps/app/src/components/sidebar/RailToolsLauncher.tsx) | 485 |
+| [apps/app/src/components/sidebar/RailToolsLauncher.tsx](../../../apps/app/src/components/sidebar/RailToolsLauncher.tsx) | 486 |
 | [plugins/browser-automation/visual-controls.tsx](../../../plugins/browser-automation/visual-controls.tsx) | 226 |
 | [plugins/composer-predictions/app.tsx](../../../plugins/composer-predictions/app.tsx) | 695, 705, 739 |
 | [plugins/storage-retention/managed-panel.tsx](../../../plugins/storage-retention/managed-panel.tsx) | 369, 386 |
 | [standalone-plugins/canvas/components/panel.tsx](../../../standalone-plugins/canvas/components/panel.tsx) | 903 |
-| [standalone-plugins/canvas/components/project.tsx](../../../standalone-plugins/canvas/components/project.tsx) | 2516, 2523 |
-| [standalone-plugins/chat-groups/app.tsx](../../../standalone-plugins/chat-groups/app.tsx) | 150, 162 |
+| [standalone-plugins/canvas/components/project.tsx](../../../standalone-plugins/canvas/components/project.tsx) | 2514, 2521 |
+| [standalone-plugins/chat-groups/app.tsx](../../../standalone-plugins/chat-groups/app.tsx) | 151, 163 |
 | [standalone-plugins/chat-topics/app.tsx](../../../standalone-plugins/chat-topics/app.tsx) | 726, 735 |
 | [standalone-plugins/glance/components/page.tsx](../../../standalone-plugins/glance/components/page.tsx) | 134 |
 
@@ -456,7 +456,7 @@ The segments of hand-drawn two-option tracks with no group role: the table of co
 
 | File | Lines |
 | --- | --- |
-| [apps/app/src/components/thread/toc/ThreadTableOfContents.tsx](../../../apps/app/src/components/thread/toc/ThreadTableOfContents.tsx) | 288 |
+| [apps/app/src/components/thread/toc/ThreadTableOfContents.tsx](../../../apps/app/src/components/thread/toc/ThreadTableOfContents.tsx) | 290 |
 | [plugins/team-chat/app/SlackImportView.tsx](../../../plugins/team-chat/app/SlackImportView.tsx) | 945, 956 |
 
 ### `boolean-filter-toggles` — 5 elements in 1 files
@@ -497,7 +497,7 @@ Filter tracks with a count in every option (worktree status filters, Workspace G
 | File | Lines |
 | --- | --- |
 | [plugins/storage-retention/src/worktrees/app.tsx](../../../plugins/storage-retention/src/worktrees/app.tsx) | 1042 |
-| [standalone-plugins/workspace-github/components/workbench.tsx](../../../standalone-plugins/workspace-github/components/workbench.tsx) | 576 |
+| [standalone-plugins/workspace-github/components/workbench.tsx](../../../standalone-plugins/workspace-github/components/workbench.tsx) | 575 |
 
 <!-- inventory:end -->
 

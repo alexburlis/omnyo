@@ -277,7 +277,7 @@ Raw fields are written over several lines, with `<input` alone on the first line
   ],
   "sites": [
     { "file": "standalone-plugins/canvas/components/node-inspector.tsx", "symbol": "NodeInspector", "lines": [410, 459, 531, 539], "note": "4 untyped raw inputs in `.cnv-field` labels (title, link or file path, and the two `list` bindings, which keep `list` and their `<datalist>`). The file's number fields are counted by `raw-typed-text-input`." },
-    { "file": "standalone-plugins/canvas/components/project.tsx", "symbol": "ProjectDrawer form", "lines": [3433], "note": "1 `.cnv-input` title field in the Rename view / Rename section form. The form fits `RenameDialog` (see Rename dialog); the field moves either way." },
+    { "file": "standalone-plugins/canvas/components/project.tsx", "symbol": "ProjectDrawer form", "lines": [3431], "note": "1 `.cnv-input` title field in the Rename view / Rename section form. The form fits `RenameDialog` (see Rename dialog); the field moves either way." },
     { "file": "standalone-plugins/workspace-github/components/workbench.tsx", "symbol": "RailViews", "lines": [246], "note": "1 raw input for a new saved view's name, `h-7 … bg-surface-recessed … focus-visible:ring-1`. `Input` with `aria-label=\"Saved view name\"`; keep `autoFocus`, `onKeyDown` and `onBlur`." },
     { "file": "plugins/tasks/views/detail/sections.tsx", "symbol": "new sub-task title", "leave": true, "lines": [137], "note": "Leave: a borderless title field (`bg-transparent … outline-none`) that fills the 36 px sub-task row it sits in. `Input` has no borderless look, and restyling it with `border-0 bg-transparent` is not allowed (Open questions)." },
     { "file": "plugins/tasks/views/manage/new-task-dialog.tsx", "symbol": "task title", "leave": true, "lines": [512], "note": "Leave: the dialog's borderless `text-base font-semibold` title field, framed by the dialog itself. Same reason as the sub-task title." },
@@ -344,9 +344,9 @@ Every raw `<input` line in files whose raw inputs are all one-line text fields. 
 | [plugins/team-chat/app/ChannelTimeline.tsx](../../../plugins/team-chat/app/ChannelTimeline.tsx) | 1002 |
 | [standalone-plugins/canvas/components/connections.tsx](../../../standalone-plugins/canvas/components/connections.tsx) | 85, 123 |
 | [standalone-plugins/canvas/components/editor.tsx](../../../standalone-plugins/canvas/components/editor.tsx) | 276, 285 |
-| [standalone-plugins/chat-topics/components/feed.tsx](../../../standalone-plugins/chat-topics/components/feed.tsx) | 1088, 1112 |
+| [standalone-plugins/chat-topics/components/feed.tsx](../../../standalone-plugins/chat-topics/components/feed.tsx) | 1102, 1126 |
 | [standalone-plugins/chat-topics/components/tag-settings.tsx](../../../standalone-plugins/chat-topics/components/tag-settings.tsx) | 66, 77, 87 |
-| [standalone-plugins/sentry/src/ui/policy-control.tsx](../../../standalone-plugins/sentry/src/ui/policy-control.tsx) | 62 |
+| [standalone-plugins/sentry/src/ui/policy-control.tsx](../../../standalone-plugins/sentry/src/ui/policy-control.tsx) | 60 |
 | [standalone-plugins/sentry/src/ui/project-setup.tsx](../../../standalone-plugins/sentry/src/ui/project-setup.tsx) | 442, 507, 534, 544, 555 |
 | [standalone-plugins/sentry/src/ui/route-editor.tsx](../../../standalone-plugins/sentry/src/ui/route-editor.tsx) | 121, 125, 129, 133, 142, 172, 181, 192, 200, 208, 212, 217 |
 
@@ -377,7 +377,7 @@ An `Input` that already sets `aria-invalid` and also paints the error by hand. D
 | File | Where | Change |
 | --- | --- | --- |
 | [standalone-plugins/canvas/components/node-inspector.tsx](../../../standalone-plugins/canvas/components/node-inspector.tsx) | `NodeInspector`, lines 410, 459, 531, 539 | 4 untyped raw inputs in `.cnv-field` labels (title, link or file path, and the two `list` bindings, which keep `list` and their `<datalist>`). The file's number fields are counted by `raw-typed-text-input`. |
-| [standalone-plugins/canvas/components/project.tsx](../../../standalone-plugins/canvas/components/project.tsx) | `ProjectDrawer form`, lines 3433 | 1 `.cnv-input` title field in the Rename view / Rename section form. The form fits `RenameDialog` (see Rename dialog); the field moves either way. |
+| [standalone-plugins/canvas/components/project.tsx](../../../standalone-plugins/canvas/components/project.tsx) | `ProjectDrawer form`, lines 3431 | 1 `.cnv-input` title field in the Rename view / Rename section form. The form fits `RenameDialog` (see Rename dialog); the field moves either way. |
 | [standalone-plugins/workspace-github/components/workbench.tsx](../../../standalone-plugins/workspace-github/components/workbench.tsx) | `RailViews`, lines 246 | 1 raw input for a new saved view's name, `h-7 … bg-surface-recessed … focus-visible:ring-1`. `Input` with `aria-label="Saved view name"`; keep `autoFocus`, `onKeyDown` and `onBlur`. |
 | [apps/app/src/components/sidebar/glassy/glass-input.tsx](../../../apps/app/src/components/sidebar/glassy/glass-input.tsx) | `Glass input`, lines 42 | Use the shared text fields pattern. |
 | [plugins/composer-predictions/app.tsx](../../../plugins/composer-predictions/app.tsx) | `Custom prediction model`, lines 799 | Use the shared text fields pattern. |

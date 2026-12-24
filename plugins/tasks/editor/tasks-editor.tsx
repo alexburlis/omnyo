@@ -758,7 +758,6 @@ export function TasksEditor({
           role="listbox"
           aria-label="Mention a task or thread"
           align="start"
-          collisionPadding={8}
           hideWhenDetached
           updatePositionStrategy="always"
           onOpenAutoFocus={(event) => event.preventDefault()}

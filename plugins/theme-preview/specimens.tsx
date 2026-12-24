@@ -1,3 +1,4 @@
+import { FLOATING_PLACEMENT } from "@/components/ui/surface-styles";
 import { Badge as OmnyoBadge } from "@/components/ui/badge";
 import {
   Button as OmnyoButton,
@@ -702,10 +703,6 @@ function resolvedRadiusValue(value: string | undefined): string {
   return value ? `${value}px` : "—";
 }
 
-const HOVER_OPEN_DELAY_MS = 300;
-
-const HOVER_CLOSE_DELAY_MS = 150;
-
 const TOOLTIP_DISMISS_DELAY_MS = 700;
 
 const OVERLAY_TRIGGER_CLASS =
@@ -893,12 +890,7 @@ export function OverlaySpecimens() {
         </TooltipContent>
       </Tooltip>
 
-      <HoverCard
-        open={hoverCardOpen}
-        onOpenChange={setHoverCardOpen}
-        openDelay={HOVER_OPEN_DELAY_MS}
-        closeDelay={HOVER_CLOSE_DELAY_MS}
-      >
+      <HoverCard open={hoverCardOpen} onOpenChange={setHoverCardOpen}>
         <HoverCardTrigger asChild>
           <OmnyoButton
             variant="outline"
@@ -913,8 +905,8 @@ export function OverlaySpecimens() {
         <HoverCardContent
           data-tp-hovercard-content=""
           align="start"
-          sideOffset={6}
-          collisionPadding={12}
+          sideOffset={FLOATING_PLACEMENT.gap.loose}
+          collisionPadding={FLOATING_PLACEMENT.edge.inset}
           style={{ width: "max(var(--radix-hover-card-trigger-width), 15rem)" }}
           className="p-3"
         >

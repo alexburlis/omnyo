@@ -102,7 +102,7 @@ The catalog example sets each option as a two-column grid, `grid-cols-[auto_1fr]
 | Hover, pressed | None | |
 | Read-only, busy | None. Use `disabled` on the group and say why nearby | |
 
-The dot fades in and grows from 95 % to 100 % over 250 ms (`--motion-duration-base`) on `--motion-ease-snappy`; the fill changes over 250 ms. Under reduced motion only the fade runs. Once an option is chosen, the group cannot go back to none. The system accent is the near-black ink in light mode, ink 50 % in dark mode, the person's macOS accent when `html[data-system-accent]` is set, and grey when the window is not focused.
+The fill and dot change together over `--motion-duration-toggle` (140 ms). The dot fades in and grows from 95% to 100% on `--motion-ease-snappy`. Reduce Motion keeps the fade and skips the scale change. Once an option is chosen, the group cannot go back to none. The system accent is the near-black ink in light mode, ink 50 % in dark mode, the person's macOS accent when `html[data-system-accent]` is set, and grey when the window is not focused.
 
 ## Keyboard and screen readers
 
@@ -136,7 +136,7 @@ The circle stays 16 px and its hit area grows to 44 px on any coarse pointer, ta
 
 ## Tokens it uses
 
-`--input` (border), `--system-accent` and `--system-accent-foreground` (fill and dot), `--destructive` (invalid border), `--ring` (focus), `--shadow-xs`, `--motion-duration-base` (250 ms), `--motion-ease-snappy`, and `FOCUS_RING_CLASS` from `focus-ring`. See [Color](../foundations/color.md), [Focus](../foundations/focus.md), [Motion](../foundations/motion.md) and [Touch](../foundations/touch.md).
+`--input` (border), `--system-accent` and `--system-accent-foreground` (fill and dot), `--destructive` (invalid border), `--ring` (focus), `--shadow-xs`, `--motion-duration-toggle` (140 ms), `--motion-ease-snappy`, and `FOCUS_RING_CLASS` from `focus-ring`. See [Color](../foundations/color.md), [Focus](../foundations/focus.md), [Motion](../foundations/motion.md) and [Touch](../foundations/touch.md).
 
 ## Hand-written versions to replace
 

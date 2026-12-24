@@ -1,3 +1,8 @@
+import {
+  FLOATING_PLACEMENT,
+  FLOATING_PANEL_CLASS,
+  COMPACT_PANEL_CLASS,
+} from "./surface-styles.js";
 import * as React from "react";
 import * as PopoverPrimitive from "@radix-ui/react-popover";
 
@@ -45,8 +50,8 @@ const PopoverContent = React.forwardRef<
   (
     {
       className,
-      align = "center",
-      sideOffset = 4,
+      align = FLOATING_PLACEMENT.align,
+      sideOffset = FLOATING_PLACEMENT.sideOffset,
       children,
       dismissOnOutsideInteraction = true,
       onInteractOutside,
@@ -94,7 +99,7 @@ const PopoverContent = React.forwardRef<
         >
           <div
             ref={ref}
-            className={cn("overflow-y-auto px-4 pt-2 pb-4", className)}
+            className={cn(COMPACT_PANEL_CLASS, className)}
             {...domProps}
             style={{ ...style, ...COMPACT_SHEET_CONTENT_STYLE }}
           >
@@ -109,15 +114,19 @@ const PopoverContent = React.forwardRef<
         <PopoverPrimitive.Content
           ref={ref}
           {...scopeProps}
+          side={FLOATING_PLACEMENT.side}
+          avoidCollisions={FLOATING_PLACEMENT.avoidCollisions}
           align={align}
           sideOffset={sideOffset}
+          collisionPadding={FLOATING_PLACEMENT.collisionPadding}
           onOpenAutoFocus={(event) => {
             if (isPointerCoarse || autoFocusRef) event.preventDefault();
 
             if (!isPointerCoarse) onOpenAutoFocus?.(event);
           }}
           className={cn(
-            "z-50 w-96 rounded-xl omnyo-glass-popover p-4 text-popover-foreground outline-none origin-(--radix-popover-content-transform-origin)",
+            FLOATING_PANEL_CLASS,
+            "w-96 origin-(--radix-popover-content-transform-origin)",
             FLOATING_POPOVER_MOTION,
             className,
           )}

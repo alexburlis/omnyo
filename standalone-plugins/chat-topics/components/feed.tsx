@@ -486,6 +486,10 @@ export function FocusComposer({ threadId, onDone }: { threadId: string; onDone: 
   return null;
 }
 
+const FINISH_MARK_MS = 1_800;
+
+const WAIT_PULSE_PERIOD_MS = 2_400;
+
 function useJustFinished(entries: readonly InboxEntry[]) {
   const working = useRef(new Set<string>());
   const [finished, setFinished] = useState<ReadonlySet<string>>(() => new Set());
@@ -506,7 +510,7 @@ function useJustFinished(entries: readonly InboxEntry[]) {
 
   useEffect(() => {
     if (finished.size === 0) return;
-    const timer = setTimeout(() => setFinished(new Set()), 1800);
+    const timer = setTimeout(() => setFinished(new Set()), FINISH_MARK_MS);
 
     return () => clearTimeout(timer);
   }, [finished]);
@@ -527,7 +531,11 @@ function RowProject({ entry, mark, context }: RowProjectProps) {
       {mark === "run" ? (
         <ProjectOrbit />
       ) : entry.state === "finished" && context.justFinished.has(entry.threadId) ? (
-        <svg className="ctf-orbit-done" viewBox="0 0 18 18">
+        <svg
+          className="ctf-orbit-done"
+          viewBox="0 0 18 18"
+          style={{ animationDuration: `${FINISH_MARK_MS}ms` }}
+        >
           <path d="M4.6 9.1 7.7 12.2 13.8 5.7" pathLength="1" />
         </svg>
       ) : null}
@@ -868,7 +876,13 @@ export function WaitingIndicator({ checking }: { checking: boolean }) {
     );
   }
 
-  return <span className="ctf-wait-pulse" aria-hidden />;
+  return (
+    <span
+      className="ctf-wait-pulse"
+      aria-hidden
+      style={{ animationDuration: `${WAIT_PULSE_PERIOD_MS}ms` }}
+    />
+  );
 }
 
 export function WaitDetailsButton({

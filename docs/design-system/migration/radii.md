@@ -313,7 +313,7 @@ Variant A: `rounded-[Npx]`. 2/4/8/10 px have a step; 3, 5 and 14 px wait for the
 | [apps/app/src/components/sidebar/SidebarListHeader.tsx](../../../apps/app/src/components/sidebar/SidebarListHeader.tsx) | 63, 180, 191, 309, 378 |
 | [apps/app/src/components/thread/timeline/ThreadContextWindowDetails.tsx](../../../apps/app/src/components/thread/timeline/ThreadContextWindowDetails.tsx) | 65, 175 |
 | [apps/app/src/components/ui/sidebar.tsx](../../../apps/app/src/components/ui/sidebar.tsx) | 3075 |
-| [apps/app/src/views/thread-detail/PaneMaximizeButton.tsx](../../../apps/app/src/views/thread-detail/PaneMaximizeButton.tsx) | 77, 81 |
+| [apps/app/src/views/thread-detail/PaneMaximizeButton.tsx](../../../apps/app/src/views/thread-detail/PaneMaximizeButton.tsx) | 78, 82 |
 | [plugins/provider-codex/app.tsx](../../../plugins/provider-codex/app.tsx) | 122 |
 | [plugins/tasks/views/work/header.tsx](../../../plugins/tasks/views/work/header.tsx) | 594 |
 | [plugins/tasks/views/work/slip.tsx](../../../plugins/tasks/views/work/slip.tsx) | 425, 469 |
@@ -346,7 +346,7 @@ Variant B: bare `rounded` (fixed 0.25rem). → `rounded-sm`. Skips keycaps and t
 | [apps/app/src/components/thread/decision-view/DecisionContextPane.tsx](../../../apps/app/src/components/thread/decision-view/DecisionContextPane.tsx) | 307, 384, 422 |
 | [apps/app/src/components/thread/decision-view/DecisionView.tsx](../../../apps/app/src/components/thread/decision-view/DecisionView.tsx) | 672 |
 | [apps/app/src/components/thread/terminal/TerminalFrame.tsx](../../../apps/app/src/components/thread/terminal/TerminalFrame.tsx) | 233 |
-| [apps/app/src/components/thread/ThreadContinueControl.tsx](../../../apps/app/src/components/thread/ThreadContinueControl.tsx) | 637 |
+| [apps/app/src/components/thread/ThreadContinueControl.tsx](../../../apps/app/src/components/thread/ThreadContinueControl.tsx) | 638 |
 | [apps/app/src/components/thread/timeline/message-actions.tsx](../../../apps/app/src/components/thread/timeline/message-actions.tsx) | 406 |
 | [apps/app/src/components/thread/timeline/ThreadTimelineLoadingSkeleton.tsx](../../../apps/app/src/components/thread/timeline/ThreadTimelineLoadingSkeleton.tsx) | 16, 20, 24 |
 | [apps/app/src/components/thread/timeline/ThreadTimelineRows.tsx](../../../apps/app/src/components/thread/timeline/ThreadTimelineRows.tsx) | 989, 1017, 1585, 2563 |
@@ -372,11 +372,11 @@ Variant B: bare `rounded` (fixed 0.25rem). → `rounded-sm`. Skips keycaps and t
 | [plugins/team-chat/app/SlackImportView.tsx](../../../plugins/team-chat/app/SlackImportView.tsx) | 948, 959, 1373, 1378, 1383, 1388, 1393, 1398, 1403, 1486, 1516, 1734, 1738 |
 | [plugins/voice-mode/app.tsx](../../../plugins/voice-mode/app.tsx) | 321 |
 | [standalone-plugins/branch-tree/app.tsx](../../../standalone-plugins/branch-tree/app.tsx) | 317 |
-| [standalone-plugins/report-bug/app.tsx](../../../standalone-plugins/report-bug/app.tsx) | 1004, 1013, 1103 |
+| [standalone-plugins/report-bug/app.tsx](../../../standalone-plugins/report-bug/app.tsx) | 974, 983, 1073 |
 | [standalone-plugins/workspace-github/app.tsx](../../../standalone-plugins/workspace-github/app.tsx) | 1169, 1195, 1217 |
 | [standalone-plugins/workspace-github/components/glyphs.tsx](../../../standalone-plugins/workspace-github/components/glyphs.tsx) | 150, 216, 224 |
 | [standalone-plugins/workspace-github/components/inspector.tsx](../../../standalone-plugins/workspace-github/components/inspector.tsx) | 474, 1026, 1435, 1470 |
-| [standalone-plugins/workspace-github/components/workbench.tsx](../../../standalone-plugins/workspace-github/components/workbench.tsx) | 869, 1296, 1337 |
+| [standalone-plugins/workspace-github/components/workbench.tsx](../../../standalone-plugins/workspace-github/components/workbench.tsx) | 868, 1295, 1336 |
 
 ### `tw-bare-rounded-attachments` — 3 lines in 2 files
 
@@ -393,33 +393,33 @@ Variant C: px and rem radii in plugin CSS. Use `var(--radius-*)`; 6 and 10 px us
 
 | File | Lines |
 | --- | --- |
-| [apps/app/src/components/sidebar/glassy/app-picker.css](../../../apps/app/src/components/sidebar/glassy/app-picker.css) | 25, 96, 117, 167, 198, 273, 290, 310 |
+| [apps/app/src/components/sidebar/glassy/app-picker.css](../../../apps/app/src/components/sidebar/glassy/app-picker.css) | 25, 97, 118, 169, 200, 276, 293, 313 |
 | [apps/app/src/components/ui/glass-toast.css](../../../apps/app/src/components/ui/glass-toast.css) | 12, 77 |
 | [plugins/ask-user-question/src/sidebar/callback-links-dom.ts](../../../plugins/ask-user-question/src/sidebar/callback-links-dom.ts) | 162 |
-| [plugins/storage-retention/src/worktrees/style.css](../../../plugins/storage-retention/src/worktrees/style.css) | 711, 771, 838, 857, 922 |
+| [plugins/storage-retention/src/worktrees/style.css](../../../plugins/storage-retention/src/worktrees/style.css) | 711, 771, 838, 857, 923 |
 | [standalone-plugins/branch-tree/app.css](../../../standalone-plugins/branch-tree/app.css) | 14, 81, 94, 118, 129, 142, 161 |
-| [standalone-plugins/canvas/app.css](../../../standalone-plugins/canvas/app.css) | 424, 528, 539, 642, 740, 754, 962, 997, 1018, 1238, 1252 |
+| [standalone-plugins/canvas/app.css](../../../standalone-plugins/canvas/app.css) | 424, 528, 539, 642, 740, 754, 929, 964, 985, 1205, 1219 |
 | [standalone-plugins/canvas/editor.css](../../../standalone-plugins/canvas/editor.css) | 617, 645, 702 |
-| [standalone-plugins/canvas/project.css](../../../standalone-plugins/canvas/project.css) | 38, 84, 105, 209, 235, 258, 292, 324, 487, 521, 559, 622, 660, 682, 739, 770, 808, 838, 1011, 1039, 1082, 1094, 1131, 1257, 1267, 1312, 1337, 1379, 1382, 1478, 1558, 1568 |
+| [standalone-plugins/canvas/project.css](../../../standalone-plugins/canvas/project.css) | 38, 84, 105, 209, 235, 258, 292, 324, 487, 522, 560, 623, 661, 683, 740, 772, 810, 840, 1014, 1042, 1085, 1097, 1134, 1260, 1270, 1315, 1340, 1382, 1385, 1481, 1561, 1571 |
 | [standalone-plugins/chat-groups/app.css](../../../standalone-plugins/chat-groups/app.css) | 9, 79, 80, 88, 89, 125, 215, 239, 248, 302, 323 |
-| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 42, 420, 428, 468, 493, 542, 565, 590, 630, 647, 699, 752, 770, 793, 1052, 1065, 1103, 1118, 1129, 1191, 1318, 1367, 1373, 1407, 1468, 1491, 1561, 1615, 1625, 1697, 1781, 1810, 1829, 1850, 1939, 1992, 2073, 2074, 2102, 2119, 2151, 2307, 2432, 2448, 2601, 2626, 2700 |
+| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 42, 420, 428, 468, 493, 542, 565, 590, 630, 647, 700, 753, 771, 794, 1053, 1066, 1104, 1119, 1130, 1192, 1319, 1369, 1375, 1409, 1470, 1493, 1563, 1617, 1627, 1699, 1783, 1812, 1831, 1852, 1942, 1995, 2076, 2077, 2105, 2123, 2156, 2312, 2438, 2454, 2607, 2632, 2706 |
 | [standalone-plugins/chat-topics/decision-inbox.css](../../../standalone-plugins/chat-topics/decision-inbox.css) | 54, 150, 340, 387, 400, 491, 545, 598, 626 |
 | [standalone-plugins/chat-topics/task-manager.css](../../../standalone-plugins/chat-topics/task-manager.css) | 9 |
 | [standalone-plugins/chime/app.css](../../../standalone-plugins/chime/app.css) | 21 |
 | [standalone-plugins/inline-ui/app.css](../../../standalone-plugins/inline-ui/app.css) | 98, 106, 147 |
 | [standalone-plugins/inline-ui/comparison.css](../../../standalone-plugins/inline-ui/comparison.css) | 44, 125, 143 |
 | [standalone-plugins/project-actions/app.css](../../../standalone-plugins/project-actions/app.css) | 23, 60, 106, 171, 209, 240, 281, 345 |
-| [standalone-plugins/self-improvement/app.css](../../../standalone-plugins/self-improvement/app.css) | 43, 73, 93, 109 |
-| [standalone-plugins/sentry/src/ui/style.css](../../../standalone-plugins/sentry/src/ui/style.css) | 94, 135, 209, 258, 319, 348, 427, 445, 459, 479, 564, 588, 594, 626, 680, 879 |
-| [standalone-plugins/skill-discovery/app.css](../../../standalone-plugins/skill-discovery/app.css) | 100, 123, 138, 206, 263, 294, 329, 377, 449, 552, 634, 644, 680, 717, 739, 819, 843, 855, 916, 958, 971, 1090, 1113, 1232, 1254, 1356, 1373, 1398, 1409, 1513, 1592 |
-| [standalone-plugins/state-machines/src/styles/attention.css](../../../standalone-plugins/state-machines/src/styles/attention.css) | 6, 26, 34, 60, 74, 215, 238, 274 |
+| [standalone-plugins/self-improvement/app.css](../../../standalone-plugins/self-improvement/app.css) | 43, 74, 94, 110 |
+| [standalone-plugins/sentry/src/ui/style.css](../../../standalone-plugins/sentry/src/ui/style.css) | 94, 135, 209, 258, 319, 348, 427, 445, 459, 479, 533, 557, 563, 595, 649, 848 |
+| [standalone-plugins/skill-discovery/app.css](../../../standalone-plugins/skill-discovery/app.css) | 100, 123, 138, 206, 263, 294, 329, 377, 449, 552, 634, 644, 680, 717, 739, 819, 843, 855, 916, 958, 971, 1090, 1114, 1233, 1255, 1357, 1374, 1399, 1410, 1514, 1593 |
+| [standalone-plugins/state-machines/src/styles/attention.css](../../../standalone-plugins/state-machines/src/styles/attention.css) | 6, 26, 35, 61, 76, 217, 240, 276 |
 | [standalone-plugins/state-machines/src/styles/base.css](../../../standalone-plugins/state-machines/src/styles/base.css) | 79, 92, 103, 170, 276, 342 |
-| [standalone-plugins/state-machines/src/styles/chrome.css](../../../standalone-plugins/state-machines/src/styles/chrome.css) | 186, 236, 268, 316, 401, 456, 469, 496, 615, 684, 757, 765, 1084 |
+| [standalone-plugins/state-machines/src/styles/chrome.css](../../../standalone-plugins/state-machines/src/styles/chrome.css) | 187, 237, 269, 317, 402, 457, 470, 497, 616, 685, 758, 766, 1087 |
 | [standalone-plugins/state-machines/src/styles/forms.css](../../../standalone-plugins/state-machines/src/styles/forms.css) | 64, 150, 190, 262, 313, 382, 461 |
 | [standalone-plugins/state-machines/src/styles/graph.css](../../../standalone-plugins/state-machines/src/styles/graph.css) | 30, 244, 697, 772, 790 |
-| [standalone-plugins/state-machines/src/styles/inspector.css](../../../standalone-plugins/state-machines/src/styles/inspector.css) | 48, 169, 193, 282, 374, 405, 418, 441, 474, 510, 547, 591, 744, 790, 836, 915, 1006, 1177, 1265, 1309 |
+| [standalone-plugins/state-machines/src/styles/inspector.css](../../../standalone-plugins/state-machines/src/styles/inspector.css) | 48, 169, 193, 282, 374, 405, 418, 441, 474, 510, 547, 591, 744, 790, 836, 915, 1006, 1177, 1266, 1310 |
 | [standalone-plugins/state-machines/src/styles/overview.css](../../../standalone-plugins/state-machines/src/styles/overview.css) | 42, 193, 241, 339, 407, 428, 512, 575, 622, 678 |
-| [standalone-plugins/stats/app.css](../../../standalone-plugins/stats/app.css) | 60, 124, 263, 279, 300, 330, 366, 496, 532, 561, 670, 806, 830, 911, 1019 |
+| [standalone-plugins/stats/app.css](../../../standalone-plugins/stats/app.css) | 59, 123, 262, 278, 299, 329, 365, 495, 531, 560, 669, 805, 829, 910, 1018 |
 | [standalone-plugins/workspace-github/workbench.css](../../../standalone-plugins/workspace-github/workbench.css) | 111 |
 
 ### `inline-radius` — 3 lines in 2 files

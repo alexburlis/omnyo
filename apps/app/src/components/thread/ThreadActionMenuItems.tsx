@@ -1,31 +1,24 @@
+import { compactDesktopMenuLabel } from "@omnyo/desktop-contract";
 import type {
   PluginBoundThreadAction,
   PluginThreadActionsInlineItem,
   PluginThreadActionTarget,
 } from "@omnyo/plugin-sdk";
 import { Fragment } from "react";
-import {
-  ContextMenuItem,
-  ContextMenuLabel,
-  ContextMenuShortcut,
-  ContextMenuSub,
-  ContextMenuSubContent,
-  ContextMenuSubTrigger,
-} from "@omnyo/shared-ui/context-menu";
 import { MENU_HINT_LABEL_CLASS } from "@omnyo/shared-ui/menu-styles";
 import {
   DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuSeparator,
-  DropdownMenuShortcut,
-  DropdownMenuSub,
-  DropdownMenuSubContent,
-  DropdownMenuSubTrigger,
 } from "@omnyo/shared-ui/dropdown-menu";
 import { Icon } from "@omnyo/shared-ui/icon";
 import {
   ActionMenuItem,
+  ActionMenuLabel,
   ActionMenuSeparator,
+  ActionMenuSub,
+  ActionMenuSubContent,
+  ActionMenuSubTrigger,
 } from "@omnyo/shared-ui/action-menu-items";
 import {
   bindThreadAction,
@@ -101,11 +94,13 @@ function ThreadActionChoiceRows({
   const choices = entry.action.choices;
 
   if (choices === undefined) return null;
-  const Item = surface === "context" ? ContextMenuItem : DropdownMenuItem;
 
   return choices.items.map((choice) => (
-    <Item
+    <ActionMenuItem
       key={choice.id}
+      surface={surface}
+      textValue={choice.label}
+      icon={choice.icon}
       aria-current={choice.selected ? "true" : undefined}
       className="flex items-center justify-between gap-3"
       disabled={choice.disabled}
@@ -113,14 +108,13 @@ function ThreadActionChoiceRows({
         void entry.action.run(choice.id);
       }}
     >
-      {choice.icon !== undefined ? (
-        <Icon name={choice.icon} aria-hidden="true" />
-      ) : null}
-      <span className="min-w-0 flex-1 truncate">{choice.label}</span>
+      <span className="min-w-0 flex-1 truncate" title={choice.label}>
+        {choice.label}
+      </span>
       {choice.selected ? (
         <Icon name="Check" className="ml-auto" aria-hidden="true" />
       ) : null}
-    </Item>
+    </ActionMenuItem>
   ));
 }
 
@@ -138,26 +132,30 @@ function ThreadActionChoicesHint({
   return (
     <>
       <ActionMenuSeparator surface={surface} />
-      {surface === "context" ? (
-        <ContextMenuLabel className={MENU_HINT_LABEL_CLASS}>
-          {hint}
-        </ContextMenuLabel>
-      ) : (
-        <div className="max-w-56 px-2 py-1 text-xs text-muted-foreground">
-          {hint}
-        </div>
-      )}
+      <ActionMenuLabel surface={surface} className={MENU_HINT_LABEL_CLASS}>
+        {hint}
+      </ActionMenuLabel>
     </>
   );
 }
 
 function ThreadActionLabel({ action }: { action: PluginBoundThreadAction }) {
-  if (action.detail === undefined) return action.label;
+  if (action.detail === undefined)
+    return (
+      <span className="min-w-0 flex-1 truncate" title={action.label}>
+        {action.label}
+      </span>
+    );
 
   return (
     <span className="flex min-w-0 flex-1 flex-col">
-      <span className="truncate">{action.label}</span>
-      <span className="truncate text-2xs text-muted-foreground">
+      <span className="truncate" title={action.label}>
+        {action.label}
+      </span>{" "}
+      <span
+        className="truncate text-2xs text-muted-foreground"
+        title={action.detail}
+      >
         {action.detail}
       </span>
     </span>
@@ -179,19 +177,21 @@ function ThreadActionMenuRow({
 }) {
   const { action } = entry;
 
-  const MenuShortcut =
-    surface === "context" ? ContextMenuShortcut : DropdownMenuShortcut;
+  const textValue =
+    surface === "context" && action.detail !== undefined
+      ? compactDesktopMenuLabel(
+          `${action.label} ${action.detail}`,
+          action.label,
+        )
+      : action.label;
 
   if (action.choices === undefined) {
     return (
       <ActionMenuItem
         surface={surface}
-        textValue={
-          action.detail === undefined
-            ? action.label
-            : `${action.label} ${action.detail}`
-        }
+        textValue={textValue}
         icon={action.icon}
+        shortcut={shortcut}
         variant={action.variant}
         disabled={action.disabled}
         onSelect={() => {
@@ -199,9 +199,6 @@ function ThreadActionMenuRow({
         }}
       >
         <ThreadActionLabel action={action} />
-        {shortcut === undefined ? null : (
-          <MenuShortcut aria-hidden="true">{shortcut}</MenuShortcut>
-        )}
       </ActionMenuItem>
     );
   }
@@ -216,42 +213,27 @@ function ThreadActionMenuRow({
         }}
       >
         <Icon name={action.icon} aria-hidden="true" />
-        {action.detail === undefined ? (
-          <span className="min-w-0 flex-1 truncate">{action.label}</span>
-        ) : (
-          <ThreadActionLabel action={action} />
-        )}
+        <ThreadActionLabel action={action} />
         <Icon name="ChevronRight" className="ml-auto" aria-hidden="true" />
       </DropdownMenuItem>
     );
   }
 
-  const Sub = surface === "context" ? ContextMenuSub : DropdownMenuSub;
-
-  const SubTrigger =
-    surface === "context" ? ContextMenuSubTrigger : DropdownMenuSubTrigger;
-
-  const SubContent =
-    surface === "context" ? ContextMenuSubContent : DropdownMenuSubContent;
-
   return (
-    <Sub>
-      <SubTrigger
+    <ActionMenuSub surface={surface}>
+      <ActionMenuSubTrigger
+        surface={surface}
+        icon={action.icon}
         disabled={action.disabled}
-        textValue={
-          action.detail === undefined
-            ? action.label
-            : `${action.label} ${action.detail}`
-        }
+        textValue={textValue}
       >
-        <Icon name={action.icon} aria-hidden="true" />
         <ThreadActionLabel action={action} />
-      </SubTrigger>
-      <SubContent size="default" scrollable>
+      </ActionMenuSubTrigger>
+      <ActionMenuSubContent surface={surface} size="default" scrollable>
         <ThreadActionChoiceRows entry={entry} surface={surface} />
         <ThreadActionChoicesHint entry={entry} surface={surface} />
-      </SubContent>
-    </Sub>
+      </ActionMenuSubContent>
+    </ActionMenuSub>
   );
 }
 

@@ -1661,7 +1661,7 @@ export function MachineUpdateRow({
         ) : null}
       </div>
       <CollapsibleContent id={detailId} data-updates-machine-detail>
-        <div className="border-t border-border-seam bg-muted/25 py-2 pr-4 pl-[3.25rem]">
+        <div className="border-t border-border-seam bg-muted/25 py-2 pr-4 pl-13">
           {items.map((item) => (
             <ProviderDetailRow
               key={item.provider}

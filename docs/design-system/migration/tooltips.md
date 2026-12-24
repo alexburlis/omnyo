@@ -385,7 +385,7 @@ The custom title preview uses shared glass. Remove its placement rules only when
 
 | File | Lines |
 | --- | --- |
-| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 2299, 2312, 2325 |
+| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 2304, 2317, 2330 |
 
 ### `hover-card-css` — 1 lines in 1 files
 
@@ -401,7 +401,7 @@ A glyph, dot, meter or section (not a control) with both `aria-label` and `title
 
 | File | Lines |
 | --- | --- |
-| [plugins/account-usage/components/usage-footer.tsx](../../../plugins/account-usage/components/usage-footer.tsx) | 1099 |
+| [plugins/account-usage/components/usage-footer.tsx](../../../plugins/account-usage/components/usage-footer.tsx) | 1097 |
 | [plugins/automations/bots-sidebar.tsx](../../../plugins/automations/bots-sidebar.tsx) | 347 |
 | [plugins/automations/detail-view.tsx](../../../plugins/automations/detail-view.tsx) | 806 |
 | [plugins/browser-automation/app.tsx](../../../plugins/browser-automation/app.tsx) | 315 |
@@ -410,9 +410,9 @@ A glyph, dot, meter or section (not a control) with both `aria-label` and `title
 | [plugins/workflows/src/app.tsx](../../../plugins/workflows/src/app.tsx) | 1037 |
 | [standalone-plugins/branch-tree/app.tsx](../../../standalone-plugins/branch-tree/app.tsx) | 381 |
 | [standalone-plugins/canvas/components/node.tsx](../../../standalone-plugins/canvas/components/node.tsx) | 349, 370 |
-| [standalone-plugins/chat-groups/app.tsx](../../../standalone-plugins/chat-groups/app.tsx) | 473, 551 |
+| [standalone-plugins/chat-groups/app.tsx](../../../standalone-plugins/chat-groups/app.tsx) | 474, 551 |
 | [standalone-plugins/chat-topics/app.tsx](../../../standalone-plugins/chat-topics/app.tsx) | 553, 603, 614 |
-| [standalone-plugins/chat-topics/components/feed.tsx](../../../standalone-plugins/chat-topics/components/feed.tsx) | 805, 1572 |
+| [standalone-plugins/chat-topics/components/feed.tsx](../../../standalone-plugins/chat-topics/components/feed.tsx) | 813, 1586 |
 | [standalone-plugins/chat-topics/components/project-items.tsx](../../../standalone-plugins/chat-topics/components/project-items.tsx) | 434 |
 | [standalone-plugins/chat-topics/components/row-rail.tsx](../../../standalone-plugins/chat-topics/components/row-rail.tsx) | 69 |
 | [standalone-plugins/chat-topics/components/state-dot.tsx](../../../standalone-plugins/chat-topics/components/state-dot.tsx) | 73 |
@@ -446,7 +446,7 @@ A second provider under the app's. Delete it; tests wrap their own (tests are no
 | File | Lines |
 | --- | --- |
 | [apps/app/src/components/layout/WindowTopRowControls.tsx](../../../apps/app/src/components/layout/WindowTopRowControls.tsx) | 128 |
-| [standalone-plugins/chat-topics/components/hint.tsx](../../../standalone-plugins/chat-topics/components/hint.tsx) | 42 |
+| [standalone-plugins/chat-topics/components/hint.tsx](../../../standalone-plugins/chat-topics/components/hint.tsx) | 43 |
 
 ### `tooltip-content-restyled` — 2 lines in 2 files
 

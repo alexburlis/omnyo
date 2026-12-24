@@ -217,7 +217,7 @@ A horizontal line drawn as an empty element between two groups (variant A). Dele
 | File | Lines |
 | --- | --- |
 | [plugins/environment-git-worktree/app.tsx](../../../plugins/environment-git-worktree/app.tsx) | 455 |
-| [plugins/environment-project-checkout/app.tsx](../../../plugins/environment-project-checkout/app.tsx) | 611 |
+| [plugins/environment-project-checkout/app.tsx](../../../plugins/environment-project-checkout/app.tsx) | 612 |
 | [plugins/workflows/src/app.tsx](../../../plugins/workflows/src/app.tsx) | 1377, 1398 |
 | [standalone-plugins/workspace-github/app.tsx](../../../standalone-plugins/workspace-github/app.tsx) | 1046 |
 
@@ -231,7 +231,7 @@ A short vertical tick between toolbar or header groups (variant B). Waits on Ope
 | [apps/app/src/components/pickers/ModelFavoritesBar.tsx](../../../apps/app/src/components/pickers/ModelFavoritesBar.tsx) | 636 |
 | [apps/app/src/components/plugin/PluginSidebarFooterCards.tsx](../../../apps/app/src/components/plugin/PluginSidebarFooterCards.tsx) | 119 |
 | [apps/app/src/components/thread/decision-view/DecisionView.tsx](../../../apps/app/src/components/thread/decision-view/DecisionView.tsx) | 518, 534, 554 |
-| [apps/app/src/components/thread/timeline/TimelineSelectionMenu.tsx](../../../apps/app/src/components/thread/timeline/TimelineSelectionMenu.tsx) | 266 |
+| [apps/app/src/components/thread/timeline/TimelineSelectionMenu.tsx](../../../apps/app/src/components/thread/timeline/TimelineSelectionMenu.tsx) | 267 |
 | [plugins/team-chat/app/ChannelTimeline.tsx](../../../plugins/team-chat/app/ChannelTimeline.tsx) | 855 |
 | [plugins/team-chat/app/MessageComposer.tsx](../../../plugins/team-chat/app/MessageComposer.tsx) | 1076, 1116 |
 | [standalone-plugins/canvas/components/panel.tsx](../../../standalone-plugins/canvas/components/panel.tsx) | 851, 893, 911 |
@@ -254,7 +254,7 @@ A tick or a label's rule drawn in plugin CSS (variants B and C). Waits with them
 
 | File | Lines |
 | --- | --- |
-| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 1605 |
+| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 1607 |
 | [standalone-plugins/state-machines/src/styles/graph.css](../../../standalone-plugins/state-machines/src/styles/graph.css) | 751 |
 
 ### Listed by hand

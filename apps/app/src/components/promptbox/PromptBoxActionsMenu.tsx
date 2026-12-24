@@ -208,7 +208,6 @@ export function PromptBoxActionsMenu({
         aria-label="Prompt actions"
         align="start"
         side="bottom"
-        sideOffset={4}
         className={hasChatRows ? "w-64" : approvals === null ? "w-36" : "w-44"}
         mobileTitle="Prompt actions"
         onCloseAutoFocus={(event) => {

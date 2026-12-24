@@ -43,7 +43,7 @@ export function PluginBannerBar({
       <div className="mx-auto flex w-full min-w-0 max-w-5xl items-start gap-2 px-4 py-1.5 @md:px-5">
         <Icon
           name={icon}
-          className={cn("mt-[3px] size-3.5 shrink-0", TONE_ICON[tone])}
+          className={cn("mt-0.75 size-3.5 shrink-0", TONE_ICON[tone])}
           aria-hidden
         />
         <div className="min-w-0 flex-1">

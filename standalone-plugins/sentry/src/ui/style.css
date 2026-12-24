@@ -37,7 +37,7 @@
   line-height: 1.2;
   letter-spacing: -0.025em;
   font-weight: 650;
-  margin-block: 3px 5px;
+  margin-block: calc(var(--spacing) * 0.75) calc(var(--spacing) * 1.25);
   text-wrap: balance;
 }
 :where(.sentry-panel) h2 {
@@ -76,19 +76,19 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: calc(var(--spacing) * 3);
   flex-wrap: wrap;
 }
 :where(.sentry-panel) .sentry-actions {
   display: flex;
-  gap: 8px;
+  gap: calc(var(--spacing) * 2);
   align-items: center;
   flex-wrap: wrap;
 }
-:where(.sentry-panel) button:where(:not(.sentry-model *)) {
+:where(.sentry-panel) button:where(:not(.sentry-model *, [role="switch"])) {
   font: inherit;
   font-weight: 500;
-  padding: 7px 11px;
+  padding: calc(var(--spacing) * 1.75) calc(var(--spacing) * 2.75);
   min-height: 34px;
   border: 1px solid var(--sentry-line);
   border-radius: 7px;
@@ -98,10 +98,10 @@
   transition: background var(--motion-duration-fast, 150ms)
     var(--motion-ease-standard, cubic-bezier(0.25, 0.1, 0.25, 1));
 }
-:where(.sentry-panel) button:where(:not(.sentry-model *)):hover {
+:where(.sentry-panel) button:where(:not(.sentry-model *, [role="switch"])):hover {
   background: var(--sentry-hover);
 }
-:where(.sentry-panel) button:where(:not(.sentry-model *)):disabled {
+:where(.sentry-panel) button:where(:not(.sentry-model *, [role="switch"])):disabled {
   opacity: 0.45;
   cursor: default;
 }
@@ -127,7 +127,7 @@
   width: 100%;
   min-width: 0;
   font: inherit;
-  padding: 8px 10px;
+  padding: calc(var(--spacing) * 2) calc(var(--spacing) * 2.5);
   min-height: 36px;
   color: inherit;
   background: var(--canvas);
@@ -136,14 +136,14 @@
 }
 :where(.sentry-panel) label {
   display: grid;
-  gap: 6px;
+  gap: calc(var(--spacing) * 1.5);
   min-width: 0;
   font-size: var(--text-xs, 0.75rem);
 }
 :where(.sentry-panel) .sentry-health {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: calc(var(--spacing) * 1.5);
   color: var(--sentry-muted);
   font-size: var(--text-xs, 0.75rem);
   white-space: nowrap;
@@ -168,7 +168,7 @@
 :where(.sentry-panel) .sentry-sync-line {
   display: inline-flex;
   align-items: center;
-  gap: 12px;
+  gap: calc(var(--spacing) * 3);
   min-width: 0;
   flex-wrap: wrap;
 }
@@ -188,13 +188,13 @@
 :where(.sentry-panel) .sentry-tabs {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
-  margin-block-end: 22px;
+  gap: calc(var(--spacing) * 1.5);
+  margin-block-end: calc(var(--spacing) * 5.5);
 }
 :where(.sentry-panel) .sentry-tabs button {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: calc(var(--spacing) * 2);
   border-color: transparent;
   background: transparent;
   color: var(--sentry-muted);
@@ -205,7 +205,7 @@
   border-color: var(--sentry-line);
 }
 :where(.sentry-panel) :is(.sentry-tabs button > span, .sentry-count) {
-  padding: 0 5px;
+  padding: 0 calc(var(--spacing) * 1.25);
   border-radius: 4px;
   background: color-mix(in oklab, var(--ink) 7%, transparent);
   font-size: var(--text-xs, 0.75rem);
@@ -217,27 +217,27 @@
 :where(.sentry-panel) .sentry-workspace:has(.sentry-project-nav) {
   display: grid;
   grid-template-columns: minmax(155px, 190px) minmax(0, 1fr);
-  gap: 28px;
+  gap: calc(var(--spacing) * 7);
 }
 :where(.sentry-panel) .sentry-project-nav {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: calc(var(--spacing) * 1.25);
   align-self: start;
 }
 :where(.sentry-panel) .sentry-project-nav > .sentry-eyebrow {
-  margin-block: 3px 9px;
-  padding-inline: 9px;
+  margin-block: calc(var(--spacing) * 0.75) calc(var(--spacing) * 2.25);
+  padding-inline: calc(var(--spacing) * 2.25);
 }
 :where(.sentry-panel) .sentry-project-nav button {
   display: flex;
   align-items: center;
-  gap: 9px;
+  gap: calc(var(--spacing) * 2.25);
   text-align: start;
   border-color: transparent;
   background: transparent;
   width: 100%;
-  padding-inline: 8px;
+  padding-inline: calc(var(--spacing) * 2);
 }
 :where(.sentry-panel) .sentry-project-nav button:hover {
   background: var(--sentry-soft);
@@ -268,8 +268,8 @@
 :where(.sentry-panel) .sentry-nav-label {
   display: flex;
   justify-content: space-between;
-  margin-block: 20px 5px;
-  padding-inline: 9px;
+  margin-block: calc(var(--spacing) * 5) calc(var(--spacing) * 1.25);
+  padding-inline: calc(var(--spacing) * 2.25);
   color: var(--sentry-muted);
   font-size: var(--text-xs, 0.75rem);
 }
@@ -280,12 +280,12 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  margin-block-end: 18px;
+  gap: calc(var(--spacing) * 3);
+  margin-block-end: calc(var(--spacing) * 4.5);
 }
 :where(.sentry-panel) .sentry-scope-heading p {
   font-size: var(--text-xs, 0.75rem);
-  margin-block-start: 3px;
+  margin-block-start: calc(var(--spacing) * 0.75);
 }
 :where(.sentry-panel) .sentry-scope-hint {
   font-size: var(--text-xs, 0.75rem);
@@ -296,9 +296,9 @@
 :where(.sentry-panel) .sentry-filterbar {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: calc(var(--spacing) * 2);
   align-items: center;
-  margin-block-end: 16px;
+  margin-block-end: calc(var(--spacing) * 4);
 }
 :where(.sentry-panel) .sentry-filterbar > label {
   flex: 0 1 150px;
@@ -326,8 +326,8 @@
   display: grid;
   grid-template-columns: 24px minmax(0, 1fr) auto;
   align-items: start;
-  gap: 12px;
-  padding: 16px;
+  gap: calc(var(--spacing) * 3);
+  padding: calc(var(--spacing) * 4);
   background: var(--sentry-soft);
 }
 :where(.sentry-panel) .sentry-issue + .sentry-issue {
@@ -346,7 +346,7 @@
   color: var(--sentry-error);
   background: color-mix(in oklch, var(--sentry-error) 8%, var(--canvas));
   border-radius: 6px;
-  margin-block-start: 1px;
+  margin-block-start: calc(var(--spacing) * 0.25);
 }
 :where(.sentry-panel) .sentry-severity-fatal {
   background: color-mix(in oklch, var(--sentry-error) 20%, var(--canvas));
@@ -366,7 +366,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px 10px;
+  gap: calc(var(--spacing) * 1.5) calc(var(--spacing) * 2.5);
   min-height: 23px;
   line-height: 1.45;
 }
@@ -378,9 +378,9 @@
 :where(.sentry-panel) .sentry-disclosure {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--spacing);
   margin-inline-start: auto;
-  padding: 2px 8px;
+  padding: calc(var(--spacing) * 0.5) calc(var(--spacing) * 2);
   border-radius: 999px;
   color: var(--sentry-muted);
   font-size: var(--text-xs, 0.75rem);
@@ -400,29 +400,29 @@
 :where(.sentry-panel) .sentry-issue-meta {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px 7px;
+  gap: var(--spacing) calc(var(--spacing) * 1.75);
   font-size: var(--text-xs, 0.75rem);
   color: var(--sentry-muted);
-  margin-block-start: 5px;
+  margin-block-start: calc(var(--spacing) * 1.25);
   line-height: 1.55;
 }
 :where(.sentry-panel) .sentry-issue-details {
-  padding-block-start: 16px;
+  padding-block-start: calc(var(--spacing) * 4);
 }
 :where(.sentry-panel) .sentry-issue-details dl {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 14px;
-  margin-block: 0 15px;
+  gap: calc(var(--spacing) * 3.5);
+  margin-block: 0 calc(var(--spacing) * 3.75);
 }
 :where(.sentry-panel) dd {
-  margin: 3px 0 0;
+  margin: calc(var(--spacing) * 0.75) 0 0;
   overflow-wrap: anywhere;
 }
 :where(.sentry-panel) .sentry-state {
   display: inline-flex;
   align-items: center;
-  padding: 2px 6px;
+  padding: calc(var(--spacing) * 0.5) calc(var(--spacing) * 1.5);
   border: 1px solid var(--sentry-line);
   border-radius: 5px;
   color: var(--sentry-muted);
@@ -438,9 +438,9 @@
 :where(.sentry-panel) .sentry-empty {
   display: grid;
   justify-items: center;
-  gap: 12px;
+  gap: calc(var(--spacing) * 3);
   text-align: center;
-  padding: 48px 20px;
+  padding: calc(var(--spacing) * 12) calc(var(--spacing) * 5);
   border: 1px dashed var(--sentry-line);
   border-radius: 10px;
 }
@@ -453,8 +453,8 @@
   font-size: var(--text-2xl, 1.5rem);
 }
 :where(.sentry-panel) .sentry-manual {
-  margin-block-start: 20px;
-  padding: 15px 16px;
+  margin-block-start: calc(var(--spacing) * 5);
+  padding: calc(var(--spacing) * 3.75) calc(var(--spacing) * 4);
   border: 1px solid var(--sentry-line);
   border-radius: 8px;
 }
@@ -465,8 +465,8 @@
   display: flex;
   flex-wrap: wrap;
   align-items: end;
-  gap: 12px;
-  margin-block-start: 16px;
+  gap: calc(var(--spacing) * 3);
+  margin-block-start: calc(var(--spacing) * 4);
 }
 :where(.sentry-panel) .sentry-inline > label {
   flex: 1 1 180px;
@@ -477,25 +477,25 @@
 :where(.sentry-panel) .sentry-project {
   border: 1px solid var(--sentry-line);
   border-radius: 10px;
-  margin-block-end: 20px;
+  margin-block-end: calc(var(--spacing) * 5);
   overflow: hidden;
 }
 :where(.sentry-panel) .sentry-project > .sentry-heading {
-  padding: 18px 18px 12px;
+  padding: calc(var(--spacing) * 4.5) calc(var(--spacing) * 4.5) calc(var(--spacing) * 3);
 }
 :where(.sentry-panel) .sentry-project-controls {
-  padding: 0 18px 15px;
+  padding: 0 calc(var(--spacing) * 4.5) calc(var(--spacing) * 3.75);
 }
 :where(.sentry-panel) .sentry-route-list {
   display: grid;
 }
 :where(.sentry-panel) .sentry-route {
-  padding: 16px 18px;
+  padding: calc(var(--spacing) * 4) calc(var(--spacing) * 4.5);
   border-block-start: 1px solid var(--sentry-line);
 }
 :where(.sentry-panel) .sentry-route p {
   color: var(--sentry-muted);
-  margin-block-start: 5px;
+  margin-block-start: calc(var(--spacing) * 1.25);
   font-size: var(--text-xs, 0.75rem);
 }
 :where(.sentry-panel) .sentry-path {
@@ -505,47 +505,16 @@
 }
 :where(.sentry-panel) .sentry-policy {
   display: grid;
-  gap: 14px;
-  padding: 18px;
+  gap: calc(var(--spacing) * 3.5);
+  padding: calc(var(--spacing) * 4.5);
   border-block-start: 1px solid var(--sentry-line);
   background: var(--sentry-soft);
-}
-:where(.sentry-panel) .sentry-switch {
-  width: 40px;
-  min-height: 24px;
-  padding: 3px;
-  border-radius: 100px;
-  flex-shrink: 0;
-  transition: background var(--motion-duration-base, 250ms)
-    var(--motion-ease-standard, cubic-bezier(0.25, 0.1, 0.25, 1));
-}
-:where(.sentry-panel) .sentry-switch > span {
-  display: block;
-  width: 16px;
-  height: 16px;
-  border-radius: 50%;
-  background: var(--sentry-muted);
-  transition:
-    transform var(--motion-duration-base, 250ms)
-      var(--motion-ease-in-out, cubic-bezier(0.42, 0, 0.58, 1)),
-    background var(--motion-duration-base, 250ms)
-      var(--motion-ease-standard, cubic-bezier(0.25, 0.1, 0.25, 1));
-}
-:where(.sentry-panel) .sentry-switch[aria-checked="true"] {
-  background: var(--sentry-accent);
-}
-:where(.sentry-panel) .sentry-switch[aria-checked="true"] > span {
-  transform: translateX(14px);
-  background: var(--canvas);
-}
-:where(.sentry-panel):dir(rtl) .sentry-switch[aria-checked="true"] > span {
-  transform: translateX(-14px);
 }
 :where(.sentry-panel) .sentry-limit {
   display: flex;
   flex-wrap: wrap;
   align-items: end;
-  gap: 10px;
+  gap: calc(var(--spacing) * 2.5);
 }
 :where(.sentry-panel) .sentry-limit input {
   max-width: 120px;
@@ -556,43 +525,43 @@
 }
 :where(.sentry-panel) :is(.sentry-run-list, .sentry-batch-actions) {
   display: grid;
-  gap: 12px;
+  gap: calc(var(--spacing) * 3);
 }
 :where(.sentry-panel) :is(.sentry-run, .sentry-batch-report) {
   border: 1px solid var(--sentry-line);
-  padding: 18px;
+  padding: calc(var(--spacing) * 4.5);
   border-radius: 10px;
-  margin-block-end: 12px;
+  margin-block-end: calc(var(--spacing) * 3);
 }
 :where(.sentry-panel) :is(.sentry-route .sentry-actions, .sentry-dialog details label),
 :where(.sentry-panel) :is(.sentry-run, .sentry-batch-report) > :is(p, details, .sentry-actions) {
-  margin-block-start: 12px;
+  margin-block-start: calc(var(--spacing) * 3);
 }
 :where(.sentry-panel) .sentry-run details p {
-  margin-block-start: 10px;
+  margin-block-start: calc(var(--spacing) * 2.5);
   max-width: 75ch;
 }
 :where(.sentry-panel) .sentry-batch-actions {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: calc(var(--spacing) * 2);
 }
 :where(.sentry-panel) .sentry-project-action {
   text-align: end;
 }
 :where(.sentry-panel) .sentry-effort {
   font-size: var(--text-xs, 0.75rem);
-  margin-inline-start: 8px;
-  padding: 1px 5px;
+  margin-inline-start: calc(var(--spacing) * 2);
+  padding: calc(var(--spacing) * 0.25) calc(var(--spacing) * 1.25);
   border-radius: 4px;
   background: color-mix(in oklab, var(--sentry-accent) 12%, transparent);
 }
 :where(.sentry-panel) :is(.sentry-notice, .sentry-error) {
-  padding: 12px 14px;
+  padding: calc(var(--spacing) * 3) calc(var(--spacing) * 3.5);
   border: 1px solid var(--sentry-line);
   border-radius: 7px;
-  margin-block: 12px;
+  margin-block: calc(var(--spacing) * 3);
   background: var(--sentry-soft);
 }
 :where(.sentry-panel) .sentry-error {
@@ -604,7 +573,7 @@
   width: 1px;
   height: 1px;
   padding: 0;
-  margin: -1px;
+  margin: calc(var(--spacing) * -0.25);
   overflow: hidden;
   clip: rect(0, 0, 0, 0);
   white-space: nowrap;
@@ -621,7 +590,7 @@
   );
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 24px;
+  padding: calc(var(--spacing) * 6);
   border: 1px solid var(--sentry-line);
   border-radius: 12px;
   background: var(--canvas);
@@ -634,7 +603,7 @@
 }
 :where(.sentry-panel) .sentry-form fieldset {
   display: grid;
-  gap: 16px;
+  gap: calc(var(--spacing) * 4);
   min-width: 0;
   border: 0;
   margin: 0;
@@ -643,14 +612,14 @@
 :where(.sentry-panel) .sentry-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 14px;
+  gap: calc(var(--spacing) * 3.5);
 }
 :where(.sentry-panel) .sentry-dialog > p {
   color: var(--sentry-muted);
-  margin-block-start: 8px;
+  margin-block-start: calc(var(--spacing) * 2);
 }
 :where(.sentry-panel) .sentry-dialog form {
-  margin-block-start: 24px;
+  margin-block-start: calc(var(--spacing) * 6);
 }
 :where(.sentry-panel) .sentry-dialog h2 {
   font-size: var(--text-lg, 1.125rem);
@@ -658,7 +627,7 @@
 :where(.sentry-panel) .sentry-discovery-row {
   display: flex;
   align-items: end;
-  gap: 8px;
+  gap: calc(var(--spacing) * 2);
 }
 :where(.sentry-panel) .sentry-discovery-row label {
   flex: 1;
@@ -668,7 +637,7 @@
 }
 :where(.sentry-panel) .sentry-dialog-actions {
   justify-content: flex-end;
-  padding-block-start: 8px;
+  padding-block-start: calc(var(--spacing) * 2);
 }
 :where(.sentry-panel) .sentry-setup-feedback {
   min-height: 20px;
@@ -676,21 +645,21 @@
 }
 :where(.sentry-panel) .sentry-setup-note {
   border: 1px solid var(--sentry-line);
-  padding: 10px 12px;
+  padding: calc(var(--spacing) * 2.5) calc(var(--spacing) * 3);
   border-radius: 7px;
   color: var(--sentry-muted);
   background: var(--sentry-soft);
 }
 :where(.sentry-panel) .sentry-dialog details {
   border-block-start: 1px solid var(--sentry-line);
-  padding-block-start: 14px;
+  padding-block-start: calc(var(--spacing) * 3.5);
 }
 :where(.sentry-panel) .sentry-setup-step {
   display: flex;
-  gap: 10px;
+  gap: calc(var(--spacing) * 2.5);
   align-items: center;
   font-weight: 600;
-  padding-block: 3px;
+  padding-block: calc(var(--spacing) * 0.75);
 }
 :where(.sentry-panel) .sentry-setup-step > span {
   color: var(--sentry-muted);
@@ -704,7 +673,7 @@
 }
 @media (max-width: 760px) {
   :where(.sentry-panel) {
-    padding: 20px 16px;
+    padding: calc(var(--spacing) * 5) calc(var(--spacing) * 4);
   }
   :where(.sentry-panel) .sentry-workspace:has(.sentry-project-nav) {
     display: block;
@@ -722,19 +691,19 @@
     align-items: start;
   }
   :where(.sentry-panel) .sentry-topbar > .sentry-actions {
-    gap: 6px;
+    gap: calc(var(--spacing) * 1.5);
   }
   :where(.sentry-panel) .sentry-tabs {
-    margin-block-end: 18px;
-    gap: 3px;
+    margin-block-end: calc(var(--spacing) * 4.5);
+    gap: calc(var(--spacing) * 0.75);
   }
   :where(.sentry-panel) .sentry-tabs button {
-    padding-inline: 9px;
+    padding-inline: calc(var(--spacing) * 2.25);
   }
   :where(.sentry-panel) .sentry-issue {
     grid-template-columns: 23px minmax(0, 1fr);
-    gap: 10px;
-    padding: 14px;
+    gap: calc(var(--spacing) * 2.5);
+    padding: calc(var(--spacing) * 3.5);
   }
   :where(.sentry-panel) .sentry-issue > button,
   :where(.sentry-panel) .sentry-issue > .sentry-issue-actions {
@@ -751,7 +720,7 @@
     font-size: 1rem;
   }
   :where(.sentry-panel) .sentry-dialog {
-    padding: 20px;
+    padding: calc(var(--spacing) * 5);
   }
   :where(.sentry-panel) .sentry-limit p {
     margin-inline-start: 0;
@@ -760,7 +729,7 @@
 }
 @media (max-width: 420px) {
   :where(.sentry-panel) .sentry-topbar {
-    gap: 16px;
+    gap: calc(var(--spacing) * 4);
   }
   :where(.sentry-panel) .sentry-topbar > .sentry-actions {
     width: 100%;
@@ -787,8 +756,8 @@
   flex-wrap: wrap;
   align-items: start;
   justify-content: space-between;
-  gap: 12px;
-  margin-block-start: 12px;
+  gap: calc(var(--spacing) * 3);
+  margin-block-start: calc(var(--spacing) * 3);
 }
 :where(.sentry-panel) .sentry-route-controls .sentry-actions {
   margin-block-start: 0;
@@ -796,11 +765,11 @@
 :where(.sentry-panel) .sentry-route-details {
   min-width: 0;
   flex: 1 1 150px;
-  padding-block-start: 7px;
+  padding-block-start: calc(var(--spacing) * 1.75);
 }
 :where(.sentry-panel) .sentry-mobile-project.sentry-project-select {
   display: none;
-  margin-block-end: 16px;
+  margin-block-end: calc(var(--spacing) * 4);
 }
 @media (max-width: 760px) {
   :where(.sentry-panel) .sentry-mobile-project.sentry-project-select {
@@ -809,19 +778,19 @@
 }
 :where(.sentry-panel) .sentry-issue-mappings {
   display: grid;
-  gap: 12px;
-  padding-block: 14px;
+  gap: calc(var(--spacing) * 3);
+  padding-block: calc(var(--spacing) * 3.5);
   border-block-start: 1px solid var(--sentry-line);
 }
 :where(.sentry-panel) .sentry-issue-mappings p {
-  margin-block-start: 4px;
+  margin-block-start: var(--spacing);
   font-size: var(--text-xs, 0.75rem);
 }
 :where(.sentry-panel.sentry-settings) {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: calc(var(--spacing) * 3);
   flex: none;
   flex-wrap: wrap;
   overflow: visible;
@@ -830,7 +799,7 @@
 :where(.sentry-panel) .sentry-settings-status {
   display: flex;
   align-items: baseline;
-  gap: 10px;
+  gap: calc(var(--spacing) * 2.5);
   flex-wrap: wrap;
   min-width: 0;
 }
@@ -844,15 +813,15 @@
 :where(.sentry-panel) .sentry-models {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px 20px;
+  gap: calc(var(--spacing) * 2) calc(var(--spacing) * 5);
   align-items: center;
-  margin-block-end: 16px;
+  margin-block-end: calc(var(--spacing) * 4);
 }
 :where(.sentry-panel) .sentry-model {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: calc(var(--spacing) * 2);
   min-width: 0;
   max-width: 100%;
 }
@@ -863,7 +832,7 @@
 :where(.sentry-panel) .sentry-issue-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: calc(var(--spacing) * 1.5);
   align-items: center;
   align-self: start;
 }
@@ -873,27 +842,27 @@
 }
 :where(.sentry-panel) .sentry-autosolve-card,
 :where(.sentry-panel) .sentry-webhook-card {
-  margin-block-start: 14px;
-  padding: 14px 16px;
+  margin-block-start: calc(var(--spacing) * 3.5);
+  padding: calc(var(--spacing) * 3.5) calc(var(--spacing) * 4);
   border: 1px solid var(--sentry-line);
   border-radius: 10px;
   background: var(--sentry-soft);
   display: grid;
-  gap: 10px;
+  gap: calc(var(--spacing) * 2.5);
 }
 :where(.sentry-panel) .sentry-autosolve-list,
 :where(.sentry-panel) .sentry-fresh-chats {
   display: grid;
-  gap: 10px;
+  gap: calc(var(--spacing) * 2.5);
 }
 :where(.sentry-panel) .sentry-autosolve-item {
-  padding-top: 10px;
+  padding-top: calc(var(--spacing) * 2.5);
   border-top: 1px solid var(--sentry-line);
   display: grid;
-  gap: 6px;
+  gap: calc(var(--spacing) * 1.5);
 }
 :where(.sentry-panel) .sentry-legacy-policy {
-  margin-block-start: 14px;
+  margin-block-start: calc(var(--spacing) * 3.5);
 }
 :where(.sentry-panel) .sentry-legacy-policy > summary,
 :where(.sentry-panel) .sentry-webhook-card > summary {

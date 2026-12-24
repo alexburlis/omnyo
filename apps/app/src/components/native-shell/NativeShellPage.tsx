@@ -132,7 +132,7 @@ export function NativeShellRow({
       href={href}
       className="flex min-h-11 items-start gap-0 pl-2 text-foreground no-underline outline-none focus-visible:bg-accent"
     >
-      <span className="flex h-[22px] w-3 shrink-0 items-center justify-center self-start mt-[11px] mr-1">
+      <span className="flex h-[22px] w-3 shrink-0 items-center justify-center self-start mt-2.75 mr-1">
         {unread ? (
           <span
             aria-label="Unread"
@@ -141,12 +141,12 @@ export function NativeShellRow({
           />
         ) : null}
       </span>
-      <span className="mt-[11px] mr-2.5 flex size-[22px] shrink-0 items-center justify-center">
+      <span className="mt-2.75 mr-2.5 flex size-[22px] shrink-0 items-center justify-center">
         {leading}
       </span>
       <span
         className={cn(
-          "flex min-w-0 flex-1 flex-col py-[11px] pr-4",
+          "flex min-w-0 flex-1 flex-col py-2.75 pr-4",
           !isFirst && "border-t-(length:--hairline) border-border-hairline",
         )}
       >

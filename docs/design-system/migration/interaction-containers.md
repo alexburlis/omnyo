@@ -96,7 +96,7 @@ Button or List row catalog example.
   ],
   "sites": [
     {"file": "apps/app/src/components/pickers/ModelPickerCliInstall.tsx", "symbol": "Install cell", "lines": [73], "note": "Keep the dedicated install cell.", "leave": true},
-    {"file": "apps/app/src/components/sidebar/RailToolsLauncher.tsx", "symbol": "Launcher state", "lines": [507], "note": "Keep the dedicated launcher state.", "leave": true},
+    {"file": "apps/app/src/components/sidebar/RailToolsLauncher.tsx", "symbol": "Launcher state", "lines": [508], "note": "Keep the dedicated launcher state.", "leave": true},
     {"file": "apps/app/src/components/plugin/management/PluginCatalogCard.tsx", "symbol": "Prefetch detail", "lines": [147], "note": "Keep the dedicated prefetch detail.", "leave": true},
     {"file": "apps/app/src/components/promptbox/ComposerPanels.tsx", "symbol": "Panel keyboard shortcuts", "lines": [186], "note": "Keep the dedicated panel keyboard shortcuts.", "leave": true},
     {"file": "apps/app/src/components/promptbox/ComposerToolbar.tsx", "symbol": "Toolbar context menu", "lines": [111], "note": "Keep the dedicated toolbar context menu.", "leave": true},
@@ -139,7 +139,7 @@ Keep the larger path for edge selection and the labelled, arrow-key accessible c
 | File | Lines |
 | --- | --- |
 | [standalone-plugins/inline-ui/chart.tsx](../../../standalone-plugins/inline-ui/chart.tsx) | 265 |
-| [standalone-plugins/state-machines/src/ui/graph/Canvas.tsx](../../../standalone-plugins/state-machines/src/ui/graph/Canvas.tsx) | 1219 |
+| [standalone-plugins/state-machines/src/ui/graph/Canvas.tsx](../../../standalone-plugins/state-machines/src/ui/graph/Canvas.tsx) | 1220 |
 
 ### `managed-focus` — 4 lines in 3 files
 
@@ -171,12 +171,12 @@ Escape cancels a child draft, closes a disclosure or exits a nested surface. Pre
 | [apps/app/src/components/promptbox/RoomSkillPicker.tsx](../../../apps/app/src/components/promptbox/RoomSkillPicker.tsx) | 117 |
 | [apps/app/src/components/settings/BotAccessSettingsPage.tsx](../../../apps/app/src/components/settings/BotAccessSettingsPage.tsx) | 190 |
 | [apps/app/src/components/settings/SidebarFooterSettings.tsx](../../../apps/app/src/components/settings/SidebarFooterSettings.tsx) | 59 |
-| [apps/app/src/components/sidebar/AppNavRail.tsx](../../../apps/app/src/components/sidebar/AppNavRail.tsx) | 1018 |
+| [apps/app/src/components/sidebar/AppNavRail.tsx](../../../apps/app/src/components/sidebar/AppNavRail.tsx) | 1019 |
 | [apps/app/src/components/sidebar/LazySidebarFooterCustomize.tsx](../../../apps/app/src/components/sidebar/LazySidebarFooterCustomize.tsx) | 18 |
-| [apps/app/src/components/sidebar/RailToolsLauncher.tsx](../../../apps/app/src/components/sidebar/RailToolsLauncher.tsx) | 582 |
+| [apps/app/src/components/sidebar/RailToolsLauncher.tsx](../../../apps/app/src/components/sidebar/RailToolsLauncher.tsx) | 583 |
 | [apps/app/src/components/sidebar/SidebarFooterCustomize.tsx](../../../apps/app/src/components/sidebar/SidebarFooterCustomize.tsx) | 20 |
 | [apps/app/src/components/thread/decision-view/DecisionView.tsx](../../../apps/app/src/components/thread/decision-view/DecisionView.tsx) | 337 |
-| [apps/app/src/components/thread/toc/ThreadTableOfContents.tsx](../../../apps/app/src/components/thread/toc/ThreadTableOfContents.tsx) | 1327 |
+| [apps/app/src/components/thread/toc/ThreadTableOfContents.tsx](../../../apps/app/src/components/thread/toc/ThreadTableOfContents.tsx) | 1329 |
 | [plugins/automations/bot-editor.tsx](../../../plugins/automations/bot-editor.tsx) | 476 |
 | [plugins/automations/bot-profiles.tsx](../../../plugins/automations/bot-profiles.tsx) | 337 |
 | [plugins/automations/src/bot-access-review.tsx](../../../plugins/automations/src/bot-access-review.tsx) | 984 |
@@ -201,7 +201,7 @@ Escape cancels a child draft, closes a disclosure or exits a nested surface. Pre
 | [plugins/workflows/src/worker-history.tsx](../../../plugins/workflows/src/worker-history.tsx) | 129 |
 | [standalone-plugins/chat-topics/app.tsx](../../../standalone-plugins/chat-topics/app.tsx) | 1457 |
 | [standalone-plugins/chat-topics/components/decision-inbox.tsx](../../../standalone-plugins/chat-topics/components/decision-inbox.tsx) | 578 |
-| [standalone-plugins/glance/components/companion.tsx](../../../standalone-plugins/glance/components/companion.tsx) | 194 |
+| [standalone-plugins/glance/components/companion.tsx](../../../standalone-plugins/glance/components/companion.tsx) | 195 |
 | [standalone-plugins/self-improvement/app.tsx](../../../standalone-plugins/self-improvement/app.tsx) | 954 |
 | [standalone-plugins/skill-discovery/curated-browser.tsx](../../../standalone-plugins/skill-discovery/curated-browser.tsx) | 276 |
 | [standalone-plugins/skill-discovery/library-page.tsx](../../../standalone-plugins/skill-discovery/library-page.tsx) | 533 |
@@ -222,7 +222,7 @@ Keep the labelled group and its keyboard scope. Migrate each child independently
 | [plugins/tasks/editor/tasks-editor.tsx](../../../plugins/tasks/editor/tasks-editor.tsx) | 706 |
 | [plugins/team-chat/app/MessageComposer.tsx](../../../plugins/team-chat/app/MessageComposer.tsx) | 1044 |
 | [standalone-plugins/canvas/components/project-header.tsx](../../../standalone-plugins/canvas/components/project-header.tsx) | 204 |
-| [standalone-plugins/state-machines/src/ui/graph/Canvas.tsx](../../../standalone-plugins/state-machines/src/ui/graph/Canvas.tsx) | 1597 |
+| [standalone-plugins/state-machines/src/ui/graph/Canvas.tsx](../../../standalone-plugins/state-machines/src/ui/graph/Canvas.tsx) | 1598 |
 
 ### `scroll-region` — 3 elements in 3 files
 
@@ -232,7 +232,7 @@ Keep the named region in the tab order so keyboard users can scroll its contents
 | --- | --- |
 | [apps/app/src/components/ui/markdown-preview.tsx](../../../apps/app/src/components/ui/markdown-preview.tsx) | 1330 |
 | [plugins/automations/detail-view.tsx](../../../plugins/automations/detail-view.tsx) | 237 |
-| [standalone-plugins/chat-topics/components/task-overview.tsx](../../../standalone-plugins/chat-topics/components/task-overview.tsx) | 265 |
+| [standalone-plugins/chat-topics/components/task-overview.tsx](../../../standalone-plugins/chat-topics/components/task-overview.tsx) | 266 |
 
 ### `decision-keys` — 4 elements in 2 files
 
@@ -253,10 +253,10 @@ The list, carousel or browser handles traversal and selection across rows. Prese
 | [plugins/plugin-api-docs/src/product-map.tsx](../../../plugins/plugin-api-docs/src/product-map.tsx) | 1120 |
 | [plugins/plugin-api-docs/src/used-by.tsx](../../../plugins/plugin-api-docs/src/used-by.tsx) | 97, 149 |
 | [plugins/tasks/views/work/list.tsx](../../../plugins/tasks/views/work/list.tsx) | 385 |
-| [standalone-plugins/chat-topics/components/feed.tsx](../../../standalone-plugins/chat-topics/components/feed.tsx) | 3391 |
+| [standalone-plugins/chat-topics/components/feed.tsx](../../../standalone-plugins/chat-topics/components/feed.tsx) | 3405 |
 | [standalone-plugins/skill-discovery/curated-browser.tsx](../../../standalone-plugins/skill-discovery/curated-browser.tsx) | 276 |
 | [standalone-plugins/skill-discovery/library-page.tsx](../../../standalone-plugins/skill-discovery/library-page.tsx) | 1649, 1810 |
-| [standalone-plugins/workspace-github/components/workbench.tsx](../../../standalone-plugins/workspace-github/components/workbench.tsx) | 781 |
+| [standalone-plugins/workspace-github/components/workbench.tsx](../../../standalone-plugins/workspace-github/components/workbench.tsx) | 780 |
 
 ### `row-hit-area` — 3 elements in 3 files
 
@@ -302,7 +302,7 @@ Wrappers observe child activation, route anchors or dismiss the menu after a cho
 
 | File | Lines |
 | --- | --- |
-| [apps/app/src/components/plugin/PluginComposerActions.tsx](../../../apps/app/src/components/plugin/PluginComposerActions.tsx) | 308 |
+| [apps/app/src/components/plugin/PluginComposerActions.tsx](../../../apps/app/src/components/plugin/PluginComposerActions.tsx) | 309 |
 | [apps/app/src/components/plugin/PluginSlotMount.tsx](../../../apps/app/src/components/plugin/PluginSlotMount.tsx) | 348 |
 | [apps/app/src/components/secondary-panel/NewTabActions.tsx](../../../apps/app/src/components/secondary-panel/NewTabActions.tsx) | 288 |
 | [apps/app/src/components/secondary-panel/SecondaryPanelTabStrip.tsx](../../../apps/app/src/components/secondary-panel/SecondaryPanelTabStrip.tsx) | 860 |
@@ -316,7 +316,7 @@ The wrapper prevents a parent click or drag when an inner control is used.
 | --- | --- |
 | [apps/app/src/components/promptbox/banner/QueuedMessagesList.tsx](../../../apps/app/src/components/promptbox/banner/QueuedMessagesList.tsx) | 1125 |
 | [apps/app/src/components/secondary-panel/ThreadSecondaryPanel.tsx](../../../apps/app/src/components/secondary-panel/ThreadSecondaryPanel.tsx) | 1337 |
-| [standalone-plugins/workspace-github/components/workbench.tsx](../../../standalone-plugins/workspace-github/components/workbench.tsx) | 1095 |
+| [standalone-plugins/workspace-github/components/workbench.tsx](../../../standalone-plugins/workspace-github/components/workbench.tsx) | 1094 |
 
 ### `source-selection` — 2 elements in 2 files
 
@@ -383,7 +383,7 @@ A tap skips an intro or dismisses a timed acknowledgement. Preserve the automati
 | File | Lines |
 | --- | --- |
 | [apps/app/src/components/onboarding/OnboardingIntro.tsx](../../../apps/app/src/components/onboarding/OnboardingIntro.tsx) | 64 |
-| [standalone-plugins/report-bug/app.tsx](../../../standalone-plugins/report-bug/app.tsx) | 182 |
+| [standalone-plugins/report-bug/app.tsx](../../../standalone-plugins/report-bug/app.tsx) | 172 |
 
 ### `guide-gesture` — 1 elements in 1 files
 
@@ -419,9 +419,9 @@ Preserve canvas panning, node and connector dragging, zoom, section jumps, child
 | [standalone-plugins/canvas/components/panel.tsx](../../../standalone-plugins/canvas/components/panel.tsx) | 1022 |
 | [standalone-plugins/canvas/components/project-chat.tsx](../../../standalone-plugins/canvas/components/project-chat.tsx) | 579, 636 |
 | [standalone-plugins/canvas/components/project-drawer.tsx](../../../standalone-plugins/canvas/components/project-drawer.tsx) | 22 |
-| [standalone-plugins/canvas/components/project.tsx](../../../standalone-plugins/canvas/components/project.tsx) | 2358, 2389, 2677, 2704, 2717 |
+| [standalone-plugins/canvas/components/project.tsx](../../../standalone-plugins/canvas/components/project.tsx) | 2356, 2387, 2675, 2702, 2715 |
 | [standalone-plugins/canvas/components/world.tsx](../../../standalone-plugins/canvas/components/world.tsx) | 1613, 1671, 1805 |
-| [standalone-plugins/state-machines/src/ui/graph/Canvas.tsx](../../../standalone-plugins/state-machines/src/ui/graph/Canvas.tsx) | 1153, 1532 |
+| [standalone-plugins/state-machines/src/ui/graph/Canvas.tsx](../../../standalone-plugins/state-machines/src/ui/graph/Canvas.tsx) | 1154, 1533 |
 
 ### `chat-gestures` — 5 elements in 4 files
 
@@ -430,9 +430,9 @@ The wrapper distinguishes selection, rename, shelf drag and opening a split from
 | File | Lines |
 | --- | --- |
 | [standalone-plugins/chat-topics/app.tsx](../../../standalone-plugins/chat-topics/app.tsx) | 474 |
-| [standalone-plugins/chat-topics/components/chat-actions.tsx](../../../standalone-plugins/chat-topics/components/chat-actions.tsx) | 121 |
+| [standalone-plugins/chat-topics/components/chat-actions.tsx](../../../standalone-plugins/chat-topics/components/chat-actions.tsx) | 122 |
 | [standalone-plugins/chat-topics/components/chat-selection.tsx](../../../standalone-plugins/chat-topics/components/chat-selection.tsx) | 211 |
-| [standalone-plugins/chat-topics/components/feed.tsx](../../../standalone-plugins/chat-topics/components/feed.tsx) | 1518, 1542 |
+| [standalone-plugins/chat-topics/components/feed.tsx](../../../standalone-plugins/chat-topics/components/feed.tsx) | 1532, 1556 |
 
 ### `chart-focus` — 1 elements in 1 files
 
@@ -447,7 +447,7 @@ A chart mark uses arrow keys to visit values with one tab stop.
 | File | Where | Change |
 | --- | --- | --- |
 | [apps/app/src/components/pickers/ModelPickerCliInstall.tsx](../../../apps/app/src/components/pickers/ModelPickerCliInstall.tsx) | `Install cell`, lines 73 | Keep the dedicated install cell. |
-| [apps/app/src/components/sidebar/RailToolsLauncher.tsx](../../../apps/app/src/components/sidebar/RailToolsLauncher.tsx) | `Launcher state`, lines 507 | Keep the dedicated launcher state. |
+| [apps/app/src/components/sidebar/RailToolsLauncher.tsx](../../../apps/app/src/components/sidebar/RailToolsLauncher.tsx) | `Launcher state`, lines 508 | Keep the dedicated launcher state. |
 | [apps/app/src/components/plugin/management/PluginCatalogCard.tsx](../../../apps/app/src/components/plugin/management/PluginCatalogCard.tsx) | `Prefetch detail`, lines 147 | Keep the dedicated prefetch detail. |
 | [apps/app/src/components/promptbox/ComposerPanels.tsx](../../../apps/app/src/components/promptbox/ComposerPanels.tsx) | `Panel keyboard shortcuts`, lines 186 | Keep the dedicated panel keyboard shortcuts. |
 | [apps/app/src/components/promptbox/ComposerToolbar.tsx](../../../apps/app/src/components/promptbox/ComposerToolbar.tsx) | `Toolbar context menu`, lines 111 | Keep the dedicated toolbar context menu. |

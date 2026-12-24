@@ -1,3 +1,4 @@
+import { FLOATING_PLACEMENT } from "@omnyo/shared-ui/surface-styles";
 import { useRef, useState } from "react";
 import { Avatar, AvatarFallback, AvatarImage } from "@omnyo/shared-ui/avatar";
 import { FOCUS_RING_CLASS } from "@omnyo/shared-ui/focus-ring";
@@ -138,7 +139,7 @@ export function RailAccountButton({
         <PopoverContent
           side="top"
           align="start"
-          sideOffset={8}
+          sideOffset={FLOATING_PLACEMENT.gap.detached}
           aria-label={`${account.data.displayName} account`}
           data-testid="account-card"
           className="w-[300px] p-0"

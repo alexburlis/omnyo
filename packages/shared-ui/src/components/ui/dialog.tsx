@@ -1,3 +1,11 @@
+import {
+  MODAL_OVERLAY_CLASS,
+  PANEL_FOOTER_CLASS,
+  PANEL_CLOSE_CLASS,
+  CENTERED_PANEL_CLASS,
+  SPACE,
+  COMPACT_PANEL_CLASS,
+} from "./surface-styles.js";
 import * as React from "react";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { Slot } from "@radix-ui/react-slot";
@@ -173,11 +181,7 @@ const DialogOverlay = React.forwardRef<
   <DialogPrimitive.Overlay
     ref={ref}
     {...usePortalScopeProps()}
-    className={cn(
-      "fixed inset-0 z-50 bg-(--material-overlay)",
-      MODAL_OVERLAY_MOTION,
-      className,
-    )}
+    className={cn(MODAL_OVERLAY_CLASS, MODAL_OVERLAY_MOTION, className)}
     {...props}
   />
 ));
@@ -298,7 +302,9 @@ const DialogContent = React.forwardRef<HTMLDivElement, DialogContentProps>(
           <div
             ref={ref}
             className={cn(
-              "relative grid grid-cols-[minmax(0,1fr)] gap-4 overflow-y-auto px-4 pt-2 pb-4",
+              "relative grid grid-cols-[minmax(0,1fr)]",
+              SPACE.section.gap,
+              COMPACT_PANEL_CLASS,
               !hideCloseButton && "[&_[data-slot=dialog-header]]:pr-9",
               className,
               "max-w-none",
@@ -310,7 +316,8 @@ const DialogContent = React.forwardRef<HTMLDivElement, DialogContentProps>(
             {hideCloseButton ? null : (
               <DialogClose
                 className={cn(
-                  "absolute right-3 top-2 inline-flex size-7 pointer-coarse:size-11 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-state-hover hover:text-foreground disabled:pointer-events-none data-[state=open]:bg-state-active data-[state=open]:text-foreground",
+                  PANEL_CLOSE_CLASS,
+                  "top-2 data-[state=open]:bg-state-active data-[state=open]:text-foreground",
                   FOCUS_RING_CLASS,
                 )}
               >
@@ -335,7 +342,8 @@ const DialogContent = React.forwardRef<HTMLDivElement, DialogContentProps>(
             queueMicrotask(() => onAfterCloseAutoFocus?.());
           }}
           className={cn(
-            "omnyo-glass-panel fixed left-[50%] top-[50%] z-50 grid max-h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] max-w-lg grid-cols-[minmax(0,1fr)] translate-x-[-50%] translate-y-[-50%] gap-4 overflow-y-auto rounded-2xl bg-surface-elevated p-6 shadow-(--material-shadow-float) outline-none forced-colors:border forced-colors:border-border",
+            CENTERED_PANEL_CLASS,
+            "omnyo-glass-panel outline-none",
             !hideCloseButton && "[&_[data-slot=dialog-title]]:pr-6",
             MODAL_CONTENT_MOTION,
             className,
@@ -347,7 +355,8 @@ const DialogContent = React.forwardRef<HTMLDivElement, DialogContentProps>(
           {hideCloseButton ? null : (
             <DialogPrimitive.Close
               className={cn(
-                "absolute right-3 top-3 inline-flex size-7 pointer-coarse:size-11 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-state-hover hover:text-foreground disabled:pointer-events-none data-[state=open]:bg-state-active data-[state=open]:text-foreground",
+                PANEL_CLOSE_CLASS,
+                "data-[state=open]:bg-state-active data-[state=open]:text-foreground",
                 FOCUS_RING_CLASS,
               )}
             >
@@ -381,10 +390,7 @@ const DialogFooter = ({
   ...props
 }: React.HTMLAttributes<HTMLDivElement>) => (
   <div
-    className={cn(
-      "flex flex-col-reverse gap-2 sm:flex-row sm:justify-end",
-      className,
-    )}
+    className={cn(PANEL_FOOTER_CLASS, SPACE.control.gap, className)}
     {...props}
   />
 );

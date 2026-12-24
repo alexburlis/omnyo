@@ -473,9 +473,9 @@ The plugin template ([`plugin-scaffold.ts:653`](../../../packages/templates/src/
     { "file": "apps/app/src/components/onboarding/OnboardingGate.tsx", "symbol": "OnboardingLoading", "lines": [39], "note": "Full-screen \"Opening Omnyo…\" status shown at once. Keep `role=\"status\"` outside and the words inside `DelayedLoading`." },
     { "file": "plugins/team-chat/app/ChannelTimeline.tsx", "symbol": "empty channel card", "lines": [1357], "note": "The welcome card of a channel with no messages: a 36 px disc, a title (\"Welcome to #…\" or \"No messages yet\"), the topic and a line. `EmptyStateBlock` (44 px disc) with the topic in `description`; its last line (1375, \"No messages yet. Say hello…\") goes with it, so `empty-text-line` skips that line. [Cards](cards.md) hands it here." },
     { "file": "plugins/team-chat/app/BotPanel.tsx", "symbol": "permissions, private results, facts", "lines": [478, 841, 931], "note": "\"Checking permissions…\", \"Checking private results…\" and \"Checking facts…\" in a bare `<p>`, shown at once, in a ternary with the failure (\"Bot access unavailable.\"). `DelayedLoading` for the wait; the failure becomes its own line or `LoadError`." },
-    { "file": "plugins/account-usage/components/usage-footer.tsx", "symbol": "popover header subtitle", "lines": [1369], "note": "A bare `\"Loading…\"` subtitle in the usage popover header, shown at once. Render nothing until the first reading arrives, or put the word behind `DelayedLoading`." },
+    { "file": "plugins/account-usage/components/usage-footer.tsx", "symbol": "popover header subtitle", "lines": [1367], "note": "A bare `\"Loading…\"` subtitle in the usage popover header, shown at once. Render nothing until the first reading arrives, or put the word behind `DelayedLoading`." },
     { "file": "standalone-plugins/branch-tree/app.tsx", "symbol": "empty chat list", "lines": [720], "note": "\"Your chats will appear here.\" when the list is ready but empty. `EmptyState`." },
-    { "file": "standalone-plugins/canvas/components/project.tsx", "symbol": "outline pane", "lines": [2604], "note": "\"Choose a section in Contents to read it here.\" centred over the outline pane, and \"Opening section…\" shown at once in the same `<p>`. `EmptyState` for the hint, `DelayedLoading` for the wait." },
+    { "file": "standalone-plugins/canvas/components/project.tsx", "symbol": "outline pane", "lines": [2602], "note": "\"Choose a section in Contents to read it here.\" centred over the outline pane, and \"Opening section…\" shown at once in the same `<p>`. `EmptyState` for the hint, `DelayedLoading` for the wait." },
     { "file": "standalone-plugins/canvas/components/view-only.tsx", "symbol": "CanvasUnavailable, ItemUnavailable", "lines": [15, 29], "note": "`grid h-full place-content-center … text-center` sections with a title, a line and a Back button. `EmptyStateBlock` with the button in `actions`." },
     { "file": "standalone-plugins/canvas/components/editor.tsx", "symbol": "inspector no selection", "lines": [161], "note": "\"Select a module or an island title on the board to inspect or edit it.\" filling the inspector. `EmptyState`; its `text-[13px]` goes." },
     { "file": "standalone-plugins/glance/components/card.tsx", "symbol": "evidence detail: excerpt unavailable, not linked", "lines": [177, 188], "note": "\"Output excerpt unavailable.\" and \"Not linked\", beside \"No text output.\" (179, counted by `empty-text-inline`). The same empty line." },
@@ -515,8 +515,8 @@ JSX text on its own line that starts with an empty-state phrase. The element aro
 | [apps/app/src/components/settings/ProjectsSettingsSection.tsx](../../../apps/app/src/components/settings/ProjectsSettingsSection.tsx) | 352 |
 | [apps/app/src/components/settings/ProvidersSettingsSection.tsx](../../../apps/app/src/components/settings/ProvidersSettingsSection.tsx) | 396 |
 | [apps/app/src/components/settings/TeamSettingsPage.tsx](../../../apps/app/src/components/settings/TeamSettingsPage.tsx) | 925 |
-| [apps/app/src/components/sharing/SharePopover.tsx](../../../apps/app/src/components/sharing/SharePopover.tsx) | 797, 801, 824 |
-| [apps/app/src/components/thread/ThreadContinueControl.tsx](../../../apps/app/src/components/thread/ThreadContinueControl.tsx) | 613 |
+| [apps/app/src/components/sharing/SharePopover.tsx](../../../apps/app/src/components/sharing/SharePopover.tsx) | 798, 802, 825 |
+| [apps/app/src/components/thread/ThreadContinueControl.tsx](../../../apps/app/src/components/thread/ThreadContinueControl.tsx) | 614 |
 | [apps/app/src/components/thread/timeline/ThreadTimelineSurface.tsx](../../../apps/app/src/components/thread/timeline/ThreadTimelineSurface.tsx) | 357 |
 | [apps/app/src/components/thread/timeline/TimelineFileDiffBlock.tsx](../../../apps/app/src/components/thread/timeline/TimelineFileDiffBlock.tsx) | 120 |
 | [apps/app/src/views/ProjectDetailSettingsView.tsx](../../../apps/app/src/views/ProjectDetailSettingsView.tsx) | 454 |
@@ -539,8 +539,8 @@ JSX text on its own line that starts with an empty-state phrase. The element aro
 | [plugins/team-chat/app/SearchModal.tsx](../../../plugins/team-chat/app/SearchModal.tsx) | 364 |
 | [plugins/team-chat/app/ThreadPane.tsx](../../../plugins/team-chat/app/ThreadPane.tsx) | 374 |
 | [plugins/team-chat/app/ThreadsView.tsx](../../../plugins/team-chat/app/ThreadsView.tsx) | 77 |
-| [standalone-plugins/canvas/components/project.tsx](../../../standalone-plugins/canvas/components/project.tsx) | 3291 |
-| [standalone-plugins/chat-topics/components/task-overview.tsx](../../../standalone-plugins/chat-topics/components/task-overview.tsx) | 289 |
+| [standalone-plugins/canvas/components/project.tsx](../../../standalone-plugins/canvas/components/project.tsx) | 3289 |
+| [standalone-plugins/chat-topics/components/task-overview.tsx](../../../standalone-plugins/chat-topics/components/task-overview.tsx) | 290 |
 | [standalone-plugins/decisions/app.tsx](../../../standalone-plugins/decisions/app.tsx) | 100 |
 | [standalone-plugins/self-improvement/app.tsx](../../../standalone-plugins/self-improvement/app.tsx) | 826 |
 | [standalone-plugins/state-machines/src/ui/attention/TriageDeck.tsx](../../../standalone-plugins/state-machines/src/ui/attention/TriageDeck.tsx) | 338 |
@@ -572,23 +572,23 @@ A `<p>` or `<div>` on one line whose text is an empty-state phrase. `No skills a
 | [plugins/storage-retention/app.tsx](../../../plugins/storage-retention/app.tsx) | 2339 |
 | [plugins/storage-retention/src/worktrees/app.tsx](../../../plugins/storage-retention/src/worktrees/app.tsx) | 1935, 2033 |
 | [plugins/storage-retention/src/worktrees/sidebar-details.tsx](../../../plugins/storage-retention/src/worktrees/sidebar-details.tsx) | 242 |
-| [plugins/tasks/views/activity/task-activity.tsx](../../../plugins/tasks/views/activity/task-activity.tsx) | 756 |
+| [plugins/tasks/views/activity/task-activity.tsx](../../../plugins/tasks/views/activity/task-activity.tsx) | 759 |
 | [plugins/tasks/views/work/publication.tsx](../../../plugins/tasks/views/work/publication.tsx) | 601, 1020 |
 | [plugins/team-chat/app/BotPanel.tsx](../../../plugins/team-chat/app/BotPanel.tsx) | 366, 527 |
 | [plugins/workflows/src/worker-history.tsx](../../../plugins/workflows/src/worker-history.tsx) | 288 |
 | [standalone-plugins/canvas/components/bound-module.tsx](../../../standalone-plugins/canvas/components/bound-module.tsx) | 171, 197 |
 | [standalone-plugins/canvas/components/canvas-sidebar.tsx](../../../standalone-plugins/canvas/components/canvas-sidebar.tsx) | 167 |
 | [standalone-plugins/canvas/components/editor.tsx](../../../standalone-plugins/canvas/components/editor.tsx) | 538 |
-| [standalone-plugins/canvas/components/item-share.tsx](../../../standalone-plugins/canvas/components/item-share.tsx) | 1037, 1159 |
+| [standalone-plugins/canvas/components/item-share.tsx](../../../standalone-plugins/canvas/components/item-share.tsx) | 1036, 1158 |
 | [standalone-plugins/canvas/components/overview.tsx](../../../standalone-plugins/canvas/components/overview.tsx) | 479 |
 | [standalone-plugins/canvas/components/project-return.tsx](../../../standalone-plugins/canvas/components/project-return.tsx) | 139 |
-| [standalone-plugins/canvas/components/project.tsx](../../../standalone-plugins/canvas/components/project.tsx) | 3509 |
+| [standalone-plugins/canvas/components/project.tsx](../../../standalone-plugins/canvas/components/project.tsx) | 3507 |
 | [standalone-plugins/chat-groups/app.tsx](../../../standalone-plugins/chat-groups/app.tsx) | 885 |
 | [standalone-plugins/chat-topics/app.tsx](../../../standalone-plugins/chat-topics/app.tsx) | 1540, 1551 |
-| [standalone-plugins/chat-topics/components/feed.tsx](../../../standalone-plugins/chat-topics/components/feed.tsx) | 3407 |
+| [standalone-plugins/chat-topics/components/feed.tsx](../../../standalone-plugins/chat-topics/components/feed.tsx) | 3421 |
 | [standalone-plugins/chime/app.tsx](../../../standalone-plugins/chime/app.tsx) | 483 |
 | [standalone-plugins/glance/components/card.tsx](../../../standalone-plugins/glance/components/card.tsx) | 159 |
-| [standalone-plugins/report-bug/app.tsx](../../../standalone-plugins/report-bug/app.tsx) | 1227 |
+| [standalone-plugins/report-bug/app.tsx](../../../standalone-plugins/report-bug/app.tsx) | 1197 |
 | [standalone-plugins/skill-discovery/curated-browser.tsx](../../../standalone-plugins/skill-discovery/curated-browser.tsx) | 558 |
 | [standalone-plugins/skill-discovery/library-page.tsx](../../../standalone-plugins/skill-discovery/library-page.tsx) | 1876, 1879 |
 | [standalone-plugins/skill-discovery/marketplace-page.tsx](../../../standalone-plugins/skill-discovery/marketplace-page.tsx) | 332 |
@@ -612,7 +612,7 @@ A search miss that quotes the query (`No shortcuts match “{search}”.`, `Noth
 | File | Lines |
 | --- | --- |
 | [apps/app/src/components/settings/KeyboardSettingsSection.tsx](../../../apps/app/src/components/settings/KeyboardSettingsSection.tsx) | 722 |
-| [standalone-plugins/canvas/components/project.tsx](../../../standalone-plugins/canvas/components/project.tsx) | 3255 |
+| [standalone-plugins/canvas/components/project.tsx](../../../standalone-plugins/canvas/components/project.tsx) | 3253 |
 | [standalone-plugins/canvas/components/share.tsx](../../../standalone-plugins/canvas/components/share.tsx) | 280 |
 | [standalone-plugins/skill-discovery/pack-explorer.tsx](../../../standalone-plugins/skill-discovery/pack-explorer.tsx) | 161 |
 
@@ -649,7 +649,7 @@ A dashed box around empty text or a block. `EmptyStatePanel`.
 | [plugins/storage-retention/app.tsx](../../../plugins/storage-retention/app.tsx) | 1103 |
 | [plugins/tasks/views/manage/preset-list.tsx](../../../plugins/tasks/views/manage/preset-list.tsx) | 33 |
 | [standalone-plugins/decisions/app.tsx](../../../standalone-plugins/decisions/app.tsx) | 81, 99 |
-| [standalone-plugins/glance/components/dev-servers.tsx](../../../standalone-plugins/glance/components/dev-servers.tsx) | 989 |
+| [standalone-plugins/glance/components/dev-servers.tsx](../../../standalone-plugins/glance/components/dev-servers.tsx) | 990 |
 | [standalone-plugins/glance/components/page.tsx](../../../standalone-plugins/glance/components/page.tsx) | 170 |
 | [standalone-plugins/leftover-processes/components/panel.tsx](../../../standalone-plugins/leftover-processes/components/panel.tsx) | 628 |
 | [standalone-plugins/tidy/app.tsx](../../../standalone-plugins/tidy/app.tsx) | 265 |
@@ -673,7 +673,7 @@ Loading text shown the moment data is missing. Put it behind `DelayedLoading`, o
 | [apps/app/src/components/settings/ProvidersSettingsSection.tsx](../../../apps/app/src/components/settings/ProvidersSettingsSection.tsx) | 393 |
 | [apps/app/src/components/settings/TeamSettingsPage.tsx](../../../apps/app/src/components/settings/TeamSettingsPage.tsx) | 445, 838 |
 | [apps/app/src/components/settings/UsagePrivacyControls.tsx](../../../apps/app/src/components/settings/UsagePrivacyControls.tsx) | 172 |
-| [apps/app/src/components/sharing/SharePopover.tsx](../../../apps/app/src/components/sharing/SharePopover.tsx) | 816 |
+| [apps/app/src/components/sharing/SharePopover.tsx](../../../apps/app/src/components/sharing/SharePopover.tsx) | 817 |
 | [apps/app/src/components/sharing/ThreadCommentsPanel.tsx](../../../apps/app/src/components/sharing/ThreadCommentsPanel.tsx) | 265 |
 | [apps/app/src/components/thread/timeline/ThreadTimelinePanelContent.tsx](../../../apps/app/src/components/thread/timeline/ThreadTimelinePanelContent.tsx) | 165 |
 | [apps/app/src/components/thread/timeline/ThreadTimelineRows.tsx](../../../apps/app/src/components/thread/timeline/ThreadTimelineRows.tsx) | 1857, 1920 |
@@ -700,7 +700,7 @@ Loading text shown the moment data is missing. Put it behind `DelayedLoading`, o
 | [standalone-plugins/decisions/app.tsx](../../../standalone-plugins/decisions/app.tsx) | 82 |
 | [standalone-plugins/glance/components/page.tsx](../../../standalone-plugins/glance/components/page.tsx) | 165 |
 | [standalone-plugins/pursue/plan-settings.tsx](../../../standalone-plugins/pursue/plan-settings.tsx) | 55 |
-| [standalone-plugins/report-bug/app.tsx](../../../standalone-plugins/report-bug/app.tsx) | 1180 |
+| [standalone-plugins/report-bug/app.tsx](../../../standalone-plugins/report-bug/app.tsx) | 1150 |
 | [standalone-plugins/self-improvement/app.tsx](../../../standalone-plugins/self-improvement/app.tsx) | 516, 823 |
 | [standalone-plugins/sentry/app.tsx](../../../standalone-plugins/sentry/app.tsx) | 76 |
 | [standalone-plugins/sentry/src/ui/view.tsx](../../../standalone-plugins/sentry/src/ui/view.tsx) | 390 |
@@ -757,17 +757,17 @@ Plugin CSS for an empty state or a skeleton. Delete it with the markup that uses
 
 | File | Lines |
 | --- | --- |
-| [plugins/storage-retention/src/worktrees/style.css](../../../plugins/storage-retention/src/worktrees/style.css) | 381, 614, 977 |
-| [standalone-plugins/canvas/project.css](../../../standalone-plugins/canvas/project.css) | 789 |
-| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 551, 1239, 1657, 1687 |
+| [plugins/storage-retention/src/worktrees/style.css](../../../plugins/storage-retention/src/worktrees/style.css) | 381, 614, 978 |
+| [standalone-plugins/canvas/project.css](../../../standalone-plugins/canvas/project.css) | 791 |
+| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 551, 1240, 1659, 1689 |
 | [standalone-plugins/chat-topics/decision-inbox.css](../../../standalone-plugins/chat-topics/decision-inbox.css) | 436, 553 |
 | [standalone-plugins/chat-topics/task-manager.css](../../../standalone-plugins/chat-topics/task-manager.css) | 95, 222 |
-| [standalone-plugins/report-bug/app.css](../../../standalone-plugins/report-bug/app.css) | 89, 182 |
+| [standalone-plugins/report-bug/app.css](../../../standalone-plugins/report-bug/app.css) | 21, 61 |
 | [standalone-plugins/sentry/src/ui/style.css](../../../standalone-plugins/sentry/src/ui/style.css) | 438 |
-| [standalone-plugins/skill-discovery/app.css](../../../standalone-plugins/skill-discovery/app.css) | 246, 752, 1584 |
-| [standalone-plugins/state-machines/src/styles/chrome.css](../../../standalone-plugins/state-machines/src/styles/chrome.css) | 452 |
-| [standalone-plugins/state-machines/src/styles/inspector.css](../../../standalone-plugins/state-machines/src/styles/inspector.css) | 358, 1297 |
-| [standalone-plugins/workdesk/app.css](../../../standalone-plugins/workdesk/app.css) | 709 |
+| [standalone-plugins/skill-discovery/app.css](../../../standalone-plugins/skill-discovery/app.css) | 246, 752, 1585 |
+| [standalone-plugins/state-machines/src/styles/chrome.css](../../../standalone-plugins/state-machines/src/styles/chrome.css) | 453 |
+| [standalone-plugins/state-machines/src/styles/inspector.css](../../../standalone-plugins/state-machines/src/styles/inspector.css) | 358, 1298 |
+| [standalone-plugins/workdesk/app.css](../../../standalone-plugins/workdesk/app.css) | 713 |
 
 ### Listed by hand
 
@@ -809,9 +809,9 @@ Plugin CSS for an empty state or a skeleton. Delete it with the markup that uses
 | [apps/app/src/components/onboarding/OnboardingGate.tsx](../../../apps/app/src/components/onboarding/OnboardingGate.tsx) | `OnboardingLoading`, lines 39 | Full-screen "Opening Omnyo…" status shown at once. Keep `role="status"` outside and the words inside `DelayedLoading`. |
 | [plugins/team-chat/app/ChannelTimeline.tsx](../../../plugins/team-chat/app/ChannelTimeline.tsx) | `empty channel card`, lines 1357 | The welcome card of a channel with no messages: a 36 px disc, a title ("Welcome to #…" or "No messages yet"), the topic and a line. `EmptyStateBlock` (44 px disc) with the topic in `description`; its last line (1375, "No messages yet. Say hello…") goes with it, so `empty-text-line` skips that line. [Cards](cards.md) hands it here. |
 | [plugins/team-chat/app/BotPanel.tsx](../../../plugins/team-chat/app/BotPanel.tsx) | `permissions, private results, facts`, lines 478, 841, 931 | "Checking permissions…", "Checking private results…" and "Checking facts…" in a bare `<p>`, shown at once, in a ternary with the failure ("Bot access unavailable."). `DelayedLoading` for the wait; the failure becomes its own line or `LoadError`. |
-| [plugins/account-usage/components/usage-footer.tsx](../../../plugins/account-usage/components/usage-footer.tsx) | `popover header subtitle`, lines 1369 | A bare `"Loading…"` subtitle in the usage popover header, shown at once. Render nothing until the first reading arrives, or put the word behind `DelayedLoading`. |
+| [plugins/account-usage/components/usage-footer.tsx](../../../plugins/account-usage/components/usage-footer.tsx) | `popover header subtitle`, lines 1367 | A bare `"Loading…"` subtitle in the usage popover header, shown at once. Render nothing until the first reading arrives, or put the word behind `DelayedLoading`. |
 | [standalone-plugins/branch-tree/app.tsx](../../../standalone-plugins/branch-tree/app.tsx) | `empty chat list`, lines 720 | "Your chats will appear here." when the list is ready but empty. `EmptyState`. |
-| [standalone-plugins/canvas/components/project.tsx](../../../standalone-plugins/canvas/components/project.tsx) | `outline pane`, lines 2604 | "Choose a section in Contents to read it here." centred over the outline pane, and "Opening section…" shown at once in the same `<p>`. `EmptyState` for the hint, `DelayedLoading` for the wait. |
+| [standalone-plugins/canvas/components/project.tsx](../../../standalone-plugins/canvas/components/project.tsx) | `outline pane`, lines 2602 | "Choose a section in Contents to read it here." centred over the outline pane, and "Opening section…" shown at once in the same `<p>`. `EmptyState` for the hint, `DelayedLoading` for the wait. |
 | [standalone-plugins/canvas/components/view-only.tsx](../../../standalone-plugins/canvas/components/view-only.tsx) | `CanvasUnavailable, ItemUnavailable`, lines 15, 29 | `grid h-full place-content-center … text-center` sections with a title, a line and a Back button. `EmptyStateBlock` with the button in `actions`. |
 | [standalone-plugins/canvas/components/editor.tsx](../../../standalone-plugins/canvas/components/editor.tsx) | `inspector no selection`, lines 161 | "Select a module or an island title on the board to inspect or edit it." filling the inspector. `EmptyState`; its `text-[13px]` goes. |
 | [standalone-plugins/glance/components/card.tsx](../../../standalone-plugins/glance/components/card.tsx) | `evidence detail: excerpt unavailable, not linked`, lines 177, 188 | "Output excerpt unavailable." and "Not linked", beside "No text output." (179, counted by `empty-text-inline`). The same empty line. |

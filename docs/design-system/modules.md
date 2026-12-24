@@ -12,6 +12,18 @@ page leaves one out.
 Use this page to answer three questions about a module you found in old code:
 may I keep importing it, may a plugin import it, and what replaces it.
 
+## Shared defaults
+
+Import these modules from `@omnyo/shared-ui/<module>` in the app and
+`@/components/ui/<module>` in a plugin with the matching registry items.
+Start with a component. Edit a shared style when the change should apply to every instance.
+
+- `design-tokens` defines the `Space` scale in `SPACE`, placement in `FLOATING_PLACEMENT` and timing in `MOTION_DURATION_MS` and `HOVER_DELAY_MS`. A menu opens on activation. A hover preview, tooltip, hint and immediate touch point have separate delay roles.
+- `surface-styles` provides `FLOATING_PANEL_CLASS` and `COMPACT_PANEL_CLASS` for anchored and compact surfaces. Dialogs and sheets share `MODAL_OVERLAY_CLASS`, `PANEL_CLASS`, `CENTERED_PANEL_CLASS`, `PANEL_CLOSE_CLASS`, `PANEL_HEADER_CLASS` and `PANEL_FOOTER_CLASS`.
+- `menu-styles` builds root and submenu classes with `menuContentClass`. `MENU_WIDTH_CLASS` caps desktop menus, `MENU_COMPACT_CONTENT_CLASS` wraps phone content and `MENU_INSET_CLASS` aligns indicator rows.
+- `control-styles` maps `CONTROL_SIZE` to buttons and toggles using `BUTTON_SIZE_CLASS`, `TOGGLE_SIZE_CLASS`, `CONTROL_GROUP_GAP`, `ACTION_BASE_CLASS`, `ACTION_HOVER_CLASS` and `CONTROL_LABEL_CLASS`. Segments share `SEGMENTED_SIZE`, `SEGMENTED_TRACK_CLASS`, `SEGMENTED_SEGMENT_BASE_CLASS` and `SEGMENTED_INDICATOR_CLASS`.
+- Fields use `INPUT_CLASS`, `TEXTAREA_CLASS` and `SELECT_TRIGGER_CLASS`. Checkbox and radio controls use `CHOICE_BASE_CLASS` and `CHOICE_MARK_CLASS`. Switches use `SWITCH_SIZE`, `SWITCH_TRACK_CLASS`, `SWITCH_INDICATOR_CLASS` and `SWITCH_THUMB_CLASS`. The slider shares `KNOB_CLASS`. `TOGGLE_COLOR_TRANSITION`, `TOGGLE_MARK_TRANSITION` and `TOGGLE_THUMB_TRANSITION` define how state changes appear.
+
 ## How to read this page
 
 Counts come from a scan of commit `3d25d26aac` on 17 December 2026. The scan
@@ -101,7 +113,6 @@ the module.
 | `spinner.css` | Class tokens | Yes | Host styles | Added after scan | Shared [spinner styles](migration/spinners.md) |
 | `table` | Unused shadcn stock | Not exported | `r/table.json` | 0 | [Resource list](components/resource-list.md) |
 | `thread-list-empty-state` | App panel | Yes | `r/thread-list-empty-state.json` | 1 · 0 · 0 | [Empty state](components/empty-state.md) |
-| `toggle` | Unused shadcn stock | Not exported | `r/toggle.json` | 0, +1 | [Button](components/button.md) with `aria-pressed` |
 | `use-dialog-state` | Internal behaviour | Yes | `r/use-dialog-state.json` | 4 · 0 · 0 | Itself |
 | `use-drag-click-suppression` | Internal behaviour | Yes | `r/use-drag-click-suppression.json` | 1 · 0 · 0, +1 | `useReorderDnd` |
 | `use-reorder-dnd` | Internal behaviour | Yes | `r/use-reorder-dnd.json` | 2 · 0 · 0, +1 | Itself |
@@ -123,9 +134,7 @@ example uses it yet.
 ## Unused shadcn stock
 
 None of these is exported from `packages/shared-ui/package.json`, so the app
-cannot import them. `scroll-area` and `toggle` are not dead code: shared-ui's
-`resource/collection.tsx` and `toggle-group.tsx` use them, so they stay while
-those do. Do not import either directly. A bundled plugin could, because its tsconfig maps `@/` onto
+cannot import them. The resource collection uses `scroll-area` internally. Use the collection directly. A bundled plugin could, because its tsconfig maps `@/` onto
 shared-ui source and each has a registry item, but none does. They are not a
 migration family. The manifest's reason for each is "Unused shadcn stock,
 published so that plugins can install it. Prefer …", and the last column is
@@ -150,7 +159,6 @@ that "Prefer".
 | `separator` | `Separator` | `@radix-ui/react-separator` | Nothing | A border or `divide-y` |
 | `sheet` | `Sheet`, `SheetPortal`, `SheetOverlay`, `SheetTrigger`, `SheetClose`, `SheetContent`, `SheetHeader`, `SheetFooter`, `SheetTitle`, `SheetDescription` | `@radix-ui/react-dialog`, `class-variance-authority` | Nothing | [Dialog](components/dialog.md), which is a sheet on phones |
 | `table` | `Table`, `TableHeader`, `TableBody`, `TableFooter`, `TableHead`, `TableRow`, `TableCell`, `TableCaption` | none | Nothing | [Resource list](components/resource-list.md) |
-| `toggle` | `Toggle`, `toggleVariants` | `@radix-ui/react-toggle`, `class-variance-authority` | `toggle-group.tsx` in shared-ui only (`toggleVariants`) | [Button](components/button.md) with `aria-pressed`, or [Toggle group](components/toggle-group.md) for several |
 
 ## Superseded
 

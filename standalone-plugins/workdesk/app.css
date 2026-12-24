@@ -12,7 +12,7 @@
 .wd-container {
   max-width: 940px;
   margin: 0 auto;
-  padding: 34px 28px 120px;
+  padding: calc(var(--spacing) * 8.5) calc(var(--spacing) * 7) calc(var(--spacing) * 30);
 }
 
 /* ---------- masthead ---------- */
@@ -22,7 +22,7 @@
   line-height: 1.2;
   letter-spacing: -0.03em;
   font-weight: 620;
-  margin: 10px 0 0;
+  margin: calc(var(--spacing) * 2.5) 0 0;
 }
 .wd-title b {
   font-weight: 620;
@@ -35,8 +35,8 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
-  margin-top: 10px;
+  gap: calc(var(--spacing) * 2.5);
+  margin-top: calc(var(--spacing) * 2.5);
   font-size: 11px;
   color: var(--muted-foreground);
   font-variant-numeric: tabular-nums;
@@ -80,8 +80,8 @@
 
 .wd-filters {
   display: flex;
-  gap: 8px;
-  margin-bottom: 28px;
+  gap: calc(var(--spacing) * 2);
+  margin-bottom: calc(var(--spacing) * 7);
 }
 .wd-search {
   position: relative;
@@ -105,7 +105,7 @@
   color: var(--foreground);
   font-size: 12.5px;
   line-height: 1.2;
-  padding: 8px 10px;
+  padding: calc(var(--spacing) * 2) calc(var(--spacing) * 2.5);
   transition:
     border-color var(--motion-duration-fast, 150ms)
       var(--motion-ease-standard, cubic-bezier(0.25, 0.1, 0.25, 1)),
@@ -123,7 +123,7 @@
 }
 .wd-search input {
   width: 100%;
-  padding-left: 31px;
+  padding-left: calc(var(--spacing) * 7.75);
 }
 .wd-page input::placeholder {
   color: var(--subtle-foreground);
@@ -148,7 +148,8 @@
   font: inherit;
   font-size: 12.5px;
   line-height: 1.2;
-  padding: 8px 27px 8px 10px;
+  padding: calc(var(--spacing) * 2) calc(var(--spacing) * 6.75) calc(var(--spacing) * 2)
+    calc(var(--spacing) * 2.5);
   cursor: pointer;
 
   --muted-foreground: var(--muted-foreground-on-fill);
@@ -162,25 +163,26 @@
   background: transparent;
   color: var(--muted-foreground);
   font-size: 11.5px;
-  padding: 5px 24px 5px 8px;
+  padding: calc(var(--spacing) * 1.25) calc(var(--spacing) * 6) calc(var(--spacing) * 1.25)
+    calc(var(--spacing) * 2);
 }
 
 /* ---------- sections ---------- */
 
 .wd-section {
-  margin-bottom: 38px;
+  margin-bottom: calc(var(--spacing) * 9.5);
 }
 .wd-section-head {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  gap: 12px;
-  margin-bottom: 12px;
+  gap: calc(var(--spacing) * 3);
+  margin-bottom: calc(var(--spacing) * 3);
 }
 .wd-section-head h2 {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: calc(var(--spacing) * 2);
   font-size: 13px;
   letter-spacing: 0.02em;
   font-weight: 640;
@@ -192,7 +194,7 @@
   font-variant-numeric: tabular-nums;
   color: var(--muted-foreground-on-fill);
   background: var(--surface-recessed);
-  padding: 2px 6px;
+  padding: calc(var(--spacing) * 0.5) calc(var(--spacing) * 1.5);
   border-radius: 999px;
   min-width: 20px;
   text-align: center;
@@ -216,8 +218,8 @@
 
 .wd-segmented {
   display: inline-flex;
-  gap: 1px;
-  padding: 2px;
+  gap: calc(var(--spacing) * 0.25);
+  padding: calc(var(--spacing) * 0.5);
   border-radius: 999px;
   background: var(--surface-recessed);
 
@@ -227,7 +229,7 @@
 .wd-segmented button {
   font-size: 11px;
   font-weight: 550;
-  padding: 4px 10px;
+  padding: var(--spacing) calc(var(--spacing) * 2.5);
   border-radius: 999px;
   color: var(--muted-foreground);
   transition:
@@ -251,10 +253,10 @@
 .wd-toggle {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: calc(var(--spacing) * 1.5);
   font-size: 11px;
   font-weight: 550;
-  padding: 4px 10px;
+  padding: var(--spacing) calc(var(--spacing) * 2.5);
   border-radius: 999px;
   border: 1px solid transparent;
   color: var(--muted-foreground);
@@ -280,8 +282,9 @@
   position: relative;
   display: flex;
   align-items: flex-start;
-  gap: 10px;
-  padding: 12px 12px 12px 17px;
+  gap: calc(var(--spacing) * 2.5);
+  padding: calc(var(--spacing) * 3) calc(var(--spacing) * 3) calc(var(--spacing) * 3)
+    calc(var(--spacing) * 4.25);
   border: 1px solid var(--border-seam);
   border-radius: var(--radius, 8px);
   background: var(--surface-raised-solid, var(--background));
@@ -345,7 +348,7 @@
 
 .wd-timeline {
   position: relative;
-  padding-left: 2px;
+  padding-left: calc(var(--spacing) * 0.5);
 }
 .wd-timeline::before {
   content: "";
@@ -360,8 +363,8 @@
   position: relative;
   display: flex;
   align-items: flex-start;
-  gap: 12px;
-  padding: 11px 0;
+  gap: calc(var(--spacing) * 3);
+  padding: calc(var(--spacing) * 2.75) 0;
 }
 .wd-entry + .wd-entry {
   border-top: 1px solid var(--border-seam);
@@ -371,8 +374,8 @@
   flex-shrink: 0;
   display: flex;
   align-items: center;
-  gap: 7px;
-  padding-top: 2px;
+  gap: calc(var(--spacing) * 1.75);
+  padding-top: calc(var(--spacing) * 0.5);
   font-family: var(--default-mono-font-family, ui-monospace, monospace);
   font-size: 10.5px;
   font-variant-numeric: tabular-nums;
@@ -451,7 +454,7 @@
 .wd-chip {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--spacing);
   font-size: 10.5px;
   font-weight: 550;
   line-height: 1;
@@ -480,8 +483,8 @@
 }
 .wd-ladder {
   display: inline-flex;
-  gap: 2px;
-  margin-right: 1px;
+  gap: calc(var(--spacing) * 0.5);
+  margin-right: calc(var(--spacing) * 0.25);
 }
 .wd-ladder span {
   width: 4px;
@@ -505,7 +508,7 @@
   margin-left: auto;
   display: inline-flex;
   align-items: center;
-  gap: 3px;
+  gap: calc(var(--spacing) * 0.75);
   font-size: 10.5px;
   color: var(--subtle-foreground);
   opacity: 0;
@@ -530,7 +533,7 @@
   width: 26px;
   height: 26px;
   flex-shrink: 0;
-  margin-top: 1px;
+  margin-top: calc(var(--spacing) * 0.25);
   border: 1px solid var(--border);
   border-radius: 999px;
   color: var(--muted-foreground);
@@ -552,15 +555,15 @@
 /* ---------- details panel ---------- */
 
 .wd-details {
-  padding: 12px 0 2px;
-  margin-top: 10px;
+  padding: calc(var(--spacing) * 3) 0 calc(var(--spacing) * 0.5);
+  margin-top: calc(var(--spacing) * 2.5);
   border-top: 1px dashed var(--border-seam);
   font-size: 12px;
   line-height: 1.65;
   color: var(--muted-foreground);
 }
 .wd-details p {
-  margin: 0 0 11px;
+  margin: 0 0 calc(var(--spacing) * 2.75);
   overflow-wrap: anywhere;
 }
 .wd-details strong {
@@ -570,25 +573,25 @@
   text-transform: uppercase;
   letter-spacing: 0.14em;
   color: var(--subtle-foreground);
-  margin-bottom: 3px;
+  margin-bottom: calc(var(--spacing) * 0.75);
 }
 .wd-pre {
   white-space: pre-wrap;
 }
 .wd-sources {
   display: flex;
-  gap: 6px;
+  gap: calc(var(--spacing) * 1.5);
   flex-wrap: wrap;
-  margin-bottom: 9px;
+  margin-bottom: calc(var(--spacing) * 2.25);
 }
 .wd-sources button,
 .wd-sources span {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: calc(var(--spacing) * 1.25);
   max-width: 100%;
   font-size: 11px;
-  padding: 4px 9px;
+  padding: var(--spacing) calc(var(--spacing) * 2.25);
   border-radius: 999px;
   border: 1px solid var(--border-seam);
   color: var(--foreground);
@@ -623,27 +626,28 @@
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 13px;
+  gap: calc(var(--spacing) * 2);
+  margin-top: calc(var(--spacing) * 3.25);
 }
 .wd-controls .wd-select select {
   font-size: 11px;
-  padding: 5px 24px 5px 9px;
+  padding: calc(var(--spacing) * 1.25) calc(var(--spacing) * 6) calc(var(--spacing) * 1.25)
+    calc(var(--spacing) * 2.25);
 }
 .wd-controls label {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: calc(var(--spacing) * 1.5);
   font-size: 11px;
   color: var(--muted-foreground);
 }
 .wd-action {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: calc(var(--spacing) * 1.25);
   font-size: 11px;
   font-weight: 550;
-  padding: 5px 10px;
+  padding: calc(var(--spacing) * 1.25) calc(var(--spacing) * 2.5);
   border-radius: 999px;
   border: 1px solid var(--border-seam);
   color: var(--muted-foreground);
@@ -666,10 +670,10 @@
 .wd-snooze {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: calc(var(--spacing) * 2);
   align-items: center;
-  margin-top: 10px;
-  padding: 10px;
+  margin-top: calc(var(--spacing) * 2.5);
+  padding: calc(var(--spacing) * 2.5);
   border-radius: var(--radius-md, 6px);
   background: var(--surface-recessed);
 
@@ -679,7 +683,7 @@
 .wd-snooze label {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  gap: calc(var(--spacing) * 1.75);
   font-size: 11px;
   color: var(--muted-foreground);
 }
@@ -689,8 +693,8 @@
 .wd-group {
   display: flex;
   align-items: center;
-  gap: 10px;
-  margin: 22px 0 2px;
+  gap: calc(var(--spacing) * 2.5);
+  margin: calc(var(--spacing) * 5.5) 0 calc(var(--spacing) * 0.5);
   font-size: 10px;
   font-weight: 600;
   letter-spacing: 0.14em;
@@ -704,16 +708,16 @@
   background: var(--border-seam);
 }
 section:first-child > .wd-group {
-  margin-top: 4px;
+  margin-top: var(--spacing);
 }
 .wd-empty {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 4px;
+  gap: var(--spacing);
   font-size: 12px;
   color: var(--muted-foreground);
-  padding: 34px 18px;
+  padding: calc(var(--spacing) * 8.5) calc(var(--spacing) * 4.5);
   border: 1px dashed var(--border-seam);
   border-radius: var(--radius, 8px);
   text-align: center;
@@ -725,7 +729,7 @@ section:first-child > .wd-group {
 }
 .wd-footer {
   border-top: 1px solid var(--border-seam);
-  padding-top: 16px;
+  padding-top: calc(var(--spacing) * 4);
   font-size: 10.5px;
   color: var(--subtle-foreground);
   line-height: 1.7;
@@ -735,7 +739,7 @@ section:first-child > .wd-group {
   list-style: none;
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: calc(var(--spacing) * 1.25);
   color: var(--muted-foreground);
 }
 .wd-footer summary::-webkit-details-marker {
@@ -755,15 +759,15 @@ section:first-child > .wd-group {
   rotate: 90deg;
 }
 .wd-footer details {
-  margin-top: 8px;
+  margin-top: calc(var(--spacing) * 2);
 }
 .wd-footer ul {
   list-style: none;
-  margin: 6px 0 0;
+  margin: calc(var(--spacing) * 1.5) 0 0;
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: calc(var(--spacing) * 0.5);
 }
 .wd-footer li button {
   text-align: left;
@@ -777,7 +781,7 @@ section:first-child > .wd-group {
 .wd-error {
   font-size: 12px;
   color: var(--destructive-text);
-  padding: 8px 0;
+  padding: calc(var(--spacing) * 2) 0;
 }
 .wd-error button {
   text-decoration: underline;
@@ -794,7 +798,7 @@ section:first-child > .wd-group {
   text-align: center;
   background: var(--surface-recessed);
   color: var(--muted-foreground-on-fill);
-  padding: 2px 5px;
+  padding: calc(var(--spacing) * 0.5) calc(var(--spacing) * 1.25);
   border-radius: 999px;
 
   --muted-foreground: var(--muted-foreground-on-fill);
@@ -803,10 +807,11 @@ section:first-child > .wd-group {
 .wd-drawer {
   display: flex !important;
   flex-direction: column;
-  gap: 10px !important;
+  gap: calc(var(--spacing) * 2.5) !important;
 }
 .wd-drawer .wd-card {
-  padding: 11px 11px 11px 15px;
+  padding: calc(var(--spacing) * 2.75) calc(var(--spacing) * 2.75) calc(var(--spacing) * 2.75)
+    calc(var(--spacing) * 3.75);
 }
 .wd-drawer .wd-summary {
   font-size: 13px;
@@ -832,14 +837,14 @@ section:first-child > .wd-group {
 }
 @media (max-width: 767px) {
   .wd-container {
-    padding: 22px 16px 110px;
+    padding: calc(var(--spacing) * 5.5) calc(var(--spacing) * 4) calc(var(--spacing) * 27.5);
   }
   .wd-title {
     font-size: 21px;
   }
   .wd-filters {
     flex-direction: column;
-    gap: 7px;
+    gap: calc(var(--spacing) * 1.75);
   }
   .wd-filters .wd-select select {
     width: 100%;
@@ -876,8 +881,8 @@ section:first-child > .wd-group {
 .wd-decision {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 6px 8px;
+  gap: calc(var(--spacing) * 1.25);
+  padding: calc(var(--spacing) * 1.5) calc(var(--spacing) * 2);
   border: 1px solid var(--border);
   border-radius: var(--radius, 8px);
   background: var(--background);
@@ -905,21 +910,21 @@ section:first-child > .wd-group {
 
 .wd-notes {
   list-style: disc;
-  margin: 0 0 8px;
-  padding-left: 16px;
+  margin: 0 0 calc(var(--spacing) * 2);
+  padding-left: calc(var(--spacing) * 4);
 }
 .wd-notes li {
-  margin: 2px 0;
+  margin: calc(var(--spacing) * 0.5) 0;
   overflow-wrap: anywhere;
 }
 .wd-full-notes {
-  margin: 0 0 10px;
+  margin: 0 0 calc(var(--spacing) * 2.5);
 }
 .wd-full-notes > summary {
   color: var(--subtle-foreground);
   font-size: 11px;
 }
 .wd-full-notes > div {
-  margin-top: 8px;
+  margin-top: calc(var(--spacing) * 2);
   overflow-wrap: anywhere;
 }

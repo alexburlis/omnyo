@@ -1,3 +1,4 @@
+import { FLOATING_PLACEMENT } from "@omnyo/shared-ui/surface-styles";
 import { useRef, type MouseEvent, type ReactNode } from "react";
 import {
   experimental_Icon as Icon,
@@ -58,7 +59,7 @@ export function ChatActionsMenu({ thread, inline, onOpenChange, onRename }: Chat
       inline={inline}
       side="right"
       align="start"
-      sideOffset={6}
+      sideOffset={FLOATING_PLACEMENT.gap.loose}
       onOpenChange={onOpenChange}
       requestRename={menuRename.requestRename}
       onCloseAutoFocus={menuRename.onCloseAutoFocus}

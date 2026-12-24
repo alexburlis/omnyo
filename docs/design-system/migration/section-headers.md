@@ -590,13 +590,13 @@ In `app.css`, delete `font-size`, `font-weight` and `color` from `.ctf-group` (`
       "file": "standalone-plugins/workspace-github/components/workbench.tsx",
       "symbol": "repository group header (h3 at line 776)",
       "note": "Sticky h3 around a button with aria-expanded, arrow-key handling and a -rotate-90 ChevronDown. CollapsibleSectionHeader with leading for the repository icon and className for the sticky row, or, while the heading question is open, keep the toggle and take SECTION_TITLE_CLASS and SECTION_COUNT_CLASS.",
-      "lines": [825]
+      "lines": [824]
     },
     {
       "file": "standalone-plugins/canvas/components/project.tsx",
       "symbol": "Archived sections and Resolved chats groups (details.cnv-project-panel-group, lines 3299 and 3364)",
       "note": "CollapsibleSection with count; delete the .cnv-project-panel-group summary rules in project.css. The file's other summaries (line 3120) are tree rows and stay.",
-      "lines": [3300, 3365]
+      "lines": [3298, 3363]
     },
     {
       "file": "plugins/storage-retention/src/worktrees/app.tsx",
@@ -620,7 +620,7 @@ In `app.css`, delete `font-size`, `font-weight` and `color` from `.ctf-group` (`
       "file": "standalone-plugins/report-bug/app.tsx",
       "symbol": "context disclosure (button at line 976)",
       "note": "aria-expanded, a ChevronDown/ChevronRight swap and content revealed by getDisclosureRevealClass. Collapsible with CollapsibleTrigger and CollapsibleContent.",
-      "lines": [976]
+      "lines": [946]
     },
     {
       "file": "standalone-plugins/workspace-github/components/sync-notice.tsx",
@@ -682,9 +682,9 @@ In `app.css`, delete `font-size`, `font-weight` and `color` from `.ctf-group` (`
       "note": "Leave: an all-caps date or Draft N kicker above the draft's serif title. A page kicker, not a group title.",
       "leave": true
     },
-    {"file": "apps/app/src/components/sidebar/AppNavRail.tsx", "symbol": "App group", "lines": [988], "note": "Use the shared section headers pattern."},
+    {"file": "apps/app/src/components/sidebar/AppNavRail.tsx", "symbol": "App group", "lines": [989], "note": "Use the shared section headers pattern."},
     {"file": "standalone-plugins/chat-topics/app.tsx", "symbol": "Chat section", "lines": [1665], "note": "Use the shared section headers pattern."},
-    {"file": "standalone-plugins/chat-topics/components/feed.tsx", "symbol": "Feed group", "lines": [1856], "note": "Use the shared section headers pattern."},
+    {"file": "standalone-plugins/chat-topics/components/feed.tsx", "symbol": "Feed group", "lines": [1870], "note": "Use the shared section headers pattern."},
     {"file": "standalone-plugins/state-machines/src/ui/screens/MachineSettings.tsx", "symbol": "Run settings disclosure", "lines": [146], "note": "Use the shared section headers pattern."}
   ]
 }
@@ -790,7 +790,7 @@ A summary with its own plugin class: .wt-disclosure (chevron, hint and count), .
 | --- | --- |
 | [plugins/storage-retention/src/worktrees/app.tsx](../../../plugins/storage-retention/src/worktrees/app.tsx) | 1193, 1217, 1487 |
 | [plugins/storage-retention/src/worktrees/git-retention-panel.tsx](../../../plugins/storage-retention/src/worktrees/git-retention-panel.tsx) | 244 |
-| [standalone-plugins/chat-topics/components/task-overview.tsx](../../../standalone-plugins/chat-topics/components/task-overview.tsx) | 90 |
+| [standalone-plugins/chat-topics/components/task-overview.tsx](../../../standalone-plugins/chat-topics/components/task-overview.tsx) | 91 |
 | [standalone-plugins/skill-discovery/pack-explorer.tsx](../../../standalone-plugins/skill-discovery/pack-explorer.tsx) | 192, 253 |
 
 ### `fold-header-buttons` — 6 elements in 4 files
@@ -811,7 +811,7 @@ A folding group header styled in plugin CSS, with a ChevronRight/ChevronDown swa
 | File | Lines |
 | --- | --- |
 | [standalone-plugins/branch-tree/app.tsx](../../../standalone-plugins/branch-tree/app.tsx) | 744 |
-| [standalone-plugins/chat-groups/app.tsx](../../../standalone-plugins/chat-groups/app.tsx) | 272, 941 |
+| [standalone-plugins/chat-groups/app.tsx](../../../standalone-plugins/chat-groups/app.tsx) | 273, 941 |
 | [standalone-plugins/chat-topics/app.tsx](../../../standalone-plugins/chat-topics/app.tsx) | 1632 |
 | [standalone-plugins/chat-topics/components/chat-group-row.tsx](../../../standalone-plugins/chat-topics/components/chat-group-row.tsx) | 83 |
 | [standalone-plugins/state-machines/src/ui/inspector/fields.tsx](../../../standalone-plugins/state-machines/src/ui/inspector/fields.tsx) | 307 |
@@ -830,7 +830,7 @@ An all-caps heading used as a group title. Keep the heading element and give it 
 
 | File | Lines |
 | --- | --- |
-| [apps/app/src/components/commands/AppCommandShortcutOverlay.tsx](../../../apps/app/src/components/commands/AppCommandShortcutOverlay.tsx) | 722 |
+| [apps/app/src/components/commands/AppCommandShortcutOverlay.tsx](../../../apps/app/src/components/commands/AppCommandShortcutOverlay.tsx) | 720 |
 | [plugins/connect/app.tsx](../../../plugins/connect/app.tsx) | 903 |
 | [plugins/plugin-api-docs/src/product-map.tsx](../../../plugins/plugin-api-docs/src/product-map.tsx) | 244 |
 | [standalone-plugins/canvas/components/outline.tsx](../../../standalone-plugins/canvas/components/outline.tsx) | 91 |
@@ -843,12 +843,12 @@ An all-caps group title styled in plugin CSS: .wd-group, .ct-items-heading, .stm
 
 | File | Lines |
 | --- | --- |
-| [standalone-plugins/canvas/app.css](../../../standalone-plugins/canvas/app.css) | 1280 |
-| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 2403 |
-| [standalone-plugins/state-machines/src/styles/chrome.css](../../../standalone-plugins/state-machines/src/styles/chrome.css) | 365, 1025 |
+| [standalone-plugins/canvas/app.css](../../../standalone-plugins/canvas/app.css) | 1247 |
+| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 2408 |
+| [standalone-plugins/state-machines/src/styles/chrome.css](../../../standalone-plugins/state-machines/src/styles/chrome.css) | 366, 1028 |
 | [standalone-plugins/state-machines/src/styles/inspector.css](../../../standalone-plugins/state-machines/src/styles/inspector.css) | 150 |
 | [standalone-plugins/state-machines/src/styles/overview.css](../../../standalone-plugins/state-machines/src/styles/overview.css) | 368 |
-| [standalone-plugins/workdesk/app.css](../../../standalone-plugins/workdesk/app.css) | 689 |
+| [standalone-plugins/workdesk/app.css](../../../standalone-plugins/workdesk/app.css) | 693 |
 
 ### `plugin-css-rule-titles` — 1 lines in 1 files
 
@@ -856,28 +856,28 @@ A group title with a 1 px line after it in ::after, styled in plugin CSS: .ctf-g
 
 | File | Lines |
 | --- | --- |
-| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 1964 |
+| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 1967 |
 
 ### Listed by hand
 
 | File | Where | Change |
 | --- | --- | --- |
 | [apps/app/src/components/plugin/management/plugin-ui.tsx](../../../apps/app/src/components/plugin/management/plugin-ui.tsx) | `DetailsDisclosure (line 275)` | A local Collapsible with its own trigger look and a rotate-180 chevron. Card variant="flat" around CollapsibleSection; the Technical details use moves to ErrorDetail. |
-| [standalone-plugins/workspace-github/components/workbench.tsx](../../../standalone-plugins/workspace-github/components/workbench.tsx) | `repository group header (h3 at line 776)`, lines 825 | Sticky h3 around a button with aria-expanded, arrow-key handling and a -rotate-90 ChevronDown. CollapsibleSectionHeader with leading for the repository icon and className for the sticky row, or, while the heading question is open, keep the toggle and take SECTION_TITLE_CLASS and SECTION_COUNT_CLASS. |
-| [standalone-plugins/canvas/components/project.tsx](../../../standalone-plugins/canvas/components/project.tsx) | `Archived sections and Resolved chats groups (details.cnv-project-panel-group, lines 3299 and 3364)`, lines 3300, 3365 | CollapsibleSection with count; delete the .cnv-project-panel-group summary rules in project.css. The file's other summaries (line 3120) are tree rows and stay. |
+| [standalone-plugins/workspace-github/components/workbench.tsx](../../../standalone-plugins/workspace-github/components/workbench.tsx) | `repository group header (h3 at line 776)`, lines 824 | Sticky h3 around a button with aria-expanded, arrow-key handling and a -rotate-90 ChevronDown. CollapsibleSectionHeader with leading for the repository icon and className for the sticky row, or, while the heading question is open, keep the toggle and take SECTION_TITLE_CLASS and SECTION_COUNT_CLASS. |
+| [standalone-plugins/canvas/components/project.tsx](../../../standalone-plugins/canvas/components/project.tsx) | `Archived sections and Resolved chats groups (details.cnv-project-panel-group, lines 3299 and 3364)`, lines 3298, 3363 | CollapsibleSection with count; delete the .cnv-project-panel-group summary rules in project.css. The file's other summaries (line 3120) are tree rows and stay. |
 | [plugins/storage-retention/src/worktrees/app.tsx](../../../plugins/storage-retention/src/worktrees/app.tsx) | `Cleanup details and Skipped worktrees folds (details at lines 377 and 1161)`, lines 378, 1162 | Bare summaries styled by the .wt-app details rules. Collapsible with CollapsibleTrigger and CollapsibleContent. The file's Compare with details (line 1975) is a branch list for Selects. |
 | [plugins/connect/app.tsx](../../../plugins/connect/app.tsx) | `host group header (button at line 929)`, lines 929 | aria-expanded with a ChevronRight turned by !collapsed (line 950), a StatusDot, the host name and a count. CollapsibleSectionHeader with leading={<StatusDot />}, count and countLabel, and the Revoke all button in actions; drop the aria-label. |
 | [plugins/provider-usage/app.tsx](../../../plugins/provider-usage/app.tsx) | `UsageWindow (button at line 344)`, lines 344 | The whole meter row is a button with aria-expanded that reveals the reset time inside itself with getDisclosureRevealClass. Collapsible with CollapsibleTrigger asChild on the row and CollapsibleContent for the reset line, in place of showReset. |
-| [standalone-plugins/report-bug/app.tsx](../../../standalone-plugins/report-bug/app.tsx) | `context disclosure (button at line 976)`, lines 976 | aria-expanded, a ChevronDown/ChevronRight swap and content revealed by getDisclosureRevealClass. Collapsible with CollapsibleTrigger and CollapsibleContent. |
+| [standalone-plugins/report-bug/app.tsx](../../../standalone-plugins/report-bug/app.tsx) | `context disclosure (button at line 976)`, lines 946 | aria-expanded, a ChevronDown/ChevronRight swap and content revealed by getDisclosureRevealClass. Collapsible with CollapsibleTrigger and CollapsibleContent. |
 | [standalone-plugins/workspace-github/components/sync-notice.tsx](../../../standalone-plugins/workspace-github/components/sync-notice.tsx) | `notice header row (button at line 138)`, lines 153 | aria-expanded, aria-controls and a ChevronUp/ChevronDown swap on the notice's header row. Collapsible open={open} with CollapsibleTrigger asChild on the row and CollapsibleContent for the detail list. The tinted box is Notices'. |
 | [apps/app/src/components/secondary-panel/info/info-list.tsx](../../../apps/app/src/components/secondary-panel/info/info-list.tsx) | `InfoSubheading (line 144)` | A local label · count subheading in text-2xs subtle with a tabular count. SectionHeader with count and countLabel, or SECTION_TITLE_CLASS and SECTION_COUNT_CLASS on its own row. |
 | [plugins/automations/bots-sidebar.tsx](../../../plugins/automations/bots-sidebar.tsx) | `bot status group title (h2 at line 315)` | A plain h2 group title in text-[11px] with a bare tabular count. Keep the h2; SECTION_TITLE_CLASS on the label and SECTION_COUNT_CLASS on the count. |
 | [standalone-plugins/sentry/src/ui/view.tsx](../../../standalone-plugins/sentry/src/ui/view.tsx) | `Workspace nav group title (span.sentry-eyebrow at line 472)` | Titles the project nav group, not a kicker above a page title. SECTION_TITLE_CLASS on the span; move the margins of .sentry-project-nav > .sentry-eyebrow (style.css:228) to Tailwind classes and delete that rule. |
 | [apps/app/src/components/thread/timeline/ThreadContextWindowDetails.tsx](../../../apps/app/src/components/thread/timeline/ThreadContextWindowDetails.tsx) | `context-window category row (button at line 220)`, lines 220 | A hand-built reveal: aria-expanded, aria-controls, an svg chevron turned by expanded && "rotate-90" (line 203) and ContextWindowReveal, a wrapper of getDisclosureRevealClass. Collapsible with CollapsibleTrigger (group, group-data-[state=open]:rotate-90 on the svg) and CollapsibleContent; a row with no items stays a plain div. ContextWindowReveal stays while ThreadContextWindowIndicator uses it. Its ring is Focus rings'. |
 | [standalone-plugins/state-machines/src/ui/screens/MachinePage.tsx](../../../standalone-plugins/state-machines/src/ui/screens/MachinePage.tsx) | `run card toggle (button.stm-run-toggle at line 216)`, lines 590 | A run card's head row: aria-expanded, aria-controls, a ChevronRight/ChevronDown swap, a StatusDot, the state title and a toned status word, with a body (RunDetail) rendered only while open. A hand-built reveal, not a group header: Collapsible asChild on the li, CollapsibleTrigger asChild on this button, one ChevronRight with group-data-[state=open]:rotate-90, CollapsibleContent for .stm-run-body in place of the open guard and bodyId. The meta and Open run stay beside the trigger. Delete .stm-run-chevron; the card (.stm-run) is Cards'. |
-| [apps/app/src/components/sidebar/AppNavRail.tsx](../../../apps/app/src/components/sidebar/AppNavRail.tsx) | `App group`, lines 988 | Use the shared section headers pattern. |
+| [apps/app/src/components/sidebar/AppNavRail.tsx](../../../apps/app/src/components/sidebar/AppNavRail.tsx) | `App group`, lines 989 | Use the shared section headers pattern. |
 | [standalone-plugins/chat-topics/app.tsx](../../../standalone-plugins/chat-topics/app.tsx) | `Chat section`, lines 1665 | Use the shared section headers pattern. |
-| [standalone-plugins/chat-topics/components/feed.tsx](../../../standalone-plugins/chat-topics/components/feed.tsx) | `Feed group`, lines 1856 | Use the shared section headers pattern. |
+| [standalone-plugins/chat-topics/components/feed.tsx](../../../standalone-plugins/chat-topics/components/feed.tsx) | `Feed group`, lines 1870 | Use the shared section headers pattern. |
 | [standalone-plugins/state-machines/src/ui/screens/MachineSettings.tsx](../../../standalone-plugins/state-machines/src/ui/screens/MachineSettings.tsx) | `Run settings disclosure`, lines 146 | Use the shared section headers pattern. |
 
 ## Left alone on purpose
@@ -891,7 +891,7 @@ The summary of a details with role="treeitem" in the canvas project tree (projec
 | File | Lines |
 | --- | --- |
 | [standalone-plugins/canvas/components/project-switcher.tsx](../../../standalone-plugins/canvas/components/project-switcher.tsx) | 89 |
-| [standalone-plugins/canvas/components/project.tsx](../../../standalone-plugins/canvas/components/project.tsx) | 3120 |
+| [standalone-plugins/canvas/components/project.tsx](../../../standalone-plugins/canvas/components/project.tsx) | 3118 |
 
 ### `timeline-row-disclosure` — 2 elements in 2 files
 
@@ -909,8 +909,8 @@ All-caps kickers above a page, card, dialog or cause title (.sentry-eyebrow abov
 | File | Lines |
 | --- | --- |
 | [standalone-plugins/sentry/src/ui/style.css](../../../standalone-plugins/sentry/src/ui/style.css) | 67 |
-| [standalone-plugins/state-machines/src/styles/attention.css](../../../standalone-plugins/state-machines/src/styles/attention.css) | 123 |
-| [standalone-plugins/stats/app.css](../../../standalone-plugins/stats/app.css) | 65 |
+| [standalone-plugins/state-machines/src/styles/attention.css](../../../standalone-plugins/state-machines/src/styles/attention.css) | 125 |
+| [standalone-plugins/stats/app.css](../../../standalone-plugins/stats/app.css) | 64 |
 
 ### Left alone, listed by hand
 

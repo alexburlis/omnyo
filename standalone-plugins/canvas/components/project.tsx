@@ -22,6 +22,7 @@ import {
   DropdownMenuTrigger,
 } from "@omnyo/shared-ui/dropdown-menu";
 import { truncateMenuLabel } from "@omnyo/shared-ui/menu-styles";
+import { MOTION_DURATION_MS, prefersReducedMotion } from "@omnyo/shared-ui/motion";
 import { ResourceContextMenu } from "@omnyo/shared-ui/resource-list";
 import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import { ReturnBoard } from "./project-return";
@@ -1079,12 +1080,9 @@ function ProjectCanvasBody({
         );
 
         const distance = Math.hypot(next.x - cameraRef.current.x, next.y - cameraRef.current.y);
-        setCrossfade(
-          distance > fitSize.width * 5 &&
-            !window.matchMedia("(prefers-reduced-motion: reduce)").matches,
-        );
+        setCrossfade(distance > fitSize.width * 5 && !prefersReducedMotion());
         window.clearTimeout(fadeTimer.current);
-        fadeTimer.current = window.setTimeout(() => setCrossfade(false), 350);
+        fadeTimer.current = window.setTimeout(() => setCrossfade(false), MOTION_DURATION_MS.slow);
         commands.current?.restore(next);
       };
 

@@ -430,7 +430,7 @@ This is an SDK change: decide it with the SDK owners, then widen `ExperimentalIm
     {
       "file": "apps/app/src/components/ui/split-button.tsx",
       "symbol": "SplitButton (main half and chevron)",
-      "lines": [99, 120],
+      "lines": [100, 121],
       "note": "Owner. Move to shared-ui without the command prop, with variant, size and an optional primaryAction."
     },
     {
@@ -513,7 +513,7 @@ A gradient laid over a scroller's edge. Becomes OverflowFade with placement, ton
 | --- | --- |
 | [apps/app/src/components/plugin/management/PluginBrowseControls.tsx](../../../apps/app/src/components/plugin/management/PluginBrowseControls.tsx) | 600 |
 | [apps/app/src/components/thread/timeline/TimelineDetailScroll.tsx](../../../apps/app/src/components/thread/timeline/TimelineDetailScroll.tsx) | 91, 98 |
-| [apps/app/src/components/thread/toc/ThreadTableOfContents.tsx](../../../apps/app/src/components/thread/toc/ThreadTableOfContents.tsx) | 861, 867 |
+| [apps/app/src/components/thread/toc/ThreadTableOfContents.tsx](../../../apps/app/src/components/thread/toc/ThreadTableOfContents.tsx) | 863, 869 |
 | [plugins/automations/detail-view.tsx](../../../plugins/automations/detail-view.tsx) | 254 |
 | [plugins/docs/app.tsx](../../../plugins/docs/app.tsx) | 1353 |
 | [plugins/inline-vis/app.tsx](../../../plugins/inline-vis/app.tsx) | 338 |
@@ -574,7 +574,7 @@ A hand-made colour swatch picker: the radiogroup and its swatch radios. Becomes 
 | File | Where | Change |
 | --- | --- | --- |
 | [apps/app/src/components/ui/overflow-fade.tsx](../../../apps/app/src/components/ui/overflow-fade.tsx) | `OverflowFade` | Owner. Move to shared-ui and add the popover tone and the 64 px md size. |
-| [apps/app/src/components/ui/split-button.tsx](../../../apps/app/src/components/ui/split-button.tsx) | `SplitButton (main half and chevron)`, lines 99, 120 | Owner. Move to shared-ui without the command prop, with variant, size and an optional primaryAction. |
+| [apps/app/src/components/ui/split-button.tsx](../../../apps/app/src/components/ui/split-button.tsx) | `SplitButton (main half and chevron)`, lines 100, 121 | Owner. Move to shared-ui without the command prop, with variant, size and an optional primaryAction. |
 | [apps/app/src/components/ui/diff-stats-tally.tsx](../../../apps/app/src/components/ui/diff-stats-tally.tsx) | `DiffStatsTally, DiffSizeBar, getDiffSizeBarBlocks` | Owner. Move to shared-ui with its own en-US number format. |
 | [apps/app/src/components/ui/truncate-start.tsx](../../../apps/app/src/components/ui/truncate-start.tsx) | `TruncateStart` | Owner. Move to shared-ui as it is. |
 | [apps/app/src/components/ui/error-detail.tsx](../../../apps/app/src/components/ui/error-detail.tsx) | `ErrorDetail` | Owner. Move to shared-ui after CopyIconButton exists; drop the opacity modifiers. |

@@ -303,7 +303,7 @@ A hand-styled table of numbers or facts. Becomes the shared Table once Build fir
 | [plugins/storage-retention/app.tsx](../../../plugins/storage-retention/app.tsx) | 2372, 3173 |
 | [standalone-plugins/canvas/components/bound-module.tsx](../../../standalone-plugins/canvas/components/bound-module.tsx) | 60 |
 | [standalone-plugins/stats/components/stats-chart.tsx](../../../standalone-plugins/stats/components/stats-chart.tsx) | 303 |
-| [standalone-plugins/stats/components/stats-health.tsx](../../../standalone-plugins/stats/components/stats-health.tsx) | 84 |
+| [standalone-plugins/stats/components/stats-health.tsx](../../../standalone-plugins/stats/components/stats-health.tsx) | 81 |
 | [standalone-plugins/stats/components/stats-overview.tsx](../../../standalone-plugins/stats/components/stats-overview.tsx) | 83 |
 | [standalone-plugins/stats/components/stats-speed.tsx](../../../standalone-plugins/stats/components/stats-speed.tsx) | 109 |
 

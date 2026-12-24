@@ -1,4 +1,20 @@
+import { truncateToWidth } from "@omnyo/domain/text-utils";
 import { z } from "zod";
+
+const MENU_LABEL_COLUMNS = 40;
+
+export function compactDesktopMenuLabel(
+  text: string,
+  shortLabel?: string,
+): string {
+  const name = text.replace(/\s+/gu, " ").trim();
+
+  if (truncateToWidth(name, MENU_LABEL_COLUMNS) === name) return name;
+
+  if (shortLabel !== undefined) return shortLabel;
+
+  return `${truncateToWidth(name, MENU_LABEL_COLUMNS - 1).trimEnd()}…`;
+}
 
 const id = z.string().min(1).max(64);
 

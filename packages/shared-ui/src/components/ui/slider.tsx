@@ -3,6 +3,7 @@ import * as SliderPrimitive from "@radix-ui/react-slider";
 
 import { cn } from "../../lib/utils";
 import { FOCUS_RING_CLASS } from "./focus-ring.js";
+import { KNOB_CLASS } from "./control-styles.js";
 
 const Slider = React.forwardRef<
   React.ElementRef<typeof SliderPrimitive.Root>,
@@ -34,7 +35,8 @@ const Slider = React.forwardRef<
         aria-labelledby={ariaLabelledBy}
         aria-valuetext={ariaValueText}
         className={cn(
-          "relative block size-4 rounded-full border border-input bg-(--material-knob) after:absolute after:-inset-1 after:content-[''] pointer-coarse:size-6 pointer-coarse:after:-inset-2.5 shadow-(--material-knob-shadow) transition-colors data-disabled:pointer-events-none",
+          KNOB_CLASS,
+          "relative block size-4 border border-input after:absolute after:-inset-1 after:content-[''] pointer-coarse:size-6 pointer-coarse:after:-inset-2.5 transition-colors data-disabled:pointer-events-none",
           FOCUS_RING_CLASS,
         )}
       />

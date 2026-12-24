@@ -316,7 +316,7 @@ Add `component("Rows and lists", "detail-card", "Key and value list", "Show fact
     {
       "file": "standalone-plugins/chat-topics/components/task-overview.tsx",
       "symbol": "Machine usage strip, Metric (.ct-task-metric)",
-      "lines": [223],
+      "lines": [224],
       "leave": true,
       "note": "Three `Metric` tiles (label, value and sparkline, `task-manager.css:93`) on a tinted strip. Stat tiles; they wait for the open question."
     },
@@ -347,9 +347,9 @@ A hand-made definition list. Becomes DetailCard with DetailRow once the module i
 | [apps/app/src/components/plugin/management/AddPluginDialog.tsx](../../../apps/app/src/components/plugin/management/AddPluginDialog.tsx) | 229 |
 | [apps/app/src/components/plugin/management/plugin-ui.tsx](../../../apps/app/src/components/plugin/management/plugin-ui.tsx) | 323 |
 | [apps/app/src/components/plugin/management/PluginMarketplaceListing.tsx](../../../apps/app/src/components/plugin/management/PluginMarketplaceListing.tsx) | 82 |
-| [apps/app/src/components/promptbox/banner/ThreadGoalCard.tsx](../../../apps/app/src/components/promptbox/banner/ThreadGoalCard.tsx) | 177 |
+| [apps/app/src/components/promptbox/banner/ThreadGoalCard.tsx](../../../apps/app/src/components/promptbox/banner/ThreadGoalCard.tsx) | 178 |
 | [apps/app/src/components/settings/CapabilityInventory.tsx](../../../apps/app/src/components/settings/CapabilityInventory.tsx) | 63 |
-| [apps/app/src/views/thread-detail/ThreadDetailHeader.tsx](../../../apps/app/src/views/thread-detail/ThreadDetailHeader.tsx) | 633 |
+| [apps/app/src/views/thread-detail/ThreadDetailHeader.tsx](../../../apps/app/src/views/thread-detail/ThreadDetailHeader.tsx) | 634 |
 | [plugins/account-pool/app.tsx](../../../plugins/account-pool/app.tsx) | 2501 |
 | [plugins/automations/workflow-panel.tsx](../../../plugins/automations/workflow-panel.tsx) | 671 |
 | [plugins/automations/workflow-setup.tsx](../../../plugins/automations/workflow-setup.tsx) | 777 |
@@ -365,14 +365,14 @@ A hand-made definition list. Becomes DetailCard with DetailRow once the module i
 | [standalone-plugins/skill-discovery/curated-browser.tsx](../../../standalone-plugins/skill-discovery/curated-browser.tsx) | 317 |
 | [standalone-plugins/skill-discovery/library-page.tsx](../../../standalone-plugins/skill-discovery/library-page.tsx) | 343, 2059 |
 | [standalone-plugins/skill-discovery/pack-explorer.tsx](../../../standalone-plugins/skill-discovery/pack-explorer.tsx) | 759, 910 |
-| [standalone-plugins/state-machines/src/ui/graph/Canvas.tsx](../../../standalone-plugins/state-machines/src/ui/graph/Canvas.tsx) | 1924 |
+| [standalone-plugins/state-machines/src/ui/graph/Canvas.tsx](../../../standalone-plugins/state-machines/src/ui/graph/Canvas.tsx) | 1925 |
 | [standalone-plugins/state-machines/src/ui/inspector/DraftOverview.tsx](../../../standalone-plugins/state-machines/src/ui/inspector/DraftOverview.tsx) | 167 |
 | [standalone-plugins/state-machines/src/ui/inspector/fields.tsx](../../../standalone-plugins/state-machines/src/ui/inspector/fields.tsx) | 339 |
 | [standalone-plugins/state-machines/src/ui/log/InstanceLog.tsx](../../../standalone-plugins/state-machines/src/ui/log/InstanceLog.tsx) | 457 |
 | [standalone-plugins/state-machines/src/ui/screens/MachineSettings.tsx](../../../standalone-plugins/state-machines/src/ui/screens/MachineSettings.tsx) | 67, 158, 178 |
 | [standalone-plugins/state-machines/src/ui/screens/RunOverviewScreen.tsx](../../../standalone-plugins/state-machines/src/ui/screens/RunOverviewScreen.tsx) | 710 |
 | [standalone-plugins/stats/components/stats-health.tsx](../../../standalone-plugins/stats/components/stats-health.tsx) | 39 |
-| [standalone-plugins/workspace-github/components/workbench.tsx](../../../standalone-plugins/workspace-github/components/workbench.tsx) | 1235 |
+| [standalone-plugins/workspace-github/components/workbench.tsx](../../../standalone-plugins/workspace-github/components/workbench.tsx) | 1234 |
 
 ### `span-grid-key-values` — 1 lines in 1 files
 
@@ -408,7 +408,7 @@ Stat tiles written as a `<dl>`: Glance's Facts grid, `.stm-run-summary`, `.stm-b
 | File | Where | Change |
 | --- | --- | --- |
 | [plugins/account-pool/AccountListRow.tsx](../../../plugins/account-pool/AccountListRow.tsx) | `QuotaValue`, lines 58 | A quota stat cell: an uppercase 10 px window label over a percentage, drawn with `div`s. A stat tile; it waits for the open question. |
-| [standalone-plugins/chat-topics/components/task-overview.tsx](../../../standalone-plugins/chat-topics/components/task-overview.tsx) | `Machine usage strip, Metric (.ct-task-metric)`, lines 223 | Three `Metric` tiles (label, value and sparkline, `task-manager.css:93`) on a tinted strip. Stat tiles; they wait for the open question. |
+| [standalone-plugins/chat-topics/components/task-overview.tsx](../../../standalone-plugins/chat-topics/components/task-overview.tsx) | `Machine usage strip, Metric (.ct-task-metric)`, lines 224 | Three `Metric` tiles (label, value and sparkline, `task-manager.css:93`) on a tinted strip. Stat tiles; they wait for the open question. |
 | [standalone-plugins/inline-ui/app.css](../../../standalone-plugins/inline-ui/app.css) | `.omnyo-inline-metric`, lines 141 | Bordered 9 px tiles (label, value, detail) for the agent-written metrics block (`blocks.tsx:57`), content under `data-omnyo-inline-ui`. Stat tiles; they wait for the open question. |
 
 <!-- inventory:end -->

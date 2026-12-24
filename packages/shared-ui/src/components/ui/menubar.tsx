@@ -1,12 +1,13 @@
+import { FLOATING_PLACEMENT } from "./surface-styles.js";
 import * as React from "react";
 import * as MenubarPrimitive from "@radix-ui/react-menubar";
 
 import { cn } from "../../lib/utils";
 import { Icon } from "./icon";
-import { FLOATING_FADE_MOTION, FLOATING_MENU_MOTION } from "./motion";
 import {
   MENU_SHORTCUT_BASE_CLASS,
-  MENU_CONTENT_BASE_CLASS,
+  MENU_INSET_CLASS,
+  menuContentClass,
   MENU_SUB_TRIGGER_BASE_CLASS,
   MENU_ITEM_BASE_CLASS,
   MENU_ITEM_NEUTRAL_STATE_CLASS,
@@ -85,7 +86,11 @@ const MenubarSubTrigger = React.forwardRef<
 >(({ className, inset, children, ...props }, ref) => (
   <MenubarPrimitive.SubTrigger
     ref={ref}
-    className={cn(MENU_SUB_TRIGGER_BASE_CLASS, inset && "pl-7", className)}
+    className={cn(
+      MENU_SUB_TRIGGER_BASE_CLASS,
+      inset && MENU_INSET_CLASS,
+      className,
+    )}
     {...props}
   >
     {children}
@@ -99,17 +104,19 @@ const MenubarSubContent = React.forwardRef<
   React.ElementRef<typeof MenubarPrimitive.SubContent>,
   React.ComponentPropsWithoutRef<typeof MenubarPrimitive.SubContent>
 >(({ className, ...props }, ref) => (
-  <MenubarPrimitive.SubContent
-    ref={ref}
-    {...usePortalScopeProps()}
-    className={cn(
-      MENU_CONTENT_BASE_CLASS,
-      "z-50 min-w-[8rem] origin-(--radix-menubar-content-transform-origin)",
-      FLOATING_FADE_MOTION,
-      className,
-    )}
-    {...props}
-  />
+  <MenubarPrimitive.Portal>
+    <MenubarPrimitive.SubContent
+      ref={ref}
+      {...usePortalScopeProps()}
+      collisionPadding={FLOATING_PLACEMENT.collisionPadding}
+      avoidCollisions={FLOATING_PLACEMENT.avoidCollisions}
+      className={menuContentClass("menubar", {
+        submenu: true,
+        className: cn("min-w-32", className),
+      })}
+      {...props}
+    />
+  </MenubarPrimitive.Portal>
 ));
 
 MenubarSubContent.displayName = MenubarPrimitive.SubContent.displayName;
@@ -119,7 +126,13 @@ const MenubarContent = React.forwardRef<
   React.ComponentPropsWithoutRef<typeof MenubarPrimitive.Content>
 >(
   (
-    { className, align = "start", alignOffset = -4, sideOffset = 8, ...props },
+    {
+      className,
+      align = FLOATING_PLACEMENT.triggerAlign,
+      alignOffset = FLOATING_PLACEMENT.menubar.alignOffset,
+      sideOffset = FLOATING_PLACEMENT.menubar.sideOffset,
+      ...props
+    },
     ref,
   ) => (
     <MenubarPrimitive.Portal>
@@ -129,12 +142,11 @@ const MenubarContent = React.forwardRef<
         align={align}
         alignOffset={alignOffset}
         sideOffset={sideOffset}
-        className={cn(
-          MENU_CONTENT_BASE_CLASS,
-          "z-50 min-w-[12rem] origin-(--radix-menubar-content-transform-origin)",
-          FLOATING_MENU_MOTION,
-          className,
-        )}
+        collisionPadding={FLOATING_PLACEMENT.collisionPadding}
+        avoidCollisions={FLOATING_PLACEMENT.avoidCollisions}
+        className={menuContentClass("menubar", {
+          className: cn("min-w-48", className),
+        })}
         {...props}
       />
     </MenubarPrimitive.Portal>
@@ -154,7 +166,7 @@ const MenubarItem = React.forwardRef<
     className={cn(
       MENU_ITEM_BASE_CLASS,
       MENU_ITEM_NEUTRAL_STATE_CLASS,
-      inset && "pl-7",
+      inset && MENU_INSET_CLASS,
       className,
     )}
     {...props}
@@ -212,7 +224,7 @@ const MenubarLabel = React.forwardRef<
 >(({ className, inset, ...props }, ref) => (
   <MenubarPrimitive.Label
     ref={ref}
-    className={cn(MENU_LABEL_BASE_CLASS, inset && "pl-7", className)}
+    className={cn(MENU_LABEL_BASE_CLASS, inset && MENU_INSET_CLASS, className)}
     {...props}
   />
 ));

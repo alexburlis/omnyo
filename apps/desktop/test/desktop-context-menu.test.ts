@@ -197,6 +197,34 @@ describe("desktop context menu", () => {
     expect(webContents.addedDictionaryWords).toEqual(["bbapp"]);
   });
 
+  it("shortens native spelling labels while keeping the original words for actions", () => {
+    const webContents = createFakeWebContents();
+    const misspelledWord = "t".repeat(100);
+    const suggestion = "w".repeat(100);
+
+    const template = buildDesktopContextMenuTemplate({
+      webContents,
+      params: createContextMenuParams({
+        isEditable: true,
+        misspelledWord,
+        dictionarySuggestions: [suggestion],
+      }),
+    });
+
+    expect(template[0]).toMatchObject({
+      label: "w".repeat(39) + "…",
+      toolTip: suggestion,
+    });
+    expect(template[1]).toMatchObject({
+      label: "Add to Dictionary",
+      accessibilityLabel: `Add "${misspelledWord}" to Dictionary`,
+    });
+    clickMenuItem(template[0]);
+    clickMenuItem(template[1]);
+    expect(webContents.replacedMisspellings).toEqual([suggestion]);
+    expect(webContents.addedDictionaryWords).toEqual([misspelledWord]);
+  });
+
   it("keeps standard edit actions in editable context menus", () => {
     const webContents = createFakeWebContents();
 

@@ -288,7 +288,7 @@ Variant A: `shadow-[…]`. Replace by role: raised material, a seam border, or t
 
 | File | Lines |
 | --- | --- |
-| [apps/app/src/components/commands/AppCommandShortcutOverlay.tsx](../../../apps/app/src/components/commands/AppCommandShortcutOverlay.tsx) | 221 |
+| [apps/app/src/components/commands/AppCommandShortcutOverlay.tsx](../../../apps/app/src/components/commands/AppCommandShortcutOverlay.tsx) | 219 |
 | [apps/app/src/components/git-diff/GitDiffCardHeader.tsx](../../../apps/app/src/components/git-diff/GitDiffCardHeader.tsx) | 325 |
 | [apps/app/src/components/thread/timeline/StickyUserMessage.tsx](../../../apps/app/src/components/thread/timeline/StickyUserMessage.tsx) | 363 |
 
@@ -308,7 +308,7 @@ Variant B: a scale shadow on a floating, modal or dragged surface. Use the mater
 | [plugins/plugin-api-docs/src/surface-card.tsx](../../../plugins/plugin-api-docs/src/surface-card.tsx) | 131 |
 | [plugins/tasks/views/board/index.tsx](../../../plugins/tasks/views/board/index.tsx) | 414 |
 | [plugins/tasks/views/detail/attachments.tsx](../../../plugins/tasks/views/detail/attachments.tsx) | 124, 126, 137 |
-| [plugins/team-chat/app/MessageComposer.tsx](../../../plugins/team-chat/app/MessageComposer.tsx) | 955 |
+| [plugins/team-chat/app/MessageComposer.tsx](../../../plugins/team-chat/app/MessageComposer.tsx) | 956 |
 
 ### `css-drop-shadow` — 9 lines in 6 files
 
@@ -316,11 +316,11 @@ Variant C: a shadow layer with a blur written out in CSS or a style object. Repl
 
 | File | Lines |
 | --- | --- |
-| [apps/app/src/app.css](../../../apps/app/src/app.css) | 1220, 1221 |
-| [apps/app/src/components/sidebar/glassy/app-picker.css](../../../apps/app/src/components/sidebar/glassy/app-picker.css) | 275 |
+| [apps/app/src/app.css](../../../apps/app/src/app.css) | 1221, 1222 |
+| [apps/app/src/components/sidebar/glassy/app-picker.css](../../../apps/app/src/components/sidebar/glassy/app-picker.css) | 278 |
 | [apps/app/src/lib/split-drag/splitDragSession.ts](../../../apps/app/src/lib/split-drag/splitDragSession.ts) | 335 |
-| [standalone-plugins/canvas/app.css](../../../standalone-plugins/canvas/app.css) | 75, 966, 984 |
-| [standalone-plugins/state-machines/src/styles/attention.css](../../../standalone-plugins/state-machines/src/styles/attention.css) | 254 |
+| [standalone-plugins/canvas/app.css](../../../standalone-plugins/canvas/app.css) | 75, 933, 951 |
+| [standalone-plugins/state-machines/src/styles/attention.css](../../../standalone-plugins/state-machines/src/styles/attention.css) | 256 |
 | [standalone-plugins/state-machines/src/styles/inspector.css](../../../standalone-plugins/state-machines/src/styles/inspector.css) | 34 |
 
 ### `css-scale-shadow` — 10 lines in 4 files
@@ -329,10 +329,10 @@ Variant D: `var(--shadow-md)` or larger as a layer in plugin CSS, all on floatin
 
 | File | Lines |
 | --- | --- |
-| [standalone-plugins/canvas/app.css](../../../standalone-plugins/canvas/app.css) | 1154, 1200 |
-| [standalone-plugins/canvas/project.css](../../../standalone-plugins/canvas/project.css) | 421, 867, 1211, 1339, 1560, 1570 |
-| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 1654 |
-| [standalone-plugins/sentry/src/ui/style.css](../../../standalone-plugins/sentry/src/ui/style.css) | 629 |
+| [standalone-plugins/canvas/app.css](../../../standalone-plugins/canvas/app.css) | 1121, 1167 |
+| [standalone-plugins/canvas/project.css](../../../standalone-plugins/canvas/project.css) | 421, 869, 1214, 1342, 1563, 1573 |
+| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 1656 |
+| [standalone-plugins/sentry/src/ui/style.css](../../../standalone-plugins/sentry/src/ui/style.css) | 598 |
 
 <!-- inventory:end -->
 

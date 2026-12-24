@@ -397,7 +397,7 @@ A small rounded grey pill with a word. Counts (`tabular-nums`), code, controls (
 | [plugins/memory/app.tsx](../../../plugins/memory/app.tsx) | 64 |
 | [plugins/provider-usage/app.tsx](../../../plugins/provider-usage/app.tsx) | 437 |
 | [plugins/provider-usage/settings.tsx](../../../plugins/provider-usage/settings.tsx) | 44 |
-| [plugins/tasks/views/activity/task-activity.tsx](../../../plugins/tasks/views/activity/task-activity.tsx) | 351 |
+| [plugins/tasks/views/activity/task-activity.tsx](../../../plugins/tasks/views/activity/task-activity.tsx) | 354 |
 | [plugins/tasks/views/embed/index.tsx](../../../plugins/tasks/views/embed/index.tsx) | 287 |
 | [plugins/team-chat/app.tsx](../../../plugins/team-chat/app.tsx) | 519 |
 | [plugins/team-chat/app/ChannelTimeline.tsx](../../../plugins/team-chat/app/ChannelTimeline.tsx) | 444, 448, 452, 474 |
@@ -405,7 +405,7 @@ A small rounded grey pill with a word. Counts (`tabular-nums`), code, controls (
 | [plugins/team-chat/app/SearchModal.tsx](../../../plugins/team-chat/app/SearchModal.tsx) | 412, 423, 428 |
 | [plugins/team-chat/app/SlackImportView.tsx](../../../plugins/team-chat/app/SlackImportView.tsx) | 1520 |
 | [plugins/team-chat/app/ThreadPane.tsx](../../../plugins/team-chat/app/ThreadPane.tsx) | 287 |
-| [standalone-plugins/canvas/components/project.tsx](../../../standalone-plugins/canvas/components/project.tsx) | 349, 3064, 3069 |
+| [standalone-plugins/canvas/components/project.tsx](../../../standalone-plugins/canvas/components/project.tsx) | 350, 3062, 3067 |
 | [standalone-plugins/glance/components/page.tsx](../../../standalone-plugins/glance/components/page.tsx) | 261 |
 | [standalone-plugins/workspace-github/app.tsx](../../../standalone-plugins/workspace-github/app.tsx) | 1013 |
 
@@ -427,7 +427,7 @@ Tone maps that pair a status fill with a text colour for a pill. A `StatusTone` 
 | File | Lines |
 | --- | --- |
 | [apps/app/src/views/home-orientation/HomeOrientation.tsx](../../../apps/app/src/views/home-orientation/HomeOrientation.tsx) | 71, 72, 74, 77 |
-| [plugins/account-usage/components/usage-footer.tsx](../../../plugins/account-usage/components/usage-footer.tsx) | 153, 154 |
+| [plugins/account-usage/components/usage-footer.tsx](../../../plugins/account-usage/components/usage-footer.tsx) | 155, 156 |
 | [plugins/tasks/views/list/row.tsx](../../../plugins/tasks/views/list/row.tsx) | 50 |
 | [standalone-plugins/canvas/components/item-share.tsx](../../../standalone-plugins/canvas/components/item-share.tsx) | 80, 81, 82 |
 
@@ -440,7 +440,7 @@ A `Badge` recoloured or resized through `className` on one line. Keep only width
 | [apps/app/src/components/plugin/management/PluginOfficialBadge.tsx](../../../apps/app/src/components/plugin/management/PluginOfficialBadge.tsx) | 5 |
 | [apps/app/src/components/plugin/PluginSlotMount.tsx](../../../apps/app/src/components/plugin/PluginSlotMount.tsx) | 101 |
 | [apps/app/src/components/settings/MarketplacesSettingsSection.tsx](../../../apps/app/src/components/settings/MarketplacesSettingsSection.tsx) | 307 |
-| [apps/app/src/components/thread/timeline/TurnGitPill.tsx](../../../apps/app/src/components/thread/timeline/TurnGitPill.tsx) | 285 |
+| [apps/app/src/components/thread/timeline/TurnGitPill.tsx](../../../apps/app/src/components/thread/timeline/TurnGitPill.tsx) | 286 |
 
 ### `css-chip-classes` — 52 lines in 13 files
 
@@ -451,16 +451,16 @@ Plugin CSS for a pill, chip, badge or tag and its tone modifiers. Buttons, code 
 | [plugins/storage-retention/src/worktrees/style.css](../../../plugins/storage-retention/src/worktrees/style.css) | 340 |
 | [standalone-plugins/canvas/project.css](../../../standalone-plugins/canvas/project.css) | 347, 367 |
 | [standalone-plugins/chat-groups/app.css](../../../standalone-plugins/chat-groups/app.css) | 340, 361 |
-| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 2186, 2196, 2494, 2504, 2508, 2512, 2516 |
+| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 2191, 2201, 2500, 2510, 2514, 2518, 2522 |
 | [standalone-plugins/chat-topics/decision-inbox.css](../../../standalone-plugins/chat-topics/decision-inbox.css) | 168, 177, 180, 183 |
 | [standalone-plugins/inline-ui/app.css](../../../standalone-plugins/inline-ui/app.css) | 183, 188, 193, 198, 203, 228 |
 | [standalone-plugins/skill-discovery/app.css](../../../standalone-plugins/skill-discovery/app.css) | 796 |
 | [standalone-plugins/state-machines/src/styles/base.css](../../../standalone-plugins/state-machines/src/styles/base.css) | 195, 217, 227, 236, 244, 253, 263, 270, 284, 289, 294, 299 |
-| [standalone-plugins/state-machines/src/styles/chrome.css](../../../standalone-plugins/state-machines/src/styles/chrome.css) | 645 |
+| [standalone-plugins/state-machines/src/styles/chrome.css](../../../standalone-plugins/state-machines/src/styles/chrome.css) | 646 |
 | [standalone-plugins/state-machines/src/styles/graph.css](../../../standalone-plugins/state-machines/src/styles/graph.css) | 472, 485, 486, 490, 491 |
 | [standalone-plugins/state-machines/src/styles/inspector.css](../../../standalone-plugins/state-machines/src/styles/inspector.css) | 188, 202, 643, 678 |
-| [standalone-plugins/stats/app.css](../../../standalone-plugins/stats/app.css) | 904, 915, 916 |
-| [standalone-plugins/workdesk/app.css](../../../standalone-plugins/workdesk/app.css) | 207, 451, 470, 477 |
+| [standalone-plugins/stats/app.css](../../../standalone-plugins/stats/app.css) | 903, 914, 915 |
+| [standalone-plugins/workdesk/app.css](../../../standalone-plugins/workdesk/app.css) | 209, 454, 473, 480 |
 
 ### `outlined-word-pills` — 10 lines in 7 files
 
@@ -469,7 +469,7 @@ A small rounded pill drawn by a border or an inset ring, with no fill, holding a
 | File | Lines |
 | --- | --- |
 | [apps/app/src/components/onboarding/OnboardingViews.tsx](../../../apps/app/src/components/onboarding/OnboardingViews.tsx) | 1362 |
-| [apps/app/src/components/thread/ThreadContinueControl.tsx](../../../apps/app/src/components/thread/ThreadContinueControl.tsx) | 637 |
+| [apps/app/src/components/thread/ThreadContinueControl.tsx](../../../apps/app/src/components/thread/ThreadContinueControl.tsx) | 638 |
 | [plugins/tasks/views/board/index.tsx](../../../plugins/tasks/views/board/index.tsx) | 457 |
 | [plugins/tasks/views/list/row.tsx](../../../plugins/tasks/views/list/row.tsx) | 34 |
 | [plugins/team-chat/app/SlackImportView.tsx](../../../plugins/team-chat/app/SlackImportView.tsx) | 1516, 1738 |
@@ -483,8 +483,8 @@ Plugin chip classes the `-pill`/`-chip`/`-badge`/`-tag` rule cannot see, and the
 | File | Lines |
 | --- | --- |
 | [plugins/storage-retention/src/worktrees/style.css](../../../plugins/storage-retention/src/worktrees/style.css) | 350, 357, 364 |
-| [standalone-plugins/sentry/src/ui/style.css](../../../standalone-plugins/sentry/src/ui/style.css) | 422, 432, 435, 584 |
-| [standalone-plugins/state-machines/src/styles/chrome.css](../../../standalone-plugins/state-machines/src/styles/chrome.css) | 860 |
+| [standalone-plugins/sentry/src/ui/style.css](../../../standalone-plugins/sentry/src/ui/style.css) | 422, 432, 435, 553 |
+| [standalone-plugins/state-machines/src/styles/chrome.css](../../../standalone-plugins/state-machines/src/styles/chrome.css) | 863 |
 | [standalone-plugins/state-machines/src/styles/inspector.css](../../../standalone-plugins/state-machines/src/styles/inspector.css) | 466, 497 |
 
 ### `plugin-chip-jsx` — 5 lines in 2 files

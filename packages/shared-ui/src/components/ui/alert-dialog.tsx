@@ -1,3 +1,9 @@
+import {
+  MODAL_OVERLAY_CLASS,
+  PANEL_FOOTER_CLASS,
+  PANEL_HEADER_CLASS,
+  CENTERED_PANEL_CLASS,
+} from "./surface-styles.js";
 import * as React from "react";
 import * as AlertDialogPrimitive from "@radix-ui/react-alert-dialog";
 
@@ -17,11 +23,7 @@ const AlertDialogOverlay = React.forwardRef<
   React.ComponentPropsWithoutRef<typeof AlertDialogPrimitive.Overlay>
 >(({ className, ...props }, ref) => (
   <AlertDialogPrimitive.Overlay
-    className={cn(
-      "fixed inset-0 z-50 bg-(--material-overlay)",
-      MODAL_OVERLAY_MOTION,
-      className,
-    )}
+    className={cn(MODAL_OVERLAY_CLASS, MODAL_OVERLAY_MOTION, className)}
     {...props}
     ref={ref}
     {...usePortalScopeProps()}
@@ -39,11 +41,7 @@ const AlertDialogContent = React.forwardRef<
     <AlertDialogPrimitive.Content
       ref={ref}
       {...usePortalScopeProps()}
-      className={cn(
-        "fixed left-[50%] top-[50%] z-50 grid w-[calc(100vw-2rem)] max-w-lg translate-x-[-50%] translate-y-[-50%] gap-4 rounded-2xl bg-surface-elevated p-6 shadow-(--material-shadow-float) forced-colors:border forced-colors:border-border",
-        MODAL_CONTENT_MOTION,
-        className,
-      )}
+      className={cn(CENTERED_PANEL_CLASS, MODAL_CONTENT_MOTION, className)}
       {...props}
     />
   </AlertDialogPortal>
@@ -55,13 +53,7 @@ const AlertDialogHeader = ({
   className,
   ...props
 }: React.HTMLAttributes<HTMLDivElement>) => (
-  <div
-    className={cn(
-      "flex flex-col space-y-2 text-center sm:text-left",
-      className,
-    )}
-    {...props}
-  />
+  <div className={cn(PANEL_HEADER_CLASS, className)} {...props} />
 );
 
 AlertDialogHeader.displayName = "AlertDialogHeader";
@@ -71,10 +63,7 @@ const AlertDialogFooter = ({
   ...props
 }: React.HTMLAttributes<HTMLDivElement>) => (
   <div
-    className={cn(
-      "flex flex-col-reverse sm:flex-row sm:justify-end sm:space-x-2",
-      className,
-    )}
+    className={cn(PANEL_FOOTER_CLASS, "sm:space-x-2", className)}
     {...props}
   />
 );

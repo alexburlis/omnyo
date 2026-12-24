@@ -250,7 +250,7 @@ An icon inside a shared `Button` needs no size at all; the button's `[&_[data-ic
     {"file": "apps/app/src/components/settings/InterfaceDetailSetting.tsx", "symbol": "Interface example", "lines": [15], "note": "Keep the dedicated interface example.", "leave": true},
     {"file": "apps/app/src/components/ui/scroll-to-bottom-button.tsx", "symbol": "Jump button filter", "lines": [26], "note": "Keep the dedicated jump button filter.", "leave": true},
     {"file": "plugins/inline-vis/reply-views.tsx", "symbol": "Inline preview", "lines": [142], "note": "Keep the dedicated inline preview.", "leave": true},
-    {"file": "standalone-plugins/chat-topics/components/feed.tsx", "symbol": "Completion mark and wait indicator", "lines": [530, 857], "note": "Keep the dedicated completion mark and wait indicator.", "leave": true}
+    {"file": "standalone-plugins/chat-topics/components/feed.tsx", "symbol": "Completion mark and wait indicator", "lines": [534, 865], "note": "Keep the dedicated completion mark and wait indicator.", "leave": true}
   ]
 }
 ```
@@ -268,7 +268,7 @@ Use ChevronRight in the details and ChevronDown in the indicator. Keep the 12 px
 | File | Lines |
 | --- | --- |
 | [apps/app/src/components/thread/timeline/ThreadContextWindowDetails.tsx](../../../apps/app/src/components/thread/timeline/ThreadContextWindowDetails.tsx) | 193 |
-| [apps/app/src/components/thread/timeline/ThreadContextWindowIndicator.tsx](../../../apps/app/src/components/thread/timeline/ThreadContextWindowIndicator.tsx) | 189 |
+| [apps/app/src/components/thread/timeline/ThreadContextWindowIndicator.tsx](../../../apps/app/src/components/thread/timeline/ThreadContextWindowIndicator.tsx) | 190 |
 
 ### `canvas-zoom` — 1 elements in 1 files
 
@@ -288,7 +288,7 @@ A raw Hugeicons render. `Icon` with the matching name.
 | [plugins/plugin-api-docs/src/product-map.tsx](../../../plugins/plugin-api-docs/src/product-map.tsx) | 211, 1275 |
 | [plugins/plugin-api-docs/src/surface-card.tsx](../../../plugins/plugin-api-docs/src/surface-card.tsx) | 136 |
 | [plugins/tasks/editor/tasks-editor.tsx](../../../plugins/tasks/editor/tasks-editor.tsx) | 675, 736 |
-| [plugins/tasks/views/activity/task-activity.tsx](../../../plugins/tasks/views/activity/task-activity.tsx) | 150, 377, 592, 605, 665 |
+| [plugins/tasks/views/activity/task-activity.tsx](../../../plugins/tasks/views/activity/task-activity.tsx) | 151, 380, 595, 608, 667 |
 | [plugins/tasks/views/work/icons.tsx](../../../plugins/tasks/views/work/icons.tsx) | 52 |
 | [plugins/theme-preview/theme-picker.tsx](../../../plugins/theme-preview/theme-picker.tsx) | 138 |
 
@@ -303,7 +303,7 @@ A hand-drawn glyph `svg` in the files that draw interface glyphs. `Icon`, or a r
 | [plugins/monaco-editor/components/FileTreePanel.tsx](../../../plugins/monaco-editor/components/FileTreePanel.tsx) | 190, 454 |
 | [standalone-plugins/inline-ui/blocks.tsx](../../../standalone-plugins/inline-ui/blocks.tsx) | 15 |
 | [standalone-plugins/inline-ui/records.tsx](../../../standalone-plugins/inline-ui/records.tsx) | 98 |
-| [standalone-plugins/project-actions/bar-view.tsx](../../../standalone-plugins/project-actions/bar-view.tsx) | 25, 238, 464, 610 |
+| [standalone-plugins/project-actions/bar-view.tsx](../../../standalone-plugins/project-actions/bar-view.tsx) | 25, 237, 463, 609 |
 | [standalone-plugins/sentry/src/ui/issue-card.tsx](../../../standalone-plugins/sentry/src/ui/issue-card.tsx) | 98 |
 | [standalone-plugins/stats/app.tsx](../../../standalone-plugins/stats/app.tsx) | 390, 518 |
 
@@ -313,17 +313,17 @@ Plugin CSS that sizes or colours an icon through `svg`. Put the size and colour 
 
 | File | Lines |
 | --- | --- |
-| [plugins/storage-retention/src/worktrees/style.css](../../../plugins/storage-retention/src/worktrees/style.css) | 66, 67, 210, 263, 725, 872, 873, 874, 880, 962 |
+| [plugins/storage-retention/src/worktrees/style.css](../../../plugins/storage-retention/src/worktrees/style.css) | 66, 67, 210, 263, 725, 872, 873, 874, 880, 963 |
 | [standalone-plugins/chat-topics/decision-inbox.css](../../../standalone-plugins/chat-topics/decision-inbox.css) | 69, 70, 196, 461 |
 | [standalone-plugins/glance/components/glance.css](../../../standalone-plugins/glance/components/glance.css) | 22 |
 | [standalone-plugins/inline-ui/records.css](../../../standalone-plugins/inline-ui/records.css) | 190, 195 |
 | [standalone-plugins/sentry/src/ui/style.css](../../../standalone-plugins/sentry/src/ui/style.css) | 393, 397 |
-| [standalone-plugins/state-machines/src/styles/attention.css](../../../standalone-plugins/state-machines/src/styles/attention.css) | 162 |
-| [standalone-plugins/state-machines/src/styles/chrome.css](../../../standalone-plugins/state-machines/src/styles/chrome.css) | 287, 631 |
+| [standalone-plugins/state-machines/src/styles/attention.css](../../../standalone-plugins/state-machines/src/styles/attention.css) | 164 |
+| [standalone-plugins/state-machines/src/styles/chrome.css](../../../standalone-plugins/state-machines/src/styles/chrome.css) | 288, 632 |
 | [standalone-plugins/state-machines/src/styles/graph.css](../../../standalone-plugins/state-machines/src/styles/graph.css) | 460, 480 |
 | [standalone-plugins/state-machines/src/styles/inspector.css](../../../standalone-plugins/state-machines/src/styles/inspector.css) | 69, 487, 560, 1148 |
-| [standalone-plugins/stats/app.css](../../../standalone-plugins/stats/app.css) | 113, 359 |
-| [standalone-plugins/workdesk/app.css](../../../standalone-plugins/workdesk/app.css) | 467, 519, 523 |
+| [standalone-plugins/stats/app.css](../../../standalone-plugins/stats/app.css) | 112, 358 |
+| [standalone-plugins/workdesk/app.css](../../../standalone-plugins/workdesk/app.css) | 470, 522, 526 |
 
 ### Listed by hand
 
@@ -334,7 +334,7 @@ Plugin CSS that sizes or colours an icon through `svg`. Put the size and colour 
 
 ## Left alone on purpose
 
-28 more sites match this family but stay as they are, for the reason in each rule, plus 8 listed by hand. They are listed so that every raw element in the [census](README.md#census) has an owner.
+27 more sites match this family but stay as they are, for the reason in each rule, plus 8 listed by hand. They are listed so that every raw element in the [census](README.md#census) has an owner.
 
 ### `product-mark` — 4 elements in 4 files
 
@@ -367,7 +367,7 @@ The ring shows the proportion of context used. Its arc length carries data.
 
 | File | Lines |
 | --- | --- |
-| [apps/app/src/components/thread/timeline/ThreadContextWindowIndicator.tsx](../../../apps/app/src/components/thread/timeline/ThreadContextWindowIndicator.tsx) | 238 |
+| [apps/app/src/components/thread/timeline/ThreadContextWindowIndicator.tsx](../../../apps/app/src/components/thread/timeline/ThreadContextWindowIndicator.tsx) | 239 |
 
 ### `data-drawing` — 12 elements in 12 files
 
@@ -376,15 +376,15 @@ These charts, connectors, usage arcs and countdowns encode values or geometry. P
 | File | Lines |
 | --- | --- |
 | [plugins/account-usage/components/usage-avatar-ring.tsx](../../../plugins/account-usage/components/usage-avatar-ring.tsx) | 55 |
-| [plugins/account-usage/components/usage-footer.tsx](../../../plugins/account-usage/components/usage-footer.tsx) | 475 |
+| [plugins/account-usage/components/usage-footer.tsx](../../../plugins/account-usage/components/usage-footer.tsx) | 477 |
 | [plugins/account-usage/components/usage-rail.tsx](../../../plugins/account-usage/components/usage-rail.tsx) | 265 |
 | [plugins/push-notifications/chat-notices.tsx](../../../plugins/push-notifications/chat-notices.tsx) | 756 |
 | [standalone-plugins/canvas/components/board-layer.tsx](../../../standalone-plugins/canvas/components/board-layer.tsx) | 439 |
 | [standalone-plugins/canvas/components/bound-module.tsx](../../../standalone-plugins/canvas/components/bound-module.tsx) | 200 |
 | [standalone-plugins/canvas/components/project-chat.tsx](../../../standalone-plugins/canvas/components/project-chat.tsx) | 500 |
-| [standalone-plugins/chat-topics/components/task-overview.tsx](../../../standalone-plugins/chat-topics/components/task-overview.tsx) | 33 |
+| [standalone-plugins/chat-topics/components/task-overview.tsx](../../../standalone-plugins/chat-topics/components/task-overview.tsx) | 34 |
 | [standalone-plugins/inline-ui/chart.tsx](../../../standalone-plugins/inline-ui/chart.tsx) | 206 |
-| [standalone-plugins/state-machines/src/ui/graph/Canvas.tsx](../../../standalone-plugins/state-machines/src/ui/graph/Canvas.tsx) | 1183 |
+| [standalone-plugins/state-machines/src/ui/graph/Canvas.tsx](../../../standalone-plugins/state-machines/src/ui/graph/Canvas.tsx) | 1184 |
 | [standalone-plugins/stats/components/stats-chart.tsx](../../../standalone-plugins/stats/components/stats-chart.tsx) | 145 |
 | [standalone-plugins/stats/components/stats-fabric.tsx](../../../standalone-plugins/stats/components/stats-fabric.tsx) | 41 |
 
@@ -396,7 +396,7 @@ Artwork already supplied to the icon registry. Keep the drawing behind the regis
 | --- | --- |
 | [plugins/push-notifications/notification-icons.tsx](../../../plugins/push-notifications/notification-icons.tsx) | 9 |
 | [plugins/storage-retention/icons/database-restore.tsx](../../../plugins/storage-retention/icons/database-restore.tsx) | 3 |
-| [standalone-plugins/glance/components/companion.tsx](../../../standalone-plugins/glance/components/companion.tsx) | 30 |
+| [standalone-plugins/glance/components/companion.tsx](../../../standalone-plugins/glance/components/companion.tsx) | 31 |
 | [standalone-plugins/skill-discovery/app.tsx](../../../standalone-plugins/skill-discovery/app.tsx) | 12 |
 
 ### `disclosure-root` — 1 elements in 1 files
@@ -407,13 +407,11 @@ The disclosure primitive already follows the stroke and icon root contract.
 | --- | --- |
 | [apps/app/src/components/ui/disclosure.tsx](../../../apps/app/src/components/ui/disclosure.tsx) | 56 |
 
-### `thank-you` — 1 elements in 1 files
+### `thank-you` — 0 elements in 0 files
 
 This completion illustration draws its own animated stroke in the thank-you scene. Preserve the animation and timing.
 
-| File | Lines |
-| --- | --- |
-| [standalone-plugins/report-bug/app.tsx](../../../standalone-plugins/report-bug/app.tsx) | 200 |
+None.
 
 ### `screenshot-xml` — 3 elements in 3 files
 
@@ -444,7 +442,7 @@ The sidebar overlay draws connectors between measured rows, outside React.
 | [apps/app/src/components/settings/InterfaceDetailSetting.tsx](../../../apps/app/src/components/settings/InterfaceDetailSetting.tsx) | `Interface example`, lines 15 | Keep the dedicated interface example. |
 | [apps/app/src/components/ui/scroll-to-bottom-button.tsx](../../../apps/app/src/components/ui/scroll-to-bottom-button.tsx) | `Jump button filter`, lines 26 | Keep the dedicated jump button filter. |
 | [plugins/inline-vis/reply-views.tsx](../../../plugins/inline-vis/reply-views.tsx) | `Inline preview`, lines 142 | Keep the dedicated inline preview. |
-| [standalone-plugins/chat-topics/components/feed.tsx](../../../standalone-plugins/chat-topics/components/feed.tsx) | `Completion mark and wait indicator`, lines 530, 857 | Keep the dedicated completion mark and wait indicator. |
+| [standalone-plugins/chat-topics/components/feed.tsx](../../../standalone-plugins/chat-topics/components/feed.tsx) | `Completion mark and wait indicator`, lines 534, 865 | Keep the dedicated completion mark and wait indicator. |
 
 <!-- inventory:end -->
 

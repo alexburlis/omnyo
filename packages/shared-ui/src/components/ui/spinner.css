@@ -60,7 +60,7 @@
     height: 200%;
     place-self: center;
     animation: omnyo-spinner-trail calc(var(--spinner-turn) / 4)
-      cubic-bezier(0.37, 0, 0.63, 1) infinite alternate;
+      var(--motion-ease-spinner, var(--motion-ease-in-out)) infinite alternate;
     animation-name: omnyo-spinner-trail !important;
     animation-play-state: inherit;
   }

@@ -1,3 +1,4 @@
+import { FLOATING_PLACEMENT } from "@omnyo/shared-ui/surface-styles";
 import { useId, useRef, useState, type KeyboardEvent } from "react";
 import {
   classifyOpenIntent,
@@ -650,12 +651,12 @@ export function RailToolsLauncher({
       <PopoverContent
         side="bottom"
         align="end"
-        sideOffset={8}
+        sideOffset={FLOATING_PLACEMENT.gap.detached}
         autoFocusRef={inputRef}
         aria-label={heading}
         mobileTitle={heading}
         data-testid="nav-rail-tools-launcher"
-        collisionPadding={10}
+        collisionPadding={FLOATING_PLACEMENT.edge.rail}
         className="app-picker lg-popover-content flex max-h-(--radix-popover-content-available-height) w-[min(25rem,calc(100vw-20px))] min-w-0 flex-col overflow-hidden p-0 max-md:w-full"
       >
         {content}

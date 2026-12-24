@@ -456,7 +456,32 @@ const CUSTOMIZE: PluginThreadActionsInlineItem = {
   },
 };
 
+const goalDetail =
+  "Check continuity and rerun the integration tests for the next sequence of shots.";
+
+function goalAction(run: () => void): PluginThreadActionsInlineItem {
+  return {
+    key: "fixture/goal",
+    group: "8_native",
+    action: { label: "Goal stopped", detail: goalDetail, icon: "Target", run },
+  };
+}
+
 describe.each(SURFACES)("thread actions on the $name", (surface) => {
+  it("keeps the full secondary text available on HTML rows", async () => {
+    const run = vi.fn();
+    renderSurface(surface, { thread: baseThread, inline: [goalAction(run)] });
+    await surface.open();
+
+    const row = await screen.findByRole("menuitem", {
+      name: `Goal stopped ${goalDetail}`,
+    });
+
+    expect(row.contains(screen.getByTitle(goalDetail))).toBe(true);
+    fireEvent.click(row);
+    await waitFor(() => expect(run).toHaveBeenCalledOnce());
+  });
+
   it("keeps the page accessible while its action menu is open", async () => {
     const view = renderSurface(surface, { thread: baseThread });
     await surface.open();
@@ -1466,6 +1491,35 @@ describe("thread action data input", () => {
 });
 
 describe("native thread action collection", () => {
+  it("keeps a long plugin detail out of the one-line action title", async () => {
+    const surface = SURFACES.find(
+      (item) => item.name === "desktop context menu",
+    );
+
+    if (!surface) throw new Error("missing context surface");
+    const run = vi.fn();
+
+    const show = vi.fn<NativeBridge["show"]>(
+      async ({ items }) =>
+        items.find(
+          (item) => item.type === "item" && item.label === "Goal stopped",
+        )?.id ?? null,
+    );
+
+    const reportError = vi.fn();
+    renderSurface(
+      surface,
+      { thread: baseThread, inline: [goalAction(run)] },
+      {
+        nativeBridge: { show, navigate: vi.fn(), reportError },
+      },
+    );
+    await surface.open();
+    await waitFor(() => expect(run).toHaveBeenCalledOnce());
+    expect(show).toHaveBeenCalledOnce();
+    expect(reportError).not.toHaveBeenCalled();
+  });
+
   it("collects the real row's custom labels and choice hint, then runs the selected choice", async () => {
     const run = vi.fn(async () => {});
 

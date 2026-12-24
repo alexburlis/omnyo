@@ -1,3 +1,4 @@
+import { FLOATING_PLACEMENT } from "@omnyo/shared-ui/surface-styles";
 import { InterfaceOptions } from "@/components/settings/InterfaceOptions";
 import { useOpenBesideLabel } from "./usePaneContentSplitDrag";
 import { MACOS_APP_REGION_NO_DRAG_CLASS } from "@/lib/omnyo-desktop";
@@ -1112,7 +1113,7 @@ export function AppNavRail({
                   <PopoverContent
                     side="bottom"
                     align="end"
-                    sideOffset={8}
+                    sideOffset={FLOATING_PLACEMENT.gap.detached}
                     aria-label="Customize apps"
                     mobileTitle="Customize apps"
                     data-testid="nav-rail-customize"

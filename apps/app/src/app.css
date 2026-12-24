@@ -66,6 +66,7 @@
     --omnyo-app-chrome-row-height: 3rem;
     --omnyo-dense-row-height: 2.5rem;
     --omnyo-macos-traffic-light-axis: 32px;
+    --omnyo-macos-traffic-light-inset: 80px;
     --omnyo-chrome-control-gap: 0.25rem;
     --omnyo-panel-chrome-padding: 1rem;
     --omnyo-shell-height: 100dvh;
@@ -1238,7 +1239,7 @@ html[data-window-vibrancy]
   border-radius: inherit;
   pointer-events: none;
   overflow: hidden;
-  padding: 2px;
+  padding: calc(var(--spacing) * 0.5);
   mask:
     linear-gradient(black 0 0) content-box,
     linear-gradient(black 0 0);
@@ -1508,7 +1509,7 @@ html[data-window-vibrancy]
 
 .omnyo-spotlight[data-state="closed"] {
   pointer-events: none !important;
-  animation: omnyo-spotlight-dismiss var(--motion-duration-panel)
+  animation: omnyo-spotlight-dismiss var(--motion-duration-dismiss)
     var(--motion-ease-standard) forwards;
 }
 
@@ -1528,7 +1529,7 @@ html[data-window-vibrancy]
 
 .omnyo-spotlight-backdrop[data-state="closed"] {
   pointer-events: none !important;
-  animation: omnyo-spotlight-fade-out var(--motion-duration-panel)
+  animation: omnyo-spotlight-fade-out var(--motion-duration-dismiss)
     var(--motion-ease-standard) forwards;
 }
 
@@ -1672,8 +1673,8 @@ html[data-window-vibrancy]
 }
 
 [data-sonner-toaster] [data-sonner-toast][data-styled="true"] {
-  gap: 10px;
-  padding: 10px 12px;
+  gap: calc(var(--spacing) * 2.5);
+  padding: calc(var(--spacing) * 2.5) calc(var(--spacing) * 3);
   border: 0;
 }
 
@@ -2301,15 +2302,16 @@ html[data-window-focused="true"]
 }
 
 .omnyo-voice-eq-bar {
-  animation: omnyo-voice-eq 1s var(--motion-ease-in-out) infinite;
+  animation: omnyo-voice-eq var(--motion-duration-voice)
+    var(--motion-ease-in-out) infinite;
 }
 
 .omnyo-voice-eq-bar:nth-child(2) {
-  animation-delay: 0.18s;
+  animation-delay: var(--motion-duration-voice-step);
 }
 
 .omnyo-voice-eq-bar:nth-child(3) {
-  animation-delay: 0.36s;
+  animation-delay: calc(2 * var(--motion-duration-voice-step));
 }
 
 @media (prefers-reduced-motion: reduce) {

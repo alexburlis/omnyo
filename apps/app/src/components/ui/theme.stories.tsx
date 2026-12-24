@@ -34,6 +34,7 @@ import {
   CONTROL_PRESS_FEEDBACK,
   CONTROL_PRESS_TRANSITION,
   DISCLOSURE_CHEVRON_TRANSITION,
+  HOVER_DELAY_MS,
   MOTION_DURATION_MS,
   MOTION_EASE,
   getDisclosureRevealClass,
@@ -1799,7 +1800,7 @@ const LAYERS: readonly Layer[] = [
     z: 70,
     name: "Context menus",
     holds: "Right-click menus, so one opened inside a dialog shows above it.",
-    source: "context-menu.tsx",
+    source: "menu-styles.ts",
   },
   {
     z: APP_OVERLAY_LAYER.sharedPortaledOverlay,
@@ -2295,29 +2296,28 @@ export function States() {
 
 type MotionDurationName = keyof typeof MOTION_DURATION_MS;
 
-const DURATIONS: readonly {
-  name: MotionDurationName;
-  use: string;
-}[] = [
-  { name: "stagger", use: "The step between items that arrive one by one." },
-  { name: "sidebar", use: "Desktop left sidebar show and hide." },
-  { name: "panel", use: "Desktop right panel show and hide." },
-  {
-    name: "fast",
-    use: "Hover color, press, every exit, menu and tooltip entrances.",
-  },
-  { name: "drawer", use: "The compact side panel shelf." },
-  { name: "sheet", use: "Bottom sheets and compact dialog drawers." },
-  {
-    name: "base",
-    use: "Popover and dialog entrances, collapse, switch thumb, chevrons.",
-  },
-  { name: "slow", use: "Expand, morphs and larger reveals." },
-];
+const DURATION_USES: Record<MotionDurationName, string> = {
+  stagger: "The step between items that arrive one by one.",
+  sidebar: "Desktop left sidebar show and hide.",
+  dismiss: "Menus, popovers, tooltips and Spotlight closing.",
+  panel: "Desktop right panel show and hide.",
+  floating: "Menus, selects, popovers, hover cards and tooltips opening.",
+  toggle: "Switches, checkboxes, radio buttons and segmented controls.",
+  fast: "Hover color, press, dialog exits and reduced-motion fades.",
+  drawer: "The compact side panel shelf.",
+  sheet: "Bottom sheets and compact dialog drawers.",
+  base: "Dialog entrances, collapse, press release and chevrons.",
+  slow: "Expand, morphs and larger reveals.",
+  "voice-step": "Stagger between neighboring voice activity bars.",
+  voice: "One cycle of the voice activity bars.",
+};
+
+const DURATION_NAMES = Object.keys(DURATION_USES) as MotionDurationName[];
 
 const LONGEST_DURATION_MS = Math.max(...Object.values(MOTION_DURATION_MS));
 
-function DurationRow({ name, use }: { name: MotionDurationName; use: string }) {
+function DurationRow({ name }: { name: MotionDurationName }) {
+  const use = DURATION_USES[name];
   const [ref, ms] = useReading(readMilliseconds);
   const mirror = MOTION_DURATION_MS[name];
 
@@ -2544,30 +2544,23 @@ const TRACK_CURVES: readonly (readonly [MotionEaseName, string])[] = [
   ["sheet", "ease-(--motion-ease-sheet)"],
 ];
 
-const TRACK_DURATIONS: readonly (readonly [MotionDurationName, string])[] = [
-  ["sidebar", "duration-(--motion-duration-sidebar)"],
-  ["panel", "duration-(--motion-duration-panel)"],
-  ["fast", "duration-(--motion-duration-fast)"],
-  ["drawer", "duration-(--motion-duration-drawer)"],
-  ["sheet", "duration-(--motion-duration-sheet)"],
-  ["base", "duration-(--motion-duration-base)"],
-  ["slow", "duration-(--motion-duration-slow)"],
-];
-
 function MotionTrack({
   label,
   played,
   timingClass,
+  duration = "slow",
 }: {
   label: string;
   played: boolean;
   timingClass: string;
+  duration?: MotionDurationName;
 }) {
   return (
     <div className="grid grid-cols-[5rem_minmax(0,1fr)] items-center gap-3">
       <span className="font-mono text-xs text-foreground">{label}</span>
       <div className="relative h-6 rounded-full bg-surface-recessed">
         <div
+          style={{ transitionDuration: `var(--motion-duration-${duration})` }}
           className={cn(
             "absolute inset-y-1 right-5 left-1 transition-[translate] motion-reduce:transition-none",
             timingClass,
@@ -2604,7 +2597,7 @@ function MotionPlayground() {
               key={name}
               label={name}
               played={played}
-              timingClass={cn("duration-(--motion-duration-slow)", easeClass)}
+              timingClass={easeClass}
             />
           ))}
         </div>
@@ -2612,12 +2605,13 @@ function MotionPlayground() {
           <span className="text-xs text-muted-foreground">
             Durations, all on smooth
           </span>
-          {TRACK_DURATIONS.map(([name, durationClass]) => (
+          {DURATION_NAMES.map((name) => (
             <MotionTrack
               key={name}
               label={name}
               played={played}
-              timingClass={cn("ease-(--motion-ease-smooth)", durationClass)}
+              duration={name}
+              timingClass="ease-(--motion-ease-smooth)"
             />
           ))}
         </div>
@@ -2724,15 +2718,50 @@ export function Motion() {
     <CatalogPage id="motion">
       <Section
         title="Durations"
-        note="Read live from the CSS tokens. Set them with the duration class, or with MOTION_DURATION_MS in JavaScript; a red line means the two disagree. Never write a number of milliseconds."
+        note="The bars show live CSS values. Red text flags a difference from MOTION_DURATION_MS in JavaScript."
       >
         <Panel>
           <div className="flex flex-col">
-            {DURATIONS.map((duration) => (
-              <DurationRow key={duration.name} {...duration} />
+            {DURATION_NAMES.map((name) => (
+              <DurationRow key={name} name={name} />
             ))}
           </div>
         </Panel>
+      </Section>
+      <Section
+        title="Hover delays"
+        note="HOVER_DELAY_MS sets how long the pointer must stay on a trigger. Clicks and keyboard menu actions start immediately."
+      >
+        <Facts
+          columns={["Trigger", "Wait", "After leaving"]}
+          rows={[
+            [
+              "Preview or hover card",
+              `${HOVER_DELAY_MS.preview} ms`,
+              `Stays open for ${HOVER_DELAY_MS.close} ms to let the pointer reach the content.`,
+            ],
+            [
+              "Task Manager touch",
+              `${HOVER_DELAY_MS.longPress} ms`,
+              "Hold the button to preview usage.",
+            ],
+            [
+              "Chip hint",
+              `${HOVER_DELAY_MS.hint} ms`,
+              "Preview a sidebar chip.",
+            ],
+            [
+              "Navigation menu",
+              `${HOVER_DELAY_MS.navigation} ms`,
+              `Skips the wait for ${HOVER_DELAY_MS.navigationSkip} ms.`,
+            ],
+            [
+              "Tooltip",
+              `${HOVER_DELAY_MS.tooltip} ms`,
+              `Skips the wait for ${HOVER_DELAY_MS.tooltipSkip} ms.`,
+            ],
+          ]}
+        />
       </Section>
       <Section
         title="Curves"
@@ -2789,7 +2818,7 @@ export function Motion() {
             <RoleDemo
               name="Small controls"
               owner="Switch, Checkbox"
-              does="The thumb and the mark move over base on snappy."
+              does="The thumb and mark use the toggle duration and snappy curve."
             >
               <SwitchDemo />
             </RoleDemo>
@@ -2810,7 +2839,7 @@ export function Motion() {
             <RoleDemo
               name="Sliding indicator"
               owner="SEGMENTED_INDICATOR_TRANSITION"
-              does="One indicator slides between segments over base on smooth."
+              does="The indicator slides between segments with the toggle duration and smooth curve."
             >
               <PanelSwitch />
             </RoleDemo>
@@ -2833,26 +2862,26 @@ export function Motion() {
             [
               "Menus and selects",
               <Token key="menu">FLOATING_MENU_MOTION</Token>,
-              "Fade, scale from 0.97 and 4 px from the trigger, over fast",
-              "Fade over fast",
+              "Move 4 px from the trigger and scale from 0.97 over floating",
+              "Fade over dismiss",
             ],
             [
               "Popovers and hover cards",
               <Token key="popover">FLOATING_POPOVER_MOTION</Token>,
-              "Fade, scale from 0.95 and 8 px from the trigger, over base",
-              "Fade and scale to 0.95, over fast",
+              "Same as menus",
+              "Fade over dismiss",
             ],
             [
               "Tooltips",
               <Token key="tooltip">TOOLTIP_MOTION</Token>,
-              "Like menus, after the tooltip delay",
-              "Fade over fast",
+              "Same as menus after the hover delay. Keyboard focus is instant.",
+              "Fade over dismiss",
             ],
             [
               "Context menus",
               <Token key="context">FLOATING_FADE_MOTION</Token>,
-              "Fade over fast",
-              "Fade over fast",
+              "Appear in place with no travel",
+              "Fade over dismiss",
             ],
             [
               "Dialogs",

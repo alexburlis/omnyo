@@ -268,7 +268,7 @@ A Tailwind backdrop blur or saturate utility. Variants A, B and C.
 | [apps/app/src/components/ui/markdown-mermaid-diagram.tsx](../../../apps/app/src/components/ui/markdown-mermaid-diagram.tsx) | 954, 959 |
 | [apps/app/src/components/ui/scroll-to-bottom-button.tsx](../../../apps/app/src/components/ui/scroll-to-bottom-button.tsx) | 63 |
 | [standalone-plugins/glance/components/card.tsx](../../../standalone-plugins/glance/components/card.tsx) | 864, 1061 |
-| [standalone-plugins/report-bug/app.tsx](../../../standalone-plugins/report-bug/app.tsx) | 758 |
+| [standalone-plugins/report-bug/app.tsx](../../../standalone-plugins/report-bug/app.tsx) | 728 |
 
 ### `backdrop-filter-literal` — 12 lines in 6 files
 
@@ -276,12 +276,12 @@ A literal backdrop-filter in CSS (the -webkit- twin on the line above is not cou
 
 | File | Lines |
 | --- | --- |
-| [apps/app/src/app.css](../../../apps/app/src/app.css) | 2149 |
+| [apps/app/src/app.css](../../../apps/app/src/app.css) | 2150 |
 | [apps/app/src/components/layout/AppPageHeader.css](../../../apps/app/src/components/layout/AppPageHeader.css) | 16, 146 |
 | [apps/app/src/components/new-chat-launcher/new-chat.css](../../../apps/app/src/components/new-chat-launcher/new-chat.css) | 55, 75, 101 |
 | [apps/app/src/components/ui/glass-toast.css](../../../apps/app/src/components/ui/glass-toast.css) | 19, 45 |
 | [apps/app/src/components/ui/glass.css](../../../apps/app/src/components/ui/glass.css) | 41, 45, 95 |
-| [standalone-plugins/skill-discovery/app.css](../../../standalone-plugins/skill-discovery/app.css) | 1497 |
+| [standalone-plugins/skill-discovery/app.css](../../../standalone-plugins/skill-discovery/app.css) | 1498 |
 
 <!-- inventory:end -->
 

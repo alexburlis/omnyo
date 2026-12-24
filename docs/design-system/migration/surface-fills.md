@@ -463,12 +463,12 @@ Neutral fills with an opacity modifier (bg-muted/N, bg-accent/N, bg-state-hover/
 | [apps/app/src/components/settings/MobileAppSection.tsx](../../../apps/app/src/components/settings/MobileAppSection.tsx) | 123 |
 | [apps/app/src/components/settings/UpdatesSettingsSection.tsx](../../../apps/app/src/components/settings/UpdatesSettingsSection.tsx) | 1664 |
 | [apps/app/src/components/sharing/ThreadCommentsPanel.tsx](../../../apps/app/src/components/sharing/ThreadCommentsPanel.tsx) | 312 |
-| [apps/app/src/components/sidebar/AppNavRail.tsx](../../../apps/app/src/components/sidebar/AppNavRail.tsx) | 322 |
+| [apps/app/src/components/sidebar/AppNavRail.tsx](../../../apps/app/src/components/sidebar/AppNavRail.tsx) | 323 |
 | [apps/app/src/components/sidebar/LazySidebarFooterCustomize.tsx](../../../apps/app/src/components/sidebar/LazySidebarFooterCustomize.tsx) | 19 |
 | [apps/app/src/components/sidebar/RailIconSize.tsx](../../../apps/app/src/components/sidebar/RailIconSize.tsx) | 112 |
 | [apps/app/src/components/sidebar/ThreadListPlaceholder.tsx](../../../apps/app/src/components/sidebar/ThreadListPlaceholder.tsx) | 107 |
 | [apps/app/src/components/thread/terminal/TerminalLinkOpenDialog.tsx](../../../apps/app/src/components/thread/terminal/TerminalLinkOpenDialog.tsx) | 37 |
-| [apps/app/src/components/thread/ThreadContinueControl.tsx](../../../apps/app/src/components/thread/ThreadContinueControl.tsx) | 630 |
+| [apps/app/src/components/thread/ThreadContinueControl.tsx](../../../apps/app/src/components/thread/ThreadContinueControl.tsx) | 631 |
 | [apps/app/src/components/thread/timeline/ExpandableTimelineRow.tsx](../../../apps/app/src/components/thread/timeline/ExpandableTimelineRow.tsx) | 373 |
 | [apps/app/src/components/thread/timeline/ThreadTimelineRows.tsx](../../../apps/app/src/components/thread/timeline/ThreadTimelineRows.tsx) | 971, 989, 1006, 1017 |
 | [apps/app/src/components/tools/plugin-detail-banner.tsx](../../../apps/app/src/components/tools/plugin-detail-banner.tsx) | 39 |
@@ -476,7 +476,7 @@ Neutral fills with an opacity modifier (bg-muted/N, bg-accent/N, bg-state-hover/
 | [apps/app/src/components/ui/markdown-preview.tsx](../../../apps/app/src/components/ui/markdown-preview.tsx) | 1347 |
 | [apps/app/src/components/ui/page-updating-indicator.tsx](../../../apps/app/src/components/ui/page-updating-indicator.tsx) | 57 |
 | [apps/app/src/views/RootComposeStartingChats.tsx](../../../apps/app/src/views/RootComposeStartingChats.tsx) | 75 |
-| [plugins/account-usage/components/usage-footer.tsx](../../../plugins/account-usage/components/usage-footer.tsx) | 1061 |
+| [plugins/account-usage/components/usage-footer.tsx](../../../plugins/account-usage/components/usage-footer.tsx) | 1059 |
 | [plugins/automations/detail-view.tsx](../../../plugins/automations/detail-view.tsx) | 449, 548, 758, 797 |
 | [plugins/composer-predictions/app.tsx](../../../plugins/composer-predictions/app.tsx) | 743, 770 |
 | [plugins/concurrency-limit/app.tsx](../../../plugins/concurrency-limit/app.tsx) | 454 |
@@ -488,7 +488,7 @@ Neutral fills with an opacity modifier (bg-muted/N, bg-accent/N, bg-state-hover/
 | [plugins/storage-retention/managed-panel.tsx](../../../plugins/storage-retention/managed-panel.tsx) | 821 |
 | [plugins/team-chat/app/ChannelTimeline.tsx](../../../plugins/team-chat/app/ChannelTimeline.tsx) | 405 |
 | [plugins/team-chat/app/ThreadPane.tsx](../../../plugins/team-chat/app/ThreadPane.tsx) | 341 |
-| [standalone-plugins/report-bug/app.tsx](../../../standalone-plugins/report-bug/app.tsx) | 972 |
+| [standalone-plugins/report-bug/app.tsx](../../../standalone-plugins/report-bug/app.tsx) | 942 |
 
 ### `shared-ui-neutral-alpha` — 8 lines in 5 files
 
@@ -496,7 +496,7 @@ The same fills inside the shared owners. Changing one changes every consumer; ch
 
 | File | Lines |
 | --- | --- |
-| [packages/shared-ui/src/components/ui/navigation-menu.tsx](../../../packages/shared-ui/src/components/ui/navigation-menu.tsx) | 47 |
+| [packages/shared-ui/src/components/ui/navigation-menu.tsx](../../../packages/shared-ui/src/components/ui/navigation-menu.tsx) | 53 |
 | [packages/shared-ui/src/components/ui/resource/detail-shell.tsx](../../../packages/shared-ui/src/components/ui/resource/detail-shell.tsx) | 23, 52 |
 | [packages/shared-ui/src/components/ui/sidebar-customize-panel.tsx](../../../packages/shared-ui/src/components/ui/sidebar-customize-panel.tsx) | 72 |
 | [packages/shared-ui/src/components/ui/sidebar-row-classes.ts](../../../packages/shared-ui/src/components/ui/sidebar-row-classes.ts) | 88, 90 |
@@ -509,7 +509,7 @@ A neutral fill token mixed with transparent at 59 % or less, in plugin CSS or an
 | File | Lines |
 | --- | --- |
 | [standalone-plugins/chat-groups/app.css](../../../standalone-plugins/chat-groups/app.css) | 67 |
-| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 652, 757, 2605 |
+| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 652, 758, 2611 |
 | [standalone-plugins/inline-ui/app.css](../../../standalone-plugins/inline-ui/app.css) | 148 |
 
 ### `ink-mix-fills` — 6 lines in 5 files
@@ -518,11 +518,11 @@ A background hand-mixed from --ink or --foreground at 15 % or less. chat-topics 
 
 | File | Lines |
 | --- | --- |
-| [apps/app/src/app.css](../../../apps/app/src/app.css) | 1042 |
+| [apps/app/src/app.css](../../../apps/app/src/app.css) | 1043 |
 | [plugins/tasks/views/work/slip.tsx](../../../plugins/tasks/views/work/slip.tsx) | 34 |
-| [standalone-plugins/chat-topics/components/task-overview.tsx](../../../standalone-plugins/chat-topics/components/task-overview.tsx) | 224 |
+| [standalone-plugins/chat-topics/components/task-overview.tsx](../../../standalone-plugins/chat-topics/components/task-overview.tsx) | 225 |
 | [standalone-plugins/chat-topics/decision-inbox.css](../../../standalone-plugins/chat-topics/decision-inbox.css) | 327 |
-| [standalone-plugins/stats/app.css](../../../standalone-plugins/stats/app.css) | 497, 538 |
+| [standalone-plugins/stats/app.css](../../../standalone-plugins/stats/app.css) | 496, 537 |
 
 ### `tw-wrong-state-fills` — 16 lines in 12 files
 
@@ -532,16 +532,16 @@ A hover on --accent, --muted, --background or --popover, an open or expanded sta
 | --- | --- |
 | [apps/app/src/components/dialogs/RemotePathBrowser.tsx](../../../apps/app/src/components/dialogs/RemotePathBrowser.tsx) | 433, 578 |
 | [apps/app/src/components/onboarding/OnboardingGate.tsx](../../../apps/app/src/components/onboarding/OnboardingGate.tsx) | 66, 75 |
-| [apps/app/src/components/pickers/BranchPicker.tsx](../../../apps/app/src/components/pickers/BranchPicker.tsx) | 392 |
+| [apps/app/src/components/pickers/BranchPicker.tsx](../../../apps/app/src/components/pickers/BranchPicker.tsx) | 393 |
 | [apps/app/src/components/pickers/ParentThreadPicker.tsx](../../../apps/app/src/components/pickers/ParentThreadPicker.tsx) | 101 |
 | [apps/app/src/components/promptbox/mentions/MentionMenu.tsx](../../../apps/app/src/components/promptbox/mentions/MentionMenu.tsx) | 984 |
 | [apps/app/src/components/ui/sidebar.tsx](../../../apps/app/src/components/ui/sidebar.tsx) | 3075 |
-| [apps/app/src/views/thread-detail/ThreadDetailHeader.tsx](../../../apps/app/src/views/thread-detail/ThreadDetailHeader.tsx) | 613 |
+| [apps/app/src/views/thread-detail/ThreadDetailHeader.tsx](../../../apps/app/src/views/thread-detail/ThreadDetailHeader.tsx) | 614 |
 | [plugins/inline-vis/interactive-reply.tsx](../../../plugins/inline-vis/interactive-reply.tsx) | 37 |
 | [plugins/tasks/editor/tasks-editor.tsx](../../../plugins/tasks/editor/tasks-editor.tsx) | 665 |
 | [plugins/tasks/views/detail/rail.tsx](../../../plugins/tasks/views/detail/rail.tsx) | 208, 229, 315 |
 | [plugins/tasks/views/manage/new-task-dialog.tsx](../../../plugins/tasks/views/manage/new-task-dialog.tsx) | 662 |
-| [standalone-plugins/glance/components/dev-servers.tsx](../../../standalone-plugins/glance/components/dev-servers.tsx) | 1257 |
+| [standalone-plugins/glance/components/dev-servers.tsx](../../../standalone-plugins/glance/components/dev-servers.tsx) | 1258 |
 
 ### Listed by hand
 

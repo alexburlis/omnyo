@@ -145,7 +145,7 @@ function LocalOpenTargetPreferenceControl({
           {unavailableMessage ? (
             <div
               role="note"
-              className="px-2 py-[0.3125rem] text-xs leading-snug text-foreground"
+              className="px-2 py-1.25 text-xs leading-snug text-foreground"
             >
               {unavailableMessage}
             </div>

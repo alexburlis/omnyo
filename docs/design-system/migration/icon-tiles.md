@@ -308,7 +308,7 @@ The glyph size goes on the `Icon` the tile draws. Sizes do not change on a coars
     { "file": "plugins/push-notifications/chat-notices.tsx", "symbol": "chat notice tile, TONES tile (96, 104)", "lines": [389], "note": "A 26 px tile whose fill comes from the `TONES` map. `IconTile size=\"xs\"` with `tone=\"warning\"` (needs you) or `tone=\"error\"` (failed); drop the map's `tile` field. [Label chips](label-chips.md) hands the map here." },
     { "file": "standalone-plugins/canvas/components/node.tsx", "symbol": "file module extension tile", "lines": [746], "note": "A 32 × 38 px recessed tile showing the file's extension. `IconTile size=\"sm\" variant=\"recessed\"` with the extension as `children`, or `icon=\"FileText\"`." },
     { "file": "plugins/automations/workflow-panel.tsx", "symbol": "template feature check bullet", "lines": [432], "leave": true, "note": "Left alone: a 16 px decorative check bullet in a feature list, below the tile scale and not a status." },
-    { "file": "standalone-plugins/stats/app.css", "symbol": ".stats-brand-mark", "lines": [56], "leave": true, "note": "Left alone: the masthead logo's own 44 px bordered, accent-tinted frame (`app.tsx:352`). The frame is part of the brand mark." },
+    { "file": "standalone-plugins/stats/app.css", "symbol": ".stats-brand-mark", "lines": [55], "leave": true, "note": "Left alone: the masthead logo's own 44 px bordered, accent-tinted frame (`app.tsx:352`). The frame is part of the brand mark." },
     { "file": "standalone-plugins/state-machines/src/styles/base.css", "symbol": ".stm-kind (KindGlyph)", "lines": [72], "leave": true, "note": "Left alone: a 20, 24 or 32 px tile tinted per step kind from `--stm-kind-*`. `IconTile` has no categorical colours (see Open questions)." }
   ]
 }
@@ -326,12 +326,12 @@ A 28–40 px centred square or circle with a fill or border, not pressable, hold
 
 | File | Lines |
 | --- | --- |
-| [apps/app/src/components/commands/AppCommandShortcutOverlay.tsx](../../../apps/app/src/components/commands/AppCommandShortcutOverlay.tsx) | 692 |
+| [apps/app/src/components/commands/AppCommandShortcutOverlay.tsx](../../../apps/app/src/components/commands/AppCommandShortcutOverlay.tsx) | 690 |
 | [apps/app/src/components/dialogs/ProjectPathDialog.tsx](../../../apps/app/src/components/dialogs/ProjectPathDialog.tsx) | 523 |
 | [apps/app/src/components/dialogs/ProviderCliInstallLogDialog.tsx](../../../apps/app/src/components/dialogs/ProviderCliInstallLogDialog.tsx) | 78 |
 | [apps/app/src/components/onboarding/OnboardingPermissionsStep.tsx](../../../apps/app/src/components/onboarding/OnboardingPermissionsStep.tsx) | 127 |
 | [apps/app/src/components/onboarding/OnboardingViews.tsx](../../../apps/app/src/components/onboarding/OnboardingViews.tsx) | 600, 1147, 1344, 1617, 1894, 2013 |
-| [apps/app/src/components/promptbox/banner/ThreadGoalCard.tsx](../../../apps/app/src/components/promptbox/banner/ThreadGoalCard.tsx) | 305 |
+| [apps/app/src/components/promptbox/banner/ThreadGoalCard.tsx](../../../apps/app/src/components/promptbox/banner/ThreadGoalCard.tsx) | 306 |
 | [apps/app/src/components/promptbox/dock/NewChatDock.tsx](../../../apps/app/src/components/promptbox/dock/NewChatDock.tsx) | 367 |
 | [plugins/automations/workflow-panel.tsx](../../../plugins/automations/workflow-panel.tsx) | 152, 1116, 1427, 1581, 1984 |
 | [plugins/automations/workflow-runs.tsx](../../../plugins/automations/workflow-runs.tsx) | 88 |
@@ -376,7 +376,7 @@ Plugin CSS tiles, including Sentry's `.sentry-severity` and its `-fatal` fill. D
 | File | Lines |
 | --- | --- |
 | [standalone-plugins/sentry/src/ui/style.css](../../../standalone-plugins/sentry/src/ui/style.css) | 339, 351 |
-| [standalone-plugins/state-machines/src/styles/attention.css](../../../standalone-plugins/state-machines/src/styles/attention.css) | 96 |
+| [standalone-plugins/state-machines/src/styles/attention.css](../../../standalone-plugins/state-machines/src/styles/attention.css) | 98 |
 | [standalone-plugins/state-machines/src/styles/inspector.css](../../../standalone-plugins/state-machines/src/styles/inspector.css) | 163 |
 | [standalone-plugins/state-machines/src/styles/overview.css](../../../standalone-plugins/state-machines/src/styles/overview.css) | 71 |
 
@@ -401,7 +401,7 @@ Plugin CSS tiles, including Sentry's `.sentry-severity` and its `-fatal` fill. D
 | File | Where | Change |
 | --- | --- | --- |
 | [plugins/automations/workflow-panel.tsx](../../../plugins/automations/workflow-panel.tsx) | `template feature check bullet`, lines 432 | Left alone: a 16 px decorative check bullet in a feature list, below the tile scale and not a status. |
-| [standalone-plugins/stats/app.css](../../../standalone-plugins/stats/app.css) | `.stats-brand-mark`, lines 56 | Left alone: the masthead logo's own 44 px bordered, accent-tinted frame (`app.tsx:352`). The frame is part of the brand mark. |
+| [standalone-plugins/stats/app.css](../../../standalone-plugins/stats/app.css) | `.stats-brand-mark`, lines 55 | Left alone: the masthead logo's own 44 px bordered, accent-tinted frame (`app.tsx:352`). The frame is part of the brand mark. |
 | [standalone-plugins/state-machines/src/styles/base.css](../../../standalone-plugins/state-machines/src/styles/base.css) | `.stm-kind (KindGlyph)`, lines 72 | Left alone: a 20, 24 or 32 px tile tinted per step kind from `--stm-kind-*`. `IconTile` has no categorical colours (see Open questions). |
 
 <!-- inventory:end -->

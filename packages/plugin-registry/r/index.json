@@ -106,11 +106,19 @@
       "type": "registry:ui"
     },
     {
+      "name": "control-styles",
+      "type": "registry:ui"
+    },
+    {
       "name": "copy-button",
       "type": "registry:ui"
     },
     {
       "name": "delayed-loading",
+      "type": "registry:ui"
+    },
+    {
+      "name": "design-tokens",
       "type": "registry:ui"
     },
     {
@@ -179,6 +187,10 @@
     },
     {
       "name": "label",
+      "type": "registry:ui"
+    },
+    {
+      "name": "layout",
       "type": "registry:ui"
     },
     {
@@ -427,6 +439,10 @@
     },
     {
       "name": "success-check",
+      "type": "registry:ui"
+    },
+    {
+      "name": "surface-styles",
       "type": "registry:ui"
     },
     {

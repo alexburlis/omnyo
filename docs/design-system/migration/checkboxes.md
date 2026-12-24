@@ -135,7 +135,7 @@ Replace the body of `CheckboxField` in `plugins/tasks/views/manage/shared.tsx` w
 | Site | Why |
 | --- | --- |
 | `standalone-plugins/workspace-github/components/investigation-entry.tsx:135` | Its `onChange` calls `run({ kind: "review" }, …)` (line 139), so each flip re-runs the review at once. Make it a `Switch`. |
-| `standalone-plugins/chat-topics/components/task-overview.tsx:300` | A native box drawn as a switch with `.ct-task-preference input` CSS. [Switches](switches.md) owns and counts it. |
+| `standalone-plugins/chat-topics/components/task-overview.tsx:300` | The sidebar preference uses the shared `Switch` CSS. [Switches](switches.md) owns and counts it. |
 
 Lists of things to show or hide that apply at once stay checkboxes, as the shared `sidebar-visibility-customize` does: Chat Topics `inbox-settings.tsx:88` and `:116` move to `Checkbox`. Chime's boxes (`app.tsx:331` to `:489`) apply on Save settings, so they stay checkboxes too.
 
@@ -241,7 +241,7 @@ A native `input type="checkbox"`. Move each to `Checkbox` with a `Label`.
 | [plugins/team-chat/app/MessageComposer.tsx](../../../plugins/team-chat/app/MessageComposer.tsx) | 1279 |
 | [plugins/team-chat/app/SlackImportView.tsx](../../../plugins/team-chat/app/SlackImportView.tsx) | 1066, 1418, 1490, 1705 |
 | [standalone-plugins/canvas/components/node-inspector.tsx](../../../standalone-plugins/canvas/components/node-inspector.tsx) | 612 |
-| [standalone-plugins/canvas/components/project.tsx](../../../standalone-plugins/canvas/components/project.tsx) | 3452 |
+| [standalone-plugins/canvas/components/project.tsx](../../../standalone-plugins/canvas/components/project.tsx) | 3450 |
 | [standalone-plugins/chat-topics/components/inbox-settings.tsx](../../../standalone-plugins/chat-topics/components/inbox-settings.tsx) | 88, 116 |
 | [standalone-plugins/chime/app.tsx](../../../standalone-plugins/chime/app.tsx) | 331, 373, 438, 489 |
 | [standalone-plugins/skill-discovery/library-page.tsx](../../../standalone-plugins/skill-discovery/library-page.tsx) | 643 |

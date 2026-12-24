@@ -47,9 +47,9 @@
 @media (width < 48rem) {
   [data-panel-toggle] {
     height: 43px;
-    padding-inline: 18px;
+    padding-inline: calc(var(--spacing) * 4.5);
     font-size: 13px;
-    gap: 6px;
+    gap: calc(var(--spacing) * 1.5);
   }
   [data-app-content-shell]:has([data-compact-bottom-bar]),
   [data-app-content-shell]:has(
@@ -72,7 +72,7 @@
         [data-composer-prompt-placeholder]
       )
   ) {
-    padding: 0 12px 2px;
+    padding: 0 calc(var(--spacing) * 3) calc(var(--spacing) * 0.5);
   }
   [data-app-composer-role="primary"][data-has-prompt="true"] {
     position: relative;
@@ -103,7 +103,7 @@
     --composer-gap: 0px;
     --mobile-composer-radius: 20px;
     & > [data-composer-status-line] {
-      padding: 0 10px 6px;
+      padding: 0 calc(var(--spacing) * 2.5) calc(var(--spacing) * 1.5);
     }
     & [data-queue-attached] {
       border-top-left-radius: var(--mobile-composer-radius);
@@ -127,8 +127,8 @@
         clamp(10px, calc(env(safe-area-inset-bottom) * 0.65), 22px);
     }
     & [data-promptbox-action-row]:not([data-promptbox-compact] *) {
-      padding: 0 8px 8px;
-      gap: 1px;
+      padding: 0 calc(var(--spacing) * 2) calc(var(--spacing) * 2);
+      gap: calc(var(--spacing) * 0.25);
     }
   }
   [data-app-content-shell]:has(
@@ -361,7 +361,7 @@
 
 @media (width < 48rem) {
   [data-follow-up-composer] [data-promptbox-editor-scroll] {
-    padding: 10px 16px 4px;
+    padding: calc(var(--spacing) * 2.5) calc(var(--spacing) * 4) var(--spacing);
     min-height: 35px !important;
     line-height: 21px;
     overscroll-behavior: contain;
@@ -379,7 +379,7 @@
   [data-follow-up-composer]
     [data-promptbox-action-row]
     [data-promptbox-standard-actions] {
-    gap: 1px;
+    gap: calc(var(--spacing) * 0.25);
   }
   [data-follow-up-composer]
     [data-promptbox-standard-actions]

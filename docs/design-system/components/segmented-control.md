@@ -86,7 +86,7 @@ Every segment gets the same width (`auto-cols-fr`), so the widest label sets the
 | Selected | Raised indicator behind it, text `--foreground` | `value` |
 | Not selected | Text `--muted-foreground` (on-fill mix) | |
 | Hover (not selected) | Text turns `--foreground` over `--motion-duration-fast` | Pointer |
-| Change | The indicator slides to the new segment over `--motion-duration-base` (250 ms) on `--motion-ease-smooth`; no slide with Reduce Motion | `value` changes |
+| Change | The indicator slides to the new segment over `--motion-duration-toggle` (140 ms) on `--motion-ease-smooth`. It snaps into place with Reduce Motion. | `value` changes |
 | Focus | 2 px outline in `--ring` at 80%, inset 2 px inside the selected segment, only for keyboard focus | `:focus-visible` (`INSET_FOCUS_RING_CLASS`) |
 | Disabled segment | 50% opacity, cannot be clicked or reached with arrows. If the selected segment is disabled, Tab cannot reach the control at all, because it is the only segment with `tabIndex={0}`. | `disabled` on the option |
 | Unknown value | The first segment shows as selected, and Tab reaches it | `value` not in `options` |
@@ -136,7 +136,7 @@ There is no disabled state for the whole control, and no error or busy state. To
 | `--muted-foreground` | `text-muted-foreground` | muted 71% with ink (on fill) | muted 49% with ink (on fill) | Other segments |
 | `--ring` | `outline-ring/80` | `--primary` | `--primary` | Focus |
 | `--input` | contrast outline | ink 55% in canvas (more contrast) | ink 60% | Indicator edge with increased contrast |
-| `--motion-duration-base`, `--motion-ease-smooth` | `SEGMENTED_INDICATOR_TRANSITION` | 250 ms | | Indicator slide |
+| `--motion-duration-toggle`, `--motion-ease-smooth` | `SEGMENTED_INDICATOR_TRANSITION` | 140 ms | same | Indicator slide |
 | `--motion-duration-fast` | `CONTROL_HOVER_TRANSITION` | 150 ms | | Text colour |
 
 See [Color](../foundations/color.md), [Motion](../foundations/motion.md), [Focus](../foundations/focus.md) and [States](../foundations/states.md).

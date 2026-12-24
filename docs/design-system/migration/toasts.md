@@ -279,7 +279,7 @@ Canvas's pills over the project board (variant B). Waits on Open questions.
 
 | File | Lines |
 | --- | --- |
-| [standalone-plugins/canvas/components/project.tsx](../../../standalone-plugins/canvas/components/project.tsx) | 2417, 2423, 2429, 2435, 2468, 2495 |
+| [standalone-plugins/canvas/components/project.tsx](../../../standalone-plugins/canvas/components/project.tsx) | 2415, 2421, 2427, 2433, 2466, 2493 |
 
 ### `toast-css` — 6 lines in 4 files
 
@@ -288,7 +288,7 @@ The CSS block that places a hand-built toast or toast stack. Delete it with its 
 | File | Lines |
 | --- | --- |
 | [standalone-plugins/canvas/app.css](../../../standalone-plugins/canvas/app.css) | 565 |
-| [standalone-plugins/canvas/project.css](../../../standalone-plugins/canvas/project.css) | 396, 410, 1371 |
+| [standalone-plugins/canvas/project.css](../../../standalone-plugins/canvas/project.css) | 396, 410, 1374 |
 | [standalone-plugins/chat-topics/decision-inbox.css](../../../standalone-plugins/chat-topics/decision-inbox.css) | 469 |
 | [standalone-plugins/skill-discovery/app.css](../../../standalone-plugins/skill-discovery/app.css) | 1102 |
 

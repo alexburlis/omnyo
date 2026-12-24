@@ -129,6 +129,14 @@ export const overlayRegistry = [
     trigger: "button",
   },
   {
+    id: "MenubarSubmenu",
+    kind: "surface",
+    sites: [shared + "/menubar.tsx#MenubarSubContent MenubarPortal"],
+    selector: "[data-test-menubar-sub]",
+    text: "Second project",
+    minActions: 2,
+  },
+  {
     id: "Picker",
     kind: "surface",
     sites: [
@@ -143,6 +151,7 @@ export const overlayRegistry = [
     id: "Hover",
     kind: "surface",
     sites: [
+      shared + "/hover-card.tsx#HoverCard HoverCard",
       shared + "/hover-card.tsx#HoverCardContent HoverCardPortal",
       shared + "/hover-card.tsx#HoverCardContent HoverCardContent",
     ],
@@ -208,9 +217,12 @@ export const overlayRegistry = [
     kind: "flow",
     minActions: 1,
     sites: [
-      components + "/ui/GlobalContextMenuHost.tsx#GlobalContextMenuHost ContextMenuContent",
-      components + "/promptbox/ComposerToolbar.tsx#ComposerControl.control ContextMenuContent",
-      components + "/promptbox/VoiceInputButton.tsx#VoiceInputButton ContextMenuContent",
+      components +
+        "/ui/GlobalContextMenuHost.tsx#GlobalContextMenuHost ContextMenuContent",
+      components +
+        "/promptbox/ComposerToolbar.tsx#ComposerControl.control ContextMenuContent",
+      components +
+        "/promptbox/VoiceInputButton.tsx#VoiceInputButton ContextMenuContent",
       "standalone-plugins/chat-topics/components/task-manager.tsx#TaskManagerToggle ContextMenuContent",
     ],
   },

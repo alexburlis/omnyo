@@ -451,7 +451,7 @@ These match card-like classes but are not cards. The rules skip them; the reason
     {
       "file": "apps/app/src/components/promptbox/banner/ThreadGoalCard.tsx",
       "symbol": "goal objective well (p)",
-      "lines": [177],
+      "lines": [178],
       "note": "Sunken well. Card asChild variant=\"recessed\" className=\"mx-3.5 max-h-36 overflow-y-auto whitespace-pre-wrap px-3 py-2 text-sm leading-relaxed\" around the p."
     },
     {
@@ -571,7 +571,7 @@ These match card-like classes but are not cards. The rules skip them; the reason
     {
       "file": "standalone-plugins/glance/components/companion.tsx",
       "symbol": "ready-to-archive strip",
-      "lines": [64],
+      "lines": [65],
       "note": "Sunken well. Card variant=\"recessed\" role=\"group\" className={`flex flex-wrap items-center gap-x-2 gap-y-1 px-2 py-1 text-xs ${className}`}."
     },
     {
@@ -607,7 +607,7 @@ These match card-like classes but are not cards. The rules skip them; the reason
     {
       "file": "standalone-plugins/report-bug/app.tsx",
       "symbol": "recent reports list (ul)",
-      "lines": [1176],
+      "lines": [1146],
       "note": "Bordered list with no fill. Card asChild variant=\"flat\" className=\"divide-y divide-border\" around the ul."
     },
     {
@@ -619,7 +619,7 @@ These match card-like classes but are not cards. The rules skip them; the reason
     {
       "file": "standalone-plugins/skill-discovery/app.css",
       "symbol": ".sd-marketplace-card frame rule",
-      "lines": [1369],
+      "lines": [1370],
       "note": "The second .sd-marketplace-card rule draws a 1 px --sd-line border, an 8 px radius and 16 px padding (marketplace-page.tsx:96). Card variant=\"flat\" className=\"p-4\"; the layout rule at :1320 stays. Listed by hand because both rules open with the same line."
     },
     {
@@ -764,7 +764,7 @@ A class string with a 8, 12 or 16 px radius, a border and a bg-card or bg-backgr
 | [plugins/team-chat/app/ChatSidebar.tsx](../../../plugins/team-chat/app/ChatSidebar.tsx) | 1590 |
 | [plugins/team-chat/app/load-state.tsx](../../../plugins/team-chat/app/load-state.tsx) | 44, 106, 156 |
 | [plugins/team-chat/app/SlackImportView.tsx](../../../plugins/team-chat/app/SlackImportView.tsx) | 1049, 1099, 1133, 1278, 1305, 1318, 1331, 1340, 1539, 1596, 1628 |
-| [standalone-plugins/canvas/components/item-share.tsx](../../../standalone-plugins/canvas/components/item-share.tsx) | 632, 1043, 1166 |
+| [standalone-plugins/canvas/components/item-share.tsx](../../../standalone-plugins/canvas/components/item-share.tsx) | 631, 1042, 1165 |
 | [standalone-plugins/decisions/app.tsx](../../../standalone-plugins/decisions/app.tsx) | 114 |
 | [standalone-plugins/glance/components/page.tsx](../../../standalone-plugins/glance/components/page.tsx) | 238 |
 | [standalone-plugins/leftover-processes/components/companion.tsx](../../../standalone-plugins/leftover-processes/components/companion.tsx) | 47 |
@@ -791,15 +791,15 @@ Card surfaces and bordered lists in plugin CSS, top-level rules only (media-quer
 | File | Lines |
 | --- | --- |
 | [plugins/storage-retention/src/worktrees/style.css](../../../plugins/storage-retention/src/worktrees/style.css) | 214, 434, 473, 535 |
-| [standalone-plugins/canvas/project.css](../../../standalone-plugins/canvas/project.css) | 829, 1305 |
-| [standalone-plugins/sentry/src/ui/style.css](../../../standalone-plugins/sentry/src/ui/style.css) | 316, 477, 561, 874 |
+| [standalone-plugins/canvas/project.css](../../../standalone-plugins/canvas/project.css) | 831, 1308 |
+| [standalone-plugins/sentry/src/ui/style.css](../../../standalone-plugins/sentry/src/ui/style.css) | 316, 477, 530, 843 |
 | [standalone-plugins/skill-discovery/app.css](../../../standalone-plugins/skill-discovery/app.css) | 814 |
-| [standalone-plugins/state-machines/src/styles/chrome.css](../../../standalone-plugins/state-machines/src/styles/chrome.css) | 394, 466, 675, 751 |
+| [standalone-plugins/state-machines/src/styles/chrome.css](../../../standalone-plugins/state-machines/src/styles/chrome.css) | 395, 467, 676, 752 |
 | [standalone-plugins/state-machines/src/styles/forms.css](../../../standalone-plugins/state-machines/src/styles/forms.css) | 255 |
 | [standalone-plugins/state-machines/src/styles/inspector.css](../../../standalone-plugins/state-machines/src/styles/inspector.css) | 503, 1000, 1170 |
 | [standalone-plugins/state-machines/src/styles/overview.css](../../../standalone-plugins/state-machines/src/styles/overview.css) | 37, 333 |
-| [standalone-plugins/stats/app.css](../../../standalone-plugins/stats/app.css) | 364 |
-| [standalone-plugins/workdesk/app.css](../../../standalone-plugins/workdesk/app.css) | 279 |
+| [standalone-plugins/stats/app.css](../../../standalone-plugins/stats/app.css) | 363 |
+| [standalone-plugins/workdesk/app.css](../../../standalone-plugins/workdesk/app.css) | 281 |
 
 ### `plugin-css-wells` — 6 lines in 4 files
 
@@ -809,8 +809,8 @@ Wells on a recessed fill in plugin CSS (`--surface-recessed`, or Skill Discovery
 | --- | --- |
 | [standalone-plugins/skill-discovery/app.css](../../../standalone-plugins/skill-discovery/app.css) | 627 |
 | [standalone-plugins/state-machines/src/styles/forms.css](../../../standalone-plugins/state-machines/src/styles/forms.css) | 308 |
-| [standalone-plugins/state-machines/src/styles/inspector.css](../../../standalone-plugins/state-machines/src/styles/inspector.css) | 783, 1260, 1304 |
-| [standalone-plugins/workdesk/app.css](../../../standalone-plugins/workdesk/app.css) | 666 |
+| [standalone-plugins/state-machines/src/styles/inspector.css](../../../standalone-plugins/state-machines/src/styles/inspector.css) | 783, 1261, 1305 |
+| [standalone-plugins/workdesk/app.css](../../../standalone-plugins/workdesk/app.css) | 670 |
 
 ### Listed by hand
 
@@ -824,7 +824,7 @@ Wells on a recessed fill in plugin CSS (`--surface-recessed`, or Skill Discovery
 | [plugins/docs/app.tsx](../../../plugins/docs/app.tsx) | `HTML document card open button`, lines 1399 | Clickable tile with its own button (Open in Docs). The card at :1367 becomes a static Card and this button becomes the recipe's stretched open button (absolute inset-0, FOCUS_RING_CLASS) under the icon and title, which move into a pointer-events-none span. |
 | [plugins/tasks/views/embed/index.tsx](../../../plugins/tasks/views/embed/index.tsx) | `task embed open button`, lines 255 | Same as the Docs HTML card: CardShell becomes a static Card, OpenInTasksButton stays relative above, and this content-wrapping after:inset-0 button becomes the stretched open button (absolute inset-0, FOCUS_RING_CLASS) under a pointer-events-none span with the status, key, title and badges. |
 | [plugins/plugin-api-docs/src/product-map.tsx](../../../plugins/plugin-api-docs/src/product-map.tsx) | `PlatformCard (a)`, lines 189 | Clickable tile link: Card asChild variant="interactive" around <a className="flex h-full items-center gap-3 px-4 py-4">; drop rounded-lg, border, the fills, hover and FOCUS_RING_CLASS. Waits for the open question on a selected look (bg-surface-selected). |
-| [apps/app/src/components/promptbox/banner/ThreadGoalCard.tsx](../../../apps/app/src/components/promptbox/banner/ThreadGoalCard.tsx) | `goal objective well (p)`, lines 177 | Sunken well. Card asChild variant="recessed" className="mx-3.5 max-h-36 overflow-y-auto whitespace-pre-wrap px-3 py-2 text-sm leading-relaxed" around the p. |
+| [apps/app/src/components/promptbox/banner/ThreadGoalCard.tsx](../../../apps/app/src/components/promptbox/banner/ThreadGoalCard.tsx) | `goal objective well (p)`, lines 178 | Sunken well. Card asChild variant="recessed" className="mx-3.5 max-h-36 overflow-y-auto whitespace-pre-wrap px-3 py-2 text-sm leading-relaxed" around the p. |
 | [apps/app/src/components/thread/ThreadInboxReason.tsx](../../../apps/app/src/components/thread/ThreadInboxReason.tsx) | `Waiting on frame`, lines 969 | Frame around a SectionHeader and a StatusList, on bg-surface-raised-solid. Card variant="flat" className="overflow-hidden" once the open question on raised tints is answered. |
 | [apps/app/src/components/thread/timeline/TimelineFileDiffBlock.tsx](../../../apps/app/src/components/thread/timeline/TimelineFileDiffBlock.tsx) | `plain-diff frame (TimelineDetailScroll)`, lines 151 | The plain-diff branch frames EventCodeBlock on bg-surface-raised; its sibling at :132 (bg-background) is counted by the rule. Same classes as :132 (cardVariants({ variant: "flat" }) in className) once the open question on raised tints is answered. |
 | [apps/app/src/views/NeedsYouPage.tsx](../../../apps/app/src/views/NeedsYouPage.tsx) | `divided list (ul)`, lines 407 | Bordered list with no fill. Card asChild variant="flat" className="divide-y divide-border overflow-hidden" around the ul. |
@@ -844,15 +844,15 @@ Wells on a recessed fill in plugin CSS (`--surface-recessed`, or Skill Discovery
 | [plugins/git/PullRequestCard.tsx](../../../plugins/git/PullRequestCard.tsx) | `pull request card body`, lines 175 | Raised padded box on bg-surface-raised with shadow-card. Card className="flex min-w-0 items-start gap-2.5 px-2.5 py-2.5" once the open question on raised tints is answered. Icon tiles owns the tile inside (176). |
 | [plugins/automations/detail-view.tsx](../../../plugins/automations/detail-view.tsx) | `prompt editor form, read-only prompt shell, script panel (ResourceDetailPanel)`, lines 664, 754, 784 | 664: a framed form that does not float, with shadow-lift; Card asChild className="overflow-hidden" around the form. 754: Card variant="recessed" className="overflow-hidden" (bg-surface-recessed/55 today). 784: ResourceDetailPanel surface="flat" restyled with className; it is only an overflow-hidden div, so render Card variant="flat" className="overflow-hidden" instead. |
 | [standalone-plugins/glance/components/card.tsx](../../../standalone-plugins/glance/components/card.tsx) | `Last reported well (section)`, lines 935 | Card asChild variant="recessed" className="space-y-0.5 px-2.5 py-2 text-xs text-muted-foreground" around the section. Section headers owns the h3 inside. |
-| [standalone-plugins/glance/components/companion.tsx](../../../standalone-plugins/glance/components/companion.tsx) | `ready-to-archive strip`, lines 64 | Sunken well. Card variant="recessed" role="group" className={`flex flex-wrap items-center gap-x-2 gap-y-1 px-2 py-1 text-xs ${className}`}. |
+| [standalone-plugins/glance/components/companion.tsx](../../../standalone-plugins/glance/components/companion.tsx) | `ready-to-archive strip`, lines 65 | Sunken well. Card variant="recessed" role="group" className={`flex flex-wrap items-center gap-x-2 gap-y-1 px-2 py-1 text-xs ${className}`}. |
 | [standalone-plugins/glance/components/page.tsx](../../../standalone-plugins/glance/components/page.tsx) | `visual deliverables strip`, lines 306 | A strip glued under the clickable card at :231 with border-x border-b. Move both together: one Card holds the card's open link and the strip, so the frame is drawn once. |
 | [standalone-plugins/workspace-github/components/inspector.tsx](../../../standalone-plugins/workspace-github/components/inspector.tsx) | `ReviewThreadEntry (li)`, lines 685 | Frame around a path header, a diff hunk and comments, no fill. Card asChild variant="flat" className="overflow-hidden" around the li. |
 | [standalone-plugins/workspace-github/app.tsx](../../../standalone-plugins/workspace-github/app.tsx) | `pull requests to link (ul)`, lines 1269 | Bordered list with no fill; rows split by border-b. Card asChild variant="flat" className="divide-y divide-border overflow-hidden" around the ul, and drop the rows' border-b. |
 | [standalone-plugins/workspace-github/components/bulk-merge.tsx](../../../standalone-plugins/workspace-github/components/bulk-merge.tsx) | `Pull requests to merge (ul)`, lines 306 | Bordered list with no fill. Card asChild variant="flat" className="max-h-80 divide-y divide-border overflow-y-auto" around the ul, and drop the rows' border-b. |
 | [standalone-plugins/workspace-github/components/investigation-entry.tsx](../../../standalone-plugins/workspace-github/components/investigation-entry.tsx) | `investigation box (section)`, lines 111 | Padded box with no fill. Card asChild variant="flat" className="space-y-2 p-3" around the section. |
-| [standalone-plugins/report-bug/app.tsx](../../../standalone-plugins/report-bug/app.tsx) | `recent reports list (ul)`, lines 1176 | Bordered list with no fill. Card asChild variant="flat" className="divide-y divide-border" around the ul. |
+| [standalone-plugins/report-bug/app.tsx](../../../standalone-plugins/report-bug/app.tsx) | `recent reports list (ul)`, lines 1146 | Bordered list with no fill. Card asChild variant="flat" className="divide-y divide-border" around the ul. |
 | [standalone-plugins/smart-queues/app.tsx](../../../standalone-plugins/smart-queues/app.tsx) | `route jobs list (ul)`, lines 46 | Bordered list with no fill. Card asChild variant="flat" className="divide-y divide-border px-4" around the ul. |
-| [standalone-plugins/skill-discovery/app.css](../../../standalone-plugins/skill-discovery/app.css) | `.sd-marketplace-card frame rule`, lines 1369 | The second .sd-marketplace-card rule draws a 1 px --sd-line border, an 8 px radius and 16 px padding (marketplace-page.tsx:96). Card variant="flat" className="p-4"; the layout rule at :1320 stays. Listed by hand because both rules open with the same line. |
+| [standalone-plugins/skill-discovery/app.css](../../../standalone-plugins/skill-discovery/app.css) | `.sd-marketplace-card frame rule`, lines 1370 | The second .sd-marketplace-card rule draws a 1 px --sd-line border, an 8 px radius and 16 px padding (marketplace-page.tsx:96). Card variant="flat" className="p-4"; the layout rule at :1320 stays. Listed by hand because both rules open with the same line. |
 | [apps/app/src/components/showcase-hero/ShowcaseArchetypeCards.tsx](../../../apps/app/src/components/showcase-hero/ShowcaseArchetypeCards.tsx) | `ShowcaseExampleCard (button)`, lines 28 | Clickable tile in live UI, not a drawing: the plugin Browse tab renders it through BrowseArchetypeCards ("Start from an example", "Explore plugin capabilities"). Card asChild variant="interactive" around the button (inside TooltipTrigger asChild when it has a tooltip), className="group flex flex-col items-start gap-1.5 p-3 text-left"; drop rounded-lg, border, bg-background, cursor-pointer, CONTROL_HOVER_TRANSITION, hover:bg-state-hover and the focus-visible classes. Keep the accent icon square inside (accentTint inline styles) as it is. |
 | [apps/app/src/components/settings/MachinesSettingsSection.tsx](../../../apps/app/src/components/settings/MachinesSettingsSection.tsx) | `Card className="… rounded-xl" (lines 645, 1508, 1554)` | Drop the radius override, or add a 12 px Card size first. |
 | [standalone-plugins/glance/components/loop.tsx](../../../standalone-plugins/glance/components/loop.tsx) | `LoopSection well (line 269)` | Card variant="recessed" className="mt-3 p-3". |
@@ -877,7 +877,7 @@ Objects drawn on the Canvas board and its overview map: island heads (drag and s
 | [standalone-plugins/canvas/components/board-layer.tsx](../../../standalone-plugins/canvas/components/board-layer.tsx) | 596 |
 | [standalone-plugins/canvas/components/overview.tsx](../../../standalone-plugins/canvas/components/overview.tsx) | 251, 291, 369, 397 |
 | [standalone-plugins/canvas/components/project-chat.tsx](../../../standalone-plugins/canvas/components/project-chat.tsx) | 538, 705 |
-| [standalone-plugins/canvas/components/project.tsx](../../../standalone-plugins/canvas/components/project.tsx) | 2891 |
+| [standalone-plugins/canvas/components/project.tsx](../../../standalone-plugins/canvas/components/project.tsx) | 2889 |
 | [standalone-plugins/canvas/components/world.tsx](../../../standalone-plugins/canvas/components/world.tsx) | 1743 |
 
 ### `canvas-object-css` — 2 lines in 1 files

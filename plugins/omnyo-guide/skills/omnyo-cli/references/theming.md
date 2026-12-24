@@ -199,8 +199,9 @@ tokens, so a theme can retune all motion in one place. Set them in `:root`.
 | `--motion-ease-sheet`                                                                                   | edge sheets and drawers, and settling after a drag or swipe                                        | `cubic-bezier(0.32, 0.72, 0, 1)` (iOS sheet)                |
 | `--motion-ease-in`, `--motion-ease-out`                                                                 | exits that travel away along their axis; opacity-led arrival of content in place                   | UIKit ease-in / ease-out                                    |
 | `--motion-ease-panel`, `--motion-ease-spring`                                                           | retired aliases of `smooth` and `snappy`, kept so older themes and plugins still resolve           | same as `smooth` and `snappy`                               |
-| `--motion-duration-fast`, `--motion-duration-base`, `--motion-duration-slow`, `--motion-duration-sheet` | hover feedback and exits; small overlays and toggles; dialogs and expanding content; bottom sheets | `150ms`, `250ms`, `350ms`, `400ms`                          |
-| `--motion-duration-sidebar`, `--motion-duration-panel`, `--motion-duration-drawer`                      | desktop left sidebar; desktop right panel; compact side drawers and the secondary-panel shelf      | `60ms`, `90ms`, `267ms`                                     |
+| `--motion-duration-floating`, `--motion-duration-dismiss`, `--motion-duration-toggle` | floating surfaces opening and closing, toggle feedback | `110ms`, `80ms`, `140ms` |
+| `--motion-duration-fast`, `--motion-duration-base`, `--motion-duration-slow`, `--motion-duration-sheet` | hover feedback, general motion, expanding content, bottom sheets | `150ms`, `250ms`, `350ms`, `240ms` |
+| `--motion-duration-sidebar`, `--motion-duration-panel`, `--motion-duration-drawer`                      | desktop left sidebar; desktop right panel; compact side drawers and the secondary-panel shelf      | `60ms`, `90ms`, `180ms`                                     |
 
 Timers in JavaScript that wait for an animation mirror these durations as fixed
 milliseconds (`MOTION_DURATION_MS`), so they do not follow a theme override of

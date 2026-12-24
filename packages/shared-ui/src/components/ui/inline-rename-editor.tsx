@@ -1,3 +1,4 @@
+import { FLOATING_PLACEMENT } from "./surface-styles.js";
 import { useEffect, useId, useRef } from "react";
 import * as PopoverPrimitive from "@radix-ui/react-popover";
 import { usePortalScopeProps } from "../../lib/portal-scope";
@@ -178,8 +179,8 @@ export function InlineRenameEditor({
             id={errorId}
             role="alert"
             align="start"
-            sideOffset={4}
-            collisionPadding={8}
+            sideOffset={FLOATING_PLACEMENT.sideOffset}
+            collisionPadding={FLOATING_PLACEMENT.collisionPadding}
             hideWhenDetached
             onOpenAutoFocus={(event) => event.preventDefault()}
             onCloseAutoFocus={(event) => event.preventDefault()}

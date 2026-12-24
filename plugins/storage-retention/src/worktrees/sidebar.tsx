@@ -1,3 +1,4 @@
+import { FLOATING_PLACEMENT } from "@omnyo/shared-ui/surface-styles";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -534,8 +535,8 @@ export function SidebarStatus() {
             mobileTitle={`Git status for ${selectedName}`}
             side="right"
             align="start"
-            sideOffset={8}
-            collisionPadding={12}
+            sideOffset={FLOATING_PLACEMENT.gap.detached}
+            collisionPadding={FLOATING_PLACEMENT.edge.inset}
             hideWhenDetached
             updatePositionStrategy="always"
             className="wt-side-popover w-[380px] max-h-[min(520px,var(--radix-popover-content-available-height))] max-w-(--radix-popover-content-available-width) p-0"

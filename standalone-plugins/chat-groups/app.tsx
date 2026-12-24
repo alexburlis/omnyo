@@ -1,3 +1,4 @@
+import { FLOATING_PLACEMENT } from "@omnyo/shared-ui/surface-styles";
 import { memo, useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { z } from "zod";
@@ -246,7 +247,7 @@ function ProjectHeader({ item }: { item: ProjectEntry }) {
       data-chat-group={item.group}
     >
       <span
-        className="inline-flex items-center gap-[5px] max-w-full min-h-[26px] px-[7px] py-[3px] border border-border rounded-full bg-muted text-foreground text-[13px] leading-[18px] font-semibold"
+        className="inline-flex items-center gap-1.25 max-w-full min-h-[26px] px-1.75 py-0.75 border border-border rounded-full bg-muted text-foreground text-[13px] leading-[18px] font-semibold"
         title={item.projectName}
       >
         <Icon name="Folder" className="size-3.5 shrink-0" aria-hidden />
@@ -499,8 +500,7 @@ const ChatRow = memo(function ChatRow({
             size="compact"
             side="right"
             align="start"
-            sideOffset={6}
-            collisionPadding={8}
+            sideOffset={FLOATING_PLACEMENT.gap.loose}
           >
             {(["read", "pin", "rename", "split", "archive", "delete"] as const).map((key) => {
               const action = hostAction(key);

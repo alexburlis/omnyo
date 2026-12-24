@@ -1,3 +1,4 @@
+import { FLOATING_PLACEMENT } from "@omnyo/shared-ui/surface-styles";
 import {
   useCallback,
   useEffect,
@@ -249,8 +250,8 @@ export function TimelineSelectionMenu({
           aria-label="Selection actions"
           side={anchorSide}
           align="center"
-          sideOffset={6}
-          collisionPadding={8}
+          sideOffset={FLOATING_PLACEMENT.gap.loose}
+          collisionPadding={FLOATING_PLACEMENT.edge.standard}
           collisionBoundary={boundary}
           sticky="always"
           className={SELECTION_MENU_CONTENT_CLASS}

@@ -1,3 +1,4 @@
+import { FLOATING_PLACEMENT } from "@omnyo/shared-ui/surface-styles";
 import {
   memo,
   useCallback,
@@ -995,8 +996,7 @@ export const MessageComposer = memo(function MessageComposer({
             aria-label="Suggestions"
             side="top"
             align="start"
-            sideOffset={6}
-            collisionPadding={8}
+            sideOffset={FLOATING_PLACEMENT.gap.loose}
             hideWhenDetached
             updatePositionStrategy="always"
             onOpenAutoFocus={(event) => event.preventDefault()}
@@ -1345,8 +1345,7 @@ export const MessageComposer = memo(function MessageComposer({
                     aria-label="Emoji picker"
                     side="top"
                     align="start"
-                    sideOffset={6}
-                    collisionPadding={8}
+                    sideOffset={FLOATING_PLACEMENT.gap.loose}
                     hideWhenDetached
                     updatePositionStrategy="always"
                     onCloseAutoFocus={(event) => {

@@ -26,7 +26,7 @@ const GROUPS: readonly {
 ];
 
 const ROW_CLASS =
-  "relative flex min-h-11 w-full items-center gap-3 px-4 text-left text-[length:calc(15px*var(--omnyo-read-scale,1))] text-foreground hover:bg-state-hover active:bg-state-active focus-visible:bg-state-active focus-visible:outline-none [&+&]:before:absolute [&+&]:before:inset-x-0 [&+&]:before:top-0 [&+&]:before:ml-[57px] [&+&]:before:h-px [&+&]:before:bg-border-hairline";
+  "relative flex min-h-11 w-full items-center gap-3 px-4 text-left text-[length:calc(15px*var(--omnyo-read-scale,1))] text-foreground hover:bg-state-hover active:bg-state-active focus-visible:bg-state-active focus-visible:outline-none [&+&]:before:absolute [&+&]:before:inset-x-0 [&+&]:before:top-0 [&+&]:before:ml-14.25 [&+&]:before:h-px [&+&]:before:bg-border-hairline";
 
 function RowContent({
   icon,

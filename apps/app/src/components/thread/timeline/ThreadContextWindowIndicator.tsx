@@ -1,3 +1,4 @@
+import { FLOATING_PLACEMENT } from "@omnyo/shared-ui/surface-styles";
 import { useId, useState } from "react";
 import { Button } from "@omnyo/shared-ui/button";
 import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
@@ -261,7 +262,7 @@ export function ThreadContextWindowIndicator({
       <PopoverContent
         side="top"
         align="end"
-        sideOffset={8}
+        sideOffset={FLOATING_PLACEMENT.gap.detached}
         mobileTitle={titleLabel}
         className="w-auto p-0 max-md:p-0"
       >

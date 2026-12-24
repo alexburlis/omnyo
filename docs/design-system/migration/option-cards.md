@@ -446,7 +446,7 @@ A bordered tile around a shared RadioGroupItem: SharePopover visibility, Keep Aw
 | File | Lines |
 | --- | --- |
 | [apps/app/src/components/dialogs/ProjectMachineSetupDialog.tsx](../../../apps/app/src/components/dialogs/ProjectMachineSetupDialog.tsx) | 308 |
-| [apps/app/src/components/sharing/SharePopover.tsx](../../../apps/app/src/components/sharing/SharePopover.tsx) | 535, 560, 584 |
+| [apps/app/src/components/sharing/SharePopover.tsx](../../../apps/app/src/components/sharing/SharePopover.tsx) | 536, 561, 585 |
 | [plugins/keep-awake/app.tsx](../../../plugins/keep-awake/app.tsx) | 266, 288 |
 
 ### Listed by hand

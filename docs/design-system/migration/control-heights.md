@@ -325,7 +325,7 @@ A touch height written by hand (32, 36, 40 px or a px value). Variants A and B. 
 | [apps/app/src/components/pickers/model-picker-chip.tsx](../../../apps/app/src/components/pickers/model-picker-chip.tsx) | 6 |
 | [apps/app/src/components/pickers/ModelPickerCliInstall.tsx](../../../apps/app/src/components/pickers/ModelPickerCliInstall.tsx) | 83 |
 | [apps/app/src/components/pickers/ModelReasoningPicker.tsx](../../../apps/app/src/components/pickers/ModelReasoningPicker.tsx) | 211 |
-| [apps/app/src/components/plugin/PluginComposerActions.tsx](../../../apps/app/src/components/plugin/PluginComposerActions.tsx) | 323 |
+| [apps/app/src/components/plugin/PluginComposerActions.tsx](../../../apps/app/src/components/plugin/PluginComposerActions.tsx) | 324 |
 | [apps/app/src/components/promptbox/composer-tool-button.ts](../../../apps/app/src/components/promptbox/composer-tool-button.ts) | 2, 5 |
 | [apps/app/src/components/promptbox/ComposerSendMenu.tsx](../../../apps/app/src/components/promptbox/ComposerSendMenu.tsx) | 161 |
 | [apps/app/src/components/promptbox/PromptBoxInternal.tsx](../../../apps/app/src/components/promptbox/PromptBoxInternal.tsx) | 316, 546 |
@@ -347,7 +347,7 @@ A touch height written by hand (32, 36, 40 px or a px value). Variants A and B. 
 | [plugins/tasks/views/work/header.tsx](../../../plugins/tasks/views/work/header.tsx) | 94, 96, 99, 119, 320, 589 |
 | [plugins/tasks/views/work/rail.tsx](../../../plugins/tasks/views/work/rail.tsx) | 451 |
 | [standalone-plugins/glance/components/card.tsx](../../../standalone-plugins/glance/components/card.tsx) | 64, 759, 864, 1157 |
-| [standalone-plugins/glance/components/dev-servers.tsx](../../../standalone-plugins/glance/components/dev-servers.tsx) | 130, 132, 1257 |
+| [standalone-plugins/glance/components/dev-servers.tsx](../../../standalone-plugins/glance/components/dev-servers.tsx) | 131, 133, 1258 |
 
 ### `coarse-icon-size` — 3 lines in 2 files
 

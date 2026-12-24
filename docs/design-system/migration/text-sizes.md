@@ -428,7 +428,7 @@ Variants A and B: `text-[Npx]`. 10/11/12/13/15/17/34 px have a token; 13.5, 21, 
 
 | File | Lines |
 | --- | --- |
-| [apps/app/src/components/commands/AppCommandShortcutOverlay.tsx](../../../apps/app/src/components/commands/AppCommandShortcutOverlay.tsx) | 223 |
+| [apps/app/src/components/commands/AppCommandShortcutOverlay.tsx](../../../apps/app/src/components/commands/AppCommandShortcutOverlay.tsx) | 221 |
 | [apps/app/src/components/onboarding/InterfaceStep.tsx](../../../apps/app/src/components/onboarding/InterfaceStep.tsx) | 12 |
 | [apps/app/src/components/onboarding/OnboardingStage.tsx](../../../apps/app/src/components/onboarding/OnboardingStage.tsx) | 497 |
 | [apps/app/src/components/onboarding/RecommendedSkillsStep.tsx](../../../apps/app/src/components/onboarding/RecommendedSkillsStep.tsx) | 391 |
@@ -441,7 +441,7 @@ Variants A and B: `text-[Npx]`. 10/11/12/13/15/17/34 px have a token; 13.5, 21, 
 | [apps/app/src/components/settings/MacosSpotlightSection.tsx](../../../apps/app/src/components/settings/MacosSpotlightSection.tsx) | 133, 153, 367, 370 |
 | [apps/app/src/components/settings/SettingsRootList.tsx](../../../apps/app/src/components/settings/SettingsRootList.tsx) | 29 |
 | [apps/app/src/components/sidebar/AccountCard.tsx](../../../apps/app/src/components/sidebar/AccountCard.tsx) | 156, 443 |
-| [apps/app/src/components/sidebar/RailAccountButton.tsx](../../../apps/app/src/components/sidebar/RailAccountButton.tsx) | 127 |
+| [apps/app/src/components/sidebar/RailAccountButton.tsx](../../../apps/app/src/components/sidebar/RailAccountButton.tsx) | 128 |
 | [apps/app/src/components/sidebar/SectionSidebar.tsx](../../../apps/app/src/components/sidebar/SectionSidebar.tsx) | 235 |
 | [apps/app/src/components/sidebar/SidebarBottomBar.tsx](../../../apps/app/src/components/sidebar/SidebarBottomBar.tsx) | 50, 62 |
 | [apps/app/src/components/sidebar/SidebarListHeader.tsx](../../../apps/app/src/components/sidebar/SidebarListHeader.tsx) | 182 |
@@ -450,7 +450,7 @@ Variants A and B: `text-[Npx]`. 10/11/12/13/15/17/34 px have a token; 13.5, 21, 
 | [apps/app/src/components/thread/timeline/ThreadTimelineRows.tsx](../../../apps/app/src/components/thread/timeline/ThreadTimelineRows.tsx) | 989, 1006, 1585, 2563, 3450 |
 | [apps/app/src/views/NeedsYouPage.tsx](../../../apps/app/src/views/NeedsYouPage.tsx) | 128 |
 | [apps/app/src/views/thread-detail/SplitThreadArea.tsx](../../../apps/app/src/views/thread-detail/SplitThreadArea.tsx) | 1973 |
-| [apps/app/src/views/thread-detail/ThreadDetailHeader.tsx](../../../apps/app/src/views/thread-detail/ThreadDetailHeader.tsx) | 291 |
+| [apps/app/src/views/thread-detail/ThreadDetailHeader.tsx](../../../apps/app/src/views/thread-detail/ThreadDetailHeader.tsx) | 292 |
 | [plugins/automations/bots-sidebar.tsx](../../../plugins/automations/bots-sidebar.tsx) | 313 |
 | [plugins/team-chat/app/SlackImportView.tsx](../../../plugins/team-chat/app/SlackImportView.tsx) | 1310, 1325, 1336, 1345, 1371, 1516, 1734, 1738, 1743 |
 | [standalone-plugins/branch-tree/app.tsx](../../../standalone-plugins/branch-tree/app.tsx) | 365 |
@@ -459,8 +459,8 @@ Variants A and B: `text-[Npx]`. 10/11/12/13/15/17/34 px have a token; 13.5, 21, 
 | [standalone-plugins/canvas/components/sources.tsx](../../../standalone-plugins/canvas/components/sources.tsx) | 455 |
 | [standalone-plugins/chat-topics/app.tsx](../../../standalone-plugins/chat-topics/app.tsx) | 792 |
 | [standalone-plugins/chat-topics/components/tag-settings.tsx](../../../standalone-plugins/chat-topics/components/tag-settings.tsx) | 177 |
-| [standalone-plugins/glance/components/dev-servers.tsx](../../../standalone-plugins/glance/components/dev-servers.tsx) | 258, 266 |
-| [standalone-plugins/report-bug/app.tsx](../../../standalone-plugins/report-bug/app.tsx) | 833, 861, 984, 1004, 1007, 1013, 1242 |
+| [standalone-plugins/glance/components/dev-servers.tsx](../../../standalone-plugins/glance/components/dev-servers.tsx) | 259, 267 |
+| [standalone-plugins/report-bug/app.tsx](../../../standalone-plugins/report-bug/app.tsx) | 803, 831, 954, 974, 977, 983, 1212 |
 | [standalone-plugins/stats/app.tsx](../../../standalone-plugins/stats/app.tsx) | 607 |
 | [standalone-plugins/stats/components/stats-overview.tsx](../../../standalone-plugins/stats/components/stats-overview.tsx) | 128 |
 | [standalone-plugins/workdesk/views.tsx](../../../standalone-plugins/workdesk/views.tsx) | 709, 752, 757, 1055, 1103, 1227 |
@@ -491,7 +491,7 @@ Variant C: Tailwind's 18, 20 and 24 px. No Omnyo token; ask.
 | [plugins/tasks/views/work/loading.tsx](../../../plugins/tasks/views/work/loading.tsx) | 49 |
 | [plugins/team-chat/app/SlackImportView.tsx](../../../plugins/team-chat/app/SlackImportView.tsx) | 929 |
 | [standalone-plugins/canvas/components/board-layer.tsx](../../../standalone-plugins/canvas/components/board-layer.tsx) | 618 |
-| [standalone-plugins/canvas/components/item-share.tsx](../../../standalone-plugins/canvas/components/item-share.tsx) | 625, 1142 |
+| [standalone-plugins/canvas/components/item-share.tsx](../../../standalone-plugins/canvas/components/item-share.tsx) | 624, 1141 |
 | [standalone-plugins/smart-queues/app.tsx](../../../standalone-plugins/smart-queues/app.tsx) | 161 |
 | [standalone-plugins/workspace-github/app.tsx](../../../standalone-plugins/workspace-github/app.tsx) | 1107 |
 
@@ -515,26 +515,26 @@ Variant E: px and rem sizes in plugin CSS and CSS strings. Use `var(--text-*)`. 
 
 | File | Lines |
 | --- | --- |
-| [apps/app/src/app.css](../../../apps/app/src/app.css) | 1692 |
+| [apps/app/src/app.css](../../../apps/app/src/app.css) | 1693 |
 | [apps/app/src/components/promptbox/composer-panels.css](../../../apps/app/src/components/promptbox/composer-panels.css) | 51 |
 | [plugins/ask-user-question/src/sidebar/callback-links-dom.ts](../../../plugins/ask-user-question/src/sidebar/callback-links-dom.ts) | 164, 202, 211, 228 |
 | [plugins/docs/app.tsx](../../../plugins/docs/app.tsx) | 445, 508, 509 |
-| [plugins/storage-retention/src/worktrees/style.css](../../../plugins/storage-retention/src/worktrees/style.css) | 701, 772, 783, 788, 801, 811, 816, 832, 835, 893, 897, 901, 909, 940, 945, 970, 983 |
+| [plugins/storage-retention/src/worktrees/style.css](../../../plugins/storage-retention/src/worktrees/style.css) | 701, 772, 783, 788, 801, 811, 816, 832, 835, 893, 897, 901, 909, 941, 946, 971, 984 |
 | [plugins/tasks/editor/tasks-editor.tsx](../../../plugins/tasks/editor/tasks-editor.tsx) | 48, 52 |
 | [standalone-plugins/branch-tree/app.css](../../../standalone-plugins/branch-tree/app.css) | 16, 46, 61, 68, 77, 148 |
-| [standalone-plugins/canvas/app.css](../../../standalone-plugins/canvas/app.css) | 485, 492, 498, 1028, 1037, 1046, 1112, 1118, 1124, 1215, 1283, 1293 |
+| [standalone-plugins/canvas/app.css](../../../standalone-plugins/canvas/app.css) | 485, 492, 498, 995, 1004, 1013, 1079, 1085, 1091, 1182, 1250, 1260 |
 | [standalone-plugins/canvas/editor.css](../../../standalone-plugins/canvas/editor.css) | 44, 110, 231, 244, 253, 267, 275, 404, 543, 564, 578, 583, 677, 706, 726 |
 | [standalone-plugins/chat-groups/app.css](../../../standalone-plugins/chat-groups/app.css) | 10, 128, 146, 168, 201, 261, 274, 351, 364 |
-| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 303, 429, 494, 523, 566, 591, 609, 620, 715, 780, 803, 813, 914, 921, 951, 1066, 1075, 1085, 1092, 1105, 1130, 1193, 1212, 1234, 1242, 1260, 1475, 1562, 1601, 1626, 1650, 1663, 1678, 1684, 1774, 1799, 1830, 1852, 1873, 1912, 1942, 1967, 1975, 2025, 2033, 2121, 2155, 2236, 2405, 2485, 2498, 2534, 2584, 2598, 2643, 2716, 2787 |
+| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 303, 429, 494, 523, 566, 591, 609, 620, 716, 781, 804, 814, 915, 922, 952, 1067, 1076, 1086, 1093, 1106, 1131, 1194, 1213, 1235, 1243, 1261, 1477, 1564, 1603, 1628, 1652, 1665, 1680, 1686, 1776, 1801, 1832, 1854, 1875, 1914, 1945, 1970, 1978, 2028, 2036, 2125, 2160, 2241, 2410, 2491, 2504, 2540, 2590, 2604, 2649, 2722, 2793 |
 | [standalone-plugins/chat-topics/decision-inbox.css](../../../standalone-plugins/chat-topics/decision-inbox.css) | 52, 76, 115, 172, 191, 200, 214, 220, 230, 253, 257, 271, 284, 287, 319, 337, 354, 384, 404, 426, 449, 479, 489, 537, 549, 560, 565, 584, 600, 662, 671, 686 |
 | [standalone-plugins/chime/app.css](../../../standalone-plugins/chime/app.css) | 16, 17, 18, 19, 20, 26, 29 |
 | [standalone-plugins/inline-ui/app.css](../../../standalone-plugins/inline-ui/app.css) | 152, 165, 179, 219, 235, 260, 286 |
 | [standalone-plugins/inline-ui/comparison.css](../../../standalone-plugins/inline-ui/comparison.css) | 17, 28, 64, 86, 169, 176 |
 | [standalone-plugins/inline-ui/records.css](../../../standalone-plugins/inline-ui/records.css) | 6, 12, 37, 66, 78, 119, 147, 157, 165, 177, 252 |
 | [standalone-plugins/inline-ui/steps.css](../../../standalone-plugins/inline-ui/steps.css) | 8, 22, 27, 64, 107, 137, 141 |
-| [standalone-plugins/self-improvement/app.css](../../../standalone-plugins/self-improvement/app.css) | 27, 121 |
-| [standalone-plugins/stats/app.css](../../../standalone-plugins/stats/app.css) | 35, 67, 75, 91, 157, 183, 200, 213, 241, 267, 293, 324, 332, 350, 354, 377, 397, 401, 452, 457, 463, 513, 520, 534, 549, 570, 582, 591, 619, 634, 647, 657, 667, 680, 716, 734, 740, 759, 763, 771, 780, 844, 851, 864, 888, 913, 922, 965, 972, 975, 981, 990, 1026, 1029, 1044, 1047, 1050, 1054, 1085, 1091, 1094, 1100, 1103, 1107, 1115, 1118, 1121, 1141 |
-| [standalone-plugins/workdesk/app.css](../../../standalone-plugins/workdesk/app.css) | 21, 40, 106, 149, 164, 184, 190, 228, 255, 377, 421, 434, 442, 455, 509, 558, 569, 590, 630, 637, 644, 683, 694, 714, 722, 729, 778, 790, 812, 838, 885, 920 |
+| [standalone-plugins/self-improvement/app.css](../../../standalone-plugins/self-improvement/app.css) | 27, 122 |
+| [standalone-plugins/stats/app.css](../../../standalone-plugins/stats/app.css) | 34, 66, 74, 90, 156, 182, 199, 212, 240, 266, 292, 323, 331, 349, 353, 376, 396, 400, 451, 456, 462, 512, 519, 533, 548, 569, 581, 590, 618, 633, 646, 656, 666, 679, 715, 733, 739, 758, 762, 770, 779, 843, 850, 863, 887, 912, 921, 964, 971, 974, 980, 989, 1025, 1028, 1043, 1046, 1049, 1053, 1084, 1090, 1093, 1099, 1102, 1106, 1114, 1117, 1120, 1140 |
+| [standalone-plugins/workdesk/app.css](../../../standalone-plugins/workdesk/app.css) | 21, 40, 106, 149, 165, 186, 192, 230, 257, 380, 424, 437, 445, 458, 512, 561, 572, 593, 633, 641, 648, 687, 698, 718, 726, 733, 782, 794, 817, 843, 890, 925 |
 
 ### `css-font-weight` — 74 lines in 13 files
 
@@ -543,18 +543,18 @@ Variant F: weights other than 400, 500 and 600. `700` → `600`; the rest wait f
 | File | Lines |
 | --- | --- |
 | [plugins/storage-retention/src/worktrees/style.css](../../../plugins/storage-retention/src/worktrees/style.css) | 36 |
-| [standalone-plugins/canvas/app.css](../../../standalone-plugins/canvas/app.css) | 412, 1029, 1038, 1090, 1208, 1284, 1294 |
+| [standalone-plugins/canvas/app.css](../../../standalone-plugins/canvas/app.css) | 412, 996, 1005, 1057, 1175, 1251, 1261 |
 | [standalone-plugins/chat-groups/app.css](../../../standalone-plugins/chat-groups/app.css) | 130, 170, 282 |
-| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 134, 524, 592, 621, 742, 915, 1213, 1261, 1651, 1679, 1943, 1968, 1995, 2026, 2237, 2406, 2535 |
+| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 134, 524, 592, 621, 743, 916, 1214, 1262, 1653, 1681, 1946, 1971, 1998, 2029, 2242, 2411, 2541 |
 | [standalone-plugins/chat-topics/decision-inbox.css](../../../standalone-plugins/chat-topics/decision-inbox.css) | 173, 258, 663 |
 | [standalone-plugins/chat-topics/task-manager.css](../../../standalone-plugins/chat-topics/task-manager.css) | 60, 101, 212, 233 |
 | [standalone-plugins/inline-ui/app.css](../../../standalone-plugins/inline-ui/app.css) | 17, 158, 265 |
 | [standalone-plugins/inline-ui/records.css](../../../standalone-plugins/inline-ui/records.css) | 38 |
 | [standalone-plugins/inline-ui/steps.css](../../../standalone-plugins/inline-ui/steps.css) | 98 |
 | [standalone-plugins/sentry/src/ui/style.css](../../../standalone-plugins/sentry/src/ui/style.css) | 39, 344 |
-| [standalone-plugins/skill-discovery/app.css](../../../standalone-plugins/skill-discovery/app.css) | 88, 142, 239, 308, 356, 406, 480, 602, 763, 776, 832, 924, 949, 1046, 1411 |
-| [standalone-plugins/stats/app.css](../../../standalone-plugins/stats/app.css) | 76, 171, 403, 514, 620, 923 |
-| [standalone-plugins/workdesk/app.css](../../../standalone-plugins/workdesk/app.css) | 24, 28, 186, 229, 256, 436, 443, 456, 645, 723, 791 |
+| [standalone-plugins/skill-discovery/app.css](../../../standalone-plugins/skill-discovery/app.css) | 88, 142, 239, 308, 356, 406, 480, 602, 763, 776, 832, 924, 949, 1046, 1412 |
+| [standalone-plugins/stats/app.css](../../../standalone-plugins/stats/app.css) | 75, 170, 402, 513, 619, 922 |
+| [standalone-plugins/workdesk/app.css](../../../standalone-plugins/workdesk/app.css) | 24, 28, 188, 231, 258, 439, 446, 459, 649, 727, 795 |
 
 ### `inline-font-size` — 12 lines in 2 files
 

@@ -262,8 +262,8 @@ export function SidebarListHeader({
         )}
         <DropdownMenuContent
           align="start"
-          sideOffset={4}
-          className="w-60"
+          size="picker"
+          mobileTitle="Projects"
           aria-label="Projects"
         >
           <DropdownMenuItem

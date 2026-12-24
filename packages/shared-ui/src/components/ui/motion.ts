@@ -1,3 +1,4 @@
+import { MOTION_DURATION_MS } from "./design-tokens.js";
 import { useState, type CSSProperties } from "react";
 import {
   getMediaQuerySnapshot,
@@ -13,22 +14,14 @@ export const MOTION_EASE = {
   in: "var(--motion-ease-in)",
   out: "var(--motion-ease-out)",
   sheet: "var(--motion-ease-sheet)",
+  spinner: "var(--motion-ease-spinner)",
   smooth: "var(--motion-ease-smooth)",
   snappy: "var(--motion-ease-snappy)",
 } as const;
 
 export type MotionEaseName = keyof typeof MOTION_EASE;
 
-export const MOTION_DURATION_MS = {
-  fast: 150,
-  base: 250,
-  slow: 350,
-  sheet: 240,
-  sidebar: 60,
-  panel: 90,
-  drawer: 180,
-  stagger: 30,
-} as const;
+export { MOTION_DURATION_MS, HOVER_DELAY_MS } from "./design-tokens.js";
 
 export const TRANSITION_FALLBACK_SLACK_MS = 50;
 
@@ -44,8 +37,17 @@ export const CONTROL_PRESS_FEEDBACK =
 export const LIST_HOVER_TRANSITION =
   "transition-none motion-safe:active:not-data-[state=open]:scale-100";
 
+export const TOGGLE_COLOR_TRANSITION =
+  "transition-colors duration-(--motion-duration-toggle)";
+
+export const TOGGLE_THUMB_TRANSITION =
+  "transition-transform duration-(--motion-duration-toggle) ease-(--motion-ease-snappy) motion-reduce:transition-none";
+
+export const TOGGLE_MARK_TRANSITION =
+  "transition-[opacity,scale] duration-(--motion-duration-toggle) ease-(--motion-ease-snappy) motion-reduce:transition-opacity";
+
 export const SEGMENTED_INDICATOR_TRANSITION =
-  "transition-transform duration-(--motion-duration-base) ease-(--motion-ease-smooth) motion-reduce:transition-none";
+  "transition-transform duration-(--motion-duration-toggle) ease-(--motion-ease-smooth) motion-reduce:transition-none";
 
 export const REVEALED_CONTENT_MOTION =
   "animate-in fade-in-0 duration-(--motion-duration-base)";
@@ -136,23 +138,28 @@ export function getDisclosureRevealClass(expanded: boolean): string {
     : `${base} pointer-events-none grid-rows-[0fr] opacity-0 duration-(--motion-duration-base)`;
 }
 
-export const FLOATING_MENU_MOTION =
-  "data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-97 data-[state=open]:duration-(--motion-duration-fast) data-[side=bottom]:slide-in-from-top-1 data-[side=left]:slide-in-from-right-1 data-[side=right]:slide-in-from-left-1 data-[side=top]:slide-in-from-bottom-1 data-[state=closed]:animate-out data-[state=closed]:duration-(--motion-duration-panel) data-[state=closed]:fade-out-0";
+const OVERLAY_ENTER =
+  "data-[state=open]:animate-in data-[state=open]:fade-in-0";
 
-export const FLOATING_POPOVER_MOTION =
-  "data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-[state=closed]:animate-out data-[state=closed]:duration-(--motion-duration-panel) data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95";
+const OVERLAY_EXIT =
+  "data-[state=closed]:animate-out data-[state=closed]:fade-out-0";
 
-export const FLOATING_FADE_MOTION =
-  "data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:duration-(--motion-duration-fast) data-[state=closed]:animate-out data-[state=closed]:duration-(--motion-duration-panel) data-[state=closed]:fade-out-0";
+const FLOATING_EXIT = `${OVERLAY_EXIT} data-[state=closed]:duration-(--motion-duration-dismiss)`;
 
-export const TOOLTIP_MOTION =
-  "data-[state=delayed-open]:animate-in data-[state=delayed-open]:fade-in-0 data-[state=delayed-open]:zoom-in-97 data-[state=delayed-open]:duration-(--motion-duration-fast) data-[side=bottom]:slide-in-from-top-1 data-[side=left]:slide-in-from-right-1 data-[side=right]:slide-in-from-left-1 data-[side=top]:slide-in-from-bottom-1 data-[state=closed]:animate-out data-[state=closed]:fade-out-0";
+const FLOATING_ORIGIN =
+  "data-[side=bottom]:slide-in-from-top-1 data-[side=left]:slide-in-from-right-1 data-[side=right]:slide-in-from-left-1 data-[side=top]:slide-in-from-bottom-1";
 
-export const MODAL_OVERLAY_MOTION =
-  "data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=closed]:animate-out data-[state=closed]:fade-out-0";
+export const FLOATING_FADE_MOTION = `${OVERLAY_ENTER} data-[state=open]:duration-(--motion-duration-floating) ${FLOATING_EXIT}`;
 
-export const MODAL_CONTENT_MOTION =
-  "data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95";
+export const FLOATING_MENU_MOTION = `${FLOATING_FADE_MOTION} data-[state=open]:zoom-in-97 ${FLOATING_ORIGIN}`;
+
+export const FLOATING_POPOVER_MOTION = FLOATING_MENU_MOTION;
+
+export const TOOLTIP_MOTION = `data-[state=delayed-open]:animate-in data-[state=delayed-open]:fade-in-0 data-[state=delayed-open]:zoom-in-97 data-[state=delayed-open]:duration-(--motion-duration-floating) ${FLOATING_ORIGIN} ${FLOATING_EXIT}`;
+
+export const MODAL_OVERLAY_MOTION = `${OVERLAY_ENTER} ${OVERLAY_EXIT}`;
+
+export const MODAL_CONTENT_MOTION = `${MODAL_OVERLAY_MOTION} data-[state=open]:zoom-in-95 data-[state=closed]:zoom-out-95`;
 
 export const COLLAPSIBLE_CONTENT_MOTION =
   "overflow-hidden data-[state=open]:animate-collapsible-down data-[state=closed]:animate-collapsible-up";

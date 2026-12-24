@@ -1,3 +1,4 @@
+import { FLOATING_PLACEMENT } from "@omnyo/shared-ui/surface-styles";
 import { useEffect, useId, useRef, useState } from "react";
 import { Popover, PopoverContent, PopoverTrigger } from "@omnyo/shared-ui/popover";
 import { Button } from "@omnyo/shared-ui/button";
@@ -358,8 +359,8 @@ export function ToolbarCardView({
       <PopoverContent
         aria-label="Chat card"
         data-glance-companion="popover"
-        sideOffset={8}
-        collisionPadding={12}
+        sideOffset={FLOATING_PLACEMENT.gap.detached}
+        collisionPadding={FLOATING_PLACEMENT.edge.inset}
         hideWhenDetached
         updatePositionStrategy="always"
         mobileTitle="Chat card"

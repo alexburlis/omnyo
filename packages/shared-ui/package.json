@@ -74,6 +74,11 @@
       "types": "./src/components/ui/command.tsx",
       "default": "./src/components/ui/command.tsx"
     },
+    "./control-styles": {
+      "source": "./src/components/ui/control-styles.ts",
+      "types": "./src/components/ui/control-styles.ts",
+      "default": "./src/components/ui/control-styles.ts"
+    },
     "./context-menu": {
       "source": "./src/components/ui/context-menu.tsx",
       "types": "./src/components/ui/context-menu.tsx",
@@ -83,6 +88,11 @@
       "source": "./src/components/ui/copy-button.tsx",
       "types": "./src/components/ui/copy-button.tsx",
       "default": "./src/components/ui/copy-button.tsx"
+    },
+    "./design-tokens": {
+      "source": "./src/components/ui/design-tokens.ts",
+      "types": "./src/components/ui/design-tokens.ts",
+      "default": "./src/components/ui/design-tokens.ts"
     },
     "./dialog": {
       "source": "./src/components/ui/dialog.tsx",
@@ -168,6 +178,11 @@
       "source": "./src/components/ui/kbd.tsx",
       "types": "./src/components/ui/kbd.tsx",
       "default": "./src/components/ui/kbd.tsx"
+    },
+    "./layout": {
+      "source": "./src/components/ui/layout.tsx",
+      "types": "./src/components/ui/layout.tsx",
+      "default": "./src/components/ui/layout.tsx"
     },
     "./label": {
       "source": "./src/components/ui/label.tsx",
@@ -340,6 +355,11 @@
       "types": "./src/components/ui/success-check.tsx",
       "default": "./src/components/ui/success-check.tsx"
     },
+    "./surface-styles": {
+      "source": "./src/components/ui/surface-styles.ts",
+      "types": "./src/components/ui/surface-styles.ts",
+      "default": "./src/components/ui/surface-styles.ts"
+    },
     "./switch": {
       "source": "./src/components/ui/switch.tsx",
       "types": "./src/components/ui/switch.tsx",
@@ -354,6 +374,11 @@
       "source": "./src/components/ui/textarea.tsx",
       "types": "./src/components/ui/textarea.tsx",
       "default": "./src/components/ui/textarea.tsx"
+    },
+    "./toggle": {
+      "source": "./src/components/ui/toggle.tsx",
+      "types": "./src/components/ui/toggle.tsx",
+      "default": "./src/components/ui/toggle.tsx"
     },
     "./toggle-group": {
       "source": "./src/components/ui/toggle-group.tsx",

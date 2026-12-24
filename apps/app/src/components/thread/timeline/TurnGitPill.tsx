@@ -1,3 +1,4 @@
+import { FLOATING_PLACEMENT } from "@omnyo/shared-ui/surface-styles";
 import type {
   GitActivity,
   GitActivityCommit,
@@ -423,7 +424,7 @@ export function TurnGitPill({ activity, onOpenLink }: TurnGitPillProps) {
       </ContextMenu>
       <PopoverContent
         align="start"
-        sideOffset={6}
+        sideOffset={FLOATING_PLACEMENT.gap.loose}
         mobileTitle="Git activity"
         aria-label="Git activity"
         className="w-80 max-w-[calc(100vw-1.5rem)] p-1.5"
