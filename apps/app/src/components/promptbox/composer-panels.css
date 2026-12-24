@@ -17,6 +17,7 @@
       order: 2;
       height: 2.125rem;
       padding-inline: 0.625rem;
+      border-left: var(--hairline) solid var(--border-hairline);
       font-size: var(--text-xs);
 
       & > svg:last-child,
@@ -72,6 +73,9 @@
 }
 
 @media (width < 48rem) {
+  [data-composer-panels][data-composer-panels-compact] > [data-panel-toggle] {
+    height: 2.25rem;
+  }
   [data-panel-toggle] {
     height: 43px;
     padding-inline: calc(var(--spacing) * 4.5);

@@ -1146,6 +1146,16 @@
   );
 }
 
+:is(
+    [data-follow-up-composer-anchor][data-composer-prompt-visible],
+    [data-follow-up-composer-anchor][data-composer-mobile-action]
+  )
+  [data-composer-strip]
+  [data-needs-you-lip][data-needs-you-layout="attached"],
+[data-composer-strip] [data-needs-you-lip][data-needs-you-layout="attached"] {
+  background-color: transparent;
+}
+
 [data-follow-up-composer-anchor] {
   --composer-leading-radius: 1rem;
   border-radius: var(--composer-leading-radius) var(--composer-leading-radius)

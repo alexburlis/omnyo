@@ -974,6 +974,7 @@ function FollowUpPromptBoxWithComposer({
             threadId={
               composerScope?.kind === "thread" ? composerScope.threadId : null
             }
+            resetKey={collapseResetKey}
             active={composer.threadRuntimeDisplayStatus === "active"}
             machineStatus={
               hasPendingInteraction && !showsMobileActionRow
@@ -1094,6 +1095,7 @@ function ComposerModeRegistrars({
 
 interface DefaultFollowUpComposerProps {
   threadId: string | null;
+  resetKey?: string | number;
   active: boolean;
   machineStatus: ReactNode;
   composerElement: ReactNode;
@@ -1120,6 +1122,7 @@ interface DefaultFollowUpComposerProps {
 
 function DefaultFollowUpComposer({
   threadId,
+  resetKey,
   active,
   machineStatus,
   composerElement,
@@ -1241,7 +1244,7 @@ function DefaultFollowUpComposer({
             {pendingInteraction === null && mobileActionRow === null
               ? inlineCompanion
               : null}
-            <ComposerErrorCard />
+            <ComposerErrorCard resetKey={resetKey} />
             <ComposerBannerStack className="gap-(--composer-gap) empty:hidden md:after:content-['']">
               {statusContent}
               {pendingInteraction}
@@ -1254,6 +1257,7 @@ function DefaultFollowUpComposer({
               <ComposerUnifiedStrip
                 showPanelsSlot={showsPrompt && isPrimaryComposer}
                 trailingAction={trailingAction}
+                resetKey={resetKey}
               />
             ) : null}
             {showsPrompt ? composerLip : null}

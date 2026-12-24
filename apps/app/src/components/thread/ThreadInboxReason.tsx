@@ -1116,9 +1116,11 @@ export function ThreadInboxReason({
           id: "needs-you",
           category: "action",
           priority: 20,
+          drawerGroup: "notices",
           tone: "warning",
           version: `${needsYou.latch}:${needsYou.text}:${sending}`,
           renderStrip: () => needsYouNode,
+          renderDrawerSection: () => needsYouNode,
         }
       : null,
   );
@@ -1132,7 +1134,7 @@ export function ThreadInboxReason({
           drawerGroup: "waits",
           tone: "neutral",
           badgeCount: Math.max(1, waitCount),
-          version: `${waitCount}:${waitingReason?.text ?? ""}:${actionableWaits.map((wait) => `${wait.id}:${wait.status}`).join("|")}:${explicitWait?.waitId ?? ""}`,
+          version: `${waitCount}:${waitingReason?.text ?? ""}:${actionableWaits.map((wait) => `${wait.id}:${wait.status}`).join("|")}:${explicitWait?.waitId ?? ""}:${waitAction.isError}:${waitAction.variables?.waitId ?? ""}:${waitAction.variables?.action ?? ""}`,
           renderStrip: ({ drawerOpen, toggleDrawer }) => (
             <button
               type="button"

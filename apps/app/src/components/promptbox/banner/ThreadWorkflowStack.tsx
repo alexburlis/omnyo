@@ -75,12 +75,12 @@ export function ThreadWorkflowStack({
           drawerGroup: "live",
           tone: "active",
           badgeCount: running.length,
-          version: running
+          version: `${running
             .map(
               (workflow) =>
                 `${workflow.id}:${workflow.workflow?.agents?.length ?? 0}`,
             )
-            .join("|"),
+            .join("|")}:${[...expandedWorkflowIds].sort().join(",")}`,
           renderStrip: ({ drawerOpen, toggleDrawer }) => (
             <button
               type="button"

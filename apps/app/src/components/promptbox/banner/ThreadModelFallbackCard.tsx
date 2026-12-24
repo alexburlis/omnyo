@@ -45,15 +45,25 @@ export function ThreadModelFallbackCard({
   const occurrence = String(fallback.sourceSeq);
   const storageKey = dismissalStorageKey(threadId);
 
-  const [dismissedOccurrence, setDismissedOccurrence] = useState(() =>
-    rawStringLocalStorage.getItem(storageKey, ""),
-  );
+  const [dismissedState, setDismissedState] = useState(() => ({
+    storageKey,
+    occurrence: rawStringLocalStorage.getItem(storageKey, ""),
+  }));
 
-  const dismissed = dismissedOccurrence === occurrence;
+  if (dismissedState.storageKey !== storageKey) {
+    setDismissedState({
+      storageKey,
+      occurrence: rawStringLocalStorage.getItem(storageKey, ""),
+    });
+  }
+
+  const dismissed =
+    dismissedState.storageKey === storageKey &&
+    dismissedState.occurrence === occurrence;
 
   const dismiss = () => {
     rawStringLocalStorage.setItem(storageKey, occurrence);
-    setDismissedOccurrence(occurrence);
+    setDismissedState({ storageKey, occurrence });
   };
 
   const row = (

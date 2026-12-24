@@ -8,10 +8,23 @@ import {
 import { PromptStackCard } from "../banner/PromptStackCard";
 import { useComposerErrors } from "./composer-chrome-registry";
 
-export function ComposerErrorCard() {
+export function ComposerErrorCard({
+  resetKey,
+}: {
+  resetKey?: string | number;
+}) {
   const errors = useComposerErrors();
   const [expanded, setExpanded] = useState(false);
+  const [lastResetKey, setLastResetKey] = useState(resetKey);
   const moreId = useId();
+
+  if (lastResetKey !== resetKey) {
+    setLastResetKey(resetKey);
+
+    if (expanded) {
+      setExpanded(false);
+    }
+  }
 
   if (errors.length === 0) {
     return null;

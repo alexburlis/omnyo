@@ -1,4 +1,10 @@
-import { useEffect, useId, type KeyboardEvent, type ReactNode } from "react";
+import {
+  useEffect,
+  useId,
+  useRef,
+  type KeyboardEvent,
+  type ReactNode,
+} from "react";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import {
@@ -42,13 +48,23 @@ function groupItemsByDrawer(
 export function ComposerUnifiedStrip({
   showPanelsSlot,
   trailingAction = null,
+  resetKey,
 }: {
   showPanelsSlot: boolean;
   trailingAction?: ReactNode;
+  resetKey?: string | number;
 }) {
   const items = useComposerStripItems();
   const { activeDrawer, closeDrawer, toggleDrawer } = useComposerDrawer();
   const drawerId = useId();
+  const previousResetKeyRef = useRef(resetKey);
+
+  useEffect(() => {
+    if (previousResetKeyRef.current !== resetKey) {
+      previousResetKeyRef.current = resetKey;
+      closeDrawer();
+    }
+  }, [closeDrawer, resetKey]);
 
   const grouped = groupItemsByDrawer(items);
 
@@ -116,8 +132,12 @@ export function ComposerUnifiedStrip({
 
   const defaultOverflowGroup = overflowGroups[0];
 
-  const handleDrawerKeyDown = (event: KeyboardEvent<HTMLElement>) => {
-    if (event.key === "Escape" && !event.defaultPrevented) {
+  const handleStripKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    if (
+      activeDrawer !== null &&
+      event.key === "Escape" &&
+      !event.defaultPrevented
+    ) {
       event.stopPropagation();
       event.preventDefault();
       closeDrawer();
@@ -128,6 +148,7 @@ export function ComposerUnifiedStrip({
     <div
       data-composer-strip=""
       data-composer-strip-tone={primary.tone ?? "neutral"}
+      onKeyDown={handleStripKeyDown}
       className={cn(
         "flex min-w-0 flex-wrap items-center",
         primary.tone === "warning" &&
@@ -145,7 +166,6 @@ export function ComposerUnifiedStrip({
           aria-label={DRAWER_LABELS[activeDrawer]}
           data-panel-body=""
           data-composer-strip-drawer={activeDrawer}
-          onKeyDown={handleDrawerKeyDown}
           className="order-[-1] w-full flex-[0_1_100%] border-b border-border-hairline px-3 py-2 text-xs"
         >
           {overflowGroups.length > 1 ||
@@ -204,15 +224,11 @@ export function ComposerUnifiedStrip({
         })}
       </div>
 
-      {overflowTotal > 0 || showPanelsSlot ? (
-        <span
-          aria-hidden="true"
-          className="order-1 h-3.5 w-px shrink-0 bg-border-hairline"
-        />
-      ) : null}
-
       {overflowTotal > 0 ? (
-        <div className="order-1 flex shrink-0 items-center gap-0.5 pl-1 pr-1">
+        <div
+          data-composer-strip-overflow-wrap=""
+          className="order-1 flex shrink-0 items-center gap-0.5 border-l border-border-hairline pl-1 pr-1"
+        >
           {defaultOverflowGroup ? (
             <button
               type="button"
