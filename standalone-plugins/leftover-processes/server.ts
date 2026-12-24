@@ -11,7 +11,7 @@ import { CUA_CLI_COMMANDS, runCuaCli } from "./cua-cli";
 import { hasOpenWork, threadStateOf } from "./policy";
 import { CHANGED_CHANNEL } from "./lib/names";
 import { createStore } from "./store";
-import { createSweeper } from "./sweeper";
+import { createSweeper, readHostPressureLevels } from "./sweeper";
 
 const HISTORY_DEFAULT = 50;
 
@@ -23,27 +23,27 @@ export default function plugin(api: PluginApi) {
       description: "When off, sweeps still report what chats left running and stop nothing.",
       default: true,
     },
-    deviceAutoStop: { type: "boolean", label: "Stop verified idle devices", default: false },
+    deviceAutoStop: { type: "boolean", label: "Stop verified idle devices", default: true },
     deviceAndroid: {
       type: "boolean",
       label: "Allow dedicated Android emulator shutdown",
-      default: false,
+      default: true,
     },
     deviceApple: {
       type: "boolean",
       label: "Allow dedicated Apple simulator shutdown",
-      default: false,
+      default: true,
     },
     deviceIdleMinutes: {
       type: "number",
       label: "Minutes of confirmed device inactivity",
-      default: 30,
-      experimental_schema: z.number().int().min(30).max(1440),
+      default: 10,
+      experimental_schema: z.number().int().min(5).max(1440),
     },
     idleHours: {
       type: "number",
       label: "Hours a chat stays idle before its leftovers stop",
-      default: 24,
+      default: 1,
       experimental_schema: z.number().min(1).max(720),
     },
   });
@@ -107,6 +107,8 @@ export default function plugin(api: PluginApi) {
     now: Date.now,
     noticeUntil: store.installedAt(Date.now()) + NOTICE_PERIOD_MS,
     settings: () => settings.get(),
+    pressureLevel: async (hostId) =>
+      (await readHostPressureLevels(api, signal)).get(hostId) ?? null,
     runtime: {
       off: (r) => host.call("deviceOff", r, { hostId: r.hostId, signal, timeoutMs: 45000 }),
       start: (r) => host.call("deviceStart", r, { hostId: r.hostId, signal, timeoutMs: 180000 }),

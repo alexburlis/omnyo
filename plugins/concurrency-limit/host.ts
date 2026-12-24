@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { arch, availableParallelism } from "node:os";
+import { arch, availableParallelism, totalmem } from "node:os";
 import { promisify } from "node:util";
 import { experimental_defineHostEntry } from "@omnyo/plugin-sdk/host";
 import {
@@ -55,6 +55,7 @@ export async function readMachineFacts(): Promise<MachineFacts> {
 
   return {
     availableParallelism: availableParallelism(),
+    totalMemoryBytes: totalmem(),
     os,
     arch: arch(),
     tools: { xcode, nvidiaGpu },

@@ -44,7 +44,9 @@ function errorMessage(error: unknown): string {
 }
 
 function needsText(needs: readonly Need[] | null): string {
-  return needs === null ? "" : needs.map(formatNeed).join(", ");
+  if (needs === null) return "";
+
+  return needs.length === 0 ? "any-os" : needs.map(formatNeed).join(", ");
 }
 
 function draftsFor(view: ConfigurationView): Record<string, string> {
@@ -83,6 +85,15 @@ function parseNeedsDraft(
     .filter((token) => token !== "");
 
   if (tokens.length === 0) return { ok: true, value: null };
+
+  if (tokens.length === 1) {
+    const single = tokens[0]?.toLowerCase();
+
+    if (single === "same-os") return { ok: true, value: null };
+
+    if (single === "any-os" || single === "any") return { ok: true, value: [] };
+  }
+
   const needs: Need[] = [];
 
   for (const token of tokens) {

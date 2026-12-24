@@ -325,4 +325,46 @@ describe("Concurrency limit settings", () => {
       }),
     );
   });
+
+  it("saves any-os as an empty project needs list", async () => {
+    const overflowOn = { enabled: true, hosts: [], projectNeeds: [] };
+
+    const slot = renderSlot(
+      app.settingsSections[0]!,
+      {},
+      {
+        rpc: {
+          getConfiguration: () => ({
+            globalLimit: null,
+            hostOverrides: [],
+            overflow: overflowOn,
+            hosts,
+            projects: [{ id: "proj-a", name: "App", needs: null }],
+          }),
+          setConfiguration: (input) => ({
+            ...configurationInput(input),
+            hosts,
+            projects: [{ id: "proj-a", name: "App", needs: [] }],
+          }),
+        },
+      },
+    );
+
+    const needs = await slot.findByRole("textbox", { name: "App needs" });
+    fireEvent.change(needs, { target: { value: "any-os" } });
+    fireEvent.blur(needs);
+    await waitFor(() =>
+      expect(slot.rpcCalls).toContainEqual({
+        method: "setConfiguration",
+        input: {
+          globalLimit: null,
+          hostOverrides: [],
+          overflow: {
+            ...overflowOn,
+            projectNeeds: [{ projectId: "proj-a", needs: [] }],
+          },
+        },
+      }),
+    );
+  });
 });

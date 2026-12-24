@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { parseDarwinMemoryPressure } from "./memory-pressure.js";
 import { readFile, readdir, statfs } from "node:fs/promises";
 import { cpus, freemem, homedir, totalmem } from "node:os";
 import { win32 } from "node:path";
@@ -257,13 +258,22 @@ async function mac(run: Run, disks: Map<string, Disk>) {
   const ioreg = (name: string) =>
     run("/usr/sbin/ioreg", ["-r", "-d", "1", "-c", name, "-w", "0"]);
 
-  const [registry, storage, pressure, swap, vm] = await Promise.all([
-    ioreg("IOAccelerator"),
-    ioreg("IOBlockStorageDriver"),
-    run("/usr/bin/memory_pressure", ["-Q"]),
-    run("/usr/sbin/sysctl", ["-n", "vm.swapusage"]),
-    run("/usr/bin/vm_stat", []),
-  ]);
+  const [registry, storage, pressure, swap, vm, kernelPressure] =
+    await Promise.all([
+      ioreg("IOAccelerator"),
+      ioreg("IOBlockStorageDriver"),
+      run("/usr/bin/memory_pressure", ["-Q"]),
+      run("/usr/sbin/sysctl", ["-n", "vm.swapusage"]),
+      run("/usr/bin/vm_stat", []),
+      run("/usr/sbin/sysctl", ["-n", "kern.memorystatus_vm_pressure_level"]),
+    ]);
+
+  const parsedKernelPressure = parseDarwinMemoryPressure(kernelPressure);
+
+  const memoryPressureLevel =
+    parsedKernelPressure.status === "observed"
+      ? parsedKernelPressure.level
+      : null;
 
   const devices = registry
     .split("\n")
@@ -316,6 +326,7 @@ async function mac(run: Run, disks: Map<string, Disk>) {
           /System-wide memory free percentage:\s*(\d+)%/u.exec(pressure)?.[1],
         ),
     ),
+    ...(memoryPressureLevel === null ? {} : { memoryPressureLevel }),
     swapUsedBytes: bytes(
       numeric(/\bused\s*=\s*([\d.]+)M/u.exec(swap)?.[1]) * mib,
     ),

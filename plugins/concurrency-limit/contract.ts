@@ -8,6 +8,7 @@ export type MachineOs = z.infer<typeof machineOsSchema>;
 export const machineFactsSchema = z
   .object({
     availableParallelism: z.number().int().positive(),
+    totalMemoryBytes: z.number().int().positive().optional(),
     os: machineOsSchema,
     arch: z.string().min(1),
     tools: z

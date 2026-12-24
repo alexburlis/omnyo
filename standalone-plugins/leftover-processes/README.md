@@ -3,7 +3,9 @@
 Chats start servers and scripts that outlive them. The starting shell exits, the
 process moves to launchd, and it often sits in its own process group, so killing a
 tree or a group misses it. This plugin shows what each chat left running, with its
-memory, and stops it when the chat is archived or has been idle for 24 hours.
+memory, and stops it when the chat is archived or has been idle for 1 hour
+(tightened to 10 minutes under `warning` memory pressure and 3 minutes under
+`critical` memory pressure, without bypassing keep or open-work holds).
 
 ## How a process is tied to a chat
 

@@ -95,6 +95,9 @@ function classify(
 
   if (reason) return { status: "busy", reason };
 
+  if (last.memoryPressureLevel === "critical")
+    return { status: "busy", reason: "High memory pressure" };
+
   if (
     (last.cpuPercent ?? 0) >= 90 ||
     (last.gpuPercent ?? 0) >= 95 ||

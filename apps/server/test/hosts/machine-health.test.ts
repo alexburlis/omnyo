@@ -162,6 +162,16 @@ it("retains raw peaks and expires history without treating a fully utilized GPU 
   expect(store.read("pc", null, 2 * MACHINE_HISTORY_MS).samples).toEqual([]);
 });
 
+it("marks a host busy on a critical kernel memory pressure level without bypassing the 95% breaker", () => {
+  const store = new MachineHealthStore();
+  store.ping("mac", { ...idle, memoryPressureLevel: "critical" }, 0);
+  expect(store.read("mac", 0, 0)).toMatchObject({
+    status: "busy",
+    reason: "High memory pressure",
+  });
+  expect(() => store.assertCanStart("mac", 0)).not.toThrow();
+});
+
 it("authenticates the reporting instance without extending the worker lease or refreshing its last activity", async () => {
   await withTestHarness(async (harness) => {
     const { host, session } = seedHostSession(harness.deps);

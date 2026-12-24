@@ -21,15 +21,28 @@ export type DecideInput = {
   installedAt: number;
   settings: PolicySettings;
   ignoreTimers: boolean;
+  idleGraceMsOverride?: number | null | undefined;
 };
 
 function timerEnd(
   thread: Exclude<ThreadState, { kind: "running" }>,
   settings: PolicySettings,
+  idleGraceMsOverride?: number | null,
 ): number | null {
   switch (thread.kind) {
-    case "idle":
-      return thread.since + settings.idleHours * HOUR_MS;
+    case "idle": {
+      const configured = settings.idleHours * HOUR_MS;
+
+      const effective =
+        idleGraceMsOverride !== null &&
+        idleGraceMsOverride !== undefined &&
+        Number.isFinite(idleGraceMsOverride) &&
+        idleGraceMsOverride > 0
+          ? Math.min(configured, idleGraceMsOverride)
+          : configured;
+
+      return thread.since + effective;
+    }
 
     case "archived":
       return thread.since + ARCHIVE_GRACE_MS;
@@ -56,7 +69,7 @@ export function decide(input: DecideInput): Disposition {
 
   if (ignoreTimers) return { kind: "stop", reason: thread.kind };
 
-  const stopAt = timerEnd(thread, settings);
+  const stopAt = timerEnd(thread, settings, input.idleGraceMsOverride);
   const noticeEnds = input.installedAt + NOTICE_PERIOD_MS;
 
   if (now < noticeEnds)

@@ -25,6 +25,7 @@ export type PolicyClock = {
   installedAt: number;
   now: number;
   ignoreTimers: boolean;
+  idleGraceMsOverrideByHost?: ReadonlyMap<string, number> | undefined;
 };
 
 export type JudgedWorkload = {
@@ -62,6 +63,7 @@ export function judgeWorkloads(
       installedAt: clock.installedAt,
       settings: clock.settings,
       ignoreTimers: clock.ignoreTimers,
+      idleGraceMsOverride: clock.idleGraceMsOverrideByHost?.get(snapshot.hostId) ?? null,
     });
 
     return [{ process, thread, disposition }];

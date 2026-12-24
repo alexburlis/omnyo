@@ -169,6 +169,24 @@ it("keeps macOS unified memory separate from VRAM and overlapping I/O time separ
   });
 });
 
+it("reports macOS kernel memorystatus_vm_pressure_level when observable", async () => {
+  for (const [raw, expected] of [
+    ["1\n", "normal"],
+    ["2\n", "warning"],
+    ["4\n", "critical"],
+  ] as const) {
+    const { probes } = fixture("darwin");
+
+    const sample = createMachineSampler({
+      ...probes,
+      run: async (_executable, args) =>
+        args.includes("kern.memorystatus_vm_pressure_level") ? raw : "",
+    });
+
+    expect((await sample(signal)).memoryPressureLevel).toBe(expected);
+  }
+});
+
 it("uses native Windows idle time and 100 ns disk counters, even for sub-millisecond transfers", async () => {
   const { files, tick, probes } = fixture("win32");
   const sample = createMachineSampler(probes);

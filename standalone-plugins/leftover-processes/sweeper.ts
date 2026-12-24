@@ -38,6 +38,82 @@ const STOP_TIMEOUT_MARGIN_MS = 30_000;
 
 const FAILURE_TEXT_LIMIT = 300;
 
+const HEALTH_STALE_MS = 15_000;
+
+const WARNING_IDLE_GRACE_MS = 10 * 60_000;
+
+const CRITICAL_IDLE_GRACE_MS = 3 * 60_000;
+
+export type HostPressureLevel = "normal" | "warning" | "critical" | null;
+
+const pressureLevelSampleSchema = z.object({
+  memoryPressureLevel: z.enum(["normal", "warning", "critical"]).nullish(),
+});
+
+export async function readHostPressureLevels(
+  api: PluginApi,
+  signal: AbortSignal,
+): Promise<Map<string, Exclude<HostPressureLevel, null>>> {
+  const levels = new Map<string, Exclude<HostPressureLevel, null>>();
+
+  const readHealth = api.sdk.hosts.health;
+
+  if (!readHealth) return levels;
+
+  try {
+    const response = await readHealth.call(api.sdk.hosts, { signal });
+    const now = Date.now();
+
+    for (const host of response.hosts) {
+      const sample = host.samples.at(-1);
+
+      if (!sample || now - sample.at >= HEALTH_STALE_MS) continue;
+
+      const parsed = pressureLevelSampleSchema.safeParse(sample);
+
+      if (parsed.success && parsed.data.memoryPressureLevel != null) {
+        levels.set(host.hostId, parsed.data.memoryPressureLevel);
+        continue;
+      }
+
+      const usedPercent =
+        sample.memoryUsedBytes !== null &&
+        sample.memoryTotalBytes !== null &&
+        sample.memoryTotalBytes > 0
+          ? Math.min(100, Math.max(0, (sample.memoryUsedBytes / sample.memoryTotalBytes) * 100))
+          : null;
+
+      const effective =
+        usedPercent !== null && sample.memoryPressurePercent !== null
+          ? Math.max(usedPercent, sample.memoryPressurePercent)
+          : (usedPercent ?? sample.memoryPressurePercent);
+
+      if (effective === null) continue;
+
+      if (effective >= 88) levels.set(host.hostId, "critical");
+      else if (effective >= 75) levels.set(host.hostId, "warning");
+      else levels.set(host.hostId, "normal");
+    }
+  } catch {
+    // Missing or transient health reads fall back to configured idle timers.
+  }
+
+  return levels;
+}
+
+function idleGraceOverridesFromPressure(
+  levels: ReadonlyMap<string, Exclude<HostPressureLevel, null>>,
+): Map<string, number> {
+  const overrides = new Map<string, number>();
+
+  for (const [hostId, level] of levels) {
+    if (level === "critical") overrides.set(hostId, CRITICAL_IDLE_GRACE_MS);
+    else if (level === "warning") overrides.set(hostId, WARNING_IDLE_GRACE_MS);
+  }
+
+  return overrides;
+}
+
 const STOPPED_OUTCOMES: ReadonlySet<StopOutcome> = new Set(["terminated", "killed", "gone"]);
 
 const threadNotFound = z.object({
@@ -342,6 +418,7 @@ export function createSweeper(
     threadId: string | null,
     settings: PolicySettings,
     ignoreTimers: boolean,
+    idleGraceMsOverrideByHost: ReadonlyMap<string, number>,
   ): Promise<{ failures: string[]; stopped: number }> {
     const snapshot = await collect(host);
 
@@ -363,6 +440,7 @@ export function createSweeper(
       installedAt,
       now: snapshot.scannedAt,
       ignoreTimers,
+      idleGraceMsOverrideByHost,
     })
       .flatMap(({ process, thread, disposition }): StopTarget[] =>
         disposition.kind === "stop" && (threadId === null || thread.threadId === threadId)
@@ -394,14 +472,25 @@ export function createSweeper(
     let stopped = 0;
 
     try {
-      const hosts = await connectedHosts();
+      const [hosts, pressureLevels] = await Promise.all([
+        connectedHosts(),
+        readHostPressureLevels(api, lifetime),
+      ]);
+
+      const idleGraceMsOverrideByHost = idleGraceOverridesFromPressure(pressureLevels);
 
       store.retainSnapshots(new Set(hosts.map((host) => host.id)));
 
       const outcomes = await Promise.all(
         hosts.map(async (host) => {
           try {
-            return await sweepHost(host, threadId, settings, ignoreTimers);
+            return await sweepHost(
+              host,
+              threadId,
+              settings,
+              ignoreTimers,
+              idleGraceMsOverrideByHost,
+            );
           } catch (error) {
             lifetime.throwIfAborted();
 
@@ -554,13 +643,22 @@ export function createSweeper(
         announceChange();
       }
 
-      const settings = await readSettings();
+      const [settings, pressureLevels] = await Promise.all([
+        readSettings(),
+        readHostPressureLevels(api, lifetime),
+      ]);
 
       return projectList(
         store.readSnapshots(),
         (hostId) => store.readKeeps(hostId),
         store.readLastSweep(),
-        { settings, installedAt, now: Date.now(), ignoreTimers: false },
+        {
+          settings,
+          installedAt,
+          now: Date.now(),
+          ignoreTimers: false,
+          idleGraceMsOverrideByHost: idleGraceOverridesFromPressure(pressureLevels),
+        },
         {
           hostId: request.hostId ?? null,
           threadId: request.threadId ?? null,

@@ -15,6 +15,21 @@ export interface ResolvedHostLimit {
   readonly mode: "automatic" | "override";
 }
 
+export type MemoryPressureTier = "normal" | "warning" | "critical" | null;
+
+export function resolveEffectiveHostLimit(
+  baseLimit: number,
+  pressure: MemoryPressureTier,
+): number {
+  if (pressure === "critical") return 0;
+
+  if (pressure === "warning") {
+    return Math.min(baseLimit, Math.max(1, Math.floor(baseLimit / 2)));
+  }
+
+  return baseLimit;
+}
+
 export function parseLimitValue(raw: string): number | null {
   if (!/^\d+$/u.test(raw)) return null;
   const value = Number(raw);
