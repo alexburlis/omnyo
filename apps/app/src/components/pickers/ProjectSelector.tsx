@@ -34,6 +34,7 @@ import {
 } from "@omnyo/shared-ui/popover";
 import {
   monogramStyle,
+  PROJECT_MONOGRAM_BG_CLASS,
   ProjectFace,
   useConnectedHostIds,
 } from "@/components/sidebar/ProjectFace";
@@ -76,7 +77,8 @@ function ProjectPickerMonogram({
       aria-hidden="true"
       data-project-icon={projectId}
       className={cn(
-        "inline-grid shrink-0 place-items-center overflow-hidden bg-[color-mix(in_oklab,oklch(0.62_0.12_var(--omnyo-project-hue))_45%,var(--canvas))] font-bold tracking-tight text-sidebar-foreground shadow-[inset_0_0_0_1px_var(--material-line)]",
+        "inline-grid shrink-0 place-items-center overflow-hidden font-bold tracking-tight text-sidebar-foreground shadow-[inset_0_0_0_1px_var(--material-line)]",
+        PROJECT_MONOGRAM_BG_CLASS,
         Array.from(monogram).length > 1
           ? "text-[9px] leading-none tracking-[-0.04em] max-md:text-[10px]"
           : "text-[10px] leading-none max-md:text-xs",
