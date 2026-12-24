@@ -3218,7 +3218,7 @@ export default definePluginApp((app) => {
   app.slots.navPanel({
     id: PANEL,
     title: "Storage & retention",
-    icon: "DatabaseRestore",
+    icon: "HardDrive",
     path: PANEL,
     component: StoragePanel,
   });
