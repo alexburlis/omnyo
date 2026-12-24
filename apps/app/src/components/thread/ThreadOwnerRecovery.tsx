@@ -1,5 +1,6 @@
 import { Link } from "react-router-dom";
 import { Button } from "@omnyo/shared-ui/button";
+import { PromptStackCard } from "@/components/promptbox/banner/PromptStackCard";
 
 type OwnerRecovery =
   | { kind: "lost-parent"; pending: boolean; takeOver: () => void }
@@ -8,9 +9,10 @@ type OwnerRecovery =
 
 export function ThreadOwnerRecovery({ recovery }: { recovery: OwnerRecovery }) {
   return (
-    <section
-      aria-label="Chat ownership"
-      className="space-y-1 px-3 py-2 text-xs"
+    <PromptStackCard
+      tone="warning"
+      ariaLabel="Chat ownership"
+      className="space-y-1.5 px-3.5 py-2 text-xs"
     >
       {recovery.kind === "lost-parent" ? (
         <>
@@ -46,6 +48,6 @@ export function ThreadOwnerRecovery({ recovery }: { recovery: OwnerRecovery }) {
           started this chat to review its run.
         </p>
       ) : null}
-    </section>
+    </PromptStackCard>
   );
 }

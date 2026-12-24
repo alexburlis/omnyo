@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { PromptStackCard } from "@/components/promptbox/banner/PromptStackCard";
 import { QuestionForm } from "@/components/ui/question-form";
 import type { ThreadCallback, ThreadQuestion } from "@omnyo/domain";
 import { ErrorDetail } from "@/components/ui/error-detail";
@@ -42,9 +43,14 @@ export function NativeThreadAttention({
 
   if (snapshot.error)
     return (
-      <div role="alert" className="text-xs text-destructive-text">
-        Questions and waiting updates could not be loaded.
-      </div>
+      <PromptStackCard
+        tone="error"
+        className="px-3.5 py-2 text-xs text-destructive-text"
+      >
+        <div role="alert">
+          Questions and waiting updates could not be loaded.
+        </div>
+      </PromptStackCard>
     );
 
   const questions =
@@ -61,17 +67,23 @@ export function NativeThreadAttention({
       (wait) => wait.sourceThreadId === threadId,
     ) ?? [];
 
+  if (questions.length === 0 && !callback && incoming.length === 0) {
+    return null;
+  }
+
   return (
-    <div className="space-y-2">
-      <NativeQuestionFlow
-        key={threadId}
-        threadId={threadId}
-        questions={questions}
-        providerName={providerName}
-        expandable={expandable}
-        onStop={onStop}
-        stopPending={stopPending}
-      />
+    <div className="contents">
+      {questions.length > 0 ? (
+        <NativeQuestionFlow
+          key={threadId}
+          threadId={threadId}
+          questions={questions}
+          providerName={providerName}
+          expandable={expandable}
+          onStop={onStop}
+          stopPending={stopPending}
+        />
+      ) : null}
       {callback ? <NativeCallback callback={callback} /> : null}
       {incoming.length > 0 ? <WaitingChats callbacks={incoming} /> : null}
     </div>
@@ -207,25 +219,23 @@ function NativeCallback({ callback }: { callback: ThreadCallback }) {
   }[callback.sourceState];
 
   return (
-    <div
-      role="status"
-      data-native-callback={callback.threadId}
-      className="text-xs text-muted-foreground"
-    >
-      <span>Waiting for another chat</span>
-      {" · "}
-      {callback.sourceThreadId === null ? (
-        <span>{callback.sourceTitle}</span>
-      ) : (
-        <AttentionThreadLink
-          threadId={callback.sourceThreadId}
-          title={callback.sourceTitle}
-        />
-      )}
-      <div>{callback.reason}</div>
-      <CallbackAge createdAt={callback.createdAt} />
-      {sourceDetail ? <div>{sourceDetail}</div> : null}
-    </div>
+    <PromptStackCard className="px-3.5 py-2 text-xs text-muted-foreground">
+      <div role="status" data-native-callback={callback.threadId}>
+        <span>Waiting for another chat</span>
+        {" · "}
+        {callback.sourceThreadId === null ? (
+          <span>{callback.sourceTitle}</span>
+        ) : (
+          <AttentionThreadLink
+            threadId={callback.sourceThreadId}
+            title={callback.sourceTitle}
+          />
+        )}
+        <div>{callback.reason}</div>
+        <CallbackAge createdAt={callback.createdAt} />
+        {sourceDetail ? <div>{sourceDetail}</div> : null}
+      </div>
+    </PromptStackCard>
   );
 }
 
@@ -248,9 +258,9 @@ function WaitingChats({ callbacks }: { callbacks: ThreadCallback[] }) {
   );
 
   return (
-    <section
-      aria-label="Waiting on this chat"
-      className="space-y-1 text-xs text-muted-foreground"
+    <PromptStackCard
+      ariaLabel="Waiting on this chat"
+      className="space-y-1 px-3.5 py-2 text-xs text-muted-foreground"
     >
       <div>Waiting on this chat</div>
       <ul className="space-y-2">
@@ -283,7 +293,7 @@ function WaitingChats({ callbacks }: { callbacks: ThreadCallback[] }) {
           );
         })}
       </ul>
-    </section>
+    </PromptStackCard>
   );
 }
 

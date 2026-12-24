@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, type ReactNode } from "react";
+import { cn } from "@omnyo/shared-ui/lib/utils";
 import { OverflowFade } from "@/components/ui/overflow-fade";
 import { COMPOSER_EDITOR_AVAILABLE_HEIGHT_PROPERTY } from "@/components/promptbox/ComposerEditorSlot";
 
@@ -101,15 +102,19 @@ export function RootComposeCompactHome({
         ref={scrollViewportRef}
         data-testid="root-compose-compact-scroll-viewport"
         data-page-scroll-viewport=""
-        className="absolute inset-x-0 bottom-0 overflow-y-auto overscroll-contain"
-        style={{ top: COMPACT_HOME_CHROME_OFFSET_PX }}
+        className="absolute inset-0 overflow-y-auto overscroll-contain"
       >
         <div
           ref={scrollContentRef}
           data-testid="root-compose-compact-scroll-content"
-          className="flex min-h-full flex-col justify-end"
+          className="flex min-h-full flex-col"
+          style={{ paddingTop: COMPACT_HOME_CHROME_OFFSET_PX }}
         >
-          <div className={COMPACT_HOME_COLUMN_CLASS}>{children}</div>
+          <div className="flex flex-1 flex-col">
+            <div className={cn(COMPACT_HOME_COLUMN_CLASS, "my-auto py-4")}>
+              {children}
+            </div>
+          </div>
           <div
             ref={bottomSpacerRef}
             aria-hidden
@@ -118,14 +123,19 @@ export function RootComposeCompactHome({
         </div>
       </div>
       <div
+        aria-hidden="true"
+        className="omnyo-compact-home-top-fade pointer-events-none absolute inset-x-0 top-0 z-10 h-20"
+      />
+      <div
         ref={composerRef}
         data-testid="root-compose-compact-composer"
+        data-compact-composer-dock-host=""
         className="absolute inset-x-0 bottom-0 z-10"
       >
         <div ref={composerFadeRef} data-testid="root-compose-compact-fade">
           <OverflowFade placement="above" tone="background" size="lg" />
         </div>
-        <div className="bg-background pb-(--omnyo-compact-composer-pb,0.5rem)">
+        <div className="omnyo-compact-composer-dock pb-(--omnyo-compact-composer-pb,0.5rem)">
           <div className={COMPACT_HOME_COLUMN_CLASS}>{composer}</div>
         </div>
       </div>

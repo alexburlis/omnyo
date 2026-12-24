@@ -387,6 +387,7 @@ export interface ThreadSecondaryPanelProps {
   onOpenFileInEditor?: (path: string) => void;
   onOpenFilePreview?: (path: string) => void;
   onSelectionAddToChat?: (text: string) => void;
+  compactHeaderActions?: ReactNode;
   isConversationCollapsed: boolean;
   onToggleConversationCollapse: () => void;
   renderAsDrawer: boolean;
@@ -499,6 +500,7 @@ function ThreadSecondaryPanelContent({
   onOpenFileInEditor,
   onOpenFilePreview,
   onSelectionAddToChat,
+  compactHeaderActions,
   isConversationCollapsed,
   onToggleConversationCollapse,
   renderAsDrawer,
@@ -1349,6 +1351,7 @@ function ThreadSecondaryPanelContent({
                       usesPaneArrangementControl,
                     })
                   : null}
+                {renderAsDrawer ? compactHeaderActions : null}
                 {renderRemoveSplitButton(onRemoveSplit)}
                 {showOuterControls &&
                 (renderAsDrawer || inlinePanelToggle === "button")

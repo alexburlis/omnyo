@@ -319,11 +319,13 @@ function resetSidebarResizeDocumentState(): void {
 }
 
 interface SidebarTriggerOverlayProps {
+  hideCompactSidebarTrigger: boolean;
   reserveMacosTrafficLights: boolean;
   usesDesktopChrome: boolean;
 }
 
 function SidebarTriggerOverlay({
+  hideCompactSidebarTrigger,
   reserveMacosTrafficLights,
   usesDesktopChrome,
 }: SidebarTriggerOverlayProps) {
@@ -356,6 +358,7 @@ function SidebarTriggerOverlay({
     !usesDesktopChrome &&
     isCompactViewport &&
     !openMobile &&
+    !hideCompactSidebarTrigger &&
     !(tab !== undefined && tabRoot) &&
     tab !== undefined &&
     canGoBack;
@@ -410,10 +413,14 @@ function SidebarTriggerOverlay({
   if (!isCompactViewport || openMobile || (tab !== undefined && tabRoot))
     return null;
 
+  const showsBackButton = tab !== undefined && canGoBack;
+
+  if (hideCompactSidebarTrigger && !showsBackButton) return null;
+
   return (
     <div
       data-native-tab-leading={
-        tab !== undefined && canGoBack ? "pair" : undefined
+        showsBackButton && !hideCompactSidebarTrigger ? "pair" : undefined
       }
       data-compact-sidebar-trigger=""
       data-testid="app-sidebar-trigger-overlay"
@@ -431,7 +438,7 @@ function SidebarTriggerOverlay({
       )}
     >
       <div className="relative inline-flex">
-        {tab !== undefined && canGoBack ? (
+        {showsBackButton ? (
           <Button
             type="button"
             variant="ghost"
@@ -442,13 +449,19 @@ function SidebarTriggerOverlay({
             <Icon name="ChevronLeft" aria-hidden />
           </Button>
         ) : null}
-        <SidebarTrigger {...triggerProps} />
-        <PrimaryPluginNavUnreadDot />
+        {hideCompactSidebarTrigger ? null : (
+          <>
+            <SidebarTrigger {...triggerProps} />
+            <PrimaryPluginNavUnreadDot />
+          </>
+        )}
       </div>
-      <AppCommandShortcutHint
-        shortcut={shortcut}
-        className="absolute left-full ml-1"
-      />
+      {hideCompactSidebarTrigger ? null : (
+        <AppCommandShortcutHint
+          shortcut={shortcut}
+          className="absolute left-full ml-1"
+        />
+      )}
     </div>
   );
 }
@@ -1291,6 +1304,10 @@ export function AppLayout({ children }: AppLayoutProps) {
                     </AppShellFrame>
                   </SidebarResizeProvider>
                   <SidebarTriggerOverlay
+                    hideCompactSidebarTrigger={
+                      isThreadView &&
+                      (thread === undefined || thread.archivedAt === null)
+                    }
                     reserveMacosTrafficLights={reserveMacosTrafficLights}
                     usesDesktopChrome={usesDesktopChrome}
                   />

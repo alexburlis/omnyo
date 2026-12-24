@@ -47,6 +47,7 @@ export interface HorizontalSwipeSession {
 }
 
 interface UseHorizontalSwipeGestureOptions {
+  abortOnOppositeDirection?: boolean;
   direction: "left" | "right";
   intentPx?: number;
   suppressClick?: boolean;
@@ -217,6 +218,17 @@ export function useHorizontalSwipeGesture(
 
       if (!session.dragging) {
         if (absY > intentPx && absY > absX * 1.15) {
+          current.onAbortedBeforeDrag?.();
+          clearSession();
+
+          return false;
+        }
+
+        if (
+          current.abortOnOppositeDirection &&
+          deltaX * directionSign <= -intentPx &&
+          absX > absY * 1.1
+        ) {
           current.onAbortedBeforeDrag?.();
           clearSession();
 

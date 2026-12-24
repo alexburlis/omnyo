@@ -291,3 +291,132 @@ test("non-blocking default accepts a fresh green main baseline while exact scan 
     /baseline missing/u,
   );
 });
+
+test("verified dynamic Dependabot updates are ignored in exact and daily-baseline modes", async () => {
+  const freshAt = "2026-12-18T21:00:00Z";
+  const nowMs = Date.parse("2026-12-18T22:00:00Z");
+
+  const dependabotSuiteId = 777;
+
+  const dependabotWorkflowRun = {
+    head_sha: commit,
+    path: "dynamic/dependabot/dependabot-updates",
+    event: "dynamic",
+    check_suite_id: dependabotSuiteId,
+    status: "completed",
+    conclusion: "cancelled",
+  };
+
+  const baselineScan = {
+    head_sha: baselineCommit,
+    head_branch: "main",
+    path: ".github/workflows/codeql.yml",
+    event: "push",
+    check_suite_id: 99,
+    status: "completed",
+    conclusion: "success",
+    updated_at: freshAt,
+    html_url: "https://github.com/alexburlis/omnyo/actions/runs/99",
+  };
+
+  const makeInvoke =
+    ({
+      exactRuns,
+      commitChecks,
+      dynamicRuns = [dependabotWorkflowRun],
+      baselineRuns = [baselineScan],
+    }) =>
+    async (_, args) => {
+      assert.ok(!args.includes("-f"));
+      const url = args.at(-1);
+
+      if (url.endsWith("/status"))
+        return { sha: commit, total_count: 0, state: "pending" };
+
+      if (url.includes("/commits/" + commit + "/check-runs"))
+        return [{ check_runs: commitChecks }];
+
+      if (url.includes("/commits/" + baselineCommit + "/check-runs"))
+        return [{ check_runs: makeChecks(baselineCommit, 99) }];
+
+      if (url.includes("event=dynamic"))
+        return [{ workflow_runs: dynamicRuns }];
+
+      if (url.includes("status=completed"))
+        return { workflow_runs: baselineRuns };
+
+      if (url.includes("head_sha=" + commit))
+        return { workflow_runs: exactRuns };
+
+      throw new Error("Unexpected URL: " + url);
+    };
+
+  const cancelledDependabot = {
+    name: "Dependabot",
+    app: { slug: "github-actions" },
+    check_suite: { id: dependabotSuiteId },
+    head_sha: commit,
+    status: "completed",
+    conclusion: "cancelled",
+  };
+
+  const inProgressDependabot = {
+    ...cancelledDependabot,
+    status: "in_progress",
+    conclusion: null,
+  };
+
+  assert.deepEqual(
+    await checkGithub(
+      ".",
+      commit,
+      makeInvoke({
+        exactRuns: [{ ...scan, id: 123 }],
+        commitChecks: [...makeChecks(commit, 42), cancelledDependabot],
+      }),
+      { requireExact: true },
+    ),
+    { mode: "exact", commit, scanId: 123, checkSuiteId: 42 },
+  );
+
+  assert.deepEqual(
+    await checkGithub(
+      ".",
+      commit,
+      makeInvoke({
+        exactRuns: [],
+        commitChecks: [inProgressDependabot],
+      }),
+      { now: () => nowMs },
+    ),
+    {
+      mode: "daily-baseline",
+      commit,
+      baselineCommit,
+      baselineCompletedAt: freshAt,
+      pendingExactRunUrl: null,
+    },
+  );
+
+  for (const unverified of [
+    [],
+    [{ ...dependabotWorkflowRun, path: ".github/workflows/ci.yml" }],
+    [{ ...dependabotWorkflowRun, event: "push" }],
+    [{ ...dependabotWorkflowRun, head_sha: "b".repeat(40) }],
+    [{ ...dependabotWorkflowRun, check_suite_id: 888 }],
+  ]) {
+    await assert.rejects(
+      checkGithub(
+        ".",
+        commit,
+        makeInvoke({
+          exactRuns: [scan],
+          commitChecks: [...makeChecks(commit, 42), cancelledDependabot],
+          dynamicRuns: unverified,
+        }),
+        { requireExact: true },
+      ),
+      /Pending or failed check on release commit: Dependabot/u,
+    );
+  }
+});

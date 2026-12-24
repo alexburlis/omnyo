@@ -24,6 +24,10 @@ import {
 } from "@/test/native-shell-test-utils";
 import { APP_OVERLAY_LAYER } from "./app-overlay-layers";
 import {
+  setCompactSecondaryPanelDragging,
+  setCompactSecondaryPanelPresentation,
+} from "./secondary-panel-shelf-visibility";
+import {
   SIDEBAR_MOBILE_PANEL_SLIDE_PX,
   SIDEBAR_MOBILE_REALIZE_TIMEOUT_MS,
   SIDEBAR_MOBILE_SPRING,
@@ -41,6 +45,8 @@ import {
 
 afterEach(() => {
   cleanup();
+  setCompactSecondaryPanelDragging(false);
+  setCompactSecondaryPanelPresentation("closed");
   resetTapHapticStateForTest();
   removeNativeShellForTest();
   vi.restoreAllMocks();
@@ -3045,6 +3051,45 @@ describe("mobile sidebar swipe performance and responsiveness", () => {
     fireTouchEnd(window, createTouch(210, 160, 7));
     settleMobileToggle();
 
+    expect(panel?.dataset.state).toBe("open");
+  });
+
+  it("ignores left-sidebar swipes while the right panel is open or dragging, and resumes once closed and idle", () => {
+    vi.useFakeTimers();
+
+    renderSelectableSwipeHarness();
+    settleMobileRealization();
+
+    const prose = screen.getByText("Selectable message prose");
+    const panel = getMobilePanel();
+    expect(panel?.dataset.state).toBe("closed");
+
+    setCompactSecondaryPanelPresentation("full");
+    fireTouch(prose, "touchstart", createTouch(30, 160, 1));
+    vi.advanceTimersByTime(16);
+    fireTouch(window, "touchmove", createTouch(210, 160, 1));
+    vi.advanceTimersByTime(8);
+    fireTouchEnd(window, createTouch(210, 160, 1));
+    settleMobileToggle();
+    expect(panel?.dataset.state).toBe("closed");
+
+    setCompactSecondaryPanelPresentation("closed");
+    setCompactSecondaryPanelDragging(true);
+    fireTouch(prose, "touchstart", createTouch(30, 160, 2));
+    vi.advanceTimersByTime(16);
+    fireTouch(window, "touchmove", createTouch(210, 160, 2));
+    vi.advanceTimersByTime(8);
+    fireTouchEnd(window, createTouch(210, 160, 2));
+    settleMobileToggle();
+    expect(panel?.dataset.state).toBe("closed");
+
+    setCompactSecondaryPanelDragging(false);
+    fireTouch(prose, "touchstart", createTouch(30, 160, 3));
+    vi.advanceTimersByTime(16);
+    fireTouch(window, "touchmove", createTouch(210, 160, 3));
+    vi.advanceTimersByTime(8);
+    fireTouchEnd(window, createTouch(210, 160, 3));
+    settleMobileToggle();
     expect(panel?.dataset.state).toBe("open");
   });
 });

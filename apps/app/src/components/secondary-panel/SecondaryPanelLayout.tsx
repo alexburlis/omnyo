@@ -362,8 +362,13 @@ export function SecondaryPanelLayout({
       </div>
       {renderAsDrawer ? (
         <CompactSecondaryPanelShelf
+          canSwipeOpen={!open && (paneContext?.isFocused ?? true)}
           open={open}
           onClose={onClose}
+          onDragOpenStart={() => setDrawerMounted(true)}
+          onOpen={() => {
+            if (!open) onToggleRef.current();
+          }}
           srLabel={drawerLabel}
         >
           {drawerMounted ? drawerPanel : drawerFallback}

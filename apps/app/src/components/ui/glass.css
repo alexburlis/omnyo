@@ -5,6 +5,11 @@
     background-color: var(--popover);
     box-shadow: var(--material-shadow-raised);
   }
+
+  .omnyo-glass-sheet {
+    background-color: var(--popover);
+    box-shadow: var(--material-shadow-float);
+  }
 }
 
 /* Reflect the surrounding palette in the surface paint. The sidebar and
@@ -38,7 +43,8 @@
   }
 
   @layer components {
-    @supports (backdrop-filter: blur(1px)) {
+    @supports (backdrop-filter: blur(1px)) or
+      (-webkit-backdrop-filter: blur(1px)) {
       .omnyo-glass-popover {
         background-color: color-mix(
           in oklab,
@@ -46,7 +52,26 @@
           transparent
         );
         background-image: var(--glass-face);
+        -webkit-backdrop-filter: blur(var(--glass-popover-blur, 20px))
+          saturate(155%);
         backdrop-filter: blur(var(--glass-popover-blur, 20px)) saturate(155%);
+      }
+
+      .omnyo-glass-sheet {
+        background-color: color-mix(in oklab, var(--popover) 78%, transparent);
+        background-image:
+          linear-gradient(
+            180deg,
+            color-mix(in oklab, var(--material-glint) 8%, transparent),
+            transparent 4.5rem
+          ),
+          var(--glass-face);
+        -webkit-backdrop-filter: blur(28px) saturate(175%);
+        backdrop-filter: blur(28px) saturate(175%);
+        box-shadow:
+          inset 0 1px 0
+            color-mix(in oklab, var(--material-glint) 16%, transparent),
+          var(--material-shadow-float);
       }
     }
 
@@ -109,4 +134,14 @@
     background-color: var(--canvas);
     backdrop-filter: none;
   }
+}
+
+/* Mobile project picker sheet paints soft hover/active tints inside the
+   frosted drawer so desktop popover styling and the Tailwind text-tier guard
+   stay unchanged. */
+.omnyo-project-picker-sheet [cmdk-input-wrapper],
+.omnyo-project-picker-sheet [data-project-picker-action-icon],
+.omnyo-project-picker-sheet
+  [cmdk-item][data-selected="true"]:not([aria-current="true"]) {
+  background-color: var(--state-hover);
 }

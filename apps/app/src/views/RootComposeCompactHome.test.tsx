@@ -25,7 +25,7 @@ describe("RootComposeCompactHome", () => {
     const viewport = screen.getByTestId("root-compose-compact-scroll-viewport");
     const composer = screen.getByTestId("root-compose-compact-composer");
 
-    expect(viewport.className).toContain("bottom-0");
+    expect(viewport.className).toContain("inset-0");
     expect(viewport.className).toContain("overflow-y-auto");
     expect(composer.className).toContain("absolute");
     expect(composer.className).toContain("bottom-0");
@@ -53,11 +53,16 @@ describe("RootComposeCompactHome", () => {
 
     const viewport = screen.getByTestId("root-compose-compact-scroll-viewport");
 
+    const scrollContent = screen.getByTestId(
+      "root-compose-compact-scroll-content",
+    );
+
     const bottomSpacer = screen.getByTestId(
       "root-compose-compact-bottom-spacer",
     );
 
-    expect(viewport.style.top).toBe("56px");
+    expect(viewport.className).toContain("inset-0");
+    expect(scrollContent.style.paddingTop).toBe("56px");
     expect(bottomSpacer.style.height).toBe("188px");
   });
 
@@ -92,15 +97,25 @@ describe("RootComposeCompactHome", () => {
     ).toBe(`${480 - 56 - (682 - 540)}px`);
   });
 
-  it("rests content that fits on the composer instead of under the app chrome row", () => {
+  it("vertically centers content above the composer spacer with top and bottom blur fades", () => {
     renderCompactHome();
 
     const content = screen.getByTestId("root-compose-compact-scroll-content");
+    const home = screen.getByTestId("root-compose-compact-home");
+    const composer = screen.getByTestId("root-compose-compact-composer");
     expect(content.className).toContain("min-h-full");
-    expect(content.className).toContain("justify-end");
+    expect(content.className).not.toContain("justify-end");
+    expect(content.firstElementChild?.className).toContain("flex-1");
+    expect(content.firstElementChild?.firstElementChild?.className).toContain(
+      "my-auto",
+    );
     expect(content.lastElementChild).toBe(
       screen.getByTestId("root-compose-compact-bottom-spacer"),
     );
+    expect(home.querySelector(".omnyo-compact-home-top-fade")).not.toBeNull();
+    expect(
+      composer.querySelector(".omnyo-compact-composer-dock"),
+    ).not.toBeNull();
   });
 
   it("drops the composer fade when nothing scrolls behind it", () => {

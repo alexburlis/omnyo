@@ -176,6 +176,9 @@ import { assertNever } from "@omnyo/thread-view";
 import { useHostDaemon } from "@/hooks/useHostDaemon";
 import { useLocalOpenTargets } from "@/hooks/useLocalOpenTargets";
 import { selectHosts, useHosts } from "@/hooks/queries/host-queries";
+import { useDefaultRequestRename } from "@/lib/thread-actions/thread-action-registry";
+import { SharePopover } from "@/components/sharing/SharePopover";
+import { useTeamMe } from "@/lib/team";
 import { useSystemConfig } from "@/hooks/queries/system-queries";
 import { useConnectionAwareQueryState } from "@/hooks/queries/connection-aware-query-state";
 import { useThreadTerminals } from "@/hooks/queries/thread-terminal-queries";
@@ -1103,6 +1106,10 @@ function ThreadDetailViewContent(
     useState(false);
 
   const [shouldAutoFocusNewTab, setShouldAutoFocusNewTab] = useState(false);
+
+  const hasTeam = Boolean(useTeamMe().data?.hasTeam);
+  const requestRenameDialog = useDefaultRequestRename();
+  const [compactShareOpen, setCompactShareOpen] = useState(false);
 
   const handleNewTabAutoFocusHandled = useCallback(
     () => setShouldAutoFocusNewTab(false),
@@ -3269,79 +3276,106 @@ function ThreadDetailViewContent(
     host: resolvedThreadEnvironmentHost,
   });
 
+  const renderThreadActionsMenu = ({
+    includeResponsiveActions,
+    isCompactViewport,
+    paneItems,
+    requestRename,
+    requestShare,
+    onCloseAutoFocus,
+  }: {
+    includeResponsiveActions: boolean;
+    isCompactViewport: boolean;
+    paneItems: readonly PluginThreadActionsInlineItem[];
+    requestRename: (id: string) => void;
+    requestShare?: () => void;
+    onCloseAutoFocus?: (event: Event) => void;
+  }) => (
+    <ThreadActionsMenu
+      thread={threadActionTarget}
+      trigger={(triggerProps) => (
+        <Button
+          {...triggerProps}
+          type="button"
+          variant="ghost"
+          size="icon"
+          className={cn(
+            triggerProps.className,
+            "relative rounded-md p-0",
+            HEADER_ICON_BUTTON_CLASS,
+            CHROME_SUBTLE_ICON_BUTTON_FOREGROUND_CLASS,
+            "data-[state=open]:bg-state-active data-[state=open]:text-foreground",
+          )}
+          aria-label="Thread actions"
+          onClick={(event) => {
+            triggerProps.onClick?.(event);
+            event.stopPropagation();
+          }}
+        >
+          <Icon
+            name="MoreHorizontal"
+            className={COARSE_POINTER_ICON_SIZE_CLASS}
+          />
+          {isCompactViewport &&
+          threadGit?.status === "ready" &&
+          (threadGit.workingTree.fileCount > 0 ||
+            (threadGit.comparison?.changes.fileCount ?? 0) > 0) ? (
+            <span
+              aria-hidden="true"
+              data-thread-actions-changes-dot=""
+              className="pointer-events-none absolute right-1.5 top-1.5 size-1.5 rounded-full bg-(--timeline-accent)"
+            />
+          ) : null}
+        </Button>
+      )}
+      inline={buildThreadHeaderMenuItems({
+        threadId: thread.id,
+        isCompactViewport,
+        executionHost: resolvedThreadEnvironmentHost
+          ? {
+              name: resolvedThreadEnvironmentHost.name,
+              connected: resolvedThreadEnvironmentHost.status === "connected",
+            }
+          : null,
+        git: threadGit?.status === "ready" ? threadGit : null,
+        lineageSource: parentThreadSection,
+        lineageDestinations: continuationDestinations,
+        navigate,
+        requestShare,
+        responsiveItems: includeResponsiveActions
+          ? responsiveWorkspaceActions
+          : [],
+        paneItems,
+      })}
+      requestRename={requestRename}
+      onCloseAutoFocus={onCloseAutoFocus}
+    />
+  );
+
+  const compactHeaderActions =
+    hasComposer && renderSecondaryPanelAsDrawer ? (
+      <>
+        {renderThreadActionsMenu({
+          includeResponsiveActions: true,
+          isCompactViewport: true,
+          paneItems: [],
+          requestRename: requestRenameDialog,
+          requestShare: hasTeam ? () => setCompactShareOpen(true) : undefined,
+        })}
+        <SharePopover
+          threadId={thread.id}
+          open={compactShareOpen}
+          onOpenChange={setCompactShareOpen}
+          trigger="hidden"
+        />
+      </>
+    ) : undefined;
+
   const timelineHeader = (
     <div data-chat-header="" className="contents">
       <ThreadDetailHeader
         hasComposer={hasComposer}
-        actionsMenu={({
-          includeResponsiveActions,
-          isCompactViewport,
-          paneItems,
-          requestRename,
-          requestShare,
-          onCloseAutoFocus,
-        }) => (
-          <ThreadActionsMenu
-            thread={threadActionTarget}
-            trigger={(triggerProps) => (
-              <Button
-                {...triggerProps}
-                type="button"
-                variant="ghost"
-                size="icon"
-                className={cn(
-                  triggerProps.className,
-                  "relative rounded-md p-0",
-                  HEADER_ICON_BUTTON_CLASS,
-                  CHROME_SUBTLE_ICON_BUTTON_FOREGROUND_CLASS,
-                  "data-[state=open]:bg-state-active data-[state=open]:text-foreground",
-                )}
-                aria-label="Thread actions"
-                onClick={(event) => {
-                  triggerProps.onClick?.(event);
-                  event.stopPropagation();
-                }}
-              >
-                <Icon
-                  name="MoreHorizontal"
-                  className={COARSE_POINTER_ICON_SIZE_CLASS}
-                />
-                {isCompactViewport &&
-                threadGit?.status === "ready" &&
-                (threadGit.workingTree.fileCount > 0 ||
-                  (threadGit.comparison?.changes.fileCount ?? 0) > 0) ? (
-                  <span
-                    aria-hidden="true"
-                    data-thread-actions-changes-dot=""
-                    className="pointer-events-none absolute right-1.5 top-1.5 size-1.5 rounded-full bg-(--timeline-accent)"
-                  />
-                ) : null}
-              </Button>
-            )}
-            inline={buildThreadHeaderMenuItems({
-              threadId: thread.id,
-              isCompactViewport,
-              executionHost: resolvedThreadEnvironmentHost
-                ? {
-                    name: resolvedThreadEnvironmentHost.name,
-                    connected:
-                      resolvedThreadEnvironmentHost.status === "connected",
-                  }
-                : null,
-              git: threadGit?.status === "ready" ? threadGit : null,
-              lineageSource: parentThreadSection,
-              lineageDestinations: continuationDestinations,
-              navigate,
-              requestShare,
-              responsiveItems: includeResponsiveActions
-                ? responsiveWorkspaceActions
-                : [],
-              paneItems,
-            })}
-            requestRename={requestRename}
-            onCloseAutoFocus={onCloseAutoFocus}
-          />
-        )}
+        actionsMenu={renderThreadActionsMenu}
         details={hasComposer ? null : chatDetails.content}
         isSecondaryPanelOpen={isSecondaryPanelOpen}
         onClosePane={onRequestClose ?? undefined}
@@ -3783,6 +3817,7 @@ function ThreadDetailViewContent(
                 pendingGitDiffScrollPath,
                 requestedMergeBaseBranch,
                 onPanelFocus: touchFixedPanelTabsState,
+                compactHeaderActions,
               }}
               timeline={{
                 displayedPendingInteractions:

@@ -55,7 +55,6 @@ interface AppPageHeaderProps {
   className?: string;
   dense?: boolean;
   surface?: "page" | "chat";
-  compactPlacement?: "top" | "bottom";
   headerRef?: Ref<HTMLElement>;
   isWindowDragRegion?: boolean;
   ownsWindowTopLeft?: boolean;
@@ -67,7 +66,6 @@ export function AppPageHeader({
   className,
   dense = false,
   surface = "page",
-  compactPlacement = "top",
   headerRef,
   isWindowDragRegion = true,
   ownsWindowTopLeft = true,
@@ -87,9 +85,8 @@ export function AppPageHeader({
     !isCompactViewport &&
     !isWorkspacePaneHeader;
 
-  const chatHeader = surface === "chat" && !isCompactViewport;
-  const bottomBar = isCompactViewport && compactPlacement === "bottom";
-  const scrollUnder = !bottomBar && usesToolbarScrollUnder(isCompactViewport);
+  const chatHeader = surface === "chat";
+  const scrollUnder = usesToolbarScrollUnder(isCompactViewport);
 
   const composedHeaderRef = useComposedRefs(headerRef, localHeaderRef);
 
@@ -121,7 +118,6 @@ export function AppPageHeader({
       ref={composedHeaderRef}
       data-app-page-header=""
       data-dense-row={denseRow ? "" : undefined}
-      data-compact-bottom-bar={bottomBar ? "" : undefined}
       data-type-scale="chrome"
       data-scroll-under={scrollUnder ? "" : undefined}
       data-scrolled={scrollUnder && toolbarScrolled ? "" : undefined}
@@ -148,13 +144,12 @@ export function AppPageHeader({
         isWorkspacePaneHeader && "h-12 [--omnyo-app-chrome-row-height:3rem]",
         isCompactViewport &&
           !scrollUnder &&
-          !bottomBar && [HEADER_SEAM_CLASS, APP_PAGE_HEADER_SURFACE_CLASS],
-        !isCompactViewport &&
-          (chatHeader ? "chat-page-header" : "bg-background"),
-        bottomBar && "order-last bg-background",
+          !chatHeader && [HEADER_SEAM_CLASS, APP_PAGE_HEADER_SURFACE_CLASS],
+        chatHeader ? "chat-page-header" : !isCompactViewport && "bg-background",
         scrollUnder && "z-30",
         scrollUnder &&
           toolbarScrolled &&
+          !chatHeader &&
           "border-b-[0.5px] border-border-hairline bg-[color-mix(in_oklab,var(--canvas)_80%,transparent)] backdrop-blur-[20px] backdrop-saturate-[180%]",
         "@container/page-header relative shrink-0 select-none",
         isWorkspacePaneHeader ? "px-2" : "px-4",

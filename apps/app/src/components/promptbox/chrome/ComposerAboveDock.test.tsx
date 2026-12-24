@@ -1,0 +1,565 @@
+// @vitest-environment jsdom
+
+import {
+  cleanup,
+  fireEvent,
+  render as renderBase,
+  screen,
+} from "@testing-library/react";
+import type { ReactElement } from "react";
+import { MemoryRouter } from "react-router-dom";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
+import {
+  resetPluginSlotStoreForTest,
+  setPluginSlotRegistrations,
+} from "@/lib/plugin-slots";
+import { makePluginRegistrationSet } from "@/test/fixtures/plugins";
+import { createQueryClientTestHarness } from "@/test/queryClientTestHarness";
+import {
+  FollowUpPromptBox,
+  type FollowUpPromptBoxProps,
+} from "../FollowUpPromptBox";
+import { INERT_TYPEAHEAD_COMMAND_CONFIG } from "../useComposerTypeaheadMenu";
+import { ComposerPanel, ComposerPanelsProvider } from "../ComposerPanels";
+import { PromptStackCard } from "../banner/PromptStackCard";
+import { MobileArchiveReadinessRow } from "../banner/MobileArchiveReadinessRow";
+import { MobileNeedsYouRow } from "@/components/thread/mobile-needs-you";
+import { ThreadOwnerRecovery } from "@/components/thread/ThreadOwnerRecovery";
+import { ThreadContinueControl } from "@/components/thread/ThreadContinueControl";
+import { NativeThreadAttention } from "@/components/thread/user-questions/NativeThreadAttention";
+import { PendingInteractionShell } from "@/components/thread/pending-interactions/PendingInteractionShell";
+import { MobilePendingInteractionProvider } from "@/components/thread/pending-interactions/MobilePendingInteraction";
+
+const viewportMocks = vi.hoisted(() => ({
+  isCompactViewport: false,
+  isPointerCoarse: false,
+  attentionState: {
+    data: { questions: [], callbacks: [] } as {
+      questions: unknown[];
+      callbacks: Array<{
+        id: string;
+        threadId: string;
+        sourceThreadId: string | null;
+        sourceTitle: string;
+        sourceState: "working";
+        reason: string;
+        createdAt: number;
+      }>;
+    },
+    error: null as Error | null,
+  },
+}));
+
+vi.mock("@omnyo/shared-ui/hooks/use-compact-viewport", () => ({
+  useIsCompactViewport: () => viewportMocks.isCompactViewport,
+}));
+
+vi.mock("@omnyo/shared-ui/hooks/use-pointer-coarse", () => ({
+  usePointerCoarse: () => viewportMocks.isPointerCoarse,
+}));
+
+vi.mock("@/components/ui/bottom-anchored-scroll-body.js", () => {
+  const anchor = {
+    isAtBottom: false,
+    scrollToBottom: vi.fn(),
+    scrollElementIntoView: vi.fn(),
+    scrollElementIntoViewClampedToMaxScroll: vi.fn(),
+    holdContentPosition: vi.fn(),
+  };
+
+  return {
+    useBottomAnchoredScroll: () => anchor,
+    useBottomAnchoredScrollActions: () => anchor,
+  };
+});
+
+vi.mock("@/hooks/queries/thread-attention", () => ({
+  useThreadAttention: () => viewportMocks.attentionState,
+}));
+
+vi.mock("@/hooks/queries/thread-continuation-queries", () => ({
+  useThreadContinuation: () => ({
+    isError: false,
+    error: null,
+    refetch: vi.fn(),
+    data: {
+      available: true,
+      canRetryNow: true,
+      pending: false,
+      action: "retry",
+      failureLabel: "Run failed",
+      cause: "The provider did not start the turn within 5 minutes.",
+      message: null,
+      retryAt: null,
+      retryAttempt: null,
+      model: "gpt-test",
+      permissionMode: null,
+      checkout: null,
+    },
+  }),
+  useContinueThread: () => ({ isPending: false, mutate: vi.fn() }),
+}));
+
+vi.mock("@/components/promptbox/PromptBoxInternal", () => ({
+  DEFAULT_COMPOSER_SCOPE: { kind: "new-thread" },
+  PromptBoxInternal: () => <div data-testid="prompt-box" />,
+}));
+
+vi.mock("@/components/promptbox/usePromptVoice", () => ({
+  usePromptVoice: () => ({ state: "idle" }),
+}));
+
+vi.mock("@/components/promptbox/usePromptModePermissionDisplay", () => ({
+  usePromptModePermissionDisplay: () => ({
+    permissionDisplayOverride: undefined,
+    permissionPickerDisabledByPlanMode: false,
+  }),
+}));
+
+vi.mock("@/components/promptbox/composer-terminal", () => ({
+  COMPOSER_SHELL_PLACEHOLDER: "",
+  COMPOSER_SHELL_TRIGGER: "/",
+  ComposerShellModeHeader: () => null,
+  ComposerTerminalCard: () => null,
+  ComposerTerminalToggleButton: () => null,
+  useComposerTerminal: () => null,
+}));
+
+vi.mock("@/components/promptbox/ExecutionControls", () => ({
+  ExecutionControls: () => null,
+}));
+
+vi.mock("@/components/pickers/PermissionModePicker", () => ({
+  PermissionModePicker: () => null,
+}));
+
+vi.mock("@/hooks/queries/system-queries", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/hooks/queries/system-queries")>()),
+  useSystemConfig: () => ({ data: { keybindings: [] } }),
+}));
+
+function render(ui: ReactElement) {
+  const QueryWrapper = createQueryClientTestHarness().wrapper;
+
+  return renderBase(ui, {
+    wrapper: ({ children }) => (
+      <MemoryRouter>
+        <QueryWrapper>
+          <TooltipProvider>{children}</TooltipProvider>
+        </QueryWrapper>
+      </MemoryRouter>
+    ),
+  });
+}
+
+function baseProps(): FollowUpPromptBoxProps {
+  return {
+    attachments: {
+      items: [],
+      projectId: "proj_test",
+      isAttaching: false,
+      error: null,
+      onAttachFiles: vi.fn(),
+      onUpdate: vi.fn(),
+    },
+    attention: null,
+    stack: null,
+    queuedMessageCount: 0,
+    contextWindowUsage: null,
+    execution: {
+      catalog: { providers: [], verified: true, modelOptions: [] },
+      provider: { selectedId: "codex", options: [], onChange: vi.fn() },
+      model: {
+        selected: "gpt-test",
+        options: [],
+        moreOptions: [],
+        isLoading: false,
+        loadFailed: false,
+        onChange: vi.fn(),
+      },
+      reasoning: { value: "medium", options: [], onChange: vi.fn() },
+      selection: { onChange: vi.fn() },
+    },
+    permission: {
+      value: "auto",
+      options: [],
+      onChange: vi.fn(),
+      supported: false,
+    },
+    typeahead: {
+      command: INERT_TYPEAHEAD_COMMAND_CONFIG,
+      mention: {
+        triggers: [],
+        results: { groups: [], suggestions: [] },
+        isLoading: false,
+        isRefreshing: false,
+        isError: false,
+        onQueryChange: vi.fn(),
+      },
+    },
+    collapseResetKey: "thr_1",
+    composer: {
+      history: {
+        currentDraft: { text: "", mentions: [], attachments: [] },
+        entries: [],
+        onSelectEntry: vi.fn(),
+      },
+      isFollowUpSubmitting: false,
+      message: "",
+      mentionRanges: [],
+      onChangeMessage: vi.fn(),
+      onModifierSubmit: vi.fn(),
+      onSubmit: vi.fn(),
+      compactPromptPlaceholder: "Send a follow-up",
+      promptPlaceholder: "Send a follow-up",
+      canModifierSubmit: false,
+      steerActiveThreadOnEnter: false,
+      submitMode: { kind: "ready" as const },
+      threadRuntimeDisplayStatus: "idle" as const,
+    },
+  };
+}
+
+afterEach(() => {
+  cleanup();
+  resetPluginSlotStoreForTest();
+  viewportMocks.isCompactViewport = false;
+  viewportMocks.isPointerCoarse = false;
+  viewportMocks.attentionState = {
+    data: { questions: [], callbacks: [] },
+    error: null,
+  };
+});
+
+describe("ComposerAboveDock combinations", () => {
+  it.each([false, true])(
+    "keeps error recovery opaque inside in-flow upper chrome above Glance and Latest below it (compact=%s)",
+    (compact) => {
+      viewportMocks.isCompactViewport = compact;
+
+      const { container } = render(
+        <ComposerPanelsProvider>
+          <ComposerPanel title="Glance" icon={null}>
+            <div>Card</div>
+          </ComposerPanel>
+          <FollowUpPromptBox
+            {...baseProps()}
+            attention={<ThreadContinueControl threadId="thr_1" errored />}
+          />
+        </ComposerPanelsProvider>,
+      );
+
+      const recoveryCard = screen
+        .getByTestId("thread-continue-control")
+        .closest("[data-composer-card]");
+
+      const upperChrome = container.querySelector(
+        "[data-composer-upper-chrome]",
+      );
+
+      const clip = upperChrome?.querySelector(
+        "[data-composer-upper-chrome-clip]",
+      );
+
+      const content = clip?.querySelector(
+        "[data-composer-upper-chrome-content]",
+      );
+
+      const latest = container.querySelector("[data-scroll-to-bottom-host]");
+      const composer = container.querySelector("[data-app-composer]");
+
+      const anchor = container.querySelector(
+        "[data-follow-up-composer-anchor]",
+      );
+
+      const band = anchor?.querySelector("[data-composer-banner-band]");
+
+      expect(recoveryCard?.getAttribute("data-composer-card-tone")).toBe(
+        "error",
+      );
+      expect(recoveryCard?.className).not.toContain("bg-destructive/[0.04]");
+      expect(content?.contains(recoveryCard ?? null)).toBe(true);
+      expect(upperChrome?.nextElementSibling).toBe(anchor);
+      expect(latest?.nextElementSibling).toBe(composer);
+      expect(
+        band?.contains(screen.getByRole("button", { name: "Glance" })),
+      ).toBe(true);
+    },
+  );
+
+  it("wraps owner recovery and native attention entries in composer cards and omits empty attention", () => {
+    const { container, rerender } = render(
+      <FollowUpPromptBox
+        {...baseProps()}
+        attention={
+          <>
+            <ThreadOwnerRecovery
+              recovery={{
+                kind: "failed",
+                href: "/threads/thr_owner",
+                title: "Parent",
+              }}
+            />
+            <NativeThreadAttention threadId="thr_1" />
+          </>
+        }
+      />,
+    );
+
+    const stack = container.querySelector("[data-composer-banner-stack]");
+    expect(stack?.querySelectorAll("[data-composer-card]")).toHaveLength(1);
+    expect(
+      [...(stack?.children ?? [])].filter(
+        (child) => !child.hasAttribute("data-composer-queue"),
+      ),
+    ).toHaveLength(1);
+    expect(
+      stack?.firstElementChild?.getAttribute("data-composer-card-tone"),
+    ).toBe("warning");
+
+    viewportMocks.attentionState = {
+      data: {
+        questions: [],
+        callbacks: [
+          {
+            id: "cb_1",
+            threadId: "thr_1",
+            sourceThreadId: null,
+            sourceTitle: "Worker",
+            sourceState: "working",
+            reason: "Waiting for build",
+            createdAt: Date.now(),
+          },
+          {
+            id: "cb_2",
+            threadId: "thr_waiter",
+            sourceThreadId: "thr_1",
+            sourceTitle: "Main",
+            sourceState: "working",
+            reason: "Needs result",
+            createdAt: Date.now(),
+          },
+        ],
+      },
+      error: null,
+    };
+
+    rerender(
+      <FollowUpPromptBox
+        {...baseProps()}
+        attention={<NativeThreadAttention threadId="thr_1" />}
+      />,
+    );
+
+    const cards = container.querySelectorAll("[data-composer-card]");
+    expect(cards).toHaveLength(2);
+    expect(
+      container.querySelector("[data-native-callback='thr_1']"),
+    ).not.toBeNull();
+    expect(screen.getByLabelText("Waiting on this chat")).not.toBeNull();
+  });
+
+  it("keeps native attention errors in an error-toned card", () => {
+    viewportMocks.attentionState = {
+      data: { questions: [], callbacks: [] },
+      error: new Error("boom"),
+    };
+
+    render(<NativeThreadAttention threadId="thr_1" />);
+    const card = screen.getByRole("alert").closest("[data-composer-card]");
+    expect(card?.getAttribute("data-composer-card-tone")).toBe("error");
+  });
+
+  it("orders Glance, composerLip, backgroundActivity, and adjacent plugin banners inside the crown", () => {
+    setPluginSlotRegistrations(
+      "adjacent-fixture",
+      makePluginRegistrationSet({
+        composerCustomizations: [
+          {
+            id: "adj",
+            scopes: ["thread"],
+            banners: [
+              {
+                id: "bar",
+                chrome: "bare",
+                experimental_placement: "adjacent-to-composer",
+                component: () => <div data-testid="adj-banner">Adjacent</div>,
+              },
+            ],
+          },
+        ],
+      }),
+    );
+
+    const { container } = render(
+      <ComposerPanelsProvider>
+        <ComposerPanel title="Glance" icon={null}>
+          <div>Glance body</div>
+        </ComposerPanel>
+        <FollowUpPromptBox
+          {...baseProps()}
+          pluginComposerScope={{ kind: "thread", threadId: "thr_1" }}
+          composerLip={<div data-testid="lip">Lip</div>}
+          backgroundActivity={<div data-testid="bg">Background</div>}
+        />
+      </ComposerPanelsProvider>,
+    );
+
+    const bandContent = container.querySelector(
+      "[data-composer-banner-band-content]",
+    );
+
+    expect(
+      [
+        ...(bandContent?.querySelectorAll(
+          '[data-panel-toggle="Glance"], [data-testid="lip"], [data-testid="bg"], [data-testid="adj-banner"]',
+        ) ?? []),
+      ].map(
+        (node) =>
+          node.getAttribute("data-testid") ??
+          node.getAttribute("data-panel-toggle"),
+      ),
+    ).toEqual(["Glance", "lip", "bg", "adj-banner"]);
+  });
+
+  it("places inlineCompanion before the desktop banner stack so an attached queue stays last", () => {
+    const { container } = render(
+      <FollowUpPromptBox
+        {...baseProps()}
+        inlineCompanion={<div data-testid="companion">Companion</div>}
+        queue={
+          <PromptStackCard attachedToComposer ariaLabel="Queued messages">
+            <div data-testid="queued">Queued</div>
+          </PromptStackCard>
+        }
+        queuedMessageCount={1}
+      />,
+    );
+
+    const content = container.querySelector(
+      "[data-composer-upper-chrome-content]",
+    );
+
+    expect(content?.firstElementChild?.getAttribute("data-testid")).toBe(
+      "companion",
+    );
+    expect(
+      content?.lastElementChild?.hasAttribute("data-composer-banner-stack"),
+    ).toBe(true);
+  });
+
+  it("keeps mobile working detail inside an opaque card when the status tray opens", () => {
+    viewportMocks.isCompactViewport = true;
+
+    const { container } = render(
+      <FollowUpPromptBox
+        {...baseProps()}
+        working={{
+          kind: "detail",
+          label: "Running",
+          detail: "Running verification",
+          startedAt: Date.now(),
+        }}
+        queue={
+          <PromptStackCard attachedToComposer ariaLabel="Queued messages">
+            <div>Queued</div>
+          </PromptStackCard>
+        }
+        queuedMessageCount={1}
+      />,
+    );
+
+    const tray = container.querySelector("[data-composer-status-tray]");
+    const workingStatus = tray?.querySelector('[role="status"]');
+    expect(workingStatus?.closest("[data-composer-card]")).not.toBeNull();
+  });
+
+  it.each(["archive", "needs-you"] as const)(
+    "pairs mobileActionRow (%s) with error recovery and adjacent plugin banner",
+    (kind) => {
+      viewportMocks.isCompactViewport = true;
+      setPluginSlotRegistrations(
+        "mobile-adj-fixture",
+        makePluginRegistrationSet({
+          composerCustomizations: [
+            {
+              id: "adj",
+              scopes: ["thread"],
+              banners: [
+                {
+                  id: "bar",
+                  chrome: "bare",
+                  experimental_placement: "adjacent-to-composer",
+                  component: () => <div data-testid="adj-banner">Adjacent</div>,
+                },
+              ],
+            },
+          ],
+        }),
+      );
+
+      const { container } = render(
+        <FollowUpPromptBox
+          {...baseProps()}
+          pluginComposerScope={{ kind: "thread", threadId: "thr_1" }}
+          attention={<ThreadContinueControl threadId="thr_1" errored />}
+          mobileActionRow={
+            kind === "archive" ? (
+              <MobileArchiveReadinessRow
+                onNotReady={vi.fn()}
+                onArchive={vi.fn()}
+              />
+            ) : (
+              <MobileNeedsYouRow
+                text="Answer"
+                onReply={vi.fn()}
+                onDismiss={vi.fn()}
+              />
+            )
+          }
+        />,
+      );
+
+      const anchor = container.querySelector(
+        "[data-follow-up-composer-anchor]",
+      );
+
+      expect(anchor?.hasAttribute("data-composer-mobile-action")).toBe(true);
+      expect(
+        anchor?.querySelector(
+          "[data-composer-banner-band] [data-testid='adj-banner']",
+        ),
+      ).not.toBeNull();
+      expect(
+        container
+          .querySelector("[data-composer-upper-chrome-content]")
+          ?.contains(screen.getByTestId("thread-continue-control")),
+      ).toBe(true);
+    },
+  );
+
+  it("renders the mobile pending interaction trigger on an opaque raised card", () => {
+    viewportMocks.isCompactViewport = true;
+
+    render(
+      <MobilePendingInteractionProvider>
+        <PendingInteractionShell
+          label="Approval needed"
+          expandedByDefault={false}
+          testId="mobile-pending"
+        >
+          {() => <div>Details</div>}
+        </PendingInteractionShell>
+      </MobilePendingInteractionProvider>,
+    );
+
+    const card = screen.getByTestId("mobile-pending");
+    expect(card.className).toContain("bg-surface-raised-solid");
+    expect(card.className).not.toContain("bg-surface-recessed");
+    fireEvent.click(screen.getByRole("button", { name: "Approval needed" }));
+    expect(
+      screen.getByRole("dialog", { name: "Approval needed" }),
+    ).toBeTruthy();
+  });
+});

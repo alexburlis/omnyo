@@ -11,6 +11,7 @@ import { useThread } from "@/hooks/queries/thread-queries";
 import {
   Fragment,
   useCallback,
+  useLayoutEffect,
   useRef,
   useState,
   type PointerEvent as ReactPointerEvent,
@@ -165,6 +166,25 @@ export function ThreadDetailHeader({
   const [desktopInfo] = useState(getOmnyoDesktopInfo);
   const usesDesktopChrome = shouldUseMacosDesktopChrome(desktopInfo);
   const headerRef = useRef<HTMLElement | null>(null);
+  const chromelessMarkerRef = useRef<HTMLSpanElement | null>(null);
+
+  const isCompactChromelessChat =
+    hasComposer && isCompactViewport && !usesDesktopChrome;
+
+  useLayoutEffect(() => {
+    if (!isCompactChromelessChat) return;
+
+    const shell =
+      chromelessMarkerRef.current?.closest("[data-app-content-shell]") ??
+      document.querySelector("[data-app-content-shell]");
+
+    if (!(shell instanceof HTMLElement)) return;
+    shell.setAttribute("data-compact-chat-chromeless", "");
+
+    return () => {
+      shell.removeAttribute("data-compact-chat-chromeless");
+    };
+  }, [isCompactChromelessChat]);
 
   const { beginPaneDrag, isFocused, isSplitPane, isTopRow, ownsWindowTopLeft } =
     usePaneContext();
@@ -230,12 +250,8 @@ export function ThreadDetailHeader({
       </span>
     );
 
-  const bottomBar = hasComposer && isCompactViewport && !usesDesktopChrome;
-
   const archiveFoldsIntoMenu =
-    usesResponsiveActionOverflow &&
-    (!isCompactViewport || bottomBar) &&
-    menu !== null;
+    usesResponsiveActionOverflow && !isCompactViewport && menu !== null;
 
   // INVARIANT: below 26rem the title outranks companion and plugin chips.
   const workflowActions = isCompactViewport ? null : (
@@ -290,7 +306,6 @@ export function ThreadDetailHeader({
               isCompactViewport
                 ? "text-sm font-normal"
                 : "text-[13.5px] font-semibold",
-              bottomBar && "font-medium",
               !isEditing && "shrink truncate",
               isEditing && "overflow-visible",
               isSplitPane && !isFocused && CONTEXT_INACTIVE_TEXT_CLASS,
@@ -352,7 +367,7 @@ export function ThreadDetailHeader({
     <>
       {isEditing ? null : (
         <span className="contents @max-[12rem]/page-header:hidden">
-          <ThreadProjectGlyph threadId={threadId} iconOnly={bottomBar} />
+          <ThreadProjectGlyph threadId={threadId} />
         </span>
       )}
       {threadHeaderContextMenu}
@@ -398,11 +413,24 @@ export function ThreadDetailHeader({
     </>
   );
 
+  if (isCompactChromelessChat) {
+    return (
+      <>
+        <span ref={chromelessMarkerRef} hidden aria-hidden="true" />
+        <SharePopover
+          threadId={threadId}
+          open={shareOpen}
+          onOpenChange={setShareOpen}
+          trigger="hidden"
+        />
+      </>
+    );
+  }
+
   return (
     <AppPageHeader
       surface="chat"
       headerRef={headerRef}
-      compactPlacement={bottomBar ? "bottom" : "top"}
       center={center}
       actions={actions}
       isWindowDragRegion={isTopRow}
@@ -413,13 +441,7 @@ export function ThreadDetailHeader({
   );
 }
 
-function ThreadProjectGlyph({
-  threadId,
-  iconOnly,
-}: {
-  threadId: string;
-  iconOnly: boolean;
-}) {
+function ThreadProjectGlyph({ threadId }: { threadId: string }) {
   const { data: thread } = useThread(threadId);
   const { data: navigation } = useSidebarNavigation();
 
@@ -454,19 +476,13 @@ function ThreadProjectGlyph({
           className="inline-flex min-w-0 max-w-[36%] items-center gap-1.5 text-xs text-muted-foreground"
           title={project.name}
         >
-          {iconOnly ? (
-            glyph
-          ) : (
-            <>
-              <span className="hidden shrink-0 @sm/page-header:inline-flex">
-                {glyph}
-              </span>
-              <span className="truncate">{project.name}</span>
-              <span aria-hidden="true" className="text-subtle-foreground">
-                /
-              </span>
-            </>
-          )}
+          <span className="hidden shrink-0 @sm/page-header:inline-flex">
+            {glyph}
+          </span>
+          <span className="truncate">{project.name}</span>
+          <span aria-hidden="true" className="text-subtle-foreground">
+            /
+          </span>
         </span>
       </ContextMenuTrigger>
       <ContextMenuContent

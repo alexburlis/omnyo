@@ -117,15 +117,37 @@ export function useMobileNeedsYouPresentation(
   };
 }
 
+function isMobileNeedsYouHeaderButtonVisible(
+  owner: {
+    state: MobileNeedsYouState | null;
+    rowMounted: boolean;
+  } | null,
+  threadId: string | null,
+): boolean {
+  const state = owner?.state;
+
+  return Boolean(
+    threadId &&
+    state &&
+    state.key.startsWith(`${threadId}:`) &&
+    (state.presentation === "chat" || !owner?.rowMounted),
+  );
+}
+
+export function useMobileNeedsYouHeaderButtonVisible(
+  threadId: string | null,
+): boolean {
+  return isMobileNeedsYouHeaderButtonVisible(
+    useContext(MobileNeedsYouContext),
+    threadId,
+  );
+}
+
 export function MobileNeedsYouHeaderButton({ threadId }: { threadId: string }) {
   const owner = useContext(MobileNeedsYouContext);
   const state = owner?.state;
 
-  if (
-    !state ||
-    !state.key.startsWith(`${threadId}:`) ||
-    (state.presentation !== "chat" && owner?.rowMounted)
-  )
+  if (!state || !isMobileNeedsYouHeaderButtonVisible(owner, threadId))
     return null;
 
   return (
