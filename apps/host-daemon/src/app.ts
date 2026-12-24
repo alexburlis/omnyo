@@ -9,7 +9,6 @@ import { realpath } from "node:fs/promises";
 import { WatchedCommandMetadataCatalog } from "./command-metadata.js";
 import {
   drainIsolatedFilesystemReaders,
-  startFileChunkReader,
   IsolatedCommandMetadataCatalog,
 } from "./workspace-read-client.js";
 import {
@@ -1671,7 +1670,6 @@ export async function createHostDaemonApp(
         { dataDir: options.dataDir, serverUrl: options.serverUrl },
         "Host daemon connecting",
       );
-      startFileChunkReader();
       await connection.start();
 
       if (options.monitorMachine)

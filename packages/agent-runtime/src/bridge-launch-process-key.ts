@@ -73,3 +73,52 @@ export function providerProcessKey(args: ProviderProcessKeyArgs): string {
 
   return `${args.providerId}#bridge:${args.bridgeLaunchKey}${catalogKey}`;
 }
+
+export const HOST_POOLED_BRIDGE_PLUGIN_IDS = new Set<string>([
+  "provider-codex",
+  "provider-claude-code",
+  "omnyo--provider-acp-next",
+  "provider-pi",
+]);
+
+export function canPoolBridgeLaunchOnHost(
+  bridgeLaunch: Pick<AgentRuntimeBridgeLaunch, "pluginId">,
+): boolean {
+  return HOST_POOLED_BRIDGE_PLUGIN_IDS.has(bridgeLaunch.pluginId);
+}
+
+interface HostBridgePoolKeyArgs {
+  bridgeBundleDir: string | undefined;
+  bridgeLaunch: AgentRuntimeBridgeLaunch;
+  bridgeNodeEnv?: Record<string, string>;
+  bridgeNodeExecutablePath?: string;
+  confinementKey: string;
+  env: Record<string, string> | undefined;
+  providerId: string;
+  resolvedEnvPassthrough: Record<string, string>;
+  shellEnvGeneration: number;
+  skillRoots: readonly AgentRuntimeSkillRoot[];
+}
+
+export function hostBridgePoolKey(args: HostBridgePoolKeyArgs): string {
+  const baseKey = providerProcessKey({
+    bridgeLaunchKey: bridgeLaunchProcessKey(args.bridgeLaunch),
+    providerId: args.providerId,
+    skillRoots: args.skillRoots,
+  });
+
+  const hostFingerprint = fingerprintStableJson({
+    artifactPath: args.bridgeLaunch.source.artifactPath,
+    bridgeBundleDir: args.bridgeBundleDir ?? null,
+    bridgeNodeEnv: args.bridgeNodeEnv ?? null,
+    bridgeNodeExecutablePath: args.bridgeNodeExecutablePath ?? null,
+    confinementKey: args.confinementKey,
+    dataDir: args.bridgeLaunch.dataDir,
+    env: args.env ?? null,
+    pluginId: args.bridgeLaunch.pluginId,
+    resolvedEnvPassthrough: args.resolvedEnvPassthrough,
+    shellEnvGeneration: args.shellEnvGeneration,
+  });
+
+  return `${baseKey}#pool:${hostFingerprint}`;
+}

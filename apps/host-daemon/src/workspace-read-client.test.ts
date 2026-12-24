@@ -147,13 +147,13 @@ describe("isolated Git reader lifecycle", () => {
       expect(result.branches).toEqual(["main", "topic"]);
     const initialPids = runningPids();
     expect(initialPids).toHaveLength(2);
-    await vi.advanceTimersByTimeAsync(59_000);
+    await vi.advanceTimersByTimeAsync(44_000);
     expect(await branches(owner, `${repos[0]}/.`)).toEqual(results[0]);
     expect(runningPids()).toEqual(initialPids);
     await vi.advanceTimersByTimeAsync(1_000);
     await waitForExit([initialPids[1]!]);
     expect(runningPids()).toEqual([initialPids[0]]);
-    await vi.advanceTimersByTimeAsync(59_000);
+    await vi.advanceTimersByTimeAsync(44_000);
     await waitForExit();
 
     expect(await branches(owner, repos[0]!)).toEqual(results[0]);
@@ -214,6 +214,36 @@ describe("isolated filesystem mutator recovery", () => {
     await mkdir("first");
     await killChildren();
     await expect(mkdir("second")).resolves.toBeDefined();
+  });
+
+  it("retires an idle mutator reader after the idle timeout and restarts it lazily", async () => {
+    const directory = await mkdtemp(path.join(tmpdir(), "omnyo-mutator-idle-"));
+    directories.push(directory);
+    const owner = mutator(directory);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+
+    await owner.execute({
+      type: "host.mkdir",
+      path: path.join(directory, "first"),
+      recursive: true,
+    });
+    expect(runningPids()).toHaveLength(1);
+    const firstPid = runningPids()[0]!;
+
+    await vi.advanceTimersByTimeAsync(44_000);
+    expect(runningPids()).toEqual([firstPid]);
+    await vi.advanceTimersByTimeAsync(1_000);
+    vi.useRealTimers();
+    await waitForExit([firstPid]);
+    expect(runningPids()).toEqual([]);
+
+    await owner.execute({
+      type: "host.mkdir",
+      path: path.join(directory, "second"),
+      recursive: true,
+    });
+    expect(runningPids()).toHaveLength(1);
+    expect(runningPids()[0]).not.toBe(firstPid);
   });
 
   it("replaces a dead Git reader before its idle deadline", async () => {

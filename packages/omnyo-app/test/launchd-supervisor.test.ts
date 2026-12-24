@@ -1,5 +1,6 @@
 import {
   chmodSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
@@ -205,5 +206,116 @@ describe("runLaunchdSupervisor", () => {
       "98765",
     ]);
     expect(readFileSync(stoppedFile, "utf8")).toBe("stopped");
+  });
+
+  it("launches the selected coordinator revision directly and reloads on exit code 75", async () => {
+    const dataDir = createScratchDir("omnyo-launchd-coord-");
+    const binDir = createScratchDir("omnyo-launchd-node-");
+    const nodeStub = join(binDir, "node");
+    const logPath = join(dataDir, "launches.jsonl");
+    const flagPath = join(dataDir, "reloaded");
+
+    const v1Root = join(
+      dataDir,
+      "app-versions",
+      "1.0.10",
+      "node_modules",
+      "omnyo-app",
+    );
+
+    const v2Root = join(
+      dataDir,
+      "app-versions",
+      "1.0.11",
+      "node_modules",
+      "omnyo-app",
+    );
+
+    for (const [root, version] of [
+      [v1Root, "1.0.10"],
+      [v2Root, "1.0.11"],
+    ] as const) {
+      mkdirSync(join(root, "dist"), { recursive: true });
+      writeFileSync(
+        join(root, "package.json"),
+        JSON.stringify({ version }),
+        "utf8",
+      );
+      writeFileSync(
+        join(root, "dist", "omnyo-app.js"),
+        [
+          'const fs = require("node:fs");',
+          'const path = require("node:path");',
+          `fs.appendFileSync(${JSON.stringify(logPath)}, JSON.stringify({ version: ${JSON.stringify(version)}, execArgv: process.execArgv, mode: process.env.OMNYO_APP_UPDATE_MODE, proto: process.env.OMNYO_APP_UPDATE_SHIM_PROTOCOL, bootstrap: process.env.OMNYO_APP_UPDATE_BOOTSTRAP_ENTRY }) + "\\n");`,
+          ...(version === "1.0.10"
+            ? [
+                `if (!fs.existsSync(${JSON.stringify(flagPath)})) {`,
+                `  fs.writeFileSync(${JSON.stringify(flagPath)}, "1");`,
+                `  fs.writeFileSync(${JSON.stringify(join(dataDir, "omnyo-app-update.json"))}, JSON.stringify({ schemaVersion: 1, current: { kind: "npm", version: "1.0.11", packageRoot: ${JSON.stringify(v2Root)}, nodeAbi: "137" }, pending: null, lastResult: null }));`,
+                "  process.exit(75);",
+                "}",
+              ]
+            : []),
+          "process.exit(0);",
+        ].join("\n"),
+        "utf8",
+      );
+    }
+
+    mkdirSync(join(dataDir, "private-server-update"), { recursive: true });
+    writeFileSync(
+      join(dataDir, "omnyo-app-update.json"),
+      JSON.stringify({
+        schemaVersion: 1,
+        current: {
+          kind: "npm",
+          version: "1.0.10",
+          packageRoot: v1Root,
+          nodeAbi: "137",
+        },
+        pending: null,
+        lastResult: null,
+      }),
+      "utf8",
+    );
+
+    writeFileSync(
+      nodeStub,
+      `#!/bin/sh\nexec "${process.execPath}" "$@"\n`,
+      "utf8",
+    );
+    chmodSync(nodeStub, 0o755);
+
+    const bootstrapEntry = join(v1Root, "dist", "omnyo-app.js");
+
+    const result = await runLaunchdSupervisor({
+      argv: ["--", nodeStub, bootstrapEntry, "--data-dir", dataDir],
+      env: { ...process.env, NODE_OPTIONS: "" },
+      isUsable: () => true,
+      probeNodeAbi: () => "137",
+    });
+
+    expect(result).toEqual({ exitCode: 0, signal: null });
+
+    const launches = readFileSync(logPath, "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+
+    expect(launches).toHaveLength(2);
+    expect(launches[0]).toMatchObject({
+      version: "1.0.10",
+      mode: "private",
+      proto: "1",
+      bootstrap: bootstrapEntry,
+    });
+    expect(launches[0].execArgv).toContain("--max-old-space-size=96");
+    expect(launches[1]).toMatchObject({
+      version: "1.0.11",
+      mode: "private",
+      proto: "1",
+      bootstrap: bootstrapEntry,
+    });
+    expect(launches[1].execArgv).toContain("--max-old-space-size=96");
   });
 });

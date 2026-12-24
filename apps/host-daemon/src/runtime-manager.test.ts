@@ -1045,6 +1045,87 @@ describe("RuntimeManager", () => {
     expect(stagedCatalogs).not.toContain(firstCatalogHash);
   });
 
+  it("retains an open session's skill catalog across A -> B -> C until the session detaches", async () => {
+    const dataDir = await makeTempDir("omnyo-runtime-manager-skills-pinned-");
+
+    const source = await writeInjectedSkillSource({
+      dataDir,
+      name: "release-notes",
+      token: "first-token",
+    });
+
+    const provisionWorkspace = createProvisionWorkspaceMock("/tmp/env-pinned");
+    const runtime = createFakeRuntime();
+    runtime.reconfigureSkillRoots.mockResolvedValue({
+      appliedToEveryProvider: true,
+    });
+    let capturedOptions: AgentRuntimeOptions | null = null;
+
+    const createRuntime = vi.fn((opts: AgentRuntimeOptions) => {
+      capturedOptions = opts;
+
+      return runtime;
+    });
+
+    const manager = new RuntimeManager({
+      dataDir,
+      provisionWorkspace,
+      createRuntime,
+    });
+
+    const firstEntry = await manager.ensureEnvironment({
+      environmentId: "env-pinned",
+      injectedSkillSources: [source],
+      workspacePath: "/tmp/env-pinned",
+    });
+
+    const firstCatalogHash = firstEntry.skillCatalogHash!;
+    capturedOptions!.onThreadAttached?.({
+      providerId: "claude-code",
+      threadId: "thread-pinned",
+    });
+
+    await writeInjectedSkillSource({
+      dataDir,
+      name: "release-notes",
+      token: "second-token",
+    });
+    await manager.ensureEnvironment({
+      environmentId: "env-pinned",
+      injectedSkillSources: [source],
+      targetThreadId: "thread-pinned",
+      workspacePath: "/tmp/env-pinned",
+    });
+
+    await writeInjectedSkillSource({
+      dataDir,
+      name: "release-notes",
+      token: "third-token",
+    });
+
+    const thirdEntry = await manager.ensureEnvironment({
+      environmentId: "env-pinned",
+      injectedSkillSources: [source],
+      targetThreadId: "thread-pinned",
+      workspacePath: "/tmp/env-pinned",
+    });
+
+    const stagingRoot = path.join(dataDir, "runtime", "global-skills");
+    expect(await fs.readdir(stagingRoot)).toContain(firstCatalogHash);
+
+    capturedOptions!.onThreadDetached?.({
+      providerId: "claude-code",
+      threadId: "thread-pinned",
+    });
+
+    await vi.waitFor(async () => {
+      expect(await fs.readdir(stagingRoot)).not.toContain(firstCatalogHash);
+    });
+    expect(await fs.readdir(stagingRoot)).toContain(
+      thirdEntry.skillCatalogHash,
+    );
+  });
+
   it("passes current roots through a busy runtime and replaces it once idle", async () => {
     const dataDir = await makeTempDir("omnyo-runtime-manager-skills-defer-");
 
