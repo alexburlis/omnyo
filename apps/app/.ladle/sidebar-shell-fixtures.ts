@@ -932,7 +932,7 @@ export const SHELL_STORY_NAV_PANELS: readonly ShellStoryNavPanel[] = [
     icon: "Calendar",
   },
   {
-    pluginId: "storage-retention",
+    pluginId: "omnyo--storage-retention",
     id: "storage",
     title: "Storage",
     icon: NAVIGATION_ICONS.storage,
