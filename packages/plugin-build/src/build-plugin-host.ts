@@ -20,15 +20,13 @@ import {
   zodLocaleStubPlugin,
 } from "./zod-locale-stub.mjs";
 import { zodResolutionPlugin } from "./zod-resolution.js";
+import { PLUGIN_SDK_PACKAGE_NAME } from "@omnyo/domain";
 import {
   isRecord,
   resolveManifestEntryFile,
   validatePluginBuildManifest,
 } from "./plugin-manifest.js";
-import {
-  describeUnresolvedSdkImport,
-  PLUGIN_SDK_PACKAGE_NAME,
-} from "./plugin-sdk-install.js";
+import { describeUnresolvedSdkImport } from "./plugin-sdk-install.js";
 import {
   NODE_ESM_REQUIRE_BANNER,
   type PluginBuildToolchain,

@@ -222,7 +222,7 @@ A 44 px height or size added for touch or for a narrow window, on a control or o
 | [apps/app/src/components/git-diff/DiffReview.tsx](../../../apps/app/src/components/git-diff/DiffReview.tsx) | 69, 844 |
 | [apps/app/src/components/promptbox/banner/MobileArchiveReadinessRow.tsx](../../../apps/app/src/components/promptbox/banner/MobileArchiveReadinessRow.tsx) | 164, 175 |
 | [apps/app/src/components/promptbox/banner/ThreadGoalCard.tsx](../../../apps/app/src/components/promptbox/banner/ThreadGoalCard.tsx) | 220, 266 |
-| [apps/app/src/components/promptbox/PromptBoxInternal.tsx](../../../apps/app/src/components/promptbox/PromptBoxInternal.tsx) | 4759 |
+| [apps/app/src/components/promptbox/PromptBoxInternal.tsx](../../../apps/app/src/components/promptbox/PromptBoxInternal.tsx) | 4799 |
 | [apps/app/src/components/secondary-panel/NewTabContentSearch.tsx](../../../apps/app/src/components/secondary-panel/NewTabContentSearch.tsx) | 153, 433, 469 |
 | [apps/app/src/components/sidebar/SidebarBottomBar.tsx](../../../apps/app/src/components/sidebar/SidebarBottomBar.tsx) | 50, 51, 62 |
 | [apps/app/src/components/thread/timeline/TimelineSelectionMenu.tsx](../../../apps/app/src/components/thread/timeline/TimelineSelectionMenu.tsx) | 24 |

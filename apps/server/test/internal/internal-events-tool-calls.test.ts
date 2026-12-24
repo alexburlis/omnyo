@@ -1,3 +1,16 @@
+import {
+  enableExplicitYield,
+  hasConfirmedYield,
+  type YieldEvidence,
+} from "../../src/services/inbox/yield-boundary.js";
+import {
+  ownerSend,
+  pendingSubmitCount,
+  seedChat,
+  seedInboxWorld,
+  startSubmittedTurn,
+} from "../inbox/inbox-driver.js";
+import { setServerMoveSnapshotFence } from "../../src/services/server-move/freeze-state.js";
 import { Buffer } from "node:buffer";
 import { once } from "node:events";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -7,6 +20,7 @@ import {
   closeSession,
   events,
   getEnvironment,
+  getLatestThreadSequence,
   getThread,
   listEnvironments,
   listQueuedThreadMessages,
@@ -1620,4 +1634,220 @@ describe("internal event and tool-call routes", () => {
       ).toHaveLength(0);
     });
   });
+});
+
+describe("yieldUntil authenticated root boundary", () => {
+  async function begin(harness: TestAppHarness) {
+    const world = seedInboxWorld(harness, "host-yield");
+    const root = seedChat(world);
+    await ownerSend(world, root.id, "Wait for my jobs");
+    const { turnId, threadId } = await startSubmittedTurn(world, root.id);
+    const providerThreadId = world.providerThreadIds.get(threadId)!;
+
+    const origin = {
+      version: 1,
+      providerId: "codex",
+      providerThreadId,
+      providerTurnId: "native-turn",
+      providerCallId: "native-call",
+    } as const;
+
+    const request = {
+      sessionId: world.sessionId,
+      daemonInstanceId: "instance-1",
+      eventsThrough: 1,
+      threadId,
+      turnId,
+      providerThreadId,
+      yieldOrigin: origin,
+      callId: "yield-call",
+      tool: "yieldUntil",
+      arguments: { requestKey: "step" },
+    };
+
+    const call = (overrides: Record<string, unknown> = {}) =>
+      harness.app.request("/internal/session/tool-call", {
+        method: "POST",
+        headers: internalAuthHeaders(harness),
+        body: JSON.stringify({ ...request, ...overrides }),
+      });
+
+    const base = { threadId, scope: turnScope(turnId), providerThreadId };
+
+    const item = {
+      type: "toolCall",
+      id: request.callId,
+      tool: request.tool,
+      server: "omnyo",
+      yieldOrigin: origin,
+      arguments: request.arguments,
+    } as const;
+
+    let index = 1;
+
+    async function append(...entries: HostDaemonEventEnvelope["event"][]) {
+      const response = await harness.app.request("/internal/session/events", {
+        method: "POST",
+        headers: internalAuthHeaders(harness),
+        body: JSON.stringify({
+          sessionId: world.sessionId,
+          firstEventIndex: index,
+          eventGroups: groupHostDaemonEvents(
+            entries.map((event) => ({ threadId, event })),
+          ),
+        }),
+      });
+
+      expect(response.status).toBe(200);
+      index += entries.length;
+    }
+
+    await append({
+      ...base,
+      type: "item/started",
+      item: { ...item, status: "pending" },
+    });
+
+    return { world, root, base, call, item, request, append };
+  }
+
+  it("fails closed before registration for an unproven or mismatched caller", async () => {
+    await withTestHarness(async (harness) => {
+      const { call, world, request } = await begin(harness);
+      const register = vi.fn(() => ({ success: true, contentItems: [] }));
+      expect(await (await call()).json()).toMatchObject({ success: false });
+      enableExplicitYield(harness.db, register);
+
+      for (const patch of [
+        { eventsThrough: undefined },
+        { eventsThrough: 0 },
+        { daemonInstanceId: undefined },
+        { daemonInstanceId: "old" },
+        { yieldOrigin: undefined },
+        { turnId: "wrong" },
+        { callId: "stale" },
+        { providerThreadId: "child" },
+        {
+          yieldOrigin: { ...request.yieldOrigin, providerThreadId: "foreign" },
+        },
+        {
+          yieldOrigin: { ...request.yieldOrigin, providerCallId: "different" },
+        },
+        { yieldOrigin: { ...request.yieldOrigin, providerTurnId: "other" } },
+        { arguments: { requestKey: "replaced" } },
+      ])
+        expect(await (await call(patch)).json()).toMatchObject({
+          success: false,
+        });
+      setServerMoveSnapshotFence(harness.db, true);
+
+      try {
+        const frozen = await call();
+
+        if (frozen.ok)
+          expect(await frozen.json()).toMatchObject({ success: false });
+        else expect(frozen.status).toBe(503);
+      } finally {
+        setServerMoveSnapshotFence(harness.db, false);
+      }
+
+      expect(await (await call({ eventsThrough: 99 })).json()).toMatchObject({
+        success: false,
+      });
+      closeSession(harness.db, harness.hub, world.sessionId, "disconnected");
+      expect((await call()).status).toBe(401);
+      expect(register).not.toHaveBeenCalled();
+    });
+  }, 30_000);
+
+  it.each([
+    "completed",
+    "work",
+    "failed",
+    "disconnect",
+    "interrupted",
+    "app-update",
+    "wrong checkpoint",
+    "missing exchange",
+  ])(
+    "requires the exact successful exchange followed only by closure (%s)",
+    async (scenario) => {
+      await withTestHarness(async (harness) => {
+        const { call, base, item, request, world, append } =
+          await begin(harness);
+
+        const proposals: YieldEvidence[] = [];
+        enableExplicitYield(harness.db, (_tx, evidence) => {
+          proposals.push(evidence);
+
+          return {
+            success: true,
+            contentItems: [{ type: "inputText", text: "yielding" }],
+          };
+        });
+        expect(await (await call()).json()).toMatchObject({ success: true });
+        expect(proposals).toHaveLength(1);
+        const confirmed = () => hasConfirmedYield(harness.db, proposals[0]!);
+        expect(confirmed()).toBe(false);
+
+        if (scenario !== "missing exchange")
+          await append({
+            ...base,
+            type: "item/completed",
+            item: {
+              ...item,
+              status: scenario === "failed" ? "failed" : "completed",
+              result: "yielding",
+            },
+          });
+
+        if (scenario === "work")
+          await append({
+            ...base,
+            type: "item/started",
+            item: {
+              type: "toolCall",
+              tool: "other",
+              id: "after",
+              status: "pending",
+            },
+          });
+
+        if (scenario === "app-update")
+          seedEvent(harness.deps, {
+            threadId: base.threadId,
+            scope: threadScope(),
+            type: "system/thread/interrupted",
+            sequence:
+              getLatestThreadSequence(harness.db, { threadId: base.threadId }) +
+              1,
+            data: { reason: "app-update" },
+          });
+
+        if (scenario === "disconnect")
+          closeSession(
+            harness.db,
+            harness.hub,
+            world.sessionId,
+            "disconnected",
+          );
+        else
+          await append({
+            ...base,
+            type: "turn/completed",
+            yieldOrigin: request.yieldOrigin,
+            providerCheckpointId:
+              scenario === "wrong checkpoint"
+                ? "foreign"
+                : request.yieldOrigin.providerTurnId,
+            status:
+              scenario === "interrupted" || scenario === "app-update"
+                ? "interrupted"
+                : "completed",
+          });
+        expect(confirmed()).toBe(scenario === "completed");
+        expect(pendingSubmitCount(world, base.threadId)).toBe(0);
+      });
+    },
+  );
 });

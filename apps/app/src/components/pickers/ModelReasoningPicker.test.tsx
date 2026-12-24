@@ -1755,7 +1755,9 @@ describe("ModelReasoningPicker", () => {
     });
 
     openPicker();
-    fireEvent.contextMenu(screen.getByRole("button", { name: "Codex Mini" }));
+    expect(
+      fireEvent.contextMenu(screen.getByRole("button", { name: "Codex Mini" })),
+    ).toBe(true);
     expect(screen.queryByRole("menu")).toBeNull();
 
     fireEvent.contextMenu(
@@ -2427,6 +2429,33 @@ describe("ModelReasoningPicker", () => {
     });
 
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("leaves unclaimed grid and notice clicks for the document menu", () => {
+    renderPicker({
+      modelNotice: {
+        providerId: "codex",
+        message: "OpenAI used up",
+        detail: "Showing another account",
+        until: Date.now() + 2 * 60 * 60 * 1000,
+      },
+    });
+    openPicker();
+    const listener = vi.fn();
+    document.addEventListener("contextmenu", listener);
+
+    try {
+      expect(
+        fireEvent.contextMenu(screen.getByRole("grid", { name: "Models" })),
+      ).toBe(true);
+      expect(
+        fireEvent.contextMenu(screen.getByText("Showing another account")),
+      ).toBe(true);
+      expect(listener).toHaveBeenCalledTimes(2);
+      expect(screen.queryByRole("menu")).toBeNull();
+    } finally {
+      document.removeEventListener("contextmenu", listener);
+    }
   });
 
   it("explains a provider's account notice once in Favorites and under its All models header", () => {

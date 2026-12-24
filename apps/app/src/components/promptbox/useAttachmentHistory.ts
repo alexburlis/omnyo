@@ -43,7 +43,7 @@ import {
 } from "./editor/prompt-editor-serialization";
 import { promptAttachmentKey } from "./attachment-anchor-focus";
 import {
-  registerPendingImageAnchorFile,
+  registerPendingImageAnchor,
   uploadedAttachmentSource,
   type PendingAttachmentUpload,
 } from "./usePendingAttachmentUploads";
@@ -524,6 +524,7 @@ export function useAttachmentHistory({
         const uploadIndexes: number[] = [];
         files.forEach((file, index) => {
           const path = nativeFilePathsRef.current.get(file);
+          const anchor = anchors[index];
 
           if (
             path &&
@@ -531,8 +532,6 @@ export function useAttachmentHistory({
             targetHostId === nativeHostId &&
             onUpdateAttachmentsRef.current
           ) {
-            const alias = anchors[index]?.label;
-
             const attachment: PromptDraftAttachment = {
               type: file.type.startsWith("image/") ? "localImage" : "localFile",
               path,
@@ -540,19 +539,19 @@ export function useAttachmentHistory({
               name: named[index]!.name,
               sizeBytes: file.size,
               mimeType: file.type || undefined,
-              ...(alias === undefined ? {} : { alias }),
+              ...(anchor ? { alias: anchor.label } : {}),
             };
+
+            if (anchor) registerPendingImageAnchor(attachment, anchor.path);
 
             if (attachment.type === "localImage")
               registerLocalAttachmentPreview(path, file);
             local.push(attachment);
             localIndexes.push(index);
           } else {
-            const anchor = anchors[index];
             noteAttachmentNativePath(named[index]!, Boolean(path));
 
-            if (anchor)
-              registerPendingImageAnchorFile(named[index]!, anchor.path);
+            if (anchor) registerPendingImageAnchor(named[index]!, anchor.path);
             uploads.push(named[index]!);
             uploadIndexes.push(index);
           }
@@ -599,11 +598,13 @@ export function useAttachmentHistory({
             (item) => item.attachment === attachment,
           )?.index;
 
-          const alias = index === undefined ? undefined : anchors[index]?.label;
+          const anchor = index === undefined ? undefined : anchors[index];
 
-          return alias === undefined || attachment.type !== "localImage"
-            ? attachment
-            : { ...attachment, alias };
+          if (!anchor || attachment.type !== "localImage") return attachment;
+          const item = { ...attachment, alias: anchor.label };
+          registerPendingImageAnchor(item, anchor.path);
+
+          return item;
         });
 
         if (aliased.some((attachment, index) => attachment !== uploaded[index]))

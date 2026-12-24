@@ -24,7 +24,10 @@ import {
   type TypeaheadMentionConfig,
 } from "./useComposerTypeaheadMenu";
 import { registerPaneComposerFocus } from "@/lib/pane-composer-focus";
-import type { PendingAttachmentUpload } from "./usePendingAttachmentUploads";
+import {
+  pendingImageAnchorPathFor,
+  type PendingAttachmentUpload,
+} from "./usePendingAttachmentUploads";
 import {
   clearFileDropHighlight,
   isFileDrag,
@@ -117,8 +120,6 @@ import {
 import { isPromptDraftInputEmpty } from "@/hooks/usePromptDraftStorage";
 import { useComposerInputLock } from "@/lib/plugin-sdk-hooks";
 import { flushSync } from "react-dom";
-import { COARSE_POINTER_PROMPT_ICON_ACTION_BUTTON_CLASS } from "@omnyo/shared-ui/coarse-pointer-sizing";
-import { CHROME_SUBTLE_ICON_BUTTON_FOREGROUND_CLASS } from "@omnyo/shared-ui/chrome-style-tokens";
 import { usePointerCoarse } from "@omnyo/shared-ui/hooks/use-pointer-coarse";
 import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import { blurActiveKeyboardInputWithin } from "@omnyo/shared-ui/overlay-trigger";
@@ -141,7 +142,6 @@ import {
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import { ComposerSuggestion } from "./ComposerSuggestion";
 import { ComposerSuggestionCard } from "./ComposerSuggestionCard";
-import { PROMPT_STACK_EDGE_CARET_BUTTON_WIDTH_CLASS } from "./banner/PromptStackCard";
 import {
   AttachmentPreview,
   isImageAttachment,
@@ -678,7 +678,6 @@ interface PromptBoxInternalProps {
   suppressSuggestion?: boolean;
   onFocusCommand?: () => void;
   editorLayout?: ComposerEditorLayout;
-  onCollapse?: () => void;
   compact?: PromptBoxCompactConfig;
   surface?: PromptBoxSurface;
   heightAnimationKey?: string | number;
@@ -1380,7 +1379,6 @@ export function PromptBoxInternal({
   suppressSuggestion = false,
   onFocusCommand,
   editorLayout = "thread",
-  onCollapse,
   compact,
   surface = "raised",
   heightAnimationKey,
@@ -1735,6 +1733,7 @@ export function PromptBoxInternal({
     composerMenuRef,
     setComposerMenu,
     activeTrigger,
+    projectPicker,
     setSelectedSuggestionKey,
     triggers,
     dismissComposerMenu,
@@ -2769,14 +2768,26 @@ export function PromptBoxInternal({
     ? removeAttachment
     : attachmentConfig.onRemoveReference;
 
-  const { orderedAttachments, inlineImages, hasUnclearImages } = useMemo(() => {
-    if (attachments.length === 0 || mentionRanges.length === 0)
+  const {
+    orderedAttachments,
+    inlineImages,
+    inlineUploads,
+    trayUploads,
+    hasUnclearImages,
+  } = useMemo(() => {
+    if (
+      (!attachments.length && !pendingUploads?.length) ||
+      !mentionRanges.length
+    )
       return {
         orderedAttachments: attachments,
         inlineImages: undefined,
+        inlineUploads: undefined,
+        trayUploads: pendingUploads,
         hasUnclearImages: false,
       };
 
+    const pendingPaths = new Set<string>();
     let hasUnclearImages = false;
     const firstAnchor = new Map<PromptDraftAttachment, number>();
 
@@ -2786,6 +2797,12 @@ export function PromptBoxInternal({
         !isPromptImageAnchorMention(mention, value)
       )
         continue;
+
+      if (isPendingImageAnchorPath(mention.resource.path)) {
+        pendingPaths.add(mention.resource.path);
+        continue;
+      }
+
       const binding = resolvePromptImageAnchor(attachments, mention.resource);
 
       if (binding.status === "ambiguous") hasUnclearImages = true;
@@ -2812,8 +2829,41 @@ export function PromptBoxInternal({
       ),
     );
 
-    return { orderedAttachments, inlineImages, hasUnclearImages };
-  }, [attachments, imagePreviews, mentionRanges, value]);
+    if (pendingPaths.size === 0)
+      return {
+        orderedAttachments,
+        inlineImages,
+        inlineUploads: undefined,
+        trayUploads: pendingUploads,
+        hasUnclearImages,
+      };
+
+    for (const item of attachments) {
+      const path = pendingImageAnchorPathFor(item);
+
+      if (item.type === "localImage" && path && pendingPaths.has(path))
+        inlineImages.add(item);
+    }
+
+    const inlineUploads = new Map<string, PendingAttachmentUpload>();
+    const trayUploads: PendingAttachmentUpload[] = [];
+
+    for (const upload of pendingUploads ?? []) {
+      const path = pendingImageAnchorPathFor(upload.file);
+
+      if (path && pendingPaths.has(path) && upload.status !== "failed")
+        inlineUploads.set(path, upload);
+      else trayUploads.push(upload);
+    }
+
+    return {
+      orderedAttachments,
+      inlineImages,
+      inlineUploads,
+      trayUploads,
+      hasUnclearImages,
+    };
+  }, [attachments, imagePreviews, mentionRanges, pendingUploads, value]);
 
   const imageAnchorContext = useMemo<PromptImageAnchorState>(
     () => ({
@@ -2828,7 +2878,8 @@ export function PromptBoxInternal({
       activeKey: activeImageKey,
       setActiveKey: setActiveImageKey,
       resolve: (anchor) => {
-        if (isPendingImageAnchorPath(anchor.path)) return { status: "pending" };
+        if (isPendingImageAnchorPath(anchor.path))
+          return { status: "pending", upload: inlineUploads?.get(anchor.path) };
         const binding = resolvePromptImageAnchor(attachments, anchor);
 
         if (binding.status !== "bound") return binding;
@@ -2855,6 +2906,7 @@ export function PromptBoxInternal({
       attachmentProjectId,
       attachments,
       imagePreviews,
+      inlineUploads,
       onRemoveAttachment,
       orderedAttachments,
     ],
@@ -3070,6 +3122,22 @@ export function PromptBoxInternal({
 
       if (!currentEditor || activeTrigger?.kind !== "mention") return;
 
+      if (projectPicker && item.kind === "project") {
+        if (projectPicker.disabled || projectPicker.isLoading) return;
+
+        currentEditor
+          .chain()
+          .focus()
+          .deleteRange({
+            from: activeTrigger.from,
+            to: activeTrigger.to,
+          })
+          .run();
+        void projectPicker.onChange(item.projectId);
+
+        return;
+      }
+
       const replacement = item.replacement.trim();
       insertPromptMentionPill({
         editor: currentEditor,
@@ -3091,7 +3159,12 @@ export function PromptBoxInternal({
         clearQuery: () => onMentionQueryChange(null, null),
       });
     },
-    [activeTrigger, insertPromptMentionPill, onMentionQueryChange],
+    [
+      activeTrigger,
+      insertPromptMentionPill,
+      onMentionQueryChange,
+      projectPicker,
+    ],
   );
 
   const applyCommandSuggestion = useCallback(
@@ -3877,13 +3950,6 @@ export function PromptBoxInternal({
     [history, revealEditorSelectionAfterSync],
   );
 
-  const collapsePromptBox = useCallback(() => {
-    if (!onCollapse) return;
-    capturePromptBoxHeight();
-    blurPromptEditor(editorRef.current);
-    onCollapse();
-  }, [capturePromptBoxHeight, onCollapse]);
-
   const handleAttachmentInputChange = useCallback(
     (event: ChangeEvent<HTMLInputElement>) => {
       const fileList = event.target.files;
@@ -4444,6 +4510,8 @@ export function PromptBoxInternal({
     <ComposerEditorSlot
       editor={editor}
       scrollContainerRef={editorScrollContainerRef}
+      hasDraft={value.length > 0}
+      onResizeEditor={scheduleRevealEditorSelection}
       inputLocked={composerInputLocked}
       isCompactLayout={showCompactLayout}
       minHeight={minHeight}
@@ -4592,43 +4660,12 @@ export function PromptBoxInternal({
               )}
             >
               {!showCompactLayout && !replyField ? (
-                <>
-                  <div data-promptbox-expanded-only="">
-                    <AppCommandShortcutHint
-                      shortcut={focusComposerShortcut}
-                      className={cn(
-                        "absolute top-2 z-20 group-focus-within/promptbox:hidden",
-                        onCollapse ? "right-10" : "right-2",
-                      )}
-                    />
-                  </div>
-                  {onCollapse ? (
-                    <div
-                      data-promptbox-expanded-only=""
-                      data-promptbox-standard-actions=""
-                      inert={showVoiceActionGroup ? true : undefined}
-                      className="absolute right-[13px] top-2 z-20 flex items-center"
-                    >
-                      <Button
-                        type="button"
-                        size="icon"
-                        variant="ghost"
-                        onMouseDown={(event) => {
-                          event.preventDefault();
-                        }}
-                        onClick={collapsePromptBox}
-                        aria-label="Collapse prompt box"
-                        className={cn(
-                          CHROME_SUBTLE_ICON_BUTTON_FOREGROUND_CLASS,
-                          COARSE_POINTER_PROMPT_ICON_ACTION_BUTTON_CLASS,
-                          PROMPT_STACK_EDGE_CARET_BUTTON_WIDTH_CLASS,
-                        )}
-                      >
-                        <Icon name="ChevronDown" className="size-3.5" />
-                      </Button>
-                    </div>
-                  ) : null}
-                </>
+                <div data-promptbox-expanded-only="">
+                  <AppCommandShortcutHint
+                    shortcut={focusComposerShortcut}
+                    className="absolute right-2 top-2 z-20 group-focus-within/promptbox:hidden"
+                  />
+                </div>
               ) : null}
               {leading === undefined ? (
                 editorSlot
@@ -4687,7 +4724,10 @@ export function PromptBoxInternal({
                     optionIdPrefix={typeaheadOptionIdPrefix}
                     commandQuery={activeCommandQuery}
                     commandErrorMessage={commandErrorMessage}
-                    mentionErrorMessage={mentionErrorMessage}
+                    pickingProject={projectPicker !== undefined}
+                    mentionErrorMessage={
+                      projectPicker ? null : mentionErrorMessage
+                    }
                     selectedIndex={isFindSkillsSelected ? -1 : selectedIndex}
                     hasExplicitSelection={hasExplicitSelection}
                     findSkills={
@@ -4719,7 +4759,7 @@ export function PromptBoxInternal({
                   inlineImages={inlineImages}
                   attachments={orderedAttachments}
                   imagePreviews={imagePreviews}
-                  pendingUploads={pendingUploads}
+                  pendingUploads={trayUploads}
                   attachmentProjectId={attachmentProjectId}
                   expandedImageIndex={expandedImageIndex}
                   onExpandedImageIndexChange={setExpandedImageIndex}

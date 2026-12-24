@@ -890,6 +890,38 @@ html[data-native-platform="ios"]
     0 0 0 0.5px rgb(0 0 0 / 6%);
   --material-onyx-canvas: #0e0e10;
   --material-onyx-ink: #eaeaed;
+  --material-composer-reflection: color-mix(
+    in oklab,
+    var(--timeline-accent) 10%,
+    transparent
+  );
+  --material-composer-glass: color-mix(
+    in oklab,
+    var(--popover) 72%,
+    transparent
+  );
+  --material-composer-face:
+    radial-gradient(
+      ellipse 66% 6rem at 0% 0%,
+      var(--material-composer-reflection),
+      transparent
+    ),
+    radial-gradient(
+      ellipse 44% 5rem at 100% 100%,
+      var(--material-composer-reflection),
+      transparent
+    ),
+    linear-gradient(155deg, #ffffff14, transparent 40%, #ffffff05);
+  --material-composer-shadow:
+    inset 0 0 0 var(--hairline) var(--material-line),
+    inset 1px 1px 0 light-dark(#ffffffed, #ffffff38),
+    inset -1px -1px 0 light-dark(#ffffff99, #ffffff12),
+    inset 0 -2px 6px #00000008, var(--shadow-lift), var(--shadow-md);
+  --material-composer-button: linear-gradient(
+    155deg,
+    #ffffff42,
+    transparent 62%
+  );
   --material-header-filter: blur(16px);
   --material-header-mask: linear-gradient(to bottom, black 50%, transparent);
   --material-header-tint: color-mix(
@@ -1618,6 +1650,10 @@ html[data-native-platform="ios"]
   --material-line: var(--border);
   --material-panel: #161618;
   --material-composer: var(--material-panel);
+  --material-composer-glass: var(--material-composer);
+  --material-composer-face: none;
+  --material-composer-shadow: var(--material-shadow-raised);
+  --material-composer-button: none;
   --material-code: var(--muted);
   --material-chrome: var(--sidebar);
   --material-chrome-solid: var(--sidebar);
@@ -1632,6 +1668,7 @@ html[data-native-platform="ios"]
 /* Filled surfaces inherit the stronger text tiers. :where keeps theme and
  * component colour overrides authoritative, including emphasized selections. */
 :where(
+  .omnyo-glass-popover,
   [class~="bg-(--material-raised)"],
   [class~="bg-(--rail-track)"],
   [class~="bg-(--state-hover)"],
@@ -1789,6 +1826,7 @@ html[data-native-platform="ios"]
   [class~="bg-warning/30"],
   [class~="bg-warning/35"],
   [class~="bg-warning/5"],
+  [class~="[&\_code]:bg-muted"] code,
   [class~="[&\_tbody>tr:hover]:bg-state-hover"] tbody > tr:hover,
   [class~="[&\_tbody>tr:nth-child(even)]:bg-surface-recessed/50"]
     tbody
@@ -1798,6 +1836,7 @@ html[data-native-platform="ios"]
   [class~="group/attachment-remove-image"]:hover
     [class~="group-hover/attachment-remove-image:bg-black/70"],
   :is(.dark, .dark *)[class~="dark:bg-black/45"],
+  :is(.dark, .dark *)[class~="dark:bg-secondary"],
   [class~="group/attachment-remove-file"]:hover
     [class~="group-hover/attachment-remove-file:bg-state-hover"],
   [class~="group/marker"]:focus-visible
@@ -2090,6 +2129,7 @@ html[data-window-focused="false"] {
   }
 
   [data-radix-popper-content-wrapper] > *,
+  .omnyo-glass-popover,
   [data-slot="progress"],
   :is([role="switch"], [role="slider"]):not(:focus-visible) {
     outline: 1px solid CanvasText;

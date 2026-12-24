@@ -1,5 +1,8 @@
 import { createSnapshotInvalidator } from "./snapshot-invalidation";
-import { markInboxSnapshotDirty } from "./inbox-snapshot-cache-owner";
+import {
+  inboxChatWaitsKey,
+  markInboxSnapshotDirty,
+} from "./inbox-snapshot-cache-owner";
 import type { QueryClient, QueryKey } from "@tanstack/react-query";
 import type {
   EnvironmentChangeKind,
@@ -496,6 +499,11 @@ export const REALTIME_THREAD_CHANGE_REGISTRY = {
     flush: "immediate",
     dirty: [
       dirtyInboxSnapshot,
+      ({ queryClient, threadId }) =>
+        invalidateQueryKeysWithoutCancelingActiveFetches({
+          queryClient,
+          queryKeys: [inboxChatWaitsKey(threadId)],
+        }),
       refreshThreadListEntryOrActiveLists,
       dirtyThreadDetailQueries,
       dirtyThreadSearchQueries,

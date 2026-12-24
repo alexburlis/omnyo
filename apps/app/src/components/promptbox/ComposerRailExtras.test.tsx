@@ -172,9 +172,15 @@ it("moves secondary phone controls into the overflow sheet", async () => {
     </CompactViewportOverrideProvider>,
   );
   expect(screen.queryByRole("button", { name: "Suggest a reply" })).toBeNull();
-  fireEvent.click(
-    screen.getByRole("button", { name: "More composer controls" }),
-  );
+
+  const controls = screen.getByRole("button", {
+    name: "More composer controls",
+  });
+
+  expect(
+    controls.querySelector('[data-icon="SlidersHorizontal"]'),
+  ).toBeTruthy();
+  fireEvent.click(controls);
   expect(
     await screen.findByRole("button", { name: "Suggest a reply" }),
   ).toBeTruthy();

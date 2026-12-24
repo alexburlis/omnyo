@@ -191,8 +191,8 @@ Surface (`MENU_CONTENT_BASE_CLASS`):
 | Width | At least 112 px (`min-w-28`), or the `size` minimum; grows to the longest row | Full width |
 | Padding | 5 px (`p-[5px]`) | 8 px (`p-2`), 2 px between rows |
 | Radius | 12 px (`rounded-xl`) | 16 px top corners (`rounded-t-2xl`) |
-| Fill | `bg-(--material-raised)` (`--popover` at 92 % in light, 94 % in dark) behind `--material-raised-filter` (`blur(30px) saturate(180%)`) | `bg-background`, 1 px `border` |
-| Edge and shadow | `shadow-(--material-shadow-raised)`: a 0.5 px inner `--material-line`, a 0.5 px top `--material-highlight` and a `0 10px 28px -8px` drop shadow | none; `bg-black/40` backdrop |
+| Fill | [Floating glass](../foundations/elevation.md#floating-glass) (`omnyo-glass-popover`) | `bg-background`, 1 px `border` |
+| Edge and shadow | `--material-shadow-raised`: a 0.5 px inner `--material-line`, a 0.5 px top `--material-highlight` and a `0 10px 28px -8px` drop shadow | none; `bg-black/40` backdrop |
 | Text | `text-popover-foreground` | same |
 | Layer | `z-50` | `z-50` |
 
@@ -285,7 +285,7 @@ On a phone the rows are plain buttons: Tab and Shift+Tab move between them insid
 
 ## Tokens it uses
 
-Colour: `--material-raised` (from `--popover`), `popover-foreground`, `--system-accent`, `--system-accent-foreground`, `destructive`, `destructive-foreground`, `destructive-text`, `muted-foreground`, `subtle-foreground`, `border-hairline`, `state-hover`, `state-active`, `background`, `border`. Material: `--material-raised-filter`, `--material-shadow-raised`. Size: `--hairline`, `rounded-xl` (12 px), `rounded-lg` (8 px). Type: `text-sm`, `text-caption`. Motion: `FLOATING_MENU_MOTION`, `FLOATING_FADE_MOTION`, `LIST_HOVER_TRANSITION`, `DISCLOSURE_CHEVRON_TRANSITION`, `--motion-duration-fast`, `--motion-duration-sheet`. Focus on phone rows: `INSET_FOCUS_RING_CLASS`. See [Color](../foundations/color.md), [Elevation](../foundations/elevation.md), [Size and shape](../foundations/size-and-shape.md), [Type](../foundations/type.md), [States](../foundations/states.md), [Motion](../foundations/motion.md), [Layers](../foundations/layers.md), [Focus](../foundations/focus.md) and [Touch](../foundations/touch.md).
+Colour: `--popover`, `popover-foreground`, `--system-accent`, `--system-accent-foreground`, `destructive`, `destructive-foreground`, `destructive-text`, `muted-foreground`, `subtle-foreground`, `border-hairline`, `state-hover`, `state-active`, `background`, `border`. Material: `omnyo-glass-popover`, `--material-shadow-raised`. Size: `--hairline`, `rounded-xl` (12 px), `rounded-lg` (8 px). Type: `text-sm`, `text-caption`. Motion: `FLOATING_MENU_MOTION`, `FLOATING_FADE_MOTION`, `LIST_HOVER_TRANSITION`, `DISCLOSURE_CHEVRON_TRANSITION`, `--motion-duration-fast`, `--motion-duration-sheet`. Focus on phone rows: `INSET_FOCUS_RING_CLASS`. See [Color](../foundations/color.md), [Elevation](../foundations/elevation.md), [Size and shape](../foundations/size-and-shape.md), [Type](../foundations/type.md), [States](../foundations/states.md), [Motion](../foundations/motion.md), [Layers](../foundations/layers.md), [Focus](../foundations/focus.md) and [Touch](../foundations/touch.md).
 
 ## Hand-written versions to replace
 

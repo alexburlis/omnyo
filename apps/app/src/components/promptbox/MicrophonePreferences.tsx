@@ -1,6 +1,10 @@
 import { useEffect, useState } from "react";
 
 import { cn } from "@omnyo/shared-ui/lib/utils";
+import {
+  ContextMenuRadioGroup,
+  ContextMenuRadioItem,
+} from "@omnyo/shared-ui/context-menu";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { LIST_HOVER_TRANSITION } from "@omnyo/shared-ui/motion";
 import { WaveformVisualizer } from "./WaveformVisualizer";
@@ -13,9 +17,11 @@ import {
 
 export function MicrophonePreferences({
   open,
+  contextMenu,
   onCaptureReady,
 }: {
   open: boolean;
+  contextMenu?: boolean;
   onCaptureReady?: () => void;
 }) {
   const [preferred, setPreferred] = useAudioInputDevicePreference();
@@ -74,6 +80,19 @@ export function MicrophonePreferences({
     devices.length > 0 &&
     !devices.some((device) => device.deviceId === preferred);
 
+  const options = [
+    { deviceId: null, label: "System default" },
+    ...(preferredMissing
+      ? [
+          {
+            deviceId: preferred,
+            label: "Preferred microphone (unavailable)",
+          },
+        ]
+      : []),
+    ...devices,
+  ];
+
   return (
     <div className="space-y-4">
       {open ? (
@@ -112,48 +131,58 @@ export function MicrophonePreferences({
         <p className="px-1 text-xs font-medium text-muted-foreground">
           Input device
         </p>
-        <div
-          role="group"
-          aria-label="Microphone"
-          className="max-h-64 space-y-1 overflow-y-auto rounded-lg border p-1"
-        >
-          {[
-            { deviceId: null, label: "System default" },
-            ...(preferredMissing
-              ? [
-                  {
-                    deviceId: preferred,
-                    label: "Preferred microphone (unavailable)",
-                  },
-                ]
-              : []),
-            ...devices,
-          ].map((device) => (
-            <button
-              key={device.deviceId ?? "system"}
-              type="button"
-              aria-pressed={preferred === device.deviceId}
-              disabled={preferredMissing && device.deviceId === preferred}
-              onClick={() => setPreferred(device.deviceId)}
-              className={cn(
-                "flex min-h-11 w-full items-center gap-3 rounded-md px-3 py-2.5 text-left text-sm hover:bg-state-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset disabled:opacity-50",
-                LIST_HOVER_TRANSITION,
-                preferred === device.deviceId && "bg-state-active",
-              )}
-            >
-              <Icon
-                name={device.deviceId === null ? "Laptop" : "Mic"}
-                className="size-4 shrink-0 text-muted-foreground"
-              />
-              <span className="min-w-0 flex-1 break-words">{device.label}</span>
-              <span className="size-4 shrink-0" aria-hidden="true">
-                {preferred === device.deviceId ? (
-                  <Icon name="Check" className="size-4" />
-                ) : null}
-              </span>
-            </button>
-          ))}
-        </div>
+        {contextMenu ? (
+          <ContextMenuRadioGroup
+            aria-label="Microphone"
+            value={preferred ?? ""}
+            onValueChange={(value) => setPreferred(value || null)}
+          >
+            {options.map((device) => (
+              <ContextMenuRadioItem
+                key={device.deviceId ?? ""}
+                value={device.deviceId ?? ""}
+                disabled={preferredMissing && device.deviceId === preferred}
+                onSelect={(event) => event.preventDefault()}
+              >
+                <span className="min-w-0 break-words">{device.label}</span>
+              </ContextMenuRadioItem>
+            ))}
+          </ContextMenuRadioGroup>
+        ) : (
+          <div
+            role="group"
+            aria-label="Microphone"
+            className="max-h-64 space-y-1 overflow-y-auto rounded-lg border p-1"
+          >
+            {options.map((device) => (
+              <button
+                key={device.deviceId ?? "system"}
+                type="button"
+                aria-pressed={preferred === device.deviceId}
+                disabled={preferredMissing && device.deviceId === preferred}
+                onClick={() => setPreferred(device.deviceId)}
+                className={cn(
+                  "flex min-h-11 w-full items-center gap-3 rounded-md px-3 py-2.5 text-left text-sm hover:bg-state-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset disabled:opacity-50",
+                  LIST_HOVER_TRANSITION,
+                  preferred === device.deviceId && "bg-state-active",
+                )}
+              >
+                <Icon
+                  name={device.deviceId === null ? "Laptop" : "Mic"}
+                  className="size-4 shrink-0 text-muted-foreground"
+                />
+                <span className="min-w-0 flex-1 break-words">
+                  {device.label}
+                </span>
+                <span className="size-4 shrink-0" aria-hidden="true">
+                  {preferred === device.deviceId ? (
+                    <Icon name="Check" className="size-4" />
+                  ) : null}
+                </span>
+              </button>
+            ))}
+          </div>
+        )}
       </div>
       {preferredMissing ? (
         <p className="text-xs text-muted-foreground">

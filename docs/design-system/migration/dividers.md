@@ -199,7 +199,7 @@ Waits on [Open questions](#open-questions). No shared part draws a rule with a l
     }
   ],
   "sites": [
-    { "file": "apps/app/src/components/thread/timeline/ThreadTimelineRows.tsx", "symbol": "Unread divider, the rule after \"New\"", "note": "A labelled divider (variant C): `role=\"separator\" aria-label=\"New messages\"`, the word New and a 56 px accent fade after it, which retracts once read (`app.css:1938`). It is `w-14`, not `flex-1`, so the rules miss it. Waits on Open questions.", "lines": [1376] }
+    { "file": "apps/app/src/components/thread/timeline/ThreadTimelineRows.tsx", "symbol": "Unread divider, the rule after \"New\"", "note": "A labelled divider (variant C): `role=\"separator\" aria-label=\"New messages\"`, the word New and a 56 px accent fade after it, which retracts once read (`app.css:1938`). It is `w-14`, not `flex-1`, so the rules miss it. Waits on Open questions.", "lines": [1347] }
   ]
 }
 ```
@@ -244,7 +244,7 @@ A rule beside a label: each `h-px flex-1` line, or a label that draws both with 
 | File | Lines |
 | --- | --- |
 | [apps/app/src/components/thread/decision-view/DecisionContextPane.tsx](../../../apps/app/src/components/thread/decision-view/DecisionContextPane.tsx) | 640, 647 |
-| [apps/app/src/components/thread/timeline/ThreadTimelineRows.tsx](../../../apps/app/src/components/thread/timeline/ThreadTimelineRows.tsx) | 1419, 1421 |
+| [apps/app/src/components/thread/timeline/ThreadTimelineRows.tsx](../../../apps/app/src/components/thread/timeline/ThreadTimelineRows.tsx) | 1389, 1391 |
 | [plugins/team-chat/app/ChannelTimeline.tsx](../../../plugins/team-chat/app/ChannelTimeline.tsx) | 1406, 1410, 1415, 1419 |
 | [plugins/team-chat/app/ThreadPane.tsx](../../../plugins/team-chat/app/ThreadPane.tsx) | 364, 368 |
 
@@ -254,14 +254,14 @@ A tick or a label's rule drawn in plugin CSS (variants B and C). Waits with them
 
 | File | Lines |
 | --- | --- |
-| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 1628 |
+| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 1605 |
 | [standalone-plugins/state-machines/src/styles/graph.css](../../../standalone-plugins/state-machines/src/styles/graph.css) | 751 |
 
 ### Listed by hand
 
 | File | Where | Change |
 | --- | --- | --- |
-| [apps/app/src/components/thread/timeline/ThreadTimelineRows.tsx](../../../apps/app/src/components/thread/timeline/ThreadTimelineRows.tsx) | `Unread divider, the rule after "New"`, lines 1376 | A labelled divider (variant C): `role="separator" aria-label="New messages"`, the word New and a 56 px accent fade after it, which retracts once read (`app.css:1938`). It is `w-14`, not `flex-1`, so the rules miss it. Waits on Open questions. |
+| [apps/app/src/components/thread/timeline/ThreadTimelineRows.tsx](../../../apps/app/src/components/thread/timeline/ThreadTimelineRows.tsx) | `Unread divider, the rule after "New"`, lines 1347 | A labelled divider (variant C): `role="separator" aria-label="New messages"`, the word New and a 56 px accent fade after it, which retracts once read (`app.css:1938`). It is `w-14`, not `flex-1`, so the rules miss it. Waits on Open questions. |
 
 ## Left alone on purpose
 
@@ -275,7 +275,7 @@ Keep the native thematic break and its existing border in listings and Markdown.
 | --- | --- |
 | [apps/app/src/components/plugin/management/PluginMarketplaceListing.tsx](../../../apps/app/src/components/plugin/management/PluginMarketplaceListing.tsx) | 311 |
 | [apps/app/src/components/plugin/management/PluginOverviewMarkdown.tsx](../../../apps/app/src/components/plugin/management/PluginOverviewMarkdown.tsx) | 99 |
-| [apps/app/src/components/ui/markdown-preview.tsx](../../../apps/app/src/components/ui/markdown-preview.tsx) | 1667 |
+| [apps/app/src/components/ui/markdown-preview.tsx](../../../apps/app/src/components/ui/markdown-preview.tsx) | 1683 |
 
 <!-- inventory:end -->
 

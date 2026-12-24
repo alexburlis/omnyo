@@ -18,7 +18,10 @@ export function ScrollToBottomButton({
   const lensId = useId();
 
   return (
-    <div className="flex h-0 items-center justify-center">
+    <div
+      data-scroll-to-bottom-host=""
+      className="flex h-0 items-center justify-center"
+    >
       {visible && (
         <svg
           aria-hidden="true"

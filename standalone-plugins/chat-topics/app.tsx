@@ -39,6 +39,7 @@ import {
   FocusComposer,
   InboxFeed,
   WaitPeekPanel,
+  WaitDetailsButton,
   WaitingIndicator,
   openFromClick,
 } from "./components/feed.tsx";
@@ -505,7 +506,6 @@ const ChatRow = memo(function ChatRow({
           data-parent-thread-id={thread.parentThreadId ?? undefined}
           data-chat-depth={depth}
           aria-current={active ? "page" : undefined}
-          aria-expanded={isPeekWait ? peekOpen : undefined}
           aria-label={chatRowLabel(displayTitle, unread, selected)}
           aria-description={waitCopy !== null ? waitCopy.peekDetail : label}
           aria-keyshortcuts={shortcut?.ariaKeyshortcuts}
@@ -536,12 +536,6 @@ const ChatRow = memo(function ChatRow({
 
             openFromClick(event, (_split, openIntent) => {
               onHintEnd();
-
-              if (isPeekWait && openIntent === "here" && onToggleWaitPeek !== undefined) {
-                onToggleWaitPeek(thread.id);
-
-                return;
-              }
 
               onNavigate();
               navigate.toThread(thread.id, chatTapOptions(openIntent));
@@ -598,6 +592,13 @@ const ChatRow = memo(function ChatRow({
             </kbd>
           ) : null}
         </a>
+        {isPeekWait && onToggleWaitPeek !== undefined ? (
+          <WaitDetailsButton
+            title={title}
+            expanded={peekOpen}
+            onToggle={() => onToggleWaitPeek(thread.id)}
+          />
+        ) : null}
         {rowFailure !== null ? (
           <span
             role="alert"
@@ -784,7 +785,7 @@ function HoverHint({ hint, onDismiss }: { hint: Hint; onDismiss: () => void }) {
     <div
       {...scope}
       role="tooltip"
-      className="ct-hint"
+      className="ct-hint omnyo-glass-popover"
       data-side={hint.side}
       style={{ left: hint.left, top: hint.top, maxWidth: hint.width }}
     >

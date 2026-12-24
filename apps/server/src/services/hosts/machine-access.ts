@@ -87,7 +87,11 @@ function pendingFor({ db }: AppDeps) {
   return pending;
 }
 
-function availableHost(deps: AppDeps, ownerId: string, hostId: string) {
+function availableHost(
+  deps: Pick<AppDeps, "db" | "hub">,
+  ownerId: string,
+  hostId: string,
+) {
   const host = getHost(deps.db, hostId);
 
   return host?.ownerUserId === ownerId &&
@@ -102,7 +106,7 @@ function availableHost(deps: AppDeps, ownerId: string, hostId: string) {
 }
 
 function eligibleTarget(
-  deps: AppDeps,
+  deps: Pick<AppDeps, "db" | "hub">,
   subject: Pick<
     Subject,
     "ownerId" | "sourceHostId" | "targetHostId" | "projectId"
@@ -874,6 +878,46 @@ export function canReadMachineCommand(
 
   if (!subject || subject.threadId !== session.threadId) return false;
 
+  return readBoundMachineCommand(deps, session, subject);
+}
+
+export function canReadInteractiveCommand(
+  deps: Pick<AppDeps, "db" | "hub">,
+  session: TerminalSessionRow,
+  thread: {
+    id: string;
+    projectId: string;
+    ownerUserId: string;
+    visibility: string;
+  },
+  sourceHostId: string,
+) {
+  const ids = {
+    ownerId: thread.ownerUserId,
+    sourceHostId,
+    targetHostId: session.hostId,
+    projectId: thread.projectId,
+  };
+
+  const target = eligibleTarget(deps, ids);
+
+  if (!target || activeAgentAutomation(deps, thread.id) !== null) return false;
+
+  return readBoundMachineCommand(deps, session, {
+    ...ids,
+    threadId: thread.id,
+    capability: "command",
+    kind: "interactive",
+    automaticEligible:
+      thread.visibility === "visible" && target.type === "persistent",
+  });
+}
+
+function readBoundMachineCommand(
+  deps: Pick<AppDeps, "db">,
+  session: TerminalSessionRow,
+  subject: Subject,
+) {
   const binding = deps.db
     .select({ row: decisions, runId: sessions.runId })
     .from(sessions)

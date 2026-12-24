@@ -7,8 +7,10 @@ import { parse } from "yaml";
 import { readRuntimeIdentity } from "@omnyo/server-archive";
 import { z } from "zod";
 import {
-  PUBLIC_MAC_RELEASE_URL,
   FEED_NAME,
+  PUBLIC_MAC_APP_ID,
+  PUBLIC_MAC_RELEASE_URL,
+  PUBLIC_MAC_TEAM_ID,
 } from "@omnyo/config/public-mac-release";
 import { parseReleaseVersion } from "@omnyo/config/release-version";
 import { HOST_DAEMON_PROTOCOL_VERSION } from "@omnyo/host-daemon-contract";
@@ -37,9 +39,9 @@ export const executableForMode = (mode: MacInstallMode) =>
 
 export const executable = executableForMode(currentMode);
 
-const team = "Z7T4C33A35";
+const team = PUBLIC_MAC_TEAM_ID;
 
-const identifier = "dev.omnyo.beta";
+const identifier = PUBLIC_MAC_APP_ID;
 
 const standaloneRelease = {
   url: "https://github.com/alexburlis/omnyo/releases/download/macos-worker-v1.0.0/OmnyoWorker-1.0.0-macOS-universal.zip",

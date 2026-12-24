@@ -105,9 +105,7 @@ import {
   markInstalledPluginRemoved,
   recordPluginScheduleResult,
   setDisabledPluginProviderCatalog,
-  getPluginSettingsValues,
   setInstalledPluginEnabled,
-  setPluginSettingsValues,
   setPluginSafeMode,
   type InstalledPluginRow,
   type PluginMarketplaceRow,
@@ -145,7 +143,6 @@ import {
 } from "./plugin-artifact-gc.js";
 import { readPluginManifest, type PluginManifest } from "./manifest.js";
 import {
-  BUNDLED_PLUGIN_REPLACEMENTS,
   isRemovableBundledPlugin,
   listBundledPluginRegistrations,
 } from "./builtin-registry.js";
@@ -717,9 +714,6 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
   const officialPluginIds: ReadonlySet<string> = new Set(
     bundledPlugins.map((plugin) => plugin.pluginId),
   );
-
-  const pluginReplacements =
-    deps.bundledPluginReplacements ?? BUNDLED_PLUGIN_REPLACEMENTS;
 
   function isOrphanedBuiltinRow(row: InstalledPluginRow): boolean {
     return (
@@ -1920,28 +1914,12 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
       );
     },
     providerCatalog() {
-      const rows = listInstalledPlugins(deps.db);
-
-      const enabledIds = new Set(
-        rows.filter((row) => row.enabled).map((row) => row.id),
+      return listInstalledPlugins(deps.db).flatMap((row) =>
+        pluginProviderCatalog(row).map((provider) => ({
+          ...provider,
+          pluginId: row.id,
+        })),
       );
-
-      const standsAside = (row: InstalledPluginRow): boolean =>
-        !row.enabled &&
-        pluginReplacements.some(
-          (pair) =>
-            (pair.pluginId === row.id && enabledIds.has(pair.replaces)) ||
-            (pair.replaces === row.id && enabledIds.has(pair.pluginId)),
-        );
-
-      return rows
-        .filter((row) => !standsAside(row))
-        .flatMap((row) =>
-          pluginProviderCatalog(row).map((provider) => ({
-            ...provider,
-            pluginId: row.id,
-          })),
-        );
     },
 
     async install(source, selection) {
@@ -2160,53 +2138,7 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
 
         if (getInstalledPlugin(deps.db, id) === undefined) return undefined;
 
-        const replacement =
-          pluginReplacements.find(
-            (pair) => pair.pluginId === id || pair.replaces === id,
-          ) ?? null;
-
-        const counterpartId =
-          replacement === null
-            ? null
-            : replacement.pluginId === id
-              ? replacement.replaces
-              : replacement.pluginId;
-
-        const counterpart =
-          counterpartId === null
-            ? undefined
-            : getInstalledPlugin(deps.db, counterpartId);
-
-        const carrySettings = (fromId: string, toId: string): void => {
-          const stored = getPluginSettingsValues(deps.db, fromId);
-
-          const carried = Object.fromEntries(
-            (replacement?.carriedSettings ?? []).flatMap((key) =>
-              Object.hasOwn(stored, key) ? [[key, stored[key]]] : [],
-            ),
-          );
-
-          if (Object.keys(carried).length > 0) {
-            setPluginSettingsValues(deps.db, toId, carried);
-          }
-        };
-
-        if (enabled && counterpart?.enabled === true) {
-          await applyEnabled(counterpart.id, false);
-          carrySettings(counterpart.id, id);
-        }
-
         if (!(await applyEnabled(id, enabled))) return undefined;
-
-        if (
-          !enabled &&
-          replacement?.pluginId === id &&
-          counterpart !== undefined &&
-          !counterpart.enabled
-        ) {
-          carrySettings(id, counterpart.id);
-          await applyEnabled(counterpart.id, true);
-        }
 
         await syncCliSkill();
         notifyPluginsChanged();

@@ -6,6 +6,10 @@ export const ALIAS_ASSET_NAME: string;
 
 export const FEED_NAME: string;
 
+export const PUBLIC_MAC_APP_ID: string;
+
+export const PUBLIC_MAC_TEAM_ID: string;
+
 export const PUBLIC_MAC_RELEASE_URL: string;
 
 export const WINDOWS_RELEASE_TAG: string;

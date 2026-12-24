@@ -1,6 +1,6 @@
 import type { Plugin } from "esbuild";
 import { init as initModuleLexer, parse as parseModule } from "es-module-lexer";
-import { PLUGIN_SDK_PACKAGE_NAME } from "./plugin-sdk-install.js";
+import { PLUGIN_SDK_PACKAGE_NAME } from "@omnyo/domain";
 
 const ZOD_FILTER = /^zod($|\/)/;
 

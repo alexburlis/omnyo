@@ -220,7 +220,7 @@ Team Chat's square tinted pictures wait for the shape decision below.
 
 | File | Lines |
 | --- | --- |
-| [plugins/team-chat/app.tsx](../../../plugins/team-chat/app.tsx) | 598 |
+| [plugins/team-chat/app.tsx](../../../plugins/team-chat/app.tsx) | 599 |
 | [plugins/team-chat/app/ChannelTimeline.tsx](../../../plugins/team-chat/app/ChannelTimeline.tsx) | 103 |
 
 ### `local-avatar` — 6 lines in 6 files
@@ -265,13 +265,13 @@ Content, attachments and captured frames. Preserve alt text, image sources, load
 | [apps/app/src/components/plugin/management/PluginMarketplaceListing.tsx](../../../apps/app/src/components/plugin/management/PluginMarketplaceListing.tsx) | 243 |
 | [apps/app/src/components/plugin/PluginImagePreview.tsx](../../../apps/app/src/components/plugin/PluginImagePreview.tsx) | 35 |
 | [apps/app/src/components/promptbox/AttachmentPreview.tsx](../../../apps/app/src/components/promptbox/AttachmentPreview.tsx) | 158 |
-| [apps/app/src/components/promptbox/editor/PromptImageAnchorPill.tsx](../../../apps/app/src/components/promptbox/editor/PromptImageAnchorPill.tsx) | 256, 304 |
+| [apps/app/src/components/promptbox/editor/PromptImageAnchorPill.tsx](../../../apps/app/src/components/promptbox/editor/PromptImageAnchorPill.tsx) | 257, 312 |
 | [apps/app/src/components/secondary-panel/BrowserTabContent.tsx](../../../apps/app/src/components/secondary-panel/BrowserTabContent.tsx) | 1105 |
 | [apps/app/src/components/secondary-panel/FilePreview.tsx](../../../apps/app/src/components/secondary-panel/FilePreview.tsx) | 1306 |
 | [apps/app/src/components/sidebar/ProjectFace.tsx](../../../apps/app/src/components/sidebar/ProjectFace.tsx) | 170, 210 |
 | [apps/app/src/components/thread/timeline/ConversationAttachments.tsx](../../../apps/app/src/components/thread/timeline/ConversationAttachments.tsx) | 273 |
 | [apps/app/src/components/thread/timeline/TimelineRowDetails.tsx](../../../apps/app/src/components/thread/timeline/TimelineRowDetails.tsx) | 153 |
-| [apps/app/src/components/ui/markdown-preview.tsx](../../../apps/app/src/components/ui/markdown-preview.tsx) | 1557 |
+| [apps/app/src/components/ui/markdown-preview.tsx](../../../apps/app/src/components/ui/markdown-preview.tsx) | 1573 |
 | [plugins/browser-automation/app.tsx](../../../plugins/browser-automation/app.tsx) | 226 |
 | [plugins/browser-automation/visual-controls.tsx](../../../plugins/browser-automation/visual-controls.tsx) | 289 |
 | [plugins/tasks/views/activity/task-activity.tsx](../../../plugins/tasks/views/activity/task-activity.tsx) | 199 |
@@ -317,7 +317,7 @@ Leave: plugin tiles in an avatar's place that are not a person: Chat Topics' cow
 
 | File | Lines |
 | --- | --- |
-| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 2446 |
+| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 2440 |
 | [standalone-plugins/sentry/src/ui/style.css](../../../standalone-plugins/sentry/src/ui/style.css) | 249 |
 
 ### Left alone, listed by hand

@@ -11,7 +11,7 @@ import {
 import { OptionPicker } from "@/components/pickers/OptionPicker";
 import { PERMISSION_MODE_OPTIONS } from "@/lib/permission-mode-options";
 
-function MachineControlHint({
+export function MachineControlHint({
   help,
   children,
 }: {

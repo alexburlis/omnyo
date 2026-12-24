@@ -22,6 +22,7 @@ import {
   type WebContents,
 } from "electron";
 import { desktopDocumentCss } from "./desktop-document-theme.js";
+import { registerAuxiliaryWindowContextMenu } from "./desktop-context-menu.js";
 import {
   OMNYO_DESKTOP_MACOS_GUIDANCE_DISMISS_CHANNEL,
   OMNYO_DESKTOP_MACOS_GUIDANCE_REVEAL_IN_FINDER_CHANNEL,
@@ -1157,6 +1158,7 @@ export function createMacosPermissionGuidanceController({
       },
     });
 
+    registerAuxiliaryWindowContextMenu(win);
     win.setAlwaysOnTop(true, "floating");
     win.setVisibleOnAllWorkspaces(true, {
       visibleOnFullScreen: true,

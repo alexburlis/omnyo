@@ -242,13 +242,13 @@ An icon inside a shared `Button` needs no size at all; the button's `[&_[data-ic
   ],
   "sites": [
     { "file": "plugins/secrets/app.tsx", "symbol": "reveal button icon (177)", "note": "`ViewIcon` / `ViewOffSlashIcon` → `Icon name=\"Eye\"` / `\"EyeOff\"`. The file's other raw icon (216) is a spinner, counted in [Spinners](spinners.md)." },
-    {"file": "apps/app/src/components/machines/MachineHealthCharts.tsx", "symbol": "Usage graph", "lines": [207], "note": "Keep the dedicated usage graph.", "leave": true},
+    {"file": "apps/app/src/components/machines/MachineHealthCharts.tsx", "symbol": "Usage graph", "lines": [271], "note": "Keep the dedicated usage graph.", "leave": true},
     {"file": "apps/app/src/components/machines/MachineLabel.tsx", "symbol": "Platform mark", "lines": [31], "note": "Keep the dedicated platform mark.", "leave": true},
     {"file": "apps/app/src/components/new-chat-launcher/NewChatLens.tsx", "symbol": "Lens filter", "lines": [3], "note": "Keep the dedicated lens filter.", "leave": true},
     {"file": "apps/app/src/components/permissions/MacosDragHandle.tsx", "symbol": "Drag handle", "lines": [56], "note": "Use the shared icons pattern."},
     {"file": "apps/app/src/components/pickers/ModelSpeedControl.tsx", "symbol": "Speed filter", "lines": [59], "note": "Keep the dedicated speed filter.", "leave": true},
     {"file": "apps/app/src/components/settings/InterfaceDetailSetting.tsx", "symbol": "Interface example", "lines": [15], "note": "Keep the dedicated interface example.", "leave": true},
-    {"file": "apps/app/src/components/ui/scroll-to-bottom-button.tsx", "symbol": "Jump button filter", "lines": [23], "note": "Keep the dedicated jump button filter.", "leave": true},
+    {"file": "apps/app/src/components/ui/scroll-to-bottom-button.tsx", "symbol": "Jump button filter", "lines": [26], "note": "Keep the dedicated jump button filter.", "leave": true},
     {"file": "plugins/inline-vis/reply-views.tsx", "symbol": "Inline preview", "lines": [142], "note": "Keep the dedicated inline preview.", "leave": true},
     {"file": "standalone-plugins/chat-topics/components/feed.tsx", "symbol": "Completion mark and wait indicator", "lines": [530, 857], "note": "Keep the dedicated completion mark and wait indicator.", "leave": true}
   ]
@@ -285,7 +285,7 @@ A raw Hugeicons render. `Icon` with the matching name.
 | File | Lines |
 | --- | --- |
 | [plugins/docs/app.tsx](../../../plugins/docs/app.tsx) | 1405, 1418, 1540, 1787, 1883, 1910, 1923, 1937, 1947, 2193, 2283, 2297, 2427, 2435 |
-| [plugins/plugin-api-docs/src/product-map.tsx](../../../plugins/plugin-api-docs/src/product-map.tsx) | 208, 1272 |
+| [plugins/plugin-api-docs/src/product-map.tsx](../../../plugins/plugin-api-docs/src/product-map.tsx) | 211, 1275 |
 | [plugins/plugin-api-docs/src/surface-card.tsx](../../../plugins/plugin-api-docs/src/surface-card.tsx) | 136 |
 | [plugins/tasks/editor/tasks-editor.tsx](../../../plugins/tasks/editor/tasks-editor.tsx) | 675, 736 |
 | [plugins/tasks/views/activity/task-activity.tsx](../../../plugins/tasks/views/activity/task-activity.tsx) | 150, 377, 592, 605, 665 |
@@ -313,7 +313,7 @@ Plugin CSS that sizes or colours an icon through `svg`. Put the size and colour 
 
 | File | Lines |
 | --- | --- |
-| [plugins/storage-retention/src/worktrees/style.css](../../../plugins/storage-retention/src/worktrees/style.css) | 66, 67, 210, 263, 725, 875, 876, 877, 883, 965 |
+| [plugins/storage-retention/src/worktrees/style.css](../../../plugins/storage-retention/src/worktrees/style.css) | 66, 67, 210, 263, 725, 872, 873, 874, 880, 962 |
 | [standalone-plugins/chat-topics/decision-inbox.css](../../../standalone-plugins/chat-topics/decision-inbox.css) | 69, 70, 196, 461 |
 | [standalone-plugins/glance/components/glance.css](../../../standalone-plugins/glance/components/glance.css) | 22 |
 | [standalone-plugins/inline-ui/records.css](../../../standalone-plugins/inline-ui/records.css) | 190, 195 |
@@ -334,7 +334,7 @@ Plugin CSS that sizes or colours an icon through `svg`. Put the size and colour 
 
 ## Left alone on purpose
 
-29 more sites match this family but stay as they are, for the reason in each rule, plus 8 listed by hand. They are listed so that every raw element in the [census](README.md#census) has an owner.
+28 more sites match this family but stay as they are, for the reason in each rule, plus 8 listed by hand. They are listed so that every raw element in the [census](README.md#census) has an owner.
 
 ### `product-mark` — 4 elements in 4 files
 
@@ -378,7 +378,7 @@ These charts, connectors, usage arcs and countdowns encode values or geometry. P
 | [plugins/account-usage/components/usage-avatar-ring.tsx](../../../plugins/account-usage/components/usage-avatar-ring.tsx) | 55 |
 | [plugins/account-usage/components/usage-footer.tsx](../../../plugins/account-usage/components/usage-footer.tsx) | 475 |
 | [plugins/account-usage/components/usage-rail.tsx](../../../plugins/account-usage/components/usage-rail.tsx) | 265 |
-| [plugins/push-notifications/chat-notices.tsx](../../../plugins/push-notifications/chat-notices.tsx) | 729 |
+| [plugins/push-notifications/chat-notices.tsx](../../../plugins/push-notifications/chat-notices.tsx) | 756 |
 | [standalone-plugins/canvas/components/board-layer.tsx](../../../standalone-plugins/canvas/components/board-layer.tsx) | 439 |
 | [standalone-plugins/canvas/components/bound-module.tsx](../../../standalone-plugins/canvas/components/bound-module.tsx) | 200 |
 | [standalone-plugins/canvas/components/project-chat.tsx](../../../standalone-plugins/canvas/components/project-chat.tsx) | 500 |
@@ -388,7 +388,7 @@ These charts, connectors, usage arcs and countdowns encode values or geometry. P
 | [standalone-plugins/stats/components/stats-chart.tsx](../../../standalone-plugins/stats/components/stats-chart.tsx) | 145 |
 | [standalone-plugins/stats/components/stats-fabric.tsx](../../../standalone-plugins/stats/components/stats-fabric.tsx) | 41 |
 
-### `registered-icons` — 5 elements in 4 files
+### `registered-icons` — 4 elements in 4 files
 
 Artwork already supplied to the icon registry. Keep the drawing behind the registered name.
 
@@ -397,7 +397,7 @@ Artwork already supplied to the icon registry. Keep the drawing behind the regis
 | [plugins/push-notifications/notification-icons.tsx](../../../plugins/push-notifications/notification-icons.tsx) | 9 |
 | [plugins/storage-retention/icons/database-restore.tsx](../../../plugins/storage-retention/icons/database-restore.tsx) | 3 |
 | [standalone-plugins/glance/components/companion.tsx](../../../standalone-plugins/glance/components/companion.tsx) | 30 |
-| [standalone-plugins/skill-discovery/app.tsx](../../../standalone-plugins/skill-discovery/app.tsx) | 11, 28 |
+| [standalone-plugins/skill-discovery/app.tsx](../../../standalone-plugins/skill-discovery/app.tsx) | 12 |
 
 ### `disclosure-root` — 1 elements in 1 files
 
@@ -431,18 +431,18 @@ The sidebar overlay draws connectors between measured rows, outside React.
 
 | File | Lines |
 | --- | --- |
-| [plugins/ask-user-question/src/sidebar/callback-links-dom.ts](../../../plugins/ask-user-question/src/sidebar/callback-links-dom.ts) | 900 |
+| [plugins/ask-user-question/src/sidebar/callback-links-dom.ts](../../../plugins/ask-user-question/src/sidebar/callback-links-dom.ts) | 897 |
 
 ### Left alone, listed by hand
 
 | File | Where | Change |
 | --- | --- | --- |
-| [apps/app/src/components/machines/MachineHealthCharts.tsx](../../../apps/app/src/components/machines/MachineHealthCharts.tsx) | `Usage graph`, lines 207 | Keep the dedicated usage graph. |
+| [apps/app/src/components/machines/MachineHealthCharts.tsx](../../../apps/app/src/components/machines/MachineHealthCharts.tsx) | `Usage graph`, lines 271 | Keep the dedicated usage graph. |
 | [apps/app/src/components/machines/MachineLabel.tsx](../../../apps/app/src/components/machines/MachineLabel.tsx) | `Platform mark`, lines 31 | Keep the dedicated platform mark. |
 | [apps/app/src/components/new-chat-launcher/NewChatLens.tsx](../../../apps/app/src/components/new-chat-launcher/NewChatLens.tsx) | `Lens filter`, lines 3 | Keep the dedicated lens filter. |
 | [apps/app/src/components/pickers/ModelSpeedControl.tsx](../../../apps/app/src/components/pickers/ModelSpeedControl.tsx) | `Speed filter`, lines 59 | Keep the dedicated speed filter. |
 | [apps/app/src/components/settings/InterfaceDetailSetting.tsx](../../../apps/app/src/components/settings/InterfaceDetailSetting.tsx) | `Interface example`, lines 15 | Keep the dedicated interface example. |
-| [apps/app/src/components/ui/scroll-to-bottom-button.tsx](../../../apps/app/src/components/ui/scroll-to-bottom-button.tsx) | `Jump button filter`, lines 23 | Keep the dedicated jump button filter. |
+| [apps/app/src/components/ui/scroll-to-bottom-button.tsx](../../../apps/app/src/components/ui/scroll-to-bottom-button.tsx) | `Jump button filter`, lines 26 | Keep the dedicated jump button filter. |
 | [plugins/inline-vis/reply-views.tsx](../../../plugins/inline-vis/reply-views.tsx) | `Inline preview`, lines 142 | Keep the dedicated inline preview. |
 | [standalone-plugins/chat-topics/components/feed.tsx](../../../standalone-plugins/chat-topics/components/feed.tsx) | `Completion mark and wait indicator`, lines 530, 857 | Keep the dedicated completion mark and wait indicator. |
 

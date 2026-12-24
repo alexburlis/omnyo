@@ -161,7 +161,7 @@ A success toast for something the person just did. Variants A and B move now; va
 | [apps/app/src/components/machines/OldServerCopySection.tsx](../../../apps/app/src/components/machines/OldServerCopySection.tsx) | 108 |
 | [apps/app/src/components/settings/BrowserSettingsSection.tsx](../../../apps/app/src/components/settings/BrowserSettingsSection.tsx) | 205 |
 | [apps/app/src/components/settings/CliSkillsSettingsSection.tsx](../../../apps/app/src/components/settings/CliSkillsSettingsSection.tsx) | 92 |
-| [apps/app/src/components/settings/MachinesSettingsSection.tsx](../../../apps/app/src/components/settings/MachinesSettingsSection.tsx) | 1008, 1015, 1019, 1023 |
+| [apps/app/src/components/settings/MachinesSettingsSection.tsx](../../../apps/app/src/components/settings/MachinesSettingsSection.tsx) | 1000, 1007, 1011, 1015 |
 | [apps/app/src/components/settings/MarketplacesSettingsSection.tsx](../../../apps/app/src/components/settings/MarketplacesSettingsSection.tsx) | 97, 135, 173 |
 | [apps/app/src/components/settings/TeamSettingsPage.tsx](../../../apps/app/src/components/settings/TeamSettingsPage.tsx) | 480, 504, 556, 583, 625 |
 | [apps/app/src/components/settings/UpdatesSettingsSection.tsx](../../../apps/app/src/components/settings/UpdatesSettingsSection.tsx) | 2281, 2293 |
@@ -169,7 +169,7 @@ A success toast for something the person just did. Variants A and B move now; va
 | [apps/app/src/components/storage/ArchiveStorageCleanupBannerHost.tsx](../../../apps/app/src/components/storage/ArchiveStorageCleanupBannerHost.tsx) | 237 |
 | [apps/app/src/components/ui/web-link-context-menu-items.tsx](../../../apps/app/src/components/ui/web-link-context-menu-items.tsx) | 37 |
 | [apps/app/src/hooks/useForkThreadFromMessage.ts](../../../apps/app/src/hooks/useForkThreadFromMessage.ts) | 142 |
-| [apps/app/src/views/MachineSettingsView.tsx](../../../apps/app/src/views/MachineSettingsView.tsx) | 804 |
+| [apps/app/src/views/MachineSettingsView.tsx](../../../apps/app/src/views/MachineSettingsView.tsx) | 812 |
 | [apps/app/src/views/NeedsYouPage.tsx](../../../apps/app/src/views/NeedsYouPage.tsx) | 403 |
 | [apps/app/src/views/PluginDetailPaneView.tsx](../../../apps/app/src/views/PluginDetailPaneView.tsx) | 275 |
 | [apps/app/src/views/thread-detail/useThreadGitActions.ts](../../../apps/app/src/views/thread-detail/useThreadGitActions.ts) | 60 |

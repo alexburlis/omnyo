@@ -117,6 +117,7 @@ export function pluginCliCollisionWarning(
  */
 export const RESERVED_AGENT_TOOL_NAMES: readonly string[] = [
   "update_environment_directory",
+  "yieldUntil",
 ];
 
 /** JSON values ≤256KB; larger writes are rejected with a clear error. */

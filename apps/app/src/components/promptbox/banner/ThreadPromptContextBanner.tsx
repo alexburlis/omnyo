@@ -15,7 +15,6 @@ import {
 } from "@/components/promptbox/banner/PromptStackCard";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import { Icon, type IconName } from "@omnyo/shared-ui/icon";
-import { MetaChip } from "@omnyo/shared-ui/meta-chip";
 import { AnimatedDisclosureBody } from "@/components/promptbox/banner/AnimatedBody";
 import {
   PROMPT_STACK_DISCLOSURE_TRIGGER_CLASS,
@@ -35,12 +34,6 @@ export interface ThreadPromptParentThreadSection {
   parentThreadTitle: string;
   href: string;
   relationship: "parent" | "fork" | "handoff";
-}
-
-export interface ThreadPromptContinuedInSection {
-  title: string;
-  href: string;
-  otherCount: number;
 }
 
 export interface ThreadPromptArchivedSection {
@@ -63,7 +56,6 @@ interface ThreadPromptContextBannerProps {
   archivedSection: ThreadPromptArchivedSection | null;
   environmentGoneSection: ThreadPromptEnvironmentGoneSection | null;
   parentThreadSection: ThreadPromptParentThreadSection | null;
-  continuedInSection: ThreadPromptContinuedInSection | null;
   expandedSection: ThreadPromptContextBannerExpandedSection | null;
   onToggleSection: (section: ThreadPromptContextBannerExpandedSection) => void;
 }
@@ -234,51 +226,6 @@ function ParentThreadInlineSegment({
   );
 }
 
-function continuedInOtherLabel(count: number): string {
-  return `Also continued in ${count} other ${count === 1 ? "thread" : "threads"}`;
-}
-
-function ContinuedInInlineSegment({
-  section,
-}: {
-  section: ThreadPromptContinuedInSection;
-}) {
-  const title = useThreadTitleDisplayText(section.title);
-
-  return (
-    <div
-      className={cn(
-        "flex min-w-0 items-center gap-1.5 text-xs",
-        PROMPT_STACK_INLAY_SEGMENT_CLASS,
-      )}
-      title={`Continued in ${title}`}
-    >
-      <Icon
-        name="ArrowTurnForward"
-        className="size-3.5 shrink-0"
-        aria-hidden="true"
-      />
-      <span className="min-w-0 truncate">
-        Continued in{" "}
-        <NavLink to={section.href}>
-          <ThreadTitle
-            title={section.title}
-            className={PARENT_THREAD_TITLE_CLASS}
-            inline
-          />
-        </NavLink>
-      </span>
-      {section.otherCount > 0 ? (
-        <MetaChip
-          label={`+${section.otherCount} more`}
-          description={continuedInOtherLabel(section.otherCount)}
-          className="text-2xs"
-        />
-      ) : null}
-    </div>
-  );
-}
-
 function ParentThreadSectionToggle({
   section,
   buttonRef,
@@ -372,7 +319,6 @@ interface ReadOnlyContextBannerProps {
   statusLabel: string;
   description: string | null;
   parentThreadSection: ThreadPromptParentThreadSection | null;
-  continuedInSection: ThreadPromptContinuedInSection | null;
   statusAction: ReactNode;
   expandedSection: ThreadPromptContextBannerExpandedSection | null;
   onToggleSection: (section: ThreadPromptContextBannerExpandedSection) => void;
@@ -383,7 +329,6 @@ function ReadOnlyContextBanner({
   statusLabel,
   description,
   parentThreadSection,
-  continuedInSection,
   statusAction,
   expandedSection,
   onToggleSection,
@@ -428,9 +373,6 @@ function ReadOnlyContextBanner({
             isExpanded={isParentThreadExpanded}
             onToggle={parentFocus.onTriggerClick}
           />
-        ) : null}
-        {continuedInSection ? (
-          <ContinuedInInlineSegment section={continuedInSection} />
         ) : null}
         {description === null ? (
           <div
@@ -493,7 +435,6 @@ export function ThreadPromptContextBanner({
   archivedSection,
   environmentGoneSection,
   parentThreadSection,
-  continuedInSection,
   expandedSection,
   onToggleSection,
 }: ThreadPromptContextBannerProps) {
@@ -527,14 +468,13 @@ export function ThreadPromptContextBanner({
           ) : null
         }
         parentThreadSection={parentThreadSection}
-        continuedInSection={continuedInSection}
         expandedSection={expandedSection}
         onToggleSection={onToggleSection}
       />
     );
   }
 
-  if (!parentThreadSection && !continuedInSection) return null;
+  if (!parentThreadSection) return null;
 
   return (
     <PromptStackCard
@@ -548,12 +488,7 @@ export function ThreadPromptContextBanner({
           PROMPT_STACK_INLAY_INSET_CLASS,
         )}
       >
-        {parentThreadSection ? (
-          <ParentThreadInlineSegment section={parentThreadSection} />
-        ) : null}
-        {continuedInSection ? (
-          <ContinuedInInlineSegment section={continuedInSection} />
-        ) : null}
+        <ParentThreadInlineSegment section={parentThreadSection} />
       </div>
     </PromptStackCard>
   );

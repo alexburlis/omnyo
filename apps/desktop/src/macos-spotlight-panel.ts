@@ -24,6 +24,7 @@ import {
 } from "electron";
 import { z } from "zod";
 import { desktopDocumentCss } from "./desktop-document-theme.js";
+import { registerAuxiliaryWindowContextMenu } from "./desktop-context-menu.js";
 import { readSystemAccent } from "./desktop-system-accent.js";
 import {
   OMNYO_DESKTOP_MACOS_GUIDANCE_START_DRAG_CHANNEL,
@@ -709,6 +710,7 @@ export function openMacosSpotlightPanel({
     },
   });
 
+  registerAuxiliaryWindowContextMenu(win);
   const webContentsId = win.webContents.id;
   let closed = false;
 

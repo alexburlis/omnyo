@@ -77,9 +77,10 @@ space and revokes prior removal approval. Legacy allocations without a storage
 declaration stay protected without an inferred budget or grant.
 
 A machine can set `minimumFreePercent` in `~/.omnyo/storage-guard.json`
-to a whole percentage from 1 to 99. The default for an empty object is 3.
-At or below that percentage of immediately free blocks, wait for capacity.
-Check the destination volume. Scratch must still fit its declared budget
+to a whole percentage from 1 to 99. The default is 3%. Wait only below
+that percentage on the destination volume. On macOS use the system estimate
+for user-requested work, including reclaimable space. Raw free blocks from
+`df` do not determine the percentage check. Scratch must still fit its declared budget
 and reserve. A missing quarantine folder is excluded from capacity only
 when verified. Its record stays protected.
 
@@ -317,7 +318,7 @@ hourly scans. Disabling the setting prevents cleanup after subsequent scans.
 
 Scans run in the background; rerun usage to read completion, progress, or failure.
 `--rescan` without `--machine` scans every online machine that is not already scanning.
-A completed report includes `disk` (total and free bytes of the volume holding thread storage).
+A completed report includes `disk` (total and available bytes of the volume holding thread storage).
 Empty thread-storage folders are left out of thread counts, orphans and archived-file cleanup; scans cached before the machine reported folder emptiness count them until the next rescan.
 The owner can opt into automatic Git cleanup in onboarding or under Worktrees & Branches → Automatic cleanup. Local branches and clean, unused worktrees have independent defaults and per-project overrides. Only scheduled scans apply those settings. Manual rescans are read-only. The policy grants no extra authority to agents. It requires a verified merge into the GitHub default branch and keeps original squash heads under `refs/omnyo/merged/<original-head>`. Remote branches, tags and PRs stay unchanged.
 

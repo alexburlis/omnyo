@@ -402,7 +402,7 @@ The same goes for the Team Chat channel kind (put "Anyone in the workspace can v
   "sites": [
     { "file": "standalone-plugins/workdesk/views.tsx", "symbol": ".wd-segmented", "lines": [1197], "note": "Line 1188: period track with aria-pressed={pressed}; its buttons open at 1197. SegmentedControl size=\"sm\"; delete .wd-segmented rules in app.css. Waits for the open question on no period while Important is on." },
     { "file": "plugins/theme-preview/theme-picker.tsx", "symbol": "Colour mode", "lines": [122], "note": "Line 105: light and dark icon pair with aria-pressed={active}; the buttons open at 122. SegmentedControl with icon options." },
-    { "file": "plugins/plugin-api-docs/src/product-map.tsx", "symbol": "Preview layout", "lines": [1248], "note": "Line 1241: mobile and desktop icon pair in a role=\"group\"; the buttons open at 1248. SegmentedControl with Smartphone and Laptop icons; Desktop disabled while locked." },
+    { "file": "plugins/plugin-api-docs/src/product-map.tsx", "symbol": "Preview layout", "lines": [1251], "note": "Line 1241: mobile and desktop icon pair in a role=\"group\"; the buttons open at 1248. SegmentedControl with Smartphone and Laptop icons; Desktop disabled while locked." },
     { "file": "apps/app/src/components/pickers/ModelReasoningMenu.tsx", "symbol": "ToggleGroup type=\"single\"", "note": "Line 94: ToggleGroup restyled with FAVORITE_SEGMENTS_CLASS_NAME. SegmentedControl size=\"sm\"." },
     { "file": "plugins/team-chat/app/ChatSidebar.tsx", "symbol": "Create channel kind", "note": "Line 1343: Public and Private Buttons swapping variant, no aria-pressed. RadioGroup with a description per option." }
   ] }
@@ -422,14 +422,14 @@ A pressed state compared with one value: one of several. Excluded files hold tab
 | --- | --- |
 | [apps/app/src/components/secondary-panel/NewTabContentSearch.tsx](../../../apps/app/src/components/secondary-panel/NewTabContentSearch.tsx) | 156 |
 | [apps/app/src/components/sidebar/RailIconSize.tsx](../../../apps/app/src/components/sidebar/RailIconSize.tsx) | 111 |
-| [apps/app/src/components/sidebar/RailToolsLauncher.tsx](../../../apps/app/src/components/sidebar/RailToolsLauncher.tsx) | 484 |
+| [apps/app/src/components/sidebar/RailToolsLauncher.tsx](../../../apps/app/src/components/sidebar/RailToolsLauncher.tsx) | 485 |
 | [plugins/browser-automation/visual-controls.tsx](../../../plugins/browser-automation/visual-controls.tsx) | 226 |
 | [plugins/composer-predictions/app.tsx](../../../plugins/composer-predictions/app.tsx) | 695, 705, 739 |
 | [plugins/storage-retention/managed-panel.tsx](../../../plugins/storage-retention/managed-panel.tsx) | 369, 386 |
 | [standalone-plugins/canvas/components/panel.tsx](../../../standalone-plugins/canvas/components/panel.tsx) | 903 |
 | [standalone-plugins/canvas/components/project.tsx](../../../standalone-plugins/canvas/components/project.tsx) | 2516, 2523 |
 | [standalone-plugins/chat-groups/app.tsx](../../../standalone-plugins/chat-groups/app.tsx) | 150, 162 |
-| [standalone-plugins/chat-topics/app.tsx](../../../standalone-plugins/chat-topics/app.tsx) | 724, 733 |
+| [standalone-plugins/chat-topics/app.tsx](../../../standalone-plugins/chat-topics/app.tsx) | 726, 735 |
 | [standalone-plugins/glance/components/page.tsx](../../../standalone-plugins/glance/components/page.tsx) | 134 |
 
 ### `hand-radiogroup-segments` — 7 elements in 3 files
@@ -473,7 +473,7 @@ A row of independent boolean filters, several on at once: ToggleGroup type="mult
 | --- | --- | --- |
 | [standalone-plugins/workdesk/views.tsx](../../../standalone-plugins/workdesk/views.tsx) | `.wd-segmented`, lines 1197 | Line 1188: period track with aria-pressed={pressed}; its buttons open at 1197. SegmentedControl size="sm"; delete .wd-segmented rules in app.css. Waits for the open question on no period while Important is on. |
 | [plugins/theme-preview/theme-picker.tsx](../../../plugins/theme-preview/theme-picker.tsx) | `Colour mode`, lines 122 | Line 105: light and dark icon pair with aria-pressed={active}; the buttons open at 122. SegmentedControl with icon options. |
-| [plugins/plugin-api-docs/src/product-map.tsx](../../../plugins/plugin-api-docs/src/product-map.tsx) | `Preview layout`, lines 1248 | Line 1241: mobile and desktop icon pair in a role="group"; the buttons open at 1248. SegmentedControl with Smartphone and Laptop icons; Desktop disabled while locked. |
+| [plugins/plugin-api-docs/src/product-map.tsx](../../../plugins/plugin-api-docs/src/product-map.tsx) | `Preview layout`, lines 1251 | Line 1241: mobile and desktop icon pair in a role="group"; the buttons open at 1248. SegmentedControl with Smartphone and Laptop icons; Desktop disabled while locked. |
 | [apps/app/src/components/pickers/ModelReasoningMenu.tsx](../../../apps/app/src/components/pickers/ModelReasoningMenu.tsx) | `ToggleGroup type="single"` | Line 94: ToggleGroup restyled with FAVORITE_SEGMENTS_CLASS_NAME. SegmentedControl size="sm". |
 | [plugins/team-chat/app/ChatSidebar.tsx](../../../plugins/team-chat/app/ChatSidebar.tsx) | `Create channel kind` | Line 1343: Public and Private Buttons swapping variant, no aria-pressed. RadioGroup with a description per option. |
 

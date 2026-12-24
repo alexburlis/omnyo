@@ -15,7 +15,6 @@ import {
 } from "./contract.ts";
 import { GlanceService } from "./lib/service.ts";
 import { DevServersService } from "./lib/dev-servers.ts";
-import { dismissWorkFailure, retryWorkFailure } from "./lib/work-actions.ts";
 
 export { rpcContract } from "./contract.ts";
 
@@ -142,8 +141,6 @@ export default function plugin(api: PluginApi): void {
 
       return service.index();
     },
-    "work.dismissFailure": (input) => dismissWorkFailure(api, input),
-    "work.retryFailure": (input) => retryWorkFailure(api, input),
   });
   api.agents.registerTool({
     name: toolNames.set,

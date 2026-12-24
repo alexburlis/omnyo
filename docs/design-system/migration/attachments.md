@@ -250,7 +250,7 @@ Decide first; see Open questions.
       "symbol": "image file name caption (317)",
       "note": "A caption on ink 55 % (`style` at 338) shown on hover or focus, handed here by Scrims and Hover reveal. Swap the inline style for `bg-media-scrim text-media-scrim-foreground` (Scrims recipe C) and keep it visible on focus."
     },
-    {"file": "apps/app/src/components/promptbox/editor/PromptImageAnchorPill.tsx", "symbol": "Inline image preview", "lines": [356], "note": "Keep the dedicated inline image preview.", "leave": true}
+    {"file": "apps/app/src/components/promptbox/editor/PromptImageAnchorPill.tsx", "symbol": "Inline image preview", "lines": [364], "note": "Keep the dedicated inline image preview.", "leave": true}
   ]
 }
 ```
@@ -331,7 +331,7 @@ Hidden file inputs beside chat and comment boxes. Match the Attachments pattern:
 
 | File | Lines |
 | --- | --- |
-| [apps/app/src/components/promptbox/PromptBoxInternal.tsx](../../../apps/app/src/components/promptbox/PromptBoxInternal.tsx) | 4530 |
+| [apps/app/src/components/promptbox/PromptBoxInternal.tsx](../../../apps/app/src/components/promptbox/PromptBoxInternal.tsx) | 4598 |
 | [plugins/tasks/views/activity/task-activity.tsx](../../../plugins/tasks/views/activity/task-activity.tsx) | 569 |
 | [plugins/tasks/views/detail/index.tsx](../../../plugins/tasks/views/detail/index.tsx) | 677 |
 | [plugins/tasks/views/manage/new-task-dialog.tsx](../../../plugins/tasks/views/manage/new-task-dialog.tsx) | 755 |
@@ -363,7 +363,7 @@ Leave: files already sent or saved (sent pills and images in a message, Tasks' s
 
 | File | Where | Change |
 | --- | --- | --- |
-| [apps/app/src/components/promptbox/editor/PromptImageAnchorPill.tsx](../../../apps/app/src/components/promptbox/editor/PromptImageAnchorPill.tsx) | `Inline image preview`, lines 356 | Keep the dedicated inline image preview. |
+| [apps/app/src/components/promptbox/editor/PromptImageAnchorPill.tsx](../../../apps/app/src/components/promptbox/editor/PromptImageAnchorPill.tsx) | `Inline image preview`, lines 364 | Keep the dedicated inline image preview. |
 
 <!-- inventory:end -->
 

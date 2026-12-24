@@ -3281,6 +3281,8 @@ try {
   }
 
   if (waitingOnly) {
+    const capacity = "Waiting for RAM pressure to drop and free disk space to exceed 3%";
+
     await page.evaluate(() => {
       const fixture = globalThis.__rowInteractions;
       fixture.scope = { kind: "inbox" };
@@ -3295,7 +3297,7 @@ try {
     await supplyInbox(
       fixtureInbox({
         waiting: [
-          inboxWaiting("callback", { group: "comes-back" }),
+          inboxWaiting("callback", { group: "comes-back", reason: capacity }),
           inboxWaiting("pinned", { group: "on-you", waitId: "wait-2" }),
         ],
         inbox: [needsYou("human", "Needs input"), inboxEntry("error", { title: "Failed chat" })],
@@ -3349,10 +3351,13 @@ try {
       assert.equal(await page.locator('[data-feed-row="active"] .ctf-progress').count(), 1);
       assert.equal(await page.locator('[data-feed-row="active"] .cg-row-menu').count(), 1);
       assert.equal(await page.locator('[data-feed-row="callback"] .cg-row-menu').count(), 1);
+      const compactWait = waiting.locator('[data-feed-row="callback"]');
+      await compactWait.locator(".ctf-title").tap();
+      assert.equal(await activeId(), "callback");
+      await compactWait.getByRole("button", { name: "Wait details for callback" }).tap();
+      await compactWait.locator("[data-wait-peek]").waitFor();
       await finishRun({
-        reportedChecks: [
-          "Compact touch rows start Waiting folded with a live whisper and omit the peek until tapped",
-        ],
+        reportedChecks: ["Compact waiting rows open on tap and show details separately"],
         digest: true,
       });
     }
@@ -3383,7 +3388,7 @@ try {
     assert.equal(await waiting.locator(".ctf-timeline").count(), 0);
     assert.deepEqual(await waiting.locator(".ctf-title").allTextContents(), [
       "Deploy result",
-      "Deploy result",
+      capacity,
     ]);
     assert.deepEqual(await waiting.locator(".ctf-row-detail-text").allTextContents(), [
       "pinned",
@@ -3415,13 +3420,23 @@ try {
     await page.mouse.move(1200, 700);
 
     await setActive("human");
-    await waiting.locator('[data-feed-row="callback"] .ctf-title').click();
-    await waiting.locator('[data-wait-peek="callback"]').waitFor();
-    assert.equal(
-      await activeId(),
-      "human",
-      "clicking a waiting row peeks inline instead of opening the chat",
-    );
+    const callbackRow = waiting.locator('[data-feed-row="callback"]');
+    const details = (id) => waiting.getByRole("button", { name: `Wait details for ${id}` });
+    await callbackRow.locator(".ctf-title").click();
+    assert.equal(await activeId(), "callback", "click opens the waiting chat directly");
+    assert.equal(await waiting.locator("[data-wait-peek]").count(), 0);
+    await setActive("human");
+    await callbackRow.locator(".ctf-row-detail-text").click();
+    assert.equal(await activeId(), "callback", "the second line opens the same chat");
+    await setActive("human");
+    await callbackRow.locator(".ctf-row-link").press("Enter");
+    assert.equal(await activeId(), "callback", "Enter opens the waiting chat directly");
+    await setActive("human");
+    await details("callback").click();
+    assert.equal(await details("callback").getAttribute("aria-expanded"), "true");
+    assert.equal(await activeId(), "human", "showing details leaves the chat alone");
+    assert.equal(await callbackRow.locator(".ctf-wait-peek-detail").textContent(), capacity);
+    assert.deepEqual(await page.evaluate(() => globalThis.__rowInteractions.inboxActions), []);
     await waiting
       .locator('[data-wait-peek="callback"]')
       .getByRole("button", { name: "Stop waiting", exact: true })
@@ -3433,14 +3448,14 @@ try {
     await page.waitForFunction(() => globalThis.__rowInteractions.active === "callback");
 
     await setActive("human");
-    await waiting.locator('[data-feed-row="pinned"] .ctf-title').click();
+    await details("pinned").click();
     const pinnedPeek = waiting.locator('[data-wait-peek="pinned"]');
     await pinnedPeek.waitFor();
     assert.equal(await activeId(), "human");
     await page.keyboard.press("Escape");
     await pinnedPeek.waitFor({ state: "detached" });
 
-    await waiting.locator('[data-feed-row="pinned"] .ctf-title').click();
+    await details("pinned").click();
     await pinnedPeek.getByRole("button", { name: "It happened", exact: true }).click();
     await page.waitForFunction(() => globalThis.__rowInteractions.inboxActions.length > 0);
     assert.deepEqual(await page.evaluate(() => globalThis.__rowInteractions.inboxActions.at(-1)), {
@@ -3450,7 +3465,7 @@ try {
       note: null,
     });
 
-    await waiting.locator('[data-feed-row="callback"] .ctf-title').click();
+    await details("callback").click();
     await waiting
       .locator('[data-wait-peek="callback"]')
       .getByRole("button", { name: "Stop waiting", exact: true })
@@ -3566,8 +3581,29 @@ try {
       .waitFor({ timeout: 5000 });
     assert.equal(await waiting.locator("[data-feed-row]").count(), 0);
     checks.push(
-      "Waiting splits out of Open, folds with live whisper, allows Inbox Zero, peeks inline on click, and sends happened/cancel-wait explicitly",
+      "Waiting opens directly by click and Enter, with separate details and explicit wait actions",
     );
+
+    await patchThread("callback", {
+      status: "idle",
+      hasPendingInteraction: false,
+      indicator: "callback-waiting",
+    });
+    await patchThread("extra-0", { isArchived: true });
+    await supplyInbox(fixtureInbox());
+    await setScope({ kind: "project", projectId: "row-fixture-project" }, "active");
+    const projectToggle = page.locator('.ct-section[data-section="waiting"]');
+
+    if ((await projectToggle.getAttribute("aria-expanded")) === "false")
+      await projectToggle.click();
+    const projectWait = row("callback");
+    await projectWait.locator(".ct-row-title").click();
+    assert.equal(await activeId(), "callback");
+    await setActive("active");
+    await projectWait.getByRole("button", { name: /Wait details for/ }).click();
+    await projectWait.locator("[data-wait-peek]").waitFor();
+    assert.equal(await activeId(), "active");
+    checks.push("Project waiting rows open directly and keep details separate");
 
     if (process.env.OMNYO_TEST_SCREENSHOT)
       await page.screenshot({ path: process.env.OMNYO_TEST_SCREENSHOT });

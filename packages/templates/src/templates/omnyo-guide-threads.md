@@ -25,6 +25,7 @@ Native questions and callback dependencies:
 
   omnyo question list [<thread-id>] [--self] --json
   omnyo question command [<thread-id>] [--self] --value '<JSON command>' --json
+  omnyo callback request --self --value '<JSON command>' --json
   omnyo callback wait [<thread-id>] [--self] --from <source-thread> --reason "..." --json
   omnyo callback waiting [<thread-id>] [--self] --json
   omnyo callback clear [<thread-id>] [--self] --id <exact-wait-id> --json
@@ -85,7 +86,7 @@ its own parent. A provider's own blocking question from a child chat, such as
 Claude Code's AskUserQuestion in plan mode, is also sent to the parent; the
 provider is told it was delivered and that the answer arrives as a message.
 
-Callbacks require a source with running or eligible queued work. Registration
+Legacy callbacks require a source with running or eligible queued work. Registration
 returns callbackMarker; the recorded source must include it in its completion
 reply with omnyo thread tell <consumer> --mode auto. A wait does not dispatch work
 or schedule a reply. Human actions use the input UI. Resources and scheduled
@@ -103,6 +104,10 @@ Inbox, waits and work:
   omnyo inbox undo [<move-id>] [--json]
   omnyo inbox failures <thread-id> [--json]
   omnyo inbox acknowledge-failure <thread-id> --failure <id> (--turn <stored-turn-id> | --before-turn) --reason "..." [--json]
+  omnyo wait status --self --json
+  omnyo wait results --self --handles '<JSON array>' --json
+  omnyo wait subscribe --self --event <key> --by <time> --json
+  omnyo wait cancel <wait-id> --generation <n> --self --json
   omnyo wait [<thread-id>] [--self] --key <key> --for "..." [--chat <id>]... [--event <key>]... [--check "..." --at <when>] [--report "..."] [--all|--any] [--by <when>] [--resume "..."] [--after <wait-id>] --json
   omnyo wait rearm|done|cancel <wait-id> [<thread-id>] [--self] --json
   omnyo wait met <wait-id> --condition <key> [--result "..."] [<thread-id>] [--self] --json
@@ -139,8 +144,17 @@ Acknowledgment preserves history and does not replay work, archive the chat,
 declare completion or force archive readiness. Keep the normal caller identity.
 
 
-Agents end every turn by asking a native required question, registering
-omnyo wait, or stopping. In a wake turn they answer with omnyo wait rearm (nothing
+When wait status shows enabled, start authorized commands with
+omnyo terminal create --thread <id> --json -- <argv...> and keep each handle.
+Use callback request with action attach and the existing sourceThreadId and
+producerRequestId, or action request with sourceThreadId and text only if
+authorized to send work. Subscribe to observable events. Keep working until
+blocked, then call yieldUntil with handles, mode any or all, nextStep, deadline
+in Unix milliseconds and a unique requestKey. Continue on ready. End the turn
+immediately on yielding. Report a rejection. Cancelling leaves jobs running.
+
+Only legacy chats register callbacks with callback wait or use wait --chat,
+wait --event and terminal create --resume. In a legacy wake turn they answer with omnyo wait rearm (nothing
 changed), omnyo wait met (one condition of a joined wait) or omnyo wait done (the
 owner's message reports the event). Wait commands default to OMNYO_THREAD_ID.
 Event keys look like <family>:<target>. omnyo wait sources lists every installed
@@ -158,11 +172,14 @@ families with api.experimental_eventSources.register.
 tell --self --send-at registers a check (omnyo wait --check --at). A tell to
 another chat with --send-at shows on that chat as a dated row; if that chat is
 archived when it comes due, nothing is delivered and your root shows "Couldn't
-post to <chat>: archived". Send /goal <objective> in Codex or Claude Code
-to use its native goal. omnyo pursue goal forwards the command. Check
-omnyo pursue status for the last reported state. Only saved plans and
-existing Pursue goals use a separate judge. omnyo pursue loop is a check
-that only omnyo wait rearm keeps silent.
+post to <chat>: archived".
+
+In Codex and supported Claude Code sessions, send /goal <objective> to set
+a goal, /goal to inspect it or /goal clear to remove it. Codex also accepts
+/goal pause and /goal resume. Both providers report status above the composer.
+Pi extensions and ACP agents define their own arguments when they advertise
+/goal. Only the provider decides when to continue. Plain messages pass through unchanged.
+Use omnyo runs loop for a recurring check and omnyo wait rearm to stay silent.
 
 The shared work summary reports Needs you, Working, Blocked, Waiting, Open,
 External (only an outside event remains) or Ready to archive, with reasons, actors and simultaneous activity/input facts.
@@ -573,7 +590,7 @@ Messaging:
   omnyo thread compact [id]                   Request compaction of an idle or errored thread's context
   omnyo thread clear [id]                     Clear model context for an idle or failed thread
   omnyo thread cancel-plan [id]               Exit the provider's active Plan mode
-  omnyo thread clear-goal [id]                Clear the provider's active Goal
+  omnyo thread clear-goal [id]                Clear an active goal on providers with native clear support
     --self                                 Target current thread
 
   `thread compact` enqueues the same structured /compact turn used by the

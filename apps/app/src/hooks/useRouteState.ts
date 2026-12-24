@@ -7,10 +7,8 @@ interface RouteState {
   projectId: string | undefined;
   threadId: string | undefined;
   isThreadView: boolean;
-  isArchivedView: boolean;
   isToolsView: boolean;
   isRootView: boolean;
-  isProjectlessView: boolean;
 }
 
 const entryStartedAtByLocation = new WeakMap<object, number>();
@@ -31,8 +29,6 @@ export function useRouteState(): RouteState {
   );
 
   const projectlessThreadMatch = useMatch("/threads/:threadId/*");
-  const projectlessArchivedMatch = useMatch("/archived");
-  const projectArchivedMatch = useMatch("/projects/:projectId/archived");
 
   const isToolsPath =
     isToolsRoutePath(location.pathname) ||
@@ -55,7 +51,7 @@ export function useRouteState(): RouteState {
   const projectRouteProjectId = projectMatch?.params.projectId;
 
   const projectId =
-    projectlessThreadId !== undefined || Boolean(projectlessArchivedMatch)
+    projectlessThreadId !== undefined
       ? PERSONAL_PROJECT_ID
       : isUnsupportedPersonalProjectThread
         ? undefined
@@ -68,13 +64,7 @@ export function useRouteState(): RouteState {
     isThreadView:
       Boolean(projectlessThreadMatch) ||
       (Boolean(projectThreadMatch) && !isUnsupportedPersonalProjectThread),
-    isArchivedView:
-      Boolean(projectArchivedMatch) || Boolean(projectlessArchivedMatch),
     isToolsView: isToolsPath || location.pathname === "/automations",
     isRootView,
-    isProjectlessView:
-      isRootView ||
-      projectlessThreadId !== undefined ||
-      Boolean(projectlessArchivedMatch),
   };
 }

@@ -20,6 +20,7 @@ import {
   registerOptimisticVoiceEntry,
   resetVoiceTranscriptionStoreForTest,
   retryVoiceTranscriptionJob,
+  subscribeVoiceTranscriptionJob,
   unregisterOptimisticVoiceEntry,
   useDraftVoiceTranscriptions,
   useFailedVoiceSends,
@@ -391,5 +392,148 @@ describe("voice-transcription-store", () => {
     expect(formatVoiceDuration(999)).toBeNull();
     expect(formatVoiceDuration(1_000)).toBe("0:01");
     expect(formatVoiceDuration(65_900)).toBe("1:05");
+  });
+
+  it("ignores late failVoiceJobCapture while transcribing and drops audio on resolved or cancelled", async () => {
+    const deferred = createDeferredPromise<string>();
+
+    const job = createVoiceTranscriptionJob({
+      targetKey: "draft:late-capture",
+      mode: "send",
+      durationMs: 2_000,
+      onTranscribe: () => deferred.promise,
+    });
+
+    attachVoiceJobAudio(job.id, makeAudio());
+    failVoiceJobCapture(job.id, "late mic error");
+    expect(getVoiceTranscriptionJob(job.id)?.phase).toEqual({
+      kind: "transcribing",
+      attempt: 1,
+    });
+    expect(getVoiceTranscriptionJob(job.id)?.hasAudio).toBe(true);
+
+    deferred.resolve("clean");
+    await expect(waitForVoiceTranscriptionJob(job.id)).resolves.toBe("clean");
+    expect(getVoiceTranscriptionJob(job.id)?.hasAudio).toBe(false);
+
+    const cancelJob = createVoiceTranscriptionJob({
+      targetKey: "draft:cancel-drop",
+      mode: "send",
+      durationMs: 2_000,
+      onTranscribe: () => new Promise<string>(() => {}),
+    });
+
+    attachVoiceJobAudio(cancelJob.id, makeAudio());
+    cancelVoiceTranscriptionJob(cancelJob.id);
+    expect(getVoiceTranscriptionJob(cancelJob.id)?.hasAudio).toBe(false);
+  });
+
+  it("supports synchronous retry from a failure subscriber and rejects retry for non-retryable capture failures", async () => {
+    let attempts = 0;
+
+    const job = createVoiceTranscriptionJob({
+      targetKey: "draft:sync-retry",
+      mode: "send",
+      durationMs: 1_500,
+      onTranscribe: async () => {
+        attempts += 1;
+
+        if (attempts === 1) throw new Error("transient");
+
+        return "retried ok";
+      },
+    });
+
+    let retried = false;
+    renderHook(() => {
+      const snaps = useVoiceTranscriptionJobsByIds([job.id]);
+
+      if (!retried && snaps[0]?.phase.kind === "failed") {
+        retried = true;
+        retryVoiceTranscriptionJob(job.id);
+      }
+
+      return snaps;
+    });
+
+    attachVoiceJobAudio(job.id, makeAudio());
+    await vi.waitFor(() => {
+      expect(getVoiceTranscriptionJob(job.id)?.phase).toEqual({
+        kind: "resolved",
+        text: "retried ok",
+      });
+    });
+
+    const captureFailed = createVoiceTranscriptionJob({
+      targetKey: "draft:no-retry",
+      mode: "draft",
+      durationMs: 1_000,
+      onTranscribe: async () => "should never run",
+    });
+
+    failVoiceJobCapture(captureFailed.id, "Empty clip");
+    attachVoiceJobAudio(captureFailed.id, makeAudio());
+    retryVoiceTranscriptionJob(captureFailed.id);
+    expect(getVoiceTranscriptionJob(captureFailed.id)?.phase).toEqual({
+      kind: "failed",
+      reason: "Empty clip",
+      retryable: false,
+    });
+  });
+
+  it("does not re-render unrelated useVoiceTranscriptionJobsByIds subscribers", () => {
+    const watched = createVoiceTranscriptionJob({
+      targetKey: "draft:watched",
+      mode: "send",
+      durationMs: 1_000,
+      onTranscribe: () => new Promise<string>(() => {}),
+    });
+
+    let unrelatedRenders = 0;
+    renderHook(() => {
+      unrelatedRenders += 1;
+
+      return useVoiceTranscriptionJobsByIds([watched.id]);
+    });
+    const baseline = unrelatedRenders;
+
+    const other = createVoiceTranscriptionJob({
+      targetKey: "draft:other",
+      mode: "draft",
+      durationMs: 1_000,
+      onTranscribe: () => new Promise<string>(() => {}),
+    });
+
+    act(() => {
+      attachVoiceJobAudio(other.id, makeAudio());
+      cancelVoiceTranscriptionJob(other.id);
+    });
+    expect(unrelatedRenders).toBe(baseline);
+  });
+
+  it("does not pop a failure toast if a subscriber synchronously cancels", () => {
+    const toastErrorSpy = vi.mocked(appToast.error);
+    toastErrorSpy.mockClear();
+
+    const job = createVoiceTranscriptionJob({
+      targetKey: "draft:hidden-sync-cancel",
+      mode: "draft",
+      durationMs: 1_000,
+      onTranscribe: async () => "ok",
+    });
+
+    const unsub = subscribeVoiceTranscriptionJob(job.id, () => {
+      if (getVoiceTranscriptionJob(job.id)?.phase.kind === "failed") {
+        cancelVoiceTranscriptionJob(job.id);
+      }
+    });
+
+    try {
+      failVoiceJobCapture(job.id, "Temporary failure");
+      expect(getVoiceTranscriptionJob(job.id)?.phase.kind).toBe("cancelled");
+      expect(toastErrorSpy).not.toHaveBeenCalled();
+    } finally {
+      unsub();
+    }
   });
 });

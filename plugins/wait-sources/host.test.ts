@@ -21,8 +21,8 @@ afterEach(async () => {
 });
 
 describe("wait sources host entry", () => {
-  it("uses available blocks and rejects an unknown pressure reading", () => {
-    const fs = { bavail: 3, bsize: 4096, blocks: 100 };
+  it("uses macOS available space and rejects an unknown pressure reading", () => {
+    const fs = { available: 12288n, total: 409600n };
     expect(capacitySample("1\n", fs)).toEqual({
       pressure: "normal",
       availableBytes: 12288,

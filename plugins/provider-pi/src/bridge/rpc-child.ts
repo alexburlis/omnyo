@@ -126,7 +126,7 @@ export function buildPiChildEnv(
 type PiRpcChildPhase =
   | { kind: "running" }
   | { kind: "closing-gracefully"; graceTimer: ReturnType<typeof setTimeout> }
-  | { kind: "killing"; killTimer: ReturnType<typeof setTimeout> }
+  | { kind: "killing"; killTimer: ReturnType<typeof setTimeout> | null }
   | { kind: "exited"; info: PiRpcChildExitInfo };
 
 function clearChildPhaseTimer(phase: PiRpcChildPhase): void {
@@ -135,7 +135,7 @@ function clearChildPhaseTimer(phase: PiRpcChildPhase): void {
       clearTimeout(phase.graceTimer);
       break;
     case "killing":
-      clearTimeout(phase.killTimer);
+      if (phase.killTimer !== null) clearTimeout(phase.killTimer);
       break;
     case "running":
     case "exited":
@@ -329,7 +329,7 @@ export class PiRpcChild {
 
       const killTimer = setTimeout(() => {
         if (this.phase.kind === "killing") {
-          this.phase = { kind: "running" };
+          this.phase = { kind: "killing", killTimer: null };
           experimental_killPortableProcess(this.child, "SIGKILL");
         }
       }, SIGKILL_ESCALATION_MS);

@@ -1,4 +1,7 @@
-import { pendingInteractionPayloadSchema } from "@omnyo/domain";
+import {
+  pendingInteractionPayloadSchema,
+  yieldOriginSchema,
+} from "@omnyo/domain";
 import { z } from "zod";
 
 export const BRIDGE_INBOUND_REQUEST_METHODS = {
@@ -12,6 +15,7 @@ export const toolCallRequestParamsSchema = z
     threadId: z.string().min(1).optional(),
     turnId: z.union([z.string().min(1), z.null()]),
     callId: z.string().min(1),
+    yieldOrigin: yieldOriginSchema.optional(),
     tool: z.string().min(1),
     arguments: z.unknown(),
   })

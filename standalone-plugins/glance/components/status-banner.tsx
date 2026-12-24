@@ -2,12 +2,12 @@ import { useEffect, useRef, useState } from "react";
 import {
   experimental_Icon as Icon,
   experimental_useAppNavigate,
-  useRpc,
+  useSdk,
 } from "@omnyo/plugin-sdk/app";
 import { Button } from "@omnyo/shared-ui/button";
 import { Notice } from "@omnyo/shared-ui/notice";
 import type { StatusTone } from "@omnyo/shared-ui/status-row";
-import type { GlanceRpcContract, NoticeAction } from "../contract";
+import { z } from "zod";
 import type { WorkSummary } from "./chat-card";
 
 export interface StatusBannerProps {
@@ -17,6 +17,26 @@ export interface StatusBannerProps {
 }
 
 type WorkFailure = WorkSummary["failures"][number];
+
+type NoticeAction = NonNullable<WorkSummary["notices"]>[number]["action"];
+
+const smDismissOutputSchema = z.discriminatedUnion("ok", [
+  z.object({ ok: z.literal(true), value: z.object({ dismissedAt: z.number().nonnegative() }) }),
+  z.object({
+    ok: z.literal(false),
+    error: z.object({ code: z.string(), message: z.string() }),
+  }),
+]);
+
+function skippedStep(action: NoticeAction) {
+  if (action?.pluginId !== "state-machines" || action.kind !== "dismiss-skipped") return null;
+  const { refId } = action;
+  const separator = refId.indexOf(":");
+
+  if (separator <= 0 || separator >= refId.length - 1) return null;
+
+  return { instanceId: refId.slice(0, separator), invocationId: refId.slice(separator + 1) };
+}
 
 type FailureOrigin = { kind: "child"; threadId: string } | { kind: "run" } | { kind: "job" };
 
@@ -46,7 +66,7 @@ type BannerEntry =
       text: string;
       next: string | null;
       targetThreadId: string | null;
-      noticeAction: NoticeAction | null;
+      step: ReturnType<typeof skippedStep>;
     };
 
 type BannerActionState =
@@ -106,7 +126,7 @@ function buildBannerEntries(threadId: string, work: WorkSummary): BannerEntry[] 
       text: notice.text,
       next: notice.next ?? null,
       targetThreadId: notice.sourceId,
-      noticeAction: notice.action ?? null,
+      step: skippedStep(notice.action),
     });
   }
 
@@ -122,7 +142,7 @@ function entryIcon(entry: BannerEntry): string {
 }
 
 function actionThreadId(entry: BannerEntry, threadId: string): string | null {
-  if (entry.kind === "notice") return entry.targetThreadId ?? threadId;
+  if (entry.kind === "notice") return entry.targetThreadId;
 
   if (entry.kind === "blocked") return null;
 
@@ -131,9 +151,38 @@ function actionThreadId(entry: BannerEntry, threadId: string): string | null {
   return entry.origin.kind === "run" ? threadId : null;
 }
 
+function dismissAction(sdk: ReturnType<typeof useSdk>, entry: BannerEntry, target: string | null) {
+  if (entry.kind === "failed" && target !== null && entry.failureId) {
+    const { failureId, turnId } = entry;
+
+    return async () => {
+      await sdk.experimental_inbox.acknowledgeFailure({
+        threadId: target,
+        failureId,
+        turnId,
+        reason: "Dismissed in Glance",
+      });
+    };
+  }
+
+  if (entry.kind !== "notice" || !entry.step) return null;
+  const input = entry.step;
+
+  return async () => {
+    const result = await sdk.plugins.callRpc({
+      pluginId: "state-machines",
+      method: "sm_exception_dismiss",
+      input,
+      outputSchema: smDismissOutputSchema,
+    });
+
+    if (!result.ok) throw new Error(result.error.message);
+  };
+}
+
 /** Renders compact status banners that say what failed and offer only actions that work for its source. */
 export function StatusBanner({ threadId, work, surface = "card" }: StatusBannerProps) {
-  const rpc = useRpc<GlanceRpcContract>();
+  const sdk = useSdk();
   const navigate = experimental_useAppNavigate();
   const [actionState, setActionState] = useState<BannerActionState>({ kind: "idle" });
   const [expanded, setExpanded] = useState<string | null>(null);
@@ -158,31 +207,35 @@ export function StatusBanner({ threadId, work, surface = "card" }: StatusBannerP
 
   if (visibleEntries.length === 0) return null;
 
-  const runAction = (
-    nextPending: BannerActionState,
+  const runAction = async (
+    kind: "retrying" | "dismissing",
     key: string,
-    fallbackError: string,
-    task: () => Promise<{ ok: true }>,
+    task: () => Promise<void>,
   ) => {
     if (pending.current) return;
-
     pending.current = true;
-    setActionState(nextPending);
+    setActionState({ kind, key });
 
-    void task()
-      .then(
-        () => {
-          if (mounted.current) setActionState({ kind: "idle" });
-        },
-        (reason) => {
-          if (!mounted.current) return;
-          const message = reason instanceof Error ? reason.message : fallbackError;
-          setActionState({ kind: "error", key, message });
-        },
-      )
-      .finally(() => {
-        pending.current = false;
+    try {
+      await task();
+
+      if (mounted.current) setActionState({ kind: "idle" });
+    } catch (reason) {
+      if (!mounted.current) return;
+
+      const fallback =
+        kind === "retrying"
+          ? "Could not retry run. Try again."
+          : "Could not dismiss status. Try again.";
+
+      setActionState({
+        kind: "error",
+        key,
+        message: reason instanceof Error ? reason.message : fallback,
       });
+    } finally {
+      pending.current = false;
+    }
   };
 
   return (
@@ -199,46 +252,11 @@ export function StatusBanner({ threadId, work, surface = "card" }: StatusBannerP
         const openThreadId =
           entry.kind === "failed" && entry.origin.kind === "child" ? entry.origin.threadId : null;
 
-        const canRetry =
-          (entry.kind === "failed" && target !== null) ||
-          (entry.kind === "notice" && entry.targetThreadId !== null);
-
-        const canDismiss =
-          (entry.kind === "failed" && target !== null) ||
-          (entry.kind === "notice" && entry.noticeAction !== null);
-
+        const dismiss = dismissAction(sdk, entry, target);
         const more = entry.kind === "failed" ? entry.more : [];
         const showMore = more.length > 0 && expanded === entry.key;
         const next = entry.kind === "blocked" ? null : entry.next;
         const actionError = actionState.kind === "error" && actionState.key === entry.key;
-
-        const retry = () => {
-          if (target === null) return;
-
-          runAction(
-            { kind: "retrying", key: entry.key },
-            entry.key,
-            "Could not retry run. Try again.",
-            () => rpc.call("work.retryFailure", { threadId: target }),
-          );
-        };
-
-        const dismiss = () => {
-          if (target === null) return;
-
-          runAction(
-            { kind: "dismissing", key: entry.key },
-            entry.key,
-            "Could not dismiss status. Try again.",
-            () =>
-              rpc.call("work.dismissFailure", {
-                threadId: target,
-                failureId: entry.kind === "failed" ? entry.failureId : null,
-                turnId: entry.kind === "failed" ? entry.turnId : null,
-                noticeAction: entry.kind === "notice" ? entry.noticeAction : null,
-              }),
-          );
-        };
 
         return (
           <Notice
@@ -267,7 +285,7 @@ export function StatusBanner({ threadId, work, surface = "card" }: StatusBannerP
               ) : null
             }
             actions={
-              openThreadId !== null || canRetry || canDismiss ? (
+              target !== null || dismiss ? (
                 <>
                   {openThreadId !== null ? (
                     <Button
@@ -285,20 +303,29 @@ export function StatusBanner({ threadId, work, surface = "card" }: StatusBannerP
                     </Button>
                   ) : null}
 
-                  {canRetry ? (
-                    <Button variant="soft" size="xs" disabled={busy} onClick={retry}>
+                  {target !== null ? (
+                    <Button
+                      variant="soft"
+                      size="xs"
+                      disabled={busy}
+                      onClick={() =>
+                        void runAction("retrying", entry.key, async () => {
+                          await sdk.threads.experimental_continue({ threadId: target, now: true });
+                        })
+                      }
+                    >
                       {isRetrying ? "Retrying…" : "Retry"}
                     </Button>
                   ) : null}
 
-                  {canDismiss ? (
+                  {dismiss ? (
                     <Button
                       variant="ghost"
                       size="icon-xs"
                       disabled={busy}
                       aria-label={isDismissing ? "Dismissing…" : "Dismiss"}
                       className="text-muted-foreground hover:text-foreground"
-                      onClick={dismiss}
+                      onClick={() => void runAction("dismissing", entry.key, dismiss)}
                     >
                       <Icon name="X" aria-hidden="true" />
                     </Button>

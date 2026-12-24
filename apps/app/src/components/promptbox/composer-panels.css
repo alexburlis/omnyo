@@ -51,7 +51,10 @@
     font-size: 13px;
     gap: 6px;
   }
-  [data-app-content-shell]:has([data-chat-header]):has(
+  [data-app-content-shell]:has([data-compact-bottom-bar]),
+  [data-app-content-shell]:has(
+      [data-chat-header]:not(:has([data-compact-bottom-bar]))
+    ):has(
       [data-app-composer-role="primary"]
         :is(
           [data-composer-prompt-visible],
@@ -69,35 +72,51 @@
         [data-composer-prompt-placeholder]
       )
   ) {
-    padding: 0;
+    padding: 0 12px 2px;
   }
-  [data-app-composer-role="primary"] > [data-follow-up-composer-anchor] {
-    --composer-leading-radius: 22px;
+  [data-app-composer-role="primary"][data-has-prompt="true"] {
+    position: relative;
+    & > [data-composer-upper-chrome] {
+      display: flex;
+      flex-direction: column;
+      gap: var(--composer-gap);
+      position: absolute;
+      inset: auto 0 100%;
+      z-index: 20;
+      pointer-events: none;
+      & > * {
+        pointer-events: auto;
+      }
+    }
+    & [data-composer-banner-band] {
+      display: grid;
+      grid-template-rows: 1fr;
+      overflow: hidden;
+      & > [data-composer-banner-band-clip] {
+        display: block;
+        min-height: 0;
+        overflow: hidden;
+      }
+    }
   }
   [data-app-composer-role="primary"][data-has-dock-surface="true"] {
     --composer-gap: 0px;
+    --mobile-composer-radius: 20px;
     & > [data-composer-status-line] {
       padding: 0 10px 6px;
     }
     & [data-queue-attached] {
-      border-top-left-radius: 22px;
-      border-top-right-radius: 22px;
+      border-top-left-radius: var(--mobile-composer-radius);
+      border-top-right-radius: var(--mobile-composer-radius);
     }
-    &
-      [data-follow-up-composer-anchor]:is(
-        [data-composer-prompt-visible],
-        [data-composer-mobile-action]
-      ) {
-      border-bottom-left-radius: clamp(
-        22px,
-        calc(env(safe-area-inset-bottom) * 1.6),
-        55px
+    & > [data-follow-up-composer-anchor] {
+      --composer-leading-radius: var(--mobile-composer-radius);
+      --composer-background: light-dark(
+        var(--material-raised),
+        color-mix(in oklab, var(--canvas), var(--ink) 5%)
       );
-      border-bottom-right-radius: clamp(
-        22px,
-        calc(env(safe-area-inset-bottom) * 1.6),
-        55px
-      );
+      border-bottom-left-radius: var(--mobile-composer-radius);
+      border-bottom-right-radius: var(--mobile-composer-radius);
     }
     & [data-mobile-archive-readiness] {
       padding: 12px clamp(14px, calc(env(safe-area-inset-bottom) * 0.65), 23px)
@@ -108,47 +127,30 @@
         clamp(10px, calc(env(safe-area-inset-bottom) * 0.65), 22px);
     }
     & [data-promptbox-action-row]:not([data-promptbox-compact] *) {
-      padding: 0 clamp(6px, calc(env(safe-area-inset-bottom) * 0.65), 23px)
-        clamp(6px, calc(env(safe-area-inset-bottom) * 0.32), 11px);
+      padding: 0 8px 8px;
       gap: 1px;
     }
   }
-  [data-software-keyboard]
-    [data-app-content-shell]:has(
-      [data-app-composer-role="primary"] [data-follow-up-composer]:focus-within
-    ):has([data-chat-header]) {
-    padding-top: 0;
-    & [data-chat-header] {
-      display: none;
+  [data-app-content-shell]:has(
+    [data-chat-header]:not(:has([data-compact-bottom-bar]))
+  ) {
+    --omnyo-chat-header-offset: var(--omnyo-app-chrome-row-height);
+    --status-inset: 0px;
+    & [data-chat-header] > [data-app-page-header] {
+      height: var(--omnyo-chat-header-offset);
+      margin-bottom: calc(-1 * var(--omnyo-chat-header-offset));
+      z-index: 30;
     }
-    & [data-app-composer-role="primary"]:focus-within {
-      & > :not([data-follow-up-composer-anchor]),
-      & [data-composer-banner-band] {
-        display: none;
-      }
-      & [data-follow-up-composer-anchor][data-composer-prompt-visible] {
-        --composer-leading-radius: 22px;
-        border-bottom-left-radius: 0;
-        border-bottom-right-radius: 0;
-      }
-      & [data-promptbox-action-row]:not([data-promptbox-compact] *) {
-        padding: 0 12px 4px;
-      }
-    }
-    &
-      [data-bottom-anchored-scroll]:has(
-        > [data-page-scroll-viewport]
-          > div
-          > [data-scroll-footer]
-          [data-follow-up-composer]:focus-within
-      ) {
+    & [data-bottom-anchored-scroll] {
       position: relative;
-      --status-inset: env(safe-area-inset-top, 0px);
       & > [data-page-scroll-viewport] {
-        scroll-padding-top: calc(var(--status-inset) + 8px);
+        scroll-padding-top: var(--omnyo-chat-header-offset);
       }
-      & > [data-page-scroll-viewport] > div > [data-page-content-column] {
-        padding-top: calc(var(--status-inset) + 8px);
+      & > [data-page-scroll-viewport] > div {
+        padding-top: var(--omnyo-chat-header-offset);
+      }
+      & > [data-page-scroll-viewport] .sticky:not([data-scroll-footer]) {
+        top: var(--omnyo-chat-header-offset);
       }
       /* Fade the paint itself. A masked opaque bar clips text at 2x scale. */
       &::before {
@@ -158,6 +160,7 @@
         inset: 0 0 auto;
         z-index: 31;
         height: calc(var(--status-inset) + 8px);
+        opacity: 0;
         background:
           linear-gradient(var(--material-status-fade), transparent 82%),
           linear-gradient(
@@ -170,13 +173,196 @@
       }
     }
   }
+  [data-app-content-shell]:not(:has(> main:first-child)):has(
+      [data-chat-header]:not(:has([data-compact-bottom-bar]))
+    )
+    > main,
+  [data-app-content-shell]:has([data-compact-bottom-bar]) > main {
+    overflow-y: clip;
+  }
+  [data-app-content-shell]:has(> main:first-child):has(
+      [data-chat-header]:not(:has([data-compact-bottom-bar]))
+    ) {
+    --omnyo-chat-header-offset: calc(
+      env(safe-area-inset-top, 0px) + var(--omnyo-app-chrome-row-height)
+    );
+    --status-inset: env(safe-area-inset-top, 0px);
+    padding-top: 0;
+    & [data-chat-header] > [data-app-page-header] {
+      padding-top: env(safe-area-inset-top, 0px);
+    }
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    [data-app-content-shell]:has(
+      [data-chat-header]:not(:has([data-compact-bottom-bar]))
+    ) {
+      & [data-chat-header] > [data-app-page-header] {
+        transition:
+          transform var(--omnyo-keyboard-duration, var(--motion-duration-base))
+            var(--motion-ease-sheet),
+          opacity var(--omnyo-keyboard-duration, var(--motion-duration-base))
+            var(--motion-ease-out),
+          visibility 0s linear 0s;
+      }
+      & [data-bottom-anchored-scroll]::before {
+        transition: opacity
+          var(--omnyo-keyboard-duration, var(--motion-duration-base))
+          var(--motion-ease-out);
+      }
+    }
+    [data-app-content-shell]:has([data-compact-bottom-bar])
+      [data-chat-header]
+      > [data-compact-bottom-bar] {
+      transition:
+        margin-bottom
+          var(--omnyo-keyboard-duration, var(--motion-duration-base))
+          var(--motion-ease-sheet),
+        transform var(--omnyo-keyboard-duration, var(--motion-duration-base))
+          var(--motion-ease-sheet),
+        opacity var(--omnyo-keyboard-duration, var(--motion-duration-base))
+          var(--motion-ease-out),
+        visibility 0s linear 0s;
+    }
+    [data-testid="app-sidebar-trigger-overlay"] {
+      transition:
+        transform var(--omnyo-keyboard-duration, var(--motion-duration-base))
+          var(--motion-ease-sheet),
+        opacity var(--omnyo-keyboard-duration, var(--motion-duration-base))
+          var(--motion-ease-out),
+        visibility 0s linear 0s;
+    }
+    [data-app-composer-role="primary"][data-has-prompt="true"]
+      > [data-composer-upper-chrome] {
+      transition:
+        transform var(--omnyo-keyboard-duration, var(--motion-duration-base))
+          var(--motion-ease-sheet),
+        opacity var(--omnyo-keyboard-duration, var(--motion-duration-base))
+          var(--motion-ease-out),
+        visibility 0s linear 0s;
+    }
+    [data-app-composer-role="primary"][data-has-prompt="true"]
+      [data-composer-banner-band] {
+      transition:
+        grid-template-rows
+          var(--omnyo-keyboard-duration, var(--motion-duration-base))
+          var(--motion-ease-sheet),
+        opacity var(--omnyo-keyboard-duration, var(--motion-duration-base))
+          var(--motion-ease-out),
+        visibility 0s linear 0s;
+    }
+  }
+  body[data-software-keyboard="composer"] {
+    &:not(:has([data-compact-bottom-bar]))
+      [data-testid="app-sidebar-trigger-overlay"] {
+      transform: translate3d(0, calc(-100% - env(safe-area-inset-top, 0px)), 0);
+      opacity: 0;
+      pointer-events: none;
+      visibility: hidden;
+    }
+    &
+      [data-app-content-shell]:has(
+        [data-chat-header]:not(:has([data-compact-bottom-bar]))
+      ) {
+      & [data-chat-header] > [data-app-page-header] {
+        transform: translate3d(0, -100%, 0);
+        opacity: 0;
+        pointer-events: none;
+        visibility: hidden;
+      }
+      & [data-bottom-anchored-scroll]::before {
+        opacity: 1;
+      }
+      & [data-bottom-anchored-scroll] > [data-page-scroll-viewport] {
+        scroll-padding-top: calc(var(--status-inset) + 8px);
+      }
+      &
+        [data-bottom-anchored-scroll]
+        > [data-page-scroll-viewport]
+        .sticky:not([data-scroll-footer]) {
+        top: calc(var(--status-inset) + 8px);
+      }
+    }
+    &
+      [data-app-content-shell]:has([data-compact-bottom-bar])
+      [data-chat-header]
+      > [data-compact-bottom-bar] {
+      margin-bottom: calc(-1 * var(--omnyo-app-chrome-row-height));
+      transform: translate3d(0, 100%, 0);
+      opacity: 0;
+      pointer-events: none;
+      visibility: hidden;
+    }
+    & [data-app-composer-role="primary"][data-has-prompt="true"] {
+      & > [data-composer-upper-chrome] {
+        transform: translate3d(0, 12px, 0);
+        opacity: 0;
+        pointer-events: none;
+        visibility: hidden;
+      }
+      & [data-composer-banner-band] {
+        grid-template-rows: 0fr;
+        opacity: 0;
+        pointer-events: none;
+        visibility: hidden;
+      }
+    }
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    body[data-software-keyboard="composer"] {
+      &:not(:has([data-compact-bottom-bar]))
+        [data-testid="app-sidebar-trigger-overlay"],
+      &
+        [data-app-content-shell]:has(
+          [data-chat-header]:not(:has([data-compact-bottom-bar]))
+        )
+        [data-chat-header]
+        > [data-app-page-header],
+      &
+        [data-app-composer-role="primary"][data-has-prompt="true"]
+        > [data-composer-upper-chrome] {
+        transition:
+          transform var(--omnyo-keyboard-duration, var(--motion-duration-base))
+            var(--motion-ease-sheet),
+          opacity var(--omnyo-keyboard-duration, var(--motion-duration-base))
+            var(--motion-ease-out),
+          visibility 0s linear
+            var(--omnyo-keyboard-duration, var(--motion-duration-base));
+      }
+      &
+        [data-app-content-shell]:has([data-compact-bottom-bar])
+        [data-chat-header]
+        > [data-compact-bottom-bar] {
+        transition:
+          margin-bottom
+            var(--omnyo-keyboard-duration, var(--motion-duration-base))
+            var(--motion-ease-sheet),
+          transform var(--omnyo-keyboard-duration, var(--motion-duration-base))
+            var(--motion-ease-sheet),
+          opacity var(--omnyo-keyboard-duration, var(--motion-duration-base))
+            var(--motion-ease-out),
+          visibility 0s linear
+            var(--omnyo-keyboard-duration, var(--motion-duration-base));
+      }
+      &
+        [data-app-composer-role="primary"][data-has-prompt="true"]
+        [data-composer-banner-band] {
+        transition:
+          grid-template-rows
+            var(--omnyo-keyboard-duration, var(--motion-duration-base))
+            var(--motion-ease-sheet),
+          opacity var(--omnyo-keyboard-duration, var(--motion-duration-base))
+            var(--motion-ease-out),
+          visibility 0s linear
+            var(--omnyo-keyboard-duration, var(--motion-duration-base));
+      }
+    }
+  }
 }
 
 @media (width < 48rem) {
   [data-follow-up-composer] [data-promptbox-editor-scroll] {
-    padding: 8px 18px 2px;
-    min-height: 31px !important;
-    max-height: 73px !important;
+    padding: 10px 16px 4px;
+    min-height: 35px !important;
     line-height: 21px;
     overscroll-behavior: contain;
     overflow-y: auto;

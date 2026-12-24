@@ -230,7 +230,7 @@ An element of the retired `alert` module, or of State Machines' local `Alert` wr
 | File | Lines |
 | --- | --- |
 | [plugins/automations/workflow-panel.tsx](../../../plugins/automations/workflow-panel.tsx) | 1199, 1552, 1594 |
-| [plugins/inline-vis/app.tsx](../../../plugins/inline-vis/app.tsx) | 758, 773, 818 |
+| [plugins/inline-vis/app.tsx](../../../plugins/inline-vis/app.tsx) | 710, 725, 770 |
 | [plugins/keep-awake/app.tsx](../../../plugins/keep-awake/app.tsx) | 194 |
 | [plugins/memory/app.tsx](../../../plugins/memory/app.tsx) | 478, 487 |
 | [plugins/push-notifications/device-settings.tsx](../../../plugins/push-notifications/device-settings.tsx) | 120 |

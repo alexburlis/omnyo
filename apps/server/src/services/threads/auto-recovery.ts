@@ -1,4 +1,4 @@
-import { and, eq, gte, isNull, or, sql } from "drizzle-orm";
+import { and, eq, gte, inArray, isNull, or, sql } from "drizzle-orm";
 import {
   environments,
   events,
@@ -8,10 +8,14 @@ import {
   hostDaemonSessions,
   isThreadQueueAutoSendPaused,
   threadFailures,
+  threadWaits,
   threads,
 } from "@omnyo/db";
 import type { Thread } from "@omnyo/domain";
 import type { LoggedPendingInteractionWorkSessionDeps } from "../../types.js";
+import { canYield } from "../inbox/yield-boundary.js";
+import { getExplicitClaim } from "../inbox/explicit-dispatch.js";
+import { dispatchExplicitResume } from "./dispatch-attempt.js";
 import { OWNER_ACTOR } from "../inbox/actor.js";
 import { openFailureState } from "../inbox/engine.js";
 import { emitPluginTurnFailed } from "../plugins/plugin-thread-events.js";
@@ -115,6 +119,7 @@ export function evaluateAutoRecovery(
   }
 
   if (
+    getExplicitClaim(deps.db, thread.id) !== null ||
     hasLiveThreadStartInFlight(thread.id) ||
     hasLiveThreadStopInFlight(thread.id) ||
     isThreadContinuationInFlight(thread.id)
@@ -212,6 +217,40 @@ export function evaluateAutoRecovery(
   };
 }
 
+export async function recoverExplicitResumes(
+  deps: LoggedPendingInteractionWorkSessionDeps,
+  hostId?: string,
+): Promise<void> {
+  if (!canYield(deps.db, "codex")) return;
+
+  const waiting = deps.db
+    .select({ threadId: threadWaits.threadId })
+    .from(threadWaits)
+    .innerJoin(threads, eq(threads.id, threadWaits.threadId))
+    .innerJoin(environments, eq(environments.id, threads.environmentId))
+    .where(
+      and(
+        inArray(threadWaits.explicitPhase, ["waiting", "claimed"]),
+        inArray(threads.status, ["idle", "error"]),
+        isNull(threads.deletedAt),
+        isNull(threads.archivedAt),
+        hostId ? eq(environments.hostId, hostId) : undefined,
+      ),
+    )
+    .all();
+
+  for (const { threadId } of waiting) {
+    try {
+      await dispatchExplicitResume(deps, threadId);
+    } catch (error) {
+      deps.logger.warn(
+        { threadId, err: error },
+        "Explicit resume recovery failed",
+      );
+    }
+  }
+}
+
 /**
  * Recovers transient failed threads belonging to a host whose daemon just reconnected.
  */
@@ -279,6 +318,8 @@ export async function recoverHostReconnectThreads(
     }
   }
 
+  await recoverExplicitResumes(deps, hostId);
+
   return recovered;
 }
 
@@ -307,6 +348,7 @@ export async function recoverServerStartupThreads(
   const reemitted: string[] = [];
 
   for (const row of deciding) {
+    if (getExplicitClaim(deps.db, row.threadId)) continue;
     emitPluginTurnFailed(row.threadId);
     reemitted.push(row.threadId);
   }
@@ -367,6 +409,8 @@ export async function recoverServerStartupThreads(
       );
     }
   }
+
+  await recoverExplicitResumes(deps);
 
   return { reemitted, recovered };
 }

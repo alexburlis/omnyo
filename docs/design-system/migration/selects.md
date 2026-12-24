@@ -324,7 +324,7 @@ A native `select`. Move it to `Select`; an `option value=""` becomes a placehold
 | [standalone-plugins/sentry/src/ui/route-editor.tsx](../../../standalone-plugins/sentry/src/ui/route-editor.tsx) | 146, 159, 185 |
 | [standalone-plugins/sentry/src/ui/view.tsx](../../../standalone-plugins/sentry/src/ui/view.tsx) | 539, 580, 600, 616, 1116 |
 | [standalone-plugins/skill-discovery/library-draft.tsx](../../../standalone-plugins/skill-discovery/library-draft.tsx) | 164 |
-| [standalone-plugins/skill-discovery/library-page.tsx](../../../standalone-plugins/skill-discovery/library-page.tsx) | 209, 228, 257, 268, 618, 650 |
+| [standalone-plugins/skill-discovery/library-page.tsx](../../../standalone-plugins/skill-discovery/library-page.tsx) | 210, 229, 258, 269, 619, 651 |
 | [standalone-plugins/skill-discovery/marketplace-page.tsx](../../../standalone-plugins/skill-discovery/marketplace-page.tsx) | 269, 278, 290 |
 | [standalone-plugins/skill-discovery/pack-explorer.tsx](../../../standalone-plugins/skill-discovery/pack-explorer.tsx) | 818, 836 |
 | [standalone-plugins/skill-discovery/skill-inspector.tsx](../../../standalone-plugins/skill-discovery/skill-inspector.tsx) | 313 |
@@ -367,7 +367,7 @@ A shared trigger with its height or text size changed by `className`. Use `size`
 | File | Lines |
 | --- | --- |
 | [plugins/chat-importer/src/ui/ChatImportPanel.tsx](../../../plugins/chat-importer/src/ui/ChatImportPanel.tsx) | 536 |
-| [plugins/storage-retention/app.tsx](../../../plugins/storage-retention/app.tsx) | 2259 |
+| [plugins/storage-retention/app.tsx](../../../plugins/storage-retention/app.tsx) | 2260 |
 | [plugins/tasks/views/manage/manage-panel.tsx](../../../plugins/tasks/views/manage/manage-panel.tsx) | 178 |
 | [plugins/tasks/views/manage/new-project-dialog.tsx](../../../plugins/tasks/views/manage/new-project-dialog.tsx) | 246 |
 | [plugins/tasks/views/manage/omnyo-project-link.tsx](../../../plugins/tasks/views/manage/omnyo-project-link.tsx) | 33 |

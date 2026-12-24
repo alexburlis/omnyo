@@ -450,7 +450,7 @@ Radix dialog used directly. Becomes the shared `Dialog` parts; delete the plugin
 | --- | --- |
 | [apps/app/src/components/dialogs/ThreadGitActionDialog.tsx](../../../apps/app/src/components/dialogs/ThreadGitActionDialog.tsx) | 45 |
 | [apps/app/src/components/ui/markdown-mermaid-diagram.tsx](../../../apps/app/src/components/ui/markdown-mermaid-diagram.tsx) | 954 |
-| [plugins/team-chat/app.tsx](../../../plugins/team-chat/app.tsx) | 1003, 1656 |
+| [plugins/team-chat/app.tsx](../../../plugins/team-chat/app.tsx) | 1004, 1657 |
 | [plugins/team-chat/app/ChannelTimeline.tsx](../../../plugins/team-chat/app/ChannelTimeline.tsx) | 1456 |
 | [plugins/team-chat/app/ChatSidebar.tsx](../../../plugins/team-chat/app/ChatSidebar.tsx) | 1331, 1473 |
 | [plugins/team-chat/app/SearchModal.tsx](../../../plugins/team-chat/app/SearchModal.tsx) | 251 |

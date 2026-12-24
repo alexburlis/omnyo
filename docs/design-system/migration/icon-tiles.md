@@ -304,8 +304,8 @@ The glyph size goes on the `Icon` the tile draws. Sizes do not change on a coars
     { "file": "standalone-plugins/report-bug/app.tsx", "symbol": "dialog title tile (768)", "note": "24 px `rounded-md bg-primary/12 text-primary` tile with a 14 px `Bug`. Off the scale and the tones; `IconTile size=\"xs\"` after the open question." },
     { "file": "plugins/tasks/views/activity/task-activity.tsx", "symbol": "FileAttachmentCard tile (149)", "note": "24 px `rounded-sm bg-secondary` file tile around a raw `HugeiconsIcon` (the glyph is [Icons](icons.md)). `IconTile size=\"xs\" icon=\"FileText\"` after the open question." },
     { "file": "plugins/tasks/views/detail/attachments.tsx", "symbol": "file row tile (271)", "note": "Same 24 px file tile as the activity card. Move both together." },
-    { "file": "apps/app/src/components/settings/MachinesSettingsSection.tsx", "symbol": "machine card hardware tile", "lines": [659], "note": "A 56 × 48 px `rounded-lg border border-border/60 bg-muted/30` tile around `MachineHardwareGraphic`. Off the scale; `IconTile size=\"lg\"` with the graphic as `children` once the open question on sizes is answered." },
-    { "file": "plugins/push-notifications/chat-notices.tsx", "symbol": "chat notice tile, TONES tile (96, 104)", "lines": [362], "note": "A 26 px tile whose fill comes from the `TONES` map. `IconTile size=\"xs\"` with `tone=\"warning\"` (needs you) or `tone=\"error\"` (failed); drop the map's `tile` field. [Label chips](label-chips.md) hands the map here." },
+    { "file": "apps/app/src/components/settings/MachinesSettingsSection.tsx", "symbol": "machine card hardware tile", "lines": [651], "note": "A 56 × 48 px `rounded-lg border border-border/60 bg-muted/30` tile around `MachineHardwareGraphic`. Off the scale; `IconTile size=\"lg\"` with the graphic as `children` once the open question on sizes is answered." },
+    { "file": "plugins/push-notifications/chat-notices.tsx", "symbol": "chat notice tile, TONES tile (96, 104)", "lines": [389], "note": "A 26 px tile whose fill comes from the `TONES` map. `IconTile size=\"xs\"` with `tone=\"warning\"` (needs you) or `tone=\"error\"` (failed); drop the map's `tile` field. [Label chips](label-chips.md) hands the map here." },
     { "file": "standalone-plugins/canvas/components/node.tsx", "symbol": "file module extension tile", "lines": [746], "note": "A 32 × 38 px recessed tile showing the file's extension. `IconTile size=\"sm\" variant=\"recessed\"` with the extension as `children`, or `icon=\"FileText\"`." },
     { "file": "plugins/automations/workflow-panel.tsx", "symbol": "template feature check bullet", "lines": [432], "leave": true, "note": "Left alone: a 16 px decorative check bullet in a feature list, below the tile scale and not a status." },
     { "file": "standalone-plugins/stats/app.css", "symbol": ".stats-brand-mark", "lines": [56], "leave": true, "note": "Left alone: the masthead logo's own 44 px bordered, accent-tinted frame (`app.tsx:352`). The frame is part of the brand mark." },
@@ -329,7 +329,7 @@ A 28–40 px centred square or circle with a fill or border, not pressable, hold
 | [apps/app/src/components/commands/AppCommandShortcutOverlay.tsx](../../../apps/app/src/components/commands/AppCommandShortcutOverlay.tsx) | 692 |
 | [apps/app/src/components/dialogs/ProjectPathDialog.tsx](../../../apps/app/src/components/dialogs/ProjectPathDialog.tsx) | 523 |
 | [apps/app/src/components/dialogs/ProviderCliInstallLogDialog.tsx](../../../apps/app/src/components/dialogs/ProviderCliInstallLogDialog.tsx) | 78 |
-| [apps/app/src/components/onboarding/OnboardingPermissionsStep.tsx](../../../apps/app/src/components/onboarding/OnboardingPermissionsStep.tsx) | 124 |
+| [apps/app/src/components/onboarding/OnboardingPermissionsStep.tsx](../../../apps/app/src/components/onboarding/OnboardingPermissionsStep.tsx) | 127 |
 | [apps/app/src/components/onboarding/OnboardingViews.tsx](../../../apps/app/src/components/onboarding/OnboardingViews.tsx) | 600, 1147, 1344, 1617, 1894, 2013 |
 | [apps/app/src/components/promptbox/banner/ThreadGoalCard.tsx](../../../apps/app/src/components/promptbox/banner/ThreadGoalCard.tsx) | 305 |
 | [apps/app/src/components/promptbox/dock/NewChatDock.tsx](../../../apps/app/src/components/promptbox/dock/NewChatDock.tsx) | 367 |
@@ -344,7 +344,7 @@ A 28–40 px centred square or circle with a fill or border, not pressable, hold
 | [plugins/provider-usage/settings.tsx](../../../plugins/provider-usage/settings.tsx) | 267 |
 | [plugins/push-notifications/device-settings.tsx](../../../plugins/push-notifications/device-settings.tsx) | 74 |
 | [plugins/scheduled-send/app.tsx](../../../plugins/scheduled-send/app.tsx) | 390 |
-| [plugins/storage-retention/app.tsx](../../../plugins/storage-retention/app.tsx) | 865 |
+| [plugins/storage-retention/app.tsx](../../../plugins/storage-retention/app.tsx) | 866 |
 | [plugins/tasks/views/manage/preset-list.tsx](../../../plugins/tasks/views/manage/preset-list.tsx) | 79 |
 | [standalone-plugins/glance/components/loop.tsx](../../../standalone-plugins/glance/components/loop.tsx) | 274 |
 | [standalone-plugins/leftover-processes/components/companion.tsx](../../../standalone-plugins/leftover-processes/components/companion.tsx) | 50 |
@@ -358,7 +358,7 @@ The same tile with its fill chosen on another line. `IconTile` with `tone`.
 | [apps/app/src/components/notifications/NotificationCenter.tsx](../../../apps/app/src/components/notifications/NotificationCenter.tsx) | 153 |
 | [plugins/automations/workflow-setup.tsx](../../../plugins/automations/workflow-setup.tsx) | 1074 |
 | [plugins/keep-awake/app.tsx](../../../plugins/keep-awake/app.tsx) | 221 |
-| [plugins/push-notifications/chat-notices.tsx](../../../plugins/push-notifications/chat-notices.tsx) | 381 |
+| [plugins/push-notifications/chat-notices.tsx](../../../plugins/push-notifications/chat-notices.tsx) | 408 |
 
 ### `shared-ui-tiles` — 3 lines in 2 files
 
@@ -388,8 +388,8 @@ Plugin CSS tiles, including Sentry's `.sentry-severity` and its `-fatal` fill. D
 | [standalone-plugins/report-bug/app.tsx](../../../standalone-plugins/report-bug/app.tsx) | `dialog title tile (768)` | 24 px `rounded-md bg-primary/12 text-primary` tile with a 14 px `Bug`. Off the scale and the tones; `IconTile size="xs"` after the open question. |
 | [plugins/tasks/views/activity/task-activity.tsx](../../../plugins/tasks/views/activity/task-activity.tsx) | `FileAttachmentCard tile (149)` | 24 px `rounded-sm bg-secondary` file tile around a raw `HugeiconsIcon` (the glyph is [Icons](icons.md)). `IconTile size="xs" icon="FileText"` after the open question. |
 | [plugins/tasks/views/detail/attachments.tsx](../../../plugins/tasks/views/detail/attachments.tsx) | `file row tile (271)` | Same 24 px file tile as the activity card. Move both together. |
-| [apps/app/src/components/settings/MachinesSettingsSection.tsx](../../../apps/app/src/components/settings/MachinesSettingsSection.tsx) | `machine card hardware tile`, lines 659 | A 56 × 48 px `rounded-lg border border-border/60 bg-muted/30` tile around `MachineHardwareGraphic`. Off the scale; `IconTile size="lg"` with the graphic as `children` once the open question on sizes is answered. |
-| [plugins/push-notifications/chat-notices.tsx](../../../plugins/push-notifications/chat-notices.tsx) | `chat notice tile, TONES tile (96, 104)`, lines 362 | A 26 px tile whose fill comes from the `TONES` map. `IconTile size="xs"` with `tone="warning"` (needs you) or `tone="error"` (failed); drop the map's `tile` field. [Label chips](label-chips.md) hands the map here. |
+| [apps/app/src/components/settings/MachinesSettingsSection.tsx](../../../apps/app/src/components/settings/MachinesSettingsSection.tsx) | `machine card hardware tile`, lines 651 | A 56 × 48 px `rounded-lg border border-border/60 bg-muted/30` tile around `MachineHardwareGraphic`. Off the scale; `IconTile size="lg"` with the graphic as `children` once the open question on sizes is answered. |
+| [plugins/push-notifications/chat-notices.tsx](../../../plugins/push-notifications/chat-notices.tsx) | `chat notice tile, TONES tile (96, 104)`, lines 389 | A 26 px tile whose fill comes from the `TONES` map. `IconTile size="xs"` with `tone="warning"` (needs you) or `tone="error"` (failed); drop the map's `tile` field. [Label chips](label-chips.md) hands the map here. |
 | [standalone-plugins/canvas/components/node.tsx](../../../standalone-plugins/canvas/components/node.tsx) | `file module extension tile`, lines 746 | A 32 × 38 px recessed tile showing the file's extension. `IconTile size="sm" variant="recessed"` with the extension as `children`, or `icon="FileText"`. |
 
 ## Left alone on purpose

@@ -1,3 +1,4 @@
+import { hasFreePercent } from "omnyo-environment-provider-host/storage-percent";
 import { lookup as dnsLookup } from "node:dns/promises";
 import { isIP } from "node:net";
 import type {
@@ -422,8 +423,7 @@ export function createWaitSourcesPlugin(
 
     api.experimental_eventSources.register({
       family: "mac-capacity",
-      label:
-        "Mac memory pressure is normal and disk space exceeds the requested percentage",
+      label: "Mac has normal memory pressure and enough available disk space",
       keyFormat: "mac-capacity:<hostId>:<percent>:</absolute/path>",
       examples: ["mac-capacity:host_j3eq7xguuw:3:/Users"],
       approval: "owner",
@@ -432,9 +432,9 @@ export function createWaitSourcesPlugin(
         const parsed = parseCapacityTarget(target);
 
         return parsed.ok
-          ? "Normal macOS memory pressure and more than " +
+          ? "Normal macOS memory pressure and at least " +
               parsed.value.percent +
-              "% free on the volume containing " +
+              "% available on the volume containing " +
               parsed.value.value +
               " on " +
               parsed.value.hostId
@@ -462,8 +462,11 @@ export function createWaitSourcesPlugin(
 
                 if (
                   pressure !== "normal" ||
-                  BigInt(availableBytes) * 100n <=
-                    BigInt(percent) * BigInt(totalBytes)
+                  !hasFreePercent(
+                    BigInt(availableBytes),
+                    BigInt(totalBytes),
+                    percent,
+                  )
                 )
                   return null;
 
@@ -475,7 +478,7 @@ export function createWaitSourcesPlugin(
                     availableBytes +
                     " of " +
                     totalBytes +
-                    " bytes free. Recheck admission before starting work.",
+                    " bytes available. Recheck admission before starting work.",
                 };
               } catch (error) {
                 if (signal.aborted) throw error;

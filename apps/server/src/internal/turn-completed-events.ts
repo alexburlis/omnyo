@@ -47,6 +47,7 @@ export type TurnCompletedTransition =
 
 interface ApplyTurnCompletedEventArgs {
   afterIdle: (() => Promise<void>) | null;
+  afterDeferredSettlement?: (status: ThreadStatus) => Promise<void>;
   payload: TurnCompletedEvent;
 }
 
@@ -57,14 +58,19 @@ interface TurnCompletion {
 
 interface DeferredTurnCompletion extends TurnCompletion {
   afterIdle: (() => Promise<void>) | null;
+  afterDeferredSettlement?: (status: ThreadStatus) => Promise<void>;
 }
 
-const inFlightTurnRequestCountByThreadId = new Map<string, number>();
+interface TurnCoordinationEntry {
+  kind: "in-flight";
+  count: number;
+  generation: number;
+  deferred: DeferredTurnCompletion | null;
+}
 
-const deferredTurnCompletionByThreadId = new Map<
-  string,
-  DeferredTurnCompletion
->();
+const turnCoordinationByThreadId = new Map<string, TurnCoordinationEntry>();
+
+let nextCoordinationGeneration = 0;
 
 function lifecycleEventForTurnCompletion(
   status: TurnCompletedEvent["status"],
@@ -132,29 +138,57 @@ function applyTurnCompletion(
 
 export function applyTurnCompletedEvent(
   deps: TurnCompletionDeps,
-  { afterIdle, payload }: ApplyTurnCompletedEventArgs,
+  { afterIdle, afterDeferredSettlement, payload }: ApplyTurnCompletedEventArgs,
 ): TurnCompletedTransition {
   rejectUnconfirmedSteersAfterTurnCompleted(deps, payload.threadId);
 
+  const turnId = requireThreadEventScopeTurnId(payload);
+
   const completion: TurnCompletion = {
-    inboxHint: inboxRunEndHint(
-      deps,
-      payload,
-      requireThreadEventScopeTurnId({
-        type: payload.type,
-        scope: payload.scope,
-      }),
-    ),
+    inboxHint: { ...inboxRunEndHint(deps, payload, turnId), turnId },
     lifecycleEvent: lifecycleEventForTurnCompletion(payload.status),
   };
 
-  if (inFlightTurnRequestCountByThreadId.has(payload.threadId)) {
-    afterCommit(() =>
-      deferredTurnCompletionByThreadId.set(payload.threadId, {
-        ...completion,
-        afterIdle,
-      }),
-    );
+  const entry = turnCoordinationByThreadId.get(payload.threadId);
+
+  if (entry !== undefined) {
+    const generation = entry.generation;
+
+    afterCommit(() => {
+      const current = turnCoordinationByThreadId.get(payload.threadId);
+
+      if (current !== undefined) {
+        if (current.generation === generation) {
+          current.deferred = {
+            ...completion,
+            afterIdle,
+            afterDeferredSettlement,
+          };
+        }
+
+        return;
+      }
+
+      if (getActiveTurnId(deps, payload.threadId) !== null) {
+        return;
+      }
+
+      const nextStatus = applyTurnCompletion(
+        deps,
+        payload.threadId,
+        completion,
+      );
+
+      void (async () => {
+        if (nextStatus !== null) {
+          await afterDeferredSettlement?.(nextStatus);
+        }
+
+        if (nextStatus === "idle") {
+          await afterIdle?.();
+        }
+      })();
+    });
 
     return { kind: "deferred" };
   }
@@ -166,38 +200,53 @@ export function applyTurnCompletedEvent(
 }
 
 export function trackInFlightTurnRequest(threadId: string): void {
-  inFlightTurnRequestCountByThreadId.set(
-    threadId,
-    (inFlightTurnRequestCountByThreadId.get(threadId) ?? 0) + 1,
-  );
+  const entry = turnCoordinationByThreadId.get(threadId);
+
+  if (entry !== undefined) {
+    entry.count += 1;
+
+    return;
+  }
+
+  turnCoordinationByThreadId.set(threadId, {
+    kind: "in-flight",
+    count: 1,
+    generation: ++nextCoordinationGeneration,
+    deferred: null,
+  });
 }
 
 export async function settleInFlightTurnRequest(
   deps: TurnCompletionDeps,
   threadId: string,
 ): Promise<void> {
-  const count = inFlightTurnRequestCountByThreadId.get(threadId) ?? 0;
+  const entry = turnCoordinationByThreadId.get(threadId);
 
-  if (count > 1) {
-    inFlightTurnRequestCountByThreadId.set(threadId, count - 1);
+  if (entry === undefined) {
+    return;
+  }
+
+  if (entry.count > 1) {
+    entry.count -= 1;
 
     return;
   }
 
-  inFlightTurnRequestCountByThreadId.delete(threadId);
-  const completion = deferredTurnCompletionByThreadId.get(threadId);
+  turnCoordinationByThreadId.delete(threadId);
+  const completion = entry.deferred;
 
-  if (completion === undefined) {
+  if (completion === null) {
     return;
   }
-
-  deferredTurnCompletionByThreadId.delete(threadId);
 
   if (getActiveTurnId(deps, threadId) !== null) {
     return;
   }
 
   const nextStatus = applyTurnCompletion(deps, threadId, completion);
+
+  if (nextStatus !== null)
+    await completion.afterDeferredSettlement?.(nextStatus);
 
   if (nextStatus === "idle") {
     await completion.afterIdle?.();

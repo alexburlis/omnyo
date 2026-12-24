@@ -8,7 +8,8 @@ import {
   type InboxEventCheckResponse,
   type InboxEventSourceView,
 } from "@omnyo/domain";
-import { and, eq } from "drizzle-orm";
+import { pendingSubscriptions } from "./explicit-dispatch.js";
+import { and, eq, isNull } from "drizzle-orm";
 import { z } from "zod";
 import type { LoggedPendingInteractionWorkSessionDeps } from "../../types.js";
 import { audienceForThread } from "../../ws/audience.js";
@@ -78,6 +79,7 @@ export function listPendingEventConditions(
     .innerJoin(threadWaits, eq(threadWaits.id, threadWaitConditions.waitId))
     .where(
       and(
+        isNull(threadWaits.explicitPhase),
         eq(threadWaitConditions.kind, "event"),
         eq(threadWaitConditions.state, "pending"),
         eq(threadWaits.status, "live"),
@@ -391,6 +393,15 @@ export async function pollEventSources(
     byFamily.set(row.family, [...(byFamily.get(row.family) ?? []), row]);
 
   const extraTargetsByFamily = new Map<string, Set<string>>();
+
+  for (const sub of pendingSubscriptions(deps.db, now)) {
+    const parts = sub.eventKey && splitEventKey(sub.eventKey);
+
+    if (!parts || !findEventSource(sub.eventKey!)?.source.poll) continue;
+    const targets = extraTargetsByFamily.get(parts.family) ?? new Set<string>();
+    targets.add(parts.target);
+    extraTargetsByFamily.set(parts.family, targets);
+  }
 
   for (const item of listAutoPollableQuestionObsoleteKeys(deps.db)) {
     const existing = extraTargetsByFamily.get(item.family) ?? new Set<string>();

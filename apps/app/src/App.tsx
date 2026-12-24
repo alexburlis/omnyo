@@ -116,7 +116,7 @@ import { AppCommandProvider } from "./components/commands/AppCommandProvider";
 import { AppCommandShortcutOverlay } from "./components/commands/AppCommandShortcutOverlay";
 import { LocalAuthUnlockOverlay } from "./components/LocalAuthUnlockOverlay";
 import { WindowFindHost } from "./components/layout/WindowFindHost";
-import { GlobalLinkContextMenuHost } from "./components/ui/GlobalLinkContextMenuHost";
+import { GlobalContextMenuHost } from "./components/ui/GlobalContextMenuHost";
 import { NativeDesktopContextMenuProvider } from "./components/ui/NativeDesktopContextMenuProvider";
 import { DesktopZoomIndicator } from "./components/layout/DesktopZoomIndicator";
 import { ProviderCliInstallLogDialogHost } from "./components/provider-cli/provider-cli-install";
@@ -885,7 +885,7 @@ export function App() {
                       />
                     </Routes>
                     <WindowFindHost />
-                    <GlobalLinkContextMenuHost />
+                    <GlobalContextMenuHost />
                     <AppCommandShortcutOverlay />
                     <DesktopZoomIndicator />
                     <ProviderCliInstallLogDialogHost />

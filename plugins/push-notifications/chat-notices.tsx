@@ -225,10 +225,21 @@ export function ChatNotices({
 
     if (due === null) return;
 
-    const timer = window.setTimeout(
-      () => send({ type: "tick" }),
-      Math.max(0, due - Date.now()),
-    );
+    let timer: number;
+
+    const tick = () => {
+      const remaining = due - Date.now();
+
+      if (remaining > 0) {
+        timer = window.setTimeout(tick, remaining);
+
+        return;
+      }
+
+      send({ type: "tick" });
+    };
+
+    tick();
 
     return () => window.clearTimeout(timer);
   }, [stack, send]);
@@ -358,6 +369,22 @@ function ChatNoticeCard({
     <GlassToast
       as="article"
       aria-label={thread?.displayTitle ?? notice.title}
+      onClick={(event) => {
+        const { target } = event;
+
+        if (
+          phase.kind === "leaving" ||
+          event.defaultPrevented ||
+          !(target instanceof Element) ||
+          !event.currentTarget.contains(target) ||
+          target.closest(
+            "button, a, input, textarea, select, label, summary, [contenteditable], [role=button], [role=radio], [role=checkbox]",
+          )
+        )
+          return;
+
+        open();
+      }}
       onPointerEnter={() => hold("pointer", true)}
       onPointerLeave={() => hold("pointer", false)}
       onFocus={() => hold("focus", true)}
@@ -421,7 +448,7 @@ function ChatNoticeCard({
           </button>
         </div>
       </div>
-      <div className="relative min-h-0 overflow-y-auto overscroll-contain">
+      <div className="relative min-h-0 cursor-pointer overflow-y-auto overscroll-contain">
         {phase.tone === "needs-you" ? (
           <NeedsYouBody
             entry={entry}

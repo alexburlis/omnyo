@@ -88,6 +88,7 @@ import { normalizeLocalFileMarkdownLinks } from "./markdown-local-file-link-norm
 import {
   buildLocalFileAnchorHref,
   parseLocalFileHref,
+  resolveMarkdownDirectoryLink,
   resolveMarkdownLocalFileTarget,
   type MarkdownAbsoluteLocalFileLinkRouting,
   type MarkdownRelativeLocalFileLinkRouting,
@@ -568,6 +569,16 @@ function buildLocalAwareUrlTransform(
 ): UrlTransform {
   return (value, key, node) => {
     if (key === "href" && localFileRouting !== undefined) {
+      if (value.endsWith("/")) {
+        return resolveMarkdownDirectoryLink(
+          value,
+          localFileRouting.absoluteLinks,
+          localFileRouting.relativeLinks,
+        )
+          ? value
+          : (fallbackUrlTransform ?? defaultUrlTransform)(value, key, node);
+      }
+
       const localFile = resolveMarkdownLocalFileTarget(
         value,
         localFileRouting.absoluteLinks,
@@ -759,10 +770,15 @@ function MarkdownPlainAnchor({
 
   const localFileLink =
     !isAppRouteHref && localFileRouting
-      ? parseLocalFileHref({
+      ? (resolveMarkdownDirectoryLink(
+          rewrittenHref,
+          localFileRouting.absoluteLinks,
+          localFileRouting.relativeLinks,
+        ) ??
+        parseLocalFileHref({
           absoluteLinks: localFileRouting.absoluteLinks,
           href: rewrittenHref,
-        })
+        }))
       : null;
 
   const anchorHref = buildLocalFileAnchorHref(localFileLink, rewrittenHref);

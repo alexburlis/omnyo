@@ -426,7 +426,7 @@ Chat Topics' feed rows draw their running arc by hand. `RowMarkGlyph` ([`standal
     { "file": "apps/app/src/components/thread/timeline/TimelineRowHeader.tsx", "symbol": "TimelineRowDotGlyph hollow and toneClassName branches", "lines": [124, 128], "note": "The `hollow` branch draws a faded ring by hand (124) and the `toneClassName` branch paints a dot from the caller's class (128). Map the callers' classes to a `StatusTone` and draw `StatusDot` (a hollow, not-started dot is `pending`)." },
     { "file": "plugins/storage-retention/src/worktrees/sidebar.tsx", "symbol": "checkout dirty, clean or unknown mark", "lines": [450], "note": "A literal `●` and a count, a `Check`, or `?`, coloured by `.wt-side-dirty`, `.wt-side-clean`, `.wt-side-unknown` (the same classes colour counts in `sidebar-details.tsx:156`, `:190`). `StatusDot` with `warning`, `success` or `neutral`; the count stays as text (see Text glyph mark)." },
     { "file": "standalone-plugins/chat-topics/components/project-items.tsx", "symbol": "plugin item status glyph", "lines": [428], "note": "`<span title={item.status.label}><Icon name={item.status.icon} className=\"size-3\" /></span>`: a state mark whose meaning lives only in `title`. The SDK's `status` has no tone and its one producer (State Machines) sends `Check` with a timestamp label: `<StatusDot tone=\"success\" label=\"Finished\" />` for `Check`, `aria-label` on any other icon (see Text glyph mark)." },
-    { "file": "plugins/storage-retention/app.tsx", "symbol": "machine online dot", "lines": [2016], "leave": true, "note": "Left alone: machine online or offline is presence, which `DESIGN.md` lets keep its own style, like `MachineStatusDot`. `dot-tone-ternaries` skips `online` on purpose." },
+    { "file": "plugins/storage-retention/app.tsx", "symbol": "machine online dot", "lines": [2017], "leave": true, "note": "Left alone: machine online or offline is presence, which `DESIGN.md` lets keep its own style, like `MachineStatusDot`. `dot-tone-ternaries` skips `online` on purpose." },
     { "file": "plugins/team-chat/app/ChatSidebar.tsx", "symbol": "group-DM member presence dot", "lines": [1515], "leave": true, "note": "Left alone: a person's presence in the group-DM member picker, like the presence dots at 793 and `app.tsx:484`." },
     { "file": "standalone-plugins/inline-ui/records.css", "symbol": ".omnyo-inline-status__value::before and td[data-tone] (97–114)", "lines": [88], "leave": true, "note": "Left alone: the tone dot inside an agent-written status table (`records.tsx:73`), content under `data-omnyo-inline-ui` like the table [Data tables](data-tables.md) leaves." },
     { "file": "standalone-plugins/workspace-github/workbench.css", "symbol": ".wgh-lane-dot", "lines": [41], "leave": true, "note": "Left alone: a 6 px dot in the repository's lane hue (`RepoTag`, `glyphs.tsx:140`), an identity colour, not a status; no `StatusTone` fits. [Label chips](label-chips.md) leaves `RepoTag` and [Raw colours](raw-colors.md) leaves `--wgh-lane`." },
@@ -493,7 +493,7 @@ A dot coloured by a ternary or `&&`. Presence dots, corner badges, meters and st
 | [apps/app/src/lib/pull-request-display.ts](../../../apps/app/src/lib/pull-request-display.ts) | 75 |
 | [packages/domain/src/update-state.ts](../../../packages/domain/src/update-state.ts) | 33, 65, 69 |
 | [plugins/automations/detail-view.tsx](../../../plugins/automations/detail-view.tsx) | 398, 408 |
-| [plugins/automations/overview-view.tsx](../../../plugins/automations/overview-view.tsx) | 528 |
+| [plugins/automations/overview-view.tsx](../../../plugins/automations/overview-view.tsx) | 524 |
 | [plugins/automations/workflow-draft-reader.tsx](../../../plugins/automations/workflow-draft-reader.tsx) | 305, 306 |
 | [plugins/automations/workflow-run-history.tsx](../../../plugins/automations/workflow-run-history.tsx) | 77, 79 |
 | [standalone-plugins/state-machines/src/ui/graph/Canvas.tsx](../../../standalone-plugins/state-machines/src/ui/graph/Canvas.tsx) | 1860 |
@@ -523,7 +523,7 @@ Plugin CSS classes that draw a status mark, one rule per state. Delete them with
 
 | File | Lines |
 | --- | --- |
-| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 2458, 2557, 2565, 2568, 2571, 2572 |
+| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 2452, 2551, 2559, 2562, 2565, 2566 |
 | [standalone-plugins/state-machines/src/styles/base.css](../../../standalone-plugins/state-machines/src/styles/base.css) | 306, 314, 319, 324, 329, 333 |
 | [standalone-plugins/state-machines/src/styles/graph.css](../../../standalone-plugins/state-machines/src/styles/graph.css) | 409, 417 |
 | [standalone-plugins/stats/app.css](../../../standalone-plugins/stats/app.css) | 95 |
@@ -534,7 +534,7 @@ Status dots whose class names the rule above cannot guess: State Machines `.stm-
 
 | File | Lines |
 | --- | --- |
-| [standalone-plugins/project-actions/app.css](../../../standalone-plugins/project-actions/app.css) | 298, 305, 308, 311, 314 |
+| [standalone-plugins/project-actions/app.css](../../../standalone-plugins/project-actions/app.css) | 292, 299, 302, 305, 308 |
 | [standalone-plugins/state-machines/src/styles/attention.css](../../../standalone-plugins/state-machines/src/styles/attention.css) | 321 |
 | [standalone-plugins/state-machines/src/styles/base.css](../../../standalone-plugins/state-machines/src/styles/base.css) | 209, 259 |
 | [standalone-plugins/state-machines/src/styles/inspector.css](../../../standalone-plugins/state-machines/src/styles/inspector.css) | 232, 868, 950, 1076 |
@@ -547,7 +547,7 @@ Plugin CSS marks the two rules above cannot guess by name: Canvas `.cnv-tone` an
 | File | Lines |
 | --- | --- |
 | [standalone-plugins/canvas/app.css](../../../standalone-plugins/canvas/app.css) | 460, 467, 471, 475, 479 |
-| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 2772, 2896 |
+| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 2766, 2890 |
 | [standalone-plugins/sentry/src/ui/style.css](../../../standalone-plugins/sentry/src/ui/style.css) | 151 |
 | [standalone-plugins/state-machines/src/styles/attention.css](../../../standalone-plugins/state-machines/src/styles/attention.css) | 287, 297, 347 |
 | [standalone-plugins/stats/app.css](../../../standalone-plugins/stats/app.css) | 247 |
@@ -590,7 +590,7 @@ Keep the workflow stage pies, priority bars and urgent sign. These describe work
 
 | File | Where | Change |
 | --- | --- | --- |
-| [plugins/storage-retention/app.tsx](../../../plugins/storage-retention/app.tsx) | `machine online dot`, lines 2016 | Left alone: machine online or offline is presence, which `DESIGN.md` lets keep its own style, like `MachineStatusDot`. `dot-tone-ternaries` skips `online` on purpose. |
+| [plugins/storage-retention/app.tsx](../../../plugins/storage-retention/app.tsx) | `machine online dot`, lines 2017 | Left alone: machine online or offline is presence, which `DESIGN.md` lets keep its own style, like `MachineStatusDot`. `dot-tone-ternaries` skips `online` on purpose. |
 | [plugins/team-chat/app/ChatSidebar.tsx](../../../plugins/team-chat/app/ChatSidebar.tsx) | `group-DM member presence dot`, lines 1515 | Left alone: a person's presence in the group-DM member picker, like the presence dots at 793 and `app.tsx:484`. |
 | [standalone-plugins/inline-ui/records.css](../../../standalone-plugins/inline-ui/records.css) | `.omnyo-inline-status__value::before and td[data-tone] (97–114)`, lines 88 | Left alone: the tone dot inside an agent-written status table (`records.tsx:73`), content under `data-omnyo-inline-ui` like the table [Data tables](data-tables.md) leaves. |
 | [standalone-plugins/workspace-github/workbench.css](../../../standalone-plugins/workspace-github/workbench.css) | `.wgh-lane-dot`, lines 41 | Left alone: a 6 px dot in the repository's lane hue (`RepoTag`, `glyphs.tsx:140`), an identity colour, not a status; no `StatusTone` fits. [Label chips](label-chips.md) leaves `RepoTag` and [Raw colours](raw-colors.md) leaves `--wgh-lane`. |

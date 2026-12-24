@@ -1,4 +1,3 @@
-import { useEffect } from "react";
 import type { HostMacosPermissionsResponse } from "@omnyo/server-contract";
 import { Button } from "@omnyo/shared-ui/button";
 import { Icon } from "@omnyo/shared-ui/icon";
@@ -7,6 +6,13 @@ import {
   StatusRow,
   type StatusTone,
 } from "@omnyo/shared-ui/status-row";
+import {
+  attributionPresentation,
+  isLaunchAgentRepairBusy,
+  launchAgentRepairLabel,
+  launchAgentRepairMode,
+  usesWorkerBundle,
+} from "@/components/permissions/macos-permissions-presentation";
 import { SettingsSection } from "@/components/ui/settings-section";
 import {
   macosPermissionDisplayLabel,
@@ -23,15 +29,6 @@ export interface MacosPermissionsSectionProps {
   checking?: boolean;
   onRecheck?: () => void;
   hostsApi?: MacosPermissionsActionClient;
-}
-
-function usesWorker(
-  attribution: HostMacosPermissionsResponse["launchAgentAttribution"],
-) {
-  return (
-    attribution.appBundlePath ===
-    "/Applications/OmnyoWorker.app/Contents/MacOS/Omnyo"
-  );
 }
 
 function fullDiskAccessPresentation(
@@ -55,7 +52,7 @@ function fullDiskAccessPresentation(
         detail:
           attribution.status === "standaloneNode"
             ? "The background service runs separately from Omnyo. It cannot use the app’s permissions."
-            : usesWorker(attribution)
+            : usesWorkerBundle(attribution)
               ? "In Privacy & Security → Full Disk Access, turn on Omnyo Worker. If it’s missing, click + and choose /Applications/OmnyoWorker.app."
               : "For protected folders, turn on Omnyo under Privacy & Security → Full Disk Access. If it’s missing, use + to add Omnyo.app.",
       };
@@ -65,75 +62,6 @@ function fullDiskAccessPresentation(
         tone: "pending",
         statusLabel: "Unverified",
         detail: "Omnyo could not verify access to protected folders.",
-      };
-  }
-}
-
-function attributionPresentation(
-  attribution: HostMacosPermissionsResponse["launchAgentAttribution"],
-  hostName: string,
-  repairPhase: "idle" | "submitting" | "restarting" | "scheduled_when_idle",
-  activeThreadCount: number,
-): { tone: StatusTone; statusLabel: string; detail: string } {
-  const app = usesWorker(attribution) ? "Omnyo Worker" : "Omnyo.app";
-
-  switch (attribution.status) {
-    case "appBundle":
-    case "standaloneNode":
-      if (
-        attribution.status === "appBundle" &&
-        !attribution.plistUpdatedPendingRestart
-      ) {
-        return {
-          tone: "success",
-          statusLabel: "Signed app",
-          detail: `The background service runs through ${app}. Each Mac has its own permissions.`,
-        };
-      }
-
-      if (!attribution.appBundleInstalled) {
-        return {
-          tone: "warning",
-          statusLabel: "App missing",
-          detail: `Install Omnyo in Applications on ${hostName}, then check again to switch the service.`,
-        };
-      }
-
-      if (repairPhase === "scheduled_when_idle") {
-        return {
-          tone: "pending",
-          statusLabel: "Queued for idle",
-          detail:
-            activeThreadCount > 0
-              ? `Restart is queued and will run automatically once ${activeThreadCount} active chat${activeThreadCount === 1 ? "" : "s"} finish.`
-              : `Waiting to reload the ${hostName} background service under ${app}.`,
-        };
-      }
-
-      if (repairPhase === "restarting" || repairPhase === "submitting") {
-        return {
-          tone: "pending",
-          statusLabel: "Restarting…",
-          detail: `Reloading the background service under ${app} and waiting for reconnection.`,
-        };
-      }
-
-      return {
-        tone: "warning",
-        statusLabel: attribution.plistUpdatedPendingRestart
-          ? "Restart required"
-          : "Needs switch",
-        detail: attribution.plistUpdatedPendingRestart
-          ? `Restart the service on ${hostName} to use the installed ${app}.`
-          : `Run the background service through ${app} on ${hostName} to use its permissions.`,
-      };
-    case "directProcess":
-    case "notApplicable":
-      return {
-        tone: "neutral",
-        statusLabel: "Direct process",
-        detail:
-          "Running without a background service configuration; child commands inherit permissions from the launching app.",
       };
   }
 }
@@ -195,22 +123,6 @@ export function MacosPermissionsSection({
     (issue) => !isIssueDismissed(issue),
   );
 
-  useEffect(() => {
-    if (!isThisMachine || !onRecheck) {
-      return;
-    }
-
-    const handleFocus = () => {
-      onRecheck();
-    };
-
-    window.addEventListener("focus", handleFocus);
-
-    return () => {
-      window.removeEventListener("focus", handleFocus);
-    };
-  }, [isThisMachine, onRecheck]);
-
   const attributionView = attributionPresentation(
     attribution,
     hostName,
@@ -218,8 +130,7 @@ export function MacosPermissionsSection({
     permissions.launchAgentRepair.activeThreadCount,
   );
 
-  const isRepairBusy =
-    repairPhase === "submitting" || repairPhase === "restarting";
+  const isRepairBusy = isLaunchAgentRepairBusy(repairPhase);
 
   return (
     <SettingsSection
@@ -317,9 +228,7 @@ export function MacosPermissionsSection({
                 variant="outline"
                 disabled={isRepairBusy}
                 onClick={() =>
-                  void repairLaunchAgent(
-                    repairPhase === "scheduled_when_idle" ? "now" : "auto",
-                  )
+                  void repairLaunchAgent(launchAgentRepairMode(repairPhase))
                 }
               >
                 {isRepairBusy ? (
@@ -329,13 +238,11 @@ export function MacosPermissionsSection({
                     className="size-3 animate-spin"
                   />
                 ) : null}
-                {isRepairBusy
-                  ? "Restarting…"
-                  : repairPhase === "scheduled_when_idle"
-                    ? "Restart now"
-                    : attribution.plistUpdatedPendingRestart
-                      ? "Restart background service"
-                      : "Fix background service"}
+                {launchAgentRepairLabel({
+                  repairPhase,
+                  plistUpdatedPendingRestart:
+                    attribution.plistUpdatedPendingRestart,
+                })}
               </Button>
             ) : undefined
           }

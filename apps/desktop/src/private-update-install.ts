@@ -393,9 +393,16 @@ async function ownedStatus(
 
 export function createPrivateDesktopUpdateInstaller(args: InstallerArgs) {
   let journal = readJournal(args.journalPath);
-  let pending: Promise<void> | null = null;
-  let pendingOperation: "install" | "recover" | null = null;
-  let inOperation = false;
+
+  type OperationState =
+    | { kind: "idle" }
+    | {
+        kind: "running";
+        operation: "install" | "recover";
+        promise: Promise<void>;
+      };
+
+  let operationState: OperationState = { kind: "idle" };
 
   async function save(phase: Journal["phase"]) {
     if (journal === null) throw new Error("Private update handoff is missing");
@@ -668,37 +675,41 @@ export function createPrivateDesktopUpdateInstaller(args: InstallerArgs) {
     kind: "install" | "recover",
     options?: { force?: boolean },
   ): Promise<void> {
-    if (pending !== null) {
-      return pendingOperation === kind
-        ? pending
-        : pending.then(() => runOperation(kind, options));
+    if (operationState.kind === "running") {
+      return operationState.operation === kind
+        ? operationState.promise
+        : operationState.promise.then(() => runOperation(kind, options));
     }
 
-    inOperation = true;
-    pendingOperation = kind;
-    const operation = kind === "install" ? install(options) : recover();
-    pending = operation;
-    void operation
+    const promise = kind === "install" ? install(options) : recover();
+    operationState = { kind: "running", operation: kind, promise };
+    void promise
       .finally(() => {
-        pending = null;
-        pendingOperation = null;
-        inOperation = false;
+        if (
+          operationState.kind === "running" &&
+          operationState.promise === promise
+        ) {
+          operationState = { kind: "idle" };
+        }
       })
       .catch(() => {});
 
-    return operation;
+    return promise;
   }
 
   return {
     install: (options?: { force?: boolean }) =>
       runOperation("install", options),
     isInstalling(): boolean {
-      return inOperation && pendingOperation === "install";
+      return (
+        operationState.kind === "running" &&
+        operationState.operation === "install"
+      );
     },
     recover: () => runOperation("recover"),
     canQuitOrdinarily(): boolean {
       return (
-        !inOperation &&
+        operationState.kind === "idle" &&
         (journal === null ||
           journal.serverHostId === null ||
           ["prepared", "held", "released"].includes(journal.phase))

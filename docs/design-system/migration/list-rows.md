@@ -496,12 +496,12 @@ Then delete `.wt-files button` and `.wt-files button[aria-pressed="true"]` from 
     {"file": "standalone-plugins/self-improvement/app.tsx", "symbol": "Note row button", "note": "Line 718: aria-pressed note list row inside `.self-improvement-note`. ListRow selected={active}.", "lines": [758]},
     {"file": "standalone-plugins/workspace-github/app.tsx", "symbol": "Manage repositories", "note": "Line 996: plain action row at the foot of the rail with a count. ListRow with FolderGit and the count in SECTION_COUNT_CLASS; keep mt-auto and border-t on a wrapper.", "lines": [1054]},
     {"file": "apps/app/src/components/dialogs/RemotePathBrowser.tsx", "symbol": "folder row", "leave": true, "note": "Leave: a virtualised file browser row (absolutely placed by the virtualiser) with its own list keys (handleListKey), double-click or Enter to open, and a second button beside it.", "lines": [440]},
-    {"file": "apps/app/src/components/promptbox/MicrophonePreferences.tsx", "symbol": "device row", "leave": true, "note": "Leave: one device picked from a list with a check mark and aria-pressed, applied at once; neither ListRow nor RadioGroup yet (Open questions).", "lines": [132]},
+    {"file": "apps/app/src/components/promptbox/MicrophonePreferences.tsx", "symbol": "device row", "leave": true, "note": "Leave: one device picked from a list with a check mark and aria-pressed, applied at once; neither ListRow nor RadioGroup yet (Open questions).", "lines": [158]},
     {"file": "apps/app/src/components/settings/SettingsRootList.tsx", "symbol": "ROW_CLASS (This iPhone)", "leave": true, "note": "Leave: an iOS-style grouped settings row (44 px, 15 px read-scaled text, inset hairlines, chevron) shared with the router Link rows beside it; ListRow has no 44 px size and no separators.", "lines": [102]},
     {"file": "apps/app/src/components/thread/toc/ThreadTableOfContents.tsx", "symbol": "table of contents row", "leave": true, "note": "Leave: marks the reading position with aria-current=\"location\" and a hover fill; ListRow draws no fill for location (Open questions).", "lines": [801]},
     {"file": "apps/app/src/views/home-orientation/HomeOrientation.tsx", "symbol": "home status panel rows", "leave": true, "note": "Leave: full-bleed divided rows on the raised home status panel (HOME_STATUS_ROW_CLASS, HOME_STATUS_MORE_CLASS) that open a chat or the Inbox and drag into a split; a rounded ListRow would break the divided panel.", "lines": [153, 399, 449]},
     {"file": "plugins/account-pool/AccountListRow.tsx", "symbol": "account name button", "leave": true, "note": "Leave: stretches over the row (after:absolute after:inset-0) while the reorder handle and actions menu stay clickable; a Status row case.", "lines": [176]},
-    {"file": "plugins/storage-retention/app.tsx", "symbol": "machine row", "leave": true, "note": "Leave: an expanding machine row (aria-expanded, aria-controls) with actions beside it; a Status row case.", "lines": [2103]},
+    {"file": "plugins/storage-retention/app.tsx", "symbol": "machine row", "leave": true, "note": "Leave: an expanding machine row (aria-expanded, aria-controls) with actions beside it; a Status row case.", "lines": [2104]},
     {"file": "plugins/tasks/views/list/row.tsx", "symbol": "task row open target", "leave": true, "note": "Leave: the stretched open target (absolute inset-0) under a task table row with columns, menus and chips; ListRow cannot sit under sibling controls.", "lines": [239]},
     {"file": "standalone-plugins/canvas/components/editor.tsx", "symbol": ".cnv-history-item", "leave": true, "note": "Leave: an aria-expanded history entry that opens its details inline in a divided list; ListRow has no disclosure.", "lines": [543]},
     {"file": "standalone-plugins/stats/components/stats-fabric.tsx", "symbol": ".stats-facet-node", "leave": true, "note": "Leave: a filter drawn as a node of the Execution fabric chart, in fixed 27 px slots of a 245 px facet with a data-width share rail; ListRow's heights and padding would break the chart.", "lines": [82]},
@@ -551,7 +551,7 @@ Rows drawn by .sd-item and .sd-tree-item in app.css; delete those rules too.
 
 | File | Lines |
 | --- | --- |
-| [standalone-plugins/skill-discovery/library-page.tsx](../../../standalone-plugins/skill-discovery/library-page.tsx) | 1563, 1614, 1728, 1827, 1844 |
+| [standalone-plugins/skill-discovery/library-page.tsx](../../../standalone-plugins/skill-discovery/library-page.tsx) | 1564, 1615, 1729, 1828, 1845 |
 | [standalone-plugins/skill-discovery/prompt-browser.tsx](../../../standalone-plugins/skill-discovery/prompt-browser.tsx) | 262 |
 
 ### `tasks-work-rows` — 4 elements in 1 files
@@ -643,8 +643,8 @@ Leave: the links (and Branch Tree's disclosure) of sidebar thread rows in Chat T
 | --- | --- |
 | [standalone-plugins/branch-tree/app.tsx](../../../standalone-plugins/branch-tree/app.tsx) | 299, 335 |
 | [standalone-plugins/chat-groups/app.tsx](../../../standalone-plugins/chat-groups/app.tsx) | 428 |
-| [standalone-plugins/chat-topics/app.tsx](../../../standalone-plugins/chat-topics/app.tsx) | 494 |
-| [standalone-plugins/chat-topics/components/feed.tsx](../../../standalone-plugins/chat-topics/components/feed.tsx) | 766, 951 |
+| [standalone-plugins/chat-topics/app.tsx](../../../standalone-plugins/chat-topics/app.tsx) | 496 |
+| [standalone-plugins/chat-topics/components/feed.tsx](../../../standalone-plugins/chat-topics/components/feed.tsx) | 766, 973 |
 | [standalone-plugins/chat-topics/components/project-items.tsx](../../../standalone-plugins/chat-topics/components/project-items.tsx) | 375 |
 
 ### `tree-rows` — 8 elements in 6 files
@@ -675,12 +675,12 @@ Leave: work items with roving tabIndex, drag, key commands, double-click open an
 | File | Where | Change |
 | --- | --- | --- |
 | [apps/app/src/components/dialogs/RemotePathBrowser.tsx](../../../apps/app/src/components/dialogs/RemotePathBrowser.tsx) | `folder row`, lines 440 | Leave: a virtualised file browser row (absolutely placed by the virtualiser) with its own list keys (handleListKey), double-click or Enter to open, and a second button beside it. |
-| [apps/app/src/components/promptbox/MicrophonePreferences.tsx](../../../apps/app/src/components/promptbox/MicrophonePreferences.tsx) | `device row`, lines 132 | Leave: one device picked from a list with a check mark and aria-pressed, applied at once; neither ListRow nor RadioGroup yet (Open questions). |
+| [apps/app/src/components/promptbox/MicrophonePreferences.tsx](../../../apps/app/src/components/promptbox/MicrophonePreferences.tsx) | `device row`, lines 158 | Leave: one device picked from a list with a check mark and aria-pressed, applied at once; neither ListRow nor RadioGroup yet (Open questions). |
 | [apps/app/src/components/settings/SettingsRootList.tsx](../../../apps/app/src/components/settings/SettingsRootList.tsx) | `ROW_CLASS (This iPhone)`, lines 102 | Leave: an iOS-style grouped settings row (44 px, 15 px read-scaled text, inset hairlines, chevron) shared with the router Link rows beside it; ListRow has no 44 px size and no separators. |
 | [apps/app/src/components/thread/toc/ThreadTableOfContents.tsx](../../../apps/app/src/components/thread/toc/ThreadTableOfContents.tsx) | `table of contents row`, lines 801 | Leave: marks the reading position with aria-current="location" and a hover fill; ListRow draws no fill for location (Open questions). |
 | [apps/app/src/views/home-orientation/HomeOrientation.tsx](../../../apps/app/src/views/home-orientation/HomeOrientation.tsx) | `home status panel rows`, lines 153, 399, 449 | Leave: full-bleed divided rows on the raised home status panel (HOME_STATUS_ROW_CLASS, HOME_STATUS_MORE_CLASS) that open a chat or the Inbox and drag into a split; a rounded ListRow would break the divided panel. |
 | [plugins/account-pool/AccountListRow.tsx](../../../plugins/account-pool/AccountListRow.tsx) | `account name button`, lines 176 | Leave: stretches over the row (after:absolute after:inset-0) while the reorder handle and actions menu stay clickable; a Status row case. |
-| [plugins/storage-retention/app.tsx](../../../plugins/storage-retention/app.tsx) | `machine row`, lines 2103 | Leave: an expanding machine row (aria-expanded, aria-controls) with actions beside it; a Status row case. |
+| [plugins/storage-retention/app.tsx](../../../plugins/storage-retention/app.tsx) | `machine row`, lines 2104 | Leave: an expanding machine row (aria-expanded, aria-controls) with actions beside it; a Status row case. |
 | [plugins/tasks/views/list/row.tsx](../../../plugins/tasks/views/list/row.tsx) | `task row open target`, lines 239 | Leave: the stretched open target (absolute inset-0) under a task table row with columns, menus and chips; ListRow cannot sit under sibling controls. |
 | [standalone-plugins/canvas/components/editor.tsx](../../../standalone-plugins/canvas/components/editor.tsx) | `.cnv-history-item`, lines 543 | Leave: an aria-expanded history entry that opens its details inline in a divided list; ListRow has no disclosure. |
 | [standalone-plugins/stats/components/stats-fabric.tsx](../../../standalone-plugins/stats/components/stats-fabric.tsx) | `.stats-facet-node`, lines 82 | Leave: a filter drawn as a node of the Execution fabric chart, in fixed 27 px slots of a 245 px facet with a data-width share rail; ListRow's heights and padding would break the chart. |

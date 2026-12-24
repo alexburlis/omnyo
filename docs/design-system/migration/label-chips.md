@@ -378,7 +378,7 @@ Copies of `SettingsBadge`. `Badge variant="outline" size="sm"`.
 | [apps/app/src/components/pickers/MachinePicker.tsx](../../../apps/app/src/components/pickers/MachinePicker.tsx) | 49 |
 | [apps/app/src/components/ui/settings-section.tsx](../../../apps/app/src/components/ui/settings-section.tsx) | 127 |
 | [plugins/account-pool/AccountListRow.tsx](../../../plugins/account-pool/AccountListRow.tsx) | 20 |
-| [plugins/storage-retention/app.tsx](../../../plugins/storage-retention/app.tsx) | 1867 |
+| [plugins/storage-retention/app.tsx](../../../plugins/storage-retention/app.tsx) | 1868 |
 
 ### `quiet-word-pills` — 33 lines in 22 files
 
@@ -399,7 +399,7 @@ A small rounded grey pill with a word. Counts (`tabular-nums`), code, controls (
 | [plugins/provider-usage/settings.tsx](../../../plugins/provider-usage/settings.tsx) | 44 |
 | [plugins/tasks/views/activity/task-activity.tsx](../../../plugins/tasks/views/activity/task-activity.tsx) | 351 |
 | [plugins/tasks/views/embed/index.tsx](../../../plugins/tasks/views/embed/index.tsx) | 287 |
-| [plugins/team-chat/app.tsx](../../../plugins/team-chat/app.tsx) | 518 |
+| [plugins/team-chat/app.tsx](../../../plugins/team-chat/app.tsx) | 519 |
 | [plugins/team-chat/app/ChannelTimeline.tsx](../../../plugins/team-chat/app/ChannelTimeline.tsx) | 444, 448, 452, 474 |
 | [plugins/team-chat/app/ChatSidebar.tsx](../../../plugins/team-chat/app/ChatSidebar.tsx) | 1104 |
 | [plugins/team-chat/app/SearchModal.tsx](../../../plugins/team-chat/app/SearchModal.tsx) | 412, 423, 428 |
@@ -451,10 +451,10 @@ Plugin CSS for a pill, chip, badge or tag and its tone modifiers. Buttons, code 
 | [plugins/storage-retention/src/worktrees/style.css](../../../plugins/storage-retention/src/worktrees/style.css) | 340 |
 | [standalone-plugins/canvas/project.css](../../../standalone-plugins/canvas/project.css) | 347, 367 |
 | [standalone-plugins/chat-groups/app.css](../../../standalone-plugins/chat-groups/app.css) | 340, 361 |
-| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 2187, 2197, 2500, 2510, 2514, 2518, 2522 |
+| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 2186, 2196, 2494, 2504, 2508, 2512, 2516 |
 | [standalone-plugins/chat-topics/decision-inbox.css](../../../standalone-plugins/chat-topics/decision-inbox.css) | 168, 177, 180, 183 |
 | [standalone-plugins/inline-ui/app.css](../../../standalone-plugins/inline-ui/app.css) | 183, 188, 193, 198, 203, 228 |
-| [standalone-plugins/skill-discovery/app.css](../../../standalone-plugins/skill-discovery/app.css) | 799 |
+| [standalone-plugins/skill-discovery/app.css](../../../standalone-plugins/skill-discovery/app.css) | 796 |
 | [standalone-plugins/state-machines/src/styles/base.css](../../../standalone-plugins/state-machines/src/styles/base.css) | 195, 217, 227, 236, 244, 253, 263, 270, 284, 289, 294, 299 |
 | [standalone-plugins/state-machines/src/styles/chrome.css](../../../standalone-plugins/state-machines/src/styles/chrome.css) | 645 |
 | [standalone-plugins/state-machines/src/styles/graph.css](../../../standalone-plugins/state-machines/src/styles/graph.css) | 472, 485, 486, 490, 491 |

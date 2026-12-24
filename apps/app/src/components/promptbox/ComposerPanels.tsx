@@ -167,7 +167,7 @@ export function ComposerPanel({
     else if (temporary) {
       scope.setTemporaryId(open ? null : id);
 
-      if (toolbar?.menu.kind === "more") toolbar.setMenu({ kind: "closed" });
+      toolbar?.setMoreOpen(false);
 
       if (open) opener.current?.focus({ preventScroll: true });
     } else select(open ? null : panelKey);

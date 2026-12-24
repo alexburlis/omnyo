@@ -205,7 +205,7 @@ The no-hover fallback written by hand, or asked as pointer-coarse. Variants A to
 | [apps/app/src/components/secondary-panel/info/info-list.tsx](../../../apps/app/src/components/secondary-panel/info/info-list.tsx) | 125 |
 | [apps/app/src/components/secondary-panel/NewTabActions.tsx](../../../apps/app/src/components/secondary-panel/NewTabActions.tsx) | 79 |
 | [apps/app/src/views/home-orientation/HomeOrientation.tsx](../../../apps/app/src/views/home-orientation/HomeOrientation.tsx) | 249 |
-| [plugins/inline-vis/app.tsx](../../../plugins/inline-vis/app.tsx) | 623 |
+| [plugins/inline-vis/app.tsx](../../../plugins/inline-vis/app.tsx) | 574 |
 | [plugins/tasks/views/work/sidebar.tsx](../../../plugins/tasks/views/work/sidebar.tsx) | 80, 86 |
 | [plugins/team-chat/app/ChatSidebar.tsx](../../../plugins/team-chat/app/ChatSidebar.tsx) | 1130, 1145 |
 | [standalone-plugins/report-bug/app.tsx](../../../standalone-plugins/report-bug/app.tsx) | 869, 944 |

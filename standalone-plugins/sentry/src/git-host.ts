@@ -270,17 +270,26 @@ export class GitHost {
   constructor(
     private signal?: AbortSignal,
     private teamPublisher?: DraftPullRequestPublisher,
+    private runCommand: typeof execute = execute,
   ) {}
 
-  private async gitRaw(cwd: string, ...args: string[]) {
+  private async gitRawWithSignal(cwd: string, signal: AbortSignal | undefined, ...args: string[]) {
     // Removing a populated checkout can take longer than the read-only Git probes.
     const timeoutMs = args[0] === "worktree" && args[1] === "remove" ? 240_000 : 60_000;
-    const result = await execute("git", args, cwd, timeoutMs, true, this.signal);
+    const result = await this.runCommand("git", args, cwd, timeoutMs, true, signal);
 
     if (result.exitCode !== 0)
       throw new Error("Git validation failed: " + (args[0] ?? "operation"));
 
     return result.output;
+  }
+
+  private gitRaw(cwd: string, ...args: string[]) {
+    return this.gitRawWithSignal(cwd, this.signal, ...args);
+  }
+
+  private async gitWithSignal(cwd: string, signal: AbortSignal | undefined, ...args: string[]) {
+    return (await this.gitRawWithSignal(cwd, signal, ...args)).trim();
   }
 
   private async git(cwd: string, ...args: string[]) {
@@ -1056,10 +1065,21 @@ export class GitHost {
     };
 
     const sourceBranch = "refs/heads/" + branch;
-    const branchHead = () => this.git(source, "rev-parse", "--verify", sourceBranch);
 
-    const registered = async () =>
-      (await this.git(source, "worktree", "list", "--porcelain", "-z"))
+    const branchHead = (signal: AbortSignal | null = this.signal ?? null) =>
+      this.gitWithSignal(source, signal ?? undefined, "rev-parse", "--verify", sourceBranch);
+
+    const registered = async (signal: AbortSignal | null = this.signal ?? null) =>
+      (
+        await this.gitWithSignal(
+          source,
+          signal ?? undefined,
+          "worktree",
+          "list",
+          "--porcelain",
+          "-z",
+        )
+      )
         .split("\0\0")
         .map((record) => record.split("\0"))
         .filter((record) => record[0] === "worktree " + target);
@@ -1166,12 +1186,24 @@ export class GitHost {
       throw new Error("The worktree changed during cleanup inspection");
 
     this.signal?.throwIfAborted();
-    await this.git(source, "worktree", "remove", "--", target);
+
+    // Point of no return: unrelated thread/lease events must not kill `git worktree remove`
+    // mid-flight and leave a half-deleted checkout.
+    const removal = await this.runCommand(
+      "git",
+      ["worktree", "remove", "--", target],
+      source,
+      240_000,
+      true,
+      undefined,
+    );
+
+    if (removal.exitCode !== 0) throw new Error("Git validation failed: worktree");
 
     if (
       (await statTarget()) !== null ||
-      (await registered()).length > 0 ||
-      (await branchHead()) !== head
+      (await registered(null)).length > 0 ||
+      (await branchHead(null)) !== head
     )
       throw new Error("Worktree cleanup and branch preservation were not confirmed");
 

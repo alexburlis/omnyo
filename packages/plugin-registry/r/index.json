@@ -98,6 +98,10 @@
       "type": "registry:ui"
     },
     {
+      "name": "context-menu-events",
+      "type": "registry:ui"
+    },
+    {
       "name": "context-selection",
       "type": "registry:ui"
     },

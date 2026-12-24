@@ -1,6 +1,7 @@
 import {
   isStandaloneBuiltinClearCommand,
   isStandaloneBuiltinCompactCommand,
+  INBOX_WAIT_MARKER_PATTERN,
   type Thread,
 } from "@omnyo/domain";
 import type {
@@ -16,12 +17,13 @@ import { assertInteractiveOnlyProviderAllowed } from "./interactive-only-provide
 import { requireThreadCommandEnvironment } from "./thread-command-environment.js";
 import { assertThreadHostAcceptsWork } from "./thread-host-admission.js";
 import { runWithTurnTrace } from "../system/turn-trace.js";
-import { INBOX_WAIT_MARKER_PATTERN } from "@omnyo/domain";
+import type { DbQueryConnection } from "@omnyo/db";
 import { inboxRootOf } from "../inbox/family.js";
 import { dispatchWake, routeMarkerDelivery } from "../inbox/waits.js";
 
 interface AcceptThreadSendRequestArgs {
   actor?: InboxActor;
+  beforeRequestAppend?: (db: DbQueryConnection, requestId: string) => void;
   payload: SendMessageRequest;
   thread: Thread;
 }
@@ -38,6 +40,17 @@ export async function acceptThreadSendRequest(
   });
   assertThreadHostAcceptsWork(deps.db, args.thread, deps.config, deps.hub);
   const { compactFirst, ...request } = args.payload;
+
+  if (
+    args.beforeRequestAppend &&
+    (isStandaloneBuiltinClearCommand(request.input) ||
+      isStandaloneBuiltinCompactCommand(request.input))
+  )
+    throw new ApiError(
+      400,
+      "invalid_request",
+      "A chat request must contain a message.",
+    );
 
   if (isStandaloneBuiltinClearCommand(request.input)) {
     if (compactFirst) throwInvalidCompactFirst("cannot clear the context");
@@ -80,9 +93,16 @@ export async function acceptThreadSendRequest(
     ? { ...request, mode: "queue-if-active", compactFirst }
     : request;
 
-  const delivered = await routeWaitResultDelivery(deps, args.thread, payload);
+  if (!args.beforeRequestAppend) {
+    const delivered = await routeWaitResultDelivery(
+      deps,
+      args.thread,
+      payload,
+      args.actor,
+    );
 
-  if (delivered !== null) return delivered;
+    if (delivered !== null) return delivered;
+  }
 
   const outcome = await runWithTurnTrace(
     deps,
@@ -91,7 +111,12 @@ export async function acceptThreadSendRequest(
       attemptDispatch(deps, {
         thread: args.thread,
         payload,
-        source: { kind: "inline" },
+        source: {
+          kind: "inline",
+          ...(args.beforeRequestAppend
+            ? { beforeRequestAppend: args.beforeRequestAppend }
+            : {}),
+        },
         queuePayload: { kind: "inline" },
         pluginSubmission: payload.pluginSubmission ?? null,
         origin: null,
@@ -121,6 +146,7 @@ async function routeWaitResultDelivery(
   deps: LoggedPendingInteractionWorkSessionDeps,
   thread: Thread,
   payload: SendMessageRequest,
+  actor: InboxActor | undefined,
 ): Promise<SendMessageResponse | null> {
   const text = payload.input
     .flatMap((part) => (part.type === "text" ? [part.text] : []))
@@ -128,7 +154,7 @@ async function routeWaitResultDelivery(
 
   if (!INBOX_WAIT_MARKER_PATTERN.test(text)) return null;
 
-  if (payload.senderThreadId === undefined || payload.senderThreadId === null)
+  if (actor?.kind !== "thread" || actor.threadId !== payload.senderThreadId)
     throw new ApiError(
       400,
       "invalid_request",
@@ -139,7 +165,7 @@ async function routeWaitResultDelivery(
 
   const routed = routeMarkerDelivery(deps.db, {
     targetThreadId: thread.id,
-    senderThreadId: payload.senderThreadId,
+    senderThreadId: actor.threadId,
     text,
     now,
   });

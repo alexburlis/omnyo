@@ -612,13 +612,11 @@ function ThreadTocFixture() {
       }}
     >
       <div
+        className="omnyo-glass-popover"
         style={{
           minWidth: 0,
           flex: 1,
           borderRadius: RADIUS_LG,
-          border: `1px solid ${v("border")}`,
-          background: v("popover"),
-          boxShadow: v("shadow-lg"),
           padding: 4,
         }}
       >

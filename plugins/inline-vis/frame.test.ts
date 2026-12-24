@@ -606,3 +606,38 @@ it("waits for the frame's width and reports again when the width changes at the 
   hostResizes(300, 300);
   expect(posted).toEqual([300, 300]);
 });
+
+it("forwards file context clicks but preserves native text selection menus", () => {
+  const page = new DOMParser().parseFromString(
+    frameDocument("<p>hi</p>", options),
+    "text/html",
+  );
+
+  const posted: unknown[] = [];
+
+  const host = Object.assign(new EventTarget(), {
+    parent: { postMessage: (data: unknown) => posted.push(data) },
+    getSelection: (): string => "",
+  });
+
+  new Function("window", "document", page.scripts[0]!.textContent!)(host, page);
+
+  const click = new MouseEvent("contextmenu", {
+    cancelable: true,
+    clientX: 21,
+    clientY: 9,
+  });
+
+  expect(host.dispatchEvent(click)).toBe(false);
+  expect(posted).toEqual([
+    { jsonrpc: "2.0", method: "ui/context-menu", params: { x: 21, y: 9 } },
+  ]);
+  host.getSelection = () => "selected";
+  expect(
+    host.dispatchEvent(new MouseEvent("contextmenu", { cancelable: true })),
+  ).toBe(true);
+  expect(posted).toHaveLength(1);
+  expect(frameDocument("<p>hi</p>", { theme: options.theme })).not.toContain(
+    "ui/context-menu",
+  );
+});

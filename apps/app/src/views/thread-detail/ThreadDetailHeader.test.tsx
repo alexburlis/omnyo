@@ -1405,6 +1405,7 @@ describe("compact thread header", () => {
       <MemoryRouter>
         <PaneContext.Provider value={pane}>
           <ThreadDetailHeader
+            hasComposer
             actionsMenu={(args) => {
               if (menuArgs) menuArgs.current = args;
 
@@ -1458,7 +1459,7 @@ describe("compact thread header", () => {
         .map(
           (button) => button.getAttribute("aria-label") ?? button.textContent,
         ),
-    ).toEqual(["Thread actions", "Archive chat", "Show right panel"]);
+    ).toEqual(["Thread actions", "Show right panel"]);
     expect(
       within(header).getByText("Paraspeech > Support > Daily triage"),
     ).not.toBeNull();

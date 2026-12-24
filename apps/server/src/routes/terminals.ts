@@ -1,3 +1,5 @@
+import { inboxActorFromHeaders } from "../services/inbox/actor.js";
+import { canYield } from "../services/inbox/yield-boundary.js";
 import { getEnvironment, getThread } from "@omnyo/db";
 import {
   publicApiRoutes,
@@ -94,6 +96,33 @@ export function registerTerminalRoutes(app: Hono, deps: AppDeps): void {
 
     if (problem !== null) {
       throw new ApiError(problem.status, "forbidden_origin", problem.error);
+    }
+
+    if (
+      payload.target.kind === "thread" &&
+      payload.start &&
+      payload.start.mode !== "shell"
+    ) {
+      const actor = inboxActorFromHeaders((name) => context.req.header(name));
+
+      if (
+        actor.kind === "thread" &&
+        actor.threadId === payload.target.threadId
+      ) {
+        const caller = getThread(deps.db, actor.threadId);
+
+        if (
+          caller &&
+          canYield(deps.db, caller.providerId) !==
+            (payload.explicitWaitVersion === 1)
+        ) {
+          throw new ApiError(
+            409,
+            "invalid_request",
+            "Wait capability changed. Update the CLI and check wait status before starting the command.",
+          );
+        }
+      }
     }
 
     const targetHostId =

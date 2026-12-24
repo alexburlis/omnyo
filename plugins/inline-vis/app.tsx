@@ -4,10 +4,10 @@ import {
   useLayoutEffect,
   useRef,
   useState,
-  type MouseEvent as ReactMouseEvent,
   type ReactNode,
 } from "react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { PreviewMenu } from "./preview-menu";
 import { Icon } from "@/components/ui/icon";
 import { cn } from "@/lib/utils";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -34,6 +34,7 @@ import {
   frameHeight,
   frameResult,
   frameThemeMessage,
+  readFrameContextMenu,
   readFrameContentHeight,
   readFrameContentWidth,
   readFrameLinkRequest,
@@ -345,76 +346,6 @@ function MarkdownDocument({
 const FRAME_OPEN_ACTION_CLASS =
   "flex size-11 cursor-pointer items-center justify-center rounded-md border border-border bg-background/90 text-muted-foreground shadow-xs transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring";
 
-function isModifiedClick(event: ReactMouseEvent<HTMLAnchorElement>): boolean {
-  return (
-    event.button !== 0 ||
-    event.altKey ||
-    event.ctrlKey ||
-    event.metaKey ||
-    event.shiftKey
-  );
-}
-
-function newPageClickHint(): string {
-  const platform = typeof navigator === "undefined" ? "" : navigator.platform;
-
-  return /Mac|iPhone|iPad/.test(platform) ? "⌘-click" : "Ctrl-click";
-}
-
-function OpenPreviewAction({
-  file,
-  pageUrl,
-  onOpenPreview,
-  icon,
-  className,
-}: {
-  file: string;
-  pageUrl: string | null;
-  onOpenPreview: () => void;
-  icon: "PanelRight" | "Maximize2";
-  className: string;
-}) {
-  const glyph = (
-    <Icon
-      name={icon}
-      aria-hidden
-      className={pageUrl === null ? "size-3.5" : "size-3"}
-    />
-  );
-
-  if (pageUrl === null) {
-    return (
-      <button
-        type="button"
-        aria-label={`Open ${file} in sidebar`}
-        title="Open in sidebar"
-        className={className}
-        onClick={onOpenPreview}
-      >
-        {glyph}
-      </button>
-    );
-  }
-
-  return (
-    <a
-      href={pageUrl}
-      target="_blank"
-      rel="noopener noreferrer"
-      aria-label={`Open ${file} in sidebar`}
-      title={`Open in sidebar\n${newPageClickHint()} to open in the browser`}
-      className={className}
-      onClick={(event) => {
-        if (event.defaultPrevented || isModifiedClick(event)) return;
-        event.preventDefault();
-        onOpenPreview();
-      }}
-    >
-      {glyph}
-    </a>
-  );
-}
-
 const FRAME_REVEAL_FALLBACK_MS = 400;
 
 function HtmlFrame({
@@ -436,7 +367,7 @@ function HtmlFrame({
   requested: number | null;
   pending?: ReactNode;
   pendingHeight?: number;
-  action: ReactNode;
+  action?: ReactNode;
 }) {
   const theme = useFrameTheme();
   const boxRef = useRef<HTMLDivElement>(null);
@@ -532,6 +463,25 @@ function HtmlFrame({
       return;
 
     return listenToFrame(contentWindow, (data) => {
+      const point = baseHref && readFrameContextMenu(data);
+
+      if (point) {
+        const rect = frame.getBoundingClientRect();
+
+        if (point.x >= rect.width || point.y >= rect.height) return;
+
+        frame.dispatchEvent(
+          new MouseEvent("contextmenu", {
+            bubbles: true,
+            cancelable: true,
+            clientX: rect.left + point.x,
+            clientY: rect.top + point.y,
+          }),
+        );
+
+        return;
+      }
+
       const reported = readFrameContentHeight(data);
 
       if (reported !== undefined) {
@@ -580,7 +530,7 @@ function HtmlFrame({
       window.open(link.url, "_blank", "noopener,noreferrer");
       contentWindow.postMessage(frameResult(link.id), "*");
     });
-  }, [srcDoc, heightKey, show]);
+  }, [srcDoc, heightKey, show, baseHref]);
 
   return (
     <div
@@ -620,9 +570,11 @@ function HtmlFrame({
           }}
         />
       )}
-      <div className="absolute right-2 top-2 opacity-0 transition-opacity duration-(--motion-duration-fast) focus-within:opacity-100 group-hover/inline-vis:opacity-100 pointer-coarse:opacity-100">
-        {action}
-      </div>
+      {action && (
+        <div className="absolute right-2 top-2 opacity-0 transition-opacity duration-(--motion-duration-fast) focus-within:opacity-100 group-hover/inline-vis:opacity-100 pointer-coarse:opacity-100">
+          {action}
+        </div>
+      )}
     </div>
   );
 }
@@ -840,25 +792,18 @@ function InlineVisDirective({
     const pageUrl = new URL(state.url, window.location.href);
 
     return (
-      <HtmlFrame
-        key={state.sha256}
-        title={`inline-vis: ${state.file}`}
-        content={state.content}
-        baseHref={pageUrl.href}
-        assetOrigin={pageUrl.origin}
-        heightKey={state.sha256}
-        requested={requestedHeight}
-        pendingHeight={requestedHeight ?? FRAME_HEIGHT_BEFORE_FIRST_REPORT}
-        action={
-          <OpenPreviewAction
-            file={state.file}
-            pageUrl={state.url}
-            onOpenPreview={openPreview}
-            icon="Maximize2"
-            className={FRAME_OPEN_ACTION_CLASS}
-          />
-        }
-      />
+      <PreviewMenu openPreview={openPreview} pageUrl={pageUrl}>
+        <HtmlFrame
+          key={state.sha256}
+          title={`inline-vis: ${state.file}`}
+          content={state.content}
+          baseHref={pageUrl.href}
+          assetOrigin={pageUrl.origin}
+          heightKey={state.sha256}
+          requested={requestedHeight}
+          pendingHeight={requestedHeight ?? FRAME_HEIGHT_BEFORE_FIRST_REPORT}
+        />
+      </PreviewMenu>
     );
   }
 
@@ -869,13 +814,15 @@ function InlineVisDirective({
       previewHeight={requestedHeight ?? DOCUMENT_PREVIEW_HEIGHT_PX}
       rememberKey={cacheKey}
       actions={
-        <OpenPreviewAction
-          file={state.file}
-          pageUrl={null}
-          onOpenPreview={openPreview}
-          icon="PanelRight"
+        <button
+          type="button"
+          aria-label={`Open ${state.file} in sidebar`}
+          title="Open in sidebar"
           className={DOCUMENT_ACTION_CLASS}
-        />
+          onClick={openPreview}
+        >
+          <Icon name="PanelRight" aria-hidden className="size-3.5" />
+        </button>
       }
     >
       <Markdown

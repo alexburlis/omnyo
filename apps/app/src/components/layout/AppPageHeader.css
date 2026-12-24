@@ -78,6 +78,37 @@
 }
 
 @media (width < 48rem) {
+  /* Keep the same sidebar trigger, including native Back and the unread dot. */
+  body:has([data-compact-bottom-bar]) {
+    --chat-bar-inset: max(16px, calc(var(--omnyo-raw-safe-bottom) * 0.65));
+
+    & [data-compact-bottom-bar] {
+      padding-inline: var(--chat-bar-inset);
+    }
+    &:not(:has([data-pane-takeover] [data-decision-view]))
+      [data-compact-sidebar-trigger] {
+      top: auto;
+      bottom: 0;
+      padding-left: var(--chat-bar-inset);
+    }
+  }
+
+  body[data-software-keyboard="composer"]:has([data-compact-bottom-bar]):not(
+      :has([data-pane-takeover] [data-decision-view])
+    )
+    [data-compact-sidebar-trigger] {
+    transform: translate3d(0, 100%, 0);
+    opacity: 0;
+    pointer-events: none;
+    visibility: hidden;
+  }
+
+  [data-chat-header]:has([data-compact-bottom-bar])
+    ~ [data-split-resize-grid-root]
+    [data-bottom-anchored-scroll] {
+    --toolbar-scroll-inset: 0px;
+  }
+
   html[data-native-platform="ios"]
     [data-app-page-header][data-scroll-under]:has(
       ~ [data-toolbar-scroll-edge],
@@ -87,17 +118,23 @@
   }
 
   html[data-native-platform="ios"] [data-toolbar-scroll-edge] {
-    scroll-padding-top: var(--omnyo-app-chrome-row-height);
+    scroll-padding-top: var(
+      --toolbar-scroll-inset,
+      var(--omnyo-app-chrome-row-height)
+    );
   }
 
   html[data-native-platform="ios"] [data-toolbar-scroll-edge] > :first-child {
-    padding-top: var(--omnyo-app-chrome-row-height);
+    padding-top: var(
+      --toolbar-scroll-inset,
+      var(--omnyo-app-chrome-row-height)
+    );
   }
 
   html[data-native-platform="ios"]
     [data-toolbar-scroll-edge]
     .sticky:not([data-scroll-footer]) {
-    top: var(--omnyo-app-chrome-row-height);
+    top: var(--toolbar-scroll-inset, var(--omnyo-app-chrome-row-height));
   }
 
   html[data-native-platform="ios"]

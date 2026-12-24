@@ -516,7 +516,7 @@ A gradient laid over a scroller's edge. Becomes OverflowFade with placement, ton
 | [apps/app/src/components/thread/toc/ThreadTableOfContents.tsx](../../../apps/app/src/components/thread/toc/ThreadTableOfContents.tsx) | 861, 867 |
 | [plugins/automations/detail-view.tsx](../../../plugins/automations/detail-view.tsx) | 254 |
 | [plugins/docs/app.tsx](../../../plugins/docs/app.tsx) | 1353 |
-| [plugins/inline-vis/app.tsx](../../../plugins/inline-vis/app.tsx) | 337 |
+| [plugins/inline-vis/app.tsx](../../../plugins/inline-vis/app.tsx) | 338 |
 | [plugins/team-chat/app/depth.ts](../../../plugins/team-chat/app/depth.ts) | 16 |
 | [plugins/workflows/src/app.tsx](../../../plugins/workflows/src/app.tsx) | 286, 293 |
 | [standalone-plugins/workspace-github/components/inspector.tsx](../../../standalone-plugins/workspace-github/components/inspector.tsx) | 327 |

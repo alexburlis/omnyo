@@ -470,14 +470,14 @@ describe("composer suggestion", () => {
     const onDismiss = vi.fn();
     publish({
       status: "none",
-      reason: "A pursue loop already owns the next step.",
+      reason: "This chat already has a recurring check.",
       onRequest,
       onDismiss,
     });
 
     expect(await screen.findByText("No suggested reply")).toBeTruthy();
     expect(
-      screen.getByText("A pursue loop already owns the next step."),
+      screen.getByText("This chat already has a recurring check."),
     ).toBeTruthy();
     expect(
       screen
@@ -835,7 +835,7 @@ describe("composer suggestion card on compact viewports", () => {
     const onRequest = vi.fn();
     publish({
       status: "none",
-      reason: "A pursue loop already owns the next step.",
+      reason: "This chat already has a recurring check.",
       onRequest,
       onDismiss,
     });

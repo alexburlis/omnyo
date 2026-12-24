@@ -1,6 +1,6 @@
 import { getThreadEventScopeTurnId } from "@omnyo/domain";
 import type { ThreadEvent } from "@omnyo/domain";
-import { assertNever } from "./assert-never.js";
+import { assertNever } from "@omnyo/domain/core-ui";
 
 export function getEventTurnId(decoded: ThreadEvent): string | undefined {
   return getThreadEventScopeTurnId(decoded.scope);

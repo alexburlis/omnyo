@@ -303,7 +303,7 @@ Variant C: a text colour mixed from a text token. Skips the ghost suggestion tex
 | --- | --- |
 | [apps/app/src/components/promptbox/ComposerSuggestion.tsx](../../../apps/app/src/components/promptbox/ComposerSuggestion.tsx) | 22 |
 | [plugins/tasks/views/work/slip.tsx](../../../plugins/tasks/views/work/slip.tsx) | 40 |
-| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 132, 1040 |
+| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 132, 1017 |
 | [standalone-plugins/state-machines/src/styles/inspector.css](../../../standalone-plugins/state-machines/src/styles/inspector.css) | 681, 698 |
 
 <!-- inventory:end -->

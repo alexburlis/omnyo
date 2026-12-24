@@ -530,4 +530,103 @@ describe("Automations and the durable State Machines subscription", () => {
     expect(f.actions).toEqual(["diagnose"]);
     expect(f.decisions()).toHaveLength(1);
   });
+
+  it("queues overlapping luna.wake and sweep calls in both orders without dropping either", async () => {
+    const f = eventFixture();
+    f.enable();
+
+    const row = f.database
+      .prepare("SELECT key, revision FROM bot_event_rules LIMIT 1")
+      .get() as { key: string; revision: number };
+
+    let observeCalls = 0;
+    let gate1!: () => void;
+    let gate2!: () => void;
+    let hold1 = true;
+    let hold2 = false;
+    const origObserve = f.owners.observe;
+
+    f.owners.observe = async (...args) => {
+      observeCalls += 1;
+
+      if (hold1) {
+        hold1 = false;
+        await new Promise<void>((r) => (gate1 = r));
+      } else if (hold2) {
+        hold2 = false;
+        await new Promise<void>((r) => (gate2 = r));
+      }
+
+      return origObserve(...args);
+    };
+
+    const unbind = f.events.luna.bind({
+      current: () => true,
+      recover: async () => {},
+      submit: async () => ({ kind: "report", reportId: "r" }),
+      settled: async () => {},
+    });
+
+    try {
+      const sw1 = f.events.sweep();
+      await vi.waitFor(() => expect(observeCalls).toBe(1));
+
+      const wk1 = f.events.luna.wake(
+        row.key,
+        row.revision,
+        "attempt-2",
+        () => true,
+        async () => {},
+      );
+
+      gate1();
+      await Promise.all([sw1, wk1]);
+      expect(observeCalls).toBe(2);
+
+      hold2 = true;
+
+      const wk2 = f.events.luna.wake(
+        row.key,
+        row.revision,
+        "attempt-2",
+        () => true,
+        async () => {},
+      );
+
+      await vi.waitFor(() => expect(observeCalls).toBe(3));
+      const sw2 = f.events.sweep();
+      gate2();
+      await Promise.all([wk2, sw2]);
+      expect(observeCalls).toBe(4);
+    } finally {
+      unbind();
+    }
+  });
+
+  it("stays active across repeated sweeps while lookup returns active, then completes", async () => {
+    const f = eventFixture();
+    f.enable("investigate");
+
+    let lookupCalls = 0;
+    f.owners.start = async () => ({ kind: "active" });
+    f.owners.lookup = async () => {
+      lookupCalls += 1;
+
+      return lookupCalls <= 2
+        ? { kind: "active" }
+        : { kind: "report", reportId: "done-1" };
+    };
+
+    f.host.advance(1);
+    await f.events.sweep();
+    await f.events.sweep();
+    await f.events.sweep();
+    expect(f.rows()).toMatchObject([
+      { phase: "active", detail: "Private worker running." },
+    ]);
+    expect(f.view().status).toBe("Private worker running.");
+
+    await f.events.sweep();
+    expect(f.rows()).toMatchObject([{ phase: "done" }]);
+  });
 });

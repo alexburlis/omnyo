@@ -300,7 +300,7 @@ A hand-styled table of numbers or facts. Becomes the shared Table once Build fir
 | [apps/app/src/components/tools/PluginCapabilities.tsx](../../../apps/app/src/components/tools/PluginCapabilities.tsx) | 695 |
 | [plugins/account-usage/components/speed-allowance.tsx](../../../plugins/account-usage/components/speed-allowance.tsx) | 254 |
 | [plugins/inline-vis/reply-views.tsx](../../../plugins/inline-vis/reply-views.tsx) | 80 |
-| [plugins/storage-retention/app.tsx](../../../plugins/storage-retention/app.tsx) | 2370, 3171 |
+| [plugins/storage-retention/app.tsx](../../../plugins/storage-retention/app.tsx) | 2372, 3173 |
 | [standalone-plugins/canvas/components/bound-module.tsx](../../../standalone-plugins/canvas/components/bound-module.tsx) | 60 |
 | [standalone-plugins/stats/components/stats-chart.tsx](../../../standalone-plugins/stats/components/stats-chart.tsx) | 303 |
 | [standalone-plugins/stats/components/stats-health.tsx](../../../standalone-plugins/stats/components/stats-health.tsx) | 84 |
@@ -342,7 +342,7 @@ CSV previews use calculated widths. Markdown tables preserve the source document
 | File | Lines |
 | --- | --- |
 | [apps/app/src/components/secondary-panel/FilePreview.tsx](../../../apps/app/src/components/secondary-panel/FilePreview.tsx) | 1166 |
-| [apps/app/src/components/ui/markdown-preview.tsx](../../../apps/app/src/components/ui/markdown-preview.tsx) | 1327 |
+| [apps/app/src/components/ui/markdown-preview.tsx](../../../apps/app/src/components/ui/markdown-preview.tsx) | 1343 |
 
 ### `inline-ui-tables` — 3 elements in 3 files
 

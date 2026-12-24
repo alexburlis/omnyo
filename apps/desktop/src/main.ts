@@ -140,7 +140,6 @@ import {
   type OmnyoDesktopInstallUpdateOptions,
   type OmnyoDesktopWindowState,
 } from "@omnyo/desktop-contract";
-import { createNodeOmnyoSdk } from "@omnyo/sdk";
 import { z } from "zod";
 import {
   assertTrustedDedicatedWindowIpcSender,
@@ -149,7 +148,6 @@ import {
   parseHttpOrigin,
   type TrustedApplicationIpcSenderOptions,
 } from "./desktop-ipc-sender.js";
-import { createDesktopRealtimeSocketFactory } from "./desktop-realtime-socket.js";
 import {
   desktopNotificationGroupId,
   macNotificationAudio,
@@ -278,7 +276,10 @@ import {
   createDesktopAboutPanelOptions,
   type DesktopAboutFacts,
 } from "./desktop-about-panel.js";
-import { registerDesktopContextMenu } from "./desktop-context-menu.js";
+import {
+  registerAuxiliaryWindowContextMenu,
+  registerDesktopContextMenu,
+} from "./desktop-context-menu.js";
 import {
   getDesktopVersion,
   resolveDesktopPlatform,
@@ -428,8 +429,6 @@ const FOREIGN_RUNTIME_STOP_TIMEOUT_MS = 15_000;
 
 const FOREIGN_RUNTIME_KILL_TIMEOUT_MS = 3_000;
 
-const REMOTE_SYSTEM_CONFIG_POLL_INTERVAL_MS = 5 * 60 * 1000;
-
 interface DesktopRuntime {
   appProcess: OmnyoAppProcess | null;
   ownership: RuntimeOwnership;
@@ -521,10 +520,6 @@ interface SystemConfigRequestArgs {
   serverUrl: string;
 }
 
-interface SystemConfigSync {
-  stop(): void;
-}
-
 const logViewerCopyRequestSchema = z
   .object({
     text: z.string(),
@@ -603,11 +598,9 @@ let logViewerWindowUrl: string | null = null;
 
 let macosPermissionGuidance: MacosPermissionGuidanceController | null = null;
 
-let systemConfigSync: SystemConfigSync | null = null;
+let systemConfigServerUrl: string | null = null;
 
 let systemConfigRefreshToken = 0;
-
-let refreshRemoteSystemConfig: (() => void) | null = null;
 
 const applicationWindowWebContentsIds = new Set<number>();
 
@@ -1634,58 +1627,17 @@ function localAuthDataDirForServer(serverUrl: string): string | null {
   });
 }
 
-function createSystemConfigSync(serverUrl: string): SystemConfigSync {
-  const authDataDir = localAuthDataDirForServer(serverUrl);
+function buildServerFetch(serverUrl: string): typeof fetch {
+  const baseFetch = (input: RequestInfo | URL, init?: RequestInit) =>
+    net.fetch(input as string | Request, { ...init, credentials: "include" });
 
-  const socketController = createDesktopRealtimeSocketFactory({
-    getHeaders: () =>
-      readDesktopLocalAuthHeaders({
-        dataDir: authDataDir,
+  return isLoopbackServerUrl(serverUrl)
+    ? buildDesktopLocalFetch({
+        dataDir: localAuthDataDirForServer(serverUrl),
+        fetchImpl: baseFetch,
         serverUrl,
-      }),
-  });
-
-  const localFetch = buildDesktopLocalFetch({
-    dataDir: authDataDir,
-    serverUrl,
-  });
-
-  const sdk = createNodeOmnyoSdk({
-    baseUrl: serverUrl,
-    ...(authDataDir === null
-      ? {}
-      : {
-          headers: readDesktopLocalAuthHeaders({
-            dataDir: authDataDir,
-            serverUrl,
-          }),
-        }),
-    websocket: socketController.websocket,
-  });
-
-  const unsubscribeConnection = sdk.subscribe({
-    event: "realtime:connection",
-    callback(event) {
-      if (event.state === "connected") {
-        void refreshSystemConfig({ fetchImpl: localFetch, serverUrl });
-      }
-    },
-  });
-
-  const unsubscribeConfig = sdk.subscribe({
-    event: "system:config-changed",
-    callback() {
-      void refreshSystemConfig({ fetchImpl: localFetch, serverUrl });
-    },
-  });
-
-  return {
-    stop(): void {
-      unsubscribeConfig();
-      unsubscribeConnection();
-      socketController.closeActiveSocket();
-    },
-  };
+      })
+    : baseFetch;
 }
 
 async function refreshSystemConfig(
@@ -1735,39 +1687,11 @@ async function refreshSystemConfig(
   }
 }
 
-function createRemoteSystemConfigSync(serverUrl: string): SystemConfigSync {
-  const baseFetch = (input: RequestInfo | URL, init?: RequestInit) =>
-    net.fetch(input as string | Request, {
-      ...init,
-      credentials: "include",
-    });
-
-  const fetchImpl = isLoopbackServerUrl(serverUrl)
-    ? buildDesktopLocalFetch({
-        dataDir: localAuthDataDirForServer(serverUrl),
-        fetchImpl: baseFetch,
-        serverUrl,
-      })
-    : baseFetch;
-
-  function refresh(): void {
-    void refreshSystemConfig({
-      fetchImpl,
-      serverUrl,
-    });
-  }
-
-  const timer = setInterval(refresh, REMOTE_SYSTEM_CONFIG_POLL_INTERVAL_MS);
-  timer.unref();
-  refreshRemoteSystemConfig = refresh;
-  refresh();
-
-  return {
-    stop(): void {
-      clearInterval(timer);
-      refreshRemoteSystemConfig = null;
-    },
-  };
+function refreshSystemConfigForServer(serverUrl: string): void {
+  void refreshSystemConfig({
+    fetchImpl: buildServerFetch(serverUrl),
+    serverUrl,
+  });
 }
 
 const desktopNotificationClientId = randomUUID();
@@ -1800,19 +1724,13 @@ function startSystemNotifications(serverUrl: string): void {
   desktopNotifications?.stop();
   const authDataDir = localAuthDataDirForServer(serverUrl);
 
-  const baseFetch = (input: RequestInfo | URL, init?: RequestInit) =>
-    net.fetch(input as string | Request, { ...init, credentials: "include" });
-
   desktopNotifications = startDesktopNotifications({
     serverUrl,
     clientId: desktopNotificationClientId,
-    fetchImpl: isLoopbackServerUrl(serverUrl)
-      ? buildDesktopLocalFetch({
-          dataDir: authDataDir,
-          fetchImpl: baseFetch,
-          serverUrl,
-        })
-      : baseFetch,
+    fetchImpl: buildServerFetch(serverUrl),
+    onSystemConfigChanged() {
+      refreshSystemConfigForServer(serverUrl);
+    },
     async getCookie() {
       const cookies = await session.defaultSession.cookies.get({
         url: serverUrl,
@@ -1895,27 +1813,13 @@ function startSystemNotifications(serverUrl: string): void {
 function stopSystemConfigSync(): void {
   desktopNotifications?.stop();
   desktopNotifications = null;
-  systemConfigSync?.stop();
-  systemConfigSync = null;
+  systemConfigServerUrl = null;
 }
 
 function startSystemConfigSync(serverUrl: string): void {
+  systemConfigServerUrl = serverUrl;
   startSystemNotifications(serverUrl);
-  systemConfigSync?.stop();
-  systemConfigSync = createSystemConfigSync(serverUrl);
-  void refreshSystemConfig({
-    fetchImpl: buildDesktopLocalFetch({
-      dataDir: localAuthDataDirForServer(serverUrl),
-      serverUrl,
-    }),
-    serverUrl,
-  });
-}
-
-function startRemoteSystemConfigSync(serverUrl: string): void {
-  startSystemNotifications(serverUrl);
-  systemConfigSync?.stop();
-  systemConfigSync = createRemoteSystemConfigSync(serverUrl);
+  refreshSystemConfigForServer(serverUrl);
 }
 
 function registerApplicationWindow(browserWindow: DesktopBrowserWindow): void {
@@ -2529,6 +2433,7 @@ function openConnectSignIn(
     width: 520,
   });
 
+  registerAuxiliaryWindowContextMenu(signInWindow);
   connectSignInWindow = signInWindow;
   let completed = false;
 
@@ -2889,7 +2794,7 @@ async function loadRemoteServerTarget(
     },
     serverUrl,
     stopOwnedRuntime,
-    startRemoteSystemConfigSync,
+    startRemoteSystemConfigSync: startSystemConfigSync,
   });
 
   if (loaded && isCurrent()) {
@@ -3065,6 +2970,8 @@ async function loadLogViewerWindow(
     },
     width: 1180,
   });
+
+  registerAuxiliaryWindowContextMenu(browserWindow);
 
   if (process.platform === "darwin")
     browserWindow.setRepresentedFilename(args.logDir);
@@ -4229,7 +4136,11 @@ async function runDesktopApp(): Promise<void> {
   app.on("did-become-active", () => {
     desktopNotifications?.refresh();
     void desktopAutoUpdateService?.checkAfterActive();
-    refreshRemoteSystemConfig?.();
+
+    if (systemConfigServerUrl !== null) {
+      refreshSystemConfigForServer(systemConfigServerUrl);
+    }
+
     connectSessionRenewal?.renewIfDue();
   });
   app.on("browser-window-created", (_event, browserWindow) => {

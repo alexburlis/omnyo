@@ -21,14 +21,8 @@
     var(--canvas) 78%,
     transparent
   );
-  --lg-slab-tint: color-mix(in oklab, var(--popover) 79%, transparent);
   isolation: isolate;
   border-radius: 24px;
-  background:
-    linear-gradient(150deg, var(--material-glint-medium), transparent 58%),
-    var(--lg-slab-tint);
-  backdrop-filter: var(--material-raised-filter);
-  box-shadow: var(--material-shadow-raised);
 }
 .app-picker .picker-header {
   display: flex;
@@ -347,10 +341,6 @@
 @media (prefers-reduced-transparency: reduce),
   (prefers-contrast: more),
   (forced-colors: active) {
-  .app-picker.lg-popover-content {
-    background: var(--popover);
-    backdrop-filter: none;
-  }
   .app-picker .lg-dock .picker-art {
     color: var(--foreground);
     background: var(--surface-recessed);

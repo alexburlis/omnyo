@@ -1,4 +1,5 @@
 import { BrowserWindow, screen } from "electron";
+import { registerAuxiliaryWindowContextMenu } from "./desktop-context-menu.js";
 
 const DIALOG_FALLBACK_CONTENT_HEIGHT = 320;
 
@@ -51,7 +52,7 @@ export const DESKTOP_DIALOG_BASE_CSS = `    :root {
 export function createDesktopDialogWindow(
   args: CreateDesktopDialogWindowArgs,
 ): BrowserWindow {
-  return new BrowserWindow({
+  const window = new BrowserWindow({
     fullscreenable: false,
     height: DIALOG_FALLBACK_CONTENT_HEIGHT,
     maximizable: false,
@@ -70,6 +71,10 @@ export function createDesktopDialogWindow(
     },
     width: args.width,
   });
+
+  registerAuxiliaryWindowContextMenu(window);
+
+  return window;
 }
 
 export function clampDialogContentHeight(args: {

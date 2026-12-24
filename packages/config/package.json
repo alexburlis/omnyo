@@ -29,11 +29,6 @@
       "types": "./src/log-level.ts",
       "default": "./src/log-level.ts"
     },
-    "./logger": {
-      "source": "./src/logger.ts",
-      "types": "./src/logger.ts",
-      "default": "./src/logger.ts"
-    },
     "./logger-runtime": {
       "source": "./src/logger-runtime.ts",
       "types": "./src/logger-runtime.ts",
@@ -119,11 +114,6 @@
       "types": "./src/app-runtime-file.ts",
       "default": "./src/app-runtime-file.ts"
     },
-    "./omnyo-environment": {
-      "source": "./src/omnyo-environment.ts",
-      "types": "./src/omnyo-environment.ts",
-      "default": "./src/omnyo-environment.ts"
-    },
     "./omnyo-state-admission": {
       "source": "./src/omnyo-state-admission.ts",
       "types": "./src/omnyo-state-admission.ts",
@@ -183,11 +173,6 @@
       "source": "./src/omnyo-state-startup.ts",
       "types": "./src/omnyo-state-startup.ts",
       "default": "./src/omnyo-state-startup.ts"
-    },
-    "./common": {
-      "source": "./src/common.ts",
-      "types": "./src/common.ts",
-      "default": "./src/common.ts"
     },
     "./windows-state-process": {
       "source": "./src/windows-state-process.ts",

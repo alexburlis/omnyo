@@ -305,6 +305,127 @@ describe("createAgentRuntime tool calls", () => {
     }
   });
 
+  it("rejects unbound yields even with an active turn available", async () => {
+    const child = spawn(process.execPath, [
+      "-e",
+      "process.stdin.pipe(process.stdout)",
+    ]);
+
+    const launch = createScriptedEchoLaunch();
+
+    const adapter = createProviderForId("codex", {
+      additionalWorkspaceWriteRoots: [],
+      bridgeLaunch: launch,
+    });
+
+    const origin = {
+      version: 1,
+      providerId: "codex",
+      providerThreadId: "root",
+      providerTurnId: "native-turn",
+      providerCallId: "native-call",
+    };
+
+    const params = {
+      threadId: "t1",
+      tool: "yieldUntil",
+      arguments: {},
+      yieldOrigin: origin,
+      providerThreadId: origin.providerThreadId,
+      turnId: origin.providerTurnId,
+      callId: origin.providerCallId,
+    };
+
+    const onToolCall = vi.fn(async () => ({ success: true, contentItems: [] }));
+
+    try {
+      const events = adapter.translateEvent({
+        jsonrpc: "2.0",
+        method: "thread/delta",
+        params: {
+          threadId: params.threadId,
+          yieldOrigin: origin,
+          deltas: [
+            { kind: "turn.open", providerTurnId: params.turnId },
+            {
+              kind: "item.open",
+              key: { providerItemId: params.callId },
+              providerTurnId: params.turnId,
+              item: { type: "tool", server: "omnyo", tool: params.tool },
+            },
+          ],
+        },
+      });
+
+      const opened = events.find((event) => event.type === "turn/started");
+
+      if (opened?.scope.kind !== "turn") throw new Error("Missing mapped turn");
+      const active = opened.scope.turnId;
+
+      const valid = adapter.decodeToolCallRequest({
+        id: 1,
+        method: "item/tool/call",
+        params,
+      });
+
+      expect(valid).toMatchObject({ turnId: active, yieldOrigin: origin });
+
+      const attempts = [
+        { ...params, turnId: null },
+        { ...params, providerThreadId: "foreign" },
+        { ...params, yieldOrigin: null },
+        {
+          ...params,
+          callId: "old",
+          yieldOrigin: { ...origin, providerCallId: "old" },
+        },
+        {
+          ...params,
+          turnId: "old",
+          yieldOrigin: { ...origin, providerTurnId: "old" },
+        },
+        params,
+      ];
+
+      for (const [id, attempt] of attempts.entries()) {
+        const rawRequest = {
+          jsonrpc: "2.0",
+          id,
+          method: "item/tool/call",
+          params: attempt,
+        } satisfies JsonRpcMessage;
+
+        const response = readChildStdoutLine(child);
+        handleRuntimeProviderRequest({
+          parsedId: id,
+          parsedMethod: rawRequest.method,
+          rawRequest,
+          providerProcess: {
+            adapter,
+            child,
+            interactiveRequestScope: "scope-1",
+          },
+          toolCalls: new RuntimeToolCalls(),
+          getActiveTurnId: () =>
+            attempt === params ? "new-active-turn" : active,
+          getThreadExecutionOptions: () => undefined,
+          resolveThreadId: () => params.threadId,
+          onToolCall,
+          onInteractiveRequest: undefined,
+        });
+        expect(JSON.parse((await response).trim())).toMatchObject({
+          id,
+          error: { code: expect.any(Number) },
+        });
+      }
+
+      expect(onToolCall).not.toHaveBeenCalled();
+    } finally {
+      child.kill();
+      rmSync(launch.dataDir, { recursive: true, force: true });
+    }
+  });
+
   it("rejects malformed tool calls with empty turn ids", async () => {
     const child = spawn(process.execPath, [
       "-e",

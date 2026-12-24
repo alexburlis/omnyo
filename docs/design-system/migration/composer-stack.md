@@ -336,7 +336,7 @@ The app's own trailing slot and turning chevron. Variants B and C; they wait for
 | --- | --- |
 | [apps/app/src/components/promptbox/banner/CollapsibleActiveStackCard.tsx](../../../apps/app/src/components/promptbox/banner/CollapsibleActiveStackCard.tsx) | 115 |
 | [apps/app/src/components/promptbox/banner/ThreadBackgroundCommandsCard.tsx](../../../apps/app/src/components/promptbox/banner/ThreadBackgroundCommandsCard.tsx) | 380, 385 |
-| [apps/app/src/components/promptbox/banner/ThreadPromptContextBanner.tsx](../../../apps/app/src/components/promptbox/banner/ThreadPromptContextBanner.tsx) | 155 |
+| [apps/app/src/components/promptbox/banner/ThreadPromptContextBanner.tsx](../../../apps/app/src/components/promptbox/banner/ThreadPromptContextBanner.tsx) | 147 |
 | [apps/app/src/components/promptbox/banner/ThreadTodoCard.tsx](../../../apps/app/src/components/promptbox/banner/ThreadTodoCard.tsx) | 220 |
 
 ### Listed by hand
@@ -356,7 +356,7 @@ The editor changes its role when typeahead opens and closes. Preserve the active
 
 | File | Lines |
 | --- | --- |
-| [apps/app/src/components/promptbox/PromptBoxInternal.tsx](../../../apps/app/src/components/promptbox/PromptBoxInternal.tsx) | 4369, 4385 |
+| [apps/app/src/components/promptbox/PromptBoxInternal.tsx](../../../apps/app/src/components/promptbox/PromptBoxInternal.tsx) | 4435, 4451 |
 
 ### `copied-row-class-buttons` — 3 elements in 2 files
 
@@ -375,7 +375,7 @@ Leave: the app's own stack rows, built from `PROMPT_STACK_CARD_HEADER_BUTTON_CLA
 | --- | --- |
 | [apps/app/src/components/promptbox/banner/CollapsibleActiveStackCard.tsx](../../../apps/app/src/components/promptbox/banner/CollapsibleActiveStackCard.tsx) | 80 |
 | [apps/app/src/components/promptbox/banner/ThreadBackgroundCommandsCard.tsx](../../../apps/app/src/components/promptbox/banner/ThreadBackgroundCommandsCard.tsx) | 328 |
-| [apps/app/src/components/promptbox/banner/ThreadPromptContextBanner.tsx](../../../apps/app/src/components/promptbox/banner/ThreadPromptContextBanner.tsx) | 133 |
+| [apps/app/src/components/promptbox/banner/ThreadPromptContextBanner.tsx](../../../apps/app/src/components/promptbox/banner/ThreadPromptContextBanner.tsx) | 125 |
 | [apps/app/src/components/promptbox/banner/ThreadTodoCard.tsx](../../../apps/app/src/components/promptbox/banner/ThreadTodoCard.tsx) | 181 |
 | [apps/app/src/components/promptbox/banner/ThreadWorkflowCard.tsx](../../../apps/app/src/components/promptbox/banner/ThreadWorkflowCard.tsx) | 69 |
 | [apps/app/src/components/promptbox/banner/ThreadWorkflowStack.tsx](../../../apps/app/src/components/promptbox/banner/ThreadWorkflowStack.tsx) | 82 |

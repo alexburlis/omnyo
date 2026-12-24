@@ -337,9 +337,9 @@ Keep the function and its props when it has many callers; replace its body with 
     { "file": "standalone-plugins/workdesk/views.tsx", "symbol": "list load error Retry", "lines": [1000], "note": "The raw Retry button inside the `.wd-error` line (`:999`, counted by `css-class-notice`). It goes with the line: `LoadError` with a `title` naming the list, `message={error}` and `onRetry={() => void refresh()}`." },
     { "file": "apps/app/src/components/plugin/management/plugin-ui.tsx", "symbol": "RollbackNote (355)", "lines": [363], "note": "Neutral box (`rounded-lg border border-border bg-muted/30`) with a `RotateCcw` icon and one sentence. `Notice icon=\"RotateCcw\"` (neutral); keep `data-testid=\"rollback-note\"` on a wrapper if a test reads it." },
     { "file": "apps/app/src/components/commands/ThreadSearchPaletteMode.tsx", "symbol": "thread search load error", "lines": [635], "note": "`role=\"alert\"` block with \"Couldn’t load threads\" (a ternary string set at `:488`, which the copy rule cannot see) and a soft Try again. `LoadError title=\"Couldn’t load threads\"` with the query error as `message`, `retryLabel=\"Try again\"` and the same refetch in `onRetry`." },
-    { "file": "apps/app/src/components/promptbox/mentions/MentionMenu.tsx", "symbol": "MenuStatusRow error", "lines": [916], "note": "`MenuStatusRow role=\"alert\"` with \"Couldn’t load commands.\" or \"Couldn’t search mentions.\" in a ternary and an `ErrorDetail`. `LoadError` inside the row with the ternary's sentence as `title` and the error as `message`, or `Notice tone=\"error\" variant=\"bare\"` with `ErrorDetail` in `footer` until `LoadError` has a detail slot." },
+    { "file": "apps/app/src/components/promptbox/mentions/MentionMenu.tsx", "symbol": "MenuStatusRow error", "lines": [927], "note": "`MenuStatusRow role=\"alert\"` with \"Couldn’t load commands.\" or \"Couldn’t search mentions.\" in a ternary and an `ErrorDetail`. `LoadError` inside the row with the ternary's sentence as `title` and the error as `message`, or `Notice tone=\"error\" variant=\"bare\"` with `ErrorDetail` in `footer` until `LoadError` has a detail slot." },
     { "file": "apps/app/src/components/onboarding/OnboardingViews.tsx", "symbol": "cleanup settings unavailable", "lines": [1006, 1059], "note": "\"Couldn't check automatic Git cleanup settings.\" and \"Couldn't check automatic archive cleanup.\" in `role=\"alert\"` rows with an outline Try again or Retry. The copy rule has no \"check\". `LoadError` with that sentence as `title` (no full stop), a short `message` (\"Try again.\") and `onRetry={props.onRetry}`." },
-    { "file": "plugins/team-chat/app.tsx", "symbol": "archived channel banner (857)", "lines": [857], "note": "`rounded-lg bg-surface-recessed` row with an `Archive` icon, \"You are viewing an archived channel (read-only).\" and an owner-only Unarchive button, in place of the composer. `Notice icon=\"Archive\"` (neutral) with Unarchive as a `soft` `xs` action." },
+    { "file": "plugins/team-chat/app.tsx", "symbol": "archived channel banner (857)", "lines": [858], "note": "`rounded-lg bg-surface-recessed` row with an `Archive` icon, \"You are viewing an archived channel (read-only).\" and an owner-only Unarchive button, in place of the composer. `Notice icon=\"Archive\"` (neutral) with Unarchive as a `soft` `xs` action." },
     { "file": "plugins/account-pool/app.tsx", "symbol": "Antigravity quota failed (1367)", "lines": [1367], "note": "\"Couldn’t load Antigravity. Check the machine connection and try again.\" as a bare string in a ternary inside a `role=\"status\"` div; the copy rule needs `>` or a line start before it. `LoadError title=\"Couldn’t load Antigravity\" message=\"Check the machine connection and try again.\"` with a retry." },
     { "file": "standalone-plugins/glance/components/card.tsx", "symbol": "failed card (1200)", "lines": [1200], "note": "`role=\"alert\"` raised-material pill with `CircleX`, `{card.error}` and a soft Retry. `LoadError` with a `title` naming the card, `message={card.error}` and `onRetry={refresh}`; Materials counts only its blur." },
     { "file": "standalone-plugins/glance/components/project-image.tsx", "symbol": "ProjectImagePreview failure (144)", "lines": [144], "note": "`role=\"alert\"` red block with `{current.error}` and an underlined \"Retry image\" button (Link buttons lists the button). `LoadError title=\"Couldn’t load the image\"` with `message={current.error}`, `onRetry={startLoad}` and `retryLabel=\"Retry image\"`." },
@@ -368,9 +368,9 @@ One class string with a status border and a status fill. Becomes `Notice` with t
 
 | File | Lines |
 | --- | --- |
-| [apps/app/src/components/onboarding/OnboardingFlow.tsx](../../../apps/app/src/components/onboarding/OnboardingFlow.tsx) | 909 |
-| [apps/app/src/components/permissions/MacosPermissionsCatcherBanner.tsx](../../../apps/app/src/components/permissions/MacosPermissionsCatcherBanner.tsx) | 154 |
-| [apps/app/src/components/pickers/ModelPickerMatrix.tsx](../../../apps/app/src/components/pickers/ModelPickerMatrix.tsx) | 777 |
+| [apps/app/src/components/onboarding/OnboardingFlow.tsx](../../../apps/app/src/components/onboarding/OnboardingFlow.tsx) | 908 |
+| [apps/app/src/components/permissions/MacosPermissionsCatcherBanner.tsx](../../../apps/app/src/components/permissions/MacosPermissionsCatcherBanner.tsx) | 158 |
+| [apps/app/src/components/pickers/ModelPickerMatrix.tsx](../../../apps/app/src/components/pickers/ModelPickerMatrix.tsx) | 770 |
 | [apps/app/src/components/plugin/management/AddPluginDialog.tsx](../../../apps/app/src/components/plugin/management/AddPluginDialog.tsx) | 175, 394 |
 | [apps/app/src/components/plugin/management/plugin-ui.tsx](../../../apps/app/src/components/plugin/management/plugin-ui.tsx) | 339 |
 | [apps/app/src/components/settings/GitHubAppSettingsSection.tsx](../../../apps/app/src/components/settings/GitHubAppSettingsSection.tsx) | 421 |
@@ -387,7 +387,7 @@ One class string with a status border and a status fill. Becomes `Notice` with t
 | [plugins/provider-acp-next/app.tsx](../../../plugins/provider-acp-next/app.tsx) | 125, 126 |
 | [plugins/secrets/app.tsx](../../../plugins/secrets/app.tsx) | 191 |
 | [plugins/tasks/views/work/detail.tsx](../../../plugins/tasks/views/work/detail.tsx) | 508 |
-| [plugins/team-chat/app.tsx](../../../plugins/team-chat/app.tsx) | 725, 1186 |
+| [plugins/team-chat/app.tsx](../../../plugins/team-chat/app.tsx) | 726, 1187 |
 | [plugins/team-chat/app/ChatSidebar.tsx](../../../plugins/team-chat/app/ChatSidebar.tsx) | 821 |
 | [plugins/team-chat/app/ThreadPane.tsx](../../../plugins/team-chat/app/ThreadPane.tsx) | 315 |
 | [standalone-plugins/local-voice/app.tsx](../../../standalone-plugins/local-voice/app.tsx) | 262 |
@@ -407,8 +407,8 @@ A plugin CSS class drawn as a notice, an error line or a plain neutral box (`.se
 | [plugins/storage-retention/src/worktrees/app.tsx](../../../plugins/storage-retention/src/worktrees/app.tsx) | 1175, 1269, 2001 |
 | [plugins/storage-retention/src/worktrees/git-retention-panel.tsx](../../../plugins/storage-retention/src/worktrees/git-retention-panel.tsx) | 269, 285 |
 | [standalone-plugins/canvas/components/project-chat.tsx](../../../standalone-plugins/canvas/components/project-chat.tsx) | 906 |
-| [standalone-plugins/chat-topics/app.tsx](../../../standalone-plugins/chat-topics/app.tsx) | 1488, 1493, 1498, 1503, 1508 |
-| [standalone-plugins/chat-topics/components/feed.tsx](../../../standalone-plugins/chat-topics/components/feed.tsx) | 3195, 3201 |
+| [standalone-plugins/chat-topics/app.tsx](../../../standalone-plugins/chat-topics/app.tsx) | 1490, 1495, 1500, 1505, 1510 |
+| [standalone-plugins/chat-topics/components/feed.tsx](../../../standalone-plugins/chat-topics/components/feed.tsx) | 3209, 3215 |
 | [standalone-plugins/project-actions/bar-view.tsx](../../../standalone-plugins/project-actions/bar-view.tsx) | 480, 618 |
 | [standalone-plugins/sentry/src/ui/investigations.tsx](../../../standalone-plugins/sentry/src/ui/investigations.tsx) | 142 |
 | [standalone-plugins/sentry/src/ui/project-choices-error.tsx](../../../standalone-plugins/sentry/src/ui/project-choices-error.tsx) | 12 |
@@ -417,7 +417,7 @@ A plugin CSS class drawn as a notice, an error line or a plain neutral box (`.se
 | [standalone-plugins/skill-discovery/curated-browser.tsx](../../../standalone-plugins/skill-discovery/curated-browser.tsx) | 563 |
 | [standalone-plugins/skill-discovery/curated-picker.tsx](../../../standalone-plugins/skill-discovery/curated-picker.tsx) | 274 |
 | [standalone-plugins/skill-discovery/library-draft.tsx](../../../standalone-plugins/skill-discovery/library-draft.tsx) | 232 |
-| [standalone-plugins/skill-discovery/library-page.tsx](../../../standalone-plugins/skill-discovery/library-page.tsx) | 679, 2039, 2123, 2295, 2495 |
+| [standalone-plugins/skill-discovery/library-page.tsx](../../../standalone-plugins/skill-discovery/library-page.tsx) | 680, 2040, 2124, 2296, 2496 |
 | [standalone-plugins/skill-discovery/pack-explorer.tsx](../../../standalone-plugins/skill-discovery/pack-explorer.tsx) | 863, 869, 875, 879, 885, 891, 990, 1123 |
 | [standalone-plugins/skill-discovery/prompt-browser.tsx](../../../standalone-plugins/skill-discovery/prompt-browser.tsx) | 201, 319 |
 | [standalone-plugins/workdesk/views.tsx](../../../standalone-plugins/workdesk/views.tsx) | 874, 880, 999, 1131 |
@@ -439,9 +439,9 @@ Hand-written "couldn't load" copy. Becomes `LoadError`. Files whose load errors 
 | [apps/app/src/components/settings/ProjectsSettingsSection.tsx](../../../apps/app/src/components/settings/ProjectsSettingsSection.tsx) | 339 |
 | [apps/app/src/components/sidebar/PluginThreadList.tsx](../../../apps/app/src/components/sidebar/PluginThreadList.tsx) | 103 |
 | [apps/app/src/components/thread/timeline/ThreadTimelinePanelContent.tsx](../../../apps/app/src/components/thread/timeline/ThreadTimelinePanelContent.tsx) | 172 |
-| [apps/app/src/components/thread/timeline/ThreadTimelineSurface.tsx](../../../apps/app/src/components/thread/timeline/ThreadTimelineSurface.tsx) | 336 |
+| [apps/app/src/components/thread/timeline/ThreadTimelineSurface.tsx](../../../apps/app/src/components/thread/timeline/ThreadTimelineSurface.tsx) | 334 |
 | [apps/app/src/components/thread/user-questions/NativeThreadAttention.tsx](../../../apps/app/src/components/thread/user-questions/NativeThreadAttention.tsx) | 332 |
-| [apps/app/src/views/ProjectDetailSettingsView.tsx](../../../apps/app/src/views/ProjectDetailSettingsView.tsx) | 327, 502 |
+| [apps/app/src/views/ProjectDetailSettingsView.tsx](../../../apps/app/src/views/ProjectDetailSettingsView.tsx) | 347, 524 |
 | [apps/app/src/views/RootComposeView.tsx](../../../apps/app/src/views/RootComposeView.tsx) | 1195 |
 | [apps/app/src/views/thread-detail/ThreadDetailView.tsx](../../../apps/app/src/views/thread-detail/ThreadDetailView.tsx) | 864 |
 | [plugins/account-pool/NativeClaudeProfiles.tsx](../../../plugins/account-pool/NativeClaudeProfiles.tsx) | 400 |
@@ -465,7 +465,7 @@ The raw X inside a Team Chat tinted error box (`app.tsx` panel error, `ChatSideb
 
 | File | Lines |
 | --- | --- |
-| [plugins/team-chat/app.tsx](../../../plugins/team-chat/app.tsx) | 728 |
+| [plugins/team-chat/app.tsx](../../../plugins/team-chat/app.tsx) | 729 |
 | [plugins/team-chat/app/ChatSidebar.tsx](../../../plugins/team-chat/app/ChatSidebar.tsx) | 824 |
 | [plugins/team-chat/app/ThreadPane.tsx](../../../plugins/team-chat/app/ThreadPane.tsx) | 318 |
 
@@ -499,9 +499,9 @@ The raw X inside a Team Chat tinted error box (`app.tsx` panel error, `ChatSideb
 | [standalone-plugins/workdesk/views.tsx](../../../standalone-plugins/workdesk/views.tsx) | `list load error Retry`, lines 1000 | The raw Retry button inside the `.wd-error` line (`:999`, counted by `css-class-notice`). It goes with the line: `LoadError` with a `title` naming the list, `message={error}` and `onRetry={() => void refresh()}`. |
 | [apps/app/src/components/plugin/management/plugin-ui.tsx](../../../apps/app/src/components/plugin/management/plugin-ui.tsx) | `RollbackNote (355)`, lines 363 | Neutral box (`rounded-lg border border-border bg-muted/30`) with a `RotateCcw` icon and one sentence. `Notice icon="RotateCcw"` (neutral); keep `data-testid="rollback-note"` on a wrapper if a test reads it. |
 | [apps/app/src/components/commands/ThreadSearchPaletteMode.tsx](../../../apps/app/src/components/commands/ThreadSearchPaletteMode.tsx) | `thread search load error`, lines 635 | `role="alert"` block with "Couldn’t load threads" (a ternary string set at `:488`, which the copy rule cannot see) and a soft Try again. `LoadError title="Couldn’t load threads"` with the query error as `message`, `retryLabel="Try again"` and the same refetch in `onRetry`. |
-| [apps/app/src/components/promptbox/mentions/MentionMenu.tsx](../../../apps/app/src/components/promptbox/mentions/MentionMenu.tsx) | `MenuStatusRow error`, lines 916 | `MenuStatusRow role="alert"` with "Couldn’t load commands." or "Couldn’t search mentions." in a ternary and an `ErrorDetail`. `LoadError` inside the row with the ternary's sentence as `title` and the error as `message`, or `Notice tone="error" variant="bare"` with `ErrorDetail` in `footer` until `LoadError` has a detail slot. |
+| [apps/app/src/components/promptbox/mentions/MentionMenu.tsx](../../../apps/app/src/components/promptbox/mentions/MentionMenu.tsx) | `MenuStatusRow error`, lines 927 | `MenuStatusRow role="alert"` with "Couldn’t load commands." or "Couldn’t search mentions." in a ternary and an `ErrorDetail`. `LoadError` inside the row with the ternary's sentence as `title` and the error as `message`, or `Notice tone="error" variant="bare"` with `ErrorDetail` in `footer` until `LoadError` has a detail slot. |
 | [apps/app/src/components/onboarding/OnboardingViews.tsx](../../../apps/app/src/components/onboarding/OnboardingViews.tsx) | `cleanup settings unavailable`, lines 1006, 1059 | "Couldn't check automatic Git cleanup settings." and "Couldn't check automatic archive cleanup." in `role="alert"` rows with an outline Try again or Retry. The copy rule has no "check". `LoadError` with that sentence as `title` (no full stop), a short `message` ("Try again.") and `onRetry={props.onRetry}`. |
-| [plugins/team-chat/app.tsx](../../../plugins/team-chat/app.tsx) | `archived channel banner (857)`, lines 857 | `rounded-lg bg-surface-recessed` row with an `Archive` icon, "You are viewing an archived channel (read-only)." and an owner-only Unarchive button, in place of the composer. `Notice icon="Archive"` (neutral) with Unarchive as a `soft` `xs` action. |
+| [plugins/team-chat/app.tsx](../../../plugins/team-chat/app.tsx) | `archived channel banner (857)`, lines 858 | `rounded-lg bg-surface-recessed` row with an `Archive` icon, "You are viewing an archived channel (read-only)." and an owner-only Unarchive button, in place of the composer. `Notice icon="Archive"` (neutral) with Unarchive as a `soft` `xs` action. |
 | [plugins/account-pool/app.tsx](../../../plugins/account-pool/app.tsx) | `Antigravity quota failed (1367)`, lines 1367 | "Couldn’t load Antigravity. Check the machine connection and try again." as a bare string in a ternary inside a `role="status"` div; the copy rule needs `>` or a line start before it. `LoadError title="Couldn’t load Antigravity" message="Check the machine connection and try again."` with a retry. |
 | [standalone-plugins/glance/components/card.tsx](../../../standalone-plugins/glance/components/card.tsx) | `failed card (1200)`, lines 1200 | `role="alert"` raised-material pill with `CircleX`, `{card.error}` and a soft Retry. `LoadError` with a `title` naming the card, `message={card.error}` and `onRetry={refresh}`; Materials counts only its blur. |
 | [standalone-plugins/glance/components/project-image.tsx](../../../standalone-plugins/glance/components/project-image.tsx) | `ProjectImagePreview failure (144)`, lines 144 | `role="alert"` red block with `{current.error}` and an underlined "Retry image" button (Link buttons lists the button). `LoadError title="Couldn’t load the image"` with `message={current.error}`, `onRetry={startLoad}` and `retryLabel="Retry image"`. |

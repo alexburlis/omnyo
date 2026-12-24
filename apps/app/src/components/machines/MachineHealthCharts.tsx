@@ -8,6 +8,8 @@ import { cn } from "@omnyo/shared-ui/lib/utils";
 import { prefersReducedMotion } from "@omnyo/shared-ui/motion";
 import { formatByteSize } from "@/lib/format-byte-size";
 
+import { MachineControlHint } from "./MachineRowControls";
+
 const MINUTE = 60_000;
 
 const MAX_GAP = 1.5 * MACHINE_PING_MS;
@@ -19,24 +21,47 @@ type Metric = {
   used?: (sample: MachineSample) => number | null;
   total?: (sample: MachineSample) => number | null;
   low?: boolean;
+  free?: (sample: MachineSample) => number | null;
 };
+
+function percentUsed(used: number | null, total: number | null) {
+  return used !== null &&
+    total !== null &&
+    total > 0 &&
+    used >= 0 &&
+    used <= total
+    ? (used / total) * 100
+    : null;
+}
+
+function diskUsed({
+  diskTotalBytes: total,
+  diskFreeBytes: free,
+}: MachineSample) {
+  return total !== null && total > 0 && free !== null && free <= total
+    ? total - free
+    : null;
+}
 
 const overview: Metric[] = [
   { label: "CPU", read: (s) => s.cpuPercent, unit: "percent" },
   { label: "GPU", read: (s) => s.gpuPercent, unit: "percent" },
   {
     label: "RAM",
-    read: (s) =>
-      s.memoryUsedBytes !== null &&
-      s.memoryTotalBytes !== null &&
-      s.memoryTotalBytes > 0
-        ? (s.memoryUsedBytes / s.memoryTotalBytes) * 100
-        : null,
+    read: (s) => percentUsed(s.memoryUsedBytes, s.memoryTotalBytes),
     unit: "percent",
     used: (s) => s.memoryUsedBytes,
     total: (s) => s.memoryTotalBytes,
   },
   { label: "Disk busy", read: (s) => s.diskBusyPercent, unit: "percent" },
+  {
+    label: "Disk used",
+    read: (s) => percentUsed(diskUsed(s), s.diskTotalBytes),
+    unit: "percent",
+    used: diskUsed,
+    total: (s) => s.diskTotalBytes,
+    free: (s) => s.diskFreeBytes,
+  },
 ];
 
 const details: Metric[] = [
@@ -196,67 +221,98 @@ function MetricChart({
     return () => animation.cancel();
   }, [frozen, latest, span]);
 
+  const reading = format(value, metric.unit);
+
+  const extreme = graph
+    ? `${metric.low ? "Low" : "Peak"} ${format(graph.extreme, metric.unit)}`
+    : null;
+
+  const capacity =
+    latest && metric.total
+      ? `${format((metric.used ?? metric.read)(latest), "bytes")} / ${format(metric.total(latest), "bytes")}`
+      : null;
+
+  const diskFree =
+    latest && metric.free && value !== null
+      ? `${format(metric.free(latest), "bytes")} free`
+      : null;
+
+  const hint = [
+    frozen && "Stale",
+    `${metric.free ? "Home disk used" : metric.label} ${value === null ? "unavailable" : reading}`,
+    value !== null && capacity,
+    diskFree,
+    extreme && `${extreme} in ${span / MINUTE} min`,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+
+  const warning =
+    !frozen && metric.free && value !== null && value > 90
+      ? value > 95
+        ? "text-destructive-text"
+        : "text-warning-text"
+      : null;
+
   return (
-    <span className="block min-w-0">
-      <span className="flex flex-wrap items-baseline justify-between gap-x-1">
-        <span className="text-muted-foreground">{metric.label}</span>
-        <span className="font-medium tabular-nums text-foreground">
-          {format(value, metric.unit)}
+    <MachineControlHint help={hint}>
+      <span className="block min-w-0">
+        <span className="flex flex-wrap items-baseline justify-between gap-x-1">
+          <span className="text-muted-foreground">{metric.label}</span>
+          <span
+            className={cn(
+              "font-medium tabular-nums",
+              warning ?? "text-foreground",
+            )}
+          >
+            {reading}
+          </span>
         </span>
-      </span>
-      <svg
-        aria-hidden="true"
-        viewBox="0 0 100 100"
-        preserveAspectRatio="none"
-        className={cn(
-          "mt-1 block w-full overflow-hidden",
-          expanded ? "h-12" : "h-6",
-          frozen ? "text-subtle-foreground" : "text-timeline-accent",
-        )}
-      >
-        {graph ? (
-          <>
-            {expanded ? (
-              <path
-                d="M0 50H100"
-                stroke="currentColor"
-                opacity=".18"
-                strokeDasharray="2 3"
-                vectorEffect="non-scaling-stroke"
-              />
-            ) : null}
-            <g ref={path}>
-              <path d={graph.area} fill="currentColor" opacity=".1" />
-              <path
-                d={graph.line}
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.5"
-                strokeLinecap="round"
-                vectorEffect="non-scaling-stroke"
-              />
-            </g>
-          </>
-        ) : null}
-      </svg>
-      {expanded ? (
-        <span className="mt-1 flex flex-wrap justify-between gap-x-2 text-2xs tabular-nums text-muted-foreground">
-          {graph ? (
-            <span>
-              {metric.low ? "Low" : "Peak"} {format(graph.extreme, metric.unit)}
-            </span>
-          ) : (
-            <span>Unavailable</span>
+        <svg
+          aria-hidden="true"
+          viewBox="0 0 100 100"
+          preserveAspectRatio="none"
+          className={cn(
+            "mt-1 block w-full overflow-hidden",
+            expanded ? "h-12" : "h-6",
+            frozen
+              ? "text-subtle-foreground"
+              : (warning ?? "text-timeline-accent"),
           )}
-          {latest && metric.total ? (
-            <span>
-              {format((metric.used ?? metric.read)(latest), "bytes")} /{" "}
-              {format(metric.total(latest), "bytes")}
-            </span>
+        >
+          {graph ? (
+            <>
+              {expanded ? (
+                <path
+                  d="M0 50H100"
+                  stroke="currentColor"
+                  opacity=".18"
+                  strokeDasharray="2 3"
+                  vectorEffect="non-scaling-stroke"
+                />
+              ) : null}
+              <g ref={path}>
+                <path d={graph.area} fill="currentColor" opacity=".1" />
+                <path
+                  d={graph.line}
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.5"
+                  strokeLinecap="round"
+                  vectorEffect="non-scaling-stroke"
+                />
+              </g>
+            </>
           ) : null}
-        </span>
-      ) : null}
-    </span>
+        </svg>
+        {expanded ? (
+          <span className="mt-1 flex flex-wrap justify-between gap-x-2 text-2xs tabular-nums text-muted-foreground">
+            <span>{extreme ?? "Unavailable"}</span>
+            {capacity ? <span>{capacity}</span> : null}
+          </span>
+        ) : null}
+      </span>
+    </MachineControlHint>
   );
 }
 
@@ -272,10 +328,10 @@ export const MachineHealthCharts = memo(function MachineHealthCharts({
   return (
     <span
       className={cn(
-        "grid min-w-0 gap-x-4 gap-y-3",
+        "grid min-w-0 gap-x-4 gap-y-3 text-xs",
         expanded
-          ? "grid-cols-[repeat(auto-fit,minmax(min(100%,11rem),1fr))] text-xs"
-          : "grid-cols-2 text-xs @min-[31rem]/settings:grid-cols-4",
+          ? "grid-cols-[repeat(auto-fit,minmax(min(100%,11rem),1fr))]"
+          : "grid-cols-2 [&>:last-child]:col-span-2 @min-[42rem]/settings:grid-cols-5 @min-[42rem]/settings:[&>:last-child]:col-span-1",
       )}
     >
       {(expanded ? details : overview).map((metric) => (

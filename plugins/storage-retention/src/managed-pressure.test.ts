@@ -1,3 +1,4 @@
+import { volumeSpace } from "omnyo-environment-provider-host/storage-guard";
 import { statfsSync } from "node:fs";
 import { mkdir, statfs, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -86,9 +87,9 @@ it("applies the percentage guard to scratch creation and extension and keeps the
     join(directory, "storage-guard.json"),
     JSON.stringify({ minimumFreePercent: 1 }),
   );
-  const space = await statfs(f.home);
+  const space = await volumeSpace(f.home);
 
-  if (space.bavail * 100 <= space.blocks) {
+  if (space.available * 100n < space.total) {
     await expect(f.host.managedAllocate(request)).rejects.toThrow(/1%/);
 
     return;

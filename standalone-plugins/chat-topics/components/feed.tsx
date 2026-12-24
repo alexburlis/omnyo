@@ -871,6 +871,30 @@ export function WaitingIndicator({ checking }: { checking: boolean }) {
   return <span className="ctf-wait-pulse" aria-hidden />;
 }
 
+export function WaitDetailsButton({
+  title,
+  expanded,
+  onToggle,
+}: {
+  title: string;
+  expanded: boolean;
+  onToggle: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      className="ctf-wait-details"
+      data-ct-trailing=""
+      aria-label={`Wait details for ${title}`}
+      aria-expanded={expanded}
+      title="Wait details"
+      onClick={onToggle}
+    >
+      <Icon name={expanded ? "ChevronDown" : "ChevronRight"} className="size-3.5" aria-hidden />
+    </button>
+  );
+}
+
 export function WaitPeekPanel({
   threadId,
   detail,
@@ -918,7 +942,6 @@ interface ItemLinkProps extends Omit<ComponentPropsWithRef<"a">, "children" | "t
   summary: string | null;
   editing: boolean;
   splitProps: PluginSidebarThreadSplit["splitProps"];
-  onPeek?: () => void;
   context: FeedContext;
   children: ReactNode;
 }
@@ -930,7 +953,6 @@ function ItemLink({
   summary,
   editing,
   splitProps,
-  onPeek,
   context,
   children,
   ...trigger
@@ -988,10 +1010,7 @@ function ItemLink({
       }
       aria-keyshortcuts={shortcut?.ariaKeyshortcuts}
       onClick={(event) =>
-        openFromClick(event, (_split, openIntent) => {
-          if (onPeek !== undefined && openIntent === "here") onPeek();
-          else context.open(item, openIntent);
-        })
+        openFromClick(event, (_split, openIntent) => context.open(item, openIntent))
       }
     >
       {unread ? <UnreadDot /> : null}
@@ -1443,7 +1462,7 @@ function FeedRow({
   const title = card === null ? (item.family?.thread.displayTitle ?? entry.title) : entry.title;
   const changedAt = card === null ? undefined : context.changes.get(threadId);
   const waiting = item.section === "waiting" && threadId === entry.threadId;
-  const isPeekWait = waiting && !item.nested;
+  const isPeekWait = isInlinePeekWaitItem(item);
   const peekOpen = isPeekWait && context.peekedWaitKey === item.key;
   const waitCopy = isPeekWait ? waitingRowCopy(entry, context.now) : null;
   const displayTitle = waitCopy !== null ? waitCopy.primary : title;
@@ -1531,10 +1550,7 @@ function FeedRow({
             beginSurfaceSplitDrag(event, titleEdit.isEditing, splitProps.onPointerDown)
           }
           onClick={(event) =>
-            openRowFromClick(event, (_split, openIntent) => {
-              if (isPeekWait && openIntent === "here") context.toggleWaitPeek(item);
-              else context.open(item, openIntent);
-            })
+            openRowFromClick(event, (_split, openIntent) => context.open(item, openIntent))
           }
         >
           {changedAt === undefined ? null : (
@@ -1544,11 +1560,9 @@ function FeedRow({
             <ItemLink
               item={item}
               aria-current={active ? "page" : undefined}
-              aria-expanded={isPeekWait ? peekOpen : undefined}
               unread={unread}
               editing={titleEdit.isEditing}
               splitProps={splitProps}
-              onPeek={isPeekWait ? () => context.toggleWaitPeek(item) : undefined}
               label={[displayTitle, dotLabel, description].filter(Boolean).join(". ")}
               summary={summary}
               context={context}
@@ -1576,6 +1590,13 @@ function FeedRow({
               )}
               {node === undefined ? null : <ContinuationMark node={node} />}
             </ItemLink>
+            {isPeekWait ? (
+              <WaitDetailsButton
+                title={title}
+                expanded={peekOpen}
+                onToggle={() => context.toggleWaitPeek(item)}
+              />
+            ) : null}
             <RowMenu
               thread={thread}
               tag={tag}
@@ -2677,17 +2698,11 @@ export function InboxFeed({
     }
   };
 
-  const toggleWaitPeek = useCallback(
-    (item: Item) => {
-      const threadId = itemThreadId(item);
-
-      setCursor({ section: item.section, threadId });
-      setOverlay(null);
-      setPeekedWaitKey((current) => (current === item.key ? null : item.key));
-      scheduleFocus(item.key);
-    },
-    [scheduleFocus],
-  );
+  const toggleWaitPeek = useCallback((item: Item) => {
+    setCursor({ section: item.section, threadId: itemThreadId(item) });
+    setOverlay(null);
+    setPeekedWaitKey((current) => (current === item.key ? null : item.key));
+  }, []);
 
   const primary = (item: Item, focused: boolean): boolean => {
     const shown = item.shown;
@@ -2695,12 +2710,7 @@ export function InboxFeed({
     const threadId = item.entry.threadId;
 
     if (shown === null || card === null) {
-      if (isInlinePeekWaitItem(item)) {
-        if (activePeekKey === item.key) select(item, true, false);
-        else toggleWaitPeek(item);
-      } else {
-        select(item, true, false);
-      }
+      select(item, true, false);
 
       return true;
     }
@@ -2999,7 +3009,11 @@ export function InboxFeed({
 
     if (result === null) return;
 
-    if (result.kind === "command" && result.command === "primary" && target.closest("button"))
+    if (
+      result.kind === "command" &&
+      result.command === "primary" &&
+      target.closest("button, [data-waiting] > a[href]")
+    )
       return;
 
     if (run(result)) event.preventDefault();

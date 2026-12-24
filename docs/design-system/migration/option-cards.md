@@ -406,7 +406,7 @@ A hand-written radio group of cards or rows. Segment rows are segmented-controls
 | --- | --- |
 | [apps/app/src/components/onboarding/InterfaceStep.tsx](../../../apps/app/src/components/onboarding/InterfaceStep.tsx) | 110 |
 | [apps/app/src/components/thread/decision-view/DecisionView.tsx](../../../apps/app/src/components/thread/decision-view/DecisionView.tsx) | 1020 |
-| [apps/app/src/views/MachineSettingsView.tsx](../../../apps/app/src/views/MachineSettingsView.tsx) | 145 |
+| [apps/app/src/views/MachineSettingsView.tsx](../../../apps/app/src/views/MachineSettingsView.tsx) | 148 |
 
 ### `hand-radio-card-buttons` — 4 elements in 3 files
 
@@ -416,7 +416,7 @@ A raw `<button role="radio">` card or row: the cards inside the groups above, an
 | --- | --- |
 | [apps/app/src/components/onboarding/InterfaceStep.tsx](../../../apps/app/src/components/onboarding/InterfaceStep.tsx) | 118 |
 | [apps/app/src/components/thread/decision-view/DecisionView.tsx](../../../apps/app/src/components/thread/decision-view/DecisionView.tsx) | 1033, 1279 |
-| [apps/app/src/views/MachineSettingsView.tsx](../../../apps/app/src/views/MachineSettingsView.tsx) | 152 |
+| [apps/app/src/views/MachineSettingsView.tsx](../../../apps/app/src/views/MachineSettingsView.tsx) | 155 |
 
 ### `radio-tiles` — 4 lines in 4 files
 

@@ -88,12 +88,6 @@ const RENAME_KEYS = ["omnyo--core/rename"];
 
 const ROW_CONTROLS = "button, input, textarea, select, [role='button'], [contenteditable]";
 
-const TEXT_FIELDS = "input, textarea, [contenteditable]";
-
-function closestOf(target: EventTarget, selector: string): Element | null {
-  return target instanceof Element ? target.closest(selector) : null;
-}
-
 export function ChatRowMenu({
   thread,
   inline,
@@ -106,7 +100,7 @@ export function ChatRowMenu({
   const menuRename = useMenuRename(onRename);
 
   const renameOnDoubleClick = (event: MouseEvent<HTMLDivElement>) => {
-    if (closestOf(event.target, ROW_CONTROLS) !== null) return;
+    if (event.target instanceof Element && event.target.closest(ROW_CONTROLS)) return;
 
     if (onRename === undefined && rename === undefined) return;
     event.preventDefault();
@@ -127,9 +121,6 @@ export function ChatRowMenu({
       <div
         data-chat-row-menu=""
         style={{ display: "contents" }}
-        onContextMenuCapture={(event) => {
-          if (closestOf(event.target, TEXT_FIELDS) !== null) event.stopPropagation();
-        }}
         onDoubleClick={renameOnDoubleClick}
       >
         {children}

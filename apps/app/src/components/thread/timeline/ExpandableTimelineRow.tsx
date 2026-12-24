@@ -21,10 +21,7 @@ import type { IconName } from "@omnyo/shared-ui/icon";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import { INSET_FOCUS_RING_CLASS } from "@omnyo/shared-ui/focus-ring";
 import { CONTROL_HOVER_TRANSITION } from "@omnyo/shared-ui/motion";
-import {
-  TIMELINE_LEDGER_BODY_INSET_CLASS_NAME,
-  type TimelineRailInset,
-} from "./timeline-nested-group-line.js";
+import { TIMELINE_LEDGER_BODY_INSET_CLASS_NAME } from "./timeline-nested-group-line.js";
 import { useTimelineReasoningExpansion } from "./TimelineReasoningExpansion.js";
 import {
   reservesStepHeadTime,
@@ -148,12 +145,6 @@ function useRowIntentHandlers(
     },
     onFocus: onIntent,
   };
-}
-
-function railInset(
-  horizontalPadding: TimelineRowHorizontalPadding,
-): TimelineRailInset {
-  return horizontalPadding === "flush" ? "flush" : "inset";
 }
 
 function ExpandableTimelineRowComponent({
@@ -385,9 +376,7 @@ function ExpandableTimelineRowComponent({
         contentClassName={cn(
           ledger === undefined || stepWork
             ? horizontalPaddingClass
-            : TIMELINE_LEDGER_BODY_INSET_CLASS_NAME[
-                railInset(horizontalPadding)
-              ],
+            : TIMELINE_LEDGER_BODY_INSET_CLASS_NAME,
           "pb-1 pt-0.5",
           contentClassName,
         )}

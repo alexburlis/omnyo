@@ -8,7 +8,7 @@ import { getPromptDraftAccessor } from "@/hooks/usePromptDraftStorage";
 import { recoverInterruptedComposerSubmissions } from "./composer-submission-journal";
 import {
   recordUploadedAttachmentSource,
-  registerPendingImageAnchorFile,
+  registerPendingImageAnchor,
 } from "@/components/promptbox/usePendingAttachmentUploads";
 import type { CapturedVoiceTranscriptions } from "./voice-transcription-store";
 
@@ -135,7 +135,7 @@ describe("composer attachment submission", () => {
       name: "shot.png",
     };
 
-    registerPendingImageAnchorFile(file, pendingPath);
+    registerPendingImageAnchor(file, pendingPath);
     recordUploadedAttachmentSource(uploadedImage, file);
 
     const uploadWait = vi.fn(async () => ({
@@ -336,7 +336,7 @@ describe("composer attachment submission", () => {
       name: "shot.png",
     };
 
-    registerPendingImageAnchorFile(file, pendingPath);
+    registerPendingImageAnchor(file, pendingPath);
     recordUploadedAttachmentSource(uploadedImage, file);
 
     const submission = prepareComposerAttachmentSubmission({

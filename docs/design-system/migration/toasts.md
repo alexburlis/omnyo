@@ -251,7 +251,7 @@ Then drop `{ phase: "error"; message: string }` from `View` (`:9`), give the bar
     }
   ],
   "sites": [
-    { "file": "plugins/voice-mode/app.tsx", "symbol": "VoiceControls, error phase", "note": "The call bar keeps a failed call's error with Dismiss until pressed (variant C). Report it with `toast.error` and go back to idle; the bar keeps its connecting and live phases.", "lines": [202] },
+    { "file": "plugins/voice-mode/app.tsx", "symbol": "VoiceControls, error phase", "note": "The call bar keeps a failed call's error with Dismiss until pressed (variant C). Report it with `toast.error` and go back to idle; the bar keeps its connecting and live phases.", "lines": [307] },
     {"file": "standalone-plugins/chat-topics/components/decision-inbox.tsx", "symbol": "Undo and dismiss", "lines": [705, 709], "note": "Use the shared toasts pattern."}
   ]
 }
@@ -271,7 +271,7 @@ A message box drawn by plugin CSS, with its own Undo, Retry and dismiss buttons 
 | --- | --- |
 | [standalone-plugins/canvas/components/project-entry-points.tsx](../../../standalone-plugins/canvas/components/project-entry-points.tsx) | 529 |
 | [standalone-plugins/chat-topics/components/decision-inbox.tsx](../../../standalone-plugins/chat-topics/components/decision-inbox.tsx) | 701 |
-| [standalone-plugins/skill-discovery/library-page.tsx](../../../standalone-plugins/skill-discovery/library-page.tsx) | 2301 |
+| [standalone-plugins/skill-discovery/library-page.tsx](../../../standalone-plugins/skill-discovery/library-page.tsx) | 2302 |
 
 ### `board-status-stack` — 6 elements in 1 files
 
@@ -288,15 +288,15 @@ The CSS block that places a hand-built toast or toast stack. Delete it with its 
 | File | Lines |
 | --- | --- |
 | [standalone-plugins/canvas/app.css](../../../standalone-plugins/canvas/app.css) | 565 |
-| [standalone-plugins/canvas/project.css](../../../standalone-plugins/canvas/project.css) | 396, 410, 1374 |
+| [standalone-plugins/canvas/project.css](../../../standalone-plugins/canvas/project.css) | 396, 410, 1371 |
 | [standalone-plugins/chat-topics/decision-inbox.css](../../../standalone-plugins/chat-topics/decision-inbox.css) | 469 |
-| [standalone-plugins/skill-discovery/app.css](../../../standalone-plugins/skill-discovery/app.css) | 1105 |
+| [standalone-plugins/skill-discovery/app.css](../../../standalone-plugins/skill-discovery/app.css) | 1102 |
 
 ### Listed by hand
 
 | File | Where | Change |
 | --- | --- | --- |
-| [plugins/voice-mode/app.tsx](../../../plugins/voice-mode/app.tsx) | `VoiceControls, error phase`, lines 202 | The call bar keeps a failed call's error with Dismiss until pressed (variant C). Report it with `toast.error` and go back to idle; the bar keeps its connecting and live phases. |
+| [plugins/voice-mode/app.tsx](../../../plugins/voice-mode/app.tsx) | `VoiceControls, error phase`, lines 307 | The call bar keeps a failed call's error with Dismiss until pressed (variant C). Report it with `toast.error` and go back to idle; the bar keeps its connecting and live phases. |
 | [standalone-plugins/chat-topics/components/decision-inbox.tsx](../../../standalone-plugins/chat-topics/components/decision-inbox.tsx) | `Undo and dismiss`, lines 705, 709 | Use the shared toasts pattern. |
 
 <!-- inventory:end -->

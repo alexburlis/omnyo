@@ -16,7 +16,10 @@ import { makeHost } from "@omnyo/test-helpers/domain-fixtures";
 import { createDeferredPromise } from "@omnyo/test-helpers";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { MacosPermissionsActionClient } from "@/hooks/queries/macos-permissions-queries";
+import {
+  SETTINGS_RECOVERY_POLL_INTERVAL_MS,
+  type MacosPermissionsActionClient,
+} from "@/hooks/queries/macos-permissions-queries";
 import { MacosPermissionsSection } from "@/components/settings/MacosPermissionsSection";
 import {
   createNoopDesktopBrowserApi,
@@ -546,7 +549,7 @@ describe("MacosPermissionsCatcherBannerView", () => {
         permission: "screenRecording",
       });
 
-      vi.advanceTimersByTime(2_000);
+      vi.advanceTimersByTime(SETTINGS_RECOVERY_POLL_INTERVAL_MS);
       expect(onRecheck).toHaveBeenCalledTimes(1);
 
       const grantedPermissions = makePermissions({
@@ -573,7 +576,7 @@ describe("MacosPermissionsCatcherBannerView", () => {
       expect(dismissMacosPermissionHelper).not.toHaveBeenCalled();
 
       onRecheck.mockClear();
-      vi.advanceTimersByTime(6_000);
+      vi.advanceTimersByTime(SETTINGS_RECOVERY_POLL_INTERVAL_MS * 3);
       expect(onRecheck).not.toHaveBeenCalled();
     } finally {
       vi.useRealTimers();

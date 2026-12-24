@@ -93,6 +93,7 @@ const MOBILE_SLIDES: GuideSlide[] = DESKTOP_SLIDES.flatMap((group) => {
             "thread-list",
             "sidebar-footer-card",
             "sidebar-footer",
+            "needs-you",
           ].includes(surface.id),
         ),
       },
@@ -106,6 +107,7 @@ const MOBILE_SLIDES: GuideSlide[] = DESKTOP_SLIDES.flatMap((group) => {
         surfaces: group.surfaces.filter((surface) =>
           [
             "thread-header",
+            "thread-actions",
             "thread-view",
             "timeline-renderers",
             "message-directives",
@@ -125,6 +127,7 @@ const MOBILE_SLIDES: GuideSlide[] = DESKTOP_SLIDES.flatMap((group) => {
         appShellScene: "panel" as const,
         surfaces: group.surfaces.filter((surface) =>
           [
+            "thread-inspector",
             "code-renderers",
             "browser-toolbar",
             "thread-panel",

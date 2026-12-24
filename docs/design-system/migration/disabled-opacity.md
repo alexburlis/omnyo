@@ -174,14 +174,14 @@ A disabled opacity other than 50 (or 100). Variants A to C. Skips raw square ico
 | File | Lines |
 | --- | --- |
 | [apps/app/src/components/pickers/ModelFavoritesBar.tsx](../../../apps/app/src/components/pickers/ModelFavoritesBar.tsx) | 104 |
-| [apps/app/src/components/pickers/ModelPickerMatrix.tsx](../../../apps/app/src/components/pickers/ModelPickerMatrix.tsx) | 205, 1035 |
+| [apps/app/src/components/pickers/ModelPickerMatrix.tsx](../../../apps/app/src/components/pickers/ModelPickerMatrix.tsx) | 200, 1028 |
 | [apps/app/src/components/promptbox/dock/NewChatDock.tsx](../../../apps/app/src/components/promptbox/dock/NewChatDock.tsx) | 101, 114, 120 |
 | [apps/app/src/components/secondary-panel/BrowserFindBar.tsx](../../../apps/app/src/components/secondary-panel/BrowserFindBar.tsx) | 82 |
 | [apps/app/src/components/thread/terminal/TerminalMobileControls.tsx](../../../apps/app/src/components/thread/terminal/TerminalMobileControls.tsx) | 50 |
 | [plugins/agent-annotations/app.tsx](../../../plugins/agent-annotations/app.tsx) | 707 |
 | [plugins/composer-predictions/app.tsx](../../../plugins/composer-predictions/app.tsx) | 743, 770 |
 | [plugins/inline-vis/interactive-reply.tsx](../../../plugins/inline-vis/interactive-reply.tsx) | 221 |
-| [plugins/storage-retention/app.tsx](../../../plugins/storage-retention/app.tsx) | 1816 |
+| [plugins/storage-retention/app.tsx](../../../plugins/storage-retention/app.tsx) | 1817 |
 | [plugins/tasks/views/list/row.tsx](../../../plugins/tasks/views/list/row.tsx) | 290 |
 
 ### Listed by hand

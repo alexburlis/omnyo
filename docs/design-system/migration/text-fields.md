@@ -282,7 +282,7 @@ Raw fields are written over several lines, with `<input` alone on the first line
     { "file": "plugins/tasks/views/detail/sections.tsx", "symbol": "new sub-task title", "leave": true, "lines": [137], "note": "Leave: a borderless title field (`bg-transparent … outline-none`) that fills the 36 px sub-task row it sits in. `Input` has no borderless look, and restyling it with `border-0 bg-transparent` is not allowed (Open questions)." },
     { "file": "plugins/tasks/views/manage/new-task-dialog.tsx", "symbol": "task title", "leave": true, "lines": [512], "note": "Leave: the dialog's borderless `text-base font-semibold` title field, framed by the dialog itself. Same reason as the sub-task title." },
     { "file": "standalone-plugins/canvas/components/project-chat.tsx", "symbol": "canvas chat line", "leave": true, "lines": [880], "note": "Leave: a one-line chat line (`.cnv-project-chat-line`) that hands off to `experimental_NewThreadComposer` on focus. It writes to an Omnyo chat, so it follows the Chat toolbar pattern, not this family." },
-    { "file": "plugins/plugin-api-docs/src/wireframes.tsx", "symbol": "command palette search band, responsive drawer Draft note", "leave": true, "lines": [962, 1087], "note": "Leave: drawings of the UI in the plugin API guide (a read-only `>release` palette band, a demo drawer field), not forms anyone fills in." },
+    { "file": "plugins/plugin-api-docs/src/wireframes.tsx", "symbol": "command palette search band, responsive drawer Draft note", "leave": true, "lines": [975, 1100], "note": "Leave: drawings of the UI in the plugin API guide (a read-only `>release` palette band, a demo drawer field), not forms anyone fills in." },
     {"file": "apps/app/src/components/sidebar/glassy/glass-input.tsx", "symbol": "Glass input", "lines": [42], "note": "Use the shared text fields pattern."},
     {"file": "plugins/composer-predictions/app.tsx", "symbol": "Custom prediction model", "lines": [799], "note": "Use the shared text fields pattern."},
     {"file": "plugins/inline-vis/interactive-reply.tsx", "symbol": "Numeric field", "lines": [93], "note": "Use the shared text fields pattern."}
@@ -329,7 +329,7 @@ Variant D: an untyped field with no class under `.sd-form input:not([type="check
 
 | File | Lines |
 | --- | --- |
-| [standalone-plugins/skill-discovery/library-page.tsx](../../../standalone-plugins/skill-discovery/library-page.tsx) | 548, 570, 577, 601, 611, 638 |
+| [standalone-plugins/skill-discovery/library-page.tsx](../../../standalone-plugins/skill-discovery/library-page.tsx) | 549, 571, 578, 602, 612, 639 |
 | [standalone-plugins/skill-discovery/pack-explorer.tsx](../../../standalone-plugins/skill-discovery/pack-explorer.tsx) | 1093, 1097, 1107, 1111 |
 
 ### `raw-text-input` — 31 lines in 11 files
@@ -344,7 +344,7 @@ Every raw `<input` line in files whose raw inputs are all one-line text fields. 
 | [plugins/team-chat/app/ChannelTimeline.tsx](../../../plugins/team-chat/app/ChannelTimeline.tsx) | 1002 |
 | [standalone-plugins/canvas/components/connections.tsx](../../../standalone-plugins/canvas/components/connections.tsx) | 85, 123 |
 | [standalone-plugins/canvas/components/editor.tsx](../../../standalone-plugins/canvas/components/editor.tsx) | 276, 285 |
-| [standalone-plugins/chat-topics/components/feed.tsx](../../../standalone-plugins/chat-topics/components/feed.tsx) | 1069, 1093 |
+| [standalone-plugins/chat-topics/components/feed.tsx](../../../standalone-plugins/chat-topics/components/feed.tsx) | 1088, 1112 |
 | [standalone-plugins/chat-topics/components/tag-settings.tsx](../../../standalone-plugins/chat-topics/components/tag-settings.tsx) | 66, 77, 87 |
 | [standalone-plugins/sentry/src/ui/policy-control.tsx](../../../standalone-plugins/sentry/src/ui/policy-control.tsx) | 62 |
 | [standalone-plugins/sentry/src/ui/project-setup.tsx](../../../standalone-plugins/sentry/src/ui/project-setup.tsx) | 442, 507, 534, 544, 555 |
@@ -394,7 +394,7 @@ An `Input` that already sets `aria-invalid` and also paints the error by hand. D
 | [plugins/tasks/views/detail/sections.tsx](../../../plugins/tasks/views/detail/sections.tsx) | `new sub-task title`, lines 137 | Leave: a borderless title field (`bg-transparent … outline-none`) that fills the 36 px sub-task row it sits in. `Input` has no borderless look, and restyling it with `border-0 bg-transparent` is not allowed (Open questions). |
 | [plugins/tasks/views/manage/new-task-dialog.tsx](../../../plugins/tasks/views/manage/new-task-dialog.tsx) | `task title`, lines 512 | Leave: the dialog's borderless `text-base font-semibold` title field, framed by the dialog itself. Same reason as the sub-task title. |
 | [standalone-plugins/canvas/components/project-chat.tsx](../../../standalone-plugins/canvas/components/project-chat.tsx) | `canvas chat line`, lines 880 | Leave: a one-line chat line (`.cnv-project-chat-line`) that hands off to `experimental_NewThreadComposer` on focus. It writes to an Omnyo chat, so it follows the Chat toolbar pattern, not this family. |
-| [plugins/plugin-api-docs/src/wireframes.tsx](../../../plugins/plugin-api-docs/src/wireframes.tsx) | `command palette search band, responsive drawer Draft note`, lines 962, 1087 | Leave: drawings of the UI in the plugin API guide (a read-only `>release` palette band, a demo drawer field), not forms anyone fills in. |
+| [plugins/plugin-api-docs/src/wireframes.tsx](../../../plugins/plugin-api-docs/src/wireframes.tsx) | `command palette search band, responsive drawer Draft note`, lines 975, 1100 | Leave: drawings of the UI in the plugin API guide (a read-only `>release` palette band, a demo drawer field), not forms anyone fills in. |
 
 <!-- inventory:end -->
 

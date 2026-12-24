@@ -59,7 +59,17 @@ import {
   isActivePruneTriggerThreadEventType,
   maybePruneActiveThreadEventHistory,
 } from "../services/system/event-pruning.js";
-import { queueChildThreadTurnNotificationBestEffort } from "../services/threads/child-thread-notifications.js";
+import { hasBoundChildRequest } from "../services/inbox/chat-requests.js";
+import { refreshExplicitWaits } from "../services/inbox/waits.js";
+import { getOpenTurnMark } from "../services/inbox/store.js";
+import {
+  getExplicitClaim,
+  rejectExplicitDispatch,
+} from "../services/inbox/explicit-dispatch.js";
+import {
+  queueChildThreadTurnNotificationBestEffort,
+  shouldNotifyChildTurn,
+} from "../services/threads/child-thread-notifications.js";
 import { isParentNotifiableChildThread } from "../services/threads/thread-parent.js";
 import {
   runQueuedMessageDispatch,
@@ -349,6 +359,8 @@ interface AddParentTurnNotificationFollowUpArgs {
   failedParentNotificationThreadIds: Set<string>;
   followUps: EventEffectFollowUp[];
   thread: NonNullable<ReturnType<typeof getThread>>;
+  turnId?: string;
+  requestId?: string;
   turnStatus: ThreadEventTurnStatus;
   interruption?: ChildThreadOutcome["interruption"];
 }
@@ -359,6 +371,8 @@ interface ParentTurnNotificationFollowUp {
   projectId: string;
   parentThreadId: string;
   title: string | null;
+  turnId?: string;
+  requestId?: string;
   turnStatus: ThreadEventTurnStatus;
   interruption?: ChildThreadOutcome["interruption"];
 }
@@ -378,6 +392,7 @@ interface TurnGitActivityFollowUp {
 }
 
 type EventEffectFollowUp =
+  | { kind: "explicit-result"; threadId: string }
   | ParentTurnNotificationFollowUp
   | QueuedMessageDispatchFollowUp
   | TurnGitActivityFollowUp;
@@ -581,6 +596,8 @@ function addParentTurnNotificationFollowUp(
     parentThreadId: args.thread.parentThreadId,
     title: args.thread.title,
     turnStatus: args.turnStatus,
+    turnId: args.turnId,
+    requestId: args.requestId,
     ...(args.interruption ? { interruption: args.interruption } : {}),
   });
 }
@@ -675,6 +692,7 @@ function applyEventEffects(
       const turnId = getThreadEventScopeTurnId(event.scope);
 
       if (turnId !== undefined) {
+        const claim = getExplicitClaim(deps.db, entry.threadId);
         deps.db.transaction(
           (tx) =>
             onTurnInputAccepted(tx, {
@@ -685,6 +703,12 @@ function applyEventEffects(
             }),
           { behavior: "immediate" },
         );
+
+        if (claim?.requestId === event.clientRequestId)
+          followUps.push({
+            kind: "queued-message-dispatch",
+            wake: { kind: "turn-started", threadId: entry.threadId },
+          });
       }
 
       continue;
@@ -768,7 +792,61 @@ function applyEventEffects(
             }
           : null;
 
+      const childFollowUps: EventEffectFollowUp[] = [];
+
+      const scheduleChild = (list: EventEffectFollowUp[]) => {
+        if (!isParentNotifiableChildThread(thread)) return;
+
+        const identity = {
+          childThreadId: thread.id,
+          parentThreadId: thread.parentThreadId,
+          turnId,
+        };
+
+        if (!shouldNotifyChildTurn(deps.db, identity)) {
+          if (hasBoundChildRequest(deps.db, identity))
+            list.push({
+              kind: "explicit-result",
+              threadId: thread.parentThreadId,
+            });
+
+          return;
+        }
+
+        const interruption =
+          event.status === "interrupted"
+            ? getTurnInterruption(deps, { threadId: thread.id, turnId })
+            : undefined;
+
+        if (
+          (event.status === "failed" &&
+            hasThreadCommandFailureSystemErrorForTurn(deps, {
+              threadId: thread.id,
+              turnId,
+            })) ||
+          interruption?.reason === "manual-stop" ||
+          interruption?.reason === "app-update" ||
+          (event.status === "interrupted" &&
+            wasTurnManuallyStopped(deps, { threadId: thread.id, turnId }))
+        )
+          return;
+        addParentTurnNotificationFollowUp({
+          failedParentNotificationThreadIds,
+          followUps: list,
+          thread,
+          turnId,
+          turnStatus: event.status,
+          ...(interruption ? { interruption } : {}),
+        });
+      };
+
       const transition = applyTurnCompletedEvent(deps, {
+        afterDeferredSettlement: async () => {
+          scheduleChild(childFollowUps);
+
+          for (const followUp of childFollowUps)
+            await executeEventFollowUpBestEffort(deps, followUp);
+        },
         afterIdle:
           idleFollowUp === null
             ? null
@@ -816,41 +894,8 @@ function applyEventEffects(
           });
       }
 
-      if (isParentNotifiableChildThread(thread)) {
-        const alreadyHandledByCommandFailure =
-          event.status === "failed" &&
-          hasThreadCommandFailureSystemErrorForTurn(deps, {
-            threadId: thread.id,
-            turnId,
-          });
-
-        const interruption =
-          event.status === "interrupted"
-            ? getTurnInterruption(deps, {
-                threadId: thread.id,
-                turnId,
-              })
-            : undefined;
-
-        const manuallyStopped =
-          interruption?.reason === "manual-stop" ||
-          interruption?.reason === "app-update" ||
-          (event.status === "interrupted" &&
-            wasTurnManuallyStopped(deps, {
-              threadId: thread.id,
-              turnId,
-            }));
-
-        if (!alreadyHandledByCommandFailure && !manuallyStopped) {
-          addParentTurnNotificationFollowUp({
-            failedParentNotificationThreadIds,
-            followUps,
-            thread,
-            turnStatus: event.status,
-            ...(interruption ? { interruption } : {}),
-          });
-        }
-      }
+      if (transition.kind === "settled" && transition.nextStatus !== null)
+        scheduleChild(followUps);
 
       if (
         idleFollowUp !== null &&
@@ -875,6 +920,13 @@ function applyEventEffects(
       }
 
       const turnStartFailed = event.code === "provider_turn_start_failed";
+      const pendingClaim = getExplicitClaim(deps.db, entry.threadId);
+
+      if (
+        pendingClaim &&
+        (!turnStartFailed || event.requestId !== pendingClaim.requestId)
+      )
+        continue;
 
       if (turnStartFailed) {
         if (
@@ -894,16 +946,39 @@ function applyEventEffects(
         });
       }
 
+      const failedTurnId = getOpenTurnMark(deps.db, entry.threadId)?.turnId;
+
       const rejectedRequestId =
-        event.scope.kind === "thread"
-          ? rejectUnstartedTurnRequest(
-              deps,
-              entry.threadId,
-              turnStartFailed ? event.requestId : undefined,
-            )
-          : null;
+        pendingClaim?.kind === "automatic"
+          ? pendingClaim.requestId
+          : event.scope.kind === "thread"
+            ? rejectUnstartedTurnRequest(
+                deps,
+                entry.threadId,
+                turnStartFailed ? event.requestId : undefined,
+              )
+            : null;
 
       if (turnStartFailed && rejectedRequestId === null) {
+        continue;
+      }
+
+      if (pendingClaim && rejectedRequestId === pendingClaim.requestId) {
+        deps.db.transaction(
+          (tx) =>
+            rejectExplicitDispatch(tx, {
+              threadId: entry.threadId,
+              requestId: pendingClaim.requestId,
+              now: Date.now(),
+            }),
+          { behavior: "immediate" },
+        );
+        applyLoggedThreadLifecycleEvent(
+          deps,
+          { event: { type: "stop.settled" }, threadId: entry.threadId },
+          undefined,
+          { inbox: "silent" },
+        );
         continue;
       }
 
@@ -938,6 +1013,8 @@ function applyEventEffects(
           followUps,
           thread,
           turnStatus: "failed",
+          turnId: failedTurnId,
+          requestId: rejectedRequestId ?? undefined,
         });
       }
 
@@ -956,6 +1033,10 @@ async function executeEventFollowUpBestEffort(
 ): Promise<void> {
   try {
     switch (followUp.kind) {
+      case "explicit-result":
+        await refreshExplicitWaits(deps, followUp.threadId);
+
+        return;
       case "parent-turn-notification":
         await queueChildThreadTurnNotificationBestEffort(deps, {
           childThread: {
@@ -965,6 +1046,8 @@ async function executeEventFollowUpBestEffort(
           },
           parentThreadId: followUp.parentThreadId,
           turnStatus: followUp.turnStatus,
+          turnId: followUp.turnId,
+          requestId: followUp.requestId,
           ...(followUp.interruption
             ? { interruption: followUp.interruption }
             : {}),

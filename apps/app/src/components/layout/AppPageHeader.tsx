@@ -55,6 +55,7 @@ interface AppPageHeaderProps {
   className?: string;
   dense?: boolean;
   surface?: "page" | "chat";
+  compactPlacement?: "top" | "bottom";
   headerRef?: Ref<HTMLElement>;
   isWindowDragRegion?: boolean;
   ownsWindowTopLeft?: boolean;
@@ -66,6 +67,7 @@ export function AppPageHeader({
   className,
   dense = false,
   surface = "page",
+  compactPlacement = "top",
   headerRef,
   isWindowDragRegion = true,
   ownsWindowTopLeft = true,
@@ -86,7 +88,8 @@ export function AppPageHeader({
     !isWorkspacePaneHeader;
 
   const chatHeader = surface === "chat" && !isCompactViewport;
-  const scrollUnder = usesToolbarScrollUnder(isCompactViewport);
+  const bottomBar = isCompactViewport && compactPlacement === "bottom";
+  const scrollUnder = !bottomBar && usesToolbarScrollUnder(isCompactViewport);
 
   const composedHeaderRef = useComposedRefs(headerRef, localHeaderRef);
 
@@ -118,6 +121,7 @@ export function AppPageHeader({
       ref={composedHeaderRef}
       data-app-page-header=""
       data-dense-row={denseRow ? "" : undefined}
+      data-compact-bottom-bar={bottomBar ? "" : undefined}
       data-type-scale="chrome"
       data-scroll-under={scrollUnder ? "" : undefined}
       data-scrolled={scrollUnder && toolbarScrolled ? "" : undefined}
@@ -142,10 +146,12 @@ export function AppPageHeader({
         CHROME_ROW_HEIGHT_CLASS,
         denseRow && DENSE_ROW_HEIGHT_CLASS,
         isWorkspacePaneHeader && "h-12 [--omnyo-app-chrome-row-height:3rem]",
-        isCompactViewport && !scrollUnder && HEADER_SEAM_CLASS,
+        isCompactViewport &&
+          !scrollUnder &&
+          !bottomBar && [HEADER_SEAM_CLASS, APP_PAGE_HEADER_SURFACE_CLASS],
         !isCompactViewport &&
           (chatHeader ? "chat-page-header" : "bg-background"),
-        isCompactViewport && !scrollUnder && APP_PAGE_HEADER_SURFACE_CLASS,
+        bottomBar && "order-last bg-background",
         scrollUnder && "z-30",
         scrollUnder &&
           toolbarScrolled &&

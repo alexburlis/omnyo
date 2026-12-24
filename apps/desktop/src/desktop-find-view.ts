@@ -1,4 +1,10 @@
-import { WebContentsView, ipcMain, type IpcMainEvent } from "electron";
+import {
+  BrowserWindow,
+  WebContentsView,
+  ipcMain,
+  type IpcMainEvent,
+} from "electron";
+import { registerDesktopContextMenu } from "./desktop-context-menu.js";
 
 import { TRANSPARENT_WINDOW_BACKGROUND } from "./desktop-document-theme.js";
 import { OMNYO_DESKTOP_SET_WINDOW_PALETTE_CHANNEL } from "./desktop-update-ipc.js";
@@ -195,7 +201,6 @@ export function createDesktopFindViewManager({
         );
       }
     });
-    void view.webContents.loadURL(createFindBarViewUrl(initialPalette));
 
     const entry: FindViewEntry = {
       activeRequestId: null,
@@ -208,6 +213,18 @@ export function createDesktopFindViewManager({
       visible: false,
     };
 
+    registerDesktopContextMenu({
+      window: hostWindow instanceof BrowserWindow ? hostWindow : undefined,
+      webContents: view.webContents,
+      fallback: {
+        label: "Close Find",
+        click: () => {
+          if (entry.visible && !view.webContents.isDestroyed())
+            closeEntry(entry);
+        },
+      },
+    });
+    void view.webContents.loadURL(createFindBarViewUrl(initialPalette));
     entriesByHostId.set(hostWindow.webContents.id, entry);
     entriesByViewId.set(view.webContents.id, entry);
     hostWindow.contentView.addChildView(view);

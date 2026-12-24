@@ -5,6 +5,8 @@ import {
   type EnvLoaderArgs,
 } from "./env.js";
 import {
+  OMNYO_FF_EXPLICIT_WAITS_ENV,
+  DEFAULT_OMNYO_FF_EXPLICIT_WAITS,
   OMNYO_FF_PLACEHOLDER_ENV,
   OMNYO_FF_TIMELINE_WINDOW_EVENT_BUDGET_ENV,
   DEFAULT_OMNYO_FF_PLACEHOLDER,
@@ -19,6 +21,12 @@ export function loadFeatureFlags(
   const loader = resolveEnvLoader(args);
 
   return {
+    explicitWaits: readEnvVarWithDefault({
+      context: loader.context,
+      defaultValue: DEFAULT_OMNYO_FF_EXPLICIT_WAITS,
+      definition: OMNYO_FF_EXPLICIT_WAITS_ENV,
+      env: loader.env,
+    }),
     placeholder: readEnvVarWithDefault({
       context: loader.context,
       defaultValue: DEFAULT_OMNYO_FF_PLACEHOLDER,

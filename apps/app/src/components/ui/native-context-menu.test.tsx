@@ -143,6 +143,32 @@ describe("native context-menu collection", () => {
     expect(trigger.getAttribute("data-state")).toBe("closed");
   });
 
+  it("keeps long dynamic labels within the native contract and dispatches their actions", async () => {
+    const title = "Long title ".repeat(30);
+    const choose = vi.fn();
+
+    const { show, selection } = renderMenu(
+      <ContextMenu>
+        <ContextMenuTrigger asChild>
+          <button type="button">Actions</button>
+        </ContextMenuTrigger>
+        <ContextMenuContent>
+          <ContextMenuLabel>{title}</ContextMenuLabel>
+          <ContextMenuItem onSelect={choose}>{title}</ContextMenuItem>
+        </ContextMenuContent>
+      </ContextMenu>,
+    );
+
+    rightClick();
+    await waitFor(() => expect(show).toHaveBeenCalledTimes(1));
+    const [[request]] = show.mock.calls;
+    expect(
+      omnyoDesktopContextMenuRequestSchema.safeParse(request).success,
+    ).toBe(true);
+    await act(async () => selection.resolve(request.items[1]!.id));
+    expect(choose).toHaveBeenCalledTimes(1);
+  });
+
   it("keeps submenu items nested and dispatches the chosen radio handler", async () => {
     const change = vi.fn();
 

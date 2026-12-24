@@ -2,31 +2,54 @@ import {
   experimental_defineHostEntry,
   type ExperimentalHostRpcContext,
 } from "@omnyo/plugin-sdk";
-import { homedir } from "node:os";
-import { z } from "zod";
-import {
-  CodexAppServerTransport,
-  isolatedEnvironment,
-} from "../account-pool/src/codex-app-server-transport";
+import { connectVoice } from "../account-pool/src/voice-client.js";
 import { contract } from "./contract";
 
 const LEASE_MS = 45_000;
 
-type Session = {
+type ActiveSession = {
   id: string;
   lifetime: AbortController;
   timer: ReturnType<typeof setTimeout>;
   release: () => Promise<void>;
   closeNative?: () => Promise<void>;
-  closing?: Promise<void>;
 };
 
-let current: Session | undefined;
+type HostVoiceSessionState =
+  | { kind: "idle" }
+  | { kind: "starting"; session: ActiveSession }
+  | { kind: "live"; session: ActiveSession }
+  | { kind: "closing"; id: string; promise: Promise<void> };
 
-function end(session: Session): Promise<void> {
-  if (session.closing) return session.closing;
+let sessionState: HostVoiceSessionState = { kind: "idle" };
+
+const CANCELLED_CALL_TTL_MS = 60_000;
+
+const cancelledCallIds = new Map<string, number>();
+
+function pruneCancelledCallIds(now = Date.now()): void {
+  for (const [callId, expiresAt] of cancelledCallIds) {
+    if (expiresAt <= now) {
+      cancelledCallIds.delete(callId);
+    }
+  }
+}
+
+function end(session: ActiveSession): Promise<void> {
+  if (sessionState.kind === "closing" && sessionState.id === session.id) {
+    return sessionState.promise;
+  }
+
+  if (
+    (sessionState.kind !== "starting" && sessionState.kind !== "live") ||
+    sessionState.session !== session
+  ) {
+    return Promise.resolve();
+  }
+
   clearTimeout(session.timer);
-  session.closing = Promise.resolve().then(async () => {
+
+  const promise = Promise.resolve().then(async () => {
     const deadline = setTimeout(() => session.lifetime.abort(), 1500);
 
     try {
@@ -35,12 +58,17 @@ function end(session: Session): Promise<void> {
       clearTimeout(deadline);
       session.lifetime.abort();
 
-      if (current === session) current = undefined;
+      if (sessionState.kind === "closing" && sessionState.promise === promise) {
+        sessionState = { kind: "idle" };
+      }
+
       await session.release();
     }
   });
 
-  return session.closing;
+  sessionState = { kind: "closing", id: session.id, promise };
+
+  return promise;
 }
 
 async function start(
@@ -48,11 +76,20 @@ async function start(
   offer: string,
   context: ExperimentalHostRpcContext,
 ) {
-  if (current) throw new Error("Another Voice Mode call is in progress.");
+  pruneCancelledCallIds();
+
+  if (cancelledCallIds.delete(id)) {
+    throw new Error("Voice Mode call was cancelled.");
+  }
+
+  if (sessionState.kind !== "idle") {
+    throw new Error("Another Voice Mode call is in progress.");
+  }
+
   const lifetime = new AbortController();
   const lease = context.experimental_retainWorker();
 
-  const session: Session = {
+  const session: ActiveSession = {
     id,
     lifetime,
     timer: setTimeout(() => {
@@ -61,117 +98,32 @@ async function start(
     release: () => lease.dispose(),
   };
 
-  current = session;
+  sessionState = { kind: "starting", session };
   const cancel = () => end(session);
   context.signal.addEventListener("abort", cancel, { once: true });
   const timeout = setTimeout(cancel, 38_000);
 
   try {
     context.signal.throwIfAborted();
-    const env = isolatedEnvironment();
-    const home = homedir();
 
-    const transport = await CodexAppServerTransport.start({
-      command: "codex",
-      args: [
-        "app-server",
-        "-c",
-        'forced_login_method="chatgpt"',
-        "-c",
-        'model_provider="openai"',
-        "-c",
-        "features.plugins=false",
-        "-c",
-        "features.hooks=false",
-        "-c",
-        "features.apps=false",
-        "-c",
-        "mcp_servers={}",
-      ],
-      env: { ...env, HOME: home, USERPROFILE: home },
-      cwd: context.experimental_paths.tempDir,
-      signal: lifetime.signal,
-      clientName: "omnyo_voice_mode",
-    });
-
-    const account = await transport.request(
-      "account/read",
-      { refreshToken: false },
-      z.object({ account: z.object({ type: z.string() }).nullable() }),
+    const call = await connectVoice(
+      offer,
+      context.experimental_paths.tempDir,
+      lifetime.signal,
+      () => void end(session),
     );
 
-    if (account.account?.type !== "chatgpt")
-      throw new Error("Sign in to Codex with ChatGPT on your primary machine.");
+    session.closeNative = call.close;
 
-    const { thread } = await transport.request(
-      "thread/start",
-      {
-        ephemeral: true,
-        cwd: context.experimental_paths.tempDir,
-        sandbox: "read-only",
-        approvalPolicy: "never",
-        modelProvider: "openai",
-        environments: [],
-      },
-      z.object({ thread: z.object({ id: z.string() }) }),
-    );
+    if (sessionState.kind === "starting" && sessionState.session === session) {
+      sessionState = { kind: "live", session };
+    } else {
+      throw new Error("The voice connection closed.");
+    }
 
-    session.closeNative = async () => {
-      try {
-        if (!lifetime.signal.aborted)
-          await transport.request(
-            "thread/realtime/stop",
-            { threadId: thread.id },
-            z.object({}),
-          );
-      } catch {
-      } finally {
-        await transport.close();
-      }
-    };
-
-    const answer = new Promise<string>((resolve, reject) => {
-      lifetime.signal.addEventListener(
-        "abort",
-        () => reject(new Error("The voice connection closed.")),
-        { once: true },
-      );
-      transport.onNotification(({ method, params }) => {
-        const value = z
-          .object({ threadId: z.string(), sdp: z.string().optional() })
-          .safeParse(params);
-
-        if (!value.success || value.data.threadId !== thread.id) return;
-
-        if (method === "thread/realtime/sdp" && value.data.sdp)
-          resolve(value.data.sdp);
-
-        if (
-          method === "thread/realtime/error" ||
-          method === "thread/realtime/closed"
-        )
-          end(session);
-      });
-    });
-
-    const [, sdp] = await Promise.all([
-      transport.request(
-        "thread/realtime/start",
-        {
-          threadId: thread.id,
-          version: "v3",
-          outputModality: "audio",
-          includeStartupContext: false,
-          transport: { type: "webrtc", sdp: offer },
-        },
-        z.object({}),
-      ),
-      answer,
-    ]);
-
-    return sdp;
+    return call.sdp;
   } catch (error) {
-    end(session);
+    await end(session);
     throw error;
   } finally {
     clearTimeout(timeout);
@@ -184,18 +136,45 @@ export default experimental_defineHostEntry({
   handlers: {
     start: ({ id, offer }, context) => start(id, offer, context),
     heartbeat: ({ id }) => {
-      if (!current || current.closing || current.id !== id) return false;
-      current.timer.refresh();
+      if (
+        (sessionState.kind !== "starting" && sessionState.kind !== "live") ||
+        sessionState.session.id !== id
+      ) {
+        return false;
+      }
+
+      sessionState.session.timer.refresh();
 
       return true;
     },
     stop: async ({ id }) => {
-      if (current?.id === id) await end(current);
+      pruneCancelledCallIds();
+
+      if (
+        (sessionState.kind === "starting" || sessionState.kind === "live") &&
+        sessionState.session.id === id
+      ) {
+        await end(sessionState.session);
+
+        return null;
+      }
+
+      if (sessionState.kind === "closing" && sessionState.id === id) {
+        await sessionState.promise;
+
+        return null;
+      }
+
+      cancelledCallIds.set(id, Date.now() + CANCELLED_CALL_TTL_MS);
 
       return null;
     },
   },
   dispose: async () => {
-    if (current) await end(current);
+    if (sessionState.kind === "starting" || sessionState.kind === "live") {
+      await end(sessionState.session);
+    } else if (sessionState.kind === "closing") {
+      await sessionState.promise;
+    }
   },
 });

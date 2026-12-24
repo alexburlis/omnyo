@@ -7,8 +7,9 @@ import {
   ContextMenuLabel,
   ContextMenuSeparator,
   ContextMenuTrigger,
+  isContainerContextMenuTarget,
 } from "@omnyo/shared-ui/context-menu";
-import { useState, type MouseEvent, type ReactElement } from "react";
+import type { ReactElement } from "react";
 import { groupedOrder } from "../lib/inbox-groups.ts";
 import {
   ALWAYS_SHOWN_SECTION,
@@ -19,20 +20,6 @@ import {
   setInboxShowEmpty,
   useInboxSections,
 } from "../lib/inbox-order.ts";
-
-const TEXT_FIELDS = "input, textarea, select, [contenteditable]";
-
-function skipForeignTargets(event: MouseEvent<HTMLElement>) {
-  const target = event.target;
-
-  if (!(target instanceof Element) || !event.currentTarget.contains(target)) {
-    event.stopPropagation();
-
-    return;
-  }
-
-  if (target.closest(TEXT_FIELDS) !== null) event.stopPropagation();
-}
 
 function InboxViewItems() {
   const sections = useInboxSections();
@@ -78,15 +65,17 @@ interface InboxViewMenuProps {
 }
 
 export function InboxViewMenu({ disabled, children }: InboxViewMenuProps) {
-  const [mouse, setMouse] = useState(true);
-
   return (
     <ContextMenu modal={false}>
       <ContextMenuTrigger
         asChild
-        disabled={disabled || !mouse}
-        onPointerDownCapture={(event) => setMouse(event.pointerType === "mouse")}
-        onContextMenuCapture={skipForeignTargets}
+        disabled={disabled}
+        shouldOpen={(event) =>
+          (!("pointerType" in event.nativeEvent) ||
+            !event.nativeEvent.pointerType ||
+            event.nativeEvent.pointerType === "mouse") &&
+          isContainerContextMenuTarget(event.target)
+        }
       >
         {children}
       </ContextMenuTrigger>

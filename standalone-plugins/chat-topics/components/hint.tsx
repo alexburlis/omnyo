@@ -54,7 +54,7 @@ export function ChipHint({ text, children }: { text: string; children: ReactElem
         >
           {children}
         </TooltipTrigger>
-        <TooltipContent className="ct-tip pointer-events-none" aria-hidden>
+        <TooltipContent className="pointer-events-none text-start whitespace-normal" aria-hidden>
           {text}
         </TooltipContent>
       </Tooltip>

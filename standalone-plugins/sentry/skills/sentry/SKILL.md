@@ -33,7 +33,7 @@ The coordinator applies it to the watched mappings and reports missing app scope
 
 ## Owned investigation
 
-Call `sentry_run_context` first and run the goal command in the launch prompt.
+Call `sentry_run_context` first.
 Read the route's repository and parent instructions. Establish the intended
 version before editing; if it differs from the route's base, report the mismatch
 without changing the route or editing a different target. Preserve other agents'
@@ -118,8 +118,7 @@ Existing Omnyo permissions and notification preferences remain in effect.
 ## Project-wide investigations
 
 Solve all starts a coordinator in the selected Omnyo project on the Solve all model chosen in the
-Sentry panel (GPT-6.1 Sol Ultra unless changed). Check `omnyo pursue status` first and reuse a
-matching goal or run the command in the launch instructions. Use subagents for causal grouping and independent inspection.
+Sentry panel (GPT-6.1 Sol Ultra unless changed). Use subagents for causal grouping and independent inspection.
 Interactive-only providers cannot run Solve all and are excluded from its model picker.
 A rejected legacy launch becomes retryable only after complete native reconciliation finds no
 coordinator, no unbound Sentry chat and no package workers, and the selected host confirms that

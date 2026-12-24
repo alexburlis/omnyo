@@ -212,7 +212,7 @@ Every raw `<textarea>` outside the composer, the Team Chat message editor and th
 | [standalone-plugins/chat-topics/components/decision-field.tsx](../../../standalone-plugins/chat-topics/components/decision-field.tsx) | 135 |
 | [standalone-plugins/glance/components/loop.tsx](../../../standalone-plugins/glance/components/loop.tsx) | 287 |
 | [standalone-plugins/sentry/src/ui/route-editor.tsx](../../../standalone-plugins/sentry/src/ui/route-editor.tsx) | 221, 230 |
-| [standalone-plugins/skill-discovery/library-page.tsx](../../../standalone-plugins/skill-discovery/library-page.tsx) | 558, 587 |
+| [standalone-plugins/skill-discovery/library-page.tsx](../../../standalone-plugins/skill-discovery/library-page.tsx) | 559, 588 |
 | [standalone-plugins/skill-discovery/skill-inspector.tsx](../../../standalone-plugins/skill-discovery/skill-inspector.tsx) | 334 |
 | [standalone-plugins/state-machines/src/ui/attention/DecisionActions.tsx](../../../standalone-plugins/state-machines/src/ui/attention/DecisionActions.tsx) | 206 |
 | [standalone-plugins/state-machines/src/ui/editor/PublishDialog.tsx](../../../standalone-plugins/state-machines/src/ui/editor/PublishDialog.tsx) | 208 |
@@ -240,7 +240,7 @@ The SDK comment describes a native element and the voice check constructs a test
 | File | Lines |
 | --- | --- |
 | [packages/plugin-sdk/src/app-contract.ts](../../../packages/plugin-sdk/src/app-contract.ts) | 216 |
-| [plugins/voice-mode/scripts/verify-live.mjs](../../../plugins/voice-mode/scripts/verify-live.mjs) | 87 |
+| [plugins/voice-mode/scripts/verify-live.mjs](../../../plugins/voice-mode/scripts/verify-live.mjs) | 92 |
 
 ### Left alone, listed by hand
 

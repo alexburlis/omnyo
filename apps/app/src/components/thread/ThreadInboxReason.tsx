@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Fragment, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   inboxProposal,
+  type ExplicitWaitState,
   type InboxActRequest,
   type InboxEntry,
   type InboxWaitKind,
@@ -9,6 +10,7 @@ import {
 } from "@omnyo/domain";
 import {
   beginInboxWaitActionTransaction,
+  inboxChatWaitsKey,
   inboxThreadWaitVersion,
   invalidateInboxChatWaits,
   rollbackInboxWaitActionTransaction,
@@ -76,11 +78,16 @@ export interface ThreadInboxNeedsYou {
   action: ThreadInboxNeedsYouAction;
 }
 
+type ExplicitWait = NonNullable<ExplicitWaitState["current"]> & {
+  threadId: string;
+};
+
 export interface ThreadInboxReasonData {
   entry: InboxEntry | undefined;
   showReason: boolean;
   needsYou: ThreadInboxNeedsYou | null;
   actionableWaits: InboxWaitView[];
+  explicitWait: ExplicitWait | null;
   waitList:
     | Awaited<ReturnType<typeof sdk.experimental_inbox.waits>>
     | undefined;
@@ -317,7 +324,7 @@ export function useThreadInboxReasonData(
   );
 
   const { data: waitList } = useQuery({
-    queryKey: ["inbox", "chat-waits", threadId, threadWaitVersion],
+    queryKey: [...inboxChatWaitsKey(threadId), threadWaitVersion],
     queryFn: ({ signal }) => sdk.experimental_inbox.waits({ threadId, signal }),
     enabled: snapshot !== null,
     staleTime: 5 * 60_000,
@@ -361,13 +368,25 @@ export function useThreadInboxReasonData(
   );
 
   const { data: primaryWaitList } = useQuery({
-    queryKey: ["inbox", "chat-waits", primaryWaitThreadId, primaryWaitVersion],
+    queryKey: [...inboxChatWaitsKey(primaryWaitThreadId), primaryWaitVersion],
     queryFn: ({ signal }) =>
       sdk.experimental_inbox.waits({ threadId: primaryWaitThreadId, signal }),
     enabled: primaryWaitThreadId !== threadId,
     staleTime: 5 * 60_000,
     refetchOnWindowFocus: false,
   });
+
+  const direct = waitList?.explicit?.current;
+  const primary = primaryWaitList?.explicit?.current;
+
+  const explicitWait =
+    direct && direct.phase !== "yielding"
+      ? { ...direct, threadId }
+      : primary &&
+          primary.phase !== "yielding" &&
+          primary.waitId === entry?.waiting?.waitId
+        ? { ...primary, threadId: primaryWaitThreadId }
+        : null;
 
   const directWaits = waitList?.waits;
 
@@ -478,6 +497,7 @@ export function useThreadInboxReasonData(
     showReason,
     needsYou,
     actionableWaits,
+    explicitWait,
     waitList,
     waitOwnerId,
     primaryWaitThreadId,
@@ -643,6 +663,91 @@ function NeedsYouLip({
   );
 }
 
+function reportWaitError(error: unknown) {
+  appToast.error(
+    "Couldn’t update this wait",
+    error instanceof Error ? { description: error.message } : undefined,
+  );
+}
+
+function waitError(error: unknown, happened = false) {
+  return (
+    <span role="alert">
+      <span className="block">
+        {happened
+          ? "Couldn’t mark this wait as happened."
+          : "Couldn’t cancel this wait."}
+      </span>
+      <ErrorDetail
+        className="mt-1"
+        text={formatErrorForDisplay(error, "The server rejected the update")}
+      />
+    </span>
+  );
+}
+
+function ExplicitWaitRow({
+  wait,
+  now,
+  refresh,
+}: {
+  wait: ExplicitWait;
+  now: number;
+  refresh: () => Promise<void[]>;
+}) {
+  const { threadId, waitId, generation, phase, nextStep } = wait;
+
+  const cancel = useMutation({
+    meta: { showErrorToast: false },
+    mutationFn: () =>
+      sdk.experimental_inbox.explicitCancel({ threadId, waitId, generation }),
+    onError: reportWaitError,
+    onSettled: refresh,
+  });
+
+  return (
+    <StatusRow
+      tone={phase === "uncertain" ? "warning" : "pending"}
+      title={
+        <span
+          className="line-clamp-2 block whitespace-normal break-words"
+          title={nextStep}
+        >
+          {nextStep}
+        </span>
+      }
+      status={`${wait.met} of ${wait.total} received`}
+      detail={
+        <>
+          {wait.cancelled
+            ? "Cancelled · delivery unconfirmed"
+            : phase === "uncertain"
+              ? "Resume unconfirmed"
+              : phase === "claimed"
+                ? "Resuming"
+                : "Waiting"}
+          {" · "}Deadline <WaitTime at={wait.deadline} now={now} />
+        </>
+      }
+      error={cancel.isError ? waitError(cancel.error) : undefined}
+      actions={
+        wait.cancelled ? undefined : (
+          <Button
+            type="button"
+            variant="soft"
+            size="xs"
+            aria-label={`Cancel wait: ${nextStep}`}
+            disabled={cancel.isPending}
+            onClick={() => cancel.mutate()}
+          >
+            Cancel
+          </Button>
+        )
+      }
+    />
+  );
+}
+
 export interface ThreadInboxReasonProps {
   expandNeedsYou?: boolean;
   threadId: string;
@@ -677,6 +782,7 @@ export function ThreadInboxReason({
     showReason,
     needsYou,
     actionableWaits,
+    explicitWait,
     waitList,
     waitOwnerId,
     primaryWaitThreadId,
@@ -697,6 +803,15 @@ export function ThreadInboxReason({
 
   const sending = needsYouKey !== null && sendingKey === needsYouKey;
 
+  const refreshWaits = () => {
+    refresh();
+
+    return invalidateInboxChatWaits(queryClient, [
+      threadId,
+      primaryWaitThreadId,
+    ]);
+  };
+
   const waitAction = useMutation({
     meta: { showErrorToast: false },
     mutationFn: (request: WaitAction) =>
@@ -708,22 +823,12 @@ export function ThreadInboxReason({
       }),
     onError: (error, _request, transaction) => {
       rollbackInboxWaitActionTransaction(queryClient, transaction);
-      appToast.error(
-        "Couldn’t update this wait",
-        error instanceof Error ? { description: error.message } : undefined,
-      );
+      reportWaitError(error);
     },
     onSuccess: (_result, _request, transaction) => {
       settleInboxWaitActionTransaction(transaction);
     },
-    onSettled: () => {
-      refresh();
-
-      return invalidateInboxChatWaits(queryClient, [
-        threadId,
-        primaryWaitThreadId,
-      ]);
-    },
+    onSettled: refreshWaits,
   });
 
   const handleDismiss = () => {
@@ -777,9 +882,11 @@ export function ThreadInboxReason({
     );
   }
 
-  const hasLinkedPrimary = actionableWaits.some(
-    (wait) => wait.id === entry?.waiting?.waitId,
-  );
+  const waitCount = actionableWaits.length + (explicitWait ? 1 : 0);
+
+  const hasLinkedPrimary =
+    (explicitWait !== null && explicitWait.waitId === entry?.waiting?.waitId) ||
+    actionableWaits.some((wait) => wait.id === entry?.waiting?.waitId);
 
   const hasLinkedReason =
     entry?.state === "waiting" &&
@@ -808,7 +915,7 @@ export function ThreadInboxReason({
     showWaitingHeadline ||
     Boolean(primaryWaiting?.behind) ||
     primaryTiming.length > 0 ||
-    actionableWaits.length > 0;
+    waitCount > 0;
 
   if (!showLip && !hasWaitingContent) return null;
 
@@ -874,19 +981,25 @@ export function ThreadInboxReason({
           )}
         </Notice>
       ) : null}
-      {actionableWaits.length > 0 ? (
+      {waitCount > 0 ? (
         <div className="overflow-hidden rounded-xl border border-border bg-surface-raised-solid">
           <SectionHeader
             title="Waiting on"
-            count={actionableWaits.length}
+            count={waitCount}
             countLabel={
-              actionableWaits.length === 1
-                ? "1 open wait"
-                : `${actionableWaits.length} open waits`
+              waitCount === 1 ? "1 open wait" : `${waitCount} open waits`
             }
             className="border-b border-border-seam px-3"
           />
           <StatusList label="What this chat is waiting on" variant="plain">
+            {explicitWait ? (
+              <ExplicitWaitRow
+                key={`${explicitWait.threadId}:${explicitWait.waitId}:${explicitWait.generation}`}
+                wait={explicitWait}
+                now={now}
+                refresh={refreshWaits}
+              />
+            ) : null}
             {actionableWaits.map((wait) => {
               const linkedPrimary = wait.id === entry?.waiting?.waitId;
               const sources = chatWaits.get(wait.id) ?? [];
@@ -964,22 +1077,12 @@ export function ThreadInboxReason({
                     )
                   }
                   error={
-                    failed ? (
-                      <span role="alert">
-                        <span className="block">
-                          {waitAction.variables?.action === "happened"
-                            ? "Couldn’t mark this wait as happened."
-                            : "Couldn’t cancel this wait."}
-                        </span>
-                        <ErrorDetail
-                          className="mt-1"
-                          text={formatErrorForDisplay(
-                            waitAction.error,
-                            "The server rejected the update",
-                          )}
-                        />
-                      </span>
-                    ) : undefined
+                    failed
+                      ? waitError(
+                          waitAction.error,
+                          waitAction.variables?.action === "happened",
+                        )
+                      : undefined
                   }
                   actions={
                     <>

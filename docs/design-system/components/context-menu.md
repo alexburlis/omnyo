@@ -7,12 +7,16 @@ Offer the same actions on right-click or long press.
 | Family | Menus and popovers |
 | Modules | `context-menu`, `responsive-context-menu`, `compact-long-press-menu`, `native-context-menu` |
 | App import | `import { ResponsiveContextMenu } from "@omnyo/shared-ui/responsive-context-menu";` with `import { ActionMenuItem, ActionMenuSeparator } from "@omnyo/shared-ui/action-menu-items";`. Lower level: `import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from "@omnyo/shared-ui/context-menu";` and `import { CompactLongPressMenu } from "@omnyo/shared-ui/compact-long-press-menu";` |
-| Plugin import | `import { ResponsiveContextMenu } from "@/components/ui/responsive-context-menu";` (and `@/components/ui/context-menu`, `@/components/ui/compact-long-press-menu`). Standalone plugins install [`responsive-context-menu.json`](../../../packages/plugin-registry/r/responsive-context-menu.json) (pulls in `action-menu-items`, `compact-long-press-menu`, `context-menu` and `use-compact-viewport`), [`context-menu.json`](../../../packages/plugin-registry/r/context-menu.json) (pulls in `@radix-ui/react-context-menu`, `@radix-ui/react-slot`, `coarse-pointer-sizing`, `icon`, `menu-item-hover`, `menu-styles`, `motion`, `native-context-menu`, `portal-scope` and `utils`) and [`compact-long-press-menu.json`](../../../packages/plugin-registry/r/compact-long-press-menu.json) (pulls in `@radix-ui/react-slot`, `dropdown-menu`, `long-press-guards`, `native-presentation-context` and `use-compact-viewport`). [`native-context-menu.json`](../../../packages/plugin-registry/r/native-context-menu.json) is provided by the host at run time (a re-export with a `.runtime.d.ts`), so a standalone plugin's menus share the app's native bridge |
+| Plugin import | `import { ResponsiveContextMenu } from "@/components/ui/responsive-context-menu";` (and `@/components/ui/context-menu`, `@/components/ui/compact-long-press-menu`). Standalone plugins install [`responsive-context-menu.json`](../../../packages/plugin-registry/r/responsive-context-menu.json) (pulls in `action-menu-items`, `compact-long-press-menu`, `context-menu` and `use-compact-viewport`), [`context-menu.json`](../../../packages/plugin-registry/r/context-menu.json) (pulls in `@radix-ui/react-context-menu`, `@radix-ui/react-slot`, `coarse-pointer-sizing`, `context-menu-events`, `icon`, `menu-item-hover`, `menu-styles`, `motion`, `native-context-menu`, `portal-scope` and `utils`) and [`compact-long-press-menu.json`](../../../packages/plugin-registry/r/compact-long-press-menu.json) (pulls in `@radix-ui/react-slot`, `context-menu-events`, `dropdown-menu`, `long-press-guards`, `native-presentation-context` and `use-compact-viewport`). [`native-context-menu.json`](../../../packages/plugin-registry/r/native-context-menu.json) is provided by the host at run time (a re-export with a `.runtime.d.ts`), so a standalone plugin's menus share the app's native bridge |
 | Source | [`context-menu.tsx`](../../../packages/shared-ui/src/components/ui/context-menu.tsx), [`responsive-context-menu.tsx`](../../../packages/shared-ui/src/components/ui/responsive-context-menu.tsx), [`compact-long-press-menu.tsx`](../../../packages/shared-ui/src/components/ui/compact-long-press-menu.tsx), [`native-context-menu.tsx`](../../../packages/shared-ui/src/components/ui/native-context-menu.tsx); guards in [`long-press-guards.ts`](../../../packages/shared-ui/src/components/ui/long-press-guards.ts); classes in [`menu-styles.ts`](../../../packages/shared-ui/src/components/ui/menu-styles.ts) |
 | Catalog | Components → Context menu (`components--context-menu--overview`), example [`context-menu.tsx`](../../../apps/app/.ladle/catalog/examples/context-menu.tsx), page [`context-menu.stories.tsx`](../../../apps/app/src/components/ui/context-menu.stories.tsx) |
 | Tests | [`ResponsiveContextMenu.test.tsx`](../../../apps/app/src/components/ui/ResponsiveContextMenu.test.tsx) (desktop menu, destructive styling, close on drag, phone sheet, `shouldOpen`, `isContainerContextMenuTarget`), [`compact-long-press-menu.test.tsx`](../../../apps/app/src/components/ui/compact-long-press-menu.test.tsx) (17 cases: press, move, scroll and shift cancels, swallowed click, nested menus, right-click on a narrow window, `shouldStartPress`, a controlled sheet on a wide window, dragging, the 500 ms haptic), [`native-context-menu.test.tsx`](../../../apps/app/src/components/ui/native-context-menu.test.tsx) (collection, submenus, radio and checkbox, links, unsupported content, opt-out), [`native-context-menu-coverage.test.ts`](../../../apps/app/src/components/ui/native-context-menu-coverage.test.ts) (every root accounted for; no direct Radix imports), [`ThreadTerminalView.context-menu.test.tsx`](../../../apps/app/src/components/thread/terminal/ThreadTerminalView.context-menu.test.tsx), [`SecondaryPanelTabStrip.context-menu.test.tsx`](../../../apps/app/src/components/secondary-panel/SecondaryPanelTabStrip.context-menu.test.tsx). Guards: [`catalog-manifest.test.ts`](../../../apps/app/src/components/ui/catalog-manifest.test.ts), [`design-tokens.test.ts`](../../../apps/app/src/components/ui/design-tokens.test.ts) |
 
 Three layers. `ContextMenu` is a Radix context menu (`@radix-ui/react-context-menu` 2.3) with the [Dropdown menu](dropdown-menu.md) look; in the macOS desktop app it shows a native NSMenu built from the same items. `CompactLongPressMenu` opens a [Dropdown menu](dropdown-menu.md) sheet when a row is held on a phone. `ResponsiveContextMenu` picks one of the two from the window width and draws its items through `ActionMenu*`, so one list serves right-click, long press and a visible button.
+
+[GlobalContextMenuHost](../../../apps/app/src/components/ui/GlobalContextMenuHost.tsx) handles links and unclaimed app surfaces after local menus. The nearest eligible trigger owns a click. Text fields retain editing and spellcheck. Keyboard requests follow the same route as pointer events.
+
+[context-menu-events.ts](../../../packages/shared-ui/src/components/ui/context-menu-events.ts) defines `isEditingContextMenuTarget`, `ownsContextMenuEvent` and `openKeyboardContextMenu`. These helpers keep nested and portaled triggers from opening multiple menus.
 
 ## Use it for
 
@@ -26,7 +30,7 @@ Three layers. `ContextMenu` is a Radix context menu (`@radix-ui/react-context-me
 | The only way to the actions is a button | [Dropdown menu](dropdown-menu.md) |
 | Actions on a resource row | `ResourceOverflowMenu` and `ResourceContextMenu` from [Resource list](resource-list.md) (`contextMenuItems`), which use these parts |
 | The menu needs fields, switches or other controls | [Popover](popover.md). A context menu with real controls must opt out of the native menu (`nativeMenu={false}`) |
-| A right-click that opens settings next to a control | [Popover](popover.md) (for example `apps/app/src/components/promptbox/VoiceInputButton.tsx:58`) |
+| A right-click menu with a live microphone preview | Use the HTML menu with `nativeMenu={false}` as in [VoiceInputButton](../../../apps/app/src/components/promptbox/VoiceInputButton.tsx). The warning button opens a popover on primary click. |
 
 ## Exports
 
@@ -48,7 +52,7 @@ Three layers. `ContextMenu` is a Radix context menu (`@radix-ui/react-context-me
 | `ContextMenuPortal` | component | Radix `Portal`; children only in the native path. Content portals itself. |
 | `ContextMenuSub`, `ContextMenuSubTrigger`, `ContextMenuSubContent` | components | Submenu root, row and surface. |
 | `NativeMenuBridgeContext` | React context (`NativeMenuBridge \| null`) | Re-exported. The app's `NativeDesktopContextMenuProvider` sets it. |
-| `isContainerContextMenuTarget` | function `(target: EventTarget \| null, extraIgnoredSelector?: string) => boolean` | `false` when the target is inside `a[href]`, `input`, `textarea`, `select`, an editable element or `[data-no-context-menu]` (or your selector). Use it as `shouldOpen` on a container, so links and fields keep the system menu. |
+| `isContainerContextMenuTarget` | function `(target: EventTarget \| null, extraIgnoredSelector?: string) => boolean` | `false` when the target is inside `a[href]`, `input`, `textarea`, `select`, an editable element or `[data-no-context-menu]` (or your selector). Use it as `shouldOpen` on a container, so links and fields keep their own commands. |
 
 `responsive-context-menu`:
 
@@ -80,8 +84,8 @@ Three layers. `ContextMenu` is a Radix context menu (`@radix-ui/react-context-me
 | --- | --- | --- | --- |
 | `label` | `string` | required | The menu's name: `aria-label` on the desktop menu and the native menu, and the sheet's title and `aria-label` on a phone. |
 | `renderItems` | `({ surface, isDrawer }) => ReactNode` | required | Draws the items. `surface` is `"context"` on a wide window and `"dropdown"` on a phone; `isDrawer` is `true` on a phone. Pass `surface` to `ActionMenu*`. Called only after the first open. |
-| `children` | `ReactNode` | required | One element; it becomes the trigger (`asChild`). On a wide window it gets `data-state="open"` while the menu is open, except on the HTML path with `shouldOpen` (see `ContextMenuTrigger`). On a phone it gets `data-long-press-lifted` instead. |
-| `disabled` | `boolean` | `false` | No menu; the browser's own menu shows. |
+| `children` | `ReactNode` | required | One element becomes the trigger. It receives `data-state="open"` while the menu is open or `data-long-press-lifted` for the phone sheet. |
+| `disabled` | `boolean` | `false` | Lets another handler claim the click. |
 | `dragging` | `boolean` | `false` | Closes an open menu and blocks opening, while the row is dragged. |
 | `modal` | `boolean` | `false` | Passed to `ContextMenu`. Wide window only. |
 | `nativeMenu` | `boolean` | on | `false` keeps the HTML menu in the Mac app. Wide window only. |
@@ -89,7 +93,7 @@ Three layers. `ContextMenu` is a Radix context menu (`@radix-ui/react-context-me
 | `onOpenChange` | `(open: boolean) => void` | | Both layouts. |
 | `onCloseAutoFocus` | `(event: Event) => void` | | On `ContextMenuContent`. Wide window only. |
 | `onContentClick` | `MouseEventHandler<HTMLDivElement>` | | `onClick` on the content. Wide window only. |
-| `shouldOpen` | `(event: MouseEvent) => boolean` | | Return `false` to let the browser menu through (for example `isContainerContextMenuTarget(event.target)`). Wide window only. |
+| `shouldOpen` | `(event: MouseEvent) => boolean` | | Applies at both widths. Return `false` to let a different handler claim the event. |
 
 Under server rendering (no `document`) it returns `children` alone.
 
@@ -103,7 +107,7 @@ Under server rendering (no `document`) it returns `children` alone.
 | `ContextMenu` | `dir` | `"ltr" \| "rtl"` | inherited | Ignored by the native menu. |
 | `ContextMenuTrigger` | `asChild` | `boolean` | `false` | Use your child as the trigger instead of a `span`. |
 | `ContextMenuTrigger` | `disabled` | `boolean` | `false` | No menu. |
-| `ContextMenuTrigger` | `shouldOpen` | `(event: React.MouseEvent) => boolean` | | Checked on `contextmenu`. On the HTML path the trigger is then your element (a `span`, or your child with `asChild`) plus a hidden 0 px Radix trigger that receives a re-dispatched event at the same point. Your element gets no `data-state`, and Radix's 700 ms touch hold does not run on it. The native trigger checks it in place and keeps `data-state`. |
+| `ContextMenuTrigger` | `shouldOpen` | `(event: React.MouseEvent) => boolean` | | Filters the real trigger before opening. Conditional HTML triggers skip the default Radix hold timer. |
 | `ContextMenuTrigger` | `onContextMenu` | handler | | Runs first; `preventDefault()` in it stops the menu. |
 
 Other `span` attributes pass through.
@@ -115,7 +119,7 @@ Content takes Radix `ContextMenu.Content` props (`alignOffset`, `avoidCollisions
 | Prop | Type | Default | Effect |
 | --- | --- | --- | --- |
 | `size` | `"auto" \| "compact" \| "default" \| "wide"` | `"auto"` | Narrowest width: 112, 160, 176 or 208 px. |
-| `scrollable` | `boolean` | `false` | Caps the height at `min(24rem, 100vh - 2rem)` and scrolls. |
+| `scrollable` | `boolean` | `false` | The menu scrolls within the available height. Set this to cap it at 24rem too. |
 | `collisionPadding` | `number` | `8` | Space from the window edge. |
 | `aria-label` | `string` | | Names the menu; the native menu uses it in error messages ("Context menu" when absent). |
 | `onPointerUpCapture` | handler | | Runs, then any pointer-up that is not the primary button is cancelled, so releasing the right button does not choose the row under it. |
@@ -142,14 +146,15 @@ In the native path only `textValue` (or the text of `children`), `disabled`, `on
 | `items` | `ReactNode` | required | `DropdownMenu*` or `ActionMenu* surface="dropdown"` items. |
 | `label` | `string` | required | The sheet's `mobileTitle` and `aria-label`. |
 | `open`, `onOpenChange` | `boolean`, `(open: boolean) => void` | uncontrolled | Open state. |
-| `disabled` | `boolean` | `false` | No press, and the browser's own menu shows. |
+| `disabled` | `boolean` | `false` | Skips the press and allows other handlers. |
 | `dragging` | `boolean` | `false` | Cancels a press, closes the menu, blocks opening. |
 | `presentation` | `"responsive" \| "sheet"` | `"responsive"` | `"sheet"` forces the phone sheet at any width (`CompactViewportOverrideProvider`). |
+| `shouldOpen` | `(event: React.MouseEvent) => boolean` | | Applies to both the start of a press and a context menu request. |
 | `shouldStartPress` | `(target: Element) => boolean` | | Return `false` for targets that keep their own press, such as a nested control. |
 
 ## Variants and sizes
 
-The HTML menu uses the [Dropdown menu](dropdown-menu.md) classes from `menu-styles.ts`: 12 px radius, 5 px padding, `--material-raised` fill with blur, `--material-shadow-raised`; 24 px rows with 13 px type, 36 px on a touch screen; the accent highlight and `destructive` variant. The differences:
+The HTML menu uses the [Dropdown menu](dropdown-menu.md) classes from `menu-styles.ts`: 12 px radius, 5 px padding, [floating glass](../foundations/elevation.md#floating-glass), `--material-shadow-raised`; 24 px rows with 13 px type, 36 px on a touch screen; the accent highlight and `destructive` variant. The differences:
 
 | Property | Context menu | Dropdown menu |
 | --- | --- | --- |
@@ -164,7 +169,7 @@ The long-press sheet is the [Dropdown menu](dropdown-menu.md) phone sheet: 44 px
 
 | State | How it looks | Driven by |
 | --- | --- | --- |
-| Trigger open | Your styles on `data-state="open"` (Radix and the native trigger set it; not set on your element on the HTML path with `shouldOpen`) | Menu open |
+| Trigger open | Style the trigger with `data-state="open"`. | Menu open |
 | Opening, closing | Fades in over 150 ms, fades out over 150 ms; submenus the same (`FLOATING_FADE_MOTION`) | Radix `data-state` |
 | Highlighted, checked, disabled | As on [Dropdown menu](dropdown-menu.md) | Radix data attributes |
 | Pressing (phone) | Nothing for 500 ms | Finger or pen down |
@@ -182,7 +187,7 @@ The long-press sheet is the [Dropdown menu](dropdown-menu.md) phone sheet: 44 px
 | ArrowRight, ArrowLeft | Opens, closes a submenu. |
 | Esc | Closes the menu. |
 
-- Nothing on screen shows that a row has a context menu, and the component binds no key to open it. (`VoiceInputButton.tsx` binds Shift+F10 and the ContextMenu key itself, for its Popover.) The catalog gives keyboard users the visible button: Tab to it, then Return.
+- Shift+F10 or the Menu key opens the closest eligible menu from the focused element. Keep a visible button available for discovery and keyboard access.
 - The HTML menu's arrow keys, typeahead, PageUp and PageDown work as in the [Dropdown menu](dropdown-menu.md); Tab does nothing inside it.
 - The HTML menu is `role="menu"` with `menuitem`, `menuitemcheckbox` and `menuitemradio` rows. Pass `label` (or `aria-label` on `ContextMenuContent`).
 - Give every item text, or `textValue` when it has only an icon. The native menu builds labels from `textValue` or text children and skips `Icon`, `ContextMenuShortcut`, `svg` and `aria-hidden` children.
@@ -216,7 +221,7 @@ The long-press sheet is the [Dropdown menu](dropdown-menu.md) phone sheet: 44 px
 | Any other element inside the content (a field, a custom row) | Error "… contains content that requires an HTML context menu"; no menu opens |
 | No items | Error "… has no native menu items"; no menu opens |
 
-The bridge validates against `packages/desktop-contract/src/context-menu.ts`: 1 to 120 characters per label (an icon-only item with no `textValue` has an empty label and fails), ids up to 64, unique ids, at most 200 items per level and 200 in the whole menu. A failed check rejects the request: errors throw in development and are logged in production, and no menu opens. Pass dynamic text through `truncateMenuLabel` from `menu-styles` (110 characters). No code passes `nativeMenu={false}` today.
+The native collector normalizes labels and limits them to 110 characters. The bridge requires nonempty labels up to 120 characters, unique IDs up to 64 characters and at most 200 items in total. Invalid requests throw in development and log an error in production. The navigation rail and microphone use HTML menus for interactive content.
 
 `native-context-menu-coverage.test.ts` only counts roots per file; it never reads what is inside them. HTML-only content is caught at run time on the Mac, where the bridge throws in development and logs in production. So open every new or changed menu once in the Mac app in development.
 
@@ -226,7 +231,7 @@ The bridge validates against `packages/desktop-contract/src/context-menu.ts`: 1 
 - Do give every item visible text or `textValue`.
 - Do pass `shouldOpen={(event) => isContainerContextMenuTarget(event.target)}` on a container that holds links or fields.
 - Do pass `dragging` on sortable rows.
-- Do opt out with `nativeMenu={false}` only when the menu needs real controls. In `apps/app/src` and `plugins`, `native-context-menu-coverage.test.ts` counts, per file, every `ContextMenu` and `ResponsiveContextMenu` root without `nativeMenu={false}` (`provedRoots`); update it when you add or remove one, after checking that its content is native-safe.
+- Do opt out with `nativeMenu={false}` only when the menu needs real controls. In `apps/app/src`, `plugins` and `standalone-plugins`, `native-context-menu-coverage.test.ts` counts, per file, every `ContextMenu` and `ResponsiveContextMenu` root without `nativeMenu={false}` (`provedRoots`); update it when you add or remove one, after checking that its content is native-safe.
 - Don't import `@radix-ui/react-context-menu` directly; the coverage test fails outside `shared-ui` and the plugin shim.
 - Don't write the same items twice for a `DropdownMenuContent` and a `ContextMenuContent`; use `ActionMenu*`.
 - `contentClassName` and `className` may set a width cap. They must not change padding, radius, fill, shadow, row height or highlight colours.
@@ -261,7 +266,7 @@ The other two, `apps/app/src/components/promptbox/dock/NewChatDock.tsx` and `sta
 | `plugins/monaco-editor/components/FileTreePanel.tsx:289`, `:365` | File tree |
 | `plugins/docs/app.tsx:2266`, `:2312` | Doc entries |
 
-Leave alone: `apps/app/src/components/promptbox/VoiceInputButton.tsx:58` (right-click opens a preferences Popover on purpose) and menus that are desktop-only chrome.
+The microphone, toolbar and Task Manager share the same context menu components. Keep desktop-only chrome on the desktop menu.
 
 ## Example
 
@@ -320,7 +325,7 @@ export function ThreadRow(props: { title: string; onRename: () => void; onDelete
 
 ## Open questions
 
-- On a phone `ResponsiveContextMenu` passes only `label`, `disabled`, `dragging`, `onOpenChange` and the items to `CompactLongPressMenu` (`responsive-context-menu.tsx:50-84`). It drops `shouldOpen`, `nativeMenu`, `modal`, `contentClassName`, `onCloseAutoFocus` and `onContentClick` and passes no `shouldStartPress`, so a container that lets links through on desktop starts a press on them on a phone. **Until decided:** keep `ResponsiveContextMenu` on rows whose links or fields are not pressed and held on phones; for a container of links or fields, use `ContextMenu` with `shouldOpen` on wide windows and `CompactLongPressMenu` with `shouldStartPress` below 768 px.
+- On compact layouts `ResponsiveContextMenu` passes `shouldOpen` to `CompactLongPressMenu`. The sheet controls its own layout and focus.
 - `CompactLongPressMenu` with `presentation="responsive"` on a wide window opens a `DropdownMenu` that has no trigger to anchor to (`compact-long-press-menu.tsx:313-345`). **Until decided:** render it only on a compact viewport, as `ComposerSendMenu.tsx:113` does, or pass `presentation="sheet"` (`message-actions.tsx:382`); on a wide window use `ResponsiveContextMenu` or `ContextMenu`.
 - The HTML `ContextMenuCheckboxItem` shows `Check` for `"indeterminate"` (`context-menu.tsx:487-489`), the dropdown shows `Minus` (`dropdown-menu.tsx:320`) and the native menu shows it unchecked. **Until decided:** don't pass `"indeterminate"` to a context-menu checkbox item; show a mixed state only in a [Dropdown menu](dropdown-menu.md).
-- The native item does not truncate its label, and a label over 120 characters fails validation (`packages/desktop-contract/src/context-menu.ts:5`), so no menu opens. **Until decided:** pass every label built from data through `truncateMenuLabel` (`menu-styles.ts:89`), as [Mac app](#mac-app) says.
+- Provide text or `textValue` for icon-only native items. The collector shortens long labels automatically.

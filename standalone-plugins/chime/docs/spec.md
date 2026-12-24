@@ -17,7 +17,7 @@ Chime is a private, locally maintained fork installed from its owned checkout. T
 
 ## Playback
 
-1. Play automatic client sounds only in the foreground. Check focus at receipt and again before playback. Leave background alerts and their sounds to the OS.
+1. Play automatic client sounds only in the foreground. Check focus at receipt and again before playback. Leave background alerts and their sounds to the OS. Use the Web Audio API (`AudioContext`) rather than `HTMLAudioElement` for client-local playback and suspend when idle so iOS does not register a Now Playing media player or interrupt background audio.
 2. Elect one audible client per browser origin on a best-effort basis.
 3. Surface browser autoplay activation state and provide an explicit enable/test action.
 4. Offer optional server playback on macOS when `/usr/bin/afplay` is available; report it unavailable elsewhere.

@@ -8,11 +8,6 @@
       "source": "./src/index.ts",
       "types": "./src/index.ts",
       "default": "./src/index.ts"
-    },
-    "./launch-spec": {
-      "source": "./src/acp/launch-spec.ts",
-      "types": "./src/acp/launch-spec.ts",
-      "default": "./src/acp/launch-spec.ts"
     }
   },
   "types": "./src/index.ts",

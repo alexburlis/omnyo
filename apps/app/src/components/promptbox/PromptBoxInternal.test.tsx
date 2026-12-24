@@ -61,6 +61,7 @@ import { Dialog, DialogContent, DialogTitle } from "@omnyo/shared-ui/dialog";
 import { EditorView } from "@tiptap/pm/view";
 import {
   createRef,
+  Profiler,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -131,7 +132,10 @@ import {
   type PromptBoxHandle,
   type TypeaheadConfig,
 } from "./PromptBoxInternal";
-import { recordUploadedAttachmentSource } from "./usePendingAttachmentUploads";
+import {
+  recordUploadedAttachmentSource,
+  usePendingAttachmentUploads,
+} from "./usePendingAttachmentUploads";
 import {
   promptMentionClipboardDataAttributes,
   serializedTextForPromptMentionResource,
@@ -2866,44 +2870,58 @@ describe("PromptBoxInternal size controls", () => {
     ],
     [
       "root-compose",
-      "min(min(20rem, calc(var(--omnyo-shell-height, 100dvh) * 0.6 - 8rem)), var(--composer-editor-available-height, 100dvh))",
+      "min(min(max(20rem, calc(var(--omnyo-shell-height, 100dvh) * 0.25)), calc(var(--omnyo-shell-height, 100dvh) * 0.6 - 8rem)), var(--composer-editor-available-height, 100dvh))",
     ],
   ] as const)(
-    "caps the %s editor at its intended viewport height or the host's available space",
-    (layout, maxHeight) => {
-      renderBox({ editorLayout: layout });
+    "limits the %s composer to 20% until the edge is clicked, then resets on clear",
+    (layout, expandedHeight) => {
+      const onSubmit = vi.fn();
+      const props = { editorLayout: layout, onSubmit, autoFocus: false };
+      const view = renderBox(props);
 
-      const editorScroll = document.querySelector<HTMLElement>(
+      const scroller = document.querySelector<HTMLElement>(
         "[data-promptbox-editor-scroll]",
       );
 
-      expect(editorScroll?.style.maxHeight).toBe(maxHeight);
+      if (!scroller) throw new Error("Missing editor");
+
+      const defaultHeight =
+        "min(calc(var(--omnyo-shell-height, 100dvh) * 0.2 - var(--composer-chrome-height, 3rem)), var(--composer-editor-available-height, 100dvh))";
+
+      expect(scroller.style.maxHeight).toBe(defaultHeight);
+      expect(
+        screen.queryByRole("button", { name: "Expand editor" }),
+      ).toBeNull();
+
+      Object.defineProperties(scroller, {
+        clientHeight: { value: 100 },
+        offsetHeight: { value: 100 },
+        scrollHeight: { value: 400 },
+      });
+      Object.defineProperty(scroller.closest("form"), "offsetHeight", {
+        value: 146,
+      });
+      const draft = { ...props, value: "A long draft".repeat(100) };
+      rerenderBox(view, draft);
+      expect(scroller.style.getPropertyValue("--composer-chrome-height")).toBe(
+        "46px",
+      );
+      const edge = screen.getByRole("button", { name: "Expand editor" });
+      expect(edge.getAttribute("aria-expanded")).toBe("false");
+      fireEvent.click(edge);
+      expect(scroller.style.maxHeight).toBe(expandedHeight);
+      expect(edge.getAttribute("aria-expanded")).toBe("true");
+      fireEvent.click(screen.getByRole("button", { name: "Collapse editor" }));
+      expect(scroller.style.maxHeight).toBe(defaultHeight);
+      expect(onSubmit).not.toHaveBeenCalled();
+
+      fireEvent.click(edge);
+      rerenderBox(view, props);
+      expect(scroller.isConnected).toBe(true);
+      expect(scroller.style.maxHeight).toBe(defaultHeight);
+      expect(edge.isConnected).toBe(false);
     },
   );
-
-  it("offers only the collapse action and releases editor focus", async () => {
-    const onCollapse = vi.fn();
-    renderBox({
-      onCollapse,
-    });
-    await waitForPromptFocus();
-
-    const collapseButton = screen.getByRole("button", {
-      name: "Collapse prompt box",
-    });
-
-    expect(collapseButton.classList).toContain("text-subtle-foreground");
-    expect(collapseButton.classList).toContain("w-6");
-    expect(collapseButton.classList).toContain("px-0");
-    expect(collapseButton.parentElement?.classList).toContain("right-[13px]");
-    expect(
-      collapseButton.querySelector('[data-icon="ChevronDown"]')?.classList,
-    ).toContain("size-3.5");
-    fireEvent.click(collapseButton);
-
-    expect(onCollapse).toHaveBeenCalledOnce();
-    expect(document.activeElement).not.toBe(getPromptEditorElement());
-  });
 });
 
 describe("PromptBoxInternal plugin composer actions", () => {
@@ -4462,6 +4480,56 @@ describe("PromptBoxInternal mention triggers", () => {
     replacement: "#42 Fix login bug",
   };
 
+  it("selects a new chat project without searching files or inserting a mention", async () => {
+    const onChange = vi.fn();
+    const onQueryChange = vi.fn();
+
+    const { changes, onSubmit, promptBoxRef } = renderPromptBox("Review @", {
+      upload: async (files) => uploadedAs(files),
+      initialAttachments: [
+        { type: "localFile", name: "Beta.txt", path: "uploads/Beta.txt" },
+      ],
+      props: {
+        typeahead: {
+          ...buildTypeaheadConfig({
+            onMentionQueryChange: onQueryChange,
+            mentionSuggestions: [githubIssueSuggestion],
+          }),
+          projectPicker: {
+            projects: [
+              { id: "proj_a", name: "Alpha" },
+              { id: "proj_b", name: "Beta App" },
+            ],
+            onChange,
+          },
+        },
+      },
+    });
+
+    await focusPromptEnd(promptBoxRef);
+    expect(await screen.findAllByRole("option")).toHaveLength(2);
+    await act(async () => promptBoxRef.current?.insertTypedText("beta"));
+    expect(screen.getAllByRole("option")).toHaveLength(1);
+    expect(screen.getByRole("option", { name: /Beta App/u })).toBeTruthy();
+    expect(onQueryChange.mock.calls.every(([query]) => query === null)).toBe(
+      true,
+    );
+    fireEvent.keyDown(getPromptEditorElement(), { key: "Enter" });
+
+    expect(onChange).toHaveBeenCalledWith("proj_b");
+    expect(latestValue(changes)).toBe("Review ");
+    expect(latestChange(changes)?.mentions).toEqual([]);
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(typeaheadMenu()).toBeNull();
+
+    await act(async () => promptBoxRef.current?.insertTypedText("@"));
+    fireEvent.mouseDown(await screen.findByRole("option", { name: /Alpha/u }), {
+      button: 0,
+    });
+    expect(onChange).toHaveBeenLastCalledWith("proj_a");
+    expect(latestValue(changes)).toBe("Review ");
+  });
+
   it("applies the first result with Enter for a multiword mention query", async () => {
     const { changes, onMentionQueryChange, onSubmit, promptBoxRef } =
       renderPromptBox("Ask @fix login", {
@@ -5408,6 +5476,111 @@ describe("PromptBoxInternal inline image anchors", () => {
         .getByRole("button", { name: "Remove Img1" })
         .closest(".ProseMirror"),
     ).toBeTruthy();
+  });
+
+  it("keeps image uploads inline while a batch settles and lets the user cancel in place", async () => {
+    const key = crypto.randomUUID();
+    const first = createDeferredPromise<PromptDraftAttachment>();
+    const second = createDeferredPromise<PromptDraftAttachment>();
+    const trayRenders: Element[] = [];
+    const promptBoxRef = createRef<PromptBoxHandle>();
+    const original = URL.createObjectURL;
+    const revoke = URL.revokeObjectURL;
+    URL.createObjectURL = vi.fn(() => "blob:pending");
+    URL.revokeObjectURL = vi.fn();
+
+    function UploadComposer() {
+      const [draft, setDraft] = useState(emptyPromptDraftState);
+      const { pendingUploads, startUploads } = usePendingAttachmentUploads(key);
+
+      return (
+        <PromptBoxInternal
+          {...createPromptBoxProps()}
+          value={draft.text}
+          mentionRanges={draft.mentions}
+          onChange={(text, mentions) =>
+            setDraft((current) => ({ ...current, text, mentions }))
+          }
+          promptBoxRef={promptBoxRef}
+          attachments={{
+            items: draft.attachments,
+            pendingUploads,
+            onUpdate: (update) =>
+              setDraft((current) => ({
+                ...current,
+                attachments: update(current.attachments),
+              })),
+            onAttachFiles: (files) =>
+              startUploads(files, {
+                upload: (file) =>
+                  file === files[0] ? first.promise : second.promise,
+                onUploaded: (attachment) =>
+                  setDraft((current) => ({
+                    ...current,
+                    attachments: [...current.attachments, attachment],
+                  })),
+                rejectionReason: () => null,
+              }),
+          }}
+        />
+      );
+    }
+
+    try {
+      render(
+        <MemoryRouter>
+          <Profiler
+            id="image-uploads"
+            onRender={() => {
+              const tray = document.querySelector(
+                "[data-promptbox-attachments]",
+              );
+
+              if (tray) trayRenders.push(tray);
+            }}
+          >
+            <UploadComposer />
+          </Profiler>
+        </MemoryRouter>,
+      );
+      await focusPromptEnd(promptBoxRef);
+      pasteClipboard({
+        files: ["first.png", "second.png"].map(
+          (name) => new File(["image"], name, { type: "image/png" }),
+        ),
+      });
+      const editor = getPromptEditorElement();
+
+      const cancel = await within(editor).findByRole("button", {
+        name: "Cancel upload of second.png",
+      });
+
+      await act(async () =>
+        first.resolve({
+          type: "localImage",
+          path: "uploads/a",
+          name: "first.png",
+        }),
+      );
+      expect(screen.getByLabelText("Image 1, uploading")).toBeTruthy();
+
+      fireEvent.click(cancel);
+      await act(async () =>
+        second.resolve({
+          type: "localImage",
+          path: "uploads/b",
+          name: "second.png",
+        }),
+      );
+      expect(
+        await screen.findByRole("button", { name: "Image 1, first.png" }),
+      ).toBeTruthy();
+      expect(editor.querySelectorAll("[data-image-anchor]")).toHaveLength(1);
+      expect(trayRenders).toEqual([]);
+    } finally {
+      URL.createObjectURL = original;
+      URL.revokeObjectURL = revoke;
+    }
   });
 
   it("moves only the dragged image to the drop caret in one undoable edit", async () => {

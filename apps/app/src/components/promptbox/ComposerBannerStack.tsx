@@ -65,6 +65,13 @@ export function ComposerBannerBand({ children }: { children: ReactNode }) {
 
         if (height === next.height && width === next.width) return;
 
+        if (band.ownerDocument.body.hasAttribute("data-software-keyboard")) {
+          previous = next;
+          cancelGlide?.();
+
+          return;
+        }
+
         cancelGlide?.();
 
         if (width !== next.width) return;
@@ -86,8 +93,10 @@ export function ComposerBannerBand({ children }: { children: ReactNode }) {
 
   return (
     <div ref={bandRef} data-composer-banner-band="">
-      <div ref={contentRef} data-composer-banner-band-content="">
-        {children}
+      <div data-composer-banner-band-clip="">
+        <div ref={contentRef} data-composer-banner-band-content="">
+          {children}
+        </div>
       </div>
     </div>
   );

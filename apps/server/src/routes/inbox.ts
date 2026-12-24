@@ -1,3 +1,10 @@
+import { canYield } from "../services/inbox/yield-boundary.js";
+import {
+  readExplicitWait,
+  cancelExplicitWait,
+  inspectExplicitResults,
+  subscribeToEvent,
+} from "../services/inbox/explicit-dispatch.js";
 import { captureActionableProviderFailures } from "../services/threads/provider-error-reporting.js";
 import {
   publicApiRoutes,
@@ -241,14 +248,25 @@ export function registerInboxRoutes(app: Hono, deps: AppDeps): void {
       getRequestPrincipal(context).userId,
     );
 
-    const waits = listOpenWaits(deps.db, [thread.id]);
+    const waits = listOpenWaits(deps.db, [thread.id]).filter(
+      (wait) => !wait.explicitPhase,
+    );
 
     const conditions = listConditions(
       deps.db,
       waits.map((wait) => wait.id),
     );
 
+    const actor = requestInboxActor(context);
+
+    const canInspect =
+      actor.kind === "owner" ||
+      (actor.kind === "thread" && actor.threadId === thread.id);
+
     return context.json({
+      ...(canInspect
+        ? { explicit: readExplicitWait(deps.db, thread.id, thread.providerId) }
+        : {}),
       waitingChatIds: [
         ...new Set(
           waitersOnSource(deps.db, thread.id)
@@ -372,6 +390,89 @@ export function registerInboxRoutes(app: Hono, deps: AppDeps): void {
     });
   });
 
+  function explicitThread(
+    context: Parameters<typeof requestInboxActor>[0] &
+      Parameters<typeof getRequestPrincipal>[0],
+    id: string,
+  ) {
+    const thread = requirePublicThread(
+      deps.db,
+      id,
+      getRequestPrincipal(context).userId,
+    );
+
+    const actor = requestInboxActor(context);
+
+    if (
+      actor.kind !== "owner" &&
+      !(actor.kind === "thread" && actor.threadId === id)
+    )
+      throw new ApiError(403, "invalid_request", "Wait access denied");
+
+    return thread;
+  }
+
+  get(routes.explicitCapability, (context) => {
+    const thread = explicitThread(context, context.req.param("id"));
+
+    return context.json(
+      readExplicitWait(deps.db, thread.id, thread.providerId),
+    );
+  });
+  post(routes.explicitResults, (context, input) => {
+    const thread = explicitThread(context, context.req.param("id"));
+
+    return context.json(
+      inspectExplicitResults(
+        deps.db,
+        deps,
+        thread.id,
+        input.handles,
+        (terminal) => {
+          if (!hasRemoteCommandAccess(context, deps, terminal))
+            assertHostAllowedForCaller(
+              context,
+              terminal.hostId,
+              "read a terminal result",
+            );
+        },
+      ),
+    );
+  });
+  post(routes.explicitSubscribe, (context, input) => {
+    const thread = explicitThread(context, context.req.param("id"));
+
+    if (!canYield(deps.db, thread.providerId))
+      throw new ApiError(
+        409,
+        "invalid_request",
+        "Confirmed suspension is unavailable.",
+      );
+
+    return context.json({
+      handle: subscribeToEvent(deps.db, thread.id, input, Date.now()),
+    });
+  });
+  post(routes.explicitCancel, (context, input) => {
+    const thread = explicitThread(context, context.req.param("id"));
+
+    const cancelled = cancelExplicitWait(deps.db, {
+      threadId: thread.id,
+      waitId: context.req.param("waitId"),
+      generation: input.generation,
+      now: Date.now(),
+    });
+
+    if (!cancelled)
+      throw new ApiError(
+        409,
+        "invalid_request",
+        "This wait is no longer current.",
+      );
+    notifyRoot(deps, thread.id);
+
+    return context.json({ cancelled });
+  });
   post(routes.registerWait, async (context, input) => {
     const thread = requirePublicThread(
       deps.db,

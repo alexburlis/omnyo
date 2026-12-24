@@ -766,3 +766,115 @@ it("ignores an unsolicited or mismatched downloaded candidate and surfaces valid
   expect(messages.errors.join(" ")).toContain("teamId");
   owner.stop();
 });
+
+it("preserves a verified downloaded update when a newer candidate fails artifact inspection", async () => {
+  const updater = new DesktopAutoUpdaterAdapterStub();
+  const messages = createLoggerMessages();
+  const v1 = createUpdateCheckResult("1.0.1", { runtimeVersion: "1.0.1" });
+  const v2 = createUpdateCheckResult("1.0.2", { runtimeVersion: "1.0.2" });
+  let inspectCount = 0;
+
+  const owner = createDesktopAutoUpdateService({
+    currentVersion: "1.0.0",
+    enabled: true,
+    feedConfig: {
+      provider: "generic",
+      channel: "latest",
+      url: "https://fixture.invalid/releases/",
+    },
+    forceDevUpdateConfig: false,
+    inspectArtifact: async (candidate) => {
+      inspectCount += 1;
+
+      if (inspectCount === 2) throw new Error("corrupt v2");
+
+      return inspectFixtureArtifact(candidate);
+    },
+    logger: createLogger(messages),
+    platform: "macos",
+    updater,
+  });
+
+  updater.updateCheckResult = v1;
+  await owner.checkForUpdates();
+  await updater.emitUpdateDownloaded({
+    ...v1.updateInfo,
+    downloadedFile: "/tmp/v1.zip",
+  });
+  const firstCandidate = owner.getDownloadedCandidate();
+
+  updater.updateCheckResult = v2;
+  await owner.checkForUpdates();
+  await updater.emitUpdateDownloaded({
+    ...v2.updateInfo,
+    downloadedFile: "/tmp/v2.zip",
+  });
+
+  expect(owner.getDownloadedCandidate()).toBe(firstCandidate);
+  expect(owner.getInfo().updateDownloaded).toBe(true);
+  expect(owner.getInfo().pendingVersion).toBe("1.0.1");
+  expect(messages.warnings.join(" ")).toContain(
+    "keeping verified downloaded update",
+  );
+  owner.stop();
+});
+
+it("preserves a verified downloaded update when updater emits error during artifact inspection", async () => {
+  const updater = new DesktopAutoUpdaterAdapterStub();
+  const messages = createLoggerMessages();
+  const v1 = createUpdateCheckResult("1.0.1", { runtimeVersion: "1.0.1" });
+  const v2 = createUpdateCheckResult("1.0.2", { runtimeVersion: "1.0.2" });
+  let releaseV2Inspect!: () => void;
+  let inspectCount = 0;
+
+  const owner = createDesktopAutoUpdateService({
+    currentVersion: "1.0.0",
+    enabled: true,
+    feedConfig: {
+      provider: "generic",
+      channel: "latest",
+      url: "https://fixture.invalid/releases/",
+    },
+    forceDevUpdateConfig: false,
+    inspectArtifact: async (candidate) => {
+      inspectCount += 1;
+
+      if (inspectCount === 2) {
+        await new Promise<void>((r) => (releaseV2Inspect = r));
+      }
+
+      return inspectFixtureArtifact(candidate);
+    },
+    logger: createLogger(messages),
+    platform: "macos",
+    updater,
+  });
+
+  updater.updateCheckResult = v1;
+  await owner.checkForUpdates();
+  await updater.emitUpdateDownloaded({
+    ...v1.updateInfo,
+    downloadedFile: "/tmp/v1.zip",
+  });
+  const firstCandidate = owner.getDownloadedCandidate();
+
+  updater.updateCheckResult = v2;
+  await owner.checkForUpdates();
+
+  const v2Download = updater.emitUpdateDownloaded({
+    ...v2.updateInfo,
+    downloadedFile: "/tmp/v2.zip",
+  });
+
+  updater.emitError({
+    error: new Error("transient feed failure"),
+    message: null,
+  });
+  releaseV2Inspect();
+  await v2Download;
+
+  expect(owner.getDownloadedCandidate()).toBe(firstCandidate);
+  expect(owner.getInfo().updateDownloaded).toBe(true);
+  expect(owner.getInfo().pendingVersion).toBe("1.0.1");
+  owner.stop();
+});

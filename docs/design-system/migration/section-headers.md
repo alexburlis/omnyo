@@ -682,9 +682,9 @@ In `app.css`, delete `font-size`, `font-weight` and `color` from `.ctf-group` (`
       "note": "Leave: an all-caps date or Draft N kicker above the draft's serif title. A page kicker, not a group title.",
       "leave": true
     },
-    {"file": "apps/app/src/components/sidebar/AppNavRail.tsx", "symbol": "App group", "lines": [987], "note": "Use the shared section headers pattern."},
-    {"file": "standalone-plugins/chat-topics/app.tsx", "symbol": "Chat section", "lines": [1663], "note": "Use the shared section headers pattern."},
-    {"file": "standalone-plugins/chat-topics/components/feed.tsx", "symbol": "Feed group", "lines": [1835], "note": "Use the shared section headers pattern."},
+    {"file": "apps/app/src/components/sidebar/AppNavRail.tsx", "symbol": "App group", "lines": [988], "note": "Use the shared section headers pattern."},
+    {"file": "standalone-plugins/chat-topics/app.tsx", "symbol": "Chat section", "lines": [1665], "note": "Use the shared section headers pattern."},
+    {"file": "standalone-plugins/chat-topics/components/feed.tsx", "symbol": "Feed group", "lines": [1856], "note": "Use the shared section headers pattern."},
     {"file": "standalone-plugins/state-machines/src/ui/screens/MachineSettings.tsx", "symbol": "Run settings disclosure", "lines": [146], "note": "Use the shared section headers pattern."}
   ]
 }
@@ -713,7 +713,7 @@ The summary of a fold built on the browser's details, styled with Tailwind class
 | [apps/app/src/components/git-diff/DiffReview.tsx](../../../apps/app/src/components/git-diff/DiffReview.tsx) | 731, 1017 |
 | [apps/app/src/components/machines/MachineAccessPermissions.tsx](../../../apps/app/src/components/machines/MachineAccessPermissions.tsx) | 353, 426, 443 |
 | [apps/app/src/components/machines/MachineHealthMonitor.tsx](../../../apps/app/src/components/machines/MachineHealthMonitor.tsx) | 237 |
-| [apps/app/src/components/onboarding/OnboardingFlow.tsx](../../../apps/app/src/components/onboarding/OnboardingFlow.tsx) | 955 |
+| [apps/app/src/components/onboarding/OnboardingFlow.tsx](../../../apps/app/src/components/onboarding/OnboardingFlow.tsx) | 954 |
 | [apps/app/src/components/project/ProjectRepositories.tsx](../../../apps/app/src/components/project/ProjectRepositories.tsx) | 76 |
 | [apps/app/src/components/secondary-panel/NewTabContentSearch.tsx](../../../apps/app/src/components/secondary-panel/NewTabContentSearch.tsx) | 469 |
 | [apps/app/src/components/settings/CapabilityInventory.tsx](../../../apps/app/src/components/settings/CapabilityInventory.tsx) | 50, 287 |
@@ -737,7 +737,7 @@ The summary of a fold built on the browser's details, styled with Tailwind class
 | [plugins/chat-importer/src/ui/ChatImportPanel.tsx](../../../plugins/chat-importer/src/ui/ChatImportPanel.tsx) | 587, 664 |
 | [plugins/chat-importer/src/ui/LiveTranscript.tsx](../../../plugins/chat-importer/src/ui/LiveTranscript.tsx) | 32, 39, 50 |
 | [plugins/memory/bot-learning-history.tsx](../../../plugins/memory/bot-learning-history.tsx) | 722, 1176 |
-| [plugins/storage-retention/app.tsx](../../../plugins/storage-retention/app.tsx) | 1292, 2300, 2329, 2495 |
+| [plugins/storage-retention/app.tsx](../../../plugins/storage-retention/app.tsx) | 1293, 2302, 2331, 2497 |
 | [plugins/tasks/views/work/detail.tsx](../../../plugins/tasks/views/work/detail.tsx) | 329 |
 | [plugins/team-chat/app/ChatSidebar.tsx](../../../plugins/team-chat/app/ChatSidebar.tsx) | 1155 |
 | [plugins/team-chat/app/SlackImportView.tsx](../../../plugins/team-chat/app/SlackImportView.tsx) | 1412, 1871 |
@@ -812,7 +812,7 @@ A folding group header styled in plugin CSS, with a ChevronRight/ChevronDown swa
 | --- | --- |
 | [standalone-plugins/branch-tree/app.tsx](../../../standalone-plugins/branch-tree/app.tsx) | 744 |
 | [standalone-plugins/chat-groups/app.tsx](../../../standalone-plugins/chat-groups/app.tsx) | 272, 941 |
-| [standalone-plugins/chat-topics/app.tsx](../../../standalone-plugins/chat-topics/app.tsx) | 1630 |
+| [standalone-plugins/chat-topics/app.tsx](../../../standalone-plugins/chat-topics/app.tsx) | 1632 |
 | [standalone-plugins/chat-topics/components/chat-group-row.tsx](../../../standalone-plugins/chat-topics/components/chat-group-row.tsx) | 83 |
 | [standalone-plugins/state-machines/src/ui/inspector/fields.tsx](../../../standalone-plugins/state-machines/src/ui/inspector/fields.tsx) | 307 |
 
@@ -832,7 +832,7 @@ An all-caps heading used as a group title. Keep the heading element and give it 
 | --- | --- |
 | [apps/app/src/components/commands/AppCommandShortcutOverlay.tsx](../../../apps/app/src/components/commands/AppCommandShortcutOverlay.tsx) | 722 |
 | [plugins/connect/app.tsx](../../../plugins/connect/app.tsx) | 903 |
-| [plugins/plugin-api-docs/src/product-map.tsx](../../../plugins/plugin-api-docs/src/product-map.tsx) | 241 |
+| [plugins/plugin-api-docs/src/product-map.tsx](../../../plugins/plugin-api-docs/src/product-map.tsx) | 244 |
 | [standalone-plugins/canvas/components/outline.tsx](../../../standalone-plugins/canvas/components/outline.tsx) | 91 |
 | [standalone-plugins/workspace-github/app.tsx](../../../standalone-plugins/workspace-github/app.tsx) | 1031 |
 | [standalone-plugins/workspace-github/components/workbench.tsx](../../../standalone-plugins/workspace-github/components/workbench.tsx) | 190, 297 |
@@ -844,7 +844,7 @@ An all-caps group title styled in plugin CSS: .wd-group, .ct-items-heading, .stm
 | File | Lines |
 | --- | --- |
 | [standalone-plugins/canvas/app.css](../../../standalone-plugins/canvas/app.css) | 1280 |
-| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 2409 |
+| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 2403 |
 | [standalone-plugins/state-machines/src/styles/chrome.css](../../../standalone-plugins/state-machines/src/styles/chrome.css) | 365, 1025 |
 | [standalone-plugins/state-machines/src/styles/inspector.css](../../../standalone-plugins/state-machines/src/styles/inspector.css) | 150 |
 | [standalone-plugins/state-machines/src/styles/overview.css](../../../standalone-plugins/state-machines/src/styles/overview.css) | 368 |
@@ -856,7 +856,7 @@ A group title with a 1 px line after it in ::after, styled in plugin CSS: .ctf-g
 
 | File | Lines |
 | --- | --- |
-| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 1987 |
+| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 1964 |
 
 ### Listed by hand
 
@@ -875,9 +875,9 @@ A group title with a 1 px line after it in ::after, styled in plugin CSS: .ctf-g
 | [standalone-plugins/sentry/src/ui/view.tsx](../../../standalone-plugins/sentry/src/ui/view.tsx) | `Workspace nav group title (span.sentry-eyebrow at line 472)` | Titles the project nav group, not a kicker above a page title. SECTION_TITLE_CLASS on the span; move the margins of .sentry-project-nav > .sentry-eyebrow (style.css:228) to Tailwind classes and delete that rule. |
 | [apps/app/src/components/thread/timeline/ThreadContextWindowDetails.tsx](../../../apps/app/src/components/thread/timeline/ThreadContextWindowDetails.tsx) | `context-window category row (button at line 220)`, lines 220 | A hand-built reveal: aria-expanded, aria-controls, an svg chevron turned by expanded && "rotate-90" (line 203) and ContextWindowReveal, a wrapper of getDisclosureRevealClass. Collapsible with CollapsibleTrigger (group, group-data-[state=open]:rotate-90 on the svg) and CollapsibleContent; a row with no items stays a plain div. ContextWindowReveal stays while ThreadContextWindowIndicator uses it. Its ring is Focus rings'. |
 | [standalone-plugins/state-machines/src/ui/screens/MachinePage.tsx](../../../standalone-plugins/state-machines/src/ui/screens/MachinePage.tsx) | `run card toggle (button.stm-run-toggle at line 216)`, lines 590 | A run card's head row: aria-expanded, aria-controls, a ChevronRight/ChevronDown swap, a StatusDot, the state title and a toned status word, with a body (RunDetail) rendered only while open. A hand-built reveal, not a group header: Collapsible asChild on the li, CollapsibleTrigger asChild on this button, one ChevronRight with group-data-[state=open]:rotate-90, CollapsibleContent for .stm-run-body in place of the open guard and bodyId. The meta and Open run stay beside the trigger. Delete .stm-run-chevron; the card (.stm-run) is Cards'. |
-| [apps/app/src/components/sidebar/AppNavRail.tsx](../../../apps/app/src/components/sidebar/AppNavRail.tsx) | `App group`, lines 987 | Use the shared section headers pattern. |
-| [standalone-plugins/chat-topics/app.tsx](../../../standalone-plugins/chat-topics/app.tsx) | `Chat section`, lines 1663 | Use the shared section headers pattern. |
-| [standalone-plugins/chat-topics/components/feed.tsx](../../../standalone-plugins/chat-topics/components/feed.tsx) | `Feed group`, lines 1835 | Use the shared section headers pattern. |
+| [apps/app/src/components/sidebar/AppNavRail.tsx](../../../apps/app/src/components/sidebar/AppNavRail.tsx) | `App group`, lines 988 | Use the shared section headers pattern. |
+| [standalone-plugins/chat-topics/app.tsx](../../../standalone-plugins/chat-topics/app.tsx) | `Chat section`, lines 1665 | Use the shared section headers pattern. |
+| [standalone-plugins/chat-topics/components/feed.tsx](../../../standalone-plugins/chat-topics/components/feed.tsx) | `Feed group`, lines 1856 | Use the shared section headers pattern. |
 | [standalone-plugins/state-machines/src/ui/screens/MachineSettings.tsx](../../../standalone-plugins/state-machines/src/ui/screens/MachineSettings.tsx) | `Run settings disclosure`, lines 146 | Use the shared section headers pattern. |
 
 ## Left alone on purpose

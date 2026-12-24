@@ -605,9 +605,9 @@ function ShortcutBadges({
             ) : null}
             <div
               className={cn(
-                "absolute -translate-x-1/2 rounded-md bg-popover/95 p-0.5 shadow-md ring-1 ring-border backdrop-blur-sm animate-in fade-in-0 zoom-in-95 duration-(--motion-duration-fast)",
+                "absolute -translate-x-1/2 rounded-md omnyo-glass-popover p-0.5 animate-in fade-in-0 zoom-in-95 duration-(--motion-duration-fast)",
                 placeAbove && "-translate-y-full",
-                emphasized && "ring-ring",
+                emphasized && "outline outline-ring",
               )}
               data-app-shortcut-badge={target.command}
               style={style}
@@ -667,7 +667,7 @@ function ShortcutSheet({
         <button
           {...portalScopeProps}
           className={cn(
-            "pointer-events-auto flex items-center gap-2 rounded-full bg-popover/95 py-1.5 pr-3 pl-2 text-xs text-foreground shadow-lg ring-1 ring-border backdrop-blur-md animate-in fade-in-0 slide-in-from-bottom-2 duration-(--motion-duration-base)",
+            "pointer-events-auto flex items-center gap-2 rounded-full omnyo-glass-popover py-1.5 pr-3 pl-2 text-xs text-foreground animate-in fade-in-0 slide-in-from-bottom-2 duration-(--motion-duration-base)",
             FOCUS_RING_CLASS,
           )}
           onClick={() => onCollapsedChange(false)}
@@ -685,7 +685,7 @@ function ShortcutSheet({
       <section
         {...portalScopeProps}
         aria-label="Keyboard shortcuts"
-        className="pointer-events-auto flex max-h-[min(36rem,calc(100vh-6rem))] w-[min(52rem,100%)] flex-col overflow-hidden rounded-2xl bg-popover/90 text-popover-foreground shadow-xl ring-1 ring-border backdrop-blur-xl animate-in fade-in-0 zoom-in-[0.98] duration-(--motion-duration-base)"
+        className="pointer-events-auto flex max-h-[min(36rem,calc(100vh-6rem))] w-[min(52rem,100%)] flex-col overflow-hidden rounded-2xl omnyo-glass-popover text-popover-foreground animate-in fade-in-0 zoom-in-[0.98] duration-(--motion-duration-base)"
         data-testid="app-shortcut-sheet"
       >
         <header className="flex items-center gap-3 border-b border-border-seam px-4 py-3">
@@ -977,7 +977,7 @@ function ShortcutEditorPopover({
         aria-label={`Change the shortcut for ${label}`}
         aria-modal="true"
         data-omnyo-native-occlusion="window"
-        className="z-95 w-76 max-h-[max(0px,var(--radix-popover-content-available-height))] max-w-[max(0px,var(--radix-popover-content-available-width))] overflow-auto rounded-2xl bg-popover/95 p-3 text-popover-foreground shadow-xl ring-1 ring-border backdrop-blur-xl outline-none animate-in fade-in-0 zoom-in-95 duration-(--motion-duration-base)"
+        className="z-95 w-76 max-h-[max(0px,var(--radix-popover-content-available-height))] max-w-[max(0px,var(--radix-popover-content-available-width))] overflow-auto rounded-2xl omnyo-glass-popover p-3 text-popover-foreground outline-none animate-in fade-in-0 zoom-in-95 duration-(--motion-duration-base)"
         data-testid="app-shortcut-editor"
         ref={panelRef}
         role="dialog"

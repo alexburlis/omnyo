@@ -65,6 +65,7 @@ const storageEntriesSchema = z
   .strict();
 
 export const diskCapacitySchema = z.object({
+  minimumFreePercent: z.number().int().min(1).max(99).optional(),
   totalBytes: z.number().int().nonnegative(),
   freeBytes: z.number().int().nonnegative(),
 });

@@ -184,8 +184,8 @@ Per site:
   { "id": "plugin-css-tab-buttons", "tag": "button", "pattern": "aria-pressed=\\{tab === |aria-current=\\{ ?(?:showingInstalled|section\\.kind === \"marketplace\")|className=\"stm-tab\"", "paths": ["standalone-plugins/sentry/src/ui/view.tsx", "standalone-plugins/skill-discovery/library-page.tsx", "standalone-plugins/skill-discovery/skill-inspector.tsx", "standalone-plugins/state-machines/src/ui/shell.tsx"], "note": "A raw button in a plugin CSS tab row above, marked with `aria-pressed` or `aria-current=\"page\"`. Becomes a `TabsTrigger`." }
 ],
   "sites": [
-    { "file": "plugins/plugin-api-docs/src/product-map.tsx", "symbol": "slide title buttons", "lines": [1211], "leave": true, "note": "The guide's slide pager: one button per slide title with `aria-current`, swipe and previous and next buttons, and only the current title on a narrow guide. A carousel, not sections." },
-    { "file": "plugins/plugin-api-docs/src/wireframes.tsx", "symbol": "release checklist tab", "lines": [893], "leave": true, "note": "One `role=\"tab\"` span inside a drawn picture of the secondary panel; nothing to switch." }
+    { "file": "plugins/plugin-api-docs/src/product-map.tsx", "symbol": "slide title buttons", "lines": [1214], "leave": true, "note": "The guide's slide pager: one button per slide title with `aria-current`, swipe and previous and next buttons, and only the current title on a narrow guide. A carousel, not sections." },
+    { "file": "plugins/plugin-api-docs/src/wireframes.tsx", "symbol": "release checklist tab", "lines": [906], "leave": true, "note": "One `role=\"tab\"` span inside a drawn picture of the secondary panel; nothing to switch." }
   ] }
 ```
 
@@ -208,7 +208,7 @@ A hand-written tablist. PaneTabStrip is closeable-tabs; the showcase carousel is
 | [plugins/memory/bot-learning-history.tsx](../../../plugins/memory/bot-learning-history.tsx) | 1020 |
 | [plugins/provider-usage/app.tsx](../../../plugins/provider-usage/app.tsx) | 827 |
 | [plugins/tasks/views/work/rail.tsx](../../../plugins/tasks/views/work/rail.tsx) | 409 |
-| [plugins/team-chat/app.tsx](../../../plugins/team-chat/app.tsx) | 1011 |
+| [plugins/team-chat/app.tsx](../../../plugins/team-chat/app.tsx) | 1012 |
 | [standalone-plugins/canvas/components/editor.tsx](../../../standalone-plugins/canvas/components/editor.tsx) | 117 |
 
 ### `hand-tabs` — 11 elements in 7 files
@@ -222,7 +222,7 @@ A raw `role="tab"` button in a tablist above. Becomes a `TabsTrigger`; the rows 
 | [plugins/automations/workflow-draft-reader.tsx](../../../plugins/automations/workflow-draft-reader.tsx) | 53 |
 | [plugins/provider-usage/app.tsx](../../../plugins/provider-usage/app.tsx) | 832, 868 |
 | [plugins/tasks/views/work/rail.tsx](../../../plugins/tasks/views/work/rail.tsx) | 429 |
-| [plugins/team-chat/app.tsx](../../../plugins/team-chat/app.tsx) | 1015, 1028, 1042 |
+| [plugins/team-chat/app.tsx](../../../plugins/team-chat/app.tsx) | 1016, 1029, 1043 |
 | [standalone-plugins/canvas/components/editor.tsx](../../../standalone-plugins/canvas/components/editor.tsx) | 119 |
 
 ### `plugin-css-tab-rows` — 5 lines in 5 files
@@ -232,7 +232,7 @@ A row of aria-pressed or aria-current buttons over sections, styled by plugin CS
 | File | Lines |
 | --- | --- |
 | [standalone-plugins/sentry/src/ui/view.tsx](../../../standalone-plugins/sentry/src/ui/view.tsx) | 400 |
-| [standalone-plugins/skill-discovery/library-page.tsx](../../../standalone-plugins/skill-discovery/library-page.tsx) | 2373 |
+| [standalone-plugins/skill-discovery/library-page.tsx](../../../standalone-plugins/skill-discovery/library-page.tsx) | 2374 |
 | [standalone-plugins/skill-discovery/skill-inspector.tsx](../../../standalone-plugins/skill-discovery/skill-inspector.tsx) | 284 |
 | [standalone-plugins/state-machines/src/ui/shell.tsx](../../../standalone-plugins/state-machines/src/ui/shell.tsx) | 109 |
 | [standalone-plugins/stats/app.tsx](../../../standalone-plugins/stats/app.tsx) | 404 |
@@ -244,7 +244,7 @@ A raw button in a plugin CSS tab row above, marked with `aria-pressed` or `aria-
 | File | Lines |
 | --- | --- |
 | [standalone-plugins/sentry/src/ui/view.tsx](../../../standalone-plugins/sentry/src/ui/view.tsx) | 402 |
-| [standalone-plugins/skill-discovery/library-page.tsx](../../../standalone-plugins/skill-discovery/library-page.tsx) | 2374, 2382 |
+| [standalone-plugins/skill-discovery/library-page.tsx](../../../standalone-plugins/skill-discovery/library-page.tsx) | 2375, 2383 |
 | [standalone-plugins/skill-discovery/skill-inspector.tsx](../../../standalone-plugins/skill-discovery/skill-inspector.tsx) | 285, 293 |
 | [standalone-plugins/state-machines/src/ui/shell.tsx](../../../standalone-plugins/state-machines/src/ui/shell.tsx) | 111 |
 
@@ -256,8 +256,8 @@ A raw button in a plugin CSS tab row above, marked with `aria-pressed` or `aria-
 
 | File | Where | Change |
 | --- | --- | --- |
-| [plugins/plugin-api-docs/src/product-map.tsx](../../../plugins/plugin-api-docs/src/product-map.tsx) | `slide title buttons`, lines 1211 | The guide's slide pager: one button per slide title with `aria-current`, swipe and previous and next buttons, and only the current title on a narrow guide. A carousel, not sections. |
-| [plugins/plugin-api-docs/src/wireframes.tsx](../../../plugins/plugin-api-docs/src/wireframes.tsx) | `release checklist tab`, lines 893 | One `role="tab"` span inside a drawn picture of the secondary panel; nothing to switch. |
+| [plugins/plugin-api-docs/src/product-map.tsx](../../../plugins/plugin-api-docs/src/product-map.tsx) | `slide title buttons`, lines 1214 | The guide's slide pager: one button per slide title with `aria-current`, swipe and previous and next buttons, and only the current title on a narrow guide. A carousel, not sections. |
+| [plugins/plugin-api-docs/src/wireframes.tsx](../../../plugins/plugin-api-docs/src/wireframes.tsx) | `release checklist tab`, lines 906 | One `role="tab"` span inside a drawn picture of the secondary panel; nothing to switch. |
 
 <!-- inventory:end -->
 

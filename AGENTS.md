@@ -7,6 +7,7 @@
 - **Fast-forward the shared `main` checkout after an authorized merge only if clean.** If `git status --porcelain` in the shared checkout is empty, run `git pull --ff-only` there. If dirty, leave foreign work untouched and warn the user.
 - **Never run destructive Git (`reset --hard`, `checkout --`, `clean`, `stash`) in the shared checkout** without explicit user approval.
 - **Retire your worktree at closeout** once clean (`git worktree remove <path>`, never `--force`); keep commits on a named branch.
+- **Checkpoint multi-batch worktrees with a draft PR before ending.** Never leave large refactors uncommitted in a local worktree across days while `main` moves; commit each verified batch and open/update a draft PR, or retire the worktree.
 
 # Window and overlay changes
 
@@ -17,9 +18,11 @@
 
 ## GitHub checks
 
-CodeQL runs daily on `main` and asynchronously during release preparation. For PRs, inspect
-the actual required and reported checks. An empty check list is expected when
-no workflow applies. Never wait for a PR CodeQL run or dispatch one to merge.
+Keep automatic GitHub workflows off pull requests and feature branches. Run
+local checks before merging. Workflows target pushes to `main` after merge.
+Release preparation reuses CodeQL for the same commit or dispatches a missing
+scan asynchronously. Inspect required and reported PR checks. An empty list
+is expected. Never wait for a PR CodeQL run or dispatch one to merge.
 By default, release readiness and publication accept a fresh green `main` CodeQL
 baseline (`<=36h`) while an exact-SHA scan is queued or running; pass
 `--require-exact-codeql` when exact-SHA completion is explicitly required.
@@ -31,6 +34,9 @@ For a reviewed multi-PR release, follow [batch intake and candidate reuse](apps/
 
 - **Never run concurrent Omnyo builds, installs, typechecks, or test suites** across worktrees on this Mac. All heavy Omnyo commands (`pnpm install`, `turbo`, `xcodebuild`, `pod install`, `electron-builder`, benchmarks, tests) MUST run through `node scripts/build-queue.mjs --label <task> -- <cmd>` (or the wrapped `pnpm build`, `pnpm test`, `pnpm typecheck`, `pnpm run test:integration`, and `pnpm run queue:run -- <cmd>` scripts).
 - **Check queue state first**: Run `pnpm run queue:status` to see the active holder and queued jobs instead of launching duplicate builds.
+- **Run zero-build checks before queuing.** Run `oxlint`, `oxfmt --check`, `git diff --check`, and workspace package-name checks outside the queue first so syntax or filter typos never burn queue slots.
+- **Prefer wrapped dev runners over cold package `vitest`.** Use `pnpm verify:change` or `pnpm test -- <files>` (or run required upstream `^build`/`build:types` such as `@omnyo/plugin-sdk` and `@omnyo/plugin-build` in one queue ticket) instead of invoking `pnpm --filter <pkg> vitest` cold in a fresh worktree.
+- **Bound ad-hoc Vite/Electron probes.** Wrap custom Node/Vite/Electron diagnostic scripts in OS `timeout -k 30 <sec>`, call `httpServer?.closeAllConnections?.()` before `server.close()`, and call `process.exit()` explicitly; do not combine `node --input-type=module -e` with Vite configs that spawn `worker_threads`.
 - For development, pass related workspace files together to `pnpm test -- <files>`. It groups TypeScript and JSX Vitest files by package and runs JavaScript Node tests separately under one ticket. Use `pnpm test --package <name> -- <files>` for explicit Vitest selections or filters. For custom checks use `--dev-wait` and set `--execution-timeout-ms` on the queue itself. Mark any wrapped install or build with `--build`. This allows 120 minutes in line. Explicit wait limits still win. Keep release and generic waits at 30 minutes by default. See [development checks and queue estimates](docs/build-queue.md).
 - For dependent development checks, use `pnpm verify:change --fail-fast --typecheck -- <files>` when typechecking is required. Inspect blocked steps and rerun after fixing a failure. See [measuring model round trips](docs/build-queue.md#measuring-model-round-trips) for a local before/after comparison.
 - **Supersede & preemption policy**: Same-worktree/same-task dev rebuilds (`--supersede auto`) abort older stale runs and collapse queued duplicates; different worktrees queue FIFO; `--priority release` preempts running normal dev work while point-of-no-return publish/upload phases use `--no-preempt` so external mutations are never aborted mid-flight.

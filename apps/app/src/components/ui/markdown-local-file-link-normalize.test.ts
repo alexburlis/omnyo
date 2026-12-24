@@ -22,6 +22,14 @@ describe("normalizeLocalFileMarkdownLinks", () => {
     );
   });
 
+  it("preserves explicit folders when wrapping absolute paths with spaces", () => {
+    expect(
+      normalizeLocalFileMarkdownLinks(
+        "[Shots](/workspace/Store Shots/) [Art](C:\\work\\Store Art\\)",
+      ),
+    ).toBe("[Shots](</workspace/Store Shots/>) [Art](<C:/work/Store Art/>)");
+  });
+
   it("leaves already valid and non-local markdown links alone", () => {
     expect(
       normalizeLocalFileMarkdownLinks("[file](/workspace/src/app.ts)"),

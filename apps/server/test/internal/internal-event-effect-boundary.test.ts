@@ -5,6 +5,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { eq } from "drizzle-orm";
 import {
   createConnection,
+  events,
   hostDaemonSessions,
   listEvents,
   readDaemonEventReceiptIndex,
@@ -24,6 +25,7 @@ import {
   EVENTS_THROUGH_WAIT_MS,
   waitForEventsThrough,
 } from "../../src/services/hosts/event-receipt-watermarks.js";
+import { collectAfterCommit } from "../../src/services/lib/after-commit.js";
 import { setServerMoveSnapshotFence } from "../../src/services/server-move/freeze-state.js";
 import { internalAuthHeaders } from "../helpers/commands.js";
 import { readJson } from "../helpers/json.js";
@@ -782,5 +784,124 @@ describe("daemon event effect boundary", () => {
         storedWhileRefused: 0,
         threadStatus: "idle",
       });
+    }));
+
+  it("settles a deferred turn completion even if settleInFlightTurnRequest fires before afterCommit", () =>
+    withBoundaryFixture(async (fixture) => {
+      await storeStartedTurn(fixture);
+
+      const {
+        applyTurnCompletedEvent,
+        settleInFlightTurnRequest,
+        trackInFlightTurnRequest,
+      } = await import("../../src/internal/turn-completed-events.js");
+
+      trackInFlightTurnRequest(fixture.threadId);
+      const afterIdle = vi.fn(async () => {});
+
+      const collected = fixture.harness.db.transaction((tx) =>
+        collectAfterCommit(() => {
+          tx.insert(events)
+            .values({
+              id: "evt-turn-completed-race",
+              threadId: fixture.threadId,
+              scopeKind: "turn",
+              turnId: TURN_ID,
+              providerThreadId: "provider-thread-1",
+              sequence: 100,
+              type: "turn/completed",
+              data: JSON.stringify({ status: "completed" }),
+              createdAt: Date.now(),
+            })
+            .run();
+
+          const result = applyTurnCompletedEvent(fixture.harness.deps, {
+            afterIdle,
+            payload: {
+              type: "turn/completed",
+              threadId: fixture.threadId,
+              providerThreadId: "provider-thread-1",
+              scope: turnScope(TURN_ID),
+              status: "completed",
+            },
+          });
+
+          expect(result).toEqual({ kind: "deferred" });
+          void settleInFlightTurnRequest(
+            fixture.harness.deps,
+            fixture.threadId,
+          );
+
+          return result;
+        }),
+      );
+
+      expect(collected.result).toEqual({ kind: "deferred" });
+
+      for (const action of collected.actions) {
+        action();
+      }
+
+      expect(threadStatus(fixture)).toBe("idle");
+      await vi.waitFor(() => expect(afterIdle).toHaveBeenCalledOnce());
+    }));
+
+  it("stays deferred if a new turn request generation starts before afterCommit runs", () =>
+    withBoundaryFixture(async (fixture) => {
+      await storeStartedTurn(fixture);
+
+      const {
+        applyTurnCompletedEvent,
+        settleInFlightTurnRequest,
+        trackInFlightTurnRequest,
+      } = await import("../../src/internal/turn-completed-events.js");
+
+      trackInFlightTurnRequest(fixture.threadId);
+      const afterIdle = vi.fn(async () => {});
+
+      const collected = fixture.harness.db.transaction((tx) =>
+        collectAfterCommit(() => {
+          tx.insert(events)
+            .values({
+              id: "evt-turn-completed-gen2",
+              threadId: fixture.threadId,
+              scopeKind: "turn",
+              turnId: TURN_ID,
+              providerThreadId: "provider-thread-1",
+              sequence: 100,
+              type: "turn/completed",
+              data: JSON.stringify({ status: "completed" }),
+              createdAt: Date.now(),
+            })
+            .run();
+
+          const result = applyTurnCompletedEvent(fixture.harness.deps, {
+            afterIdle,
+            payload: {
+              type: "turn/completed",
+              threadId: fixture.threadId,
+              providerThreadId: "provider-thread-1",
+              scope: turnScope(TURN_ID),
+              status: "completed",
+            },
+          });
+
+          expect(result).toEqual({ kind: "deferred" });
+
+          return result;
+        }),
+      );
+
+      await settleInFlightTurnRequest(fixture.harness.deps, fixture.threadId);
+      trackInFlightTurnRequest(fixture.threadId);
+
+      for (const action of collected.actions) {
+        action();
+      }
+
+      expect(threadStatus(fixture)).toBe("active");
+      expect(afterIdle).not.toHaveBeenCalled();
+
+      await settleInFlightTurnRequest(fixture.harness.deps, fixture.threadId);
     }));
 });

@@ -502,4 +502,79 @@ describe("desktop notification owner", () => {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
   });
+
+  it("notifies system config sync on realtime connect and config-changed events until stopped", async () => {
+    const server = createServer((request, response) => {
+      request.resume();
+      response.setHeader("content-type", "application/json");
+
+      if (request.url?.endsWith("notifications.pending")) {
+        response.end(JSON.stringify({ ok: true, result: { messages: [] } }));
+      } else if (request.url?.endsWith("presence.report")) {
+        response.end(JSON.stringify({ ok: true, result: { ok: true } }));
+      } else {
+        response.writeHead(404).end();
+      }
+    });
+
+    const websocket = new WebSocketServer({ server });
+    const subscriptions: unknown[] = [];
+    websocket.on("connection", (client) =>
+      client.on("message", (data) => {
+        subscriptions.push(JSON.parse(data.toString()));
+      }),
+    );
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const address = server.address();
+
+    if (!address || typeof address === "string")
+      throw new Error("Missing port");
+
+    const onSystemConfigChanged = vi.fn();
+
+    const owner = startDesktopNotifications({
+      ...options(),
+      serverUrl: `http://127.0.0.1:${address.port}`,
+      clientId: "desktop-test-owner",
+      fetchImpl: fetch,
+      getCookie: async () => "",
+      readPresence: () => ({ idleSeconds: 0, locked: false }),
+      onSystemConfigChanged,
+    });
+
+    try {
+      await vi.waitFor(() => {
+        expect(onSystemConfigChanged).toHaveBeenCalledTimes(1);
+        expect(subscriptions).toContainEqual({
+          type: "subscribe",
+          target: { kind: "system" },
+        });
+      });
+
+      const systemConfigChanged = JSON.stringify({
+        type: "changed",
+        entity: "system",
+        changes: ["config-changed"],
+      });
+
+      for (const client of websocket.clients) client.send(systemConfigChanged);
+
+      await vi.waitFor(() =>
+        expect(onSystemConfigChanged).toHaveBeenCalledTimes(2),
+      );
+
+      owner.stop();
+
+      for (const client of websocket.clients) client.send(systemConfigChanged);
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      expect(onSystemConfigChanged).toHaveBeenCalledTimes(2);
+    } finally {
+      owner.stop();
+
+      for (const client of websocket.clients) client.terminate();
+      await new Promise<void>((resolve) => websocket.close(() => resolve()));
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
 });

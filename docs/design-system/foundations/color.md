@@ -40,6 +40,7 @@ The chat title uses `--material-header-tint` over the chat background. Apply `--
 | Mobile sidebar veil | `--material-sidebar-backdrop` |
 | Dialog and sheet backdrops | `--material-overlay`, `--material-scrim` |
 | Labels on filled status marks | `--material-on-success`, `--material-on-attention` |
+| Composer surface, reflection and controls | `--material-composer-glass`, `--material-composer-face`, `--material-composer-reflection`, `--material-composer-shadow`, `--material-composer-button` |
 | Composer status edge | `--material-status-fade` |
 | Slider and switch | `--material-knob`, `--material-knob-shadow` |
 | Surface highlights | `--material-reflection`, `--material-glint`, `--material-glint-soft`, `--material-glint-medium`, `--material-glint-strong` |
