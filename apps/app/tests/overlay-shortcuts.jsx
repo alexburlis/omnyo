@@ -150,6 +150,9 @@ export async function* shortcuts() {
     assertGeometry(expanded, "scrolled sheet", { panels: 1, actions: 2 });
     const hide = expanded.querySelector('[aria-label="Hide shortcut list"]');
     assertReachable(hide);
+    assertReachable(
+      expanded.querySelector('[aria-label="Close keyboard shortcuts"]'),
+    );
     yield { label: "shortcut sheet and badges", browser: false, find: false };
 
     hide.click();
@@ -157,6 +160,9 @@ export async function* shortcuts() {
     const pill = collapsed();
     assertGeometry(pill, "collapsed control", { panels: 1, actions: 1 });
     assertReachable(pill);
+    assertReachable(
+      overlay().querySelector('[aria-label="Close keyboard shortcuts"]'),
+    );
 
     if (sheet() || !badge.isConnected)
       throw new Error("Collapsing the shortcut sheet must retain its badges");

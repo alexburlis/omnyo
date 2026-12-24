@@ -153,6 +153,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  localStorage.removeItem("omnyo.shortcutOverlay.sheetCollapsed");
   vi.useRealTimers();
   vi.restoreAllMocks();
   testState.mutate.mockReset();
@@ -203,6 +204,81 @@ describe("AppCommandShortcutOverlay", () => {
     ).toBeNull();
     fireEvent.click(button);
     releaseCommand();
+  });
+
+  it("dismisses a toggled sheet on outside press without blocking the target", () => {
+    render(<Harness />);
+    fireEvent.keyDown(window, { key: "?", shiftKey: true });
+    expect(screen.getByTestId("app-shortcut-sheet")).toBeDefined();
+
+    const button = screen.getByRole("button", { name: "New chat" });
+    fireEvent.pointerDown(button, { button: 0 });
+    fireEvent.click(button);
+
+    expect(onNewThread).toHaveBeenCalledTimes(1);
+    expect(document.querySelector("[data-app-shortcut-overlay]")).toBeNull();
+  });
+
+  it("handles Escape before a focused control can consume it", () => {
+    render(<Harness />);
+    const button = screen.getByRole("button", { name: "New chat" });
+    const onKey = vi.fn((event: Event) => event.stopPropagation());
+    button.addEventListener("keydown", onKey);
+    fireEvent.keyDown(window, { key: "/", metaKey: true });
+
+    expect(screen.getByTestId("app-shortcut-sheet")).toBeDefined();
+    fireEvent.keyDown(button, { key: "Escape" });
+    expect(screen.queryByTestId("app-shortcut-sheet")).toBeNull();
+    expect(onKey).not.toHaveBeenCalled();
+  });
+
+  it("closes held hints even without a keyup and allows another hold", () => {
+    render(<Harness />);
+    const opener = screen.getByRole("button", { name: "New chat" });
+    opener.focus();
+    holdCommand();
+
+    const close = screen.getByRole("button", {
+      name: "Close keyboard shortcuts",
+    });
+
+    close.focus();
+    fireEvent.click(close);
+    expect(document.querySelector("[data-app-shortcut-overlay]")).toBeNull();
+    expect(document.activeElement).toBe(opener);
+
+    holdCommand();
+    expect(screen.getByTestId("app-shortcut-sheet")).toBeDefined();
+    releaseCommand();
+  });
+
+  it("closes the collapsed control without changing the saved layout", () => {
+    render(<Harness />);
+    fireEvent.keyDown(window, { key: "?" });
+    fireEvent.click(screen.getByRole("button", { name: "Hide shortcut list" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Close keyboard shortcuts" }),
+    );
+    expect(document.querySelector("[data-app-shortcut-overlay]")).toBeNull();
+
+    fireEvent.keyDown(window, { key: "?" });
+    fireEvent.click(
+      screen.getByRole("button", { name: /Show all .* shortcuts/ }),
+    );
+    expect(screen.getByTestId("app-shortcut-sheet")).toBeDefined();
+  });
+
+  it("dismisses the shortcut editor before the toggled list", () => {
+    render(<Harness />);
+    fireEvent.keyDown(window, { key: "?" });
+    fireEvent.click(screen.getByRole("button", { name: /Toggle sidebar/ }));
+
+    expect(screen.getByTestId("app-shortcut-editor")).toBeDefined();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByTestId("app-shortcut-editor")).toBeNull();
+    expect(screen.getByTestId("app-shortcut-sheet")).toBeDefined();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByTestId("app-shortcut-sheet")).toBeNull();
   });
 
   it("does not show hints after a Cmd tap or Cmd+R", () => {
