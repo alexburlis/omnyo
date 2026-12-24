@@ -138,6 +138,74 @@ export function useLinks() {
   };
 }
 
+export function usePullReader() {
+  const rpc = useRpc<typeof githubRpcContract>();
+
+  return useCallback(
+    async (repo: string, number: number) => {
+      const previous = pullModels.getSnapshot(repo + "#" + number).value;
+
+      const cached =
+        previous?.headRefOid &&
+        previous.baseRefOid &&
+        previous.files.length === previous.changedFiles
+          ? { head: previous.headRefOid, base: previous.baseRefOid }
+          : undefined;
+
+      const result = await rpc.call(
+        "getPull",
+        cached ? { repo, number, cached } : { repo, number },
+      );
+
+      if (!result.filesUnchanged) return result.pull;
+
+      if (
+        !previous ||
+        result.pull.headRefOid !== previous.headRefOid ||
+        result.pull.baseRefOid !== previous.baseRefOid
+      )
+        throw new Error("The cached diff is out of date. Reload the pull request.");
+
+      return { ...result.pull, files: previous.files };
+    },
+    [rpc],
+  );
+}
+
+let warming = false;
+
+export function useWarmPull() {
+  const load = usePullReader();
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const cancel = useCallback(() => {
+    if (timer.current !== null) clearTimeout(timer.current);
+    timer.current = null;
+  }, []);
+
+  useEffect(() => cancel, [cancel]);
+
+  const warm = useCallback(
+    (item: Item) => {
+      cancel();
+
+      if (item.kind !== "pr") return;
+      timer.current = setTimeout(() => {
+        if (warming || document.hidden) return;
+        warming = true;
+        void pullModels
+          .refresh(item.repo + "#" + item.number, () => load(item.repo, item.number))
+          .finally(() => {
+            warming = false;
+          });
+      }, 180);
+    },
+    [cancel, load],
+  );
+
+  return { warm, cancel };
+}
+
 export function useSpawn() {
   const rpc = useRpc<typeof githubRpcContract>();
   const navigate = experimental_useAppNavigate();
@@ -154,12 +222,19 @@ export function useSpawn() {
   }, []);
 
   const spawn = useCallback(
-    (kind: "issue" | "pr", repo: string, number: number) => {
+    (
+      kind: "issue" | "pr",
+      repo: string,
+      number: number,
+      focus?: import("./pull-review.js").ReviewFocus,
+    ) => {
       if (busyRef.current) return;
       busyRef.current = true;
       setSpawningKey(`${kind}:${repo}#${number}`);
-      rpc
-        .call(kind === "issue" ? "startWork" : "startReview", { repo, number })
+      (kind === "issue"
+        ? rpc.call("startWork", { repo, number })
+        : rpc.call("startReview", focus ? { repo, number, focus } : { repo, number })
+      )
         .then((result) => {
           if (mountedRef.current) navigate.toThread(result.threadId);
         })
