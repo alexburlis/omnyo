@@ -2,10 +2,14 @@
 import { fireEvent, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { loadPluginApp, renderSlot } from "@omnyo/plugin-sdk/testing/app";
+import { resetAudioPlaybackForTests } from "./client-audio";
 import { DEFAULT_CONFIG, SOUND_IDS } from "./domain";
 
 describe("Chime settings UI", () => {
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => {
+    resetAudioPlaybackForTests();
+    vi.unstubAllGlobals();
+  });
   it("renders playback, events, and project muting", async () => {
     const app = await loadPluginApp(() => import("./app"));
     const slot = renderSlot(
@@ -74,6 +78,90 @@ describe("Chime settings UI", () => {
       await waitFor(() =>
         expect(played).toEqual(["/api/v1/plugins/chime-local/http/sound-omnyo-resolve"]),
       );
+      expect(await slot.findByText("Client audio enabled")).toBeTruthy();
+    } finally {
+      slot.lifecycle.unmount();
+    }
+  });
+
+  it("previews through Web Audio without creating an HTMLAudioElement when AudioContext is available", async () => {
+    const audioCtor = vi.fn(() => {
+      throw new Error("HTMLAudioElement should not be used");
+    });
+    const started: number[] = [];
+    const gains: number[] = [];
+    const fetched: string[] = [];
+    class MockAudioContext {
+      state: AudioContextState = "suspended";
+      destination = {};
+      resume = vi.fn(async () => {
+        this.state = "running";
+      });
+      suspend = vi.fn(async () => {
+        this.state = "suspended";
+      });
+      close = vi.fn(async () => {
+        this.state = "closed";
+      });
+      addEventListener() {}
+      decodeAudioData = vi.fn(async (raw: ArrayBuffer) => ({ raw }) as unknown as AudioBuffer);
+      createGain = vi.fn(() => {
+        const gainNode = {
+          gain: {
+            set value(next: number) {
+              gains.push(next);
+            },
+            get value() {
+              return gains.at(-1) ?? 0;
+            },
+          },
+          connect: vi.fn(),
+          disconnect: vi.fn(),
+        };
+        return gainNode as unknown as GainNode;
+      });
+      createBufferSource = vi.fn(() => {
+        const source = {
+          buffer: null as AudioBuffer | null,
+          onended: null as (() => void) | null,
+          connect: vi.fn(),
+          disconnect: vi.fn(),
+          start: vi.fn((when = 0) => {
+            started.push(when);
+            source.onended?.();
+          }),
+        };
+        return source as unknown as AudioBufferSourceNode;
+      });
+    }
+    vi.stubGlobal("AudioContext", MockAudioContext);
+    vi.stubGlobal("Audio", audioCtor);
+    vi.stubGlobal("fetch", async (url: string) => {
+      fetched.push(url);
+      return new Response(new Uint8Array([82, 73, 70, 70]), { status: 200 });
+    });
+
+    const app = await loadPluginApp(() => import("./app"));
+    const slot = renderSlot(
+      app.settingsSections[0]!,
+      {},
+      {
+        pluginId: "chime-local",
+        rpc: {
+          getConfig: () => ({
+            config: DEFAULT_CONFIG,
+            projects: [],
+            serverPlaybackAvailable: false,
+          }),
+        },
+      },
+    );
+    try {
+      fireEvent.click(await slot.findByRole("button", { name: "Preview completion" }));
+      await waitFor(() => expect(started).toEqual([0]));
+      expect(fetched).toEqual(["/api/v1/plugins/chime-local/http/sound-omnyo-resolve"]);
+      expect(gains).toEqual([DEFAULT_CONFIG.volume]);
+      expect(audioCtor).not.toHaveBeenCalled();
       expect(await slot.findByText("Client audio enabled")).toBeTruthy();
     } finally {
       slot.lifecycle.unmount();
