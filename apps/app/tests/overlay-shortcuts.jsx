@@ -36,7 +36,8 @@ function press(target, key, code = key) {
       code,
       bubbles: true,
       cancelable: true,
-      shiftKey: key === "?",
+      metaKey: key === "/" && isMacKeyboardPlatform(navigator.platform),
+      ctrlKey: key === "/" && !isMacKeyboardPlatform(navigator.platform),
     }),
   );
   target.dispatchEvent(
@@ -128,7 +129,7 @@ export async function* shortcuts() {
     assertReachable(opener);
     opener.focus();
 
-    press(opener, "?", "Slash");
+    press(opener, "/", "Slash");
     await settle();
     const expanded = sheet();
     assertClipDetected(expanded);
@@ -150,6 +151,9 @@ export async function* shortcuts() {
     assertGeometry(expanded, "scrolled sheet", { panels: 1, actions: 2 });
     const hide = expanded.querySelector('[aria-label="Hide shortcut list"]');
     assertReachable(hide);
+    assertReachable(
+      expanded.querySelector('[aria-label="Close keyboard shortcuts"]'),
+    );
     yield { label: "shortcut sheet and badges", browser: false, find: false };
 
     hide.click();
@@ -157,6 +161,9 @@ export async function* shortcuts() {
     const pill = collapsed();
     assertGeometry(pill, "collapsed control", { panels: 1, actions: 1 });
     assertReachable(pill);
+    assertReachable(
+      overlay().querySelector('[aria-label="Close keyboard shortcuts"]'),
+    );
 
     if (sheet() || !badge.isConnected)
       throw new Error("Collapsing the shortcut sheet must retain its badges");

@@ -7,6 +7,7 @@ import {
   render,
   screen,
 } from "@testing-library/react";
+import { Provider } from "jotai";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   defaultAppSettings,
@@ -105,13 +106,15 @@ function SearchHandler() {
 
 function Harness() {
   return (
-    <AppCommandProvider>
-      <SearchHandler />
-      <button {...appCommandTarget("thread.new")} onClick={onNewThread}>
-        New chat
-      </button>
-      <AppCommandShortcutOverlay />
-    </AppCommandProvider>
+    <Provider>
+      <AppCommandProvider>
+        <SearchHandler />
+        <button {...appCommandTarget("thread.new")} onClick={onNewThread}>
+          New chat
+        </button>
+        <AppCommandShortcutOverlay />
+      </AppCommandProvider>
+    </Provider>
   );
 }
 
@@ -121,6 +124,11 @@ function advanceTime(ms: number) {
   act(() => {
     vi.advanceTimersByTime(ms);
   });
+}
+
+function toggleGuide() {
+  fireEvent.keyDown(window, { key: "/", metaKey: true });
+  fireEvent.keyUp(window, { key: "/" });
 }
 
 function holdCommand() {
@@ -153,6 +161,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  localStorage.removeItem("omnyo.shortcutOverlay.sheetCollapsed");
   vi.useRealTimers();
   vi.restoreAllMocks();
   testState.mutate.mockReset();
@@ -164,33 +173,89 @@ afterEach(() => {
 });
 
 describe("AppCommandShortcutOverlay", () => {
-  it("shows every bound shortcut and badges marked controls while ⌘ is held", () => {
+  it("shows only badges during a long Command hold", () => {
     render(<Harness />);
-    expect(screen.queryByTestId("app-shortcut-sheet")).toBeNull();
-
     fireEvent.keyDown(window, commandKey);
     advanceTime(4000);
-    expect(screen.queryByTestId("app-shortcut-sheet")).toBeNull();
     expect(screen.queryByTestId("app-shortcut-badges")).toBeNull();
-    advanceTime(1);
+    advanceTime(10000);
 
-    const sheet = screen.getByTestId("app-shortcut-sheet");
-    expect(sheet.hasAttribute("data-omnyo-portaled-overlay")).toBe(true);
-    expect(sheet.textContent).toContain("New chat");
-    expect(sheet.textContent).toContain("Search threads");
-    expect(sheet.textContent).toContain("Toggle sidebar");
+    expect(screen.queryByTestId("app-shortcut-sheet")).toBeNull();
+    expect(screen.queryByText(/Show all .* shortcuts/)).toBeNull();
     expect(
       document.querySelector('[data-app-shortcut-badge="thread.new"]')
         ?.textContent,
     ).toBe("⇧⌘O");
 
     releaseCommand();
+    expect(screen.queryByTestId("app-shortcut-badges")).toBeNull();
+  });
+
+  it("ignores punctuation, other modifiers, repeats and composition", () => {
+    render(<Harness />);
+
+    for (const event of [
+      { key: "?" },
+      { key: "?", shiftKey: true },
+      { key: "/" },
+      { key: "/", ctrlKey: true },
+      { key: "/", metaKey: true, ctrlKey: true },
+      { key: "/", metaKey: true, altKey: true },
+      { key: "/", metaKey: true, shiftKey: true },
+      { key: "/", metaKey: true, repeat: true },
+      { key: "/", metaKey: true, isComposing: true },
+    ]) {
+      expect(fireEvent.keyDown(window, event)).toBe(true);
+      expect(document.querySelector("[data-app-shortcut-overlay]")).toBeNull();
+    }
+  });
+
+  it("leaves shortcuts in text editors and dialogs alone", () => {
+    const { container } = render(
+      <>
+        <Harness />
+        <textarea />
+        <div contentEditable="plaintext-only" />
+        <div role="textbox" />
+      </>,
+    );
+
+    for (const target of container.querySelectorAll(
+      'textarea, [contenteditable], [role="textbox"]',
+    )) {
+      expect(fireEvent.keyDown(target, { key: "/", metaKey: true })).toBe(true);
+    }
+
+    render(<div role="dialog" aria-modal="true" />);
+    toggleGuide();
+    expect(screen.queryByTestId("app-shortcut-sheet")).toBeNull();
+  });
+
+  it.each(["Win32", "Linux"])("uses Control slash on %s", (platform) => {
+    vi.spyOn(navigator, "platform", "get").mockReturnValue(platform);
+    render(<Harness />);
+    toggleGuide();
+    expect(screen.queryByTestId("app-shortcut-sheet")).toBeNull();
+    fireEvent.keyDown(window, { key: "/", ctrlKey: true });
+    expect(screen.getByTestId("app-shortcut-sheet")).toBeDefined();
+  });
+
+  it("toggles the full guide with Command slash", () => {
+    render(<Harness />);
+    toggleGuide();
+
+    const sheet = screen.getByTestId("app-shortcut-sheet");
+    expect(sheet.hasAttribute("data-omnyo-portaled-overlay")).toBe(true);
+    expect(sheet.textContent).toContain("New chat");
+    expect(sheet.textContent).toContain("Search threads");
+    expect(sheet.textContent).toContain("Toggle sidebar");
+    toggleGuide();
     expect(screen.queryByTestId("app-shortcut-sheet")).toBeNull();
   });
 
   it("marks the collapsed shortcut control without occluding its full-width wrapper", () => {
     render(<Harness />);
-    holdCommand();
+    toggleGuide();
     fireEvent.click(screen.getByRole("button", { name: "Hide shortcut list" }));
 
     const button = screen.getByRole("button", {
@@ -202,7 +267,83 @@ describe("AppCommandShortcutOverlay", () => {
       button.parentElement?.closest("[data-omnyo-portaled-overlay]"),
     ).toBeNull();
     fireEvent.click(button);
+    toggleGuide();
+  });
+
+  it("dismisses a toggled sheet on outside press without blocking the target", () => {
+    render(<Harness />);
+    toggleGuide();
+    expect(screen.getByTestId("app-shortcut-sheet")).toBeDefined();
+
+    const button = screen.getByRole("button", { name: "New chat" });
+    fireEvent.pointerDown(button, { button: 0 });
+    fireEvent.click(button);
+
+    expect(onNewThread).toHaveBeenCalledTimes(1);
+    expect(document.querySelector("[data-app-shortcut-overlay]")).toBeNull();
+  });
+
+  it("handles Escape before a focused control can consume it", () => {
+    render(<Harness />);
+    const button = screen.getByRole("button", { name: "New chat" });
+    const onKey = vi.fn((event: Event) => event.stopPropagation());
+    button.addEventListener("keydown", onKey);
+    fireEvent.keyDown(window, { key: "/", metaKey: true });
+
+    expect(screen.getByTestId("app-shortcut-sheet")).toBeDefined();
+    fireEvent.keyDown(button, { key: "Escape" });
+    expect(screen.queryByTestId("app-shortcut-sheet")).toBeNull();
+    expect(onKey).not.toHaveBeenCalled();
+  });
+
+  it("closes held hints even without a keyup and allows another hold", () => {
+    render(<Harness />);
+    const opener = screen.getByRole("button", { name: "New chat" });
+    opener.focus();
+    toggleGuide();
+    holdCommand();
+
+    const close = screen.getByRole("button", {
+      name: "Close keyboard shortcuts",
+    });
+
+    close.focus();
+    fireEvent.click(close);
+    expect(document.querySelector("[data-app-shortcut-overlay]")).toBeNull();
+    expect(document.activeElement).toBe(opener);
+
+    holdCommand();
+    expect(screen.getByTestId("app-shortcut-badges")).toBeDefined();
     releaseCommand();
+  });
+
+  it("closes the collapsed control without changing the saved layout", () => {
+    render(<Harness />);
+    toggleGuide();
+    fireEvent.click(screen.getByRole("button", { name: "Hide shortcut list" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Close keyboard shortcuts" }),
+    );
+    expect(document.querySelector("[data-app-shortcut-overlay]")).toBeNull();
+
+    toggleGuide();
+    fireEvent.click(
+      screen.getByRole("button", { name: /Show all .* shortcuts/ }),
+    );
+    expect(screen.getByTestId("app-shortcut-badges")).toBeDefined();
+  });
+
+  it("dismisses the shortcut editor before the toggled list", () => {
+    render(<Harness />);
+    toggleGuide();
+    fireEvent.click(screen.getByRole("button", { name: /Toggle sidebar/ }));
+
+    expect(screen.getByTestId("app-shortcut-editor")).toBeDefined();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByTestId("app-shortcut-editor")).toBeNull();
+    expect(screen.getByTestId("app-shortcut-badges")).toBeDefined();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByTestId("app-shortcut-badges")).toBeNull();
   });
 
   it("does not show hints after a Cmd tap or Cmd+R", () => {
@@ -211,7 +352,7 @@ describe("AppCommandShortcutOverlay", () => {
     fireEvent.keyDown(window, commandKey);
     releaseCommand();
     advanceTime(4001);
-    expect(screen.queryByTestId("app-shortcut-sheet")).toBeNull();
+    expect(screen.queryByTestId("app-shortcut-badges")).toBeNull();
 
     const reloadKey = { key: "r", code: "KeyR", metaKey: true };
     fireEvent.keyDown(window, commandKey);
@@ -219,11 +360,11 @@ describe("AppCommandShortcutOverlay", () => {
     fireEvent.keyUp(window, reloadKey);
     fireEvent.keyDown(window, { ...commandKey, repeat: true });
     advanceTime(4001);
-    expect(screen.queryByTestId("app-shortcut-sheet")).toBeNull();
+    expect(screen.queryByTestId("app-shortcut-badges")).toBeNull();
     releaseCommand();
 
     holdCommand();
-    expect(screen.getByTestId("app-shortcut-sheet")).toBeDefined();
+    expect(screen.getByTestId("app-shortcut-badges")).toBeDefined();
   });
 
   it("rejects Cmd pressed while a letter is already held", () => {
@@ -234,11 +375,11 @@ describe("AppCommandShortcutOverlay", () => {
     fireEvent.keyDown(window, commandKey);
     fireEvent.keyUp(window, { ...letterKey, metaKey: true });
     advanceTime(4001);
-    expect(screen.queryByTestId("app-shortcut-sheet")).toBeNull();
+    expect(screen.queryByTestId("app-shortcut-badges")).toBeNull();
     releaseCommand();
 
     holdCommand();
-    expect(screen.getByTestId("app-shortcut-sheet")).toBeDefined();
+    expect(screen.getByTestId("app-shortcut-badges")).toBeDefined();
   });
 
   it("cancels a Cmd hold when Electron handles reload before the page sees R", () => {
@@ -253,11 +394,11 @@ describe("AppCommandShortcutOverlay", () => {
 
     for (const [interrupt] of subscription.mock.calls) act(interrupt);
     advanceTime(4001);
-    expect(screen.queryByTestId("app-shortcut-sheet")).toBeNull();
+    expect(screen.queryByTestId("app-shortcut-badges")).toBeNull();
     releaseCommand();
 
     holdCommand();
-    expect(screen.getByTestId("app-shortcut-sheet")).toBeDefined();
+    expect(screen.getByTestId("app-shortcut-badges")).toBeDefined();
     unmount();
     expect(unsubscribe).toHaveBeenCalledOnce();
   });
@@ -271,11 +412,11 @@ describe("AppCommandShortcutOverlay", () => {
     fireEvent.keyDown(window, rightCommandKey);
     fireEvent.keyUp(window, rightCommandKey);
     advanceTime(4001);
-    expect(screen.queryByTestId("app-shortcut-sheet")).toBeNull();
+    expect(screen.queryByTestId("app-shortcut-badges")).toBeNull();
     releaseCommand();
 
     holdCommand();
-    expect(screen.getByTestId("app-shortcut-sheet")).toBeDefined();
+    expect(screen.getByTestId("app-shortcut-badges")).toBeDefined();
   });
 
   it("⌘-clicking a marked control rebinds it in place instead of running it", () => {
@@ -352,7 +493,7 @@ describe("AppCommandShortcutOverlay", () => {
 
   it("edits a command from its sheet row and cancels with Escape", () => {
     render(<Harness />);
-    holdCommand();
+    toggleGuide();
 
     const row = document.querySelector<HTMLElement>(
       '[data-app-shortcut-row="sidebar.toggle"]',
