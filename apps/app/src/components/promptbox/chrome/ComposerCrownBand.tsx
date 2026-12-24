@@ -34,6 +34,9 @@ export function ComposerAboveDock({
         data-promptbox-shell=""
         data-has-prompt={showsPrompt}
         data-has-dock-surface={hasDockSurface}
+        data-composer-host-work-errors={
+          showsPrompt && hasDockSurface ? "" : undefined
+        }
         className="relative flex flex-col [--composer-gap:0.5rem]"
       >
         <ComposerUpperChrome>{upperChrome}</ComposerUpperChrome>

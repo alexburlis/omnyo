@@ -300,9 +300,8 @@ describe("mobile composer dock rounding and queue attachment", () => {
     expect(composerPanelsCss).not.toContain(
       "border-bottom-left-radius: 0; border-bottom-right-radius: 0;",
     );
-    expect(composerPanelsCss).toContain(
-      "& [data-queue-attached] { border-top-left-radius: var(--mobile-composer-radius); border-top-right-radius: var(--mobile-composer-radius); }",
-    );
+    expect(composerPanelsCss).not.toContain("& [data-queue-attached]");
+    expect(composerPanelsCss).toContain("[data-composer-panels-compact]");
   });
 
   it("keeps chromeless compact chats with a top blur fade, safe-area composer padding, and no bottom-bar leak", () => {
@@ -349,21 +348,19 @@ describe("mobile composer dock rounding and queue attachment", () => {
     expect(glassCss).toContain(".omnyo-glass-sheet");
   });
 
-  it("squares the dock top edge for both prompts and mobile action rows when a queue attaches", () => {
+  it("renders flush queue sections and unified strip dividers inside the dock band", () => {
     expect(flatAppCss).toContain(
-      '[data-queue-attached]:not([data-has-dock-surface="false"] *)',
+      "[data-composer-queue-section] + [data-composer-queue-section]",
     );
-    expect(flatAppCss).toContain(
-      '[data-promptbox-shell][data-has-dock-surface="true"]',
-    );
-    expect(flatAppCss).toContain(
+    expect(flatAppCss).toContain("[data-composer-strip],");
+    expect(flatAppCss).not.toContain(
       "> :is([data-composer-prompt-visible], [data-composer-mobile-action]) { --composer-leading-radius: 0px; }",
     );
     expect(flatAppCss).toContain(
       '[data-composer-card][data-composer-card-tone="error"]',
     );
     expect(flatAppCss).toContain(
-      ':is([data-composer-banner-stack], [data-composer-status-tray]) [data-notice-variant="framed"]',
+      "[data-composer-upper-chrome-content] > :is( [data-composer-machine-status]:not(:empty), [data-thread-companion-inline]:not(:empty), [data-composer-status-line]:not(.contents), [data-composer-status-tray][data-shown], [data-composer-card] )",
     );
     expect(flatAppCss).toContain(
       ":is([data-composer-prompt-visible], [data-composer-mobile-action]) > [data-composer-banner-band]",

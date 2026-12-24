@@ -54,7 +54,6 @@ import { QueuedMessagesCountPill } from "@/components/promptbox/banner/QueuedMes
 import {
   getQueuedMessagesCollapsedHeight,
   getQueuedMessagesDrawerHeight,
-  getQueuedMessagesSummaryHeight,
   QUEUED_MESSAGES_COLLAPSED_HEIGHT,
   queuedMessagesEndOnGroupBoundary,
 } from "@/components/promptbox/banner/queued-messages-layout";
@@ -106,7 +105,7 @@ import {
   resolveMotionEase,
   usePrefersReducedMotion,
 } from "@omnyo/shared-ui/motion";
-import { PromptStackCard } from "@/components/promptbox/banner/PromptStackCard";
+import { CONTEXT_CARD_CLASS } from "@omnyo/shared-ui/chrome-style-tokens";
 import { VoiceQueueStatusRow } from "@/components/thread/timeline/VoiceMessageStatus";
 import {
   cancelVoiceTranscriptionJob,
@@ -180,6 +179,7 @@ interface QueuedMessageRowProps {
   startOnThreadId: string | null;
   tuckedAway: boolean;
   soleVisible: boolean;
+  trailingToggle?: ReactNode;
 }
 
 type QueueSurfacePresence = "appeared" | "entered" | "exiting";
@@ -927,6 +927,7 @@ const QueuedMessageRow = memo(function QueuedMessageRow({
   startOnThreadId,
   tuckedAway,
   soleVisible,
+  trailingToggle = null,
 }: QueuedMessageRowProps) {
   const actionsRef = useRef<HTMLDivElement>(null);
   const focusActionsOnExpandRef = useRef(false);
@@ -1183,7 +1184,8 @@ const QueuedMessageRow = memo(function QueuedMessageRow({
                   data-queued-message-actions=""
                   className={cn(
                     PROMPT_STACK_ROW_ACTION_TAKEOVER_CLASS,
-                    "pointer-events-none absolute right-2.5 top-1/2 z-20 -translate-y-1/2 items-center gap-0.5 rounded-md opacity-0 md:flex",
+                    "pointer-events-none absolute top-1/2 z-20 -translate-y-1/2 items-center gap-0.5 rounded-md opacity-0 md:flex",
+                    trailingToggle !== null ? "right-16" : "right-2.5",
                     mobileActionsExpanded
                       ? "flex pointer-events-auto opacity-100"
                       : "max-md:hidden",
@@ -1277,7 +1279,8 @@ const QueuedMessageRow = memo(function QueuedMessageRow({
                   variant="ghost"
                   className={cn(
                     PROMPT_STACK_ROW_ACTION_TAKEOVER_CLASS,
-                    "pointer-events-none absolute right-2.5 top-1/2 z-20 shrink-0 -translate-y-1/2 text-muted-foreground opacity-0 md:[@media(hover:hover)]:hidden",
+                    "pointer-events-none absolute top-1/2 z-20 shrink-0 -translate-y-1/2 text-muted-foreground opacity-0 md:[@media(hover:hover)]:hidden",
+                    trailingToggle !== null ? "right-16" : "right-2.5",
                     "group-hover/dispatch-row:pointer-events-auto group-hover/dispatch-row:opacity-100 group-focus-within/dispatch-row:pointer-events-auto group-focus-within/dispatch-row:opacity-100",
                     "[@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100",
                     compact ? "size-7" : "size-8",
@@ -1295,6 +1298,7 @@ const QueuedMessageRow = memo(function QueuedMessageRow({
                 </Button>
               </>
             )}
+            {trailingToggle}
           </div>
         </li>
       </ContextMenuTrigger>
@@ -1998,18 +2002,20 @@ function QueuedMessagesSurface({
   const isExpanded = mode !== "collapsed";
 
   const showToggle = inlineEditor === undefined && queuedMessages.length > 1;
-  const showSummary = !isExpanded && queuedMessages.length > 1;
+  const hiddenCount = Math.max(0, queuedMessages.length - 1);
 
-  const queueToggleHint = `${queuedMessages.length} queued messages. Click to collapse the queue.`;
+  const queueToggleHint = isExpanded
+    ? "Collapse queued messages"
+    : `Show ${hiddenCount} more queued ${hiddenCount === 1 ? "message" : "messages"}`;
 
   const boundaryClosesList =
     isExpanded && queuedMessagesEndOnGroupBoundary(orderedMessages);
 
   const hiddenFailure =
     !isExpanded &&
-    orderedMessages.some(
-      (queuedMessage) => queuedMessage.failureReason !== null,
-    );
+    orderedMessages
+      .slice(1)
+      .some((queuedMessage) => queuedMessage.failureReason !== null);
 
   useLayoutEffect(() => {
     if (isExpanded) return;
@@ -2136,6 +2142,53 @@ function QueuedMessagesSurface({
           soleVisible={
             orderedMessages.length === 1 || (!isExpanded && messageIndex === 0)
           }
+          trailingToggle={
+            messageIndex === 0 && showToggle ? (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <button
+                    type="button"
+                    data-queued-messages-toggle=""
+                    aria-label={queueToggleHint}
+                    aria-expanded={isExpanded}
+                    aria-controls={listId}
+                    onClick={isExpanded ? collapseDrawer : showDrawer}
+                    className={cn(
+                      "relative z-30 ml-1 inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-full border border-border-hairline bg-surface-recessed pl-1 pr-1.5 text-2xs font-medium text-muted-foreground hover:bg-state-hover hover:text-foreground",
+                      hiddenFailure &&
+                        "border-destructive/35 text-destructive-text",
+                      CONTROL_HOVER_TRANSITION,
+                      INSET_FOCUS_RING_CLASS,
+                    )}
+                  >
+                    <QueuedMessagesCountPill
+                      arrivals={arrivals}
+                      count={hiddenCount}
+                      prefix="+"
+                      tone={hiddenFailure ? "failed" : "neutral"}
+                    />
+                    {hiddenFailure ? (
+                      <Icon
+                        name="AlertTriangle"
+                        className="size-3 shrink-0 text-destructive-text"
+                        aria-label="A queued message needs attention"
+                      />
+                    ) : null}
+                    <Icon
+                      name="ChevronDown"
+                      className={cn(
+                        "size-3 shrink-0",
+                        DISCLOSURE_CHEVRON_TRANSITION,
+                        isExpanded && "rotate-180",
+                      )}
+                      aria-hidden="true"
+                    />
+                  </button>
+                </TooltipTrigger>
+                <TooltipContent side="top">{queueToggleHint}</TooltipContent>
+              </Tooltip>
+            ) : null
+          }
           onSend={onSend}
           onEdit={handleEdit}
           onDelete={onDelete}
@@ -2155,142 +2208,90 @@ function QueuedMessagesSurface({
     );
   }
 
+  const isFlushAttached = attachedToComposer && !inlineEditor;
+
+  const body = (
+    <div
+      className="relative min-h-0 flex-1"
+      id={listId}
+      data-queued-messages-scroll-frame=""
+    >
+      <div
+        ref={scrollRef}
+        data-queued-messages-scroll=""
+        className={cn(
+          "h-full min-w-0 overflow-x-hidden overscroll-contain",
+          isExpanded ? "overflow-y-auto" : "overflow-y-hidden",
+          INSET_FOCUS_RING_CLASS,
+        )}
+        tabIndex={isExpanded ? 0 : -1}
+      >
+        <div ref={topSentinelRef} aria-hidden className="h-px w-full" />
+        <DndContext
+          sensors={sensors}
+          collisionDetection={queuedMessageCollisionDetection}
+          modifiers={[restrictToListBounds, snapGroupBoundaryToRowStroke]}
+          onDragEnd={handleDragEnd}
+        >
+          <SortableContext items={sortableIds} strategy={sortingStrategy}>
+            <ul
+              ref={listRef}
+              className={cn("group/queue", boundaryClosesList && "pb-3")}
+            >
+              {queueItems}
+            </ul>
+          </SortableContext>
+        </DndContext>
+        <div ref={bottomSentinelRef} aria-hidden className="h-px w-full" />
+      </div>
+      {aboveOverflow && isExpanded ? (
+        <OverflowFade
+          placement="above"
+          tone="surface-raised"
+          inset
+          className="z-10"
+        />
+      ) : null}
+      {belowOverflow && isExpanded ? (
+        <OverflowFade
+          placement="below"
+          tone="surface-raised"
+          inset
+          className="z-10"
+        />
+      ) : null}
+    </div>
+  );
+
   return (
-    <PromptStackCard
-      rootRef={surfaceRef}
-      ariaLabel="Queued messages"
-      attachedToComposer={attachedToComposer && !inlineEditor}
+    <section
+      ref={surfaceRef}
+      aria-label="Queued messages"
+      data-composer-queue-section={isFlushAttached ? "" : undefined}
+      data-composer-card={isFlushAttached ? undefined : ""}
+      data-composer-card-tone={isFlushAttached ? undefined : "neutral"}
+      data-queued-messages-mode={mode}
       style={
-        showSummary
-          ? { height: getQueuedMessagesSummaryHeight(attachedToComposer) }
-          : queuedMessages.length === 1 && !inlineEditor
-            ? undefined
-            : { height: surfaceHeight }
+        queuedMessages.length === 1 && !inlineEditor
+          ? undefined
+          : { height: surfaceHeight }
       }
       className={cn(
-        "relative z-10 flex min-h-0 flex-col overflow-hidden bg-surface-raised-solid shadow-lift",
-        (inlineEditor || !attachedToComposer) && "mb-0 pb-4",
+        isFlushAttached
+          ? "relative flex min-h-0 flex-col overflow-hidden bg-[color-mix(in_oklab,var(--ink)_2%,transparent)]"
+          : [
+              CONTEXT_CARD_CLASS,
+              "relative z-10 mb-0 flex min-h-0 flex-col overflow-hidden bg-surface-raised-solid pb-4 shadow-lift",
+            ],
         "transition-[height,margin,border-radius,padding,opacity] ease-smooth motion-reduce:transition-none",
-        showSummary && "pb-0",
         presence === "entered" && "omnyo-queue-card-enter",
         presence === "exiting" && "pointer-events-none",
-        !inlineEditor && isExpanded
+        (isFlushAttached ? isExpanded : !inlineEditor && isExpanded)
           ? "duration-(--motion-duration-slow)"
           : "duration-(--motion-duration-base)",
       )}
     >
-      <header
-        data-queued-messages-mode={mode}
-        className={cn(
-          "relative z-30 shrink-0",
-          showToggle && isExpanded && "border-b border-border/35",
-        )}
-      >
-        {showToggle ? (
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <button
-                type="button"
-                aria-label={
-                  isExpanded
-                    ? "Toggle queued messages"
-                    : `Show ${queuedMessages.length} queued messages`
-                }
-                aria-expanded={isExpanded}
-                aria-controls={listId}
-                onClick={isExpanded ? collapseDrawer : showDrawer}
-                className={cn(
-                  "flex min-h-10 w-full cursor-pointer items-center gap-2 px-3 text-left text-xs text-muted-foreground hover:bg-state-hover",
-                  CONTROL_HOVER_TRANSITION,
-                  INSET_FOCUS_RING_CLASS,
-                )}
-              >
-                <Icon name="ListEnd" className="size-4 shrink-0" aria-hidden />
-                <span className="flex min-w-0 flex-1 items-center gap-1">
-                  <QueuedMessagesCountPill
-                    arrivals={arrivals}
-                    count={queuedMessages.length}
-                    prefix=""
-                    tone={hiddenFailure ? "failed" : "neutral"}
-                  />
-                  <span className="truncate">queued messages</span>
-                </span>
-                {hiddenFailure ? (
-                  <Icon
-                    name="AlertTriangle"
-                    className="size-3.5 shrink-0 text-destructive-text"
-                    aria-label="A queued message needs attention"
-                  />
-                ) : null}
-                <Icon
-                  name="ChevronDown"
-                  className={cn(
-                    "size-3.5 shrink-0",
-                    DISCLOSURE_CHEVRON_TRANSITION,
-                    isExpanded && "rotate-180",
-                  )}
-                  aria-hidden="true"
-                />
-              </button>
-            </TooltipTrigger>
-            {showSummary ? null : (
-              <TooltipContent side="top">{queueToggleHint}</TooltipContent>
-            )}
-          </Tooltip>
-        ) : null}
-      </header>
-      <div
-        className="relative min-h-0 flex-1"
-        id={listId}
-        data-queued-messages-scroll-frame=""
-        hidden={showSummary}
-        inert={showSummary || undefined}
-      >
-        <div
-          ref={scrollRef}
-          data-queued-messages-scroll=""
-          className={cn(
-            "h-full min-w-0 overflow-x-hidden overscroll-contain",
-            isExpanded ? "overflow-y-auto" : "overflow-y-hidden",
-            INSET_FOCUS_RING_CLASS,
-          )}
-          tabIndex={isExpanded ? 0 : -1}
-        >
-          <div ref={topSentinelRef} aria-hidden className="h-px w-full" />
-          <DndContext
-            sensors={sensors}
-            collisionDetection={queuedMessageCollisionDetection}
-            modifiers={[restrictToListBounds, snapGroupBoundaryToRowStroke]}
-            onDragEnd={handleDragEnd}
-          >
-            <SortableContext items={sortableIds} strategy={sortingStrategy}>
-              <ul
-                ref={listRef}
-                className={cn("group/queue", boundaryClosesList && "pb-3")}
-              >
-                {queueItems}
-              </ul>
-            </SortableContext>
-          </DndContext>
-          <div ref={bottomSentinelRef} aria-hidden className="h-px w-full" />
-        </div>
-        {aboveOverflow && isExpanded ? (
-          <OverflowFade
-            placement="above"
-            tone="surface-raised"
-            inset
-            className="z-10"
-          />
-        ) : null}
-        {belowOverflow && isExpanded ? (
-          <OverflowFade
-            placement="below"
-            tone="surface-raised"
-            inset
-            className="z-10"
-          />
-        ) : null}
-      </div>
-    </PromptStackCard>
+      {body}
+    </section>
   );
 }

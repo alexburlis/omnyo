@@ -1,5 +1,8 @@
 import type { ThreadTimelineActivePromptMode } from "@omnyo/domain";
 import { CollapsibleActiveStackCard } from "@/components/promptbox/banner/CollapsibleActiveStackCard";
+import { useRegisterComposerStripItem } from "@/components/promptbox/chrome/composer-chrome-registry";
+import { Button } from "@omnyo/shared-ui/button";
+import { Icon } from "@omnyo/shared-ui/icon";
 
 interface ThreadPromptModeCardProps {
   activePromptMode: ThreadTimelineActivePromptMode | null;
@@ -20,12 +23,68 @@ export function ThreadPromptModeCard({
   onExitPlanMode,
   onToggle,
 }: ThreadPromptModeCardProps) {
-  if (activePromptMode?.mode !== "plan") {
+  const isPlan = activePromptMode?.mode === "plan";
+  const promptText = isPlan ? activePromptMode.prompt.trim() : "";
+  const hasPrompt = promptText.length > 0;
+
+  const registered = useRegisterComposerStripItem(
+    isPlan
+      ? {
+          id: "prompt-mode",
+          category: "mode",
+          priority: 15,
+          drawerGroup: "notices",
+          tone: "mode",
+          version: `${promptText}:${isExitPending}`,
+          renderStrip: ({ drawerOpen, toggleDrawer }) => (
+            <div className="flex min-w-0 flex-1 items-center gap-1.5 text-xs">
+              <button
+                type="button"
+                aria-expanded={drawerOpen}
+                onClick={() => toggleDrawer("notices")}
+                className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-md py-0.5 text-left hover:bg-state-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+              >
+                <Icon
+                  name="ListTodo"
+                  className="size-3.5 shrink-0 text-timeline-accent"
+                  aria-hidden="true"
+                />
+                <span className="shrink-0 font-medium text-foreground">
+                  Plan mode
+                </span>
+                <span className="min-w-0 truncate text-muted-foreground">
+                  · Proposes a plan before changing files
+                </span>
+              </button>
+              {onExitPlanMode ? (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="xs"
+                  disabled={isExitPending}
+                  aria-label="Exit plan mode"
+                  onClick={onExitPlanMode}
+                >
+                  {isExitPending ? "Exiting…" : "Exit"}
+                </Button>
+              ) : null}
+            </div>
+          ),
+          renderDrawerSection: () => (
+            <p className="whitespace-pre-wrap text-xs leading-5 text-foreground">
+              <span className="mr-1.5 font-medium text-subtle-foreground">
+                Planning for
+              </span>
+              {hasPrompt ? promptText : "No request text."}
+            </p>
+          ),
+        }
+      : null,
+  );
+
+  if (!isPlan || registered) {
     return null;
   }
-
-  const promptText = activePromptMode.prompt.trim();
-  const hasPrompt = promptText.length > 0;
 
   return (
     <CollapsibleActiveStackCard

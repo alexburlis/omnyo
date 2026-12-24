@@ -27,7 +27,7 @@ interface TimelineWorkingIndicatorProps {
   pendingTodos?: ThreadTimelinePendingTodos | null;
 }
 
-function formatElapsedCompact(seconds: number): string {
+export function formatElapsedCompact(seconds: number): string {
   return seconds < 60
     ? `${seconds}s`
     : `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
@@ -44,7 +44,11 @@ const WORKING_STEP_MARK: Record<
   pending: { tone: "pending", label: "Pending: " },
 };
 
-function WorkingTodoStepMarker({ status }: { status: WorkingStepStatus }) {
+export function WorkingTodoStepMarker({
+  status,
+}: {
+  status: WorkingStepStatus;
+}) {
   const { tone, label } = WORKING_STEP_MARK[status];
 
   return (
@@ -52,6 +56,49 @@ function WorkingTodoStepMarker({ status }: { status: WorkingStepStatus }) {
       <span className="sr-only">{label}</span>
       <StatusDot tone={tone} />
     </>
+  );
+}
+
+export function WorkingTodoChecklist({
+  items,
+  className,
+}: {
+  items: ThreadTimelinePendingTodos["items"];
+  className?: string;
+}) {
+  return (
+    <ul
+      data-testid="timeline-working-steps"
+      className={cn("mt-1 space-y-1 text-xs", className)}
+    >
+      {items.map((item, index) => (
+        <li
+          key={item.id}
+          data-working-step-status={item.status}
+          className="flex min-w-0 items-center gap-1.5"
+        >
+          <span
+            aria-hidden="true"
+            className="w-3.5 shrink-0 select-none text-subtle-foreground"
+          >
+            {index === 0 ? "⎿" : ""}
+          </span>
+          <WorkingTodoStepMarker status={item.status} />
+          <span
+            className={cn(
+              "min-w-0 truncate",
+              item.status === "in_progress"
+                ? "font-medium text-foreground"
+                : item.status === "completed"
+                  ? "text-subtle-foreground"
+                  : "text-muted-foreground",
+            )}
+          >
+            {item.text}
+          </span>
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -171,40 +218,7 @@ export function TimelineWorkingIndicator({
       </span>
     );
 
-    const checklist = (
-      <ul
-        data-testid="timeline-working-steps"
-        className="mt-1 space-y-1 text-xs"
-      >
-        {todoItems.map((item, index) => (
-          <li
-            key={item.id}
-            data-working-step-status={item.status}
-            className="flex min-w-0 items-center gap-1.5"
-          >
-            <span
-              aria-hidden="true"
-              className="w-3.5 shrink-0 select-none text-subtle-foreground"
-            >
-              {index === 0 ? "⎿" : ""}
-            </span>
-            <WorkingTodoStepMarker status={item.status} />
-            <span
-              className={cn(
-                "min-w-0 truncate",
-                item.status === "in_progress"
-                  ? "font-medium text-foreground"
-                  : item.status === "completed"
-                    ? "text-subtle-foreground"
-                    : "text-muted-foreground",
-              )}
-            >
-              {item.text}
-            </span>
-          </li>
-        ))}
-      </ul>
-    );
+    const checklist = <WorkingTodoChecklist items={todoItems} />;
 
     return (
       <div className={cardClassName}>

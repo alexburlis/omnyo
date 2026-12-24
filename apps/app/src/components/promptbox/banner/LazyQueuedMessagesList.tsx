@@ -9,7 +9,6 @@ import {
   getPendingQueuedMessagesDrawerHeight,
   getQueuedMessagesCollapsedHeight,
   getQueuedMessagesDrawerHeight,
-  getQueuedMessagesSummaryHeight,
   QUEUED_MESSAGES_COLLAPSED_HEIGHT,
 } from "@/components/promptbox/banner/queued-messages-layout";
 import type { PromptMentionLinkResolver } from "@/components/promptbox/editor/prompt-mention-link";
@@ -60,41 +59,31 @@ export interface QueuedMessagesListProps {
 function QueuedMessagesCardFrame({
   attached,
   children,
-  expanded,
   height,
-  queuedMessageCount,
 }: {
   attached: boolean;
   children: ReactNode;
-  expanded: boolean;
   height: number;
-  queuedMessageCount: number;
 }) {
+  if (attached) {
+    return (
+      <section
+        aria-label="Queued messages"
+        data-composer-queue-section=""
+        style={{ height }}
+        className="relative flex min-h-0 flex-col overflow-hidden bg-[color-mix(in_oklab,var(--ink)_2%,transparent)]"
+      >
+        {children}
+      </section>
+    );
+  }
+
   return (
     <PromptStackCard
       ariaLabel="Queued messages"
-      attachedToComposer={attached}
       style={{ height }}
-      className={cn(
-        "relative z-10 flex min-h-0 flex-col overflow-hidden rounded-2xl bg-surface-raised-solid shadow-lift",
-        !attached && "mb-0 pb-4",
-        !expanded && queuedMessageCount > 1 && "pb-0",
-      )}
+      className="relative z-10 flex min-h-0 flex-col overflow-hidden rounded-2xl bg-surface-raised-solid shadow-lift"
     >
-      {queuedMessageCount > 1 ? (
-        <header
-          className={cn(
-            "relative z-30 flex min-h-10 shrink-0 items-center gap-2 px-3 text-xs text-muted-foreground",
-            expanded && "border-b border-border/35",
-          )}
-        >
-          <Icon name="ListEnd" className="size-4 shrink-0" aria-hidden />
-          <span className="flex min-w-0 flex-1 items-center gap-1">
-            <QueuedMessagesCountPill arrivals={0} count={queuedMessageCount} />
-            <span className="truncate">queued messages</span>
-          </span>
-        </header>
-      ) : null}
       {children}
     </PromptStackCard>
   );
@@ -109,7 +98,7 @@ function QueuedMessagesLoadingStatus({
   expanded: boolean;
   queuedMessageCount: number;
 }) {
-  const showRows = expanded || queuedMessageCount <= 1;
+  const remaining = Math.max(0, queuedMessageCount - 1);
 
   return (
     <div
@@ -117,16 +106,28 @@ function QueuedMessagesLoadingStatus({
       aria-label="Loading queued messages"
       className="min-h-0 flex-1 overflow-hidden"
     >
-      {showRows
-        ? LOADING_ROW_WIDTHS.slice(
-            0,
-            expanded ? Math.max(1, queuedMessageCount) : 1,
-          ).map((width) => (
-            <div key={width} className="flex h-[33px] items-center px-3.5">
-              <Skeleton className={cn("h-3 rounded-sm", width)} />
-            </div>
-          ))
-        : null}
+      {LOADING_ROW_WIDTHS.slice(
+        0,
+        expanded ? Math.max(1, queuedMessageCount) : 1,
+      ).map((width, index) => (
+        <div key={width} className="flex h-[33px] items-center gap-2 px-3.5">
+          <Skeleton className={cn("h-3 flex-1 rounded-sm", width)} />
+          {index === 0 && remaining > 0 ? (
+            <span className="inline-flex shrink-0 items-center gap-0.5 text-muted-foreground">
+              <QueuedMessagesCountPill
+                arrivals={0}
+                count={remaining}
+                prefix="+"
+              />
+              <Icon
+                name="ChevronDown"
+                className="size-3 shrink-0"
+                aria-hidden="true"
+              />
+            </span>
+          ) : null}
+        </div>
+      ))}
     </div>
   );
 }
@@ -145,15 +146,11 @@ function QueuedMessagesListLoading(props: QueuedMessagesListProps) {
   return (
     <QueuedMessagesCardFrame
       attached={attached}
-      expanded={props.expanded}
       height={
         props.expanded
           ? getQueuedMessagesDrawerHeight(props)
-          : count > 1
-            ? getQueuedMessagesSummaryHeight(attached)
-            : getQueuedMessagesCollapsedHeight(props)
+          : getQueuedMessagesCollapsedHeight(props)
       }
-      queuedMessageCount={count}
     >
       <QueuedMessagesLoadingStatus
         expanded={props.expanded}
@@ -170,9 +167,7 @@ function QueuedMessagesListFailure({
   return (
     <QueuedMessagesCardFrame
       attached={isAttachedToComposer(props)}
-      expanded={true}
       height={getQueuedMessagesDrawerHeight(props)}
-      queuedMessageCount={props.queuedMessages.length}
     >
       <SplitLoadFailure retry={retry} />
     </QueuedMessagesCardFrame>
@@ -208,15 +203,11 @@ export function QueuedMessagesPendingCard({
   return (
     <QueuedMessagesCardFrame
       attached={attachedToComposer}
-      expanded={expanded}
       height={
         expanded
           ? getPendingQueuedMessagesDrawerHeight(queuedMessageCount)
-          : queuedMessageCount > 1
-            ? getQueuedMessagesSummaryHeight(attachedToComposer)
-            : QUEUED_MESSAGES_COLLAPSED_HEIGHT
+          : QUEUED_MESSAGES_COLLAPSED_HEIGHT
       }
-      queuedMessageCount={queuedMessageCount}
     >
       <QueuedMessagesLoadingStatus
         expanded={expanded}

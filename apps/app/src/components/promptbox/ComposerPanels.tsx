@@ -18,6 +18,7 @@ import { atomWithStorage } from "jotai/utils";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { createJsonLocalStorage } from "@/lib/browser-storage";
 import { ComposerControl, useComposerToolbar } from "./ComposerToolbar";
+import type { ComposerDrawerGroup } from "./chrome/composer-chrome-registry";
 
 const preference = atomWithStorage<string | null>(
   "omnyo.composer.openPanel",
@@ -32,6 +33,8 @@ const preference = atomWithStorage<string | null>(
 const PanelContext = createContext<{
   temporaryId: string | null;
   setTemporaryId: Dispatch<SetStateAction<string | null>>;
+  activeDrawer: ComposerDrawerGroup | null;
+  setActiveDrawer: Dispatch<SetStateAction<ComposerDrawerGroup | null>>;
   target: HTMLDivElement | null;
 } | null>(null);
 
@@ -81,9 +84,19 @@ export function ComposerPanelsProvider({
 
   const [temporaryId, setTemporaryId] = useState<string | null>(null);
 
+  const [activeDrawer, setActiveDrawer] = useState<ComposerDrawerGroup | null>(
+    null,
+  );
+
   const value = useMemo(
-    () => ({ target, temporaryId, setTemporaryId }),
-    [target, temporaryId],
+    () => ({
+      target,
+      temporaryId,
+      setTemporaryId,
+      activeDrawer,
+      setActiveDrawer,
+    }),
+    [target, temporaryId, activeDrawer],
   );
 
   return (
@@ -91,10 +104,20 @@ export function ComposerPanelsProvider({
   );
 }
 
-export function ComposerPanelSlot() {
+export function ComposerPanelSlot({ compact = false }: { compact?: boolean }) {
   const scope = useContext(PanelContext);
   const anchorRef = useRef<HTMLTemplateElement>(null);
   const target = scope?.target ?? null;
+
+  useLayoutEffect(() => {
+    if (!target) return;
+
+    if (compact) {
+      target.dataset.composerPanelsCompact = "true";
+    } else {
+      delete target.dataset.composerPanelsCompact;
+    }
+  }, [target, compact]);
 
   useLayoutEffect(() => {
     const anchor = anchorRef.current;
@@ -112,6 +135,32 @@ export function ComposerPanelSlot() {
   return target ? (
     <template data-composer-panels-anchor="" ref={anchorRef} />
   ) : null;
+}
+
+export function useComposerDrawer() {
+  const scope = useContext(PanelContext);
+
+  const [localDrawer, setLocalDrawer] = useState<ComposerDrawerGroup | null>(
+    null,
+  );
+
+  const activeDrawer = scope ? scope.activeDrawer : localDrawer;
+  const setDrawer = scope ? scope.setActiveDrawer : setLocalDrawer;
+  const setTemporaryId = scope?.setTemporaryId;
+
+  return useMemo(
+    () => ({
+      activeDrawer,
+      closeDrawer: () => {
+        setDrawer(null);
+      },
+      toggleDrawer: (group: ComposerDrawerGroup) => {
+        setTemporaryId?.(null);
+        setDrawer((current) => (current === group ? null : group));
+      },
+    }),
+    [activeDrawer, setDrawer, setTemporaryId],
+  );
 }
 
 export function useComposerPanel() {
@@ -158,19 +207,25 @@ export function ComposerPanel({
 
   const open = !scope
     ? local
-    : temporary
-      ? scope.temporaryId === id
-      : selected === panelKey;
+    : scope.activeDrawer !== null
+      ? false
+      : temporary
+        ? scope.temporaryId === id
+        : selected === panelKey;
 
   function toggle() {
     if (!scope) setLocal(!open);
     else if (temporary) {
+      scope.setActiveDrawer(null);
       scope.setTemporaryId(open ? null : id);
 
       toolbar?.setMoreOpen(false);
 
       if (open) opener.current?.focus({ preventScroll: true });
-    } else select(open ? null : panelKey);
+    } else {
+      scope.setActiveDrawer(null);
+      select(open ? null : panelKey);
+    }
   }
 
   function onKeyDown(event: KeyboardEvent) {

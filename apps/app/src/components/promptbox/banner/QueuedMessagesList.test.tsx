@@ -211,7 +211,9 @@ const queueRow = (container: ParentNode, id: string) =>
   container.querySelector<HTMLElement>(`[data-queued-message-id="${id}"]`);
 
 const toggleQueueButton = () =>
-  screen.getByRole("button", { name: /(?:Toggle|Show).*queued messages/ });
+  screen.getByRole("button", {
+    name: /(?:Toggle|Show|Collapse).*queued messages?/,
+  });
 
 function installQueueFooterLayoutMock({
   viewportHeight,
@@ -259,7 +261,7 @@ function installQueueFooterLayoutMock({
 
 function expandQueue() {
   const toggle = screen.queryByRole("button", {
-    name: /(?:Toggle|Show).*queued messages/,
+    name: /(?:Toggle|Show|Collapse).*queued messages?/,
   });
 
   if (toggle?.getAttribute("aria-expanded") === "false") {
@@ -342,7 +344,7 @@ describe("QueuedMessagesList", () => {
     expect(surface?.classList.contains("border-b-0")).toBe(false);
   });
 
-  it("shows a count summary while collapsed and expands every queued row", () => {
+  it("shows row 1 immediately while collapsed and expands remaining queued rows", () => {
     const { container, queryByText } = renderQueuedMessages([
       makeQueuedMessage("q_one", "First queued message"),
       makeQueuedMessage("q_two", "Second queued message"),
@@ -353,34 +355,37 @@ describe("QueuedMessagesList", () => {
 
     expect(queryByText("Queue")).toBeNull();
     expect(queueMode(container)).toBe("collapsed");
-    expect(surface?.style.height).toBe("61px");
+    expect(surface?.style.height).toBe("34px");
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(toggle.getAttribute("aria-label")).toBe(
+      "Show 1 more queued message",
+    );
     expect(toggle.querySelector('[data-icon="ChevronDown"]')).not.toBeNull();
-    expect(queueCount(container)?.textContent).toBe("2");
-    expect(queueRow(container, "q_one")?.closest("[hidden]")).not.toBeNull();
+    expect(queueCount(container)?.textContent).toBe("+1");
+    expect(queueRow(container, "q_one")?.closest("[hidden]")).toBeNull();
     expect(queueRow(container, "q_two")?.hasAttribute("inert")).toBe(true);
     expect(queueRow(container, "q_two")?.getAttribute("aria-hidden")).toBe(
       "true",
     );
     expect(
-      screen.queryByRole("button", { name: "Send queued message 1 now" }),
-    ).toBeNull();
+      screen.getByRole("button", { name: "Send queued message 1 now" }),
+    ).not.toBeNull();
 
     toggle.focus();
     fireEvent.click(toggle);
     expect(queueMode(container)).toBe("drawer");
-    expect(surface?.style.height).toBe("122px");
+    expect(surface?.style.height).toBe("67px");
     expect(
       toggle.querySelector('[data-icon="ChevronDown"]')?.getAttribute("class"),
     ).toContain("rotate-180");
-    expect(queueCount(container)?.textContent).toBe("2");
+    expect(queueCount(container)?.textContent).toBe("+1");
     expect(queueRow(container, "q_two")?.hasAttribute("inert")).toBe(false);
     expect(document.activeElement).toBe(toggle);
 
     fireEvent.click(toggle);
     expect(queueMode(container)).toBe("collapsed");
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
-    expect(surface?.style.height).toBe("61px");
+    expect(surface?.style.height).toBe("34px");
     expect(document.activeElement).toBe(toggle);
   });
 
@@ -390,7 +395,9 @@ describe("QueuedMessagesList", () => {
     ]);
 
     expect(
-      queryByRole("button", { name: /(?:Toggle|Show).*queued messages/ }),
+      queryByRole("button", {
+        name: /(?:Toggle|Show|Collapse).*queued messages?/,
+      }),
     ).toBeNull();
     expect(queueCount(container)).toBeNull();
     expect(queueSurface(container)?.style.height).toBe("");
@@ -445,10 +452,10 @@ describe("QueuedMessagesList", () => {
     expect(queueMode(container)).toBe("collapsed");
     fireEvent.click(toggleQueueButton());
     expect(queueMode(container)).toBe("drawer");
-    expect(surface?.style.height).toBe("204px");
+    expect(surface?.style.height).toBe("149px");
     fireEvent.click(toggleQueueButton());
     expect(queueMode(container)).toBe("collapsed");
-    expect(surface?.style.height).toBe("61px");
+    expect(surface?.style.height).toBe("34px");
   });
 
   it("stays collapsed and bumps the count when a queued message arrives", () => {
@@ -460,7 +467,7 @@ describe("QueuedMessagesList", () => {
     );
 
     expect(queueMode(container)).toBe("collapsed");
-    expect(queueCount(container)?.textContent).toBe("2");
+    expect(queueCount(container)?.textContent).toBe("+1");
     expect(queueCount(container)?.classList.contains("omnyo-count-flash")).toBe(
       false,
     );
@@ -473,7 +480,7 @@ describe("QueuedMessagesList", () => {
     );
 
     expect(queueMode(container)).toBe("collapsed");
-    expect(queueSurface(container)?.style.height).toBe("61px");
+    expect(queueSurface(container)?.style.height).toBe("34px");
     expect(queueCount(container)?.classList.contains("omnyo-count-flash")).toBe(
       true,
     );
@@ -482,13 +489,13 @@ describe("QueuedMessagesList", () => {
       "[data-queued-messages-previous-count]",
     );
 
-    expect(previousCount?.textContent).toBe("2");
-    expect(queueCount(container)?.lastElementChild?.textContent).toBe("3");
+    expect(previousCount?.textContent).toBe("+1");
+    expect(queueCount(container)?.lastElementChild?.textContent).toBe("+2");
 
     rerender(
       <QueuedMessagesList queuedMessages={[secondMessage, thirdMessage]} />,
     );
-    expect(queueCount(container)?.textContent).toBe("2");
+    expect(queueCount(container)?.textContent).toBe("+1");
     expect(
       container.querySelector("[data-queued-messages-previous-count]"),
     ).toBeNull();
@@ -696,7 +703,7 @@ describe("QueuedMessagesList", () => {
       />,
     );
     expect(count()).toBe(bumpedPill);
-    expect(count()?.lastElementChild?.textContent).toBe("4");
+    expect(count()?.lastElementChild?.textContent).toBe("+3");
   });
 
   it("flags a failure hidden behind the collapsed tray on its count", () => {
@@ -726,7 +733,7 @@ describe("QueuedMessagesList", () => {
         queuedMessages={[failedMessage, plainMessage, otherMessage]}
       />,
     );
-    expect(tone()).toBe("failed");
+    expect(tone()).toBe("neutral");
     expect(
       container.querySelector(
         '[data-queued-message-id="q_failed"] [data-queued-message-failed]',
@@ -842,9 +849,13 @@ describe("QueuedMessagesList", () => {
 
       expect(actionGroups.length).toBe(rows.length);
 
-      for (const group of actionGroups) {
-        expect(group.classList.contains("right-2.5")).toBe(true);
-        expect(group.classList.contains("right-16")).toBe(false);
+      const hasToggle =
+        container.querySelector("[data-queued-messages-toggle]") !== null;
+
+      for (const [index, group] of [...actionGroups].entries()) {
+        const clearsToggle = hasToggle && index === 0;
+        expect(group.classList.contains("right-16")).toBe(clearsToggle);
+        expect(group.classList.contains("right-2.5")).toBe(!clearsToggle);
       }
 
       const moreButtons = container.querySelectorAll<HTMLButtonElement>(
@@ -853,9 +864,10 @@ describe("QueuedMessagesList", () => {
 
       expect(moreButtons.length).toBe(rows.length);
 
-      for (const button of moreButtons) {
-        expect(button.classList.contains("right-2.5")).toBe(true);
-        expect(button.classList.contains("right-16")).toBe(false);
+      for (const [index, button] of [...moreButtons].entries()) {
+        const clearsToggle = hasToggle && index === 0;
+        expect(button.classList.contains("right-16")).toBe(clearsToggle);
+        expect(button.classList.contains("right-2.5")).toBe(!clearsToggle);
       }
     };
 
@@ -939,10 +951,14 @@ describe("QueuedMessagesList", () => {
 
     fireEvent.click(firstActions);
     fireEvent.click(
-      getByRole("button", { name: /(?:Toggle|Show).*queued messages/ }),
+      getByRole("button", {
+        name: /(?:Toggle|Show|Collapse).*queued messages?/,
+      }),
     );
     fireEvent.click(
-      getByRole("button", { name: /(?:Toggle|Show).*queued messages/ }),
+      getByRole("button", {
+        name: /(?:Toggle|Show|Collapse).*queued messages?/,
+      }),
     );
     expect(firstActions.getAttribute("aria-expanded")).toBe("false");
   });
@@ -1117,7 +1133,7 @@ describe("QueuedMessagesList", () => {
           .querySelector("[data-queued-messages-mode]")
           ?.getAttribute("data-queued-messages-mode"),
       ).toBe("drawer");
-      expect(surface?.style.height).toBe("188px");
+      expect(surface?.style.height).toBe("133px");
     });
   });
 
@@ -1142,7 +1158,9 @@ describe("QueuedMessagesList", () => {
     );
 
     expect(
-      queryByRole("button", { name: /(?:Toggle|Show).*queued messages/ }),
+      queryByRole("button", {
+        name: /(?:Toggle|Show|Collapse).*queued messages?/,
+      }),
     ).toBeNull();
     fireEvent.click(
       getByRole("button", { name: "Stop editing queued message" }),
@@ -1206,7 +1224,7 @@ describe("QueuedMessagesList", () => {
     rerender(renderSurface(false));
 
     await waitFor(() => {
-      expect(surface?.style.height).toBe("122px");
+      expect(surface?.style.height).toBe("67px");
       expect(queueMode(container)).toBe("drawer");
     });
   });
@@ -1447,7 +1465,7 @@ describe("QueuedMessagesList", () => {
         surfaceHeight: 240,
         viewportHeight: 200,
       }),
-    ).toBe(48);
+    ).toBe(34);
   });
 
   it("renders queued blockquote markdown as a compact quote preview", () => {
