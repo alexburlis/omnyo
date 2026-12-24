@@ -55,6 +55,7 @@ import { createNoopTelemetryService } from "../../apps/server/src/services/syste
 import { TerminalSessionLifecycle } from "../../apps/server/src/services/terminals/terminal-session-lifecycle.js";
 import { ProjectCommandCatalogs } from "../../apps/server/src/services/threads/project-command-catalogs.js";
 import { countRunningThreadsForAppUpdate } from "../../apps/server/src/services/threads/thread-runtime-display.js";
+import { compactClosingInstructions } from "../../apps/server/src/services/threads/context-catalog.js";
 import {
   clearThreadPluginInstructionSnapshots,
   resolveThreadRuntimeCommandConfig,
@@ -1088,19 +1089,13 @@ function buildCompactOpeningForFixture(args: {
       closingParts.push("Name untitled chats with chat_topics_set_name.");
     }
 
-    const finishActions = ["check obligations with Tidy"];
-
-    if (tools.has("glance_set")) {
-      finishActions.push("update Glance via glance_set");
-    }
-
-    if (tools.has("report_chat_outcome")) {
-      finishActions.push("submit report_chat_outcome with reply suggestions");
-    }
-
-    closingParts.push(`Before finishing ${finishActions.join(", ")}.`);
-    closingParts.push("Separate verified facts from plans and blockers.");
-    agyLines.push(closingParts.join(" "));
+    closingParts.push(
+      compactClosingInstructions(
+        tools,
+        discoveryStrategyForProvider(args.provider),
+      ),
+    );
+    agyLines.push(closingParts.join("\n\n"));
 
     return agyLines.join("\n\n");
   }
@@ -1140,24 +1135,12 @@ function buildCompactOpeningForFixture(args: {
     lines.push(triggerParts.join(" "));
   }
 
-  const finishParts = [
-    "Before finishing, check remaining obligations with Tidy.",
-  ];
-
-  if (tools.has("glance_set")) {
-    finishParts.push("Update Glance with glance_set.");
-  }
-
-  if (tools.has("report_chat_outcome")) {
-    finishParts.push(
-      "Submit the outcome with report_chat_outcome including required reply suggestions.",
-    );
-  }
-
-  finishParts.push(
-    "Report verified results separately from plans and blockers.",
+  lines.push(
+    compactClosingInstructions(
+      tools,
+      discoveryStrategyForProvider(args.provider),
+    ),
   );
-  lines.push(finishParts.join(" "));
 
   const lookupItems: string[] = [];
 

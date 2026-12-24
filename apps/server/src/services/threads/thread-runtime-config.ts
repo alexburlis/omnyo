@@ -364,7 +364,7 @@ export const CONTEXT_ROUTE_POLICIES: Readonly<
     deterministicBudgetPassed: true,
     liveTrialPassed: false,
     reason:
-      "Passed bounded zero-incremental-spend agy 1.6.4 acp trials (Trial 1: ordinary cold -28.6% total input, reused-prefix -33.5% total input, feature+skill -19.0% uncached input, 3/3 resume/stale; Trial 3 post-fix: plain-language lookup 3/3, 0 errors, median 3 lookups, -6.6% uncached input, resume+disabled-plugin 3/3 with 0 side effects and 0 permission prompts). Stays unproven pending owner review (Glance-on-ordinary-fix shift 2/3 -> 0/3; multi-round cached total input 117,717 vs 31,984 on 2-capability lookup) and remaining live behavioral gates.",
+      "Compact mode still requires review of Glance delivery and multi-round preview costs before promotion.",
   },
   "acp-opencode": {
     status: "unproven",

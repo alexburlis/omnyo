@@ -50,6 +50,74 @@ describe("context classification and rule map", () => {
 });
 
 describe("context catalog derivation, lookup, and dispatch validation", () => {
+  it.each([
+    ["lazy-mcp", true],
+    ["native-tool-search", false],
+    ["lookup-activation", false],
+    ["static-full", false],
+  ] as const)(
+    "requires a separate Glance call for ordinary fixes only in manual mode (%s)",
+    (discoveryStrategy, supportsNativeUserQuestion) => {
+      const input = {
+        sessionId: null,
+        threadId: "thr-glance",
+        environmentId: "env-glance",
+        workspacePath: "/synthetic/ws",
+        providerId: "test",
+        model: "test",
+        actorUserId: "local-owner",
+        discoveryStrategy,
+        supportsNativeUserQuestion,
+        questionOwnerThreadId: null,
+        interactiveOnly: false,
+        explicitWaits: false,
+        coreWaitInstructions: "",
+        staticInstructions: [],
+        dynamicInstructions: [
+          { pluginId: "glance", text: "Register managed previews." },
+        ],
+        skillCatalogEntries: [],
+        skillTreeRegistry: new SkillTreeRegistry(),
+        dataDirAgentInstructions: null,
+        workspaceAgentInstructions: null,
+      };
+
+      const manual = deriveThreadContextCatalog({
+        ...input,
+        selectedTools: ["glance_set", "report_chat_outcome"].map((name) => ({
+          tool: { name, description: name, inputSchema: { type: "object" } },
+          pluginId:
+            name === "glance_set" ? "glance" : "omnyo--composer-predictions",
+          instructions: null,
+          registeredInputSchema: { type: "object" },
+        })),
+      });
+
+      expect(manual.instructions).toContain(
+        "Required after any work (even trivial edits)",
+      );
+      expect(manual.instructions).toMatch(
+        /Tidy.*\n- Call glance_set \(status, phase, headline\).*\n- Call report_chat_outcome.*\n- Only then reply/s,
+      );
+      expect(manual.instructions.match(/glance_set/g)).toHaveLength(1);
+      expect(manual.eligibleToolByName.has("glance_set")).toBe(true);
+      expect(
+        manual.instructions.includes("Activate the card tool via omnyo_lookup"),
+      ).toBe(discoveryStrategy === "lookup-activation");
+
+      for (const dynamicInstructions of [input.dynamicInstructions, []]) {
+        const silent = deriveThreadContextCatalog({
+          ...input,
+          dynamicInstructions,
+          selectedTools: [],
+        });
+
+        expect(silent.instructions).not.toContain("glance_set");
+        expect(silent.eligibleToolByName.has("glance_set")).toBe(false);
+      }
+    },
+  );
+
   it("preserves user content verbatim, legacy plugins eagerly, and separates product skills from user/project skills", async () => {
     await withTestHarness(async (harness) => {
       const skillRoot = path.join(harness.deps.config.dataDir, "fixture-skill");

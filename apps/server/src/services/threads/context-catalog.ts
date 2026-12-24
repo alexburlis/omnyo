@@ -308,6 +308,32 @@ export function resolveExplicitSkillReferences(args: {
   return blocks;
 }
 
+export function compactClosingInstructions(
+  toolNames: ReadonlySet<string>,
+  strategy: ProviderDiscoveryStrategy,
+): string {
+  const steps = ["Check Tidy obligations."];
+
+  if (toolNames.has("glance_set")) {
+    if (strategy === "lookup-activation") {
+      steps.push("Activate the card tool via omnyo_lookup if needed.");
+    }
+
+    steps.push("Call glance_set (status, phase, headline).");
+  }
+
+  if (toolNames.has("report_chat_outcome")) {
+    steps.push("Call report_chat_outcome with reply suggestions.");
+  }
+
+  steps.push("Only then reply with verified results or blockers.");
+
+  return [
+    "Required after any work (even trivial edits)",
+    ...steps.map((step) => `- ${step}`),
+  ].join("\n");
+}
+
 function buildCompactOpening(args: {
   discoveryStrategy: ProviderDiscoveryStrategy;
   supportsNativeUserQuestion: boolean;
@@ -401,19 +427,10 @@ function buildCompactOpening(args: {
       closingParts.push("Name untitled chats with chat_topics_set_name.");
     }
 
-    const finishActions = ["check obligations with Tidy"];
-
-    if (toolNames.has("glance_set")) {
-      finishActions.push("update Glance via glance_set");
-    }
-
-    if (toolNames.has("report_chat_outcome")) {
-      finishActions.push("submit report_chat_outcome with reply suggestions");
-    }
-
-    closingParts.push(`Before finishing ${finishActions.join(", ")}.`);
-    closingParts.push("Separate verified facts from plans and blockers.");
-    agyLines.push(closingParts.join(" "));
+    closingParts.push(
+      compactClosingInstructions(toolNames, args.discoveryStrategy),
+    );
+    agyLines.push(closingParts.join("\n\n"));
 
     return agyLines.join("\n\n");
   }
@@ -468,24 +485,7 @@ function buildCompactOpening(args: {
     lines.push(triggerParts.join(" "));
   }
 
-  const finishParts = [
-    "Before finishing, check remaining obligations with Tidy.",
-  ];
-
-  if (toolNames.has("glance_set")) {
-    finishParts.push("Update Glance with glance_set.");
-  }
-
-  if (toolNames.has("report_chat_outcome")) {
-    finishParts.push(
-      "Submit the outcome with report_chat_outcome including required reply suggestions.",
-    );
-  }
-
-  finishParts.push(
-    "Report verified results separately from plans and blockers.",
-  );
-  lines.push(finishParts.join(" "));
+  lines.push(compactClosingInstructions(toolNames, args.discoveryStrategy));
 
   const lookupItems: string[] = [];
 
