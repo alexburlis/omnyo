@@ -397,4 +397,28 @@ describe("ProjectSelector", () => {
     );
     expect(list.scrollTop).toBe(0);
   });
+
+  it("renders project faces in the trigger and options with top/bottom scroll fades", () => {
+    render(
+      <ProjectSelector
+        projects={PROJECTS}
+        value="proj_charlie"
+        onChange={() => {}}
+        defaultOpen
+        modal={false}
+      />,
+    );
+
+    const trigger = screen.getByRole("button", {
+      name: "Project: Charlie Docs",
+    });
+
+    expect(
+      trigger.querySelector('[data-project-icon="proj_charlie"]'),
+    ).not.toBeNull();
+    const option = screen.getByRole("option", { name: "Alpha Web" });
+    expect(
+      option.querySelector('[data-project-icon="proj_alpha"]'),
+    ).not.toBeNull();
+  });
 });

@@ -990,7 +990,8 @@
   justify-content: flex-end;
 }
 
-[data-composer-prompt-visible] > [data-composer-banner-band] {
+:is([data-composer-prompt-visible], [data-composer-mobile-action])
+  > [data-composer-banner-band] {
   overflow: clip;
   border-radius: var(--composer-leading-radius) var(--composer-leading-radius) 0
     0;
@@ -1005,8 +1006,138 @@
 }
 
 [data-composer-banner-band-content] {
-  display: flow-root;
+  display: flex;
+  flex-direction: column;
   flex: none;
+}
+
+[data-composer-banner-band-content]
+  > :is(
+    [data-composer-panels]:not(:empty),
+    [data-needs-you-lip],
+    .composer-background-activity,
+    [data-composer-banner-attached]:has(
+      [data-omnyo-plugin-root] > :not(:empty, [hidden])
+    )
+  )
+  ~ :is(
+    [data-composer-panels]:not(:empty),
+    [data-needs-you-lip],
+    .composer-background-activity,
+    [data-composer-banner-attached]:has(
+      [data-omnyo-plugin-root] > :not(:empty, [hidden])
+    )
+  ) {
+  border-top: var(--hairline) solid var(--border-hairline);
+}
+
+[data-composer-card][data-composer-card-tone="error"] {
+  border-color: color-mix(in oklab, var(--destructive) 30%, var(--border));
+  background-color: color-mix(
+    in oklab,
+    var(--destructive) 10%,
+    var(--surface-raised-solid)
+  );
+}
+
+[data-composer-card][data-composer-card-tone="warning"] {
+  border-color: color-mix(
+    in oklab,
+    var(--color-status-needs-you) 40%,
+    var(--border)
+  );
+  background-color: color-mix(
+    in oklab,
+    var(--color-status-needs-you) 10%,
+    var(--surface-raised-solid)
+  );
+}
+
+[data-composer-card][data-composer-card-tone="info"] {
+  border-color: color-mix(in oklab, var(--timeline-accent) 30%, var(--border));
+  background-color: color-mix(
+    in oklab,
+    var(--timeline-accent) 8%,
+    var(--surface-raised-solid)
+  );
+}
+
+[data-composer-card][data-composer-card-tone="success"] {
+  border-color: color-mix(in oklab, var(--success) 30%, var(--border));
+  background-color: color-mix(
+    in oklab,
+    var(--success) 10%,
+    var(--surface-raised-solid)
+  );
+}
+
+:is([data-composer-banner-stack], [data-composer-status-tray])
+  [data-notice-variant="framed"] {
+  border-radius: var(--radius-2xl);
+}
+
+:is([data-composer-banner-stack], [data-composer-status-tray])
+  [data-notice-variant="framed"][data-notice-tone="error"] {
+  background-color: color-mix(
+    in oklab,
+    var(--destructive) 10%,
+    var(--surface-raised-solid)
+  );
+}
+
+:is([data-composer-banner-stack], [data-composer-status-tray])
+  [data-notice-variant="framed"][data-notice-tone="warning"] {
+  background-color: color-mix(
+    in oklab,
+    var(--color-status-needs-you) 10%,
+    var(--surface-raised-solid)
+  );
+}
+
+:is([data-composer-banner-stack], [data-composer-status-tray])
+  [data-notice-variant="framed"]:is(
+    [data-notice-tone="success"],
+    [data-notice-tone="result"]
+  ) {
+  background-color: color-mix(
+    in oklab,
+    var(--success) 10%,
+    var(--surface-raised-solid)
+  );
+}
+
+:is([data-composer-banner-stack], [data-composer-status-tray])
+  [data-notice-variant="framed"][data-notice-tone="active"] {
+  background-color: color-mix(
+    in oklab,
+    var(--timeline-accent) 8%,
+    var(--surface-raised-solid)
+  );
+}
+
+[data-composer-banner-stack]
+  :is([data-web-interface-refresh-blocked], [data-decision-minibar]) {
+  margin-bottom: 0;
+  border-radius: var(--radius-2xl);
+}
+
+[data-needs-you-lip][data-needs-you-layout="standalone"] {
+  border-radius: var(--radius-2xl);
+  border: var(--hairline) solid
+    color-mix(in oklab, var(--attention) 35%, var(--border));
+  background-color: color-mix(
+    in oklab,
+    var(--attention) 10%,
+    var(--surface-raised-solid)
+  );
+}
+
+[data-needs-you-lip][data-needs-you-layout="attached"] {
+  background-color: color-mix(
+    in oklab,
+    var(--attention) 10%,
+    var(--surface-raised-solid)
+  );
 }
 
 [data-follow-up-composer-anchor] {
@@ -1028,20 +1159,136 @@
   box-shadow: var(--material-shadow-raised);
 }
 
-/* The sticky footer is a solid canvas. Paint the glass once across the
-   panels and editor without sampling the scrolling transcript beneath it.
+/* Liquid glass composer surface and masked bottom blur/fade scrims.
    Inset light follows the queue join and safe-area corners automatically. */
+.omnyo-compact-composer-dock {
+  background-color: var(--background);
+}
+
 @media (forced-colors: none) and (prefers-contrast: no-preference) and (not (prefers-reduced-transparency: reduce)) {
-  [data-follow-up-composer-anchor][data-composer-prompt-visible] {
+  @layer components {
+    [data-promptbox].omnyo-glass-panel {
+      --muted-foreground: var(--muted-foreground-on-fill);
+      --subtle-foreground: var(--subtle-foreground-on-fill);
+      background-color: var(--material-composer-glass);
+      background-image: var(--material-composer-face);
+      box-shadow: var(--material-composer-shadow);
+    }
+
+    @supports (backdrop-filter: blur(1px)) or
+      (-webkit-backdrop-filter: blur(1px)) {
+      [data-promptbox].omnyo-glass-panel {
+        -webkit-backdrop-filter: var(--material-composer-filter);
+        backdrop-filter: var(--material-composer-filter);
+      }
+    }
+  }
+
+  :is(
+    [data-follow-up-composer-anchor][data-composer-prompt-visible],
+    [data-follow-up-composer-anchor][data-composer-mobile-action]
+  ) {
     --muted-foreground: var(--muted-foreground-on-fill);
     --subtle-foreground: var(--subtle-foreground-on-fill);
     background-color: var(--material-composer-glass);
     background-image: var(--material-composer-face);
     box-shadow: var(--material-composer-shadow);
+  }
 
+  @supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
+    :is(
+      [data-follow-up-composer-anchor][data-composer-prompt-visible],
+      [data-follow-up-composer-anchor][data-composer-mobile-action]
+    ) {
+      -webkit-backdrop-filter: var(--material-composer-filter);
+      backdrop-filter: var(--material-composer-filter);
+    }
+
+    [data-scroll-footer] > [data-page-shell-footer],
+    .omnyo-compact-composer-dock {
+      background-color: transparent;
+      position: relative;
+      z-index: 0;
+    }
+
+    [data-scroll-footer]
+      > [data-page-shell-footer]
+      > [data-overflow-fade="above"],
+    [data-compact-composer-dock-host] [data-overflow-fade="above"] {
+      display: none;
+    }
+
+    [data-scroll-footer] > [data-page-shell-footer]::before,
+    .omnyo-compact-composer-dock::before {
+      content: "";
+      position: absolute;
+      inset: -2.25rem 0 0;
+      z-index: -1;
+      pointer-events: none;
+      background: linear-gradient(
+        to bottom,
+        transparent 0%,
+        color-mix(in oklab, var(--canvas) 48%, transparent) 30%,
+        color-mix(in oklab, var(--canvas) 78%, transparent) 62%,
+        color-mix(in oklab, var(--canvas) 92%, transparent) 100%
+      );
+      -webkit-backdrop-filter: blur(18px) saturate(160%);
+      backdrop-filter: blur(18px) saturate(160%);
+      -webkit-mask-image: linear-gradient(
+        to bottom,
+        transparent 0%,
+        rgb(0 0 0 / 55%) 24%,
+        black 48%,
+        black 100%
+      );
+      mask-image: linear-gradient(
+        to bottom,
+        transparent 0%,
+        rgb(0 0 0 / 55%) 24%,
+        black 48%,
+        black 100%
+      );
+    }
+
+    .omnyo-compact-composer-dock::before {
+      inset: -1.75rem 0 calc(-1 * var(--omnyo-effective-safe-bottom, 0px));
+    }
+
+    .omnyo-compact-home-top-fade {
+      background: linear-gradient(
+        to bottom,
+        color-mix(in oklab, var(--canvas) 82%, transparent) 0%,
+        color-mix(in oklab, var(--canvas) 42%, transparent) 55%,
+        transparent 100%
+      );
+      -webkit-backdrop-filter: var(--material-header-filter);
+      backdrop-filter: var(--material-header-filter);
+      -webkit-mask-image: linear-gradient(
+        to bottom,
+        black 0%,
+        black 44%,
+        transparent 100%
+      );
+      mask-image: linear-gradient(
+        to bottom,
+        black 0%,
+        black 44%,
+        transparent 100%
+      );
+    }
+  }
+
+  :is(
+    [data-follow-up-composer-anchor][data-composer-prompt-visible],
+    [data-follow-up-composer-anchor][data-composer-mobile-action]
+  ) {
     > [data-composer-banner-band] {
       background: color-mix(in oklab, var(--ink) 3%, transparent);
       box-shadow: inset 0 calc(-1 * var(--hairline)) var(--border-hairline);
+    }
+
+    & [data-needs-you-lip][data-needs-you-layout="attached"] {
+      background-color: color-mix(in oklab, var(--attention) 10%, transparent);
     }
 
     & [data-panel-toggle] > :is(svg, [data-icon-root]):first-child {
@@ -1125,14 +1372,32 @@ html[data-window-vibrancy]
   border-bottom-left-radius: 0;
 }
 
+[data-composer-upper-chrome-content]
+  > :is(
+    [data-composer-machine-status]:not(:empty),
+    [data-thread-companion-inline]:not(:empty),
+    [data-composer-status-line]:not(.contents),
+    [data-composer-status-tray][data-shown]
+  ) {
+  margin-bottom: var(--composer-gap);
+}
+
+[data-composer-upper-chrome-content] > [data-composer-banner-stack]::after {
+  content: "";
+  display: block;
+  height: 0;
+}
+
+[data-composer-upper-chrome-content]
+  > [data-composer-banner-stack]:empty::after,
+[data-composer-upper-chrome-content]
+  > [data-composer-banner-stack]:not(:has(*))::after {
+  content: none;
+}
+
 /* A nested draft or a closed tray cannot join the outer editor. */
 [data-promptbox-shell][data-has-dock-surface="true"] {
-  > :is([data-composer-banner-stack], [data-composer-status-tray][data-shown]),
-  > [data-composer-upper-chrome]
-    > :is(
-      [data-composer-banner-stack],
-      [data-composer-status-tray][data-shown]
-    ) {
+  > [data-composer-upper-chrome] {
     margin-bottom: 0;
 
     @media (prefers-reduced-motion: no-preference) {
@@ -1141,35 +1406,54 @@ html[data-window-vibrancy]
     }
   }
 
+  > [data-composer-upper-chrome]
+    > [data-composer-upper-chrome-clip]
+    > [data-composer-upper-chrome-content]
+    > :is(
+      [data-composer-banner-stack],
+      [data-composer-status-tray][data-shown]
+    ) {
+    @media (prefers-reduced-motion: no-preference) {
+      transition: margin-bottom var(--motion-duration-base)
+        var(--motion-ease-smooth);
+    }
+  }
+
   &:has(
-    > [data-composer-banner-stack]
-      > [data-composer-queue]
-      > [data-queue-attached]:last-child,
-    > [data-composer-status-tray][data-shown]
-      > [data-composer-status-content]
+    > [data-composer-upper-chrome]
+      > [data-composer-upper-chrome-clip]
+      > [data-composer-upper-chrome-content]
+      > [data-composer-banner-stack]:last-child
       > [data-composer-queue]
       > [data-queue-attached]:last-child,
     > [data-composer-upper-chrome]
-      > [data-composer-banner-stack]
-      > [data-composer-queue]
-      > [data-queue-attached]:last-child,
-    > [data-composer-upper-chrome]
-      > [data-composer-status-tray][data-shown]
+      > [data-composer-upper-chrome-clip]
+      > [data-composer-upper-chrome-content]
+      > [data-composer-status-tray][data-shown]:last-child
       > [data-composer-status-content]
       > [data-composer-queue]
       > [data-queue-attached]:last-child
   ) {
-    > :is(
-      [data-composer-banner-stack]:has(> [data-composer-queue]),
-      [data-composer-status-tray][data-shown]
-    ),
+    > [data-composer-upper-chrome] {
+      /* Only overlap the card's pb-3 outside -clip so overflow: hidden never cuts it. */
+      margin-bottom: -0.75rem;
+    }
+
     > [data-composer-upper-chrome]
+      > [data-composer-upper-chrome-clip]
+      > [data-composer-upper-chrome-content]
       > :is(
         [data-composer-banner-stack]:has(> [data-composer-queue]),
         [data-composer-status-tray][data-shown]
       ) {
-      /* Only overlap the card's pb-3, after consuming the stack gap. */
-      margin-bottom: calc(-0.75rem - var(--composer-gap));
+      margin-bottom: 0;
+    }
+
+    > [data-composer-upper-chrome]
+      > [data-composer-upper-chrome-clip]
+      > [data-composer-upper-chrome-content]
+      > [data-composer-banner-stack]:has(> [data-composer-queue])::after {
+      content: none;
     }
 
     > :is([data-composer-prompt-visible], [data-composer-mobile-action]) {
@@ -1180,7 +1464,8 @@ html[data-window-vibrancy]
 
 @media (prefers-reduced-motion: no-preference) {
   [data-follow-up-composer-anchor],
-  [data-composer-prompt-visible] > [data-composer-banner-band] {
+  :is([data-composer-prompt-visible], [data-composer-mobile-action])
+    > [data-composer-banner-band] {
     transition: border-radius var(--motion-duration-base)
       var(--motion-ease-smooth);
   }

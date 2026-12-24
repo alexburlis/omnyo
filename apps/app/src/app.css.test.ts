@@ -282,7 +282,14 @@ describe("mobile composer dock rounding and queue attachment", () => {
       '.chat-prompt-box:has( [data-app-composer-role="primary"] :is( [data-composer-prompt-visible], [data-composer-mobile-action], [data-composer-prompt-placeholder] ) ) { padding: 0 calc(var(--spacing) * 3) calc(var(--spacing) * 0.5); }',
     );
     expect(composerPanelsCss).toContain(
-      '[data-app-composer-role="primary"][data-has-dock-surface="true"] { --composer-gap: 0px; --mobile-composer-radius: 20px;',
+      '[data-app-composer-role="primary"][data-has-dock-surface="true"] { --composer-gap: 0.5rem; --mobile-composer-radius: 20px;',
+    );
+    expect(composerPanelsCss).not.toContain("--composer-gap: 0px;");
+    expect(composerPanelsCss).not.toMatch(
+      /\[data-composer-upper-chrome\]\s*\{[^}]*position:\s*absolute/u,
+    );
+    expect(composerPanelsCss).toContain(
+      "& > [data-composer-upper-chrome] { grid-template-rows: 0fr; opacity: 0; pointer-events: none; visibility: hidden; }",
     );
     expect(composerPanelsCss).toContain(
       "--composer-leading-radius: var(--mobile-composer-radius);",
@@ -298,7 +305,7 @@ describe("mobile composer dock rounding and queue attachment", () => {
     );
   });
 
-  it("keeps bottom navigation clear of top-header offsets and slides both bars down without display: none", () => {
+  it("keeps chromeless compact chats with a top blur fade, safe-area composer padding, and no bottom-bar leak", () => {
     const appPageHeaderCss = readFileSync(
       join(
         dirname(fileURLToPath(import.meta.url)),
@@ -307,24 +314,39 @@ describe("mobile composer dock rounding and queue attachment", () => {
       "utf8",
     ).replace(/\s+/gu, " ");
 
+    const glassCss = readFileSync(
+      join(dirname(fileURLToPath(import.meta.url)), "components/ui/glass.css"),
+      "utf8",
+    ).replace(/\s+/gu, " ");
+
     const keyboardSection = composerPanelsCss.slice(
       composerPanelsCss.indexOf('body[data-software-keyboard="composer"]'),
     );
 
+    expect(composerPanelsCss).not.toContain("data-compact-bottom-bar");
+    expect(appPageHeaderCss).not.toContain("data-compact-bottom-bar");
     expect(composerPanelsCss).toContain(
-      "[data-app-content-shell]:has( [data-chat-header]:not(:has([data-compact-bottom-bar])) ) {",
+      "[data-app-content-shell][data-compact-chat-chromeless]",
     );
-    expect(keyboardSection).toContain(
-      '&:not(:has([data-compact-bottom-bar])) [data-testid="app-sidebar-trigger-overlay"]',
+    expect(composerPanelsCss).toContain(
+      "padding-bottom: max( 0.5rem, var(--omnyo-effective-safe-bottom, env(safe-area-inset-bottom, 0px)) );",
     );
-    expect(keyboardSection).toContain(
-      "& [data-app-content-shell]:has([data-compact-bottom-bar]) [data-chat-header] > [data-compact-bottom-bar] { margin-bottom: calc(-1 * var(--omnyo-app-chrome-row-height)); transform: translate3d(0, 100%, 0); opacity: 0; pointer-events: none; visibility: hidden; }",
+    expect(composerPanelsCss).toContain(
+      "backdrop-filter: var(--material-header-filter);",
     );
     expect(keyboardSection).not.toMatch(/display:\s*none\b/u);
-    expect(appPageHeaderCss).toContain(
-      'body[data-software-keyboard="composer"]:has([data-compact-bottom-bar]):not( :has([data-pane-takeover] [data-decision-view]) ) [data-compact-sidebar-trigger] { transform: translate3d(0, 100%, 0); opacity: 0; pointer-events: none; visibility: hidden; }',
+    expect(flatAppCss).toContain("--material-composer-filter");
+    expect(flatAppCss).toContain(".omnyo-compact-composer-dock::before");
+    expect(flatAppCss).toContain(
+      "[data-scroll-footer] > [data-page-shell-footer]::before",
     );
-    expect(appPageHeaderCss).not.toContain("display: none");
+    expect(flatAppCss).not.toContain(
+      ".omnyo-compact-composer-dock { position: relative; isolation: isolate; }",
+    );
+    expect(flatAppCss).toContain(
+      '[data-compact-composer-dock-host] [data-overflow-fade="above"]',
+    );
+    expect(glassCss).toContain(".omnyo-glass-sheet");
   });
 
   it("squares the dock top edge for both prompts and mobile action rows when a queue attaches", () => {
@@ -337,5 +359,17 @@ describe("mobile composer dock rounding and queue attachment", () => {
     expect(flatAppCss).toContain(
       "> :is([data-composer-prompt-visible], [data-composer-mobile-action]) { --composer-leading-radius: 0px; }",
     );
+    expect(flatAppCss).toContain(
+      '[data-composer-card][data-composer-card-tone="error"]',
+    );
+    expect(flatAppCss).toContain(
+      ':is([data-composer-banner-stack], [data-composer-status-tray]) [data-notice-variant="framed"]',
+    );
+    expect(flatAppCss).toContain(
+      ":is([data-composer-prompt-visible], [data-composer-mobile-action]) > [data-composer-banner-band]",
+    );
+    expect(flatAppCss).toContain("[data-composer-banner-band-content] > :is(");
+    expect(flatAppCss).toContain("var(--color-status-needs-you)");
+    expect(flatAppCss).not.toContain("var(--status-needs-you)");
   });
 });

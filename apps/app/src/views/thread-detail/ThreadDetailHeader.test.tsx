@@ -1382,9 +1382,11 @@ describe("compact thread header", () => {
   }
 
   function renderCompactHeader({
+    hasComposer = true,
     pane = PANE_CONTEXT,
     menuArgs,
   }: {
+    hasComposer?: boolean;
     pane?: PaneContextValue;
     menuArgs?: { current: ThreadDetailHeaderActionsMenuArgs | null };
   } = {}) {
@@ -1403,31 +1405,33 @@ describe("compact thread header", () => {
 
     return render(
       <MemoryRouter>
-        <PaneContext.Provider value={pane}>
-          <ThreadDetailHeader
-            hasComposer
-            actionsMenu={(args) => {
-              if (menuArgs) menuArgs.current = args;
+        <div data-app-content-shell="">
+          <PaneContext.Provider value={pane}>
+            <ThreadDetailHeader
+              hasComposer={hasComposer}
+              actionsMenu={(args) => {
+                if (menuArgs) menuArgs.current = args;
 
-              return <button type="button">Thread actions</button>;
-            }}
-            isSecondaryPanelOpen={false}
-            onClosePane={vi.fn()}
-            onToggleSecondaryPanel={vi.fn()}
-            pluginActions={
-              <>
-                <button type="button">Continued from parent</button>
-                <PluginThreadHeaderActions
-                  threadId={THREAD_ID}
-                  projectId="proj_header"
-                />
-              </>
-            }
-            threadId={THREAD_ID}
-            threadTitle="Paraspeech > Support > Daily triage"
-            workspaceOpenButton={<button type="button">Open in</button>}
-          />
-        </PaneContext.Provider>
+                return <button type="button">Thread actions</button>;
+              }}
+              isSecondaryPanelOpen={false}
+              onClosePane={vi.fn()}
+              onToggleSecondaryPanel={vi.fn()}
+              pluginActions={
+                <>
+                  <button type="button">Continued from parent</button>
+                  <PluginThreadHeaderActions
+                    threadId={THREAD_ID}
+                    projectId="proj_header"
+                  />
+                </>
+              }
+              threadId={THREAD_ID}
+              threadTitle="Paraspeech > Support > Daily triage"
+              workspaceOpenButton={<button type="button">Open in</button>}
+            />
+          </PaneContext.Provider>
+        </div>
       </MemoryRouter>,
     );
   }
@@ -1436,7 +1440,26 @@ describe("compact thread header", () => {
     resetPluginSlotStoreForTest();
   });
 
-  it("keeps only the title, one thread menu and the panel toggle at phone width", async () => {
+  it("omits AppPageHeader and toggles data-compact-chat-chromeless on the shell for active compact chats", () => {
+    viewportState.isCompactViewport = true;
+    seedCompactThread();
+
+    const { container, unmount } = renderCompactHeader({ hasComposer: true });
+
+    const shell = container.querySelector(
+      "[data-app-content-shell]",
+    ) as HTMLElement;
+
+    expect(container.querySelector("header")).toBeNull();
+    expect(shell.hasAttribute("data-compact-chat-chromeless")).toBe(true);
+    expect(screen.queryByText("Launch Mac")).toBeNull();
+    expect(screen.queryByText("Shelved")).toBeNull();
+
+    unmount();
+    expect(shell.hasAttribute("data-compact-chat-chromeless")).toBe(false);
+  });
+
+  it("keeps AppPageHeader for read-only compact chats without a composer", async () => {
     viewportState.isCompactViewport = true;
     seedCompactThread();
 
@@ -1444,8 +1467,19 @@ describe("compact thread header", () => {
       current: null,
     };
 
-    const { container } = renderCompactHeader({ menuArgs });
+    const { container } = renderCompactHeader({
+      hasComposer: false,
+      menuArgs,
+    });
+
     const header = container.querySelector("header") as HTMLElement;
+
+    const shell = container.querySelector(
+      "[data-app-content-shell]",
+    ) as HTMLElement;
+
+    expect(header).not.toBeNull();
+    expect(shell.hasAttribute("data-compact-chat-chromeless")).toBe(false);
 
     await waitFor(() =>
       expect(
@@ -1459,7 +1493,7 @@ describe("compact thread header", () => {
         .map(
           (button) => button.getAttribute("aria-label") ?? button.textContent,
         ),
-    ).toEqual(["Thread actions", "Show right panel"]);
+    ).toEqual(["Thread actions", "Archive chat", "Show right panel"]);
     expect(
       within(header).getByText("Paraspeech > Support > Daily triage"),
     ).not.toBeNull();
@@ -1473,9 +1507,12 @@ describe("compact thread header", () => {
     });
   });
 
-  it("keeps Close pane in a real split at phone width", () => {
+  it("keeps Close pane in a real read-only split at phone width", () => {
     viewportState.isCompactViewport = true;
-    renderCompactHeader({ pane: { ...PANE_CONTEXT, isSplitPane: true } });
+    renderCompactHeader({
+      hasComposer: false,
+      pane: { ...PANE_CONTEXT, isSplitPane: true },
+    });
 
     expect(screen.getByRole("button", { name: "Close pane" })).not.toBeNull();
     expect(screen.queryByText("Launch Mac")).toBeNull();

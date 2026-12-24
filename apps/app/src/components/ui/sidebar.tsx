@@ -36,9 +36,14 @@ import { APP_OVERLAY_LAYER } from "./app-overlay-layers.js";
 import {
   clearCompactSidebarClosePaintPending,
   markCompactSidebarClosePaintPending,
+  setCompactSidebarDragging,
   setCompactSidebarDrawerShowing,
 } from "./sidebar-mobile-drawer-visibility.js";
-import { usePanelShelfState } from "./secondary-panel-shelf-visibility.js";
+import {
+  getCompactSecondaryPanelPresentation,
+  isCompactSecondaryPanelDragging,
+  usePanelShelfState,
+} from "./secondary-panel-shelf-visibility.js";
 import {
   hasTextSelectionWithin,
   isHorizontallyScrollableElement,
@@ -850,6 +855,7 @@ function clearSidebarMobileDragStyles({
 } = {}) {
   cancelSidebarMobileDragFrame();
   clearCompactSidebarClosePaintPending();
+  setCompactSidebarDragging(false);
 
   if (cancelPanelAnimations) {
     cancelSidebarMobileSpringAnimations();
@@ -2680,17 +2686,21 @@ const SidebarInset = React.forwardRef<
     sessionRef: swipeSessionRef,
     startSession: startSwipeSession,
   } = useHorizontalSwipeGesture({
+    abortOnOppositeDirection: true,
     direction: "right",
     intentPx: SIDEBAR_MOBILE_SWIPE_OPEN_INTENT_PX,
     suppressClick: true,
     useEventTimeStamp: true,
     computeProgress: (deltaX, width) =>
       Math.min(1, Math.max(0, deltaX / width)),
-    shouldAbortBeforeDrag: () => false,
+    shouldAbortBeforeDrag: () =>
+      isCompactSecondaryPanelDragging() ||
+      getCompactSecondaryPanelPresentation() !== "closed",
     isInsideHorizontalScroller: (session) =>
       session.target !== null && isInsideHorizontalScrollRegion(session.target),
     onDragStart: () => {
       cancelMobileMotion();
+      setCompactSidebarDragging(true);
       ensureMobileSidebarRealized();
     },
     onDragMove: (session) => {
@@ -2798,6 +2808,8 @@ const SidebarInset = React.forwardRef<
       if (
         event.defaultPrevented ||
         !isCompactViewport ||
+        isCompactSecondaryPanelDragging() ||
+        getCompactSecondaryPanelPresentation() !== "closed" ||
         event.touches.length !== 1 ||
         !isSidebarInsetSwipeTarget(event.target) ||
         shouldIgnoreSidebarSwipeTarget(event.target)
@@ -2829,6 +2841,8 @@ const SidebarInset = React.forwardRef<
       if (
         event.defaultPrevented ||
         !isCompactViewport ||
+        isCompactSecondaryPanelDragging() ||
+        getCompactSecondaryPanelPresentation() !== "closed" ||
         event.pointerType !== "touch" ||
         !event.isPrimary ||
         event.button !== 0 ||
@@ -2906,6 +2920,8 @@ const SidebarInset = React.forwardRef<
         event.defaultPrevented ||
         !isCompactViewport ||
         openMobileRef.current ||
+        isCompactSecondaryPanelDragging() ||
+        getCompactSecondaryPanelPresentation() !== "closed" ||
         !isSidebarInsetSwipeTarget(event.target) ||
         shouldIgnoreSidebarSwipeTarget(event.target)
       ) {

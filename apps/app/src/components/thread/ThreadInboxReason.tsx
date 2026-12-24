@@ -34,6 +34,7 @@ import {
   type StatusTone,
 } from "@omnyo/shared-ui/status-row";
 import { RouteAnchor } from "@/components/ui/app-route-anchor";
+import { PromptStackCard } from "@/components/promptbox/banner/PromptStackCard";
 import { ErrorDetail } from "@/components/ui/error-detail";
 import { formatErrorForDisplay } from "@/lib/http-error";
 import { getThreadRoutePath } from "@/lib/route-paths";
@@ -555,11 +556,7 @@ function NeedsYouLip({
       data-needs-you-lip=""
       data-needs-you-layout={layout}
       role={role}
-      className={cn(
-        "flex min-h-8 min-w-0 items-center gap-2 py-1.5 pl-3 pr-1.5",
-        "bg-[color-mix(in_oklab,var(--attention)_8%,var(--surface-raised-solid,var(--card)))]",
-        layout === "standalone" && "rounded-xl border border-attention/30",
-      )}
+      className="flex min-h-8 min-w-0 items-center gap-2 py-1.5 pl-3 pr-1.5"
     >
       <StatusDot tone="warning" />
       <button
@@ -982,7 +979,7 @@ export function ThreadInboxReason({
         </Notice>
       ) : null}
       {waitCount > 0 ? (
-        <div className="overflow-hidden rounded-xl border border-border bg-surface-raised-solid">
+        <PromptStackCard className="overflow-hidden">
           <SectionHeader
             title="Waiting on"
             count={waitCount}
@@ -1125,7 +1122,7 @@ export function ThreadInboxReason({
               );
             })}
           </StatusList>
-        </div>
+        </PromptStackCard>
       ) : null}
     </div>
   );
