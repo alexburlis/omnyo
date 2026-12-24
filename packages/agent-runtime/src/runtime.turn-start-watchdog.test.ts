@@ -103,7 +103,7 @@ describe("turn-start watchdog", () => {
     expect(clearInterval).toHaveBeenCalledWith(
       setInterval.mock.results[0]?.value,
     );
-    expect(runtime.getLiveThreadIds()).toEqual(["t1"]);
+    expect(runtime.getLiveThreadIds()).toEqual([]);
 
     await wait(120);
     expect(
@@ -225,14 +225,15 @@ describe("turn-start watchdog", () => {
     expect(vi.getTimerCount()).toBe(1);
     await activeRuntime.stopThread({ threadId: "t2" });
     expect(vi.getTimerCount()).toBe(0);
-    expect(activeRuntime.getLiveThreadIds()).toEqual(["t1"]);
-    await expect(start("t1")).rejects.toThrow(/active or starting/);
+    expect(activeRuntime.getLiveThreadIds()).toEqual([]);
+    await start("t1");
+    expect(vi.getTimerCount()).toBe(1);
     await start("t3");
     expect(vi.getTimerCount()).toBe(1);
     vi.advanceTimersByTime(150);
-    expect(reported()).toEqual(["t1", "t3"]);
+    expect(reported()).toEqual(["t1", "t1", "t3"]);
     expect(vi.getTimerCount()).toBe(0);
-    expect(activeRuntime.getLiveThreadIds()).toEqual(["t1", "t3"]);
+    expect(activeRuntime.getLiveThreadIds()).toEqual([]);
   });
 
   it("stays silent when the turn starts within the threshold", async () => {

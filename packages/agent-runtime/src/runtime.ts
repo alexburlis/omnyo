@@ -256,6 +256,24 @@ const THREAD_GOAL_CLEAR_EVENT_TIMEOUT_MS = 5_000;
 
 const TOOL_IMAGE_READY_MAX_AGE_MS = 30_000;
 
+function isPooledCodexTokenValue(token: string): boolean {
+  const parts = token.split(".");
+
+  if (parts.length !== 3 || parts[0] !== "run1" || !parts[1] || !parts[2]) {
+    return false;
+  }
+
+  try {
+    const parsed = JSON.parse(
+      Buffer.from(parts[1], "base64url").toString("utf8"),
+    ) as { purpose?: unknown; sessionId?: unknown };
+
+    return parsed.purpose === "actor-codex-pool" || parsed.sessionId === null;
+  } catch {
+    return false;
+  }
+}
+
 const toolImageReadyNotificationSchema = z.strictObject({
   threadId: z.string().min(1),
   readyAtMs: z.number().int().positive(),
@@ -382,6 +400,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
 
   function checkPendingTurnStarts(): void {
     const nowMs = Date.now();
+    const expiredThreadIds: string[] = [];
 
     for (const [threadId, entry] of pendingTurnStarts) {
       if (
@@ -392,6 +411,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
       }
 
       entry.watchdogFired = true;
+      expiredThreadIds.push(threadId);
       options.onEvent({
         type: "system/error",
         threadId,
@@ -399,6 +419,12 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
         code: "provider_turn_start_timeout",
         message: `The provider accepted a turn but did not start it within ${Math.round(turnStartWatchdogThresholdMs / 1000)}s. The request may be stalled; stopping the thread interrupts it.`,
       });
+    }
+
+    for (const threadId of expiredThreadIds) {
+      pendingTurnStarts.delete(threadId);
+      markHostedProviderSessionIdle(threadId);
+      resolveTurnWaitersIfSettled(threadId);
     }
 
     refreshTurnStartWatchdog();
@@ -1582,7 +1608,8 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
         token.source.plugin === "account-pool" &&
         typeof token.value === "string" &&
         token.value.length > 0 &&
-        token.value === config.envVars[tokenName]
+        token.value === config.envVars[tokenName] &&
+        !isPooledCodexTokenValue(token.value)
       ) {
         options.onToolImageReady(token.value, timing.data.readyAtMs);
       }
@@ -2774,6 +2801,8 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
 
             return null;
           }
+
+          backgroundWorkState.pruneStaleWork(nowMs);
 
           if (backgroundWorkState.hasOpenThreadWork(candidate.threadId)) {
             retain("background-work");

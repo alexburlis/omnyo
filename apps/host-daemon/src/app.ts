@@ -182,6 +182,10 @@ interface IdleProviderSessionReaperRuntimeManager {
 }
 
 interface StartIdleProviderSessionReaperArgs {
+  extraRuntimeManagers?: () => readonly Pick<
+    IdleProviderSessionReaperRuntimeManager,
+    "reapIdleProviderSessions"
+  >[];
   readMemoryPressure?: () => Promise<MemoryPressureSample>;
   logger: HostDaemonLogger;
   nowMs: () => number;
@@ -274,10 +278,24 @@ export function startIdleProviderSessionReaper(
       }
 
       try {
-        const result = await args.runtimeManager.reapIdleProviderSessions({
-          idleForMs: idleGraceMs,
-          nowMs: checkedAt,
-        });
+        const managers = [
+          args.runtimeManager,
+          ...(args.extraRuntimeManagers?.() ?? []),
+        ];
+
+        const results = await Promise.all(
+          managers.map((manager) =>
+            manager.reapIdleProviderSessions({
+              idleForMs: idleGraceMs,
+              nowMs: checkedAt,
+            }),
+          ),
+        );
+
+        const result = {
+          reapedSessions: results.flatMap((item) => item.reapedSessions),
+          retainedSessions: results.flatMap((item) => item.retainedSessions),
+        };
 
         const processMemory = await readProviderProcessMemory(
           result.retainedSessions.flatMap((session) =>
@@ -1040,8 +1058,9 @@ export async function createHostDaemonApp(
   let lastObserverMemoryCheckAt = 0;
 
   const idleProviderSessionReaper = startIdleProviderSessionReaper({
+    extraRuntimeManagers: () => sharedExecution?.activeManagers() ?? [],
     logger: options.logger,
-    nowMs: Date.now,
+    nowMs,
     runtimeManager,
     onHousekeepingTick: async (checkedAt) => {
       if (

@@ -146,6 +146,7 @@ export function parentRequestHeaders(inbound: Headers, token: string): Headers {
     attribution.kind === "invalid" ||
     (attribution.kind === "bound" &&
       (identity === null ||
+        identity.sessionId === null ||
         identity.actorUserId !== attribution.actorUserId ||
         identity.sessionId !== attribution.sessionId))
   )
@@ -159,7 +160,7 @@ export function parentRequestHeaders(inbound: Headers, token: string): Headers {
 
   headers.set(HUB_TOKEN_HEADER, token);
 
-  if (identity !== null) {
+  if (identity !== null && identity.sessionId !== null) {
     headers.set(POOL_ACTOR_HEADER, identity.actorUserId);
     headers.set(POOL_THREAD_HEADER, identity.sessionId);
   }

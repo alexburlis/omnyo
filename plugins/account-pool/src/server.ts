@@ -700,13 +700,32 @@ export function createAccountPoolPlugin(
             provider === "claude" ? claudeApiKeyRoute : provider,
           );
 
-          const token = await hubTokens.forRun({
-            hostId: context.hostId,
-            actorUserId,
-            provider,
-            sessionId: context.threadId,
-            ...(bot && { botRequestId: bot.requestId }),
-          });
+          const shareCodexPool =
+            provider === "codex" &&
+            process.env.OMNYO_CODEX_SHARED_APP_SERVER !== "0" &&
+            context.sharedRun !== true &&
+            !bot &&
+            !bypassed &&
+            parent === null &&
+            !context.threadId.startsWith("team:");
+
+          const token = await hubTokens.forRun(
+            shareCodexPool
+              ? {
+                  hostId: context.hostId,
+                  actorUserId,
+                  provider: "codex",
+                  sessionId: null,
+                  purpose: "actor-codex-pool",
+                }
+              : {
+                  hostId: context.hostId,
+                  actorUserId,
+                  provider,
+                  sessionId: context.threadId,
+                  ...(bot && { botRequestId: bot.requestId }),
+                },
+          );
 
           if (provider === "claude") {
             await routing.recordRouted(context.threadId, context.hostId);

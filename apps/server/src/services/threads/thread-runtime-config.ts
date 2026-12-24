@@ -380,6 +380,7 @@ export async function resolveThreadRuntimeCommandConfig(
         threadId: args.thread.id,
         projectId: project.id,
         hostId: host.id,
+        sharedRun: true,
       },
     });
 

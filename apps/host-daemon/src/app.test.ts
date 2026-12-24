@@ -1278,6 +1278,115 @@ describe("createHostDaemonApp", () => {
     expect(reapIdleProviderSessions).toHaveBeenCalledTimes(2);
   });
 
+  it("sweeps extra shared runtime managers alongside the primary runtime manager", async () => {
+    const logger = createLogger();
+
+    const primaryReap = vi.fn(
+      async (
+        _args: RuntimeManagerReapIdleProviderSessionsArgs,
+      ): Promise<RuntimeManagerReapIdleProviderSessionsResult> => ({
+        retainedSessions: [
+          {
+            environmentId: "env-1",
+            threadId: "t-primary",
+            providerId: "codex",
+            processId: null,
+            reason: "active-turn",
+            idleForMs: null,
+          },
+        ],
+        reapedSessions: [
+          {
+            environmentId: "env-1",
+            idleForMs: 700_000,
+            providerId: "codex",
+            providerThreadId: "p-primary",
+            threadId: "t-primary-done",
+          },
+        ],
+      }),
+    );
+
+    const sharedReap = vi.fn(
+      async (
+        _args: RuntimeManagerReapIdleProviderSessionsArgs,
+      ): Promise<RuntimeManagerReapIdleProviderSessionsResult> => ({
+        retainedSessions: [],
+        reapedSessions: [
+          {
+            environmentId: "env-shared",
+            idleForMs: 900_000,
+            providerId: "codex",
+            providerThreadId: "p-shared",
+            threadId: "t-shared-done",
+          },
+        ],
+      }),
+    );
+
+    const ticks: Array<() => void> = [];
+    const recordHousekeepingStatus = vi.fn();
+
+    const setIntervalFn = vi.fn<
+      StartIdleProviderSessionReaperArgsForTest["setIntervalFn"]
+    >((callback) => {
+      ticks.push(callback);
+
+      return { clear: vi.fn(), unref: vi.fn() };
+    });
+
+    const reaper = startIdleProviderSessionReaper({
+      logger,
+      nowMs: () => 5_000,
+      runtimeManager: {
+        reapIdleProviderSessions: primaryReap,
+        recordHousekeepingStatus,
+      },
+      extraRuntimeManagers: () => [{ reapIdleProviderSessions: sharedReap }],
+      readMemoryPressure: async () => ({ status: "observed", level: "normal" }),
+      setIntervalFn,
+    });
+
+    ticks[0]?.();
+    await settleReaperPromiseChain();
+    expect(primaryReap).toHaveBeenCalledWith({
+      idleForMs: 600_000,
+      nowMs: 5_000,
+    });
+    expect(sharedReap).toHaveBeenCalledWith({
+      idleForMs: 600_000,
+      nowMs: 5_000,
+    });
+    expect(recordHousekeepingStatus).toHaveBeenCalledWith(
+      expect.objectContaining({
+        status: "complete",
+        checkedAt: 5_000,
+        idleGraceMs: 600_000,
+        retainedSessions: [
+          expect.objectContaining({
+            threadId: "t-primary",
+            reason: "active-turn",
+          }),
+        ],
+        reapedSessions: [
+          {
+            environmentId: "env-1",
+            idleForMs: 700_000,
+            providerId: "codex",
+            threadId: "t-primary-done",
+          },
+          {
+            environmentId: "env-shared",
+            idleForMs: 900_000,
+            providerId: "codex",
+            threadId: "t-shared-done",
+          },
+        ],
+      }),
+    );
+    reaper.stop();
+  });
+
   it("reconnects through the server connection when event posting sees an inactive session", async () => {
     const { app, fetchRecorder, logger } = await createAppFixture({
       inactiveSessionOnFirstEventPost: true,

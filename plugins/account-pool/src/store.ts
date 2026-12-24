@@ -74,12 +74,45 @@ export const poolRunIdentitySchema = z
     actorUserId: z.string().min(1),
     hostId: z.string().min(1),
     provider: providerSchema,
-    sessionId: z.string().min(1),
+    sessionId: z.string().min(1).nullable(),
     botRequestId: z.string().min(1).optional(),
-    purpose: z.enum(["thread", "model-list"]).optional(),
+    purpose: z.enum(["thread", "model-list", "actor-codex-pool"]).optional(),
     expiresAt: z.number().int().positive(),
   })
-  .strict();
+  .strict()
+  .superRefine((value, ctx) => {
+    if (value.purpose === "actor-codex-pool") {
+      if (value.provider !== "codex") {
+        ctx.addIssue({
+          code: "custom",
+          message: "actor-codex-pool tokens are restricted to codex.",
+          path: ["provider"],
+        });
+      }
+
+      if (value.sessionId !== null) {
+        ctx.addIssue({
+          code: "custom",
+          message: "actor-codex-pool tokens must use null sessionId.",
+          path: ["sessionId"],
+        });
+      }
+
+      if (value.botRequestId !== undefined) {
+        ctx.addIssue({
+          code: "custom",
+          message: "actor-codex-pool tokens cannot bind a bot request.",
+          path: ["botRequestId"],
+        });
+      }
+    } else if (typeof value.sessionId !== "string" || value.sessionId === "") {
+      ctx.addIssue({
+        code: "custom",
+        message: "sessionId is required for non-pooled tokens.",
+        path: ["sessionId"],
+      });
+    }
+  });
 
 export type PoolRunIdentity = z.infer<typeof poolRunIdentitySchema>;
 

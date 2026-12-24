@@ -57,6 +57,7 @@ beforeEach(() => {
     }),
   );
   stubFakeCodexAppServer(scriptPath);
+  vi.stubEnv("OMNYO_CODEX_SHARED_APP_SERVER", "0");
   harness = createBridgeJsonRpcTestHarness(handleLine);
 });
 

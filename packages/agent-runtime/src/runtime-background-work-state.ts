@@ -19,15 +19,21 @@ export type RuntimeStoppedBackgroundTaskEvent = Extract<
   { type: "item/backgroundTask/completed" }
 >;
 
+export const DEFAULT_STALE_BACKGROUND_WORK_MS = 2 * 60 * 60_000;
+
 type OpenTask =
   | {
       kind: "backgroundTask";
       item: ThreadEventBackgroundTaskItem;
       providerThreadId: string;
+      openedAtMs: number;
+      lastUpdatedAtMs: number;
     }
-  | { kind: "turnOrDelegation" };
-
-const OPEN_TURN_OR_DELEGATION: OpenTask = { kind: "turnOrDelegation" };
+  | {
+      kind: "turnOrDelegation";
+      openedAtMs: number;
+      lastUpdatedAtMs: number;
+    };
 
 export class RuntimeBackgroundWorkState {
   private readonly openTasksByThreadId = new Map<
@@ -35,8 +41,32 @@ export class RuntimeBackgroundWorkState {
     Map<string, OpenTask>
   >();
 
+  constructor(private readonly now: () => number = Date.now) {}
+
   clear(): void {
     this.openTasksByThreadId.clear();
+  }
+
+  pruneStaleWork(
+    nowMs = this.now(),
+    maxStaleMs = DEFAULT_STALE_BACKGROUND_WORK_MS,
+  ): number {
+    let pruned = 0;
+
+    for (const [threadId, openTasks] of this.openTasksByThreadId) {
+      for (const [taskId, task] of openTasks) {
+        if (nowMs - task.lastUpdatedAtMs >= maxStaleMs) {
+          openTasks.delete(taskId);
+          pruned += 1;
+        }
+      }
+
+      if (openTasks.size === 0) {
+        this.openTasksByThreadId.delete(threadId);
+      }
+    }
+
+    return pruned;
   }
 
   clearThread(threadId: string): RuntimeStoppedBackgroundTaskEvent[] {
@@ -88,9 +118,17 @@ export class RuntimeBackgroundWorkState {
         scope: event.scope,
       });
 
+      const nowMs = this.now();
+
       this.setTask({
         openTask:
-          event.type === "turn/started" ? OPEN_TURN_OR_DELEGATION : null,
+          event.type === "turn/started"
+            ? {
+                kind: "turnOrDelegation",
+                openedAtMs: nowMs,
+                lastUpdatedAtMs: nowMs,
+              }
+            : null,
         taskId: `turn:${turnId}`,
         threadId: event.threadId,
       });
@@ -140,6 +178,8 @@ export class RuntimeBackgroundWorkState {
     providerThreadId: string;
     threadId: string;
   }): void {
+    const nowMs = this.now();
+
     this.setTask({
       openTask:
         args.item.status === "pending"
@@ -147,6 +187,8 @@ export class RuntimeBackgroundWorkState {
               kind: "backgroundTask",
               item: args.item,
               providerThreadId: args.providerThreadId,
+              openedAtMs: nowMs,
+              lastUpdatedAtMs: nowMs,
             }
           : null,
       taskId: `task:${args.item.id}`,
@@ -158,8 +200,17 @@ export class RuntimeBackgroundWorkState {
     event: Pick<ThreadEvent, "threadId">,
     item: ThreadEventDelegationItem,
   ): void {
+    const nowMs = this.now();
+
     this.setTask({
-      openTask: item.status === "pending" ? OPEN_TURN_OR_DELEGATION : null,
+      openTask:
+        item.status === "pending"
+          ? {
+              kind: "turnOrDelegation",
+              openedAtMs: nowMs,
+              lastUpdatedAtMs: nowMs,
+            }
+          : null,
       taskId: `task:${item.id}`,
       threadId: event.threadId,
     });
@@ -187,7 +238,14 @@ export class RuntimeBackgroundWorkState {
     }
 
     if (openTasks) {
-      openTasks.set(args.taskId, args.openTask);
+      const existing = openTasks.get(args.taskId);
+
+      openTasks.set(
+        args.taskId,
+        existing
+          ? { ...args.openTask, openedAtMs: existing.openedAtMs }
+          : args.openTask,
+      );
 
       return;
     }

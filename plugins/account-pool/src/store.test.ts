@@ -203,6 +203,57 @@ describe("AccountStore", () => {
     expect(await tokens.authenticate("B".repeat(43))).toBe("host-one");
     expect(await tokens.forHost("host-one")).toBe("B".repeat(43));
   });
+
+  it("validates actor-codex-pool run tokens strictly for codex with null sessionId", async () => {
+    const host = createFakePluginHost({ pluginId: "account-pool" });
+    cleanups.push(() => host.harness.lifecycle.dispose());
+    const tokens = new HubTokenStore(host.api.experimental_secrets);
+
+    const pooled = await tokens.forRun({
+      actorUserId: "local-owner",
+      hostId: "host-one",
+      provider: "codex",
+      purpose: "actor-codex-pool",
+      sessionId: null,
+    });
+
+    expect(await tokens.authenticateRun(pooled)).toMatchObject({
+      actorUserId: "local-owner",
+      hostId: "host-one",
+      provider: "codex",
+      purpose: "actor-codex-pool",
+      sessionId: null,
+    });
+
+    await expect(
+      tokens.forRun({
+        actorUserId: "local-owner",
+        hostId: "host-one",
+        provider: "claude",
+        purpose: "actor-codex-pool",
+        sessionId: null,
+      }),
+    ).rejects.toThrow();
+
+    await expect(
+      tokens.forRun({
+        actorUserId: "local-owner",
+        hostId: "host-one",
+        provider: "codex",
+        purpose: "actor-codex-pool",
+        sessionId: "thread-1",
+      }),
+    ).rejects.toThrow();
+
+    await expect(
+      tokens.forRun({
+        actorUserId: "local-owner",
+        hostId: "host-one",
+        provider: "codex",
+        sessionId: null,
+      }),
+    ).rejects.toThrow();
+  });
 });
 
 describe("QuotaStore", () => {

@@ -14,6 +14,7 @@ import {
   historyFromWire,
   historyToWire,
   historyScope,
+  isPooledCodexRunToken,
   MAX_HISTORY_PATCH_BYTES,
   RESPONSES_ROUTE,
   type HistoryEntry,
@@ -478,12 +479,18 @@ export class AccountPoolHub {
 
     if (
       identity !== null &&
-      !(identity.purpose === "model-list" && hasStampedRun(request)) &&
+      !(
+        (identity.purpose === "model-list" ||
+          identity.purpose === "actor-codex-pool") &&
+        hasStampedRun(request)
+      ) &&
       matchesStampedRun(request, identity)
     )
       return this.options.isActorAuthorized(
         identity.actorUserId,
-        identity.purpose === "model-list" ? null : identity.sessionId,
+        identity.purpose === "model-list" || identity.sessionId === null
+          ? null
+          : identity.sessionId,
       )
         ? identity
         : null;
@@ -584,7 +591,7 @@ export class AccountPoolHub {
       );
 
     const bot =
-      identity.purpose === "model-list"
+      identity.purpose === "model-list" || identity.sessionId === null
         ? null
         : this.options.resolveBotRoute?.(identity.sessionId);
 
@@ -2650,7 +2657,7 @@ export class AccountPoolHub {
     routePath: string,
     served: ((account: Account) => void) | undefined,
     actorUserId: string,
-    sessionId: string,
+    sessionId: string | null,
     isModelList = false,
     bot?: IncludedRoute,
     parsedHistory?: ReturnType<ProviderAdapter["parseRequest"]>,
@@ -2979,7 +2986,7 @@ export class AccountPoolHub {
               !canUseAccount(current, actorUserId) ||
               !this.options.isActorAuthorized(
                 actorUserId,
-                isModelList ? null : sessionId,
+                isModelList || sessionId === null ? null : sessionId,
               )
             )
               return adapter.errorResponse(
@@ -3005,7 +3012,10 @@ export class AccountPoolHub {
               }
             }
 
-            const live = this.options.resolveBotRoute?.(sessionId);
+            const live =
+              sessionId === null
+                ? null
+                : this.options.resolveBotRoute?.(sessionId);
 
             if (
               !isModelList &&
@@ -4849,7 +4859,13 @@ function codexHistoryScope(request: Request, routePath: string): string | null {
 
   if (encoding !== null && !/^(identity|zstd)$/iu.test(encoding)) return null;
 
-  return historyScope(token.token, encoding);
+  const threadHint = isPooledCodexRunToken(token.token)
+    ? (request.headers.get("thread-id") ??
+      request.headers.get("session-id") ??
+      request.headers.get("session_id"))
+    : null;
+
+  return historyScope(token.token, encoding, threadHint);
 }
 
 function historyMiss(): Response {

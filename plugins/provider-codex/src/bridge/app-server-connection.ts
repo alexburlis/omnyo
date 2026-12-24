@@ -59,6 +59,7 @@ export interface CodexAppServerConnection {
   request<TResult>(args: CodexAppServerRequestArgs<TResult>): Promise<TResult>;
   kill(): Promise<void>;
   readonly exited: boolean;
+  readonly pid: number | undefined;
 }
 
 export class CodexAppServerExitedError extends Error {
@@ -631,6 +632,10 @@ export function createCodexAppServerConnection(
   return {
     get exited() {
       return isConnectionExited(lifecycle);
+    },
+
+    get pid() {
+      return child.pid;
     },
 
     request({ method, params, resultSchema, timeoutMs }) {
