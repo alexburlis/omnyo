@@ -1011,6 +1011,10 @@
     inset 0 calc(-1 * var(--hairline)) var(--border-hairline);
 }
 
+[data-composer-banner-band-clip] {
+  display: contents;
+}
+
 [data-composer-banner-band-content] {
   display: flow-root;
   flex: none;
@@ -1093,7 +1097,12 @@ html[data-window-vibrancy]
 
 /* A nested draft or a closed tray cannot join the outer editor. */
 [data-promptbox-shell][data-has-dock-surface="true"] {
-  > :is([data-composer-banner-stack], [data-composer-status-tray][data-shown]) {
+  > :is([data-composer-banner-stack], [data-composer-status-tray][data-shown]),
+  > [data-composer-upper-chrome]
+    > :is(
+      [data-composer-banner-stack],
+      [data-composer-status-tray][data-shown]
+    ) {
     margin-bottom: 0;
 
     @media (prefers-reduced-motion: no-preference) {
@@ -1109,12 +1118,26 @@ html[data-window-vibrancy]
     > [data-composer-status-tray][data-shown]
       > [data-composer-status-content]
       > [data-composer-queue]
+      > [data-queue-attached]:last-child,
+    > [data-composer-upper-chrome]
+      > [data-composer-banner-stack]
+      > [data-composer-queue]
+      > [data-queue-attached]:last-child,
+    > [data-composer-upper-chrome]
+      > [data-composer-status-tray][data-shown]
+      > [data-composer-status-content]
+      > [data-composer-queue]
       > [data-queue-attached]:last-child
   ) {
     > :is(
       [data-composer-banner-stack]:has(> [data-composer-queue]),
       [data-composer-status-tray][data-shown]
-    ) {
+    ),
+    > [data-composer-upper-chrome]
+      > :is(
+        [data-composer-banner-stack]:has(> [data-composer-queue]),
+        [data-composer-status-tray][data-shown]
+      ) {
       /* Only overlap the card's pb-3, after consuming the stack gap. */
       margin-bottom: calc(-0.75rem - var(--composer-gap));
     }
@@ -2038,6 +2061,23 @@ html[data-window-vibrancy]
       transparent
     )
     top / 100% 1px no-repeat border-box;
+}
+
+@media (width < 48rem) {
+  body[data-software-keyboard-baseline]
+    :is(
+      [data-sidebar="panel"][data-vaul-drawer-direction][data-state="closed"]:not(
+          [data-sidebar-mobile-dragging]
+        ),
+      [data-testid="secondary-panel-shelf"][data-state="closed"]
+    ) {
+    height: var(--omnyo-keyboard-baseline-height, var(--omnyo-shell-height));
+    --omnyo-effective-safe-bottom: var(
+      --omnyo-keyboard-baseline-safe-bottom,
+      env(safe-area-inset-bottom, 0px)
+    );
+    contain: layout style;
+  }
 }
 
 @media (max-width: 767px) and (pointer: coarse) {

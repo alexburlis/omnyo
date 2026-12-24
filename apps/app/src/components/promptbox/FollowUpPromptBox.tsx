@@ -1158,93 +1158,95 @@ function DefaultFollowUpComposer({
               : "relative [--composer-gap:0.375rem]",
           )}
         >
-          {!showsPrompt && machineStatus ? (
-            <div className="flex min-w-0 empty:hidden">{machineStatus}</div>
-          ) : null}
-          {statusTray === null ? (
-            <ComposerBannerStack className="gap-(--composer-gap) empty:hidden md:after:content-['']">
-              {statusContent}
-              {pendingInteraction}
-            </ComposerBannerStack>
-          ) : (
-            <>
-              <ComposerBannerStack className="empty:hidden">
-                {attention}
+          <div data-composer-upper-chrome="" className="contents">
+            {!showsPrompt && machineStatus ? (
+              <div className="flex min-w-0 empty:hidden">{machineStatus}</div>
+            ) : null}
+            {statusTray === null ? (
+              <ComposerBannerStack className="gap-(--composer-gap) empty:hidden md:after:content-['']">
+                {statusContent}
                 {pendingInteraction}
               </ComposerBannerStack>
-              {mobileActionRow === null ? (
-                <ComposerStatusLine
-                  companion={inlineCompanion}
-                  toggle={trayToggle}
-                  summary={
-                    working === null || statusTray.open ? null : (
-                      <span
-                        role="status"
-                        title={working.detail}
-                        className="flex min-w-0 flex-1 items-center gap-1.5 px-2 text-xs text-muted-foreground"
-                      >
+            ) : (
+              <>
+                <ComposerBannerStack className="empty:hidden">
+                  {attention}
+                  {pendingInteraction}
+                </ComposerBannerStack>
+                {mobileActionRow === null ? (
+                  <ComposerStatusLine
+                    companion={inlineCompanion}
+                    toggle={trayToggle}
+                    summary={
+                      working === null || statusTray.open ? null : (
                         <span
-                          key={working.label}
-                          className={cn(
-                            "min-w-0 truncate",
-                            activityChanged && REVEALED_CONTENT_MOTION,
-                            "motion-reduce:animate-none",
-                          )}
+                          role="status"
+                          title={working.detail}
+                          className="flex min-w-0 flex-1 items-center gap-1.5 px-2 text-xs text-muted-foreground"
                         >
-                          {working.label}
-                        </span>
-                        {hideWorkingTime ||
-                        working.startedAt === null ? null : (
                           <span
-                            aria-hidden="true"
-                            className="shrink-0 tabular-nums"
+                            key={working.label}
+                            className={cn(
+                              "min-w-0 truncate",
+                              activityChanged && REVEALED_CONTENT_MOTION,
+                              "motion-reduce:animate-none",
+                            )}
                           >
-                            <LiveDurationText startedAt={working.startedAt} />
+                            {working.label}
                           </span>
-                        )}
-                      </span>
-                    )
-                  }
-                />
-              ) : null}
-              <ComposerStatusTray
-                id={statusTray.id}
-                open={statusTray.open}
-                resetKey={statusTray.resetKey}
-                onContentChange={statusTray.onContentChange}
-              >
-                {working === null ? null : (
-                  <p
-                    role="status"
-                    className="flex min-w-0 items-start gap-1.5 px-2 text-xs text-muted-foreground"
-                  >
-                    <span
-                      key={working.detail}
-                      className={cn(
-                        "min-w-0 wrap-anywhere",
-                        activityChanged && REVEALED_CONTENT_MOTION,
-                        "motion-reduce:animate-none",
-                      )}
+                          {hideWorkingTime ||
+                          working.startedAt === null ? null : (
+                            <span
+                              aria-hidden="true"
+                              className="shrink-0 tabular-nums"
+                            >
+                              <LiveDurationText startedAt={working.startedAt} />
+                            </span>
+                          )}
+                        </span>
+                      )
+                    }
+                  />
+                ) : null}
+                <ComposerStatusTray
+                  id={statusTray.id}
+                  open={statusTray.open}
+                  resetKey={statusTray.resetKey}
+                  onContentChange={statusTray.onContentChange}
+                >
+                  {working === null ? null : (
+                    <p
+                      role="status"
+                      className="flex min-w-0 items-start gap-1.5 px-2 text-xs text-muted-foreground"
                     >
-                      {working.detail}
-                    </span>
-                    {statusTray.open && working.startedAt !== null ? (
                       <span
-                        aria-hidden="true"
-                        className="shrink-0 tabular-nums"
+                        key={working.detail}
+                        className={cn(
+                          "min-w-0 wrap-anywhere",
+                          activityChanged && REVEALED_CONTENT_MOTION,
+                          "motion-reduce:animate-none",
+                        )}
                       >
-                        <LiveDurationText startedAt={working.startedAt} />
+                        {working.detail}
                       </span>
-                    ) : null}
-                  </p>
-                )}
-                {statusContent}
-              </ComposerStatusTray>
-            </>
-          )}
-          {statusTray === null && pendingInteraction === null
-            ? inlineCompanion
-            : null}
+                      {statusTray.open && working.startedAt !== null ? (
+                        <span
+                          aria-hidden="true"
+                          className="shrink-0 tabular-nums"
+                        >
+                          <LiveDurationText startedAt={working.startedAt} />
+                        </span>
+                      ) : null}
+                    </p>
+                  )}
+                  {statusContent}
+                </ComposerStatusTray>
+              </>
+            )}
+            {statusTray === null && pendingInteraction === null
+              ? inlineCompanion
+              : null}
+          </div>
           <div
             data-follow-up-composer-anchor=""
             data-composer-prompt-visible={showsPrompt ? "" : undefined}

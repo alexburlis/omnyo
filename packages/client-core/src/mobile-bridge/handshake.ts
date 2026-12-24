@@ -29,6 +29,7 @@ export const NATIVE_CAPABILITIES = [
   "confirm-prompt",
   "connect-sign-in",
   "appearance",
+  "keyboard",
 ] as const;
 
 export const nativeCapabilitySchema = z.enum(NATIVE_CAPABILITIES);

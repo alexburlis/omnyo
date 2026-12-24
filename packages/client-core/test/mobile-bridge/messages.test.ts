@@ -297,6 +297,52 @@ describe("parseShellToPageEvent", () => {
     });
   });
 
+  it("validates native keyboard lifecycle events", () => {
+    for (const phase of [
+      "will-show",
+      "did-show",
+      "will-hide",
+      "did-hide",
+    ] as const) {
+      expect(
+        parseShellToPageEvent({
+          type: "keyboard",
+          phase,
+          height: 300,
+          durationMs: 250,
+        }),
+      ).toEqual({
+        type: "keyboard",
+        phase,
+        height: 300,
+        durationMs: 250,
+      });
+    }
+
+    expect(
+      parseNativeShellHandshake({
+        ...handshake,
+        capabilities: [...handshake.capabilities, "keyboard"],
+      })?.capabilities,
+    ).toContain("keyboard");
+
+    for (const invalid of [
+      { type: "keyboard", phase: "moving", height: 300, durationMs: 250 },
+      { type: "keyboard", phase: "will-show", height: -1, durationMs: 250 },
+      { type: "keyboard", phase: "will-show", height: 4001, durationMs: 250 },
+      { type: "keyboard", phase: "will-show", height: 300, durationMs: 5001 },
+      {
+        type: "keyboard",
+        phase: "will-show",
+        height: 300,
+        durationMs: 250,
+        extra: true,
+      },
+    ]) {
+      expect(parseShellToPageEvent(invalid)).toBeNull();
+    }
+  });
+
   it("rejects external and malformed navigation requests", () => {
     for (const path of [
       "",

@@ -1888,8 +1888,13 @@ describe("FollowUpPromptBox", () => {
       .getByTestId("needs-you")
       .closest("[data-composer-banner-band]");
 
+    const upperChrome = screen
+      .getByTestId("queue")
+      .closest("[data-composer-upper-chrome]");
+
     expect(order).toEqual(["queue", "needs-you", "changes-tray", "prompt-box"]);
     expect(frame?.hasAttribute("data-composer-prompt-visible")).toBe(true);
+    expect(upperChrome?.nextElementSibling).toBe(frame);
     expect(band?.parentElement).toBe(frame);
     expect(band?.contains(screen.getByTestId("changes-tray"))).toBe(true);
 
