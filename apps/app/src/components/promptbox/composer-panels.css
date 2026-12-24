@@ -51,9 +51,9 @@
     font-size: 13px;
     gap: calc(var(--spacing) * 1.5);
   }
-  [data-app-content-shell]:has([data-compact-bottom-bar]),
-  [data-app-content-shell]:has(
-      [data-chat-header]:not(:has([data-compact-bottom-bar]))
+  [data-app-content-shell][data-compact-chat-chromeless],
+  [data-app-content-shell]:not([data-compact-chat-chromeless]):has(
+      [data-chat-header]
     ):has(
       [data-app-composer-role="primary"]
         :is(
@@ -73,6 +73,20 @@
       )
   ) {
     padding: 0 calc(var(--spacing) * 3) calc(var(--spacing) * 0.5);
+  }
+  [data-app-content-shell][data-compact-chat-chromeless]
+    .chat-prompt-box:has(
+      [data-app-composer-role="primary"]
+        :is(
+          [data-composer-prompt-visible],
+          [data-composer-mobile-action],
+          [data-composer-prompt-placeholder]
+        )
+    ) {
+    padding-bottom: max(
+      0.5rem,
+      var(--omnyo-effective-safe-bottom, env(safe-area-inset-bottom, 0px))
+    );
   }
   [data-app-composer-role="primary"][data-has-prompt="true"] {
     position: relative;
@@ -131,9 +145,71 @@
       gap: calc(var(--spacing) * 0.25);
     }
   }
-  [data-app-content-shell]:has(
-    [data-chat-header]:not(:has([data-compact-bottom-bar]))
-  ) {
+  [data-app-content-shell][data-compact-chat-chromeless] {
+    --status-inset: env(safe-area-inset-top, 0px);
+    padding-top: 0;
+    & > main {
+      overflow-y: clip;
+    }
+    & [data-bottom-anchored-scroll] {
+      position: relative;
+      --toolbar-scroll-inset: 0px;
+      & > [data-page-scroll-viewport] {
+        scroll-padding-top: calc(var(--status-inset) + 1rem);
+      }
+      & > [data-page-scroll-viewport] > div {
+        padding-top: calc(var(--status-inset) + 0.75rem);
+      }
+      & > [data-page-scroll-viewport] .sticky:not([data-scroll-footer]) {
+        top: calc(var(--status-inset) + 0.5rem);
+      }
+      &::before {
+        content: "";
+        pointer-events: none;
+        position: absolute;
+        inset: 0 0 auto;
+        z-index: 31;
+        height: calc(var(--status-inset) + 2.5rem);
+        opacity: 1;
+        background: linear-gradient(
+          to bottom,
+          var(--canvas) 0%,
+          color-mix(in srgb, var(--canvas) 92%, transparent) 46%,
+          color-mix(in srgb, var(--canvas) 62%, transparent) 72%,
+          color-mix(in srgb, var(--canvas) 22%, transparent) 88%,
+          transparent 100%
+        );
+      }
+    }
+  }
+  @media (forced-colors: none) and (prefers-contrast: no-preference) and (not (prefers-reduced-transparency: reduce)) {
+    @supports (backdrop-filter: blur(1px)) or
+      (-webkit-backdrop-filter: blur(1px)) {
+      [data-app-content-shell][data-compact-chat-chromeless]
+        [data-bottom-anchored-scroll]::before {
+        background: var(--material-header-tint);
+        -webkit-backdrop-filter: var(--material-header-filter);
+        backdrop-filter: var(--material-header-filter);
+        -webkit-mask-image: linear-gradient(
+          to bottom,
+          black 0%,
+          black 48%,
+          rgb(0 0 0 / 55%) 74%,
+          transparent 100%
+        );
+        mask-image: linear-gradient(
+          to bottom,
+          black 0%,
+          black 48%,
+          rgb(0 0 0 / 55%) 74%,
+          transparent 100%
+        );
+      }
+    }
+  }
+  [data-app-content-shell]:not([data-compact-chat-chromeless]):has(
+      [data-chat-header]
+    ) {
     --omnyo-chat-header-offset: var(--omnyo-app-chrome-row-height);
     --status-inset: 0px;
     & [data-chat-header] > [data-app-page-header] {
@@ -173,16 +249,15 @@
       }
     }
   }
-  [data-app-content-shell]:not(:has(> main:first-child)):has(
-      [data-chat-header]:not(:has([data-compact-bottom-bar]))
-    )
-    > main,
-  [data-app-content-shell]:has([data-compact-bottom-bar]) > main {
+  [data-app-content-shell]:not(:has(> main:first-child)):not(
+      [data-compact-chat-chromeless]
+    ):has([data-chat-header])
+    > main {
     overflow-y: clip;
   }
-  [data-app-content-shell]:has(> main:first-child):has(
-      [data-chat-header]:not(:has([data-compact-bottom-bar]))
-    ) {
+  [data-app-content-shell]:has(> main:first-child):not(
+      [data-compact-chat-chromeless]
+    ):has([data-chat-header]) {
     --omnyo-chat-header-offset: calc(
       env(safe-area-inset-top, 0px) + var(--omnyo-app-chrome-row-height)
     );
@@ -193,9 +268,9 @@
     }
   }
   @media (prefers-reduced-motion: no-preference) {
-    [data-app-content-shell]:has(
-      [data-chat-header]:not(:has([data-compact-bottom-bar]))
-    ) {
+    [data-app-content-shell]:not([data-compact-chat-chromeless]):has(
+        [data-chat-header]
+      ) {
       & [data-chat-header] > [data-app-page-header] {
         transition:
           transform var(--omnyo-keyboard-duration, var(--motion-duration-base))
@@ -209,19 +284,6 @@
           var(--omnyo-keyboard-duration, var(--motion-duration-base))
           var(--motion-ease-out);
       }
-    }
-    [data-app-content-shell]:has([data-compact-bottom-bar])
-      [data-chat-header]
-      > [data-compact-bottom-bar] {
-      transition:
-        margin-bottom
-          var(--omnyo-keyboard-duration, var(--motion-duration-base))
-          var(--motion-ease-sheet),
-        transform var(--omnyo-keyboard-duration, var(--motion-duration-base))
-          var(--motion-ease-sheet),
-        opacity var(--omnyo-keyboard-duration, var(--motion-duration-base))
-          var(--motion-ease-out),
-        visibility 0s linear 0s;
     }
     [data-testid="app-sidebar-trigger-overlay"] {
       transition:
@@ -252,16 +314,15 @@
     }
   }
   body[data-software-keyboard="composer"] {
-    &:not(:has([data-compact-bottom-bar]))
-      [data-testid="app-sidebar-trigger-overlay"] {
+    & [data-testid="app-sidebar-trigger-overlay"] {
       transform: translate3d(0, calc(-100% - env(safe-area-inset-top, 0px)), 0);
       opacity: 0;
       pointer-events: none;
       visibility: hidden;
     }
     &
-      [data-app-content-shell]:has(
-        [data-chat-header]:not(:has([data-compact-bottom-bar]))
+      [data-app-content-shell]:not([data-compact-chat-chromeless]):has(
+        [data-chat-header]
       ) {
       & [data-chat-header] > [data-app-page-header] {
         transform: translate3d(0, -100%, 0);
@@ -282,16 +343,6 @@
         top: calc(var(--status-inset) + 8px);
       }
     }
-    &
-      [data-app-content-shell]:has([data-compact-bottom-bar])
-      [data-chat-header]
-      > [data-compact-bottom-bar] {
-      margin-bottom: calc(-1 * var(--omnyo-app-chrome-row-height));
-      transform: translate3d(0, 100%, 0);
-      opacity: 0;
-      pointer-events: none;
-      visibility: hidden;
-    }
     & [data-app-composer-role="primary"][data-has-prompt="true"] {
       & > [data-composer-upper-chrome] {
         transform: translate3d(0, 12px, 0);
@@ -309,11 +360,10 @@
   }
   @media (prefers-reduced-motion: no-preference) {
     body[data-software-keyboard="composer"] {
-      &:not(:has([data-compact-bottom-bar]))
-        [data-testid="app-sidebar-trigger-overlay"],
+      & [data-testid="app-sidebar-trigger-overlay"],
       &
-        [data-app-content-shell]:has(
-          [data-chat-header]:not(:has([data-compact-bottom-bar]))
+        [data-app-content-shell]:not([data-compact-chat-chromeless]):has(
+          [data-chat-header]
         )
         [data-chat-header]
         > [data-app-page-header],
@@ -321,21 +371,6 @@
         [data-app-composer-role="primary"][data-has-prompt="true"]
         > [data-composer-upper-chrome] {
         transition:
-          transform var(--omnyo-keyboard-duration, var(--motion-duration-base))
-            var(--motion-ease-sheet),
-          opacity var(--omnyo-keyboard-duration, var(--motion-duration-base))
-            var(--motion-ease-out),
-          visibility 0s linear
-            var(--omnyo-keyboard-duration, var(--motion-duration-base));
-      }
-      &
-        [data-app-content-shell]:has([data-compact-bottom-bar])
-        [data-chat-header]
-        > [data-compact-bottom-bar] {
-        transition:
-          margin-bottom
-            var(--omnyo-keyboard-duration, var(--motion-duration-base))
-            var(--motion-ease-sheet),
           transform var(--omnyo-keyboard-duration, var(--motion-duration-base))
             var(--motion-ease-sheet),
           opacity var(--omnyo-keyboard-duration, var(--motion-duration-base))

@@ -64,6 +64,7 @@ export function useHorizontalDismissDrag(options: Options) {
   const optionsRef = useLatestRef(options);
   const wasEnabledRef = React.useRef(options.enabled);
   const prevResetKeyRef = React.useRef(options.resetKey);
+  const dismissSettlingRef = React.useRef(false);
 
   const scheduleSettleRef = React.useRef<
     ((settleMs: number, onSettled: () => void) => void) | null
@@ -90,20 +91,31 @@ export function useHorizontalDismissDrag(options: Options) {
           MOTION_DURATION_MS.drawer,
         );
 
-      current.onProgress({
-        progress,
-        fromProgress: session.progress,
-        velocityX,
-        settling: true,
-        settleMs,
-        width: session.width,
-      });
-
       if (dismiss && current.dismissTiming === "immediate") {
+        dismissSettlingRef.current = settleMs > 0;
+        current.onProgress({
+          progress,
+          fromProgress: session.progress,
+          velocityX,
+          settling: true,
+          settleMs,
+          width: session.width,
+        });
         current.onDismiss();
+      } else {
+        current.onProgress({
+          progress,
+          fromProgress: session.progress,
+          velocityX,
+          settling: true,
+          settleMs,
+          width: session.width,
+        });
       }
 
       scheduleSettleRef.current?.(settleMs, () => {
+        dismissSettlingRef.current = false;
+
         if (dismiss && current.dismissTiming === "settled") {
           optionsRef.current.onDismiss();
         } else {
@@ -159,6 +171,7 @@ export function useHorizontalDismissDrag(options: Options) {
       settleRef.current(1, session, getReleaseVelocity(session, event), false);
     },
     onUnmount: () => {
+      dismissSettlingRef.current = false;
       optionsRef.current.onClear();
     },
   });
@@ -272,13 +285,21 @@ export function useHorizontalDismissDrag(options: Options) {
     prevResetKeyRef.current = options.resetKey;
 
     if (!wasEnabled && options.enabled) {
+      dismissSettlingRef.current = false;
       clearSession();
       clearSettle();
 
       return;
     }
 
+    if (dismissSettlingRef.current && options.dismissTiming === "immediate") {
+      clearSession();
+
+      return;
+    }
+
     if (wasEnabled || (resetChanged && options.dismissTiming === "settled")) {
+      dismissSettlingRef.current = false;
       clearSession();
       clearSettle();
       optionsRef.current.onClear();

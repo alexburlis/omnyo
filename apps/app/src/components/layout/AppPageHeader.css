@@ -78,37 +78,6 @@
 }
 
 @media (width < 48rem) {
-  /* Keep the same sidebar trigger, including native Back and the unread dot. */
-  body:has([data-compact-bottom-bar]) {
-    --chat-bar-inset: max(16px, calc(var(--omnyo-raw-safe-bottom) * 0.65));
-
-    & [data-compact-bottom-bar] {
-      padding-inline: var(--chat-bar-inset);
-    }
-    &:not(:has([data-pane-takeover] [data-decision-view]))
-      [data-compact-sidebar-trigger] {
-      top: auto;
-      bottom: 0;
-      padding-left: var(--chat-bar-inset);
-    }
-  }
-
-  body[data-software-keyboard="composer"]:has([data-compact-bottom-bar]):not(
-      :has([data-pane-takeover] [data-decision-view])
-    )
-    [data-compact-sidebar-trigger] {
-    transform: translate3d(0, 100%, 0);
-    opacity: 0;
-    pointer-events: none;
-    visibility: hidden;
-  }
-
-  [data-chat-header]:has([data-compact-bottom-bar])
-    ~ [data-split-resize-grid-root]
-    [data-bottom-anchored-scroll] {
-    --toolbar-scroll-inset: 0px;
-  }
-
   html[data-native-platform="ios"]
     [data-app-page-header][data-scroll-under]:has(
       ~ [data-toolbar-scroll-edge],
@@ -139,7 +108,7 @@
 
   html[data-native-platform="ios"]
     [data-toolbar-scrolled]
-    [data-app-page-header][data-scroll-under] {
+    [data-app-page-header][data-scroll-under]:not(.chat-page-header) {
     border-bottom: 0.5px solid var(--border-hairline);
     background: color-mix(in oklab, var(--canvas) 80%, transparent);
     -webkit-backdrop-filter: blur(20px) saturate(180%);
@@ -174,7 +143,7 @@
       :is(
         [data-app-page-header][data-scroll-under][data-scrolled],
         [data-toolbar-scrolled] [data-app-page-header][data-scroll-under]
-      ) {
+      ):not(.chat-page-header) {
       background: var(--canvas);
     }
   }

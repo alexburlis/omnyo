@@ -58,6 +58,10 @@ import { glidePromptBoxHeight } from "./prompt-box-height-glide";
 import { COMPOSER_TOOL_BUTTON_CLASS } from "./composer-tool-button";
 import { ComposerBannersSlot } from "@/components/plugin/PluginComposerBanners";
 import { MobilePendingInteractionProvider } from "@/components/thread/pending-interactions/MobilePendingInteraction";
+import {
+  MobileNeedsYouHeaderButton,
+  useMobileNeedsYouHeaderButtonVisible,
+} from "@/components/thread/mobile-needs-you";
 import { ComposerBannerBand, ComposerBannerStack } from "./ComposerBannerStack";
 import type { ComposerWorkingState } from "./composer-activity";
 import {
@@ -1002,6 +1006,9 @@ function FollowUpPromptBoxWithComposer({
       controller={extensionController}
       defaultRenderer={
         <DefaultFollowUpComposer
+          threadId={
+            composerScope?.kind === "thread" ? composerScope.threadId : null
+          }
           active={composer.threadRuntimeDisplayStatus === "active"}
           machineStatus={
             hasPendingInteraction && !showsMobileActionRow
@@ -1050,6 +1057,7 @@ function FollowUpPromptBoxWithComposer({
 }
 
 interface DefaultFollowUpComposerProps {
+  threadId: string | null;
   active: boolean;
   machineStatus: ReactNode;
   composerElement: ReactNode;
@@ -1078,6 +1086,7 @@ interface DefaultFollowUpComposerProps {
 }
 
 function DefaultFollowUpComposer({
+  threadId,
   active,
   machineStatus,
   composerElement,
@@ -1130,6 +1139,9 @@ function DefaultFollowUpComposer({
     </ComposerBannersSlot>
   );
 
+  const showNeedsYouReopenButton =
+    useMobileNeedsYouHeaderButtonVisible(threadId);
+
   const trayToggle = statusTray?.hasContent ? (
     <ComposerStatusTrayToggle
       controlsId={statusTray.id}
@@ -1138,6 +1150,16 @@ function DefaultFollowUpComposer({
       onToggle={statusTray.onToggle}
     />
   ) : null;
+
+  const statusLineToggle =
+    statusTray !== null && showNeedsYouReopenButton && threadId !== null ? (
+      <div className="flex shrink-0 items-center gap-1">
+        <MobileNeedsYouHeaderButton threadId={threadId} />
+        {trayToggle}
+      </div>
+    ) : (
+      trayToggle
+    );
 
   return (
     <MobilePendingInteractionProvider>
@@ -1176,7 +1198,7 @@ function DefaultFollowUpComposer({
                 {mobileActionRow === null ? (
                   <ComposerStatusLine
                     companion={inlineCompanion}
-                    toggle={trayToggle}
+                    toggle={statusLineToggle}
                     summary={
                       working === null || statusTray.open ? null : (
                         <span

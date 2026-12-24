@@ -73,7 +73,7 @@ export function PageShellFooter({
   if (!children) return null;
 
   return (
-    <div className="relative shrink-0 bg-background">
+    <div data-page-shell-footer="" className="relative shrink-0 bg-background">
       <OverflowFade placement="above" tone="background" />
       <div
         className={cn(

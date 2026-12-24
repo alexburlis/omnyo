@@ -8,10 +8,20 @@ export const COMPACT_SHELF_HIDDEN_FIXED_CHROME_CLASS =
 let compactSecondaryPanelPresentation: CompactSecondaryPanelPresentation =
   "closed";
 
+let compactSecondaryPanelDragging = false;
+
 const listeners = new Set<() => void>();
 
 export function getCompactSecondaryPanelPresentation(): CompactSecondaryPanelPresentation {
   return compactSecondaryPanelPresentation;
+}
+
+export function isCompactSecondaryPanelDragging(): boolean {
+  return compactSecondaryPanelDragging;
+}
+
+export function setCompactSecondaryPanelDragging(dragging: boolean): void {
+  compactSecondaryPanelDragging = dragging;
 }
 
 export function setCompactSecondaryPanelPresentation(

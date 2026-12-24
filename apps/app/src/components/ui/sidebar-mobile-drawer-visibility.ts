@@ -1,5 +1,7 @@
 let compactSidebarDrawerShowing = false;
 
+let compactSidebarDragging = false;
+
 let compactSidebarClosePaintPending = false;
 
 let compactSidebarClosePaintFrameId: number | null = null;
@@ -8,6 +10,14 @@ const listeners = new Set<() => void>();
 
 export function isCompactSidebarDrawerShowing(): boolean {
   return compactSidebarDrawerShowing;
+}
+
+export function isCompactSidebarDragging(): boolean {
+  return compactSidebarDragging;
+}
+
+export function setCompactSidebarDragging(dragging: boolean): void {
+  compactSidebarDragging = dragging;
 }
 
 export function isCompactSidebarClosePaintPending(): boolean {

@@ -1,12 +1,22 @@
 // @vitest-environment jsdom
 
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+} from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CompactSecondaryPanelShelf } from "./CompactSecondaryPanelShelf";
 import { MobilePanelTabPager } from "./MobilePanelTabPager";
 import { APP_OVERLAY_LAYER } from "@/components/ui/app-overlay-layers";
-import { getCompactSecondaryPanelPresentation } from "@/components/ui/secondary-panel-shelf-visibility";
+import {
+  getCompactSecondaryPanelPresentation,
+  setCompactSecondaryPanelDragging,
+} from "@/components/ui/secondary-panel-shelf-visibility";
+import { setCompactSidebarDrawerShowing } from "@/components/ui/sidebar-mobile-drawer-visibility";
 
 function createTouch(clientX: number, clientY: number): Touch {
   return { identifier: 1, clientX, clientY } as Touch;
@@ -42,7 +52,10 @@ function fireTouch(
 
 afterEach(() => {
   cleanup();
+  setCompactSidebarDrawerShowing(false);
+  setCompactSecondaryPanelDragging(false);
   window.getSelection()?.removeAllRanges();
+  vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
@@ -460,5 +473,166 @@ describe("CompactSecondaryPanelShelf", () => {
     const shelf = screen.getByTestId("secondary-panel-shelf");
     expect(shelf.closest('[data-sidebar="inset"]')).toBeNull();
     expect(shelf.parentElement).toBe(document.body);
+  });
+
+  it("opens on a left swipe from the main inset and supports back-and-forth swipes", () => {
+    vi.useFakeTimers();
+    const inset = document.createElement("main");
+    inset.dataset.sidebar = "inset";
+    document.body.appendChild(inset);
+
+    function Harness() {
+      const [open, setOpen] = useState(false);
+
+      return (
+        <CompactSecondaryPanelShelf
+          canSwipeOpen={!open}
+          open={open}
+          onClose={() => setOpen(false)}
+          onOpen={() => setOpen(true)}
+          srLabel="Right panel"
+        >
+          <div data-testid="panel-body" />
+        </CompactSecondaryPanelShelf>
+      );
+    }
+
+    render(<Harness />);
+    const shelf = screen.getByTestId("secondary-panel-shelf");
+    Object.defineProperty(shelf, "clientWidth", { value: 300 });
+
+    fireTouch(inset, "touchstart", createTouch(280, 160));
+    fireTouch(window, "touchmove", createTouch(130, 162));
+    expect(shelf.className).not.toContain("data-[state=closed]:invisible");
+    expect(shelf.style.zIndex).toBe(
+      String(APP_OVERLAY_LAYER.secondaryPanelFullPage),
+    );
+    expect(shelf.style.translate).toBe("150px");
+    expect(inset.style.translate).toBe("-150px");
+
+    fireTouch(window, "touchend", createTouch(130, 162));
+    expect(shelf.dataset.state).toBe("full");
+
+    act(() => {
+      vi.advanceTimersByTime(300);
+    });
+    expect(shelf.style.translate).toBe("");
+    expect(inset.style.translate).toBe("");
+
+    fireTouch(shelf, "touchstart", createTouch(60, 160));
+    fireTouch(window, "touchmove", createTouch(210, 162));
+    fireTouch(window, "touchend", createTouch(210, 162));
+    expect(shelf.dataset.state).toBe("closed");
+    expect(shelf.style.translate).toBe("300px");
+    expect(shelf.style.transition).toMatch(/^translate \d+ms/);
+
+    act(() => {
+      vi.advanceTimersByTime(300);
+    });
+    expect(shelf.style.translate).toBe("");
+
+    fireTouch(inset, "touchstart", createTouch(280, 160));
+    fireTouch(window, "touchmove", createTouch(120, 162));
+    fireTouch(window, "touchend", createTouch(120, 162));
+    expect(shelf.dataset.state).toBe("full");
+    inset.remove();
+  });
+
+  it("cancels a short open swipe and clears drag styles after settling", () => {
+    vi.useFakeTimers();
+    const onOpen = vi.fn();
+    const inset = document.createElement("main");
+    inset.dataset.sidebar = "inset";
+    document.body.appendChild(inset);
+
+    render(
+      <CompactSecondaryPanelShelf
+        canSwipeOpen
+        open={false}
+        onClose={vi.fn()}
+        onOpen={onOpen}
+        srLabel="Right panel"
+      >
+        <div data-testid="panel-body" />
+      </CompactSecondaryPanelShelf>,
+    );
+    const shelf = screen.getByTestId("secondary-panel-shelf");
+    Object.defineProperty(shelf, "clientWidth", { value: 300 });
+
+    fireTouch(inset, "touchstart", createTouch(280, 160));
+    fireTouch(window, "touchmove", createTouch(250, 162));
+    fireTouch(window, "touchend", createTouch(250, 162));
+    expect(onOpen).not.toHaveBeenCalled();
+
+    act(() => {
+      vi.advanceTimersByTime(300);
+    });
+    expect(shelf.style.translate).toBe("");
+    expect(shelf.className).toContain("data-[state=closed]:invisible");
+    expect(shelf.style.zIndex).toBe(String(APP_OVERLAY_LAYER.secondaryPanel));
+    expect(inset.style.translate).toBe("");
+    inset.remove();
+  });
+
+  it("ignores left swipes that start on inputs, horizontal scrollers, opposite drags, open sidebars, or drawers", () => {
+    const onOpen = vi.fn();
+    const inset = document.createElement("main");
+    inset.dataset.sidebar = "inset";
+    const input = document.createElement("input");
+    const scroller = document.createElement("div");
+    scroller.style.overflowX = "auto";
+    Object.defineProperty(scroller, "scrollWidth", { value: 500 });
+    Object.defineProperty(scroller, "clientWidth", { value: 100 });
+    inset.append(input, scroller);
+    document.body.appendChild(inset);
+
+    render(
+      <CompactSecondaryPanelShelf
+        canSwipeOpen
+        open={false}
+        onClose={vi.fn()}
+        onOpen={onOpen}
+        srLabel="Right panel"
+      >
+        <div data-testid="panel-body" />
+      </CompactSecondaryPanelShelf>,
+    );
+    const shelf = screen.getByTestId("secondary-panel-shelf");
+    Object.defineProperty(shelf, "clientWidth", { value: 300 });
+
+    fireTouch(input, "touchstart", createTouch(280, 160));
+    fireTouch(window, "touchmove", createTouch(100, 162));
+    fireTouch(window, "touchend", createTouch(100, 162));
+    expect(onOpen).not.toHaveBeenCalled();
+
+    fireTouch(scroller, "touchstart", createTouch(280, 160));
+    fireTouch(window, "touchmove", createTouch(100, 162));
+    fireTouch(window, "touchend", createTouch(100, 162));
+    expect(onOpen).not.toHaveBeenCalled();
+
+    fireTouch(inset, "touchstart", createTouch(180, 160));
+    fireTouch(window, "touchmove", createTouch(210, 160));
+    fireTouch(window, "touchmove", createTouch(40, 160));
+    fireTouch(window, "touchend", createTouch(40, 160));
+    expect(onOpen).not.toHaveBeenCalled();
+
+    setCompactSidebarDrawerShowing(true);
+    fireTouch(inset, "touchstart", createTouch(280, 160));
+    fireTouch(window, "touchmove", createTouch(100, 162));
+    fireTouch(window, "touchend", createTouch(100, 162));
+    expect(onOpen).not.toHaveBeenCalled();
+    setCompactSidebarDrawerShowing(false);
+
+    const drawer = document.createElement("div");
+    drawer.setAttribute("data-persistent-drawer-content", "");
+    drawer.setAttribute("data-state", "open");
+    document.body.appendChild(drawer);
+    fireTouch(inset, "touchstart", createTouch(280, 160));
+    fireTouch(window, "touchmove", createTouch(100, 162));
+    fireTouch(window, "touchend", createTouch(100, 162));
+    expect(onOpen).not.toHaveBeenCalled();
+    drawer.remove();
+
+    inset.remove();
   });
 });

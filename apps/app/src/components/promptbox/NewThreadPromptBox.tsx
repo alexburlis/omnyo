@@ -409,7 +409,7 @@ const DefaultNewThreadComposer = memo(function DefaultNewThreadComposer({
       {docked ? null : (
         <div
           data-new-thread-footer=""
-          className="mt-1 flex select-none items-center justify-between gap-2 px-3.5 max-md:mt-0 max-md:gap-1 max-md:px-1"
+          className="mt-1 flex select-none items-center justify-between gap-2 px-3.5 max-md:mt-1 max-md:gap-1 max-md:px-1"
         >
           <div className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden">
             {project ? (

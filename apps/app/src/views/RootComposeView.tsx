@@ -1047,8 +1047,20 @@ function RootComposeSurface({
       return;
     }
 
+    if (orderedSecondaryFileTabs.length > 0) {
+      openCompactDrawer();
+
+      return;
+    }
+
     handleOpenNewTab();
-  }, [closeSecondaryPanel, handleOpenNewTab, isSecondaryPanelOpen]);
+  }, [
+    closeSecondaryPanel,
+    handleOpenNewTab,
+    isSecondaryPanelOpen,
+    openCompactDrawer,
+    orderedSecondaryFileTabs.length,
+  ]);
 
   const handleOpenPanelLink = useCallback<MarkdownPreviewLinkHandler>(
     ({ href }) => openBrowserUrl(href),

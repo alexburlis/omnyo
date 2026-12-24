@@ -1,12 +1,14 @@
 import { shellHaptic } from "@/lib/native-shell/native-shell";
 import { PickerEmptyState, pickerNoMatchMessage } from "./PickerEmptyState";
 import {
+  useContext,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type ReactElement,
 } from "react";
+import { QueryClientContext } from "@tanstack/react-query";
 import { useComposedRefs } from "@radix-ui/react-compose-refs";
 import { Button } from "@omnyo/shared-ui/button";
 import {
@@ -30,6 +32,13 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@omnyo/shared-ui/popover";
+import {
+  monogramStyle,
+  ProjectFace,
+  useConnectedHostIds,
+} from "@/components/sidebar/ProjectFace";
+import { projectMonogram } from "@/components/sidebar/useProjectIcon";
+import { useSidebarNavigation } from "@/hooks/queries/sidebar-navigation-query";
 import { useScrollOverflowState } from "../thread/timeline/useScrollOverflowState";
 import { searchPickerOptions } from "./picker-search";
 import { useResetPickerScroll } from "./useResetPickerScroll";
@@ -40,7 +49,122 @@ const PROJECT_SEARCH_MIN_OPTIONS = 5;
 const NO_HIGHLIGHT_VALUE = "__project-picker-idle__";
 
 const PROJECT_PICKER_ITEM_CLASS_NAME =
-  "py-1.25 text-xs max-md:pointer-coarse:py-2";
+  "py-1.25 text-xs aria-[current=true]:bg-state-active aria-[current=true]:font-medium max-md:gap-3 max-md:rounded-xl max-md:px-3 max-md:py-2.5 max-md:text-sm max-md:data-[selected=true]:text-foreground";
+
+const PROJECT_PICKER_ACTION_ICON_WRAP_CLASS =
+  "inline-flex size-4.5 shrink-0 items-center justify-center rounded-[5px] text-muted-foreground max-md:size-6 max-md:rounded-lg";
+
+const PROJECT_PICKER_FACE_CLASS =
+  "inline-block size-4.5 shrink-0 overflow-hidden rounded-[5px] shadow-[inset_0_0_0_1px_var(--material-line)] max-md:size-6 max-md:rounded-lg";
+
+const PROJECT_PICKER_TRIGGER_FACE_CLASS =
+  "inline-block size-4 shrink-0 overflow-hidden rounded-[4px] shadow-[inset_0_0_0_1px_var(--material-line)]";
+
+function ProjectPickerMonogram({
+  projectId,
+  name,
+  className,
+}: {
+  projectId: string;
+  name: string;
+  className?: string;
+}) {
+  const monogram = projectMonogram(name);
+
+  return (
+    <span
+      aria-hidden="true"
+      data-project-icon={projectId}
+      className={cn(
+        "inline-grid shrink-0 place-items-center overflow-hidden bg-[color-mix(in_oklab,oklch(0.62_0.12_var(--omnyo-project-hue))_45%,var(--canvas))] font-bold tracking-tight text-sidebar-foreground shadow-[inset_0_0_0_1px_var(--material-line)]",
+        Array.from(monogram).length > 1
+          ? "text-[9px] leading-none tracking-[-0.04em] max-md:text-[10px]"
+          : "text-[10px] leading-none max-md:text-xs",
+        className,
+      )}
+      style={monogramStyle(projectId)}
+    >
+      {monogram}
+    </span>
+  );
+}
+
+function ConnectedProjectPickerFace({
+  projectId,
+  name,
+  className,
+}: {
+  projectId: string;
+  name: string;
+  className?: string;
+}) {
+  const { data } = useSidebarNavigation();
+  const connectedHostIds = useConnectedHostIds();
+
+  const project = useMemo(
+    () =>
+      data === undefined
+        ? undefined
+        : data.personalProject.id === projectId
+          ? data.personalProject
+          : data.projects.find((entry) => entry.id === projectId),
+    [data, projectId],
+  );
+
+  if (project === undefined) {
+    return (
+      <ProjectPickerMonogram
+        projectId={projectId}
+        name={name}
+        className={className}
+      />
+    );
+  }
+
+  return (
+    <span
+      aria-hidden="true"
+      data-project-icon={projectId}
+      className={cn("inline-block shrink-0 overflow-hidden", className)}
+    >
+      <ProjectFace
+        project={project}
+        connectedHostIds={connectedHostIds}
+        variant="inline"
+      />
+    </span>
+  );
+}
+
+function ProjectPickerFace({
+  projectId,
+  name,
+  className = PROJECT_PICKER_FACE_CLASS,
+}: {
+  projectId: string;
+  name: string;
+  className?: string;
+}) {
+  const queryClient = useContext(QueryClientContext);
+
+  if (queryClient === undefined) {
+    return (
+      <ProjectPickerMonogram
+        projectId={projectId}
+        name={name}
+        className={className}
+      />
+    );
+  }
+
+  return (
+    <ConnectedProjectPickerFace
+      projectId={projectId}
+      name={name}
+      className={className}
+    />
+  );
+}
 
 export interface ProjectSelectorOption {
   id: string;
@@ -98,10 +222,20 @@ export function ProjectSelector({
   const listRef = useResetPickerScroll<HTMLDivElement>(searchQuery);
   const [listElement, setListElement] = useState<HTMLDivElement | null>(null);
 
-  const { scrollRef, belowOverflow } = useScrollOverflowState<HTMLDivElement>({
-    enabled: listElement !== null,
-    measureOverflow: true,
-  });
+  const { scrollRef, aboveOverflow, belowOverflow } =
+    useScrollOverflowState<HTMLDivElement>({
+      enabled: listElement !== null,
+      measureOverflow: true,
+    });
+
+  const listMaskClass =
+    aboveOverflow && belowOverflow
+      ? "[mask-image:linear-gradient(to_bottom,transparent,black_2rem,black_calc(100%_-_2rem),transparent)] md:[mask-image:linear-gradient(to_bottom,transparent,black_1.5rem,black_calc(100%_-_1.5rem),transparent)]"
+      : aboveOverflow
+        ? "[mask-image:linear-gradient(to_bottom,transparent,black_2rem)] md:[mask-image:linear-gradient(to_bottom,transparent,black_1.5rem)]"
+        : belowOverflow
+          ? "[mask-image:linear-gradient(to_bottom,black_calc(100%_-_2rem),transparent)] md:[mask-image:linear-gradient(to_bottom,black_calc(100%_-_1.5rem),transparent)]"
+          : undefined;
 
   const composedListRef = useComposedRefs(listRef, scrollRef, setListElement);
   useLayoutEffect(() => {
@@ -154,8 +288,10 @@ export function ProjectSelector({
       fallback?.name ??
       (allProjectsSelected ? "All projects" : "No project"));
 
+  const activeProject = selected ?? fallback;
+
   const triggerIcon =
-    isLoading || selected || fallback || allProjectsSelected
+    isLoading || allProjectsSelected
       ? "Folder"
       : noProjectSelected
         ? "FolderMinus"
@@ -223,11 +359,19 @@ export function ProjectSelector({
             )}
           >
             <span className={OPTION_TRIGGER_CONTENT_CLASS_NAME}>
-              <Icon
-                name={triggerIcon}
-                className="size-3.5 shrink-0"
-                aria-hidden
-              />
+              {!isLoading && activeProject ? (
+                <ProjectPickerFace
+                  projectId={activeProject.id}
+                  name={activeProject.name}
+                  className={PROJECT_PICKER_TRIGGER_FACE_CLASS}
+                />
+              ) : (
+                <Icon
+                  name={triggerIcon}
+                  className="size-3.5 shrink-0"
+                  aria-hidden
+                />
+              )}
               <span className="min-w-0 truncate" data-promptbox-full-label="">
                 {triggerLabel}
               </span>
@@ -252,6 +396,7 @@ export function ProjectSelector({
         align="start"
         aria-label="Project"
         mobileTitle="Project"
+        mobileClassName="omnyo-glass-sheet omnyo-project-picker-sheet rounded-t-[24px] border-x-0 border-b-0 border-t border-(--material-line) shadow-(--material-shadow-float)"
         onOpenAutoFocus={(event) => {
           event.preventDefault();
 
@@ -261,7 +406,7 @@ export function ProjectSelector({
             commandRef.current?.focus();
           }
         }}
-        className="flex max-h-[min(var(--radix-popover-content-available-height),calc(100dvh-0.5rem))] w-52 flex-col overflow-hidden p-0 max-md:min-h-0 max-md:flex-1"
+        className="flex max-h-[min(var(--radix-popover-content-available-height),calc(100dvh-0.5rem))] w-56 flex-col overflow-hidden p-0 max-md:min-h-0 max-md:flex-1 max-md:px-0 max-md:pt-0 max-md:pb-2"
       >
         <Command
           ref={commandRef}
@@ -275,7 +420,7 @@ export function ProjectSelector({
           onPointerMoveCapture={() => {
             keyboardNavigationRef.current = false;
           }}
-          className="min-h-0"
+          className="min-h-0 max-md:rounded-none max-md:bg-transparent max-md:[&_[cmdk-input-wrapper]]:mx-3 max-md:[&_[cmdk-input-wrapper]]:mt-1 max-md:[&_[cmdk-input-wrapper]]:mb-2 max-md:[&_[cmdk-input-wrapper]]:rounded-xl max-md:[&_[cmdk-input-wrapper]]:border-b-0 max-md:[&_[cmdk-input-wrapper]]:px-3"
         >
           {showSearch ? (
             <CommandInput
@@ -284,21 +429,20 @@ export function ProjectSelector({
               placeholder="Search projects"
               value={searchQuery}
               onValueChange={setSearchQuery}
-              className="h-8 text-xs"
+              className="h-8 text-xs max-md:h-10 max-md:text-sm"
             />
           ) : null}
           <CommandList className="flex min-h-0 flex-1 flex-col overflow-hidden [&>[cmdk-list-sizer]]:flex [&>[cmdk-list-sizer]]:min-h-0 [&>[cmdk-list-sizer]]:flex-col">
             {projects.length > 0 ? (
               <CommandGroup
                 heading="Project"
-                className="flex min-h-0 flex-col pb-0 [&>[cmdk-group-heading]]:shrink-0 [&>[cmdk-group-items]]:flex [&>[cmdk-group-items]]:min-h-0 [&>[cmdk-group-items]]:flex-col"
+                className="flex min-h-0 flex-col pb-0 max-md:px-2 [&>[cmdk-group-heading]]:shrink-0 max-md:[&>[cmdk-group-heading]]:px-3 max-md:[&>[cmdk-group-heading]]:pb-1.5 [&>[cmdk-group-items]]:flex [&>[cmdk-group-items]]:min-h-0 [&>[cmdk-group-items]]:flex-col"
               >
                 <div
                   ref={composedListRef}
                   className={cn(
-                    "min-h-0 max-h-[calc(4.5*(1lh+0.625rem)+0.25rem)] overflow-y-auto overscroll-contain text-xs max-md:pointer-coarse:max-h-[calc(4.5*(1lh+1rem)+0.25rem)] md:max-h-[calc(7.5*1.625rem)]",
-                    belowOverflow &&
-                      "[mask-image:linear-gradient(to_bottom,black_calc(100%_-_0.25rem),transparent)] md:[mask-image:linear-gradient(to_bottom,black_calc(100%_-_0.5rem),transparent)]",
+                    "min-h-0 max-h-[min(50dvh,20rem)] overflow-y-auto overscroll-contain text-xs max-md:space-y-0.5 max-md:text-sm md:max-h-[calc(7.5*1.625rem)]",
+                    listMaskClass,
                   )}
                 >
                   {filteredProjects.map((project) => (
@@ -310,10 +454,9 @@ export function ProjectSelector({
                       onSelect={() => selectProject(project.id)}
                       className={PROJECT_PICKER_ITEM_CLASS_NAME}
                     >
-                      <Icon
-                        name="Folder"
-                        className="size-4 text-muted-foreground"
-                        aria-hidden
+                      <ProjectPickerFace
+                        projectId={project.id}
+                        name={project.name}
                       />
                       <span className="min-w-0 flex-1 truncate">
                         {project.name}
@@ -342,9 +485,12 @@ export function ProjectSelector({
             allowNoProject ||
             allProjectsValue !== undefined ? (
               <div className="shrink-0">
-                {showActionSeparator ? <CommandSeparator /> : null}
+                {showActionSeparator ? (
+                  <CommandSeparator className="max-md:mx-3 max-md:my-1.5" />
+                ) : null}
                 <CommandGroup
                   heading={projects.length === 0 ? "Project" : undefined}
+                  className="max-md:px-2 max-md:[&>[cmdk-group-heading]]:px-3 max-md:[&>[cmdk-group-heading]]:pb-1.5"
                 >
                   {allProjectsValue !== undefined ? (
                     <CommandItem
@@ -353,11 +499,12 @@ export function ProjectSelector({
                       onSelect={() => selectProject(allProjectsValue)}
                       className={PROJECT_PICKER_ITEM_CLASS_NAME}
                     >
-                      <Icon
-                        name="Folder"
-                        className="text-muted-foreground"
-                        aria-hidden
-                      />
+                      <span
+                        data-project-picker-action-icon=""
+                        className={PROJECT_PICKER_ACTION_ICON_WRAP_CLASS}
+                      >
+                        <Icon name="Folder" className="size-3.5" aria-hidden />
+                      </span>
                       <span className="min-w-0 flex-1">All projects</span>
                       {allProjectsSelected ? (
                         <Icon name="Check" aria-hidden />
@@ -374,11 +521,16 @@ export function ProjectSelector({
                       }}
                       className={PROJECT_PICKER_ITEM_CLASS_NAME}
                     >
-                      <Icon
-                        name="FolderPlus"
-                        className="size-4 text-muted-foreground"
-                        aria-hidden
-                      />
+                      <span
+                        data-project-picker-action-icon=""
+                        className={PROJECT_PICKER_ACTION_ICON_WRAP_CLASS}
+                      >
+                        <Icon
+                          name="FolderPlus"
+                          className="size-3.5"
+                          aria-hidden
+                        />
+                      </span>
                       {createProjectLabel}
                     </CommandItem>
                   ) : null}
@@ -389,11 +541,16 @@ export function ProjectSelector({
                       onSelect={() => selectProject(null)}
                       className={PROJECT_PICKER_ITEM_CLASS_NAME}
                     >
-                      <Icon
-                        name="FolderMinus"
-                        className="size-4 text-muted-foreground"
-                        aria-hidden
-                      />
+                      <span
+                        data-project-picker-action-icon=""
+                        className={PROJECT_PICKER_ACTION_ICON_WRAP_CLASS}
+                      >
+                        <Icon
+                          name="FolderMinus"
+                          className="size-3.5"
+                          aria-hidden
+                        />
+                      </span>
                       Don&apos;t work in a project
                       <Icon
                         name="Check"

@@ -905,9 +905,10 @@ html[data-native-platform="ios"]
   );
   --material-composer-glass: color-mix(
     in oklab,
-    var(--popover) 72%,
+    var(--popover) 60%,
     transparent
   );
+  --material-composer-filter: blur(24px) saturate(180%);
   --material-composer-face:
     radial-gradient(
       ellipse 66% 6rem at 0% 0%,
@@ -1658,10 +1659,39 @@ html[data-native-platform="ios"]
   --material-line: var(--border);
   --material-panel: #161618;
   --material-composer: var(--material-panel);
-  --material-composer-glass: var(--material-composer);
-  --material-composer-face: none;
-  --material-composer-shadow: var(--material-shadow-raised);
-  --material-composer-button: none;
+  --material-composer-glass: color-mix(
+    in oklab,
+    var(--popover) 56%,
+    transparent
+  );
+  --material-composer-face:
+    radial-gradient(
+      ellipse 70% 5.5rem at 8% 0%,
+      color-mix(in oklab, white 9%, transparent),
+      transparent
+    ),
+    radial-gradient(
+      ellipse 48% 4.5rem at 96% 100%,
+      color-mix(in oklab, white 5%, transparent),
+      transparent
+    ),
+    linear-gradient(
+      155deg,
+      color-mix(in oklab, white 11%, transparent),
+      transparent 42%,
+      color-mix(in oklab, white 3%, transparent)
+    );
+  --material-composer-shadow:
+    inset 0 0 0 var(--hairline) color-mix(in oklab, white 14%, transparent),
+    inset 1px 1px 0 color-mix(in oklab, white 22%, transparent),
+    inset -1px -1px 0 color-mix(in oklab, white 8%, transparent),
+    inset 0 -2px 8px rgb(0 0 0 / 28%), 0 14px 34px -10px rgb(0 0 0 / 62%),
+    0 4px 12px -4px rgb(0 0 0 / 45%);
+  --material-composer-button: linear-gradient(
+    155deg,
+    color-mix(in oklab, white 22%, transparent),
+    transparent 62%
+  );
   --material-code: var(--muted);
   --material-chrome: var(--sidebar);
   --material-chrome-solid: var(--sidebar);
@@ -1677,6 +1707,7 @@ html[data-native-platform="ios"]
  * component colour overrides authoritative, including emphasized selections. */
 :where(
   .omnyo-glass-popover,
+  .omnyo-glass-sheet,
   [class~="bg-(--material-raised)"],
   [class~="bg-(--rail-track)"],
   [class~="bg-(--state-hover)"],

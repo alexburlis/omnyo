@@ -235,7 +235,7 @@ it("keeps compact header surfaces and omits the desktop fade", () => {
 });
 
 describe("iOS scroll-under", () => {
-  it("keeps the chat bottom bar clear of the top toolbar treatment", () => {
+  it("uses the chat masked blur header without a border seam on compact iOS", () => {
     installNativeShellForTest();
     document.documentElement.dataset.nativePlatform = "ios";
 
@@ -243,22 +243,23 @@ describe("iOS scroll-under", () => {
       <CompactViewportOverrideProvider isCompactViewport>
         <SidebarProvider>
           <ToolbarScrollEdgeContext.Provider value={true}>
-            <AppPageHeader compactPlacement="bottom" />
+            <AppPageHeader surface="chat" />
           </ToolbarScrollEdgeContext.Provider>
         </SidebarProvider>
       </CompactViewportOverrideProvider>,
     );
 
-    const bar = view.container.querySelector("header")!;
-    expect(bar.hasAttribute("data-compact-bottom-bar")).toBe(true);
-    expect(bar.hasAttribute("data-scroll-under")).toBe(false);
-    expect(bar.className).not.toContain("border-b");
-    expect(bar.classList.contains("bg-background")).toBe(true);
-    expect(bar.classList.contains("chat-page-header")).toBe(false);
+    const header = view.container.querySelector("header")!;
+    expect(header.hasAttribute("data-scroll-under")).toBe(true);
+    expect(header.classList.contains("chat-page-header")).toBe(true);
+    expect(header.className).not.toContain("border-b");
+    expect(header.className).not.toContain("backdrop-blur-[20px]");
+    expect(header.className).not.toContain("bg-surface-scrim");
+    expect(header.getAttribute("data-type-scale")).toBe("chrome");
   });
 
   it.each([false, true])(
-    "paints the seam only when scrolled=%s",
+    "paints the seam only when scrolled=%s on non-chat pages",
     (scrolled) => {
       installNativeShellForTest();
       document.documentElement.dataset.nativePlatform = "ios";
@@ -267,7 +268,7 @@ describe("iOS scroll-under", () => {
         <CompactViewportOverrideProvider isCompactViewport>
           <SidebarProvider>
             <ToolbarScrollEdgeContext.Provider value={scrolled}>
-              <AppPageHeader surface="chat" />
+              <AppPageHeader surface="page" />
             </ToolbarScrollEdgeContext.Provider>
           </SidebarProvider>
         </CompactViewportOverrideProvider>,
