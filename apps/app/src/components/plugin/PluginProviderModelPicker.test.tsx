@@ -257,6 +257,84 @@ describe("PluginProviderModelPicker", () => {
     expect(trigger.getAttribute("aria-expanded")).toBe("false");
   });
 
+  it("emits the target default immediately when a provider manages reasoning", async () => {
+    const { queryClient, wrapper } = createPickerTestHarness();
+    cacheCatalog(
+      queryClient,
+      "codex",
+      executionOptions([model("gpt", "OpenAI GPT", ["ultra"], true)]),
+    );
+    cacheCatalog(
+      queryClient,
+      "claude-code",
+      executionOptions([
+        {
+          ...model("orchestrator", "Orchestrator", [], true),
+          reasoningDiscovery: "known",
+          defaultReasoningEffort: "high",
+        },
+      ]),
+    );
+    const onChange = vi.fn();
+
+    render(
+      <PluginProviderModelPicker
+        value={{
+          providerId: "codex",
+          model: "gpt",
+          reasoningLevel: "ultra",
+          serviceTier: "fast",
+        }}
+        onChange={onChange}
+      />,
+      { wrapper },
+    );
+
+    openPicker();
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Orchestrator" }),
+    );
+    expect(onChange).toHaveBeenCalledExactlyOnceWith({
+      providerId: "claude-code",
+      model: "orchestrator",
+      reasoningLevel: "high",
+    });
+  });
+
+  it("corrects a stale controlled effort only after reasoning discovery", async () => {
+    const { queryClient, wrapper } = createPickerTestHarness();
+    const target = model("managed", "Managed", [], true);
+    cacheCatalog(
+      queryClient,
+      "claude-code",
+      executionOptions([{ ...target, reasoningDiscovery: "unknown" }]),
+    );
+    const onChange = vi.fn();
+
+    const value = {
+      providerId: "claude-code",
+      model: "managed",
+      reasoningLevel: "xhigh",
+    } as const;
+
+    render(<PluginProviderModelPicker value={value} onChange={onChange} />, {
+      wrapper,
+    });
+    expect(onChange).not.toHaveBeenCalled();
+
+    cacheCatalog(
+      queryClient,
+      "claude-code",
+      executionOptions([{ ...target, reasoningDiscovery: "known" }]),
+    );
+    await waitFor(() =>
+      expect(onChange).toHaveBeenCalledExactlyOnceWith({
+        ...value,
+        reasoningLevel: "medium",
+      }),
+    );
+  });
+
   it("reconciles the kept tier against the target model in the same emit", async () => {
     const { queryClient, wrapper } = createPickerTestHarness();
 
@@ -312,7 +390,7 @@ describe("PluginProviderModelPicker", () => {
       pressed: true,
     });
 
-    expect(speed.querySelectorAll("svg")).toHaveLength(2);
+    expect(speed.querySelectorAll('svg[data-icon="Zap"]')).toHaveLength(2);
     openPicker();
     fireEvent.click(
       await screen.findByRole("button", { name: "Agent, High reasoning" }),
