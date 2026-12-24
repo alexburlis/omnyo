@@ -347,6 +347,16 @@ it("inspects a selected item beside the list, steps with j and closes with Escap
     expect(slot.getByText("Update tailwind")).toBeTruthy();
 
     const selected = slot.getByRole("button", { name: /Update nextjs/u, current: true });
+
+    for (const [key, subPath] of [
+      ["d", "pulls/acme/widgets/3/files"],
+      ["Enter", "pulls/acme/widgets/3/conversation"],
+      [" ", ""],
+    ]) {
+      fireEvent.keyDown(selected, { key });
+      expect(slot.inspection.navigateCalls.at(-1)).toMatchObject({ options: { subPath } });
+    }
+
     await act(async () => {
       fireEvent.keyDown(selected, { key: "j" });
     });
@@ -949,3 +959,115 @@ it("renders shared cached items immediately on mount while background refresh se
   expect(await panelSlot.findByText("Freshly refreshed PR")).toBeTruthy();
   panelSlot.lifecycle.unmount();
 });
+
+it("reviews a specific revision with keyboard tabs, inline threads, files and guarded actions", async () => {
+  const head = "a".repeat(40);
+  const base = "b".repeat(40);
+
+  const file = {
+    path: "src/data.ts",
+    status: "modified",
+    additions: 1,
+    deletions: 1,
+    patch: "@@ -1 +1 @@\n-old\n+new\n",
+  };
+
+  const pull = {
+    ...pullDetail,
+    headRefOid: head,
+    baseRefOid: base,
+    changedFiles: 2,
+    files: [file, { ...file, path: "src/ui.ts" }],
+    reviewThreads: [
+      {
+        id: 42,
+        path: file.path,
+        line: 1,
+        side: "RIGHT",
+        diffHunk: file.patch,
+        comments: [{ author: "pat", body: "Please verify this", createdAt: pullDetail.createdAt }],
+      },
+    ],
+  };
+
+  const submitReview = vi.fn(() => ({ ok: true }));
+  const startReview = vi.fn(() => ({ threadId: "thr_review" }));
+
+  const reviewContext = () => ({
+    personal: true,
+    login: "pat",
+    previous: "c".repeat(40),
+    partial: false,
+    commits: [
+      {
+        commit: {
+          oid: head,
+          url: pull.url,
+          messageHeadline: "Fix selection",
+          committedDate: pull.createdAt,
+        },
+      },
+    ],
+    threads: [{ id: 42, outdated: false, resolved: false }],
+  });
+
+  await withPanel(
+    "pulls/acme/widgets/3/files",
+    {
+      getPull: () => ({ pull }),
+      reviewContext,
+      reviewChanges: () => ({ paths: ["src/ui.ts"] }),
+      submitReview,
+      startReview,
+    },
+    async (slot) => {
+      const explain = await slot.findByRole("button", { name: "Explain hunk" });
+      expect(slot.getByRole("button", { name: "Address with agent" })).toBeTruthy();
+      fireEvent.click(explain);
+      await waitFor(() => expect(startReview).toHaveBeenCalledOnce());
+      expect(startReview.mock.calls[0]).toContainEqual(
+        expect.objectContaining({
+          focus: { head, target: { kind: "explain", path: file.path, hunk: "@@ -1 +1 @@" } },
+        }),
+      );
+      fireEvent.click(slot.getByRole("button", { name: "Split" }));
+      const next = slot.getByRole("button", { name: "Next file" });
+      fireEvent.keyDown(next, { key: "]" });
+      expect(slot.getByRole("combobox", { name: "Changed file" })).toHaveProperty(
+        "value",
+        "src/ui.ts",
+      );
+      fireEvent.keyDown(next, { key: "n" });
+      expect(slot.getByRole("combobox", { name: "Changed file" })).toHaveProperty(
+        "value",
+        "src/data.ts",
+      );
+      fireEvent.click(slot.getByRole("button", { name: "Since my last review" }));
+      await waitFor(() =>
+        expect(slot.getByRole("combobox", { name: "Changed file" })).toHaveProperty(
+          "value",
+          "src/ui.ts",
+        ),
+      );
+      fireEvent.keyDown(next, { key: "3" });
+      expect(slot.getByText("Fix selection")).toBeTruthy();
+      fireEvent.click(slot.getByRole("button", { name: /^Checks/ }));
+      expect(slot.getByRole("button", { name: "Fix with agent" })).toBeTruthy();
+      fireEvent.click(slot.getByRole("button", { name: "Review changes" }));
+      fireEvent.change(slot.getByRole("combobox", { name: "Review decision" }), {
+        target: { value: "APPROVE" },
+      });
+      expect(submitReview).not.toHaveBeenCalled();
+      fireEvent.click(slot.getByRole("button", { name: "Approve on GitHub" }));
+      await waitFor(() => expect(submitReview).toHaveBeenCalledOnce());
+      expect(submitReview.mock.calls[0]).toContainEqual(
+        expect.objectContaining({
+          head,
+          base,
+          login: "pat",
+          action: { kind: "APPROVE" },
+        }),
+      );
+    },
+  );
+}, 30000);

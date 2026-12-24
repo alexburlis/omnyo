@@ -7,10 +7,27 @@ export type Route =
   | { view: "list" }
   | { view: "new" }
   | { view: "issue"; repo: string; number: number }
-  | { view: "pull"; repo: string; number: number; taskId?: string };
+  | {
+      view: "pull";
+      repo: string;
+      number: number;
+      taskId?: string;
+      review?: "conversation" | "files";
+    };
 
 export function parseSubPath(subPath: string): Route {
   const parts = subPath.split("/").filter((part) => part.length > 0);
+  const suffix = parts.at(-1);
+
+  if (
+    parts[0] === "pulls" &&
+    (parts.length === 5 || parts.length === 7) &&
+    (suffix === "conversation" || suffix === "files")
+  ) {
+    const parent = parseSubPath(parts.slice(0, -1).join("/"));
+
+    if (parent.view === "pull") return { ...parent, review: suffix };
+  }
 
   if (
     parts[0] === "pulls" &&
@@ -54,7 +71,11 @@ export function routeToSubPath(route: Route): string {
     case "issue":
       return `issues/${route.repo}/${route.number}`;
     case "pull":
-      return `pulls/${route.repo}/${route.number}` + (route.taskId ? "/work/" + route.taskId : "");
+      return (
+        `pulls/${route.repo}/${route.number}` +
+        (route.taskId ? "/work/" + route.taskId : "") +
+        (route.review ? "/" + route.review : "")
+      );
   }
 }
 

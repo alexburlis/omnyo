@@ -8,6 +8,7 @@ import {
   escapeCssValue,
   relativeTime,
   useIssueMutations,
+  useWarmPull,
   useSpawn,
   type LinksMap,
   type ThreadLink,
@@ -930,6 +931,7 @@ function WorkRow({
   const assigning = useRef(false);
   const [changingState, setChangingState] = useState(false);
   const { spawn, spawningKey } = useSpawn();
+  const { warm, cancel } = useWarmPull();
   const open = item.state === "OPEN";
   const pill = importantLabel(item.labels);
   const key = itemKey(item);
@@ -1033,6 +1035,10 @@ function WorkRow({
         <button
           type="button"
           data-row-key={key}
+          onPointerEnter={() => warm(item)}
+          onPointerLeave={cancel}
+          onFocus={() => warm(item)}
+          onBlur={cancel}
           tabIndex={tabbable ? 0 : -1}
           aria-current={active ? "true" : undefined}
           onClick={onSelect}
@@ -1210,7 +1216,13 @@ function RowMenu({
 export const shortcuts = [
   { keys: ["j", "↓"], action: "Move to the next item" },
   { keys: ["k", "↑"], action: "Move to the previous item" },
-  { keys: ["↵"], action: "Open the item in the inspector" },
+  { keys: ["Space"], action: "Toggle pull request preview" },
+  { keys: ["↵"], action: "Open review or issue details" },
+  { keys: ["d"], action: "Review changed files" },
+  { keys: ["1–4"], action: "Conversation, files, commits or checks" },
+  { keys: ["[", "]"], action: "Previous or next file" },
+  { keys: ["N", "n"], action: "Previous or next open thread" },
+  { keys: ["s", "w"], action: "Switch diff layout or wrap lines" },
   { keys: ["o"], action: "Open the item on GitHub" },
   { keys: ["←", "→"], action: "Collapse or expand a group header" },
   { keys: ["/"], action: "Focus the filter" },
@@ -1381,7 +1393,14 @@ export function useSlashFocus(inputRef: React.RefObject<HTMLInputElement | null>
     if (node === null) return;
 
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "/" || event.metaKey || event.ctrlKey || event.altKey) return;
+      if (
+        node.querySelector("[data-review-workspace]") ||
+        event.key !== "/" ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.altKey
+      )
+        return;
       const target = event.target;
 
       if (
