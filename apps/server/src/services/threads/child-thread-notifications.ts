@@ -12,6 +12,7 @@ import {
 import {
   getThread,
   listActiveBackgroundTaskCountsByThreadIds,
+  type DbQueryConnection,
 } from "@omnyo/db";
 import { renderTemplate } from "@omnyo/templates";
 import { z } from "zod";
@@ -43,6 +44,11 @@ import { recordQuietParentChildActivity } from "./quiet-parent.js";
 import { resolveChildOutcomeOwner } from "./thread-parent.js";
 import { inboxRootOf } from "../inbox/family.js";
 import { dispatchWake, storeChildCompletion } from "../inbox/waits.js";
+import {
+  getTurnMark,
+  hasBoundChildRequest,
+  type ChildTurnIdentity,
+} from "../inbox/chat-requests.js";
 
 export type ChildThreadNotificationSource = ParentSystemThreadMentionSource;
 
@@ -90,9 +96,11 @@ interface BuildChildThreadNeedsAttentionInputArgs {
   childThread: ChildThreadNotificationSource;
 }
 
-interface QueueChildThreadTurnNotificationArgs {
+interface QueueChildThreadTurnNotificationArgs extends Omit<
+  ChildTurnIdentity,
+  "childThreadId"
+> {
   childThread: ChildThreadNotificationSource;
-  parentThreadId: string;
   turnStatus: ThreadEventTurnStatus;
   failureContext?: string;
   interruption?: ChildThreadOutcome["interruption"];
@@ -755,11 +763,41 @@ async function deliverChildCompletionToWaits(
   return true;
 }
 
+export function shouldNotifyChildTurn(
+  db: DbQueryConnection,
+  args: ChildTurnIdentity,
+): boolean {
+  if (args.turnId) {
+    const mark = getTurnMark(db, args.childThreadId, args.turnId);
+
+    if (
+      mark &&
+      (mark.endedAt === null ||
+        mark.endedOutcome === "yielded" ||
+        mark.endedOutcome === "suspended" ||
+        mark.endedOutcome === null)
+    )
+      return false;
+  }
+
+  return !hasBoundChildRequest(db, args);
+}
+
 export async function queueChildThreadTurnNotificationBestEffort(
   deps: LoggedPendingInteractionWorkSessionDeps,
   args: QueueChildThreadTurnNotificationArgs,
 ): Promise<void> {
   try {
+    if (
+      !shouldNotifyChildTurn(deps.db, {
+        childThreadId: args.childThread.id,
+        parentThreadId: args.parentThreadId,
+        ...(args.turnId ? { turnId: args.turnId } : {}),
+        ...(args.requestId ? { requestId: args.requestId } : {}),
+      })
+    )
+      return;
+
     const owner = resolveChildOutcomeOwner(
       deps,
       args.childThread.id,

@@ -100,6 +100,7 @@ export interface ThreadDetailHeaderActionsMenuArgs {
 interface ThreadDetailHeaderProps {
   actionsMenu: ((args: ThreadDetailHeaderActionsMenuArgs) => ReactNode) | null;
   details?: ReactNode;
+  hasComposer?: boolean;
   isSecondaryPanelOpen: boolean;
   onClosePane?: () => void;
   onToggleSecondaryPanel: () => void;
@@ -112,6 +113,7 @@ interface ThreadDetailHeaderProps {
 export function ThreadDetailHeader({
   actionsMenu,
   details,
+  hasComposer = false,
   isSecondaryPanelOpen,
   onClosePane,
   onToggleSecondaryPanel,
@@ -227,8 +229,12 @@ export function ThreadDetailHeader({
       </span>
     );
 
+  const bottomBar = hasComposer && isCompactViewport && !usesDesktopChrome;
+
   const archiveFoldsIntoMenu =
-    usesResponsiveActionOverflow && !isCompactViewport && menu !== null;
+    usesResponsiveActionOverflow &&
+    (!isCompactViewport || bottomBar) &&
+    menu !== null;
 
   // INVARIANT: below 26rem the title outranks companion and plugin chips.
   const workflowActions = isCompactViewport ? null : (
@@ -283,6 +289,7 @@ export function ThreadDetailHeader({
               isCompactViewport
                 ? "text-sm font-normal"
                 : "text-[13.5px] font-semibold",
+              bottomBar && "font-medium",
               !isEditing && "shrink truncate",
               isEditing && "overflow-visible",
               isSplitPane && !isFocused && CONTEXT_INACTIVE_TEXT_CLASS,
@@ -344,7 +351,7 @@ export function ThreadDetailHeader({
     <>
       {isEditing ? null : (
         <span className="contents @max-[12rem]/page-header:hidden">
-          <ThreadProjectGlyph threadId={threadId} />
+          <ThreadProjectGlyph threadId={threadId} iconOnly={bottomBar} />
         </span>
       )}
       {threadHeaderContextMenu}
@@ -393,6 +400,7 @@ export function ThreadDetailHeader({
   return (
     <AppPageHeader
       headerRef={headerRef}
+      compactPlacement={bottomBar ? "bottom" : "top"}
       center={center}
       actions={actions}
       isWindowDragRegion={isTopRow}
@@ -403,7 +411,13 @@ export function ThreadDetailHeader({
   );
 }
 
-function ThreadProjectGlyph({ threadId }: { threadId: string }) {
+function ThreadProjectGlyph({
+  threadId,
+  iconOnly,
+}: {
+  threadId: string;
+  iconOnly: boolean;
+}) {
   const { data: thread } = useThread(threadId);
   const { data: navigation } = useSidebarNavigation();
 
@@ -438,13 +452,19 @@ function ThreadProjectGlyph({ threadId }: { threadId: string }) {
           className="inline-flex min-w-0 max-w-[36%] items-center gap-1.5 text-xs text-muted-foreground"
           title={project.name}
         >
-          <span className="hidden shrink-0 @sm/page-header:inline-flex">
-            {glyph}
-          </span>
-          <span className="truncate">{project.name}</span>
-          <span aria-hidden="true" className="text-subtle-foreground">
-            /
-          </span>
+          {iconOnly ? (
+            glyph
+          ) : (
+            <>
+              <span className="hidden shrink-0 @sm/page-header:inline-flex">
+                {glyph}
+              </span>
+              <span className="truncate">{project.name}</span>
+              <span aria-hidden="true" className="text-subtle-foreground">
+                /
+              </span>
+            </>
+          )}
         </span>
       </ContextMenuTrigger>
       <ContextMenuContent

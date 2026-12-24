@@ -27,7 +27,7 @@ const scan = {
   head_sha: commit,
   head_branch: "main",
   path: ".github/workflows/codeql.yml",
-  event: "schedule",
+  event: "push",
   check_suite_id: 42,
   status: "completed",
   conclusion: "success",
@@ -69,9 +69,11 @@ test("preparation starts a missing scan on main and checks the dispatched SHA", 
   );
 });
 
-test("retries reuse daily or manual work and never redispatch failures or unknown results", async () => {
+test("retries reuse main scans and never redispatch failures or unknown results", async () => {
   for (const run of [
     scan,
+    { ...scan, event: "schedule" },
+    { ...scan, event: "push", status: "queued", conclusion: null },
     {
       ...scan,
       status: "in_progress",
@@ -88,6 +90,7 @@ test("retries reuse daily or manual work and never redispatch failures or unknow
     { workflow_runs: [{ ...scan, conclusion: "failure" }] },
     { workflow_runs: [{ ...scan, head_branch: "other" }] },
     { workflow_runs: [{ ...scan, event: "pull_request" }] },
+    { workflow_runs: [{ ...scan, event: "pull_request_target" }] },
     { workflow_runs: [{ ...scan, path: ".github/workflows/other.yml" }] },
   ]) {
     let calls = 0;
@@ -156,7 +159,7 @@ test("non-blocking default accepts a fresh green main baseline while exact scan 
     head_sha: baselineCommit,
     head_branch: "main",
     path: ".github/workflows/codeql.yml",
-    event: "schedule",
+    event: "push",
     check_suite_id: 99,
     status: "completed",
     conclusion: "success",
@@ -208,6 +211,10 @@ test("non-blocking default accepts a fresh green main baseline while exact scan 
       { now: () => nowMs },
     );
 
+  await assert.rejects(
+    runCheck({ baselineRuns: [{ ...baselineScan, event: "pull_request" }] }),
+    /baseline missing/u,
+  );
   assert.deepEqual(await runCheck(), {
     mode: "daily-baseline",
     commit,

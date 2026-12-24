@@ -85,6 +85,31 @@ function renderPlugin(
 }
 
 describe("Resource detail header", () => {
+  it("runs the same header action from the title and overflow menu", async () => {
+    const onSelect = vi.fn();
+    render(
+      <TooltipProvider>
+        <ResourceDetailPage
+          title="Example"
+          actionMenu={{
+            label: "Example actions",
+            items: [{ label: "Edit", icon: "Edit", onSelect }],
+          }}
+        >
+          <div>Content</div>
+        </ResourceDetailPage>
+      </TooltipProvider>,
+    );
+    fireEvent.contextMenu(screen.getByText("Example"), { button: 2 });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Edit" }));
+    expect(onSelect).toHaveBeenCalledOnce();
+    fireEvent.keyDown(screen.getByRole("button", { name: "Example actions" }), {
+      key: "Enter",
+    });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Edit" }));
+    expect(onSelect).toHaveBeenCalledTimes(2);
+  });
+
   it("keeps wrapped title metadata in the title column beside the leading icon", () => {
     render(
       <ResourceDetailPage

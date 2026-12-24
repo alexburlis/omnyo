@@ -7,12 +7,38 @@ Every turn ends in exactly one of three ways:
 - **Ask:** open a native required question when you need the owner's judgment
   or authority now. In a child chat the question goes to your parent chat
   instead; see Native questions and callbacks.
-- **Wait:** register a continuation with `omnyo wait`, then end the turn.
+- **Wait:** use `yieldUntil` when available. Legacy chats register a continuation with `omnyo wait` and end the turn.
 - **Stop:** anything else. The owner gets your result.
 
-Never write "waiting for X" without `omnyo wait`. Prefer a callback or chat
-delivery over a timed check, and decide who acts on the wake before you choose
-a time.
+### Explicit waits
+
+Check `omnyo wait status --self --json`. When enabled, start authorized work
+and keep the handles. Starting work alone never requests a wake.
+
+```sh
+omnyo terminal create --thread <id> --json -- pnpm test
+omnyo wait subscribe --self --event <key> --by <time> --json
+omnyo callback request --self --value '{"action":"attach","sourceThreadId":"<id>","producerRequestId":"<request>"}' --json
+```
+
+Attach only to existing work. With separate permission to send work, use
+`action=request` with `sourceThreadId` and `text`. A source can inspect
+`action=inbound` and reply using `action=reply`, the consumer's `threadId`,
+the original `handle`, `outcome` and `summary`. Keep one completion route.
+
+Continue independent work. Only when blocked, call the provider tool
+`yieldUntil({handles, mode, nextStep, deadline, requestKey})` with 1–20 distinct
+handles, `any` or `all`, the next action, a future Unix timestamp in milliseconds
+and a key unique to the operation. On `ready`, use the results immediately.
+On `yielding`, end the turn immediately. On rejection, report the reason.
+Inspect output with `omnyo wait results --self --handles '<JSON array>' --json`.
+Cancel only the current suspension with
+`omnyo wait cancel <waitId> --generation <n> --self --json`. Jobs keep running.
+
+### Legacy waits and scheduled checks
+
+Use the following chat and event registrations only in legacy chats.
+Timed checks and manual reports keep their existing commands.
 
 | Situation                                                     | Use                                                     | On wake                              |
 | ------------------------------------------------------------- | ------------------------------------------------------- | ------------------------------------ |
@@ -71,7 +97,7 @@ created or accepted becomes a proposal instead. Wait commands default to
 `OMNYO_THREAD_ID` inside a chat. `omnyo thread wait` is a different command: it
 blocks until a thread reaches a status.
 
-### Resume when a command terminal exits
+### Legacy command exit waits
 
 For a new, authorized long command use one invocation. Substitute the current
 thread ID and the command you intend to run.
@@ -165,7 +191,7 @@ parent asks its own question and relays the answer; a parent that is itself a
 child reaches its own parent. A provider's own blocking question from a child
 chat is also sent to the parent, and the provider is told it was delivered.
 
-Use `omnyo callback wait --self --from SOURCE --reason TEXT --json` only after the
+In legacy chats use `omnyo callback wait --self --from SOURCE --reason TEXT --json` only after the
 source owns running or eligible queued work. Include the returned exact
 `callbackMarker` in its completion request and require its reply through
 `omnyo thread tell CONSUMER --mode auto`. Registration records the dependency;

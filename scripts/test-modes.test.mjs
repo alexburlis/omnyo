@@ -32,7 +32,9 @@ async function fixture(t, outcome = "passed") {
     "scripts/lib/verification-inputs.mjs",
     "scripts/lib/verify-templates.mjs",
     "packages/process-utils/src/storage-admission.mjs",
-    "plugins/storage-retention/src/storage-pressure.mjs",
+    "packages/environment-provider-host/src/storage-pressure.mjs",
+    "packages/environment-provider-host/src/storage-guard.mjs",
+    "packages/environment-provider-host/src/storage-percent.mjs",
   ]) {
     const target = join(root, file);
     await mkdir(dirname(target), { recursive: true });

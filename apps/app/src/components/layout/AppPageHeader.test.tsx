@@ -213,6 +213,26 @@ it("keeps compact header surfaces and omits the desktop fade", () => {
 });
 
 describe("iOS scroll-under", () => {
+  it("keeps the chat bottom bar clear of the top toolbar treatment", () => {
+    installNativeShellForTest();
+    document.documentElement.dataset.nativePlatform = "ios";
+
+    const view = render(
+      <CompactViewportOverrideProvider isCompactViewport>
+        <SidebarProvider>
+          <ToolbarScrollEdgeContext.Provider value={true}>
+            <AppPageHeader compactPlacement="bottom" />
+          </ToolbarScrollEdgeContext.Provider>
+        </SidebarProvider>
+      </CompactViewportOverrideProvider>,
+    );
+
+    const bar = view.container.querySelector("header")!;
+    expect(bar.hasAttribute("data-compact-bottom-bar")).toBe(true);
+    expect(bar.hasAttribute("data-scroll-under")).toBe(false);
+    expect(bar.className).not.toContain("border-b");
+  });
+
   it.each([false, true])(
     "paints the seam only when scrolled=%s",
     (scrolled) => {

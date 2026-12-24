@@ -115,6 +115,7 @@ import {
   type ModelCatalogHeader,
 } from "./model-catalog.js";
 import {
+  codexQuotaFromUsage,
   createCodexAdapter,
   DEFAULT_CODEX_REFRESH_URL,
   DEFAULT_CODEX_USAGE_URL,
@@ -1174,6 +1175,21 @@ export class AccountPoolHub {
     if (account.kind !== "oauth" || credential.kind !== "oauth")
       throw new Error("Workflow inference requires an included subscription.");
 
+    validatePooledWorkflowAllowance(
+      await this.readCodexUsage(account, credential, signal),
+      account,
+      this.options.now(),
+      requireIdentity,
+    );
+  }
+
+  private async readCodexUsage(
+    account: Account,
+    credential: AccountSecret,
+    signal: AbortSignal,
+  ): Promise<unknown> {
+    const adapter = this.adapter(account.provider);
+
     const response = await this.options.fetch(this.options.codexUsageUrl, {
       headers: adapter.requestHeaders(
         new Headers({ accept: "application/json" }),
@@ -1186,14 +1202,168 @@ export class AccountPoolHub {
 
     if (!response.ok) {
       await response.body?.cancel();
-      throw new Error("Workflow allowance could not be verified.");
+      throw new Error("Codex allowance could not be verified.");
     }
 
-    validatePooledWorkflowAllowance(
-      await response.json(),
-      account,
-      this.options.now(),
-      requireIdentity,
+    return response.json();
+  }
+
+  async startVoice(
+    signal: AbortSignal,
+    connect: (login: {
+      accessToken: string;
+      accountId: string;
+    }) => Promise<string | null>,
+  ) {
+    const actorUserId = "local-owner";
+
+    const accounts = (await this.options.accounts.listRoutable()).filter(
+      (account) =>
+        account.enabled &&
+        account.provider === "codex" &&
+        canUseAccount(account, actorUserId),
+    );
+
+    if (!this.localCodexRouteAvailable())
+      throw new Error("Voice Mode requires the local ChatGPT account pool.");
+
+    if (!accounts.length) return null;
+
+    const ids = new Set(
+      accounts
+        .filter((a) => a.kind === "oauth" && a.codexAccountId)
+        .map((a) => a.id),
+    );
+
+    const attempted = new Set<string>();
+
+    const routing: RoutingAttempt = {
+      binding: null,
+      active: null,
+      pinnedAccountId: null,
+    };
+
+    const activeKey = JSON.stringify([actorUserId, "codex", "voice-mode"]);
+    let previous: string | null = null;
+    const requestSignal = AbortSignal.any([signal, this.stopped.signal]);
+    await this.refreshExhaustedUsage(ids, attempted, "other", requestSignal);
+
+    while (attempted.size < ids.size) {
+      const selected = await this.select(
+        "codex",
+        ids,
+        attempted,
+        "other",
+        null,
+        null,
+        null,
+        previous,
+        routing,
+        requestSignal,
+        { actorUserId, activeKey },
+      );
+
+      if (!selected || !isSubscriptionRank(selected.rank)) break;
+      const { account } = selected;
+      attempted.add(account.id);
+      previous = account.id;
+
+      if (!account.codexAccountId) continue;
+      let secret: AccountSecret;
+
+      try {
+        secret = await abortable(
+          this.freshSecret(account, this.adapter("codex"), { kind: "normal" }),
+          requestSignal,
+        );
+
+        if (secret.kind !== "oauth") continue;
+        const now = this.options.now();
+        const raw = await this.readCodexUsage(account, secret, requestSignal);
+
+        if (
+          !raw ||
+          typeof raw !== "object" ||
+          !("account_id" in raw) ||
+          raw.account_id !== account.codexAccountId
+        )
+          continue;
+
+        const quota = codexQuotaFromUsage(
+          account.id,
+          raw,
+          this.options.quotas.get(account.id),
+          now,
+        );
+
+        if (!quota) continue;
+        this.options.quotas.put(quota);
+
+        const rank = routeRank(
+          account,
+          quota,
+          "other",
+          this.options.getSettings().switchThreshold,
+          now,
+        );
+
+        if (
+          !quota.limitWindows.length ||
+          quota.limitWindows.some(
+            (window) =>
+              window.status !== "allowed" ||
+              window.resetAt === null ||
+              window.resetAt <= now,
+          ) ||
+          rank === null ||
+          !isSubscriptionRank(rank)
+        )
+          continue;
+      } catch {
+        requestSignal.throwIfAborted();
+        continue;
+      }
+
+      const current = await this.options.accounts.get(account.id);
+      requestSignal.throwIfAborted();
+
+      if (
+        !current?.enabled ||
+        current.createdAt !== account.createdAt ||
+        current.codexAccountId !== account.codexAccountId ||
+        !canUseAccount(current, actorUserId) ||
+        !this.localCodexRouteAvailable()
+      )
+        throw new Error("Voice Mode account changed.");
+      this.increment(account.id);
+      let retained = false;
+
+      try {
+        const answer = await connect({
+          accessToken: secret.accessToken,
+          accountId: account.codexAccountId,
+        });
+
+        requestSignal.throwIfAborted();
+
+        if (answer === null) {
+          await this.refreshUsage(account.id, true, requestSignal);
+          continue;
+        }
+
+        selected.accept();
+        retained = true;
+        const release = () => this.decrement(account.id);
+        requestSignal.addEventListener("abort", release, { once: true });
+
+        return answer;
+      } finally {
+        if (!retained) this.decrement(account.id);
+      }
+    }
+
+    throw new Error(
+      "No pooled ChatGPT account has verified included voice allowance. Check Account Usage.",
     );
   }
 
@@ -1233,7 +1403,7 @@ export class AccountPoolHub {
     };
   }
 
-  private maintenanceRouteAvailable() {
+  private localCodexRouteAvailable() {
     return (
       this.accepting &&
       this.options.getParentRoute() === null &&
@@ -1254,7 +1424,7 @@ export class AccountPoolHub {
     if (
       !this.accepting ||
       this.options.getParentRoute() !== null ||
-      (pin && !this.maintenanceRouteAvailable())
+      (pin && !this.localCodexRouteAvailable())
     )
       throw new Error(
         "Workflow inference requires the local Account Pooler owner.",
@@ -1338,7 +1508,7 @@ export class AccountPoolHub {
     if (pin) {
       await check?.("prepare");
 
-      if (!this.maintenanceRouteAvailable())
+      if (!this.localCodexRouteAvailable())
         throw new Error("The included route changed.");
     }
 
@@ -1820,7 +1990,7 @@ export class AccountPoolHub {
         if (
           !lease.check ||
           !(await this.currentWorkflowAccount(lease)) ||
-          !this.maintenanceRouteAvailable()
+          !this.localCodexRouteAvailable()
         )
           return adapter.errorResponse(429, "Reviewed account unavailable.");
         await lease.check("handoff");
@@ -1828,7 +1998,7 @@ export class AccountPoolHub {
 
       if (
         !(await this.currentWorkflowAccount(lease)) ||
-        (lease.input.maintenance && !this.maintenanceRouteAvailable())
+        (lease.input.maintenance && !this.localCodexRouteAvailable())
       )
         return adapter.errorResponse(429, "Included route changed.");
 

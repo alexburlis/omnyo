@@ -43,7 +43,7 @@ const LAUNCH_AGENT_REPAIR_POLL_INTERVAL_MS = 1_500;
 
 const LAUNCH_AGENT_REPAIR_MAX_POLLS = 15;
 
-const SETTINGS_RECOVERY_POLL_INTERVAL_MS = 1_000;
+export const SETTINGS_RECOVERY_POLL_INTERVAL_MS = 1_000;
 
 const SETTINGS_RECOVERY_MAX_POLLS = 120;
 
@@ -237,7 +237,7 @@ export function hostMacosPermissionsQueryOptions(
         }
       : false,
     refetchIntervalInBackground: false,
-    refetchOnWindowFocus: canQuery,
+    refetchOnWindowFocus: canQuery ? "always" : false,
     retry: false,
   });
 }

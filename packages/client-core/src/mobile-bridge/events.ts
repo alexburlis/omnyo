@@ -23,6 +23,15 @@ export function parseAppPath(value: unknown): string | null {
   return parsed.success ? parsed.data : null;
 }
 
+export const nativeKeyboardPhaseSchema = z.enum([
+  "will-show",
+  "did-show",
+  "will-hide",
+  "did-hide",
+]);
+
+export type NativeKeyboardPhase = z.infer<typeof nativeKeyboardPhaseSchema>;
+
 export const shellToPageEventSchema = z.discriminatedUnion("type", [
   z
     .object({ type: z.literal("safe-area"), safeArea: safeAreaInsetsSchema })
@@ -31,6 +40,14 @@ export const shellToPageEventSchema = z.discriminatedUnion("type", [
     type: z.literal("font-scale"),
     scale: nativeFontScaleSchema,
   }),
+  z
+    .object({
+      type: z.literal("keyboard"),
+      phase: nativeKeyboardPhaseSchema,
+      height: z.number().nonnegative().max(4000),
+      durationMs: z.number().nonnegative().max(5000),
+    })
+    .strict(),
   z.object({ type: z.literal("resume") }).strict(),
   z.object({ type: z.literal("background") }).strict(),
   z.object({ type: z.literal("navigate"), path: appPathSchema }).strict(),

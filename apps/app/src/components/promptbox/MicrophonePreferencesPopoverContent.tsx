@@ -21,7 +21,7 @@ export function MicrophonePreferencesPopoverContent({
       aria-label="Voice preferences"
       mobileTitle="Voice preferences"
       sideOffset={8}
-      className="w-80 rounded-xl p-4 shadow-lg"
+      className="w-80 p-4"
       {...props}
     >
       <div className="space-y-4">

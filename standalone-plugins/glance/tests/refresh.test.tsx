@@ -36,8 +36,6 @@ function handlers(read: PluginRpcTestHandlers<GlanceRpcContract>["cards.index"])
       moreActivity: false,
     }),
     "card.markSeen": () => ({ ok: true }),
-    "work.dismissFailure": () => ({ ok: true }),
-    "work.retryFailure": () => ({ ok: true }),
   };
 
   return rpc;

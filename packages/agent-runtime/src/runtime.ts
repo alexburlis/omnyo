@@ -335,13 +335,18 @@ function assertAbsoluteSkillRoots(
 }
 
 export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
-  const additionalWorkspaceWriteRoots =
-    options.additionalWorkspaceWriteRoots ?? [];
+  let additionalWorkspaceWriteRoots = [
+    ...(options.additionalWorkspaceWriteRoots ?? []),
+  ];
 
   let skillRoots = options.skillRoots ?? [];
   assertAbsoluteSkillRoots(skillRoots);
 
   let nextRequestId = 1;
+
+  const getNextRequestId =
+    options.hostBridgePool?.getNextRequestId ?? (() => nextRequestId++);
+
   const threadIdentityRegistry = new RuntimeThreadIdentityRegistry();
   const threadRuntimeConfigs = new Map<string, ThreadRuntimeConfig>();
 
@@ -456,10 +461,16 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
     containProviderProcess: options.containProviderProcess,
     createProviderIdentityState: (providerId) =>
       threadIdentityRegistry.createProviderState({ providerId }),
+    ...(options.confinementKey !== undefined
+      ? { confinementKey: options.confinementKey }
+      : {}),
     env: options.env,
-    getNextRequestId: () => nextRequestId++,
+    getNextRequestId,
     handleStdoutLine: (args) =>
       handleStdoutLine(args.line, args.providerProcess),
+    ...(options.hostBridgePool !== undefined
+      ? { hostBridgePool: options.hostBridgePool }
+      : {}),
     onProcessExit: options.onProcessExit,
     onProviderThreadDetached: ({ reason, threadId }) => {
       toolCalls.cancelThread(threadId);
@@ -474,6 +485,11 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
       }
     },
     onStderr: options.onStderr,
+    resolveAppThreadIdForProviderThread: (args) =>
+      threadIdentityRegistry.resolveAppThreadIdForProviderThread(args),
+    ...(options.shellEnvGeneration !== undefined
+      ? { shellEnvGeneration: options.shellEnvGeneration }
+      : {}),
     skillRoots,
     workspacePath: options.workspacePath,
   });
@@ -543,7 +559,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
   async function releaseIdleProviderProcess(
     proc: ProviderProcess,
   ): Promise<void> {
-    if (proc.identity.threadIds.size > 0) {
+    if (!providerProcesses.shouldReleaseIdleProcess(proc)) {
       return;
     }
 
@@ -590,7 +606,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
       recovery: args.recovery,
       request: {
         child: args.proc.child,
-        getNextId: () => nextRequestId++,
+        getNextId: getNextRequestId,
         message: args.message,
         pending: args.proc.pending,
         resultSchema: args.resultSchema,
@@ -953,6 +969,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
       providerState,
       threadId,
     });
+    providerProcesses.unregisterThreadOwner(providerState, threadId);
     clearThreadRuntimeConfig(threadId);
     turnState.clearThread(threadId);
     const stoppedBackgroundTasks = backgroundWorkState.clearThread(threadId);
@@ -1195,6 +1212,15 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
       processKey: currentConfig.processKey,
       providerId: currentConfig.providerId,
     });
+
+    if (!providerProcesses.canRestartProcessInPlace(proc)) {
+      options.onStderr?.(
+        `Deferring the "${currentConfig.providerId}" bridge restart recommended for thread "${args.threadId}": another environment shares the same bridge process.`,
+        args.threadId,
+      );
+
+      return;
+    }
 
     const hostedThreadIds = [...proc.identity.threadIds].filter(
       (threadId) => threadId !== args.threadId,
@@ -1733,6 +1759,11 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
       providerState: args.proc.identity,
       threadId: args.threadId,
     });
+    providerProcesses.registerThreadOwner(args.proc, args.threadId);
+    options.onThreadAttached?.({
+      providerId: args.providerId,
+      threadId: args.threadId,
+    });
     setThreadRuntimeConfig(args.threadId, {
       bridgeLaunch: args.bridgeLaunch,
       skillRoots: args.skillRoots,
@@ -1752,6 +1783,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
     return {
       resolvedEnvironment,
       executionContext: toProviderExecutionContext({
+        additionalWorkspaceWriteRoots,
         envVars: resolvedEnvironment.envVars,
         execOpts: args.options,
         instructions: args.instructions,
@@ -1791,10 +1823,25 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
     requireProviderProcess: (args) =>
       providerProcesses.requireProviderProcess(args),
     resolveRuntimeThreadEnvironment,
-    registerThreadProvider: (args) =>
-      threadIdentityRegistry.registerThreadProvider(args),
+    registerThreadProvider: (args) => {
+      threadIdentityRegistry.registerThreadProvider(args);
+      providerProcesses.registerThreadOwnerForProviderState(
+        args.providerState,
+        args.threadId,
+      );
+      options.onThreadAttached?.({
+        providerId: args.providerId,
+        threadId: args.threadId,
+      });
+    },
     recordProviderThreadIdentity,
-    forgetThreadIdentity: (args) => threadIdentityRegistry.forgetThread(args),
+    forgetThreadIdentity: (args) => {
+      threadIdentityRegistry.forgetThread(args);
+      providerProcesses.unregisterThreadOwner(
+        args.providerState,
+        args.threadId,
+      );
+    },
     forgetThreadRuntimeStateForProviderState,
     releaseThreadOnBridgeBestEffort,
     releaseIdleProviderProcess,
@@ -2165,6 +2212,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
             input,
             clientRequestId,
             options: toProviderExecutionContext({
+              additionalWorkspaceWriteRoots,
               envVars: resolvedEnvironment.envVars,
               execOpts,
               instructions,
@@ -2337,6 +2385,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
             input,
             clientRequestId,
             options: toProviderExecutionContext({
+              additionalWorkspaceWriteRoots,
               envVars: resolvedEnvironment.envVars,
               execOpts,
               instructions,
@@ -2847,6 +2896,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
     },
 
     updateAdditionalWorkspaceWriteRoots(roots) {
+      additionalWorkspaceWriteRoots = [...roots];
       providerProcesses.updateAdditionalWorkspaceWriteRoots(roots);
     },
 

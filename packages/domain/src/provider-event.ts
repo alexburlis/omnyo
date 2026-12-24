@@ -30,6 +30,7 @@ import {
 import { threadTimelineGoalStatusSchema } from "./thread-timeline-goal.js";
 import { threadEventItemPresentationSchema } from "./item-presentation.js";
 import { extensionKindSchema } from "./provider-extension-kind.js";
+import { yieldOriginSchema } from "./provider-types.js";
 
 export const threadEventItemStatusSchema = z.enum([
   "pending",
@@ -407,6 +408,7 @@ export const threadEventItemSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("toolCall"),
     id: z.string(),
+    yieldOrigin: yieldOriginSchema.optional(),
     server: z.string().optional(),
     tool: z.string(),
     arguments: z.record(z.string(), z.unknown()).optional(),
@@ -518,6 +520,7 @@ const providerEventOptions = [
     status: threadEventTurnStatusSchema,
     error: z.object({ message: z.string() }).optional(),
     providerCheckpointId: z.string().min(1).optional(),
+    yieldOrigin: yieldOriginSchema.optional(),
   }),
   z
     .object({

@@ -5,7 +5,6 @@ import {
   useRef,
   useState,
   type CSSProperties,
-  type MouseEvent as ReactMouseEvent,
   type ReactNode,
   type RefObject,
 } from "react";
@@ -143,10 +142,6 @@ interface FavoriteMenuTarget {
 }
 
 type ClaimFavoriteMenu = (target: FavoriteMenuTarget) => void;
-
-function keepNativeContextMenu(event: ReactMouseEvent) {
-  event.stopPropagation();
-}
 
 interface MatrixLayout {
   compact: boolean;
@@ -471,7 +466,6 @@ export function ModelPickerMatrix({
       ))}
       {isSearching && groups.length === 0 && extraInstalls.length === 0 ? (
         <div
-          onContextMenu={keepNativeContextMenu}
           className={cn(
             "col-span-full px-2 text-muted-foreground",
             ROW_TEXT_CLASS_NAME,
@@ -504,7 +498,11 @@ export function ModelPickerMatrix({
         setMenuOpen(true);
       }}
     >
-      <ContextMenuTrigger asChild disabled={!menuEnabled}>
+      <ContextMenuTrigger
+        asChild
+        disabled={!menuEnabled}
+        shouldOpen={() => pendingMenuTargetRef.current !== null}
+      >
         {grid}
       </ContextMenuTrigger>
       {favoriteMenu === null || menuTarget === null ? null : (
@@ -582,7 +580,7 @@ function FavoritesRowGroup({
                 "truncate text-xs text-subtle-foreground",
                 compact
                   ? "max-md:pointer-coarse:text-sm"
-                  : "pointer-events-none absolute left-2 top-full z-20 mt-0.5 max-w-[calc(100%-1rem)] rounded-sm border border-border bg-background px-1.5 py-0.5",
+                  : "pointer-events-none absolute left-2 top-full z-20 mt-0.5 max-w-[calc(100%-1rem)] rounded-sm omnyo-glass-popover px-1.5 py-0.5",
               )}
             >
               {reason}
@@ -671,7 +669,6 @@ function MatrixNoticeRow({
       role="row"
       className="col-span-full"
       data-model-picker-notice={providerId}
-      onContextMenu={keepNativeContextMenu}
     >
       <div role="gridcell" className={className}>
         {children}
@@ -764,11 +761,7 @@ function MatrixGroupBody({
     const error = body.kind === "error" ? body.error : null;
 
     return (
-      <div
-        role="row"
-        className="col-span-full"
-        onContextMenu={keepNativeContextMenu}
-      >
+      <div role="row" className="col-span-full">
         <div
           role="gridcell"
           className={cn(

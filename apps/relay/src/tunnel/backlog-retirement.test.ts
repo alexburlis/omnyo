@@ -1,5 +1,5 @@
 import { once } from "node:events";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { WebSocket, WebSocketServer } from "ws";
 import {
   HEARTBEAT_REQUEST,
@@ -686,5 +686,61 @@ describe("request headers above the control frame limit", () => {
 
     expect(tunnel.framesSent()).toBe(0);
     expect(fixture.registry.stats().visitorStreams).toBe(0);
+  });
+
+  it("evicts a stalled tunnel immediately on drop so follow-up requests do not admit onto it or wait in return-grace", async () => {
+    const fixture = await createFixture({
+      tunnelBacklogLimitBytes: 1024,
+      returnGraceMs: 5_000,
+    });
+
+    const tunnel = await attachStalledTunnel(fixture, "drop-now");
+    const padding = "a".repeat(1200);
+    const first = openGet(fixture, "drop-now", "user", [["x-pad", padding]]);
+    await Promise.resolve();
+    expect(fixture.registry.has("drop-now")).toBe(false);
+    expect(fixture.registry.stats().tunnelBacklogBytes).toBe(0);
+    expect((await first).status).toBe(502);
+
+    const followUp = await settledWithin(
+      openGet(fixture, "drop-now", "user"),
+      100,
+    );
+
+    expect(followUp).not.toBeNull();
+    expect(followUp?.status).toBe(503);
+    tunnel.client.terminate();
+  });
+
+  it("logs tunnel.closed on stalled drop and skips presence writes on closeAll", async () => {
+    const fixture = await createFixture({
+      tunnelBacklogLimitBytes: 1024,
+      returnGraceMs: 5_000,
+    });
+
+    const dropped = await attachStalledTunnel(fixture, "drop-log");
+
+    const first = openGet(fixture, "drop-log", "user", [
+      ["x-pad", "a".repeat(1200)],
+    ]);
+
+    await Promise.resolve();
+    expect((await first).status).toBe(502);
+    expect(
+      fixture.logs.some(
+        (entry) =>
+          entry.event === "tunnel.closed" &&
+          entry.fields.routingKey === "drop-log" &&
+          entry.fields.code === 1006,
+      ),
+    ).toBe(true);
+    dropped.client.terminate();
+
+    const active = await attachStalledTunnel(fixture, "shutdown-no-presence");
+    const updateSpy = vi.spyOn(fixture.database.db, "update");
+    fixture.registry.closeAll(1001, "shutting down");
+    expect(updateSpy).not.toHaveBeenCalled();
+    updateSpy.mockRestore();
+    active.client.terminate();
   });
 });

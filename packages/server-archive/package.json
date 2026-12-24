@@ -9,11 +9,6 @@
       "types": "./src/runtime-identity.ts",
       "default": "./src/runtime-identity.ts"
     },
-    "./json-file": {
-      "source": "./src/json-file.ts",
-      "types": "./src/json-file.ts",
-      "default": "./src/json-file.ts"
-    },
     ".": {
       "source": "./src/index.ts",
       "types": "./src/index.ts",

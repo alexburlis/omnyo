@@ -1,6 +1,11 @@
 #!/usr/bin/env node
 
 import { rejectAmbientConfinement } from "./protected-ask.js";
+import {
+  CodexYieldExchange,
+  YIELD_UNTIL,
+  type YieldOrigin,
+} from "./explicit-wait.js";
 import { selectedSkillMentions } from "../selected-skill-mentions.js";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -27,6 +32,7 @@ import {
   BRIDGE_NOTIFICATION_METHODS,
   PROVIDER_BRIDGE_PROTOCOL_VERSION,
   THREAD_DELTA_GRAMMAR_V3,
+  THREAD_DELTA_NOTIFICATION_METHOD,
   type BridgeCommandDiscriminatedUnion,
   type BridgeExecutionOptions,
   type InitializeResult,
@@ -679,6 +685,7 @@ interface CodexBridgeSession {
   sandboxControl: CodexSandboxControl;
   openCodexTurnIds: Set<string>;
   codexThreadIdsByTurnId: Map<string, string>;
+  yieldExchange?: CodexYieldExchange;
   responseOpenedTurns: Map<string, ResponseOpenedTurn>;
   unopenedCompactionDispatches: PendingCompactionDispatch[];
   turnSettledWaiters: Map<string, Array<() => void>>;
@@ -1033,6 +1040,49 @@ function dispatchSessionNotification(
     });
 }
 
+function dispatchSessionRequest(
+  session: CodexBridgeSession,
+  method: string,
+  params: unknown,
+  responder: CodexAppServerRequestResponder,
+): void {
+  if (
+    method === BRIDGE_INBOUND_REQUEST_METHODS.toolCall &&
+    typeof params === "object" &&
+    params !== null &&
+    "tool" in params &&
+    params.tool === YIELD_UNTIL
+  ) {
+    session.notifications = session.notifications
+      .then(() => {
+        handleChildRequest(
+          session.appThreadId,
+          session.serial,
+          method,
+          params,
+          responder,
+        );
+      })
+      .catch((error: unknown) => {
+        session.yieldExchange?.withdraw();
+        responder.error(
+          BRIDGE_JSON_RPC_ERRORS.BRIDGE_ERROR,
+          describeCodexLaunchError(error),
+        );
+      });
+
+    return;
+  }
+
+  handleChildRequest(
+    session.appThreadId,
+    session.serial,
+    method,
+    params,
+    responder,
+  );
+}
+
 function handleSharedNotification(
   shared: SharedCodexAppServer,
   method: string,
@@ -1354,13 +1404,7 @@ function acquireSharedConnection(
         return;
       }
 
-      handleChildRequest(
-        target.appThreadId,
-        target.serial,
-        method,
-        params,
-        responder,
-      );
+      dispatchSessionRequest(target, method, params, responder);
     },
     onExit: (info) => {
       shared.closing = true;
@@ -1647,6 +1691,7 @@ function failStalledReconnectTurn(appThreadId: string, serial: number): void {
 function sendThreadDeltas(
   session: CodexBridgeSession,
   deltas: readonly ThreadDelta[],
+  yieldOrigin?: YieldOrigin,
 ): void {
   if (deltas.length === 0) {
     return;
@@ -1746,7 +1791,15 @@ function sendThreadDeltas(
     return;
   }
 
-  bridgeRuntime.sendThreadDeltas(session.appThreadId, outDeltas);
+  if (yieldOrigin) {
+    sendNotification(THREAD_DELTA_NOTIFICATION_METHOD, {
+      threadId: session.appThreadId,
+      deltas: outDeltas,
+      yieldOrigin,
+    });
+  } else {
+    bridgeRuntime.sendThreadDeltas(session.appThreadId, outDeltas);
+  }
 
   if (
     session.sharedConnection !== null &&
@@ -1869,6 +1922,8 @@ async function handleChildNotification(
     }
   }
 
+  const yieldOrigin = session.yieldExchange?.observe(method, params);
+
   const translatedDeltas = session.translator.translateEvent(
     toProviderRuntimeEvent(method, params),
   );
@@ -1936,7 +1991,7 @@ async function handleChildNotification(
     if (currentSession(appThreadId, serial) !== session) return;
   }
 
-  sendThreadDeltas(session, deltas);
+  sendThreadDeltas(session, deltas, yieldOrigin);
 
   for (const delta of deltas) {
     if (delta.kind === "provider.error" && delta.willRetry !== true) {
@@ -2000,6 +2055,7 @@ function handleChildRequest(
     const parsed = codexChildToolCallParamsSchema.safeParse(params);
 
     if (!parsed.success) {
+      session.yieldExchange?.withdraw();
       responder.error(
         BRIDGE_JSON_RPC_ERRORS.INVALID_PARAMS,
         `Invalid codex tool call params: ${parsed.error.message}`,
@@ -2008,7 +2064,35 @@ function handleChildRequest(
       return;
     }
 
+    let yieldOrigin: YieldOrigin | undefined;
+
+    if (parsed.data.tool === YIELD_UNTIL) {
+      const { turnId, threadId } = parsed.data;
+
+      if (
+        threadId === session.codexThreadId &&
+        turnId !== null &&
+        session.openCodexTurnIds.has(turnId) &&
+        session.codexThreadIdsByTurnId.get(turnId) === threadId
+      ) {
+        yieldOrigin = session.yieldExchange?.take(parsed.data);
+      }
+
+      if (!yieldOrigin) {
+        session.yieldExchange?.withdraw();
+        responder.error(
+          BRIDGE_JSON_RPC_ERRORS.INVALID_PARAMS,
+          "yieldUntil requires a fresh native tool call on the current root turn",
+        );
+
+        return;
+      }
+    } else {
+      session.yieldExchange?.withdraw();
+    }
+
     void sendRuntimeRequest(BRIDGE_INBOUND_REQUEST_METHODS.toolCall, {
+      ...(yieldOrigin ? { yieldOrigin } : {}),
       providerThreadId: session.codexThreadId ?? parsed.data.threadId,
       threadId: session.appThreadId,
       turnId: parsed.data.turnId,
@@ -2017,9 +2101,11 @@ function handleChildRequest(
       arguments: parsed.data.arguments ?? {},
     })
       .then((result) => {
+        if (yieldOrigin) session.yieldExchange?.replied(yieldOrigin, result);
         responder.result(result);
       })
       .catch((error: unknown) => {
+        if (yieldOrigin) session.yieldExchange?.replied(yieldOrigin, null);
         responder.error(
           BRIDGE_JSON_RPC_ERRORS.BRIDGE_ERROR,
           error instanceof Error ? error.message : String(error),
@@ -2028,6 +2114,8 @@ function handleChildRequest(
 
     return;
   }
+
+  session.yieldExchange?.withdraw();
 
   const macOsPermission = extractCodexMacOsPermissionRequest({
     id: 0,
@@ -2848,7 +2936,7 @@ async function constructThreadSession(
           return;
         }
 
-        handleChildRequest(args.threadId, serial, method, params, responder);
+        dispatchSessionRequest(session, method, params, responder);
       },
       onExit: (info) => {
         if (session.readingSavedProvider) return;
@@ -3124,6 +3212,10 @@ async function constructThreadSession(
 
     const codexThreadId = result.thread.id;
     session.codexThreadId = codexThreadId;
+
+    if (args.dynamicTools?.some((tool) => tool.name === YIELD_UNTIL)) {
+      session.yieldExchange = new CodexYieldExchange(codexThreadId);
+    }
 
     if (args.request.kind === "start") {
       await recordInstructionContext(session, session.configuredInstructions);

@@ -709,7 +709,7 @@ export function TasksEditor({
                 role="toolbar"
                 aria-label="Formatting"
                 style={{ visibility: "hidden" }}
-                className="z-50 flex flex-wrap items-center overflow-y-auto gap-0.5 rounded-lg border border-border bg-popover p-0.5 text-popover-foreground shadow-md origin-bottom animate-in fade-in-0 zoom-in-97 slide-in-from-bottom-1 duration-(--motion-duration-fast)"
+                className="z-50 flex flex-wrap items-center overflow-y-auto gap-0.5 omnyo-glass-popover rounded-lg p-0.5 text-popover-foreground origin-bottom animate-in fade-in-0 zoom-in-97 slide-in-from-bottom-1 duration-(--motion-duration-fast)"
               >
                 {BUBBLE_ACTIONS.map((action) => (
                   <Button
@@ -763,7 +763,11 @@ export function TasksEditor({
           updatePositionStrategy="always"
           onOpenAutoFocus={(event) => event.preventDefault()}
           onCloseAutoFocus={(event) => event.preventDefault()}
-          className="max-h-[min(16rem,var(--radix-popover-content-available-height))] w-72 max-w-(--radix-popover-content-available-width) overflow-y-auto overscroll-contain rounded-md border border-border bg-popover p-1 text-popover-foreground shadow-md"
+          onFocusOutside={(event) => {
+            if (event.target === editorRef.current?.view.dom)
+              event.preventDefault();
+          }}
+          className="max-h-[min(16rem,var(--radix-popover-content-available-height))] w-72 max-w-(--radix-popover-content-available-width) overflow-y-auto overscroll-contain rounded-md p-1"
         >
           {taskItems.length > 0 ? (
             <div className="px-2 pb-0.5 pt-1 text-2xs font-semibold text-muted-foreground">

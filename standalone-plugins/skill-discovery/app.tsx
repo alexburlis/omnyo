@@ -13,12 +13,12 @@ function LibraryArtwork({ className }: IconArtworkProps) {
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
-      strokeWidth="1.7"
+      strokeWidth="1.5"
       strokeLinecap="round"
       strokeLinejoin="round"
       aria-hidden="true"
     >
-      <path d="M4 4v16M8 4v16M12 4v16M16 4l4 16" />
+      <path d="M12 6C10 4 7 3.5 3.5 4A1.7 1.7 0 0 0 2 5.7V17a1.5 1.5 0 0 0 1.7 1.5C7 18 10 18.5 12 20.5c2-2 5-2.5 8.3-2A1.5 1.5 0 0 0 22 17V5.7A1.7 1.7 0 0 0 20.5 4C17 3.5 14 4 12 6v14.5" />
     </svg>
   );
 }

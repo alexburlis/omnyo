@@ -802,6 +802,12 @@ async function handle(command) {
   }
 
   switch (command.type) {
+    case "get_commands":
+      respond(id, "get_commands", {
+        commands: [{ name: "goal", source: "extension" }],
+      });
+
+      return;
     case "get_state":
       respond(id, "get_state", {
         model,
@@ -882,6 +888,12 @@ async function handle(command) {
 
       return;
     case "prompt": {
+      if (command.message === "/goal Test extension") {
+        respond(id, "prompt");
+
+        return;
+      }
+
       if (promptDumpPath) {
         writeFileSync(promptDumpPath, JSON.stringify(command), "utf8");
       }

@@ -211,12 +211,30 @@ export interface PluginRpcPageLoadOptions {
   readonly timeoutMs?: 5_000 | 10_000;
   /** Retry a safe read once with a fresh deadline if the first attempt times out before headers. */
   readonly retryOnHeaderTimeout?: true;
+  /** Retry a safe read once if the deadline expires while reading a successful HTTP response. */
+  readonly retryOnBodyTimeout?: true;
+  /** Retry a safe read once with a fresh deadline if fetch fails before headers. */
+  readonly retryOnConnectionError?: true;
 }
+
+export type PluginRpcCallOptions =
+  | PluginRpcPageLoadOptions
+  | {
+      readonly pageLoad?: false;
+      /** The caller handles a disconnect locally. The RPC still rejects. */
+      readonly handlesConnectionFailure: true;
+    }
+  | {
+      readonly pageLoad?: false;
+      /** The caller automatically retries a disconnected read. Omit on the final attempt.
+       * Intermediate fetch failures reject with the transport error and no incident ID. */
+      readonly willRetryOnDisconnect: true;
+    };
 
 export type PluginRpcCallArgs<Method extends PluginRpcMethodContract> =
   null extends PluginRpcCallInput<Method>
-    ? [input?: PluginRpcCallInput<Method>, options?: PluginRpcPageLoadOptions]
-    : [input: PluginRpcCallInput<Method>, options?: PluginRpcPageLoadOptions];
+    ? [input?: PluginRpcCallInput<Method>, options?: PluginRpcCallOptions]
+    : [input: PluginRpcCallInput<Method>, options?: PluginRpcCallOptions];
 
 export type PluginRpcResult<Method extends PluginRpcMethodContract> =
   StandardSchemaV1InferOutput<Method["output"]>;

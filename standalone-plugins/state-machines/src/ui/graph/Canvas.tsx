@@ -1910,7 +1910,11 @@ function ShortcutHelp({ editable, onClose }: { editable: boolean; onClose(): voi
     );
 
   return (
-    <div className="stm-shortcuts" role="dialog" aria-label="Keyboard shortcuts">
+    <div
+      className="stm-shortcuts omnyo-glass-popover"
+      role="dialog"
+      aria-label="Keyboard shortcuts"
+    >
       <div className="stm-shortcuts-head">
         <h3 className="m-0 text-sm font-semibold">Keyboard shortcuts</h3>
         <button type="button" className="stm-tool" aria-label="Close" onClick={onClose}>

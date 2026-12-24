@@ -25,7 +25,6 @@ import {
   useLocation,
   useNavigate,
 } from "react-router-dom";
-import type { ProjectResponse } from "@omnyo/server-contract";
 import { Button } from "@omnyo/shared-ui/button";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { RESOURCE_ROUTE_LABEL_EVENT } from "@omnyo/shared-ui/resource-route-label";
@@ -83,7 +82,6 @@ import {
   usePanelShelfState,
 } from "@/components/ui/secondary-panel-shelf-visibility";
 import { ProjectPathDialog } from "@/components/dialogs/ProjectPathDialog";
-import { ProjectActionsMenu } from "@/components/project/ProjectActionsMenu";
 import { ProjectActionsProvider } from "@/components/project/ProjectActionsProvider";
 import { PluginAppOverlays } from "@/components/plugin/PluginAppOverlays";
 import { ThreadActionsProvider } from "@/components/thread/ThreadActionsProvider";
@@ -110,13 +108,10 @@ import { useTeamMe } from "@/lib/team";
 import { useServerDaemonLogsCommand } from "@/hooks/useServerDaemonLogsCommand";
 import {
   APP_ROOT_ROUTE_PATH,
-  getLegacyProjectComposeRoutePath,
-  getSettingsProjectRoutePath,
   getSettingsRoutePath,
   getRootComposeRoutePath,
   getThreadRoutePath,
   isPluginsRoutePath,
-  isProjectlessProjectId,
   PLUGIN_PANEL_ROUTE_PATH,
   SETTINGS_ROUTE_PATH,
   SETTINGS_SECTION_ROUTE_PATH,
@@ -420,6 +415,7 @@ function SidebarTriggerOverlay({
       data-native-tab-leading={
         tab !== undefined && canGoBack ? "pair" : undefined
       }
+      data-compact-sidebar-trigger=""
       data-testid="app-sidebar-trigger-overlay"
       data-panel-shelf={panelShelfState}
       style={{
@@ -488,23 +484,14 @@ function resolveRouteTitle(
 }
 
 interface AppHeaderProps {
-  usesProjectChromeStyle: boolean;
   usesDesktopChrome: boolean;
-  projectId?: string;
-  project?: ProjectResponse;
   meta: {
     title: string;
     breadcrumbs?: Array<{ label: string; to?: string }>;
   };
 }
 
-function AppHeader({
-  usesProjectChromeStyle,
-  usesDesktopChrome,
-  projectId,
-  project,
-  meta,
-}: AppHeaderProps) {
+function AppHeader({ usesDesktopChrome, meta }: AppHeaderProps) {
   const isCompactViewport = useIsCompactViewport();
   const location = useLocation();
 
@@ -514,8 +501,7 @@ function AppHeader({
 
   const headerBreadcrumbs = meta.breadcrumbs;
 
-  const headerTitle =
-    headerBreadcrumbs || usesProjectChromeStyle ? undefined : meta.title;
+  const headerTitle = headerBreadcrumbs ? undefined : meta.title;
 
   const hasCenterContent = Boolean(headerBreadcrumbs) || Boolean(headerTitle);
 
@@ -533,31 +519,6 @@ function AppHeader({
       ) : null}
     </div>
   ) : null;
-
-  const actions =
-    usesProjectChromeStyle &&
-    projectId &&
-    !isProjectlessProjectId(projectId) ? (
-      <>
-        <Link
-          to={getSettingsProjectRoutePath(projectId)}
-          className={cn(
-            HEADER_ICON_BUTTON_CLASS,
-            "inline-flex items-center justify-center transition-colors",
-            "text-muted-foreground hover:bg-state-hover hover:text-foreground",
-          )}
-          aria-label="Project settings"
-        >
-          <Icon name="Settings" />
-        </Link>
-        {project ? (
-          <ProjectActionsMenu
-            project={project}
-            triggerClassName={HEADER_ICON_BUTTON_CLASS}
-          />
-        ) : null}
-      </>
-    ) : null;
 
   return (
     <AppPageHeader
@@ -580,7 +541,7 @@ function AppHeader({
           center
         )
       }
-      actions={actions}
+      actions={null}
     />
   );
 }
@@ -613,8 +574,7 @@ export function AppLayout({ children }: AppLayoutProps) {
     location.pathname,
   );
 
-  const { projectId, threadId, isThreadView, isArchivedView, isRootView } =
-    useRouteState();
+  const { projectId, threadId, isThreadView, isRootView } = useRouteState();
 
   const [resourceRouteLabel, setResourceRouteLabel] = useAtom(
     resourceRouteLabelAtom,
@@ -731,10 +691,6 @@ export function AppLayout({ children }: AppLayoutProps) {
 
   usePluginSafeModeCommands({ enabled: isOwnerCommandsEnabled });
   usePluginCachePruneCommand({ enabled: isOwnerCommandsEnabled });
-
-  const archivedSectionId = isArchivedView
-    ? new URLSearchParams(location.search).get("sectionId")
-    : null;
 
   const navPanelChrome = usePluginNavPanelChrome();
 
@@ -973,12 +929,6 @@ export function AppLayout({ children }: AppLayoutProps) {
     ? projects?.find((candidate) => candidate.id === projectId)
     : undefined;
 
-  const archivedSectionName = archivedSectionId
-    ? (sidebarNavigationQuery.data?.sections.find(
-        (section) => section.id === archivedSectionId,
-      )?.name ?? archivedSectionId)
-    : null;
-
   const projectName = projectId ? project?.name : undefined;
   const projectLabel = projectName ?? (projectId ? projectId : undefined);
 
@@ -1029,35 +979,13 @@ export function AppLayout({ children }: AppLayoutProps) {
           }
         : automationBreadcrumbs !== null
           ? { title: "", breadcrumbs: automationBreadcrumbs }
-          : isArchivedView && projectId
-            ? isProjectlessProjectId(projectId)
-              ? {
-                  title: "",
-                  breadcrumbs: [
-                    { label: "Threads", to: getRootComposeRoutePath() },
-                    ...(archivedSectionName
-                      ? [{ label: archivedSectionName }]
-                      : []),
-                    { label: "Archived" },
-                  ],
-                }
-              : {
-                  title: "",
-                  breadcrumbs: [
-                    {
-                      label: projectLabel ?? projectId,
-                      to: getLegacyProjectComposeRoutePath(projectId),
-                    },
-                    { label: "Archived" },
-                  ],
-                }
-            : projectId
-              ? {
-                  title: projectLabel ?? projectId,
-                }
-              : (resolveRouteTitle(location.pathname, isCompactViewport) ?? {
-                  title: "",
-                });
+          : projectId
+            ? {
+                title: projectLabel ?? projectId,
+              }
+            : (resolveRouteTitle(location.pathname, isCompactViewport) ?? {
+                title: "",
+              });
 
   const scopedProject = useSidebarScopedProject();
 
@@ -1077,16 +1005,6 @@ export function AppLayout({ children }: AppLayoutProps) {
       return pageLabel === sectionLabel
         ? sectionLabel
         : `${pageLabel} · ${sectionLabel}`;
-    }
-
-    if (isArchivedView && projectId) {
-      if (isProjectlessProjectId(projectId)) {
-        return archivedSectionName
-          ? `${archivedSectionName} · Archived`
-          : "Threads · Archived";
-      }
-
-      return `${projectLabel ?? projectId} · Archived`;
     }
 
     if (projectId) {
@@ -1357,11 +1275,6 @@ export function AppLayout({ children }: AppLayoutProps) {
                             {showHeader ? (
                               <AppHeader
                                 usesDesktopChrome={usesDesktopChrome}
-                                usesProjectChromeStyle={
-                                  isRootView || isArchivedView
-                                }
-                                projectId={projectId}
-                                project={project}
                                 meta={meta}
                               />
                             ) : null}

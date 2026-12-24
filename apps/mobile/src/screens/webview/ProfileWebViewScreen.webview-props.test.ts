@@ -19,8 +19,39 @@ const capturedProps = vi.hoisted(() => {
       session: { status: string };
     } | null,
     lastWebViewProps: null as Record<string, unknown> | null,
+    isFocused: true,
+    loadKind: "loading" as "loading" | "ready",
+    captureEffects: false,
+    effects: [] as Array<() => void | (() => void)>,
+    keyboardListeners: new Map<
+      string,
+      Array<(event: { height: number; duration: number }) => void>
+    >(),
   };
 });
+
+vi.mock("react-native-keyboard-controller", () => ({
+  KeyboardEvents: {
+    addListener: (
+      name: string,
+      cb: (event: { height: number; duration: number }) => void,
+    ) => {
+      const list = capturedProps.keyboardListeners.get(name) ?? [];
+      list.push(cb);
+      capturedProps.keyboardListeners.set(name, list);
+
+      return {
+        remove: () => {
+          const current = capturedProps.keyboardListeners.get(name) ?? [];
+          capturedProps.keyboardListeners.set(
+            name,
+            current.filter((item) => item !== cb),
+          );
+        },
+      };
+    },
+  },
+}));
 
 vi.mock("expo-file-system", () => ({}));
 
@@ -44,7 +75,7 @@ vi.mock("@react-native-cookies/cookies", () => ({ default: {} }));
 vi.mock("expo-router", () => ({
   Redirect: () => null,
   useFocusEffect: () => {},
-  useIsFocused: () => true,
+  useIsFocused: () => capturedProps.isFocused,
   useLocalSearchParams: () => ({ profileId: "p1", path: "/projects" }),
   useRouter: () => ({ push: vi.fn(), replace: vi.fn(), back: vi.fn() }),
 }));
@@ -55,14 +86,28 @@ vi.mock("react", async (importOriginal) => {
   return {
     ...react,
     useCallback: (cb: unknown) => cb,
-    useEffect: () => {},
+    useEffect: (effect: () => void | (() => void)) => {
+      if (capturedProps.captureEffects) capturedProps.effects.push(effect);
+    },
     useEffectEvent: (cb: unknown) => cb,
     useMemo: (factory: () => unknown) => factory(),
     useRef: (current: unknown) => ({ current }),
-    useState: (initial: unknown) => [
-      typeof initial === "function" ? (initial as () => unknown)() : initial,
-      vi.fn(),
-    ],
+    useState: (initial: unknown) => {
+      const value =
+        typeof initial === "function" ? (initial as () => unknown)() : initial;
+
+      if (
+        capturedProps.loadKind === "ready" &&
+        typeof value === "object" &&
+        value !== null &&
+        "kind" in value &&
+        (value as { kind: string }).kind === "loading"
+      ) {
+        return [{ kind: "ready" }, vi.fn()];
+      }
+
+      return [value, vi.fn()];
+    },
   };
 });
 
@@ -209,6 +254,111 @@ describe("ProfileWebViewScreen ShellWebView native props (ENG-06)", () => {
     expect(
       (webView!.props as Record<string, unknown>).decelerationRate,
     ).toBeUndefined();
+  });
+
+  it("advertises keyboard capability and forwards native keyboard lifecycle events when ready and focused", () => {
+    mockPlatform.OS = "ios";
+    capturedProps.isFocused = true;
+    capturedProps.loadKind = "ready";
+    capturedProps.captureEffects = true;
+    capturedProps.effects = [];
+    capturedProps.keyboardListeners.clear();
+
+    const cleanups: Array<() => void> = [];
+
+    try {
+      const elements = collectElements(ProfileWebViewScreen({ tab: null }));
+      const webView = elements.find((el) => el.type === "MockWebView");
+      expect(webView).toBeDefined();
+
+      const props = webView!.props as {
+        ref: { current: { injectJavaScript(script: string): void } };
+        injectedJavaScriptBeforeContentLoaded: string;
+      };
+
+      expect(props.injectedJavaScriptBeforeContentLoaded).toContain(
+        '"keyboard"',
+      );
+
+      const injected: string[] = [];
+      props.ref.current = {
+        injectJavaScript: (script) => {
+          injected.push(script);
+        },
+      };
+
+      for (const effect of capturedProps.effects) {
+        const cleanup = effect();
+
+        if (typeof cleanup === "function") cleanups.push(cleanup);
+      }
+
+      const emit = (name: string, height: number, duration: number) => {
+        for (const listener of capturedProps.keyboardListeners.get(name) ??
+          []) {
+          listener({ height, duration });
+        }
+      };
+
+      emit("keyboardWillShow", 302.4, 250.2);
+      emit("keyboardDidShow", 302.4, 0);
+      emit("keyboardWillHide", 0, 220.4);
+      emit("keyboardDidHide", 0, 0);
+
+      expect(injected).toHaveLength(4);
+      expect(injected[0]).toContain(
+        '"type":"keyboard","phase":"will-show","height":302,"durationMs":250',
+      );
+      expect(injected[1]).toContain(
+        '"type":"keyboard","phase":"did-show","height":302,"durationMs":0',
+      );
+      expect(injected[2]).toContain(
+        '"type":"keyboard","phase":"will-hide","height":0,"durationMs":220',
+      );
+      expect(injected[3]).toContain(
+        '"type":"keyboard","phase":"did-hide","height":0,"durationMs":0',
+      );
+
+      for (const cleanup of cleanups.splice(0)) cleanup();
+
+      capturedProps.isFocused = false;
+      capturedProps.effects = [];
+
+      const unfocusedElements = collectElements(
+        ProfileWebViewScreen({ tab: null }),
+      );
+
+      const unfocusedWebView = unfocusedElements.find(
+        (el) => el.type === "MockWebView",
+      );
+
+      const unfocusedProps = unfocusedWebView!.props as {
+        ref: { current: { injectJavaScript(script: string): void } };
+      };
+
+      const unfocusedInjected: string[] = [];
+      unfocusedProps.ref.current = {
+        injectJavaScript: (script) => {
+          unfocusedInjected.push(script);
+        },
+      };
+
+      for (const effect of capturedProps.effects) {
+        const cleanup = effect();
+
+        if (typeof cleanup === "function") cleanups.push(cleanup);
+      }
+
+      emit("keyboardWillShow", 302, 250);
+      expect(unfocusedInjected).toHaveLength(0);
+    } finally {
+      for (const cleanup of cleanups) cleanup();
+      capturedProps.captureEffects = false;
+      capturedProps.effects = [];
+      capturedProps.isFocused = true;
+      capturedProps.loadKind = "loading";
+      capturedProps.keyboardListeners.clear();
+    }
   });
 });
 

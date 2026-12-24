@@ -23,6 +23,7 @@ import {
   type IpcMainEvent,
 } from "electron";
 import { z } from "zod";
+import { registerAuxiliaryWindowContextMenu } from "./desktop-context-menu.js";
 import { desktopDialogAccentCss } from "./desktop-dialog-accent.js";
 import { readSystemAccent } from "./desktop-system-accent.js";
 import {
@@ -710,6 +711,7 @@ export function openMacosSpotlightPanel({
     },
   });
 
+  registerAuxiliaryWindowContextMenu(win);
   const webContentsId = win.webContents.id;
   let closed = false;
 

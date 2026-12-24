@@ -518,7 +518,7 @@ export function SearchField({
           onInteractOutside={(event) => {
             if (event.target === inputRef.current) event.preventDefault();
           }}
-          className="max-h-[min(18rem,var(--radix-popover-content-available-height))] w-(--radix-popover-trigger-width) max-w-(--radix-popover-content-available-width) overflow-y-auto overscroll-contain rounded-md border border-border bg-popover p-1 shadow-md"
+          className="max-h-[min(18rem,var(--radix-popover-content-available-height))] w-(--radix-popover-trigger-width) max-w-(--radix-popover-content-available-width) overflow-y-auto overscroll-contain rounded-md p-1"
         >
           {suggestions.map((suggestion, index) => (
             <div

@@ -159,6 +159,7 @@ export function onDaemonSocketOpen(
         kind: "host-connected",
       });
       void onHostReconnected(deps, {
+        sessionId: args.sessionId,
         hostId: args.hostId,
         now: Date.now(),
       }).catch((error) => {

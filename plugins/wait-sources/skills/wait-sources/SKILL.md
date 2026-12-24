@@ -5,6 +5,13 @@ description: "Wait on an outside event with omnyo wait --event: a URL answering 
 
 # Wait on outside events
 
+Check `omnyo wait status --self --json` first. In explicit-wait chats,
+owner-only sources below still require owner action. Agent subscriptions
+cannot bypass approval. For an eligible source, use
+`omnyo wait subscribe --self --event <key> --by <time> --json` and pass its
+handle to `yieldUntil` when blocked. The registration examples below apply
+to the owner and legacy chats.
+
 Use these keys with `omnyo wait --event <key>` when Omnyo itself can check the
 event. Prefer a callback, a sub-chat or `--chat` when another Omnyo chat or job
 will report the result. Run `omnyo wait sources` for every installed family and
@@ -15,7 +22,7 @@ its health.
 | `http:<url>`                               | The URL answers with a 2xx status                         | Owner    |
 | `http:<url>#<text>`                        | It answers 2xx and the first 256 KB contain `<text>`      | Owner    |
 | `file:<hostId>:<absolute path>`            | The file or folder exists on that machine                 | Owner    |
-| `mac-capacity:<hostId>:<percent>:</path>`  | macOS pressure is normal and free space exceeds the floor | Owner    |
+| `mac-capacity:<hostId>:<percent>:</path>`  | macOS pressure is normal and available space meets the minimum | Owner    |
 | `command:<hostId>:<shell command>`         | The command exits 0 on that machine; stdout is the result | Owner    |
 | `git-contains:<hostId>:<sha>@<ref>:<repo>` | `<ref>` in `<repo>` on that machine contains `<sha>`      | Owner    |
 
@@ -35,13 +42,14 @@ model checks. Substitute the exact host, existing absolute workspace path
 and required integer free percentage (1 to 99). For example,
 
 ```sh
-omnyo wait --self --key mac-ready --for "Normal pressure and over 3% free" \
+omnyo wait --self --key mac-ready --for "Mac ready to retry testing with at least 3% available" \
   --event "mac-capacity:host_j3eq7xguuw:3:/Users" --by 2h \
   --resume "Recheck admission and the queue before submitting once"
 ```
 
-After approval Omnyo reads the macOS pressure level and the volume's
-available blocks every minute. A missing measurement is an error. The wake
+After approval Omnyo checks memory pressure and available disk space
+every minute. The same macOS estimate as the queue includes reclaimable
+space. Exactly 3% satisfies a 3% minimum. A missing measurement is an error. The wake
 is advisory. Keep all admission checks, reservations and execution limits.
 If the job already has a completion route, use that route alone.
 

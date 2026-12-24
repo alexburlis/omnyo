@@ -153,25 +153,27 @@ export function useAutoLoadOlderRows({
 
     let touchStart: number | undefined;
 
+    const singleTouchY = (event: TouchEvent) =>
+      event.touches?.length === 1 ? event.touches[0]?.clientY : undefined;
+
     const onTouchStart = (event: TouchEvent) => {
-      touchStart =
-        event.touches.length === 1 ? event.touches[0]?.clientY : undefined;
+      touchStart = singleTouchY(event);
+    };
+
+    const resetTouch = () => {
+      touchStart = undefined;
     };
 
     const onTouchMove = (event: TouchEvent) => {
       if (touchStart === undefined) return;
-      const y = event.touches[0]?.clientY;
+      const y = singleTouchY(event);
 
-      if (event.touches.length !== 1 || y === undefined) {
-        touchStart = undefined;
-
-        return;
-      }
+      if (y === undefined) return resetTouch();
 
       if (Math.abs(y - touchStart) < 6) return;
 
       if (y > touchStart) requestAtTop(event);
-      touchStart = undefined;
+      resetTouch();
     };
 
     scrollElement.addEventListener(LOCAL_TIMELINE_HISTORY_READY, fillViewport);
@@ -179,6 +181,8 @@ export function useAutoLoadOlderRows({
       passive: true,
     });
     scrollElement.addEventListener("touchmove", onTouchMove, { passive: true });
+    scrollElement.addEventListener("touchend", resetTouch);
+    scrollElement.addEventListener("touchcancel", resetTouch);
     scrollElement.addEventListener("keydown", onKey);
     document.addEventListener("keydown", onBodyKey);
     scrollElement.addEventListener("scroll", onScroll, { passive: true });
@@ -192,6 +196,8 @@ export function useAutoLoadOlderRows({
       observer?.disconnect();
       scrollElement.removeEventListener("touchstart", onTouchStart);
       scrollElement.removeEventListener("touchmove", onTouchMove);
+      scrollElement.removeEventListener("touchend", resetTouch);
+      scrollElement.removeEventListener("touchcancel", resetTouch);
       scrollElement.removeEventListener("keydown", onKey);
       document.removeEventListener("keydown", onBodyKey);
       scrollElement.removeEventListener("scroll", onScroll);

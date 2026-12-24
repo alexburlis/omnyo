@@ -185,7 +185,7 @@ export function MachineHealthRow({ host }: { host: Host }) {
       <CollapsibleTrigger
         aria-label={`Resource usage on ${host.name}`}
         className={cn(
-          "group/health grid w-full min-w-0 cursor-pointer grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 rounded-lg px-1.5 py-1.5 text-left hover:bg-state-hover",
+          "group/health grid w-full min-w-0 cursor-pointer grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 rounded-lg px-1.5 py-1 text-left hover:bg-state-hover",
           INSET_FOCUS_RING_CLASS,
           LIST_HOVER_TRANSITION,
         )}
@@ -216,7 +216,7 @@ export function MachineHealthRow({ host }: { host: Host }) {
         />
       </CollapsibleTrigger>
       <CollapsibleContent>
-        <div className="space-y-3 border-t border-border/60 bg-muted/25 px-3.5 py-3 text-xs">
+        <div className="mt-1 space-y-3 rounded-lg bg-muted/25 px-3 py-3 text-xs">
           {health?.reason && !unavailable ? (
             <p className="text-foreground [overflow-wrap:anywhere]">
               {health.reason}
@@ -236,7 +236,8 @@ export function MachineHealthRow({ host }: { host: Host }) {
           <details className="text-2xs leading-relaxed text-muted-foreground">
             <summary className="cursor-pointer">How to read the charts</summary>
             Lines average three readings. Peaks and shading use actual readings.
-            Disk busy shows the busiest drive. Memory pressure measures
+            Disk busy shows the busiest drive. Disk used measures space on the
+            volume containing your home folder. Memory pressure measures
             committed memory on Windows, non-free memory on macOS and time
             waiting for memory over 10s on Linux.
           </details>

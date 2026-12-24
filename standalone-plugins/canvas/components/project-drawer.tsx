@@ -20,7 +20,7 @@ export function ProjectDrawer({
 
   const content = (
     <aside
-      className={className}
+      className={compact ? className : className + " omnyo-glass-popover"}
       aria-label={label}
       onPointerDown={(event) => event.stopPropagation()}
       style={

@@ -100,11 +100,6 @@
       "types": "./src/project.ts",
       "default": "./src/project.ts"
     },
-    "./prompt-attachment-limits": {
-      "source": "./src/prompt-attachment-limits.ts",
-      "types": "./src/prompt-attachment-limits.ts",
-      "default": "./src/prompt-attachment-limits.ts"
-    },
     "./legacy-tool-identity-v1": {
       "source": "./src/legacy-tool-identity-v1.ts",
       "types": "./src/legacy-tool-identity-v1.ts",
@@ -119,11 +114,6 @@
       "source": "./src/text-utils/index.ts",
       "types": "./src/text-utils/index.ts",
       "default": "./src/text-utils/index.ts"
-    },
-    "./app-keybindings": {
-      "source": "./src/app-keybindings.ts",
-      "types": "./src/app-keybindings.ts",
-      "default": "./src/app-keybindings.ts"
     },
     "./default-app-keybindings": {
       "source": "./src/default-app-keybindings.ts",

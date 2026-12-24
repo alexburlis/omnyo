@@ -135,6 +135,21 @@ describe("createPushRegistrationController", () => {
     await Promise.all(tokenEvents);
   });
 
+  it("ignores an initial device-token event emitted while cold-start sync is active", async () => {
+    const { controller, store, notifications, tokenGate, emitDeviceToken } =
+      setup();
+
+    store.setEnabled(profile.id, true);
+    const active = controller.sync(profile);
+    await vi.waitFor(() => {
+      expect(notifications.getExpoPushToken).toHaveBeenCalledTimes(1);
+    });
+    emitDeviceToken("initial-device-token");
+    tokenGate.resolve("expo-token");
+    await active;
+    expect(notifications.getExpoPushToken).toHaveBeenCalledTimes(1);
+  });
+
   it("fetches the Expo push token once per device token, not on every resume sync", async () => {
     const {
       controller,
@@ -267,5 +282,38 @@ describe("device push token consent", () => {
     deletion.resolve();
     await Promise.all([disable, enable]);
     expect(notifications.getExpoPushToken).toHaveBeenCalledOnce();
+  });
+
+  it("reruns active syncs after a mid-flight token roll and clears syncing when adopt throws", async () => {
+    const { controller, store, notifications, tokenGate } = setup();
+    store.setEnabled(profile.id, true);
+    tokenGate.resolve("expo-1");
+    await controller.sync(profile);
+    vi.mocked(notifications.getExpoPushToken).mockClear();
+
+    const firstRoll = deferred<string>();
+    const secondRoll = deferred<string>();
+    vi.mocked(notifications.getExpoPushToken)
+      .mockImplementationOnce(() => firstRoll.promise)
+      .mockImplementationOnce(() => secondRoll.promise);
+
+    const active = controller.handleTokenRolled([profile], "dev-1");
+    await vi.waitFor(() =>
+      expect(notifications.getExpoPushToken).toHaveBeenCalledTimes(1),
+    );
+    await controller.handleTokenRolled([profile], "dev-2");
+    expect(notifications.getExpoPushToken).toHaveBeenCalledTimes(1);
+    firstRoll.resolve("expo-2");
+    await vi.waitFor(() =>
+      expect(notifications.getExpoPushToken).toHaveBeenCalledTimes(2),
+    );
+    secondRoll.resolve("expo-3");
+    await active;
+
+    vi.spyOn(store, "getRegistration").mockImplementationOnce(() => {
+      throw new Error("boom");
+    });
+    await expect(controller.sync(profile)).rejects.toThrow("boom");
+    expect(controller.getSnapshot().byProfileId.p1?.syncing).toBe(false);
   });
 });

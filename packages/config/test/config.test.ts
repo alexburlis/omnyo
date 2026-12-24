@@ -393,6 +393,7 @@ describe("consumer-specific config", () => {
     expect(serverConfig.OMNYO_APP_VERSION).toBe("0.0.0-dev");
     expect(serverConfig.OMNYO_EXTERNAL_URL).toBe("");
     expect(serverConfig.featureFlags).toEqual({
+      explicitWaits: false,
       placeholder: false,
       timelineWindowEventBudget: 1_500,
     });
@@ -497,6 +498,14 @@ describe("consumer-specific config", () => {
         }),
       }),
     ).toThrow(/OMNYO_SERVER_BIND_HOST/u);
+  });
+
+  it("opts into explicit Codex waits at coordinator startup", () => {
+    const serverConfig = loadServerConfig({
+      env: createServerRuntimeEnv({ OMNYO_FF_EXPLICIT_WAITS: "true" }),
+    });
+
+    expect(serverConfig.featureFlags.explicitWaits).toBe(true);
   });
 
   it("parses the placeholder feature flag from env", () => {

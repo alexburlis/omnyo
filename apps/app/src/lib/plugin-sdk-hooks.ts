@@ -12,6 +12,7 @@ import {
   identifyPluginError,
   PLUGIN_READ_DEADLINE_MS,
 } from "./plugin-request-error";
+import { isFetchFailureMessage } from "./http-error";
 import { appSurfaceRequestInit } from "./app-surface";
 import { subscribeComposerSubmitted } from "./composer-submissions";
 import {
@@ -42,7 +43,7 @@ import type {
   PluginRealtimeConnectionState,
   PluginRpcContract,
   PluginRpcClient,
-  PluginRpcPageLoadOptions,
+  PluginRpcCallOptions,
   experimental_PluginBrowserSdk,
   PluginEnvironmentProvider,
   PluginEnvironmentProvidersState,
@@ -222,12 +223,13 @@ export async function callPluginRpc(
   pluginId: string,
   method: string,
   input?: unknown,
-  options?: PluginRpcPageLoadOptions,
+  options?: PluginRpcCallOptions,
 ): Promise<unknown> {
-  const controller = options?.pageLoad ? new AbortController() : undefined;
+  const pageLoad = options?.pageLoad ? options : undefined;
+  const controller = pageLoad ? new AbortController() : undefined;
 
   const timeoutMs =
-    options?.timeoutMs === 10_000 ? 10_000 : PLUGIN_READ_DEADLINE_MS;
+    pageLoad?.timeoutMs === 10_000 ? 10_000 : PLUGIN_READ_DEADLINE_MS;
 
   const deadline =
     controller && setTimeout(() => controller.abort(), timeoutMs);
@@ -241,19 +243,27 @@ export async function callPluginRpc(
       controller?.signal,
     );
   } catch (cause) {
-    if (controller?.signal.aborted) {
-      const status =
-        cause instanceof Error ? Reflect.get(cause, "status") : null;
+    const status = cause instanceof Error ? Reflect.get(cause, "status") : null;
+    const receivedHeaders = typeof status === "number";
+    const timedOut = controller?.signal.aborted;
 
-      const receivedHeaders = typeof status === "number";
+    const retry = timedOut
+      ? receivedHeaders
+        ? pageLoad?.retryOnBodyTimeout && status >= 200 && status < 300
+        : pageLoad?.retryOnHeaderTimeout
+      : pageLoad?.retryOnConnectionError &&
+        status === null &&
+        cause instanceof TypeError &&
+        Reflect.get(cause, "stage") === "transport";
 
-      if (!receivedHeaders && options?.retryOnHeaderTimeout) {
-        return callPluginRpc(fetchImpl, pluginId, method, input, {
-          pageLoad: true,
-          timeoutMs: options.timeoutMs,
-        });
-      }
+    if (pageLoad && retry) {
+      return callPluginRpc(fetchImpl, pluginId, method, input, {
+        pageLoad: true,
+        timeoutMs: pageLoad.timeoutMs,
+      });
+    }
 
+    if (timedOut) {
       const seconds = timeoutMs / 1000;
 
       const reason = receivedHeaders
@@ -272,7 +282,28 @@ export async function callPluginRpc(
       );
     }
 
-    throw identifyPluginError(pluginId, method, cause, "input");
+    if (
+      options &&
+      !options.pageLoad &&
+      "willRetryOnDisconnect" in options &&
+      options.willRetryOnDisconnect &&
+      cause instanceof TypeError &&
+      Reflect.get(cause, "stage") === "transport" &&
+      Reflect.get(cause, "status") === null &&
+      Reflect.get(cause, "code") === undefined &&
+      isFetchFailureMessage(cause.message)
+    )
+      throw cause;
+
+    throw identifyPluginError(
+      pluginId,
+      method,
+      cause,
+      "input",
+      options && !options.pageLoad && "handlesConnectionFailure" in options
+        ? options
+        : undefined,
+    );
   } finally {
     clearTimeout(deadline);
   }
@@ -417,7 +448,7 @@ export function useRpc<
       call: (
         method: string,
         input?: unknown,
-        options?: PluginRpcPageLoadOptions,
+        options?: PluginRpcCallOptions,
       ) => {
         const finishInitialLoad =
           initialLoad === null

@@ -3,7 +3,6 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
-import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
 import { afterEach, describe, expect, it } from "vitest";
 import { ThreadPromptContextBanner } from "./ThreadPromptContextBanner";
 
@@ -18,7 +17,6 @@ describe("ThreadPromptContextBanner", () => {
         archivedSection={{ archivedAt: 1_731_456_000_000 }}
         environmentGoneSection={null}
         parentThreadSection={null}
-        continuedInSection={null}
         expandedSection={null}
         onToggleSection={noop}
       />,
@@ -43,7 +41,6 @@ describe("ThreadPromptContextBanner", () => {
           archivedSection={null}
           environmentGoneSection={{ status }}
           parentThreadSection={null}
-          continuedInSection={null}
           expandedSection={null}
           onToggleSection={(section) => toggled.push(section)}
         />,
@@ -63,7 +60,6 @@ describe("ThreadPromptContextBanner", () => {
         archivedSection={null}
         environmentGoneSection={{ status: "cleanup-failed" }}
         parentThreadSection={null}
-        continuedInSection={null}
         expandedSection="status"
         onToggleSection={noop}
       />,
@@ -106,7 +102,6 @@ describe("ThreadPromptContextBanner", () => {
               href: "/threads/thr_parent",
               relationship: "parent",
             }}
-            continuedInSection={null}
             expandedSection={null}
             onToggleSection={noop}
           />
@@ -129,7 +124,6 @@ describe("ThreadPromptContextBanner", () => {
         }}
         environmentGoneSection={{ status: "destroyed" }}
         parentThreadSection={null}
-        continuedInSection={null}
         expandedSection={null}
         onToggleSection={noop}
       />,
@@ -146,7 +140,6 @@ describe("ThreadPromptContextBanner", () => {
         archivedSection={null}
         environmentGoneSection={{ status: "destroyed", onRestore: noop }}
         parentThreadSection={null}
-        continuedInSection={null}
         expandedSection={null}
         onToggleSection={noop}
       />,
@@ -166,7 +159,6 @@ describe("ThreadPromptContextBanner", () => {
           restorePending: true,
         }}
         parentThreadSection={null}
-        continuedInSection={null}
         expandedSection={null}
         onToggleSection={noop}
       />,
@@ -187,7 +179,6 @@ describe("ThreadPromptContextBanner", () => {
             href: "/projects/proj_1/threads/thr_source",
             relationship: "handoff",
           }}
-          continuedInSection={null}
           expandedSection={null}
           onToggleSection={noop}
         />
@@ -201,63 +192,5 @@ describe("ThreadPromptContextBanner", () => {
         .getByRole("link", { name: "Fix the importer" })
         .getAttribute("href"),
     ).toBe("/projects/proj_1/threads/thr_source");
-  });
-
-  it("links the source chat to the newest chat that continues it", () => {
-    render(
-      <MemoryRouter>
-        <ThreadPromptContextBanner
-          archivedSection={null}
-          environmentGoneSection={null}
-          parentThreadSection={null}
-          continuedInSection={{
-            title: "Fix the importer on Fable",
-            href: "/projects/proj_1/threads/thr_target",
-            otherCount: 2,
-          }}
-          expandedSection={null}
-          onToggleSection={noop}
-        />
-      </MemoryRouter>,
-      { wrapper: TooltipProvider },
-    );
-
-    const segment = screen.getByTitle("Continued in Fix the importer on Fable");
-    expect(segment.textContent).toBe(
-      "Continued in Fix the importer on Fable+2 more",
-    );
-    expect(
-      screen
-        .getByRole("link", { name: "Fix the importer on Fable" })
-        .getAttribute("href"),
-    ).toBe("/projects/proj_1/threads/thr_target");
-    expect(
-      screen.getByLabelText("Also continued in 2 other threads"),
-    ).toBeTruthy();
-  });
-
-  it("keeps Unarchive beside the Continued in link on an archived source", () => {
-    render(
-      <MemoryRouter>
-        <ThreadPromptContextBanner
-          archivedSection={{ archivedAt: 1_731_456_000_000, onUnarchive: noop }}
-          environmentGoneSection={null}
-          parentThreadSection={null}
-          continuedInSection={{
-            title: "Fix the importer on Fable",
-            href: "/projects/proj_1/threads/thr_target",
-            otherCount: 0,
-          }}
-          expandedSection={null}
-          onToggleSection={noop}
-        />
-      </MemoryRouter>,
-    );
-
-    expect(
-      screen.getByRole("link", { name: "Fix the importer on Fable" }),
-    ).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Unarchive" })).toBeTruthy();
-    expect(screen.queryByText(/^\+/)).toBeNull();
   });
 });

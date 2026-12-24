@@ -1,0 +1,15 @@
+{
+  "$schema": "https://ui.shadcn.com/schema/registry-item.json",
+  "name": "context-menu-events",
+  "type": "registry:ui",
+  "title": "context-menu-events",
+  "description": "Omnyo ui \"context-menu-events\" — vendored from the Omnyo app's own source (version-matched to this Omnyo release).",
+  "files": [
+    {
+      "path": "registry/components/ui/context-menu-events.ts",
+      "content": "import type { MouseEvent as ReactMouseEvent } from \"react\";\n\nexport function isEditingContextMenuTarget(element: Element): boolean {\n  const field = element.closest(\"input, textarea, select, [contenteditable]\");\n\n  return field !== null && field.getAttribute(\"contenteditable\") !== \"false\";\n}\n\nexport function ownsContextMenuEvent(\n  event: ReactMouseEvent,\n  options?: { allowDefaultPrevented?: boolean },\n): boolean {\n  const { currentTarget, target } = event;\n\n  return (\n    (options?.allowDefaultPrevented === true || !event.defaultPrevented) &&\n    target instanceof Element &&\n    currentTarget.contains(target) &&\n    !target.closest(\"[data-no-context-menu]\") &&\n    !isEditingContextMenuTarget(target)\n  );\n}\n\nexport function openKeyboardContextMenu(event: {\n  key: string;\n  shiftKey: boolean;\n  defaultPrevented: boolean;\n  target: EventTarget | null;\n  preventDefault(): void;\n}) {\n  if (\n    event.defaultPrevented ||\n    !(event.key === \"ContextMenu\" || (event.shiftKey && event.key === \"F10\")) ||\n    !(event.target instanceof Element) ||\n    isEditingContextMenuTarget(event.target)\n  )\n    return;\n\n  const rect = event.target.getBoundingClientRect();\n\n  const handled = !event.target.dispatchEvent(\n    new MouseEvent(\"contextmenu\", {\n      bubbles: true,\n      cancelable: true,\n      button: 2,\n      clientX: rect.left + rect.width / 2,\n      clientY: rect.bottom,\n    }),\n  );\n\n  if (handled) event.preventDefault();\n}\n",
+      "type": "registry:ui",
+      "target": "components/ui/context-menu-events.ts"
+    }
+  ]
+}

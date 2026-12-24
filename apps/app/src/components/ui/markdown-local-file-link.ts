@@ -8,11 +8,19 @@ import {
 } from "@omnyo/client-core";
 import type { WorkspaceOpenTargetId } from "@omnyo/host-daemon-contract";
 
-export interface MarkdownPreviewLocalFileLink {
-  lineRange: FilePreviewLineRange | null;
-  openTargetId: WorkspaceOpenTargetId | null;
-  path: string;
-}
+export type MarkdownPreviewLocalFileLink =
+  | {
+      kind: "directory";
+      lineRange: null;
+      openTargetId: null;
+      path: string;
+    }
+  | {
+      kind?: "file";
+      lineRange: FilePreviewLineRange | null;
+      openTargetId: WorkspaceOpenTargetId | null;
+      path: string;
+    };
 
 const EDITOR_FILE_URL_OPEN_TARGET_IDS = new Map<string, WorkspaceOpenTargetId>([
   ["cursor", "cursor"],
@@ -471,6 +479,57 @@ export function parseLocalFileHref({
   });
 }
 
+export function parseLocalDirectoryPath(
+  href: string,
+  relative?: MarkdownRelativeLocalFileLinkRouting,
+): string | null {
+  if (
+    !href.endsWith("/") ||
+    href === "/" ||
+    href.includes("#") ||
+    href.includes("?")
+  ) {
+    return null;
+  }
+
+  const raw = href.startsWith("file://") ? parseLocalFileUrl(href)?.path : href;
+
+  if (!raw) return null;
+
+  const path = isAbsoluteLocalFilePathStart(raw)
+    ? removeSlashBeforeWindowsDrive(safeDecodeURIComponent(raw.slice(0, -1)))
+    : relative && resolveRelativeLocalFileHref({ ...relative, href: raw });
+
+  if (
+    !path ||
+    !isValidAbsoluteLocalFilePath({ path, requireLikelyFileBasename: false })
+  ) {
+    return null;
+  }
+
+  return path;
+}
+
+export function resolveMarkdownDirectoryLink(
+  href: string | undefined,
+  absolute: MarkdownAbsoluteLocalFileLinkRouting,
+  relative?: MarkdownRelativeLocalFileLinkRouting,
+): MarkdownPreviewLocalFileLink | null {
+  const rootPath =
+    absolute.kind === "contained" ? absolute.rootPath : relative?.rootPath;
+
+  if (!href || !rootPath) return null;
+
+  const path = parseLocalDirectoryPath(href, relative);
+
+  if (!path) return null;
+
+  return isLinkContainedInRoot({
+    link: { kind: "directory", lineRange: null, openTargetId: null, path },
+    rootPath,
+  });
+}
+
 function encodeFileUrlPath(path: string): string {
   return path.split("/").map(encodeURIComponent).join("/");
 }
@@ -493,21 +552,24 @@ export function buildLocalFileAnchorHref(
   link: MarkdownPreviewLocalFileLink | null,
   originalHref: string | undefined,
 ): string | undefined {
-  if (link && isWindowsDriveLocalFilePath(link.path)) {
+  if (!link) return originalHref;
+
+  const suffix =
+    link.kind === "directory"
+      ? "/"
+      : buildLineRangeAnchorFragment(link.lineRange);
+
+  if (isWindowsDriveLocalFilePath(link.path)) {
     const [drive = "", ...segments] = link.path.split(/[\\/]+/u);
 
     return `file:///${drive}/${segments
       .map(encodeURIComponent)
-      .join("/")}${buildLineRangeAnchorFragment(link.lineRange)}`;
+      .join("/")}${suffix}`;
   }
 
-  if (!link || !link.path.startsWith("/")) {
-    return originalHref;
-  }
-
-  return `file://${encodeFileUrlPath(link.path)}${buildLineRangeAnchorFragment(
-    link.lineRange,
-  )}`;
+  return link.path.startsWith("/")
+    ? `file://${encodeFileUrlPath(link.path)}${suffix}`
+    : originalHref;
 }
 
 interface ResolvedMarkdownLocalFileTarget {

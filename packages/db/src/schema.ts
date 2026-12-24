@@ -24,6 +24,9 @@ import { threadVisibilityValues } from "@omnyo/domain/thread-visibility";
 import type {
   EnvironmentProviderSelection,
   ClaudeProfileBinding,
+  ExplicitPhase,
+  ExplicitResult,
+  ExplicitDelivery,
   InboxConditionKind,
   InboxFailureState,
   InboxOwnerInputKind,
@@ -1602,6 +1605,8 @@ export const threadOwnerInputs = sqliteTable(
     threadId: text("thread_id")
       .notNull()
       .references(() => threads.id, { onDelete: "cascade" }),
+    reservedWaitId: text("reserved_wait_id"),
+    reservedGeneration: integer("reserved_generation"),
     kind: text("kind").$type<InboxOwnerInputKind>().notNull(),
     state: text("state").$type<InboxOwnerInputState>().notNull(),
     requestId: text("request_id"),
@@ -1632,6 +1637,17 @@ export const threadWaits = sqliteTable(
       .references(() => threads.id, { onDelete: "cascade" }),
     key: text("key").notNull(),
     generation: integer("generation").notNull(),
+    explicitPhase: text("explicit_phase").$type<ExplicitPhase>(),
+    ownerTurnId: text("owner_turn_id"),
+    yieldCallId: text("yield_call_id"),
+    yieldRequestKey: text("yield_request_key"),
+    yieldInputHash: text("yield_input_hash"),
+    yieldEvidence: text("yield_evidence"),
+    yieldResponse: text("yield_response"),
+    explicitDelivery: text("explicit_delivery", {
+      mode: "json",
+    }).$type<ExplicitDelivery>(),
+    migrationLink: text("migration_link"),
     kind: text("kind").$type<InboxWaitKind>().notNull(),
     status: text("status").$type<InboxWaitStatus>().notNull(),
     readiness: text("readiness").$type<"all" | "any">().notNull(),
@@ -1665,6 +1681,15 @@ export const threadWaits = sqliteTable(
     closedAt: integer("closed_at"),
   },
   (table) => [
+    uniqueIndex("thread_waits_current_explicit_idx")
+      .on(table.threadId)
+      .where(sql`${table.explicitPhase} in ('yielding','waiting','claimed')`),
+    uniqueIndex("thread_waits_yield_request_idx")
+      .on(table.threadId, table.ownerTurnId, table.yieldRequestKey)
+      .where(sql`${table.yieldRequestKey} is not null`),
+    uniqueIndex("thread_waits_yield_call_idx")
+      .on(table.threadId, table.ownerTurnId, table.yieldCallId)
+      .where(sql`${table.yieldCallId} is not null`),
     uniqueIndex("thread_waits_key_generation_idx").on(
       table.threadId,
       table.key,
@@ -1713,11 +1738,33 @@ export const threadWaitResults = sqliteTable(
     waitId: text("wait_id"),
     sourceThreadId: text("source_thread_id"),
     text: text("text").notNull(),
+    handleKind: text("handle_kind").$type<"chat" | "event">(),
+    correlationId: text("correlation_id"),
+    producerAttempt: integer("producer_attempt"),
+    producerRequestId: text("producer_request_id"),
+    producerTurnId: text("producer_turn_id"),
+    eventKey: text("event_key"),
+    expiresAt: integer("expires_at"),
+    outcome: text("outcome").$type<ExplicitResult["outcome"]>(),
+    resultRef: text("result_ref"),
     late: integer("late", { mode: "boolean" }).notNull(),
     receivedAt: integer("received_at").notNull(),
     consumedAt: integer("consumed_at"),
   },
   (table) => [
+    uniqueIndex("thread_results_producer_idx")
+      .on(
+        table.threadId,
+        table.handleKind,
+        table.correlationId,
+        table.producerAttempt,
+      )
+      .where(sql`${table.handleKind} is not null`),
+    index("thread_results_event_idx").on(table.eventKey, table.outcome),
+    index("thread_results_request_idx").on(
+      table.sourceThreadId,
+      table.producerRequestId,
+    ),
     index("thread_wait_results_marker_idx").on(table.marker),
     index("thread_wait_results_thread_idx").on(table.threadId),
   ],

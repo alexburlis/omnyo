@@ -5,7 +5,7 @@ import type {
   TimelineRowStatus,
 } from "@omnyo/server-contract";
 import { displayWidth } from "@omnyo/domain/text-utils";
-import { assertNever } from "./assert-never.js";
+import { assertNever } from "@omnyo/domain/core-ui";
 import { plural } from "./format-helpers.js";
 import {
   formatGitActivityRemoteLabel,

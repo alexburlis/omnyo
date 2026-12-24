@@ -235,6 +235,36 @@ describe("inbox projection", () => {
     expect(projected.waiting?.kind).toBe(expected);
   });
 
+  it("describes both Mac capacity requirements without exposing the target", () => {
+    const condition = {
+      key: "capacity",
+      kind: "event" as const,
+      target: "mac-capacity:host_1:12:/work:space",
+      label: "Normal macOS memory pressure and more than 12% free",
+      met: false,
+    };
+
+    const project = (...conditions: InboxWaitFacts["conditions"]) =>
+      projectInboxFamily(
+        family({
+          waits: [
+            wait({ kind: "event", forText: "Build capacity", conditions }),
+          ],
+        }),
+      ).waiting?.reason;
+
+    expect(project(condition)).toBe(
+      "Waiting for RAM pressure to drop and free disk space to exceed 12%",
+    );
+    expect(project({ ...condition, met: true })).toBe("Build capacity");
+    expect(project({ ...condition, target: "file:host_1:/work" })).toBe(
+      "Build capacity",
+    );
+    expect(project(condition, { ...condition, key: "second" })).toBe(
+      "Build capacity",
+    );
+  });
+
   it("puts an archived chat in Archive whatever else it holds", () => {
     const view = projectInboxFamily(
       family({ archivedAt: 5, receipts: [receipt("r1", 1)] }),

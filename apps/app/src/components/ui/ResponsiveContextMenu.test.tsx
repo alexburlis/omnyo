@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import { createPortal } from "react-dom";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import {
   ContextMenu,
@@ -17,6 +18,43 @@ afterEach(() => {
 });
 
 describe("ResponsiveContextMenu", () => {
+  it.each([true, false])(
+    "ignores rejected, editable and portaled targets with compact=%s",
+    (compact) => {
+      const onOpenChange = vi.fn();
+      render(
+        <CompactViewportOverrideProvider isCompactViewport={compact}>
+          <ResponsiveContextMenu
+            label="Row"
+            onOpenChange={onOpenChange}
+            shouldOpen={(event) =>
+              isContainerContextMenuTarget(event.target, "button")
+            }
+            renderItems={({ surface }) => (
+              <ActionMenuItem surface={surface}>Inspect</ActionMenuItem>
+            )}
+          >
+            <div>
+              <button type="button">Excluded</button>
+              <textarea aria-label="Edit" />
+              {createPortal(<div>Popup</div>, document.body)}
+            </div>
+          </ResponsiveContextMenu>
+        </CompactViewportOverrideProvider>,
+      );
+
+      for (const element of [
+        screen.getByRole("button"),
+        screen.getByRole("textbox"),
+        screen.getByText("Popup"),
+      ]) {
+        expect(fireEvent.contextMenu(element, { button: 2 })).toBe(true);
+      }
+
+      expect(onOpenChange).not.toHaveBeenCalled();
+    },
+  );
+
   it("renders desktop ContextMenu with destructive ActionMenuItem styling and closes on drag", async () => {
     const onDelete = vi.fn();
 
@@ -101,7 +139,9 @@ describe("ResponsiveContextMenu", () => {
       <CompactViewportOverrideProvider isCompactViewport={false}>
         <ResponsiveContextMenu
           label="Container actions"
-          shouldOpen={(event) => isContainerContextMenuTarget(event.target, "button")}
+          shouldOpen={(event) =>
+            isContainerContextMenuTarget(event.target, "button")
+          }
           renderItems={({ surface }) => (
             <ActionMenuItem surface={surface}>Open container</ActionMenuItem>
           )}
@@ -126,13 +166,13 @@ describe("ResponsiveContextMenu", () => {
     );
 
     expect(
-      isContainerContextMenuTarget(
-        screen.getByText("Plain text").firstChild,
-      ),
+      isContainerContextMenuTarget(screen.getByText("Plain text").firstChild),
     ).toBe(true);
     expect(isContainerContextMenuTarget(screen.getByRole("link"))).toBe(false);
     expect(
-      isContainerContextMenuTarget(screen.getByRole("textbox", { name: "Filter" })),
+      isContainerContextMenuTarget(
+        screen.getByRole("textbox", { name: "Filter" }),
+      ),
     ).toBe(false);
     expect(isContainerContextMenuTarget(screen.getByTestId("opted-out"))).toBe(
       false,
@@ -144,10 +184,15 @@ describe("ResponsiveContextMenu", () => {
       ),
     ).toBe(false);
 
-    fireEvent.contextMenu(screen.getByRole("button", { name: "Nested button" }), {
-      button: 2,
-    });
-    expect(screen.queryByRole("menu", { name: "Container actions" })).toBeNull();
+    fireEvent.contextMenu(
+      screen.getByRole("button", { name: "Nested button" }),
+      {
+        button: 2,
+      },
+    );
+    expect(
+      screen.queryByRole("menu", { name: "Container actions" }),
+    ).toBeNull();
 
     fireEvent.contextMenu(screen.getByText("Plain text"), { button: 2 });
     expect(

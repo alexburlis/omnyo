@@ -40,9 +40,7 @@ html[data-self-improvement-picking="reviewing"]
   flex-direction: column;
   gap: 8px;
   padding: 8px 10px;
-  background: var(--surface-raised-solid);
   border-radius: 16px;
-  box-shadow: var(--material-shadow-float);
   overflow-y: auto;
   overscroll-behavior: contain;
   pointer-events: auto;

@@ -54,6 +54,18 @@
       "types": "./src/remove-tree.ts",
       "default": "./src/remove-tree.ts"
     },
+    "./storage-guard": {
+      "types": "./src/storage-guard.d.mts",
+      "default": "./src/storage-guard.mjs"
+    },
+    "./storage-percent": {
+      "types": "./src/storage-percent.d.mts",
+      "default": "./src/storage-percent.mjs"
+    },
+    "./storage-pressure": {
+      "types": "./src/storage-pressure.d.mts",
+      "default": "./src/storage-pressure.mjs"
+    },
     "./terminal-output": {
       "source": "./src/terminal-output.ts",
       "types": "./src/terminal-output.ts",

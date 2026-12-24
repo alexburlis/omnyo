@@ -119,6 +119,29 @@ function field(value: unknown, name: string): unknown {
   return isRecord(value) ? value[name] : undefined;
 }
 
+const FRAME_MENU_METHOD = "ui/context-menu";
+
+export function readFrameContextMenu(data: unknown) {
+  if (
+    field(data, "jsonrpc") !== "2.0" ||
+    field(data, "method") !== FRAME_MENU_METHOD
+  )
+    return;
+  const params = field(data, "params");
+  const x = field(params, "x");
+  const y = field(params, "y");
+
+  if (
+    typeof x === "number" &&
+    Number.isFinite(x) &&
+    x >= 0 &&
+    typeof y === "number" &&
+    Number.isFinite(y) &&
+    y >= 0
+  )
+    return { x, y };
+}
+
 export function readFrameContentHeight(data: unknown): number | undefined {
   if (field(data, "jsonrpc") !== "2.0") return undefined;
 
@@ -264,6 +287,14 @@ export interface FrameDocumentOptions {
   assetOrigin?: string;
 }
 
+const FILE_MENU_SCRIPT = `
+window.addEventListener("contextmenu", function(event) {
+  if (event.defaultPrevented || event.target.closest?.("input,textarea,select,a,[contenteditable]") || window.getSelection()?.toString()) return;
+  event.preventDefault();
+  window.parent.postMessage({jsonrpc:"2.0",method:"${FRAME_MENU_METHOD}",params:{x:event.clientX,y:event.clientY}}, "*");
+});
+`;
+
 export function frameDocument(
   html: string,
   options: FrameDocumentOptions,
@@ -274,7 +305,7 @@ export function frameDocument(
       ? ""
       : `<base href="${attribute(options.baseHref)}">`,
     `<style id="omnyo-theme">${rootRule(options.theme)}${BASE_CSS}</style>`,
-    `<script id="omnyo-bootstrap" data-base-css="${attribute(BASE_CSS)}" data-theme="${attribute(HOST_CONTEXT_CHANGED_METHOD)}" data-link="${attribute(OPEN_LINK_METHOD)}" data-size="${attribute(SIZE_CHANGED_METHOD)}" data-scroll="${attribute(SCROLL_INPUT_METHOD)}">${BOOTSTRAP_SCRIPT}</script>`,
+    `<script id="omnyo-bootstrap" data-base-css="${attribute(BASE_CSS)}" data-theme="${attribute(HOST_CONTEXT_CHANGED_METHOD)}" data-link="${attribute(OPEN_LINK_METHOD)}" data-size="${attribute(SIZE_CHANGED_METHOD)}" data-scroll="${attribute(SCROLL_INPUT_METHOD)}">${BOOTSTRAP_SCRIPT}${options.baseHref === undefined ? "" : FILE_MENU_SCRIPT}</script>`,
   ].join("");
 
   return `<!doctype html>${markup}${html}`;

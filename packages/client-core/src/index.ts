@@ -48,7 +48,10 @@ export * from "./timeline/conversation-message-limits.js";
 
 export * from "./timeline/compute-muted-prefix-length.js";
 
-export * from "./timeline/automation-due-message.js";
+export {
+  parseAutomationDueMessage,
+  type AutomationDueMessage,
+} from "@omnyo/thread-view";
 
 export * from "./timeline/conversation-turn-request-label.js";
 

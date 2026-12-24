@@ -592,6 +592,29 @@ async function buildPromptContentBlocks(
 ): Promise<AcpContentBlock[]> {
   const blocks: AcpContentBlock[] = [];
 
+  const first = input[0];
+
+  if (
+    first?.type === "text" &&
+    /^\/goal(?:\s|$)/u.test(first.text.trimStart())
+  ) {
+    if (
+      !session.model
+        .snapshot()
+        .commands.some((command) => command.name === "goal")
+    ) {
+      throw new Error("This ACP session does not advertise /goal.");
+    }
+
+    if (session.pendingInstructions) {
+      throw new Error(
+        "Send a regular message first so this ACP session receives its instructions before /goal.",
+      );
+    }
+
+    return [{ type: "text", text: first.text.trim() }];
+  }
+
   const instructions = session.pendingInstructions;
 
   if (instructions) {
@@ -3124,7 +3147,7 @@ async function handleRequest(
           approvalEnforcedBy: "runtime",
           grammarVersions: [THREAD_DELTA_GRAMMAR_V3, THREAD_DELTA_GRAMMAR_V3],
           steerMode: "queue",
-          skills: { configure: true },
+          skills: { configure: true, reconfigure: true },
         },
       };
 

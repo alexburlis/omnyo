@@ -79,15 +79,15 @@ export function resolveDeferredFirstTurnContext(
 
 export function prependDeferredFirstTurnContext(
   prompt: GroupedPrompt,
-  context: DeferredFirstTurnContext | null,
+  context: Pick<DeferredFirstTurnContext, "input"> | null,
 ): GroupedPrompt;
 export function prependDeferredFirstTurnContext(
   prompt: PromptWithGroups,
-  context: DeferredFirstTurnContext | null,
+  context: Pick<DeferredFirstTurnContext, "input"> | null,
 ): PromptWithGroups;
 export function prependDeferredFirstTurnContext(
   prompt: PromptWithGroups,
-  context: DeferredFirstTurnContext | null,
+  context: Pick<DeferredFirstTurnContext, "input"> | null,
 ): PromptWithGroups {
   if (!context) {
     return prompt;

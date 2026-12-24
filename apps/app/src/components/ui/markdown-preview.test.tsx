@@ -964,6 +964,49 @@ describe("MarkdownPreview", () => {
     expect(resolveSrc).toHaveBeenCalledTimes(2);
   });
 
+  it("opens workspace folders from assistant links without navigating the browser", () => {
+    const browser = vi.fn(() => true);
+    const local = vi.fn(() => true);
+    const root = "/Users/me/projects/example";
+    const path = root + "/app/docs/marketing/assets/";
+    render(
+      <MarkdownPreview
+        content={`[**Library**](${path}) [Renders](app/docs/Store%20Shots/) [Web](https://example.org/docs/)`}
+        linkRouting={buildMarkdownMessageLinkRouting({
+          onOpenLink: browser,
+          onOpenLocalFileLink: local,
+          workspaceRootPath: root,
+        })}
+      />,
+    );
+
+    const library = screen.getByRole("link", { name: /Library/ });
+    expect(fireEvent.click(library)).toBe(false);
+    fireEvent.click(screen.getByRole("link", { name: /Renders/ }));
+    expect(browser).not.toHaveBeenCalled();
+    expect(library.getAttribute("href")).toBe("file://" + path);
+    expect(local.mock.calls).toEqual([
+      [
+        {
+          kind: "directory",
+          path: path.slice(0, -1),
+          lineRange: null,
+          openTargetId: null,
+        },
+      ],
+      [
+        {
+          kind: "directory",
+          path: root + "/app/docs/Store Shots",
+          lineRange: null,
+          openTargetId: null,
+        },
+      ],
+    ]);
+    fireEvent.click(screen.getByRole("link", { name: "Web" }));
+    expect(browser).toHaveBeenCalledWith({ href: "https://example.org/docs/" });
+  });
+
   it("keeps absolute app-origin URLs on the app-route path", () => {
     const onOpenLink = vi.fn(() => true);
     const href = `${window.location.origin}/threads/thr_localhost`;

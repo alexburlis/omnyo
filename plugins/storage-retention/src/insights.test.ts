@@ -54,6 +54,45 @@ it("keeps bounded, machine-local scan history and compares actual baselines", ()
   ).toHaveLength(1);
 });
 
+it("warns below the host's available space threshold, including the default", () => {
+  const low = (free: number, minimumFreePercent?: number) =>
+    insights(
+      appendSample(undefined, "root", 100, {
+        ...sample(0),
+        free,
+        minimumFreePercent,
+      }),
+      names,
+    ).lowSpace;
+
+  expect(low(2)).toBe(true);
+  expect(low(3)).toBe(false);
+  expect(low(9)).toBe(false);
+  expect(low(4, 5)).toBe(true);
+});
+
+it("starts a fresh comparison when switching from raw blocks to available space", () => {
+  const prior = appendSample(undefined, "root", 10000, sample(0));
+
+  const first = appendSample(prior, "root", 10000, {
+    ...sample(hour),
+    free: 5000,
+    minimumFreePercent: 3,
+  });
+
+  expect(insights(first, names).changes).toEqual([]);
+
+  const next = appendSample(first, "root", 10000, {
+    ...sample(2 * hour),
+    free: 5100,
+    minimumFreePercent: 4,
+  });
+
+  expect(
+    insights(next, names).changes.map((change) => change.freeDelta),
+  ).toEqual([100]);
+});
+
 it("does not turn a missing or partial measurement into growth", () => {
   const start = appendSample(undefined, "root", 10000, {
     ...sample(0),

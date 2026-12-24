@@ -412,15 +412,7 @@ function MachineSecondaryLine({
     return (
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-subtle-foreground">
         {cliElement}
-        {cliElement !== null && workloadItems.length > 0 ? (
-          <span aria-hidden="true">·</span>
-        ) : null}
-        {workloadItems.map((item, index) => (
-          <span key={index} className="inline-flex items-center gap-2">
-            {index > 0 ? <span aria-hidden="true">·</span> : null}
-            {item}
-          </span>
-        ))}
+        {workloadItems}
       </div>
     );
   }
@@ -594,7 +586,7 @@ export function MachineRowContent({
           />
         </MachineStatusMark>
 
-        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+        <div className="grid min-w-0 gap-0.5">
           <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5">
             <Link
               to={detailPath}
@@ -620,18 +612,18 @@ export function MachineRowContent({
                 {machineStatusLabel({ host, now })}
               </span>
             ) : null}
+            {primaryAction ? (
+              <Button
+                type="button"
+                size="xs"
+                variant="soft"
+                disabled={primaryAction.disabled}
+                onClick={primaryAction.onSelect}
+              >
+                {primaryAction.label}
+              </Button>
+            ) : null}
           </div>
-          {primaryAction ? (
-            <Button
-              type="button"
-              size="xs"
-              variant="soft"
-              disabled={primaryAction.disabled}
-              onClick={primaryAction.onSelect}
-            >
-              {primaryAction.label}
-            </Button>
-          ) : null}
           <MachineSecondaryLine
             host={host}
             detailPath={detailPath}
@@ -1159,11 +1151,11 @@ export function MachinesSettingsSection() {
                           className="pointer-events-none absolute -top-3 -bottom-2 -left-[15px] hidden border-l border-border @min-[36rem]/settings:block"
                         />
                       ) : null}
-                      <span className="text-[11px] text-subtle-foreground">
+                      <span className="text-xs font-medium text-muted-foreground">
                         {primaryHost ? "Linked machines" : "Other machines"}
                       </span>
                       {isOwner && persistentHosts.length > 1 ? (
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex min-w-0 flex-wrap items-center gap-x-1.5">
                           <span>New chats start on</span>
                           <OptionPicker
                             modal={false}
@@ -1184,7 +1176,7 @@ export function MachinesSettingsSection() {
                                   value === "automatic" ? null : value,
                               })
                             }
-                            className="h-6 px-1.5 text-xs font-medium text-foreground"
+                            className="h-6 min-w-0 max-w-full px-1.5 text-xs font-medium text-foreground"
                           />
                         </div>
                       ) : null}

@@ -357,9 +357,9 @@ const PLUGINS: readonly OnboardingInstalledPlugin[] = [
   },
   {
     id: "pursue",
-    name: "Pursue",
+    name: "Plans and waits",
     description:
-      "Use native Codex and Claude Code goals, execute saved plans and run durable interval loops.",
+      "Execute saved plans and manage recurring checks with Omnyo waits.",
     icon: "Explore",
     enabled: true,
   },

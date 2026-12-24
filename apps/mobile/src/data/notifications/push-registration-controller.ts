@@ -11,6 +11,22 @@ import {
   type PushSyncProfile,
 } from "./push-registration";
 
+type ProfileSyncSlot =
+  | { kind: "idle"; lastOutcome: PushSyncOutcome | null }
+  | {
+      kind: "syncing";
+      promise: Promise<PushSyncOutcome>;
+      lastOutcome: PushSyncOutcome | null;
+      tokenEpoch: number;
+    }
+  | {
+      kind: "syncing-rerun";
+      promise: Promise<PushSyncOutcome>;
+      nextProfile: PushSyncProfile;
+      lastOutcome: PushSyncOutcome | null;
+      tokenEpoch: number;
+    };
+
 export interface PushProfileSyncState {
   syncing: boolean;
   lastOutcome: PushSyncOutcome | null;
@@ -52,25 +68,29 @@ export function createPushRegistrationController(
   const listeners = new Set<() => void>();
   let snapshot: PushRegistrationControllerSnapshot = { byProfileId: {} };
 
-  const inFlight = new Map<
-    string,
-    { promise: Promise<PushSyncOutcome>; rerun: PushSyncProfile | null }
-  >();
+  const slots = new Map<string, ProfileSyncSlot>();
 
   const lastVerifiedAt = new Map<string, { serverUrl: string; at: number }>();
 
   let permission: PushPermissionState | null = null;
   let lastDeviceToken: string | null = null;
   let expoPushToken: string | null = null;
+  let tokenEpoch = 0;
 
   const syncDeps: PushSyncDeps = {
     ...deps,
     notifications: {
       ...deps.notifications,
       async getExpoPushToken(projectId) {
-        expoPushToken ??= await deps.notifications.getExpoPushToken(projectId);
+        if (expoPushToken !== null) return expoPushToken;
+        const callEpoch = tokenEpoch;
+        const fetched = await deps.notifications.getExpoPushToken(projectId);
 
-        return expoPushToken;
+        if (callEpoch === tokenEpoch) {
+          expoPushToken = fetched;
+        }
+
+        return fetched;
       },
     },
   };
@@ -100,12 +120,16 @@ export function createPushRegistrationController(
     }
   }
 
-  function patch(profileId: string, next: Partial<PushProfileSyncState>): void {
+  function publishSlot(profileId: string, slot: ProfileSyncSlot): void {
     const current = snapshot.byProfileId[profileId] ?? IDLE;
     snapshot = {
       byProfileId: {
         ...snapshot.byProfileId,
-        [profileId]: { ...current, ...next },
+        [profileId]: {
+          syncing: slot.kind !== "idle",
+          lastOutcome: slot.lastOutcome,
+          permission: permission ?? current.permission,
+        },
       },
     };
 
@@ -113,6 +137,7 @@ export function createPushRegistrationController(
   }
 
   function broadcastPermission(next: PushPermissionState): void {
+    if (permission === next) return;
     permission = next;
     const byProfileId: Record<string, PushProfileSyncState> = {};
 
@@ -138,9 +163,8 @@ export function createPushRegistrationController(
   async function runSync(
     profile: PushSyncProfile,
     tokenError: string | null,
+    runTokenEpoch: number,
   ): Promise<PushSyncOutcome> {
-    patch(profile.id, { syncing: true, permission });
-
     return enqueue(async () => {
       await adoptFirstServer(deps, profile);
       const now = deps.now ?? Date.now;
@@ -160,18 +184,20 @@ export function createPushRegistrationController(
         },
       );
 
-      if (
-        outcome.action === "registered" ||
-        (outcome.action === "skipped" &&
-          outcome.reason === "up-to-date" &&
-          !skipServerVerify)
-      ) {
-        lastVerifiedAt.set(profile.id, {
-          serverUrl: profile.serverUrl,
-          at: now(),
-        });
-      } else if (outcome.action === "unregistered") {
-        lastVerifiedAt.delete(profile.id);
+      if (runTokenEpoch === tokenEpoch) {
+        if (
+          outcome.action === "registered" ||
+          (outcome.action === "skipped" &&
+            outcome.reason === "up-to-date" &&
+            !skipServerVerify)
+        ) {
+          lastVerifiedAt.set(profile.id, {
+            serverUrl: profile.serverUrl,
+            at: now(),
+          });
+        } else if (outcome.action === "unregistered") {
+          lastVerifiedAt.delete(profile.id);
+        }
       }
 
       try {
@@ -184,50 +210,78 @@ export function createPushRegistrationController(
         };
       }
 
-      patch(profile.id, { syncing: false, lastOutcome: outcome, permission });
-
       return outcome;
     });
   }
 
   function sync(profile: PushSyncProfile): Promise<PushSyncOutcome> {
-    const existing = inFlight.get(profile.id);
+    const existing = slots.get(profile.id);
 
-    if (existing) {
-      existing.rerun = profile;
+    if (existing && existing.kind !== "idle") {
+      slots.set(profile.id, {
+        kind: "syncing-rerun",
+        promise: existing.promise,
+        nextProfile: profile,
+        lastOutcome: existing.lastOutcome,
+        tokenEpoch: existing.tokenEpoch,
+      });
 
       return existing.promise;
     }
 
-    const entry: {
-      promise: Promise<PushSyncOutcome>;
-      rerun: PushSyncProfile | null;
-    } = {
-      promise: Promise.resolve({ action: "skipped", reason: "disabled" }),
-      rerun: null,
-    };
+    let lastOutcome = existing?.lastOutcome ?? null;
+    let resolvePromise!: (outcome: PushSyncOutcome) => void;
+    let rejectPromise!: (error: unknown) => void;
 
-    entry.promise = (async () => {
-      let outcome = await runSync(profile, null);
+    const promise = new Promise<PushSyncOutcome>((resolve, reject) => {
+      resolvePromise = resolve;
+      rejectPromise = reject;
+    });
 
-      while (entry.rerun) {
-        const next = entry.rerun;
-        entry.rerun = null;
-        outcome = await runSync(
-          next,
-          outcome.action === "failed" && outcome.step === "token"
-            ? outcome.error
-            : null,
-        );
+    void (async () => {
+      let currentProfile = profile;
+      let tokenError: string | null = null;
+      let outcome: PushSyncOutcome = { action: "skipped", reason: "disabled" };
+
+      try {
+        for (;;) {
+          const runEpoch = tokenEpoch;
+
+          const activeSlot: ProfileSyncSlot = {
+            kind: "syncing",
+            promise,
+            lastOutcome,
+            tokenEpoch: runEpoch,
+          };
+
+          slots.set(profile.id, activeSlot);
+          publishSlot(profile.id, activeSlot);
+          outcome = await runSync(currentProfile, tokenError, runEpoch);
+          lastOutcome = outcome;
+
+          const latest = slots.get(profile.id);
+
+          if (latest?.kind === "syncing-rerun") {
+            currentProfile = latest.nextProfile;
+            tokenError =
+              latest.tokenEpoch !== tokenEpoch
+                ? null
+                : outcome.action === "failed" && outcome.step === "token"
+                  ? outcome.error
+                  : null;
+            continue;
+          }
+
+          return outcome;
+        }
+      } finally {
+        const idleSlot: ProfileSyncSlot = { kind: "idle", lastOutcome };
+        slots.set(profile.id, idleSlot);
+        publishSlot(profile.id, idleSlot);
       }
+    })().then(resolvePromise, rejectPromise);
 
-      inFlight.delete(profile.id);
-
-      return outcome;
-    })();
-    inFlight.set(profile.id, entry);
-
-    return entry.promise;
+    return promise;
   }
 
   return {
@@ -280,7 +334,17 @@ export function createPushRegistrationController(
     },
     async handleTokenRolled(profiles, deviceToken) {
       if (deviceToken === lastDeviceToken) return;
+      const isInitialObservation = lastDeviceToken === null;
       lastDeviceToken = deviceToken;
+
+      if (
+        isInitialObservation &&
+        [...slots.values()].some((slot) => slot.kind !== "idle")
+      ) {
+        return;
+      }
+
+      tokenEpoch += 1;
       expoPushToken = null;
 
       for (const profile of profiles) {
@@ -288,7 +352,19 @@ export function createPushRegistrationController(
 
         lastVerifiedAt.delete(profile.id);
 
-        if (inFlight.has(profile.id)) continue;
+        const existing = slots.get(profile.id);
+
+        if (existing && existing.kind !== "idle") {
+          slots.set(profile.id, {
+            kind: "syncing-rerun",
+            promise: existing.promise,
+            nextProfile: profile,
+            lastOutcome: existing.lastOutcome,
+            tokenEpoch: existing.tokenEpoch,
+          });
+          continue;
+        }
+
         await sync(profile);
       }
     },

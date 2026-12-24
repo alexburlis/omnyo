@@ -3,6 +3,36 @@ import { pluginIdSchema } from "./plugin-id.js";
 
 const nonBlank = z.string().trim().min(1);
 
+export const chatRequestHandleSchema = z.strictObject({
+  kind: z.literal("chat"),
+  id: z
+    .string()
+    .min(1)
+    .max(200)
+    .regex(/^[A-Za-z0-9._-]+$/u),
+  generation: z.number().int().positive(),
+});
+
+export type ChatRequestHandle = z.infer<typeof chatRequestHandleSchema>;
+
+export const chatRequestResponseSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("requested"), handle: chatRequestHandleSchema }),
+  z.object({ kind: z.literal("stored") }),
+  z.object({
+    kind: z.literal("inbound"),
+    requests: z.array(
+      z.object({
+        threadId: nonBlank,
+        handle: chatRequestHandleSchema,
+        producerRequestId: nonBlank,
+        producerTurnId: nonBlank.nullable(),
+      }),
+    ),
+  }),
+]);
+
+export type ChatRequestResponse = z.infer<typeof chatRequestResponseSchema>;
+
 export const threadQuestionOptionSchema = z.object({
   value: nonBlank.max(120),
   label: nonBlank.max(120),

@@ -20,6 +20,11 @@ import { useEnvironment } from "@/hooks/queries/environment-queries";
 import { useHostDaemon } from "@/hooks/useHostDaemon";
 import { getMacosPermissionsRoutePath } from "@/lib/route-paths";
 import { useTeamMe } from "@/lib/team";
+import {
+  isLaunchAgentRepairBusy,
+  launchAgentRepairLabel,
+  launchAgentRepairMode,
+} from "./macos-permissions-presentation";
 
 /**
  * Height of the visible permissions banner, published on the document root so
@@ -142,8 +147,7 @@ export function MacosPermissionsCatcherBannerView({
   const showOpenSettings =
     !needsSetup && canOpenSettingsForPermission(issue.permission);
 
-  const isRepairBusy =
-    repairPhase === "submitting" || repairPhase === "restarting";
+  const isRepairBusy = isLaunchAgentRepairBusy(repairPhase);
 
   return (
     <aside
@@ -210,9 +214,7 @@ export function MacosPermissionsCatcherBannerView({
             variant={showOpenSettings ? "outline" : "default"}
             disabled={isRepairBusy}
             onClick={() =>
-              void repairLaunchAgent(
-                repairPhase === "scheduled_when_idle" ? "now" : "auto",
-              )
+              void repairLaunchAgent(launchAgentRepairMode(repairPhase))
             }
           >
             {isRepairBusy ? (
@@ -222,13 +224,11 @@ export function MacosPermissionsCatcherBannerView({
                 className="size-3 animate-spin"
               />
             ) : null}
-            {repairPhase === "submitting" || repairPhase === "restarting"
-              ? "Restarting…"
-              : repairPhase === "scheduled_when_idle"
-                ? "Restart now"
-                : attribution.plistUpdatedPendingRestart
-                  ? "Restart background service"
-                  : "Fix background service"}
+            {launchAgentRepairLabel({
+              repairPhase,
+              plistUpdatedPendingRestart:
+                attribution.plistUpdatedPendingRestart,
+            })}
           </Button>
         ) : null}
 

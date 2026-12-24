@@ -6,8 +6,8 @@ import { cn } from "@omnyo/shared-ui/lib/utils";
 
 it("uses native menu pitch, padding, separators, captions and accent highlights", () => {
   expect(menu.MENU_CONTENT_BASE_CLASS.split(" ")).toContain("p-[5px]");
-  expect(menu.MENU_CONTENT_BASE_CLASS).toContain(
-    "[backdrop-filter:var(--material-raised-filter)]",
+  expect(menu.MENU_CONTENT_BASE_CLASS.split(" ")).toContain(
+    "omnyo-glass-popover",
   );
   expect(menu.MENU_CONTENT_SIZE_CLASSES).toEqual({
     auto: "",

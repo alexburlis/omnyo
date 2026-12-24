@@ -42,6 +42,7 @@ export default defineWorkspaceTestConfig({
           "tests/host-lifecycle.integration.test.ts",
           "tests/verifier.integration.test.ts",
           "tests/teardown.integration.test.ts",
+          "tests/cleanup-abort.test.ts",
         ],
       }).map((project) => ({
         ...project,

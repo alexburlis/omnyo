@@ -21,6 +21,7 @@ import {
   type Rectangle,
   type WebContents,
 } from "electron";
+import { registerAuxiliaryWindowContextMenu } from "./desktop-context-menu.js";
 import { desktopDialogAccentCss } from "./desktop-dialog-accent.js";
 import {
   OMNYO_DESKTOP_MACOS_GUIDANCE_DISMISS_CHANNEL,
@@ -1158,6 +1159,7 @@ export function createMacosPermissionGuidanceController({
       },
     });
 
+    registerAuxiliaryWindowContextMenu(win);
     win.setAlwaysOnTop(true, "floating");
     win.setVisibleOnAllWorkspaces(true, {
       visibleOnFullScreen: true,

@@ -88,11 +88,8 @@ Omnyo replaces the directive with this plugin's React component, which:
 4. Renders HTML files in the frame described below, with the served file's URL
    as the base URL and its origin allowed by the frame's policy, so relative
    sibling assets load when they are not embedded (the `embedAssets` setting,
-   on by default, inlines them as `data:` URLs). A button that appears on
-   hover opens the source file in Omnyo's sidebar viewer, from the workspace or
-   the thread's storage directory. The button is a link to the rendered page:
-   Cmd-click, Ctrl-click, or middle-click opens it in a browser tab (the
-   default browser in desktop Omnyo).
+   on by default, inlines them as `data:` URLs). Right-click the visualization to open the
+   file in Omnyo's sidebar or view the rendered page in the browser.
 5. Renders Markdown files with Omnyo's Markdown renderer inside a card. HTML is
    sanitized by the shared renderer. The card header keeps the file name visible
    on narrow screens, shows the full path on hover, copies the Markdown source,

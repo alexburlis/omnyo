@@ -14,7 +14,7 @@ import type {
   EventProjectionUserMessage,
 } from "./event-projection-types.js";
 import { messageId } from "./format-helpers.js";
-import { assertNever } from "./assert-never.js";
+import { assertNever } from "@omnyo/domain/core-ui";
 import { eventProjectionMessageTurnScopeFields } from "./message-scope.js";
 import { parseAgentMessageEnvelope } from "./agent-message-envelope.js";
 

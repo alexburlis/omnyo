@@ -26,10 +26,7 @@ import type { createManagedPluginArtifacts } from "./managed-plugin-artifacts.js
 import type { ServerLogger } from "../../types.js";
 import type { TelemetryService } from "../system/telemetry.js";
 import type { NotificationHub } from "../../ws/hub.js";
-import type {
-  BundledPluginRegistration,
-  BundledPluginReplacement,
-} from "./builtin-registry.js";
+import type { BundledPluginRegistration } from "./builtin-registry.js";
 import type { PluginManifest } from "./manifest.js";
 import type {
   PluginApiHandle,
@@ -137,7 +134,6 @@ export interface PluginServiceDeps {
   appVersion: string;
   appCommit?: string | null;
   bundledPlugins?: readonly BundledPluginRegistration[];
-  bundledPluginReplacements?: readonly BundledPluginReplacement[];
   watchBuiltinPluginSources?: boolean;
   loadTimeoutMs?: number;
   preparationTimeoutMs?: number;

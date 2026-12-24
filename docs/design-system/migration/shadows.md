@@ -15,7 +15,7 @@ scale shadow on a floating panel lacks the material edge.
 | Primary control | `shadow-control-primary` | `var(--shadow-control-primary)` | The ink (default) button |
 | Raised thumb | `shadow-thumb` with `omnyo-rim` | `var(--shadow-thumb)` | `NavStrip` thumb |
 | Bottom-anchored | `shadow-lift` | `var(--shadow-lift)` | Surfaces on the composer, dragged rows (casts upward) |
-| Floating | `shadow-(--material-shadow-raised)` with `bg-(--material-raised)` | `var(--material-shadow-raised)` | Menus, popovers, tooltips, floating toolbars and panels |
+| Floating | Shared component or `omnyo-glass-popover` | [Floating glass](../foundations/elevation.md#floating-glass) includes the shadow | Menus, popovers, tooltips and floating toolbars |
 | Taking over | `shadow-(--material-shadow-float)` with `bg-surface-elevated` | `var(--material-shadow-float)` | Dialogs, sheets, the notification centre, toasts |
 | Colour only | none | `var(--shadow-color)` | Inside a shadow that has no role token |
 
@@ -90,7 +90,7 @@ by how large the old shadow was.
 | --- | --- | --- |
 | A card in a page | `shadow-card` | Prefer [Card](../components/card.md) |
 | A control (button, chip, segment thumb) | `shadow-control`; `shadow-control-primary` on the ink button | Prefer the shared control |
-| Floats over content: menu, popover, floating toolbar, hover panel, sticky pill | `shadow-(--material-shadow-raised)` | `bg-(--material-raised)` and `[backdrop-filter:var(--material-raised-filter)]`, or the shared [Popover](../components/popover.md) |
+| Menu, popover, floating toolbar or hover panel | Use the shared [Popover](../components/popover.md) or menu | A custom floating root takes `omnyo-glass-popover` once |
 | Takes over: modal, update prompt, onboarding stage | `shadow-(--material-shadow-float)` | `bg-surface-elevated`, or [Dialog](../components/dialog.md) |
 | Sits on the composer or is dragged | `shadow-lift` | |
 | A 1 px top or bottom edge drawn as a shadow | `border-t border-border-seam` (or `border-b`) | Adds 1 px of layout; check the height |
@@ -118,7 +118,7 @@ by how large the old shadow was.
 <div className="rounded-lg border border-border bg-popover p-1 shadow-lg">
 
 // After
-<div className="rounded-lg bg-(--material-raised) p-1 shadow-(--material-shadow-raised) [backdrop-filter:var(--material-raised-filter)]">
+<div className="omnyo-glass-popover rounded-lg p-1">
 ```
 
 The material shadow draws its own 0.5 px edge (`inset 0 0 0 0.5px var(--material-line)`),
@@ -127,7 +127,7 @@ or build on `MENU_CONTENT_BASE_CLASS` ([menus-and-popovers](menus-and-popovers.m
 
 | Sites | Role | Replace with |
 | --- | --- | --- |
-| `ThreadTableOfContents.tsx:1366`, `:1405`, `TimelineSelectionMenu.tsx:24`, `ThreadContextWindowIndicator.tsx:78`, `DesktopZoomIndicator.tsx:69`, `MicrophonePreferencesPopoverContent.tsx:24`, `tasks-editor.tsx:612`, `:646`, `team-chat/app/ChannelTimeline.tsx:952`, `MessageComposer.tsx:945`, `:1267`, `workspace-github/components/workbench.tsx:506`, `plugin-api-docs/src/surface-card.tsx:131`, `voice-mode/app.tsx:202`, `tasks/views/detail/attachments.tsx:160`, `:170` | Floating | `shadow-(--material-shadow-raised)` and the raised material |
+| Table of contents, selection menu, context window, zoom controls, task mentions and Team Chat reactions | Floating | Shared component or `omnyo-glass-popover` on the outermost custom panel |
 | `AppUpdateHost.tsx:211`, `ServerMoveOverlayView.tsx:123`, `OnboardingStage.tsx:449`, `AppShellFrame.tsx:35` (the skip link) | Taking over, or a floating prompt | `shadow-(--material-shadow-float)` with `bg-surface-elevated`; the skip link: raised |
 | `ArchiveStorageCleanupBannerHost.tsx:258` | A floating banner | `shadow-(--material-shadow-raised)` |
 | `team-chat/app/MessageComposer.tsx:913` | The composer | `shadow-(--material-shadow-raised)` (Elevation lists the composer as raised) |
@@ -141,43 +141,33 @@ or build on `MENU_CONTENT_BASE_CLASS` ([menus-and-popovers](menus-and-popovers.m
 | `canvas/app.css:1010`, `:1028`, `:1198`, `:1244` | islands and their labels over the board (`:1028` and `:1244` are the selected state) | `var(--material-shadow-raised)`; `rgb(0 0 0 / 0.5)` → `var(--shadow-color)` if a stronger selected shadow stays |
 | `canvas/app.css:908` | `.cnv-switch-thumb` | The shared `Switch` ([switches](switches.md)) |
 | `canvas/editor.css:684`, `workdesk/app.css:246` | segmented thumbs | `var(--shadow-control)`, or `SegmentedControl`; drop the `--pill-shadow` fallback |
-| `storage-retention/src/worktrees/style.css:777` | `.wt-side-popover` | `var(--material-shadow-raised)` |
-| `chat-topics/task-manager.css:52`, `:53` | `.ct-task-overview` (two layers) | `var(--material-shadow-raised)` |
-| `self-improvement/app.css:32` | `.self-improvement-panel` | `var(--material-shadow-raised)` |
+| Worktree details | `.wt-side-popover` | Inherits from `PopoverContent` |
+| Chat Topics | `.ct-task-overview` | Inherits from `PopoverContent` |
+| Customizer | `.self-improvement-panel` | `omnyo-glass-popover` |
 | `state-machines/src/styles/inspector.css:34` | `.stm-floating-panel`, casts left | No left-casting token: leave it (see [Open questions](#open-questions)). It already uses `--shadow-color`. |
 | `state-machines/src/styles/attention.css:254` | primary button | `var(--shadow-control-primary)` (or the shared `Button`) |
 | `skill-discovery/app.css:1518` | `.sd-modal-dialog` | `var(--material-shadow-float)` without the fallback (or [Dialog](../components/dialog.md)) |
 | `apps/app/src/lib/split-drag/splitDragSession.ts:335` | drag ghost | `"var(--material-shadow-raised)"` |
 
-```css
-/* Before: standalone-plugins/self-improvement/app.css:32 */
-box-shadow: 0 6px 32px rgb(0 0 0 / 18%);
-/* After */
-box-shadow: var(--material-shadow-raised);
-```
-
 ### D. Scale shadows in plugin CSS
 
-The CSS form of variant B. Every match is a surface that floats over the
-page, so the material shadow replaces it. Where the rule already sets
-`background: var(--material-raised, …)` (the Canvas project panels), the
-pair is complete once the shadow moves; drop the fallback on the
-background too ([token-fallbacks](token-fallbacks.md)).
+Keep layout and placement in plugin CSS. Remove the background, edge,
+blur and shadow when the shared component already paints the panel.
+For custom popovers, apply the same class to the floating element.
 
-```css
-/* Before: standalone-plugins/chat-topics/app.css:2172 (.ct-hint, a fixed popover) */
-box-shadow: var(--shadow-md);
-/* After */
-box-shadow: var(--material-shadow-raised);
+```tsx
+<div className="ct-hint omnyo-glass-popover" role="tooltip">
+  {hint}
+</div>
 ```
 
 | Site | Selector | Replace with |
 | --- | --- | --- |
-| `canvas/project.css:435`, `:504`, `:884`, `:1356` | `.cnv-project-toast`, `.cnv-project-journal`, `.cnv-project-exit`, `.cnv-project .cnv-workbench` (absolute panels over the board) | `var(--material-shadow-raised)` |
+| Canvas project panels | `.cnv-project-contents`, `.cnv-project-journal`, `.cnv-project-form` | `ProjectDrawer` applies `omnyo-glass-popover` on desktop. The compact drawer owns its background. |
 | `canvas/project.css:1228` | `.cnv-project-attention`, last layer after an attention halo | Keep the halo layer, replace `var(--shadow-md)` with `var(--material-shadow-raised)` |
 | `canvas/project.css:1578`, `:1588` | `.cnv-project-load-status[data-loading]`, `.cnv-load-card` | `var(--material-shadow-raised)` |
 | `chat-topics/app.css:1563` | `.ctf-pill`, a sticky ink pill | `var(--material-shadow-raised)`, or ask: an ink fill with no material |
-| `chat-topics/app.css:2172`, `skill-discovery/app.css:209`, `state-machines/src/styles/graph.css:794`, `callback-links-dom.ts:220` | `.ct-hint`, `.sd-filter-fields`, `.stm-shortcuts`, the Needs-you callback card (all `bg-popover`-like, absolute or fixed) | `var(--material-shadow-raised)` |
+| Chat hints, Skills filters, State Machines shortcuts and callback previews | `.ct-hint`, `.sd-filter-fields`, `.stm-shortcuts`, `.needs-you-link-card` | `omnyo-glass-popover` |
 | `sentry/src/ui/style.css:627` | `.sentry-dialog` | `var(--material-shadow-float)`, or [Dialog](../components/dialog.md) |
 
 ### Scale shadows not counted here
@@ -290,7 +280,7 @@ are never right on a control.
 
 _Generated by `node scripts/design-system-inventory.mjs` from the block above. Do not edit by hand; rerun it after a change._
 
-**54 matching lines in 35 files** (app 16 · plugins 14 · standalone plugins 24).
+**45 matching lines in 26 files** (app 22 · plugins 6 · standalone plugins 17).
 
 ### `tw-arbitrary-shadow` — 3 lines in 3 files
 
@@ -302,7 +292,7 @@ Variant A: `shadow-[…]`. Replace by role: raised material, a seam border, or t
 | [apps/app/src/components/git-diff/GitDiffCardHeader.tsx](../../../apps/app/src/components/git-diff/GitDiffCardHeader.tsx) | 325 |
 | [apps/app/src/components/thread/timeline/StickyUserMessage.tsx](../../../apps/app/src/components/thread/timeline/StickyUserMessage.tsx) | 363 |
 
-### `tw-scale-shadow` — 25 lines in 19 files
+### `tw-scale-shadow` — 12 lines in 10 files
 
 Variant B: a scale shadow on a floating, modal or dragged surface. Use the material shadow for its role, or the shared component.
 
@@ -311,49 +301,40 @@ Variant B: a scale shadow on a floating, modal or dragged surface. Use the mater
 | [apps/app/src/components/app-update/AppUpdateHost.tsx](../../../apps/app/src/components/app-update/AppUpdateHost.tsx) | 225 |
 | [apps/app/src/components/app-update/DesktopUpdatePromptHost.tsx](../../../apps/app/src/components/app-update/DesktopUpdatePromptHost.tsx) | 193 |
 | [apps/app/src/components/layout/AppShellFrame.tsx](../../../apps/app/src/components/layout/AppShellFrame.tsx) | 35 |
-| [apps/app/src/components/layout/DesktopZoomIndicator.tsx](../../../apps/app/src/components/layout/DesktopZoomIndicator.tsx) | 69 |
 | [apps/app/src/components/machines/ServerMoveOverlayView.tsx](../../../apps/app/src/components/machines/ServerMoveOverlayView.tsx) | 123 |
-| [apps/app/src/components/onboarding/OnboardingStage.tsx](../../../apps/app/src/components/onboarding/OnboardingStage.tsx) | 449 |
-| [apps/app/src/components/promptbox/MicrophonePreferencesPopoverContent.tsx](../../../apps/app/src/components/promptbox/MicrophonePreferencesPopoverContent.tsx) | 24 |
-| [apps/app/src/components/storage/ArchiveStorageCleanupBannerHost.tsx](../../../apps/app/src/components/storage/ArchiveStorageCleanupBannerHost.tsx) | 258 |
-| [apps/app/src/components/thread/timeline/ThreadContextWindowIndicator.tsx](../../../apps/app/src/components/thread/timeline/ThreadContextWindowIndicator.tsx) | 78 |
-| [apps/app/src/components/thread/timeline/TimelineSelectionMenu.tsx](../../../apps/app/src/components/thread/timeline/TimelineSelectionMenu.tsx) | 26 |
-| [apps/app/src/components/thread/toc/ThreadTableOfContents.tsx](../../../apps/app/src/components/thread/toc/ThreadTableOfContents.tsx) | 1366, 1405 |
+| [apps/app/src/components/onboarding/OnboardingStage.tsx](../../../apps/app/src/components/onboarding/OnboardingStage.tsx) | 488 |
+| [apps/app/src/components/storage/ArchiveStorageCleanupBannerHost.tsx](../../../apps/app/src/components/storage/ArchiveStorageCleanupBannerHost.tsx) | 262 |
 | [plugins/plugin-api-docs/src/surface-card.tsx](../../../plugins/plugin-api-docs/src/surface-card.tsx) | 131 |
-| [plugins/tasks/editor/tasks-editor.tsx](../../../plugins/tasks/editor/tasks-editor.tsx) | 712, 766 |
 | [plugins/tasks/views/board/index.tsx](../../../plugins/tasks/views/board/index.tsx) | 414 |
 | [plugins/tasks/views/detail/attachments.tsx](../../../plugins/tasks/views/detail/attachments.tsx) | 124, 126, 137 |
-| [plugins/team-chat/app/ChannelTimeline.tsx](../../../plugins/team-chat/app/ChannelTimeline.tsx) | 952 |
-| [plugins/team-chat/app/MessageComposer.tsx](../../../plugins/team-chat/app/MessageComposer.tsx) | 917, 969, 1313 |
-| [plugins/voice-mode/app.tsx](../../../plugins/voice-mode/app.tsx) | 202 |
-| [standalone-plugins/workspace-github/components/workbench.tsx](../../../standalone-plugins/workspace-github/components/workbench.tsx) | 522 |
+| [plugins/team-chat/app/MessageComposer.tsx](../../../plugins/team-chat/app/MessageComposer.tsx) | 955 |
 
-### `css-drop-shadow` — 13 lines in 7 files
+### `css-drop-shadow` — 22 lines in 10 files
 
 Variant C: a shadow layer with a blur written out in CSS or a style object. Replace by role with `var(--shadow-card)`, `var(--shadow-control)`, `var(--material-shadow-raised)` or `var(--material-shadow-float)`.
 
 | File | Lines |
 | --- | --- |
+| [apps/app/src/app.css](../../../apps/app/src/app.css) | 1168, 1169 |
+| [apps/app/src/components/sidebar/app-rail.css](../../../apps/app/src/components/sidebar/app-rail.css) | 75 |
+| [apps/app/src/components/sidebar/glassy/app-picker.css](../../../apps/app/src/components/sidebar/glassy/app-picker.css) | 234, 275 |
+| [apps/app/src/components/sidebar/lit.css](../../../apps/app/src/components/sidebar/lit.css) | 8, 16, 17, 31, 40, 41 |
+| [apps/app/src/components/ui/glass-toast.css](../../../apps/app/src/components/ui/glass-toast.css) | 41 |
 | [apps/app/src/lib/split-drag/splitDragSession.ts](../../../apps/app/src/lib/split-drag/splitDragSession.ts) | 335 |
-| [plugins/storage-retention/src/worktrees/style.css](../../../plugins/storage-retention/src/worktrees/style.css) | 774 |
 | [standalone-plugins/canvas/app.css](../../../standalone-plugins/canvas/app.css) | 75, 864, 966, 984, 1154, 1200 |
 | [standalone-plugins/canvas/editor.css](../../../standalone-plugins/canvas/editor.css) | 684 |
-| [standalone-plugins/chat-topics/task-manager.css](../../../standalone-plugins/chat-topics/task-manager.css) | 48, 49 |
 | [standalone-plugins/state-machines/src/styles/attention.css](../../../standalone-plugins/state-machines/src/styles/attention.css) | 254 |
 | [standalone-plugins/state-machines/src/styles/inspector.css](../../../standalone-plugins/state-machines/src/styles/inspector.css) | 34 |
 
-### `css-scale-shadow` — 13 lines in 6 files
+### `css-scale-shadow` — 8 lines in 3 files
 
 Variant D: `var(--shadow-md)` or larger as a layer in plugin CSS, all on floating panels, toasts and dialogs. Use `var(--material-shadow-raised)` or `var(--material-shadow-float)`. Fallbacks (`var(--material-shadow-raised, var(--shadow-lg))`) are counted on token-fallbacks and do not match.
 
 | File | Lines |
 | --- | --- |
-| [plugins/ask-user-question/src/sidebar/callback-links-dom.ts](../../../plugins/ask-user-question/src/sidebar/callback-links-dom.ts) | 226 |
-| [standalone-plugins/canvas/project.css](../../../standalone-plugins/canvas/project.css) | 429, 498, 878, 1222, 1350, 1572, 1582 |
-| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 1556, 2165 |
+| [standalone-plugins/canvas/project.css](../../../standalone-plugins/canvas/project.css) | 421, 867, 1211, 1339, 1560, 1570 |
+| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 1654 |
 | [standalone-plugins/sentry/src/ui/style.css](../../../standalone-plugins/sentry/src/ui/style.css) | 629 |
-| [standalone-plugins/skill-discovery/app.css](../../../standalone-plugins/skill-discovery/app.css) | 209 |
-| [standalone-plugins/state-machines/src/styles/graph.css](../../../standalone-plugins/state-machines/src/styles/graph.css) | 794 |
 
 <!-- inventory:end -->
 
@@ -370,7 +351,3 @@ Variant D: `var(--shadow-md)` or larger as a layer in plugin CSS, all on floatin
   (`theme.css:1075`) casts the other way, to the right, and is much heavier
   (`12px 0 36px -8px` ink 18 %), and nothing reads it. **Until decided:**
   leave the `.stm-floating-panel` shadow as it is.
-- [Elevation](../foundations/elevation.md) leaves open whether every
-  `bg-popover` floating panel should become the translucent raised material
-  or some must stay opaque. **Until decided:** move variant B to the raised
-  material, as the Elevation rule says.

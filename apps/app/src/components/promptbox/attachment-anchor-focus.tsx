@@ -1,5 +1,6 @@
 import { createContext, useContext } from "react";
 import type { PromptDraftAttachment } from "@omnyo/client-core";
+import type { PendingAttachmentUpload } from "./usePendingAttachmentUploads";
 
 export type PromptImageAnchorStatus =
   | {
@@ -8,7 +9,7 @@ export type PromptImageAnchorStatus =
       key: string;
       previewSrc: string;
     }
-  | { status: "pending" }
+  | { status: "pending"; upload?: PendingAttachmentUpload }
   | { status: "ambiguous" }
   | { status: "missing" };
 

@@ -24,7 +24,7 @@ import type {
   TimelineWebFetchWorkRow,
   TimelineWebSearchWorkRow,
 } from "@omnyo/server-contract";
-import { assertNever } from "./assert-never.js";
+import { assertNever } from "@omnyo/domain/core-ui";
 import { userMessageSourceLabel } from "./user-message-source.js";
 import { OWNERSHIP_CHANGE_VERBS } from "./family-a-verbs.js";
 import {

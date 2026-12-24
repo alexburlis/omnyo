@@ -2,10 +2,12 @@ import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { createRequire } from "node:module";
+import { createServer as createNetServer } from "node:net";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import electron from "electron";
+import { forkablePluginPaths } from "../../app/vite-forkable-plugin-paths.ts";
 import { nativeTrace, rendererTrace } from "./overlay-trace.mjs";
 
 const desktop = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -19,6 +21,22 @@ const cache = join(desktop, "node_modules/.cache");
 await mkdir(cache, { recursive: true });
 
 const out = await mkdtemp(join(cache, "overlay-smoke-"));
+
+async function findFreePort() {
+  return await new Promise((resolvePort, rejectPort) => {
+    const probe = createNetServer();
+    probe.unref();
+    probe.on("error", rejectPort);
+    probe.listen(0, "127.0.0.1", () => {
+      const info = probe.address();
+      const port = typeof info === "object" && info ? info.port : 0;
+      probe.close((error) => {
+        if (error) rejectPort(error);
+        else resolvePort(port);
+      });
+    });
+  });
+}
 
 let server;
 
@@ -43,13 +61,34 @@ try {
   });
 
   process.chdir(renderer);
+  process.env.OMNYO_REACT_COMPILER_CACHE ??= "1";
+  const port = await findFreePort();
   server = await createServer({
     root: renderer,
     configFile: join(renderer, "vite.config.ts"),
     configLoader: "runner",
-    server: { host: "127.0.0.1", port: 0, hmr: false, open: false },
+    server: {
+      host: "127.0.0.1",
+      port,
+      strictPort: true,
+      hmr: false,
+      open: false,
+    },
     plugins: [
+      forkablePluginPaths(join(renderer, "src")),
       rendererTrace,
+      {
+        name: "overlay-inline-vis-registry",
+        enforce: "pre",
+        transform(source, id) {
+          if (!id.endsWith("/plugins/inline-vis/preview-menu.tsx")) return;
+
+          return source.replace(
+            "@/components/ui/context-menu",
+            "@omnyo/shared-ui/context-menu",
+          );
+        },
+      },
       {
         name: "overlay-test-offline",
         configureServer(instance) {
@@ -62,6 +101,18 @@ try {
     ],
   });
   await server.listen();
+
+  const client = server.environments.client;
+  await Promise.all(
+    [
+      "/src/main.tsx",
+      "/src/app-entry.tsx",
+      "/src/app-entry.css?direct",
+      "/tests/overlay-smoke.jsx",
+    ].map((url) => client.transformRequest(url)),
+  );
+  await client.waitForRequestsIdle();
+  console.log("Prepared overlay test modules");
   const address = server.httpServer.address();
 
   const env = { ...process.env };
@@ -97,7 +148,7 @@ try {
       cwd: out,
       env,
       stdio: "inherit",
-      timeout: 210_000,
+      timeout: 480_000,
       killSignal: "SIGKILL",
     },
   );
@@ -106,6 +157,10 @@ try {
 
   if (code !== 0) throw new Error("Overlay smoke failed " + (signal ?? code));
 } finally {
-  await server?.close();
+  server?.httpServer?.closeAllConnections?.();
+  await Promise.race([
+    server?.close(),
+    new Promise((resolveTimeout) => setTimeout(resolveTimeout, 5_000).unref()),
+  ]);
   await rm(out, { recursive: true, force: true });
 }

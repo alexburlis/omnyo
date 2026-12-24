@@ -2,6 +2,7 @@ import {
   clipboard,
   Menu,
   type BaseWindow,
+  type BrowserWindow,
   type ContextMenuParams,
   type Event,
   type MenuItemConstructorOptions,
@@ -45,35 +46,27 @@ type DesktopContextMenuTemplateWebContents = Pick<
   | "isDestroyed"
 >;
 
-interface BuildDesktopContextMenuTemplateArgs {
-  params: ContextMenuParams;
-  webContents: DesktopContextMenuTemplateWebContents;
+interface DesktopContextMenuOptions {
   openExternalUrl?: (url: string) => void;
   openLinkInNewTab?: (url: string) => void;
   pageNavigation?: DesktopContextMenuPageNavigation;
+  fallback?: MenuItemConstructorOptions;
 }
 
-export interface ShowDesktopContextMenuArgs {
-  window?: BaseWindow;
+interface BuildDesktopContextMenuTemplateArgs extends DesktopContextMenuOptions {
   params: ContextMenuParams;
   webContents: DesktopContextMenuTemplateWebContents;
-  openExternalUrl?: (url: string) => void;
-  openLinkInNewTab?: (url: string) => void;
-  pageNavigation?: DesktopContextMenuPageNavigation;
 }
 
-interface RegisterDesktopContextMenuArgs {
+interface RegisterDesktopContextMenuArgs extends DesktopContextMenuOptions {
   window?: BaseWindow;
   webContents: DesktopContextMenuWebContents;
-  openExternalUrl?: (url: string) => void;
-  openLinkInNewTab?: (url: string) => void;
-  pageNavigation?: DesktopContextMenuPageNavigation;
 }
 
 const HTTP_OR_HTTPS_URL_PATTERN = /^https?:\/\//iu;
 
 function isHttpOrHttpsUrl(url: string): boolean {
-  return HTTP_OR_HTTPS_URL_PATTERN.test(url);
+  return HTTP_OR_HTTPS_URL_PATTERN.test(url) && URL.canParse(url);
 }
 
 function pushSeparatorIfNeeded(template: MenuItemConstructorOptions[]): void {
@@ -133,6 +126,7 @@ export function buildDesktopContextMenuTemplate({
   openExternalUrl,
   openLinkInNewTab,
   pageNavigation,
+  fallback,
 }: BuildDesktopContextMenuTemplateArgs): MenuItemConstructorOptions[] {
   const template: MenuItemConstructorOptions[] = [];
   const spellcheckContext = getSpellcheckContextFromParams(params);
@@ -143,7 +137,8 @@ export function buildDesktopContextMenuTemplate({
         template.push({
           label: suggestion,
           click: () => {
-            webContents.replaceMisspelling(suggestion);
+            if (!webContents.isDestroyed())
+              webContents.replaceMisspelling(suggestion);
           },
         });
       }
@@ -157,6 +152,7 @@ export function buildDesktopContextMenuTemplate({
     template.push({
       label: `Add "${spellcheckContext.misspelledWord}" to Dictionary`,
       click: () => {
+        if (webContents.isDestroyed()) return;
         webContents.session.addWordToSpellCheckerDictionary(
           spellcheckContext.misspelledWord,
         );
@@ -165,36 +161,42 @@ export function buildDesktopContextMenuTemplate({
     pushSeparatorIfNeeded(template);
   }
 
-  if (
-    params.mediaType === "image" &&
-    params.hasImageContents &&
-    params.srcURL.length > 0
-  ) {
-    if (canDownloadContextUrl(params.srcURL, true)) {
+  const { mediaType, srcURL } = params;
+
+  if (mediaType === "image" || mediaType === "audio" || mediaType === "video") {
+    const isImage = mediaType === "image";
+    const loadedImage = isImage && params.hasImageContents;
+    const label = { image: "Image", video: "Video", audio: "Audio" }[mediaType];
+
+    if (
+      (isImage ? loadedImage : params.mediaFlags.canSave) &&
+      canDownloadContextUrl(srcURL, isImage)
+    ) {
       template.push({
-        label: "Save Image As…",
+        label: `Save ${label} As…`,
         click: () => {
-          if (!webContents.isDestroyed()) {
-            webContents.downloadURL(params.srcURL);
-          }
+          if (!webContents.isDestroyed()) webContents.downloadURL(srcURL);
         },
       });
     }
 
-    template.push({
-      label: "Copy Image",
-      click: () => {
-        if (!webContents.isDestroyed()) {
-          webContents.copyImageAt(params.x, params.y);
-        }
-      },
-    });
-    template.push({
-      label: "Copy Image Address",
-      click: () => {
-        clipboard.writeText(params.srcURL);
-      },
-    });
+    if (loadedImage) {
+      template.push({
+        label: "Copy Image",
+        click: () => {
+          if (!webContents.isDestroyed())
+            webContents.copyImageAt(params.x, params.y);
+        },
+      });
+    }
+
+    if (srcURL.length > 0) {
+      template.push({
+        label: `Copy ${label} Address`,
+        click: () => clipboard.writeText(srcURL),
+      });
+    }
+
     pushSeparatorIfNeeded(template);
   }
 
@@ -255,13 +257,9 @@ export function buildDesktopContextMenuTemplate({
     return trimTrailingSeparator(template);
   }
 
-  if (
-    pageNavigation &&
-    !params.isEditable &&
-    params.linkURL.length === 0 &&
-    params.mediaType !== "image" &&
-    params.selectionText.trim().length === 0
-  ) {
+  const canCopy = params.selectionText.length > 0 && params.editFlags.canCopy;
+
+  if (pageNavigation && template.length === 0 && !canCopy) {
     template.push(
       {
         label: "Back",
@@ -308,7 +306,7 @@ export function buildDesktopContextMenuTemplate({
     pushSeparatorIfNeeded(template);
   }
 
-  if (params.selectionText.length > 0 && params.editFlags.canCopy) {
+  if (canCopy) {
     template.push({ role: "copy", enabled: true });
   }
 
@@ -316,51 +314,45 @@ export function buildDesktopContextMenuTemplate({
     template.push({ role: "selectAll", enabled: true });
   }
 
-  return trimTrailingSeparator(template);
-}
-
-export function showDesktopContextMenu({
-  window,
-  params,
-  webContents,
-  openExternalUrl,
-  openLinkInNewTab,
-  pageNavigation,
-}: ShowDesktopContextMenuArgs): void {
-  const template = buildDesktopContextMenuTemplate({
-    params,
-    webContents,
-    openExternalUrl,
-    openLinkInNewTab,
-    pageNavigation,
-  });
-
   if (template.length === 0) {
-    return;
+    return [fallback ?? { role: "selectAll", enabled: false }];
   }
 
-  Menu.buildFromTemplate(template).popup({
-    window,
-    frame: params.frame ?? undefined,
-  });
+  return trimTrailingSeparator(template);
 }
 
 export function registerDesktopContextMenu({
   window,
   webContents,
-  openExternalUrl,
-  openLinkInNewTab,
-  pageNavigation,
+  ...options
 }: RegisterDesktopContextMenuArgs): void {
-  webContents.session.setSpellCheckerEnabled(true);
   webContents.on("context-menu", (_event, params) => {
-    showDesktopContextMenu({
-      window,
-      params,
+    if (webContents.isDestroyed()) return;
+
+    const template = buildDesktopContextMenuTemplate({
       webContents,
-      openExternalUrl,
-      openLinkInNewTab,
-      pageNavigation,
+      params,
+      ...options,
     });
+
+    Menu.buildFromTemplate(template).popup({
+      window,
+      frame: params.frame ?? undefined,
+    });
+  });
+}
+
+export function registerAuxiliaryWindowContextMenu(
+  window: BrowserWindow,
+): void {
+  registerDesktopContextMenu({
+    window,
+    webContents: window.webContents,
+    fallback: {
+      label: "Close Window",
+      click: () => {
+        if (!window.isDestroyed()) window.close();
+      },
+    },
   });
 }

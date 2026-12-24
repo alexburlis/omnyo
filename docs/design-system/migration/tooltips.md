@@ -8,7 +8,7 @@ Ownership with other families:
 
 - The control itself belongs to its own family: a raw icon button to [icon buttons](icon-buttons.md), a raw text button to [buttons](buttons.md), a copy button whose `title` swaps to "Copied" to [copy buttons](copy-buttons.md). This page owns only the `title` and the hint. When you move the control, do this page's step in the same change.
 - A shortcut written inside tooltip text belongs here; a `<kbd>` elsewhere belongs to [keycaps](keycaps.md).
-- chat-topics `RowChip` (`components/row-rail.tsx`) is `MetaChip` by another name and belongs to [label chips](label-chips.md); its `useHint` goes with it.
+- Chat Topics uses `ChipHint` for row controls. The chips belong to [label chips](label-chips.md).
 
 ## Spot it
 
@@ -20,7 +20,7 @@ Ownership with other families:
 | A shortcut inside `title` | `title="Undo (⌘Z)"`, `title="Close (Esc)"`, `title="Contents (C)"` | state-machines `Canvas.tsx`, canvas `project-chat.tsx`, `project-header.tsx`, `project.tsx`, chat-topics `feed.tsx` (`(H)`, `(Shift E)`) |
 | `title` explaining why a control is disabled | `title={unsupported ? "This provider does not support branching" : "Branch this chat with its current context"}`, `title={form.title.trim() === "" ? "Enter a name first" : undefined}` | `standalone-plugins/branch-tree/app.tsx` `BranchButton`, canvas `project.tsx`, canvas `panel.tsx` `Notice`, chat-topics `inbox-settings.tsx`, state-machines `primitives.tsx` `Button` (`disabledReason` becomes `<span title>`) |
 | A hint `title` on a control without `aria-label` | `<button type="button" title="Sub-tasks completed" …>`, `title="Show new modules"`, `title="Copy commit SHA"` | `plugins/tasks/views/detail/index.tsx`, canvas `panel.tsx`, `apps/app/src/components/thread/timeline/TurnGitPill.tsx` and the rest of the hand list |
-| A hand-built hover bubble | `useHint` with a 350 ms timer and a `popover="manual"` `.ct-tip` span (`--primary` fill, 6 px radius, 12 px type); `HoverHint` with `role="tooltip"` and `.ct-hint` (`--popover` fill, 8 px radius, `--shadow-md`, 120 ms `ease-out`) | `standalone-plugins/chat-topics/components/hint.tsx` (used by `row-rail.tsx` `SubChatToggle`), `standalone-plugins/chat-topics/app.tsx` `HoverHint`, CSS in `chat-topics/app.css`; Project Actions' `.pa-status` card (`project-actions/app.css:96`: absolutely placed, `--popover` fill, `pointer-events: none`, shown by `.pa-group:hover` and `:focus-within` at `:116`; drawn at `bar-view.tsx` 56, 69, 369, 433 and 523, the first three named by the action's `aria-describedby`) |
+| A hand-built hover bubble | `HoverHint` with `role="tooltip"` and `.ct-hint` | `standalone-plugins/chat-topics/app.tsx` |
 | A second `TooltipProvider` | `<TooltipProvider>` around the top-row controls | `apps/app/src/components/layout/WindowTopRowControls.tsx` |
 | `TooltipContent` restyled | `<TooltipContent className="px-1.5 py-1">` | `WindowTopRowControls.tsx`, `apps/app/src/components/sidebar/SidebarHistoryNavigationControls.tsx` |
 
@@ -161,9 +161,9 @@ const { ref, trigger, hint } = useHint<HTMLButtonElement>(subchatHint(count, fre
 </Tooltip>
 ```
 
-The delay goes from 350 ms to the app's 700 ms and the bubble from a filled `--primary` chip to the raised material. Delete `components/hint.tsx`, `.ct-tip` and its `@keyframes ct-tip-in` once `RowChip` has moved too. `HoverHint` in `chat-topics/app.tsx` shows a clipped row's full title and summary: render the row's `Tooltip` with `open` controlled by the existing clip check (`isClipped`), `side="right"`, the title as the first line and the summary in `text-muted-foreground` below; then delete `.ct-hint`, `.ct-hint[data-side="above"]` and the `.ct-tip` and `.ct-hint` entries in the reduced-motion lists (`app.css:2182`, `:2185`, `:2192`). `.ct-hint` names `animation: ct-hint-in`, but no `@keyframes ct-hint-in` exists, so the bubble never animated; nothing else needs deleting for it.
+Chat Topics wraps row controls in `ChipHint`, which uses the shared Tooltip, a 350 ms delay and a check for other open overlays. Keep the check so the hint closes when a menu opens. Its clipped-title preview uses `HoverHint` with the same floating glass.
 
-Project Actions' `.pa-status` card opens on hover and on focus within `.pa-group`. Wrap the action button in `Tooltip` with `TooltipTrigger asChild` and put the card's text (`.pa-status-text`, `.pa-status-meta`) in `TooltipContent`; Tooltip's own `aria-describedby` replaces the hand-written one at `bar-view.tsx:323`. The button is `disabled` while its action runs, and a disabled button never opens a Tooltip, so keep it focusable with `aria-disabled` and guard the click, as in "`title` on a disabled control". A failure (`.pa-status-error`) is state: keep it visible beside the action as well, as "The hint is a status" says. Then delete `.pa-status`, its show rule (`app.css:116`) and its `z-index: 100`, which [layers](layers.md) also counts. The `.pa-popover .pa-status` rule (`app.css:404`) styles the same text inside the overflow popover; keep that text there as plain lines.
+Project Actions uses `TooltipContent` for the status above a control. Inside the overflow popover the status stays inline so the surrounding menu supplies the glass.
 
 ### Nested provider and restyled content
 
@@ -211,7 +211,7 @@ Add it to `packages/shared-ui/src/components/ui/tooltip.tsx`, its catalog page `
 - Tests: `node scripts/build-queue.mjs --label tooltips -- pnpm --filter <package> test`. Tests that find a control with `getByTitle` or check `toHaveAttribute("title", …)` must switch to `getByRole("button", { name })`: `plugins/team-chat/test/app.test.tsx`, `plugins/tasks/shell/shell.test.tsx`, `plugins/tasks/views/list/row-metadata.test.tsx`, `plugins/storage-retention/app.test.tsx`, `plugins/storage-retention/src/worktrees/reclaim-ui.test.ts`, `standalone-plugins/canvas/tests/ui.test.tsx`, `semantic.test.tsx`, `deferred.test.tsx`, `sm-batch1-ui.test.tsx`. App: `node scripts/build-queue.mjs --label tooltips -- pnpm --filter @omnyo/app exec vitest run --config vitest.config.ts src/components/ui/tooltip-focus-modality.test.tsx` plus the test beside the file you changed.
 - Catalog: Components → Tooltip (`components--tooltip--overview`); compare delay, look and the Details story's shortcut.
 - By hand: hover rests 700 ms before the first tooltip and opens the next at once; Tab opens it, a click does not; Esc closes it and keeps focus.
-- Light and dark: the raised material and its shadow on the panel behind it.
+- Check the floating glass in light and dark themes and the solid fill with reduced transparency.
 - Coarse pointer: nothing opens. Every hint that matters must also be visible or in an `aria-label`.
 - Forced colours: a 1 px `CanvasText` outline around the tooltip.
 - Guard: turn the lint rules on for plugins only after the migration, not before. When the plugin entries are gone, extend the `apps/app/src/**/*.{ts,tsx}` override in `.oxlintrc.json` that turns on `omnyo/no-native-title-with-aria-label` and `omnyo/no-native-title-on-button` to `plugins/**` and `standalone-plugins/**`, keeping tests and stories off as for the app.
@@ -229,14 +229,14 @@ Add it to `packages/shared-ui/src/components/ui/tooltip.tsx`, its catalog page `
       "fileTypes": ["tsx", "ts"],
       "paths": ["apps/app/src", "packages", "plugins", "standalone-plugins"],
       "exclude": ["packages/shared-ui/src/components/ui/", "packages/plugin-registry", "standalone-plugins/inline-ui/chart.tsx"],
-      "note": "A hover bubble with its own timer and surface (chat-topics `useHint`, `HoverHint`). Replace with `Tooltip`. `RowChip`'s `useHint<HTMLSpanElement>` is left to the label-chips family."
+      "note": "Chat Topics positions a title and summary with `HoverHint`. Keep its clipping check if it moves to `Tooltip`."
     },
     {
       "id": "hand-made-hint-css",
       "pattern": "^\\s*\\.(?:ct-tip|ct-hint)(?![\\w-])[^{]*[{,]\\s*$|^@keyframes ct-tip-in\\b",
       "paths": ["standalone-plugins/chat-topics"],
       "fileTypes": ["css"],
-      "note": "The CSS of chat-topics' hand-made bubbles, including their entries in the reduced-motion lists. Delete with the last user. There is no `@keyframes ct-hint-in`."
+      "note": "The custom title preview uses shared glass. Remove its placement rules only when the last custom preview moves to the shared component."
     },
     {
       "id": "hover-card-css",
@@ -369,23 +369,23 @@ Add it to `packages/shared-ui/src/components/ui/tooltip.tsx`, its catalog page `
 
 _Generated by `node scripts/design-system-inventory.mjs` from the block above. Do not edit by hand; rerun it after a change._
 
-**53 matching lines in 34 files** (standalone plugins 32 · plugins 12 · app 9), plus 82 listed by hand.
+**48 matching lines in 35 files** (standalone plugins 26 · plugins 13 · app 9), plus 82 listed by hand.
 
 ### `hand-made-hint` — 1 lines in 1 files
 
-A hover bubble with its own timer and surface (chat-topics `useHint`, `HoverHint`). Replace with `Tooltip`. `RowChip`'s `useHint<HTMLSpanElement>` is left to the label-chips family.
+Chat Topics positions a title and summary with `HoverHint`. Keep its clipping check if it moves to `Tooltip`.
 
 | File | Lines |
 | --- | --- |
-| [standalone-plugins/chat-topics/app.tsx](../../../standalone-plugins/chat-topics/app.tsx) | 670 |
+| [standalone-plugins/chat-topics/app.tsx](../../../standalone-plugins/chat-topics/app.tsx) | 785 |
 
-### `hand-made-hint-css` — 7 lines in 1 files
+### `hand-made-hint-css` — 3 lines in 1 files
 
-The CSS of chat-topics' hand-made bubbles, including their entries in the reduced-motion lists. Delete with the last user. There is no `@keyframes ct-hint-in`.
+The custom title preview uses shared glass. Remove its placement rules only when the last custom preview moves to the shared component.
 
 | File | Lines |
 | --- | --- |
-| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 928, 946, 2153, 2170, 2175, 2178, 2185 |
+| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 2276, 2289, 2302 |
 
 ### `hover-card-css` — 1 lines in 1 files
 
@@ -395,29 +395,30 @@ Project Actions' `.pa-status` hover card and the rule that shows it on hover and
 | --- | --- |
 | [standalone-plugins/project-actions/app.css](../../../standalone-plugins/project-actions/app.css) | 96 |
 
-### `title-with-aria-label-off-controls` — 25 elements in 18 files
+### `title-with-aria-label-off-controls` — 24 elements in 19 files
 
 A glyph, dot, meter or section (not a control) with both `aria-label` and `title`, what `omnyo/no-native-title-with-aria-label` flags. Delete `title`; a glyph whose words sighted users need becomes `MetaChip`. Controls are in the hand list.
 
 | File | Lines |
 | --- | --- |
-| [plugins/account-usage/components/usage-footer.tsx](../../../plugins/account-usage/components/usage-footer.tsx) | 1077 |
-| [plugins/automations/bots-sidebar.tsx](../../../plugins/automations/bots-sidebar.tsx) | 349 |
-| [plugins/automations/detail-view.tsx](../../../plugins/automations/detail-view.tsx) | 804 |
+| [plugins/account-usage/components/usage-footer.tsx](../../../plugins/account-usage/components/usage-footer.tsx) | 1099 |
+| [plugins/automations/bots-sidebar.tsx](../../../plugins/automations/bots-sidebar.tsx) | 347 |
+| [plugins/automations/detail-view.tsx](../../../plugins/automations/detail-view.tsx) | 806 |
 | [plugins/browser-automation/app.tsx](../../../plugins/browser-automation/app.tsx) | 315 |
 | [plugins/monaco-editor/components/FileToolbar.tsx](../../../plugins/monaco-editor/components/FileToolbar.tsx) | 133 |
+| [plugins/team-chat/app.tsx](../../../plugins/team-chat/app.tsx) | 2017 |
 | [plugins/workflows/src/app.tsx](../../../plugins/workflows/src/app.tsx) | 1037 |
 | [standalone-plugins/branch-tree/app.tsx](../../../standalone-plugins/branch-tree/app.tsx) | 381 |
 | [standalone-plugins/canvas/components/node.tsx](../../../standalone-plugins/canvas/components/node.tsx) | 349, 370 |
-| [standalone-plugins/chat-groups/app.tsx](../../../standalone-plugins/chat-groups/app.tsx) | 473, 547 |
-| [standalone-plugins/chat-topics/app.tsx](../../../standalone-plugins/chat-topics/app.tsx) | 488, 525, 536 |
-| [standalone-plugins/chat-topics/components/feed.tsx](../../../standalone-plugins/chat-topics/components/feed.tsx) | 782, 1208, 1475 |
+| [standalone-plugins/chat-groups/app.tsx](../../../standalone-plugins/chat-groups/app.tsx) | 473, 551 |
+| [standalone-plugins/chat-topics/app.tsx](../../../standalone-plugins/chat-topics/app.tsx) | 558, 601, 612 |
+| [standalone-plugins/chat-topics/components/feed.tsx](../../../standalone-plugins/chat-topics/components/feed.tsx) | 805, 1558 |
 | [standalone-plugins/chat-topics/components/project-items.tsx](../../../standalone-plugins/chat-topics/components/project-items.tsx) | 434 |
-| [standalone-plugins/chat-topics/components/state-dot.tsx](../../../standalone-plugins/chat-topics/components/state-dot.tsx) | 60 |
+| [standalone-plugins/chat-topics/components/row-rail.tsx](../../../standalone-plugins/chat-topics/components/row-rail.tsx) | 69 |
+| [standalone-plugins/chat-topics/components/state-dot.tsx](../../../standalone-plugins/chat-topics/components/state-dot.tsx) | 73 |
 | [standalone-plugins/chat-topics/components/thread-usage.tsx](../../../standalone-plugins/chat-topics/components/thread-usage.tsx) | 39 |
 | [standalone-plugins/chat-topics/components/title-edit.tsx](../../../standalone-plugins/chat-topics/components/title-edit.tsx) | 153 |
-| [standalone-plugins/glance/components/page.tsx](../../../standalone-plugins/glance/components/page.tsx) | 262 |
-| [standalone-plugins/glance/components/shared.tsx](../../../standalone-plugins/glance/components/shared.tsx) | 116, 273 |
+| [standalone-plugins/glance/components/page.tsx](../../../standalone-plugins/glance/components/page.tsx) | 274 |
 | [standalone-plugins/tidy/app.tsx](../../../standalone-plugins/tidy/app.tsx) | 488 |
 
 ### `exact-time-titles` — 15 elements in 11 files
@@ -427,10 +428,10 @@ The exact moment of a relative time (or of a scan or a measurement) kept only in
 | File | Lines |
 | --- | --- |
 | [apps/app/src/components/thread/decision-view/ThreadWaitingStatus.tsx](../../../apps/app/src/components/thread/decision-view/ThreadWaitingStatus.tsx) | 80 |
-| [apps/app/src/components/thread/ThreadInboxReason.tsx](../../../apps/app/src/components/thread/ThreadInboxReason.tsx) | 116 |
+| [apps/app/src/components/thread/ThreadInboxReason.tsx](../../../apps/app/src/components/thread/ThreadInboxReason.tsx) | 122 |
 | [apps/app/src/components/thread/timeline/GeneratedConversationMessage.tsx](../../../apps/app/src/components/thread/timeline/GeneratedConversationMessage.tsx) | 471, 830 |
-| [apps/app/src/components/thread/timeline/TimelineTurnActivityLine.tsx](../../../apps/app/src/components/thread/timeline/TimelineTurnActivityLine.tsx) | 29 |
-| [apps/app/src/components/thread/user-questions/NativeThreadAttention.tsx](../../../apps/app/src/components/thread/user-questions/NativeThreadAttention.tsx) | 235 |
+| [apps/app/src/components/thread/timeline/TimelineTurnActivityLine.tsx](../../../apps/app/src/components/thread/timeline/TimelineTurnActivityLine.tsx) | 31 |
+| [apps/app/src/components/thread/user-questions/NativeThreadAttention.tsx](../../../apps/app/src/components/thread/user-questions/NativeThreadAttention.tsx) | 236 |
 | [plugins/storage-retention/app.tsx](../../../plugins/storage-retention/app.tsx) | 1149 |
 | [plugins/storage-retention/src/worktrees/app.tsx](../../../plugins/storage-retention/src/worktrees/app.tsx) | 910, 1704 |
 | [plugins/tasks/views/work/detail.tsx](../../../plugins/tasks/views/work/detail.tsx) | 70 |
@@ -555,8 +556,8 @@ Keep the keyboard stop on the existing hint trigger. This makes the description 
 | --- | --- |
 | [apps/app/src/components/settings/UpdatesSettingsSection.tsx](../../../apps/app/src/components/settings/UpdatesSettingsSection.tsx) | 319, 1324, 1512 |
 | [apps/app/src/components/tools/plugin-detail-table.tsx](../../../apps/app/src/components/tools/plugin-detail-table.tsx) | 43 |
-| [apps/app/src/components/tools/PluginDetail.tsx](../../../apps/app/src/components/tools/PluginDetail.tsx) | 124 |
-| [plugins/automations/detail-view.tsx](../../../plugins/automations/detail-view.tsx) | 148, 272 |
+| [apps/app/src/components/tools/PluginDetail.tsx](../../../apps/app/src/components/tools/PluginDetail.tsx) | 114 |
+| [plugins/automations/detail-view.tsx](../../../plugins/automations/detail-view.tsx) | 150, 274 |
 | [plugins/automations/metadata.tsx](../../../plugins/automations/metadata.tsx) | 32 |
 | [plugins/tasks/views/detail/threads.tsx](../../../plugins/tasks/views/detail/threads.tsx) | 213 |
 | [plugins/tasks/views/work/detail.tsx](../../../plugins/tasks/views/work/detail.tsx) | 599 |

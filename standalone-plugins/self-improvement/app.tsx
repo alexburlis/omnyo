@@ -954,7 +954,7 @@ function Overlay() {
       <section
         aria-label="Omnyo Customizer"
         {...scope}
-        className="self-improvement-panel"
+        className="self-improvement-panel omnyo-glass-popover"
         data-blocked={blocked}
         onKeyDown={(event) => {
           if (

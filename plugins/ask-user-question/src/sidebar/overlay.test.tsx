@@ -406,6 +406,7 @@ it("shows the callback chain while hovering a linked row and nothing for an unli
     });
 
     const card = document.querySelector(".needs-you-link-card");
+    expect(card?.classList.contains("omnyo-glass-popover")).toBe(true);
     expect(card?.textContent).toContain("reports back to");
     expect(card?.textContent).toContain("Working");
     expect(card?.textContent).toContain("Resume waiting after this chat");

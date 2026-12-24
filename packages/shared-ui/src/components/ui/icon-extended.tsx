@@ -62,7 +62,9 @@ import GitPullRequestDraftIcon from "@hugeicons/core-free-icons/GitPullRequestDr
 import GitPullRequestIcon from "@hugeicons/core-free-icons/GitPullRequestIcon";
 import GithubIcon from "@hugeicons/core-free-icons/GithubIcon";
 import GridViewIcon from "@hugeicons/core-free-icons/GridViewIcon";
+import HardDriveIcon from "@hugeicons/core-free-icons/HardDriveIcon";
 import ImagesIcon from "@hugeicons/core-free-icons/ImagesIcon";
+import InboxIcon from "@hugeicons/core-free-icons/InboxIcon";
 import InternetIcon from "@hugeicons/core-free-icons/InternetIcon";
 import LaptopIcon from "@hugeicons/core-free-icons/LaptopIcon";
 import Layers01Icon from "@hugeicons/core-free-icons/Layers01Icon";
@@ -117,6 +119,7 @@ import TimeScheduleIcon from "@hugeicons/core-free-icons/TimeScheduleIcon";
 import Unarchive03Icon from "@hugeicons/core-free-icons/Unarchive03Icon";
 import UserIcon from "@hugeicons/core-free-icons/UserIcon";
 import UserMultiple02Icon from "@hugeicons/core-free-icons/UserMultiple02Icon";
+import WhiteboardIcon from "@hugeicons/core-free-icons/WhiteboardIcon";
 import ViewIcon from "@hugeicons/core-free-icons/ViewIcon";
 import ViewOffIcon from "@hugeicons/core-free-icons/ViewOffIcon";
 import ZoomInAreaIcon from "@hugeicons/core-free-icons/ZoomInAreaIcon";
@@ -313,7 +316,9 @@ export const EXTENDED_ICON_MAP: ExtendedIconMap = {
   GitPullRequestDraft: GitPullRequestDraftIcon,
   Globe: InternetIcon,
   GridView: GridViewIcon,
+  HardDrive: HardDriveIcon,
   Images: ImagesIcon,
+  Inbox: InboxIcon,
   Keyboard: KeyboardIcon,
   Laptop: LaptopIcon,
   Layers: Layers01Icon,
@@ -366,6 +371,7 @@ export const EXTENDED_ICON_MAP: ExtendedIconMap = {
   TimeSchedule: TimeScheduleIcon,
   UserRound: UserIcon,
   Users: UserMultiple02Icon,
+  Whiteboard: WhiteboardIcon,
   ZoomIn: ZoomInAreaIcon,
   ZoomOut: ZoomOutAreaIcon,
 };

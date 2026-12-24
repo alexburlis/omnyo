@@ -657,3 +657,153 @@ describe("source proofs and owner approval", () => {
     });
   });
 });
+
+import { seedSession as nextSession } from "../helpers/seed.js";
+import {
+  enableWaits,
+  finishJob,
+  seedJob,
+  yieldFor,
+} from "./explicit-driver.js";
+import { onHostReconnected } from "../../src/services/inbox/waits.js";
+import type { ExplicitHandle } from "@omnyo/domain";
+
+describe("explicit event subscriptions", () => {
+  it("binds a reconnect to one new occurrence and rejects a replay after resubscribing", async () => {
+    await withTestHarness(async (harness) => {
+      const hostId = "host-occurrence";
+      const world = seedInboxWorld(harness, hostId);
+      enableWaits(world);
+      const { id } = seedChat(world);
+
+      const subscribe = async () => {
+        const r = await agentRequest(
+          world,
+          id,
+          `/threads/${id}/explicit-waits/subscribe`,
+          {
+            key: "host-reconnect:" + hostId,
+            expiresAt: Date.now() + 10 * MINUTE,
+          },
+        );
+
+        expect(r.status).toBe(200);
+
+        return ((await r.json()) as { handle: ExplicitHandle }).handle;
+      };
+
+      const first = await subscribe();
+
+      const reconnect = (sessionId: string) =>
+        onHostReconnected(harness.deps, { hostId, sessionId, now: Date.now() });
+
+      await reconnect(world.sessionId);
+
+      const inspect = async (handles: ExplicitHandle[]) =>
+        (
+          await agentRequest(
+            world,
+            id,
+            `/threads/${id}/explicit-waits/results`,
+            { handles },
+          )
+        ).json();
+
+      expect(await inspect([first])).toEqual({ results: [], pending: [first] });
+      vi.setSystemTime(Date.now() + 1);
+      const session = nextSession(harness.deps, hostId);
+      await reconnect(session.id);
+      const second = await subscribe();
+      await reconnect(session.id);
+      expect(await inspect([first, second])).toMatchObject({
+        results: [{ handle: first, outcome: "succeeded" }],
+        pending: [second],
+      });
+      expect(pendingSubmitCount(world, id)).toBe(0);
+    });
+  });
+
+  it("shares the existing poller, rejects unhealthy sources and retains an early observation across a mixed yield", async () => {
+    await withTestHarness(async (harness) => {
+      let healthy = false;
+
+      const check = vi.fn(async (targets: readonly string[]) =>
+        targets.map((target) =>
+          healthy ? { target, result: "done" } : { target, problem: "Offline" },
+        ),
+      );
+
+      install(
+        trackerSource(check, {
+          poll: { everyMs: 1000, check: (targets) => check(targets) },
+        }),
+      );
+      const world = seedInboxWorld(harness, "host-explicit-poll");
+      enableWaits(world);
+      const chat = seedChat(world);
+      const { id } = chat;
+      await ownerSend(world, id, "Investigate");
+      const turn = await startSubmittedTurn(world, id);
+
+      const subscribe = () =>
+        agentRequest(world, id, `/threads/${id}/explicit-waits/subscribe`, {
+          key: "tracker:T-7",
+          expiresAt: Date.now() + 10 * MINUTE,
+        });
+
+      const response = await subscribe();
+      expect(response.status).toBe(200);
+      const { handle } = (await response.json()) as { handle: ExplicitHandle };
+      await poll(world);
+      expect(check).toHaveBeenCalledWith(["T-7"]);
+      expect((await subscribe()).status).toBe(409);
+      healthy = true;
+      await poll(world, 1010);
+      expect(pendingSubmitCount(world, id)).toBe(0);
+      const job = seedJob(world, id);
+
+      const ready = await yieldFor(world, turn, [
+        handle,
+        { kind: "terminal", id: job.id },
+      ]);
+
+      expect(ready.kind).toBe("yielding");
+      await finishJob(world, job, 1);
+      await settle(world);
+      expect(waitsOf(world, chat)).toMatchObject([
+        {
+          explicitDelivery: {
+            context: {
+              status: "ready",
+              results: expect.arrayContaining([
+                expect.objectContaining({ handle }),
+                expect.objectContaining({ outcome: "failed" }),
+              ]),
+            },
+          },
+        },
+      ]);
+      expect(pendingSubmitCount(world, id)).toBe(1);
+      await endTurn(world, await startSubmittedTurn(world, id), "completed");
+    });
+  });
+
+  it("rejects transient plugin sources without a durable occurrence identity", async () => {
+    await withTestHarness(async (harness) => {
+      install(trackerSource(async () => [], { poll: null }));
+      const world = seedInboxWorld(harness, "host-transient");
+      enableWaits(world);
+      const { id } = seedChat(world);
+
+      const response = await agentRequest(
+        world,
+        id,
+        `/threads/${id}/explicit-waits/subscribe`,
+        { key: "tracker:T-3", expiresAt: Date.now() + MINUTE },
+      );
+
+      expect(response.status).toBe(409);
+      expect(pendingSubmitCount(world, id)).toBe(0);
+    });
+  });
+});

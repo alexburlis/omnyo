@@ -42,6 +42,7 @@ import {
 } from "./maintenance-silence.js";
 
 export interface InboxRunEndHint {
+  turnId?: string;
   outcome: InboxRunOutcome;
   reason: string | null;
   errorCode?: string | null;
@@ -120,6 +121,7 @@ function applyInboxLifecycle(
     errorCode: args.hint?.errorCode ?? null,
     summary: args.hint?.summary ?? null,
     requestId: args.hint?.requestId,
+    turnId: args.hint?.turnId,
     retryDecider: outcome === "failed" && providerRetryDecides(db),
     now: Date.now(),
   }).changedThreadIds;
@@ -314,6 +316,7 @@ export function applyLoggedThreadLifecycleEvent(
   deps: ApplyLoggedThreadLifecycleEventDeps,
   args: ApplyThreadLifecycleEventArgs,
   hint?: InboxRunEndHint,
+  options: LifecycleInboxOptions = RECORD_INBOX,
 ): ApplyThreadLifecycleEventOutcome {
   const shelfChanges = new NotificationBuffer();
 
@@ -324,7 +327,7 @@ export function applyLoggedThreadLifecycleEvent(
         shelfChanges,
         args,
         hint,
-        RECORD_INBOX,
+        options,
       ),
     { behavior: "immediate" },
   );

@@ -370,6 +370,7 @@ Read the installed declarations for exact current signatures.
 - `PluginRowPresentation`
 - `PluginRpc`
 - `PluginRpcCallArgs`
+- `PluginRpcCallOptions`
 - `PluginRpcClient`
 - `PluginRpcContract`
 - `PluginRpcError`

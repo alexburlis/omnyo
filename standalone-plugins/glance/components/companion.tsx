@@ -363,7 +363,7 @@ export function ToolbarCardView({
         hideWhenDetached
         updatePositionStrategy="always"
         mobileTitle="Chat card"
-        className="flex max-h-(--radix-popover-content-available-height) max-w-(--radix-popover-content-available-width) flex-col overflow-y-auto border border-border-hairline p-0 text-sm text-foreground"
+        className="flex max-h-(--radix-popover-content-available-height) max-w-(--radix-popover-content-available-width) flex-col overflow-y-auto p-0 text-sm text-foreground"
       >
         <CompanionSurface
           threadId={threadId}

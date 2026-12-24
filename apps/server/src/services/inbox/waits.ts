@@ -1,6 +1,13 @@
+import { dispatchExplicitResume } from "../threads/dispatch-attempt.js";
+import { canYield } from "./yield-boundary.js";
+import {
+  observeEvent,
+  pendingSubscriptions,
+  reconcileExplicitWait,
+} from "./explicit-dispatch.js";
 import { captureDueProviderFailures } from "../threads/provider-error-reporting.js";
 import { randomUUID } from "node:crypto";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, isNull } from "drizzle-orm";
 import semverCoerce from "semver/functions/coerce.js";
 import semverGte from "semver/functions/gte.js";
 import {
@@ -48,6 +55,7 @@ import {
   getReceipts,
   getWait,
   insertConditions,
+  conditionsMet,
   insertWait,
   insertWaitResult,
   latestEndedTurnMark,
@@ -198,8 +206,28 @@ export async function onCommandTerminalExited(
     { behavior: "immediate" },
   );
 
-  if (waitId !== null)
-    await dispatchWake(deps, { waitId, phase: "resume", now });
+  await Promise.all([
+    refreshExplicitWaits(deps, threadId, now),
+    waitId === null
+      ? undefined
+      : dispatchWake(deps, { waitId, phase: "resume", now }),
+  ]);
+}
+
+export async function refreshExplicitWaits(
+  deps: LoggedPendingInteractionWorkSessionDeps,
+  threadId: string,
+  now = Date.now(),
+): Promise<void> {
+  if (!canYield(deps.db, "codex")) return;
+  const dispatch = reconcileExplicitWait(deps.db, deps, threadId, now);
+  deps.hub.notifyThread(
+    threadId,
+    ["work-changed"],
+    audienceForThread(deps.db, threadId),
+  );
+
+  if (dispatch) await dispatchExplicitResume(deps, threadId);
 }
 
 const COORDINATOR_VERSION_PREFIX = "coordinator-version:";
@@ -226,6 +254,7 @@ function markEventConditionsMet(
         .innerJoin(threadWaits, eq(threadWaits.id, threadWaitConditions.waitId))
         .where(
           and(
+            isNull(threadWaits.explicitPhase),
             eq(threadWaitConditions.kind, "event"),
             eq(threadWaitConditions.state, "pending"),
             eq(threadWaits.status, "live"),
@@ -277,6 +306,7 @@ export function listPendingEventKeys(
         .innerJoin(threadWaits, eq(threadWaits.id, threadWaitConditions.waitId))
         .where(
           and(
+            isNull(threadWaits.explicitPhase),
             eq(threadWaitConditions.kind, "event"),
             eq(threadWaitConditions.state, "pending"),
             eq(threadWaits.status, "live"),
@@ -313,6 +343,13 @@ export async function reportEvent(
 ): Promise<number> {
   if (args.key.startsWith(INBOX_TERMINAL_EXIT_EVENT_PREFIX)) return 0;
 
+  if (canYield(deps.db, "codex"))
+    await Promise.all(
+      observeEvent(deps.db, args.key, args.result, args.now).map((id) =>
+        refreshExplicitWaits(deps, id, args.now),
+      ),
+    );
+
   const ready = await dispatchEventConditionWakes(deps, {
     matches: (target) => target === args.key,
     result: args.result,
@@ -329,9 +366,20 @@ export async function reportEvent(
 
 export async function onHostReconnected(
   deps: LoggedPendingInteractionWorkSessionDeps,
-  args: { hostId: string; now: number },
+  args: { hostId: string; now: number; sessionId?: string },
 ): Promise<void> {
   const key = `${HOST_RECONNECT_PREFIX}${args.hostId}`;
+
+  if (canYield(deps.db, "codex"))
+    await Promise.all(
+      observeEvent(
+        deps.db,
+        key,
+        "The machine reconnected.",
+        args.now,
+        args.sessionId,
+      ).map((id) => refreshExplicitWaits(deps, id, args.now)),
+    );
 
   await dispatchEventConditionWakes(deps, {
     matches: (target) => target === key,
@@ -359,6 +407,16 @@ export async function sweepCoordinatorVersion(
 
     return wanted !== null && semverGte(running, wanted);
   };
+
+  for (const sub of pendingSubscriptions(deps.db, now))
+    if (sub.eventKey && versionMatches(sub.eventKey))
+      for (const id of observeEvent(
+        deps.db,
+        sub.eventKey,
+        "Coordinator " + running.version,
+        now,
+      ))
+        await refreshExplicitWaits(deps, id, now);
 
   const ready = await dispatchEventConditionWakes(deps, {
     matches: versionMatches,
@@ -392,6 +450,7 @@ async function sweepCommitConditions(
     .innerJoin(threadWaits, eq(threadWaits.id, threadWaitConditions.waitId))
     .where(
       and(
+        isNull(threadWaits.explicitPhase),
         eq(threadWaitConditions.kind, "event"),
         eq(threadWaitConditions.state, "pending"),
         eq(threadWaits.status, "live"),
@@ -402,6 +461,27 @@ async function sweepCommitConditions(
       ({ condition }) =>
         condition.target !== null && condition.target.startsWith(args.prefix),
     );
+
+  for (const sub of pendingSubscriptions(deps.db, args.now)) {
+    if (!sub.eventKey?.startsWith(args.prefix)) continue;
+
+    if (
+      await isCommitContainedInHead(deps, {
+        threadId: sub.threadId,
+        targetCommit: sub.eventKey.slice(args.prefix.length),
+        headCommit: args.headCommit,
+      })
+    )
+      for (const id of observeEvent(
+        deps.db,
+        sub.eventKey,
+        args.label + " includes " + args.headCommit,
+        args.now,
+        args.headCommit,
+        sub.threadId,
+      ))
+        await refreshExplicitWaits(deps, id, args.now);
+  }
 
   const matched = new Set<string>();
   const checks = new Map<string, Promise<boolean>>();
@@ -657,6 +737,7 @@ export function registerWait(
   if (actor.kind === "thread" && actor.threadId !== args.threadId)
     invalid("Agents register waits only on their own chat (--self).");
 
+  if (args.key === "@explicit") invalid("Reserved wait key.");
   const forText = args.forText.trim();
 
   if (forText.length === 0) invalid("--for is required.");
@@ -672,6 +753,13 @@ export function registerWait(
     throw new ApiError(404, "thread_not_found", "Thread not found");
 
   if (thread.archivedAt !== null) conflict("The chat is archived.");
+
+  if (
+    actor.kind === "thread" &&
+    (args.chats.length || args.events.length) &&
+    canYield(db, thread.providerId)
+  )
+    conflict("Use a job handle and yieldUntil for chat or event dependencies.");
 
   for (const key of args.events) validateEventKey(db, key);
 
@@ -804,7 +892,13 @@ export function registerWait(
       if (args.after !== null) {
         const mark = getOpenTurnMark(tx, args.threadId);
 
-        if (after === null || mark === null || mark.waitId !== after.id)
+        if (
+          after === null ||
+          after.explicitPhase ||
+          after.migrationLink ||
+          mark === null ||
+          mark.waitId !== after.id
+        )
           invalid("--after must name the wait that woke this turn.");
       }
 
@@ -989,9 +1083,11 @@ export function readinessMet(db: DbQueryConnection, wait: WaitRow): boolean {
 
   if (wait.kind === "check" || wait.kind === "report") return false;
 
-  return wait.readiness === "any"
-    ? conditions.some((condition) => condition.state === "met")
-    : conditions.every((condition) => condition.state === "met");
+  return conditionsMet(
+    wait.readiness,
+    conditions.length,
+    conditions.filter((c) => c.state === "met").length,
+  );
 }
 
 function requireWakeTurnWait(
@@ -1001,7 +1097,11 @@ function requireWakeTurnWait(
   const mark = getOpenTurnMark(db, args.threadId);
   const wait = getWait(db, args.waitId);
 
-  if (wait === null || wait.threadId !== args.threadId)
+  if (
+    wait === null ||
+    wait.explicitPhase !== null ||
+    wait.threadId !== args.threadId
+  )
     throw new ApiError(404, "wait_not_found", "Wait not found");
 
   if (mark === null || mark.waitId !== wait.id)
@@ -1122,7 +1222,11 @@ export function agentEndWait(
     (tx) => {
       const wait = getWait(tx, args.waitId);
 
-      if (wait === null || wait.threadId !== args.threadId)
+      if (
+        wait === null ||
+        wait.explicitPhase !== null ||
+        wait.threadId !== args.threadId
+      )
         throw new ApiError(404, "wait_not_found", "Wait not found");
 
       if (wait.status === "closed") conflict("The wait already ended.");
@@ -1226,7 +1330,12 @@ export async function dispatchWake(
 ): Promise<boolean> {
   const initial = getWait(deps.db, args.waitId);
 
-  if (initial === null || initial.status !== "live") return false;
+  if (
+    initial === null ||
+    initial.explicitPhase !== null ||
+    initial.status !== "live"
+  )
+    return false;
 
   const commandExitWait = initial.key.startsWith(
     INBOX_TERMINAL_EXIT_EVENT_PREFIX,
@@ -1438,7 +1547,7 @@ export function applyDueDeadlines(
       const terminalExitReplayPending = isTerminalExitReplayPending(db, now);
 
       for (const wait of listAllOpenWaits(tx)) {
-        if (wait.status !== "live") continue;
+        if (wait.explicitPhase !== null || wait.status !== "live") continue;
 
         const terminalExit =
           wait.kind === "event" &&
@@ -1595,6 +1704,17 @@ export async function runInboxDueSweep(
   const due = applyDueDeadlines(deps.db, now);
   const changed = new Set(due.changedThreadIds);
 
+  if (canYield(deps.db, "codex"))
+    for (const wait of listAllOpenWaits(deps.db)) {
+      if (
+        wait.explicitPhase === "waiting" ||
+        wait.explicitPhase === "claimed"
+      ) {
+        await refreshExplicitWaits(deps, wait.threadId, now);
+        changed.add(wait.threadId);
+      }
+    }
+
   for (const waitId of due.readyWaitIds)
     if (await dispatchWake(deps, { waitId, phase: "resume", now }))
       changed.add(getWait(deps.db, waitId)?.threadId ?? waitId);
@@ -1641,7 +1761,12 @@ export function routeMarkerDelivery(
         );
 
       const waits = findWaitsByMarker(tx, marker).filter(
-        (wait) => wait.threadId === args.targetThreadId,
+        (wait) =>
+          wait.threadId === args.targetThreadId &&
+          wait.explicitPhase === null &&
+          listConditions(tx, [wait.id]).some(
+            (c) => c.kind === "chat" && c.target === args.senderThreadId,
+          ),
       );
 
       if (waits.length === 0)

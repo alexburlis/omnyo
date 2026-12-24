@@ -106,6 +106,7 @@ export type TerminalCreateTarget = z.infer<typeof terminalCreateTargetSchema>;
 
 export const createTerminalRequestSchema = z
   .object({
+    explicitWaitVersion: z.literal(1).optional(),
     cols: terminalColsSchema,
     rows: terminalRowsSchema,
     start: z

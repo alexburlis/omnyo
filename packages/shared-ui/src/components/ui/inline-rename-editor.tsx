@@ -190,7 +190,7 @@ export function InlineRenameEditor({
                 cancel(true);
               }
             }}
-            className="z-50 w-max max-w-[min(22rem,var(--radix-popover-content-available-width))] max-h-(--radix-popover-content-available-height) overflow-auto rounded-lg bg-(--material-raised) px-2 py-1 text-xs text-destructive-text shadow-(--material-shadow-raised) whitespace-normal [overflow-wrap:anywhere]"
+            className="z-50 w-max max-w-[min(22rem,var(--radix-popover-content-available-width))] max-h-(--radix-popover-content-available-height) overflow-auto rounded-lg omnyo-glass-popover px-2 py-1 text-xs text-destructive-text whitespace-normal [overflow-wrap:anywhere]"
           >
             {session.error}
           </PopoverPrimitive.Content>

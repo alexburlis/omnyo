@@ -1,4 +1,6 @@
 import { act, cleanup, fireEvent, waitFor } from "@testing-library/react";
+import { useEffect } from "react";
+import { useRpc } from "@omnyo/plugin-sdk/app";
 import { afterEach, expect, it, vi } from "vitest";
 import { renderSlot } from "@omnyo/plugin-sdk/testing/app";
 import type { Board, CanvasRpcContract } from "../contract";
@@ -352,6 +354,7 @@ it("discards cached and pending summary data when the viewer epoch changes", asy
 });
 
 it("retries failed unread metadata without refetching the healthy project", async () => {
+  let call: ReturnType<typeof vi.spyOn> | undefined;
   let projectReads = 0;
   let unreadReads = 0;
 
@@ -366,6 +369,14 @@ it("retries failed unread metadata without refetching the healthy project", asyn
   ];
 
   function Probe() {
+    const rpc = useRpc<SummaryContract>();
+    useEffect(() => {
+      const spy = vi.spyOn(rpc, "call");
+      call = spy;
+
+      return () => spy.mockRestore();
+    }, [rpc]);
+
     const { entry, retryProject } = useProjectSidebarData(projects);
 
     return (
@@ -409,6 +420,16 @@ it("retries failed unread metadata without refetching the healthy project", asyn
 
   await view.findByText("Project ready");
   await view.findByRole("alert");
+  expect(call).toHaveBeenCalledWith(
+    "project.unseen",
+    { projectId: "unread-retry" },
+    {
+      pageLoad: true,
+      timeoutMs: 10_000,
+      retryOnHeaderTimeout: true,
+      retryOnBodyTimeout: true,
+    },
+  );
   fireEvent.click(view.getByRole("button", { name: "Retry" }));
   await waitFor(() => expect(view.queryByRole("alert")).toBeNull());
   expect(unreadReads).toBe(2);

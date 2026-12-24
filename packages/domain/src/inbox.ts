@@ -1,6 +1,9 @@
 import { formatErrorWithCode } from "./error-codes.js";
 import { z } from "zod";
-import { threadQuestionInputSchema } from "./thread-attention.js";
+import {
+  chatRequestHandleSchema,
+  threadQuestionInputSchema,
+} from "./thread-attention.js";
 
 const MINUTE = 60_000;
 
@@ -1192,6 +1195,26 @@ function scheduledSends(facts: InboxFamilyFacts): InboxWaitFacts[] {
   return facts.waits.filter((wait) => wait.kind === "send-later");
 }
 
+function waitingReason(wait: InboxWaitFacts): string {
+  const [condition] = wait.conditions;
+
+  if (
+    wait.kind === "event" &&
+    wait.conditions.length === 1 &&
+    condition?.kind === "event" &&
+    !condition.met
+  ) {
+    const capacity = /^mac-capacity:[^:]+:([1-9][0-9]?):\//u.exec(
+      condition.target ?? "",
+    );
+
+    if (capacity)
+      return `Waiting for RAM pressure to drop and free disk space to exceed ${capacity[1]}%`;
+  }
+
+  return wait.forText;
+}
+
 function waitingRow(
   facts: InboxFamilyFacts,
   checkingWaitId: string | null,
@@ -1243,7 +1266,7 @@ function waitingRow(
   const reason = primaryWait
     ? hostReason && !report && !checking
       ? `${hostReason} ${primaryWait.forText}`
-      : primaryWait.forText
+      : waitingReason(primaryWait)
     : held
       ? `Retrying: ${held.reason}`
       : (hostReason ?? snoozed?.question.label ?? "Waiting");
@@ -2372,6 +2395,116 @@ export const inboxUndoRequestSchema = z.object({ moveId: z.string().min(1) });
 
 export type InboxUndoRequest = z.infer<typeof inboxUndoRequestSchema>;
 
+const explicitId = z
+  .string()
+  .min(1)
+  .max(200)
+  .regex(/^[A-Za-z0-9._-]+$/u);
+
+export const explicitHandleSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("terminal"), id: explicitId }).strict(),
+  chatRequestHandleSchema,
+  z
+    .object({
+      kind: z.literal("event"),
+      id: explicitId,
+      generation: z.number().int().positive(),
+    })
+    .strict(),
+]);
+
+export type ExplicitHandle = z.infer<typeof explicitHandleSchema>;
+
+export const explicitResultSchema = z.object({
+  handle: explicitHandleSchema,
+  outcome: z.enum(["succeeded", "failed", "cancelled", "timedOut", "unknown"]),
+  resultRef: z.string().min(1).max(512),
+  summary: z.string().max(2000),
+  receivedAt: z.number().int(),
+});
+
+export type ExplicitResult = z.infer<typeof explicitResultSchema>;
+
+export const yieldInputSchema = z
+  .object({
+    handles: z.array(explicitHandleSchema).min(1).max(20),
+    mode: z.enum(["any", "all"]),
+    nextStep: z.string().trim().min(1).max(500),
+    deadline: z.number().int().positive(),
+    requestKey: explicitId,
+  })
+  .strict();
+
+export type YieldInput = z.infer<typeof yieldInputSchema>;
+
+export const explicitWaitContextSchema = z.object({
+  nextStep: z.string(),
+  waitId: z.string(),
+  generation: z.number().int(),
+  status: z.enum(["ready", "timedOut", "owner"]),
+  results: z.array(explicitResultSchema),
+  missing: z.array(explicitHandleSchema),
+});
+
+export type ExplicitWaitContext = z.infer<typeof explicitWaitContextSchema>;
+
+export const explicitWaitQuerySchema = z
+  .object({
+    handles: yieldInputSchema.shape.handles,
+  })
+  .strict();
+
+export const explicitCancelSchema = z
+  .object({ generation: z.number().int().positive() })
+  .strict();
+
+export const explicitSubscribeSchema = z
+  .object({
+    key: z.string().trim().min(1).max(INBOX_EVENT_KEY_MAX),
+    expiresAt: z.number().int().positive(),
+  })
+  .strict();
+
+export type ExplicitInspection = {
+  results: ExplicitResult[];
+  pending: ExplicitHandle[];
+};
+
+export type ExplicitPhase =
+  | "inline"
+  | "yielding"
+  | "waiting"
+  | "claimed"
+  | "accepted"
+  | "closed"
+  | "quarantined"
+  | "migrated";
+
+export const explicitWaitStateSchema = z.object({
+  version: z.literal(1),
+  enabled: z.boolean(),
+  current: z
+    .object({
+      waitId: z.string(),
+      generation: z.number().int().positive(),
+      phase: z.enum(["yielding", "waiting", "claimed", "uncertain"]),
+      cancelled: z.boolean().optional(),
+      deadline: z.number().int(),
+      nextStep: z.string(),
+      met: z.number().int().nonnegative(),
+      total: z.number().int().positive(),
+    })
+    .nullable(),
+});
+
+export type ExplicitWaitState = z.infer<typeof explicitWaitStateSchema>;
+
+export type ExplicitDelivery = {
+  kind: "automatic" | "owner";
+  delivery: "unsent" | "sent";
+  context: ExplicitWaitContext;
+};
+
 export const inboxWaitViewSchema = z.object({
   id: z.string(),
   key: z.string(),
@@ -2445,6 +2578,7 @@ export type InboxWaitRegisterResponse = z.infer<
 >;
 
 export const inboxWaitListResponseSchema = z.object({
+  explicit: explicitWaitStateSchema.optional(),
   waitingChatIds: z.array(z.string()).optional(),
   waits: z.array(inboxWaitViewSchema),
 });

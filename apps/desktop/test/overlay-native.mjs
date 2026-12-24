@@ -90,6 +90,68 @@ async function run() {
   }));
   const wc = host.webContents;
   const evaluate = (code) => wc.executeJavaScript(code);
+  let booting = false;
+  const fatalBootErrors = [];
+  const consoleErrors = [];
+
+  function isExpectedOfflineApiError(message, sourceId) {
+    if (
+      message.includes("503") &&
+      (message.includes("/api") ||
+        sourceId.includes("/api") ||
+        message.includes("Failed to load resource"))
+    ) {
+      return true;
+    }
+
+    return (
+      sourceId.includes("/@vite/client") &&
+      (message.includes("failed to connect to websocket") ||
+        message.includes("Failed to send error to Vite server"))
+    );
+  }
+
+  function isFatalBootConsoleError(message) {
+    return (
+      message.includes("Uncaught ") ||
+      message.includes("Failed to fetch dynamically imported module") ||
+      message.includes("Failed to load module script") ||
+      message.includes("SyntaxError") ||
+      message.includes("ReferenceError")
+    );
+  }
+
+  wc.on(
+    "did-fail-load",
+    (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
+      if (!isMainFrame || errorCode === -3) return;
+      const detail = `did-fail-load (${errorCode} ${errorDescription}) at ${validatedURL}`;
+      fatalBootErrors.push(detail);
+      console.error("[overlay-native]", detail);
+    },
+  );
+  wc.on("render-process-gone", (_event, details) => {
+    const detail = `render-process-gone (${details.reason}, exitCode=${details.exitCode})`;
+    fatalBootErrors.push(detail);
+    console.error("[overlay-native]", detail);
+  });
+  wc.on("console-message", (event) => {
+    if (event.level !== "error") return;
+    const message = String(event.message ?? "");
+    const sourceId = String(event.sourceId ?? "");
+
+    if (isExpectedOfflineApiError(message, sourceId)) return;
+
+    const location = sourceId ? ` (${sourceId}:${event.lineNumber ?? 0})` : "";
+
+    const detail = `${message}${location}`;
+    consoleErrors.push(detail);
+    console.error("[overlay-native console error]", detail);
+
+    if (booting && isFatalBootConsoleError(message)) {
+      fatalBootErrors.push(detail);
+    }
+  });
 
   const find = createDesktopFindViewManager({
     preloadPath: join(__dirname, "find.cjs"),
@@ -136,15 +198,108 @@ async function run() {
   }
 
   async function loadApp() {
-    await host.loadURL(origin + "/auth/callback?status=error");
-    await until(
-      () =>
-        evaluate(
-          'document.querySelector("#root h1")?.textContent === "Authentication failed"',
-        ),
-      "Omnyo App route",
-      90000,
-    );
+    booting = true;
+
+    try {
+      for (let attempt = 0; attempt < 2; attempt++) {
+        fatalBootErrors.length = 0;
+        consoleErrors.length = 0;
+        await host.loadURL(origin + "/auth/callback?status=error");
+        let retryStartup = false;
+
+        try {
+          await until(
+            async () => {
+              if (fatalBootErrors.length > 0) {
+                throw new Error(
+                  "Omnyo App route failed during boot: " +
+                    fatalBootErrors.join(" | "),
+                );
+              }
+
+              const state = await evaluate(`(() => {
+                const overlay = document.querySelector("vite-error-overlay");
+                if (overlay) {
+                  const text = overlay.shadowRoot?.textContent || overlay.textContent || "Vite error overlay shown";
+                  return { viteError: text.trim().slice(0, 1200) };
+                }
+                const heading = document.querySelector("#root h1")?.textContent;
+                if (heading === "Could not start the app") {
+                  return { startupError: true };
+                }
+                return { ready: heading === "Authentication failed" };
+              })()`);
+
+              if (state?.viteError) {
+                throw new Error(
+                  "Omnyo App route failed with Vite error overlay: " +
+                    state.viteError,
+                );
+              }
+
+              if (state?.startupError) {
+                if (attempt === 0) {
+                  retryStartup = true;
+
+                  return true;
+                }
+
+                const detail = await evaluate(
+                  `import("/src/app-entry.tsx").then(() => "resolved on retry", (err) => String(err?.stack || err))`,
+                ).catch((err) => String(err?.stack || err));
+
+                throw new Error(
+                  "Omnyo App route failed during app-entry import: " + detail,
+                );
+              }
+
+              return state?.ready === true;
+            },
+            "Omnyo App route",
+            90000,
+          );
+        } catch (error) {
+          if (fatalBootErrors.length > 0) {
+            const message =
+              error instanceof Error ? error.message : String(error);
+
+            if (message.startsWith("Omnyo App route failed")) throw error;
+            throw new Error(
+              "Omnyo App route failed during boot: " +
+                fatalBootErrors.join(" | "),
+              { cause: error },
+            );
+          }
+
+          let snapshot = "unavailable";
+
+          try {
+            snapshot = await Promise.race([
+              evaluate(`JSON.stringify({
+                readyState: document.readyState,
+                rootText: (document.querySelector("#root")?.textContent || "").trim().slice(0, 300)
+              })`),
+              delay(2000).then(() => "timed out"),
+            ]);
+          } catch {}
+
+          const tail = consoleErrors.slice(-10).join(" | ") || "none";
+          const base = error instanceof Error ? error.message : String(error);
+          throw new Error(
+            `${base} (url=${wc.getURL()}, snapshot=${snapshot}, consoleErrors=${tail})`,
+            { cause: error },
+          );
+        }
+
+        if (!retryStartup) break;
+        console.error(
+          "[overlay-native] Retrying app route once after initial startup error (cold Vite dep optimization)",
+        );
+      }
+    } finally {
+      booting = false;
+    }
+
     await evaluate("document.fonts.ready.then(() => true)");
     await evaluate(
       "window.inspectGeometry = (" + inspectGeometry.toString() + "); void 0",

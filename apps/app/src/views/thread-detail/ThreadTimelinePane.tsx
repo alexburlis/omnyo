@@ -16,7 +16,6 @@ interface ThreadTimelinePaneProps extends ThreadTimelineSurfaceProps {
   resolveMentionLink: PromptMentionLinkResolver;
   stoppingAnchorAt: number;
   takeover?: ReactNode;
-  unreadDividerAutoScroll: boolean;
   unreadDividerPlacement: ThreadTimelineUnreadDividerPlacement | null;
 }
 

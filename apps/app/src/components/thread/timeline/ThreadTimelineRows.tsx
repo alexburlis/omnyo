@@ -281,7 +281,6 @@ export interface ThreadTimelineRowsProps {
   threadId?: string;
   threadRuntimeDisplayStatus?: ThreadRuntimeDisplayStatus;
   readOnly?: boolean;
-  unreadDividerAutoScroll?: boolean;
   unreadDividerPlacement?: ThreadTimelineUnreadDividerPlacement | null;
   workspaceRootPath: string | undefined;
 }
@@ -333,12 +332,10 @@ interface TimelineRowsListProps {
   showAssistantMessageActions: boolean;
   spacing: TimelineRowsListSpacing;
   className?: string;
-  unreadDividerAutoScroll: boolean;
   unreadDividerPlacement: ThreadTimelineUnreadDividerPlacement | null;
 }
 
 interface TimelineUnreadDividerProps {
-  autoScroll: boolean;
   placementKey: string;
 }
 
@@ -1333,34 +1330,8 @@ const ConversationRowContent = memo(function ConversationRowContent({
   return assistantMessage;
 });
 
-function TimelineUnreadDivider({
-  autoScroll,
-  placementKey,
-}: TimelineUnreadDividerProps) {
+function TimelineUnreadDivider({ placementKey }: TimelineUnreadDividerProps) {
   const bottomAnchor = useBottomAnchoredScroll();
-  const dividerRef = useRef<HTMLDivElement>(null);
-  const hasScrolledRef = useRef(false);
-
-  useEffect(() => {
-    if (!autoScroll || !bottomAnchor || hasScrolledRef.current) {
-      return;
-    }
-
-    const timeoutId = window.setTimeout(() => {
-      const divider = dividerRef.current;
-
-      if (!divider) {
-        return;
-      }
-
-      hasScrolledRef.current = true;
-      bottomAnchor.scrollElementIntoViewClampedToMaxScroll({
-        element: divider,
-      });
-    }, 0);
-
-    return () => window.clearTimeout(timeoutId);
-  }, [autoScroll, bottomAnchor]);
 
   const [retractedPlacementKey, setRetractedPlacementKey] = useState<
     string | null
@@ -1383,7 +1354,6 @@ function TimelineUnreadDivider({
 
   return (
     <div
-      ref={dividerRef}
       role="separator"
       aria-label="New messages"
       aria-hidden={retracted ? "true" : undefined}
@@ -1523,7 +1493,6 @@ function TimelineExpandableBodyContent({
           showAssistantMessageActions={showAssistantMessageActions}
           compactActivityIntents={true}
           spacing="bundle"
-          unreadDividerAutoScroll={false}
           unreadDividerPlacement={null}
         />
       );
@@ -1578,7 +1547,6 @@ function TimelineExpandableBodyContent({
               showAssistantMessageActions={false}
               compactActivityIntents={compactActivityIntents}
               spacing="nested"
-              unreadDividerAutoScroll={false}
               unreadDividerPlacement={null}
             />
           ) : null}
@@ -1700,7 +1668,6 @@ function TurnGroupBody({
         showAssistantMessageActions={false}
         compactActivityIntents={compactActivityIntents}
         spacing="nested"
-        unreadDividerAutoScroll={false}
         unreadDividerPlacement={null}
       />
       {hasNotableRows && sections.quickTurnCount > 0 ? (
@@ -1745,7 +1712,6 @@ function TurnRowBody({
           showAssistantMessageActions={showAssistantMessageActions}
           compactActivityIntents={compactActivityIntents}
           spacing="nested"
-          unreadDividerAutoScroll={false}
           unreadDividerPlacement={null}
         />
       )}
@@ -1875,7 +1841,6 @@ function LazyTurnRowBody({
             showAssistantMessageActions={showAssistantMessageActions}
             compactActivityIntents={compactActivityIntents}
             spacing="nested"
-            unreadDividerAutoScroll={false}
             unreadDividerPlacement={null}
           />
         </>
@@ -1973,7 +1938,6 @@ function DeferredDelegationChildRows({
           showAssistantMessageActions={false}
           compactActivityIntents={false}
           spacing="nested"
-          unreadDividerAutoScroll={false}
           unreadDividerPlacement={null}
         />
       ) : null}
@@ -2016,7 +1980,6 @@ function DelegationRowBody({ row }: { row: TimelineViewDelegationWorkRow }) {
             showAssistantMessageActions={false}
             compactActivityIntents={false}
             spacing="nested"
-            unreadDividerAutoScroll={false}
             unreadDividerPlacement={null}
           />
         ) : null}
@@ -3266,7 +3229,6 @@ function TimelineRowsList({
   showAssistantMessageActions,
   spacing,
   className,
-  unreadDividerAutoScroll,
   unreadDividerPlacement,
 }: TimelineRowsListProps) {
   const { threadId } = useTimelineRendererStaticContext();
@@ -3420,7 +3382,6 @@ function TimelineRowsList({
         joinsPrevious: position === "middle" || position === "last",
         className: timelineRailClassName({
           position,
-          inset: spacing === "bundle" ? "flush" : "inset",
           end: rendersCompactActivityIntents(
             compactActivityIntents,
             item.row,
@@ -3443,7 +3404,6 @@ function TimelineRowsList({
     count: items.length,
     enabled:
       isTopLevelList &&
-      !unreadDividerAutoScroll &&
       searchLocation.target === null &&
       (typeof window === "undefined" || window.location.hash.length === 0) &&
       stableSearchExpandedRowIds.size === 0,
@@ -3469,10 +3429,7 @@ function TimelineRowsList({
 
     return item.kind === "unread-divider" ? (
       <div key={item.id} style={timelineRowRhythmStyle(item.rhythm)}>
-        <TimelineUnreadDivider
-          autoScroll={unreadDividerAutoScroll}
-          placementKey={item.placementKey}
-        />
+        <TimelineUnreadDivider placementKey={item.placementKey} />
       </div>
     ) : item.kind === "update-pause" ? (
       <div key={item.id} style={timelineRowRhythmStyle(item.rhythm)}>
@@ -3928,9 +3885,6 @@ function ThreadTimelineRowsForTimelineView(props: ThreadTimelineRowsProps) {
                           showAssistantMessageActions={!props.readOnly}
                           compactActivityIntents={false}
                           spacing="top-level"
-                          unreadDividerAutoScroll={
-                            props.unreadDividerAutoScroll ?? false
-                          }
                           unreadDividerPlacement={
                             props.unreadDividerPlacement ?? null
                           }

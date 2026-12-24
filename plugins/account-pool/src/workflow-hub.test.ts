@@ -961,3 +961,101 @@ describe("pooled composer prediction", () => {
     },
   );
 });
+
+describe("Voice Mode subscription routing", () => {
+  it("selects by pool priority, fails over before SDP, and frees the winning account", async () => {
+    const f = await setup();
+    await f.accounts.add(
+      {
+        provider: "codex",
+        kind: "oauth",
+        label: "Preferred",
+        email: null,
+        accountUuid: crypto.randomUUID(),
+        subscriptionType: "promax",
+        codexAccountId: "preferred",
+        rateLimitTier: null,
+        enabled: true,
+        priority: 0,
+      },
+      {
+        kind: "oauth",
+        accessToken: "fixture-preferred",
+        refreshToken: "fixture-refresh",
+        expiresAt: Date.now() + 3600000,
+      },
+    );
+    f.usageByAccount.set("preferred", () => ({
+      ...f.usage,
+      account_id: "preferred",
+      credits: { has_credits: true, unlimited: false, balance: "10" },
+    }));
+    const controller = new AbortController();
+    const attempts: string[] = [];
+
+    try {
+      expect(
+        await f.hub.startVoice(controller.signal, async (login) => {
+          attempts.push(login.accountId);
+
+          return login.accountId === "preferred" ? null : "v=0";
+        }),
+      ).toBe("v=0");
+      expect(attempts).toEqual(["preferred", "fixture-account"]);
+      expect((await f.hub.status()).inFlight).toBe(1);
+    } finally {
+      controller.abort();
+    }
+
+    expect((await f.hub.status()).inFlight).toBe(0);
+  });
+  it.each(["api-key", "exhausted", "changed", "paid", "identity"])(
+    "rejects %s without starting Codex",
+    async (reason) => {
+      const f = await setup(reason === "api-key" ? "api-key" : "oauth");
+
+      if (reason === "changed") f.changeUpstream();
+
+      if (reason === "identity")
+        f.setRawUsage({ ...f.usage, account_id: "other" });
+
+      if (reason === "paid")
+        f.setRawUsage({
+          ...f.usage,
+          rate_limit: {
+            ...f.usage.rate_limit,
+            limit_reached: true,
+            allowed: false,
+          },
+          credits: { has_credits: true, unlimited: false, balance: "10" },
+        });
+
+      if (reason === "exhausted")
+        f.setRawUsage({
+          ...f.usage,
+          rate_limit: {
+            ...f.usage.rate_limit,
+            limit_reached: true,
+            allowed: false,
+          },
+        });
+      let connected = false;
+      await expect(
+        f.hub.startVoice(new AbortController().signal, async () => {
+          connected = true;
+
+          return "v=0";
+        }),
+      ).rejects.toThrow();
+      expect(connected).toBe(false);
+      expect((await f.hub.status()).inFlight).toBe(0);
+    },
+  );
+  it("allows native login only without enabled Codex accounts", async () => {
+    const f = await setup();
+    await f.accounts.setEnabled(f.account.id, false);
+    expect(
+      await f.hub.startVoice(new AbortController().signal, async () => "v=0"),
+    ).toBeNull();
+  });
+});

@@ -38,11 +38,9 @@ const recordSchema = z.object({
   target: z.object({ hostId: z.string(), path: z.string().nullable() }).optional(),
   path: z.string(),
   sha256: z.string(),
-  objective: z.string(),
   selection: selectionSchema,
   requestId: z.string(),
   createdAt: z.string(),
-  goalInitialized: z.boolean(),
   threadId: z.string().nullable(),
   phase: z.enum(["starting", "started", "uncertain"]),
 });
@@ -56,17 +54,13 @@ function assertNever(value: never): never {
 type PlanRunLifecycle =
   | { kind: "starting" }
   | { kind: "uncertain" }
-  | { kind: "started-uninitialized"; threadId: string }
   | { kind: "ready"; threadId: string };
 
-type PlanRunBase = Omit<StoredRunRecord, "goalInitialized" | "threadId" | "phase">;
+type PlanRunBase = Omit<StoredRunRecord, "threadId" | "phase">;
 
 type PlanRun = PlanRunBase & { lifecycle: PlanRunLifecycle };
 
-type PlanRunEvent =
-  | { kind: "spawn-succeeded"; threadId: string }
-  | { kind: "spawn-uncertain" }
-  | { kind: "goal-initialized"; threadId: string };
+type PlanRunEvent = { kind: "spawn-succeeded"; threadId: string } | { kind: "spawn-uncertain" };
 
 type LegacyCacheState =
   | { kind: "unloaded" }
@@ -74,13 +68,11 @@ type LegacyCacheState =
   | { kind: "loaded"; records: PlanRun[] };
 
 function decodePlanRun(stored: StoredRunRecord): PlanRun {
-  const { goalInitialized, threadId, phase, ...base } = stored;
+  const { threadId, phase, ...base } = stored;
   let lifecycle: PlanRunLifecycle;
 
   if (threadId !== null) {
-    lifecycle = goalInitialized
-      ? { kind: "ready", threadId }
-      : { kind: "started-uninitialized", threadId };
+    lifecycle = { kind: "ready", threadId };
   } else {
     lifecycle = phase === "uncertain" ? { kind: "uncertain" } : { kind: "starting" };
   }
@@ -93,13 +85,11 @@ function encodePlanRun(run: PlanRun): StoredRunRecord {
 
   switch (lifecycle.kind) {
     case "starting":
-      return { ...base, goalInitialized: false, threadId: null, phase: "starting" };
+      return { ...base, threadId: null, phase: "starting" };
     case "uncertain":
-      return { ...base, goalInitialized: false, threadId: null, phase: "uncertain" };
-    case "started-uninitialized":
-      return { ...base, goalInitialized: false, threadId: lifecycle.threadId, phase: "started" };
+      return { ...base, threadId: null, phase: "uncertain" };
     case "ready":
-      return { ...base, goalInitialized: true, threadId: lifecycle.threadId, phase: "started" };
+      return { ...base, threadId: lifecycle.threadId, phase: "started" };
     default:
       return assertNever(lifecycle);
   }
@@ -113,9 +103,8 @@ function transitionPlanRun(run: PlanRun, event: PlanRunEvent): PlanRun {
         case "uncertain":
           return {
             ...run,
-            lifecycle: { kind: "started-uninitialized", threadId: event.threadId },
+            lifecycle: { kind: "ready", threadId: event.threadId },
           };
-        case "started-uninitialized":
         case "ready":
           return run;
         default:
@@ -127,19 +116,6 @@ function transitionPlanRun(run: PlanRun, event: PlanRunEvent): PlanRun {
         case "starting":
           return { ...run, lifecycle: { kind: "uncertain" } };
         case "uncertain":
-        case "started-uninitialized":
-        case "ready":
-          return run;
-        default:
-          return assertNever(run.lifecycle);
-      }
-
-    case "goal-initialized":
-      switch (run.lifecycle.kind) {
-        case "starting":
-        case "uncertain":
-        case "started-uninitialized":
-          return { ...run, lifecycle: { kind: "ready", threadId: event.threadId } };
         case "ready":
           return run;
         default:
@@ -154,8 +130,6 @@ function transitionPlanRun(run: PlanRun, event: PlanRunEvent): PlanRun {
 type Thread = Awaited<ReturnType<PluginApi["sdk"]["threads"]["get"]>>;
 
 type Catalog = Awaited<ReturnType<PluginApi["sdk"]["providers"]["models"]>>;
-
-type GoalInstaller = (threadId: string, projectId: string, objective: string) => Promise<void>;
 
 const effortOrder = ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"];
 
@@ -364,10 +338,6 @@ export function validateSelection(catalog: Catalog, selection: Selection) {
   return { ...selection, model: model.model, serviceTier: tier };
 }
 
-export function planObjective(path: string) {
-  return `Execute the implementation or experiment described in ${path}, complete its implementation phases and execution acceptance checks, and retain concrete result evidence. A plan file or planning-readiness check alone does not meet this goal.`;
-}
-
 function executionPrompt(record: PlanRun) {
   const location = record.target
     ? "Run the work in this chat’s selected workspace. The plan stays on source machine " +
@@ -383,13 +353,13 @@ function executionPrompt(record: PlanRun) {
     "This is an execution request. A scope paragraph recording the earlier planning-only turn is historical context; distinguish it from the proposed implementation phases and execution acceptance. Merely checking that the document exists or is implementation-ready does not complete this request.",
     "The Execute click authorizes starting implementation within current authority. It does not approve new provider spend, paid features, purchases, new accounts, publication, deployment, data deletion or other effects beyond existing explicit authority. Preserve every budget and approval gate in the plan and current instructions.",
     "Work until the implementation and its execution acceptance are complete. Do not replace the requested work with a new plan or a to-do list.",
-    "Goals checks this run independently. If only the user or an external approval can unblock the next required action, clear this run's goal with `omnyo pursue goal clear`, report the exact gate and next actor, and stop. Never iterate against missing authority or credentials.",
+    "If only the user or an external approval can unblock the next action, report the exact gate and next actor and stop.",
   ]
     .filter(Boolean)
     .join("\n\n");
 }
 
-export function createPlanService(api: PluginApi, installGoal: GoalInstaller) {
+export function createPlanService(api: PluginApi) {
   const locks = new Map<string, Promise<void>>();
 
   async function locked<T>(key: string, operation: () => Promise<T>): Promise<T> {
@@ -499,7 +469,6 @@ export function createPlanService(api: PluginApi, installGoal: GoalInstaller) {
 
   async function saveDefaults(value: PlanDefaults) {
     await api.storage.kv.set("plan-defaults", defaultsSchema.parse(value));
-    api.realtime.publish("pursue-plan-defaults-changed", null);
 
     return value;
   }
@@ -616,7 +585,7 @@ export function createPlanService(api: PluginApi, installGoal: GoalInstaller) {
 
     if (config.kind !== "fixed" && current === null)
       throw new Error(
-        "This conversation has no resolved model. Choose a model in Goals settings.",
+        "This conversation has no resolved model. Choose a model in Plans and waits settings.",
       );
 
     const requested: Selection =
@@ -670,7 +639,7 @@ export function createPlanService(api: PluginApi, installGoal: GoalInstaller) {
       if (record === null || !(await ownedBy(record, thread)))
         throw new Error("The execution thread does not match its saved plan.");
 
-      // A new checkout may still be provisioning at thread.created. The idle hook retries setup.
+      // A recovered checkout can still be provisioning. Check ownership again on idle.
       if (thread.environmentId === null) return;
 
       switch (record.lifecycle.kind) {
@@ -679,10 +648,6 @@ export function createPlanService(api: PluginApi, installGoal: GoalInstaller) {
             throw new Error("A different thread already owns this plan execution.");
 
           return;
-        case "started-uninitialized":
-          if (record.lifecycle.threadId !== thread.id)
-            throw new Error("A different thread already owns this plan execution.");
-          break;
         case "starting":
         case "uncertain":
           break;
@@ -690,8 +655,9 @@ export function createPlanService(api: PluginApi, installGoal: GoalInstaller) {
           return assertNever(record.lifecycle);
       }
 
-      await installGoal(thread.id, thread.projectId, record.objective);
-      await writeRecord(transitionPlanRun(record, { kind: "goal-initialized", threadId: thread.id }));
+      await writeRecord(
+        transitionPlanRun(record, { kind: "spawn-succeeded", threadId: thread.id }),
+      );
     });
   }
 
@@ -716,7 +682,6 @@ export function createPlanService(api: PluginApi, installGoal: GoalInstaller) {
 
   async function recover(record: PlanRun): Promise<PlanRun> {
     switch (record.lifecycle.kind) {
-      case "started-uninitialized":
       case "ready":
         return record;
       case "starting":
@@ -766,7 +731,6 @@ export function createPlanService(api: PluginApi, installGoal: GoalInstaller) {
           message:
             "Execution start is unconfirmed. Check again to reconcile the existing request; no duplicate run will be started.",
         };
-      case "started-uninitialized":
       case "ready":
         return {
           kind: "started" as const,
@@ -1017,9 +981,6 @@ export function createPlanService(api: PluginApi, installGoal: GoalInstaller) {
         target,
         path: plan.path,
         sha256: plan.sha256,
-        objective: planObjective(
-          target ? plan.path + " on source machine " + plan.hostId : plan.path,
-        ),
         selection,
         requestId: input.requestId,
         createdAt: new Date().toISOString(),
@@ -1069,10 +1030,6 @@ export function createPlanService(api: PluginApi, installGoal: GoalInstaller) {
 
         return next;
       });
-
-      void initialize(child).catch((cause: unknown) =>
-        api.log.error(`plan run goal not initialized on ${child.id}: ${String(cause)}`),
-      );
 
       return runResult(started ?? reservation.record);
     } catch {

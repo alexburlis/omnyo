@@ -1,6 +1,14 @@
-import { threadTurnMarks, threadWaits } from "@omnyo/db";
+import {
+  getLastStoredTurnRequestEvent,
+  listQueuedThreadMessages,
+  threads,
+  threadTurnMarks,
+  threadWaitResults,
+  threadWaits,
+} from "@omnyo/db";
 import {
   INBOX_CALLER_THREAD_HEADER,
+  chatRequestResponseSchema,
   type Thread,
   type ThreadAttentionSnapshot,
   type ThreadCallback,
@@ -9,7 +17,12 @@ import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import { runQueuedMessageDispatch } from "../../src/services/threads/queued-message-dispatch.js";
 import { withTestHarness } from "../helpers/test-app.js";
+import { mayReadChatResult } from "../../src/services/inbox/chat-requests.js";
+import { parseStoredTurnRequestEvent } from "../../src/services/threads/thread-events.js";
+import { enableWaits } from "../inbox/explicit-driver.js";
 import {
+  acceptSteer,
+  agentRequest,
   endTurn,
   ownerRequest,
   ownerSend,
@@ -308,6 +321,213 @@ describe("callback waits in the attention view", () => {
 
       expect(waitsOf(world, child)[0]?.status).toBe("closed");
       expect(seen.at(-1)).toEqual([]);
+    });
+  });
+});
+
+describe("explicit chat requests", () => {
+  it("binds two requests from one chat independently and stores only verified replies", async () => {
+    await withTestHarness(async (harness) => {
+      const world = seedInboxWorld(harness, "host-chat-request");
+      const consumer = seedChat(world);
+      const source = seedChat(world);
+      const unrelated = seedChat(world);
+      const path = (id: string) => `/threads/${id}/chat-requests`;
+
+      const send = (text: string) =>
+        agentRequest(world, consumer.id, path(consumer.id), {
+          action: "request",
+          sourceThreadId: source.id,
+          text,
+        });
+
+      await ownerSend(world, consumer.id, "Collect the two reports");
+      const working = await startSubmittedTurn(world, consumer.id);
+      expect((await send("Disabled")).status).toBe(409);
+      expect(pendingSubmitCount(world, source.id)).toBe(0);
+      enableWaits(world);
+
+      const otherHost = seedInboxWorld(harness, "host-request-denied");
+      const foreign = seedChat(otherHost);
+
+      expect(
+        (
+          await agentRequest(world, consumer.id, path(consumer.id), {
+            action: "request",
+            sourceThreadId: foreign.id,
+            text: "Wrong host",
+          })
+        ).status,
+      ).toBe(404);
+      expect(pendingSubmitCount(otherHost, foreign.id)).toBe(0);
+      expect(harness.db.select().from(threadWaitResults).all()).toEqual([]);
+
+      const request = async (text: string) => {
+        const response = await send(text);
+        expect(response.status).toBe(200);
+        const result = chatRequestResponseSchema.parse(await response.json());
+
+        if (result.kind !== "requested") throw new Error("Missing chat handle");
+
+        return result.handle;
+      };
+
+      const first = await request("First report");
+      const producing = await startSubmittedTurn(world, source.id);
+      const second = await request("Second report");
+      await acceptSteer(world, producing);
+      expect(first.id).not.toBe(second.id);
+
+      const inbound = await agentRequest(world, source.id, path(source.id), {
+        action: "inbound",
+      });
+
+      const list = chatRequestResponseSchema.parse(await inbound.json());
+
+      if (list.kind !== "inbound") throw new Error("Missing inbound requests");
+
+      expect(list.requests).toHaveLength(2);
+      expect(
+        new Set(list.requests.map((row) => row.producerRequestId)).size,
+      ).toBe(2);
+
+      for (const handle of [first, second])
+        expect(list.requests).toContainEqual(
+          expect.objectContaining({
+            handle,
+            threadId: consumer.id,
+            producerTurnId: producing.turnId,
+          }),
+        );
+
+      const reply = {
+        action: "reply",
+        threadId: consumer.id,
+        handle: second,
+        outcome: "succeeded",
+        summary: "Second ready",
+      };
+
+      const deliver = (changes: object) =>
+        agentRequest(world, source.id, path(source.id), {
+          ...reply,
+          ...changes,
+        });
+
+      const stored = () =>
+        harness.db
+          .select()
+          .from(threadWaitResults)
+          .where(eq(threadWaitResults.threadId, consumer.id))
+          .all();
+
+      const resolved = () => stored().filter((row) => row.outcome !== null);
+
+      expect((await ownerRequest(world, path(source.id), reply)).status).toBe(
+        403,
+      );
+      expect(
+        (await agentRequest(world, unrelated.id, path(source.id), reply))
+          .status,
+      ).toBe(403);
+      expect(
+        (await agentRequest(world, unrelated.id, path(unrelated.id), reply))
+          .status,
+      ).toBe(404);
+      expect(
+        (await deliver({ handle: { ...second, generation: 2 } })).status,
+      ).toBe(404);
+      expect((await deliver({ threadId: unrelated.id })).status).toBe(404);
+      expect(resolved()).toEqual([]);
+      expect(await (await deliver({})).json()).toEqual({ kind: "stored" });
+      expect(await (await deliver({})).json()).toEqual({ kind: "stored" });
+      expect((await deliver({ summary: "Conflicting reply" })).status).toBe(
+        409,
+      );
+      expect(resolved()).toMatchObject([
+        { correlationId: second.id, text: "Second ready" },
+      ]);
+
+      await endTurn(world, producing, "completed");
+      await endTurn(world, working, "completed");
+      expect(resolved()).toHaveLength(1);
+      expect(
+        (
+          await deliver({
+            handle: first,
+            outcome: "failed",
+            summary: "First failed",
+          })
+        ).status,
+      ).toBe(200);
+      expect(resolved()).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            correlationId: first.id,
+            outcome: "failed",
+            text: "First failed",
+          }),
+          expect.objectContaining({
+            correlationId: second.id,
+            outcome: "succeeded",
+            text: "Second ready",
+          }),
+        ]),
+      );
+      expect(stored()).toHaveLength(2);
+      expect(waitsOf(world, consumer)).toHaveLength(0);
+      expect(listQueuedThreadMessages(harness.db, consumer.id)).toHaveLength(0);
+      expect(pendingSubmitCount(world, consumer.id)).toBe(0);
+
+      expect(mayReadChatResult(harness.db, resolved()[0]!)).toBe(true);
+      harness.db
+        .update(threads)
+        .set({ archivedAt: Date.now() })
+        .where(eq(threads.id, source.id))
+        .run();
+      expect(mayReadChatResult(harness.db, resolved()[0]!)).toBe(false);
+      expect((await deliver({})).status).toBe(404);
+    });
+  });
+
+  it("attaches to an accepted root request only while it is running, without messaging the source", async () => {
+    await withTestHarness(async (harness) => {
+      const world = seedInboxWorld(harness, "host-request-attach");
+      enableWaits(world);
+      const consumer = seedChat(world);
+      const source = seedChat(world);
+      await ownerSend(world, source.id, "Prepare a report");
+      const stored = getLastStoredTurnRequestEvent(harness.db, source.id);
+
+      if (!stored) throw new Error("Missing turn request");
+      const { requestId } = parseStoredTurnRequestEvent(stored);
+
+      const attach = (producerRequestId: string) =>
+        agentRequest(
+          world,
+          consumer.id,
+          `/threads/${consumer.id}/chat-requests`,
+          { action: "attach", sourceThreadId: source.id, producerRequestId },
+        );
+
+      expect((await attach(requestId)).status).toBe(404);
+      const producing = await startSubmittedTurn(world, source.id);
+      expect((await attach("creq_2222222222")).status).toBe(404);
+      expect(await (await attach(requestId)).json()).toMatchObject({
+        kind: "requested",
+        handle: { kind: "chat", generation: 1 },
+      });
+      expect(pendingSubmitCount(world, source.id)).toBe(0);
+      await endTurn(world, producing, "completed");
+      expect((await attach(requestId)).status).toBe(404);
+      expect(harness.db.select().from(threadWaitResults).all()).toMatchObject([
+        {
+          producerTurnId: producing.turnId,
+          producerRequestId: requestId,
+          outcome: null,
+        },
+      ]);
+      expect(pendingSubmitCount(world, consumer.id)).toBe(0);
     });
   });
 });

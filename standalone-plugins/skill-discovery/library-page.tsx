@@ -203,7 +203,7 @@ function WorkspacePicker({
       <summary className="sd-button">
         <Icon name="SlidersHorizontal" aria-hidden="true" /> Workspace
       </summary>
-      <div className="sd-filter-fields sd-form">
+      <div className="sd-filter-fields sd-form omnyo-glass-popover">
         <label>
           Project
           <select

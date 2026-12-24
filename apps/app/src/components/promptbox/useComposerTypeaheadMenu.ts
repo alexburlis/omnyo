@@ -28,11 +28,15 @@ import {
   useResolvedComposerPopups,
 } from "@/components/plugin/composer-slot-hooks";
 import {
+  orderPromptMentionSuggestions,
   withAttachmentMentionSuggestions,
   type AttachmentMentionSuggestion,
 } from "@/hooks/promptMentionCandidates";
 import { useLatestRef } from "@/hooks/useLatestRef";
 import type { PromptDraftAttachment } from "@omnyo/client-core";
+import { searchPickerOptions } from "@/components/pickers/picker-search";
+import { projectMentionSuggestion } from "@/hooks/namedMentionSuggestions";
+import type { ProjectSelectorOption } from "@/components/pickers/ProjectSelector";
 import { isImageAttachment } from "./AttachmentPreview";
 import {
   typeaheadSuggestionKey,
@@ -85,6 +89,13 @@ export interface TypeaheadCommandConfig {
 }
 
 export interface TypeaheadConfig {
+  projectPicker?: {
+    projects: readonly ProjectSelectorOption[];
+    onChange: (projectId: string) => void | Promise<void>;
+    isLoading?: boolean;
+    disabled?: boolean;
+    isError?: boolean;
+  };
   mention: TypeaheadMentionConfig;
   command: TypeaheadCommandConfig;
 }
@@ -181,9 +192,14 @@ export function useComposerTypeaheadMenu({
     ];
   }, [commandTriggerChars, mentionTriggerChars]);
 
+  const pickProjects = typeahead.projectPicker !== undefined;
+
   const dispatchTriggerQuery = useCallback(
     (active: ActiveTrigger | null) => {
-      if (active?.kind === "mention") {
+      if (
+        active?.kind === "mention" &&
+        !(pickProjects && active.char === DEFAULT_PLUGIN_MENTION_TRIGGER)
+      ) {
         onMentionQueryChange(active.query, active.char);
         onCommandQueryChange(null, null);
 
@@ -200,7 +216,7 @@ export function useComposerTypeaheadMenu({
       onMentionQueryChange(null, null);
       onCommandQueryChange(null, null);
     },
-    [onCommandQueryChange, onMentionQueryChange],
+    [onCommandQueryChange, onMentionQueryChange, pickProjects],
   );
 
   const dismissComposerMenu = useCallback(
@@ -373,6 +389,13 @@ export function useComposerTypeaheadMenu({
     activeTrigger?.kind === "mention" &&
     activeTrigger.char === DEFAULT_PLUGIN_MENTION_TRIGGER;
 
+  const projectPicker = isDefaultMentionTrigger
+    ? typeahead.projectPicker
+    : undefined;
+
+  const projectPending = projectPicker?.disabled || projectPicker?.isLoading;
+  const projectError = projectPicker?.isError;
+
   const attachmentMentionSuggestions = useMemo(
     () =>
       attachments
@@ -386,22 +409,37 @@ export function useComposerTypeaheadMenu({
     [attachments],
   );
 
-  const composerMentionResults = useMemo(
-    () =>
-      isDefaultMentionTrigger
-        ? withAttachmentMentionSuggestions({
-            attachments: attachmentMentionSuggestions,
-            query: activeMentionQuery,
-            results: mentionResults,
-          })
-        : mentionResults,
-    [
-      activeMentionQuery,
-      attachmentMentionSuggestions,
-      isDefaultMentionTrigger,
-      mentionResults,
-    ],
-  );
+  const composerMentionResults = useMemo(() => {
+    if (projectPicker) {
+      const matches = searchPickerOptions({
+        options: projectPending || projectError ? [] : projectPicker.projects,
+        query: activeMentionQuery,
+        getLabel: (project) => project.name,
+        getAliases: (project) => [project.id],
+      });
+
+      return orderPromptMentionSuggestions({
+        query: activeMentionQuery,
+        suggestions: matches.map(projectMentionSuggestion),
+      });
+    }
+
+    return isDefaultMentionTrigger
+      ? withAttachmentMentionSuggestions({
+          attachments: attachmentMentionSuggestions,
+          query: activeMentionQuery,
+          results: mentionResults,
+        })
+      : mentionResults;
+  }, [
+    projectPicker,
+    projectPending,
+    projectError,
+    activeMentionQuery,
+    attachmentMentionSuggestions,
+    isDefaultMentionTrigger,
+    mentionResults,
+  ]);
 
   const activeSuggestions = useMemo<readonly TypeaheadSuggestion[]>(
     () =>
@@ -442,24 +480,20 @@ export function useComposerTypeaheadMenu({
     (selectedSuggestionKey === FIND_SKILLS_SUGGESTION_KEY ||
       (activeSuggestions.length === 0 && activeTrigger.query.length === 0));
 
+  const hasLocalResults = composerMentionResults !== mentionResults;
+
   const mentionMenuState: MentionMenuState =
-    composerMentionResults !== mentionResults
-      ? {
-          kind: "results",
-          results: composerMentionResults,
-          refreshing: mentionRefreshing,
-        }
-      : activeMentionQuery.length === 0
-        ? { kind: "hint" }
-        : mentionLoading
-          ? { kind: "loading" }
-          : mentionError
-            ? { kind: "error" }
-            : {
-                kind: "results",
-                results: mentionResults,
-                refreshing: mentionRefreshing,
-              };
+    !hasLocalResults && activeMentionQuery.length === 0
+      ? { kind: "hint" }
+      : projectPending || (!hasLocalResults && mentionLoading)
+        ? { kind: "loading" }
+        : projectError || (!hasLocalResults && mentionError)
+          ? { kind: "error" }
+          : {
+              kind: "results",
+              results: composerMentionResults,
+              refreshing: !projectPicker && mentionRefreshing,
+            };
 
   const commandMenuState: CommandMenuState = commandLoading
     ? { kind: "loading" }
@@ -487,6 +521,8 @@ export function useComposerTypeaheadMenu({
   const isUnmatchedMultiwordMention =
     activeTriggerKind === "mention" &&
     activeMentionQuery.includes(" ") &&
+    !projectPending &&
+    !projectError &&
     !mentionLoading &&
     !mentionError &&
     !mentionRefreshing &&
@@ -567,6 +603,7 @@ export function useComposerTypeaheadMenu({
     composerMenuRef,
     setComposerMenu,
     activeTrigger,
+    projectPicker,
     setSelectedSuggestionKey,
     triggers,
     dismissComposerMenu,

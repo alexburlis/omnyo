@@ -1,4 +1,6 @@
-import type { ReactNode } from "react";
+import { ResourceContextMenu, ResourceOverflowMenu } from "./row";
+import { isContainerContextMenuTarget } from "../context-menu";
+import type { ComponentProps, ReactNode } from "react";
 import { cn } from "../../../lib/utils";
 
 export type ResourceDetailSectionKind =
@@ -71,6 +73,7 @@ export function ResourceDetailPage({
   leadingClassName,
   lifecycleControl,
   overflowMenu,
+  actionMenu,
   actions,
   metadata,
   metadataLeading,
@@ -83,6 +86,7 @@ export function ResourceDetailPage({
   leadingClassName?: string;
   lifecycleControl?: ReactNode;
   overflowMenu?: ReactNode;
+  actionMenu?: ComponentProps<typeof ResourceOverflowMenu>;
   actions?: ReactNode;
   metadata?: ReactNode;
   metadataLeading?: ReactNode;
@@ -115,33 +119,46 @@ export function ResourceDetailPage({
     <div className="min-w-0 text-xs text-subtle-foreground">{metadata}</div>
   ) : null;
 
-  return (
-    <div className={cn("mx-auto w-full space-y-6", maxWidthClassName)}>
-      <div className="flex min-w-0 flex-wrap items-start justify-between gap-x-4 gap-y-2">
-        {leadingNode && metadataLeading && metadataNode ? (
-          <div className="grid min-w-[min(100%,10rem)] flex-1 grid-cols-[auto_minmax(0,1fr)] items-center gap-x-2 gap-y-2">
-            <span className="flex justify-center">{leadingNode}</span>
+  const header = (
+    <div className="flex min-w-0 flex-wrap items-start justify-between gap-x-4 gap-y-2">
+      {leadingNode && metadataLeading && metadataNode ? (
+        <div className="grid min-w-[min(100%,10rem)] flex-1 grid-cols-[auto_minmax(0,1fr)] items-center gap-x-2 gap-y-2">
+          <span className="flex justify-center">{leadingNode}</span>
+          {titleRow}
+          <span className="flex justify-center">{metadataLeading}</span>
+          {metadataNode}
+        </div>
+      ) : (
+        <div className="flex min-w-[min(100%,10rem)] flex-1 items-start gap-x-2">
+          {leadingNode}
+          <div className="min-w-0 flex-1 space-y-2">
             {titleRow}
-            <span className="flex justify-center">{metadataLeading}</span>
             {metadataNode}
           </div>
-        ) : (
-          <div className="flex min-w-[min(100%,10rem)] flex-1 items-start gap-x-2">
-            {leadingNode}
-            <div className="min-w-0 flex-1 space-y-2">
-              {titleRow}
-              {metadataNode}
-            </div>
-          </div>
-        )}
-        {actions || lifecycleControl || overflowMenu ? (
-          <div className="flex shrink-0 items-center gap-2 pt-0.5">
-            {actions}
-            {lifecycleControl}
-            {overflowMenu}
-          </div>
-        ) : null}
-      </div>
+        </div>
+      )}
+      {actions || lifecycleControl || overflowMenu || actionMenu ? (
+        <div className="flex shrink-0 items-center gap-2 pt-0.5">
+          {actions}
+          {lifecycleControl}
+          {actionMenu ? <ResourceOverflowMenu {...actionMenu} /> : overflowMenu}
+        </div>
+      ) : null}
+    </div>
+  );
+
+  return (
+    <div className={cn("mx-auto w-full space-y-6", maxWidthClassName)}>
+      {actionMenu ? (
+        <ResourceContextMenu
+          {...actionMenu}
+          shouldOpen={(event) => isContainerContextMenuTarget(event.target)}
+        >
+          {header}
+        </ResourceContextMenu>
+      ) : (
+        header
+      )}
       {children}
     </div>
   );

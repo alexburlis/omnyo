@@ -12,7 +12,8 @@ This index lists every command path that the core CLI registers, including alias
 ## callback
 
 - `omnyo callback`
-- `omnyo callback wait`
+- `omnyo callback request --self --value <JSON> --json`
+- `omnyo callback wait` (legacy)
 - `omnyo callback waiting`
 - `omnyo callback clear`
 
@@ -55,6 +56,10 @@ declare completion or force archive readiness. Keep the normal caller identity.
 ## wait
 
 - `omnyo wait`
+- `omnyo wait status`
+- `omnyo wait results --handles <JSON>`
+- `omnyo wait subscribe --event <key> --by <time>`
+- `omnyo wait cancel <id> --generation <n>`
 - `omnyo wait rearm`
 - `omnyo wait met`
 - `omnyo wait done`
@@ -63,8 +68,9 @@ declare completion or force archive readiness. Keep the normal caller identity.
 - `omnyo wait sources`
 - `omnyo wait check`
 
-Every turn ends by asking a native required question, registering `omnyo wait`, or
-stopping. A child chat's question goes to its parent chat as a message, not to
+When status reports explicit waits enabled, collect handles and keep working.
+Use the provider tool `yieldUntil` only when blocked. See thread-operation.md.
+The chat and event registrations below apply to legacy chats. A child chat's question goes to its parent chat as a message, not to
 the owner; the result's `routedToThreadId` names the parent, and the parent
 answers with `omnyo thread tell <child-id> --mode auto`.
 `omnyo wait [threadId] --key KEY --for TEXT` with `--chat ID`, `--event KEY`,

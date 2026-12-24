@@ -1,3 +1,4 @@
+import { registerVoice } from "./voice-service.js";
 import { HISTORY_ROUTE, RESPONSES_ROUTE } from "./history.js";
 import { requirePoolOwner } from "./access.js";
 import {
@@ -430,6 +431,7 @@ export function createAccountPoolPlugin(
     registerUsageSource(api, hub, now);
     registerNativeClaudeRouting(api, () => config.get().switchThreshold, now);
     registerComposerPredictions(api, hub, routing);
+    registerVoice(api, hub, routing);
     registerWorkflowService(api, hub, routing);
     registerMaintenanceAccount(api, accounts, routing);
     registerCodexResetRpc(api, hub);

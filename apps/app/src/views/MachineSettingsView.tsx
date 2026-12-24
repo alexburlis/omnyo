@@ -19,7 +19,10 @@ import { DelayedLoading } from "@omnyo/shared-ui/delayed-loading";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import { CONTROL_HOVER_TRANSITION } from "@omnyo/shared-ui/motion";
 import { Badge } from "@omnyo/shared-ui/badge";
-import { ResourceOverflowMenu } from "@omnyo/shared-ui/resource-list";
+import {
+  ResourceContextMenu,
+  ResourceOverflowMenu,
+} from "@omnyo/shared-ui/resource-list";
 import { machineActions } from "@/components/machines/machine-actions";
 import { MachineLifecycleActions } from "@/components/machines/MachineLifecycleActions";
 import {
@@ -247,54 +250,59 @@ export function MachineSettingsHeader({
   canMoveServerHere: boolean;
   onMoveServerHere: () => void;
 }) {
+  const label = `${host.name} actions`;
+
+  const items = machineActions({
+    host,
+    machineProvider,
+    isPrimary,
+    canMoveServerHere,
+    lifecycleActionPending,
+    onRename,
+    onReconnect,
+    onMoveServerHere,
+  });
+
   return (
     <div className="space-y-3">
       <BackToMachinesLink />
-      <div className="flex min-w-0 items-start justify-between gap-3">
-        <div className="min-w-0 space-y-1">
-          <div className="flex min-w-0 items-center gap-2">
-            <h1 className="min-w-0 text-sm font-semibold text-foreground">
-              <MachineLabel host={host} machineProvider={machineProvider} />
-            </h1>
-            {isThisMachine ? <SettingsBadge>This machine</SettingsBadge> : null}
-            {showServerBadge ? <SettingsBadge>Server</SettingsBadge> : null}
+      <ResourceContextMenu label={label} items={items}>
+        <div className="flex min-w-0 items-start justify-between gap-3">
+          <div className="min-w-0 space-y-1">
+            <div className="flex min-w-0 items-center gap-2">
+              <h1 className="min-w-0 text-sm font-semibold text-foreground">
+                <MachineLabel host={host} machineProvider={machineProvider} />
+              </h1>
+              {isThisMachine ? (
+                <SettingsBadge>This machine</SettingsBadge>
+              ) : null}
+              {showServerBadge ? <SettingsBadge>Server</SettingsBadge> : null}
+            </div>
+            <div className="flex min-w-0 items-center gap-2">
+              <MachineStatusDot
+                tone={machineStatusTone(host)}
+                label={machineStatusSummary(host)}
+                decorative
+              />
+              <p className="min-w-0 text-xs text-subtle-foreground">
+                {headerMeta({ host, platformLabel, now })}
+              </p>
+            </div>
+            <MachineLifecycleNoticeContent notice={lifecycleNotice} />
           </div>
-          <div className="flex min-w-0 items-center gap-2">
-            <MachineStatusDot
-              tone={machineStatusTone(host)}
-              label={machineStatusSummary(host)}
-              decorative
+          <div className="flex shrink-0 items-center gap-2">
+            <MachineLifecycleActions
+              host={host}
+              machineProvider={machineProvider}
+              pending={lifecycleActionPending}
+              onSuspend={onSuspend}
+              onResume={onResume}
+              onRetryCleanup={onRetryCleanup}
             />
-            <p className="min-w-0 text-xs text-subtle-foreground">
-              {headerMeta({ host, platformLabel, now })}
-            </p>
+            <ResourceOverflowMenu label={label} items={items} />
           </div>
-          <MachineLifecycleNoticeContent notice={lifecycleNotice} />
         </div>
-        <div className="flex shrink-0 items-center gap-2">
-          <MachineLifecycleActions
-            host={host}
-            machineProvider={machineProvider}
-            pending={lifecycleActionPending}
-            onSuspend={onSuspend}
-            onResume={onResume}
-            onRetryCleanup={onRetryCleanup}
-          />
-          <ResourceOverflowMenu
-            label={`${host.name} actions`}
-            items={machineActions({
-              host,
-              machineProvider,
-              isPrimary,
-              canMoveServerHere,
-              lifecycleActionPending,
-              onRename,
-              onReconnect,
-              onMoveServerHere,
-            })}
-          />
-        </div>
-      </div>
+      </ResourceContextMenu>
     </div>
   );
 }

@@ -24,6 +24,7 @@ import { parseStoredTurnRequestEvent } from "../threads/thread-events.js";
 import {
   hasLiveThreadStartInFlight,
   hasLiveThreadStopInFlight,
+  threadCommandFailureCode,
 } from "../threads/thread-lifecycle.js";
 import { parseStoredSystemError } from "../threads/turn-failed.js";
 import type { InboxActor } from "./actor.js";
@@ -150,21 +151,36 @@ function verifyFailureHistory(
       afterSequence: latest?.sequence ?? 0,
     });
 
+    const error = parseStoredSystemError(setup);
+
     if (
-      failure.errorCode !== FAILURE_ERROR_CODES.threadProvisioningFailed ||
-      failure.requestId !== null ||
-      setup === null ||
-      setup.turnId !== null ||
-      parseStoredSystemError(setup)?.code !== failure.errorCode ||
+      setup?.turnId !== null ||
+      !error ||
       getLatestStoredThreadEventOfTypes(db, {
         threadId,
         types: ["turn/started"],
         afterSequence: 0,
       }) !== null
     )
-      refuse("The failure is not an initial workspace setup failure.");
+      refuse("The failure is not an initial startup failure.");
 
-    return `workspace setup before the first turn (event ${setup.sequence})`;
+    if (
+      error.code === FAILURE_ERROR_CODES.threadProvisioningFailed &&
+      failure.errorCode === error.code &&
+      failure.requestId === null
+    )
+      return `workspace setup before the first turn (event ${setup.sequence})`;
+
+    if (
+      error.code !== FAILURE_ERROR_CODES.threadCommandFailed ||
+      latest === null ||
+      failure.requestId !== parseStoredTurnRequestEvent(latest).requestId ||
+      failure.errorCode !==
+        threadCommandFailureCode(error.commandErrorCode, error.errorInfo)
+    )
+      refuse("The startup failure does not match the latest request.");
+
+    return `startup before the first turn (event ${setup.sequence}, request ${failure.requestId})`;
   }
 
   const stored = getStoredTurnRequestEventForTurn(db, {

@@ -116,15 +116,13 @@ export function useVisibleAppContext(): ExperimentalVisibleAppContext {
     ? "thread"
     : pathname === "/settings" || pathname.startsWith("/settings/")
       ? "settings"
-      : route.isArchivedView
-        ? "archive"
-        : isCompose
-          ? "compose"
-          : pathname.startsWith("/plugins/")
-            ? "plugin"
-            : route.isToolsView
-              ? "tools"
-              : "other";
+      : isCompose
+        ? "compose"
+        : pathname.startsWith("/plugins/")
+          ? "plugin"
+          : route.isToolsView
+            ? "tools"
+            : "other";
 
   const panel =
     view === "thread" || view === "compose" || view === "plugin"

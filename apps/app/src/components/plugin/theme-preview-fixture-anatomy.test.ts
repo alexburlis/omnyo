@@ -142,7 +142,7 @@ const VIEW_FIXTURE_ANCHORS: Record<string, readonly FixtureAnchor[]> = {
         'aria-label="Thread table of contents"',
         'label="Agent messages"',
         'label="Your messages"',
-        "bg-popover",
+        "omnyo-glass-popover",
       ],
       because:
         "The held-open fixture keeps the real message-role tabs and popover surface.",
