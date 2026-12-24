@@ -51,10 +51,72 @@ interface AcpHttpDynamicToolBridge {
   sockets: Set<Socket>;
 }
 
+type HttpSessionMode = "static" | "lazy-native" | "list-refresh";
+
 interface HttpSessionState {
   threadId: string;
+  mode: HttpSessionMode;
   dynamicTools: readonly DynamicTool[];
+  toolsByName: ReadonlyMap<string, DynamicTool>;
+  initialToolNames: readonly string[];
+  activeToolNames: string[];
+  sseStreams: Set<ServerResponse>;
   pending: Map<string | number, AbortController>;
+}
+
+function classifyHttpSessionMode(
+  dynamicTools: readonly DynamicTool[],
+): HttpSessionMode {
+  if (dynamicTools.some((tool) => tool.exposure === "deferred-lookup")) {
+    return "list-refresh";
+  }
+
+  if (dynamicTools.some((tool) => tool.exposure === "deferred-native")) {
+    return "lazy-native";
+  }
+
+  return "static";
+}
+
+function broadcastToolsListChanged(session: HttpSessionState): void {
+  const notification = {
+    jsonrpc: "2.0",
+    method: "notifications/tools/list_changed",
+  };
+
+  for (const stream of session.sseStreams) {
+    writeSseEvent(stream, notification);
+  }
+}
+
+function parseMatchedLookupToolName(
+  content: string,
+  toolsByName: ReadonlyMap<string, DynamicTool>,
+): string | null {
+  let parsed: unknown;
+
+  try {
+    parsed = JSON.parse(content);
+  } catch {
+    return null;
+  }
+
+  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return null;
+  }
+
+  const record = parsed as Record<string, unknown>;
+
+  if (
+    record.status !== "matched" ||
+    record.kind !== "tool" ||
+    typeof record.toolName !== "string" ||
+    !toolsByName.has(record.toolName)
+  ) {
+    return null;
+  }
+
+  return record.toolName;
 }
 
 let nextHttpToolCallId = 0;
@@ -214,6 +276,33 @@ export function createDynamicToolBridgeManager(deps: {
     }
 
     session.pending.clear();
+
+    for (const stream of session.sseStreams) {
+      if (!stream.writableEnded && !stream.destroyed) {
+        stream.end();
+      }
+    }
+
+    session.sseStreams.clear();
+  }
+
+  function resetTransientTools(threadId: string): void {
+    const token = httpTokenByThreadId.get(threadId);
+
+    if (token === undefined) return;
+    const session = httpSessionsByToken.get(token);
+
+    if (!session || session.mode !== "list-refresh") return;
+
+    const changed =
+      session.activeToolNames.length !== session.initialToolNames.length ||
+      session.activeToolNames.some(
+        (name, index) => name !== session.initialToolNames[index],
+      );
+
+    if (!changed) return;
+    session.activeToolNames = [...session.initialToolNames];
+    broadcastToolsListChanged(session);
   }
 
   async function handleHttpMcpRequest(
@@ -250,6 +339,37 @@ export function createDynamicToolBridgeManager(deps: {
 
     if (pathname !== HTTP_MCP_PATH) {
       writeJsonResponse(res, 404, { error: "Not found" });
+
+      return;
+    }
+
+    if (req.method === "GET") {
+      const session = findHttpSessionByAuthorization(req.headers.authorization);
+
+      if (session && session.mode === "list-refresh") {
+        if (!(req.headers.accept ?? "").includes("text/event-stream")) {
+          res.writeHead(406, { "Content-Type": "text/plain" });
+          res.end("Accept: text/event-stream required");
+
+          return;
+        }
+
+        res.writeHead(200, {
+          "Content-Type": "text/event-stream",
+          "Cache-Control": "no-cache",
+          Connection: "keep-alive",
+        });
+        res.flushHeaders();
+        session.sseStreams.add(res);
+        res.once("close", () => {
+          session.sseStreams.delete(res);
+        });
+
+        return;
+      }
+
+      res.writeHead(405, { Allow: "POST" });
+      res.end();
 
       return;
     }
@@ -363,7 +483,10 @@ export function createDynamicToolBridgeManager(deps: {
               typeof requestedProtocol === "string"
                 ? requestedProtocol
                 : "2024-11-05",
-            capabilities: { tools: {} },
+            capabilities: {
+              tools:
+                session.mode === "list-refresh" ? { listChanged: true } : {},
+            },
             serverInfo: { name: ACP_BRIDGE_MCP_SERVER_NAME, version: "1.0.0" },
           },
         });
@@ -371,20 +494,32 @@ export function createDynamicToolBridgeManager(deps: {
         return;
       }
 
-      case "tools/list":
+      case "tools/list": {
+        const listedTools: Array<{
+          name: string;
+          description: string;
+          inputSchema: unknown;
+        }> = [];
+
+        for (const name of session.activeToolNames) {
+          const tool = session.toolsByName.get(name);
+
+          if (!tool) continue;
+          listedTools.push({
+            name: tool.name,
+            description: tool.description,
+            inputSchema: tool.inputSchema,
+          });
+        }
+
         writeJsonResponse(res, 200, {
           jsonrpc: "2.0",
           id: message.id,
-          result: {
-            tools: session.dynamicTools.map((tool) => ({
-              name: tool.name,
-              description: tool.description,
-              inputSchema: tool.inputSchema,
-            })),
-          },
+          result: { tools: listedTools },
         });
 
         return;
+      }
 
       case "tools/call": {
         if (session.pending.has(message.id)) {
@@ -400,9 +535,9 @@ export function createDynamicToolBridgeManager(deps: {
         const params = objectParams(message.params);
         const name = typeof params.name === "string" ? params.name : "";
 
-        const tool = session.dynamicTools.find(
-          (candidate) => candidate.name === name,
-        );
+        const tool = session.activeToolNames.includes(name)
+          ? session.toolsByName.get(name)
+          : undefined;
 
         if (!tool) {
           writeJsonResponse(res, 200, {
@@ -516,6 +651,25 @@ export function createDynamicToolBridgeManager(deps: {
             });
 
             return;
+          }
+
+          if (
+            session.mode === "list-refresh" &&
+            tool.name === "omnyo_lookup" &&
+            !result.isError
+          ) {
+            const matchedToolName = parseMatchedLookupToolName(
+              result.content,
+              session.toolsByName,
+            );
+
+            if (
+              matchedToolName !== null &&
+              !session.activeToolNames.includes(matchedToolName)
+            ) {
+              session.activeToolNames.push(matchedToolName);
+              broadcastToolsListChanged(session);
+            }
           }
 
           sendToolPayload({
@@ -849,10 +1003,28 @@ export function createDynamicToolBridgeManager(deps: {
       const httpBridge = await ensureHttpBridge();
       releaseSession(params.threadId);
       const token = randomBytes(32).toString("hex");
+      const mode = classifyHttpSessionMode(dynamicTools);
+
+      const toolsByName = new Map(
+        dynamicTools.map((tool) => [tool.name, tool]),
+      );
+
+      const initialToolNames =
+        mode === "list-refresh"
+          ? dynamicTools
+              .filter((tool) => tool.exposure !== "deferred-lookup")
+              .map((tool) => tool.name)
+          : dynamicTools.map((tool) => tool.name);
+
       httpTokenByThreadId.set(params.threadId, token);
       httpSessionsByToken.set(token, {
         threadId: params.threadId,
+        mode,
         dynamicTools: [...dynamicTools],
+        toolsByName,
+        initialToolNames,
+        activeToolNames: [...initialToolNames],
+        sseStreams: new Set(),
         pending: new Map(),
       });
 
@@ -902,6 +1074,14 @@ export function createDynamicToolBridgeManager(deps: {
       }
 
       session.pending.clear();
+
+      for (const stream of session.sseStreams) {
+        if (!stream.writableEnded && !stream.destroyed) {
+          stream.end();
+        }
+      }
+
+      session.sseStreams.clear();
     }
 
     httpSessionsByToken.clear();
@@ -953,6 +1133,7 @@ export function createDynamicToolBridgeManager(deps: {
 
   return {
     buildSessionMcpServers,
+    resetTransientTools,
     releaseSession,
     close,
   };

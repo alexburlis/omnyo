@@ -258,6 +258,9 @@ function handleToolCallProviderRequest(
     callId: toolCallReq.callId,
     tool: toolCallReq.tool,
     ...(yielding ? { yieldOrigin: toolCallReq.yieldOrigin } : {}),
+    ...(toolCallReq.catalogRevision !== undefined
+      ? { catalogRevision: toolCallReq.catalogRevision }
+      : {}),
     ...(toolCallReq.arguments !== undefined
       ? { arguments: toolCallReq.arguments }
       : {}),

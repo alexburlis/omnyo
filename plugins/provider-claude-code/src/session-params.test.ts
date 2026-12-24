@@ -430,4 +430,64 @@ describe("buildClaudeTurnParams", () => {
 
     expect(params).not.toHaveProperty("claudeCodePermissionMode");
   });
+
+  it("preserves tool exposure, searchHint, catalogRevision, and omits plugins when skillRoots is empty", () => {
+    const params = buildClaudeSessionParams({
+      threadId: "thread-compact",
+      cwd: "/tmp/worktree",
+      instructionMode: "append",
+      catalogRevision: "cat_1234567890abcdef12345678",
+      skillRoots: [],
+      dynamicTools: [
+        {
+          name: "omnyo_lookup",
+          description: "Lookup procedures.",
+          inputSchema: { type: "object" },
+          exposure: "eager",
+        },
+        {
+          name: "AskUserQuestion",
+          description: "Ask the user.",
+          inputSchema: { type: "object" },
+          exposure: "deferred-native",
+          searchHint: "ask question user decision",
+        },
+      ],
+      options: toCanonicalWireOptions(EXECUTION_CONTEXT),
+    });
+
+    expect(params.catalogRevision).toBe("cat_1234567890abcdef12345678");
+    expect(params).not.toHaveProperty("plugins");
+    expect(params.dynamicTools).toEqual([
+      {
+        name: "omnyo_lookup",
+        description: "Lookup procedures.",
+        inputSchema: { type: "object" },
+        exposure: "eager",
+      },
+      {
+        name: "AskUserQuestion",
+        description: "Ask the user.",
+        inputSchema: { type: "object" },
+        exposure: "deferred-native",
+        searchHint: "ask question user decision",
+      },
+    ]);
+
+    const turnParams = buildClaudeTurnParams({
+      threadId: "thread-compact",
+      providerThreadId: "provider-1",
+      catalogRevision: "cat_1234567890abcdef12345678",
+      input: [{ type: "text", text: "hi", mentions: [] }],
+      options: {
+        permissionMode: "full",
+        permissionScope: "full",
+        approvalReviewer: null,
+        permissionEscalation: null,
+        providerOptions: {},
+      },
+    });
+
+    expect(turnParams.catalogRevision).toBe("cat_1234567890abcdef12345678");
+  });
 });

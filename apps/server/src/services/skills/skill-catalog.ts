@@ -19,10 +19,8 @@ export function resolveSkillCatalog(
   args: ResolveSkillCatalogSourcesArgs = {},
 ): ResolvedSkillCatalogEntry[] {
   return resolveSkillCatalogEntries(deps.logger, {
-    additionalSkillsRootPaths: [
-      ...deps.config.inheritedSkillsRootPaths,
-      generatedSkillsRootPath(deps.config.dataDir),
-    ],
+    additionalSkillsRootPaths: [...deps.config.inheritedSkillsRootPaths],
+    generatedSkillsRootPaths: [generatedSkillsRootPath(deps.config.dataDir)],
     dataDir: deps.config.dataDir,
     pluginSkillRoots: getPluginSkillRootContributions(),
     ...(args.pluginSkillSelections !== undefined

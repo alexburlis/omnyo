@@ -11,12 +11,19 @@ import { requireThreadEnvironment } from "../services/lib/entity-lookup.js";
 import {
   findPluginAgentTool,
   invokePluginAgentTool,
+  isLoadedPluginActive,
 } from "../services/plugins/plugin-agent-contributions.js";
+import {
+  handleOmnyoLookupToolCall,
+  OMNYO_LOOKUP_TOOL_NAME,
+  validateCompactToolCallDispatch,
+} from "../services/threads/context-catalog.js";
 import { deliverDetachedToolResult } from "../services/plugins/detached-tool-result-delivery.js";
 import { loadThreadHistoryCredentialValues } from "../services/threads/thread-history-redaction.js";
 import { requirePluginToolCallRegistry } from "../services/plugins/plugin-tool-calls.js";
 import {
   handleUpdateEnvironmentDirectoryToolCall,
+  UPDATE_ENVIRONMENT_DIRECTORY_TOOL,
   UPDATE_ENVIRONMENT_DIRECTORY_TOOL_NAME,
 } from "../services/threads/thread-environment-directory.js";
 import { requireAuthenticatedDaemonSession } from "./session-state.js";
@@ -96,7 +103,23 @@ export function registerInternalToolCallRoutes(app: Hono, deps: AppDeps): void {
         );
       }
 
-      if (payload.tool === YIELD_TOOL.name)
+      if (payload.tool === YIELD_TOOL.name) {
+        const yieldCheck = validateCompactToolCallDispatch({
+          threadId: thread.id,
+          catalogRevision: payload.catalogRevision,
+          toolName: YIELD_TOOL.name,
+          arguments: payload.arguments,
+          currentRegisteredSchema: YIELD_TOOL.inputSchema,
+          pluginActive: true,
+        });
+
+        if (!yieldCheck.ok) {
+          return context.json({
+            success: false,
+            contentItems: [{ type: "inputText", text: yieldCheck.error }],
+          });
+        }
+
         return context.json(
           await proposeYield(
             deps.db,
@@ -105,6 +128,7 @@ export function registerInternalToolCallRoutes(app: Hono, deps: AppDeps): void {
             context.req.raw.signal,
           ),
         );
+      }
 
       await awaitRequestEventsThrough(deps, {
         eventsThrough: payload.eventsThrough,
@@ -121,7 +145,34 @@ export function registerInternalToolCallRoutes(app: Hono, deps: AppDeps): void {
         );
       }
 
+      if (payload.tool === OMNYO_LOOKUP_TOOL_NAME) {
+        return context.json(
+          handleOmnyoLookupToolCall({
+            threadId: thread.id,
+            catalogRevision: payload.catalogRevision,
+            input: payload.arguments,
+          }),
+        );
+      }
+
       if (payload.tool === UPDATE_ENVIRONMENT_DIRECTORY_TOOL_NAME) {
+        const dirCheck = validateCompactToolCallDispatch({
+          threadId: thread.id,
+          catalogRevision: payload.catalogRevision,
+          toolName: UPDATE_ENVIRONMENT_DIRECTORY_TOOL_NAME,
+          arguments: payload.arguments,
+          currentRegisteredSchema:
+            UPDATE_ENVIRONMENT_DIRECTORY_TOOL.inputSchema,
+          pluginActive: true,
+        });
+
+        if (!dirCheck.ok) {
+          return context.json({
+            success: false,
+            contentItems: [{ type: "inputText", text: dirCheck.error }],
+          });
+        }
+
         return context.json(
           await handleUpdateEnvironmentDirectoryToolCall(deps, {
             currentEnvironment: environment,
@@ -135,6 +186,22 @@ export function registerInternalToolCallRoutes(app: Hono, deps: AppDeps): void {
       const pluginTool = findPluginAgentTool(payload.tool);
 
       if (pluginTool) {
+        const pluginCheck = validateCompactToolCallDispatch({
+          threadId: thread.id,
+          catalogRevision: payload.catalogRevision,
+          toolName: payload.tool,
+          arguments: payload.arguments,
+          currentRegisteredSchema: pluginTool.record.inputSchema,
+          pluginActive: isLoadedPluginActive(pluginTool.pluginId),
+        });
+
+        if (!pluginCheck.ok) {
+          return context.json({
+            success: false,
+            contentItems: [{ type: "inputText", text: pluginCheck.error }],
+          });
+        }
+
         const roundTrip = new AbortController();
 
         const response = requirePluginToolCallRegistry().run({

@@ -1,3 +1,4 @@
+import { invalidateThreadContextCatalogs } from "../threads/context-catalog.js";
 import { invokingToolScope } from "./plugin-tool-calls.js";
 import type { PluginApplyUpdateRequest } from "@omnyo/server-contract";
 import {
@@ -468,6 +469,8 @@ export interface PluginService {
     ctx: PluginCliContext,
   ): Promise<PluginCliExecutionResult>;
   listSkillRootContributions(): PluginSkillRootContribution[];
+  listLoadedPluginVersions(): ReadonlyMap<string, string>;
+  isPluginRunning(pluginId: string): boolean;
   listAgentTools(): PluginAgentToolContribution[];
   resolveAgentConfiguration(args: {
     context: Omit<PluginAgentConfigurationContext, "pluginMetadata">;
@@ -1043,6 +1046,7 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
   }
 
   function notifyPluginsChanged(): void {
+    invalidateThreadContextCatalogs();
     const changes: SystemChangeKind[] = ["plugins-changed"];
 
     const providerRegistrationRevision =
@@ -2854,6 +2858,26 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
           rootPath,
         })),
       );
+    },
+
+    listLoadedPluginVersions() {
+      const versions = new Map<string, string>();
+
+      for (const [pluginId, plugin] of sortedLoadedPlugins()) {
+        versions.set(pluginId, plugin.manifest.version);
+      }
+
+      return versions;
+    },
+
+    isPluginRunning(pluginId) {
+      if (!loaded.has(pluginId)) {
+        return false;
+      }
+
+      const status = statuses.get(pluginId)?.status;
+
+      return status === "running" || status === "needs-configuration";
     },
 
     listAgentTools() {

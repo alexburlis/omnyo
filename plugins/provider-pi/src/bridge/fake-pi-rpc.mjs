@@ -396,6 +396,13 @@ async function loadExtension(path) {
     getActiveTools: () => [...activeTools],
     setActiveTools(names) {
       activeTools = [...names];
+
+      if (process.env.FAKE_PI_ACTIVE_TOOLS_DUMP) {
+        appendFileSync(
+          process.env.FAKE_PI_ACTIVE_TOOLS_DUMP,
+          `${JSON.stringify(activeTools)}\n`,
+        );
+      }
     },
   });
 

@@ -38,12 +38,14 @@ interface BuildPiSessionParamsArgs {
   instructionMode: InstructionMode;
   dynamicTools?: readonly DynamicTool[] | undefined;
   additionalSkillPaths?: readonly string[] | undefined;
+  catalogRevision?: string | undefined;
 }
 
 export interface PiSessionParams {
   additionalSkillPaths?: readonly string[];
   appendSystemPrompt?: string;
   baseInstructions?: string;
+  catalogRevision?: string;
   cwd: string;
   dynamicTools?: readonly DynamicTool[];
   model?: string;
@@ -87,6 +89,9 @@ export function buildPiSessionParams(
       : {}),
     ...(args.additionalSkillPaths && args.additionalSkillPaths.length > 0
       ? { additionalSkillPaths: [...args.additionalSkillPaths] }
+      : {}),
+    ...(args.catalogRevision !== undefined
+      ? { catalogRevision: args.catalogRevision }
       : {}),
   };
 }

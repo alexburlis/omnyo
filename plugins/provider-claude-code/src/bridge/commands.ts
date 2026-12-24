@@ -59,6 +59,7 @@ export const claudeThreadStartParamsSchema = z.object({
   providerSubagentsEnabled: z.boolean().optional(),
   instructionMode: bridgeInstructionModeSchema,
   dynamicTools: z.array(dynamicToolSchema).optional(),
+  catalogRevision: z.string().min(1).optional(),
 });
 
 export const claudeThreadResumeParamsSchema =
@@ -95,6 +96,7 @@ export const claudeTurnStartParamsSchema = z.object({
   additionalWorkspaceWriteRoots: z.array(z.string()),
   permissionEscalation: bridgePermissionEscalationSchema,
   claudeCodePermissionMode: z.literal("plan").optional(),
+  catalogRevision: z.string().min(1).optional(),
 });
 
 export const claudeTurnSteerParamsSchema = claudeTurnStartParamsSchema

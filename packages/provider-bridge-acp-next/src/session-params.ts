@@ -86,6 +86,7 @@ export interface AcpSessionParams {
   envVars?: Record<string, string>;
   instructions?: string;
   dynamicTools?: readonly DynamicTool[];
+  catalogRevision?: string;
 }
 
 function escapeRegExp(value: string): string {
@@ -335,6 +336,7 @@ interface BuildAcpSessionParamsArgs {
   cwd: string;
   dialectId?: string | undefined;
   dynamicTools?: readonly DynamicTool[] | undefined;
+  catalogRevision?: string | undefined;
   launchSpec: AcpLaunchSpec;
   options: AcpSessionExecutionOptions;
   providerLabel: string;
@@ -401,6 +403,9 @@ export function buildAcpSessionParams(
     ...(instructions ? { instructions } : {}),
     ...(args.dynamicTools && args.dynamicTools.length > 0
       ? { dynamicTools: args.dynamicTools }
+      : {}),
+    ...(args.catalogRevision !== undefined
+      ? { catalogRevision: args.catalogRevision }
       : {}),
   };
 }

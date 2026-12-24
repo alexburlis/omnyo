@@ -2313,6 +2313,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
       steerSource,
       contributedEnv,
       instructions,
+      catalogRevision,
     }) {
       return runThreadOperation({
         threadId,
@@ -2384,6 +2385,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
             expectedTurnId,
             input,
             clientRequestId,
+            ...(catalogRevision !== undefined ? { catalogRevision } : {}),
             options: toProviderExecutionContext({
               additionalWorkspaceWriteRoots,
               envVars: resolvedEnvironment.envVars,

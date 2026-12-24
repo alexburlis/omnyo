@@ -583,4 +583,26 @@ describe("injected skill source discovery", () => {
       "User review.",
     ]);
   });
+
+  it("assigns generated provenance to skills under generatedSkillsRootPaths", async () => {
+    const root = await makeTempDir();
+    const dataDir = path.join(root, "data");
+    const generatedRoot = path.join(root, "skills-generated");
+    await writeSkill({
+      rootPath: generatedRoot,
+      name: "plugin-commands",
+      description: "Generated CLI index.",
+    });
+    const { logger } = createCapturingLogger();
+
+    const entries = resolveSkillCatalogEntries(logger, {
+      dataDir,
+      generatedSkillsRootPaths: [generatedRoot],
+      skillTreeRegistry: new SkillTreeRegistry(),
+    });
+
+    expect(entries).toHaveLength(1);
+    expect(entries[0]?.provenance).toEqual({ kind: "generated" });
+    expect(entries[0]?.runtimeSource.name).toBe("plugin-commands");
+  });
 });

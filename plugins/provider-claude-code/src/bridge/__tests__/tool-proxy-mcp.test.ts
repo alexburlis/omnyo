@@ -1,7 +1,10 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { describe, expect, it } from "vitest";
-import { buildBridgeMcpServer } from "../tool-proxy-mcp.js";
+import {
+  buildBridgeMcpServer,
+  isClaudeToolSearchDisabled,
+} from "../tool-proxy-mcp.js";
 
 const RESULT_SCHEMA = {
   $schema: "https://json-schema.org/draft/2020-12/schema",
@@ -176,5 +179,67 @@ describe("buildBridgeMcpServer", () => {
       { type: "image", data: "iVBORw0KGgo=", mimeType: "image/png" },
     ]);
     await client.close();
+  });
+
+  it("defers AskUserQuestion schema with searchHint in compact mode and honors disabled tool search", async () => {
+    expect(isClaudeToolSearchDisabled({})).toBe(false);
+    expect(isClaudeToolSearchDisabled({ ENABLE_TOOL_SEARCH: "true" })).toBe(
+      false,
+    );
+    expect(isClaudeToolSearchDisabled({ ENABLE_TOOL_SEARCH: "false" })).toBe(
+      true,
+    );
+    expect(isClaudeToolSearchDisabled({ ENABLE_TOOL_SEARCH: "0" })).toBe(true);
+    expect(isClaudeToolSearchDisabled({ ENABLE_TOOL_SEARCH: "OFF" })).toBe(
+      true,
+    );
+
+    const compactTools = [
+      {
+        name: "omnyo_lookup",
+        description: "Lookup procedures.",
+        inputSchema: { type: "object", properties: {} },
+        exposure: "eager" as const,
+      },
+      {
+        name: "AskUserQuestion",
+        description: "Ask the user.",
+        inputSchema: { type: "object", properties: {} },
+        exposure: "deferred-native" as const,
+        searchHint: "ask user decision question",
+      },
+    ];
+
+    const compactServer = buildBridgeMcpServer(
+      compactTools,
+      async () => ({ content: "unused" }),
+      { toolSearchEnabled: true },
+    );
+
+    const compactClient = await connect(compactServer);
+    const compactListed = await compactClient.listTools();
+
+    expect(compactListed.tools[0]?._meta).toEqual({
+      "anthropic/alwaysLoad": true,
+    });
+    expect(compactListed.tools[1]?._meta).toEqual({
+      "anthropic/searchHint": "ask user decision question",
+    });
+    await compactClient.close();
+
+    const fallbackServer = buildBridgeMcpServer(
+      compactTools,
+      async () => ({ content: "unused" }),
+      { toolSearchEnabled: false },
+    );
+
+    const fallbackClient = await connect(fallbackServer);
+    const fallbackListed = await fallbackClient.listTools();
+
+    expect(fallbackListed.tools[0]?._meta).toBeUndefined();
+    expect(fallbackListed.tools[1]?._meta).toEqual({
+      "anthropic/alwaysLoad": true,
+    });
+    await fallbackClient.close();
   });
 });

@@ -146,6 +146,7 @@ export const hostDaemonSessionOpenRequestSchema = z
     protocolVersion: z.number().int().positive(),
     activeThreads: z.array(hostDaemonActiveThreadSchema),
     contentSearchVersion: z.literal(1).optional(),
+    supportsCatalogRevision: z.boolean().optional(),
     openThreadWork: z.array(hostDaemonOpenThreadWorkSchema).optional(),
     undeliveredEventThreadIds: z.array(z.string().min(1)).default([]),
     loadedEnvironments: z.array(hostDaemonLoadedEnvironmentSchema).default([]),
@@ -916,6 +917,7 @@ export const hostDaemonToolCallRequestSchema = toolCallRequestSchema
     tool: true,
     arguments: true,
     yieldOrigin: true,
+    catalogRevision: true,
   })
   .extend({
     sessionId: z.string().min(1),

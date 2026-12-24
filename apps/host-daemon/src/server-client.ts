@@ -200,6 +200,7 @@ interface CreateServerClientOptions {
 export interface CallToolOptions {
   eventsThrough: number;
   daemonInstanceId?: string;
+  catalogRevision?: string;
   signal?: AbortSignal;
 }
 
@@ -455,6 +456,7 @@ export async function readHostArtifactBytes(
 const OPTIONAL_SESSION_OPEN_FIELDS = [
   "openThreadWork",
   "contentSearchVersion",
+  "supportsCatalogRevision",
 ] as const;
 
 type OptionalSessionOpenField = (typeof OPTIONAL_SESSION_OPEN_FIELDS)[number];
@@ -565,6 +567,7 @@ export function createServerClient(
         protocolVersion: HOST_DAEMON_PROTOCOL_VERSION,
         activeThreads: await args.activeThreads,
         contentSearchVersion: 1,
+        supportsCatalogRevision: true,
         openThreadWork: args.openThreadWork,
         undeliveredEventThreadIds: args.undeliveredEventThreadIds,
         loadedEnvironments: await args.loadedEnvironments,
@@ -746,12 +749,16 @@ export function createServerClient(
       request: ToolCallRequest,
       callOptions: CallToolOptions,
     ): Promise<HostDaemonToolCallResponse> {
+      const catalogRevision =
+        request.catalogRevision ?? callOptions.catalogRevision;
+
       const payload: HostDaemonToolCallRequest = {
         threadId: request.threadId,
         providerThreadId: request.providerThreadId,
         turnId: request.turnId,
         callId: request.callId,
         tool: request.tool,
+        ...(catalogRevision !== undefined ? { catalogRevision } : {}),
         ...(request.tool === YIELD_UNTIL_TOOL_NAME
           ? {
               yieldOrigin: request.yieldOrigin,

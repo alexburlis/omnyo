@@ -33,6 +33,8 @@ export interface DynamicToolDefinition {
   name: string;
   description: string;
   inputSchema: unknown;
+  exposure?: "eager" | "deferred-native" | "deferred-lookup";
+  searchHint?: string;
 }
 
 export type ToolCallForwarder = (
@@ -1236,6 +1238,7 @@ export class PiRpcSession {
           child.sendChannel({
             kind: "tool-result",
             id,
+            toolName,
             content: buildBridgeToolCallContent(result),
             isError: result.isError === true,
           });
@@ -1244,6 +1247,7 @@ export class PiRpcSession {
           child.sendChannel({
             kind: "tool-result",
             id,
+            toolName,
             content: [
               {
                 type: "text",

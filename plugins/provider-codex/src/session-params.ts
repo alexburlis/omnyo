@@ -100,6 +100,10 @@ export const codexSandboxConfigSchema = z.object({
     sandbox_workspace_write: z
       .object({ network_access: z.boolean().nullish() })
       .nullish(),
+    features: z
+      .object({ tool_search: z.boolean().nullish() })
+      .passthrough()
+      .nullish(),
   }),
   origins: z.record(z.string(), z.unknown()),
 });
@@ -1001,19 +1005,94 @@ export function buildCodexConfig(
   return Object.keys(config).length > 0 ? config : undefined;
 }
 
+export const OMNYO_CODEX_TOOL_NAMESPACE = "omnyo";
+
+const CODEX_DEFERRED_NAMESPACE_MINIMUM_VERSION = "0.179.0";
+
+export function codexSupportsDeferredNamespace(
+  userAgent: string | undefined,
+): boolean {
+  const version = versionFrom(
+    userAgent?.match(/^[^/\s]+\/(\S+)/u)?.[1] ?? null,
+  );
+
+  return (
+    version !== null &&
+    compareVersions(version, CODEX_DEFERRED_NAMESPACE_MINIMUM_VERSION) >= 0
+  );
+}
+
 interface CodexDynamicToolInput {
   name: string;
   description: string;
   inputSchema: unknown;
+  exposure?: "eager" | "deferred-native" | "deferred-lookup";
+  searchHint?: string;
+}
+
+export interface ToCodexDynamicToolsOptions {
+  supportsDeferredNamespace?: boolean;
 }
 
 export function toCodexDynamicTools(
   dynamicTools: readonly CodexDynamicToolInput[] | undefined,
+  options?: ToCodexDynamicToolsOptions,
 ): DynamicToolSpec[] | undefined {
-  return dynamicTools?.map((tool) => ({
-    type: "function",
-    name: tool.name,
-    description: tool.description,
-    inputSchema: jsonValueSchema.parse(tool.inputSchema),
-  }));
+  if (dynamicTools === undefined) {
+    return undefined;
+  }
+
+  if (options?.supportsDeferredNamespace !== true) {
+    return dynamicTools.map((tool) => ({
+      type: "function",
+      name: tool.name,
+      description: tool.description,
+      inputSchema: jsonValueSchema.parse(tool.inputSchema),
+    }));
+  }
+
+  const eagerTools: DynamicToolSpec[] = [];
+
+  const deferredTools: Array<{
+    type: "function";
+    name: string;
+    description: string;
+    inputSchema: JsonValue;
+    deferLoading: true;
+  }> = [];
+
+  for (const tool of dynamicTools) {
+    const parsedSchema = jsonValueSchema.parse(tool.inputSchema);
+
+    if (tool.exposure === "deferred-native") {
+      deferredTools.push({
+        type: "function",
+        name: tool.name,
+        description: tool.description,
+        inputSchema: parsedSchema,
+        deferLoading: true,
+      });
+    } else {
+      eagerTools.push({
+        type: "function",
+        name: tool.name,
+        description: tool.description,
+        inputSchema: parsedSchema,
+      });
+    }
+  }
+
+  if (deferredTools.length === 0) {
+    return eagerTools;
+  }
+
+  return [
+    ...eagerTools,
+    {
+      type: "namespace",
+      name: OMNYO_CODEX_TOOL_NAMESPACE,
+      description: "Omnyo tools. Search to load full schemas and instructions.",
+      tools: deferredTools,
+    },
+  ];
 }
