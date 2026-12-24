@@ -1166,40 +1166,28 @@
 }
 
 @media (forced-colors: none) and (prefers-contrast: no-preference) and (not (prefers-reduced-transparency: reduce)) {
-  @layer components {
-    [data-promptbox].omnyo-glass-panel {
+  @supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
+    @layer components {
+      [data-promptbox].omnyo-glass-panel {
+        --muted-foreground: var(--muted-foreground-on-fill);
+        --subtle-foreground: var(--subtle-foreground-on-fill);
+        background-color: var(--material-composer-glass);
+        background-image: var(--material-composer-face);
+        box-shadow: var(--material-composer-shadow);
+        -webkit-backdrop-filter: var(--material-composer-filter);
+        backdrop-filter: var(--material-composer-filter);
+      }
+    }
+
+    :is(
+      [data-follow-up-composer-anchor][data-composer-prompt-visible],
+      [data-follow-up-composer-anchor][data-composer-mobile-action]
+    ) {
       --muted-foreground: var(--muted-foreground-on-fill);
       --subtle-foreground: var(--subtle-foreground-on-fill);
       background-color: var(--material-composer-glass);
       background-image: var(--material-composer-face);
       box-shadow: var(--material-composer-shadow);
-    }
-
-    @supports (backdrop-filter: blur(1px)) or
-      (-webkit-backdrop-filter: blur(1px)) {
-      [data-promptbox].omnyo-glass-panel {
-        -webkit-backdrop-filter: var(--material-composer-filter);
-        backdrop-filter: var(--material-composer-filter);
-      }
-    }
-  }
-
-  :is(
-    [data-follow-up-composer-anchor][data-composer-prompt-visible],
-    [data-follow-up-composer-anchor][data-composer-mobile-action]
-  ) {
-    --muted-foreground: var(--muted-foreground-on-fill);
-    --subtle-foreground: var(--subtle-foreground-on-fill);
-    background-color: var(--material-composer-glass);
-    background-image: var(--material-composer-face);
-    box-shadow: var(--material-composer-shadow);
-  }
-
-  @supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
-    :is(
-      [data-follow-up-composer-anchor][data-composer-prompt-visible],
-      [data-follow-up-composer-anchor][data-composer-mobile-action]
-    ) {
       -webkit-backdrop-filter: var(--material-composer-filter);
       backdrop-filter: var(--material-composer-filter);
     }

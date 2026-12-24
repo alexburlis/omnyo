@@ -3,3 +3,8 @@
   background: var(--sidebar-search-match);
   color: inherit;
 }
+
+/* Let the map fill a tall preview so the sample still scrolls under the dock. */
+.op-transcript [data-page-content-column] > :has(> [data-atlas-map]) {
+  min-height: 100dvh;
+}

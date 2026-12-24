@@ -117,9 +117,7 @@ type CopyStatus =
 
 export function Playground({ standalone = false }: { standalone?: boolean }) {
   const [settings, setSettings] = useState(() =>
-    decodeSettings(
-      new URLSearchParams(location.search).get("design") ?? "v1_glass-1",
-    ),
+    decodeSettings(new URLSearchParams(location.search).get("design")),
   );
 
   const [toast, showToast] = useState<ToastPreview>(() => ({

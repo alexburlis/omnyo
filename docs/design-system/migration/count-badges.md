@@ -387,7 +387,7 @@ A 6 to 8 px dot pinned to the corner of a glyph, button or avatar. `NavBadgeMark
 | [apps/app/src/components/settings/UpdatesSettingsSection.tsx](../../../apps/app/src/components/settings/UpdatesSettingsSection.tsx) | 1249 |
 | [apps/app/src/components/sidebar/RailAccountButton.tsx](../../../apps/app/src/components/sidebar/RailAccountButton.tsx) | 118 |
 | [apps/app/src/components/sidebar/SidebarUpdatesBadge.tsx](../../../apps/app/src/components/sidebar/SidebarUpdatesBadge.tsx) | 66, 218 |
-| [apps/app/src/views/thread-detail/ThreadDetailView.tsx](../../../apps/app/src/views/thread-detail/ThreadDetailView.tsx) | 3316 |
+| [apps/app/src/views/thread-detail/ThreadDetailView.tsx](../../../apps/app/src/views/thread-detail/ThreadDetailView.tsx) | 3326 |
 | [plugins/account-usage/components/usage-footer.tsx](../../../plugins/account-usage/components/usage-footer.tsx) | 513 |
 | [plugins/account-usage/components/usage-rail.tsx](../../../plugins/account-usage/components/usage-rail.tsx) | 299, 305 |
 | [plugins/provider-usage/app.tsx](../../../plugins/provider-usage/app.tsx) | 911 |

@@ -28,6 +28,8 @@ function subscribe(update: () => void) {
 }
 
 const bindings: Partial<Record<SettingKey, string>> = {
+  composerBlur: "--glass-composer-blur",
+  composerOpacity: "--glass-composer-opacity",
   reflection: "--composer-reflection-strength",
   headerBlur: "--material-header-filter",
   menuBlur: "--glass-popover-blur",
@@ -64,8 +66,7 @@ export function Preview({ standalone = false }: { standalone?: boolean }) {
     root.classList.add("op-scene");
     const previousFinish = root.getAttribute("data-material-finish");
 
-    if (overrides.glass) root.dataset.materialFinish = "glass";
-    else root.removeAttribute("data-material-finish");
+    root.dataset.materialFinish = overrides.glass ? "glass" : "matte";
 
     for (const key of changedKeys(overrides)) {
       const property = bindings[key];
@@ -76,6 +77,7 @@ export function Preview({ standalone = false }: { standalone?: boolean }) {
       const unit = property.startsWith("--motion-")
         ? "ms"
         : key === "reflection" ||
+            key === "composerOpacity" ||
             key === "toastOpacity" ||
             key === "menuOpacity"
           ? "%"

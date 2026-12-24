@@ -219,7 +219,7 @@ Keep the labelled group and its keyboard scope. Migrate each child independently
 | File | Lines |
 | --- | --- |
 | [apps/app/src/components/layout/DesktopZoomIndicator.tsx](../../../apps/app/src/components/layout/DesktopZoomIndicator.tsx) | 65 |
-| [apps/app/src/components/secondary-panel/ThreadSecondaryPanel.tsx](../../../apps/app/src/components/secondary-panel/ThreadSecondaryPanel.tsx) | 1308 |
+| [apps/app/src/components/secondary-panel/ThreadSecondaryPanel.tsx](../../../apps/app/src/components/secondary-panel/ThreadSecondaryPanel.tsx) | 1310 |
 | [apps/app/src/components/settings/UpdatesSettingsSection.tsx](../../../apps/app/src/components/settings/UpdatesSettingsSection.tsx) | 1881 |
 | [plugins/docs/app.tsx](../../../plugins/docs/app.tsx) | 1875 |
 | [plugins/tasks/editor/tasks-editor.tsx](../../../plugins/tasks/editor/tasks-editor.tsx) | 706 |
@@ -318,7 +318,7 @@ The wrapper prevents a parent click or drag when an inner control is used.
 | File | Lines |
 | --- | --- |
 | [apps/app/src/components/promptbox/banner/QueuedMessagesList.tsx](../../../apps/app/src/components/promptbox/banner/QueuedMessagesList.tsx) | 1125 |
-| [apps/app/src/components/secondary-panel/ThreadSecondaryPanel.tsx](../../../apps/app/src/components/secondary-panel/ThreadSecondaryPanel.tsx) | 1337 |
+| [apps/app/src/components/secondary-panel/ThreadSecondaryPanel.tsx](../../../apps/app/src/components/secondary-panel/ThreadSecondaryPanel.tsx) | 1339 |
 | [standalone-plugins/workspace-github/components/workbench.tsx](../../../standalone-plugins/workspace-github/components/workbench.tsx) | 1100 |
 
 ### `source-selection` — 2 elements in 2 files
@@ -357,7 +357,7 @@ Preserve pane focus, split gestures and tab movement without adding another butt
 | --- | --- |
 | [apps/app/src/components/secondary-panel/SecondaryPanelTabStrip.tsx](../../../apps/app/src/components/secondary-panel/SecondaryPanelTabStrip.tsx) | 960 |
 | [apps/app/src/components/secondary-panel/SidebarSplitContainer.tsx](../../../apps/app/src/components/secondary-panel/SidebarSplitContainer.tsx) | 875 |
-| [apps/app/src/components/secondary-panel/ThreadSecondaryPanel.tsx](../../../apps/app/src/components/secondary-panel/ThreadSecondaryPanel.tsx) | 1718 |
+| [apps/app/src/components/secondary-panel/ThreadSecondaryPanel.tsx](../../../apps/app/src/components/secondary-panel/ThreadSecondaryPanel.tsx) | 1721 |
 | [apps/app/src/views/thread-detail/SplitThreadArea.tsx](../../../apps/app/src/views/thread-detail/SplitThreadArea.tsx) | 1390, 1942 |
 | [plugins/tasks/views/board/index.tsx](../../../plugins/tasks/views/board/index.tsx) | 421 |
 
@@ -376,7 +376,7 @@ Keep click-away and drawer swipe handling separate from the child dialog and its
 
 | File | Lines |
 | --- | --- |
-| [apps/app/src/components/ui/sidebar.tsx](../../../apps/app/src/components/ui/sidebar.tsx) | 2516 |
+| [apps/app/src/components/ui/sidebar.tsx](../../../apps/app/src/components/ui/sidebar.tsx) | 2522 |
 | [packages/shared-ui/src/components/ui/image-lightbox.tsx](../../../packages/shared-ui/src/components/ui/image-lightbox.tsx) | 219 |
 
 ### `scene-skip` — 2 elements in 2 files

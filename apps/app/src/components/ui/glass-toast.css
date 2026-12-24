@@ -7,8 +7,25 @@
   overflow: hidden;
 }
 
-.lg-toast-root,
-[data-sonner-toaster] [data-sonner-toast][data-styled="true"] {
+/* Sonner's filter: blur(0) and opacity transitions isolate descendants
+   from the page. Put the glass on the moving list item itself and size
+   it to the panel, including its compact safe-area insets. */
+[data-sonner-toaster] [data-sonner-toast].omnyo-app-toast {
+  filter: none;
+  width: max-content;
+}
+
+.omnyo-app-toast > .lg-toast-root {
+  border-radius: inherit;
+}
+
+[data-sonner-toast].omnyo-app-toast:focus-visible {
+  outline: 2px solid var(--ring);
+}
+
+.lg-toast-root:not(.omnyo-app-toast > *),
+[data-sonner-toaster]
+  [data-sonner-toast]:is(.omnyo-app-toast, [data-styled="true"]) {
   border-radius: 16px;
   color: var(--popover-foreground);
   background: var(--popover);
@@ -16,9 +33,10 @@
 }
 
 @media (not (prefers-reduced-transparency: reduce)) and (prefers-contrast: no-preference) and (forced-colors: none) {
-  @supports (backdrop-filter: blur(1px)) and (mask-composite: exclude) {
-    .lg-toast-root,
-    [data-sonner-toaster] [data-sonner-toast][data-styled="true"] {
+  @supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
+    .lg-toast-root:not(.omnyo-app-toast > *),
+    [data-sonner-toaster]
+      [data-sonner-toast]:is(.omnyo-app-toast, [data-styled="true"]) {
       --lg-overlay-surface: color-mix(
         in oklab,
         var(--popover) 82%,
@@ -42,6 +60,8 @@
           transparent 45%
         ),
         var(--lg-overlay-surface);
+      -webkit-backdrop-filter: blur(var(--lg-surface-blur))
+        saturate(var(--lg-glass-sat));
       backdrop-filter: blur(var(--lg-surface-blur))
         saturate(var(--lg-glass-sat));
       box-shadow:
@@ -51,8 +71,10 @@
         var(--material-shadow-float);
     }
 
-    .dark .lg-toast-root,
-    .dark [data-sonner-toaster] [data-sonner-toast][data-styled="true"] {
+    .dark .lg-toast-root:not(.omnyo-app-toast > *),
+    .dark
+      [data-sonner-toaster]
+      [data-sonner-toast]:is(.omnyo-app-toast, [data-styled="true"]) {
       --lg-overlay-surface: color-mix(
         in oklab,
         var(--popover) var(--glass-toast-opacity, 78%),
@@ -65,40 +87,42 @@
       --lg-specular-counter: 0.22;
     }
 
-    .lg-toast-root::after,
-    [data-sonner-toaster]
-      [data-sonner-toast][data-styled="true"]
-      > [data-content]::after {
-      content: "";
-      position: absolute;
-      inset: 0;
-      z-index: 1;
-      padding: var(--hairline, 1px);
-      border-radius: 16px;
-      pointer-events: none;
-      background: linear-gradient(
-        to bottom right,
-        color-mix(
-          in oklab,
-          var(--material-glint) calc(100% * var(--lg-specular-peak)),
-          transparent
-        ),
-        color-mix(
+    @supports (mask-composite: exclude) {
+      .lg-toast-root::after,
+      [data-sonner-toaster]
+        [data-sonner-toast][data-styled="true"]
+        > [data-content]::after {
+        content: "";
+        position: absolute;
+        inset: 0;
+        z-index: 1;
+        padding: var(--hairline, 1px);
+        border-radius: 16px;
+        pointer-events: none;
+        background: linear-gradient(
+          to bottom right,
+          color-mix(
             in oklab,
-            var(--material-glint) calc(100% * var(--lg-specular-floor)),
+            var(--material-glint) calc(100% * var(--lg-specular-peak)),
+            transparent
+          ),
+          color-mix(
+              in oklab,
+              var(--material-glint) calc(100% * var(--lg-specular-floor)),
+              transparent
+            )
+            32% 68%,
+          color-mix(
+            in oklab,
+            var(--material-glint) calc(100% * var(--lg-specular-counter)),
             transparent
           )
-          32% 68%,
-        color-mix(
-          in oklab,
-          var(--material-glint) calc(100% * var(--lg-specular-counter)),
-          transparent
-        )
-      );
-      mask:
-        linear-gradient(#000 0 0) content-box,
-        linear-gradient(#000 0 0);
-      mask-composite: exclude;
+        );
+        mask:
+          linear-gradient(#000 0 0) content-box,
+          linear-gradient(#000 0 0);
+        mask-composite: exclude;
+      }
     }
   }
 }

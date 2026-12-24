@@ -428,10 +428,10 @@ The exact moment of a relative time (or of a scan or a measurement) kept only in
 | File | Lines |
 | --- | --- |
 | [apps/app/src/components/thread/decision-view/ThreadWaitingStatus.tsx](../../../apps/app/src/components/thread/decision-view/ThreadWaitingStatus.tsx) | 80 |
-| [apps/app/src/components/thread/ThreadInboxReason.tsx](../../../apps/app/src/components/thread/ThreadInboxReason.tsx) | 129 |
+| [apps/app/src/components/thread/ThreadInboxReason.tsx](../../../apps/app/src/components/thread/ThreadInboxReason.tsx) | 130 |
 | [apps/app/src/components/thread/timeline/GeneratedConversationMessage.tsx](../../../apps/app/src/components/thread/timeline/GeneratedConversationMessage.tsx) | 474, 833 |
 | [apps/app/src/components/thread/timeline/TimelineTurnActivityLine.tsx](../../../apps/app/src/components/thread/timeline/TimelineTurnActivityLine.tsx) | 31 |
-| [apps/app/src/components/thread/user-questions/NativeThreadAttention.tsx](../../../apps/app/src/components/thread/user-questions/NativeThreadAttention.tsx) | 236 |
+| [apps/app/src/components/thread/user-questions/NativeThreadAttention.tsx](../../../apps/app/src/components/thread/user-questions/NativeThreadAttention.tsx) | 246 |
 | [plugins/storage-retention/app.tsx](../../../plugins/storage-retention/app.tsx) | 1150 |
 | [plugins/storage-retention/src/worktrees/app.tsx](../../../plugins/storage-retention/src/worktrees/app.tsx) | 910, 1704 |
 | [plugins/tasks/views/work/detail.tsx](../../../plugins/tasks/views/work/detail.tsx) | 70 |

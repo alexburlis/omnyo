@@ -469,7 +469,7 @@ A small rounded pill drawn by a border or an inset ring, with no fill, holding a
 | File | Lines |
 | --- | --- |
 | [apps/app/src/components/onboarding/OnboardingViews.tsx](../../../apps/app/src/components/onboarding/OnboardingViews.tsx) | 1362 |
-| [apps/app/src/components/thread/ThreadContinueControl.tsx](../../../apps/app/src/components/thread/ThreadContinueControl.tsx) | 638 |
+| [apps/app/src/components/thread/ThreadContinueControl.tsx](../../../apps/app/src/components/thread/ThreadContinueControl.tsx) | 633 |
 | [plugins/tasks/views/board/index.tsx](../../../plugins/tasks/views/board/index.tsx) | 457 |
 | [plugins/tasks/views/list/row.tsx](../../../plugins/tasks/views/list/row.tsx) | 34 |
 | [plugins/team-chat/app/SlackImportView.tsx](../../../plugins/team-chat/app/SlackImportView.tsx) | 1516, 1738 |

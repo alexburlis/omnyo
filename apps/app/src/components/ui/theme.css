@@ -908,7 +908,8 @@ html[data-native-platform="ios"]
     var(--popover) 60%,
     transparent
   );
-  --material-composer-filter: blur(24px) saturate(180%);
+  --material-composer-filter: blur(var(--glass-composer-blur, 24px))
+    saturate(180%);
   --material-composer-face:
     radial-gradient(
       ellipse 66% 6rem at 0% 0%,
@@ -932,7 +933,7 @@ html[data-native-platform="ios"]
     transparent 62%
   );
   --material-header-filter: blur(16px);
-  --material-header-mask: linear-gradient(to bottom, black 50%, transparent);
+  --material-header-mask: linear-gradient(to bottom, black 75%, transparent);
   --material-header-tint: color-mix(
     in srgb,
     var(--background) 65%,
@@ -1662,18 +1663,18 @@ html[data-native-platform="ios"]
   --material-composer: var(--material-panel);
   --material-composer-glass: color-mix(
     in oklab,
-    var(--popover) 56%,
+    var(--popover) var(--glass-composer-opacity, 56%),
     transparent
   );
   --material-composer-face:
     radial-gradient(
       ellipse 70% 5.5rem at 8% 0%,
-      color-mix(in oklab, white 9%, transparent),
+      var(--material-composer-reflection),
       transparent
     ),
     radial-gradient(
       ellipse 48% 4.5rem at 96% 100%,
-      color-mix(in oklab, white 5%, transparent),
+      color-mix(in oklab, var(--material-composer-reflection) 50%, transparent),
       transparent
     ),
     linear-gradient(
@@ -1697,11 +1698,14 @@ html[data-native-platform="ios"]
   --material-chrome: var(--sidebar);
   --material-chrome-solid: var(--sidebar);
   --material-chrome-edge: var(--sidebar);
-  --material-reflection: none;
   --material-bar-shadow: inset 0 0 0 1px var(--material-line);
   --ambient-1: transparent;
   --ambient-2: transparent;
   --ambient-3: transparent;
+}
+
+:root:where(.dark:not([data-app-palette], [data-material-finish="glass"])) {
+  --material-reflection: none;
 }
 
 /* The live Onyx composer is glass. Only an explicit comparison disables it. */

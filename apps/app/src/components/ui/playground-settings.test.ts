@@ -82,19 +82,23 @@ describe("Onyx playground", () => {
     expect(keys.sort()).toEqual(Object.keys(DEFAULTS).sort());
   });
 
-  it("retains the matte Onyx baseline and shares the glass and notification controls", () => {
+  it("tracks the Onyx glass defaults and shares matte and notification settings", () => {
     const sample = decodeSettings(
-      "v1_glass-1_toastDuration-0_menuOpacity-70_toastBlur-12",
+      "v1_glass-0_toastDuration-0_menuOpacity-70_toastBlur-12",
     );
 
-    expect(DEFAULTS.glass).toBe(0);
+    expect(DEFAULTS.glass).toBe(1);
+    expect(css).toContain(`--glass-composer-blur, ${DEFAULTS.composerBlur}px`);
+    expect(css).toContain(
+      `--glass-composer-opacity, ${DEFAULTS.composerOpacity}%`,
+    );
     expect(changedKeys(sample)).toEqual([
       "glass",
       "toastDuration",
       "toastBlur",
       "menuOpacity",
     ]);
-    expect(handoff(sample)).toContain("matte → glass");
+    expect(handoff(sample)).toContain("glass → matte");
     expect(handoff(sample)).toContain("4000ms → 0ms (hold until dismissed)");
     expect(css).toContain('[data-material-finish="glass"]');
     expect(css).toContain(

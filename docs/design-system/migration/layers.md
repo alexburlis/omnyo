@@ -346,7 +346,7 @@ A z-index class of 40 or more outside the shared overlays. Variants A to D. Skip
 | [apps/app/src/components/ui/route-navigation-indicator.tsx](../../../apps/app/src/components/ui/route-navigation-indicator.tsx) | 84 |
 | [apps/app/src/lib/iframe-drag-guard.tsx](../../../apps/app/src/lib/iframe-drag-guard.tsx) | 21 |
 | [apps/app/src/lib/split-resize-snap.ts](../../../apps/app/src/lib/split-resize-snap.ts) | 86, 87 |
-| [apps/app/src/views/RootComposeView.tsx](../../../apps/app/src/views/RootComposeView.tsx) | 1170 |
+| [apps/app/src/views/RootComposeView.tsx](../../../apps/app/src/views/RootComposeView.tsx) | 1182 |
 | [plugins/tasks/editor/tasks-editor.tsx](../../../plugins/tasks/editor/tasks-editor.tsx) | 712 |
 | [plugins/tasks/views/board/index.tsx](../../../plugins/tasks/views/board/index.tsx) | 1071 |
 | [plugins/voice-mode/app.tsx](../../../plugins/voice-mode/app.tsx) | 307 |

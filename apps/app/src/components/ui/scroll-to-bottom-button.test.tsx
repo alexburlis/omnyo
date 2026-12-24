@@ -92,6 +92,7 @@ describe("timeline and overlay materials", () => {
   it.each([
     ["glass.css", ".omnyo-glass-popover"],
     ["glass-toast.css", ".lg-toast-root"],
+    ["glass-toast.css", "[data-sonner-toast]:is(.omnyo-app-toast"],
   ])(
     "keeps %s solid unless accessible backdrop blur is available",
     (file, selector) => {
@@ -159,7 +160,7 @@ describe("timeline and overlay materials", () => {
     }
   });
 
-  it("limits shell CSS filters to the attached composer banner and active mobile backdrop", () => {
+  it("limits shell filters to the composer, edge fades and active mobile backdrop", () => {
     const css = readFileSync(join(appSourceRoot, "app.css"), "utf8").replace(
       /\/\*[\s\S]*?\*\//gu,
       "",
@@ -183,8 +184,8 @@ describe("timeline and overlay materials", () => {
         filters.push([selector.replace(/\s+/gu, ""), declarations]);
     }
 
-    const mobile = (value: string) => [
-      backdrop,
+    const filter = (selector: string, value: string) => [
+      selector,
       [
         ["-webkit-backdrop-filter", value],
         ["backdrop-filter", value],
@@ -192,10 +193,23 @@ describe("timeline and overlay materials", () => {
     ];
 
     expect(filters).toEqual([
+      filter(
+        "[data-promptbox].omnyo-glass-panel",
+        "var(--material-composer-filter)",
+      ),
+      filter(
+        ":is([data-follow-up-composer-anchor][data-composer-prompt-visible],[data-follow-up-composer-anchor][data-composer-mobile-action])",
+        "var(--material-composer-filter)",
+      ),
+      filter(
+        "[data-scroll-footer]>[data-page-shell-footer]::before,.omnyo-compact-composer-dock::before",
+        "blur(18px) saturate(160%)",
+      ),
+      filter(".omnyo-compact-home-top-fade", "var(--material-header-filter)"),
       [banner, [["backdrop-filter", "var(--material-raised-filter)"]]],
       ["html[data-window-vibrancy]" + banner, [["backdrop-filter", "none"]]],
-      mobile("blur(10px)"),
-      mobile("none"),
+      filter(backdrop, "blur(10px)"),
+      filter(backdrop, "none"),
     ]);
 
     const reduced = css.match(

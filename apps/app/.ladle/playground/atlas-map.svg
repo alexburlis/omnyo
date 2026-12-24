@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 400" fill="none">
+  <pattern id="streets" width="94" height="66" patternUnits="userSpaceOnUse" patternTransform="rotate(-18)">
+    <rect width="94" height="66" fill="#192337"/>
+    <path d="M47 0V66M0 33H94" stroke="#28354b" stroke-width="2"/>
+    <path d="M0 66V0H94" stroke="#334058" stroke-width="7"/>
+  </pattern>
+  <rect width="800" height="400" fill="url(#streets)"/>
+  <path d="M105 0H304L280 69L141 114Z M582 311L800 240V400H611Z" fill="#205348"/>
+  <path d="M-20 174C170 132 259 442 464 300S655 43 840 97" stroke="#245f91" stroke-width="52"/>
+  <g stroke-width="13" stroke-linejoin="round">
+    <path stroke="#ffa843" d="M10 -10L158 138V212L282 336H566L736 166H810"/>
+    <path stroke="#ff527f" d="M-10 138H400L552 290H810"/>
+    <path stroke="#27e2ad" d="M548 -10L240 298H-10"/>
+    <path stroke="#51adff" d="M400 -10V210L508 318V410"/>
+  </g>
+  <g fill="white" stroke="#121b2c" stroke-width="4">
+    <circle cx="158" cy="138" r="8"/>
+    <circle cx="282" cy="138" r="8"/>
+    <circle cx="472" cy="66" r="8"/>
+    <circle cx="320" cy="218" r="8"/>
+    <circle cx="478" cy="216" r="8"/>
+    <circle cx="282" cy="336" r="8"/>
+    <circle cx="508" cy="336" r="8"/>
+    <circle cx="612" cy="290" r="8"/>
+    <circle cx="736" cy="166" r="8"/>
+    <circle cx="105" cy="298" r="8"/>
+    <circle cx="710" cy="290" r="8"/>
+    <circle cx="400" cy="138" r="15"/>
+    <circle cx="400" cy="138" r="4" fill="#121b2c"/>
+  </g>
+  <g fill="white" font-family="system-ui, sans-serif" font-size="17" font-weight="600" stroke="#121b2c" stroke-width="5" paint-order="stroke">
+    <text x="178" y="117">Gardens</text>
+    <text x="424" y="144" font-size="22">Central</text>
+    <text x="621" y="142">Harbor</text>
+    <text x="268" y="375">West End</text>
+  </g>
+</svg>

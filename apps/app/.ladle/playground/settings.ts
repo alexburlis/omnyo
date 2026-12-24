@@ -35,7 +35,9 @@ const colors = {
 };
 
 const numbers = {
-  glass: 0,
+  glass: 1,
+  composerBlur: 24,
+  composerOpacity: 56,
   reflection: 10,
   headerBlur: 16,
   menuBlur: 20,
@@ -100,7 +102,7 @@ function pixels(
 }
 
 function percent(
-  key: "reflection" | "menuOpacity" | "toastOpacity",
+  key: "reflection" | "composerOpacity" | "menuOpacity" | "toastOpacity",
   label: string,
   source: string,
 ): Control {
@@ -163,6 +165,12 @@ export const GROUPS: readonly {
       },
       pixels("toastBlur", "Toast blur", "--glass-toast-blur", 0, 48),
       percent("toastOpacity", "Toast opacity", "--glass-toast-opacity"),
+      pixels("composerBlur", "Composer blur", "--glass-composer-blur", 0, 48),
+      percent(
+        "composerOpacity",
+        "Composer opacity",
+        "--glass-composer-opacity",
+      ),
       percent(
         "reflection",
         "Composer reflection",
@@ -289,7 +297,7 @@ export function handoff(settings: Settings): string {
   const lines = changes(settings).map(({ label, source, key, unit }) => {
     const delta =
       key === "glass"
-        ? "matte → glass"
+        ? "glass → matte"
         : `${DEFAULTS[key]}${unit} → ${settings[key]}${unit}`;
 
     return `- ${label} (${source}) ${delta}${key === "toastDuration" && !settings[key] ? " (hold until dismissed)" : ""}`;

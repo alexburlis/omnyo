@@ -22,10 +22,12 @@ Run `pnpm design:play` from the repository root and open
 server with hot reload. The same editor is in **Start here → Playground**
 in the [component catalog](../../apps/app/.ladle/catalog/README.md).
 
-1. A fresh preview opens with **Glass finish** enabled over Onyx. Select
-   **Original** to compare with the app’s matte Onyx default or **Reset all**
-   to clear the edits. Adjust the reflection on the composer, the header
-   blur, and the opacity and blur of menus and toasts.
+1. A fresh preview opens with the Onyx glass composer over a transit map.
+   Scroll the chat to see the colours change beneath the composer or select
+   **Latest** to reach the last message. Adjust composer blur, opacity and
+   reflection, header blur, and the opacity and blur of menus and toasts.
+   Switch off **Glass finish** to try matte. **Original** shows the defaults
+   while keeping edits. **Reset all** clears them.
 2. In **Glass**, try **Stack** for three sample notifications. Select
    **Error** to retry or **Success** to undo a sample action. Set the preview
    duration to 0 to keep a toast open. **Clear** dismisses the samples.

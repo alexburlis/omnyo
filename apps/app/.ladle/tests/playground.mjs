@@ -1,6 +1,99 @@
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 
+/**
+ * A computed blur can still sample an empty backdrop. Solid fields should
+ * change the panel's tint, while fine lines should lose their sharp edges.
+ */
+async function assertGlass(page, preview, surfaces) {
+  const column = preview.locator(".op-transcript [data-page-content-column]");
+
+  const pattern = await column.evaluateHandle((el) => {
+    const sheet = document.createElement("style");
+    sheet.textContent = `
+      .op-transcript [data-page-content-column] { position: relative; }
+      .op-transcript [data-page-content-column]::after {
+        content: ""; position: absolute; inset: 0; pointer-events: none;
+        background: var(--test-pattern);
+      }`;
+    el.append(sheet);
+
+    return sheet;
+  });
+
+  const boxes = await Promise.all(
+    surfaces.map((surface) => surface.boundingBox()),
+  );
+
+  const samples = [];
+
+  try {
+    for (const fill of [
+      "black",
+      "white",
+      "repeating-linear-gradient(90deg, black 0 4px, white 4px 8px)",
+    ]) {
+      await column.evaluate(
+        (el, color) => el.style.setProperty("--test-pattern", color),
+        fill,
+      );
+      const frame = await page.screenshot();
+      samples.push(
+        await page.evaluate(
+          async ({ png, bounds }) => {
+            const image = new Image();
+            image.src = "data:image/png;base64," + png;
+            await image.decode();
+            const canvas = document.createElement("canvas");
+            canvas.height = 1;
+            const ctx = canvas.getContext("2d", { willReadFrequently: true });
+
+            return bounds.map(({ x, y, width, height }) => {
+              canvas.width = Math.floor(width / 2);
+              ctx.drawImage(
+                image,
+                -Math.round(x + width / 4),
+                -Math.round(y + (height * 2) / 3),
+              );
+
+              return Array.from(
+                ctx
+                  .getImageData(0, 0, canvas.width, 1)
+                  .data.filter((_, i) => i % 4 === 0),
+              );
+            });
+          },
+          { png: frame.toString("base64"), bounds: boxes },
+        ),
+      );
+    }
+  } finally {
+    await pattern.evaluate((el) => {
+      el.parentElement.style.removeProperty("--test-pattern");
+      el.remove();
+    });
+    await pattern.dispose();
+  }
+
+  for (const [i, surface] of surfaces.entries()) {
+    const [dark, light, lines] = samples.map((capture) => capture[i]);
+    const mean = (values) => values.reduce((a, b) => a + b, 0) / values.length;
+    const tint = mean(light) - mean(dark);
+
+    const signal = lines.map((value, j) => value - (dark[j] + light[j]) / 2);
+
+    const edges = mean(
+      signal.slice(1).map((value, j) => Math.abs(value - signal[j])),
+    );
+
+    assert(tint > 5, `${surface} blocked the backdrop (${tint})`);
+    assert(
+      edges < tint / 16,
+      `${surface} showed sharp lines (${edges} of ${tint})`,
+    );
+  }
+}
+
 const playwright = process.env.OMNYO_FRONTEND_PLAYWRIGHT_MODULE;
 
 assert(playwright, "Set OMNYO_FRONTEND_PLAYWRIGHT_MODULE to @playwright/test");
@@ -73,7 +166,7 @@ try {
     await expect(root).toHaveCSS("--motion-duration-floating", "420ms");
   };
 
-  await page.goto(url.href);
+  await page.goto(url.href, { timeout: 60_000 });
   await expect(page.locator('link[rel="icon"]')).toHaveAttribute(
     "href",
     /^data:image\/png/,
@@ -82,15 +175,32 @@ try {
   const composer = preview.locator("[data-follow-up-composer-anchor]");
   const glass = page.getByRole("switch", { name: "Glass finish" });
   await expect(glass).toBeChecked();
-  await expect(composer).toHaveCSS("background-image", /radial-gradient/);
+  await expect(composer).toHaveCSS("backdrop-filter", /blur\(24px\)/);
+  const map = preview.locator("[data-atlas-map]");
+
+  const overlaps = async () => {
+    const [art, dock] = await Promise.all([
+      map.boundingBox(),
+      composer.boundingBox(),
+    ]);
+
+    return art.y < dock.y && art.y + art.height > dock.y + dock.height / 2;
+  };
+
+  await expect.poll(overlaps).toBe(true);
   await glass.click();
   await expect(composer).toHaveCSS("background-image", "none");
+  await expect(composer).toHaveCSS("backdrop-filter", "none");
   await glass.click();
+  await edit("composerBlur", "13");
+  await expect(composer).toHaveCSS("backdrop-filter", /blur\(13px\)/);
+  await edit("composerBlur", "24");
+  await edit("composerOpacity", "67");
+  await expect(composer).toHaveCSS("background-color", /0\.67/);
+  await edit("composerOpacity", "56");
   await edit("reflection", "24");
   await expect(root).toHaveCSS("--composer-reflection-strength", "24%");
   await expect(composer).toHaveCSS("background-image", /radial-gradient/);
-  await preview.locator('[data-panel-toggle="Glance"]').click();
-  await expect(preview.getByRole("region", { name: "Glance" })).toBeVisible();
 
   const rail = preview.getByRole("navigation", { name: "Primary navigation" });
   const tabs = rail.getByRole("tab");
@@ -132,14 +242,33 @@ try {
   const stackLink = new URL(page.url());
   assert.equal(stackLink.searchParams.get("toast"), "stack");
   assert.match(stackLink.searchParams.get("design"), /toastDuration-0/);
-  await expect(panels.first()).toHaveCSS("backdrop-filter", /blur\(20px\)/);
+  const toast = preview.locator("[data-sonner-toast].omnyo-app-toast");
+  await expect(toast.first()).toHaveCSS("filter", "none");
+  await expect(toast.first()).toHaveCSS("backdrop-filter", /blur\(20px\)/);
+  await expect(toast.last()).toHaveCSS("opacity", "1");
+  await toast.evaluateAll(async (items) => {
+    await Promise.all(
+      items.flatMap((el) =>
+        el.getAnimations().map((animation) => animation.finished),
+      ),
+    );
+  });
+  await assertGlass(page, preview, [
+    ...(await toast.all()),
+    composer,
+    preview.locator(".chat-page-header"),
+  ]);
   await edit("toastBlur", "8");
-  await expect(panels.first()).toHaveCSS("backdrop-filter", /blur\(8px\)/);
+  await expect(toast.first()).toHaveCSS("backdrop-filter", /blur\(8px\)/);
   await expect(preview.locator("[data-sonner-toaster]")).toHaveAttribute(
     "data-x-position",
     "right",
   );
   await clear();
+  await preview.getByRole("button", { name: "Jump to latest" }).click();
+  await expect.poll(overlaps).toBe(false);
+  await preview.locator('[data-panel-toggle="Glance"]').click();
+  await expect(preview.getByRole("region", { name: "Glance" })).toBeVisible();
   await button("Error").click();
   await preview.getByRole("button", { name: "Retry", exact: true }).click();
   await expect(titles).toHaveText(["Draft saved"]);
@@ -240,7 +369,7 @@ try {
   await expect(panels).toHaveCount(0);
   await expect(page).toHaveURL(reset.href);
   await tab("Layout");
-  await expect(composer).toHaveCSS("background-image", "none");
+  await expect(composer).toHaveCSS("backdrop-filter", /blur\(24px\)/);
 
   await edit("menuWidth", "240");
   await rows.first().click({ button: "right" });
@@ -266,6 +395,9 @@ try {
   await expect(
     preview.locator('[data-sonner-toast][data-visible="true"]'),
   ).toHaveCount(2);
+  const mobileToast = await toast.first().boundingBox();
+  const mobilePanel = await panels.first().boundingBox();
+  assert(Math.abs(mobileToast.width - mobilePanel.width) < 1);
   await clear();
   await button("Replay menu").click();
   const sheet = preview.getByRole("dialog", { name: "Projects" });

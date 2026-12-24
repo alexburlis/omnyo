@@ -2,6 +2,7 @@ import {
   useEffect,
   useEffectEvent,
   useRef,
+  type ReactNode,
   type RefObject,
   useState,
 } from "react";
@@ -64,6 +65,7 @@ import {
 import { CHROME_SUBTLE_ICON_BUTTON_FOREGROUND_CLASS } from "@omnyo/shared-ui/chrome-style-tokens";
 import { COARSE_POINTER_HEADER_ICON_BUTTON_CLASS } from "@omnyo/shared-ui/coarse-pointer-sizing";
 import { UserMessageBubble } from "@/components/thread/timeline/UserMessageBubble";
+import { useBottomAnchoredScrollActions } from "@/components/ui/bottom-anchored-scroll-body";
 import {
   PageShell,
   THREAD_TIMELINE_SHELL_PROPS,
@@ -72,6 +74,7 @@ import { CHROME_ROW_CLASS } from "@/lib/omnyo-desktop";
 import "@/components/layout/AppPageHeader.css";
 import { SceneComposer } from "./conversation-composer";
 import type { Settings } from "./settings";
+import atlasMap from "./atlas-map.svg?inline";
 import "./scene.css";
 
 type SceneProps = { settings: Settings; replay: number };
@@ -682,6 +685,54 @@ function Workspace({ settings, replay }: SceneProps) {
   );
 }
 
+function SceneTranscript({
+  term,
+  sent,
+  children,
+}: {
+  term: string;
+  sent: number;
+  children: ReactNode;
+}) {
+  const anchor = useBottomAnchoredScrollActions();
+  const transcript = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const list = transcript.current;
+
+    if (!anchor || !list) return;
+
+    if (term) {
+      const match = list.querySelector("mark");
+
+      if (match)
+        anchor.scrollElementIntoView({
+          element: match,
+          options: { block: "center" },
+        });
+
+      return;
+    }
+
+    const map = list.querySelector<HTMLElement>("[data-atlas-map]");
+
+    if (!sent && map) {
+      anchor.scrollElementIntoView({ element: map, options: { block: "end" } });
+    } else {
+      anchor.scrollToBottom();
+    }
+  }, [anchor, term, sent]);
+
+  return (
+    <div
+      ref={transcript}
+      className="flex min-w-0 flex-1 flex-col gap-4 text-prose wrap-anywhere"
+    >
+      {children}
+    </div>
+  );
+}
+
 function Conversation({
   chat,
   activity,
@@ -699,17 +750,7 @@ function Conversation({
   const showing = useIsSidebarShowing();
   const [find, setFind] = useState<string | null>(null);
   const [model, setModel] = useState("Codex");
-  const viewport = useRef<HTMLDivElement>(null);
   const term = find?.trim() ?? "";
-
-  useEffect(() => {
-    const list = viewport.current?.querySelector("[data-page-scroll-viewport]");
-
-    if (!list) return;
-
-    if (term) list.querySelector("mark")?.scrollIntoView({ block: "center" });
-    else list.scrollTop = list.scrollHeight;
-  }, [term, chat.sent.length]);
 
   function highlight(text: string) {
     if (!term) return text;
@@ -863,7 +904,6 @@ function Conversation({
 
   return (
     <div
-      ref={viewport}
       data-chat-scroll-under={compact ? undefined : ""}
       className="flex min-h-0 flex-1 flex-col md:[--omnyo-app-chrome-row-height:var(--omnyo-dense-row-height)]"
     >
@@ -943,7 +983,7 @@ function Conversation({
           </SceneComposer>
         }
       >
-        <div className="flex min-w-0 flex-1 flex-col gap-4 text-prose wrap-anywhere">
+        <SceneTranscript term={term} sent={chat.sent.length}>
           {chat.id === 0 && (
             <>
               {bubble("How does station search work today?")}
@@ -1003,6 +1043,18 @@ function Conversation({
             </p>
           )}
           {chat.id === 0 && (
+            <div
+              data-atlas-map=""
+              className="relative min-h-80 flex-1 overflow-hidden rounded-xl border border-border"
+            >
+              <img
+                src={atlasMap}
+                alt="Atlas transit map with Central station selected"
+                className="absolute inset-0 size-full object-cover"
+              />
+            </div>
+          )}
+          {chat.id === 0 && (
             <div className="flex items-center gap-2 text-xs text-muted-foreground">
               <StatusDot tone="result" /> Keyboard checks passed
             </div>
@@ -1015,7 +1067,7 @@ function Conversation({
           {chat.sent.map((text, index) => (
             <div key={index}>{bubble(text)}</div>
           ))}
-        </div>
+        </SceneTranscript>
       </PageShell>
       {compact && title}
     </div>

@@ -31,13 +31,14 @@ function Field({
   const changed = value !== DEFAULTS[key];
   const [draft, setDraft] = useState<string>();
 
+  const composerControl =
+    key === "reflection" || key === "composerBlur" || key === "composerOpacity";
+
   const change = (next: string | number) =>
     update({
       ...settings,
       [key]: next,
-      ...(key === "reflection" && next !== DEFAULTS.reflection
-        ? { glass: 1 }
-        : {}),
+      ...(composerControl && next !== DEFAULTS[key] ? { glass: 1 } : {}),
     });
 
   if (key === "glass")
@@ -159,7 +160,7 @@ function Field({
 
 const notes: Record<string, string> = {
   Glass:
-    "Compare the glass composer and header controls with the matte Onyx finish.",
+    "Scroll the map under the composer to see the blur. Switch off glass to compare the matte finish.",
   Colors: "Pick a swatch or type a hex value. Only the preview changes.",
   Layout:
     "Open All projects for menu spacing. Right-click a chat to check long labels.",
