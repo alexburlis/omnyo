@@ -1489,6 +1489,26 @@ async function openCustomize() {
 }
 
 describe("App strip", () => {
+  it("pairs each destination with its navigation icon", () => {
+    registerAllSpaces();
+    renderRail(THREAD_PATH);
+
+    for (const [label, icon] of Object.entries({
+      Inbox: "Inbox",
+      Chats: "MessageSquare",
+      Bots: "Bot",
+      Team: "Users",
+      Tasks: "ListTodo",
+      Canvas: "Whiteboard",
+      Tools: "Wrench",
+    })) {
+      expect(
+        railButton(label).querySelector(`[data-icon="${icon}"]`),
+        label,
+      ).not.toBeNull();
+    }
+  });
+
   it("opens the cross-project Inbox beside Chats without taking the Bots shortcut", () => {
     registerAllSpaces();
     renderRail(THREAD_PATH);

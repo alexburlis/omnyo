@@ -128,7 +128,11 @@ import {
   railToolBadge,
 } from "./rail-badge-data";
 import { useRailPluginBadges } from "./useRailPluginBadges";
-import { RailToolsLauncher, type RailEntry } from "./RailToolsLauncher";
+import {
+  RailToolsLauncher,
+  TOOLS_ICON,
+  type RailEntry,
+} from "./RailToolsLauncher";
 import { useRailItems } from "./useRailItems";
 import {
   appStripDisclosedAtom,
@@ -698,7 +702,7 @@ export function AppNavRail({
             kind: "launcher" as const,
             id: "tools",
             title: "Tools",
-            icon: <Icon name="Toolbox" aria-hidden />,
+            icon: <Icon name={TOOLS_ICON} aria-hidden />,
           },
         ]),
   ];
