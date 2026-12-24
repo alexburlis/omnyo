@@ -37,13 +37,8 @@ that supports the separate `developer-cache` stage by adding the exact line
 Check that the stage appears in the preview. The helper must restrict this
 stage to rebuildable developer caches. Existing receipts remain readable.
 
-In byte mode, the optional `storage-admission.json` in the local Omnyo data directory
-sets two positive integer byte counts. `minimumFreeBytes` is the minimum
-headroom after a managed scratch allocation or a queued build on that volume.
-`buildExpectedBytes` estimates build space. Larger job-specific reserves
-still apply. Use `--build` before the queue separator for custom build commands.
-Admission checks available space at the start. Concurrent writers can still
-consume it. Status, cleanup, and recovery remain available.
+By default Omnyo starts new work when at least 3% of the disk is available.
+See [disk space](#prevent-new-work-from-exhausting-disk-space) for details.
 
 Managed scratch records the volume UUID and directory inode on macOS, so a device
 number change after remount does not change its identity. Existing records without
@@ -74,8 +69,9 @@ the last scan with its predecessor and with readings taken 24–30 hours and
 changes in available disk space, growth in project thread files and increases
 in caches measured both times. It does not attribute unrelated disk writes
 to a project. A change to the storage root or total volume size starts a new
-history. No new timer runs. Below 10% available space the report suggests
-checking capacity before a large build.
+history. No new timer runs. The report warns below the machine’s percentage
+threshold (3% by default). The first scan with the new measure starts a new
+comparison so reclaimable space never appears as a sudden cleanup.
 
 For background cleanup of archived thread files and large files, compare
 the bytes cleared with the observed change in available space. Concurrent
@@ -164,51 +160,34 @@ removes it. The CLI's `--yes` covers that confirmation.
 
 ## Prevent new work from exhausting disk space
 
-### Percentage guard
+Omnyo checks the volume where the work will run. New work can start with
+**at least 3% available**. On macOS this includes space the system can reclaim
+for user-requested work. Elsewhere Omnyo counts blocks available to the user.
+The build queue, managed scratch, workspace creation and storage report use
+the same measure. Mac capacity waits use it with the requested percentage.
 
-Create `~/.omnyo/storage-guard.json` on the machine that runs jobs to pause
-new queued work and managed scratch when free space reaches 3% or less.
+To change the default, set `minimumFreePercent` to a whole number from 1 to 99
+in `~/.omnyo/storage-guard.json`. An empty object selects 3%. If the home
+and `OMNYO_DATA_DIR` files both set a percentage, the higher one applies.
+Omnyo reads the settings at admission. A malformed guard stops new work.
 
-```json
-{ "minimumFreePercent": 3 }
-```
+The percentage applies to current available space. Old machine byte limits
+and estimates do not raise it. Explicit scratch budgets and reserves, VM
+staging space and the macOS memory check still apply. The guard never frees
+space or stops running jobs.
 
-Set a whole percentage from 1 to 99. An empty object selects 3%. The next
-admission reads the file again. If the home and `OMNYO_DATA_DIR` copies
-both set a percentage, the higher threshold applies. A malformed file
-blocks admission with an error.
+### Existing byte policies
 
-Omnyo compares immediately available blocks with total blocks on each
-affected volume. macOS can show a higher figure that includes reclaimable
-space. Estimated writes, outstanding reservations and machine byte floors
-do not raise the percentage threshold. A declared scratch allocation must
-still fit together with its own minimum free space. VM staging requirements
-and the macOS memory check still apply when configured. Concurrent writes
-can take free space below the threshold after admission.
+Hosts with only `storage-admission.json` or `storage-pressure.json` keep
+their existing byte policy. Set `storage-guard.json` to `{}` to switch to
+the percentage rule. A positive `reserveBytes` in the guard explicitly adds
+reservations for concurrent jobs and requires `storage-pressure.json`.
+Omit it for the percentage rule alone.
 
-### Combine the percentage guard with a reserve
+In byte mode, `storage-admission.json` sets `minimumFreeBytes` and
+`buildExpectedBytes` for the local data volume. Both are positive whole
+numbers. Custom builds use `--build` before the queue separator.
 
-To keep a projected 200 GB free, configure `storage-pressure.json` as described
-below for the machine's job estimates. Then set both fields in `storage-guard.json`.
-
-```json
-{ "minimumFreePercent": 3, "reserveBytes": 200000000000 }
-```
-
-A positive `reserveBytes` enables byte reservations alongside the percentage
-check. The highest reserve from the two guard files applies. Omnyo accounts
-for other jobs' remaining claims, the new budget, VM staging and any higher
-machine or job floor. Swap headroom applies once on the home volume.
-Missing estimates block new reservations. Omit the field or set it to zero
-to keep percentage-only behavior.
-
-Recover enough space for the reserve **plus** the next job before enabling it.
-This setting delays new work. It does not reclaim space, stop running jobs or
-limit writes by other programs.
-
-### Byte reservations
-
-Without a percentage file, existing byte policies retain their behavior.
 The optional per-user file `~/.omnyo/storage-pressure.json` enables reservations
 for new managed scratch and jobs that use the Omnyo build queue. It applies to
 processes that share a home directory. Enable it before starting jobs. Work

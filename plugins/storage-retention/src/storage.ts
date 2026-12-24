@@ -1279,6 +1279,7 @@ export function createStorage(
           {
             at: scan.scannedAt,
             free: disk.freeBytes,
+            minimumFreePercent: disk.minimumFreePercent,
             caches,
             threads: rows
               ? result.entries.reduce((sum, e) => sum + e.sizeBytes, 0)

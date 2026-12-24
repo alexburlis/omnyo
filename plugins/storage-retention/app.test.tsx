@@ -43,6 +43,7 @@ it("reports pressure, growth and cache scope without granting cleanup", async ()
   const page = within(slot.container);
   hosts[0].report!.insights = {
     lowSpace: true,
+    minimumFreePercent: 3,
     changes: [
       {
         since: 1,
@@ -57,7 +58,9 @@ it("reports pressure, growth and cache scope without granting cleanup", async ()
   await act(async () => {
     await slot.emitRealtime("changed", null);
   });
-  expect(await page.findByText(/Less than 10% free/)).toBeTruthy();
+  expect(
+    await page.findByText(/Less than 3% of disk space was available/),
+  ).toBeTruthy();
   expect(page.getByText(/Example · \+200 B/)).toBeTruthy();
   expect(page.getByText(/npm downloads · 1 KB allocated/)).toBeTruthy();
   fireEvent.click(

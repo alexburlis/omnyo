@@ -39,7 +39,7 @@ import {
   withBuildReservation,
   reserveBuild,
   checkWorkloadStorage,
-} from "../plugins/storage-retention/src/storage-pressure.mjs";
+} from "../packages/environment-provider-host/src/storage-pressure.mjs";
 
 const execFileAsync = promisify(execFile);
 

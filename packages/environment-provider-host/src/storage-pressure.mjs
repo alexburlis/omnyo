@@ -1,10 +1,18 @@
 import { randomUUID } from "node:crypto";
 import { execFile } from "node:child_process";
 import { lstatSync, readdirSync, realpathSync, statfsSync } from "node:fs";
-import { readFile, lstat, mkdir } from "node:fs/promises";
+import { mkdir } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
-import { join, resolve, sep } from "node:path";
+import { join, sep } from "node:path";
 import { promisify } from "node:util";
+
+import {
+  storageGuard,
+  storagePolicyDirectories,
+  readPolicyFile,
+  volumeSpace,
+} from "./storage-guard.mjs";
+import { hasFreePercent } from "./storage-percent.mjs";
 
 const fields = [
   "minimumFreeBytes",
@@ -19,97 +27,11 @@ const USAGE_SCAN_MAX_ENTRIES = 25_000;
 
 export const NON_BUILD_QUEUE_MAX_BYTES = 256 * 1024 * 1024;
 
-function storagePolicyDirectories(home = homedir()) {
-  const primary = join(home, ".omnyo");
-  const configured = process.env.OMNYO_DATA_DIR?.trim();
-
-  if (configured === "") throw new Error("OMNYO_DATA_DIR must not be empty");
-
-  const data = configured
-    ? resolve(configured.replace(/^~(?=[/\\]|$)/, () => home))
-    : primary;
-
-  return [...new Set([primary, data])];
-}
-
-async function readPolicyFile(file) {
-  const info = await lstat(file).catch((error) => {
-    if (error.code === "ENOENT") return null;
-    throw error;
-  });
-
-  if (!info) return undefined;
-
-  if (!info.isFile() || info.size > 4096)
-    throw new Error("Expected a small regular storage policy file at " + file);
-  const raw = await readFile(file, "utf8");
-
-  try {
-    return JSON.parse(raw);
-  } catch (error) {
-    throw new Error("Invalid JSON in " + file, { cause: error });
-  }
-}
-
-async function readGuard(directory) {
-  const value = await readPolicyFile(join(directory, "storage-guard.json"));
-
-  if (value === undefined) return null;
-
-  if (
-    !value ||
-    typeof value !== "object" ||
-    Array.isArray(value) ||
-    Object.keys(value).some(
-      (key) => key !== "minimumFreePercent" && key !== "reserveBytes",
-    )
-  )
-    throw new Error(
-      "Expected minimumFreePercent or reserveBytes in storage-guard.json.",
-    );
-  const { minimumFreePercent = 3, reserveBytes = 0 } = value;
-
-  if (!Number.isSafeInteger(reserveBytes) || reserveBytes < 0)
-    throw new Error(
-      "Set reserveBytes in storage-guard.json to a nonnegative safe integer.",
-    );
-
-  if (
-    !Number.isInteger(minimumFreePercent) ||
-    minimumFreePercent < 1 ||
-    minimumFreePercent > 99
-  )
-    throw new Error(
-      "Set minimumFreePercent in storage-guard.json to an integer from 1 to 99.",
-    );
-
-  return { minimumFreePercent, reserveBytes };
-}
-
-async function storageGuard(directories) {
-  const values = await Promise.all(directories.map(readGuard));
-
-  return {
-    percent:
-      Math.max(...values.map((value) => value?.minimumFreePercent ?? 0)) ||
-      null,
-    reserveBytes: Math.max(...values.map((value) => value?.reserveBytes ?? 0)),
-  };
-}
-
 function assertFreePercent({ available, total }, percent) {
-  if (
-    typeof total !== "bigint" ||
-    total <= 0n ||
-    typeof available !== "bigint" ||
-    available < 0n
-  )
-    throw new Error("Cannot determine storage capacity.");
-
-  if (available * 100n <= total * BigInt(percent)) {
+  if (!hasFreePercent(available, total, percent)) {
     throw Object.assign(
       new Error(
-        `Storage pressure: ${available} of ${total} bytes free, at or below the ${percent}% limit. Retry when free space increases.`,
+        `Storage pressure: ${available} of ${total} bytes available, below the ${percent}% limit. Retry when free space increases.`,
       ),
       { code: "STORAGE_PRESSURE" },
     );
@@ -132,7 +54,7 @@ export async function checkWorkloadStorage(
   }
 
   const { directory, expectedBytes = 0, minimumFreeBytes = 0 } = request;
-  const space = measure(directory);
+  const space = await measureAvailable(directory);
   assertFreePercent(space, percent);
 
   if (
@@ -187,34 +109,32 @@ async function readPolicy(file, keys) {
   return value;
 }
 
-async function policy(dirs) {
-  const result = {
-    minimumFreeBytes: 0,
-    buildExpectedBytes: 0,
-    vmInstallationBytes: 0,
-    swapHeadroomBytes: 0,
-  };
+async function policy(dirs, guard) {
+  const configs = await Promise.all(
+    dirs.map((dir) => readPolicy(join(dir, "storage-pressure.json"), fields)),
+  );
 
-  for (const dir of dirs) {
-    const config = await readPolicy(join(dir, "storage-pressure.json"), fields);
+  if (!configs.some(Boolean)) return null;
 
-    if (config)
-      for (const key of fields)
-        result[key] = Math.max(result[key], config[key]);
-  }
+  const result = {};
 
-  if (!result.minimumFreeBytes) return null;
+  for (const key of fields)
+    result[key] = Math.max(...configs.map((config) => config?.[key] ?? 0));
 
-  for (const dir of dirs) {
-    const legacy = await readPolicy(
-      join(dir, "storage-admission.json"),
-      fields.slice(0, 2),
+  if ((await guard).percent !== null) return result;
+  const legacyKeys = fields.slice(0, 2);
+
+  const old = await Promise.all(
+    dirs.map((dir) =>
+      readPolicy(join(dir, "storage-admission.json"), legacyKeys),
+    ),
+  );
+
+  for (const key of legacyKeys)
+    result[key] = Math.max(
+      result[key],
+      ...old.map((config) => config?.[key] ?? 0),
     );
-
-    if (legacy)
-      for (const key of fields.slice(0, 2))
-        result[key] = Math.max(result[key], legacy[key]);
-  }
 
   return result;
 }
@@ -266,20 +186,34 @@ export function checkCapacity(existing, requested, measure, percent = null) {
   }
 }
 
-function measure(directory) {
+function physicalDirectory(directory) {
   const stat = lstatSync(directory, { bigint: true });
 
   if (!stat.isDirectory() || realpathSync(directory) !== directory)
     throw new Error("Storage reservation requires a physical directory.");
-  const { bavail, bsize, blocks } = statfsSync(directory, { bigint: true });
-  const after = lstatSync(directory, { bigint: true });
 
-  if (
-    after.dev !== stat.dev ||
-    after.ino !== stat.ino ||
-    realpathSync(directory) !== directory
-  )
+  return stat;
+}
+
+function checkDestination(directory, before) {
+  const after = physicalDirectory(directory);
+
+  if (after.dev !== before.dev || after.ino !== before.ino)
     throw new Error("The storage reservation destination changed.");
+}
+
+async function measureAvailable(directory) {
+  const before = physicalDirectory(directory);
+  const space = await volumeSpace(directory);
+  checkDestination(directory, before);
+
+  return { ...space, device: before.dev };
+}
+
+function measure(directory) {
+  const stat = physicalDirectory(directory);
+  const { bavail, bsize, blocks } = statfsSync(directory, { bigint: true });
+  checkDestination(directory, stat);
 
   if (bsize <= 0n || bavail < 0n) throw new Error("Unknown storage capacity.");
 
@@ -597,9 +531,11 @@ export function checkMemoryPressure(level, { allowWarning = false } = {}) {
 export async function reserveStorage(home, job, directory, storage) {
   const dirs = storagePolicyDirectories(home);
 
+  const guard = storageGuard(dirs);
+
   const [config, { percent, reserveBytes }] = await Promise.all([
-    policy(dirs),
-    storageGuard(dirs),
+    policy(dirs, guard),
+    guard,
   ]);
 
   if (reserveBytes && !config)
@@ -613,7 +549,7 @@ export async function reserveStorage(home, job, directory, storage) {
   const destination = realpathSync(directory);
   const staging = storage.role === "vm-install" ? realpathSync(tmpdir()) : null;
 
-  function checkPercentage() {
+  async function checkPercentage() {
     const requested = [
       {
         directory: destination,
@@ -631,11 +567,20 @@ export async function reserveStorage(home, job, directory, storage) {
 
     if (config?.swapHeadroomBytes)
       requested.push({ directory: realpathSync(home), bytes: 0, floor: 0 });
-    checkCapacity([], requested, measure, percent);
+
+    const directories = [...new Set(requested.map((item) => item.directory))];
+
+    const spaces = new Map(
+      await Promise.all(
+        directories.map(async (dir) => [dir, await measureAvailable(dir)]),
+      ),
+    );
+
+    checkCapacity([], requested, (dir) => spaces.get(dir), percent);
   }
 
   if (!config) {
-    checkPercentage();
+    await checkPercentage();
 
     return null;
   }
@@ -656,6 +601,8 @@ export async function reserveStorage(home, job, directory, storage) {
         storage.role === "build",
     });
   }
+
+  if (percent !== null) await checkPercentage();
 
   const floor = Math.max(
     storage.minimumFreeBytes,
@@ -751,11 +698,6 @@ export async function reserveStorage(home, job, directory, storage) {
   const measureSafe = (dir) => {
     const cur = measure(dir);
 
-    if (
-      percent !== null &&
-      capacityRequests.some((claim) => claim.directory === dir)
-    )
-      assertFreePercent(cur, percent);
     const before = availBeforeByDir.get(dir);
 
     if (
@@ -804,7 +746,7 @@ export async function reserveStorage(home, job, directory, storage) {
       });
 
       checkCapacity(effectiveActive, capacityRequests, measureSafe);
-    } else checkPercentage();
+    }
 
     db.prepare("DELETE FROM claims WHERE job=?").run(job);
     insertClaims(
