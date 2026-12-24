@@ -1503,7 +1503,10 @@ describe("ServerConnection", () => {
 
       const { connection, webSocket } = createConnectionFixture({
         startupTimeoutMs: 500,
-        protocolSelfUpdater: { checkForUpdates },
+        protocolSelfUpdater: {
+          handleProtocolMismatch: vi.fn(),
+          checkForUpdates,
+        },
         onSelfUpdateInstalled,
       });
 

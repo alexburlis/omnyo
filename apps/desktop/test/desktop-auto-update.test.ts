@@ -866,7 +866,10 @@ it("preserves a verified downloaded update when updater emits error during artif
     downloadedFile: "/tmp/v2.zip",
   });
 
-  updater.emitError(new Error("transient feed failure"));
+  updater.emitError({
+    error: new Error("transient feed failure"),
+    message: null,
+  });
   releaseV2Inspect();
   await v2Download;
 

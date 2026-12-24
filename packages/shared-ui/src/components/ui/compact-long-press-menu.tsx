@@ -163,7 +163,7 @@ export function CompactLongPressMenu({
       }
 
       if (
-        !ownsContextMenuEvent(event) ||
+        !ownsContextMenuEvent(event, { allowDefaultPrevented: true }) ||
         (shouldOpen && !shouldOpen(event)) ||
         !isPressTargetAllowed(shouldStartPress, event.target)
       ) {

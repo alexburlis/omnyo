@@ -320,7 +320,7 @@ describe("wait sources", () => {
 
     const target = "host_1:3:/work:a";
     expect(source?.describe(target)).toBe(
-      "RAM pressure to drop and free disk space to exceed 3%",
+      "Normal macOS memory pressure and at least 3% available on the volume containing /work:a on host_1",
     );
 
     for (let i = 0; i < 3; i++)

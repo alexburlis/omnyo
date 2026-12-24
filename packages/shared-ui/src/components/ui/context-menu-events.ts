@@ -6,11 +6,14 @@ export function isEditingContextMenuTarget(element: Element): boolean {
   return field !== null && field.getAttribute("contenteditable") !== "false";
 }
 
-export function ownsContextMenuEvent(event: ReactMouseEvent): boolean {
+export function ownsContextMenuEvent(
+  event: ReactMouseEvent,
+  options?: { allowDefaultPrevented?: boolean },
+): boolean {
   const { currentTarget, target } = event;
 
   return (
-    !event.defaultPrevented &&
+    (options?.allowDefaultPrevented === true || !event.defaultPrevented) &&
     target instanceof Element &&
     currentTarget.contains(target) &&
     !target.closest("[data-no-context-menu]") &&

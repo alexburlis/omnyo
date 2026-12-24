@@ -802,6 +802,8 @@ export class ServerConnection {
           return;
         }
 
+        if (this.lifecycle.kind === "stopped") return;
+
         if (this.lifecycle.fatalConnectError) {
           if (
             this.lifecycle.kind === "connecting" ||
@@ -850,6 +852,8 @@ export class ServerConnection {
         }
 
         const previous = this.lifecycle;
+
+        if (previous.kind === "stopped") return;
 
         const pendingStart =
           previous.kind === "connecting"
