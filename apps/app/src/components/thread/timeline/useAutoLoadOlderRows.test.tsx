@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, renderHook } from "@testing-library/react";
+import { act, cleanup, fireEvent, renderHook } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { BottomAnchorContext } from "@/components/ui/bottom-anchored-scroll-body.js";
 import type { BottomAnchorContextValue } from "@/components/ui/bottom-anchored-scroll-body.js";
@@ -333,6 +333,31 @@ describe("useAutoLoadOlderRows", () => {
     });
     expect(onLoadOlderRows).toHaveBeenCalledOnce();
   });
+
+  it.each(["touchend", "touchcancel", "touchmove"])(
+    "discards the pull after a %s event without touch data",
+    (type) => {
+      const { element } = createScrollElement({
+        clientHeight: 800,
+        scrollHeight: 2000,
+        scrollTop: 0,
+      });
+
+      const onLoadOlderRows = vi.fn();
+      renderAutoLoad({ anchor: createBottomAnchor(element), onLoadOlderRows });
+      const frame = document.createElement("iframe");
+      element.append(frame);
+
+      fireEvent.touchStart(element, { touches: [{ clientY: 120 }] });
+
+      fireEvent(
+        type === "touchmove" ? frame : element,
+        new Event(type, { bubbles: true }),
+      );
+      fireEvent.touchMove(element, { touches: [{ clientY: 140 }] });
+      expect(onLoadOlderRows).not.toHaveBeenCalled();
+    },
+  );
 
   it("accepts a pull at the top even if the browser cannot scroll any farther", () => {
     const scroll = createScrollElement({
