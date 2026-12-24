@@ -276,7 +276,10 @@ import {
   createDesktopAboutPanelOptions,
   type DesktopAboutFacts,
 } from "./desktop-about-panel.js";
-import { registerDesktopContextMenu } from "./desktop-context-menu.js";
+import {
+  registerAuxiliaryWindowContextMenu,
+  registerDesktopContextMenu,
+} from "./desktop-context-menu.js";
 import {
   getDesktopVersion,
   resolveDesktopPlatform,
@@ -2429,6 +2432,7 @@ function openConnectSignIn(
     width: 520,
   });
 
+  registerAuxiliaryWindowContextMenu(signInWindow);
   connectSignInWindow = signInWindow;
   let completed = false;
 
@@ -2965,6 +2969,8 @@ async function loadLogViewerWindow(
     },
     width: 1180,
   });
+
+  registerAuxiliaryWindowContextMenu(browserWindow);
 
   if (process.platform === "darwin")
     browserWindow.setRepresentedFilename(args.logDir);

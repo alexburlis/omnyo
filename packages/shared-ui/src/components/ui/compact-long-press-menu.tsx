@@ -9,6 +9,10 @@ import {
   type ReactNode,
 } from "react";
 import { Slot } from "@radix-ui/react-slot";
+import {
+  openKeyboardContextMenu,
+  ownsContextMenuEvent,
+} from "./context-menu-events.js";
 import { DropdownMenu, DropdownMenuContent } from "./dropdown-menu";
 import { CompactViewportOverrideProvider } from "./hooks/use-compact-viewport";
 import {
@@ -51,6 +55,7 @@ interface CompactLongPressMenuProps {
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
   presentation?: "responsive" | "sheet";
+  shouldOpen?: (event: ReactMouseEvent) => boolean;
   shouldStartPress?: (target: Element) => boolean;
 }
 
@@ -85,6 +90,7 @@ export function CompactLongPressMenu({
   onOpenChange,
   presentation = "responsive",
   shouldStartPress,
+  shouldOpen,
 }: CompactLongPressMenuProps) {
   const { haptic } = useNativePresentation();
   const [uncontrolledOpen, setOpen] = useState(false);
@@ -156,7 +162,11 @@ export function CompactLongPressMenu({
         return;
       }
 
-      if (!isPressTargetAllowed(shouldStartPress, event.target)) {
+      if (
+        !ownsContextMenuEvent(event) ||
+        (shouldOpen && !shouldOpen(event)) ||
+        !isPressTargetAllowed(shouldStartPress, event.target)
+      ) {
         return;
       }
 
@@ -196,7 +206,15 @@ export function CompactLongPressMenu({
 
       interactionRef.current = { kind: "pressing", timerId, press };
     },
-    [disabled, dragging, haptic, openMenu, resetInteraction, shouldStartPress],
+    [
+      disabled,
+      dragging,
+      haptic,
+      openMenu,
+      resetInteraction,
+      shouldOpen,
+      shouldStartPress,
+    ],
   );
 
   const handlePointerMove = useCallback(
@@ -245,7 +263,8 @@ export function CompactLongPressMenu({
 
       if (
         disabled ||
-        event.defaultPrevented ||
+        !ownsContextMenuEvent(event) ||
+        (shouldOpen && !shouldOpen(event)) ||
         !isPressTargetAllowed(shouldStartPress, event.target)
       ) {
         return;
@@ -273,7 +292,15 @@ export function CompactLongPressMenu({
 
       openMenu();
     },
-    [disabled, dragging, haptic, openMenu, resetInteraction, shouldStartPress],
+    [
+      disabled,
+      dragging,
+      haptic,
+      openMenu,
+      resetInteraction,
+      shouldOpen,
+      shouldStartPress,
+    ],
   );
 
   const handleClickCapture = useCallback(
@@ -334,6 +361,7 @@ export function CompactLongPressMenu({
         onPointerUp={handlePointerEnd}
         onPointerCancel={handlePointerEnd}
         onContextMenu={handleContextMenu}
+        onKeyDown={disabled || dragging ? undefined : openKeyboardContextMenu}
         onClickCapture={handleClickCapture}
         onKeyDownCapture={clearSuppressedClick}
       >

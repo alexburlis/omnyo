@@ -112,6 +112,15 @@ export function SidebarUpdatesBadge({ onNavigate }: SidebarUpdatesBadgeProps) {
   }
 
   const updatesRoutePath = getSettingsRoutePath("updates");
+  const machinesRoutePath = getSettingsRoutePath("machines");
+  const warningPath = machineAttention.targetPath ?? machinesRoutePath;
+
+  const warningAction =
+    warningPath === updatesRoutePath
+      ? "Updates settings"
+      : warningPath === machinesRoutePath
+        ? "Machines settings"
+        : "macOS permissions";
 
   const serverVersion =
     appUpdate?.available === null || appUpdate?.available === undefined
@@ -189,10 +198,7 @@ export function SidebarUpdatesBadge({ onNavigate }: SidebarUpdatesBadgeProps) {
               <Tooltip>
                 <TooltipTrigger asChild>
                   <Link
-                    to={
-                      machineAttention.targetPath ??
-                      getSettingsRoutePath("machines")
-                    }
+                    to={warningPath}
                     onClick={() => {
                       machineAttention.acknowledge();
                       onNavigate?.();
@@ -228,14 +234,11 @@ export function SidebarUpdatesBadge({ onNavigate }: SidebarUpdatesBadgeProps) {
               onSelect={() => {
                 machineAttention.acknowledge();
                 onNavigate?.();
-                void navigate(
-                  machineAttention.targetPath ??
-                    getSettingsRoutePath("machines"),
-                );
+                void navigate(warningPath);
               }}
             >
               <Icon name="Laptop" aria-hidden />
-              Machines settings
+              {warningAction}
             </ContextMenuItem>
             <ContextMenuItem onSelect={() => machineAttention.acknowledge()}>
               <Icon name="Check" aria-hidden />

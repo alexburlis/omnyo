@@ -220,7 +220,6 @@ apps/app/src/components/thread/toc/ThreadTableOfContents.tsx#ThreadTableOfConten
 apps/app/src/components/thread/toc/ThreadTableOfContents.tsx#TocPanelContents ContextMenuContent
 apps/app/src/components/tools/PluginDetail.tsx#PluginLocalSource TooltipContent
 apps/app/src/components/tools/plugin-detail-table.tsx#PluginDetailGlyph TooltipContent
-apps/app/src/components/ui/GlobalLinkContextMenuHost.tsx#GlobalLinkContextMenuHost ContextMenuContent
 apps/app/src/components/ui/copy-button.tsx#CopyableInlineLabel ContextMenuContent
 apps/app/src/components/ui/disclosure.tsx#CollapsibleHeader TooltipContent
 apps/app/src/components/ui/managed-preview-link.tsx#ManagedPreviewLink TooltipContent

@@ -6,6 +6,8 @@ import {
   ContextMenuContent,
   ContextMenuItem,
   ContextMenuTrigger,
+  isEditingContextMenuTarget,
+  openKeyboardContextMenu,
 } from "@omnyo/shared-ui/context-menu";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { useOpenBesideLabel } from "@/components/sidebar/usePaneContentSplitDrag";
@@ -13,16 +15,21 @@ import { useOptionalRouteNavigation } from "@/components/ui/app-route-anchor";
 import { WebLinkContextMenuItems } from "@/components/ui/web-link-context-menu-items";
 import { copyToClipboardWithToast } from "@/lib/clipboard";
 import { isHttpOrHttpsUrl } from "@/lib/in-app-browser-link-preference";
-import { resolveRouteHref } from "@/lib/route-paths";
+import {
+  getOmnyoDesktopInfo,
+  readWindowFindTopOffset,
+} from "@/lib/omnyo-desktop";
+import {
+  AUTH_CALLBACK_ROUTE_PATH,
+  isRoutePath,
+  resolveRouteHref,
+} from "@/lib/route-paths";
 import {
   openUrlInExternalBrowser,
   resolveInAppBrowserOpenerForElement,
   type OpenInAppBrowserUrl,
 } from "@/lib/url-open-routing";
 import { paneContentForPathname } from "@/views/thread-detail/splitThreadNavigation";
-
-const IGNORED_CONTEXT_MENU_TARGET_SELECTOR =
-  'input, textarea, select, [contenteditable]:not([contenteditable="false"]), img, video, audio, canvas';
 
 const PREVIEW_PATH_PREFIX = "/preview/";
 
@@ -111,13 +118,135 @@ export function resolveGlobalLinkContextMenuTarget({
   return null;
 }
 
-interface GlobalLinkMenuState {
-  target: GlobalLinkContextMenuTarget;
-  openInAppBrowser: OpenInAppBrowserUrl | null;
+type SurfaceTarget = {
+  kind: "surface";
+  scope: Element;
+  selection: string;
+  pageUrl: string | null;
+};
+
+type MenuTarget =
+  | Exclude<GlobalLinkContextMenuTarget, { kind: "web" }>
+  | { kind: "web"; url: string; openInAppBrowser: OpenInAppBrowserUrl | null }
+  | SurfaceTarget;
+
+function resolveMenuTarget(
+  element: Element,
+  canNavigate: boolean,
+): MenuTarget | null {
+  if (
+    isEditingContextMenuTarget(element) ||
+    element.closest("[data-no-context-menu], img, video, audio, canvas")
+  )
+    return null;
+
+  const anchor = element.closest("a[href]");
+
+  if (
+    anchor instanceof HTMLAnchorElement &&
+    anchor.getAttribute("aria-disabled") !== "true"
+  ) {
+    const link = resolveGlobalLinkContextMenuTarget({
+      rawHref: anchor.getAttribute("href"),
+      currentOrigin: window.location.origin,
+    });
+
+    if (link?.kind === "web") {
+      return {
+        ...link,
+        openInAppBrowser: resolveInAppBrowserOpenerForElement(anchor),
+      };
+    }
+
+    if (link && (link.kind !== "route" || canNavigate)) return link;
+  }
+
+  const selection = document.getSelection();
+
+  const text =
+    selection &&
+    !selection.isCollapsed &&
+    selection.rangeCount > 0 &&
+    selection.getRangeAt(0).intersectsNode(element)
+      ? selection.toString()
+      : "";
+
+  if (text && getOmnyoDesktopInfo()) return null;
+
+  const { origin, pathname } = window.location;
+
+  const scope =
+    element.closest(
+      '[role="dialog"], [role="alertdialog"], [data-pane-content], [data-split-pane-id], main, aside, nav, #root',
+    ) ?? document.body;
+
+  return {
+    kind: "surface",
+    scope,
+    selection: text,
+
+    pageUrl:
+      pathname !== AUTH_CALLBACK_ROUTE_PATH && isRoutePath({ path: pathname })
+        ? origin + pathname
+        : null,
+  };
 }
 
-function contextMenuAriaLabel(target: GlobalLinkContextMenuTarget): string {
+function SurfaceMenuItems({ target }: { target: SurfaceTarget }) {
+  const desktop = getOmnyoDesktopInfo();
+
+  return (
+    <>
+      {target.selection && (
+        <ContextMenuItem
+          onSelect={() => {
+            void copyToClipboardWithToast(target.selection);
+          }}
+        >
+          <Icon name="Copy" />
+          Copy
+        </ContextMenuItem>
+      )}
+      <ContextMenuItem
+        onSelect={() => {
+          if (target.scope.isConnected)
+            document.getSelection()?.selectAllChildren(target.scope);
+        }}
+      >
+        Select all
+      </ContextMenuItem>
+      {target.pageUrl && (
+        <ContextMenuItem
+          onSelect={() => {
+            if (target.pageUrl)
+              void copyToClipboardWithToast(target.pageUrl, {
+                successMessage: "Link copied",
+                errorMessage: "Failed to copy link",
+              });
+          }}
+        >
+          <Icon name="Link" />
+          Copy page link
+        </ContextMenuItem>
+      )}
+      {desktop?.openWindowFind && (
+        <ContextMenuItem
+          onSelect={() =>
+            desktop.openWindowFind?.({ topOffset: readWindowFindTopOffset() })
+          }
+        >
+          <Icon name="Search" />
+          Find in window
+        </ContextMenuItem>
+      )}
+    </>
+  );
+}
+
+function contextMenuAriaLabel(target: MenuTarget): string {
   switch (target.kind) {
+    case "surface":
+      return "Omnyo actions";
     case "web":
       return "Web link actions";
     case "mailto":
@@ -127,11 +256,15 @@ function contextMenuAriaLabel(target: GlobalLinkContextMenuTarget): string {
   }
 }
 
-export function GlobalLinkContextMenuHost() {
+export function GlobalContextMenuHost({
+  eventRoot,
+}: {
+  eventRoot?: HTMLElement;
+}) {
   const triggerRef = useRef<HTMLSpanElement | null>(null);
   const routeNavigation = useOptionalRouteNavigation();
   const openBesideLabel = useOpenBesideLabel();
-  const [menuState, setMenuState] = useState<GlobalLinkMenuState | null>(null);
+  const [target, setTarget] = useState<MenuTarget | null>(null);
 
   useEffect(() => {
     const handleContextMenu = (event: MouseEvent) => {
@@ -149,60 +282,24 @@ export function GlobalLinkContextMenuHost() {
             ? targetNode.parentElement
             : null;
 
-      if (targetElement === null) {
-        return;
-      }
+      if (!trigger || !targetElement || trigger.contains(targetElement)) return;
 
-      if (trigger !== null && trigger.contains(targetElement)) {
-        return;
-      }
+      const resolved = resolveMenuTarget(
+        targetElement,
+        routeNavigation !== null,
+      );
+
+      if (!resolved) return;
 
       if (
-        targetElement.closest(IGNORED_CONTEXT_MENU_TARGET_SELECTOR) !== null
-      ) {
+        resolved.kind === "surface" &&
+        "pointerType" in event &&
+        event.pointerType === "touch"
+      )
         return;
-      }
-
-      const anchor = targetElement.closest("a[href]");
-
-      if (!(anchor instanceof HTMLAnchorElement)) {
-        return;
-      }
-
-      if (anchor.getAttribute("aria-disabled") === "true") {
-        return;
-      }
-
-      const resolvedTarget = resolveGlobalLinkContextMenuTarget({
-        rawHref: anchor.getAttribute("href"),
-        currentOrigin: window.location.origin,
-      });
-
-      if (resolvedTarget === null) {
-        return;
-      }
-
-      if (resolvedTarget.kind === "route" && routeNavigation === null) {
-        return;
-      }
-
-      if (trigger === null) {
-        return;
-      }
-
-      const openInAppBrowser =
-        resolvedTarget.kind === "web"
-          ? resolveInAppBrowserOpenerForElement(anchor)
-          : null;
 
       event.preventDefault();
-
-      flushSync(() => {
-        setMenuState({
-          target: resolvedTarget,
-          openInAppBrowser,
-        });
-      });
+      flushSync(() => setTarget(resolved));
 
       trigger.dispatchEvent(
         new MouseEvent("contextmenu", {
@@ -217,17 +314,23 @@ export function GlobalLinkContextMenuHost() {
       );
     };
 
-    document.addEventListener("contextmenu", handleContextMenu);
+    const owner: GlobalEventHandlers = eventRoot ?? document;
+    owner.addEventListener("contextmenu", handleContextMenu);
+    owner.addEventListener("keydown", openKeyboardContextMenu);
 
     return () => {
-      document.removeEventListener("contextmenu", handleContextMenu);
+      owner.removeEventListener("contextmenu", handleContextMenu);
+      owner.removeEventListener("keydown", openKeyboardContextMenu);
     };
-  }, [routeNavigation]);
-
-  const target = menuState?.target ?? null;
+  }, [eventRoot, routeNavigation]);
 
   return (
-    <ContextMenu modal={false}>
+    <ContextMenu
+      modal={false}
+      onOpenChange={(open) => {
+        if (!open) setTarget(null);
+      }}
+    >
       <ContextMenuTrigger asChild>
         <span
           ref={triggerRef}
@@ -242,12 +345,14 @@ export function GlobalLinkContextMenuHost() {
           aria-label={contextMenuAriaLabel(target)}
           size="wide"
         >
-          {target.kind === "web" ? (
+          {target.kind === "surface" ? (
+            <SurfaceMenuItems target={target} />
+          ) : target.kind === "web" ? (
             <WebLinkContextMenuItems
               url={target.url}
               onOpenInAppBrowser={
-                menuState?.openInAppBrowser
-                  ? () => menuState.openInAppBrowser?.(target.url)
+                target.openInAppBrowser
+                  ? () => target.openInAppBrowser?.(target.url)
                   : null
               }
             />

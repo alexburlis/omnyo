@@ -17,8 +17,10 @@ const provedRoots = {
   "apps/app/src/components/plugin/ExperimentalFileLink.tsx": 1,
   "apps/app/src/components/plugin/PluginSidebarEntry.tsx": 1,
   "apps/app/src/components/plugin/PluginSidebarFooterItems.tsx": 1,
-  "apps/app/src/components/promptbox/AttachmentPreview.tsx": 2,
+  "apps/app/src/components/promptbox/AttachmentImageMenu.tsx": 1,
+  "apps/app/src/components/promptbox/AttachmentPreview.tsx": 1,
   "apps/app/src/components/promptbox/ComposerSendMenu.tsx": 1,
+  "apps/app/src/components/promptbox/ComposerToolbar.tsx": 1,
   "apps/app/src/components/promptbox/banner/QueuedMessagesList.tsx": 1,
   "apps/app/src/components/promptbox/banner/ThreadBackgroundCommandsCard.tsx": 2,
   "apps/app/src/components/promptbox/dock/NewChatDock.tsx": 1,
@@ -48,7 +50,7 @@ const provedRoots = {
   "apps/app/src/components/thread/timeline/TurnGitPill.tsx": 3,
   "apps/app/src/components/thread/timeline/message-actions.tsx": 1,
   "apps/app/src/components/thread/toc/ThreadTableOfContents.tsx": 1,
-  "apps/app/src/components/ui/GlobalLinkContextMenuHost.tsx": 1,
+  "apps/app/src/components/ui/GlobalContextMenuHost.tsx": 1,
   "apps/app/src/components/ui/copy-button.tsx": 1,
   "apps/app/src/components/ui/markdown-preview.tsx": 3,
   "apps/app/src/components/ui/sidebar.tsx": 1,
@@ -63,6 +65,13 @@ const provedRoots = {
   "plugins/tasks/views/list/property-menus.tsx": 1,
   "plugins/tasks/views/work/list.tsx": 1,
   "plugins/tasks/views/work/slip.tsx": 1,
+  "standalone-plugins/canvas/components/project-board-row.tsx": 1,
+  "standalone-plugins/canvas/components/project.tsx": 2,
+  "standalone-plugins/chat-topics/components/chat-group-row.tsx": 1,
+  "standalone-plugins/chat-topics/components/inbox-view-menu.tsx": 1,
+  "standalone-plugins/chat-topics/components/project-items.tsx": 1,
+  "standalone-plugins/chat-topics/components/task-manager.tsx": 1,
+  "standalone-plugins/state-machines/src/ui/graph/Canvas.tsx": 1,
 };
 
 function collectsNativeMenu(attributes: ts.JsxAttributes): boolean {
@@ -93,6 +102,7 @@ it("accounts for every in-tree shared context menu or its explicit HTML opt-out"
       "--",
       "apps/app/src",
       "plugins",
+      "standalone-plugins",
     ],
     { cwd: root, encoding: "utf8" },
   ).split("\0");

@@ -10,6 +10,7 @@ import {
 } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
+import { HOST_DAEMON_PROTOCOL_VERSION } from "@omnyo/host-daemon-contract/protocol";
 import type { Host } from "@omnyo/domain";
 import { makeHost } from "@omnyo/test-helpers/domain-fixtures";
 import type { ProviderCliKey } from "@omnyo/host-daemon-contract";
@@ -366,9 +367,7 @@ describe("SidebarUpdatesBadge", () => {
         name: "Work laptop",
         status: "disconnected",
         lastSeenAt: 100,
-        lastRejectedProtocolVersion: 1,
       }),
-      canRetryDaemonUpdate: true,
     });
 
     renderBadge({ machines: [offline] });
@@ -386,12 +385,7 @@ describe("SidebarUpdatesBadge", () => {
     renderBadge({ isLoading: true });
     setInventory({
       isLoading: false,
-      machines: [
-        {
-          ...offline,
-          host: { ...offline.host, lastRejectedProtocolVersion: 2 },
-        },
-      ],
+      machines: [{ ...offline, host: { ...offline.host, updatedAt: 200 } }],
       appUpdateAvailable: true,
     });
     expect(screen.queryByTestId("sidebar-machines-attention-badge")).toBeNull();
@@ -402,6 +396,32 @@ describe("SidebarUpdatesBadge", () => {
       machines: [{ ...offline, host: { ...offline.host, lastSeenAt: 200 } }],
     });
     expect(screen.getByTestId("sidebar-machines-attention-badge")).toBeTruthy();
+  });
+
+  it("names the update destination in the machine warning menu", async () => {
+    renderBadge({
+      machines: [
+        machine({
+          host: makeHost({
+            name: "Work laptop",
+            status: "disconnected",
+            lastRejectedProtocolVersion: HOST_DAEMON_PROTOCOL_VERSION - 1,
+          }),
+          canRetryDaemonUpdate: true,
+        }),
+      ],
+    });
+
+    const warning = screen.getByRole("link", {
+      name: "Work laptop needs an update",
+    });
+
+    expect(warning.getAttribute("href")).toBe("/settings/updates");
+    fireEvent.contextMenu(warning, { button: 2 });
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: "Updates settings" }),
+    );
+    expect(screen.queryByTestId("sidebar-machines-attention-badge")).toBeNull();
   });
 
   it("shows the footer machine warning as a borderless icon button only while a machine needs attention", () => {

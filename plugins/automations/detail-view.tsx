@@ -57,7 +57,7 @@ import {
   PERSONAL_PROJECT_ID,
 } from "./lib/format-schedule";
 import { AutomationMetadataItem, automationErrorMessage } from "./metadata";
-import { AutomationActionsMenu } from "./actions-menu";
+import { buildAutomationActionItems } from "./actions-menu";
 import { ScriptMachinePanel } from "./src/script-machine-panel.js";
 
 interface AutomationRunsViewState {
@@ -934,19 +934,17 @@ export function AutomationDetailView({
           onCheckedChange={onToggle}
         />
       }
-      overflowMenu={
-        <AutomationActionsMenu
-          name={automation.name}
-          pending={actionPending}
-          runDisabledReason={
-            requiresPrompt
-              ? "Add a prompt before running this automation."
-              : undefined
-          }
-          onRunNow={onRunNow}
-          onDelete={onDelete}
-        />
-      }
+      actionMenu={{
+        label: `${automation.name} actions`,
+        disabled: actionPending,
+        items: buildAutomationActionItems({
+          runDisabledReason: requiresPrompt
+            ? "Add a prompt before running this automation."
+            : undefined,
+          onRunNow,
+          onDelete,
+        }),
+      }}
     >
       <ResourceDetailStack>
         <ResourceDefinitionSection

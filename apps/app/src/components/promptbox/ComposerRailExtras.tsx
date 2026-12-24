@@ -77,12 +77,8 @@ function OverflowingComposerRailExtras({
 
   const [hasPinnedContent, setHasPinnedContent] = useState(false);
   const [localOpen, setLocalOpen] = useState(false);
-  const open = toolbar ? toolbar.menu.kind !== "closed" : localOpen;
-
-  const setOpen = (next: boolean) =>
-    toolbar
-      ? toolbar.setMenu({ kind: next ? "more" : "closed" })
-      : setLocalOpen(next);
+  const open = toolbar?.moreOpen ?? localOpen;
+  const setOpen = toolbar?.setMoreOpen ?? setLocalOpen;
 
   const forceMenu =
     !!toolbar && (toolbar.hidden.length > 0 || toolbar.narrow || open);
@@ -212,18 +208,23 @@ function OverflowingComposerRailExtras({
               align="end"
               side="top"
               aria-label="Composer controls"
+              onInteractOutside={(event) => {
+                if (
+                  event.target instanceof Element &&
+                  event.target.closest("[data-composer-control-menu]")
+                )
+                  event.preventDefault();
+              }}
               className="flex w-max max-w-[min(28rem,calc(100vw-2rem))] flex-wrap items-center gap-2 p-2"
             >
-              {toolbar?.menu.kind !== "customize" && (
+              {mode === "all-collapsed" ? pinned : null}
+              {mode !== "inline" && children}
+              {toolbar && (
                 <>
-                  {mode === "all-collapsed" ? pinned : null}
-                  {mode !== "inline" && children}
-                  {toolbar && (
-                    <div className="contents" ref={toolbar.setTarget} />
-                  )}
+                  <div className="contents" ref={toolbar.setTarget} />
+                  <ToolbarPreferences />
                 </>
               )}
-              {toolbar && <ToolbarPreferences toolbar={toolbar} />}
             </PopoverContent>
           </Popover>
           {measuresExtrasInHidden ? (

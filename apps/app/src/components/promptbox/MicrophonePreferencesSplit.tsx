@@ -3,6 +3,7 @@ import { defineSplit } from "@/lib/define-split";
 
 export const MicrophonePreferencesSplit = defineSplit<{
   open: boolean;
+  contextMenu?: boolean;
   onCaptureReady?: () => void;
 }>({
   id: "microphone-preferences",
