@@ -3,6 +3,7 @@ import {
   buildLocalFileAnchorHref,
   parseLocalFileHref,
   resolveRelativeLocalFileHref,
+  resolveMarkdownDirectoryLink,
   type MarkdownAbsoluteLocalFileLinkRouting,
 } from "./markdown-local-file-link.js";
 
@@ -276,6 +277,63 @@ describe("parseLocalFileHref", () => {
         }),
       ).toBeNull();
     }
+  });
+});
+
+describe("resolveMarkdownDirectoryLink", () => {
+  const relative = { baseDir: "/workspace/docs", rootPath: "/workspace" };
+
+  it.each([
+    ["/workspace/docs/Library%20Shots/", "/workspace/docs/Library Shots"],
+    ["file:///workspace/docs/iphone/", "/workspace/docs/iphone"],
+    ["../art/v1.0/", "/workspace/art/v1.0"],
+    ["../", "/workspace"],
+  ])("keeps the directory intent of %s under its root", (href, path) => {
+    const link = resolveMarkdownDirectoryLink(
+      href,
+      CONTAINED_WORKSPACE_ABSOLUTE_LINKS,
+      relative,
+    );
+
+    expect(link).toEqual({
+      kind: "directory",
+      lineRange: null,
+      openTargetId: null,
+      path,
+    });
+    expect(buildLocalFileAnchorHref(link, href)).toBe(
+      "file://" + encodeURI(path) + "/",
+    );
+  });
+
+  it.each([
+    "/",
+    "//workspace/share/",
+    "/workspace-other/docs/",
+    "/workspace/../private/",
+    "%2e%2e/%2e%2e/private/",
+    "~/assets/",
+    "file://elsewhere/workspace/docs/",
+    "https://example.test/workspace/",
+    "cursor://file/workspace/docs/",
+    "/workspace/bad%00dir/",
+    "/workspace/name%23fragment/",
+    "/workspace/?next=/",
+    "/workspace/missing-slash",
+    "/workspace/img.png",
+  ])("does not promote %s to a local folder", (href) => {
+    expect(
+      resolveMarkdownDirectoryLink(href, TRUSTED_HOST_ABSOLUTE_LINKS, relative),
+    ).toBeNull();
+  });
+
+  it("requires a workspace even for trusted chat links", () => {
+    expect(
+      resolveMarkdownDirectoryLink(
+        "/workspace/docs/",
+        TRUSTED_HOST_ABSOLUTE_LINKS,
+      ),
+    ).toBeNull();
   });
 });
 
