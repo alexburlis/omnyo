@@ -62,13 +62,23 @@ export function PluginProviderModelPicker({
       controller.sessionOptionSelectionsForProvider,
   });
 
+  const selectedRow = controller.catalogModelOptions.find(
+    (row) => row.value === controller.selectedModel,
+  );
+
   const emit = useCallback(
-    (next: ExperimentalProviderModelPickerValue) => {
-      if (selectionKey(next) !== selectionKey(value)) {
-        onChange(next);
+    (next: ExperimentalProviderModelPickerValue, row = selectedRow) => {
+      const selection =
+        row?.reasoningOptions.length === 0 &&
+        row.reasoningDiscovery !== "unknown"
+          ? { ...next, reasoningLevel: row.defaultReasoningLevel }
+          : next;
+
+      if (selectionKey(selection) !== selectionKey(value)) {
+        onChange(selection);
       }
     },
-    [onChange, value],
+    [onChange, selectedRow, value],
   );
 
   useEffect(() => {
@@ -155,19 +165,22 @@ export function PluginProviderModelPicker({
           ? row.serviceTierOptions
           : [];
 
-      emit({
-        providerId: selection.providerId,
-        model: selection.model,
-        reasoningLevel: selection.reasoningLevel,
-        ...(providerHasServiceTiers && requestedServiceTier !== undefined
-          ? {
-              serviceTier: reconcileServiceTier(
-                requestedServiceTier,
-                offeredServiceTiers,
-              ),
-            }
-          : {}),
-      });
+      emit(
+        {
+          providerId: selection.providerId,
+          model: selection.model,
+          reasoningLevel: selection.reasoningLevel,
+          ...(providerHasServiceTiers && requestedServiceTier !== undefined
+            ? {
+                serviceTier: reconcileServiceTier(
+                  requestedServiceTier,
+                  offeredServiceTiers,
+                ),
+              }
+            : {}),
+        },
+        row,
+      );
 
       return true;
     },

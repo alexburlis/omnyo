@@ -109,6 +109,7 @@ function toModelPickerOption(
     ...(model.routeProviderId
       ? { routeProviderId: model.routeProviderId }
       : {}),
+    reasoningDiscovery: model.reasoningDiscovery,
     reasoningOptions: modelReasoningOptions(model, provider),
     defaultReasoningLevel: model.defaultReasoningEffort,
     serviceTierOptions: resolveServiceTierOptions({ provider, model }),
