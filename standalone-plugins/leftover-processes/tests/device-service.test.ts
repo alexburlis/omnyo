@@ -8,7 +8,10 @@ const boot = { pid: 123, startedAt: "start", generation: "boot", port: 5554 };
 
 const minute = 60000;
 
-function setup(retired?: (id: string, host: string) => Promise<boolean>) {
+function setup(
+  retired?: (id: string, host: string) => Promise<boolean>,
+  pressureLevel?: (hostId: string) => Promise<"normal" | "warning" | "critical" | null>,
+) {
   let now = 0;
   const data = new Map<string, Lease>();
 
@@ -41,6 +44,7 @@ function setup(retired?: (id: string, host: string) => Promise<boolean>) {
     settings: async () => settings,
     settled: async () => true,
     retired,
+    pressureLevel,
     noticeUntil: 0,
   });
 
@@ -117,4 +121,17 @@ it("never expires a live owner's forgotten release by age alone", async () => {
   await service.start(target, "a");
   await advance(12);
   expect(runtime.stop).not.toHaveBeenCalled();
+});
+
+it("tightens idle device grace to 3 minutes under critical pressure while honoring keeps", async () => {
+  let pressure: "normal" | "warning" | "critical" = "critical";
+  const { service, runtime, advance } = setup(undefined, async () => pressure);
+  const kept = await service.start({ ...target, deviceId: "Omnyo_kept" }, "a", true);
+  service.release(kept.id, "a", kept.consumers[0]!.id);
+  const free = await service.start({ ...target, deviceId: "Omnyo_free" }, "a");
+  service.release(free.id, "a", free.consumers[0]!.id);
+  await advance(2);
+  expect(runtime.stop).toHaveBeenCalledTimes(1);
+  expect(vi.mocked(runtime.stop).mock.calls[0]?.[0].deviceId).toBe("Omnyo_free");
+  pressure = "normal";
 });

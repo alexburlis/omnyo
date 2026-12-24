@@ -12,6 +12,14 @@ const percent = z.number().min(0).max(100).nullable();
 
 const bytes = z.number().int().nonnegative().nullable();
 
+export const memoryPressureLevelSchema = z.enum([
+  "normal",
+  "warning",
+  "critical",
+]);
+
+export type MemoryPressureLevel = z.infer<typeof memoryPressureLevelSchema>;
+
 export const machineMetricsSchema = z.strictObject({
   cpuPercent: percent,
   gpuPercent: percent,
@@ -20,6 +28,7 @@ export const machineMetricsSchema = z.strictObject({
   memoryUsedBytes: bytes,
   memoryTotalBytes: bytes,
   memoryPressurePercent: percent,
+  memoryPressureLevel: memoryPressureLevelSchema.nullable().optional(),
   swapUsedBytes: bytes,
   swapTotalBytes: bytes,
   diskBusyPercent: percent,
@@ -29,6 +38,65 @@ export const machineMetricsSchema = z.strictObject({
 });
 
 export type MachineMetrics = z.infer<typeof machineMetricsSchema>;
+
+export function effectiveMemoryPressurePercent(
+  metrics: Pick<
+    MachineMetrics,
+    "memoryUsedBytes" | "memoryTotalBytes" | "memoryPressurePercent"
+  >,
+): number | null {
+  const usedPercent =
+    metrics.memoryUsedBytes !== null &&
+    metrics.memoryTotalBytes !== null &&
+    metrics.memoryTotalBytes > 0
+      ? Math.min(
+          100,
+          Math.max(
+            0,
+            (metrics.memoryUsedBytes / metrics.memoryTotalBytes) * 100,
+          ),
+        )
+      : null;
+
+  if (usedPercent !== null && metrics.memoryPressurePercent !== null) {
+    return Math.max(usedPercent, metrics.memoryPressurePercent);
+  }
+
+  return usedPercent ?? metrics.memoryPressurePercent;
+}
+
+export function classifyMemoryPressureLevel(
+  metrics: Pick<
+    MachineMetrics,
+    | "memoryUsedBytes"
+    | "memoryTotalBytes"
+    | "memoryPressurePercent"
+    | "memoryPressureLevel"
+  >,
+): MemoryPressureLevel | null {
+  if (
+    metrics.memoryPressureLevel !== null &&
+    metrics.memoryPressureLevel !== undefined
+  ) {
+    return metrics.memoryPressureLevel;
+  }
+
+  const effective = effectiveMemoryPressurePercent(metrics);
+
+  if (effective === null) {
+    return null;
+  }
+
+  if (effective >= 88) {
+    return "critical";
+  }
+
+  if (effective >= 75) {
+    return "warning";
+  }
+
+  return "normal";
+}
 
 export type MachineSample = MachineMetrics & { at: number };
 

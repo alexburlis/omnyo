@@ -105,7 +105,27 @@ interface SetupOptions {
   running?: RunningThread[];
   detectedParallelism?: number;
   detectedFacts?: DetectedFacts | null;
-  projects?: Array<{ id: string; name: string }>;
+  projects?: Array<{
+    id: string;
+    name: string;
+    sources?: Array<{ type: "local_path"; hostId: string; path: string }>;
+  }>;
+  hostsHealth?: () => Promise<{
+    hosts: Array<{
+      hostId: string;
+      samples: Array<{
+        at: number;
+        memoryUsedBytes: number | null;
+        memoryTotalBytes: number | null;
+        memoryPressurePercent: number | null;
+        memoryPressureLevel?: "normal" | "warning" | "critical" | null;
+      }>;
+    }>;
+  }>;
+  pathsExist?: (args: {
+    hostId: string;
+    paths: string[];
+  }) => Promise<{ existence: Record<string, boolean> }>;
   startMachines?: (threadId: string) => StartMachines;
   moveStart?: (args: MoveStartArgs) => MoveStartResult;
   subscribe?: PluginApi["sdk"]["subscribe"];
@@ -130,12 +150,15 @@ async function setup(options: SetupOptions = {}) {
           typeof options.hosts === "function"
             ? options.hosts()
             : (options.hosts ?? []),
+        ...(options.hostsHealth ? { health: options.hostsHealth } : {}),
+        ...(options.pathsExist ? { pathsExist: options.pathsExist } : {}),
       },
       projects: {
         list: async () =>
           (options.projects ?? []).map((project) => ({
             id: project.id,
             name: project.name,
+            ...(project.sources ? { sources: project.sources } : {}),
           })),
       },
       threads: {
@@ -1423,6 +1446,12 @@ describe("overflow", () => {
       stdout: "App: macos, xcode, tag:dia",
     });
     await expect(
+      harness.behavior.runCli(["needs", "proj-a", "any-os"]),
+    ).resolves.toMatchObject({
+      exitCode: 0,
+      stdout: "App: any machine",
+    });
+    await expect(
       harness.behavior.runCli(["needs", "proj-a", "same-os"]),
     ).resolves.toMatchObject({
       exitCode: 0,
@@ -1431,5 +1460,162 @@ describe("overflow", () => {
     await expect(
       harness.behavior.runCli(["needs", "proj-a", "quantum"]),
     ).resolves.toMatchObject({ exitCode: 1 });
+  });
+
+  it("throttles warning/critical hosts and skips pressured overflow candidates", async () => {
+    const recorder = recordMoves();
+    const now = Date.now();
+
+    const { harness, hook } = await setup({
+      configuration: overflowConfiguration({
+        hostOverrides: [
+          { hostId: "host-a", limit: 4 },
+          { hostId: "host-b", limit: 4 },
+          { hostId: "host-c", limit: 4 },
+        ],
+      }),
+      capacities,
+      facts: macFacts,
+      hosts: [laptop, air, studio],
+      running: [],
+      startMachines: listing(
+        { hostId: "host-b", name: "Air" },
+        { hostId: "host-c", name: "Studio" },
+      ),
+      moveStart: recorder.moveStart,
+      hostsHealth: async () => ({
+        hosts: [
+          {
+            hostId: "host-a",
+            samples: [
+              {
+                at: now,
+                memoryUsedBytes: 90,
+                memoryTotalBytes: 100,
+                memoryPressurePercent: 90,
+                memoryPressureLevel: "critical",
+              },
+            ],
+          },
+          {
+            hostId: "host-b",
+            samples: [
+              {
+                at: now,
+                memoryUsedBytes: 80,
+                memoryTotalBytes: 100,
+                memoryPressurePercent: 80,
+                memoryPressureLevel: "warning",
+              },
+            ],
+          },
+          {
+            hostId: "host-c",
+            samples: [
+              {
+                at: now,
+                memoryUsedBytes: 30,
+                memoryTotalBytes: 100,
+                memoryPressurePercent: 30,
+                memoryPressureLevel: "normal",
+              },
+            ],
+          },
+        ],
+      }),
+    });
+
+    const detector = harness.behavior.runService("capacity-detector");
+
+    try {
+      await vi.waitFor(async () => {
+        const decision = await hook(dispatchContext({ hostId: "host-a" }));
+        expect(decision.action).toBe("wait");
+      });
+
+      const view = await harness.behavior.callRpc("getConfiguration", null);
+
+      const hostsById = new Map(
+        (
+          view as { hosts: Array<{ id: string; effectiveLimit: number }> }
+        ).hosts.map((host) => [host.id, host.effectiveLimit]),
+      );
+
+      expect(hostsById.get("host-a")).toBe(0);
+      expect(hostsById.get("host-b")).toBe(2);
+      expect(hostsById.get("host-c")).toBe(4);
+
+      await queueWaitingChat(harness);
+      await vi.waitFor(() => expect(recorder.moves).toHaveLength(1));
+      expect(recorder.moves[0]?.hostId).toBe("host-c");
+    } finally {
+      detector.controller.abort();
+      await detector.done;
+    }
+  });
+
+  it("allows cross-OS overflow only when OS-locking markers are verified absent", async () => {
+    const allowed = recordMoves();
+    const blocked = recordMoves();
+
+    const windowsAir = [
+      factsFor("host-a"),
+      factsFor("host-b", {
+        os: "windows",
+        arch: "x64",
+        tools: { xcode: false, nvidiaGpu: null },
+      }),
+    ];
+
+    const clean = await setup({
+      configuration: overflowConfiguration(),
+      capacities,
+      facts: windowsAir,
+      hosts: [laptop, air],
+      projects: [
+        {
+          id: "proj-a",
+          name: "Web",
+          sources: [{ type: "local_path", hostId: "host-a", path: "/repo" }],
+        },
+      ],
+      running: [running({ hostId: "host-a" })],
+      startMachines: listing({ hostId: "host-b", name: "Air" }),
+      moveStart: allowed.moveStart,
+      pathsExist: async ({ paths }) => ({
+        existence: Object.fromEntries(paths.map((p) => [p, false])),
+      }),
+    });
+
+    await queueWaitingChat(clean.harness);
+    await vi.waitFor(() => expect(allowed.moves).toHaveLength(1));
+
+    const apple = await setup({
+      configuration: overflowConfiguration(),
+      capacities,
+      facts: windowsAir,
+      hosts: [laptop, air],
+      projects: [
+        {
+          id: "proj-a",
+          name: "iOS",
+          sources: [
+            { type: "local_path", hostId: "host-a", path: "/ios-repo" },
+          ],
+        },
+      ],
+      running: [running({ hostId: "host-a" })],
+      startMachines: listing({ hostId: "host-b", name: "Air" }),
+      moveStart: blocked.moveStart,
+      pathsExist: async ({ paths }) => ({
+        existence: Object.fromEntries(
+          paths.map((p) => [p, p.endsWith("/Podfile")]),
+        ),
+      }),
+    });
+
+    await queueWaitingChat(apple.harness);
+    await settle();
+    expect(blocked.moves).toHaveLength(0);
   });
 });

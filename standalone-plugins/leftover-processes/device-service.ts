@@ -1,7 +1,11 @@
 import { randomUUID } from "node:crypto";
 import type { Target, Launch, Owned, Boot, Device } from "./device-contract";
 import type { Lease, DeviceStore } from "./device-store";
-import { decideDevice } from "./device-policy";
+import {
+  CRITICAL_DEVICE_MIN_GRACE_MS,
+  DEFAULT_DEVICE_MIN_GRACE_MS,
+  decideDevice,
+} from "./device-policy";
 
 export interface Runtime {
   off?: (target: Launch) => Promise<boolean>;
@@ -18,6 +22,8 @@ type Settings = {
   deviceIdleMinutes: number;
 };
 
+type HostMemoryPressure = "normal" | "warning" | "critical" | null;
+
 interface Options {
   runtime: Runtime;
   store: DeviceStore;
@@ -25,7 +31,28 @@ interface Options {
   now: () => number;
   settled: (thread: string, host: string) => Promise<boolean>;
   retired?: (thread: string, host: string) => Promise<boolean>;
+  pressureLevel?: (hostId: string) => Promise<HostMemoryPressure>;
   noticeUntil: number;
+}
+
+function effectiveDeviceTiming(s: Settings, pressure: HostMemoryPressure) {
+  const configured = s.deviceIdleMinutes * 60000;
+
+  if (pressure === "critical") {
+    return {
+      grace: Math.min(configured, 3 * 60000),
+      minGraceMs: CRITICAL_DEVICE_MIN_GRACE_MS,
+    };
+  }
+
+  if (pressure === "warning") {
+    return {
+      grace: Math.min(configured, 10 * 60000),
+      minGraceMs: DEFAULT_DEVICE_MIN_GRACE_MS,
+    };
+  }
+
+  return { grace: configured, minGraceMs: DEFAULT_DEVICE_MIN_GRACE_MS };
 }
 
 function enabled(s: Settings, l: Lease) {
@@ -49,6 +76,7 @@ export function createDeviceService({
   settings,
   settled,
   retired,
+  pressureLevel,
   noticeUntil,
 }: Options) {
   const restarted = new Set<string>();
@@ -188,6 +216,8 @@ export function createDeviceService({
 
     try {
       const s = await settings();
+      const pressure = pressureLevel ? await pressureLevel(l.hostId) : null;
+      const timingPolicy = effectiveDeviceTiming(s, pressure);
       const gap = restarted.delete(l.id);
       const reason = await hold(l);
 
@@ -206,7 +236,8 @@ export function createDeviceService({
           ...l,
           lastCheck: gap ? null : l.lastCheck,
           hold: reason,
-          grace: s.deviceIdleMinutes * 60000,
+          grace: timingPolicy.grace,
+          minGraceMs: timingPolicy.minGraceMs,
         },
         time,
       );
@@ -222,6 +253,8 @@ export function createDeviceService({
       if (!eligible || !enabled(s, l)) return;
       const recheck = await hold(row);
       const final = await settings();
+      const finalPressure = pressureLevel ? await pressureLevel(row.hostId) : null;
+      const finalTiming = effectiveDeviceTiming(final, finalPressure);
 
       if (get(row.id).revision !== row.revision) return;
 
@@ -229,6 +262,8 @@ export function createDeviceService({
         recheck !== null ||
         !enabled(final, row) ||
         final.deviceIdleMinutes !== s.deviceIdleMinutes ||
+        finalTiming.grace !== timingPolicy.grace ||
+        finalTiming.minGraceMs !== timingPolicy.minGraceMs ||
         now() - time > 60000 ||
         now() < time
       ) {

@@ -143,7 +143,30 @@ export function satisfiesNeed(
 }
 
 const HOME_MACHINE_WORDS =
-  /\b(?:xcode|xcodebuild|ios|ipados|iphone|ipad|simulators?|testflight|app store|releases?|releasing|ship|shipping|deploy|deploying|notari[sz]e)\b/iu;
+  /\b(?:xcode|xcodebuild|ios|ipados|iphone|ipad|macos|swift|cocoapods|pod install|simctl|xcrun|instruments|catalyst|watchos|tvos|visionos|runshelf|applescript|osascript|dmg|pkg|codesign|simulators?|testflight|app store|releases?|releasing|ship|shipping|deploy|deploying|notari[sz]e)\b/iu;
+
+export const OS_LOCKING_SOURCE_MARKERS = [
+  "ios",
+  "macos",
+  "apple",
+  "Podfile",
+  "project.yml",
+  "Info.plist",
+  "Package.swift",
+  "Package.appxmanifest",
+] as const;
+
+export function resolveEffectiveProjectNeeds(
+  declared: Need[] | null,
+  originOs: MachineOs | undefined,
+  detectedAnyOs: boolean,
+): Need[] | null {
+  if (declared !== null) return declared;
+
+  if (detectedAnyOs) return [];
+
+  return originOs === undefined ? null : sameOs(originOs);
+}
 
 export function homeMachineWord(text: string): string | null {
   return HOME_MACHINE_WORDS.exec(text)?.[0] ?? null;
@@ -161,6 +184,7 @@ export interface ChooseOverflowTargetInput {
   facts: ReadonlyMap<string, MachineFacts>;
   overflow: OverflowConfiguration;
   freeSlots: (hostId: string) => number;
+  detectedAnyOs?: boolean;
 }
 
 export function chooseOverflowTarget(
@@ -169,9 +193,11 @@ export function chooseOverflowTarget(
   if (!input.overflow.enabled) return null;
   const originFacts = input.facts.get(input.originHostId);
 
-  const needs =
-    declaredNeeds(input.overflow, input.projectId) ??
-    (originFacts === undefined ? null : sameOs(originFacts.os));
+  const needs = resolveEffectiveProjectNeeds(
+    declaredNeeds(input.overflow, input.projectId),
+    originFacts?.os,
+    input.detectedAnyOs === true,
+  );
 
   if (needs === null) return null;
 

@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { decideDevice, type DeviceFacts } from "../device-policy";
+import { CRITICAL_DEVICE_MIN_GRACE_MS, decideDevice, type DeviceFacts } from "../device-policy";
 
 const minute = 60000;
 
@@ -29,4 +29,22 @@ it.each([
     eligible: false,
     reason: hold,
   });
+});
+
+it("enforces a 5-minute default floor and allows a 3-minute floor under critical pressure", () => {
+  const shortGrace: DeviceFacts = {
+    idleSince: 0,
+    lastCheck: 4 * minute,
+    hold: null,
+    grace: 2 * minute,
+  };
+
+  expect(decideDevice(shortGrace, 5 * minute - 1).eligible).toBe(false);
+  expect(decideDevice(shortGrace, 5 * minute).eligible).toBe(true);
+  expect(
+    decideDevice(
+      { ...shortGrace, lastCheck: 2 * minute, minGraceMs: CRITICAL_DEVICE_MIN_GRACE_MS },
+      3 * minute,
+    ).eligible,
+  ).toBe(true);
 });

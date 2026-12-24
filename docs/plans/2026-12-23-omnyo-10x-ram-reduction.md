@@ -164,14 +164,17 @@ Silent-failure surfaces guarded:
 
 - [x] High-risk plan review closed: Lane 1 (ToS, Auth, Isolation & Concurrency) and Lane 2 (SQLite, Electron UI, Overlays & Perf) approved `rev-2026-12-23-v2` with zero unresolved blockers.
 - [x] Track 1 (`perf/ram-track1-server-sqlite`): Server, SQLite, idle maintenance, `account-pool`, lazy `sharp`, V8 heap limits, and validated ExecPlan.
-- [ ] Track 2 (`perf/ram-track2-acp-http-mcp`): ACP zombie `SIGTERM` fix, parallel host-daemon shutdown, loopback Streamable HTTP `omnyo-bridge` MCP.
-- [ ] Track 3 (`perf/ram-track3-desktop-memory`): Desktop preload cap, UTF-16 budget & bootstrap eviction, React `Activity`/virtualization/diff-worker trim, xterm `WebglAddon` dispose-on-park, hidden `WebContentsView` LRU suspension.
-- [ ] Track 4 (deferred): Host-level provider bridge pooling, `sessionSkillCatalogHashes` retention, unified `workspace-read-child` pool, trusted builtin plugin co-hosting, triple launcher collapse.
-- [ ] Track 5 (deferred): ToS-safe single-owner Option A Codex multiplexing (`actor-codex-pool`), reaper fixes, idle footprint recycle.
-- [ ] Track 6 (deferred): RAM-aware `concurrency-limit`, OS-agnostic overflow defaults, `leftover-processes` tightened device/idle defaults.
+- [x] Track 2 (`perf/ram-track2-acp-http-mcp`): ACP zombie `SIGTERM` fix, parallel host-daemon shutdown, loopback Streamable HTTP `omnyo-bridge` MCP (merged via PR #414).
+- [x] Track 3 (`perf/ram-track3-desktop-memory`): Desktop preload cap, UTF-16 budget & bootstrap eviction, React `Activity`/virtualization/diff-worker trim, xterm `WebglAddon` dispose-on-park, hidden `WebContentsView` LRU suspension (merged via PR #416).
+- [x] Track 4 (`perf/ram-track4-host-worker-consolidation`, PR #427): Host-level provider bridge pooling, `sessionSkillCatalogHashes` retention, 45s idle workspace-read/plugin-host worker retirement, collapsed launchd supervisor wrapper.
+- [x] Track 5 (`perf/ram-track5-codex-pool-reaper`, PR #430): ToS-safe single-owner Option A Codex multiplexing (`actor-codex-pool`), mid-turn subagent unload, reaper fixes, idle >512 MiB footprint recycle.
+- [x] Track 6 (`perf/ram-track6-ram-admission-leftovers`, current PR): RAM-aware `concurrency-limit`, `any-os` overflow & conservative source-marker detection, `leftover-processes` tightened device/idle defaults with pressure overrides.
 
 ## Decision Log
 
 - 2026-12-23 (`rev-2026-12-23-v2`): Chose **Option A** over Option B for deferred Track 5 because 15/15 live Codex threads on `Mac Pro` use `account-pool` (Option A saves ~7.5-8 GB vs ~2.5 GB) and `codex-adapter.ts` already strips `x-omnyo-account-pool-token` while forwarding identical per-thread headers to OpenAI. Hard-excluded `botRoute`, `team:`, bypassed, and stamped/sandboxed runs and required a dedicated `actor-codex-pool` token. Recorded separate caveat that rotating consumer ChatGPT subscriptions across accounts is an `account-pool` ToS risk independent of local `codex app-server` multiplexing.
 - 2026-12-23 (`rev-2026-12-23-v2`): Permanently dropped Track 5b (`agy acp` multi-session sharing) to keep Google Antigravity maximally conservative.
 - 2026-12-23 (`rev-2026-12-23-v2`): Resolved all 6 Lane 1 findings (B1-B6) and all 9 Lane 2 findings (1-9) before execution: worker-side WAL truncate, `/internal/machine-health` and WS `"ping"` exclusions, `foreground: 2` preservation, `Worker` `resourceLimits` instead of `execArgv`, lazy `sharp` keeping Canvas portable packaging, bounded `seedThreadOpenSnapshots` + cold-wake bootstrap reload, `suspendedEntries` generation-preserving browser view restore, no global Electron `js-flags`, and `WebglAddon` dispose-before-remove with `loseContext()` after dispose.
+- 2026-12-24 (Track 4, PR #427): Replaced shared-`process.env` plugin co-hosting with 45s idle `plugin-host` worker retirement to preserve per-plugin environment and crash isolation while still shedding idle worker RAM.
+- 2026-12-24 (Track 5, PR #430): Verified live `codex-cli 0.179.0` exposes no standalone `--code-mode-host` subcommand; multiplexing eligible single-owner threads onto one untagged `codex app-server` naturally shares one local code-mode host.
+- 2026-12-24 (Track 6): Deliberately omitted injecting `NODE_OPTIONS=--max-old-space-size=1536` into agent shells because `BLOCKED_BRIDGE_CHILD_ENV_PREFIXES` strips `NODE_*`, dynamic `shellEnv` edits bump `shellEnvGeneration` and churn live sessions, `launcher.ts` would widen tighter 256/640 MB limits up to 1536 MB, and a 1.5 GB cap OOMs `tsc`/`vite`/`vitest`.

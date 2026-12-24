@@ -388,3 +388,44 @@ describe("nextStep", () => {
     expect(nextStep(disposition, NOW)).toBe(expected);
   });
 });
+
+describe("pressure idle grace override", () => {
+  it("shortens idle timers only and preserves safety holds", () => {
+    const override = 3 * 60_000;
+    const veryRecent = { kind: "idle" as const, since: NOW - 60_000 };
+
+    expect(decide({ ...BASE, thread: veryRecent, idleGraceMsOverride: override })).toEqual({
+      kind: "waiting",
+      reason: "timer",
+      stopAt: veryRecent.since + override,
+    });
+    expect(decide({ ...BASE, thread: IDLE_RECENT, idleGraceMsOverride: override })).toEqual({
+      kind: "stop",
+      reason: "idle",
+    });
+    expect(decide({ ...BASE, kept: true, idleGraceMsOverride: override })).toEqual({
+      kind: "kept",
+      reason: "user",
+    });
+    expect(decide({ ...BASE, threadBusy: true, idleGraceMsOverride: override })).toEqual({
+      kind: "waiting",
+      reason: "busy",
+      stopAt: null,
+    });
+    expect(decide({ ...BASE, openWork: true, idleGraceMsOverride: override })).toEqual({
+      kind: "waiting",
+      reason: "open-work",
+      stopAt: null,
+    });
+    expect(
+      decide({
+        ...BASE,
+        settings: { autoStop: false, idleHours: 1 },
+        idleGraceMsOverride: override,
+      }),
+    ).toEqual({ kind: "waiting", reason: "timer", stopAt: null });
+    expect(decide({ ...BASE, installedAt: NOW - HOUR, idleGraceMsOverride: override }).kind).toBe(
+      "waiting",
+    );
+  });
+});

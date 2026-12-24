@@ -17,7 +17,9 @@ import {
   automaticHostLimit,
   MAX_LIMIT_VALUE,
   parseLimitValue,
+  resolveEffectiveHostLimit,
   resolveHostLimit,
+  type MemoryPressureTier,
 } from "./limits.js";
 import {
   chooseOverflowTarget,
@@ -28,6 +30,7 @@ import {
   hostSetting,
   NEED_TOKENS,
   needSchema,
+  OS_LOCKING_SOURCE_MARKERS,
   overflowConfigurationSchema,
   parseNeedToken,
   tagSchema,
@@ -52,6 +55,10 @@ const RETRY_MAX_MS = 30_000;
 const RESERVATION_MS = 2 * 60 * 1000;
 
 const MOVE_COOLDOWN_MS = 30_000;
+
+const HEALTH_POLL_MS = 10_000;
+
+const MACHINE_STALE_MS = 15_000;
 
 const MAX_MOVES_PER_CHAT = 3;
 
@@ -303,6 +310,14 @@ function parseTags(raw: string): string[] {
 
 function parseNeeds(tokens: readonly string[]): Need[] | null {
   if (tokens.length === 1 && tokens[0] === "same-os") return null;
+
+  if (
+    tokens.length === 1 &&
+    (tokens[0]?.toLowerCase() === "any-os" ||
+      tokens[0]?.toLowerCase() === "any")
+  )
+    return [];
+
   const needs: Need[] = [];
 
   for (const token of tokens.flatMap((value) => value.split(","))) {
@@ -311,7 +326,7 @@ function parseNeeds(tokens: readonly string[]): Need[] | null {
 
     if (need === null) {
       throw new PluginCliError(
-        `Unknown need "${token}". Use ${NEED_TOKENS}, or same-os.`,
+        `Unknown need "${token}". Use ${NEED_TOKENS}, any-os, or same-os.`,
         { code: "invalid_need" },
       );
     }
@@ -458,6 +473,56 @@ export default async function concurrencyLimitPlugin(
     ]),
   );
 
+  const hostPressureByHostId = new Map<string, MemoryPressureTier>();
+
+  function classifyHealthSample(
+    entry: {
+      samples: readonly {
+        at: number;
+        memoryUsedBytes: number | null;
+        memoryTotalBytes: number | null;
+        memoryPressurePercent: number | null;
+        memoryPressureLevel?: "normal" | "warning" | "critical" | null;
+      }[];
+    },
+    now: number,
+  ): MemoryPressureTier {
+    const last = entry.samples.at(-1);
+
+    if (!last || now - last.at >= MACHINE_STALE_MS) return null;
+
+    if (
+      last.memoryPressureLevel === "normal" ||
+      last.memoryPressureLevel === "warning" ||
+      last.memoryPressureLevel === "critical"
+    ) {
+      return last.memoryPressureLevel;
+    }
+
+    const usedPercent =
+      last.memoryUsedBytes !== null &&
+      last.memoryTotalBytes !== null &&
+      last.memoryTotalBytes > 0
+        ? Math.min(
+            100,
+            Math.max(0, (last.memoryUsedBytes / last.memoryTotalBytes) * 100),
+          )
+        : null;
+
+    const effective =
+      usedPercent !== null && last.memoryPressurePercent !== null
+        ? Math.max(usedPercent, last.memoryPressurePercent)
+        : (usedPercent ?? last.memoryPressurePercent);
+
+    if (effective === null) return null;
+
+    if (effective >= 88) return "critical";
+
+    if (effective >= 75) return "warning";
+
+    return "normal";
+  }
+
   async function readConfiguration() {
     const [availableHosts, projects] = await Promise.all([
       api.sdk.hosts.list(),
@@ -483,7 +548,10 @@ export default async function concurrencyLimitPlugin(
           status,
           availableParallelism,
           automaticLimit: automaticHostLimit(availableParallelism),
-          effectiveLimit: resolved.limit,
+          effectiveLimit: resolveEffectiveHostLimit(
+            resolved.limit,
+            hostPressureByHostId.get(id) ?? null,
+          ),
           override: resolved.mode === "override" ? resolved.limit : null,
           facts: facts.get(id) ?? null,
           takesOverflow: setting.takesOverflow,
@@ -923,6 +991,45 @@ export default async function concurrencyLimitPlugin(
     });
   }
 
+  async function pollHostHealth(signal: AbortSignal): Promise<void> {
+    if (typeof api.sdk.hosts.health !== "function") return;
+
+    try {
+      const response = await api.sdk.hosts.health({ signal });
+      const now = Date.now();
+      const seen = new Set<string>();
+      let changed = false;
+
+      for (const entry of response.hosts) {
+        seen.add(entry.hostId);
+        const next = classifyHealthSample(entry, now);
+        const previous = hostPressureByHostId.get(entry.hostId) ?? null;
+
+        if (next === null) {
+          if (hostPressureByHostId.delete(entry.hostId)) changed = true;
+        } else if (previous !== next) {
+          hostPressureByHostId.set(entry.hostId, next);
+          changed = true;
+        }
+      }
+
+      for (const hostId of [...hostPressureByHostId.keys()]) {
+        if (!seen.has(hostId)) {
+          hostPressureByHostId.delete(hostId);
+          changed = true;
+        }
+      }
+
+      if (changed) {
+        api.realtime.publish(CONFIGURATION_CHANGED_CHANNEL, {});
+        api.realtime.publish(DISPATCH_READINESS_CHANGED_CHANNEL, {});
+        await api.experimental_hooks.recheck("message.dispatch");
+
+        if (configuration.overflow.enabled) attemptAllOverflow();
+      }
+    } catch {}
+  }
+
   api.background.service("capacity-detector", {
     async start(signal) {
       const unsubscribeThreads = api.sdk.subscribe({
@@ -967,6 +1074,13 @@ export default async function concurrencyLimitPlugin(
       });
 
       let retryMs = RETRY_MIN_MS;
+      void pollHostHealth(signal);
+
+      const healthTimer = setInterval(() => {
+        void pollHostHealth(signal);
+      }, HEALTH_POLL_MS);
+
+      healthTimer.unref?.();
 
       try {
         while (!signal.aborted) {
@@ -993,6 +1107,7 @@ export default async function concurrencyLimitPlugin(
           }
         }
       } finally {
+        clearInterval(healthTimer);
         unsubscribeThreads();
         unsubscribeRealtime();
         unsubscribeHost();
@@ -1080,6 +1195,77 @@ export default async function concurrencyLimitPlugin(
     ).limit;
   }
 
+  function effectiveLimitFor(hostId: string): number {
+    return resolveEffectiveHostLimit(
+      limitFor(hostId),
+      hostPressureByHostId.get(hostId) ?? null,
+    );
+  }
+
+  function overflowCandidateFreeSlots(
+    hostId: string,
+    running: RunningThreads,
+    now: number,
+  ): number {
+    const pressure = hostPressureByHostId.get(hostId) ?? null;
+
+    if (pressure === "warning" || pressure === "critical") return 0;
+
+    return (
+      effectiveLimitFor(hostId) -
+      runningOn(running, hostId) -
+      reservedOn(hostId, now)
+    );
+  }
+
+  async function detectProjectAnyOs(
+    projectId: string,
+    originHostId: string,
+  ): Promise<boolean> {
+    if (typeof api.sdk.hosts.pathsExist !== "function") return false;
+
+    try {
+      const projects = await api.sdk.projects.list();
+
+      const project = projects.find((entry) => entry.id === projectId) as
+        | {
+            sources?: readonly {
+              type?: string;
+              hostId?: string;
+              path?: string;
+            }[];
+          }
+        | undefined;
+
+      const source = Array.isArray(project?.sources)
+        ? project.sources.find(
+            (candidate) =>
+              candidate.type === "local_path" &&
+              candidate.hostId === originHostId &&
+              typeof candidate.path === "string" &&
+              candidate.path.length > 0,
+          )
+        : undefined;
+
+      if (!source?.path) return false;
+      const base = source.path.replace(/[\\/]+$/u, "");
+      const sep = source.path.includes("\\") ? "\\" : "/";
+
+      const paths = OS_LOCKING_SOURCE_MARKERS.map(
+        (marker) => `${base}${sep}${marker}`,
+      );
+
+      const { existence } = await api.sdk.hosts.pathsExist({
+        hostId: originHostId,
+        paths,
+      });
+
+      return paths.every((path) => existence[path] === false);
+    } catch {
+      return false;
+    }
+  }
+
   function runningOn(running: RunningThreads, hostId: string): number {
     return running.filter((thread) => thread.hostId === hostId).length;
   }
@@ -1110,10 +1296,7 @@ export default async function concurrencyLimitPlugin(
         (host) =>
           host.status === "connected" &&
           hostSetting(configuration.overflow, host.id).takesOverflow &&
-          limitFor(host.id) -
-            runningOn(running, host.id) -
-            reservedOn(host.id, now) >
-            0,
+          overflowCandidateFreeSlots(host.id, running, now) > 0,
       );
 
       if (!anyMachineHasRoom) return;
@@ -1130,9 +1313,14 @@ export default async function concurrencyLimitPlugin(
         return;
       }
 
-      if (runningOn(running, origin) < limitFor(origin)) return;
+      if (runningOn(running, origin) < effectiveLimitFor(origin)) return;
 
       const thread = await api.sdk.threads.get({ threadId });
+
+      const detectedAnyOs =
+        declaredNeeds(configuration.overflow, thread.projectId) === null
+          ? await detectProjectAnyOs(thread.projectId, origin)
+          : false;
 
       const target = chooseOverflowTarget({
         originHostId: origin,
@@ -1140,10 +1328,8 @@ export default async function concurrencyLimitPlugin(
         candidates: listing.machines.filter((machine) => machine.eligible),
         facts,
         overflow: configuration.overflow,
-        freeSlots: (hostId) =>
-          limitFor(hostId) -
-          runningOn(running, hostId) -
-          reservedOn(hostId, now),
+        freeSlots: (hostId) => overflowCandidateFreeSlots(hostId, running, now),
+        detectedAnyOs,
       });
 
       if (target === null) {
@@ -1357,7 +1543,7 @@ export default async function concurrencyLimitPlugin(
     }
 
     const onHost = occupied.filter((entry) => entry.hostId === hostId);
-    const hostLimit = host === null ? null : limitFor(host.id);
+    const hostLimit = host === null ? null : effectiveLimitFor(host.id);
 
     if (host !== null && hostLimit !== null && onHost.length >= hostLimit) {
       return waiting(
@@ -1399,7 +1585,7 @@ export default async function concurrencyLimitPlugin(
           (entry) => entry.hostId === waiter.hostId,
         );
 
-        const peerLimit = limitFor(waiter.hostId);
+        const peerLimit = effectiveLimitFor(waiter.hostId);
 
         return (
           peers.length < peerLimit &&
