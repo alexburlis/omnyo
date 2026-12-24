@@ -1,5 +1,11 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, waitFor } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  screen,
+  fireEvent,
+  waitFor,
+} from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { loadPluginApp, renderSlot } from "@omnyo/plugin-sdk/testing/app";
 import {
@@ -202,7 +208,7 @@ describe("inline-vis messageDirective registration", () => {
     const iframe = await findFrame(slot);
     expect(iframe.title).toBe("inline-vis: charts/demo.html");
     expect(frameBox(iframe).style.height).toBe("320px");
-      expect(slot.rpcCalls).toEqual([
+    expect(slot.rpcCalls).toEqual([
       {
         method: "preparePreview",
         input: {
@@ -412,21 +418,26 @@ describe("InlineVisDirective", () => {
     expect(slot.queryByRole("button")).toBeNull();
     expect(slot.queryByText("inline-vis")).toBeNull();
 
-    const open = slot.getByRole("link", {
-      name: "Open charts/demo file.html in sidebar",
-    });
+    expect(slot.queryByRole("link")).toBeNull();
+    expect(srcDoc).toContain("ui/context-menu");
+    vi.spyOn(iframe, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(10, 20, 400, 200),
+    );
 
-    expect(frameBox(iframe).contains(open)).toBe(true);
-    expect(frameBox(iframe).classList.contains("group/inline-vis")).toBe(true);
-    expect(open.parentElement?.className).toContain("opacity-0");
-    expect(open.parentElement?.className).toContain(
-      "group-hover/inline-vis:opacity-100",
+    const menu = {
+      jsonrpc: "2.0",
+      method: "ui/context-menu",
+      params: { x: 5, y: 12 },
+    };
+
+    postMessageFrom(window, menu);
+    postMessageFrom(iframe.contentWindow, { ...menu, params: { x: -1, y: 0 } });
+    expect(screen.queryByRole("menu")).toBeNull();
+    postMessageFrom(iframe.contentWindow, menu);
+    expect(slot.navigateCalls).toEqual([]);
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: "Open in sidebar" }),
     );
-    expect(open.parentElement?.className).toContain("focus-within:opacity-100");
-    expect(open.parentElement?.className).toContain(
-      "pointer-coarse:opacity-100",
-    );
-    fireEvent.click(open);
     expect(slot.navigateCalls).toEqual([
       {
         method: "experimental_openFilePreview",
@@ -534,10 +545,9 @@ describe("InlineVisDirective", () => {
     expect(iframe.getAttribute("srcdoc")).toContain(
       `<base href="${window.location.origin}/api/v1/threads/thr_1/thread-storage/files/reports/result%20file.html">`,
     );
+    fireEvent.contextMenu(iframe);
     fireEvent.click(
-      slot.getByRole("link", {
-        name: "Open reports/result file.html in sidebar",
-      }),
+      await screen.findByRole("menuitem", { name: "Open in sidebar" }),
     );
     expect(slot.navigateCalls).toEqual([
       {
@@ -554,41 +564,24 @@ describe("InlineVisDirective", () => {
     ]);
   });
 
-  it("leaves modified clicks on the open action to the browser so they open the page itself", async () => {
+  it("opens the rendered page from the context menu", async () => {
     const slot = renderSlot(
       app.messageDirectives[0]!,
       directiveProps({ file: "demo.html" }),
       { rpc: { preparePreview: () => htmlPreview("demo.html") } },
     );
 
-    const open = await slot.findByRole("link", {
-      name: "Open demo.html in sidebar",
-    });
-
-    expect(open.getAttribute("href")).toBe(
-      "/api/v1/environments/env_1/files/demo.html",
+    const open = vi.spyOn(window, "open").mockReturnValue(null);
+    fireEvent.contextMenu(await findFrame(slot));
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: "Open in browser" }),
     );
-    expect(open.getAttribute("target")).toBe("_blank");
-    expect(fireEvent.click(open, { metaKey: true })).toBe(true);
-    expect(fireEvent.click(open, { ctrlKey: true })).toBe(true);
-    expect(fireEvent.click(open, { shiftKey: true })).toBe(true);
-    expect(fireEvent.click(open, { button: 1 })).toBe(true);
+    expect(open).toHaveBeenCalledWith(
+      `${window.location.origin}/api/v1/environments/env_1/files/demo.html`,
+      "_blank",
+      "noopener,noreferrer",
+    );
     expect(slot.navigateCalls).toEqual([]);
-
-    expect(fireEvent.click(open)).toBe(false);
-    expect(slot.navigateCalls).toEqual([
-      {
-        method: "experimental_openFilePreview",
-        options: {
-          target: {
-            kind: "workspace",
-            environmentId: "env_1",
-            path: "demo.html",
-          },
-          location: null,
-        },
-      },
-    ]);
   });
 
   it("fits the frame to the height its own page reports, remembers it, and honours a height cap", async () => {

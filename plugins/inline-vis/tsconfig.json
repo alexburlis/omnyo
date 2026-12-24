@@ -28,6 +28,7 @@
     "server.ts",
     "server.test.ts",
     "app.tsx",
+    "preview-menu.tsx",
     "app.test.tsx",
     "frame.ts",
     "frame.test.ts",

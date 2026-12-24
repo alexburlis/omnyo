@@ -34,6 +34,7 @@ import "../../../standalone-plugins/project-actions/app.css";
 import { QueryProvider } from "../../../standalone-plugins/state-machines/src/ui/data/query";
 import { UpgradeInstanceDialog } from "../../../standalone-plugins/state-machines/src/ui/instance/UpgradeInstanceDialog";
 import { MachinePermissionPicker } from "../src/components/machines/MachineRowControls";
+import { PreviewMenu } from "../../../plugins/inline-vis/preview-menu";
 import { OptionPicker } from "../src/components/pickers/OptionPicker";
 import {
   AutomationsStep,
@@ -475,6 +476,32 @@ export function MachinePermission() {
           onChange={() => {}}
         />
       </TooltipProvider>
+    </div>
+  );
+}
+
+export function InlinePreviewMenu() {
+  return (
+    <div style={strip}>
+      <PreviewMenu openPreview={() => {}} pageUrl={new URL("about:blank")}>
+        <button
+          type="button"
+          onClick={({ currentTarget }) => {
+            const { left, top } = currentTarget.getBoundingClientRect();
+
+            currentTarget.dispatchEvent(
+              new MouseEvent("contextmenu", {
+                bubbles: true,
+                cancelable: true,
+                clientX: left,
+                clientY: top,
+              }),
+            );
+          }}
+        >
+          Preview
+        </button>
+      </PreviewMenu>
     </div>
   );
 }

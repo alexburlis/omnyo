@@ -183,9 +183,8 @@ own line, outside any code fence:
 - Incomplete directives stay literal text until the closing `}` arrives, so
   emit each one in one piece.
 
-An HTML file shows a button on hover that opens it in the sidebar. A Markdown
-file shows in a card with its file name, a copy button and the same open
-action.
+Right-click an HTML preview to open the file in the sidebar or browser. A Markdown
+file shows in a card with its file name, a copy button and a button to open it in the sidebar.
 
 ## What runs in the frame
 

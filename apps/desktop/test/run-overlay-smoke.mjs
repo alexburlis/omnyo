@@ -78,6 +78,18 @@ try {
       forkablePluginPaths(join(renderer, "src")),
       rendererTrace,
       {
+        name: "overlay-inline-vis-registry",
+        enforce: "pre",
+        transform(source, id) {
+          if (!id.endsWith("/plugins/inline-vis/preview-menu.tsx")) return;
+
+          return source.replace(
+            "@/components/ui/context-menu",
+            "@omnyo/shared-ui/context-menu",
+          );
+        },
+      },
+      {
         name: "overlay-test-offline",
         configureServer(instance) {
           instance.middlewares.use("/api", (_request, response) => {
