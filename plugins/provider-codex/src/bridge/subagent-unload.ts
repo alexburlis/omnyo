@@ -227,12 +227,9 @@ export class SubAgentUnloader {
 
     const main = threads.find((thread) => thread.id === mainThreadId);
 
-    if (main === undefined || main.status.type === "active") return;
+    if (main === undefined) return;
 
-    const subAgents = threads.filter(
-      (thread) =>
-        thread.id !== mainThreadId && typeof thread.parentThreadId === "string",
-    );
+    const subAgents = collectDescendants(threads, mainThreadId);
 
     if (subAgents.length === 0 && this.pending.size === 0) {
       this.subAgentsSeen = false;
@@ -240,18 +237,27 @@ export class SubAgentUnloader {
       return;
     }
 
-    if (subAgents.some((thread) => thread.status.type === "active")) return;
-
+    const active = new Set<string>();
     const running = new Set<string>();
 
-    for (const subAgent of subAgents)
-      if (await this.hasBackgroundTerminal(connection, subAgent.id))
+    for (const subAgent of subAgents) {
+      if (subAgent.status.type === "active") {
+        active.add(subAgent.id);
+        continue;
+      }
+
+      if (await this.hasBackgroundTerminal(connection, subAgent.id)) {
         running.add(subAgent.id);
+      }
+    }
 
     const keep = keptForUnfinishedWork(
       subAgents,
       mainThreadId,
-      (threadId) => running.has(threadId) || this.host.isSubAgentOpen(threadId),
+      (threadId) =>
+        active.has(threadId) ||
+        running.has(threadId) ||
+        this.host.isSubAgentOpen(threadId),
     );
 
     for (const subAgent of subAgents) {
@@ -336,6 +342,30 @@ export class SubAgentUnloader {
     this.pending.delete(threadId);
     entry.resolve();
   }
+}
+
+function collectDescendants(
+  threads: LoadedThread[],
+  mainThreadId: string,
+): LoadedThread[] {
+  const parents = new Map<string, string | null>(
+    threads.map((thread) => [thread.id, thread.parentThreadId ?? null]),
+  );
+
+  return threads.filter((thread) => {
+    if (thread.id === mainThreadId) return false;
+
+    const visited = new Set<string>();
+    let current: string | null = thread.parentThreadId ?? null;
+
+    while (current !== null && !visited.has(current)) {
+      if (current === mainThreadId) return true;
+      visited.add(current);
+      current = parents.get(current) ?? null;
+    }
+
+    return false;
+  });
 }
 
 function keptForUnfinishedWork(

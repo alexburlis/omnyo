@@ -23,6 +23,7 @@ import {
   historyAck,
   historyFromWire,
   historyScope,
+  isPooledCodexRunToken,
   HISTORY_ENCODING_HEADER,
   HISTORY_HEADER,
   HISTORY_MISS,
@@ -295,9 +296,18 @@ async function prepareHistory(
 
   state.uploads.add(response);
   response.once("close", () => state.uploads.delete(response));
-  const scope = historyScope(token, encoding);
+  const pooledToken = isPooledCodexRunToken(token);
 
-  const offers = state.images.take(token, Date.now());
+  const threadHeader = pooledToken
+    ? (request.headers["thread-id"] ??
+      request.headers["session-id"] ??
+      request.headers["session_id"])
+    : undefined;
+
+  const threadHint = typeof threadHeader === "string" ? threadHeader : null;
+  const scope = historyScope(token, encoding, threadHint);
+
+  const offers = pooledToken ? [] : state.images.take(token, Date.now());
 
   if (!offers.length && !state.cache.get(scope))
     return { history: { kind: "seed", scope, length } };

@@ -682,6 +682,54 @@ it("does not let a machine bearer mint actor authority or cross providers", asyn
   expect(f.upstream).not.toHaveBeenCalled();
 });
 
+it("enforces actor revocation and rejects stamped runs on actor-codex-pool tokens", async () => {
+  const f = await fixture();
+  await f.add("user-a");
+
+  const pooledToken = await f.tokens.forRun({
+    actorUserId: "user-a",
+    hostId: "host-test",
+    provider: "codex",
+    purpose: "actor-codex-pool",
+    sessionId: null,
+  });
+
+  const makePooledRequest = (extraHeaders: Record<string, string> = {}) =>
+    new Request("http://localhost/v1/responses", {
+      method: "POST",
+      headers: {
+        [HUB_TOKEN_HEADER]: pooledToken,
+        "thread-id": "native-thread-1",
+        ...extraHeaders,
+      },
+      body: JSON.stringify({ model: "fixture-model", input: [] }),
+    });
+
+  const ok = await f.hub.handle(makePooledRequest(), "codex", "/v1/responses");
+  expect(ok.status).toBe(200);
+  await ok.text();
+
+  const stamped = await f.hub.handle(
+    makePooledRequest({ [POOL_ACTOR_HEADER]: "user-a" }),
+    "codex",
+    "/v1/responses",
+  );
+
+  expect(stamped.status).not.toBe(200);
+  await stamped.text();
+
+  f.revokeActor();
+
+  const revoked = await f.hub.handle(
+    makePooledRequest(),
+    "codex",
+    "/v1/responses",
+  );
+
+  expect(revoked.status).toBe(401);
+  await revoked.text();
+});
+
 it("isolates account management by authenticated owner without admin privilege escalation", async () => {
   const { api, harness } = createFakePluginHost({
     pluginId: "account-pool",

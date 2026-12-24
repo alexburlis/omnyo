@@ -2121,6 +2121,7 @@ export type ExperimentalPluginProviderEnvContext =
       threadId: string;
       projectId: string;
       hostId: string;
+      sharedRun?: boolean;
     }
   | {
       purpose: "model-list";

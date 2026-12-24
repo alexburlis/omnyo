@@ -291,4 +291,25 @@ describe("RuntimeBackgroundWorkState", () => {
     expect(state.hasOpenThreadWork("t2")).toBe(true);
     expect(state.clearThread("t1")).toEqual([]);
   });
+
+  it("prunes stale background work after its TTL while preserving entries refreshed by progress", () => {
+    let nowMs = 1_000;
+    const state = new RuntimeBackgroundWorkState(() => nowMs);
+    state.observe(taskStarted("stale-task", { threadId: "t-stale" }));
+    state.observe(taskStarted("active-task", { threadId: "t-active" }));
+
+    nowMs += 60 * 60_000;
+    state.observe({
+      type: "item/backgroundTask/progress",
+      threadId: "t-active",
+      providerThreadId: "p1",
+      scope: threadScope(),
+      item: { ...task("active-task"), summary: "still running" },
+    });
+
+    nowMs += 60 * 60_000;
+    expect(state.pruneStaleWork(nowMs)).toBe(1);
+    expect(state.hasOpenThreadWork("t-stale")).toBe(false);
+    expect(state.hasOpenThreadWork("t-active")).toBe(true);
+  });
 });

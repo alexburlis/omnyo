@@ -17,6 +17,7 @@ import {
   historyFromWire,
   historyToWire,
   historyScope,
+  isPooledCodexRunToken,
   MAX_HISTORY_BYTES,
 } from "./history.js";
 
@@ -238,6 +239,22 @@ test("separates credentials and encodings, replaces and expires cached bytes", (
     cache.set(key, entry);
     expect(cache.get(historyScope("second", null))).toBeUndefined();
     expect(cache.get(historyScope("first", "zstd"))).toBeUndefined();
+    expect(cache.get(historyScope("first", null, "thread-b"))).toBeUndefined();
+    expect(historyScope("first", null, "thread-a")).not.toBe(
+      historyScope("first", null, "thread-b"),
+    );
+
+    const pooledPayload = Buffer.from(
+      JSON.stringify({ purpose: "actor-codex-pool", sessionId: null }),
+    ).toString("base64url");
+
+    const boundPayload = Buffer.from(
+      JSON.stringify({ purpose: "actor-run", sessionId: "thread-a" }),
+    ).toString("base64url");
+
+    expect(isPooledCodexRunToken(`run1.${pooledPayload}.sig`)).toBe(true);
+    expect(isPooledCodexRunToken(`run1.${boundPayload}.sig`)).toBe(false);
+    expect(isPooledCodexRunToken("invalid")).toBe(false);
 
     for (let i = 0; i < 64; i++) cache.set(key, entry);
     expect(cache.get(key)).toBe(entry);

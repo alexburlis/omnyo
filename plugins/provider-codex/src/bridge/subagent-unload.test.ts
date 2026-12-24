@@ -29,6 +29,7 @@ function unloader(
 
   const connection: CodexAppServerConnection = {
     exited: false,
+    pid: undefined,
     kill: async () => {},
     async request(args) {
       const params = (args.params ?? {}) as { threadId?: string };
@@ -139,26 +140,30 @@ describe("finished sub-agent unloading", () => {
     }
   });
 
-  it("leaves everything loaded while the chat or any sub-agent is still working", async () => {
-    const cases: Record<string, FakeThread>[] = [
-      {
-        [MAIN]: { parentThreadId: null, status: "active" },
-        done: { parentThreadId: MAIN, status: "idle" },
-      },
-      {
-        [MAIN]: { parentThreadId: null, status: "idle" },
-        done: { parentThreadId: MAIN, status: "idle" },
-        working: { parentThreadId: MAIN, status: "active" },
-      },
-    ];
+  it("unloads finished leaf sub-agents mid-turn while main is active", async () => {
+    const { subject, requests } = unloader({
+      [MAIN]: { parentThreadId: null, status: "active" },
+      done: { parentThreadId: MAIN, status: "idle" },
+    });
 
-    for (const threads of cases) {
-      const { subject, requests } = unloader(threads);
+    await sweepSettles(subject, "done");
+    expect(requests).toContain("thread/loaded/list:");
+    expect(unsubscribed(requests)).toEqual(["thread/unsubscribe:done"]);
+  });
 
-      await sweepSettles(subject, "done");
-      expect(requests).toContain("thread/loaded/list:");
-      expect(unsubscribed(requests)).toEqual([]);
-    }
+  it("keeps active sub-agents, their ancestors, and foreign roots untouched", async () => {
+    const { subject, requests } = unloader({
+      [MAIN]: { parentThreadId: null, status: "idle" },
+      parent: { parentThreadId: MAIN, status: "idle" },
+      working: { parentThreadId: "parent", status: "active" },
+      done: { parentThreadId: MAIN, status: "idle" },
+      otherRoot: { parentThreadId: null, status: "idle" },
+      otherChild: { parentThreadId: "otherRoot", status: "idle" },
+    });
+
+    await sweepSettles(subject, "done");
+    expect(requests).toContain("thread/loaded/list:");
+    expect(unsubscribed(requests)).toEqual(["thread/unsubscribe:done"]);
   });
 
   it("keeps a sub-agent the chat still shows as running, and every sub-agent above it", async () => {

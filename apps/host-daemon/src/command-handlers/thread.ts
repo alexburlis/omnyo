@@ -1,3 +1,4 @@
+import { isPooledCodexRunToken } from "omnyo-plugin-account-pool/history";
 import { beginAntigravityLaunch } from "../antigravity-session-removal.js";
 import { removeNativeSessions } from "../native-session-removal.js";
 import { removeThreadStorage } from "../thread-storage-removal.js";
@@ -196,7 +197,7 @@ function imageObserver(
     return undefined;
   const token = entry.value;
 
-  return typeof token === "string" && token
+  return typeof token === "string" && token && !isPooledCodexRunToken(token)
     ? (image: StagedPromptImage) => pending.staged(token, image)
     : undefined;
 }

@@ -94,7 +94,7 @@ export function issueImageTicket(
 interface ImageIdentity {
   hostId: string;
   actorUserId: string;
-  sessionId: string;
+  sessionId: string | null;
 }
 
 export function submittedImageResolver(db: DbConnection, dataDir: string) {
@@ -108,6 +108,7 @@ export function submittedImageResolver(db: DbConnection, dataDir: string) {
 
     if (
       !grant ||
+      identity.sessionId === null ||
       grant.expires <= Date.now() ||
       grant.hostId !== identity.hostId ||
       grant.threadId !== identity.sessionId

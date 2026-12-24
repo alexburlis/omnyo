@@ -69,6 +69,7 @@ describe("codex process topology", () => {
 
   function createCodexTopologyRuntime(
     args: {
+      env?: Record<string, string>;
       fakeScript?: Record<string, unknown>;
       onToolImageReady?: AgentRuntimeOptions["onToolImageReady"];
       threadCreationTimeoutMs?: number;
@@ -106,6 +107,7 @@ describe("codex process topology", () => {
             fakeAppServerPath,
             scriptPath,
           ]),
+          ...args.env,
         },
         onEvent: (event) => events.push(event),
         onProcessExit: (info) => bridgeExits.push({ expected: info.expected }),
@@ -349,7 +351,10 @@ describe("codex process topology", () => {
   });
 
   it("runs N codex threads on one bridge process with one app-server child each, and reaps the children on stop, archive, and bridge retirement", async () => {
-    const topology = createCodexTopologyRuntime();
+    const topology = createCodexTopologyRuntime({
+      env: { OMNYO_CODEX_SHARED_APP_SERVER: "0" },
+    });
+
     const { runtime, events } = topology;
 
     await startCodexThread(runtime, "t1");
@@ -582,7 +587,10 @@ describe("codex process topology", () => {
   }, 30_000);
 
   it("sweeps every app-server child when the bridge dies unexpectedly", async () => {
-    const topology = createCodexTopologyRuntime();
+    const topology = createCodexTopologyRuntime({
+      env: { OMNYO_CODEX_SHARED_APP_SERVER: "0" },
+    });
+
     const { runtime } = topology;
     await startCodexThread(runtime, "t1");
     await startCodexThread(runtime, "t2");

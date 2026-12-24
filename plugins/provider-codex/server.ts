@@ -40,6 +40,12 @@ export default function plugin(api: PluginApi) {
       brandPrefix: "GPT-",
     },
     models: { scope: "host" },
+    env: {
+      passthrough: [
+        "OMNYO_CODEX_SHARED_APP_SERVER",
+        "OMNYO_CODEX_IDLE_RECYCLE_BYTES",
+      ],
+    },
     ...CODEX_NATIVE_ROOTS_DECLARATION,
     maintenance: { health: true, usage: true, installation: true },
     capabilities: {

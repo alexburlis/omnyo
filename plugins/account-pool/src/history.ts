@@ -52,15 +52,42 @@ export function eligibleHistorySize(size: number): boolean {
   );
 }
 
+export function isPooledCodexRunToken(token: string): boolean {
+  const parts = token.split(".");
+
+  if (parts.length !== 3 || parts[0] !== "run1" || !parts[1] || !parts[2]) {
+    return false;
+  }
+
+  try {
+    const parsed = JSON.parse(
+      Buffer.from(parts[1], "base64url").toString("utf8"),
+    ) as {
+      purpose?: unknown;
+      sessionId?: unknown;
+    };
+
+    return parsed.purpose === "actor-codex-pool" || parsed.sessionId === null;
+  } catch {
+    return false;
+  }
+}
+
 export function historyScope(
   token: string,
   encoding: string | undefined | null,
+  threadHint?: string | null,
 ): string {
-  return createHash("sha256")
+  const hash = createHash("sha256")
     .update(token)
     .update("\0")
-    .update(encoding ?? "")
-    .digest("hex");
+    .update(encoding ?? "");
+
+  if (threadHint) {
+    hash.update("\0").update(threadHint);
+  }
+
+  return hash.digest("hex");
 }
 
 export interface HistoryEntry {
