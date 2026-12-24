@@ -111,6 +111,7 @@ export function identifyPluginError(
   operation: string,
   cause: unknown,
   fallbackStage: Stage,
+  options?: { readonly handlesConnectionFailure: true },
 ): PluginRequestError {
   const original =
     cause instanceof Error
@@ -166,6 +167,16 @@ export function identifyPluginError(
   });
 
   identified.add(failure);
+  const category = failureClass(stage, status, code);
+
+  if (
+    options?.handlesConnectionFailure &&
+    original instanceof TypeError &&
+    category === "connection" &&
+    status === null
+  )
+    return failure;
+
   reporter?.(failure, {
     operation: "plugin",
     dependency: "plugin",
@@ -174,7 +185,7 @@ export function identifyPluginError(
       stage === "response" && code === "invalid_json"
         ? "decode"
         : diagnosticStages[stage],
-    failureClass: failureClass(stage, status, code),
+    failureClass: category,
     ...(status === null ? {} : { status }),
   });
 

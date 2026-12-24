@@ -77,7 +77,7 @@ const STARTUP_TIMEOUT_MS = 30_000;
 
 const REQUEST_TIMEOUT_MS = 30_000;
 
-const IDLE_TIMEOUT_MS = 60_000;
+const IDLE_TIMEOUT_MS = 45_000;
 
 const STOP_TIMEOUT_MS = 1_000;
 
@@ -879,7 +879,7 @@ const MAX_CHUNK_READERS = 2;
 
 const CHUNK_READER_SCALE_UP_PENDING = 8;
 
-export const STANDBY_IDLE_TIMEOUT_MS = 5 * 60_000;
+export const STANDBY_IDLE_TIMEOUT_MS = 45_000;
 
 interface ReaderWaiter {
   grant: (reader: WorkspaceReadProcess) => void;
@@ -1091,7 +1091,17 @@ class FilesystemReaderPool {
   }
 
   private release(reader: WorkspaceReadProcess): void {
-    if (!reader.isReusable() || this.idle.length >= this.idleLimit) {
+    const standbyIdle =
+      this.standby &&
+      !this.standby.isStopped() &&
+      !this.chunkReaders.has(this.standby)
+        ? 1
+        : 0;
+
+    if (
+      !reader.isReusable() ||
+      this.idle.length + standbyIdle >= this.idleLimit
+    ) {
       void reader.dispose();
 
       return;
@@ -1217,6 +1227,8 @@ function mutatingReader(): WorkspaceReadProcess {
 
 export class IsolatedFilesystemMutator {
   private reader = mutatingReader();
+  private readerActive = 0;
+  private readerIdleTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly gitPool = new KeyedWorkspaceProcessPool<string>({
     maxEntries: MAX_GIT_READERS,
     disposedMessage: "Filesystem mutator is stopped",
@@ -1225,6 +1237,34 @@ export class IsolatedFilesystemMutator {
   private stopped = false;
 
   constructor(private readonly options: { dataDir: string }) {}
+
+  private clearReaderIdleTimer(): void {
+    if (this.readerIdleTimer !== null) {
+      clearTimeout(this.readerIdleTimer);
+      this.readerIdleTimer = null;
+    }
+  }
+
+  private scheduleReaderIdleTimer(reader: WorkspaceReadProcess): void {
+    this.clearReaderIdleTimer();
+
+    if (this.stopped || this.reader !== reader || this.readerActive > 0) {
+      return;
+    }
+
+    this.readerIdleTimer = setTimeout(() => {
+      this.readerIdleTimer = null;
+
+      if (this.stopped || this.reader !== reader || this.readerActive > 0) {
+        return;
+      }
+
+      if (!reader.isStopped()) {
+        void reader.dispose();
+      }
+    }, IDLE_TIMEOUT_MS);
+    this.readerIdleTimer.unref();
+  }
 
   private async mutate(
     command: FilesystemMutationCommand,
@@ -1243,9 +1283,16 @@ export class IsolatedFilesystemMutator {
         : null;
 
     const gitEntry = key === null ? undefined : this.gitPool.tryAcquire(key);
+    const usesDefaultReader = gitEntry === undefined;
 
-    if (gitEntry === undefined && this.reader.isStopped())
-      this.reader = mutatingReader();
+    if (usesDefaultReader) {
+      this.clearReaderIdleTimer();
+
+      if (this.reader.isStopped()) this.reader = mutatingReader();
+      this.readerActive += 1;
+    }
+
+    const activeReader = gitEntry?.process ?? this.reader;
 
     try {
       if (gitEntry?.ready) {
@@ -1253,7 +1300,7 @@ export class IsolatedFilesystemMutator {
         gitEntry.ready = null;
       }
 
-      const response = await (gitEntry?.process ?? this.reader).request({
+      const response = await activeReader.request({
         kind: "mutate",
         command,
         dataDir: this.options.dataDir,
@@ -1267,6 +1314,12 @@ export class IsolatedFilesystemMutator {
     } finally {
       if (gitEntry !== undefined) {
         this.gitPool.release(gitEntry);
+      } else {
+        this.readerActive = Math.max(0, this.readerActive - 1);
+
+        if (this.readerActive === 0) {
+          this.scheduleReaderIdleTimer(activeReader);
+        }
       }
     }
   }
@@ -1299,6 +1352,7 @@ export class IsolatedFilesystemMutator {
 
   async dispose(): Promise<void> {
     this.stopped = true;
+    this.clearReaderIdleTimer();
     await this.gitPool.dispose([this.reader]);
   }
 }

@@ -68,6 +68,12 @@ export interface AgentRuntimeOptions {
 
   shellEnv?: AgentRuntimeShellEnvironment;
 
+  shellEnvGeneration?: number;
+
+  confinementKey?: string;
+
+  hostBridgePool?: import("./runtime-provider-process.js").HostProviderBridgePool;
+
   threadStorageRootPath?: string;
 
   bridgeBundleDir?: string;
@@ -89,6 +95,8 @@ export interface AgentRuntimeOptions {
   ) => Promise<PendingInteractionResolution>;
 
   onStderr?: (line: string, threadId?: string) => void;
+
+  onThreadAttached?: (info: { providerId: string; threadId: string }) => void;
 
   onThreadDetached?: (info: { providerId: string; threadId: string }) => void;
 

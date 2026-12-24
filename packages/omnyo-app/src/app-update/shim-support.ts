@@ -58,14 +58,34 @@ export function createLauncherEnv(mode: LauncherUpdateMode): NodeJS.ProcessEnv {
   };
 }
 
+const LAUNCHER_MAX_OLD_SPACE_MB = 96;
+
+function withLauncherHeapLimitArgs(
+  args: string[],
+  env: NodeJS.ProcessEnv,
+): string[] {
+  if (
+    /--max-old-space-size(?:=|\s)/u.test(env.NODE_OPTIONS ?? "") ||
+    args.some((arg) => arg.startsWith("--max-old-space-size"))
+  ) {
+    return args;
+  }
+
+  return [`--max-old-space-size=${LAUNCHER_MAX_OLD_SPACE_MB}`, ...args];
+}
+
 export function spawnLauncherProcess(args: {
   args: string[];
   env: NodeJS.ProcessEnv;
 }): LauncherRun {
-  const child = spawn(process.execPath, args.args, {
-    env: args.env,
-    stdio: "inherit",
-  });
+  const child = spawn(
+    process.execPath,
+    withLauncherHeapLimitArgs(args.args, args.env),
+    {
+      env: args.env,
+      stdio: "inherit",
+    },
+  );
 
   return {
     exit: waitForProcessExit(child),

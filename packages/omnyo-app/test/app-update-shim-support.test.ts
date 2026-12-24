@@ -13,6 +13,7 @@ import {
   acquireShimLock,
   isSameRevision,
   readLiveShimLock,
+  spawnLauncherProcess,
 } from "../src/app-update/shim-support.js";
 
 const scratchDirs: string[] = [];
@@ -102,5 +103,44 @@ describe("isSameRevision", () => {
         { kind: "npm", packageRoot, version: "1.1.0" },
       ),
     ).toBe(true);
+  });
+});
+
+describe("spawnLauncherProcess", () => {
+  it("adds a 96 MB V8 heap cap unless already set in args or NODE_OPTIONS", async () => {
+    const root = scratchDir();
+    const outDefault = join(root, "default.json");
+    const outOverride = join(root, "override.json");
+
+    const script =
+      'require("node:fs").writeFileSync(process.argv[1], JSON.stringify(process.execArgv));';
+
+    const first = spawnLauncherProcess({
+      args: ["-e", script, outDefault],
+      env: { ...process.env, NODE_OPTIONS: "" },
+    });
+
+    expect((await first.exit).code).toBe(0);
+    expect(
+      JSON.parse(
+        await import("node:fs").then((fs) =>
+          fs.readFileSync(outDefault, "utf8"),
+        ),
+      ),
+    ).toContain("--max-old-space-size=96");
+
+    const second = spawnLauncherProcess({
+      args: ["-e", script, outOverride],
+      env: { ...process.env, NODE_OPTIONS: "--max-old-space-size=192" },
+    });
+
+    expect((await second.exit).code).toBe(0);
+    expect(
+      JSON.parse(
+        await import("node:fs").then((fs) =>
+          fs.readFileSync(outOverride, "utf8"),
+        ),
+      ),
+    ).not.toContain("--max-old-space-size=96");
   });
 });

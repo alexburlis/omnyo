@@ -3089,7 +3089,7 @@ async function handleRequest(request: ClaudeCodeJsonRpcRequest): Promise<void> {
           approvalEnforcedBy: "provider",
           grammarVersions: [THREAD_DELTA_GRAMMAR_V3, THREAD_DELTA_GRAMMAR_V3],
           steerMode: "inject",
-          skills: { configure: true },
+          skills: { configure: true, reconfigure: true },
         },
       };
 

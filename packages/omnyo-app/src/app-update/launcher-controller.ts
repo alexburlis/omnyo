@@ -607,10 +607,15 @@ export function createLauncherAppUpdateController(
 
       if (args.current.kind === "npm" && shim !== null) {
         const current = args.current;
+
+        const bootstrapEntryPath =
+          process.env.OMNYO_APP_UPDATE_BOOTSTRAP_ENTRY?.trim() ||
+          shim.entryPath;
+
         await markNpmRevisionActivated(args.dataDir, current)
           .then(() =>
             pruneNpmRevisions({
-              bootstrapEntryPath: shim.entryPath,
+              bootstrapEntryPath,
               dataDir: args.dataDir,
               keepPackageRoots: [current.packageRoot],
             }),

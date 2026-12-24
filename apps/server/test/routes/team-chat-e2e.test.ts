@@ -1,7 +1,8 @@
+import { setTimeout as delay } from "node:timers/promises";
 import { describe, expect, it, vi } from "vitest";
 import { WebSocket } from "ws";
 import { TUNNEL_PROOF_HEADER } from "@omnyo/tunnel-client";
-import { startTestServer } from "../helpers/test-app.js";
+import { startTestServer, withTestHarness } from "../helpers/test-app.js";
 
 const GENERAL_CHANNEL_ID = "ch_general";
 
@@ -37,6 +38,45 @@ async function openWs(
 }
 
 describe("team-chat live two-user HTTP + WS E2E", () => {
+  it("dispatches both initial reads once when Team Chat takes 3.8 seconds to start", async () => {
+    await withTestHarness(async ({ app, pluginService }) => {
+      expect((await pluginService.setEnabled("team-chat", true))?.status).toBe(
+        "running",
+      );
+
+      const starting = {
+        outcome: "not-running",
+        status: "starting",
+        detail: null,
+      } as const;
+
+      vi.spyOn(pluginService, "getRpcHandler")
+        .mockReturnValueOnce(starting)
+        .mockReturnValueOnce(starting);
+      vi.spyOn(pluginService, "waitForPluginStartup").mockImplementation(() =>
+        delay(3_800),
+      );
+      const invoke = vi.spyOn(pluginService, "invokeRpcHandler");
+
+      const methods = ["bootstrap", "attention.list"];
+
+      const responses = await Promise.all(
+        methods.map((method) =>
+          app.request(`/api/v1/plugins/team-chat/rpc/${method}`, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: "{}",
+          }),
+        ),
+      );
+
+      expect(responses.map((response) => response.status)).toEqual([200, 200]);
+      expect(invoke.mock.calls.map(([, method]) => method).sort()).toEqual(
+        [...methods].sort(),
+      );
+    });
+  });
+
   it.each([
     { method: "bootstrap", input: { initialChannelId: GENERAL_CHANNEL_ID } },
     { method: "attention.list", input: {} },
