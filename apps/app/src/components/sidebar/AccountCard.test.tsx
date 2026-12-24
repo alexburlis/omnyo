@@ -9,6 +9,8 @@ import {
 } from "@/test/native-shell-test-utils";
 import { renderWithProviders } from "@/test/renderWithProviders";
 import { Sidebar, SidebarProvider } from "@/components/ui/sidebar";
+import { AppCommandShortcutOverlay } from "@/components/commands/AppCommandShortcutOverlay";
+import { DEFAULT_APP_KEYBINDINGS } from "@omnyo/domain";
 import { AccountCard } from "./AccountCard";
 import { RailAccountButton } from "./RailAccountButton";
 
@@ -18,8 +20,10 @@ vi.mock("./accountAttention", () => ({
   useAccountAttention: useAccountAttentionMock,
 }));
 
-vi.mock("@/components/commands/AppCommandProvider", () => ({
-  useAppCommandShortcut: () => null,
+vi.mock("@/hooks/queries/system-queries", () => ({
+  useSystemConfig: () => ({
+    data: { defaultKeybindings: DEFAULT_APP_KEYBINDINGS },
+  }),
 }));
 
 vi.mock("@/components/plugin/PluginSidebarFooterCards", () => ({
@@ -31,7 +35,7 @@ vi.mock("@/components/sidebar/sidebarFooterPreferences", () => ({
 }));
 
 vi.mock("@/lib/plugin-slots", () => ({
-  usePluginSlots: () => ({ sidebarFooterItems: [] }),
+  usePluginSlots: () => ({ sidebarFooterItems: [], commandPaletteActions: [] }),
 }));
 
 vi.mock("@/components/layout/AccountAvatar", () => ({
@@ -87,6 +91,38 @@ afterEach(() => {
 });
 
 describe("AccountCard", () => {
+  it("opens the expanded Shortcut Guide and closes the profile and mobile sidebar", async () => {
+    useAccountAttentionMock.mockReturnValue(makeAccountAttention("none"));
+
+    renderWithProviders(
+      <SidebarProvider defaultOpenMobile>
+        <Sidebar>
+          <RailAccountButton />
+        </Sidebar>
+        <AppCommandShortcutOverlay />
+        <LocationReadout />
+      </SidebarProvider>,
+      { compactViewport: true, router: { initialEntries: ["/threads/one"] } },
+    );
+
+    const profile = screen.getByTestId("rail-account-button");
+    fireEvent.click(profile);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Shortcut Guide" }),
+    );
+    expect(profile.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.getByTestId("sidebar-mobile-backdrop").dataset.state).toBe(
+      "closed",
+    );
+    expect(screen.getByTestId("location-pathname").textContent).toBe(
+      "/threads/one",
+    );
+    const sheet = screen.getByTestId("app-shortcut-sheet");
+    expect(sheet.textContent).toContain("New chat");
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByTestId("app-shortcut-sheet")).toBeNull();
+  });
+
   it.each(
     ["/threads/one", "/settings", "/settings/appearance"].flatMap((from) => {
       const togglePath = from.startsWith("/settings") ? "/" : "/settings";

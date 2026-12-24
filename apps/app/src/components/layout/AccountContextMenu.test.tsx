@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { createStore, Provider } from "jotai";
+import { shortcutGuideAtom } from "@/lib/shortcut-guide";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -50,23 +52,40 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function mountCornerMenu() {
+function mountCornerMenu(store = createStore()) {
   return render(
-    <MemoryRouter>
-      <TooltipProvider>
-        <AccountContextMenu
-          isSettingsActive={false}
-          settingsToggleRoutePath="/settings/general"
-        >
-          <button type="button">Account corner</button>
-        </AccountContextMenu>
-        <Location />
-      </TooltipProvider>
-    </MemoryRouter>,
+    <Provider store={store}>
+      <MemoryRouter>
+        <TooltipProvider>
+          <AccountContextMenu
+            isSettingsActive={false}
+            settingsToggleRoutePath="/settings/general"
+          >
+            <button type="button">Account corner</button>
+          </AccountContextMenu>
+          <Location />
+        </TooltipProvider>
+      </MemoryRouter>
+    </Provider>,
   );
 }
 
 describe("AccountAvatar and AccountContextMenu", () => {
+  it("expands the Shortcut Guide from the account context menu", async () => {
+    const store = createStore();
+    store.set(shortcutGuideAtom, "collapsed");
+    mountCornerMenu(store);
+    fireEvent.contextMenu(
+      screen.getByRole("button", { name: "Account corner" }),
+      { button: 2 },
+    );
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: /Shortcut Guide/ }),
+    );
+    expect(store.get(shortcutGuideAtom)).toBe("expanded");
+    expect(screen.getByTestId("location").textContent).toBe("/");
+  });
+
   it.each([
     {
       role: "member",

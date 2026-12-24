@@ -1,5 +1,8 @@
 import { useRef, useState } from "react";
-import { useAccountNavigation } from "@/components/layout/useAccountNavigation";
+import {
+  useAccountNavigation,
+  useAccountShortcutGuide,
+} from "@/components/layout/useAccountNavigation";
 import { INSET_FOCUS_RING_CLASS } from "@omnyo/shared-ui/focus-ring";
 import { useInterfaceOption } from "@/lib/interface-detail";
 import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
@@ -88,6 +91,7 @@ export function AccountCard({
   onOpenServerUpdate?: () => void;
   settingsToggleRoutePath?: string;
 }) {
+  const guide = useAccountShortcutGuide();
   const navigate = useAccountNavigation();
   const attention = useAccountAttention();
   const themePreference = useThemePreference();
@@ -423,6 +427,29 @@ export function AccountCard({
               {settingsShortcut.label}
             </kbd>
           ) : null}
+        </button>
+
+        <button
+          type="button"
+          className={CARD_ROW_CLASS}
+          aria-keyshortcuts={guide.shortcut.ariaKeyshortcuts}
+          onClick={() => {
+            onClose();
+            guide.open();
+          }}
+        >
+          <Icon
+            name="Keyboard"
+            className="size-3.5 shrink-0 text-muted-foreground"
+            aria-hidden="true"
+          />
+          <span className="min-w-0 flex-1 truncate">Shortcut Guide</span>
+          <kbd
+            aria-hidden="true"
+            className="font-sans text-[11px] text-muted-foreground"
+          >
+            {guide.shortcut.label}
+          </kbd>
         </button>
 
         <div>

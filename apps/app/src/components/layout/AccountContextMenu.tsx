@@ -30,7 +30,10 @@ import { getOmnyoDesktopInfo } from "@/lib/omnyo-desktop";
 import { SETTINGS_ROUTE_PATH } from "@/lib/route-paths";
 import { isMemberAllowedSettingsSection } from "@/lib/team";
 import { useAccountConnection } from "./AccountAvatar";
-import { useAccountNavigation } from "./useAccountNavigation";
+import {
+  useAccountNavigation,
+  useAccountShortcutGuide,
+} from "./useAccountNavigation";
 
 const QUICK_SETTINGS_SECTION_IDS: readonly SettingsSectionId[] = [
   "general",
@@ -66,6 +69,7 @@ export function AccountContextMenu({
   settingsToggleRoutePath = SETTINGS_ROUTE_PATH,
   mode = "corner",
 }: AccountContextMenuProps) {
+  const guide = useAccountShortcutGuide();
   const navigate = useAccountNavigation();
   const isCompactViewport = useIsCompactViewport();
   const { data, host, label } = useAccountConnection();
@@ -130,6 +134,14 @@ export function AccountContextMenu({
           Team settings
         </ActionMenuItem>
       )}
+      <ActionMenuItem
+        surface={surface}
+        icon="Keyboard"
+        shortcut={guide.shortcut.label}
+        onSelect={guide.open}
+      >
+        Shortcut Guide
+      </ActionMenuItem>
       <ActionMenuSub surface={surface}>
         <ActionMenuSubTrigger surface={surface} icon="Palette">
           Theme

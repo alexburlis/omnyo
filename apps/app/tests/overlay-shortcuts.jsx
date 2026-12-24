@@ -36,7 +36,8 @@ function press(target, key, code = key) {
       code,
       bubbles: true,
       cancelable: true,
-      shiftKey: key === "?",
+      metaKey: key === "/" && isMacKeyboardPlatform(navigator.platform),
+      ctrlKey: key === "/" && !isMacKeyboardPlatform(navigator.platform),
     }),
   );
   target.dispatchEvent(
@@ -128,7 +129,7 @@ export async function* shortcuts() {
     assertReachable(opener);
     opener.focus();
 
-    press(opener, "?", "Slash");
+    press(opener, "/", "Slash");
     await settle();
     const expanded = sheet();
     assertClipDetected(expanded);
