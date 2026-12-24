@@ -20,8 +20,10 @@ export function monogramStyle(projectId: string): ProjectMonogramStyle {
   return { "--omnyo-project-hue": String(projectMonogramHue(projectId)) };
 }
 
-const FACE_CLASS =
-  "grid size-full place-items-center bg-[color-mix(in_oklab,oklch(0.62_0.12_var(--omnyo-project-hue))_45%,var(--canvas))] font-bold tracking-tight text-sidebar-foreground";
+export const PROJECT_MONOGRAM_BG_CLASS =
+  "bg-[color-mix(in_oklab,oklch(0.62_0.12_var(--omnyo-project-hue))_45%,var(--canvas))]";
+
+const FACE_CLASS = `grid size-full place-items-center ${PROJECT_MONOGRAM_BG_CLASS} font-bold tracking-tight text-sidebar-foreground`;
 
 const FACE_VARIANTS = {
   tile: {
