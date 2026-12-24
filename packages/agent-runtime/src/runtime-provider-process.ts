@@ -24,8 +24,11 @@ import {
   ignoredJsonRpcResultSchema,
   parseJsonRpcLine,
   PROVIDER_BRIDGE_RECORD_DIR_ENV,
+  PROVIDER_TOOL_CALL_CANCELLED_METHOD,
   readBoundedLines,
+  sendJsonRpcError,
   settleJsonRpcResponse,
+  type JsonRpcObject,
   type PendingJsonRpcRequest,
   sendJsonRpcRequest,
 } from "@omnyo/provider-bridge-protocol/bridge-kit";
@@ -362,17 +365,12 @@ export interface HostProviderBridgePoolOptions {
   workspacePath: string;
 }
 
-function extractInboundThreadHints(params: unknown): {
+function extractInboundThreadHints(message: JsonRpcObject): {
   providerThreadId?: string;
   threadId?: string;
 } {
-  if (typeof params !== "object" || params === null || Array.isArray(params)) {
-    return {};
-  }
-
-  const record = params as Record<string, unknown>;
-  const threadId = getJsonRpcStringParam(record, "threadId");
-  const providerThreadId = getJsonRpcStringParam(record, "providerThreadId");
+  const threadId = getJsonRpcStringParam(message, "threadId");
+  const providerThreadId = getJsonRpcStringParam(message, "providerThreadId");
 
   return {
     ...(threadId !== undefined ? { threadId } : {}),
@@ -838,9 +836,9 @@ export class HostProviderBridgePool {
 
   private resolveTargetOwner(
     entry: SharedBridgeEntry,
-    params: unknown,
+    message: JsonRpcObject,
   ): PooledBridgeOwner | undefined {
-    const hints = extractInboundThreadHints(params);
+    const hints = extractInboundThreadHints(message);
 
     if (hints.threadId !== undefined) {
       const direct = entry.threadOwners.get(hints.threadId);
@@ -848,17 +846,23 @@ export class HostProviderBridgePool {
       if (direct !== undefined) return direct;
     }
 
-    if (hints.providerThreadId !== undefined) {
+    const providerLookupId = hints.providerThreadId ?? hints.threadId;
+
+    if (providerLookupId !== undefined) {
       for (const owner of entry.owners) {
         const resolved = owner.resolveAppThreadIdForProviderThread?.({
           providerState: entry.providerProcess.identity,
-          providerThreadId: hints.providerThreadId,
+          providerThreadId: providerLookupId,
         });
 
         if (resolved !== undefined) {
           return entry.threadOwners.get(resolved) ?? owner;
         }
       }
+    }
+
+    if (hints.threadId !== undefined) {
+      return undefined;
     }
 
     if (entry.threadOwners.size === 1) {
@@ -898,16 +902,45 @@ export class HostProviderBridgePool {
       return;
     }
 
-    const params =
-      parsedLine.kind === "request"
-        ? parsedLine.rawRequest.params
-        : parsedLine.parsed.params;
+    if (
+      parsedLine.kind === "notification" &&
+      parsedLine.notificationMethod === PROVIDER_TOOL_CALL_CANCELLED_METHOD
+    ) {
+      for (const owner of entry.owners) {
+        owner.handleStdoutLine({ line, providerProcess });
+      }
 
-    const owner = this.resolveTargetOwner(entry, params);
+      return;
+    }
+
+    const message: JsonRpcObject =
+      parsedLine.kind === "request" ? parsedLine.rawRequest : parsedLine.parsed;
+
+    const owner = this.resolveTargetOwner(entry, message);
 
     if (owner !== undefined) {
       owner.handleStdoutLine({ line, providerProcess });
+
+      return;
     }
+
+    const logStderr = this.options.onStderr ?? [...entry.owners][0]?.onStderr;
+
+    if (parsedLine.kind === "request") {
+      const detail = `No owner matched inbound provider request "${parsedLine.parsedMethod}" on shared "${providerProcess.providerId}" bridge.`;
+      logStderr?.(detail);
+      sendJsonRpcError({
+        child: providerProcess.child,
+        id: parsedLine.parsedId,
+        message: detail,
+      });
+
+      return;
+    }
+
+    logStderr?.(
+      `Dropping unroutable provider notification "${parsedLine.notificationMethod}" on shared "${providerProcess.providerId}" bridge.`,
+    );
   }
 
   private handleSharedProcessError(
