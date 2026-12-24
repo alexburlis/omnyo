@@ -215,10 +215,18 @@ export interface PluginRpcPageLoadOptions {
   readonly retryOnBodyTimeout?: true;
 }
 
+export type PluginRpcCallOptions =
+  | PluginRpcPageLoadOptions
+  | {
+      readonly pageLoad?: never;
+      /** The caller handles a disconnect locally. The RPC still rejects. */
+      readonly handlesConnectionFailure: true;
+    };
+
 export type PluginRpcCallArgs<Method extends PluginRpcMethodContract> =
   null extends PluginRpcCallInput<Method>
-    ? [input?: PluginRpcCallInput<Method>, options?: PluginRpcPageLoadOptions]
-    : [input: PluginRpcCallInput<Method>, options?: PluginRpcPageLoadOptions];
+    ? [input?: PluginRpcCallInput<Method>, options?: PluginRpcCallOptions]
+    : [input: PluginRpcCallInput<Method>, options?: PluginRpcCallOptions];
 
 export type PluginRpcResult<Method extends PluginRpcMethodContract> =
   StandardSchemaV1InferOutput<Method["output"]>;

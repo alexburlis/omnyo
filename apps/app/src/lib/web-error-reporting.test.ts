@@ -325,6 +325,45 @@ describe("web error scrubbing", () => {
 });
 
 describe("applyWebErrorReporting", () => {
+  it("keeps handled read receipt disconnects local and reports terminal RPC failures", async () => {
+    const { envelopes, transport } = recordingTransport();
+    applyWebErrorReporting(TARGET, transport);
+    const options = { handlesConnectionFailure: true } as const;
+    const input = { channelId: "ch_general", seq: 1 };
+
+    const disconnected = async () => {
+      throw new TypeError("Failed to fetch");
+    };
+
+    await expect(
+      callPluginRpc(disconnected, "team-chat", "reads.mark", input, options),
+    ).rejects.toMatchObject({
+      stage: "transport",
+      status: null,
+      errorId: expect.any(String),
+    });
+    await getClient()?.flush(1_000);
+    expect(sentEvents(envelopes)).toHaveLength(0);
+
+    await expect(
+      callPluginRpc(disconnected, "team-chat", "attention.list", {}),
+    ).rejects.toMatchObject({ stage: "transport" });
+    await expect(
+      callPluginRpc(
+        async () => ({ ok: false, status: 503, json: async () => null }),
+        "team-chat",
+        "reads.mark",
+        input,
+        options,
+      ),
+    ).rejects.toMatchObject({ stage: "http", status: 503 });
+    await getClient()?.flush(1_000);
+    expect(sentEvents(envelopes)).toMatchObject([
+      { contexts: { diagnostic: { failureClass: "connection" } } },
+      { contexts: { diagnostic: { status: 503 } } },
+    ]);
+  });
+
   it("matches each visible RPC error ID to one redacted event through both reporting boundaries", async () => {
     const { envelopes, transport } = recordingTransport();
     applyWebErrorReporting(TARGET, transport);

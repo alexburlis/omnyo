@@ -42,7 +42,7 @@ import type {
   PluginRealtimeConnectionState,
   PluginRpcContract,
   PluginRpcClient,
-  PluginRpcPageLoadOptions,
+  PluginRpcCallOptions,
   experimental_PluginBrowserSdk,
   PluginEnvironmentProvider,
   PluginEnvironmentProvidersState,
@@ -222,12 +222,13 @@ export async function callPluginRpc(
   pluginId: string,
   method: string,
   input?: unknown,
-  options?: PluginRpcPageLoadOptions,
+  options?: PluginRpcCallOptions,
 ): Promise<unknown> {
-  const controller = options?.pageLoad ? new AbortController() : undefined;
+  const pageLoad = options?.pageLoad ? options : undefined;
+  const controller = pageLoad ? new AbortController() : undefined;
 
   const timeoutMs =
-    options?.timeoutMs === 10_000 ? 10_000 : PLUGIN_READ_DEADLINE_MS;
+    pageLoad?.timeoutMs === 10_000 ? 10_000 : PLUGIN_READ_DEADLINE_MS;
 
   const deadline =
     controller && setTimeout(() => controller.abort(), timeoutMs);
@@ -248,13 +249,13 @@ export async function callPluginRpc(
       const receivedHeaders = typeof status === "number";
 
       const retry = receivedHeaders
-        ? options?.retryOnBodyTimeout && status >= 200 && status < 300
-        : options?.retryOnHeaderTimeout;
+        ? pageLoad?.retryOnBodyTimeout && status >= 200 && status < 300
+        : pageLoad?.retryOnHeaderTimeout;
 
       if (retry) {
         return callPluginRpc(fetchImpl, pluginId, method, input, {
           pageLoad: true,
-          timeoutMs,
+          timeoutMs: pageLoad.timeoutMs,
         });
       }
 
@@ -276,7 +277,13 @@ export async function callPluginRpc(
       );
     }
 
-    throw identifyPluginError(pluginId, method, cause, "input");
+    throw identifyPluginError(
+      pluginId,
+      method,
+      cause,
+      "input",
+      options?.pageLoad ? undefined : options,
+    );
   } finally {
     clearTimeout(deadline);
   }
@@ -421,7 +428,7 @@ export function useRpc<
       call: (
         method: string,
         input?: unknown,
-        options?: PluginRpcPageLoadOptions,
+        options?: PluginRpcCallOptions,
       ) => {
         const finishInitialLoad =
           initialLoad === null
