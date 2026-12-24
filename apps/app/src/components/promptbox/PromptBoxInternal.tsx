@@ -4444,6 +4444,8 @@ export function PromptBoxInternal({
     <ComposerEditorSlot
       editor={editor}
       scrollContainerRef={editorScrollContainerRef}
+      hasDraft={value.length > 0}
+      onResizeEditor={scheduleRevealEditorSelection}
       inputLocked={composerInputLocked}
       isCompactLayout={showCompactLayout}
       minHeight={minHeight}
