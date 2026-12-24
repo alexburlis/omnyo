@@ -32,6 +32,8 @@ replays the CSS in this order, and the last value wins:
 | 2 | `mobile-overrides.css` | `android-overrides.css` |
 | 3 | The built-in palette's CSS (`apps/app/src/lib/themes/*.ts`) | same |
 
+Android includes the [Onyx](./color.md#onyx) rule for the default dark palette before applying its platform layer. iOS keeps its native system colours. Named palettes on both platforms start from the base ramp.
+
 `androidThemes` is `nativeThemes` patched with the differences
 (`deriveAndroidThemes(nativeThemes, androidThemeOverrides)`, both generated
 into `theme.native.ts`). Both are `Record<BuiltInThemeId, { light, dark }>`:

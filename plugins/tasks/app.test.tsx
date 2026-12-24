@@ -12,6 +12,8 @@ describe("Tasks nav panel sidebar accessory", () => {
   it("opens the Work panel at the existing Tasks path", () => {
     expect(app.navPanels[0]?.title).toBe("Work");
     expect(app.navPanels[0]?.path).toBe("tasks");
+    expect(app.navPanels[0]?.icon).toBe("ListTodo");
+    expect(app.navPanels[0]?.fixedTabs?.[0]?.icon).toBe("ListTodo");
   });
 
   it("renders the durable open count and refreshes it on task changes", async () => {

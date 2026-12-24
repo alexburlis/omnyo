@@ -20,6 +20,7 @@ interface PendingToolCall {
 
 export interface ForwardBridgeToolCallArgs {
   arguments: Record<string, unknown>;
+  catalogRevision?: string;
   providerThreadId: string;
   scope: object;
   threadId: string;
@@ -57,6 +58,9 @@ export function createPendingToolCallTracker(options: {
               providerThreadId: args.providerThreadId,
               turnId: null,
               callId: `call-${requestId}`,
+              ...(args.catalogRevision !== undefined
+                ? { catalogRevision: args.catalogRevision }
+                : {}),
               tool: args.toolName,
               arguments: args.arguments,
             },

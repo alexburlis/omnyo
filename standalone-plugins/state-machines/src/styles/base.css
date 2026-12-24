@@ -162,10 +162,10 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 4px;
+  gap: var(--spacing);
   min-width: 28px;
   height: 28px;
-  padding: 0 6px;
+  padding: 0 calc(var(--spacing) * 1.5);
   border: 0;
   border-radius: 7px;
   background: transparent;
@@ -195,9 +195,9 @@
 .stm-pill {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: calc(var(--spacing) * 1.5);
   height: 22px;
-  padding: 0 9px 0 8px;
+  padding: 0 calc(var(--spacing) * 2.25) 0 calc(var(--spacing) * 2);
   border-radius: 999px;
   background: var(--surface-recessed);
   color: var(--foreground);
@@ -270,9 +270,9 @@
 .stm-chip {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--spacing);
   height: 20px;
-  padding: 0 7px;
+  padding: 0 calc(var(--spacing) * 1.75);
   border-radius: 6px;
   background: var(--surface-recessed);
   color: var(--muted-foreground);
@@ -352,7 +352,7 @@
 
 .stm-table th {
   height: 34px;
-  padding: 0 12px;
+  padding: 0 calc(var(--spacing) * 3);
   border-bottom: 1px solid var(--border-hairline);
   color: var(--muted-foreground);
   font-size: var(--text-xs);
@@ -363,7 +363,7 @@
 
 .stm-table td {
   height: 56px;
-  padding: 8px 12px;
+  padding: calc(var(--spacing) * 2) calc(var(--spacing) * 3);
   border-bottom: 1px solid var(--border-hairline);
   vertical-align: middle;
 }
@@ -373,11 +373,11 @@
 }
 
 .stm-table :is(th, td):first-child {
-  padding-left: 16px;
+  padding-left: calc(var(--spacing) * 4);
 }
 
 .stm-table :is(th, td):last-child {
-  padding-right: 16px;
+  padding-right: calc(var(--spacing) * 4);
 }
 
 .stm-table .stm-table-end {
@@ -402,7 +402,7 @@
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 2px;
+  gap: calc(var(--spacing) * 0.5);
   max-width: 100%;
   padding: 0;
   border: 0;
@@ -416,7 +416,7 @@
 .stm-row-link--inline {
   flex-direction: row;
   align-items: center;
-  gap: 8px;
+  gap: calc(var(--spacing) * 2);
 }
 
 .stm-row-link::after {
@@ -452,7 +452,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px 8px;
+  gap: var(--spacing) calc(var(--spacing) * 2);
   min-width: 0;
 }
 
@@ -475,7 +475,7 @@
 .stm-kv-row {
   display: grid;
   grid-template-columns: minmax(96px, 40%) 1fr;
-  gap: 8px;
+  gap: calc(var(--spacing) * 2);
   font-size: var(--text-sm);
 }
 
@@ -486,7 +486,7 @@
 .stm-kv-row dd {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--spacing);
   margin: 0;
   overflow-wrap: anywhere;
 }
@@ -498,7 +498,7 @@
 }
 
 .stm-kv-list > .stm-kv-row {
-  padding: 8px 0;
+  padding: calc(var(--spacing) * 2) 0;
   border-top: 1px solid var(--border-hairline);
 }
 
@@ -514,7 +514,7 @@
 .stm-meter {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--spacing);
 }
 
 .stm-meter progress {
@@ -526,7 +526,7 @@
 .stm-shortcut-row {
   display: grid;
   grid-template-columns: 132px 1fr;
-  gap: 8px;
+  gap: calc(var(--spacing) * 2);
   font-size: var(--text-xs);
 }
 

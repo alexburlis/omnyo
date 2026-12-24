@@ -62,7 +62,7 @@ export function StatsFabric({ report, disabled = false, onSelect }: StatsFabricP
                 </span>
                 <h3>{facetDescriptions[dimension] ?? dimensionLabels[dimension]}</h3>
               </div>
-              <div className="grid grid-rows-[repeat(6,27px)] gap-[3px]">
+              <div className="grid grid-rows-[repeat(6,27px)] gap-0.75">
                 {Array.from({ length: 6 }, (_, slot) => {
                   const group = facet?.groups[slot];
 
@@ -73,7 +73,7 @@ export function StatsFabric({ report, disabled = false, onSelect }: StatsFabricP
                     return (
                       <div key={slot} className="stats-facet-empty" aria-hidden="true">
                         {!report && (
-                          <span className="block mt-[5px] h-[7px] w-3/5 rounded-[3px] bg-muted" />
+                          <span className="block mt-1.25 h-[7px] w-3/5 rounded-[3px] bg-muted" />
                         )}
                       </div>
                     );

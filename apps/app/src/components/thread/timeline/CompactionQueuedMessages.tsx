@@ -77,7 +77,7 @@ function CompactionQueuedMessageBubble({
         actions={
           <div
             className={cn(
-              "flex items-center justify-end gap-1 pr-[13px] text-2xs text-subtle-foreground max-md:pointer-coarse:pr-[11px]",
+              "flex items-center justify-end gap-1 pr-3.25 text-2xs text-subtle-foreground max-md:pointer-coarse:pr-2.75",
               MESSAGE_ACTION_SLOT_HEIGHT_CLASS,
             )}
           >

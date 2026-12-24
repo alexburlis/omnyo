@@ -10,7 +10,11 @@ import {
   overlayRuns,
   requireSiteHits,
 } from "../../app/tests/overlay-registry.mjs";
-import { createDesktopFindViewManager } from "../src/desktop-find-view";
+import { createTrustedIpcRegistrar } from "../src/desktop-ipc-sender";
+import {
+  createDesktopFindViewManager,
+  registerDesktopWindowPaletteIpc,
+} from "../src/desktop-find-view";
 import {
   OMNYO_DESKTOP_GET_WINDOW_STATE_CHANNEL,
   WINDOW_FIND_BOUNDS_CHANNEL,
@@ -171,10 +175,17 @@ async function run() {
     if (event.sender === wc && typeof value === "boolean")
       find.setOccluded(wc.id, value);
   });
-  registerDesktopBrowserIpc(browser, {
+
+  const senderOptions = {
     applicationWindowWebContentsIds: new Set([wc.id]),
     getAllowedAppOrigin: () => origin,
-  });
+  };
+
+  registerDesktopWindowPaletteIpc(
+    createTrustedIpcRegistrar(ipcMain, senderOptions),
+    find,
+  );
+  registerDesktopBrowserIpc(browser, senderOptions);
   ipcMain.handle(OMNYO_DESKTOP_BROWSER_TARGET_CHANNEL, () => null);
   ipcMain.handle(OMNYO_DESKTOP_BROWSER_GET_CONTROL_CHANNEL, () => null);
 

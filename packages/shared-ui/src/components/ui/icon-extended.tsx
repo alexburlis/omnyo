@@ -262,6 +262,18 @@ export const EXTENDED_ICON_MAP: ExtendedIconMap = {
   Beaker: TestTube01Icon,
   Bell: Notification01Icon,
   BellDot: BellDotIcon,
+  BookOpen: [
+    [
+      "path",
+      {
+        d: "M12 6C10 4 7 3.5 3.5 4A1.7 1.7 0 0 0 2 5.7V17a1.5 1.5 0 0 0 1.7 1.5C7 18 10 18.5 12 20.5c2-2 5-2.5 8.3-2A1.5 1.5 0 0 0 22 17V5.7A1.7 1.7 0 0 0 20.5 4C17 3.5 14 4 12 6v14.5",
+        stroke: "currentColor",
+        strokeLinecap: "round",
+        strokeLinejoin: "round",
+        key: "0",
+      },
+    ],
+  ],
   BookUpload: BookUploadIcon,
   Bookshelf: Bookshelf01Icon,
   Browser: BrowserIcon,

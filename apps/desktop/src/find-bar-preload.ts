@@ -1,5 +1,10 @@
 import { ipcRenderer } from "electron";
 import {
+  desktopPaletteTokens,
+  omnyoDesktopWindowPaletteSchema,
+} from "@omnyo/desktop-contract";
+import { OMNYO_DESKTOP_SET_WINDOW_PALETTE_CHANNEL } from "./desktop-update-ipc.js";
+import {
   OMNYO_DESKTOP_FIND_BAR_ACTIVATE_CHANNEL,
   OMNYO_DESKTOP_FIND_BAR_CLOSE_CHANNEL,
   OMNYO_DESKTOP_FIND_BAR_QUERY_CHANNEL,
@@ -114,6 +119,22 @@ window.addEventListener("DOMContentLoaded", () => {
   closeButton.addEventListener("click", () => {
     close();
   });
+
+  ipcRenderer.on(
+    OMNYO_DESKTOP_SET_WINDOW_PALETTE_CHANNEL,
+    (_event, payload) => {
+      const parsed = omnyoDesktopWindowPaletteSchema.safeParse(payload);
+
+      if (!parsed.success) return;
+
+      const style = document.documentElement.style;
+      style.colorScheme = parsed.data.scheme;
+
+      for (const token of desktopPaletteTokens) {
+        style.setProperty(`--${token}`, parsed.data.colors[token]);
+      }
+    },
+  );
 
   ipcRenderer.on(OMNYO_DESKTOP_FIND_BAR_RESULT_CHANNEL, (_event, payload) => {
     const parsed = findBarResultSchema.safeParse(payload);

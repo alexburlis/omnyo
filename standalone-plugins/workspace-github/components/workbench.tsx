@@ -511,7 +511,6 @@ export function SearchField({
           role="listbox"
           aria-label="Filter suggestions"
           align="start"
-          collisionPadding={8}
           hideWhenDetached
           updatePositionStrategy="always"
           onOpenAutoFocus={(event) => event.preventDefault()}

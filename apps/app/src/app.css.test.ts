@@ -279,7 +279,7 @@ describe("mobile composer dock rounding and queue attachment", () => {
 
   it("gives mobile prompts and action rows the same outer corners while typing", () => {
     expect(composerPanelsCss).toContain(
-      '.chat-prompt-box:has( [data-app-composer-role="primary"] :is( [data-composer-prompt-visible], [data-composer-mobile-action], [data-composer-prompt-placeholder] ) ) { padding: 0 12px 2px; }',
+      '.chat-prompt-box:has( [data-app-composer-role="primary"] :is( [data-composer-prompt-visible], [data-composer-mobile-action], [data-composer-prompt-placeholder] ) ) { padding: 0 calc(var(--spacing) * 3) calc(var(--spacing) * 0.5); }',
     );
     expect(composerPanelsCss).toContain(
       '[data-app-composer-role="primary"][data-has-dock-surface="true"] { --composer-gap: 0px; --mobile-composer-radius: 20px;',

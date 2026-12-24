@@ -136,7 +136,7 @@ const CHOICE_TONE =
 const PRIMARY_CHOICE_TONE =
   "border-transparent bg-foreground text-background hover:bg-foreground/86";
 
-const COMPACT_CHOICE_LAYOUT = "justify-center px-[11px] py-1.5 text-center";
+const COMPACT_CHOICE_LAYOUT = "justify-center px-2.75 py-1.5 text-center";
 
 const STACKED_CHOICE_LAYOUT =
   "w-full shrink-0 justify-start px-3 py-2 text-left";

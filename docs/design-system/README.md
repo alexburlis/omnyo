@@ -15,11 +15,48 @@ with these pages alone, without reading the component source first.
 "which component" table, status marks and navigation. These pages go into the
 detail behind them. When the two disagree, the code is right; fix the page.
 
+## Design playground
+
+Run `pnpm design:play` from the repository root and open
+[the playground](http://127.0.0.1:61019/). This starts a loopback-only Vite
+server with hot reload. The same editor is in **Start here → Playground**
+in the [component catalog](../../apps/app/.ladle/catalog/README.md).
+
+1. Change a color, layout value or duration. The sample chat uses shared UI,
+   the app sidebar and local sample data. Try chat search, right-click a row,
+   open the profile panel or hover over the branch.
+2. Select **Replay menu** for the project dropdown. Choose **Phone** to
+   try its compact sheet. **Original** compares against Onyx without losing
+   edits. **Reset all** clears them.
+3. **Copy link** captures the device and overrides. Reopen it on a machine
+   serving the same playground. **Changes** shows the affected tokens.
+   **Copy for agent** copies their names and before/after values. Paste that
+   list into a chat to request source edits.
+
+The preview changes only the sample. It cannot change a saved theme, send a
+chat, write source or publish a release. It renders browser menus. macOS
+controls native menu layout and timing.
+
+## Change a shared default
+
+Use the [shared modules](modules.md#shared-defaults) for app screens and plugin components.
+Change a value at its source, run `pnpm design:sync` at the repository root and check the affected examples.
+The command updates theme durations, plugin registry items and the mobile theme.
+
+| Change | Edit in [shared UI](../../packages/shared-ui/src/components/ui) |
+| --- | --- |
+| Open and close speed, hover delays | `design-tokens.ts` defines `MOTION_DURATION_MS` and `HOVER_DELAY_MS`. `motion.ts` applies them to each interaction. |
+| Placement and margins | `FLOATING_PLACEMENT` controls anchor and edge distances. `SPACE` sets named gaps, insets and top margins for `Stack` and `Inline`. |
+| Popovers, sheets and dialogs | `surface-styles.ts` controls panel layout. `menu-styles.ts` controls menu widths, rows and separators. |
+| Buttons, toggles, fields | `control-styles.ts` uses the sizes in `coarse-pointer-sizing.ts` and shared focus and motion styles. |
+| Onyx palette, type, radii, spacing unit and easing | Edit [theme.css](../../apps/app/src/components/ui/theme.css). Use semantic roles in components. |
+
 ## Scope
 
 | Area | Covered | How it uses the system |
 | --- | --- | --- |
 | `apps/app` (desktop and web app) | Yes | Imports `@omnyo/shared-ui/<module>`. App-only parts are in [App parts](app-parts.md). |
+| `apps/desktop` | Yes | [Document styles](../../apps/desktop/src/desktop-document-theme.ts) use system colours before the renderer is ready. Find follows the palette of its own window through [the desktop contract](../../packages/desktop-contract/src/info.ts). |
 | `packages/shared-ui` | Yes | The components and tokens themselves. |
 | `packages/thread-view` and other packages that render in the app | Yes | Same imports as the app. |
 | `plugins/*` (bundled) | Yes | Forkable plugins use `@/components/ui/<module>`. For other plugins check the [package table](migration/README.md#packages). Some map `@/` to their own source and use `@omnyo/shared-ui/<module>`. |
@@ -39,6 +76,14 @@ detail behind them. When the two disagree, the code is right; fix the page.
 | Catalog examples | [`apps/app/.ladle/catalog/examples`](../../apps/app/.ladle/catalog/examples): the code each page runs and prints |
 | Plugin registry | [`packages/plugin-registry/r`](../../packages/plugin-registry/r): one JSON item per module a plugin can install |
 | Guards | `catalog-manifest.test.ts`, `design-tokens.test.ts`, the `omnyo/forkable-plugin-imports` lint rule and [`scripts/design-system-inventory.mjs`](../../scripts/design-system-inventory.mjs) |
+
+## Changing the shell
+
+Start in [Color](foundations/color.md#onyx). Set the value on the role in `theme.css` and use that role in the component. Use the existing shared components for focus, motion, sizing and interaction. Check the **Foundations → Color** gallery in light, default dark and a saved palette.
+
+- Regenerate native values with `pnpm --filter @omnyo/mobile theme:generate` and copied components with `pnpm --filter @omnyo/plugin-registry generate` through the build queue.
+- Run `pnpm test -- scripts/design-colors.test.mjs scripts/design-system-inventory.test.mjs apps/app/src/components/ui/theme.test.ts`. Run `node scripts/design-system-inventory.mjs --check` to check token documentation and component coverage.
+- [The colour check](../../scripts/design-colors.mjs) flags literal paint, palette utilities, stale allowances and standalone desktop documents missing their theme. Each exception names the file, value and occurrence count. Reserve these for colours with an independent meaning, such as a logo, chart data, a media scrim or a platform bootstrap value. Verify generated and dynamically computed colours at the consumer.
 
 ## Before you build
 
@@ -155,7 +200,7 @@ _Generated by `node scripts/design-system-inventory.mjs` from the catalog manife
 | --- | --- | --- |
 | [Select](components/select.md) | Choose one of a known list in a form. | `select` |
 | [Segmented control](components/segmented-control.md) | Switch between two to five views or modes. | `segmented-control` |
-| [Toggle group](components/toggle-group.md) | Turn related options on or off, side by side. | `toggle-group` |
+| [Toggle group](components/toggle-group.md) | Turn related options on or off, side by side. | `toggle-group`, `toggle` |
 | [Command list](components/command.md) | Search a long list and choose with the keyboard. | `command`, `option-display` |
 
 ### Rows and lists
@@ -171,7 +216,7 @@ _Generated by `node scripts/design-system-inventory.mjs` from the catalog manife
 
 | Page | Use it to | Modules |
 | --- | --- | --- |
-| [Navigation strip](components/navigation-strip.md) | Switch between an app's top-level places, with badges. | `nav-strip` |
+| [Navigation strip](components/navigation-strip.md) | Switch between an app's top-level places, with badges. | `nav-strip`, `navigation-icons` |
 | [Tabs](components/tabs.md) | Switch between sections of one page. | `tabs` |
 | [Steps](components/step-indicator.md) | Show progress through a flow and move between its steps. | `step-indicator`, `step-transition` |
 
@@ -179,7 +224,7 @@ _Generated by `node scripts/design-system-inventory.mjs` from the catalog manife
 
 | Page | Use it to | Modules |
 | --- | --- | --- |
-| [Card](components/card.md) | Group related content on a raised, sunken or clickable surface. | `card` |
+| [Card](components/card.md) | Group related content on a raised, sunken or clickable surface. | `card`, `layout` |
 | [Section](components/section-header.md) | Title a group, count it and let it fold. | `section-header`, `collapsible` |
 | [Composer stack](components/prompt-stack-disclosure.md) | Fold a list that sits on top of the composer. | `prompt-stack-disclosure` |
 
@@ -269,11 +314,11 @@ page's questions before migrating the family that depends on it, then delete
 them from the page. Generated from the pages:
 
 <!-- open-questions:start -->
-373 questions on 121 pages.
+361 questions on 120 pages.
 
 | Page | Open questions |
 | --- | --- |
-| [App parts](app-parts.md#open-questions) (`app-parts.md`) | 8 |
+| [App parts](app-parts.md#open-questions) (`app-parts.md`) | 7 |
 | [Dropdown menu](components/dropdown-menu.md#open-questions) (`components/dropdown-menu.md`) | 7 |
 | [Size and shape](foundations/size-and-shape.md#open-questions) (`foundations/size-and-shape.md`) | 7 |
 | [Dialog](components/dialog.md#open-questions) (`components/dialog.md`) | 6 |
@@ -296,10 +341,8 @@ them from the page. Generated from the pages:
 | [Copy button](components/copy-button.md#open-questions) (`components/copy-button.md`) | 4 |
 | [File drop zone](components/file-drop-zone.md#open-questions) (`components/file-drop-zone.md`) | 4 |
 | [Inline rename](components/inline-rename.md#open-questions) (`components/inline-rename.md`) | 4 |
-| [Popover](components/popover.md#open-questions) (`components/popover.md`) | 4 |
 | [Composer stack](components/prompt-stack-disclosure.md#open-questions) (`components/prompt-stack-disclosure.md`) | 4 |
 | [Color](foundations/color.md#open-questions) (`foundations/color.md`) | 4 |
-| [Elevation](foundations/elevation.md#open-questions) (`foundations/elevation.md`) | 4 |
 | [Focus](foundations/focus.md#open-questions) (`foundations/focus.md`) | 4 |
 | [Touch](foundations/touch.md#open-questions) (`foundations/touch.md`) | 4 |
 | [Attachments](migration/attachments.md#open-questions) (`migration/attachments.md`) | 4 |
@@ -308,10 +351,8 @@ them from the page. Generated from the pages:
 | [Data tables](migration/data-tables.md#open-questions) (`migration/data-tables.md`) | 4 |
 | [Key and value rows](migration/key-value-rows.md#open-questions) (`migration/key-value-rows.md`) | 4 |
 | [Layers](migration/layers.md#open-questions) (`migration/layers.md`) | 4 |
-| [Menus and popovers](migration/menus-and-popovers.md#open-questions) (`migration/menus-and-popovers.md`) | 4 |
 | [Notices](migration/notices.md#open-questions) (`migration/notices.md`) | 4 |
 | [Segmented controls](migration/segmented-controls.md#open-questions) (`migration/segmented-controls.md`) | 4 |
-| [Spacing literals](migration/spacing-literals.md#open-questions) (`migration/spacing-literals.md`) | 4 |
 | [Attachments](patterns/attachments.md#open-questions) (`patterns/attachments.md`) | 4 |
 | [Compact review panel](patterns/review-panel.md#open-questions) (`patterns/review-panel.md`) | 4 |
 | [Avatar](components/avatar.md#open-questions) (`components/avatar.md`) | 3 |
@@ -325,6 +366,7 @@ them from the page. Generated from the pages:
 | [Status row](components/status-row.md#open-questions) (`components/status-row.md`) | 3 |
 | [Steps](components/step-indicator.md#open-questions) (`components/step-indicator.md`) | 3 |
 | [Text field](components/text-field.md#open-questions) (`components/text-field.md`) | 3 |
+| [Elevation](foundations/elevation.md#open-questions) (`foundations/elevation.md`) | 3 |
 | [Mobile tokens](foundations/mobile-tokens.md#open-questions) (`foundations/mobile-tokens.md`) | 3 |
 | [Motion](foundations/motion.md#open-questions) (`foundations/motion.md`) | 3 |
 | [Status tones](foundations/status-tones.md#open-questions) (`foundations/status-tones.md`) | 3 |
@@ -338,7 +380,7 @@ them from the page. Generated from the pages:
 | [Option cards](migration/option-cards.md#open-questions) (`migration/option-cards.md`) | 3 |
 | [Progress bars](migration/progress-bars.md#open-questions) (`migration/progress-bars.md`) | 3 |
 | [Scrims](migration/scrims.md#open-questions) (`migration/scrims.md`) | 3 |
-| [Shadows](migration/shadows.md#open-questions) (`migration/shadows.md`) | 3 |
+| [Spacing literals](migration/spacing-literals.md#open-questions) (`migration/spacing-literals.md`) | 3 |
 | [Window chrome insets](migration/window-chrome-insets.md#open-questions) (`migration/window-chrome-insets.md`) | 3 |
 | [List panel](patterns/list-panel.md#open-questions) (`patterns/list-panel.md`) | 3 |
 | [Checkbox](components/checkbox.md#open-questions) (`components/checkbox.md`) | 2 |
@@ -364,16 +406,16 @@ them from the page. Generated from the pages:
 | [Icon tiles](migration/icon-tiles.md#open-questions) (`migration/icon-tiles.md`) | 2 |
 | [Icons](migration/icons.md#open-questions) (`migration/icons.md`) | 2 |
 | [Keycaps](migration/keycaps.md#open-questions) (`migration/keycaps.md`) | 2 |
-| [Materials](migration/materials.md#open-questions) (`migration/materials.md`) | 2 |
+| [Menus and popovers](migration/menus-and-popovers.md#open-questions) (`migration/menus-and-popovers.md`) | 2 |
 | [Plugin CSS tokens](migration/plugin-css-tokens.md#open-questions) (`migration/plugin-css-tokens.md`) | 2 |
 | [Plugin-local primitives](migration/plugin-local-primitives.md#open-questions) (`migration/plugin-local-primitives.md`) | 2 |
 | [Radii](migration/radii.md#open-questions) (`migration/radii.md`) | 2 |
 | [Search fields](migration/search-fields.md#open-questions) (`migration/search-fields.md`) | 2 |
 | [Selects](migration/selects.md#open-questions) (`migration/selects.md`) | 2 |
 | [Settings sections](migration/settings-sections.md#open-questions) (`migration/settings-sections.md`) | 2 |
+| [Shadows](migration/shadows.md#open-questions) (`migration/shadows.md`) | 2 |
 | [Status fills](migration/status-fills.md#open-questions) (`migration/status-fills.md`) | 2 |
 | [Step indicators](migration/step-indicators.md#open-questions) (`migration/step-indicators.md`) | 2 |
-| [Switches](migration/switches.md#open-questions) (`migration/switches.md`) | 2 |
 | [Tabs](migration/tabs.md#open-questions) (`migration/tabs.md`) | 2 |
 | [Text fields](migration/text-fields.md#open-questions) (`migration/text-fields.md`) | 2 |
 | [Text sizes](migration/text-sizes.md#open-questions) (`migration/text-sizes.md`) | 2 |
@@ -381,6 +423,7 @@ them from the page. Generated from the pages:
 | [Touch targets](migration/touch-targets.md#open-questions) (`migration/touch-targets.md`) | 2 |
 | [Unused tokens](migration/unused-tokens.md#open-questions) (`migration/unused-tokens.md`) | 2 |
 | [Attachment chip](components/attachment-chip.md#open-questions) (`components/attachment-chip.md`) | 1 |
+| [Popover](components/popover.md#open-questions) (`components/popover.md`) | 1 |
 | [Select](components/select.md#open-questions) (`components/select.md`) | 1 |
 | [Loading](components/skeleton.md#open-questions) (`components/skeleton.md`) | 1 |
 | [Tabs](components/tabs.md#open-questions) (`components/tabs.md`) | 1 |
@@ -389,6 +432,7 @@ them from the page. Generated from the pages:
 | [Focus rings](migration/focus-rings.md#open-questions) (`migration/focus-rings.md`) | 1 |
 | [Hover reveal](migration/hover-reveal.md#open-questions) (`migration/hover-reveal.md`) | 1 |
 | [Inline renames](migration/inline-renames.md#open-questions) (`migration/inline-renames.md`) | 1 |
+| [Materials](migration/materials.md#open-questions) (`migration/materials.md`) | 1 |
 | [Other native inputs](migration/other-native-inputs.md#open-questions) (`migration/other-native-inputs.md`) | 1 |
 | [Section headers](migration/section-headers.md#open-questions) (`migration/section-headers.md`) | 1 |
 | [Success toasts](migration/success-toasts.md#open-questions) (`migration/success-toasts.md`) | 1 |

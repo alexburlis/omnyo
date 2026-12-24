@@ -103,6 +103,7 @@ interface ThreadSession {
   providerThreadId: string;
   cwd: string;
   construction: PiSessionParams;
+  catalogRevision: string | undefined;
   constructionModel: { provider: string; id: string } | undefined;
 }
 
@@ -204,6 +205,9 @@ function createForwardToolCall(getThreadId: () => string): ToolCallForwarder {
 
     return forwardToolCall({
       arguments: args,
+      ...(threadSession.catalogRevision !== undefined
+        ? { catalogRevision: threadSession.catalogRevision }
+        : {}),
       providerThreadId: threadSession.providerThreadId,
       scope: threadSession,
       threadId,
@@ -571,6 +575,7 @@ function toPiSessionParams(
     instructionMode: params.instructionMode,
     dynamicTools: params.dynamicTools,
     additionalSkillPaths: configuredSkillPaths ?? undefined,
+    catalogRevision: params.catalogRevision,
   });
 }
 
@@ -754,6 +759,7 @@ async function constructPiThreadSession(
     providerThreadId,
     cwd: params.cwd,
     construction: params,
+    catalogRevision: params.catalogRevision,
     constructionModel: sessionOptions.model,
   };
 
@@ -1110,6 +1116,10 @@ async function handleTurnStart(
     return;
   }
 
+  if (params.catalogRevision !== undefined) {
+    liveSession.catalogRevision = params.catalogRevision;
+  }
+
   let threadSession: ThreadSession;
 
   try {
@@ -1181,6 +1191,10 @@ async function handleTurnSteer(
     sendError(id, -32000, "No active pi session");
 
     return;
+  }
+
+  if (params.catalogRevision !== undefined) {
+    threadSession.catalogRevision = params.catalogRevision;
   }
 
   const input = extractPiPromptInput(params.input);

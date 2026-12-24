@@ -1,11 +1,16 @@
 import { useState } from "react";
+import { Toggle } from "@omnyo/shared-ui/toggle";
+import { Stack } from "@omnyo/shared-ui/layout";
 import { ToggleGroup, ToggleGroupItem } from "@omnyo/shared-ui/toggle-group";
 
 export function ToggleGroupExample() {
   const [shown, setShown] = useState<string[]>(["tools", "errors"]);
 
   return (
-    <div className="flex flex-col gap-3">
+    <Stack gap="row" className="items-start">
+      <Toggle variant="outline" size="sm">
+        Wrap lines
+      </Toggle>
       <ToggleGroup
         type="multiple"
         variant="outline"
@@ -22,6 +27,6 @@ export function ToggleGroupExample() {
       <p className="text-sm text-muted-foreground">
         Showing: {shown.length === 0 ? "nothing" : shown.join(", ")}
       </p>
-    </div>
+    </Stack>
   );
 }

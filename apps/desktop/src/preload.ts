@@ -75,6 +75,7 @@ import {
   OMNYO_DESKTOP_INSTALL_UPDATE_CHANNEL,
   OMNYO_DESKTOP_OPEN_EXTERNAL_URL_CHANNEL,
   OMNYO_DESKTOP_SET_THEME_CHANNEL,
+  OMNYO_DESKTOP_SET_WINDOW_PALETTE_CHANNEL,
   OMNYO_DESKTOP_ZOOM_COMMAND_CHANNEL,
 } from "./desktop-update-ipc.js";
 import {
@@ -754,6 +755,7 @@ const omnyoDesktopApi: OmnyoDesktopApi = {
   ),
   setAttention: sendChannel(OMNYO_DESKTOP_SET_ATTENTION_CHANNEL),
   setTheme: sendChannel(OMNYO_DESKTOP_SET_THEME_CHANNEL),
+  setWindowPalette: sendChannel(OMNYO_DESKTOP_SET_WINDOW_PALETTE_CHANNEL),
   async writeClipboard(content: OmnyoDesktopClipboardContent): Promise<void> {
     await ipcRenderer.invoke(OMNYO_DESKTOP_WRITE_CLIPBOARD_CHANNEL, content);
   },

@@ -904,6 +904,9 @@ export async function createHostDaemonApp(
             serverClient.callTool(request, {
               eventsThrough,
               daemonInstanceId: options.instanceId,
+              catalogRevision:
+                request.catalogRevision ??
+                runtimeManager.getThreadCatalogRevision(request.threadId),
               ...(signal === undefined ? {} : { signal }),
             }),
         });

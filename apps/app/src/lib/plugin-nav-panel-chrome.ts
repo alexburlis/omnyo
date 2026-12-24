@@ -1,4 +1,5 @@
 import { useEffect, useMemo } from "react";
+import { NAVIGATION_ICONS } from "@omnyo/shared-ui/navigation-icons";
 import { z } from "zod";
 import { createLastKnownCache } from "@/lib/last-known-cache";
 import {
@@ -35,6 +36,22 @@ const chromeCache = createLastKnownCache({
 
 const CHROME_CACHE_KEY = chromeCache.key("all");
 
+const panelIcons = new Map<string, string>([
+  ["chat-topics/inbox", NAVIGATION_ICONS.inbox],
+  ["automations/automations", NAVIGATION_ICONS.bots],
+  ["team-chat/chat", NAVIGATION_ICONS.team],
+  ["tasks/tasks", NAVIGATION_ICONS.work],
+  ["canvas/project-canvas", NAVIGATION_ICONS.canvas],
+  ["skill-discovery/browse", NAVIGATION_ICONS.skills],
+  ["omnyo--storage-retention/storage", NAVIGATION_ICONS.storage],
+]);
+
+function panelIcon(
+  panel: Pick<PluginNavPanelChrome, "pluginId" | "id" | "icon">,
+) {
+  return panelIcons.get(chromeKey(panel)) ?? panel.icon;
+}
+
 function pluginNavPanelChromeOf(
   panel: PluginNavPanelSlot,
   sidebarEntryPanels: ReadonlySet<string>,
@@ -44,7 +61,7 @@ function pluginNavPanelChromeOf(
     id: panel.id,
     path: panel.path,
     title: panel.title,
-    icon: panel.icon,
+    icon: panelIcon(panel),
     sidebarEntry: sidebarEntryPanels.has(chromeKey(panel)),
     ...(panel.experimental_railPlacement !== undefined
       ? { railPlacement: panel.experimental_railPlacement }
@@ -58,7 +75,10 @@ function chromeKey(chrome: Pick<PluginNavPanelChrome, "pluginId" | "id">) {
 }
 
 export function readLastKnownPluginNavPanelChrome(): PluginNavPanelChrome[] {
-  return chromeCache.read(CHROME_CACHE_KEY) ?? [];
+  return (chromeCache.read(CHROME_CACHE_KEY) ?? []).map((chrome) => ({
+    ...chrome,
+    icon: panelIcon(chrome),
+  }));
 }
 
 export function writeLastKnownPluginNavPanelChrome(

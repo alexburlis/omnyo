@@ -38,8 +38,8 @@ html[data-self-improvement-picking="reviewing"]
   overflow: auto;
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 8px 10px;
+  gap: calc(var(--spacing) * 2);
+  padding: calc(var(--spacing) * 2) calc(var(--spacing) * 2.5);
   border-radius: 16px;
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -53,7 +53,8 @@ html[data-self-improvement-picking="reviewing"]
 }
 .self-improvement-panel[data-picking="true"] {
   width: min(310px, calc(100vw - 32px));
-  padding: 6px 8px 6px 14px;
+  padding: calc(var(--spacing) * 1.5) calc(var(--spacing) * 2) calc(var(--spacing) * 1.5)
+    calc(var(--spacing) * 3.5);
 }
 .self-improvement-panel[data-above="true"] {
   bottom: auto;
@@ -67,7 +68,7 @@ html[data-self-improvement-picking="reviewing"]
 }
 .self-improvement-note {
   display: flex;
-  gap: 6px;
+  gap: calc(var(--spacing) * 1.5);
   align-items: center;
   min-width: 0;
   border-radius: 10px;
@@ -88,8 +89,8 @@ html[data-self-improvement-picking="reviewing"]
   min-width: 0;
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 5px 6px;
+  gap: calc(var(--spacing) * 1.5);
+  padding: calc(var(--spacing) * 1.25) calc(var(--spacing) * 1.5);
   border-radius: 6px;
 }
 .self-improvement-folder:hover,

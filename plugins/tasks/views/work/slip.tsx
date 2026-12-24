@@ -423,7 +423,7 @@ export function WorkSlip({
         className={cn(
           "group/slip relative block w-full focus-visible:z-10 min-w-0 cursor-default select-none px-2.5 text-left pointer-coarse:min-h-11 pointer-coarse:py-3",
           settled ? "rounded-lg" : "rounded-[10px]",
-          settled || compact ? "py-1.5" : "pb-2.5 pt-[9px]",
+          settled || compact ? "py-1.5" : "pb-2.5 pt-2.25",
           slipSurface(settled, fact?.attention ?? null, selected),
           dragging && "opacity-50",
           WORK_FOCUS_RING_CLASS,
@@ -467,7 +467,7 @@ export function WorkSlipSkeleton({
       aria-hidden="true"
       className={cn(
         "rounded-[10px] bg-surface-elevated px-2.5 shadow-xs",
-        density === "compact" ? "py-1.5" : "pb-2.5 pt-[9px]",
+        density === "compact" ? "py-1.5" : "pb-2.5 pt-2.25",
       )}
     >
       <div className="flex h-[1.375em] items-center gap-2 text-sm">

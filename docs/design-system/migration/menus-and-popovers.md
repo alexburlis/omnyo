@@ -724,12 +724,12 @@ Add the missing piece to the shared component and its catalog page first, in its
     { "file": "apps/app/src/components/plugin/PluginSidebarFooterItems.tsx", "symbol": "Customize footer (343, 439)", "note": "Written twice. `ActionMenuItem` with `surface`." },
     { "file": "plugins/team-chat/app/ChannelTimeline.tsx", "symbol": "custom emoji picker (949)", "note": "Glass panel with custom placement. `Popover` with `className=\"w-56 p-2\"`." },
     { "file": "standalone-plugins/project-actions/bar-view.tsx", "symbol": "trigger button .pa-menu", "lines": [597], "note": "Keeps its glyphs inside `PopoverTrigger asChild` and its `aria-label`." },
-    { "file": "apps/app/src/components/sidebar/AccountCard.tsx", "symbol": "Theme row", "lines": [423], "note": "The Theme menu's trigger. `DropdownMenuTrigger asChild`; drop `aria-haspopup`, `aria-expanded`, `themeOpen` and the turning chevron." },
-    { "file": "apps/app/src/views/thread-detail/PaneTabStrip.tsx", "symbol": "+N overflow chip, Close on a hidden-tab row", "lines": [598, 707], "note": "The chip becomes `DropdownMenuTrigger asChild` around `Button variant=\"ghost\"` at the default size (28 px, as today) with the count and urgency mark. The Close button moves into the trailing action slot once menu rows have one." },
-    { "file": "apps/app/src/components/plugin/management/PluginBrowseControls.tsx", "symbol": "Clear filter", "lines": [603], "note": "`clearInFooter` on `ResourceMultiSelectMenuItems` draws the separator and a Clear filter item, disabled when nothing is chosen." },
+    { "file": "apps/app/src/components/sidebar/AccountCard.tsx", "symbol": "Theme row", "lines": [429], "note": "The Theme menu's trigger. `DropdownMenuTrigger asChild`; drop `aria-haspopup`, `aria-expanded`, `themeOpen` and the turning chevron." },
+    { "file": "apps/app/src/components/plugin/management/PluginBrowseControls.tsx", "symbol": "Clear filter", "lines": [605], "note": "`clearInFooter` on `ResourceMultiSelectMenuItems` draws the separator and a Clear filter item, disabled when nothing is chosen." },
     { "file": "plugins/prompt-library/app.tsx", "symbol": "stretched click body of a prompt row", "lines": [787], "note": "`CommandItem onSelect={() => choose(row)}` replaces it; its content becomes the item's children." },
-    { "file": "standalone-plugins/glance/components/card.tsx", "symbol": "GlanceView sheet header, GlanceStatusBar toggle", "lines": [858, 995], "leave": true, "note": "Parts of Glance's card that expands in place (`card.tsx:1294`): the sheet header collapses it and carries the drag-to-dismiss handlers and grabber; the status bar toggle expands it. It floats, but it is not a popover, and no shared part draws it." },
-    { "file": "apps/app/src/components/thread/timeline/MessageActionBar.tsx", "symbol": "message timestamp", "lines": [369], "leave": true, "note": "A bare `PopoverTrigger asChild` target around the message `<time>`: it adds no look of its own. The shared `Popover` already owns the behaviour, and a `Button` would add height, padding and a hover fill to a 10 px meta label." }
+    { "file": "standalone-plugins/glance/components/card.tsx", "symbol": "GlanceView sheet header, GlanceStatusBar toggle", "lines": [756, 866], "leave": true, "note": "Parts of Glance's card that expands in place (`card.tsx:1294`): the sheet header collapses it and carries the drag-to-dismiss handlers and grabber; the status bar toggle expands it. It floats, but it is not a popover, and no shared part draws it." },
+    { "file": "apps/app/src/components/thread/timeline/MessageActionBar.tsx", "symbol": "message timestamp", "lines": [369], "leave": true, "note": "A bare `PopoverTrigger asChild` target around the message `<time>`: it adds no look of its own. The shared `Popover` already owns the behaviour, and a `Button` would add height, padding and a hover fill to a 10 px meta label." },
+    {"file": "apps/app/src/components/promptbox/ComposerToolbar.tsx", "symbol": "Pin and display menu items", "lines": [227, 237], "note": "Use the shared menus and popovers pattern."}
   ]
 }
 ```
@@ -747,7 +747,7 @@ A menu built by hand with its own arrow keys. Becomes `DropdownMenu`; two of the
 | File | Lines |
 | --- | --- |
 | [apps/app/src/components/sidebar/AccountCard.tsx](../../../apps/app/src/components/sidebar/AccountCard.tsx) | 459 |
-| [apps/app/src/views/thread-detail/PaneMaximizeButton.tsx](../../../apps/app/src/views/thread-detail/PaneMaximizeButton.tsx) | 181 |
+| [apps/app/src/views/thread-detail/PaneMaximizeButton.tsx](../../../apps/app/src/views/thread-detail/PaneMaximizeButton.tsx) | 182 |
 
 ### `hand-built-menu-items` — 3 elements in 2 files
 
@@ -756,7 +756,7 @@ A raw `role="menuitem"` or `"menuitemradio"` button in a hand-built menu above. 
 | File | Lines |
 | --- | --- |
 | [apps/app/src/components/sidebar/AccountCard.tsx](../../../apps/app/src/components/sidebar/AccountCard.tsx) | 503 |
-| [apps/app/src/views/thread-detail/PaneMaximizeButton.tsx](../../../apps/app/src/views/thread-detail/PaneMaximizeButton.tsx) | 216, 242 |
+| [apps/app/src/views/thread-detail/PaneMaximizeButton.tsx](../../../apps/app/src/views/thread-detail/PaneMaximizeButton.tsx) | 217, 243 |
 
 ### `menu-role-override` — 5 lines in 4 files
 
@@ -764,8 +764,8 @@ A menu item that overrides its role and draws its own check. Becomes `DropdownMe
 
 | File | Lines |
 | --- | --- |
-| [apps/app/src/components/commands/PaletteThreadViewMenu.tsx](../../../apps/app/src/components/commands/PaletteThreadViewMenu.tsx) | 126 |
-| [apps/app/src/components/promptbox/PromptBoxActionsMenu.tsx](../../../apps/app/src/components/promptbox/PromptBoxActionsMenu.tsx) | 327 |
+| [apps/app/src/components/commands/PaletteThreadViewMenu.tsx](../../../apps/app/src/components/commands/PaletteThreadViewMenu.tsx) | 128 |
+| [apps/app/src/components/promptbox/PromptBoxActionsMenu.tsx](../../../apps/app/src/components/promptbox/PromptBoxActionsMenu.tsx) | 326 |
 | [apps/app/src/components/thread/ThreadLifecycleFilter.tsx](../../../apps/app/src/components/thread/ThreadLifecycleFilter.tsx) | 33 |
 | [packages/shared-ui/src/components/ui/resource/toolbar.tsx](../../../packages/shared-ui/src/components/ui/resource/toolbar.tsx) | 764, 794 |
 
@@ -806,10 +806,10 @@ A menu row drawn by hand inside a `PopoverContent`. Actions and pick-one lists b
 | --- | --- |
 | [apps/app/src/components/promptbox/dock/NewChatDock.tsx](../../../apps/app/src/components/promptbox/dock/NewChatDock.tsx) | 1115 |
 | [apps/app/src/components/sidebar/AccountCard.tsx](../../../apps/app/src/components/sidebar/AccountCard.tsx) | 195, 227, 248, 266, 293, 314, 346, 410, 533, 546 |
-| [apps/app/src/components/thread/ThreadContinueControl.tsx](../../../apps/app/src/components/thread/ThreadContinueControl.tsx) | 622 |
+| [apps/app/src/components/thread/ThreadContinueControl.tsx](../../../apps/app/src/components/thread/ThreadContinueControl.tsx) | 623 |
 | [plugins/tasks/views/work/detail.tsx](../../../plugins/tasks/views/work/detail.tsx) | 276 |
 | [standalone-plugins/canvas/components/share.tsx](../../../standalone-plugins/canvas/components/share.tsx) | 285 |
-| [standalone-plugins/glance/components/dev-servers.tsx](../../../standalone-plugins/glance/components/dev-servers.tsx) | 285, 309, 321 |
+| [standalone-plugins/glance/components/dev-servers.tsx](../../../standalone-plugins/glance/components/dev-servers.tsx) | 286, 310, 322 |
 
 ### `command-empty-create-rows` — 2 elements in 2 files
 
@@ -826,7 +826,7 @@ A non-modal panel placed by hand. Becomes `Popover`. Modal layers are [Dialogs](
 
 | File | Lines |
 | --- | --- |
-| [standalone-plugins/state-machines/src/ui/graph/Canvas.tsx](../../../standalone-plugins/state-machines/src/ui/graph/Canvas.tsx) | 1915 |
+| [standalone-plugins/state-machines/src/ui/graph/Canvas.tsx](../../../standalone-plugins/state-machines/src/ui/graph/Canvas.tsx) | 1916 |
 
 ### `floating-panel-triggers` — 3 elements in 2 files
 
@@ -834,8 +834,8 @@ The button that opens a hand-built floating panel above. When the panel moves to
 
 | File | Lines |
 | --- | --- |
-| [plugins/storage-retention/src/worktrees/sidebar.tsx](../../../plugins/storage-retention/src/worktrees/sidebar.tsx) | 457, 499 |
-| [standalone-plugins/glance/components/companion.tsx](../../../standalone-plugins/glance/components/companion.tsx) | 318 |
+| [plugins/storage-retention/src/worktrees/sidebar.tsx](../../../plugins/storage-retention/src/worktrees/sidebar.tsx) | 458, 500 |
+| [standalone-plugins/glance/components/companion.tsx](../../../standalone-plugins/glance/components/companion.tsx) | 319 |
 
 ### `html-popover` — 0 lines in 0 files
 
@@ -849,7 +849,7 @@ A `<details>` styled as a menu or a filter panel. Becomes `DropdownMenu` (action
 
 | File | Lines |
 | --- | --- |
-| [standalone-plugins/skill-discovery/library-page.tsx](../../../standalone-plugins/skill-discovery/library-page.tsx) | 202 |
+| [standalone-plugins/skill-discovery/library-page.tsx](../../../standalone-plugins/skill-discovery/library-page.tsx) | 203 |
 
 ### `dropdown-content-props` — 17 lines in 14 files
 
@@ -862,7 +862,7 @@ A one-line `DropdownMenuContent` with no `mobileTitle`, or with a width or scrol
 | [apps/app/src/components/settings/ChoiceDropdownSetting.tsx](../../../apps/app/src/components/settings/ChoiceDropdownSetting.tsx) | 75 |
 | [plugins/account-pool/AccountListRow.tsx](../../../plugins/account-pool/AccountListRow.tsx) | 218 |
 | [plugins/account-pool/app.tsx](../../../plugins/account-pool/app.tsx) | 948 |
-| [plugins/storage-retention/app.tsx](../../../plugins/storage-retention/app.tsx) | 3074 |
+| [plugins/storage-retention/app.tsx](../../../plugins/storage-retention/app.tsx) | 3076 |
 | [plugins/tasks/views/detail/rail.tsx](../../../plugins/tasks/views/detail/rail.tsx) | 109, 141 |
 | [plugins/tasks/views/detail/threads.tsx](../../../plugins/tasks/views/detail/threads.tsx) | 381 |
 | [plugins/tasks/views/list/filter-bar.tsx](../../../plugins/tasks/views/list/filter-bar.tsx) | 66 |
@@ -870,7 +870,7 @@ A one-line `DropdownMenuContent` with no `mobileTitle`, or with a width or scrol
 | [standalone-plugins/state-machines/src/ui/outline/Outline.tsx](../../../standalone-plugins/state-machines/src/ui/outline/Outline.tsx) | 340 |
 | [standalone-plugins/state-machines/src/ui/run/RunControls.tsx](../../../standalone-plugins/state-machines/src/ui/run/RunControls.tsx) | 80 |
 | [standalone-plugins/workspace-github/components/inspector.tsx](../../../standalone-plugins/workspace-github/components/inspector.tsx) | 416, 1157 |
-| [standalone-plugins/workspace-github/components/workbench.tsx](../../../standalone-plugins/workspace-github/components/workbench.tsx) | 1192, 1306 |
+| [standalone-plugins/workspace-github/components/workbench.tsx](../../../standalone-plugins/workspace-github/components/workbench.tsx) | 1191, 1305 |
 
 ### Listed by hand
 
@@ -904,10 +904,10 @@ A one-line `DropdownMenuContent` with no `mobileTitle`, or with a width or scrol
 | [apps/app/src/components/plugin/PluginSidebarFooterItems.tsx](../../../apps/app/src/components/plugin/PluginSidebarFooterItems.tsx) | `Customize footer (343, 439)` | Written twice. `ActionMenuItem` with `surface`. |
 | [plugins/team-chat/app/ChannelTimeline.tsx](../../../plugins/team-chat/app/ChannelTimeline.tsx) | `custom emoji picker (949)` | Glass panel with custom placement. `Popover` with `className="w-56 p-2"`. |
 | [standalone-plugins/project-actions/bar-view.tsx](../../../standalone-plugins/project-actions/bar-view.tsx) | `trigger button .pa-menu`, lines 597 | Keeps its glyphs inside `PopoverTrigger asChild` and its `aria-label`. |
-| [apps/app/src/components/sidebar/AccountCard.tsx](../../../apps/app/src/components/sidebar/AccountCard.tsx) | `Theme row`, lines 423 | The Theme menu's trigger. `DropdownMenuTrigger asChild`; drop `aria-haspopup`, `aria-expanded`, `themeOpen` and the turning chevron. |
-| [apps/app/src/views/thread-detail/PaneTabStrip.tsx](../../../apps/app/src/views/thread-detail/PaneTabStrip.tsx) | `+N overflow chip, Close on a hidden-tab row`, lines 598, 707 | The chip becomes `DropdownMenuTrigger asChild` around `Button variant="ghost"` at the default size (28 px, as today) with the count and urgency mark. The Close button moves into the trailing action slot once menu rows have one. |
-| [apps/app/src/components/plugin/management/PluginBrowseControls.tsx](../../../apps/app/src/components/plugin/management/PluginBrowseControls.tsx) | `Clear filter`, lines 603 | `clearInFooter` on `ResourceMultiSelectMenuItems` draws the separator and a Clear filter item, disabled when nothing is chosen. |
+| [apps/app/src/components/sidebar/AccountCard.tsx](../../../apps/app/src/components/sidebar/AccountCard.tsx) | `Theme row`, lines 429 | The Theme menu's trigger. `DropdownMenuTrigger asChild`; drop `aria-haspopup`, `aria-expanded`, `themeOpen` and the turning chevron. |
+| [apps/app/src/components/plugin/management/PluginBrowseControls.tsx](../../../apps/app/src/components/plugin/management/PluginBrowseControls.tsx) | `Clear filter`, lines 605 | `clearInFooter` on `ResourceMultiSelectMenuItems` draws the separator and a Clear filter item, disabled when nothing is chosen. |
 | [plugins/prompt-library/app.tsx](../../../plugins/prompt-library/app.tsx) | `stretched click body of a prompt row`, lines 787 | `CommandItem onSelect={() => choose(row)}` replaces it; its content becomes the item's children. |
+| [apps/app/src/components/promptbox/ComposerToolbar.tsx](../../../apps/app/src/components/promptbox/ComposerToolbar.tsx) | `Pin and display menu items`, lines 227, 237 | Use the shared menus and popovers pattern. |
 
 ## Left alone on purpose
 
@@ -932,9 +932,9 @@ The error cell with formatModelLoadErrorTitle belongs to [Notices](notices.md). 
 | File | Lines |
 | --- | --- |
 | [apps/app/src/components/pickers/model-picker-chip.tsx](../../../apps/app/src/components/pickers/model-picker-chip.tsx) | 29 |
-| [apps/app/src/components/pickers/ModelPickerMatrix.tsx](../../../apps/app/src/components/pickers/ModelPickerMatrix.tsx) | 369, 577, 618, 619, 676, 753, 847, 848, 882, 994, 1020, 1081, 1113, 1211, 1217, 1270, 1271, 1314 |
+| [apps/app/src/components/pickers/ModelPickerMatrix.tsx](../../../apps/app/src/components/pickers/ModelPickerMatrix.tsx) | 364, 575, 616, 617, 673, 750, 840, 841, 875, 987, 1013, 1074, 1106, 1204, 1210, 1263, 1264, 1307 |
 | [apps/app/src/components/pickers/ModelReasoningMenu.tsx](../../../apps/app/src/components/pickers/ModelReasoningMenu.tsx) | 153 |
-| [apps/app/src/components/sidebar/RailToolsLauncher.tsx](../../../apps/app/src/components/sidebar/RailToolsLauncher.tsx) | 321, 493 |
+| [apps/app/src/components/sidebar/RailToolsLauncher.tsx](../../../apps/app/src/components/sidebar/RailToolsLauncher.tsx) | 323, 495 |
 
 ### `caret-menus` — 6 elements in 3 files
 
@@ -942,7 +942,7 @@ Mention and slash menus driven by the editor's caret: the listboxes, their optio
 
 | File | Lines |
 | --- | --- |
-| [apps/app/src/components/promptbox/mentions/MentionMenu.tsx](../../../apps/app/src/components/promptbox/mentions/MentionMenu.tsx) | 340, 509, 680, 966 |
+| [apps/app/src/components/promptbox/mentions/MentionMenu.tsx](../../../apps/app/src/components/promptbox/mentions/MentionMenu.tsx) | 342, 512, 688, 980 |
 | [plugins/tasks/editor/tasks-editor.tsx](../../../plugins/tasks/editor/tasks-editor.tsx) | 654 |
 | [plugins/team-chat/app/MessageComposer.tsx](../../../plugins/team-chat/app/MessageComposer.tsx) | 1010 |
 
@@ -958,7 +958,7 @@ A drawn command palette in the plugin API guide: a picture of the product that r
 
 | File | Where | Change |
 | --- | --- | --- |
-| [standalone-plugins/glance/components/card.tsx](../../../standalone-plugins/glance/components/card.tsx) | `GlanceView sheet header, GlanceStatusBar toggle`, lines 858, 995 | Parts of Glance's card that expands in place (`card.tsx:1294`): the sheet header collapses it and carries the drag-to-dismiss handlers and grabber; the status bar toggle expands it. It floats, but it is not a popover, and no shared part draws it. |
+| [standalone-plugins/glance/components/card.tsx](../../../standalone-plugins/glance/components/card.tsx) | `GlanceView sheet header, GlanceStatusBar toggle`, lines 756, 866 | Parts of Glance's card that expands in place (`card.tsx:1294`): the sheet header collapses it and carries the drag-to-dismiss handlers and grabber; the status bar toggle expands it. It floats, but it is not a popover, and no shared part draws it. |
 | [apps/app/src/components/thread/timeline/MessageActionBar.tsx](../../../apps/app/src/components/thread/timeline/MessageActionBar.tsx) | `message timestamp`, lines 369 | A bare `PopoverTrigger asChild` target around the message `<time>`: it adds no look of its own. The shared `Popover` already owns the behaviour, and a `Button` would add height, padding and a hover fill to a 10 px meta label. |
 
 <!-- inventory:end -->

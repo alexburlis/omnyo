@@ -1,3 +1,4 @@
+import { FLOATING_PLACEMENT } from "@omnyo/shared-ui/surface-styles";
 import type { ComponentProps } from "react";
 import { Button } from "@omnyo/shared-ui/button";
 import { Icon } from "@omnyo/shared-ui/icon";
@@ -20,7 +21,7 @@ export function MicrophonePreferencesPopoverContent({
     <PopoverContent
       aria-label="Voice preferences"
       mobileTitle="Voice preferences"
-      sideOffset={8}
+      sideOffset={FLOATING_PLACEMENT.gap.detached}
       className="w-80 p-4"
       {...props}
     >

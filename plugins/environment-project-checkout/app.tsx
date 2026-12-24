@@ -1,3 +1,4 @@
+import { FLOATING_PLACEMENT } from "@omnyo/shared-ui/surface-styles";
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import {
   BRANCH_PICKER_CONTENT_CLASS_NAME,
@@ -525,8 +526,8 @@ function CheckoutInputsControl({
       </PopoverTrigger>
       <PopoverContent
         align="start"
-        sideOffset={6}
-        collisionPadding={16}
+        sideOffset={FLOATING_PLACEMENT.gap.loose}
+        collisionPadding={FLOATING_PLACEMENT.edge.wide}
         mobileTitle="Start from:"
         autoFocusRef={showOptionsSearch ? inputRef : undefined}
         className={cn(

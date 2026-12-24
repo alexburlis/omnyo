@@ -36,10 +36,7 @@ export function StatsHealth({ health, summary }: StatsHealthProps) {
           {health.indexing ? "Indexing history" : "Collector ready"}
         </span>
       </div>
-      <dl
-        data-testid="px-[22px]"
-        className="px-[22px] stats-surface grid gap-x-8 py-2 sm:grid-cols-2"
-      >
+      <dl data-testid="px-[22px]" className="px-5.5 stats-surface grid gap-x-8 py-2 sm:grid-cols-2">
         {facts.map(([name, value]) => (
           <div
             key={name}

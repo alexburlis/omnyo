@@ -19,6 +19,7 @@ import {
   codexSandboxConfigSchema,
   codexSandboxRequirementsSchema,
   codexSupportsAgentsEnabled,
+  codexSupportsDeferredNamespace,
   gitWritableRootsForWorkspace,
   resolveCodexInstructionOverrides,
   resolveCodexSandboxControl,
@@ -894,6 +895,90 @@ describe("toCodexDynamicTools", () => {
       },
     ]);
     expect(toCodexDynamicTools(undefined)).toBeUndefined();
+  });
+
+  it("gates deferred namespace support on Codex 0.179.0+", () => {
+    expect(codexSupportsDeferredNamespace(undefined)).toBe(false);
+    expect(codexSupportsDeferredNamespace("codex-app-server/0.178.9")).toBe(
+      false,
+    );
+    expect(codexSupportsDeferredNamespace("codex-app-server/0.179.0")).toBe(
+      true,
+    );
+    expect(codexSupportsDeferredNamespace("codex-cli/0.180.1 (darwin)")).toBe(
+      true,
+    );
+  });
+
+  it("wraps deferred-native tools in the omnyo namespace while keeping eager tools flat", () => {
+    const inputSchema = {
+      type: "object",
+      properties: { query: { type: "string" } },
+    };
+
+    const wrapped = toCodexDynamicTools(
+      [
+        {
+          name: "omnyo_lookup",
+          description: "Lookup procedures.",
+          inputSchema,
+          exposure: "eager",
+        },
+        {
+          name: "glance_set",
+          description: "Update Glance card.",
+          inputSchema,
+          exposure: "deferred-native",
+          searchHint: "glance status card",
+        },
+      ],
+      { supportsDeferredNamespace: true },
+    );
+
+    expect(wrapped).toEqual([
+      {
+        type: "function",
+        name: "omnyo_lookup",
+        description: "Lookup procedures.",
+        inputSchema,
+      },
+      {
+        type: "namespace",
+        name: "omnyo",
+        description:
+          "Omnyo tools. Search to load full schemas and instructions.",
+        tools: [
+          {
+            type: "function",
+            name: "glance_set",
+            description: "Update Glance card.",
+            inputSchema,
+            deferLoading: true,
+          },
+        ],
+      },
+    ]);
+
+    expect(
+      toCodexDynamicTools(
+        [
+          {
+            name: "glance_set",
+            description: "Update Glance card.",
+            inputSchema,
+            exposure: "deferred-native",
+          },
+        ],
+        { supportsDeferredNamespace: false },
+      ),
+    ).toEqual([
+      {
+        type: "function",
+        name: "glance_set",
+        description: "Update Glance card.",
+        inputSchema,
+      },
+    ]);
   });
 });
 

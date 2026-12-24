@@ -1,3 +1,4 @@
+import { NAVIGATION_ICONS } from "@/components/ui/navigation-icons";
 import { definePluginApp } from "@omnyo/plugin-sdk/app";
 import { TasksAppShell } from "./shell/app-shell.js";
 import { TasksSidebarAccessory } from "./shell/sidebar-accessory.js";
@@ -9,7 +10,7 @@ export default definePluginApp((app) => {
   app.slots.navPanel({
     id: "tasks",
     title: "Work",
-    icon: "ListTodo",
+    icon: NAVIGATION_ICONS.work,
     path: "tasks",
     component: TasksAppShell,
     experimental_useBadge: useWorkBadge,
@@ -19,7 +20,7 @@ export default definePluginApp((app) => {
         panelId: "tasks",
         id: "navigation",
         title: "Navigation",
-        icon: "ListTodo",
+        icon: NAVIGATION_ICONS.work,
         component: TasksNavigationPanel,
         layout: "flush",
       },

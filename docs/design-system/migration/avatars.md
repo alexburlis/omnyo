@@ -193,7 +193,7 @@ The GitHub avatar sets both `alt={login}` and `title={login}` (`glyphs.tsx:181`)
   "sites": [
     { "file": "plugins/team-chat/app.tsx", "symbol": "channel member stack (593)", "note": "Three 16 px square tinted avatars in a `-space-x-1` stack. Waits on the square tinted question." },
     { "file": "plugins/team-chat/app/ChatSidebar.tsx", "symbol": "renderDmEmblem group branch (770)", "note": "A 20 px square with a `Users` glyph where single DMs show `ProfileAvatar`. An `Avatar` with an icon fallback, after the square tinted question." },
-    { "file": "apps/app/src/components/sidebar/RailAccountButton.tsx", "symbol": "rail account trigger (74)", "leave": true, "note": "Leave: the round 36 px PopoverTrigger around an Avatar that is already shared, with a status-dot mask; Button has no round or avatar size.", "lines": [74] }
+    { "file": "apps/app/src/components/sidebar/RailAccountButton.tsx", "symbol": "rail account trigger (74)", "leave": true, "note": "Leave: the round 36 px PopoverTrigger around an Avatar that is already shared, with a status-dot mask; Button has no round or avatar size.", "lines": [75] }
   ]
 }
 ```
@@ -220,7 +220,7 @@ Team Chat's square tinted pictures wait for the shape decision below.
 
 | File | Lines |
 | --- | --- |
-| [plugins/team-chat/app.tsx](../../../plugins/team-chat/app.tsx) | 597 |
+| [plugins/team-chat/app.tsx](../../../plugins/team-chat/app.tsx) | 599 |
 | [plugins/team-chat/app/ChannelTimeline.tsx](../../../plugins/team-chat/app/ChannelTimeline.tsx) | 103 |
 
 ### `local-avatar` — 6 lines in 6 files
@@ -232,7 +232,7 @@ A local component named `*Avatar` that draws its own picture or initial. `Avatar
 | [apps/app/src/components/settings/TeamSettingsPage.tsx](../../../apps/app/src/components/settings/TeamSettingsPage.tsx) | 112 |
 | [plugins/omnyo-account/app.tsx](../../../plugins/omnyo-account/app.tsx) | 166 |
 | [plugins/tasks/views/activity/provider-logo.tsx](../../../plugins/tasks/views/activity/provider-logo.tsx) | 14 |
-| [plugins/tasks/views/activity/task-activity.tsx](../../../plugins/tasks/views/activity/task-activity.tsx) | 128 |
+| [plugins/tasks/views/activity/task-activity.tsx](../../../plugins/tasks/views/activity/task-activity.tsx) | 129 |
 | [plugins/team-chat/app/ChannelTimeline.tsx](../../../plugins/team-chat/app/ChannelTimeline.tsx) | 89 |
 | [standalone-plugins/workspace-github/components/glyphs.tsx](../../../standalone-plugins/workspace-github/components/glyphs.tsx) | 161 |
 
@@ -264,24 +264,24 @@ Content, attachments and captured frames. Preserve alt text, image sources, load
 | [apps/app/src/components/git-diff/GitDiffCardBody.tsx](../../../apps/app/src/components/git-diff/GitDiffCardBody.tsx) | 807 |
 | [apps/app/src/components/plugin/management/PluginMarketplaceListing.tsx](../../../apps/app/src/components/plugin/management/PluginMarketplaceListing.tsx) | 243 |
 | [apps/app/src/components/plugin/PluginImagePreview.tsx](../../../apps/app/src/components/plugin/PluginImagePreview.tsx) | 35 |
-| [apps/app/src/components/promptbox/AttachmentPreview.tsx](../../../apps/app/src/components/promptbox/AttachmentPreview.tsx) | 159 |
-| [apps/app/src/components/promptbox/editor/PromptImageAnchorPill.tsx](../../../apps/app/src/components/promptbox/editor/PromptImageAnchorPill.tsx) | 226, 275 |
+| [apps/app/src/components/promptbox/AttachmentPreview.tsx](../../../apps/app/src/components/promptbox/AttachmentPreview.tsx) | 158 |
+| [apps/app/src/components/promptbox/editor/PromptImageAnchorPill.tsx](../../../apps/app/src/components/promptbox/editor/PromptImageAnchorPill.tsx) | 254, 309 |
 | [apps/app/src/components/secondary-panel/BrowserTabContent.tsx](../../../apps/app/src/components/secondary-panel/BrowserTabContent.tsx) | 1105 |
 | [apps/app/src/components/secondary-panel/FilePreview.tsx](../../../apps/app/src/components/secondary-panel/FilePreview.tsx) | 1306 |
 | [apps/app/src/components/sidebar/ProjectFace.tsx](../../../apps/app/src/components/sidebar/ProjectFace.tsx) | 170, 210 |
 | [apps/app/src/components/thread/timeline/ConversationAttachments.tsx](../../../apps/app/src/components/thread/timeline/ConversationAttachments.tsx) | 273 |
 | [apps/app/src/components/thread/timeline/TimelineRowDetails.tsx](../../../apps/app/src/components/thread/timeline/TimelineRowDetails.tsx) | 153 |
-| [apps/app/src/components/ui/markdown-preview.tsx](../../../apps/app/src/components/ui/markdown-preview.tsx) | 1490 |
+| [apps/app/src/components/ui/markdown-preview.tsx](../../../apps/app/src/components/ui/markdown-preview.tsx) | 1573 |
 | [plugins/browser-automation/app.tsx](../../../plugins/browser-automation/app.tsx) | 226 |
 | [plugins/browser-automation/visual-controls.tsx](../../../plugins/browser-automation/visual-controls.tsx) | 289 |
-| [plugins/tasks/views/activity/task-activity.tsx](../../../plugins/tasks/views/activity/task-activity.tsx) | 199 |
+| [plugins/tasks/views/activity/task-activity.tsx](../../../plugins/tasks/views/activity/task-activity.tsx) | 200 |
 | [plugins/tasks/views/detail/attachments.tsx](../../../plugins/tasks/views/detail/attachments.tsx) | 121, 312 |
 | [plugins/team-chat/app/ChannelTimeline.tsx](../../../plugins/team-chat/app/ChannelTimeline.tsx) | 655 |
-| [plugins/team-chat/app/ChatMarkdown.tsx](../../../plugins/team-chat/app/ChatMarkdown.tsx) | 379 |
+| [plugins/team-chat/app/ChatMarkdown.tsx](../../../plugins/team-chat/app/ChatMarkdown.tsx) | 404 |
 | [plugins/team-chat/app/LightboxImage.tsx](../../../plugins/team-chat/app/LightboxImage.tsx) | 35, 42 |
-| [standalone-plugins/canvas/components/item-share.tsx](../../../standalone-plugins/canvas/components/item-share.tsx) | 640 |
+| [standalone-plugins/canvas/components/item-share.tsx](../../../standalone-plugins/canvas/components/item-share.tsx) | 639 |
 | [standalone-plugins/canvas/components/media.tsx](../../../standalone-plugins/canvas/components/media.tsx) | 189 |
-| [standalone-plugins/report-bug/app.tsx](../../../standalone-plugins/report-bug/app.tsx) | 856, 938, 1103 |
+| [standalone-plugins/report-bug/app.tsx](../../../standalone-plugins/report-bug/app.tsx) | 826, 905, 1070 |
 
 ### `asset-image` — 16 elements in 11 files
 
@@ -289,7 +289,7 @@ These are application and project marks, pairing QR codes and custom emoji. Pres
 
 | File | Lines |
 | --- | --- |
-| [apps/app/src/components/permissions/MacosAppDragTile.tsx](../../../apps/app/src/components/permissions/MacosAppDragTile.tsx) | 84 |
+| [apps/app/src/components/permissions/MacosAppDragTile.tsx](../../../apps/app/src/components/permissions/MacosAppDragTile.tsx) | 51 |
 | [apps/app/src/components/plugin/management/plugin-ui.tsx](../../../apps/app/src/components/plugin/management/plugin-ui.tsx) | 181 |
 | [apps/app/src/components/settings/BrowserSourceIcon.tsx](../../../apps/app/src/components/settings/BrowserSourceIcon.tsx) | 14 |
 | [apps/app/src/components/settings/MobileAppSection.tsx](../../../apps/app/src/components/settings/MobileAppSection.tsx) | 73 |
@@ -299,7 +299,7 @@ These are application and project marks, pairing QR codes and custom emoji. Pres
 | [plugins/connect/app.tsx](../../../plugins/connect/app.tsx) | 320 |
 | [plugins/provider-codex/app.tsx](../../../plugins/provider-codex/app.tsx) | 109, 119 |
 | [plugins/team-chat/app/ChannelTimeline.tsx](../../../plugins/team-chat/app/ChannelTimeline.tsx) | 754, 981 |
-| [plugins/team-chat/app/ChatMarkdown.tsx](../../../plugins/team-chat/app/ChatMarkdown.tsx) | 424 |
+| [plugins/team-chat/app/ChatMarkdown.tsx](../../../plugins/team-chat/app/ChatMarkdown.tsx) | 451 |
 
 ### `image-transfer` — 3 lines in 3 files
 
@@ -317,14 +317,14 @@ Leave: plugin tiles in an avatar's place that are not a person: Chat Topics' cow
 
 | File | Lines |
 | --- | --- |
-| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 2300 |
+| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 2446 |
 | [standalone-plugins/sentry/src/ui/style.css](../../../standalone-plugins/sentry/src/ui/style.css) | 249 |
 
 ### Left alone, listed by hand
 
 | File | Where | Change |
 | --- | --- | --- |
-| [apps/app/src/components/sidebar/RailAccountButton.tsx](../../../apps/app/src/components/sidebar/RailAccountButton.tsx) | `rail account trigger (74)`, lines 74 | Leave: the round 36 px PopoverTrigger around an Avatar that is already shared, with a status-dot mask; Button has no round or avatar size. |
+| [apps/app/src/components/sidebar/RailAccountButton.tsx](../../../apps/app/src/components/sidebar/RailAccountButton.tsx) | `rail account trigger (74)`, lines 75 | Leave: the round 36 px PopoverTrigger around an Avatar that is already shared, with a status-dot mask; Button has no round or avatar size. |
 
 <!-- inventory:end -->
 

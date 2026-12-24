@@ -25,7 +25,7 @@ function sampleInteractionFrames(): void {
   if (typeof window.requestAnimationFrame !== "function") return;
 
   const start = performance.now();
-  const threshold = MOTION_DURATION_MS.panel / 2;
+  const threshold = MOTION_DURATION_MS.dismiss / 2;
 
   if (motionFrame !== undefined) {
     if (start - motionFrame.requestedAt >= threshold) setSlowFrames(true);

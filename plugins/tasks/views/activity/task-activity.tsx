@@ -1,3 +1,4 @@
+import { Switch } from "@/components/ui/switch";
 import { useMemo, useRef, useState } from "react";
 import { HugeiconsIcon } from "@hugeicons/react";
 import ArrowUp02Icon from "@hugeicons/core-free-icons/ArrowUp02Icon";
@@ -179,35 +180,35 @@ function ImageAttachmentFigure({
           label: "Copy file name",
           icon: "Copy",
           onSelect: () => {
-            void experimental_copyToClipboard({ text: attachment.fileName }).then(
-              (ok) => {
-                if (ok) toast.success("Copied file name");
-              },
-            );
+            void experimental_copyToClipboard({
+              text: attachment.fileName,
+            }).then((ok) => {
+              if (ok) toast.success("Copied file name");
+            });
           },
         },
       ]}
     >
       <figure className="relative m-0 flex min-w-0 max-w-full flex-col">
-      <button
-        type="button"
-        aria-label={`View ${attachment.fileName}`}
-        title={attachment.fileName}
-        className="block max-w-[211px] rounded-md focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring @2xl:max-w-[282px]"
-        onClick={() => onOpenImage(attachment)}
-      >
-        <img
-          src={attachmentDownloadUrl(attachment.id)}
-          alt={attachment.fileName}
-          className="h-24 w-auto min-w-15 max-w-full cursor-zoom-in rounded-md border border-border bg-muted object-cover hover:border-input @2xl:h-32 @2xl:min-w-20"
-        />
-      </button>
-      <figcaption
-        title={attachment.fileName}
-        className="mt-0.5 w-0 min-w-full truncate px-1 text-center text-2xs text-muted-foreground"
-      >
-        {attachment.fileName}
-      </figcaption>
+        <button
+          type="button"
+          aria-label={`View ${attachment.fileName}`}
+          title={attachment.fileName}
+          className="block max-w-[211px] rounded-md focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring @2xl:max-w-[282px]"
+          onClick={() => onOpenImage(attachment)}
+        >
+          <img
+            src={attachmentDownloadUrl(attachment.id)}
+            alt={attachment.fileName}
+            className="h-24 w-auto min-w-15 max-w-full cursor-zoom-in rounded-md border border-border bg-muted object-cover hover:border-input @2xl:h-32 @2xl:min-w-20"
+          />
+        </button>
+        <figcaption
+          title={attachment.fileName}
+          className="mt-0.5 w-0 min-w-full truncate px-1 text-center text-2xs text-muted-foreground"
+        >
+          {attachment.fileName}
+        </figcaption>
       </figure>
     </ResourceContextMenu>
   );
@@ -257,7 +258,7 @@ function SystemEvent({ comment, nowMs }: { comment: Comment; nowMs: number }) {
     <div className="relative z-[1] my-2 flex items-center gap-2 text-xs text-muted-foreground">
       <span
         aria-hidden
-        className="mx-[7px] size-2 shrink-0 rounded-full border-2 border-muted bg-card"
+        className="mx-1.75 size-2 shrink-0 rounded-full border-2 border-muted bg-card"
       />
       <span className="min-w-0 truncate">
         {splitSystemBody(comment.body, comment.authorName).map(
@@ -331,57 +332,59 @@ function CommentCard({ entry, nowMs }: { entry: FeedEntry; nowMs: number }) {
       ]}
     >
       <div className="relative mb-3.5 flex gap-2.5">
-      {agent ? (
-        <CommentProviderAvatar provider={comment.provider} />
-      ) : (
-        <UserAvatar name={displayName} />
-      )}
-      <div className="min-w-0 flex-1">
-        <div className="mb-0.5 flex items-baseline gap-1.5 text-xs">
-          <CommentAuthor
-            comment={comment}
-            currentUserId={session?.currentUser.userId}
-            members={session?.members}
-            canOpenThread={canOpenAuthorThread}
+        {agent ? (
+          <CommentProviderAvatar provider={comment.provider} />
+        ) : (
+          <UserAvatar name={displayName} />
+        )}
+        <div className="min-w-0 flex-1">
+          <div className="mb-0.5 flex items-baseline gap-1.5 text-xs">
+            <CommentAuthor
+              comment={comment}
+              currentUserId={session?.currentUser.userId}
+              members={session?.members}
+              canOpenThread={canOpenAuthorThread}
+              onOpenThread={(threadId) =>
+                navigate.toThread(threadId, {
+                  experimental_userInitiated: true,
+                })
+              }
+            />
+            {agent && comment.presetName ? (
+              <span className="rounded-sm bg-secondary px-1 py-px text-2xs font-semibold text-muted-foreground">
+                {comment.presetName}
+              </span>
+            ) : null}
+            <time className="text-2xs text-muted-foreground">
+              {formatRelativeTime(comment.createdAt, nowMs)}
+            </time>
+          </div>
+          <TasksEditor
+            value={comment.body}
+            onChange={() => {}}
+            readOnly
+            variant="comment"
             onOpenThread={(threadId) =>
               navigate.toThread(threadId, { experimental_userInitiated: true })
             }
           />
-          {agent && comment.presetName ? (
-            <span className="rounded-sm bg-secondary px-1 py-px text-2xs font-semibold text-muted-foreground">
-              {comment.presetName}
-            </span>
-          ) : null}
-          <time className="text-2xs text-muted-foreground">
-            {formatRelativeTime(comment.createdAt, nowMs)}
-          </time>
-        </div>
-        <TasksEditor
-          value={comment.body}
-          onChange={() => {}}
-          readOnly
-          variant="comment"
-          onOpenThread={(threadId) =>
-            navigate.toThread(threadId, { experimental_userInitiated: true })
-          }
-        />
-        {attachments.length > 0 ? (
-          <AttachmentTracks
-            attachments={attachments}
-            onOpenImage={setLightbox}
-          />
-        ) : null}
-        <Lightbox attachment={lightbox} onClose={() => setLightbox(null)} />
-        {comment.kind === "user" && comment.notifiedCount > 0 ? (
-          <div className="mt-1 flex items-center gap-1 text-2xs font-medium text-foreground">
-            <HugeiconsIcon
-              icon={Notification02Icon}
-              className="size-2.5 text-success-foreground"
+          {attachments.length > 0 ? (
+            <AttachmentTracks
+              attachments={attachments}
+              onOpenImage={setLightbox}
             />
-            Sent to the agent that last replied
-          </div>
-        ) : null}
-      </div>
+          ) : null}
+          <Lightbox attachment={lightbox} onClose={() => setLightbox(null)} />
+          {comment.kind === "user" && comment.notifiedCount > 0 ? (
+            <div className="mt-1 flex items-center gap-1 text-2xs font-medium text-foreground">
+              <HugeiconsIcon
+                icon={Notification02Icon}
+                className="size-2.5 text-success-foreground"
+              />
+              Sent to the agent that last replied
+            </div>
+          ) : null}
+        </div>
       </div>
     </ResourceContextMenu>
   );
@@ -644,34 +647,34 @@ export function AgentNotificationControl({
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <Button
-          type="button"
-          size={enabled ? "xs" : "icon-xs"}
-          variant={on ? "soft" : "ghost"}
-          role="switch"
-          aria-checked={on}
-          aria-disabled={!enabled}
-          aria-label={label}
-          onClick={() => {
-            if (enabled) onCheckedChange(!checked);
-          }}
-          className={cn(
-            "mr-auto min-w-0 max-w-56 shrink",
-            on ? "text-foreground" : "text-muted-foreground",
-            !enabled &&
-              "cursor-not-allowed opacity-60 hover:bg-transparent hover:text-muted-foreground",
-          )}
-        >
-          <HugeiconsIcon
-            icon={on ? Notification02Icon : NotificationOff02Icon}
-            className="size-3.5 shrink-0"
-          />
-          {enabled ? (
-            <span aria-hidden="true" className="truncate">
-              {on ? "Notify agent" : "Don't notify agent"}
-            </span>
-          ) : null}
-        </Button>
+        <Switch asChild checked={on}>
+          <Button
+            type="button"
+            size={enabled ? "xs" : "icon-xs"}
+            variant={on ? "soft" : "ghost"}
+            aria-disabled={!enabled}
+            aria-label={label}
+            onClick={() => {
+              if (enabled) onCheckedChange(!checked);
+            }}
+            className={cn(
+              "mr-auto min-w-0 max-w-56 shrink",
+              on ? "text-foreground" : "text-muted-foreground",
+              !enabled &&
+                "cursor-not-allowed opacity-60 hover:bg-transparent hover:text-muted-foreground",
+            )}
+          >
+            <HugeiconsIcon
+              icon={on ? Notification02Icon : NotificationOff02Icon}
+              className="size-3.5 shrink-0"
+            />
+            {enabled ? (
+              <span aria-hidden="true" className="truncate">
+                {on ? "Notify agent" : "Don't notify agent"}
+              </span>
+            ) : null}
+          </Button>
+        </Switch>
       </TooltipTrigger>
       <TooltipContent side="top" className="max-w-64">
         {hint}
@@ -746,7 +749,7 @@ export function TaskActivity({ taskId }: TaskActivityProps) {
         className={cn(
           "relative",
           entries.length > 0 &&
-            "before:absolute before:bottom-1.5 before:left-[11px] before:top-1.5 before:w-px before:bg-border-hairline",
+            "before:absolute before:bottom-1.5 before:left-2.75 before:top-1.5 before:w-px before:bg-border-hairline",
         )}
       >
         {feed.error ? (

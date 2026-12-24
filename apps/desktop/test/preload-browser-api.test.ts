@@ -1,3 +1,7 @@
+import {
+  desktopPaletteTokens,
+  omnyoDesktopWindowPaletteSchema,
+} from "@omnyo/desktop-contract";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { AppCommandId } from "@omnyo/domain";
 import type {
@@ -16,6 +20,7 @@ import {
   OMNYO_DESKTOP_INFO_CHANGED_CHANNEL,
   OMNYO_DESKTOP_INSTALL_UPDATE_CHANNEL,
   OMNYO_DESKTOP_SET_THEME_CHANNEL,
+  OMNYO_DESKTOP_SET_WINDOW_PALETTE_CHANNEL,
 } from "../src/desktop-update-ipc.js";
 import {
   OMNYO_DESKTOP_BROWSER_ATTACH_CHANNEL,
@@ -320,6 +325,7 @@ describe("desktop preload browser API", () => {
 
     expect(Object.keys(api.browser).sort()).toEqual([
       "attach",
+      "checkFullDiskAccess",
       "configureCookieSync",
       "cookieSyncStatus",
       "detach",
@@ -337,6 +343,7 @@ describe("desktop preload browser API", () => {
       "onControl",
       "onFindResult",
       "onFocus",
+      "onMacosFullDiskAccessGranted",
       "onOpenTab",
       "onPageMessage",
       "onReveal",
@@ -387,6 +394,15 @@ describe("desktop preload browser API", () => {
     expect(api.focusWindow).toBeTypeOf("function");
     api.focusWindow?.();
     api.setTheme("dark");
+
+    const palette = omnyoDesktopWindowPaletteSchema.parse({
+      scheme: "dark",
+      colors: Object.fromEntries(
+        desktopPaletteTokens.map((key) => [key, "#abcdefff"]),
+      ),
+    });
+
+    api.setWindowPalette?.(palette);
     await api.checkForUpdates();
     await expect(api.getWindowState?.()).resolves.toEqual({
       isFullScreen: false,
@@ -479,6 +495,7 @@ describe("desktop preload browser API", () => {
       },
       { channel: OMNYO_DESKTOP_FOCUS_WINDOW_CHANNEL, payload: undefined },
       { channel: OMNYO_DESKTOP_SET_THEME_CHANNEL, payload: "dark" },
+      { channel: OMNYO_DESKTOP_SET_WINDOW_PALETTE_CHANNEL, payload: palette },
     ]);
     expect(electronMock.invokeCalls).toContain(OMNYO_DESKTOP_GET_INFO_CHANNEL);
     expect(electronMock.invokeCalls).toContain(

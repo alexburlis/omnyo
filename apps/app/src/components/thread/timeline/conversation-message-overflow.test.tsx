@@ -115,11 +115,14 @@ describe("ConversationMessageOverflowToggle", () => {
   function renderToggle({
     expanded,
     rowTop,
+    headerHeight = 0,
   }: {
     expanded: boolean;
     rowTop: number;
+    headerHeight?: number;
   }) {
     const scrollArea = document.createElement("div");
+    scrollArea.style.paddingTop = `${headerHeight}px`;
     vi.spyOn(scrollArea, "getBoundingClientRect").mockReturnValue(
       new DOMRect(0, 50, 100, 500),
     );
@@ -174,6 +177,18 @@ describe("ConversationMessageOverflowToggle", () => {
     const { holdContentPosition } = renderToggle({
       expanded: true,
       rowTop: -200,
+    });
+
+    expect(holdContentPosition).toHaveBeenCalledWith(
+      expect.objectContaining({ edge: "bottom" }),
+    );
+  });
+
+  it("holds the row bottom when its top is behind the chat title", () => {
+    const { holdContentPosition } = renderToggle({
+      expanded: true,
+      rowTop: 80,
+      headerHeight: 48,
     });
 
     expect(holdContentPosition).toHaveBeenCalledWith(

@@ -23,8 +23,8 @@ import {
   type IpcMainEvent,
 } from "electron";
 import { z } from "zod";
+import { desktopDocumentCss } from "./desktop-document-theme.js";
 import { registerAuxiliaryWindowContextMenu } from "./desktop-context-menu.js";
-import { desktopDialogAccentCss } from "./desktop-dialog-accent.js";
 import { readSystemAccent } from "./desktop-system-accent.js";
 import {
   OMNYO_DESKTOP_MACOS_GUIDANCE_START_DRAG_CHANNEL,
@@ -250,10 +250,9 @@ export function renderSpotlightChooseHtml({
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:">
   <title>Keep Spotlight fast</title>
   <style>
-    ${desktopDialogAccentCss(accent)}
+    ${desktopDocumentCss({ accent })}
 
     :root {
-      color-scheme: light dark;
       font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif;
     }
 
@@ -280,9 +279,9 @@ export function renderSpotlightChooseHtml({
       border-radius: 14px;
       padding: 16px 18px;
       gap: 12px;
-      background: light-dark(rgba(250, 250, 252, 0.98), rgba(28, 29, 34, 0.98));
-      border: 1px solid light-dark(rgba(0, 0, 0, 0.12), rgba(255, 255, 255, 0.14));
-      color: light-dark(#14151a, #f4f5f7);
+      background: var(--popover);
+      border: 1px solid var(--border);
+      color: var(--foreground);
     }
 
     .top-bar {
@@ -315,8 +314,8 @@ export function renderSpotlightChooseHtml({
       display: flex;
       align-items: center;
       justify-content: center;
-      background: var(--dialog-accent);
-      color: var(--dialog-accent-text);
+      background: var(--primary);
+      color: var(--primary-foreground);
       font-size: 12px;
       font-weight: 700;
     }
@@ -332,7 +331,7 @@ export function renderSpotlightChooseHtml({
       margin: 0;
       font-size: 12.5px;
       line-height: 1.4;
-      color: light-dark(rgba(20, 21, 26, 0.68), rgba(244, 245, 247, 0.68));
+      color: var(--muted-foreground);
     }
 
     .close-btn {
@@ -344,9 +343,9 @@ export function renderSpotlightChooseHtml({
       align-items: center;
       justify-content: center;
       border-radius: 7px;
-      border: 1px solid light-dark(rgba(0, 0, 0, 0.1), rgba(255, 255, 255, 0.12));
-      background: light-dark(rgba(0, 0, 0, 0.04), rgba(255, 255, 255, 0.06));
-      color: light-dark(rgba(20, 21, 26, 0.65), rgba(244, 245, 247, 0.65));
+      border: 1px solid var(--border);
+      background: var(--muted);
+      color: var(--muted-foreground);
       cursor: pointer;
       font-size: 12px;
       padding: 0;
@@ -364,8 +363,8 @@ export function renderSpotlightChooseHtml({
 
     .group-card {
       border-radius: 10px;
-      border: 1px solid light-dark(rgba(0, 0, 0, 0.1), rgba(255, 255, 255, 0.1));
-      background: light-dark(rgba(0, 0, 0, 0.025), rgba(255, 255, 255, 0.035));
+      border: 1px solid var(--border);
+      background: var(--muted);
       overflow: hidden;
     }
 
@@ -386,7 +385,7 @@ export function renderSpotlightChooseHtml({
     }
 
     input[type="checkbox"] {
-      accent-color: var(--dialog-accent);
+      accent-color: var(--primary);
       margin-top: 2px;
       width: 14px;
       height: 14px;
@@ -419,14 +418,14 @@ export function renderSpotlightChooseHtml({
       line-height: 1.2;
       padding: 1px 6px;
       border-radius: 999px;
-      background: light-dark(rgba(0, 0, 0, 0.06), rgba(255, 255, 255, 0.09));
-      color: light-dark(rgba(20, 21, 26, 0.7), rgba(244, 245, 247, 0.72));
+      background: var(--state-hover);
+      color: var(--muted-foreground);
     }
 
     .group-sub {
       font-size: 11.5px;
       line-height: 1.3;
-      color: light-dark(rgba(20, 21, 26, 0.62), rgba(244, 245, 247, 0.6));
+      color: var(--muted-foreground);
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
@@ -439,7 +438,7 @@ export function renderSpotlightChooseHtml({
       border: 0;
       border-radius: 6px;
       background: transparent;
-      color: light-dark(rgba(20, 21, 26, 0.6), rgba(244, 245, 247, 0.6));
+      color: var(--muted-foreground);
       display: flex;
       align-items: center;
       justify-content: center;
@@ -447,7 +446,7 @@ export function renderSpotlightChooseHtml({
     }
 
     .expand-btn:hover {
-      background: light-dark(rgba(0, 0, 0, 0.06), rgba(255, 255, 255, 0.08));
+      background: var(--state-hover);
     }
 
     .expand-btn[data-expanded="true"] svg {
@@ -455,7 +454,7 @@ export function renderSpotlightChooseHtml({
     }
 
     .group-folders {
-      border-top: 1px solid light-dark(rgba(0, 0, 0, 0.07), rgba(255, 255, 255, 0.08));
+      border-top: 1px solid var(--border);
       padding: 6px 11px 8px 34px;
       display: flex;
       flex-direction: column;
@@ -472,7 +471,7 @@ export function renderSpotlightChooseHtml({
       gap: 8px;
       font-size: 11.5px;
       line-height: 1.3;
-      color: light-dark(rgba(20, 21, 26, 0.84), rgba(244, 245, 247, 0.84));
+      color: var(--muted-foreground);
       cursor: pointer;
     }
 
@@ -496,7 +495,7 @@ export function renderSpotlightChooseHtml({
     .btn-secondary {
       appearance: none;
       border-radius: 8px;
-      border: 1px solid light-dark(rgba(0, 0, 0, 0.14), rgba(255, 255, 255, 0.16));
+      border: 1px solid var(--border);
       background: transparent;
       color: inherit;
       font: 500 12.5px -apple-system, sans-serif;
@@ -508,8 +507,8 @@ export function renderSpotlightChooseHtml({
       appearance: none;
       border: 0;
       border-radius: 8px;
-      background: var(--dialog-accent);
-      color: var(--dialog-accent-text);
+      background: var(--primary);
+      color: var(--primary-foreground);
       font: 500 12.5px -apple-system, sans-serif;
       padding: 7px 14px;
       cursor: pointer;
@@ -566,7 +565,7 @@ export function renderSpotlightDragHtml({
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:">
   <title>Drag ${escapeHtmlText(countLabel)} into Search Privacy</title>
   <style>
-    ${desktopDialogAccentCss(accent)}
+    ${desktopDocumentCss({ accent })}
     ${MACOS_GUIDANCE_COMMON_CSS}
 
     .folder-badge {
@@ -577,8 +576,8 @@ export function renderSpotlightDragHtml({
       display: flex;
       align-items: center;
       justify-content: center;
-      background: color-mix(in srgb, var(--dialog-accent) 16%, transparent);
-      color: var(--dialog-accent);
+      background: color-mix(in srgb, var(--primary) 16%, transparent);
+      color: var(--primary);
     }
   </style>
 </head>

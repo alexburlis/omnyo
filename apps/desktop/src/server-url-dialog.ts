@@ -1,4 +1,4 @@
-import { desktopDialogAccentCss } from "./desktop-dialog-accent.js";
+import { desktopDocumentCss } from "./desktop-document-theme.js";
 import { readSystemAccent } from "./desktop-system-accent.js";
 import type { OmnyoDesktopWindowState } from "@omnyo/desktop-contract";
 import { ipcMain, type BrowserWindow } from "electron";
@@ -38,22 +38,22 @@ function renderServerUrlDialogHtml(
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
   <title>${initialUrl === null ? "Add Server" : "Set Server URL"}</title>
   <style>
-    ${desktopDialogAccentCss(accent)}
+    ${desktopDocumentCss({ accent })}
 ${DESKTOP_DIALOG_BASE_CSS}
 
     input {
-      background: Field;
-      border: 1px solid color-mix(in srgb, CanvasText 24%, transparent);
+      background: var(--background);
+      border: 1px solid var(--border);
       border-radius: 6px;
       box-sizing: border-box;
-      color: FieldText;
+      color: var(--foreground);
       font-size: 13px;
       padding: 6px 8px;
       width: 100%;
     }
 
     [data-error] {
-      color: light-dark(#c0392b, #ff7a6b);
+      color: var(--destructive-text);
       font-size: 12px;
       line-height: 1.4;
       margin: 8px 0 0;
@@ -68,9 +68,9 @@ ${DESKTOP_DIALOG_BASE_CSS}
     }
 
     button[type="submit"] {
-      background: var(--dialog-accent);
-      border-color: var(--dialog-accent);
-      color: var(--dialog-accent-text);
+      background: var(--primary);
+      border-color: var(--primary);
+      color: var(--primary-foreground);
     }
   </style>
 </head>

@@ -237,7 +237,7 @@ function CategoryRow({
           <div
             className={cn(
               "space-y-1 pb-2 pl-5 pr-5 text-xs text-muted-foreground max-md:pointer-coarse:text-sm",
-              inWindow && "pr-[4.75rem] @max-[20rem]/context-window:pr-5",
+              inWindow && "pr-19 @max-[20rem]/context-window:pr-5",
             )}
           >
             {category.entries.map((item) => (

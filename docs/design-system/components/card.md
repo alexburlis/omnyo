@@ -5,7 +5,7 @@ Group related content on a raised, sunken or clickable surface.
 | | |
 | --- | --- |
 | Family | Panels |
-| Modules | `card` |
+| Modules | `card`, `layout` |
 | App import | `import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@omnyo/shared-ui/card";` |
 | Plugin import | `import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";` Standalone plugins install [`card.json`](../../../packages/plugin-registry/r/card.json) (pulls in `focus-ring`, `motion`, `utils`, `@radix-ui/react-slot` and `class-variance-authority`). The standalone plugins in this repo import `@omnyo/shared-ui/card` like the app. |
 | Source | [`card.tsx`](../../../packages/shared-ui/src/components/ui/card.tsx). The hover lift is `.omnyo-card-lift` in [`app.css`](../../../apps/app/src/app.css). |
@@ -13,6 +13,26 @@ Group related content on a raised, sunken or clickable surface.
 | Tests | No unit test of its own. Guards: [`catalog-manifest.test.ts`](../../../apps/app/src/components/ui/catalog-manifest.test.ts), [`design-tokens.test.ts`](../../../apps/app/src/components/ui/design-tokens.test.ts) |
 
 A 16 px rounded box with four looks: raised (`default`), sunken (`recessed`), clickable (`interactive`) and outlined (`flat`). Header, content and footer are optional parts with matching 20 px padding. DESIGN.md: "Raised, sunken and clickable groups: Card with variant default, recessed, interactive or flat."
+
+## Group content
+
+Use `Stack` for vertical groups and `Inline` for horizontal groups. Import both
+from `@omnyo/shared-ui/layout` or the plugin's `@/components/ui/layout`.
+Both accept `LayoutProps` and default to a `div`. Use `asChild` with a single
+element to keep a section, header or footer in the document.
+
+```tsx
+<Stack asChild gap="row" inset="section" before="control">
+  <section>
+    <h2>Projects</h2>
+    <Inline gap="tight">{actions}</Inline>
+  </section>
+</Stack>
+```
+
+`gap` separates children, `inset` pads the inside and `before` sets the top margin.
+Each takes a `Space` name from `none`, `tight`, `control`, `row`, `section`, `card` or
+`panel`. The default gap is `control`. Inset and margin have no default.
 
 ## Use it for
 

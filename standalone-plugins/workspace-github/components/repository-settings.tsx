@@ -1,3 +1,4 @@
+import { Switch, SwitchIndicator } from "@omnyo/shared-ui/switch";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   experimental_copyToClipboard,
@@ -262,42 +263,35 @@ export function RepositorySettings() {
                 },
               ]}
             >
-              <Button
-                type="button"
-                variant="ghost"
-                role="switch"
-                aria-label={`Include ${repo.repo}`}
-                aria-checked={!repo.excluded}
-                disabled={pending !== null}
-                className="h-auto min-h-14 w-full justify-between gap-3 rounded-md border border-border px-3 py-2 text-left whitespace-normal"
-                onClick={() => {
-                  void toggle(repo);
-                }}
-              >
-                <span className="min-w-0">
-                  <span className="block break-all text-sm font-medium">{repo.repo}</span>
-                  <span className="block text-xs font-normal text-muted-foreground">
-                    {!repo.available
-                      ? "No longer tracked"
-                      : repo.projectId === null
-                        ? "Extra repository"
-                        : projects.get(repo.projectId)}
+              <Switch asChild checked={!repo.excluded}>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  aria-label={`Include ${repo.repo}`}
+                  disabled={pending !== null}
+                  className="h-auto min-h-14 w-full justify-between gap-3 rounded-md border border-border px-3 py-2 text-left whitespace-normal"
+                  onClick={() => {
+                    void toggle(repo);
+                  }}
+                >
+                  <span className="min-w-0">
+                    <span className="block break-all text-sm font-medium">{repo.repo}</span>
+                    <span className="block text-xs font-normal text-muted-foreground">
+                      {!repo.available
+                        ? "No longer tracked"
+                        : repo.projectId === null
+                          ? "Extra repository"
+                          : projects.get(repo.projectId)}
+                    </span>
                   </span>
-                </span>
-                <span className="flex shrink-0 items-center gap-2">
-                  <span className="text-xs font-normal text-muted-foreground">
-                    {pending === repo.repo ? "Saving…" : repo.excluded ? "Excluded" : "Included"}
+                  <span className="flex shrink-0 items-center gap-2">
+                    <span className="text-xs font-normal text-muted-foreground">
+                      {pending === repo.repo ? "Saving…" : repo.excluded ? "Excluded" : "Included"}
+                    </span>
+                    <SwitchIndicator size="default" checked={!repo.excluded} />
                   </span>
-                  <span
-                    aria-hidden="true"
-                    className={`flex h-5 w-9 items-center rounded-full p-0.5 transition-colors duration-250 ${repo.excluded ? "bg-muted" : "bg-primary"}`}
-                  >
-                    <span
-                      className={`h-4 w-4 rounded-full bg-background shadow-sm transition-transform duration-250 ease-in-out ${repo.excluded ? "translate-x-0" : "translate-x-4"}`}
-                    />
-                  </span>
-                </span>
-              </Button>
+                </Button>
+              </Switch>
             </ResourceContextMenu>
           ))}
           {visible.length === 0 && (

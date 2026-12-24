@@ -125,14 +125,18 @@ semantic** tokens; the rest derive.
 | `--surface-thumb`                                                           | the sliding thumb of segmented controls                                       | canvas / ink 21%  |
 | `--sidebar`, `--sidebar-foreground`, `--sidebar-accent`, `--sidebar-border` | left sidebar surface, its text, hovered items, borders                        | canvas/ink mixes  |
 
-**Shell material — auto-derive; dark mode paints a glow behind translucent chrome, light mode falls back to today's surfaces, and Reduce Transparency makes every material opaque and turns the glow off. No shell surface blurs its backdrop:**
+**Shell material**
+
+Onyx is the default dark palette. A custom stylesheet activates the base ramp below. Set the canvas and ink first. The desktop chat title uses the same canvas with a masked backdrop blur. Reduced transparency, forced colours and increased contrast give it a solid background. Desktop Find reads the window's popover, border, focus and text tokens. The navigation strip and footer use the same rail track.
 
 | token                                                 | drives                                                                                  | derives                                            |
 | ----------------------------------------------------- | --------------------------------------------------------------------------------------- | -------------------------------------------------- |
 | `--ambient-1`, `--ambient-2`, `--ambient-3`           | the glow painted once behind the shell: top left, bottom centre, right edge             | tinted oklch (dark); `transparent` (light)         |
 | `--material-chrome`                                   | translucent chrome over the glow: sidebar, title bar, status bar                        | canvas/ink at 68% (dark); `= --sidebar` (light)    |
 | `--material-chrome-solid`                             | opaque twin of chrome; sticky rows use --omnyo-sidebar-shield                           | ink ~1.4% (dark); `= --sidebar` (light)            |
-| `--material-raised`                                   | raised surfaces lighter than the canvas: the composer and floating panels               | ink 4% at 92% (dark); `= --popover` (light)        |
+| `--material-raised`                                   | floating panels and menus                                                               | ink 4% at 92% (dark); `= --popover` (light)        |
+| `--material-composer`, `--material-panel`             | follow-up composer and header controls                                                  | raised material and raised surface                 |
+| `--material-code`                                     | inline code in chat                                                                     | muted fill                                         |
 | `--material-smoke`                                    | dark smoke: toasts and the running-chats island                                         | canvas with shadow (dark); `= --popover` (light)   |
 | `--material-line`, `--material-highlight`             | the 0.5px hairline edge and the top highlight on every material surface                 | translucent ink; `= --border`, transparent (light) |
 | `--material-shadow`                                   | shadow colour of material surfaces                                                      | `= --shadow-color`                                 |
@@ -195,8 +199,9 @@ tokens, so a theme can retune all motion in one place. Set them in `:root`.
 | `--motion-ease-sheet`                                                                                   | edge sheets and drawers, and settling after a drag or swipe                                        | `cubic-bezier(0.32, 0.72, 0, 1)` (iOS sheet)                |
 | `--motion-ease-in`, `--motion-ease-out`                                                                 | exits that travel away along their axis; opacity-led arrival of content in place                   | UIKit ease-in / ease-out                                    |
 | `--motion-ease-panel`, `--motion-ease-spring`                                                           | retired aliases of `smooth` and `snappy`, kept so older themes and plugins still resolve           | same as `smooth` and `snappy`                               |
-| `--motion-duration-fast`, `--motion-duration-base`, `--motion-duration-slow`, `--motion-duration-sheet` | hover feedback and exits; small overlays and toggles; dialogs and expanding content; bottom sheets | `150ms`, `250ms`, `350ms`, `400ms`                          |
-| `--motion-duration-sidebar`, `--motion-duration-panel`, `--motion-duration-drawer`                      | desktop left sidebar; desktop right panel; compact side drawers and the secondary-panel shelf      | `60ms`, `90ms`, `267ms`                                     |
+| `--motion-duration-floating`, `--motion-duration-dismiss`, `--motion-duration-toggle` | floating surfaces opening and closing, toggle feedback | `110ms`, `80ms`, `140ms` |
+| `--motion-duration-fast`, `--motion-duration-base`, `--motion-duration-slow`, `--motion-duration-sheet` | hover feedback, general motion, expanding content, bottom sheets | `150ms`, `250ms`, `350ms`, `240ms` |
+| `--motion-duration-sidebar`, `--motion-duration-panel`, `--motion-duration-drawer`                      | desktop left sidebar; desktop right panel; compact side drawers and the secondary-panel shelf      | `60ms`, `90ms`, `180ms`                                     |
 
 Timers in JavaScript that wait for an animation mirror these durations as fixed
 milliseconds (`MOTION_DURATION_MS`), so they do not follow a theme override of

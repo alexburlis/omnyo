@@ -1,3 +1,4 @@
+import { FLOATING_PLACEMENT } from "@omnyo/shared-ui/surface-styles";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { PromptTextMention } from "@omnyo/domain";
 import type {
@@ -9,6 +10,7 @@ import type {
 } from "@omnyo/server-contract";
 import { useScrollOverflowState } from "@/components/thread/timeline/useScrollOverflowState";
 import { useBottomAnchoredScrollActions } from "@/components/ui/bottom-anchored-scroll-body.js";
+import { timelineViewportTop } from "@/components/ui/bottom-anchored-scroll-snapshot.js";
 import { revealTimelineRow } from "@/components/thread/timeline/reveal-timeline-row.js";
 import { useThreadConversationOutline } from "@/hooks/queries/thread-queries";
 import { useSenderThreadMetadataById } from "@/hooks/useSenderThreadMetadataById";
@@ -25,6 +27,7 @@ import {
 import { Icon } from "@omnyo/shared-ui/icon";
 import { copyToClipboardWithToast } from "@/lib/clipboard";
 import {
+  HOVER_DELAY_MS,
   FLOATING_POPOVER_MOTION,
   LIST_HOVER_TRANSITION,
   MOTION_DURATION_MS,
@@ -635,7 +638,7 @@ export function findActiveItemIds({
   }
 
   const scrollRect = scrollElement.getBoundingClientRect();
-  const scrollTop = scrollRect.top;
+  const scrollTop = timelineViewportTop(scrollElement, scrollRect);
   const scrollBottom = scrollRect.bottom;
   const isNearBottom = isScrollElementNearBottom(scrollElement);
   const rolesById = new Map<string, TocTab>();
@@ -1353,7 +1356,11 @@ export function ThreadTableOfContents({
             const active = item.id === positionUserId;
 
             return (
-              <Tooltip key={item.id} delayDuration={0} disableHoverableContent>
+              <Tooltip
+                key={item.id}
+                delayDuration={HOVER_DELAY_MS.immediate}
+                disableHoverableContent
+              >
                 <TooltipTrigger asChild>
                   <button
                     type="button"
@@ -1379,7 +1386,11 @@ export function ThreadTableOfContents({
                     />
                   </button>
                 </TooltipTrigger>
-                <TooltipContent side="left" sideOffset={8} className="max-w-72">
+                <TooltipContent
+                  side="left"
+                  sideOffset={FLOATING_PLACEMENT.gap.detached}
+                  className="max-w-72"
+                >
                   <TocItemPreview
                     item={item}
                     senderThreadMetadataById={senderThreadMetadataById}

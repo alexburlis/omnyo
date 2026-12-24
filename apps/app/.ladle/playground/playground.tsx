@@ -1,0 +1,270 @@
+import { useEffect, useRef, useState } from "react";
+import { Button } from "@omnyo/shared-ui/button";
+import { Icon } from "@omnyo/shared-ui/icon";
+import { Inspector } from "./inspector";
+import {
+  DEFAULTS,
+  changedKeys,
+  encodeSettings,
+  decodeSettings,
+  handoff,
+  type Settings,
+} from "./settings";
+import "./playground.css";
+
+type Device = "desktop" | "phone";
+
+type CopyAction = "agent" | "link";
+
+function designURL(settings: Settings, device: Device) {
+  const url = new URL(location.href);
+  const design = encodeSettings(settings);
+
+  if (design) url.searchParams.set("design", design);
+  else url.searchParams.delete("design");
+
+  if (design || device !== (window.innerWidth < 680 ? "phone" : "desktop"))
+    url.searchParams.set("device", device);
+  else url.searchParams.delete("device");
+
+  return url.href;
+}
+
+function Viewport({
+  standalone,
+  device,
+  settings,
+  replay,
+}: {
+  standalone: boolean;
+  device: Device;
+  settings: Settings;
+  replay: number;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [bounds, resize] = useState({ width: 0, height: 0 });
+  useEffect(() => {
+    const box = ref.current;
+
+    if (!box) return;
+
+    const observer = new ResizeObserver(([entry]) => {
+      if (entry)
+        resize({
+          width: Math.floor(entry.contentRect.width),
+          height: Math.floor(entry.contentRect.height),
+        });
+    });
+
+    observer.observe(box);
+
+    return () => observer.disconnect();
+  }, []);
+
+  const phone = device === "phone";
+
+  const width = phone
+    ? Math.min(390, bounds.width)
+    : Math.max(960, bounds.width);
+
+  const scale = phone ? 1 : Math.min(bounds.width / width, bounds.height / 580);
+
+  const height = phone
+    ? Math.min(bounds.height, 844)
+    : Math.floor(bounds.height / (scale || 1));
+
+  return (
+    <div className="lab-area" ref={ref}>
+      {scale > 0 && width > 0 && (
+        <div
+          className="lab-frame"
+          data-device={device}
+          style={{ width: width * scale, height: height * scale }}
+        >
+          <iframe
+            title="Omnyo preview"
+            src={
+              standalone
+                ? "?scene=1"
+                : "?story=start-here--sandbox&theme=dark&mode=preview&frame=playground"
+            }
+            data-design={encodeSettings(settings) + ":" + replay}
+            style={{ width, height, transform: "scale(" + scale + ")" }}
+          />
+        </div>
+      )}
+    </div>
+  );
+}
+
+type CopyStatus =
+  | { kind: "idle" }
+  | { kind: "copied"; action: CopyAction }
+  | { kind: "manual"; text: string };
+
+export function Playground({ standalone = false }: { standalone?: boolean }) {
+  const [settings, setSettings] = useState(() =>
+    decodeSettings(new URLSearchParams(location.search).get("design")),
+  );
+
+  const [device, setDevice] = useState<Device>(() => {
+    const saved = new URLSearchParams(location.search).get("device");
+
+    return saved === "desktop" || saved === "phone"
+      ? saved
+      : window.innerWidth < 680
+        ? "phone"
+        : "desktop";
+  });
+
+  const [original, compare] = useState(false);
+  const [replay, play] = useState(0);
+  const [status, notify] = useState<CopyStatus>({ kind: "idle" });
+  const edited = changedKeys(settings).length > 0;
+
+  useEffect(() => {
+    if (standalone)
+      history.replaceState(history.state, "", designURL(settings, device));
+  }, [standalone, settings, device]);
+
+  useEffect(() => {
+    if (status.kind !== "copied") return;
+    const timeout = window.setTimeout(() => notify({ kind: "idle" }), 1800);
+
+    return () => window.clearTimeout(timeout);
+  }, [status]);
+
+  function update(next: Settings) {
+    compare(false);
+    notify({ kind: "idle" });
+    setSettings(next);
+  }
+
+  async function copy(action: CopyAction) {
+    const text =
+      action === "agent" ? handoff(settings) : designURL(settings, device);
+
+    try {
+      await navigator.clipboard.writeText(text);
+      notify({ kind: "copied", action });
+    } catch {
+      notify({ kind: "manual", text });
+    }
+  }
+
+  const copied = status.kind === "copied" ? status.action : null;
+
+  return (
+    <main className="lab">
+      <header className="lab-top">
+        <h1>
+          <span className="lab-logo">
+            <Icon name="SlidersHorizontal" aria-hidden />
+          </span>
+          Design playground
+        </h1>
+        <div className="lab-actions" aria-live="polite">
+          <Button
+            variant="ghost"
+            aria-label="Copy link"
+            onClick={() => void copy("link")}
+          >
+            <Icon name={copied === "link" ? "Check" : "Link"} aria-hidden />
+            <span className="lab-link-label">
+              {copied === "link" ? "Copied" : "Copy link"}
+            </span>
+          </Button>
+          <Button
+            onClick={() => void copy("agent")}
+            aria-label="Copy for agent"
+            disabled={!edited}
+          >
+            <Icon name={copied === "agent" ? "Check" : "Copy"} aria-hidden />
+            {copied === "agent" ? "Copied" : "Copy for agent"}
+          </Button>
+        </div>
+      </header>
+      {status.kind === "manual" && (
+        <div className="lab-manual">
+          <label htmlFor="lab-copy">
+            Clipboard unavailable. Select and copy the text.
+          </label>
+          <textarea
+            id="lab-copy"
+            autoFocus
+            readOnly
+            value={status.text}
+            onFocus={(event) => event.target.select()}
+          />
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label="Close copy field"
+            onClick={() => notify({ kind: "idle" })}
+          >
+            <Icon name="X" aria-hidden />
+          </Button>
+        </div>
+      )}
+      <div className="lab-body">
+        <div className="lab-workspace">
+          <div className="lab-bar">
+            <div
+              className="lab-devices"
+              role="group"
+              aria-label="Preview device"
+            >
+              {(["desktop", "phone"] as const).map((item) => (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  key={item}
+                  aria-label={item === "phone" ? "Phone" : "Desktop"}
+                  onClick={() => {
+                    setDevice(item);
+                    notify({ kind: "idle" });
+                  }}
+                  aria-pressed={device === item}
+                >
+                  <Icon
+                    name={item === "phone" ? "Smartphone" : "Laptop"}
+                    aria-hidden
+                  />
+                  <span>{item === "phone" ? "Phone" : "Desktop"}</span>
+                </Button>
+              ))}
+            </div>
+            <div className="lab-actions">
+              <Button
+                size="sm"
+                variant="ghost"
+                aria-label="Original"
+                aria-pressed={original}
+                disabled={!edited}
+                onClick={() => compare(!original)}
+              >
+                {original ? "Showing original" : "Original"}
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                aria-label="Replay menu"
+                onClick={() => play((v) => v + 1)}
+              >
+                <Icon name="Play" aria-hidden />
+                Replay menu
+              </Button>
+            </div>
+          </div>
+          <Viewport
+            standalone={standalone}
+            device={device}
+            settings={original ? DEFAULTS : settings}
+            replay={replay}
+          />
+        </div>
+        <Inspector settings={settings} update={update} />
+      </div>
+    </main>
+  );
+}

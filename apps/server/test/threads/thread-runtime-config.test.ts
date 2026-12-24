@@ -2251,4 +2251,264 @@ describe("thread runtime config", () => {
       });
     });
   });
+
+  describe("context measurement manifest invariants", () => {
+    afterEach(() => {
+      setPluginAgentContributions(undefined);
+    });
+
+    it("keeps zero plugin tools, skills, and plugin instructions when no plugins contribute", async () => {
+      await withTestHarness(async (harness) => {
+        const workspacePath = path.join(
+          harness.config.dataDir,
+          "manifest-empty-workspace",
+        );
+
+        const { environment, thread } = seedThreadFixture(harness, {
+          session: { id: "host-manifest-empty" },
+          environment: { path: workspacePath },
+          thread: { providerId: "codex", title: "Existing thread" },
+        });
+
+        const runtimeConfig = await resolveThreadRuntimeCommandConfig(
+          harness.deps,
+          {
+            thread,
+            model: "test-model",
+            environment: {
+              hostId: environment.hostId,
+              id: environment.id,
+              path: environment.path,
+              status: environment.status,
+            },
+          },
+        );
+
+        expect(runtimeConfig.injectedSkillSources).toEqual([]);
+        expect(runtimeConfig.instructions).not.toContain(
+          "The following instructions come from the Omnyo plugin",
+        );
+        expect(runtimeConfig.instructions).not.toContain(
+          "The following user instructions come from <dataDir>/AGENTS.md:",
+        );
+        expect(runtimeConfig.instructions).not.toContain(
+          "The following workspace instructions come from .omnyo/AGENTS.md:",
+        );
+      });
+    });
+
+    it("routes child questions to the parent thread and omits root-only wording", async () => {
+      await withTestHarness(async (harness) => {
+        const workspacePath = path.join(
+          harness.config.dataDir,
+          "manifest-child-workspace",
+        );
+
+        const {
+          project,
+          environment,
+          thread: parent,
+        } = seedThreadFixture(harness, {
+          session: { id: "host-manifest-child" },
+          environment: { path: workspacePath },
+          thread: { providerId: "codex" },
+        });
+
+        const child = seedThread(harness.deps, {
+          projectId: project.id,
+          environmentId: environment.id,
+          providerId: "codex",
+          parentThreadId: parent.id,
+        });
+
+        const runtimeConfig = await resolveThreadRuntimeCommandConfig(
+          harness.deps,
+          {
+            thread: child,
+            model: "test-model",
+            environment: {
+              hostId: environment.hostId,
+              id: environment.id,
+              path: environment.path,
+              status: environment.status,
+            },
+          },
+        );
+
+        expect(runtimeConfig.instructions).toContain(
+          `This chat reports to ${parent.id}`,
+        );
+        expect(runtimeConfig.instructions).not.toContain(
+          "Omnyo owns native questions and callback dependencies.",
+        );
+      });
+    });
+
+    it("returns the exact minimal context for restricted shared runs", async () => {
+      const harness = await startTestServer();
+
+      try {
+        harness.pluginService.bindSdk({ baseUrl: harness.baseUrl });
+
+        const { host, session, environment, thread } =
+          seedThreadFixture(harness);
+
+        const actor = "manifest-restricted-member";
+        upsertTeamMember(harness.deps.db, {
+          userId: actor,
+          role: "member",
+          handle: "restricted-peer",
+          displayName: "Restricted Peer",
+          membershipGeneration: 1,
+        });
+        harness.deps.db
+          .update(threads)
+          .set({ ownerUserId: actor })
+          .where(eq(threads.id, thread.id))
+          .run();
+        createResourceGrant(harness.deps.db, {
+          resourceKind: "host",
+          resourceId: host.id,
+          grantedByUserId: "local-owner",
+          subjectType: "user",
+          subjectId: actor,
+          membershipGeneration: 1,
+          permission: "use",
+        });
+        createResourceGrant(harness.deps.db, {
+          resourceKind: "environment",
+          resourceId: environment.id,
+          grantedByUserId: "local-owner",
+          subjectType: "user",
+          subjectId: actor,
+          membershipGeneration: 1,
+          permission: "use",
+        });
+
+        const sharedWorkspace = path.join(
+          harness.deps.config.dataDir,
+          "manifest-restricted-ws",
+        );
+
+        const responder = registerHostRpcResponder(harness, {
+          hostId: host.id,
+          sessionId: session.id,
+          handle: ({ command }) => {
+            if (command.type !== "shared.run.prepare") {
+              throw new Error(`Unexpected command: ${command.type}`);
+            }
+
+            return {
+              ok: true,
+              result: {
+                workspacePath: sharedWorkspace,
+                runId: command.executionContext.runId,
+                expiresAt: command.executionContext.expiresAt,
+              },
+            };
+          },
+        });
+
+        try {
+          harness.deps.hub.recordDaemonSeatbeltVerification(session.id);
+
+          const runtimeConfig = await resolveThreadRuntimeCommandConfig(
+            harness.deps,
+            {
+              thread,
+              model: "test-model",
+              environment,
+            },
+          );
+
+          expect(runtimeConfig.dynamicTools).toEqual([]);
+          expect(runtimeConfig.injectedSkillSources).toEqual([]);
+          expect(runtimeConfig.instructions).toBe(
+            "Work in the assigned shared workspace.",
+          );
+        } finally {
+          responder.unregister();
+        }
+      } finally {
+        await harness.close();
+      }
+    });
+
+    it("preserves explicit project skills with relative assets and distinguishes resumed threads", async () => {
+      await withTestHarness(async (harness) => {
+        const workspacePath = path.join(
+          harness.config.dataDir,
+          "manifest-explicit-skill-workspace",
+        );
+
+        const skillDir = path.join(
+          workspacePath,
+          ".omnyo",
+          "skills",
+          "asset-skill",
+        );
+
+        await mkdir(path.join(skillDir, "references"), { recursive: true });
+        await writeFile(
+          path.join(skillDir, "references", "guide.md"),
+          "# Relative asset\n",
+          "utf8",
+        );
+
+        const skillContent = [
+          "---",
+          "name: asset-skill",
+          "description: Skill with a relative reference asset.",
+          "---",
+          "",
+          "# Asset Skill",
+          "",
+          "See references/guide.md.",
+          "",
+        ].join("\n");
+
+        await writeFile(path.join(skillDir, "SKILL.md"), skillContent, "utf8");
+
+        const { host, session, environment, thread } = seedThreadFixture(
+          harness,
+          {
+            session: { id: "host-manifest-explicit-skill" },
+            environment: { path: workspacePath },
+            thread: { providerId: "codex", title: "Resumed task" },
+          },
+        );
+
+        const responder = registerRemoteRuntimeFileResponder(harness, {
+          hostId: host.id,
+          sessionId: session.id,
+          files: new Map([[path.join(skillDir, "SKILL.md"), skillContent]]),
+        });
+
+        try {
+          const runtimeConfig = await resolveThreadRuntimeCommandConfig(
+            harness.deps,
+            {
+              thread,
+              model: "test-model",
+              environment,
+            },
+          );
+
+          expect(runtimeConfig.injectedSkillSources).toContainEqual(
+            expect.objectContaining({
+              kind: "workspace-path",
+              sourceType: "project",
+              name: "asset-skill",
+              skillFilePath: path.join(skillDir, "SKILL.md"),
+            }),
+          );
+          expect(getThread(harness.deps.db, thread.id)?.title).toBe(
+            "Resumed task",
+          );
+        } finally {
+          responder.unregister();
+        }
+      });
+    });
+  });
 });

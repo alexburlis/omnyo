@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import type { PluginApi } from "@omnyo/plugin-sdk";
 import plugin, {
+  BUILTIN_SWATCHES,
   buildCatalog,
   classifySelector,
   createCatalogLoader,
@@ -22,6 +23,32 @@ describe("classifySelector", () => {
     expect(classifySelector(".dark")).toBe("dark");
     expect(classifySelector(".dark .fixed.bg-sidebar")).toBeNull();
     expect(classifySelector("code:not(pre code)")).toBeNull();
+  });
+});
+
+describe("built-in palette swatches", () => {
+  it("matches the app defaults and retains the underlying dark ramp for partial custom themes", async () => {
+    const css = await readFile(
+      join(import.meta.dirname, "../../apps/app/src/components/ui/theme.css"),
+      "utf8",
+    );
+
+    const light = /^\.light\s*\{([^}]*)\}/mu.exec(css)?.[1];
+    const dark = /^\.dark\s*\{([^}]*)\}/mu.exec(css)?.[1];
+
+    const onyx =
+      /^:root:where\(\.dark:not\(\[data-app-palette\]\)\)\s*\{([^}]*)\}/mu.exec(
+        css,
+      )?.[1];
+
+    if (!light || !dark || !onyx)
+      throw new Error("Missing application palette");
+
+    const base = `:root { ${light} } .dark { ${dark} }`.replace(/\s+/gu, " ");
+    const defaults = parseThemeSwatches(`${base} .dark { ${onyx} }`);
+
+    expect(BUILTIN_SWATCHES.default).toEqual(defaults);
+    expect(parseThemeSwatches("").dark).toEqual(parseThemeSwatches(base).dark);
   });
 });
 

@@ -984,12 +984,22 @@ export class NotificationHub implements DbNotifier {
 
   private readonly seatbeltSessions = new Set<string>();
 
+  private readonly catalogRevisionSessions = new Set<string>();
+
   recordDaemonSeatbeltVerification(sessionId: string): void {
     this.seatbeltSessions.add(sessionId);
   }
 
   getVerifiedDaemonIsolation(sessionId: string): "sandboxed" | null {
     return this.seatbeltSessions.has(sessionId) ? "sandboxed" : null;
+  }
+
+  recordDaemonCatalogRevisionSupport(sessionId: string): void {
+    this.catalogRevisionSessions.add(sessionId);
+  }
+
+  daemonSupportsCatalogRevision(sessionId: string): boolean {
+    return this.catalogRevisionSessions.has(sessionId);
   }
 
   recordDaemonSessionPlatform(sessionId: string, platform: HostPlatform): void {

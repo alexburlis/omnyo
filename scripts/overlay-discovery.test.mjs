@@ -7,6 +7,17 @@ import {
   overlaySites,
 } from "./lib/overlay-layers.mjs";
 
+test("tracks fixed layers when the position and z-index come from shared panel styles", () => {
+  const sample =
+    "function Panel() { return <><div className={cn(MODAL_OVERLAY_CLASS, className)} /><section className={CENTERED_PANEL_CLASS} /><aside className={PANEL_CLASS} /><header className={PANEL_HEADER_CLASS} /></> }";
+
+  assert.deepEqual(overlaySites(sample), [
+    "Panel positioned layer",
+    "Panel positioned layer",
+    "Panel positioned layer",
+  ]);
+});
+
 test("finds overlay surfaces through shared, Radix and Vaul aliases", () => {
   const source = [
     'import { Popover as Shell, PopoverContent as Body } from "@omnyo/shared-ui";',

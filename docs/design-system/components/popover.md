@@ -12,7 +12,7 @@ Show controls or details next to what opened them.
 | Catalog | Components → Popover (`components--popover--overview`), example [`popover.tsx`](../../../apps/app/.ladle/catalog/examples/popover.tsx), page [`popover.stories.tsx`](../../../apps/app/src/components/ui/popover.stories.tsx) (includes the hover card) |
 | Tests | [`responsive-overlay.test.tsx`](../../../apps/app/src/components/ui/responsive-overlay.test.tsx) ("responsive Popover": caller widths are cancelled on the phone sheet and kept on desktop; sheet realisation and dismissal callbacks), [`use-hover-popover.test.tsx`](../../../apps/app/src/components/ui/hooks/use-hover-popover.test.tsx) (the app's hover-open hook). Guards: [`catalog-manifest.test.ts`](../../../apps/app/src/components/ui/catalog-manifest.test.ts), [`design-tokens.test.ts`](../../../apps/app/src/components/ui/design-tokens.test.ts) |
 
-`Popover` is a Radix popover (`@radix-ui/react-popover` 1.1) on the same translucent raised surface as menus: 384 px wide by default, 16 px padding, 12 px radius. It opens from a button and takes focus. Below 768 px wide it is a bottom sheet. `HoverCard` (`@radix-ui/react-hover-card` 1.1) is a 256 px card that opens after the pointer rests on a link for 700 ms, for a preview only.
+`Popover` is a Radix popover (`@radix-ui/react-popover` 1.1) on the same translucent raised surface as menus: 384 px wide by default, 16 px padding, 12 px radius. It opens from a button and takes focus. Below 768 px wide it is a bottom sheet. `HoverCard` (`@radix-ui/react-hover-card` 1.1) is a 256 px card that opens after the pointer rests on a link for 300 ms, for a preview only.
 
 ## Use it for
 
@@ -40,9 +40,9 @@ Show controls or details next to what opened them.
 | `PopoverTrigger` | component (`forwardRef<HTMLButtonElement>`) | The button that opens it (`aria-haspopup="dialog"`). |
 | `PopoverContent` | component (`forwardRef<HTMLDivElement>`) | The panel, portaled. The bottom sheet on a phone. |
 | `PopoverAnchor` | component | Positions the panel against another element than the trigger. Renders only its children on a phone. |
-| `HoverCard` | component | Radix `HoverCard.Root`, unchanged. |
+| `HoverCard` | component | Radix `HoverCard.Root` with the shared preview delays. |
 | `HoverCardTrigger` | component | Radix `HoverCard.Trigger` (an `a`), unchanged. |
-| `HoverCardContent` | component (`forwardRef`) | The card. Not portaled. |
+| `HoverCardContent` | component (`forwardRef`) | The preview panel, rendered in a portal. |
 
 There is no `PopoverClose`. Close from your own `open` state.
 
@@ -87,8 +87,8 @@ Radix `Popover.Anchor` props (`asChild`, `div` attributes). On a phone it render
 | Part | Prop | Type | Default | Effect |
 | --- | --- | --- | --- | --- |
 | `HoverCard` | `open`, `defaultOpen`, `onOpenChange` | | uncontrolled | Open state. |
-| `HoverCard` | `openDelay` | `number` | `700` (Radix) | Rest time before it opens, in ms. |
-| `HoverCard` | `closeDelay` | `number` | `300` (Radix) | Time before it closes after the pointer leaves, in ms. |
+| `HoverCard` | `openDelay` | `number` | `HOVER_DELAY_MS.preview` (300 ms) | Time the trigger must stay hovered or focused before the preview opens. |
+| `HoverCard` | `closeDelay` | `number` | `HOVER_DELAY_MS.close` (160 ms) | Time for the pointer to move from the trigger to the card. |
 | `HoverCardTrigger` | `asChild` and `a` attributes | | | The element that opens it on hover or focus. |
 | `HoverCardContent` | `align`, `sideOffset` | | `"center"`, `4` | As on `PopoverContent`. |
 | `HoverCardContent` | Radix content props | | | `side`, `alignOffset`, `avoidCollisions`, `collisionPadding`, `sticky`, `hideWhenDetached`, `onEscapeKeyDown`, `onPointerDownOutside`, `onFocusOutside`, `onInteractOutside`, `forceMount`, `div` attributes. |
@@ -112,8 +112,8 @@ Type is whatever you put inside; the surface sets no size.
 
 | State | How it looks | Driven by |
 | --- | --- | --- |
-| Opening | Fades in, scales from 0.95 and slides 8 px from the trigger side over `--motion-duration-base` (250 ms), from the Radix transform origin (`FLOATING_POPOVER_MOTION`). The phone sheet slides up over 240 ms on `--motion-ease-sheet`, and fades with reduced motion | `data-state="open"`, `data-side` |
-| Closing | Fades out and scales to 0.95 over `--motion-duration-fast` (150 ms). With reduced motion both directions only fade | `data-state="closed"` |
+| Opening | Click and keyboard activation open a popover immediately. The panel scales from 0.97 and slides 4 px from the trigger over `--motion-duration-floating` (110 ms) using `FLOATING_POPOVER_MOTION`. The phone sheet slides up over 240 ms on `--motion-ease-sheet`. | `data-state="open"`, `data-side` |
+| Closing | Fades out over `--motion-duration-dismiss` (80 ms). Reduce Motion removes travel and scaling in both directions. | `data-state="closed"` |
 | Trigger open | A ghost Button trigger shows `bg-state-active` | `data-state="open"` on the trigger |
 | Pinned open | Outside clicks and focus do nothing | `dismissOnOutsideInteraction={false}` |
 
@@ -154,7 +154,7 @@ Forced colours: the panel gets a 1 px `CanvasText` outline. With reduced transpa
 
 ## Tokens it uses
 
-Colour: `--popover`, `popover-foreground`, `background`, `border`. Material: `omnyo-glass-popover`, `--material-shadow-raised`. Shape: `rounded-xl` (12 px). Motion: `FLOATING_POPOVER_MOTION`, `--motion-duration-base`, `--motion-duration-sheet`, `--motion-ease-sheet`. See [Color](../foundations/color.md), [Elevation](../foundations/elevation.md), [Size and shape](../foundations/size-and-shape.md), [Motion](../foundations/motion.md), [Layers](../foundations/layers.md), [Focus](../foundations/focus.md) and [Touch](../foundations/touch.md).
+Colour: `--popover`, `popover-foreground`, `background`, `border`. Material: `omnyo-glass-popover`, `--material-shadow-raised`. Shape: `rounded-xl` (12 px). Motion: `FLOATING_POPOVER_MOTION`, `--motion-duration-floating`, `--motion-duration-dismiss`, `HOVER_DELAY_MS`, `--motion-duration-sheet`, `--motion-ease-sheet`. See [Color](../foundations/color.md), [Elevation](../foundations/elevation.md), [Size and shape](../foundations/size-and-shape.md), [Motion](../foundations/motion.md), [Layers](../foundations/layers.md), [Focus](../foundations/focus.md) and [Touch](../foundations/touch.md).
 
 ## Hand-written versions to replace
 
@@ -162,7 +162,7 @@ Glance, Task Manager, Storage, the Team Chat composer and Project Actions use th
 
 Some panels have their own placement. Apply `omnyo-glass-popover` to the floating element once, as in the Skill Discovery filter, State Machines keyboard shortcuts and Team Chat reaction picker. A nested card with an opaque background will hide the glass. See [Menus and popovers](../migration/menus-and-popovers.md).
 
-Leave alone: `apps/app/src/components/thread/timeline/TimelineSelectionMenu.tsx:208` uses Radix `Popover.Root` directly with a virtual anchor at the text selection, which `PopoverAnchor` cannot do on a phone. The app's `useHoverPopover` (`apps/app/src/components/ui/hooks/use-hover-popover.ts`: open after `openDelayMs` 0, close after `closeDelayMs` 160, hoverable content) drives `PaneMaximizeButton.tsx` and `ThreadContextWindowIndicator.tsx`; see [app parts](../app-parts.md).
+`TimelineSelectionMenu.tsx` uses Radix `Popover.Root` directly with a virtual anchor at the text selection, which `PopoverAnchor` cannot do on a phone. The app's [`useHoverPopover`](../../../apps/app/src/components/ui/hooks/use-hover-popover.ts) drives `PaneMaximizeButton`. It shares [hover delays](../foundations/motion.md#hover-delays) with `HoverCard` and opens immediately on keyboard focus. Use `HoverCard` for new hover previews in the app and plugins.
 
 ## Example
 
@@ -195,5 +195,4 @@ export function DisplayOptions() {
 
 ## Open questions
 
-- The app's `useHoverPopover` and `HoverCard` both open a panel on hover, with different delays (0 and 160 ms against Radix's 700 and 300 ms), and the hook is app only. **Until decided:** leave `PaneMaximizeButton` and `ThreadContextWindowIndicator` on the hook; build new hover previews, and every plugin one, with `HoverCard`.
 - `PopoverAnchor` renders only its children on a phone, so a virtual anchor such as the text selection in `TimelineSelectionMenu.tsx:208` has no shared path. **Until decided:** leave `TimelineSelectionMenu` on raw Radix `Popover.Root`; elsewhere anchor to a real element with `PopoverAnchor` and let the phone show the sheet.

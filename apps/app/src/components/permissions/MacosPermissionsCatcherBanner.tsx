@@ -163,7 +163,7 @@ export function MacosPermissionsCatcherBannerView({
         <Icon
           name="Alert02"
           aria-hidden
-          className="mt-[3px] size-3.5 shrink-0 text-warning-text"
+          className="mt-0.75 size-3.5 shrink-0 text-warning-text"
         />
         <div className="min-w-0 flex-1">
           <span className="font-medium text-foreground">

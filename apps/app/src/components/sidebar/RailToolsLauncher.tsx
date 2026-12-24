@@ -1,3 +1,4 @@
+import { FLOATING_PLACEMENT } from "@omnyo/shared-ui/surface-styles";
 import { useId, useRef, useState, type KeyboardEvent } from "react";
 import {
   classifyOpenIntent,
@@ -19,6 +20,7 @@ import { truncateMenuLabel } from "@omnyo/shared-ui/menu-styles";
 import { GlassInput } from "./glassy/glass-input";
 import { GlassDock, GlassDockItem } from "./glassy/glass-dock";
 import "./glassy/app-picker.css";
+import { NAVIGATION_ICONS } from "@omnyo/shared-ui/navigation-icons";
 import { NavAction } from "@omnyo/shared-ui/nav-strip";
 import { RailIconSize } from "./RailIconSize";
 import { RailToolContextMenuItems } from "./rail-context-menus";
@@ -40,8 +42,6 @@ import {
   preloadPluginPanelIntent,
 } from "@/lib/route-intent-preload";
 import { useOpenBesideLabel } from "./usePaneContentSplitDrag";
-
-export const TOOLS_ICON = "Wrench";
 
 export type RailEntry = SidebarVisibilityItem &
   (
@@ -609,7 +609,7 @@ export function RailToolsLauncher({
             <PopoverTrigger asChild>
               <NavAction
                 ref={buttonRef}
-                icon={<Icon name={TOOLS_ICON} aria-hidden="true" />}
+                icon={<Icon name={NAVIGATION_ICONS.tools} aria-hidden="true" />}
                 label="Tools"
                 aria-label={badgeLabel ? `Tools, ${badgeLabel}` : "Tools"}
                 tooltip={`Tools${badgeLabel ? ` · ${badgeLabel}` : ""}${shortcut ? ` ${shortcut.label}` : ""}`}
@@ -627,7 +627,7 @@ export function RailToolsLauncher({
           aria-label="Tools launcher options"
         >
           <ContextMenuItem onSelect={() => changeOpen(true)}>
-            <Icon name={TOOLS_ICON} aria-hidden="true" />
+            <Icon name={NAVIGATION_ICONS.tools} aria-hidden="true" />
             Open tools
           </ContextMenuItem>
           <ContextMenuItem onSelect={onOpenPlugins}>
@@ -651,12 +651,12 @@ export function RailToolsLauncher({
       <PopoverContent
         side="bottom"
         align="end"
-        sideOffset={8}
+        sideOffset={FLOATING_PLACEMENT.gap.detached}
         autoFocusRef={inputRef}
         aria-label={heading}
         mobileTitle={heading}
         data-testid="nav-rail-tools-launcher"
-        collisionPadding={10}
+        collisionPadding={FLOATING_PLACEMENT.edge.rail}
         className="app-picker lg-popover-content flex max-h-(--radix-popover-content-available-height) w-[min(25rem,calc(100vw-20px))] min-w-0 flex-col overflow-hidden p-0 max-md:w-full"
       >
         {content}

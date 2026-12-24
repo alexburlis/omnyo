@@ -64,7 +64,9 @@
    */
   :root {
     --omnyo-app-chrome-row-height: 3rem;
+    --omnyo-dense-row-height: 2.5rem;
     --omnyo-macos-traffic-light-axis: 32px;
+    --omnyo-macos-traffic-light-inset: 80px;
     --omnyo-chrome-control-gap: 0.25rem;
     --omnyo-panel-chrome-padding: 1rem;
     --omnyo-shell-height: 100dvh;
@@ -539,11 +541,11 @@
     font-weight: 600;
     background: linear-gradient(
       90deg,
-      oklch(0.62 0.21 300) 0%,
-      oklch(0.74 0.18 318) 30%,
-      oklch(0.82 0.15 286) 50%,
-      oklch(0.74 0.18 318) 70%,
-      oklch(0.62 0.21 300) 100%
+      var(--material-ultra-start) 0%,
+      var(--material-ultra-middle) 30%,
+      var(--material-ultra-peak) 50%,
+      var(--material-ultra-middle) 70%,
+      var(--material-ultra-start) 100%
     );
     background-size: 200% 100%;
     background-clip: text;
@@ -558,10 +560,10 @@
     position: absolute;
     font-size: 0.62em;
     line-height: 1;
-    color: oklch(0.84 0.16 308);
+    color: var(--material-ultra-text);
     /* `-webkit-text-fill-color` is inherited, so the transparent fill above
      * would hide these glyphs — repaint them solid. */
-    -webkit-text-fill-color: oklch(0.84 0.16 308);
+    -webkit-text-fill-color: var(--material-ultra-text);
     pointer-events: none;
     opacity: 0;
     animation: ultracode-sparkle 1.8s var(--motion-ease-in-out) 2;
@@ -606,19 +608,6 @@
    */
   [data-thread-window] {
     container: thread-pane / size;
-  }
-
-  /* Scope the reading surface to chat. Sticky rows, iOS glass and the
-   * composer fade use the same local canvas as the transcript. */
-  .dark
-    :where(
-      [data-thread-window]:not([data-surface-tone="sidebar"]),
-      [data-pending-thread-chat],
-      .thread-route-loading
-    ) {
-    --canvas: var(--chat-background);
-    --background: var(--chat-background);
-    background-color: var(--background);
   }
 
   [data-follow-up-composer] {
@@ -1021,10 +1010,6 @@
 }
 
 [data-follow-up-composer-anchor] {
-  --composer-background: light-dark(
-    var(--material-raised),
-    oklch(from var(--canvas) max(0.115, calc(l * 0.965 - 0.029)) c h)
-  );
   --composer-leading-radius: 1rem;
   border-radius: var(--composer-leading-radius) var(--composer-leading-radius)
     1rem 1rem;
@@ -1039,7 +1024,7 @@
 ) {
   position: relative;
   z-index: 20;
-  background-color: var(--composer-background, var(--material-raised));
+  background-color: var(--material-composer);
   box-shadow: var(--material-shadow-raised);
 }
 
@@ -1050,31 +1035,9 @@
   [data-follow-up-composer-anchor][data-composer-prompt-visible] {
     --muted-foreground: var(--muted-foreground-on-fill);
     --subtle-foreground: var(--subtle-foreground-on-fill);
-    --composer-reflection: color-mix(
-      in oklab,
-      var(--timeline-accent) 10%,
-      transparent
-    );
-    background-color: color-mix(in oklab, var(--popover) 72%, transparent);
-    background-image:
-      radial-gradient(
-        ellipse 66% 6rem at 0% 0%,
-        var(--composer-reflection),
-        transparent
-      ),
-      radial-gradient(
-        ellipse 44% 5rem at 100% 100%,
-        var(--composer-reflection),
-        transparent
-      ),
-      linear-gradient(155deg, #ffffff14, transparent 40%, #ffffff05);
-    box-shadow:
-      inset 0 0 0 var(--hairline) var(--material-line),
-      inset 1px 1px 0 light-dark(#ffffffed, #ffffff38),
-      inset -1px -1px 0 light-dark(#ffffff99, #ffffff12),
-      inset 0 -2px 6px #00000008,
-      var(--shadow-lift),
-      var(--shadow-md);
+    background-color: var(--material-composer-glass);
+    background-image: var(--material-composer-face);
+    box-shadow: var(--material-composer-shadow);
 
     > [data-composer-banner-band] {
       background: color-mix(in oklab, var(--ink) 3%, transparent);
@@ -1096,7 +1059,7 @@
     }
 
     & [data-promptbox-submit-group] {
-      --glass-button-face: linear-gradient(155deg, #ffffff42, transparent 62%);
+      --glass-button-face: var(--material-composer-button);
     }
 
     & [data-promptbox-send-menu]:has([data-promptbox-submit-action]:enabled) {
@@ -1276,7 +1239,7 @@ html[data-window-vibrancy]
   border-radius: inherit;
   pointer-events: none;
   overflow: hidden;
-  padding: 2px;
+  padding: calc(var(--spacing) * 0.5);
   mask:
     linear-gradient(black 0 0) content-box,
     linear-gradient(black 0 0);
@@ -1546,7 +1509,7 @@ html[data-window-vibrancy]
 
 .omnyo-spotlight[data-state="closed"] {
   pointer-events: none !important;
-  animation: omnyo-spotlight-dismiss var(--motion-duration-panel)
+  animation: omnyo-spotlight-dismiss var(--motion-duration-dismiss)
     var(--motion-ease-standard) forwards;
 }
 
@@ -1566,7 +1529,7 @@ html[data-window-vibrancy]
 
 .omnyo-spotlight-backdrop[data-state="closed"] {
   pointer-events: none !important;
-  animation: omnyo-spotlight-fade-out var(--motion-duration-panel)
+  animation: omnyo-spotlight-fade-out var(--motion-duration-dismiss)
     var(--motion-ease-standard) forwards;
 }
 
@@ -1710,8 +1673,8 @@ html[data-window-vibrancy]
 }
 
 [data-sonner-toaster] [data-sonner-toast][data-styled="true"] {
-  gap: 10px;
-  padding: 10px 12px;
+  gap: calc(var(--spacing) * 2.5);
+  padding: calc(var(--spacing) * 2.5) calc(var(--spacing) * 3);
   border: 0;
 }
 
@@ -2172,11 +2135,7 @@ html[data-window-vibrancy]
    WebKit ever drops backdrop-filter during GPU-composited drags or settles. */
 [data-sidebar-mobile-backdrop] {
   contain: strict;
-  background-color: color-mix(in oklab, var(--sidebar) 18%, transparent);
-}
-
-.dark [data-sidebar-mobile-backdrop] {
-  background-color: hsl(0 0% 0% / 0.22);
+  background-color: var(--material-sidebar-backdrop);
 }
 
 /* Drags and the trigger drive this layer's opacity (marked by
@@ -2343,15 +2302,16 @@ html[data-window-focused="true"]
 }
 
 .omnyo-voice-eq-bar {
-  animation: omnyo-voice-eq 1s var(--motion-ease-in-out) infinite;
+  animation: omnyo-voice-eq var(--motion-duration-voice)
+    var(--motion-ease-in-out) infinite;
 }
 
 .omnyo-voice-eq-bar:nth-child(2) {
-  animation-delay: 0.18s;
+  animation-delay: var(--motion-duration-voice-step);
 }
 
 .omnyo-voice-eq-bar:nth-child(3) {
-  animation-delay: 0.36s;
+  animation-delay: calc(2 * var(--motion-duration-voice-step));
 }
 
 @media (prefers-reduced-motion: reduce) {

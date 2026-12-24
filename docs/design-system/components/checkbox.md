@@ -10,7 +10,7 @@ Turn on any number of options, applied on save.
 | Plugin import | `import { Checkbox } from "@/components/ui/checkbox";` Standalone plugins in this repository import `@omnyo/shared-ui/checkbox` and `@omnyo/shared-ui/label` like the app. A plugin built outside this repository installs [`checkbox.json`](../../../packages/plugin-registry/r/checkbox.json) (pulls in `focus-ring`, `icon`, `utils` and `@radix-ui/react-checkbox`) |
 | Source | [`checkbox.tsx`](../../../packages/shared-ui/src/components/ui/checkbox.tsx), on Radix Checkbox 1.3.7 |
 | Catalog | Components → Checkbox (`components--checkbox--overview`), example [`checkbox.tsx`](../../../apps/app/.ladle/catalog/examples/checkbox.tsx), page [`checkbox.stories.tsx`](../../../apps/app/src/components/ui/checkbox.stories.tsx) |
-| Tests | No test of its own; Space and Return, the indeterminate-to-checked step and the hit area rely on Radix and the catalog. [`segmented-control.test.tsx:112`](../../../apps/app/src/components/ui/segmented-control.test.tsx) checks that `checked="indeterminate"` gives `aria-checked="mixed"` and the system accent classes. Screens test it through their own flows: [`OnboardingSpotlightStep.test.tsx`](../../../apps/app/src/components/onboarding/OnboardingSpotlightStep.test.tsx), [`InstallCliSkillsDialog.test.tsx`](../../../apps/app/src/components/settings/InstallCliSkillsDialog.test.tsx). Guards: [`catalog-manifest.test.ts`](../../../apps/app/src/components/ui/catalog-manifest.test.ts) |
+| Tests | No test of its own; Space and Return, the indeterminate-to-checked step and the hit area rely on Radix and the catalog. [`segmented-control.test.tsx:112`](../../../apps/app/src/components/ui/segmented-control.test.tsx) checks that `checked="indeterminate"` gives `aria-checked="mixed"` and the system accent classes. Screens test it through their own flows: [`InstallCliSkillsDialog.test.tsx`](../../../apps/app/src/components/settings/InstallCliSkillsDialog.test.tsx). Guards: [`catalog-manifest.test.ts`](../../../apps/app/src/components/ui/catalog-manifest.test.ts) |
 
 A 16 px square box with a 4 px radius. Checked and indeterminate fill it with the system accent and draw a check or a dash. Its hit area is 24 px with a mouse and 44 px on touch. It has no visible label of its own: put a [Label](text-field.md) after it. On 17 December 2026, 15 files import it: 5 in `apps/app/src`, 2 in `packages/shared-ui` (`mcp-elicitation-field`, `sidebar-visibility-customize`) and 8 in `plugins`, plus the plugin scaffold template in `packages/templates`.
 
@@ -87,7 +87,7 @@ The catalog puts 8 px (`gap-2`) between the box and its label. The hit area is a
 | Hover, pressed | None | |
 | Read-only, busy | None. There is no read-only box: use `disabled` and say why nearby, or show the value as text | |
 
-The mark fades in and grows from 95 % to 100 % over 250 ms (`--motion-duration-base`) on `--motion-ease-snappy`; the fill changes over 250 ms. Under reduced motion only the fade runs. The system accent is the near-black ink in light mode, ink 50 % in dark mode, the person's macOS accent when `html[data-system-accent]` is set, and grey when the window is not focused.
+The fill and mark change together over `--motion-duration-toggle` (140 ms). The mark fades in and grows from 95% to 100% on `--motion-ease-snappy`. Reduce Motion keeps the fade and skips the scale change. The system accent is the near-black ink in light mode, ink 50 % in dark mode, the person's macOS accent when `html[data-system-accent]` is set, and grey when the window is not focused.
 
 ## Keyboard and screen readers
 
@@ -118,7 +118,7 @@ The box stays 16 px and its hit area grows to 44 px on any coarse pointer, table
 
 ## Tokens it uses
 
-`--input` (border), `--system-accent` and `--system-accent-foreground` (checked fill and mark), `--destructive` (invalid border), `--ring` (focus), `--shadow-xs`, `--radius-sm` (4 px), `--motion-duration-base` (250 ms), `--motion-ease-snappy`, and `FOCUS_RING_CLASS` from `focus-ring`. See [Color](../foundations/color.md), [Focus](../foundations/focus.md), [Motion](../foundations/motion.md) and [Touch](../foundations/touch.md).
+`--input` (border), `--system-accent` and `--system-accent-foreground` (checked fill and mark), `--destructive` (invalid border), `--ring` (focus), `--shadow-xs`, `--radius-sm` (4 px), `--motion-duration-toggle` (140 ms), `--motion-ease-snappy`, and `FOCUS_RING_CLASS` from `focus-ring`. See [Color](../foundations/color.md), [Focus](../foundations/focus.md), [Motion](../foundations/motion.md) and [Touch](../foundations/touch.md).
 
 ## Hand-written versions to replace
 

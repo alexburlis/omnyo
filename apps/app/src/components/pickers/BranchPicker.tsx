@@ -1,3 +1,4 @@
+import { FLOATING_PLACEMENT } from "@omnyo/shared-ui/surface-styles";
 import { ListLoadingPlaceholder } from "@/components/ui/ListLoadingPlaceholder";
 import { PickerEmptyState, pickerNoMatchMessage } from "./PickerEmptyState";
 import { PICKER_MOBILE_CLASS_NAME } from "./picker-layout";
@@ -444,8 +445,8 @@ export function BranchPicker({
       <PopoverContent
         mobileClassName={PICKER_MOBILE_CLASS_NAME}
         align={popoverAlign}
-        sideOffset={6}
-        collisionPadding={16}
+        sideOffset={FLOATING_PLACEMENT.gap.loose}
+        collisionPadding={FLOATING_PLACEMENT.edge.wide}
         mobileTitle={menuLabel || "Branch"}
         autoFocusRef={inputRef}
         className={cn(

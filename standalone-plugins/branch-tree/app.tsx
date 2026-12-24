@@ -1,3 +1,4 @@
+import { FLOATING_PLACEMENT } from "@omnyo/shared-ui/surface-styles";
 import { memo, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { ReactNode } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
@@ -144,8 +145,7 @@ function ActionMenu({ label, children }: ActionMenuProps) {
         size="compact"
         side="right"
         align="start"
-        sideOffset={6}
-        collisionPadding={8}
+        sideOffset={FLOATING_PLACEMENT.gap.loose}
       >
         {children}
       </DropdownMenuContent>

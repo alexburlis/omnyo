@@ -5,6 +5,12 @@ import {
   type ReactNode,
 } from "react";
 import { cn } from "../../lib/utils";
+import {
+  SEGMENTED_INDICATOR_CLASS,
+  SEGMENTED_SEGMENT_BASE_CLASS,
+  SEGMENTED_SIZE,
+  SEGMENTED_TRACK_CLASS,
+} from "./control-styles.js";
 import { INSET_FOCUS_RING_CLASS } from "./focus-ring";
 import { Icon, type IconName } from "./icon";
 import {
@@ -12,11 +18,7 @@ import {
   SEGMENTED_INDICATOR_TRANSITION,
 } from "./motion";
 
-export const SEGMENTED_TRACK_CLASS =
-  "relative isolate grid auto-cols-fr grid-flow-col items-stretch rounded-lg bg-surface-recessed p-0.5";
-
-export const SEGMENTED_SEGMENT_BASE_CLASS =
-  "flex min-w-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-md font-normal pointer-coarse:font-medium disabled:opacity-50 [&_[data-icon-root]]:size-3.5 [&_[data-icon-root]]:shrink-0";
+export { SEGMENTED_TRACK_CLASS, SEGMENTED_SEGMENT_BASE_CLASS };
 
 export const SEGMENTED_INDICATOR_BASE_CLASS = cn(
   "pointer-events-none absolute bg-state-active",
@@ -55,11 +57,6 @@ interface SegmentedTrackStyle extends CSSProperties {
   "--segment-count": string;
   "--segment-index": string;
 }
-
-const SEGMENTED_SIZE = {
-  sm: { track: "h-6 pointer-coarse:h-7", segment: "px-2.5 text-xs" },
-  default: { track: "h-7 pointer-coarse:h-8", segment: "px-3 text-sm" },
-} as const;
 
 export function SegmentedControl<Value extends string>({
   value,
@@ -150,10 +147,7 @@ export function SegmentedControl<Value extends string>({
       <span
         aria-hidden="true"
         data-slot="segmented-indicator"
-        className={cn(
-          SEGMENTED_INDICATOR_TRANSITION,
-          "pointer-events-none absolute inset-y-0.5 left-0.5 -z-10 w-[calc((100%-0.25rem)/var(--segment-count))] translate-x-[calc(var(--segment-index)*100%)] rounded-md bg-surface-thumb shadow-control",
-        )}
+        className={SEGMENTED_INDICATOR_CLASS}
       />
       {options.map((option, index) => {
         const selected = index === selectedIndex;

@@ -557,4 +557,10 @@ describe("buildAcpSessionParams skill instructions", () => {
   it("omits the instructions key entirely when there is nothing to say", () => {
     expect(paramsWithOptions({})).not.toHaveProperty("instructions");
   });
+
+  it("omits the skills prelude when skillRoots is empty", () => {
+    expect(paramsWithOptions({ skillRoots: [] })).not.toHaveProperty(
+      "instructions",
+    );
+  });
 });

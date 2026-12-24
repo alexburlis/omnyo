@@ -140,7 +140,7 @@ function SaveDot({ indicator }: { indicator: SaveIndicator }) {
         className={cn(
           "size-2 rounded-full transition-colors",
           indicator === "saving" &&
-            "animate-pulse bg-foreground [animation-delay:200ms] motion-reduce:animate-none",
+            "animate-pulse bg-foreground [animation-delay:var(--motion-duration-base)] motion-reduce:animate-none",
           indicator === "dirty" && "bg-foreground",
           indicator === "error" && "bg-destructive",
         )}

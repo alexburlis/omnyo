@@ -1491,7 +1491,23 @@ async function openCustomize() {
 describe("App strip", () => {
   it("pairs each destination with its navigation icon", () => {
     registerAllSpaces();
-    renderRail(THREAD_PATH);
+    setPluginSlotRegistrations(
+      "omnyo--storage-retention",
+      registrationSet({
+        navPanels: [
+          {
+            id: "storage",
+            title: "Storage & retention",
+            path: "storage",
+            icon: "DatabaseRestore",
+            component: () => null,
+          },
+        ],
+      }),
+    );
+    renderRail(THREAD_PATH, {
+      pinnedKeys: ["__core__/skills", "omnyo--storage-retention/storage"],
+    });
 
     for (const [label, icon] of Object.entries({
       Inbox: "Inbox",
@@ -1500,6 +1516,8 @@ describe("App strip", () => {
       Team: "Users",
       Tasks: "ListTodo",
       Canvas: "Whiteboard",
+      Skills: "BookOpen",
+      "Storage & retention": "HardDrive",
       Tools: "Wrench",
     })) {
       expect(
@@ -2608,6 +2626,7 @@ describe("space Open beside", () => {
     });
 
     expect(toolsMenu.textContent).toContain("Open tools");
+    expect(toolsMenu.querySelector('[data-icon="Wrench"]')).not.toBeNull();
     expect(toolsMenu.textContent).toContain("Plugins…");
     expect(toolsMenu.textContent).toContain("Customize apps");
 

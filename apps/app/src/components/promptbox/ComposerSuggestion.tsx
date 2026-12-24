@@ -216,7 +216,7 @@ function SuggestionBlock({
       data-composer-suggestion={status}
       className="flex w-full min-w-0 select-none items-center gap-2"
     >
-      <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden whitespace-nowrap text-muted-foreground [&>span]:truncate [&>svg]:shrink-0">
+      <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden whitespace-nowrap text-muted-foreground [&>span]:truncate">
         {title}
         {caption}
       </div>

@@ -1,3 +1,4 @@
+import { FLOATING_PLACEMENT } from "@omnyo/shared-ui/surface-styles";
 import { InterfaceOptions } from "@/components/settings/InterfaceOptions";
 import { useOpenBesideLabel } from "./usePaneContentSplitDrag";
 import { MACOS_APP_REGION_NO_DRAG_CLASS } from "@/lib/omnyo-desktop";
@@ -119,7 +120,8 @@ import { RailIconSize, railScaleAtom } from "./RailIconSize";
 import "./app-rail.css";
 import type { SidebarVisibilityItem } from "@omnyo/shared-ui/sidebar-visibility-customize";
 import { RailToolContextMenuItems } from "./rail-context-menus";
-import { RailSpaceTile, spaceIconName } from "./RailSpaceTile";
+import { NAVIGATION_ICONS } from "@omnyo/shared-ui/navigation-icons";
+import { RailSpaceTile } from "./RailSpaceTile";
 import {
   aggregateRailBadges,
   railAttentionBadge,
@@ -128,11 +130,7 @@ import {
   railToolBadge,
 } from "./rail-badge-data";
 import { useRailPluginBadges } from "./useRailPluginBadges";
-import {
-  RailToolsLauncher,
-  TOOLS_ICON,
-  type RailEntry,
-} from "./RailToolsLauncher";
+import { RailToolsLauncher, type RailEntry } from "./RailToolsLauncher";
 import { useRailItems } from "./useRailItems";
 import {
   appStripDisclosedAtom,
@@ -683,7 +681,7 @@ export function AppNavRail({
       open: () => handleOpenSpace(id),
       id,
       title: label,
-      icon: <Icon name={spaceIconName(id)} aria-hidden />,
+      icon: <Icon name={NAVIGATION_ICONS[id]} aria-hidden />,
     })),
     ...toolItems.map((item): RailEntry => ({
       kind: "tool",
@@ -702,7 +700,7 @@ export function AppNavRail({
             kind: "launcher" as const,
             id: "tools",
             title: "Tools",
-            icon: <Icon name={TOOLS_ICON} aria-hidden />,
+            icon: <Icon name={NAVIGATION_ICONS.tools} aria-hidden />,
           },
         ]),
   ];
@@ -1115,7 +1113,7 @@ export function AppNavRail({
                   <PopoverContent
                     side="bottom"
                     align="end"
-                    sideOffset={8}
+                    sideOffset={FLOATING_PLACEMENT.gap.detached}
                     aria-label="Customize apps"
                     mobileTitle="Customize apps"
                     data-testid="nav-rail-customize"

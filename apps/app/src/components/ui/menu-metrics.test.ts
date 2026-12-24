@@ -5,7 +5,7 @@ import { COARSE_POINTER_INPUT_HEIGHT_CLASS } from "@omnyo/shared-ui/coarse-point
 import { cn } from "@omnyo/shared-ui/lib/utils";
 
 it("uses native menu pitch, padding, separators, captions and accent highlights", () => {
-  expect(menu.MENU_CONTENT_BASE_CLASS.split(" ")).toContain("p-[5px]");
+  expect(menu.MENU_CONTENT_BASE_CLASS.split(" ")).toContain("p-1.25");
   expect(menu.MENU_CONTENT_BASE_CLASS.split(" ")).toContain(
     "omnyo-glass-popover",
   );
@@ -14,6 +14,7 @@ it("uses native menu pitch, padding, separators, captions and accent highlights"
     compact: "min-w-40",
     default: "min-w-44",
     wide: "min-w-52",
+    picker: "w-60",
   });
   expect(menu.MENU_CONTENT_SCROLLABLE_CLASS).toContain("overflow-y-auto");
   expect(menu.MENU_LABEL_TRUNCATE_CLASS).toContain("truncate");
@@ -34,7 +35,7 @@ it("uses native menu pitch, padding, separators, captions and accent highlights"
   }
 
   expect(menu.MENU_SEPARATOR_BASE_CLASS).toBe(
-    "mx-2 my-[5px] h-(--hairline) bg-border-hairline",
+    "mx-2 my-1.25 h-(--hairline) bg-border-hairline",
   );
   expect(menu.MENU_LABEL_BASE_CLASS).toContain(
     "text-caption leading-[14px] font-semibold",
@@ -46,6 +47,25 @@ it("uses native menu pitch, padding, separators, captions and accent highlights"
     "focus:text-destructive-foreground",
   );
   expect("MENU_INDICATOR_SLOT_CLASS" in menu).toBe(true);
+});
+
+it("constrains long labels at every menu level while respecting narrower callers", () => {
+  for (const kind of ["context", "dropdown", "menubar"] as const) {
+    for (const submenu of [true, false]) {
+      const classes = menu.menuContentClass(kind, { submenu }).split(" ");
+      expect(classes).toContain(menu.MENU_WIDTH_CLASS);
+      expect(classes).toContain("overflow-y-auto");
+      expect(classes).toContain("[overflow-wrap:anywhere]");
+      expect(classes.filter((c) => c.startsWith("z-"))).toEqual([
+        kind === "context" ? "z-[70]" : "z-50",
+      ]);
+    }
+  }
+
+  expect(
+    menu.menuContentClass("context", { className: "max-w-64" }),
+  ).not.toContain(menu.MENU_WIDTH_CLASS);
+  expect(menu.MENU_COMPACT_CONTENT_CLASS).toContain("[overflow-wrap:anywhere]");
 });
 
 it("uses the native fine-pointer ladder while retaining coarse-pointer heights", () => {

@@ -1506,6 +1506,30 @@ describe("ThreadTableOfContents", () => {
     );
   });
 
+  it("skips rows covered by the chat title when tracking the active message", () => {
+    const scrollElement = createScrollElement({
+      clientHeight: 200,
+      scrollHeight: 1_000,
+      scrollTop: 400,
+      rows: [
+        { id: "user-1", top: 0, bottom: 20 },
+        { id: "agent-1", top: 20, bottom: 48 },
+        { id: "user-2", top: 48, bottom: 72 },
+        { id: "agent-2", top: 72, bottom: 100 },
+      ],
+    });
+
+    scrollElement.style.paddingTop = "48px";
+
+    expect(findActiveItemIds({ agentItems, scrollElement, userItems })).toEqual(
+      {
+        agent: "agent-2",
+        user: "user-2",
+        position: "user-2",
+      },
+    );
+  });
+
   it("ignores conversation items above the viewport", () => {
     const scrollElement = createScrollElement({
       clientHeight: 100,

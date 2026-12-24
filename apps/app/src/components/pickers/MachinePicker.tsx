@@ -213,7 +213,7 @@ export function MachinePickerUI({
                       handleOpenChange(false);
                     }}
                     className={cn(
-                      "flex items-center justify-between gap-3 py-[0.3125rem] text-xs max-md:pointer-coarse:py-2",
+                      "flex items-center justify-between gap-3 py-1.25 text-xs max-md:pointer-coarse:py-2",
                       LIST_HOVER_TRANSITION,
                     )}
                   >

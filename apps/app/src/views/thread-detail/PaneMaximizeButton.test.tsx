@@ -8,6 +8,7 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
+import { HOVER_DELAY_MS } from "@omnyo/shared-ui/motion";
 import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
 import type { OmnyoDesktopInfo } from "@omnyo/desktop-contract";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -107,7 +108,7 @@ describe("PaneArrangementButton", () => {
     });
 
     fireEvent.pointerEnter(button);
-    act(() => vi.advanceTimersByTime(399));
+    act(() => vi.advanceTimersByTime(HOVER_DELAY_MS.preview - 1));
     expect(screen.queryByRole("menu", { name: "Pane arrangement" })).toBeNull();
     act(() => vi.advanceTimersByTime(1));
     const menu = screen.getByRole("menu", { name: "Pane arrangement" });
@@ -227,7 +228,7 @@ describe("PaneArrangementButton", () => {
     });
 
     fireEvent.pointerEnter(trigger);
-    act(() => vi.advanceTimersByTime(400));
+    act(() => vi.advanceTimersByTime(HOVER_DELAY_MS.preview));
 
     const menu = screen.getByRole("menu", {
       name: "Pane arrangement",
@@ -240,7 +241,7 @@ describe("PaneArrangementButton", () => {
     );
 
     fireEvent.pointerLeave(menu);
-    act(() => vi.advanceTimersByTime(99));
+    act(() => vi.advanceTimersByTime(HOVER_DELAY_MS.close - 1));
     expect(screen.getByTestId("browser-overlay-state").textContent).toBe(
       "hidden",
     );

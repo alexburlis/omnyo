@@ -47,9 +47,9 @@
       ),
       linear-gradient(
         150deg,
-        rgb(255 255 255 / 9%),
+        color-mix(in oklab, var(--material-glint) 9%, transparent),
         transparent 48%,
-        rgb(255 255 255 / 3%)
+        var(--material-glint-soft)
       );
     box-shadow: var(--material-shadow-float);
     backdrop-filter: blur(18px) saturate(155%);
@@ -70,7 +70,7 @@
     --pane-opacity: 70%;
     --reflection: color-mix(in oklab, var(--timeline-accent) 15%, transparent);
     box-shadow:
-      inset 0 1px rgb(255 255 255 / 14%),
+      inset 0 1px var(--material-glint-strong),
       var(--material-shadow-float);
     backdrop-filter: blur(22px) var(--new-chat-lens,) saturate(165%);
 
@@ -87,7 +87,10 @@
   .omnyo-new-chat-launcher
     .new-chat-tile:is([aria-pressed="true"], [aria-expanded="true"]) {
     background-color: color-mix(in oklab, var(--state-active) 60%, transparent);
-    background-image: linear-gradient(rgb(255 255 255 / 7%), transparent);
+    background-image: linear-gradient(
+      var(--material-glint-medium),
+      transparent
+    );
     outline: 1px solid color-mix(in oklab, var(--ink) 16%, transparent);
     outline-offset: -1px;
     font-weight: 500;

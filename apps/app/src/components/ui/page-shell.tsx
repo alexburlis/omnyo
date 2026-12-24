@@ -41,7 +41,8 @@ const DEFAULT_MAX_WIDTH_CLASS = "max-w-[760px]";
 const NARROW_PANE_GUTTER_CLASS = "@max-[34rem]/page:px-3";
 
 export const THREAD_TIMELINE_SHELL_PROPS = {
-  shellClassName: "!mx-0 !mb-0 !mt-0 md:!mx-0 md:!mb-0 md:!mt-0",
+  shellClassName:
+    "thread-timeline-shell !mx-0 !mb-0 mt-0 md:!mx-0 md:!mb-0 md:mt-0",
   scrollAreaClassName: "scroll-pt-4",
   contentClassName: `gap-2 pt-4 ${NARROW_PANE_GUTTER_CLASS}`,
   footerClassName: `chat-prompt-box ${NARROW_PANE_GUTTER_CLASS}`,

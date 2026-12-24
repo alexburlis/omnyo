@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactElement } from "react";
+import { HOVER_DELAY_MS } from "@omnyo/shared-ui/motion";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@omnyo/shared-ui/tooltip";
 
 const overlaySelector =
@@ -39,7 +40,7 @@ export function ChipHint({ text, children }: { text: string; children: ReactElem
   }, [open]);
 
   return (
-    <TooltipProvider delayDuration={350} disableHoverableContent>
+    <TooltipProvider delayDuration={HOVER_DELAY_MS.hint} disableHoverableContent>
       <Tooltip
         open={open}
         onOpenChange={(next) =>

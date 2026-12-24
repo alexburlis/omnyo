@@ -449,38 +449,70 @@ describe("app.css chat reading size", () => {
 });
 
 describe("theme.css body text", () => {
-  it("keeps dark chat between the window backdrop and canvas with readable text", () => {
-    expect(modeTokens("light").has("chat-background")).toBe(false);
+  it("uses one Onyx canvas and keeps text readable on every shell surface", () => {
+    const onyx = css
+      .split(":root:where(.dark:not([data-app-palette])) {")[1]
+      ?.split("}")[0];
 
-    const tokens = modeTokens("dark");
-    const canvas = parseOklch(resolvedValue(tokens, "background"));
-    const backdrop = parseOklch(resolvedValue(tokens, "window-backdrop"));
+    const tokens = new Map([
+      ...modeTokens("dark"),
+      ...declarations(onyx ?? ""),
+    ]);
 
-    const weight = tokenValue(tokens, "chat-background").match(
-      /^color-mix\(in oklab, var\(--background\) ([\d.]+)%, black\)$/,
-    )?.[1];
-
-    const chat = {
-      ...canvas,
-      lightness: (canvas.lightness * Number(weight)) / 100,
-      chroma: (canvas.chroma * Number(weight)) / 100,
+    const surfaces = {
+      background: "#0e0e10",
+      card: "#0e0e10",
+      sidebar: "#080809",
+      "material-chrome-edge": "#080809",
+      "rail-track": "#171719",
+      "rail-thumb": "#29292d",
+      "sidebar-selected": "#29292d",
+      "state-hover": "#1e1e21",
+      "material-panel": "#161618",
+      "material-composer": "#161618",
+      "material-code": "#262629",
+      secondary: "#202023",
+      popover: "#252529",
     };
 
-    expect(relativeLuminance(chat)).toBeGreaterThan(
-      relativeLuminance(backdrop),
-    );
-    expect(relativeLuminance(chat)).toBeLessThan(relativeLuminance(canvas));
+    const text = {
+      foreground: "#eaeaed",
+      "muted-foreground": "#ababb3",
+      "chrome-foreground": "#ababb3",
+      success: "#76dfac",
+      "destructive-text": "#ff8084",
+      "attention-text": "#f6bd68",
+    };
 
-    for (const token of [
-      "foreground",
-      "muted-foreground",
-      "subtle-foreground",
-    ]) {
-      expect(
-        contrastRatio(parseOklch(resolvedValue(tokens, token)), chat),
-        `--${token}`,
-      ).toBeGreaterThanOrEqual(4.5);
+    const luminance = (hex: string) => {
+      const channel = (offset: number) => {
+        const c = parseInt(hex.slice(offset, offset + 2), 16) / 255;
+
+        return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+      };
+
+      return 0.2126 * channel(1) + 0.7152 * channel(3) + 0.0722 * channel(5);
+    };
+
+    for (const [token, expected] of Object.entries({
+      ...surfaces,
+      ...text,
+      border: "#353539",
+      "control-primary": "#f5f5f7",
+    }))
+      expect(resolvedValue(tokens, token), token).toBe(expected);
+
+    for (const [surface, fill] of Object.entries(surfaces)) {
+      for (const [role, color] of Object.entries(text)) {
+        const contrast = (luminance(color) + 0.05) / (luminance(fill) + 0.05);
+        expect(contrast, role + " on " + surface).toBeGreaterThanOrEqual(4.5);
+      }
     }
+
+    expect(tokenValue(tokens, "material-header-tint")).toContain(
+      "var(--background)",
+    );
+    expect(tokens.has("chat-background")).toBe(false);
   });
 
   for (const mode of MODES) {
@@ -1209,7 +1241,9 @@ describe("framed card contrast", () => {
   it("provides transparent native layers and opaque framed sticky shields", () => {
     expect(css).toContain("html[data-window-vibrancy] body");
     expect(css).toContain("background-color: transparent");
-    expect(css).toContain("--omnyo-sidebar-shield: var(--background)");
+    expect(css).toContain(
+      "--omnyo-sidebar-shield: var(--material-chrome-edge)",
+    );
     expect(css).toContain(
       "--card-edge: color-mix(in oklab, var(--ink) 40%, transparent)",
     );

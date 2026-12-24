@@ -16,6 +16,7 @@ export const toolCallRequestParamsSchema = z
     turnId: z.union([z.string().min(1), z.null()]),
     callId: z.string().min(1),
     yieldOrigin: yieldOriginSchema.optional(),
+    catalogRevision: z.string().min(1).optional(),
     tool: z.string().min(1),
     arguments: z.unknown(),
   })

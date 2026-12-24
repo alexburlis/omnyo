@@ -139,9 +139,9 @@ const MESSAGE_TIME_CLASS =
 const ACTION_ROW_CLASS =
   "absolute top-0 flex min-w-max max-w-full items-center gap-2 overflow-hidden data-[menu-open]:[&_button]:opacity-100";
 
-const BUBBLE_ALIGN_INSET_CLASS = "pr-[13px] pointer-coarse:pr-[11px]";
+const BUBBLE_ALIGN_INSET_CLASS = "pr-3.25 pointer-coarse:pr-2.75";
 
-const BUBBLE_ALIGN_OFFSET_CLASS = "right-[13px] pointer-coarse:right-[11px]";
+const BUBBLE_ALIGN_OFFSET_CLASS = "right-3.25 pointer-coarse:right-2.75";
 
 const PROSE_ALIGN_INSET_CLASS = "-ml-1 pointer-coarse:-ml-1.5";
 

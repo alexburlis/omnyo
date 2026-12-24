@@ -106,11 +106,19 @@
       "type": "registry:ui"
     },
     {
+      "name": "control-styles",
+      "type": "registry:ui"
+    },
+    {
       "name": "copy-button",
       "type": "registry:ui"
     },
     {
       "name": "delayed-loading",
+      "type": "registry:ui"
+    },
+    {
+      "name": "design-tokens",
       "type": "registry:ui"
     },
     {
@@ -182,6 +190,10 @@
       "type": "registry:ui"
     },
     {
+      "name": "layout",
+      "type": "registry:ui"
+    },
+    {
       "name": "list-row",
       "type": "registry:ui"
     },
@@ -231,6 +243,10 @@
     },
     {
       "name": "nav-strip",
+      "type": "registry:ui"
+    },
+    {
+      "name": "navigation-icons",
       "type": "registry:ui"
     },
     {
@@ -423,6 +439,10 @@
     },
     {
       "name": "success-check",
+      "type": "registry:ui"
+    },
+    {
+      "name": "surface-styles",
       "type": "registry:ui"
     },
     {

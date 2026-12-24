@@ -2,8 +2,8 @@
 
 Omnyo's chrome is achromatic ink over canvas with a few semantic tints. On
 desktop the work sits on one rounded 16 px card over a darker window backdrop.
-On macOS the backdrop uses the system window material, so the wallpaper shows
-faintly through it. On web, Windows and Linux the backdrop is opaque. When the
+The default dark palette, Onyx, uses a solid sidebar and window backdrop.
+In light mode and other palettes, macOS shows the system window material. On web, Windows and Linux the backdrop is opaque. When the
 user picks a macOS accent colour in System Settings, focus rings, checked
 controls, menu highlights and the keyboard-focused sidebar selection use that
 colour. Under Multicolor, the macOS default, they use Omnyo ink. Surfaces, text
@@ -68,13 +68,14 @@ never competes with the content. When in doubt, use less.
 
 ### Tokens
 
-Every duration and curve comes from the `--motion-*` tokens in `theme.css`
-(`:root`, unlayered so separately built plugin sheets resolve the same values)
-and their JavaScript mirrors in
-[`packages/shared-ui/src/components/ui/motion.ts`](packages/shared-ui/src/components/ui/motion.ts)
-(`MOTION_EASE`, `MOTION_DURATION_MS`, imported as `@omnyo/shared-ui/motion`
-in the app and `@/components/ui/motion` in plugins). Literal durations and
-`cubic-bezier()` values appear nowhere else.
+Set durations in `MOTION_DURATION_MS` and hover delays in `HOVER_DELAY_MS`
+in [`design-tokens.ts`](packages/shared-ui/src/components/ui/design-tokens.ts).
+Run `pnpm design:sync` after changing those values. It writes the
+`--motion-duration-*` tokens to the unlayered `:root` in
+[`theme.css`](apps/app/src/components/ui/theme.css), where the easing curves
+also live. The app and plugins share these values through
+[`motion.ts`](packages/shared-ui/src/components/ui/motion.ts). Import from
+`@omnyo/shared-ui/motion` in the app or `@/components/ui/motion` in plugins.
 
 #### Curves
 
@@ -89,7 +90,7 @@ in the app and `@/components/ui/motion` in plugins). Literal durations and
 | `--motion-ease-sheet`    | `ease-sheet`  | `cubic-bezier(0.32, 0.72, 0, 1)` (iOS sheet)                | Edge sheets and drawers, and settling after a drag, where the steep start continues the finger's velocity.                                                                                                                       |
 
 The compact sidebar drawer runs a live spring instead of a token curve:
-`SIDEBAR_MOBILE_SPRING` (response 0.22 s, damping 0.92, settled at 220 ms). A
+`SIDEBAR_MOBILE_SPRING` (response 0.14 s, damping 0.92, duration 100 ms). A
 finger drives it 1:1 from a 6 px intent threshold anywhere across the viewport
 while an `18px` full-bleed frosted glass blur softens the zooming page and a
 separate feathered tint veil sweeps across the viewport (no hard vertical edge
@@ -115,17 +116,27 @@ keep resolving; new code does not use them.
 
 | Token                       | Value  | Use                                                                                                                                                                                                |
 | --------------------------- | ------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--motion-duration-fast`    | 150 ms | Hover colour; press-in; tooltip, dialog and scrim exits; menu, context-menu and tooltip entrances; reduced-motion crossfades; the shortest drag settle. The Tailwind default transition.           |
-| `--motion-duration-base`    | 250 ms | Popover, hover-card, dialog and scrim entrances; collapse; press release and switch thumb; sortable displacement and drop; chevrons; arrival fades; small state changes. The `animate-in` default. |
+| `--motion-duration-floating` | 110 ms | Menu, select, popover and hover card entrances. Tooltips use this duration after their hover delay.                                                                                                |
+| `--motion-duration-dismiss` | 80 ms  | Floating surface exits and Spotlight dismissal.                                                                                                                                                    |
+| `--motion-duration-toggle`  | 140 ms | Toggle colours, switch thumb, checkbox mark, radio dot and sliding segmented indicator.                                                                                                            |
+| `--motion-duration-fast`    | 150 ms | Hover colour, press-in, dialog and scrim exits and reduced-motion crossfades. The Tailwind default transition.                                                                                     |
+| `--motion-duration-base`    | 250 ms | Dialog and scrim entrances, collapse, press release, sortable displacement and drop, chevrons and arrival fades. The `animate-in` default.                                                         |
 | `--motion-duration-slow`    | 350 ms | Expand; spotlight rise; FLIP morphs and shared-element travel; larger reveals.                                                                                                                     |
 | `--motion-duration-sheet`   | 240 ms | Bottom sheets and compact dialog drawers, both directions.                                                                                                                                         |
 | `--motion-duration-drawer`  | 180 ms | The compact secondary-panel shelf and the page inset that moves with it; the ceiling of its drag settle. The compact sidebar uses `SIDEBAR_MOBILE_SPRING` instead.                                 |
 | `--motion-duration-sidebar` | 60 ms  | Desktop left sidebar show and hide.                                                                                                                                                                |
-| `--motion-duration-panel`   | 90 ms  | Desktop right panel, menu and popover exits, Spotlight dismissal.                                                                                                                                  |
+| `--motion-duration-panel`   | 90 ms  | Desktop right panel show and hide.                                                                                                                                                                 |
 | `--motion-duration-stagger` | 30 ms  | The step between staggered items. The step shrinks for long groups so the last item always starts within `fast` (150 ms).                                                                          |
 
-For desktop layouts, the app samples one frame interval on pointer or key input.
-If two frames no longer fit in `panel`, dismiss floating controls and Spotlight
+Click and keyboard menu activation start immediately. Hover previews wait
+300 ms before opening and stay open for 160 ms after the pointer leaves, so
+it can reach the content. See [Hover delays](docs/design-system/foundations/motion.md#hover-delays)
+for the separate navigation and tooltip settings.
+
+On desktop, positioned menus, dialogs and listboxes inside Radix poppers
+start at full opacity. Their contents are readable on the first frame.
+On pointer or key input, the app samples one frame interval.
+If two frames no longer fit in `dismiss`, close floating controls and Spotlight
 immediately and skip the sidebar body’s delayed hide. Keep the launcher’s send
 motion. Resume normal exits on a healthy sample or after idle.
 
@@ -151,15 +162,16 @@ keeps its own timeline and expo curve with its keyframes.
 | **Control hover**                    | Button fill, inputs, chips, toolbar icons                                                            | Colour over `fast` on `standard` (`CONTROL_HOVER_TRANSITION`)                                                                                                                                                                                                | Same                                                                                                                                           | Unchanged (colour only)                                          |
 | **Press**                            | Buttons, app tiles, send/stop, pills                                                                 | Fine pointer: darkens in place instantly via the `--state-active` image layer, with no scale. Coarse: `:active` scales to 0.97 over `fast` on `snappy` (`CONTROL_PRESS_TRANSITION` + `CONTROL_PRESS_FEEDBACK`).                                              | Fine: the layer clears on release. Coarse: releases over `base` on `snappy`. A trigger stays still while its menu is open.                     | No scale; colour remains                                         |
 | **List row hover and selection**     | Sidebar rows and their time/actions swap, menu items, select items, table and settings rows          | Instant (`LIST_HOVER_TRANSITION`). On macOS hover reveals sidebar actions. Focused selection in the active window uses accent or ink under Multicolor. Menu and select rows highlight the same way.                                                          | Instant                                                                                                                                        | Same                                                             |
-| **Small control state**              | Switch thumb, checkbox mark, radio dot, copy-to-check                                                | Thumb or mark travels over `base` on `snappy`; fill over `base`                                                                                                                                                                                              | Same                                                                                                                                           | Settles on `smooth`                                              |
+| **Small control state**              | Toggle, switch, checkbox, radio button, segmented control                                            | Colour changes over `toggle` on `standard`. The thumb and mark use `snappy` and the segmented indicator uses `smooth`, all over `toggle`.                                                                                                                    | Same                                                                                                                                           | Thumb and indicator snap. Marks fade without scaling.            |
+| **Copy confirmation**                | Copy-to-check glyph                                                                                  | Fade and scale to full size over `base` on `snappy`.                                                                                                                                                                                                         | Fade to 0.9 scale over `fast`                                                                                                                  | Opacity only                                                     |
 | **Disclosure chevron**               | Tool rows, accordions, info sections, change groups                                                  | One rotating chevron over `base` on `smooth` (`DISCLOSURE_CHEVRON_TRANSITION`); never swap icons                                                                                                                                                             | Same                                                                                                                                           | Instant                                                          |
 | **Expand and collapse**              | Accordion, Collapsible, `HeightTransition`, `ExpandablePanel`, composer banner stack, workflow cards | Height or grid rows plus opacity over `slow` on `smooth` (`getDisclosureRevealClass`, `getDisclosureDurationMs`, collapsible keyframes)                                                                                                                      | Over `base` on `smooth`                                                                                                                        | Size snaps; opacity crossfades                                   |
-| **Menus**                            | Dropdown root, select, menubar                                                                       | Fade, scale from 0.97 and 4 px from the trigger side over `fast`, from the Radix transform origin (`FLOATING_MENU_MOTION`)                                                                                                                                   | Fade over `panel`                                                                                                                              | Opacity only                                                     |
-| **Context menus and submenus**       | Pointer context menus and submenus. On macOS, NSMenu supplies native animation.                      | Fade over `fast` (`FLOATING_FADE_MOTION`)                                                                                                                                                                                                                    | Fade over `panel`                                                                                                                              | Same                                                             |
-| **Tooltips**                         | Shared Tooltip, TOC markers                                                                          | After 700 ms: fade, 0.97 and 4 px over `fast`. For 500 ms after close, the next tooltip opens without animation (`TOOLTIP_MOTION`). One app provider owns both delays. Only TOC markers open immediately.                                                    | Fade over `fast`                                                                                                                               | Opacity only                                                     |
-| **Popovers and anchored panels**     | Popover, hover card, selection menu, TOC outline, typeahead, notification center                     | Fade, scale from 0.95 and 8 px from the trigger side over `base` (`FLOATING_POPOVER_MOTION`)                                                                                                                                                                 | Fade and 0.95 over `panel`                                                                                                                     | Opacity only                                                     |
+| **Menus**                            | Dropdown root, select, menubar                                                                       | Scale from 0.97 and move 4 px from the trigger side over `floating` (`FLOATING_MENU_MOTION`).                                                                                                                                                                | Fade over `dismiss`                                                                                                                            | Opacity only                                                     |
+| **Context menus and submenus**       | Pointer context menus and submenus. On macOS, NSMenu supplies native animation.                      | Appear in place over `floating` (`FLOATING_FADE_MOTION`).                                                                                                                                                                                                    | Fade over `dismiss`                                                                                                                            | Same                                                             |
+| **Tooltips**                         | Shared Tooltip, TOC markers                                                                          | After the hover delay, fade, scale from 0.97 and move 4 px over `floating` (`TOOLTIP_MOTION`). Keyboard focus and the skip window show the tooltip immediately.                                                                                              | Fade over `dismiss`                                                                                                                            | Opacity only                                                     |
+| **Popovers and anchored panels**     | Popover, hover card, selection menu, TOC outline, typeahead, notification center                     | Use the menu entrance over `floating`, with `FLOATING_POPOVER_MOTION`.                                                                                                                                                                                       | Fade over `dismiss`                                                                                                                            | Opacity only                                                     |
 | **Dialogs and scrims**               | Dialog, AlertDialog, confirmations, blocking update overlays                                         | Scrim fades over `base`; content fades and scales from 0.95 over `base` (`MODAL_OVERLAY_MOTION`, `MODAL_CONTENT_MOTION`); content keeps its last children while closing                                                                                      | Over `fast`                                                                                                                                    | Crossfade                                                        |
-| **Spotlight**                        | Command palette, ⌘N launcher, plugin command dialog                                                  | Fade over `fast` on `ease-out` while rising 8 px from 0.97 over `slow` on `smooth`; backdrop over `base`, except ⌘N fades its fixed blur from 25% opacity over twice `base` (`.omnyo-spotlight`)                                                             | Dismiss fades 4 px to 0.98 over `panel`. Send lifts 12 px over `fast` on `ease-in`                                                             | Opacity over `fast`                                              |
+| **Spotlight**                        | Command palette, ⌘N launcher, plugin command dialog                                                  | Fade over `fast` on `ease-out` while rising 8 px from 0.97 over `slow` on `smooth`; backdrop over `base`, except ⌘N fades its fixed blur from 25% opacity over twice `base` (`.omnyo-spotlight`)                                                             | Close over `dismiss` with a 4 px drop and 0.98 scale. Send lifts 12 px over `fast` on `ease-in`                                                             | Opacity over `fast`                                              |
 | **Bottom sheets and dialog drawers** | Compact Dialog, Popover, Menu and Select drawers                                                     | Slide from the edge over `sheet` on `sheet`, backdrop on the same timing; the first open slides from fully off-screen with its real height                                                                                                                   | Same curve and duration                                                                                                                        | Panel and backdrop crossfade over `fast`                         |
 | **Compact side drawers**             | Compact sidebar and page inset, secondary-panel shelf                                                | Sidebar: one progress drives every layer on `SIDEBAR_MOBILE_SPRING`. The page zooms to 96 % under a backdrop that blurs to 18 px, then the panel drifts 64 px in, fades up and its content sharpens from a 5 px blur. Shelf: slides over `drawer` on `sheet` | Same, reversed; a released swipe hands its velocity to the spring                                                                              | Sidebar fades only; the shelf's layout snaps                     |
 | **Gesture release**                  | Sidebar swipe, shelf dismiss, sheet handle drag, mobile tab pager                                    | Tracks the finger 1:1 with no transition                                                                                                                                                                                                                     | Settles the remaining distance over `getDragSettleMs(remaining, reduced, max)` on `sheet` (`dragSettleTransition`); timers read the same value | Tracking unchanged; settle is instant                            |
@@ -214,6 +226,8 @@ keeps its own timeline and expo curve with its keyframes.
   | Pattern                         | Owner                                                                                                                                          |
   | ------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
   | Control hover and press         | `CONTROL_HOVER_TRANSITION`, `CONTROL_PRESS_TRANSITION`, `CONTROL_PRESS_FEEDBACK`                                                               |
+  | Toggle and choice controls      | `TOGGLE_COLOR_TRANSITION`, `TOGGLE_THUMB_TRANSITION`, `TOGGLE_MARK_TRANSITION`                                                                 |
+  | Hover delays                    | `HOVER_DELAY_MS`                                                                                                                               |
   | Rows                            | `LIST_HOVER_TRANSITION`                                                                                                                        |
   | Chevrons                        | `DISCLOSURE_CHEVRON_TRANSITION`                                                                                                                |
   | Sliding segmented indicator     | `SegmentedControl`, `SEGMENTED_INDICATOR_TRANSITION` (one indicator translates between equal segments; segments never animate their own fill)  |
@@ -234,8 +248,9 @@ keeps its own timeline and expo curve with its keyframes.
 
 - **Tokens only.** Set durations with `duration-(--motion-duration-*)` or
   `MOTION_DURATION_MS`, and curves with the `ease-*` utilities,
-  `ease-(--motion-ease-*)` or `MOTION_EASE`. Every JavaScript timer coupled to
-  an animation reads the same constant and is 0 under Reduce Motion.
+  `ease-(--motion-ease-*)` or `MOTION_EASE`. Match each JavaScript timer to the
+  effect it tracks. Under Reduce Motion, time the remaining fade or finish
+  immediately if the effect is disabled.
 - **Compositor first.** Animate `transform`, `translate`, `scale` and
   `opacity`. Height and grid rows animate only through the disclosure owners.
   Name the transitioned properties; never `transition-all` or a bare
@@ -264,9 +279,9 @@ keeps its own timeline and expo curve with its keyframes.
 
 ### Guards
 
-- `apps/app/src/components/ui/theme.test.ts` keeps the JavaScript mirrors equal
-  to the CSS tokens, the springs within their overshoot limits, the retired
-  aliases resolving and the reduced-motion keyframes opacity-only.
+- `apps/app/src/components/ui/theme.test.ts` compares the generated durations
+  with `MOTION_DURATION_MS`. It also checks spring overshoot, retired aliases
+  and opacity-only keyframes under Reduce Motion.
 - `apps/app/src/components/ui/motion-literals.test.ts` fails on literal
   durations, literal curves, Tailwind numeric `duration-*` classes and
   `transition-all` in app source and shared components.
@@ -494,8 +509,9 @@ interactive surface must also own hit testing, focus and dismissal.
 - Chat and plugin-page titles and actions sit in a 48 px header. Chats show the project before the editable title. Branch and chat details share the composer with Git changes. Chats without a composer keep details in the header.
 - The chat header ends with the companion toolbar, plugin actions, Open in (logo and chevron as one pill), Archive, one ⋯ menu, Close pane in a split, and the inspector toggle. The ⋯ menu lists the thread actions and ends with the pane actions (New chat beside, Close pane). Plugin panes keep a pane ⋯ menu and Close. Narrow panes fold Open in and Archive into the ⋯ menu and hide companion chips before the title shrinks.
 - Headers have no split button. Splitting is drag and drop of any row, tile or pane onto the content, `⌘ Click`, or **Open beside** in a context menu.
+- Desktop chats use one canvas for the title, transcript and inline diagrams. Content scrolls under a masked 16 px blur. Only the backdrop fades. Reduced transparency, extra contrast and forced colours use an opaque header. User messages use the secondary fill in dark mode. The composer uses `--material-composer`.
+- Use the [Onyx colour roles](docs/design-system/foundations/color.md#onyx) for the default dark shell. Resolve desktop Find colours from the owning window. Route standalone desktop documents through `desktopDocumentCss`. The [colour guard](scripts/design-colors.mjs) checks app, native shell, shared UI and plugin sources.
 - On phones, chats with a composer put navigation below the input. The project icon and title sit between the sidebar button and chat actions. The three dots open chat actions, including Archive. Sliders open composer controls. The row hides while typing with the software keyboard.
-- In dark mode the transcript and composer sit on a slightly deeper shade of the selected palette (`--chat-background`). User messages use the secondary fill. Inline diagrams share the chat background. The bottom navigation row shares the chat background. Top headers, the inspector and the sidebar keep their own surfaces.
 - The transcript, inline asks and composer follow the owner's chat width and share a left edge.
 - Blocking structured asks (provider questions, required native questions, plan reviews, and command, file-change, tool, or permission approvals) auto-open as the fullscreen Decision view covering the entire chat pane including the header on both desktop and compact viewports, leaving one 40 px header bar for the whole pane. Prose asks stay one click away on the Needs you strip above the composer (and optional native questions expand on click) rather than taking over finished chats.
 - The Decision view uses one centered reading column up to 48 rem wide. Lead with the prompt, then show the full brief, highlighted code or diff, plan or latest message above the answer. Selectable previews replace the list of options. Actions follow short answers and stay in reach when the body scrolls. Jump to answer appears when the controls are below the visible area. Minimize (Esc) returns to the chat with a one-line bar in place of the composer. A new blocking ask opens the view again. Embedded chats and plugin thread views keep the inline card.

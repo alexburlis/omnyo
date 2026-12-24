@@ -1,3 +1,5 @@
+import { FLOATING_PLACEMENT } from "./surface-styles.js";
+import { SELECT_TRIGGER_CLASS } from "./control-styles.js";
 import {
   MENU_CONTENT_BASE_CLASS,
   MENU_CHECKBOX_ITEM_BASE_CLASS,
@@ -10,16 +12,9 @@ import * as SelectPrimitive from "@radix-ui/react-select";
 
 import { cn } from "../../lib/utils";
 import { usePortalScopeProps } from "../../lib/portal-scope";
-import {
-  CONTROL_HOVER_TRANSITION,
-  FLOATING_MENU_MOTION,
-  LIST_HOVER_TRANSITION,
-} from "./motion.js";
+import { FLOATING_MENU_MOTION, LIST_HOVER_TRANSITION } from "./motion.js";
 import { Icon } from "../../components/ui/icon.js";
-import {
-  COARSE_POINTER_CHECK_SLOT_CLASS,
-  COARSE_POINTER_INPUT_HEIGHT_CLASS,
-} from "./coarse-pointer-sizing.js";
+import { COARSE_POINTER_CHECK_SLOT_CLASS } from "./coarse-pointer-sizing.js";
 import {
   COMPACT_SHEET_CONTENT_STYLE,
   ResponsiveDrawerShell,
@@ -30,11 +25,7 @@ import {
   blurActiveKeyboardInputBeforeOverlayOpen,
   isLastInputKeyboard,
 } from "./overlay-trigger.js";
-import {
-  FIELD_FOCUS_RING_CLASS,
-  INSET_FOCUS_RING_CLASS,
-  FIELD_INVALID_CLASS,
-} from "./focus-ring.js";
+import { INSET_FOCUS_RING_CLASS } from "./focus-ring.js";
 
 const SELECT_OPEN_KEYS = new Set([" ", "Enter", "ArrowUp", "ArrowDown"]);
 
@@ -248,13 +239,7 @@ const SelectTrigger = React.forwardRef<
     return (
       <SelectPrimitive.Trigger
         ref={ref}
-        className={cn(
-          `flex w-full items-center justify-between whitespace-nowrap rounded-md border border-input bg-transparent px-2 py-0 pointer-coarse:px-3 pointer-coarse:py-2 text-sm ${CONTROL_HOVER_TRANSITION} data-placeholder:text-muted-foreground ${FIELD_FOCUS_RING_CLASS} ${FIELD_INVALID_CLASS} disabled:cursor-not-allowed disabled:opacity-50 [&>span]:line-clamp-1`,
-          size === "sm"
-            ? "h-6 pointer-coarse:h-9"
-            : COARSE_POINTER_INPUT_HEIGHT_CLASS,
-          className,
-        )}
+        className={cn(SELECT_TRIGGER_CLASS[size], className)}
         {...props}
         {...compactProps}
       >
@@ -462,13 +447,16 @@ const SelectContent = React.forwardRef<
         {...scopeProps}
         className={cn(
           MENU_CONTENT_BASE_CLASS,
-          "relative z-50 max-h-96 min-w-[8rem]",
+          "relative z-50 max-h-[min(24rem,var(--radix-popper-available-height,24rem))] max-w-(--radix-popper-available-width) min-w-32",
           FLOATING_MENU_MOTION,
           position === "popper" &&
-            "origin-(--radix-select-content-transform-origin) data-[side=bottom]:translate-y-1 data-[side=left]:-translate-x-1 data-[side=right]:translate-x-1 data-[side=top]:-translate-y-1",
+            "origin-(--radix-select-content-transform-origin)",
           className,
         )}
         position={position}
+        sideOffset={FLOATING_PLACEMENT.sideOffset}
+        collisionPadding={FLOATING_PLACEMENT.collisionPadding}
+        avoidCollisions={FLOATING_PLACEMENT.avoidCollisions}
         {...props}
       >
         <SelectScrollUpButton />

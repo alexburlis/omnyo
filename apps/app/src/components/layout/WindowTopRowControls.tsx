@@ -162,7 +162,7 @@ export function WindowLeftColumnTopRow({ title }: { title?: ReactNode }) {
     <div
       data-testid="window-left-top-row"
       className={cn(
-        "flex shrink-0 items-center justify-end pr-1.5 pl-[80px]",
+        "flex shrink-0 items-center justify-end pr-1.5 pl-(--omnyo-macos-traffic-light-inset)",
         usesDesktopChrome
           ? cn(CHROME_ROW_HEIGHT_CLASS, MACOS_WINDOW_DRAG_CLASS)
           : "h-10",

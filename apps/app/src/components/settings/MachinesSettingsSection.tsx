@@ -1148,7 +1148,7 @@ export function MachinesSettingsSection() {
                       displayedConnectedHosts.length > 0 ? (
                         <span
                           aria-hidden="true"
-                          className="pointer-events-none absolute -top-3 -bottom-2 -left-[15px] hidden border-l border-border @min-[36rem]/settings:block"
+                          className="pointer-events-none absolute -top-3 -bottom-2 -left-3.75 hidden border-l border-border @min-[36rem]/settings:block"
                         />
                       ) : null}
                       <span className="text-xs font-medium text-muted-foreground">

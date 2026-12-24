@@ -8,6 +8,7 @@ import {
   type MenuItemConstructorOptions,
   type Session,
 } from "electron";
+import { desktopMenuLabel } from "./desktop-menu-label.js";
 
 export interface DesktopContextMenuWebContents {
   on(
@@ -135,7 +136,7 @@ export function buildDesktopContextMenuTemplate({
     if (spellcheckContext.dictionarySuggestions.length > 0) {
       for (const suggestion of spellcheckContext.dictionarySuggestions) {
         template.push({
-          label: suggestion,
+          ...desktopMenuLabel(suggestion),
           click: () => {
             if (!webContents.isDestroyed())
               webContents.replaceMisspelling(suggestion);
@@ -150,7 +151,10 @@ export function buildDesktopContextMenuTemplate({
     }
 
     template.push({
-      label: `Add "${spellcheckContext.misspelledWord}" to Dictionary`,
+      ...desktopMenuLabel(
+        `Add "${spellcheckContext.misspelledWord}" to Dictionary`,
+        "Add to Dictionary",
+      ),
       click: () => {
         if (webContents.isDestroyed()) return;
         webContents.session.addWordToSpellCheckerDictionary(

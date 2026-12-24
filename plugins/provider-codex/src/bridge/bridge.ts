@@ -76,7 +76,9 @@ import {
   codexRateLimitReadResponseSchema,
 } from "../schemas.js";
 import {
+  OMNYO_CODEX_TOOL_NAMESPACE,
   codexSupportsAgentsEnabled,
+  codexSupportsDeferredNamespace,
   codexWorkspaceProfile,
   codexPermissionProfileListSchema,
   codexSandboxConfigSchema,
@@ -676,6 +678,7 @@ interface CodexBridgeSession {
   threadStartedAt: number | undefined;
   translator: CodexEventTranslator;
   construction: CodexSessionConstruction;
+  catalogRevision: string | undefined;
   constructionSignature: string;
   configuredInstructions: InstructionSectionDigests;
   instructionsInContext: InstructionSectionDigests | null;
@@ -2027,9 +2030,26 @@ const codexChildToolCallParamsSchema = z.object({
   threadId: z.string().min(1),
   turnId: z.union([z.string().min(1), z.null()]),
   callId: z.string().min(1),
+  namespace: z.string().nullish(),
   tool: z.string().min(1),
   arguments: z.unknown(),
 });
+
+function normalizeCodexToolName(rawTool: string): string {
+  const colonPrefix = `${OMNYO_CODEX_TOOL_NAMESPACE}::`;
+
+  if (rawTool.startsWith(colonPrefix)) {
+    return rawTool.slice(colonPrefix.length);
+  }
+
+  const dotPrefix = `${OMNYO_CODEX_TOOL_NAMESPACE}.`;
+
+  if (rawTool.startsWith(dotPrefix)) {
+    return rawTool.slice(dotPrefix.length);
+  }
+
+  return rawTool;
+}
 
 function handleChildRequest(
   appThreadId: string,
@@ -2065,8 +2085,9 @@ function handleChildRequest(
     }
 
     let yieldOrigin: YieldOrigin | undefined;
+    const normalizedTool = normalizeCodexToolName(parsed.data.tool);
 
-    if (parsed.data.tool === YIELD_UNTIL) {
+    if (normalizedTool === YIELD_UNTIL) {
       const { turnId, threadId } = parsed.data;
 
       if (
@@ -2093,11 +2114,14 @@ function handleChildRequest(
 
     void sendRuntimeRequest(BRIDGE_INBOUND_REQUEST_METHODS.toolCall, {
       ...(yieldOrigin ? { yieldOrigin } : {}),
+      ...(session.catalogRevision !== undefined
+        ? { catalogRevision: session.catalogRevision }
+        : {}),
       providerThreadId: session.codexThreadId ?? parsed.data.threadId,
       threadId: session.appThreadId,
       turnId: parsed.data.turnId,
       callId: parsed.data.callId,
-      tool: parsed.data.tool,
+      tool: normalizedTool,
       arguments: parsed.data.arguments ?? {},
     })
       .then((result) => {
@@ -2371,6 +2395,7 @@ interface InitializedChild {
   configuredRoots: boolean;
   clientVersion: string | null;
   supportsAgentsEnabled: boolean;
+  supportsDeferredNamespace: boolean;
 }
 
 async function initializeChild(
@@ -2402,6 +2427,7 @@ async function initializeChild(
       userAgent?.match(/^\S+\/(\d+\.\d+\.\d+)(?:[-+]\S+)?(?:\s|$)/u)?.[1] ??
       null,
     supportsAgentsEnabled: codexSupportsAgentsEnabled(userAgent),
+    supportsDeferredNamespace: codexSupportsDeferredNamespace(userAgent),
   };
 }
 
@@ -2413,7 +2439,10 @@ const UNREAD_SANDBOX_CONTROL: CodexSandboxControl = {
 async function readCodexSandboxControl(
   connection: CodexAppServerConnection,
   cwd: string,
-): Promise<CodexSandboxControl> {
+): Promise<{
+  sandboxControl: CodexSandboxControl;
+  toolSearchEnabled: boolean;
+}> {
   const [config, requirements] = await Promise.all([
     connection.request({
       method: "config/read",
@@ -2454,7 +2483,14 @@ async function readCodexSandboxControl(
     }
   }
 
-  return resolveCodexSandboxControl({ config, requirements, profiles });
+  return {
+    sandboxControl: resolveCodexSandboxControl({
+      config,
+      requirements,
+      profiles,
+    }),
+    toolSearchEnabled: config.config.features?.tool_search !== false,
+  };
 }
 
 const codexThreadIdentityResultSchema = z
@@ -2771,6 +2807,7 @@ interface ConstructThreadSessionArgs {
   options: BridgeExecutionOptions;
   instructionMode: "append" | "replace";
   dynamicTools?: DynamicTool[];
+  catalogRevision?: string;
   request: CodexSessionConstructionRequest;
 }
 
@@ -2824,6 +2861,7 @@ async function constructThreadSession(
       instructionMode: args.instructionMode,
       dynamicTools: args.dynamicTools,
     },
+    catalogRevision: args.catalogRevision,
     constructionSignature: constructionSignature(
       args.cwd,
       decoded.sessionOptions,
@@ -2973,7 +3011,9 @@ async function constructThreadSession(
         : await initializeChild(connection);
 
     const readyAt = performance.now();
-    let { clientVersion, supportsAgentsEnabled } = initialized;
+
+    let { clientVersion, supportsAgentsEnabled, supportsDeferredNamespace } =
+      initialized;
 
     if (session.readingSavedProvider && args.request.kind !== "start") {
       const nativeThreadId =
@@ -3028,7 +3068,7 @@ async function constructThreadSession(
         session.legacyPoolProviderAdmissionV1 = admission;
         connection = createDedicatedConnection(admission);
         session.connection = connection;
-        ({ clientVersion, supportsAgentsEnabled } =
+        ({ clientVersion, supportsAgentsEnabled, supportsDeferredNamespace } =
           await initializeChild(connection));
       } else if (
         metadata.thread.modelProvider !== CODEX_POOL_MODEL_PROVIDER &&
@@ -3053,10 +3093,12 @@ async function constructThreadSession(
       );
     }
 
-    session.sandboxControl = await readCodexSandboxControl(
+    const sandboxInspection = await readCodexSandboxControl(
       connection,
       args.cwd,
     );
+
+    session.sandboxControl = sandboxInspection.sandboxControl;
     const sandboxReadyAt = performance.now();
 
     const preparedGitRoots = translator.prepareWorkspaceWriteGitRoots({
@@ -3069,7 +3111,10 @@ async function constructThreadSession(
       },
     });
 
-    const dynamicTools = toCodexDynamicTools(args.dynamicTools);
+    const dynamicTools = toCodexDynamicTools(args.dynamicTools, {
+      supportsDeferredNamespace:
+        supportsDeferredNamespace && sandboxInspection.toolSearchEnabled,
+    });
 
     const instructionOverrides = resolveCodexInstructionOverrides({
       instructionMode: args.instructionMode,
@@ -3348,6 +3393,7 @@ function registerResumableSession(session: CodexBridgeSession): void {
     threadStartedAt: undefined,
     translator: session.translator,
     construction: session.construction,
+    catalogRevision: session.catalogRevision,
     constructionSignature: session.constructionSignature,
     configuredInstructions: session.configuredInstructions,
     instructionsInContext: session.instructionsInContext,
@@ -3406,6 +3452,9 @@ async function rebuildThreadSession(
       instructionMode: session.construction.instructionMode,
       ...(session.construction.dynamicTools !== undefined
         ? { dynamicTools: session.construction.dynamicTools }
+        : {}),
+      ...(session.catalogRevision !== undefined
+        ? { catalogRevision: session.catalogRevision }
         : {}),
       request: { kind: "resume", providerThreadId: codexThreadId },
     });
@@ -3682,6 +3731,9 @@ async function handleThreadConstruction(
       instructionMode: params.instructionMode,
       ...(params.dynamicTools !== undefined
         ? { dynamicTools: params.dynamicTools }
+        : {}),
+      ...(params.catalogRevision !== undefined
+        ? { catalogRevision: params.catalogRevision }
         : {}),
       request,
     });
@@ -4138,6 +4190,11 @@ async function handleTurnStart(
   }
 
   const { session, connection } = live;
+
+  if (params.catalogRevision !== undefined) {
+    session.catalogRevision = params.catalogRevision;
+  }
+
   const codexThreadId = session.codexThreadId;
 
   if (codexThreadId === null) {
@@ -4304,6 +4361,10 @@ async function handleTurnSteer(
   }
 
   try {
+    if (params.catalogRevision !== undefined) {
+      session.catalogRevision = params.catalogRevision;
+    }
+
     const decoded = decodeCodexOptions(params.options);
 
     const permissionSettings = toCodexPermissionSettings({

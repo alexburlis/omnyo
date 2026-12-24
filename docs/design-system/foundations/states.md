@@ -47,9 +47,9 @@ ink-over-canvas mix; on a card or popover they composite for real contrast.
 | Selected, neutral | `bg-state-active` on a list row (`aria-current="page"` or `"true"`); `--sidebar-selected` on a sidebar row | [List row](../components/list-row.md), `SIDEBAR_ROW_SELECTED_STATE_CLASS` |
 | Selected, list focused | Solid `--system-selection` with `--system-selection-foreground` text and icons, while `[data-sidebar="content"]` has focus in a focused window | `app.css` lines 2363–2382 |
 | Selected, accent tile | `bg-surface-selected` with `border-surface-selected-border` | `QuestionForm` option tiles, your tile |
-| Pressed toggle | `Toggle`: `data-[state=on]:bg-accent text-accent-foreground`; ghost `Button`: `aria-pressed:bg-state-active` | [Toggle group](../components/toggle-group.md), [Button](../components/button.md) |
+| Pressed toggle | `Toggle` uses `bg-accent text-accent-foreground` over `--motion-duration-toggle` (140 ms). A ghost `Button` uses `aria-pressed:bg-state-active`. | [Toggle group](../components/toggle-group.md), [Button](../components/button.md) |
 | Highlighted menu item | Solid `--system-accent` with `--system-accent-foreground`; destructive items solid `--destructive` | `MENU_ITEM_NEUTRAL_STATE_CLASS`, `MENU_ITEM_DESTRUCTIVE_STATE_CLASS` |
-| Checked | Fill and border `--system-accent`, mark `--system-accent-foreground`; unchecked switch `bg-input` | [Checkbox](../components/checkbox.md), [Radio group](../components/radio-group.md), [Switch](../components/switch.md) |
+| Checked | Fill and border use `--system-accent`, the mark uses `--system-accent-foreground` and an unchecked switch uses `bg-input`. Fill, mark and thumb change together over `--motion-duration-toggle` (140 ms). | [Checkbox](../components/checkbox.md), [Radio group](../components/radio-group.md), [Switch](../components/switch.md) |
 | Disabled | `opacity-50`; buttons ignore the pointer; fields show `cursor-not-allowed` | `disabled:opacity-50` in every shared control |
 | Read-only field | Recessed fill and a faint edge, full-contrast text | `FIELD_READ_ONLY_CLASS` ([Focus](./focus.md)) |
 | Invalid | Red border from `aria-invalid`; message in `text-destructive-text` | `FIELD_INVALID_CLASS` ([Focus](./focus.md)) |

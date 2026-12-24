@@ -9,6 +9,7 @@ import {
   Platform,
   StyleSheet,
 } from "react-native";
+import { androidThemes, nativeThemes } from "@/theme/theme.native";
 import { MOBILE_EASE_OUT, MOBILE_MOTION_MS } from "@/ui/motion";
 import splashLogo from "../../assets/splash-logo.png";
 import splashLogoDark from "../../assets/splash-logo-dark.png";
@@ -27,10 +28,16 @@ const isDevApp = Constants.expoConfig?.extra?.omnyoMobileVariant === "dev";
 const launchArt =
   Appearance.getColorScheme() === "dark"
     ? {
-        background: Platform.OS === "android" ? "#0f1116" : "#000000",
+        background:
+          Platform.OS === "android"
+            ? androidThemes.default.dark.background
+            : nativeThemes.default.dark.background,
         logo: isDevApp ? splashLogoDev : splashLogoDark,
       }
-    : { background: "#ffffff", logo: isDevApp ? splashLogoDev : splashLogo };
+    : {
+        background: nativeThemes.default.light.background,
+        logo: isDevApp ? splashLogoDev : splashLogo,
+      };
 
 let revealed = false;
 

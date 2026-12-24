@@ -189,7 +189,7 @@ Surface (`MENU_CONTENT_BASE_CLASS`):
 | Property | Floating menu | Phone sheet (under 768 px) |
 | --- | --- | --- |
 | Width | At least 112 px (`min-w-28`), or the `size` minimum; grows to the longest row | Full width |
-| Padding | 5 px (`p-[5px]`) | 8 px (`p-2`), 2 px between rows |
+| Padding | 5 px (`p-1.25`) | 8 px (`p-2`), 2 px between rows |
 | Radius | 12 px (`rounded-xl`) | 16 px top corners (`rounded-t-2xl`) |
 | Fill | [Floating glass](../foundations/elevation.md#floating-glass) (`omnyo-glass-popover`) | `bg-background`, 1 px `border` |
 | Edge and shadow | `--material-shadow-raised`: a 0.5 px inner `--material-line`, a 0.5 px top `--material-highlight` and a `0 10px 28px -8px` drop shadow | none; `bg-black/40` backdrop |
@@ -229,8 +229,8 @@ Rows (`MENU_ITEM_BASE_CLASS`, `MENU_COMPACT_ITEM_BASE_CLASS`):
 
 | State | How it looks | Driven by |
 | --- | --- | --- |
-| Opening | Fades in, scales from 0.97 and slides 4 px from the trigger side over `--motion-duration-fast` (150 ms), from the Radix transform origin (`FLOATING_MENU_MOTION`). Submenus only fade (`FLOATING_FADE_MOTION`). The phone sheet slides up over 240 ms | `data-state="open"`, `data-side` |
-| Closing | Fades out over `--motion-duration-fast` (150 ms); with reduced motion every entrance and exit is a fade only | `data-state="closed"` |
+| Opening | Clicks and keyboard commands open the menu immediately. It scales from 0.97 and slides 4 px from the trigger over `--motion-duration-floating` (110 ms) using `FLOATING_MENU_MOTION`. Submenus appear in place with `FLOATING_FADE_MOTION`. The phone sheet slides up over 240 ms. | `data-state="open"`, `data-side` |
+| Closing | Fades out over `--motion-duration-dismiss` (80 ms). Reduce Motion removes travel and scaling in both directions. | `data-state="closed"` |
 | Highlighted | Accent fill (table above) | Radix `data-highlighted`, `:focus`, or `data-last-hovered`: the last row under the pointer keeps the fill when the pointer leaves the menu; an arrow, Home, End or Page key clears it (`menu-item-hover`) |
 | Pressed | No scale while open (`LIST_HOVER_TRANSITION`) | |
 | Checked | `Check` (14 px) in the slot; `Minus` for indeterminate | `checked`, radio `value` |
@@ -285,7 +285,7 @@ On a phone the rows are plain buttons: Tab and Shift+Tab move between them insid
 
 ## Tokens it uses
 
-Colour: `--popover`, `popover-foreground`, `--system-accent`, `--system-accent-foreground`, `destructive`, `destructive-foreground`, `destructive-text`, `muted-foreground`, `subtle-foreground`, `border-hairline`, `state-hover`, `state-active`, `background`, `border`. Material: `omnyo-glass-popover`, `--material-shadow-raised`. Size: `--hairline`, `rounded-xl` (12 px), `rounded-lg` (8 px). Type: `text-sm`, `text-caption`. Motion: `FLOATING_MENU_MOTION`, `FLOATING_FADE_MOTION`, `LIST_HOVER_TRANSITION`, `DISCLOSURE_CHEVRON_TRANSITION`, `--motion-duration-fast`, `--motion-duration-sheet`. Focus on phone rows: `INSET_FOCUS_RING_CLASS`. See [Color](../foundations/color.md), [Elevation](../foundations/elevation.md), [Size and shape](../foundations/size-and-shape.md), [Type](../foundations/type.md), [States](../foundations/states.md), [Motion](../foundations/motion.md), [Layers](../foundations/layers.md), [Focus](../foundations/focus.md) and [Touch](../foundations/touch.md).
+Colour: `--popover`, `popover-foreground`, `--system-accent`, `--system-accent-foreground`, `destructive`, `destructive-foreground`, `destructive-text`, `muted-foreground`, `subtle-foreground`, `border-hairline`, `state-hover`, `state-active`, `background`, `border`. Material: `omnyo-glass-popover`, `--material-shadow-raised`. Size: `--hairline`, `rounded-xl` (12 px), `rounded-lg` (8 px). Type: `text-sm`, `text-caption`. Motion: `FLOATING_MENU_MOTION`, `FLOATING_FADE_MOTION`, `LIST_HOVER_TRANSITION`, `DISCLOSURE_CHEVRON_TRANSITION`, `--motion-duration-floating`, `--motion-duration-dismiss`, `--motion-duration-sheet`. Focus on phone rows: `INSET_FOCUS_RING_CLASS`. See [Color](../foundations/color.md), [Elevation](../foundations/elevation.md), [Size and shape](../foundations/size-and-shape.md), [Type](../foundations/type.md), [States](../foundations/states.md), [Motion](../foundations/motion.md), [Layers](../foundations/layers.md), [Focus](../foundations/focus.md) and [Touch](../foundations/touch.md).
 
 ## Hand-written versions to replace
 

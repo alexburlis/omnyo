@@ -1,3 +1,4 @@
+import { FLOATING_PLACEMENT } from "./surface-styles.js";
 import * as React from "react";
 import * as DropdownMenuPrimitive from "@radix-ui/react-dropdown-menu";
 
@@ -16,12 +17,12 @@ import {
 import {
   MENU_CHECKBOX_ITEM_BASE_CLASS,
   MENU_COMPACT_CHECKABLE_ITEM_BASE_CLASS,
+  MENU_COMPACT_CONTENT_CLASS,
   MENU_COMPACT_ITEM_BASE_CLASS,
   MENU_COMPACT_LABEL_BASE_CLASS,
   MENU_COMPACT_SEPARATOR_BASE_CLASS,
-  MENU_CONTENT_BASE_CLASS,
-  MENU_CONTENT_SCROLLABLE_CLASS,
-  MENU_CONTENT_SIZE_CLASSES,
+  MENU_INSET_CLASS,
+  menuContentClass,
   MENU_INDICATOR_SLOT_CLASS,
   MENU_ITEM_BASE_CLASS,
   MENU_ITEM_DESTRUCTIVE_STATE_CLASS,
@@ -35,11 +36,7 @@ import {
   type MenuContentSize,
 } from "./menu-styles.js";
 import { MenuHoverProvider, useMenuItemHover } from "./menu-item-hover.js";
-import {
-  DISCLOSURE_CHEVRON_TRANSITION,
-  FLOATING_FADE_MOTION,
-  FLOATING_MENU_MOTION,
-} from "./motion.js";
+import { DISCLOSURE_CHEVRON_TRANSITION } from "./motion.js";
 import { Icon } from "../../components/ui/icon.js";
 
 const ResponsiveMenuContext = createSimpleOverlayContext();
@@ -71,8 +68,8 @@ const DropdownMenuContent = React.forwardRef<
   (
     {
       className,
-      sideOffset = 4,
-      collisionPadding = 8,
+      sideOffset = FLOATING_PLACEMENT.sideOffset,
+      collisionPadding = FLOATING_PLACEMENT.collisionPadding,
       children,
       mobileTitle,
       size = "auto",
@@ -99,10 +96,7 @@ const DropdownMenuContent = React.forwardRef<
         >
           <div
             ref={ref}
-            className={cn(
-              "flex flex-col gap-0.5 overflow-y-auto p-2",
-              className,
-            )}
+            className={cn(MENU_COMPACT_CONTENT_CLASS, className)}
             {...domProps}
             style={{ ...style, ...COMPACT_SHEET_CONTENT_STYLE }}
           >
@@ -117,19 +111,19 @@ const DropdownMenuContent = React.forwardRef<
         <DropdownMenuPrimitive.Content
           ref={ref}
           {...scopeProps}
+          side={FLOATING_PLACEMENT.side}
+          align={FLOATING_PLACEMENT.align}
           sideOffset={sideOffset}
+          avoidCollisions={FLOATING_PLACEMENT.avoidCollisions}
           collisionPadding={collisionPadding}
           onCloseAutoFocus={(event) =>
             handleDesktopOverlayCloseAutoFocus(event, onCloseAutoFocus)
           }
-          className={cn(
-            "z-50 origin-(--radix-dropdown-menu-content-transform-origin)",
-            MENU_CONTENT_BASE_CLASS,
-            MENU_CONTENT_SIZE_CLASSES[size],
-            scrollable && MENU_CONTENT_SCROLLABLE_CLASS,
-            FLOATING_MENU_MOTION,
+          className={menuContentClass("dropdown", {
+            size,
+            scrollable,
             className,
-          )}
+          })}
           {...props}
         >
           <MenuHoverProvider>{children}</MenuHoverProvider>
@@ -201,12 +195,14 @@ const DropdownMenuItem = React.forwardRef<
           ref={ref as React.RefCallback<HTMLButtonElement> | null}
           type="button"
           role={role}
+          aria-label={domProps["aria-label"]}
+          aria-current={domProps["aria-current"]}
           disabled={disabled}
           aria-disabled={disabled || undefined}
           aria-checked={ariaChecked}
           className={cn(
             MENU_COMPACT_ITEM_BASE_CLASS,
-            inset && "pl-7",
+            inset && MENU_INSET_CLASS,
             variant === "destructive" && MENU_ITEM_DESTRUCTIVE_TOUCH_CLASS,
             className,
           )}
@@ -236,7 +232,7 @@ const DropdownMenuItem = React.forwardRef<
           variant === "destructive"
             ? MENU_ITEM_DESTRUCTIVE_STATE_CLASS
             : MENU_ITEM_NEUTRAL_STATE_CLASS,
-          inset && "pl-7",
+          inset && MENU_INSET_CLASS,
           className,
         )}
         disabled={disabled}
@@ -291,6 +287,8 @@ const DropdownMenuCheckboxItem = React.forwardRef<
           ref={ref as React.RefCallback<HTMLButtonElement> | null}
           type="button"
           role="menuitemcheckbox"
+          aria-label={domProps["aria-label"]}
+          aria-current={domProps["aria-current"]}
           aria-checked={
             checked === "indeterminate" ? "mixed" : checked === true
           }
@@ -428,6 +426,8 @@ const DropdownMenuRadioItem = React.forwardRef<
           ref={ref as React.RefCallback<HTMLButtonElement> | null}
           type="button"
           role="menuitemradio"
+          aria-label={props["aria-label"]}
+          aria-current={props["aria-current"]}
           aria-checked={checked}
           disabled={disabled}
           aria-disabled={disabled || undefined}
@@ -498,7 +498,7 @@ const DropdownMenuLabel = React.forwardRef<
         ref={ref}
         className={cn(
           MENU_COMPACT_LABEL_BASE_CLASS,
-          inset && "pl-7",
+          inset && MENU_INSET_CLASS,
           className,
         )}
       >
@@ -510,7 +510,11 @@ const DropdownMenuLabel = React.forwardRef<
   return (
     <DropdownMenuPrimitive.Label
       ref={ref}
-      className={cn(MENU_LABEL_BASE_CLASS, inset && "pl-7", className)}
+      className={cn(
+        MENU_LABEL_BASE_CLASS,
+        inset && MENU_INSET_CLASS,
+        className,
+      )}
       {...props}
     >
       {children}
@@ -667,13 +671,15 @@ const DropdownMenuSubTrigger = React.forwardRef<
           type="button"
           role="menuitem"
           aria-expanded={compactSub.open}
+          aria-label={props["aria-label"]}
+          aria-current={props["aria-current"]}
           aria-controls={compactSub.open ? compactSub.contentId : undefined}
           disabled={disabled}
           data-disabled={disabled ? "" : undefined}
           data-state={compactSub.open ? "open" : "closed"}
           className={cn(
             MENU_COMPACT_ITEM_BASE_CLASS,
-            inset && "pl-7",
+            inset && MENU_INSET_CLASS,
             className,
           )}
           onClick={() => compactSub.onOpenChange(!compactSub.open)}
@@ -695,7 +701,11 @@ const DropdownMenuSubTrigger = React.forwardRef<
     return (
       <DropdownMenuPrimitive.SubTrigger
         ref={ref}
-        className={cn(MENU_SUB_TRIGGER_BASE_CLASS, inset && "pl-7", className)}
+        className={cn(
+          MENU_SUB_TRIGGER_BASE_CLASS,
+          inset && MENU_INSET_CLASS,
+          className,
+        )}
         disabled={disabled}
         textValue={textValue}
         {...props}
@@ -722,7 +732,7 @@ const DropdownMenuSubContent = React.forwardRef<
     {
       className,
       children,
-      collisionPadding = 8,
+      collisionPadding = FLOATING_PLACEMENT.collisionPadding,
       size = "auto",
       scrollable = false,
       ...props
@@ -738,7 +748,9 @@ const DropdownMenuSubContent = React.forwardRef<
           ref={ref}
           role="group"
           id={compactSub.contentId}
-          className={cn("flex flex-col gap-0.5 pl-4", className)}
+          aria-label={props["aria-label"]}
+          aria-current={props["aria-current"]}
+          className={cn("flex min-w-0 flex-col gap-0.5 pl-4", className)}
         >
           {children}
         </div>
@@ -750,15 +762,14 @@ const DropdownMenuSubContent = React.forwardRef<
         <DropdownMenuPrimitive.SubContent
           ref={ref}
           {...scopeProps}
+          avoidCollisions={FLOATING_PLACEMENT.avoidCollisions}
           collisionPadding={collisionPadding}
-          className={cn(
-            "z-50 origin-(--radix-dropdown-menu-content-transform-origin)",
-            MENU_CONTENT_BASE_CLASS,
-            MENU_CONTENT_SIZE_CLASSES[size],
-            scrollable && MENU_CONTENT_SCROLLABLE_CLASS,
-            FLOATING_FADE_MOTION,
+          className={menuContentClass("dropdown", {
+            size,
+            scrollable,
             className,
-          )}
+            submenu: true,
+          })}
           {...props}
         >
           <MenuHoverProvider>{children}</MenuHoverProvider>

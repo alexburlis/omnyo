@@ -611,7 +611,7 @@ export function QuestionStepper({
           CONTROL_HOVER_TRANSITION,
           pills
             ? cn(
-                "h-[26px] gap-1.5 whitespace-nowrap rounded-full border pl-[9px] pr-[11px] text-xs",
+                "h-[26px] gap-1.5 whitespace-nowrap rounded-full border pl-2.25 pr-2.75 text-xs",
                 isActive
                   ? "border-transparent bg-muted text-foreground shadow-control"
                   : "border-(--material-line) text-muted-foreground enabled:hover:bg-state-hover",
@@ -866,7 +866,7 @@ function QuestionOptionCard({
       data-question-option=""
       onClick={onSelect}
       className={cn(
-        "@container grid w-full grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-x-2.5 gap-y-[2px] rounded-xl border py-2 pl-3 pr-2.5 text-left disabled:cursor-default",
+        "@container grid w-full grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-x-2.5 gap-y-0.5 rounded-xl border py-2 pl-3 pr-2.5 text-left disabled:cursor-default",
         CONTROL_HOVER_TRANSITION,
         FOCUS_RING_CLASS,
         checked
@@ -1057,7 +1057,7 @@ function QuestionNoteInput({
           "group/note relative",
           comfortable
             ? "[&_[data-voice-input-idle]>textarea]:pb-2"
-            : "[&_[data-voice-input-idle]>textarea]:pb-[7px]",
+            : "[&_[data-voice-input-idle]>textarea]:pb-1.75",
         )}
       >
         <VoiceInputTextarea
@@ -1098,11 +1098,11 @@ function QuestionNoteInput({
             CONTROL_HOVER_TRANSITION,
             comfortable
               ? hasImageAttach
-                ? "py-2 pl-3 pr-[88px] text-sm"
-                : "py-2 pl-3 pr-[64px] text-sm"
+                ? "py-2 pl-3 pr-22 text-sm"
+                : "py-2 pl-3 pr-16 text-sm"
               : hasImageAttach
-                ? "py-[7px] pl-3 pr-[84px] text-sm"
-                : "py-[7px] pl-3 pr-[60px] text-sm",
+                ? "py-1.75 pl-3 pr-21 text-sm"
+                : "py-1.75 pl-3 pr-15 text-sm",
             COARSE_POINTER_TEXT_BASE_CLASS,
           )}
           style={{
@@ -1151,9 +1151,9 @@ function QuestionNoteInput({
         {shortcut && !focused && value === "" ? (
           <Kbd
             className={cn(
-              "absolute top-[9px]",
+              "absolute top-2.25",
               hasImageAttach
-                ? "right-9 note-voice-idle:right-[68px]"
+                ? "right-9 note-voice-idle:right-17"
                 : "right-2.5 note-voice-idle:right-10",
             )}
           >

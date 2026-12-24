@@ -5,7 +5,7 @@ import { useChatWidthClassName } from "@/lib/chat-width-preference";
 export function ThreadRouteLoadingSkeleton(
   props: Omit<
     ComponentProps<typeof RouteLoadingSkeleton>,
-    "maxWidthClassName" | "className"
+    "maxWidthClassName" | "className" | "chat"
   >,
 ) {
   return (
@@ -13,6 +13,7 @@ export function ThreadRouteLoadingSkeleton(
       {...props}
       className="thread-route-loading"
       maxWidthClassName={useChatWidthClassName()}
+      chat
       showHeader
     />
   );

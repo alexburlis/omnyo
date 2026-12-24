@@ -3,7 +3,7 @@
 .stm-field {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: calc(var(--spacing) * 1.5);
   min-width: 0;
   border: 0;
   margin: 0;
@@ -19,7 +19,7 @@
 }
 
 legend.stm-field-label {
-  margin-bottom: 6px;
+  margin-bottom: calc(var(--spacing) * 1.5);
 }
 
 .stm-field-label--strong {
@@ -30,7 +30,7 @@ legend.stm-field-label {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: calc(var(--spacing) * 2);
   min-height: 24px;
 }
 
@@ -53,14 +53,14 @@ legend.stm-field-label {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   align-items: start;
-  gap: 12px;
+  gap: calc(var(--spacing) * 3);
 }
 
 .stm-input {
   box-sizing: border-box;
   width: 100%;
   min-height: 32px;
-  padding: 5px 10px;
+  padding: calc(var(--spacing) * 1.25) calc(var(--spacing) * 2.5);
   border-radius: 8px;
   border: 1px solid var(--input);
   background: var(--background);
@@ -93,7 +93,7 @@ legend.stm-field-label {
 }
 
 select.stm-input {
-  padding-right: 6px;
+  padding-right: calc(var(--spacing) * 1.5);
   cursor: pointer;
 }
 
@@ -113,7 +113,7 @@ select.stm-input {
 
 .stm-textarea {
   min-height: 72px;
-  padding: 8px 10px;
+  padding: calc(var(--spacing) * 2) calc(var(--spacing) * 2.5);
   line-height: 1.5;
   resize: vertical;
 }
@@ -121,7 +121,7 @@ select.stm-input {
 .stm-check {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: calc(var(--spacing) * 1.5);
   font-size: var(--text-sm);
   cursor: pointer;
 }
@@ -195,9 +195,9 @@ select.stm-input {
 .stm-option {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: calc(var(--spacing) * 2.5);
   min-height: 36px;
-  padding: 7px 12px;
+  padding: calc(var(--spacing) * 1.75) calc(var(--spacing) * 3);
   box-sizing: border-box;
   font-size: var(--text-sm);
   line-height: var(--text-sm--line-height);
@@ -232,7 +232,7 @@ select.stm-input {
 .stm-option-text {
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: calc(var(--spacing) * 0.25);
   min-width: 0;
 }
 
@@ -266,9 +266,9 @@ fieldset:disabled .stm-option:not(.stm-option--selected):hover {
 .stm-edit-item {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: calc(var(--spacing) * 2);
   min-height: 36px;
-  padding: 4px 4px 4px 12px;
+  padding: var(--spacing) var(--spacing) var(--spacing) calc(var(--spacing) * 3);
   box-sizing: border-box;
   font-size: var(--text-sm);
   line-height: var(--text-sm--line-height);
@@ -283,7 +283,7 @@ fieldset:disabled .stm-option:not(.stm-option--selected):hover {
   flex: 1;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: 2px 8px;
+  gap: calc(var(--spacing) * 0.5) calc(var(--spacing) * 2);
   min-width: 0;
   overflow-wrap: anywhere;
 }
@@ -297,7 +297,7 @@ fieldset:disabled .stm-option:not(.stm-option--selected):hover {
 .stm-add-row {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: calc(var(--spacing) * 2);
 }
 
 .stm-add-row > .stm-input {
@@ -308,8 +308,8 @@ fieldset:disabled .stm-option:not(.stm-option--selected):hover {
 .stm-add-form {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 12px;
+  gap: calc(var(--spacing) * 2);
+  padding: calc(var(--spacing) * 3);
   border-radius: 10px;
   border: 1px solid var(--stm-hairline);
   background: var(--surface-recessed);
@@ -318,7 +318,7 @@ fieldset:disabled .stm-option:not(.stm-option--selected):hover {
 .stm-add-form-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 104px;
-  gap: 8px;
+  gap: calc(var(--spacing) * 2);
 }
 
 .stm-add-form-row .stm-input--short {
@@ -329,7 +329,7 @@ fieldset:disabled .stm-option:not(.stm-option--selected):hover {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: calc(var(--spacing) * 2);
 }
 
 /* Command arguments: [value][source][↑ ↓ ×]. The value leads because it is
@@ -338,7 +338,7 @@ fieldset:disabled .stm-option:not(.stm-option--selected):hover {
 .stm-argv-list {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: calc(var(--spacing) * 1.5);
   margin: 0;
   padding: 0;
   list-style: none;
@@ -348,7 +348,7 @@ fieldset:disabled .stm-option:not(.stm-option--selected):hover {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 92px auto;
   align-items: center;
-  gap: 6px;
+  gap: calc(var(--spacing) * 1.5);
 }
 
 .stm-argv-row .stm-row-actions {
@@ -369,16 +369,16 @@ fieldset:disabled .stm-option:not(.stm-option--selected):hover {
 .stm-start-row .stm-insp-text {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: calc(var(--spacing) * 2);
 }
 
 .stm-disclosure summary {
   display: inline-flex;
   flex-direction: row-reverse;
   align-items: center;
-  gap: 4px;
-  margin-left: -6px;
-  padding: 2px 6px;
+  gap: var(--spacing);
+  margin-left: calc(var(--spacing) * -1.5);
+  padding: calc(var(--spacing) * 0.5) calc(var(--spacing) * 1.5);
   border-radius: 6px;
   list-style: none;
   color: var(--muted-foreground);
@@ -398,7 +398,7 @@ fieldset:disabled .stm-option:not(.stm-option--selected):hover {
 }
 
 .stm-disclosure[open] > summary {
-  margin-bottom: 8px;
+  margin-bottom: calc(var(--spacing) * 2);
 }
 
 /* Compact two-column label/value grid (KvGrid). */
@@ -406,7 +406,7 @@ fieldset:disabled .stm-option:not(.stm-option--selected):hover {
 .stm-kv-grid {
   display: grid;
   grid-template-columns: minmax(84px, 38%) minmax(0, 1fr);
-  gap: 6px 16px;
+  gap: calc(var(--spacing) * 1.5) calc(var(--spacing) * 4);
   margin: 0;
   font-size: var(--text-xs);
   line-height: var(--text-xs--line-height);
@@ -425,7 +425,7 @@ fieldset:disabled .stm-option:not(.stm-option--selected):hover {
 .stm-kv-grid dd {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--spacing);
   min-width: 0;
   margin: 0;
   color: var(--foreground);
@@ -447,7 +447,7 @@ fieldset:disabled .stm-option:not(.stm-option--selected):hover {
 .stm-choice-cards {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-  gap: 8px;
+  gap: calc(var(--spacing) * 2);
   border: 0;
   margin: 0;
   padding: 0;
@@ -456,8 +456,8 @@ fieldset:disabled .stm-option:not(.stm-option--selected):hover {
 .stm-choice-card {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding: 12px;
+  gap: var(--spacing);
+  padding: calc(var(--spacing) * 3);
   border-radius: 10px;
   border: 1px solid var(--border);
   cursor: pointer;

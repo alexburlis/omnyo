@@ -1202,4 +1202,94 @@ describe("cleanupInjectedSkillStagingDirs", () => {
     expect(await exists(keptPath)).toBe(true);
     expect(await exists(unkeptPath)).toBe(false);
   });
+
+  it("stages deferred skills on disk while exposing only eager skills in provider skillRoots", async () => {
+    const dataDir = await makeTempDir();
+
+    const eagerRoot = await writeSkill({
+      rootPath: path.join(dataDir, "source-skills"),
+      name: "project-skill",
+    });
+
+    const deferredRoot = await writeSkill({
+      rootPath: path.join(dataDir, "source-skills"),
+      name: "bundled-skill",
+    });
+
+    const staged = await stageInjectedSkillSources({
+      dataDir,
+      injectedSkillSources: [
+        {
+          ...createDataDirSource({
+            dataDir,
+            skillName: "project-skill",
+            skillRootPath: eagerRoot,
+          }),
+          visibility: "eager",
+        },
+        {
+          ...createDataDirSource({
+            dataDir,
+            skillName: "bundled-skill",
+            skillRootPath: deferredRoot,
+          }),
+          visibility: "deferred",
+        },
+      ],
+    });
+
+    const visibleRoot = requireSkillRoot(staged.skillRoots);
+    expect(visibleRoot.skills.map((skill) => skill.name)).toEqual([
+      "project-skill",
+    ]);
+    expect(visibleRoot.path).toBe(
+      path.join(
+        dataDir,
+        "runtime",
+        "global-skills",
+        staged.catalogHash,
+        "eager-skills",
+      ),
+    );
+    expect(staged.stagedSkillsPath).toBe(
+      path.join(
+        dataDir,
+        "runtime",
+        "global-skills",
+        staged.catalogHash,
+        "skills",
+      ),
+    );
+    await expect(
+      readFile(
+        path.join(
+          staged.stagedSkillsPath!,
+          "bundled-skill",
+          "references",
+          "notes.md",
+        ),
+        "utf8",
+      ),
+    ).resolves.toBe("supporting notes\n");
+    expect(await exists(path.join(visibleRoot.path, "bundled-skill"))).toBe(
+      false,
+    );
+
+    const deferredOnly = await stageInjectedSkillSources({
+      dataDir,
+      injectedSkillSources: [
+        {
+          ...createDataDirSource({
+            dataDir,
+            skillName: "bundled-skill",
+            skillRootPath: deferredRoot,
+          }),
+          visibility: "deferred",
+        },
+      ],
+    });
+
+    expect(deferredOnly.skillRoots).toEqual([]);
+    expect(deferredOnly.stagedSkillsPath).toContain(deferredOnly.catalogHash);
+  });
 });

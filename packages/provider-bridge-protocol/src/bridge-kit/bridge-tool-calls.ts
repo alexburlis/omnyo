@@ -10,6 +10,7 @@ export interface BridgeToolCallRequest {
     threadId?: string;
     turnId: string | null;
     callId: string;
+    catalogRevision?: string;
     tool: string;
     arguments: Record<string, unknown>;
   };

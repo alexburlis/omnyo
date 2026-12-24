@@ -1,3 +1,4 @@
+import { FLOATING_PLACEMENT } from "@omnyo/shared-ui/surface-styles";
 import { Fragment, type ReactElement, type ReactNode } from "react";
 import type { KeyboardCommandId } from "@omnyo/domain";
 import { cn } from "@omnyo/shared-ui/lib/utils";
@@ -144,7 +145,7 @@ function SplitButton({
         </OptionalTooltip>
         <DropdownMenuContent
           align="end"
-          sideOffset={2}
+          sideOffset={FLOATING_PLACEMENT.gap.joined}
           mobileTitle={mobileTitle}
         >
           {secondaryActions.map((action, index) => {

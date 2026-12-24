@@ -41,6 +41,7 @@ export interface DecodedToolCallRequest {
   turnId: string | null;
   callId: string;
   yieldOrigin?: YieldOrigin;
+  catalogRevision?: string;
   tool: string;
   arguments?: unknown;
   threadId?: string;

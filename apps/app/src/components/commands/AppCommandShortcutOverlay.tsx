@@ -1,3 +1,4 @@
+import { FLOATING_PLACEMENT } from "@omnyo/shared-ui/surface-styles";
 import {
   type CSSProperties,
   useCallback,
@@ -26,6 +27,7 @@ import {
 } from "@omnyo/shared-ui/focus-ring";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { cn } from "@omnyo/shared-ui/lib/utils";
+import { FLOATING_POPOVER_MOTION } from "@omnyo/shared-ui/motion";
 import { appToast } from "@/components/ui/app-toast";
 import {
   useAppShortcutEditor,
@@ -60,10 +62,6 @@ const OVERLAY_SELECTOR = `[${OVERLAY_ATTRIBUTE}]`;
 const SHEET_COLLAPSED_STORAGE_KEY = "omnyo.shortcutOverlay.sheetCollapsed";
 
 const TARGET_RESCAN_INTERVAL_MS = 250;
-
-const EDITOR_GAP_PX = 8;
-
-const VIEWPORT_MARGIN_PX = 8;
 
 const SWALLOWED_GESTURE_WINDOW_MS = 1000;
 
@@ -1040,13 +1038,16 @@ function ShortcutEditorPopover({
         aria-label={`Change the shortcut for ${label}`}
         aria-modal="true"
         data-omnyo-native-occlusion="window"
-        className="z-95 w-76 max-h-[max(0px,var(--radix-popover-content-available-height))] max-w-[max(0px,var(--radix-popover-content-available-width))] overflow-auto rounded-2xl omnyo-glass-popover p-3 text-popover-foreground outline-none animate-in fade-in-0 zoom-in-95 duration-(--motion-duration-base)"
+        className={cn(
+          "z-95 w-76 max-h-[max(0px,var(--radix-popover-content-available-height))] max-w-[max(0px,var(--radix-popover-content-available-width))] overflow-auto rounded-2xl omnyo-glass-popover p-3 text-popover-foreground outline-none origin-(--radix-popover-content-transform-origin)",
+          FLOATING_POPOVER_MOTION,
+        )}
         data-testid="app-shortcut-editor"
         ref={panelRef}
         role="dialog"
-        collisionPadding={VIEWPORT_MARGIN_PX}
+        collisionPadding={FLOATING_PLACEMENT.edge.standard}
         sticky="always"
-        sideOffset={EDITOR_GAP_PX}
+        sideOffset={FLOATING_PLACEMENT.gap.detached}
         updatePositionStrategy="always"
         onInteractOutside={(event) => event.preventDefault()}
         onOpenAutoFocus={(event) => event.preventDefault()}

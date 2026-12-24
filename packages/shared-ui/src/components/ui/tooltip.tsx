@@ -3,12 +3,13 @@ import * as TooltipPrimitive from "@radix-ui/react-tooltip";
 
 import { cn } from "../../lib/utils";
 import { usePortalScopeProps } from "../../lib/portal-scope";
-import { TOOLTIP_MOTION } from "./motion.js";
+import { HOVER_DELAY_MS, TOOLTIP_MOTION } from "./motion.js";
+import { FLOATING_PLACEMENT } from "./surface-styles.js";
 import { isLastInputKeyboard } from "./overlay-trigger.js";
 
-export const TOOLTIP_DELAY_MS = 700;
+export const TOOLTIP_DELAY_MS = HOVER_DELAY_MS.tooltip;
 
-export const TOOLTIP_SKIP_DELAY_MS = 500;
+export const TOOLTIP_SKIP_DELAY_MS = HOVER_DELAY_MS.tooltipSkip;
 
 function TooltipProvider({
   delayDuration = TOOLTIP_DELAY_MS,
@@ -54,11 +55,11 @@ const TooltipContent = React.forwardRef<
   React.ComponentPropsWithoutRef<typeof TooltipPrimitive.Content>
 >(function TooltipContentComponent(
   {
-    avoidCollisions = true,
+    avoidCollisions = FLOATING_PLACEMENT.avoidCollisions,
     className,
-    collisionPadding = 8,
+    collisionPadding = FLOATING_PLACEMENT.collisionPadding,
     hideWhenDetached = true,
-    sideOffset = 6,
+    sideOffset = FLOATING_PLACEMENT.tooltipOffset,
     ...props
   },
   ref,

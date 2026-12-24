@@ -69,10 +69,8 @@
   width: 15px;
   height: 15px;
   border-radius: 50%;
-  background: white;
-  box-shadow:
-    0 0 0 1px #0002,
-    0 1px 4px #0003;
+  background: var(--material-knob);
+  box-shadow: var(--material-knob-shadow);
 }
 .omnyo-rail-slider:focus-visible {
   outline: 2px solid var(--ring);

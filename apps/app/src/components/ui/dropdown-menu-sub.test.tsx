@@ -29,8 +29,14 @@ function Menu({
         <DropdownMenuContent mobileTitle="Actions">
           <DropdownMenuSub>
             <DropdownMenuSubTrigger>Move to project</DropdownMenuSubTrigger>
-            <DropdownMenuSubContent>
-              <DropdownMenuItem onSelect={onMove}>omnyo</DropdownMenuItem>
+            <DropdownMenuSubContent aria-label="Projects">
+              <DropdownMenuItem
+                aria-label="omnyo"
+                aria-current="true"
+                onSelect={onMove}
+              >
+                Project icon
+              </DropdownMenuItem>
             </DropdownMenuSubContent>
           </DropdownMenuSub>
         </DropdownMenuContent>
@@ -49,13 +55,16 @@ it("opens a submenu in place on a phone and closes the sheet on a choice", async
   });
 
   expect(trigger.getAttribute("aria-expanded")).toBe("false");
-  expect(screen.queryByText("omnyo")).toBeNull();
+  expect(screen.queryByText("Project icon")).toBeNull();
 
   fireEvent.click(trigger);
   expect(trigger.getAttribute("aria-expanded")).toBe("true");
   expect(onOpenChange).not.toHaveBeenCalled();
 
-  fireEvent.click(screen.getByRole("menuitem", { name: "omnyo" }));
+  expect(screen.getByRole("group", { name: "Projects" })).toBeTruthy();
+  const choice = screen.getByRole("menuitem", { name: "omnyo" });
+  expect(choice.getAttribute("aria-current")).toBe("true");
+  fireEvent.click(choice);
   expect(onMove).toHaveBeenCalledOnce();
   expect(onOpenChange).toHaveBeenCalledWith(false);
 });

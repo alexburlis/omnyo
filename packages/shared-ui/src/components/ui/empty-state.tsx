@@ -1,3 +1,4 @@
+import { Stack, Inline } from "./layout.js";
 import type { HTMLAttributes, ReactNode } from "react";
 import { cn } from "../../lib/utils";
 import { Icon, type IconName } from "./icon";
@@ -18,7 +19,7 @@ export function EmptyState({
   messageClassName,
 }: EmptyStateProps) {
   return (
-    <div className={cn("flex items-center gap-2", className)}>
+    <Inline className={className}>
       {icon ? (
         <Icon
           name={icon}
@@ -37,7 +38,7 @@ export function EmptyState({
       >
         {message}
       </p>
-    </div>
+    </Inline>
   );
 }
 
@@ -77,11 +78,9 @@ export function EmptyStateBlock({
   className?: string;
 }) {
   return (
-    <div
-      className={cn(
-        "flex flex-col items-center gap-3 px-6 py-10 text-center",
-        className,
-      )}
+    <Stack
+      gap="row"
+      className={cn("items-center px-6 py-10 text-center", className)}
     >
       {icon === undefined ? null : (
         <span
@@ -95,19 +94,19 @@ export function EmptyStateBlock({
           <Icon name={icon} aria-hidden="true" className="size-5" />
         </span>
       )}
-      <div className="flex max-w-sm flex-col gap-1">
+      <Stack gap="tight" className="max-w-sm">
         <p className="text-base font-semibold text-foreground">{title}</p>
         {description === undefined ? null : (
           <div className="text-sm leading-relaxed text-muted-foreground">
             {description}
           </div>
         )}
-      </div>
+      </Stack>
       {actions === undefined ? null : (
-        <div className="mt-1 flex flex-wrap items-center justify-center gap-2">
+        <Inline before="tight" className="flex-wrap justify-center">
           {actions}
-        </div>
+        </Inline>
       )}
-    </div>
+    </Stack>
   );
 }

@@ -25,8 +25,10 @@ function ChatSample({
       className="min-w-0 flex-1 p-3 text-sm [overflow-wrap:anywhere]"
       style={{
         backgroundColor:
-          "color-mix(in oklab, oklch(0.21 0.011 268), black " + shade + "%)",
-        color: "oklch(0.897 0.01 267)",
+          "color-mix(in oklab, var(--material-onyx-canvas), black " +
+          shade +
+          "%)",
+        color: "var(--material-onyx-ink)",
       }}
     >
       <div className="mb-3 text-xs opacity-80">
@@ -36,9 +38,9 @@ function ChatSample({
         className="ml-auto w-fit max-w-[90%] rounded-2xl px-3 py-2"
         style={{
           backgroundColor:
-            "color-mix(in oklch, oklch(0.897 0.01 267) " +
+            "color-mix(in oklch, var(--material-onyx-ink) " +
             ink +
-            "%, oklch(0.21 0.011 268))",
+            "%, var(--material-onyx-canvas))",
         }}
       >
         {view.message}

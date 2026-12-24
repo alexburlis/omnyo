@@ -139,7 +139,7 @@ describe("index.html pre-paint script", async () => {
     expect(
       document.querySelector<HTMLMetaElement>('meta[name="theme-color"]')
         ?.content,
-    ).toBe("#16181d");
+    ).toBe("#0e0e10");
   });
 
   it("follows the system scheme when no preference is stored", async () => {
@@ -176,6 +176,9 @@ describe("index.html pre-paint script", async () => {
         .querySelector('link[rel="stylesheet"]')
         ?.getAttribute("href"),
     ).toBe("/src/app-entry.css");
+    expect(document.documentElement.hasAttribute("data-app-palette")).toBe(
+      true,
+    );
     const style = document.getElementById("omnyo-app-theme");
     expect(style).toBeInstanceOf(HTMLStyleElement);
     expect(style?.textContent).toBe(css);

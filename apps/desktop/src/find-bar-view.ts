@@ -1,4 +1,8 @@
-import { OMNYO_DESKTOP_MAX_FIND_TEXT_LENGTH } from "@omnyo/desktop-contract";
+import { desktopDocumentCss } from "./desktop-document-theme.js";
+import {
+  OMNYO_DESKTOP_MAX_FIND_TEXT_LENGTH,
+  type OmnyoDesktopWindowPalette,
+} from "@omnyo/desktop-contract";
 
 export const FIND_BAR_VIEW_WIDTH = 344;
 
@@ -15,7 +19,7 @@ const CHEVRON_DOWN_ICON =
 const CLOSE_ICON =
   '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>';
 
-function renderFindBarView(): string {
+function renderFindBarView(palette?: OmnyoDesktopWindowPalette): string {
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -26,9 +30,7 @@ function renderFindBarView(): string {
   />
   <title>Find in window</title>
   <style>
-    :root {
-      color-scheme: light dark;
-    }
+    ${desktopDocumentCss({ palette })}
 
     * {
       box-sizing: border-box;
@@ -36,7 +38,7 @@ function renderFindBarView(): string {
 
     body {
       background: transparent;
-      color: CanvasText;
+      color: var(--foreground);
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Ubuntu,
         sans-serif;
       font-size: 13px;
@@ -47,15 +49,18 @@ function renderFindBarView(): string {
 
     .bar {
       align-items: center;
-      background: Canvas;
-      border: 1px solid color-mix(in srgb, CanvasText 16%, transparent);
+      background: var(--popover);
+      border: 1px solid var(--border);
       border-radius: 10px;
-      box-shadow: 0 8px 24px color-mix(in srgb, CanvasText 22%, transparent);
       display: flex;
       gap: 2px;
       height: ${FIND_BAR_VIEW_HEIGHT - FIND_BAR_VIEW_INSET * 2}px;
       margin: ${FIND_BAR_VIEW_INSET}px;
       padding: 0 4px 0 8px;
+    }
+
+    .bar:has(input:focus-visible) {
+      border-color: var(--ring);
     }
 
     .field {
@@ -69,7 +74,8 @@ function renderFindBarView(): string {
     input {
       background: transparent;
       border: 0;
-      color: inherit;
+      color: var(--foreground);
+      caret-color: var(--primary);
       flex: 1 1 auto;
       font: inherit;
       min-width: 0;
@@ -77,18 +83,23 @@ function renderFindBarView(): string {
       user-select: text;
     }
 
+    input::selection {
+      background: var(--primary);
+      color: var(--primary-foreground);
+    }
+
     input::placeholder {
-      color: color-mix(in srgb, CanvasText 45%, transparent);
+      color: var(--muted-foreground);
     }
 
     .count {
-      color: color-mix(in srgb, CanvasText 55%, transparent);
+      color: var(--muted-foreground);
       flex: 0 0 auto;
       font-variant-numeric: tabular-nums;
     }
 
     .count[data-empty="true"] {
-      color: color-mix(in srgb, #f04438 80%, CanvasText);
+      color: var(--destructive-text);
     }
 
     button {
@@ -96,7 +107,7 @@ function renderFindBarView(): string {
       background: transparent;
       border: 0;
       border-radius: 6px;
-      color: color-mix(in srgb, CanvasText 70%, transparent);
+      color: var(--muted-foreground);
       cursor: default;
       display: flex;
       flex: 0 0 auto;
@@ -107,12 +118,16 @@ function renderFindBarView(): string {
     }
 
     button:hover:not(:disabled) {
-      background: color-mix(in srgb, CanvasText 10%, transparent);
-      color: CanvasText;
+      background: var(--state-hover);
+      color: var(--foreground);
+    }
+
+    button:active:not(:disabled) {
+      background: var(--state-active);
     }
 
     button:disabled {
-      opacity: 0.35;
+      color: color-mix(in srgb, var(--muted-foreground) 45%, transparent);
     }
 
     svg {
@@ -154,8 +169,10 @@ function renderFindBarView(): string {
 </html>`;
 }
 
-export function createFindBarViewUrl(): string {
+export function createFindBarViewUrl(
+  palette?: OmnyoDesktopWindowPalette,
+): string {
   return `data:text/html;charset=utf-8,${encodeURIComponent(
-    renderFindBarView(),
+    renderFindBarView(palette),
   )}`;
 }

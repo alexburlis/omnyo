@@ -173,11 +173,79 @@ function buildParameters(inputSchema) {
 export default function omnyoExtension(pi) {
   const toolsFile = process.env.PI_OMNYO_TOOLS_FILE;
   const tools = toolsFile ? JSON.parse(readFileSync(toolsFile, "utf8")) : [];
+  const omnyoToolNames = new Set(tools.map((tool) => tool.name));
+  const toolsByName = new Map(tools.map((tool) => [tool.name, tool]));
+  const hasDeferredLookup = tools.some((tool) => tool.exposure === "deferred-lookup");
+  const eagerOmnyoNames = tools
+    .filter((tool) => tool.exposure !== "deferred-lookup")
+    .map((tool) => tool.name);
+  const canManageActiveTools =
+    typeof pi.setActiveTools === "function" && typeof pi.getActiveTools === "function";
+  const transientActivated = new Set();
   const pendingToolCalls = new Map();
   let nextId = 0;
   let sessionContext = null;
   let runId = 0;
   let lastSettlement = null;
+
+  function syncBaseActiveTools() {
+    if (!canManageActiveTools || tools.length === 0) return;
+    const current = Array.isArray(pi.getActiveTools()) ? pi.getActiveTools() : [];
+    if (!hasDeferredLookup) {
+      const next = [...current];
+      const active = new Set(next);
+      let missing = false;
+      for (const tool of tools) {
+        if (!active.has(tool.name)) {
+          active.add(tool.name);
+          next.push(tool.name);
+          missing = true;
+        }
+      }
+      if (missing) pi.setActiveTools(next);
+      transientActivated.clear();
+      return;
+    }
+    const base = current.filter((name) => !omnyoToolNames.has(name));
+    const next = [...base, ...eagerOmnyoNames];
+    const changed =
+      next.length !== current.length || next.some((name, index) => name !== current[index]);
+    if (changed) pi.setActiveTools(next);
+    transientActivated.clear();
+  }
+
+  function maybeActivateFromLookupResult(message) {
+    if (
+      !hasDeferredLookup ||
+      !canManageActiveTools ||
+      message.toolName !== "omnyo_lookup" ||
+      message.isError
+    ) {
+      return;
+    }
+    const text = toolErrorText(message.content);
+    if (!text) return;
+    let parsed;
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      return;
+    }
+    if (
+      !parsed ||
+      parsed.status !== "matched" ||
+      parsed.kind !== "tool" ||
+      typeof parsed.toolName !== "string" ||
+      !toolsByName.has(parsed.toolName)
+    ) {
+      return;
+    }
+    const current = Array.isArray(pi.getActiveTools()) ? pi.getActiveTools() : [];
+    if (!current.includes(parsed.toolName)) {
+      pi.setActiveTools([...current, parsed.toolName]);
+      transientActivated.add(parsed.toolName);
+    }
+  }
 
   const onBridgeLine = (line) => {
     const trimmed = line.trim();
@@ -195,6 +263,7 @@ export default function omnyoExtension(pi) {
       if (message.isError) {
         pending.reject(new Error(toolErrorText(message.content) || "Tool call failed"));
       } else {
+        maybeActivateFromLookupResult(message);
         pending.resolve({ content: message.content, details: {} });
       }
       return;
@@ -356,22 +425,15 @@ export default function omnyoExtension(pi) {
       kind: "model-scope",
       ...currentModelScope(),
     });
-    if (tools.length > 0 && typeof pi.setActiveTools === "function") {
-      const active = new Set(pi.getActiveTools?.() ?? []);
-      let missing = false;
-      for (const tool of tools) {
-        if (!active.has(tool.name)) {
-          active.add(tool.name);
-          missing = true;
-        }
-      }
-      if (missing) pi.setActiveTools([...active]);
-    }
+    syncBaseActiveTools();
     writeLine(CHILD_TO_BRIDGE_FD, { kind: "ready", agentSettled: supportsAgentSettlement(PiRuntime.VERSION) });
   });
 
   pi.on("agent_start", (_event, ctx) => {
     sessionContext = ctx ?? sessionContext;
+    if (transientActivated.size > 0) {
+      syncBaseActiveTools();
+    }
     runId += 1;
     writeLine(CHILD_TO_BRIDGE_FD, { kind: "agent-start", runId, previousSettlement: lastSettlement });
   });

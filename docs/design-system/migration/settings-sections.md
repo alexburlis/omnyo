@@ -298,9 +298,9 @@ The settings description line, copied. Its header or row becomes SettingsSection
 | --- | --- |
 | [apps/app/src/components/settings/KeyboardSettingsSection.tsx](../../../apps/app/src/components/settings/KeyboardSettingsSection.tsx) | 374 |
 | [plugins/account-pool/app.tsx](../../../plugins/account-pool/app.tsx) | 513 |
-| [plugins/storage-retention/app.tsx](../../../plugins/storage-retention/app.tsx) | 1021, 1931, 1980, 2198 |
+| [plugins/storage-retention/app.tsx](../../../plugins/storage-retention/app.tsx) | 1022, 1932, 1981, 2199 |
 | [plugins/storage-retention/housekeeping-panel.tsx](../../../plugins/storage-retention/housekeeping-panel.tsx) | 169 |
-| [plugins/storage-retention/managed-panel.tsx](../../../plugins/storage-retention/managed-panel.tsx) | 310 |
+| [plugins/storage-retention/managed-panel.tsx](../../../plugins/storage-retention/managed-panel.tsx) | 314 |
 
 ### `plugin-settings-slot-rows` — 10 lines in 5 files
 

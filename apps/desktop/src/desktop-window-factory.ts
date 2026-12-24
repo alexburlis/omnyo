@@ -1,3 +1,7 @@
+import {
+  DESKTOP_STARTUP_BACKGROUND,
+  TRANSPARENT_WINDOW_BACKGROUND,
+} from "./desktop-document-theme.js";
 import type { BrowserWindowConstructorOptions, Event } from "electron";
 import {
   MIN_WINDOW_HEIGHT,
@@ -220,7 +224,7 @@ function createWindowOptions(
       : { backgroundColor: args.backgroundColor }),
     ...(args.isLinuxFrameless ? { frame: false } : {}),
     ...(args.isLinuxTransparent
-      ? { backgroundColor: "#00000000", transparent: true }
+      ? { backgroundColor: TRANSPARENT_WINDOW_BACKGROUND, transparent: true }
       : {}),
     ...(args.isMac
       ? {
@@ -315,8 +319,8 @@ export function createDesktopWindowFactory(
         backgroundColor: args.isMac
           ? null
           : args.shouldUseDarkColors()
-            ? "#0f1116"
-            : "#ffffff",
+            ? DESKTOP_STARTUP_BACKGROUND.dark
+            : DESKTOP_STARTUP_BACKGROUND.light,
         bounds: restoredState.bounds,
         icon: args.icon,
         isLinuxTransparent: args.isLinuxTransparent,

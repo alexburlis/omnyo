@@ -23,6 +23,23 @@ afterEach(() => {
 });
 
 describe("app theme preview", () => {
+  it("uses the default palette only while there is no committed or preview CSS", () => {
+    const hasPalette = () =>
+      document.documentElement.hasAttribute("data-app-palette");
+
+    applyAppThemeCss("");
+    expect(hasPalette()).toBe(false);
+    previewAppThemeCss(PREVIEW);
+    expect(hasPalette()).toBe(true);
+    clearAppThemePreview();
+    expect(hasPalette()).toBe(false);
+    applyAppThemeCss(COMMITTED);
+    previewAppThemeCss("");
+    expect(hasPalette()).toBe(false);
+    clearAppThemePreview();
+    expect(hasPalette()).toBe(true);
+  });
+
   it("applies preview CSS to the document without persisting it", () => {
     applyAppThemeCss(COMMITTED);
     const epochBefore = getAppThemeEpoch();

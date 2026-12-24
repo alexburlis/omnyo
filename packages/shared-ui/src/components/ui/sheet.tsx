@@ -1,3 +1,10 @@
+import {
+  MODAL_OVERLAY_CLASS,
+  PANEL_FOOTER_CLASS,
+  PANEL_HEADER_CLASS,
+  PANEL_CLOSE_CLASS,
+  PANEL_CLASS,
+} from "./surface-styles.js";
 import * as React from "react";
 import * as SheetPrimitive from "@radix-ui/react-dialog";
 import { cva, type VariantProps } from "class-variance-authority";
@@ -21,7 +28,8 @@ const SheetOverlay = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <SheetPrimitive.Overlay
     className={cn(
-      "fixed inset-0 z-50 bg-black/25 dark:bg-black/45 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 duration-(--motion-duration-sheet) ease-sheet motion-reduce:duration-(--motion-duration-fast) motion-reduce:ease-standard",
+      MODAL_OVERLAY_CLASS,
+      "data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 duration-(--motion-duration-sheet) ease-sheet motion-reduce:duration-(--motion-duration-fast) motion-reduce:ease-standard",
       className,
     )}
     {...props}
@@ -33,7 +41,10 @@ const SheetOverlay = React.forwardRef<
 SheetOverlay.displayName = SheetPrimitive.Overlay.displayName;
 
 const sheetVariants = cva(
-  "fixed z-50 gap-4 bg-surface-elevated p-6 shadow-(--material-shadow-float) ease-sheet duration-(--motion-duration-sheet) data-[state=open]:animate-in data-[state=closed]:animate-out motion-reduce:fade-in-0 motion-reduce:fade-out-0 motion-reduce:duration-(--motion-duration-fast) motion-reduce:ease-standard",
+  [
+    PANEL_CLASS,
+    "ease-sheet duration-(--motion-duration-sheet) data-[state=open]:animate-in data-[state=closed]:animate-out motion-reduce:fade-in-0 motion-reduce:fade-out-0 motion-reduce:duration-(--motion-duration-fast) motion-reduce:ease-standard",
+  ].join(" "),
   {
     variants: {
       side: {
@@ -70,7 +81,8 @@ const SheetContent = React.forwardRef<
     >
       <SheetPrimitive.Close
         className={cn(
-          "absolute right-3 top-3 inline-flex size-7 pointer-coarse:size-11 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-state-hover hover:text-foreground disabled:pointer-events-none data-[state=open]:bg-secondary",
+          PANEL_CLOSE_CLASS,
+          "data-[state=open]:bg-secondary",
           FOCUS_RING_CLASS,
         )}
       >
@@ -88,13 +100,7 @@ const SheetHeader = ({
   className,
   ...props
 }: React.HTMLAttributes<HTMLDivElement>) => (
-  <div
-    className={cn(
-      "flex flex-col space-y-2 text-center sm:text-left",
-      className,
-    )}
-    {...props}
-  />
+  <div className={cn(PANEL_HEADER_CLASS, className)} {...props} />
 );
 
 SheetHeader.displayName = "SheetHeader";
@@ -104,10 +110,7 @@ const SheetFooter = ({
   ...props
 }: React.HTMLAttributes<HTMLDivElement>) => (
   <div
-    className={cn(
-      "flex flex-col-reverse sm:flex-row sm:justify-end sm:space-x-2",
-      className,
-    )}
+    className={cn(PANEL_FOOTER_CLASS, "sm:space-x-2", className)}
     {...props}
   />
 );

@@ -1,6 +1,12 @@
 // @vitest-environment jsdom
 
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render as renderComponent,
+  screen,
+} from "@testing-library/react";
+import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
 import type { ReactElement } from "react";
 import { MemoryRouter } from "react-router-dom";
 import type { Host, ProjectSource } from "@omnyo/domain";
@@ -122,6 +128,10 @@ afterEach(() => {
   cleanup();
   vi.clearAllMocks();
 });
+
+function render(ui: ReactElement) {
+  return renderComponent(ui, { wrapper: TooltipProvider });
+}
 
 function renderPicker(ui: ReactElement) {
   return render(<MemoryRouter>{ui}</MemoryRouter>);

@@ -26,6 +26,12 @@ import type { HostStorageListResponse } from "./src/storage-types.js";
 
 const app = await loadPluginApp(() => import("./app"));
 
+it("registers storage with the hard drive icon", () => {
+  expect(app.navPanels.find((panel) => panel.id === "storage")?.icon).toBe(
+    "HardDrive",
+  );
+});
+
 afterEach(() => {
   cleanup();
   toast.dismiss();

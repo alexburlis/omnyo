@@ -158,6 +158,7 @@ export interface StartThreadArgs extends TurnBridgeTiming {
   instructions?: string;
   dynamicTools?: DynamicTool[];
   instructionMode?: InstructionMode;
+  catalogRevision?: string;
   fork?: {
     sourceProviderThreadId: string;
     sourceProviderCheckpointId?: string;
@@ -213,6 +214,7 @@ export interface ResumeThreadArgs {
   instructions?: string;
   dynamicTools?: DynamicTool[];
   instructionMode?: InstructionMode;
+  catalogRevision?: string;
 }
 
 export interface ResumeThreadResult {
@@ -226,6 +228,7 @@ export interface RunTurnArgs extends TurnBridgeTiming {
   options: AgentRuntimeExecutionOptions;
   contributedEnv?: readonly AgentRuntimeContributedEnvEntry[];
   instructions?: string;
+  catalogRevision?: string;
 }
 
 export type RunTurnResult = { status: "started" } | { status: "unconfirmed" };
@@ -239,6 +242,7 @@ export interface SteerTurnArgs extends TurnBridgeTiming {
   options: AgentRuntimeExecutionOptions;
   contributedEnv?: readonly AgentRuntimeContributedEnvEntry[];
   instructions?: string;
+  catalogRevision?: string;
 }
 
 interface SteerTurnAppliedResult {

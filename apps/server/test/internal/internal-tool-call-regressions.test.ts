@@ -1,4 +1,11 @@
 import { setPluginAgentContributions } from "../../src/services/plugins/plugin-agent-contributions.js";
+import {
+  clearThreadContextCatalogs,
+  deriveThreadContextCatalog,
+  OMNYO_LOOKUP_TOOL_NAME,
+  setThreadContextCatalog,
+} from "../../src/services/threads/context-catalog.js";
+import { SkillTreeRegistry } from "../../src/services/skills/injected-skills.js";
 import type { PluginAgentToolRecord } from "../../src/services/plugins/plugin-api.js";
 import { eq } from "drizzle-orm";
 import { events, appendStoredThreadEvent, noopNotifier } from "@omnyo/db";
@@ -508,6 +515,168 @@ it("does not grant dispatch authority to a legacy tool name or a pending histori
       await expect(readJson(current)).resolves.toMatchObject({ success: true });
       expect(executions).toBe(1);
     } finally {
+      setPluginAgentContributions(undefined);
+    }
+  });
+});
+
+it("handles omnyo_lookup and rejects stale catalog revisions or schema drift with zero side effects", async () => {
+  await withTestHarness(async (harness) => {
+    const { session, thread } = seedIdleProviderThread(harness, 72);
+
+    const schema = {
+      type: "object",
+      required: ["target"],
+      properties: { target: { type: "string" } },
+      additionalProperties: false,
+    };
+
+    const record: PluginAgentToolRecord = {
+      name: "scoped_tool",
+      description: "Scoped lookup test tool.",
+      presentation: null,
+      instructions: "Pass target string.",
+      inputSchema: schema,
+      parse: (input) => ({ ok: true, value: input }),
+      execute: () => "unused",
+    };
+
+    let executions = 0;
+    let currentSchema: Record<string, unknown> = schema;
+    setPluginAgentContributions({
+      listSkillRootContributions: () => [],
+      listAgentTools: () => [],
+      listInstructionContributions: () => [],
+      findAgentTool: (name) =>
+        name === record.name
+          ? {
+              pluginId: "fixture",
+              record: { ...record, inputSchema: currentSchema },
+            }
+          : undefined,
+      resolveMention: async () => ({ ok: false, error: "unused" }),
+      invokeAgentTool: async () => {
+        executions += 1;
+
+        return {
+          success: true,
+          contentItems: [{ type: "inputText", text: "executed" }],
+        };
+      },
+    });
+
+    const catalog = deriveThreadContextCatalog({
+      sessionId: session.id,
+      threadId: thread.id,
+      environmentId: "env-lookup",
+      workspacePath: "/tmp/lookup",
+      providerId: "pi",
+      model: "pi-test",
+      actorUserId: "local-owner",
+      discoveryStrategy: "lookup-activation",
+      supportsNativeUserQuestion: false,
+      questionOwnerThreadId: null,
+      interactiveOnly: false,
+      explicitWaits: false,
+      coreWaitInstructions: "",
+      selectedTools: [
+        {
+          tool: {
+            name: record.name,
+            description: record.description,
+            inputSchema: schema,
+          },
+          instructions: record.instructions,
+          pluginId: "fixture",
+          registeredInputSchema: schema,
+        },
+      ],
+      staticInstructions: [],
+      dynamicInstructions: [],
+      skillCatalogEntries: [],
+      skillTreeRegistry: new SkillTreeRegistry(),
+      dataDirAgentInstructions: null,
+      workspaceAgentInstructions: null,
+    });
+
+    setThreadContextCatalog(catalog);
+
+    try {
+      const callInternal = (body: Record<string, unknown>) =>
+        harness.app.request("/internal/session/tool-call", {
+          method: "POST",
+          headers: internalAuthHeaders(harness),
+          body: JSON.stringify({
+            sessionId: session.id,
+            threadId: thread.id,
+            providerThreadId: "provider-lookup",
+            turnId: "turn-lookup",
+            callId: "call-lookup",
+            ...body,
+          }),
+        });
+
+      const lookupRes = await callInternal({
+        tool: OMNYO_LOOKUP_TOOL_NAME,
+        catalogRevision: catalog.revision,
+        arguments: { query: "scoped_tool" },
+      });
+
+      await expect(readJson(lookupRes)).resolves.toMatchObject({
+        success: true,
+      });
+      expect(executions).toBe(0);
+
+      const staleRes = await callInternal({
+        tool: "scoped_tool",
+        catalogRevision: "cat_wrong",
+        arguments: { target: "a" },
+      });
+
+      await expect(readJson(staleRes)).resolves.toMatchObject({
+        success: false,
+        contentItems: [
+          {
+            type: "inputText",
+            text: expect.stringContaining("refresh-required"),
+          },
+        ],
+      });
+      expect(executions).toBe(0);
+
+      currentSchema = { ...schema, description: "changed" };
+
+      const driftRes = await callInternal({
+        tool: "scoped_tool",
+        catalogRevision: catalog.revision,
+        arguments: { target: "a" },
+      });
+
+      await expect(readJson(driftRes)).resolves.toMatchObject({
+        success: false,
+        contentItems: [
+          {
+            type: "inputText",
+            text: expect.stringContaining("refresh-required"),
+          },
+        ],
+      });
+      expect(executions).toBe(0);
+
+      currentSchema = schema;
+
+      const validRes = await callInternal({
+        tool: "scoped_tool",
+        catalogRevision: catalog.revision,
+        arguments: { target: "a" },
+      });
+
+      await expect(readJson(validRes)).resolves.toMatchObject({
+        success: true,
+      });
+      expect(executions).toBe(1);
+    } finally {
+      clearThreadContextCatalogs();
       setPluginAgentContributions(undefined);
     }
   });

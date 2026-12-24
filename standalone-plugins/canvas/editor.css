@@ -31,8 +31,8 @@
   display: flex;
   align-items: start;
   justify-content: space-between;
-  gap: 12px;
-  padding: 16px;
+  gap: calc(var(--spacing) * 3);
+  padding: calc(var(--spacing) * 4);
   border-block-end: 1px solid var(--border);
 }
 
@@ -48,7 +48,7 @@
 }
 
 .cnv-workbench-head p {
-  margin-block-start: 4px;
+  margin-block-start: var(--spacing);
   color: var(--muted-foreground);
   font-size: var(--text-xs, 12px);
 }
@@ -56,13 +56,13 @@
 .cnv-workbench-tabs {
   display: flex;
   flex: none;
-  gap: 16px;
-  padding-inline: 16px;
+  gap: calc(var(--spacing) * 4);
+  padding-inline: calc(var(--spacing) * 4);
   border-block-end: 1px solid var(--border);
 }
 
 .cnv-workbench-tabs :where(button) {
-  padding: 10px 0 9px;
+  padding: calc(var(--spacing) * 2.5) 0 calc(var(--spacing) * 2.25);
   border: 0;
   border-block-end: 2px solid transparent;
   border-radius: 0;
@@ -83,15 +83,15 @@
   display: flex;
   flex-direction: column;
   min-width: 0;
-  gap: 16px;
-  padding: 16px;
+  gap: calc(var(--spacing) * 4);
+  padding: calc(var(--spacing) * 4);
 }
 
 .cnv-field {
   display: flex;
   flex-direction: column;
   min-width: 0;
-  gap: 6px;
+  gap: calc(var(--spacing) * 1.5);
   font-size: var(--text-xs, 12px);
   font-weight: 500;
 }
@@ -120,8 +120,8 @@
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 8px;
-  padding-block-start: 4px;
+  gap: calc(var(--spacing) * 2);
+  padding-block-start: var(--spacing);
 }
 
 .cnv-workbench :where(button, a, input, select, textarea):focus-visible {
@@ -136,8 +136,8 @@
 
 .cnv-verification {
   display: grid;
-  gap: 6px;
-  padding: 12px 0;
+  gap: calc(var(--spacing) * 1.5);
+  padding: calc(var(--spacing) * 3) 0;
   border-block: 1px solid var(--border);
   color: var(--muted-foreground);
   font-size: var(--text-xs, 12px);
@@ -163,14 +163,14 @@
   align-content: start;
   min-width: 0;
   margin: 0;
-  padding: 0 16px 16px;
+  padding: 0 calc(var(--spacing) * 4) calc(var(--spacing) * 4);
   list-style: none;
 }
 
 .cnv-history-item,
 .cnv-source-item {
   min-width: 0;
-  padding-block: 14px;
+  padding-block: calc(var(--spacing) * 3.5);
   border-block-end: 1px solid var(--border);
   overflow-wrap: anywhere;
 }
@@ -201,7 +201,7 @@
 .cnv-before,
 .cnv-after {
   min-width: 0;
-  padding-inline-start: 10px;
+  padding-inline-start: calc(var(--spacing) * 2.5);
   border-inline-start: 2px solid var(--border);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -217,14 +217,14 @@
 
 .cnv-before :where(pre),
 .cnv-after :where(pre) {
-  margin: 4px 0 0;
+  margin: var(--spacing) 0 0;
   white-space: pre-wrap;
   font: inherit;
 }
 
 .cnv-source-item {
   display: grid;
-  gap: 8px;
+  gap: calc(var(--spacing) * 2);
 }
 
 .cnv-source-item :where(h3, h4) {
@@ -239,7 +239,7 @@
 .cnv-module {
   display: grid;
   min-width: 0;
-  gap: 12px;
+  gap: calc(var(--spacing) * 3);
   color: var(--foreground);
   font-size: 13px;
   line-height: 1.5;
@@ -276,7 +276,7 @@
 }
 
 .cnv-module-table :where(th, td) {
-  padding: 8px 6px;
+  padding: calc(var(--spacing) * 2) calc(var(--spacing) * 1.5);
   border-block-end: 1px solid var(--border);
   text-align: end;
   vertical-align: top;
@@ -338,7 +338,7 @@
 }
 
 .cnv-semantic-sources {
-  padding-block-start: 16px;
+  padding-block-start: calc(var(--spacing) * 4);
 }
 
 @container canvas-panel (max-width: 1050px) {
@@ -371,16 +371,16 @@
 
   .cnv-workbench-head,
   .cnv-editor-form {
-    padding: 14px;
+    padding: calc(var(--spacing) * 3.5);
   }
 
   .cnv-workbench-tabs {
-    padding-inline: 14px;
+    padding-inline: calc(var(--spacing) * 3.5);
   }
 
   .cnv-history-list,
   .cnv-source-list {
-    padding-inline: 14px;
+    padding-inline: calc(var(--spacing) * 3.5);
   }
 }
 
@@ -388,8 +388,8 @@
   display: grid;
   min-width: 0;
   align-content: start;
-  gap: 16px;
-  padding: 16px;
+  gap: calc(var(--spacing) * 4);
+  padding: calc(var(--spacing) * 4);
 }
 
 .cnv-sources :where(h3, h4, p) {
@@ -414,8 +414,8 @@
   align-items: center;
   justify-content: center;
   width: fit-content;
-  gap: 4px;
-  padding: 6px 9px;
+  gap: var(--spacing);
+  padding: calc(var(--spacing) * 1.5) calc(var(--spacing) * 2.25);
   border: 1px solid var(--border);
   border-radius: calc(var(--radius, 8px) - 2px);
   background: var(--card);
@@ -437,8 +437,8 @@
 
 button.cnv-source-item {
   width: 100%;
-  gap: 4px;
-  padding: 12px 0;
+  gap: var(--spacing);
+  padding: calc(var(--spacing) * 3) 0;
   border: 0;
   border-block-end: 1px solid var(--border);
   border-radius: 0;
@@ -465,7 +465,7 @@ button.cnv-source-item[aria-pressed="true"] strong {
 }
 
 .cnv-sources legend {
-  margin-block-end: 8px;
+  margin-block-end: calc(var(--spacing) * 2);
   padding: 0;
 }
 
@@ -513,12 +513,12 @@ button.cnv-source-item[aria-pressed="true"] strong {
 }
 
 .cnv-module-note[open] summary {
-  margin-block-end: 8px;
+  margin-block-end: calc(var(--spacing) * 2);
 }
 
 @container canvas-panel (max-width: 480px) {
   .cnv-sources {
-    padding: 14px;
+    padding: calc(var(--spacing) * 3.5);
   }
 }
 
@@ -530,8 +530,8 @@ button.cnv-source-item[aria-pressed="true"] strong {
   display: grid;
   min-width: 0;
   margin: 0;
-  padding: 14px 0 0;
-  gap: 12px;
+  padding: calc(var(--spacing) * 3.5) 0 0;
+  gap: calc(var(--spacing) * 3);
   border: 0;
   border-block-start: 1px solid var(--border);
 }
@@ -549,17 +549,17 @@ button.cnv-source-item[aria-pressed="true"] strong {
 }
 
 .cnv-editor-section[open] > summary {
-  margin-block-end: 12px;
+  margin-block-end: calc(var(--spacing) * 3);
 }
 
 .cnv-editor-section .cnv-field + .cnv-field {
-  margin-block-start: 12px;
+  margin-block-start: calc(var(--spacing) * 3);
 }
 
 .cnv-evidence-choice {
   display: flex;
   align-items: start;
-  gap: 8px;
+  gap: calc(var(--spacing) * 2);
   min-width: 0;
   font-size: 12px;
   overflow-wrap: anywhere;
@@ -567,13 +567,13 @@ button.cnv-source-item[aria-pressed="true"] strong {
 
 .cnv-evidence-choice input {
   flex: none;
-  margin: 3px 0 0;
+  margin: calc(var(--spacing) * 0.75) 0 0;
   accent-color: var(--primary);
 }
 
 .cnv-connections {
-  margin: 0 16px 16px;
-  padding-block-start: 14px;
+  margin: 0 calc(var(--spacing) * 4) calc(var(--spacing) * 4);
+  padding-block-start: calc(var(--spacing) * 3.5);
   border-block-start: 1px solid var(--border);
   font-size: 12px;
 }
@@ -586,14 +586,14 @@ button.cnv-source-item[aria-pressed="true"] strong {
 }
 
 .cnv-connections[open] > * + * {
-  margin-block-start: 12px;
+  margin-block-start: calc(var(--spacing) * 3);
 }
 
 .cnv-connection {
   display: grid;
   min-width: 0;
-  gap: 8px;
-  padding-block-end: 12px;
+  gap: calc(var(--spacing) * 2);
+  padding-block-end: calc(var(--spacing) * 3);
   border-block-end: 1px solid var(--border);
 }
 
@@ -612,7 +612,7 @@ button.cnv-source-item[aria-pressed="true"] strong {
   width: 24px;
   height: 24px;
   margin: 0;
-  padding: 6px;
+  padding: calc(var(--spacing) * 1.5);
   border: 0;
   border-radius: 4px;
   background: transparent;
@@ -661,14 +661,14 @@ button.cnv-source-item[aria-pressed="true"] strong {
 .cnv-segmented {
   display: inline-flex;
   width: fit-content;
-  padding: 2px;
+  padding: calc(var(--spacing) * 0.5);
   border: 1px solid var(--border);
   border-radius: calc(var(--radius, 8px) - 1px);
   background: var(--surface-recessed);
 }
 
 .cnv-segmented :where(button) {
-  padding: 5px 10px;
+  padding: calc(var(--spacing) * 1.25) calc(var(--spacing) * 2.5);
   border: 0;
   border-radius: calc(var(--radius, 8px) - 3px);
   background: transparent;
@@ -681,13 +681,13 @@ button.cnv-source-item[aria-pressed="true"] strong {
 .cnv-segmented :where(button[aria-checked="true"]) {
   background: var(--card);
   color: var(--foreground);
-  box-shadow: 0 1px 2px rgb(0 0 0 / 0.12);
+  box-shadow: var(--shadow-xs);
 }
 
 .cnv-island-members {
   display: grid;
-  gap: 2px;
-  margin: 8px 0 0;
+  gap: calc(var(--spacing) * 0.5);
+  margin: calc(var(--spacing) * 2) 0 0;
   padding: 0;
   list-style: none;
 }
@@ -695,9 +695,9 @@ button.cnv-source-item[aria-pressed="true"] strong {
 .cnv-island-members :where(button) {
   display: flex;
   align-items: baseline;
-  gap: 8px;
+  gap: calc(var(--spacing) * 2);
   width: 100%;
-  padding: 6px 8px;
+  padding: calc(var(--spacing) * 1.5) calc(var(--spacing) * 2);
   border: 0;
   border-radius: 6px;
   background: transparent;

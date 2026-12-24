@@ -73,7 +73,7 @@ function NoticeMark({
   return (
     <Icon
       name={icon ?? "Info"}
-      className={cn("mt-[3px] size-3.5 shrink-0", NOTICE_ACCENT_CLASS[tone])}
+      className={cn("mt-0.75 size-3.5 shrink-0", NOTICE_ACCENT_CLASS[tone])}
       aria-hidden="true"
     />
   );

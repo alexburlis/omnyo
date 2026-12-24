@@ -178,6 +178,7 @@ const hostDaemonInjectedSkillSourceBaseSchema = z
   .object({
     name: z.string().max(64).regex(INJECTED_SKILL_NAME_PATTERN),
     description: z.string().min(1).max(1024),
+    visibility: z.enum(["eager", "deferred"]).optional(),
   })
   .strict();
 
@@ -327,6 +328,7 @@ const hostDaemonThreadRuntimeContextSchema = z
     contributedEnv: z.array(hostDaemonContributedEnvEntrySchema).default([]),
     injectedSkillSources: z.array(hostDaemonInjectedSkillSourceSchema),
     instructionMode: instructionModeSchema,
+    catalogRevision: z.string().min(1).optional(),
   })
   .strict();
 
@@ -456,6 +458,7 @@ const turnSubmitCommandSchema = hostDaemonThreadTargetSchema
     bridgeLaunch: hostDaemonBridgeLaunchSchema,
     resumeContext: turnResumeContextSchema,
     target: turnSubmitTargetSchema,
+    catalogRevision: z.string().min(1).optional(),
   })
   .strict()
   .superRefine(refineGroupedInputMatchesFlatInput);

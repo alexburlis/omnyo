@@ -5,7 +5,7 @@
   display: inline-grid;
   grid-template: 100% / 100%;
   border-radius: 50%;
-  background: light-dark(#11153512, #e3e7ff10);
+  background: color-mix(in oklab, var(--foreground) 7%, transparent);
   mask: radial-gradient(
     closest-side,
     transparent calc(100% - var(--spinner-stroke) - 0.45px),
@@ -17,15 +17,15 @@
 }
 .omnyo-spinner::before,
 .omnyo-swell-colors::before {
-  --tail: light-dark(#53658266, #a9b5cf65);
-  --mid: light-dark(#566781, #d1d8e6);
-  --end: light-dark(#28344c, #f3f5fc);
+  --tail: color-mix(in oklab, var(--muted-foreground) 40%, transparent);
+  --mid: var(--muted-foreground);
+  --end: var(--foreground);
 }
 .omnyo-spinner::after,
 .omnyo-swell-colors::after {
-  --tail: light-dark(#88665165, #b3afbb65);
-  --mid: light-dark(#a66439, #e6bca0);
-  --end: light-dark(#763b20, #fff2d6);
+  --tail: color-mix(in oklab, var(--timeline-accent) 40%, transparent);
+  --mid: var(--timeline-accent);
+  --end: var(--primary);
 }
 .omnyo-spinner::before,
 .omnyo-spinner::after {
@@ -60,12 +60,12 @@
     height: 200%;
     place-self: center;
     animation: omnyo-spinner-trail calc(var(--spinner-turn) / 4)
-      cubic-bezier(0.37, 0, 0.63, 1) infinite alternate;
+      var(--motion-ease-spinner, var(--motion-ease-in-out)) infinite alternate;
     animation-name: omnyo-spinner-trail !important;
     animation-play-state: inherit;
   }
   .omnyo-spinner::after {
-    /* Lead the blue trail by 600 ms at full speed. */
+    /* Lead the first trail by 600 ms at full speed. */
     animation-delay: calc(-0.6s / 0.9);
   }
 }

@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { MOTION_DURATION_MS } from "@omnyo/shared-ui/motion";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { isUserActive, USER_ACTIVITY_WINDOW_MS } from "./user-activity";
 
@@ -58,6 +59,19 @@ it("samples one frame interval per interaction burst and recovers on fast frames
   frame(147);
   expect(slow()).toBe(false);
   expect(callbacks.size).toBe(0);
+});
+
+it("skips exits when fewer than two frames fit the dismissal duration", () => {
+  const threshold = MOTION_DURATION_MS.dismiss / 2;
+  window.dispatchEvent(new Event("pointerdown"));
+  frame(0);
+  frame(threshold - 1);
+  expect(slow()).toBe(false);
+
+  window.dispatchEvent(new Event("pointerdown"));
+  frame(threshold);
+  frame(threshold * 2);
+  expect(slow()).toBe(true);
 });
 
 it("detects a late first frame before the next key and recovers after a fast sample", () => {

@@ -1925,6 +1925,7 @@ function NonThreadPaneContent({
             : isBoundedPane || !isCompactViewport
         ) ? (
         <AppPageHeader
+          surface={content.kind === "new-thread" ? "chat" : "page"}
           isWindowDragRegion={isTopRow}
           ownsWindowTopLeft={ownsWindowTopLeft}
           className={isBoundedPane ? "z-[21]" : undefined}

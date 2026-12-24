@@ -3,6 +3,18 @@ import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
+import { cn } from "@omnyo/shared-ui/lib/utils";
+import {
+  FLOATING_FADE_MOTION,
+  FLOATING_MENU_MOTION,
+  FLOATING_POPOVER_MOTION,
+  MOTION_DURATION_MS,
+  SEGMENTED_INDICATOR_TRANSITION,
+  TOGGLE_COLOR_TRANSITION,
+  TOGGLE_MARK_TRANSITION,
+  TOGGLE_THUMB_TRANSITION,
+  TOOLTIP_MOTION,
+} from "@omnyo/shared-ui/motion";
 
 const appSourceRoot = join(dirname(fileURLToPath(import.meta.url)), "../..");
 
@@ -208,6 +220,57 @@ function scriptViolations(file: string, source: string): Violation[] {
 
   return violations;
 }
+
+describe("shared motion", () => {
+  it("uses a short entrance and a quicker dismissal without delaying input", () => {
+    expect(MOTION_DURATION_MS.floating).toBeLessThan(MOTION_DURATION_MS.fast);
+    expect(MOTION_DURATION_MS.dismiss).toBeLessThan(
+      MOTION_DURATION_MS.floating,
+    );
+
+    for (const [motion, state] of [
+      [FLOATING_FADE_MOTION, "open"],
+      [FLOATING_MENU_MOTION, "open"],
+      [FLOATING_POPOVER_MOTION, "open"],
+      [TOOLTIP_MOTION, "delayed-open"],
+    ] as const) {
+      const classes = cn(motion).split(" ");
+      expect(classes).toContain(`data-[state=${state}]:animate-in`);
+      expect(classes).toContain(
+        `data-[state=${state}]:duration-(--motion-duration-floating)`,
+      );
+      expect(classes).toContain(
+        "data-[state=closed]:duration-(--motion-duration-dismiss)",
+      );
+      expect(classes).toContain("data-[state=closed]:fade-out-0");
+      expect(classes.some((token) => token.includes("delay-"))).toBe(false);
+    }
+
+    expect(TOOLTIP_MOTION).not.toContain("instant-open");
+    expect(FLOATING_FADE_MOTION).not.toMatch(/zoom|slide/);
+  });
+
+  it("synchronizes toggle paint and movement, reducing movement to opacity or none", () => {
+    for (const transition of [
+      TOGGLE_COLOR_TRANSITION,
+      TOGGLE_MARK_TRANSITION,
+      TOGGLE_THUMB_TRANSITION,
+      SEGMENTED_INDICATOR_TRANSITION,
+    ]) {
+      expect(cn(transition).split(" ")).toContain(
+        "duration-(--motion-duration-toggle)",
+      );
+    }
+
+    expect(TOGGLE_MARK_TRANSITION).toContain(
+      "motion-reduce:transition-opacity",
+    );
+    expect(TOGGLE_THUMB_TRANSITION).toContain("motion-reduce:transition-none");
+    expect(SEGMENTED_INDICATOR_TRANSITION).toContain(
+      "motion-reduce:transition-none",
+    );
+  });
+});
 
 describe("motion literals", () => {
   const files = [appSourceRoot, sharedUiSourceRoot].flatMap(listSourceFiles);

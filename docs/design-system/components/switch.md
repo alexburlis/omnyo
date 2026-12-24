@@ -41,6 +41,7 @@ Turn one setting on or off, applied at once.
 | `checked` | `boolean` | required | Whether it is on. The switch is controlled only; there is no `defaultChecked`. Sets `aria-checked` and `data-state="checked" \| "unchecked"` on the button and the thumb. |
 | `onCheckedChange` | `(checked: boolean) => void` | none | Called with `!checked` on every click, after your `onClick`. |
 | `onClick` | `MouseEventHandler<HTMLButtonElement>` | none | Runs first. Call `event.preventDefault()` to stop `onCheckedChange`. |
+| `asChild` | `boolean` | `false` | Give one existing button the switch role and checked state. The button keeps its label and hit area. Place `SwitchIndicator` inside it with the same `checked` value for a visual track. |
 | `size` | `"sm" \| "default"` | `"sm"` | Small fits a row of settings. `default` suits a switch that stands alone. |
 | `disabled` | `boolean` | none | Native `disabled`: no focus, no click, 50% opacity. |
 | `className` | `string` | none | Merged last with `cn`. For placement only, see [Rules](#rules). |
@@ -78,7 +79,7 @@ There is one look. Size changes only the track and thumb. Neither grows on touch
 | Increased contrast | A 1 px `--input` outline inside the edge while not focused, and the off track darkens because `--input` rises to ink 55% (light) or 60% (dark) | `prefers-contrast: more` in `theme.css` |
 | Forced colours | On: `Highlight` track and `HighlightText` thumb. Off: `CanvasText` thumb. A 1 px `CanvasText` outline while not focused. | `forced-colors: active` in `theme.css` |
 
-Motion: the track colour changes over `--motion-duration-base` (250 ms) on the Tailwind default curve, `--motion-ease-standard` (`--default-transition-timing-function` in `theme.css`). The thumb travels over `--motion-duration-base` on `--motion-ease-snappy`. With Reduce Motion the thumb has `motion-reduce:transition-none` and jumps; the track colour still fades.
+The track and thumb change together over `--motion-duration-toggle` (140 ms). `TOGGLE_COLOR_TRANSITION` fades the track on `--motion-ease-standard`. `TOGGLE_THUMB_TRANSITION` moves the thumb on `--motion-ease-snappy`. Reduce Motion snaps the thumb into place and keeps the track fade.
 
 ## Keyboard and screen readers
 
@@ -116,7 +117,7 @@ Motion: the track colour changes over `--motion-duration-base` (250 ms) on the T
 | `--input` | `bg-input` | ink 46% in canvas | ink 50% in canvas | Off track, and the increased-contrast outline. Increased contrast raises it to 55% (light) and 60% (dark). |
 | `--system-accent` | `bg-(--system-accent)` | `--primary` | ink 50% in canvas | On track. The macOS accent colour replaces it (`html[data-system-accent]`); an inactive window turns it to ink 60% in canvas. |
 | `--ring` | `outline-ring/80` | `--primary` | `--primary` | Focus outline. The macOS accent replaces it; forced colours use `Highlight`. |
-| `--motion-duration-base` | `duration-(--motion-duration-base)` | 250 ms | 250 ms | Track fade and thumb travel |
+| `--motion-duration-toggle` | `duration-(--motion-duration-toggle)` | 140 ms | 140 ms | Track fade and thumb travel |
 | `--motion-ease-snappy` | `ease-(--motion-ease-snappy)` | SwiftUI `.snappy` spring | same | Thumb travel |
 
 Literals with no token: the thumb's `bg-white` and its shadow (`switch.tsx:55`). The Slider thumb repeats both (`slider.tsx:37`), so change them together in one commit. See [Color](../foundations/color.md), [Focus](../foundations/focus.md), [Motion](../foundations/motion.md) and [Touch](../foundations/touch.md).
