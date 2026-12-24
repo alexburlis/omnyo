@@ -54,6 +54,7 @@ import ToolCaseIcon from "@hugeicons/core-free-icons/ToolCaseIcon";
 import UserAdd01Icon from "@hugeicons/core-free-icons/UserAdd01Icon";
 import UnavailableIcon from "@hugeicons/core-free-icons/UnavailableIcon";
 import WorkflowCircle03Icon from "@hugeicons/core-free-icons/WorkflowCircle03Icon";
+import Wrench01Icon from "@hugeicons/core-free-icons/Wrench01Icon";
 import ZapIcon from "@hugeicons/core-free-icons/ZapIcon";
 import { useSyncExternalStore } from "react";
 import { cn } from "../../lib/utils.js";
@@ -238,6 +239,7 @@ const CORE_ICON_MAP = {
   Unavailable: UnavailableIcon,
   UserRoundPlus: UserAdd01Icon,
   Workflow: WorkflowCircle03Icon,
+  Wrench: Wrench01Icon,
   X: Cancel01Icon,
   Zap: ZapIcon,
 } as const satisfies Record<string, IconSvgElement>;

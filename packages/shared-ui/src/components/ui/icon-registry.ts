@@ -79,7 +79,9 @@ export const EXTENDED_ICON_NAMES = [
   "GitPullRequestDraft",
   "Globe",
   "GridView",
+  "HardDrive",
   "Images",
+  "Inbox",
   "Keyboard",
   "Laptop",
   "Layers",
@@ -132,6 +134,7 @@ export const EXTENDED_ICON_NAMES = [
   "TimeSchedule",
   "UserRound",
   "Users",
+  "Whiteboard",
   "ZoomIn",
   "ZoomOut",
 ] as const;
