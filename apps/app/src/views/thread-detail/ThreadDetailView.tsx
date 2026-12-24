@@ -3264,6 +3264,7 @@ function ThreadDetailViewContent(
   const timelineHeader = (
     <div data-chat-header="" className="contents">
       <ThreadDetailHeader
+        hasComposer={hasComposer}
         actionsMenu={({
           includeResponsiveActions,
           isCompactViewport,

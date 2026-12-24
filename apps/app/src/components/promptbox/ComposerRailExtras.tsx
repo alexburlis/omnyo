@@ -68,7 +68,8 @@ function OverflowingComposerRailExtras({
   const pinnedWidthRef = useRef(0);
   const extrasWidthRef = useRef(0);
   const toolbar = useComposerToolbar();
-  const compact = useIsCompactViewport() && toolbar?.narrow !== false;
+  const isCompactViewport = useIsCompactViewport();
+  const compact = isCompactViewport && toolbar?.narrow !== false;
 
   const [mode, setMode] = useState<RailLayoutMode>(() =>
     compact ? "all-collapsed" : "inline",
@@ -192,7 +193,12 @@ function OverflowingComposerRailExtras({
                 aria-label="More composer controls"
                 className={cn(COMPOSER_TOOL_BUTTON_CLASS, "relative")}
               >
-                <Icon name="MoreHorizontal" className="size-4" />
+                <Icon
+                  name={
+                    isCompactViewport ? "SlidersHorizontal" : "MoreHorizontal"
+                  }
+                  className="size-4"
+                />
                 {mode === "all-collapsed" && hasPinnedContent ? (
                   <span
                     data-composer-rail-pinned-indicator=""

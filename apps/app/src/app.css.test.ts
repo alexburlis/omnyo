@@ -255,19 +255,54 @@ describe("mobile composer dock rounding and queue attachment", () => {
 
   const flatAppCss = css.replace(/\s+/gu, " ");
 
-  it("keeps mobile dock surfaces edge-to-edge with 22px floor rounding and 0px keyboard corners", () => {
+  it("gives mobile prompts and action rows the same outer corners while typing", () => {
     expect(composerPanelsCss).toContain(
-      '.chat-prompt-box:has( [data-app-composer-role="primary"] :is( [data-composer-prompt-visible], [data-composer-mobile-action], [data-composer-prompt-placeholder] ) ) { padding: 0; }',
+      '.chat-prompt-box:has( [data-app-composer-role="primary"] :is( [data-composer-prompt-visible], [data-composer-mobile-action], [data-composer-prompt-placeholder] ) ) { padding: 0 12px 2px; }',
     );
     expect(composerPanelsCss).toContain(
-      "[data-follow-up-composer-anchor]:is( [data-composer-prompt-visible], [data-composer-mobile-action] ) { border-bottom-left-radius: clamp( 22px, calc(env(safe-area-inset-bottom) * 1.6), 55px ); border-bottom-right-radius: clamp( 22px, calc(env(safe-area-inset-bottom) * 1.6), 55px ); }",
+      '[data-app-composer-role="primary"][data-has-dock-surface="true"] { --composer-gap: 0px; --mobile-composer-radius: 20px;',
     );
     expect(composerPanelsCss).toContain(
+      "--composer-leading-radius: var(--mobile-composer-radius);",
+    );
+    expect(composerPanelsCss).toContain(
+      "border-bottom-left-radius: var(--mobile-composer-radius); border-bottom-right-radius: var(--mobile-composer-radius);",
+    );
+    expect(composerPanelsCss).not.toContain(
       "border-bottom-left-radius: 0; border-bottom-right-radius: 0;",
     );
     expect(composerPanelsCss).toContain(
-      "& [data-queue-attached] { border-top-left-radius: 22px; border-top-right-radius: 22px; }",
+      "& [data-queue-attached] { border-top-left-radius: var(--mobile-composer-radius); border-top-right-radius: var(--mobile-composer-radius); }",
     );
+  });
+
+  it("keeps bottom navigation clear of top-header offsets and slides both bars down without display: none", () => {
+    const appPageHeaderCss = readFileSync(
+      join(
+        dirname(fileURLToPath(import.meta.url)),
+        "components/layout/AppPageHeader.css",
+      ),
+      "utf8",
+    ).replace(/\s+/gu, " ");
+
+    const keyboardSection = composerPanelsCss.slice(
+      composerPanelsCss.indexOf('body[data-software-keyboard="composer"]'),
+    );
+
+    expect(composerPanelsCss).toContain(
+      "[data-app-content-shell]:has( [data-chat-header]:not(:has([data-compact-bottom-bar])) ) {",
+    );
+    expect(keyboardSection).toContain(
+      '&:not(:has([data-compact-bottom-bar])) [data-testid="app-sidebar-trigger-overlay"]',
+    );
+    expect(keyboardSection).toContain(
+      "& [data-app-content-shell]:has([data-compact-bottom-bar]) [data-chat-header] > [data-compact-bottom-bar] { margin-bottom: calc(-1 * var(--omnyo-app-chrome-row-height)); transform: translate3d(0, 100%, 0); opacity: 0; pointer-events: none; visibility: hidden; }",
+    );
+    expect(keyboardSection).not.toMatch(/display:\s*none\b/u);
+    expect(appPageHeaderCss).toContain(
+      'body[data-software-keyboard="composer"]:has([data-compact-bottom-bar]):not( :has([data-pane-takeover] [data-decision-view]) ) [data-compact-sidebar-trigger] { transform: translate3d(0, 100%, 0); opacity: 0; pointer-events: none; visibility: hidden; }',
+    );
+    expect(appPageHeaderCss).not.toContain("display: none");
   });
 
   it("squares the dock top edge for both prompts and mobile action rows when a queue attaches", () => {
