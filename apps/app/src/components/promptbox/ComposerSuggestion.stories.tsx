@@ -156,7 +156,7 @@ const FAILED: ExperimentalComposerSuggestion = {
 
 const NONE: ExperimentalComposerSuggestion = {
   status: "none",
-  reason: "A pursue loop already owns the next step.",
+  reason: "This chat already has a recurring check.",
   onRequest: () => {},
   onDismiss: dismiss,
 };

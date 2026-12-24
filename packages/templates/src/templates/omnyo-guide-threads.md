@@ -158,11 +158,14 @@ families with api.experimental_eventSources.register.
 tell --self --send-at registers a check (omnyo wait --check --at). A tell to
 another chat with --send-at shows on that chat as a dated row; if that chat is
 archived when it comes due, nothing is delivered and your root shows "Couldn't
-post to <chat>: archived". Send /goal <objective> in Codex or Claude Code
-to use its native goal. omnyo pursue goal forwards the command. Check
-omnyo pursue status for the last reported state. Only saved plans and
-existing Pursue goals use a separate judge. omnyo pursue loop is a check
-that only omnyo wait rearm keeps silent.
+post to <chat>: archived".
+
+In Codex and supported Claude Code sessions, send /goal <objective> to set
+a goal, /goal to inspect it or /goal clear to remove it. Codex also accepts
+/goal pause and /goal resume. Both providers report status above the composer.
+Pi extensions and ACP agents define their own arguments when they advertise
+/goal. Only the provider decides when to continue. Plain messages pass through unchanged.
+Use omnyo runs loop for a recurring check and omnyo wait rearm to stay silent.
 
 The shared work summary reports Needs you, Working, Blocked, Waiting, Open,
 External (only an outside event remains) or Ready to archive, with reasons, actors and simultaneous activity/input facts.
@@ -573,7 +576,7 @@ Messaging:
   omnyo thread compact [id]                   Request compaction of an idle or errored thread's context
   omnyo thread clear [id]                     Clear model context for an idle or failed thread
   omnyo thread cancel-plan [id]               Exit the provider's active Plan mode
-  omnyo thread clear-goal [id]                Clear the provider's active Goal
+  omnyo thread clear-goal [id]                Clear an active goal on providers with native clear support
     --self                                 Target current thread
 
   `thread compact` enqueues the same structured /compact turn used by the

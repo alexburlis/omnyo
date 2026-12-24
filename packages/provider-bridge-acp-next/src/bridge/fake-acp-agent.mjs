@@ -750,6 +750,12 @@ async function handlePrompt(message) {
         () => notifyUpdate(messageChunk("permission:error")),
       );
     }, UNPROMPTED_DELAY_MS);
+  } else if (text.includes("advertise-goal")) {
+    notifyUpdate({
+      sessionUpdate: "available_commands_update",
+      availableCommands: [{ name: "goal", description: "Set a goal" }],
+    });
+    notifyUpdate(messageChunk("goal available"));
   } else if (text.includes("advertise-commands")) {
     notifyUpdate({
       sessionUpdate: "available_commands_update",

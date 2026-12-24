@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { RefBox } from "./goal-state.ts";
 import type { PlanDefaults } from "./plan-contract.ts";
 import {
   INITIAL_SELECTION,
@@ -57,7 +56,7 @@ test("SettingsState covers loading, load-error, ready mode/selection edits, and 
 });
 
 test("PlanSettings save blocks double-submit and guards unmount", async () => {
-  const stateRef: RefBox<SettingsState> = {
+  const stateRef: Parameters<typeof executeSavePlanDefaults>[0]["stateRef"] = {
     current: {
       kind: "ready",
       mode: "fixed",

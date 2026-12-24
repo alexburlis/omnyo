@@ -23,7 +23,7 @@ state with a visible Status stale mark. Saved card revisions remain unchanged.
   `GlanceView` for the open card. Archive actions sit in the composer readiness slot.
   The aside acknowledges what it shows, the
   pill only while its popover is open, and the composer card while it is mounted.
-  `components/loop.tsx` reads the chat's Pursue loop through Pursue's
+  `components/loop.tsx` reads the chat's recurring wait through the
   `pursue_state` RPC (on mount, every 30 seconds and when the pill opens) and adds
   the pill's countdown badge and the aside/popover Loop section, which edits and
   stops it through `pursue_edit_loop` and `pursue_clear_loop`.

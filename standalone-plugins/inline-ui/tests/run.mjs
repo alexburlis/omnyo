@@ -1110,10 +1110,10 @@ try {
 
   await page.getByLabel("Fixture case", { exact: true }).selectOption("file-plan-unavailable");
   await check(
-    "unavailable Pursue leaves the original file link usable with a visible diagnostic",
+    "an unavailable plan preview leaves the original file link usable with a visible diagnostic",
     async () => {
       const section = page.locator('[data-native-case="file-plan-unavailable"]');
-      await expect(section.getByRole("status")).toContainText("Pursue is unavailable");
+      await expect(section.getByRole("status")).toContainText("Plan preview is unavailable");
       await expect(section.locator('[data-testid="omnyo-file-link"]')).toBeVisible();
       await expect(section.getByRole("button", { name: "Execute", exact: true })).toHaveCount(0);
     },

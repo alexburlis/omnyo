@@ -3,7 +3,7 @@ Show structured replies directly in Omnyo chat.
 Native blocks include status tables, file cards, metrics, charts, comparison bars,
 ordered steps, callouts, progress bars and badges. Values stay as supplied, while
 charts and typography follow Omnyo's theme. File cards use Omnyo's file links and
-can offer Pursue plan actions when that plugin is available.
+can offer saved plan actions when that plugin is available.
 
 HTML visualizations and Markdown file previews (`inline-vis` fences and
 directives) are shown by Omnyo's builtin Inline Visualizations plugin. Inline UI

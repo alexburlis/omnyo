@@ -714,3 +714,22 @@ it("a child that ignores EOF and SIGTERM is SIGKILLed", async () => {
 
   expect(harness.runningChildPids()).not.toContain(pid);
 }, 90_000);
+
+it("settles a /goal extension command without a model turn", async () => {
+  const threadId = "thr_lc_goal";
+  const providerThreadId = await startThread(threadId);
+
+  const turn = await harness.request((nextId += 1), "turn/start", {
+    threadId,
+    providerThreadId,
+    clientRequestId: "creq_ab23456789",
+    input: [{ type: "text", text: "/goal Test extension", mentions: [] }],
+    options: FULL_PERMISSION_OPTIONS,
+  });
+
+  expect(turn.result).toEqual({ threadId });
+  await harness.waitForTurnBoundary(threadId, 0);
+  const deltas = harness.deltasOf(threadId);
+  expect(deltas.filter((d) => d.kind === "turn.boundary")).toHaveLength(1);
+  expect(deltas.some((d) => d.kind === "item.textDelta")).toBe(false);
+});

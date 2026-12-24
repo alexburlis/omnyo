@@ -42,7 +42,7 @@ place and animates each move:
   when the chat column leaves room. Close it to leave a compact Chat card button.
 - **In the title bar.** In narrower panes, the status pill opens the same
   card. Press Escape or click outside to dismiss it.
-- **Loops.** While Pursue runs a loop on the chat, the pill adds a repeat icon
+- **Loops.** While the chat has a recurring wait, the pill adds a repeat icon
   with the time to the next check, and the side card and opened pill show a Loop
   section with the prompt, Edit and Stop loop.
 - **Above the composer.** On phone widths the card keeps its composer form,
