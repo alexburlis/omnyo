@@ -1559,7 +1559,8 @@ html[data-window-vibrancy]
 }
 
 .omnyo-spotlight-backdrop[data-state="open"] {
-  animation: omnyo-spotlight-fade-in var(--motion-duration-base)
+  animation: omnyo-spotlight-fade-in
+    var(--spotlight-backdrop-duration, var(--motion-duration-base))
     var(--motion-ease-out);
 }
 

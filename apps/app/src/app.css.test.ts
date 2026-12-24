@@ -233,6 +233,28 @@ describe("desktop popup entry", () => {
     expect(rule?.[2]).toBe("--tw-enter-opacity: 1;");
   });
 
+  it("keeps both New chat filters stable while input changes the frame rate", () => {
+    const launcher = readFileSync(
+      new URL("./components/new-chat-launcher/new-chat.css", import.meta.url),
+      "utf8",
+    ).replace(/\s+/gu, " ");
+
+    expect(launcher).not.toContain("data-slow-frames");
+    expect(launcher).toMatch(
+      /\.omnyo-new-chat-backdrop \{ [^}]*backdrop-filter: blur\(3px\)/u,
+    );
+    expect(launcher).toMatch(
+      /\.omnyo-new-chat-launcher \{ [^}]*backdrop-filter: blur\(22px\)/u,
+    );
+    expect(launcher).toContain("--spotlight-enter-opacity: 0.25;");
+    expect(launcher).toContain(
+      "@media (prefers-reduced-motion: no-preference) { --spotlight-backdrop-duration: calc(var(--motion-duration-base) * 2);",
+    );
+    expect(rules).toContain(
+      "omnyo-spotlight-fade-in var(--spotlight-backdrop-duration, var(--motion-duration-base))",
+    );
+  });
+
   it("keeps the palette visible from frame one without changing the backdrop or mobile fade", () => {
     expect(rules).toMatch(
       /@media \(width >= 48rem\) \{ [^@]+?\.omnyo-spotlight\[data-state="open"\] \{ --spotlight-enter-opacity: 1; \}/u,

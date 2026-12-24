@@ -245,6 +245,8 @@ describe("NewChatLauncherOverlay", () => {
   it("refocuses instead of closing when ⌘N is pressed inside it", () => {
     const { store } = renderOverlay();
     const before = store.get(newChatLauncherAtom).focusRequest;
+    const backdrop = document.querySelector(".omnyo-new-chat-backdrop");
+    expect(backdrop?.classList.contains("omnyo-spotlight-backdrop")).toBe(true);
 
     mocks.getShortcutCommand.mockReturnValueOnce("thread.new");
     fireEvent.keyDown(
@@ -259,6 +261,7 @@ describe("NewChatLauncherOverlay", () => {
       open: true,
       focusRequest: before + 1,
     });
+    expect(document.querySelector(".omnyo-new-chat-backdrop")).toBe(backdrop);
   });
 
   it.each([
