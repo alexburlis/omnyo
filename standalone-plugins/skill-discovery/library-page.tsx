@@ -1,3 +1,4 @@
+import { NAVIGATION_ICONS } from "@omnyo/shared-ui/navigation-icons";
 import { useEffect, useId, useMemo, useReducer, useRef, useState } from "react";
 import type { FormEvent, KeyboardEvent } from "react";
 import { z } from "zod";
@@ -1666,7 +1667,7 @@ function WorkspaceLibrary({
             {treeItem(
               "All skills",
               "catalogue:[]",
-              "skill-discovery-library",
+              NAVIGATION_ICONS.skills,
               { kind: "catalogue", path: [] },
               discovered.length,
             )}
@@ -2368,7 +2369,7 @@ function WorkspaceLibrary({
     >
       <header className="sd-bar">
         <span className="sd-brand">
-          <Icon name="skill-discovery-library" aria-hidden="true" /> Skills
+          <Icon name={NAVIGATION_ICONS.skills} aria-hidden="true" /> Skills
         </span>
         <nav className="sd-tabs sd-top-tabs" aria-label="Skills">
           <button

@@ -225,7 +225,7 @@ export const CATALOG: readonly CatalogEntry[] = [
     "navigation-strip",
     "Navigation strip",
     "Switch between an app's top-level places, with badges.",
-    ["nav-strip"],
+    ["nav-strip", "navigation-icons"],
   ),
   component(
     "Navigation",

@@ -230,6 +230,10 @@
       "type": "registry:ui"
     },
     {
+      "name": "navigation-icons",
+      "type": "registry:ui"
+    },
+    {
       "name": "navigation-menu",
       "type": "registry:ui"
     },

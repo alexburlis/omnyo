@@ -204,6 +204,11 @@
       "types": "./src/components/ui/motion.ts",
       "default": "./src/components/ui/motion.ts"
     },
+    "./navigation-icons": {
+      "source": "./src/components/ui/navigation-icons.ts",
+      "types": "./src/components/ui/navigation-icons.ts",
+      "default": "./src/components/ui/navigation-icons.ts"
+    },
     "./nav-strip": {
       "source": "./src/components/ui/nav-strip.tsx",
       "types": "./src/components/ui/nav-strip.tsx",

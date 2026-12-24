@@ -5,14 +5,32 @@ Switch between an app's top-level places, with badges.
 | | |
 | --- | --- |
 | Family | Navigation |
-| Modules | `nav-strip` |
+| Modules | `nav-strip`, `navigation-icons` |
 | App import | `import { NavStrip, NavStripItem, NavAction, NavBadgeMark } from "@omnyo/shared-ui/nav-strip";` |
 | Plugin import | `import { NavStrip, NavStripItem, NavAction, NavBadgeMark } from "@/components/ui/nav-strip";` Standalone plugins in this repository import `@omnyo/shared-ui/nav-strip` like the app. A plugin built outside this repository installs [`nav-strip.json`](../../../packages/plugin-registry/r/nav-strip.json) (pulls in `button`, `focus-ring`, `motion`, `tooltip`, `utils`) |
 | Source | [`nav-strip.tsx`](../../../packages/shared-ui/src/components/ui/nav-strip.tsx) |
 | Catalog | Components → Navigation strip (`components--navigation-strip--overview`), example [`navigation-strip.tsx`](../../../apps/app/.ladle/catalog/examples/navigation-strip.tsx), page [`nav-strip.stories.tsx`](../../../apps/app/src/components/ui/nav-strip.stories.tsx) |
 | Tests | [`nav-strip.test.tsx`](../../../apps/app/src/components/ui/nav-strip.test.tsx) (arrow keys move focus without opening; one raised place and one tab stop; reachable with nothing selected; focus stays on a place when it opens; badge caps at 99+ and takes its tone), [`AppNavRail.test.tsx`](../../../apps/app/src/components/sidebar/AppNavRail.test.tsx). Guards: [`catalog-manifest.test.ts`](../../../apps/app/src/components/ui/catalog-manifest.test.ts), [`design-tokens.test.ts`](../../../apps/app/src/components/ui/design-tokens.test.ts) |
 
-A row of glyph buttons, one per place (Chats, Bots, Team, Work). The selected place sits on a raised pill and shows its name; the others show only their glyph and a tooltip. A count or a dot on a glyph says work is waiting there. Icon actions such as Tools can follow the places. The app's own strip is `AppNavRail` (DESIGN.md, Navigation). On 17 December 2026, 5 files outside `shared-ui`, tests and stories import `nav-strip`.
+A row of glyph buttons, one per place (Chats, Bots, Team, Tasks). The selected place sits on a raised pill and shows its name; the others show only their glyph and a tooltip. A count or a dot on a glyph says work is waiting there. Icon actions such as Tools can follow the places. The app's own strip is `AppNavRail` (DESIGN.md, Navigation). On 17 December 2026, 5 files outside `shared-ui`, tests and stories import `nav-strip`.
+
+## Destination icons
+
+Import `NAVIGATION_ICONS` from `@omnyo/shared-ui/navigation-icons`. A standalone plugin can install [`navigation-icons.json`](../../../packages/plugin-registry/r/navigation-icons.json) and import from `@/components/ui/navigation-icons`. The module holds names only. [Icon](icon.md) supplies the artwork and inherits the control's colour and stroke weight.
+
+| Destination | Role | Glyph |
+| --- | --- | --- |
+| Inbox | `inbox` | `Inbox` |
+| Chats | `agents` | `MessageSquare` |
+| Bots | `bots` | `Bot` |
+| Team | `team` | `Users` |
+| Tasks | `work` | `ListTodo` |
+| Canvas | `canvas` | `Whiteboard` |
+| Skills | `skills` | `BookOpen` |
+| Storage | `storage` | `HardDrive` |
+| Tools | `tools` | `Wrench` |
+
+Change the [mapping](../../../packages/shared-ui/src/components/ui/navigation-icons.ts) once. A new built-in plugin destination also needs its exact plugin and panel identifiers in [panel chrome](../../../apps/app/src/lib/plugin-nav-panel-chrome.ts). This keeps pinned tools, menus and split panes consistent during startup and after registration. Other panels keep their own icons. The Tools launcher uses the wrench. Customization still uses sliders.
 
 ## Use it for
 
@@ -222,6 +240,7 @@ Leave alone: unread counts in team chat (`plugins/team-chat/app/ChatSidebar.tsx`
 
 ```tsx
 import { useState } from "react";
+import { NAVIGATION_ICONS } from "@omnyo/shared-ui/navigation-icons";
 import { Icon, type IconName } from "@omnyo/shared-ui/icon";
 import {
   NavAction,
@@ -236,10 +255,10 @@ const PLACES: readonly {
   icon: IconName;
   badge?: NavBadge;
 }[] = [
-  { id: "chats", label: "Chats", icon: "Sparkles", badge: { count: 5 } },
-  { id: "bots", label: "Bots", icon: "Bot" },
-  { id: "team", label: "Team", icon: "MessageSquare", badge: { count: 3 } },
-  { id: "work", label: "Work", icon: "ListTodo" },
+  { id: "chats", label: "Chats", icon: NAVIGATION_ICONS.agents, badge: { count: 5 } },
+  { id: "bots", label: "Bots", icon: NAVIGATION_ICONS.bots },
+  { id: "team", label: "Team", icon: NAVIGATION_ICONS.team, badge: { count: 3 } },
+  { id: "work", label: "Tasks", icon: NAVIGATION_ICONS.work },
 ];
 
 export function AppPlaces() {
@@ -250,7 +269,7 @@ export function AppPlaces() {
       label="Apps"
       trailing={
         <NavAction
-          icon={<Icon name="SlidersHorizontal" aria-hidden="true" />}
+          icon={<Icon name={NAVIGATION_ICONS.tools} aria-hidden="true" />}
           label="Tools"
         />
       }

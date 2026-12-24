@@ -188,6 +188,7 @@ describe("plugins/team-chat app", () => {
     const chatPanel = loaded.navPanels.find((p) => p.id === "chat");
 
     expect(chatPanel).toBeDefined();
+    expect(chatPanel?.icon).toBe("Users");
     expect(chatPanel?.experimental_railPlacement).toBe("primary");
     expect(typeof chatPanel?.experimental_useBadge).toBe("function");
     expect(typeof chatPanel?.experimental_sidebar).toBe("function");

@@ -1,3 +1,4 @@
+import { NAVIGATION_ICONS } from "@omnyo/shared-ui/navigation-icons";
 import {
   PERSONAL_PROJECT_ID,
   projectThreadWork,
@@ -865,14 +866,14 @@ export const SHELL_STORY_NAV_PANELS: readonly ShellStoryNavPanel[] = [
     pluginId: "team-chat",
     id: "chat",
     title: "Team Chat",
-    icon: "MessageSquare",
+    icon: NAVIGATION_ICONS.team,
   },
   {
     pluginId: "canvas",
     id: "project-canvas",
     path: "p",
     title: "Canvas",
-    icon: "GridView",
+    icon: NAVIGATION_ICONS.canvas,
   },
   {
     pluginId: "workspace-github",
@@ -891,7 +892,7 @@ export const SHELL_STORY_NAV_PANELS: readonly ShellStoryNavPanel[] = [
     pluginId: "automations",
     id: "automations",
     title: "Automations",
-    icon: "Repeat",
+    icon: NAVIGATION_ICONS.bots,
   },
   {
     pluginId: "workflows",
@@ -906,7 +907,12 @@ export const SHELL_STORY_NAV_PANELS: readonly ShellStoryNavPanel[] = [
     icon: "GitPullRequest",
   },
   { pluginId: "docs", id: "docs", title: "Docs", icon: "FileText" },
-  { pluginId: "tasks", id: "tasks", title: "Tasks", icon: "ListTodo" },
+  {
+    pluginId: "tasks",
+    id: "tasks",
+    title: "Tasks",
+    icon: NAVIGATION_ICONS.work,
+  },
   {
     pluginId: "prompt-library",
     id: "prompts",
@@ -929,7 +935,7 @@ export const SHELL_STORY_NAV_PANELS: readonly ShellStoryNavPanel[] = [
     pluginId: "storage-retention",
     id: "storage",
     title: "Storage",
-    icon: "Archive",
+    icon: NAVIGATION_ICONS.storage,
   },
   { pluginId: "stats", id: "stats", title: "Stats", icon: "GridView" },
   {

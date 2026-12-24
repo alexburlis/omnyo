@@ -29,7 +29,7 @@ Run against the installed plugin in real Chrome at /plugins/skill-discovery/brow
 7. Search a nonexistent term. Expect an explicit empty state.
 8. Clear filters. Collapse and reopen the category with the keyboard and verify nested groups.
 9. Select another project and an environment. Refresh the inventory, reload the page, then change between 1440x1000 and 390x844. The selected project and environment must remain selected, and the current inventory and exact source preview must load from that workspace. A fresh browser without a saved selection still starts from the current Omnyo project. A removed project must not retain an invalid selection.
-10. Check that the library and refresh glyphs render their registered artwork rather than the host's generic bolt. Check at 1440x1000 and 390x844. Inspect current screenshots, no page overflow, readable hierarchy and reachable details.
+10. Check that the library shows the shared open book and refresh uses its registered artwork rather than the host's generic bolt. Check at 1440x1000 and 390x844. Inspect current screenshots, no page overflow, readable hierarchy and reachable details.
 11. Record unexpected UI/console failures and the actual source/build revision. Restore the temporary viewport override.
 
 ## Library and pack acceptance

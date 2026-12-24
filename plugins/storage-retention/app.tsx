@@ -1,3 +1,4 @@
+import { NAVIGATION_ICONS } from "@omnyo/shared-ui/navigation-icons";
 import { ProjectGitStatus, WorktreesSection } from "./src/worktrees/app.js";
 import { useGitCleanupNeedsYou } from "./src/worktrees/needs-you.js";
 import { toast } from "sonner";
@@ -3218,7 +3219,7 @@ export default definePluginApp((app) => {
   app.slots.navPanel({
     id: PANEL,
     title: "Storage & retention",
-    icon: "HardDrive",
+    icon: NAVIGATION_ICONS.storage,
     path: PANEL,
     component: StoragePanel,
   });

@@ -1,3 +1,4 @@
+import { NAVIGATION_ICONS } from "@omnyo/shared-ui/navigation-icons";
 import { CanvasSidebar } from "./components/canvas-sidebar";
 import { definePluginApp } from "@omnyo/plugin-sdk/app";
 import { panelAction } from "./components/thread-panel-action";
@@ -27,7 +28,7 @@ export default definePluginApp((app) => {
   app.slots.navPanel({
     id: "project-canvas",
     title: "Canvas",
-    icon: "GridView",
+    icon: NAVIGATION_ICONS.canvas,
     path: "p",
     component: ProjectCanvasPage,
     headerContent: ProjectCanvasHeader,

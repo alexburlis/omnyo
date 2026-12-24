@@ -26,7 +26,8 @@ import {
 } from "@/components/ui/app-route-anchor";
 import { SPACE_OPEN_APP_COMMAND_IDS } from "@omnyo/domain";
 import type { ExperimentalPluginNavPanelBadge } from "@omnyo/plugin-sdk";
-import { Icon, type BuiltinIconName } from "@omnyo/shared-ui/icon";
+import { NAVIGATION_ICONS } from "@omnyo/shared-ui/navigation-icons";
+import { Icon } from "@omnyo/shared-ui/icon";
 import { NavStripItem } from "@omnyo/shared-ui/nav-strip";
 import {
   ContextMenu,
@@ -47,23 +48,6 @@ import {
 import { useSidebarNavigation } from "./SidebarNavigationModel";
 import type { SidebarNavigationItem } from "./sidebarNavigationItems";
 import { sidebarSpaceForPath, type SidebarSpace } from "./sidebarScope";
-
-export function spaceIconName(id: SidebarSpace): BuiltinIconName {
-  switch (id) {
-    case "agents":
-      return "MessageSquare";
-    case "inbox":
-      return "Inbox";
-    case "bots":
-      return "Bot";
-    case "team":
-      return "Users";
-    case "work":
-      return "ListTodo";
-    case "canvas":
-      return "Whiteboard";
-  }
-}
 
 export function RailSpaceTile({
   id,
@@ -187,7 +171,7 @@ export function RailSpaceTile({
       <ContextMenuTrigger asChild>
         <span role="none">
           <NavStripItem
-            icon={<Icon name={spaceIconName(id)} aria-hidden="true" />}
+            icon={<Icon name={NAVIGATION_ICONS[id]} aria-hidden="true" />}
             label={isCompactViewport ? label : ""}
             className={
               isCompactViewport

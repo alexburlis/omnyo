@@ -14,9 +14,13 @@ For an operating system, use `MachinePlatformIcon` from [`machine-platform-icon`
 | Catalog | Components → Icon (`components--icon--overview`), example [`icon.tsx`](../../../apps/app/.ladle/catalog/examples/icon.tsx), page [`icon.stories.tsx`](../../../apps/app/src/components/ui/icon.stories.tsx) |
 | Tests | [`icon.test.tsx`](../../../apps/app/src/components/ui/icon.test.tsx) (core and extended split, name list), [`icon-root.test.tsx`](../../../apps/app/src/components/ui/icon-root.test.tsx) (one `data-icon-root` per icon, no `[&_svg]` selectors) |
 
+## Navigation icons
+
+Use [`NAVIGATION_ICONS`](../../../packages/shared-ui/src/components/ui/navigation-icons.ts) for the [navigation strip](navigation-strip.md#destination-icons), pinned tools and panel headers. The **Components → Icon** page renders every destination at 20 px in the current palette. The Skills book is a built-in glyph so it can render before the plugin starts. Use the same role for Find skills and the Skills library.
+
 ## Use it for
 
-- Any glyph in the interface, picked by name from `ICON_NAMES` (190 names: 58 core, 132 extended).
+- Any glyph in the interface, picked by name from `ICON_NAMES` in the live catalog.
 - A glyph inside a `Button`, next to its label or alone. The button sizes it.
 - A small mark beside text, such as a branch or a clock.
 - A spinner: `name="Spinner"` (or `"Loading"`, the same artwork) with `animate-spin`.

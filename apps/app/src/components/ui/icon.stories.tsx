@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Button } from "@omnyo/shared-ui/button";
 import { EmptyState } from "@omnyo/shared-ui/empty-state";
 import { Icon, ICON_NAMES } from "@omnyo/shared-ui/icon";
+import { NAVIGATION_ICONS } from "@omnyo/shared-ui/navigation-icons";
 import { SearchField } from "@omnyo/shared-ui/search-field";
 import {
   Tooltip,
@@ -28,6 +29,18 @@ export default {
 
 const NAMES = [...ICON_NAMES].sort((a, b) => a.localeCompare(b));
 
+const DESTINATIONS = {
+  inbox: "Inbox",
+  agents: "Chats",
+  bots: "Bots",
+  team: "Team",
+  work: "Tasks",
+  canvas: "Canvas",
+  skills: "Skills",
+  storage: "Storage",
+  tools: "Tools",
+} satisfies Record<keyof typeof NAVIGATION_ICONS, string>;
+
 export function Overview() {
   return (
     <CatalogPage id="icon">
@@ -49,6 +62,26 @@ export function Overview() {
       >
         <IconExample />
       </Example>
+      <Section
+        title="Navigation icons"
+        note="Use NAVIGATION_ICONS for these destinations. The same glyph follows each destination from the sidebar to the panel header."
+      >
+        <Stage surface="sidebar">
+          <SpecimenGrid minWidth="8rem">
+            {Object.entries(NAVIGATION_ICONS).map(([id, name]) => (
+              <Specimen
+                key={id}
+                label={DESTINATIONS[id as keyof typeof DESTINATIONS]}
+              >
+                <div className="flex items-center gap-2 text-muted-foreground">
+                  <Icon name={name} className="size-5" aria-hidden="true" />
+                  <code className="text-xs">{name}</code>
+                </div>
+              </Specimen>
+            ))}
+          </SpecimenGrid>
+        </Stage>
+      </Section>
       <Section
         title="Find an icon"
         note="Every name that Icon accepts. Type to filter, then pass the name as it is written."

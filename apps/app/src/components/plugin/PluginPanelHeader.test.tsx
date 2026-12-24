@@ -14,6 +14,10 @@ import {
   type PaneContextValue,
 } from "@/views/thread-detail/PaneContext";
 import { sidebarScopeAtom } from "@/components/sidebar/sidebarScope";
+import {
+  readLastKnownPluginNavPanelChrome,
+  writeLastKnownPluginNavPanelChrome,
+} from "@/lib/plugin-nav-panel-chrome";
 import { PluginPanelHeaderCenter } from "./PluginPanelHeader";
 
 const pane: PaneContextValue = {
@@ -31,6 +35,7 @@ const pane: PaneContextValue = {
 
 afterEach(() => {
   cleanup();
+  sessionStorage.clear();
   localStorage.clear();
 });
 
@@ -54,13 +59,18 @@ function showHeader(
   if (scoped)
     store.set(sidebarScopeAtom, { kind: "project", projectId: "proj_scope" });
 
+  writeLastKnownPluginNavPanelChrome([
+    { pluginId, id, title, path: id, icon: "GridView" },
+  ]);
+  const [chrome] = readLastKnownPluginNavPanelChrome();
+
+  if (!chrome) throw new Error("Missing panel");
+
   return render(
     <Provider store={store}>
       <QueryClientProvider client={harness.queryClient}>
         <PaneContext.Provider value={pane}>
-          <PluginPanelHeaderCenter
-            chrome={{ pluginId, id, title, icon: "GridView" }}
-          />
+          <PluginPanelHeaderCenter chrome={chrome} />
         </PaneContext.Provider>
       </QueryClientProvider>
     </Provider>,
@@ -69,9 +79,9 @@ function showHeader(
 
 describe("split plugin headers", () => {
   it.each([
-    ["team-chat", "chat", "Team Chat", "Team", "MessageSquare"],
+    ["team-chat", "chat", "Team Chat", "Team", "Users"],
     ["tasks", "tasks", "Tasks", "Work", "ListTodo"],
-    ["canvas", "project-canvas", "Project canvas", "Canvas", "GridView"],
+    ["canvas", "project-canvas", "Project canvas", "Canvas", "Whiteboard"],
   ])(
     "names the %s space and keeps the scoped project",
     (pluginId, id, title, label, icon) => {
@@ -88,6 +98,9 @@ describe("split plugin headers", () => {
   it("keeps a tool's own title and glyph without a project chip in All projects", () => {
     const view = showHeader("demo", "tool", "Debug console", false);
     expect(screen.getByText("Debug console")).toBeDefined();
+    expect(
+      view.container.querySelector('[data-icon="GridView"]'),
+    ).not.toBeNull();
     expect(view.container.querySelector("[data-pane-scope-chip]")).toBeNull();
   });
   it("sets the title in the thread header's type so split panes match", () => {

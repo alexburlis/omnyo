@@ -6,6 +6,7 @@ import {
   ContextMenuItem,
   ContextMenuTrigger,
 } from "@omnyo/shared-ui/context-menu";
+import { NAVIGATION_ICONS } from "@omnyo/shared-ui/navigation-icons";
 import { Icon, type IconName } from "@omnyo/shared-ui/icon";
 import {
   NavAction,
@@ -43,17 +44,25 @@ const PLACES: readonly Place[] = [
   {
     id: "chats",
     label: "Chats",
-    icon: "Sparkles",
+    icon: NAVIGATION_ICONS.agents,
     badge: { count: 5, tone: "failed" },
   },
-  { id: "bots", label: "Bots", icon: "Bot" },
-  { id: "team", label: "Team", icon: "MessageSquare", badge: { count: 3 } },
-  { id: "work", label: "Work", icon: "ListTodo" },
-  { id: "canvas", label: "Canvas", icon: "GridView" },
+  { id: "bots", label: "Bots", icon: NAVIGATION_ICONS.bots },
+  {
+    id: "team",
+    label: "Team",
+    icon: NAVIGATION_ICONS.team,
+    badge: { count: 3 },
+  },
+  { id: "work", label: "Tasks", icon: NAVIGATION_ICONS.work },
+  { id: "canvas", label: "Canvas", icon: NAVIGATION_ICONS.canvas },
 ];
 
 const MANY_PLACES: readonly Place[] = [
   ...PLACES,
+  { id: "inbox", label: "Inbox", icon: NAVIGATION_ICONS.inbox },
+  { id: "skills", label: "Skills", icon: NAVIGATION_ICONS.skills },
+  { id: "storage", label: "Storage", icon: NAVIGATION_ICONS.storage },
   { id: "review", label: "Pull requests", icon: "GitPullRequest" },
   { id: "stats", label: "Stats", icon: "ChartColumn" },
 ];
@@ -82,7 +91,9 @@ function PlacesStrip({
     <NavStrip
       label="Apps"
       variant={variant}
-      trailing={<NavAction icon={glyph("SlidersHorizontal")} label="Tools" />}
+      trailing={
+        <NavAction icon={glyph(NAVIGATION_ICONS.tools)} label="Tools" />
+      }
     >
       {places.map((place) => (
         <NavStripItem
@@ -126,7 +137,7 @@ function ItemSpecimen({
 }) {
   const item = (
     <NavStripItem
-      icon={glyph("MessageSquare")}
+      icon={glyph(NAVIGATION_ICONS.team)}
       label="Team"
       badge={badge}
       selected={selected}

@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { NAVIGATION_ICONS } from "@omnyo/shared-ui/navigation-icons";
 import { Icon, type IconName } from "@omnyo/shared-ui/icon";
 import {
   NavAction,
@@ -13,10 +14,20 @@ const PLACES: readonly {
   icon: IconName;
   badge?: NavBadge;
 }[] = [
-  { id: "chats", label: "Chats", icon: "Sparkles", badge: { count: 5 } },
-  { id: "bots", label: "Bots", icon: "Bot" },
-  { id: "team", label: "Team", icon: "MessageSquare", badge: { count: 3 } },
-  { id: "work", label: "Work", icon: "ListTodo" },
+  {
+    id: "chats",
+    label: "Chats",
+    icon: NAVIGATION_ICONS.agents,
+    badge: { count: 5 },
+  },
+  { id: "bots", label: "Bots", icon: NAVIGATION_ICONS.bots },
+  {
+    id: "team",
+    label: "Team",
+    icon: NAVIGATION_ICONS.team,
+    badge: { count: 3 },
+  },
+  { id: "work", label: "Tasks", icon: NAVIGATION_ICONS.work },
 ];
 
 export function NavStripExample() {
@@ -27,7 +38,7 @@ export function NavStripExample() {
       label="Apps"
       trailing={
         <NavAction
-          icon={<Icon name="SlidersHorizontal" aria-hidden="true" />}
+          icon={<Icon name={NAVIGATION_ICONS.tools} aria-hidden="true" />}
           label="Tools"
         />
       }

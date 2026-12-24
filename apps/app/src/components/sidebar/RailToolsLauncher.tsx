@@ -19,6 +19,7 @@ import { truncateMenuLabel } from "@omnyo/shared-ui/menu-styles";
 import { GlassInput } from "./glassy/glass-input";
 import { GlassDock, GlassDockItem } from "./glassy/glass-dock";
 import "./glassy/app-picker.css";
+import { NAVIGATION_ICONS } from "@omnyo/shared-ui/navigation-icons";
 import { NavAction } from "@omnyo/shared-ui/nav-strip";
 import { RailIconSize } from "./RailIconSize";
 import { RailToolContextMenuItems } from "./rail-context-menus";
@@ -40,8 +41,6 @@ import {
   preloadPluginPanelIntent,
 } from "@/lib/route-intent-preload";
 import { useOpenBesideLabel } from "./usePaneContentSplitDrag";
-
-export const TOOLS_ICON = "Wrench";
 
 export type RailEntry = SidebarVisibilityItem &
   (
@@ -609,7 +608,7 @@ export function RailToolsLauncher({
             <PopoverTrigger asChild>
               <NavAction
                 ref={buttonRef}
-                icon={<Icon name={TOOLS_ICON} aria-hidden="true" />}
+                icon={<Icon name={NAVIGATION_ICONS.tools} aria-hidden="true" />}
                 label="Tools"
                 aria-label={badgeLabel ? `Tools, ${badgeLabel}` : "Tools"}
                 tooltip={`Tools${badgeLabel ? ` · ${badgeLabel}` : ""}${shortcut ? ` ${shortcut.label}` : ""}`}
@@ -627,7 +626,7 @@ export function RailToolsLauncher({
           aria-label="Tools launcher options"
         >
           <ContextMenuItem onSelect={() => changeOpen(true)}>
-            <Icon name={TOOLS_ICON} aria-hidden="true" />
+            <Icon name={NAVIGATION_ICONS.tools} aria-hidden="true" />
             Open tools
           </ContextMenuItem>
           <ContextMenuItem onSelect={onOpenPlugins}>

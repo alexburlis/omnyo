@@ -137,8 +137,8 @@ buttons. Delete `HudGlyph` once both calls have moved.
 
 When `ICON_NAMES` has no glyph for the picture:
 
-1. If only one plugin needs it, register the artwork once, as Skill Discovery does (`standalone-plugins/skill-discovery/app.tsx:44`): `app.experimental_icons.register({ name: "monaco-save", component: SaveArtwork })`, then `<Icon name="monaco-save" />`. Draw the artwork with `stroke="currentColor"` and let it take `className`. `Icon` renders it inside a `data-icon-root` span, and the `[data-icon-root] :where(path, circle, …)` rule in `theme.css` sets its stroke to `--icon-stroke-width`, so a `strokeWidth` on the artwork has no effect.
-2. If the app or several plugins need it, add a name to `packages/shared-ui/src/components/ui/icon-extended.tsx` first, with its catalog specimen, and migrate afterwards.
+1. If only one plugin needs it, register the artwork once, as [Skill Discovery does for refresh](../../../standalone-plugins/skill-discovery/app.tsx): `app.experimental_icons.register({ name: "monaco-save", component: SaveArtwork })`, then `<Icon name="monaco-save" />`. Draw the artwork with `stroke="currentColor"` and let it take `className`. `Icon` renders it inside a `data-icon-root` span, and the `[data-icon-root] :where(path, circle, …)` rule in `theme.css` sets its stroke to `--icon-stroke-width`, so a `strokeWidth` on the artwork has no effect.
+2. If the app or several plugins need it, add the name to `EXTENDED_ICON_NAMES` and the artwork to `EXTENDED_ICON_MAP`. Use the [shared destination roles](../components/navigation-strip.md#destination-icons) for app navigation.
 
 Do not keep a raw `HugeiconsIcon` for a missing name. Count the users of each glyph in the table above to choose between 1 and 2; Tasks' six `WorkGlyph` keys with no name (`kanban`, `progress`, `live`, `backlog`, `display`, `milestone`) are one plugin's, so they take 1.
 

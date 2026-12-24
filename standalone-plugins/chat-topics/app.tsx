@@ -1,3 +1,4 @@
+import { NAVIGATION_ICONS } from "@omnyo/shared-ui/navigation-icons";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent } from "react";
 import { createPortal } from "react-dom";
@@ -1775,7 +1776,7 @@ export default definePluginApp((app) => {
   app.slots.navPanel({
     id: "inbox",
     title: "Inbox",
-    icon: "Mail",
+    icon: NAVIGATION_ICONS.inbox,
     path: "inbox",
     component: DecisionInbox,
     experimental_sidebar: InboxSidebar,
