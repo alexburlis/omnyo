@@ -423,7 +423,12 @@ it("retries failed unread metadata without refetching the healthy project", asyn
   expect(call).toHaveBeenCalledWith(
     "project.unseen",
     { projectId: "unread-retry" },
-    { pageLoad: true, timeoutMs: 10_000, retryOnHeaderTimeout: true },
+    {
+      pageLoad: true,
+      timeoutMs: 10_000,
+      retryOnHeaderTimeout: true,
+      retryOnBodyTimeout: true,
+    },
   );
   fireEvent.click(view.getByRole("button", { name: "Retry" }));
   await waitFor(() => expect(view.queryByRole("alert")).toBeNull());
