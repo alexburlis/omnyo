@@ -1,0 +1,15 @@
+{
+  "$schema": "https://ui.shadcn.com/schema/registry-item.json",
+  "name": "navigation-icons",
+  "type": "registry:ui",
+  "title": "navigation-icons",
+  "description": "Omnyo ui \"navigation-icons\" — vendored from the Omnyo app's own source (version-matched to this Omnyo release).",
+  "files": [
+    {
+      "path": "registry/components/ui/navigation-icons.ts",
+      "content": "/** Shared by the rail, panel headers, plugins and the navigation catalog.\n * Keys follow sidebar space IDs (agents is Chats, work is Tasks). */\nexport const NAVIGATION_ICONS = {\n  inbox: \"Inbox\",\n  agents: \"MessageSquare\",\n  bots: \"Bot\",\n  team: \"Users\",\n  work: \"ListTodo\",\n  canvas: \"Whiteboard\",\n  skills: \"BookOpen\",\n  storage: \"HardDrive\",\n  tools: \"Wrench\",\n} as const;\n",
+      "type": "registry:ui",
+      "target": "components/ui/navigation-icons.ts"
+    }
+  ]
+}

@@ -188,7 +188,6 @@ function HeaderPopover({ trigger, title, className, children, control }: HeaderP
         }}
         className={className}
         align="end"
-        collisionPadding={8}
         hideWhenDetached
         aria-label={title}
         mobileTitle={title}

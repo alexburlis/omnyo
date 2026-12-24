@@ -144,7 +144,8 @@ describe("native context-menu collection", () => {
   });
 
   it("keeps long dynamic labels within the native contract and dispatches their actions", async () => {
-    const title = "Long title ".repeat(30);
+    const prefix = "A".repeat(108);
+    const title = prefix + "👨‍👩‍👦".repeat(30);
     const choose = vi.fn();
 
     const { show, selection } = renderMenu(
@@ -165,8 +166,55 @@ describe("native context-menu collection", () => {
     expect(
       omnyoDesktopContextMenuRequestSchema.safeParse(request).success,
     ).toBe(true);
+    expect(request.items).toMatchObject([
+      { type: "label", label: prefix + "…" },
+      { type: "item", label: prefix + "…" },
+    ]);
     await act(async () => selection.resolve(request.items[1]!.id));
     expect(choose).toHaveBeenCalledTimes(1);
+  });
+
+  it("uses accessible names for icon-only rows and ignores shortcut hints", async () => {
+    const { show, selection } = renderMenu(
+      <ContextMenu>
+        <ContextMenuTrigger asChild>
+          <button type="button">Actions</button>
+        </ContextMenuTrigger>
+        <ContextMenuContent>
+          <ContextMenuLabel aria-label="Workspace">
+            <Icon name="Folder" />
+          </ContextMenuLabel>
+          <ContextMenuSub>
+            <ContextMenuSubTrigger aria-label="Preferences">
+              <Icon name="Settings" />
+            </ContextMenuSubTrigger>
+            <ContextMenuSubContent>
+              <ContextMenuItem aria-label="Edit profile">
+                <Icon name="Edit" />
+                <ContextMenuShortcut>⌘E</ContextMenuShortcut>
+              </ContextMenuItem>
+              <ContextMenuItem textValue="Move" aria-label="Move item">
+                Longer title
+              </ContextMenuItem>
+            </ContextMenuSubContent>
+          </ContextMenuSub>
+        </ContextMenuContent>
+      </ContextMenu>,
+    );
+
+    rightClick();
+    await waitFor(() => expect(show).toHaveBeenCalledTimes(1));
+    const [[request]] = show.mock.calls;
+    expect(
+      omnyoDesktopContextMenuRequestSchema.parse(request).items,
+    ).toMatchObject([
+      { label: "Workspace" },
+      {
+        label: "Preferences",
+        submenu: [{ label: "Edit profile" }, { label: "Move" }],
+      },
+    ]);
+    await act(async () => selection.resolve(null));
   });
 
   it("keeps submenu items nested and dispatches the chosen radio handler", async () => {

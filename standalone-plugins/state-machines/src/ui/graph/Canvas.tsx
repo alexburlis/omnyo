@@ -1,3 +1,4 @@
+import { FLOATING_PLACEMENT } from "@omnyo/shared-ui/surface-styles";
 import { experimental_copyToClipboard, experimental_Icon as Icon } from "@omnyo/plugin-sdk/app";
 import { Button } from "@omnyo/shared-ui/button";
 import {
@@ -1609,7 +1610,7 @@ export function Canvas(props: CanvasProps) {
                   size="wide"
                   side="top"
                   align="start"
-                  sideOffset={8}
+                  sideOffset={FLOATING_PLACEMENT.gap.detached}
                   aria-label="Add state"
                 >
                   {STATE_KINDS.map((kind) => (

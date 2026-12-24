@@ -1,0 +1,18 @@
+{
+  "$schema": "https://ui.shadcn.com/schema/registry-item.json",
+  "name": "surface-styles",
+  "type": "registry:ui",
+  "title": "surface-styles",
+  "description": "Omnyo ui \"surface-styles\" — vendored from the Omnyo app's own source (version-matched to this Omnyo release).",
+  "registryDependencies": [
+    "@omnyo/design-tokens"
+  ],
+  "files": [
+    {
+      "path": "registry/components/ui/surface-styles.ts",
+      "content": "import { SPACE } from \"./design-tokens.js\";\n\nexport { SPACE, FLOATING_PLACEMENT, type Space } from \"./design-tokens.js\";\n\nexport const FLOATING_PANEL_CLASS = [\n  \"z-50 rounded-xl omnyo-glass-popover text-popover-foreground outline-none\",\n  SPACE.section.inset,\n  \"max-w-(--radix-popper-available-width) max-h-(--radix-popper-available-height) overflow-auto\",\n].join(\" \");\n\nexport const COMPACT_PANEL_CLASS = \"overflow-y-auto px-4 pt-2 pb-4\";\n\nexport const MODAL_OVERLAY_CLASS = \"fixed inset-0 z-50 bg-(--material-overlay)\";\n\nexport const PANEL_CLASS = [\n  \"fixed z-50 bg-surface-elevated shadow-(--material-shadow-float)\",\n  SPACE.section.gap,\n  SPACE.panel.inset,\n].join(\" \");\n\nexport const CENTERED_PANEL_CLASS = [\n  PANEL_CLASS,\n  \"left-1/2 top-1/2 grid grid-cols-[minmax(0,1fr)] max-h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] max-w-lg -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-2xl forced-colors:border forced-colors:border-border\",\n].join(\" \");\n\nexport const PANEL_CLOSE_CLASS =\n  \"absolute right-3 top-3 inline-flex size-7 pointer-coarse:size-11 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-state-hover hover:text-foreground disabled:pointer-events-none\";\n\nexport const PANEL_HEADER_CLASS =\n  \"flex flex-col space-y-2 text-center sm:text-left\";\n\nexport const PANEL_FOOTER_CLASS =\n  \"flex flex-col-reverse sm:flex-row sm:justify-end\";\n",
+      "type": "registry:ui",
+      "target": "components/ui/surface-styles.ts"
+    }
+  ]
+}

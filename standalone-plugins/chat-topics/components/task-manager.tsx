@@ -1,3 +1,6 @@
+import { HOVER_DELAY_MS } from "@omnyo/shared-ui/motion";
+import { Switch } from "@omnyo/shared-ui/switch";
+import { FLOATING_PLACEMENT } from "@omnyo/shared-ui/surface-styles";
 import {
   useCallback,
   useEffect,
@@ -72,7 +75,8 @@ export function TaskManagerToggle({ footer = false }: { footer?: boolean }) {
       case "open":
         return;
       case "pending-open": {
-        const delay = popover.trigger === "touch" ? 450 : 250;
+        const delay =
+          popover.trigger === "touch" ? HOVER_DELAY_MS.longPress : HOVER_DELAY_MS.preview;
 
         const timer = setTimeout(() => {
           if (popover.trigger === "touch") longPressed.current = true;
@@ -95,7 +99,7 @@ export function TaskManagerToggle({ footer = false }: { footer?: boolean }) {
             keepOpen,
             frozenUsage: usageRef.current,
           });
-        }, 160);
+        }, HOVER_DELAY_MS.close);
 
         return () => clearTimeout(timer);
       }
@@ -181,67 +185,67 @@ export function TaskManagerToggle({ footer = false }: { footer?: boolean }) {
               return false;
             }}
           >
-            <button
-              ref={trigger}
-              type="button"
-              role="switch"
-              aria-label="Task Manager"
-              aria-description="Hover or focus for machine and process usage. Click to show or hide sidebar readings. On touch, hold for the overview."
-              aria-haspopup="dialog"
-              aria-checked={enabled}
-              aria-controls={isOpen ? id : undefined}
-              aria-expanded={isOpen}
-              className="ct-task-toggle"
-              data-placement={footer ? "footer" : "list"}
-              onClick={() => {
-                if (!longPressed.current) setTaskManager(!enabled);
-                longPressed.current = false;
-              }}
-              onPointerEnter={(event) => {
-                if (
-                  event.pointerType === "touch" ||
-                  hasOverlayPeer(event.currentTarget, panel.current)
-                )
-                  return;
-                dispatch({ type: "HOVER_ENTER" });
-              }}
-              onPointerLeave={leave}
-              onPointerDown={(event) => {
-                longPressed.current = false;
+            <Switch asChild checked={enabled}>
+              <button
+                ref={trigger}
+                type="button"
+                aria-label="Task Manager"
+                aria-description="Hover or focus for machine and process usage. Click to show or hide sidebar readings. On touch, hold for the overview."
+                aria-haspopup="dialog"
+                aria-controls={isOpen ? id : undefined}
+                aria-expanded={isOpen}
+                className="ct-task-toggle"
+                data-placement={footer ? "footer" : "list"}
+                onClick={() => {
+                  if (!longPressed.current) setTaskManager(!enabled);
+                  longPressed.current = false;
+                }}
+                onPointerEnter={(event) => {
+                  if (
+                    event.pointerType === "touch" ||
+                    hasOverlayPeer(event.currentTarget, panel.current)
+                  )
+                    return;
+                  dispatch({ type: "HOVER_ENTER" });
+                }}
+                onPointerLeave={leave}
+                onPointerDown={(event) => {
+                  longPressed.current = false;
 
-                if (event.pointerType === "touch") dispatch({ type: "TOUCH_HOLD_START" });
-              }}
-              onPointerUp={() => dispatch({ type: "TOUCH_HOLD_CANCEL" })}
-              onPointerCancel={() => dispatch({ type: "TOUCH_HOLD_CANCEL" })}
-              onFocus={(event) => {
-                if (
-                  !restoringFocus.current &&
-                  event.currentTarget.matches(":focus-visible") &&
-                  !hasOverlayPeer(event.currentTarget, panel.current)
-                )
-                  dispatch({ type: "OPEN_IMMEDIATE" });
-              }}
-              onBlur={(event) => {
-                if (
-                  !(event.relatedTarget instanceof Node) ||
-                  !panel.current?.contains(event.relatedTarget)
-                )
-                  leave();
-              }}
-              onKeyDown={(event) => {
-                if (
-                  event.key === "ArrowUp" ||
-                  event.key === "ArrowDown" ||
-                  (event.key === "Tab" && !event.shiftKey && isOpen && !compact)
-                ) {
-                  event.preventDefault();
-                  dispatch({ type: "OPEN_IMMEDIATE" });
-                  focusOverview();
-                }
-              }}
-            >
-              <Icon name="ChartColumn" aria-hidden className="size-4" />
-            </button>
+                  if (event.pointerType === "touch") dispatch({ type: "TOUCH_HOLD_START" });
+                }}
+                onPointerUp={() => dispatch({ type: "TOUCH_HOLD_CANCEL" })}
+                onPointerCancel={() => dispatch({ type: "TOUCH_HOLD_CANCEL" })}
+                onFocus={(event) => {
+                  if (
+                    !restoringFocus.current &&
+                    event.currentTarget.matches(":focus-visible") &&
+                    !hasOverlayPeer(event.currentTarget, panel.current)
+                  )
+                    dispatch({ type: "OPEN_IMMEDIATE" });
+                }}
+                onBlur={(event) => {
+                  if (
+                    !(event.relatedTarget instanceof Node) ||
+                    !panel.current?.contains(event.relatedTarget)
+                  )
+                    leave();
+                }}
+                onKeyDown={(event) => {
+                  if (
+                    event.key === "ArrowUp" ||
+                    event.key === "ArrowDown" ||
+                    (event.key === "Tab" && !event.shiftKey && isOpen && !compact)
+                  ) {
+                    event.preventDefault();
+                    dispatch({ type: "OPEN_IMMEDIATE" });
+                    focusOverview();
+                  }
+                }}
+              >
+                <Icon name="ChartColumn" aria-hidden className="size-4" />
+              </button>
+            </Switch>
           </ContextMenuTrigger>
         </PopoverAnchor>
         <ContextMenuContent
@@ -282,8 +286,7 @@ export function TaskManagerToggle({ footer = false }: { footer?: boolean }) {
         }
         side="top"
         align="start"
-        sideOffset={8}
-        collisionPadding={8}
+        sideOffset={FLOATING_PLACEMENT.gap.detached}
         hideWhenDetached
         updatePositionStrategy="always"
         inert={!isOpen}

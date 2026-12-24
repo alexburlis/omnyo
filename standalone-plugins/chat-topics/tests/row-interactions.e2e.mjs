@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { dirname, resolve } from "node:path";
+import { build } from "esbuild";
 import { chromium, webkit } from "playwright-core";
 import {
   createBrowserPluginModuleLoader,
@@ -32,6 +33,27 @@ const bundle = await readFile(resolve(bundlePaths[0] ?? "dist/app.js"), "utf8");
 const css = await readFile(resolve(bundlePaths[1] ?? "dist/app.css"), "utf8");
 
 const taskManagerOnly = process.argv.includes("--task-manager-only");
+
+// The overview must leave the sidebar's flex layout and handle focus and Escape
+// through the same popover implementation the host supplies.
+if (taskManagerOnly) {
+  const ui = createRequire(createRequire(import.meta.url).resolve("@omnyo/shared-ui/popover"));
+
+  const overlays = await build({
+    stdin: {
+      contents:
+        'export * as popover from "@radix-ui/react-popover"; export * as contextMenu from "@radix-ui/react-context-menu";',
+      resolveDir: dirname(ui.resolve("@omnyo/shared-ui/popover")),
+    },
+    bundle: true,
+    write: false,
+    format: "cjs",
+    platform: "browser",
+    external: ["react", "react-dom"],
+  });
+
+  moduleSources.overlays = overlays.outputFiles[0].text;
+}
 
 const shelfOnly = process.argv.includes("--shelf-only");
 
@@ -457,26 +479,28 @@ try {
           }),
           experimental_THREAD_ACTION_GROUPS: { organize: "organize" },
         },
-        radixContextMenu: contextMenu,
-        radixPopover: {
-          Root: ({ open, children }) =>
-            react.createElement(PopoverState.Provider, { value: Boolean(open) }, children),
-          Popover: ({ open, children }) =>
-            react.createElement(PopoverState.Provider, { value: Boolean(open) }, children),
-          Trigger: noopComponent,
-          PopoverTrigger: noopComponent,
-          Anchor: react.forwardRef(({ children }, _ref) => children ?? null),
-          PopoverAnchor: react.forwardRef(({ children }, _ref) => children ?? null),
-          Portal: ({ children }) => (react.useContext(PopoverState) ? children : null),
-          PopoverPortal: ({ children }) => (react.useContext(PopoverState) ? children : null),
-          Content: forwardDiv,
-          PopoverContent: forwardDiv,
-          Arrow: () => null,
-          PopoverArrow: () => null,
-          Close: () => null,
-          PopoverClose: () => null,
-          createPopoverScope: () => () => ({}),
-        },
+        radixContextMenu: sources.overlays ? load("overlays").contextMenu : contextMenu,
+        radixPopover: sources.overlays
+          ? load("overlays").popover
+          : {
+              Root: ({ open, children }) =>
+                react.createElement(PopoverState.Provider, { value: Boolean(open) }, children),
+              Popover: ({ open, children }) =>
+                react.createElement(PopoverState.Provider, { value: Boolean(open) }, children),
+              Trigger: noopComponent,
+              PopoverTrigger: noopComponent,
+              Anchor: react.forwardRef(({ children }, _ref) => children ?? null),
+              PopoverAnchor: react.forwardRef(({ children }, _ref) => children ?? null),
+              Portal: ({ children }) => (react.useContext(PopoverState) ? children : null),
+              PopoverPortal: ({ children }) => (react.useContext(PopoverState) ? children : null),
+              Content: forwardDiv,
+              PopoverContent: forwardDiv,
+              Arrow: () => null,
+              PopoverArrow: () => null,
+              Close: () => null,
+              PopoverClose: () => null,
+              createPopoverScope: () => () => ({}),
+            },
         radixDropdownMenu: {
           Root: noopComponent,
           DropdownMenu: noopComponent,
@@ -1526,6 +1550,7 @@ try {
     const sidebar = page.locator('main[data-omnyo-plugin="chat-topics"]');
     await sidebar.evaluate((element) => {
       element.style.width = "300px";
+      element.style.zIndex = "0";
     });
     const projectTitle = page.locator('[data-sidebar-thread-id="active"] .ct-row-title');
 
@@ -1555,10 +1580,12 @@ try {
     await chat.locator("summary").press("Enter");
     assert.ok(await compile.isVisible());
     assert.deepEqual(await projectTitle.boundingBox(), beforeHover);
-    const sidebarPreference = popup.getByRole("checkbox", { name: "Show usage in sidebar" });
-    await sidebarPreference.check();
+    const sidebarPreference = popup.getByRole("switch", { name: "Show usage in sidebar" });
+    await sidebarPreference.click();
+    assert.equal(await sidebarPreference.getAttribute("aria-checked"), "true");
     assert.equal(await toggle.getAttribute("aria-checked"), "true");
-    await sidebarPreference.uncheck();
+    await sidebarPreference.click();
+    assert.equal(await sidebarPreference.getAttribute("aria-checked"), "false");
     assert.equal(
       await popup.locator(".ct-task-process").filter({ hasText: "watch-fixture" }).count(),
       1,
@@ -1623,6 +1650,8 @@ try {
     await machine.focus();
     await page.keyboard.press("Escape");
     await popup.waitFor({ state: "hidden" });
+    // Radix returns focus after the portal unmounts.
+    await toggle.and(page.locator(":focus")).waitFor();
     assert.ok(await toggle.evaluate((el) => el === document.activeElement));
     assert.equal(await toggle.evaluate((el) => getComputedStyle(el).outlineStyle), "solid");
     assert.equal(

@@ -9,6 +9,7 @@ import {
   OMNYO_DESKTOP_SHOW_CONTEXT_MENU_CHANNEL,
   type OmnyoDesktopContextMenuItem,
 } from "@omnyo/desktop-contract";
+import { desktopMenuLabel } from "./desktop-menu-label.js";
 import {
   assertTrustedApplicationIpcSender,
   type TrustedApplicationIpcSenderOptions,
@@ -65,10 +66,10 @@ export function registerDesktopNativeMenuIpc(
             if (item.type === "separator") return { type: "separator" };
 
             if (item.type === "label")
-              return { label: item.label, enabled: false };
+              return { ...desktopMenuLabel(item.label), enabled: false };
 
             return {
-              label: item.label,
+              ...desktopMenuLabel(item.label),
               enabled: item.enabled,
               ...(item.checkKind
                 ? { type: item.checkKind, checked: item.checked }

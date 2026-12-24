@@ -32,6 +32,7 @@ import {
   resolveAnchorElement,
   scrollTopForSnapshotOffset,
   TIMELINE_ROW_ID_SELECTOR,
+  timelineViewportTop,
   type TimelineScrollSnapshot,
   type TimelineScrollViewState,
 } from "./bottom-anchored-scroll-snapshot.js";
@@ -228,7 +229,7 @@ function contentOffsetOf(
 ): number {
   return (
     element.getBoundingClientRect()[edge] -
-    scrollArea.getBoundingClientRect().top +
+    timelineViewportTop(scrollArea) +
     scrollArea.scrollTop
   );
 }
@@ -408,7 +409,7 @@ export function BottomAnchoredScrollBody({
 
   const captureReadingAnchor = useCallback(
     (scrollArea: HTMLElement): ReadingAnchor | null => {
-      const viewportTop = scrollArea.getBoundingClientRect().top;
+      const viewportTop = timelineViewportTop(scrollArea);
 
       const row = firstVisibleTimelineRow(scrollArea, viewportTop);
 
@@ -723,7 +724,7 @@ export function BottomAnchoredScrollBody({
       scrollTopForSnapshotOffset({
         scrollTop: scrollArea.scrollTop,
         elementTop: element.getBoundingClientRect().top,
-        viewportTop: scrollArea.getBoundingClientRect().top,
+        viewportTop: timelineViewportTop(scrollArea),
         offset,
         maxScrollTop: maxScrollOffset(scrollArea),
       }),
@@ -817,7 +818,7 @@ export function BottomAnchoredScrollBody({
           rowId: anchor.rowId,
           descendantIndex: anchor.leafIndex,
           elementTop: targetElement.getBoundingClientRect().top,
-          viewportTop: scrollArea.getBoundingClientRect().top,
+          viewportTop: timelineViewportTop(scrollArea),
         })
       : null;
   }, [captureReadingAnchor]);

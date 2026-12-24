@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef } from "react";
+import { HOVER_DELAY_MS } from "@omnyo/shared-ui/motion";
 import { useResponsiveOverlayBehavior } from "@omnyo/shared-ui/responsive-overlay";
 
 interface HoverPopoverHandlers {
@@ -144,10 +145,6 @@ function hoverPopoverReducer(
   }
 }
 
-const DEFAULT_OPEN_DELAY_MS = 0;
-
-const DEFAULT_CLOSE_DELAY_MS = 160;
-
 const noop = () => undefined;
 
 const preventAutoFocus = (event: Event) => {
@@ -171,8 +168,8 @@ const NON_HOVERABLE_CONTENT_PROPS: HoverPopoverHandlers = {
 };
 
 export function useHoverPopover({
-  openDelayMs = DEFAULT_OPEN_DELAY_MS,
-  closeDelayMs = DEFAULT_CLOSE_DELAY_MS,
+  openDelayMs = HOVER_DELAY_MS.preview,
+  closeDelayMs = HOVER_DELAY_MS.close,
   hoverableContent = true,
 }: UseHoverPopoverOptions = {}): UseHoverPopoverResult {
   const { supportsHover } = useResponsiveOverlayBehavior();

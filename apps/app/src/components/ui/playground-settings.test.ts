@@ -1,0 +1,128 @@
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import {
+  MENU_CONTENT_BASE_CLASS,
+  MENU_ITEM_BASE_CLASS,
+  MENU_WIDTH_CLASS,
+} from "@omnyo/shared-ui/menu-styles";
+import { FLOATING_PANEL_CLASS, SPACE } from "@omnyo/shared-ui/surface-styles";
+import {
+  DEFAULTS,
+  GROUPS,
+  changedKeys,
+  decodeSettings,
+  encodeSettings,
+  handoff,
+} from "../../../.ladle/playground/settings";
+
+const css = readFileSync(new URL("./theme.css", import.meta.url), "utf8");
+
+describe("Onyx playground", () => {
+  it("uses the Onyx palette and the shared spacing and surface defaults", () => {
+    const onyx = css
+      .split(":root:where(.dark:not([data-app-palette])) {")[1]
+      ?.split("}")[0];
+
+    expect(onyx).toContain("--canvas: var(--material-onyx-canvas);");
+    expect(onyx).toContain("--ink: var(--material-onyx-ink);");
+    expect(onyx).toContain("--sidebar: var(--window-backdrop);");
+
+    for (const { controls } of GROUPS) {
+      for (const control of controls) {
+        if (control.kind !== "color") continue;
+
+        const block = control.source.startsWith("--material-onyx-")
+          ? css
+          : onyx;
+
+        expect(block).toContain(`${control.source}: ${DEFAULTS[control.key]};`);
+      }
+    }
+
+    expect(css.split("color-scheme: dark;")[1]?.split("}")[0]).toContain(
+      `--radius: ${DEFAULTS.radius / 16}rem;`,
+    );
+    expect(css).toContain(`--spacing: ${DEFAULTS.spacing / 16}rem;`);
+    expect(MENU_WIDTH_CLASS).toContain(
+      `max-w-[min(${DEFAULTS.menuWidth / 16}rem,`,
+    );
+    expect(MENU_CONTENT_BASE_CLASS.split(" ")).toContain(
+      `p-${DEFAULTS.menuPadding / DEFAULTS.spacing}`,
+    );
+    expect(MENU_ITEM_BASE_CLASS.split(" ")).toContain(
+      `py-${DEFAULTS.rowPadding / DEFAULTS.spacing}`,
+    );
+    expect(FLOATING_PANEL_CLASS.split(" ")).toContain(SPACE.section.inset);
+    expect(SPACE.section.inset).toBe(
+      `p-${DEFAULTS.panelPadding / DEFAULTS.spacing}`,
+    );
+  });
+
+  it("round trips all controls at their bounds and exposes each exactly once", () => {
+    const keys = [];
+
+    for (const bound of ["min", "max"] as const) {
+      const settings = { ...DEFAULTS };
+
+      for (const { controls } of GROUPS) {
+        for (const control of controls) {
+          if (bound === "min") keys.push(control.key);
+
+          if (control.kind === "color") {
+            settings[control.key] = bound === "min" ? "#000000" : "#ffffff";
+          } else {
+            settings[control.key] = control[bound];
+          }
+        }
+      }
+
+      expect(decodeSettings(encodeSettings(settings))).toEqual(settings);
+    }
+
+    expect(keys.sort()).toEqual(Object.keys(DEFAULTS).sort());
+  });
+
+  it("serializes only edits in schema order and explains them in the handoff", () => {
+    const settings = {
+      ...DEFAULTS,
+      preview: 0,
+      spacing: 4.25,
+      panel: "#112233",
+    };
+
+    expect(encodeSettings(DEFAULTS)).toBe("");
+    expect(encodeSettings(settings)).toBe(
+      "v1_panel-112233_spacing-4.25_preview-0",
+    );
+    expect(decodeSettings(encodeSettings(settings))).toEqual(settings);
+    expect(changedKeys(settings)).toEqual(["panel", "spacing", "preview"]);
+    expect(handoff(settings)).toContain(
+      `--material-panel) ${DEFAULTS.panel} → #112233`,
+    );
+    expect(handoff(settings)).toContain(
+      `HOVER_DELAY_MS.preview) ${DEFAULTS.preview}ms → 0ms`,
+    );
+    expect(handoff(settings)).not.toContain("--radius");
+  });
+
+  it("ignores unsupported versions, malformed values, unknown keys and out-of-range edits", () => {
+    for (const value of [
+      null,
+      undefined,
+      "",
+      "v2_gap-12",
+      "v1_gap-12" + "_".repeat(1024),
+    ]) {
+      expect(decodeSettings(value)).toEqual(DEFAULTS);
+    }
+
+    const value =
+      "v1_ink-123_menuWidth-9999_preview--1_radius-4px_spacing-3.1_toggle-NaN_close-1e2_gap-_constructor-1_panel-ABCDEF_edge-14";
+
+    expect(decodeSettings(value)).toEqual({
+      ...DEFAULTS,
+      panel: "#abcdef",
+      edge: 14,
+    });
+  });
+});

@@ -257,7 +257,7 @@ export function ContinueInOwnChatBar({
           <div className="flex min-w-0 items-start gap-2 text-muted-foreground">
             <Icon
               name="Lock"
-              className="mt-[3px] size-3.5 shrink-0 text-subtle-foreground"
+              className="mt-0.75 size-3.5 shrink-0 text-subtle-foreground"
               aria-hidden="true"
             />
             <span>
@@ -288,7 +288,7 @@ export function ContinueInOwnChatBar({
           >
             <Icon
               name="AlertCircle"
-              className="mt-[3px] size-3.5 shrink-0"
+              className="mt-0.75 size-3.5 shrink-0"
               aria-hidden="true"
             />
             <span className="min-w-0 [overflow-wrap:anywhere]">

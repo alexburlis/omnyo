@@ -40,7 +40,7 @@ const PROJECT_SEARCH_MIN_OPTIONS = 5;
 const NO_HIGHLIGHT_VALUE = "__project-picker-idle__";
 
 const PROJECT_PICKER_ITEM_CLASS_NAME =
-  "py-[0.3125rem] text-xs max-md:pointer-coarse:py-2";
+  "py-1.25 text-xs max-md:pointer-coarse:py-2";
 
 export interface ProjectSelectorOption {
   id: string;

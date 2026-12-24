@@ -711,7 +711,7 @@ function RecordRow({
                 </span>
               </span>
               <span className="wd-summary">{item.summary}</span>
-              <span className="flex flex-wrap gap-1.5 items-center mt-[7px]">
+              <span className="flex flex-wrap gap-1.5 items-center mt-1.75">
                 {item.approval && <Chip icon="MessageQuestion">Approval</Chip>}
                 {!isAction && <Outcome outcome={item.outcome} />}
                 {item.important && !item.seenAt && (

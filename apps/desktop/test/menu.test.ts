@@ -294,6 +294,29 @@ describe("application menu", () => {
     expect(signInToConnect).toHaveBeenCalledOnce();
   });
 
+  it("keeps long server names accessible in the shared popup without changing selection", () => {
+    const selectServer = vi.fn();
+    const name = "a".repeat(80) + ".example";
+
+    const [target] = findServerSubmenu(
+      buildApplicationMenuTemplate(
+        menuArgs(() => {}, {
+          selectServer,
+          servers: [{ checked: true, id: "chosen", name }],
+        }),
+      ),
+    );
+
+    expect(target).toMatchObject({
+      label: "a".repeat(39) + "…",
+      accessibilityLabel: name,
+      toolTip: name,
+      checked: true,
+    });
+    target?.click?.({} as never, undefined, {} as never);
+    expect(selectServer).toHaveBeenCalledWith("chosen");
+  });
+
   it("builds a Server menu with multiple custom targets and separate add/edit actions", () => {
     const selectServer = vi.fn();
     const setServerUrl = vi.fn();

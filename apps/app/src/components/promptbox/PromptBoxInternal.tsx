@@ -4794,7 +4794,7 @@ export function PromptBoxInternal({
                   ref={actionRowRef}
                   data-promptbox-action-row=""
                   className={cn(
-                    "relative flex min-w-0 shrink-0 select-none flex-row flex-nowrap items-center gap-1 pb-2 pl-3.5 pr-[13px] pt-1.5",
+                    "relative flex min-w-0 shrink-0 select-none flex-row flex-nowrap items-center gap-1 pb-2 pl-3.5 pr-3.25 pt-1.5",
                     !showCompactLayout &&
                       "min-h-11.5 max-md:min-h-9 max-md:flex-nowrap max-md:gap-1 max-md:px-1.5 max-md:pb-1 max-md:pt-0 max-md:pointer-coarse:min-h-11",
                     narrowActionRow && "flex-wrap",

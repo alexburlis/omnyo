@@ -61,6 +61,7 @@ const provedRoots = {
   "apps/app/src/views/thread-detail/ThreadDetailHeader.tsx": 2,
   "plugins/docs/app.tsx": 2,
   "plugins/git/FileRow.tsx": 1,
+  "plugins/inline-vis/preview-menu.tsx": 1,
   "plugins/monaco-editor/components/FileTreePanel.tsx": 2,
   "plugins/tasks/views/list/property-menus.tsx": 1,
   "plugins/tasks/views/work/list.tsx": 1,

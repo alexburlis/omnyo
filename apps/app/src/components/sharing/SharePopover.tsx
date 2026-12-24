@@ -1,3 +1,4 @@
+import { FLOATING_PLACEMENT } from "@omnyo/shared-ui/surface-styles";
 import { useMemo, useState } from "react";
 import { Avatar, AvatarFallback, AvatarImage } from "@omnyo/shared-ui/avatar";
 import { Button } from "@omnyo/shared-ui/button";
@@ -475,7 +476,7 @@ export function SharePopover({
       )}
       <PopoverContent
         align={align}
-        sideOffset={6}
+        sideOffset={FLOATING_PLACEMENT.gap.loose}
         mobileTitle="Share chat"
         className="w-88 max-w-[calc(100vw-2rem)] p-3.5"
       >

@@ -1,3 +1,4 @@
+import { FLOATING_PLACEMENT } from "@omnyo/shared-ui/surface-styles";
 import { Button } from "@omnyo/shared-ui/button";
 import { Icon } from "@omnyo/shared-ui/icon";
 import {
@@ -314,7 +315,7 @@ export function PaneHeaderControls({
           </Tooltip>
           <DropdownMenuContent
             align="end"
-            sideOffset={6}
+            sideOffset={FLOATING_PLACEMENT.gap.loose}
             size="compact"
             className="w-52"
           >

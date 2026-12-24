@@ -1,3 +1,4 @@
+import { FLOATING_PLACEMENT } from "@omnyo/shared-ui/surface-styles";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   experimental_Icon as Icon,
@@ -42,6 +43,7 @@ import { SpeedAllowance } from "./speed-allowance.tsx";
 import {
   CONTROL_PRESS_FEEDBACK,
   CONTROL_PRESS_TRANSITION,
+  HOVER_DELAY_MS,
 } from "@omnyo/shared-ui/motion";
 
 type ProviderRecord = { id: string; displayName?: string };
@@ -517,10 +519,6 @@ function ProviderRing({
   );
 }
 
-const HOVER_OPEN_DELAY_MS = 200;
-
-const HOVER_CLOSE_DELAY_MS = 250;
-
 type DetailsMode = "closed" | "hover" | "pinned";
 
 function useHoverDetails() {
@@ -550,7 +548,7 @@ function useHoverDetails() {
         timer.current = null;
 
         if (modeRef.current === "closed") change("hover");
-      }, HOVER_OPEN_DELAY_MS);
+      }, HOVER_DELAY_MS.preview);
     },
     [change, clear],
   );
@@ -565,7 +563,7 @@ function useHoverDetails() {
         timer.current = null;
 
         if (modeRef.current === "hover") change("closed");
-      }, HOVER_CLOSE_DELAY_MS);
+      }, HOVER_DELAY_MS.close);
     },
     [change, clear],
   );
@@ -889,7 +887,7 @@ function DetailMeter({ meter }: { meter: MeterModel }): React.ReactElement {
       </span>
       {pace === null ? null : (
         <span
-          className="absolute -top-[3px] -bottom-[3px] w-px rounded-full bg-sidebar-foreground/45"
+          className="absolute -top-0.75 -bottom-0.75 w-px rounded-full bg-sidebar-foreground/45"
           style={{ left: `${pace}%`, marginLeft: "-0.5px" }}
         />
       )}
@@ -993,7 +991,7 @@ function UsageLegend(): React.ReactElement {
           aria-hidden={true}
           className="relative block h-1.5 w-4 rounded-full bg-sidebar-foreground/12"
         >
-          <span className="absolute -top-[3px] -bottom-[3px] left-1/2 w-px bg-sidebar-foreground/45" />
+          <span className="absolute -top-0.75 -bottom-0.75 left-1/2 w-px bg-sidebar-foreground/45" />
         </span>
         Time left this week
       </span>
@@ -1380,7 +1378,7 @@ export function FooterUsage({
       <PopoverContent
         side={rail ? "right" : "top"}
         align="end"
-        sideOffset={8}
+        sideOffset={FLOATING_PLACEMENT.gap.detached}
         aria-label="Account usage details"
         mobileTitle="Account usage"
         className="flex max-h-(--radix-popover-content-available-height) w-88 max-w-[calc(100vw_-_2rem)] flex-col p-0"

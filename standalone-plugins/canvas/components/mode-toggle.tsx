@@ -1,3 +1,4 @@
+import { Switch, SwitchIndicator } from "@omnyo/shared-ui/switch";
 import { LOCAL_OWNER } from "../access-contract";
 import { useCanvasViewer } from "./access-data";
 import { useEffect, useId, useRef, useState } from "react";
@@ -24,7 +25,7 @@ const captions: Record<CanvasState, string> = {
   on: "On. Turning it off keeps the board.",
 };
 
-function Switch({
+function CanvasSwitch({
   state,
   error,
   onClick,
@@ -34,6 +35,7 @@ function Switch({
   onClick(): void;
 }) {
   const caption = useId();
+  const checked = state === "on" || state === "pending";
   const button = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
@@ -42,29 +44,27 @@ function Switch({
 
   return (
     <div className="p-1">
-      <button
-        ref={button}
-        type="button"
-        role="switch"
-        className="cnv-switch"
-        aria-label="Canvas"
-        aria-describedby={caption}
-        aria-checked={state === "on" || state === "pending"}
-        data-state={error === null ? state : "error"}
-        disabled={state === "loading"}
-        onClick={onClick}
-      >
-        <Icon name="GridView" className="w-3.5 h-3.5 flex-none" aria-hidden />
-        <span className="flex flex-1 flex-col min-w-0">
-          <span className="text-sm">Canvas</span>
-          <span id={caption} className="cnv-switch-caption">
-            {error ?? captions[state]}
+      <Switch asChild checked={checked}>
+        <button
+          ref={button}
+          type="button"
+          className="cnv-mode-row"
+          aria-label="Canvas"
+          aria-describedby={caption}
+          data-state={error === null ? state : "error"}
+          disabled={state === "loading"}
+          onClick={onClick}
+        >
+          <Icon name="GridView" className="w-3.5 h-3.5 flex-none" aria-hidden />
+          <span className="flex flex-1 flex-col min-w-0">
+            <span className="text-sm">Canvas</span>
+            <span id={caption} className="cnv-switch-caption">
+              {error ?? captions[state]}
+            </span>
           </span>
-        </span>
-        <span className="cnv-switch-track" aria-hidden="true">
-          <span className="cnv-switch-thumb" />
-        </span>
-      </button>
+          <SwitchIndicator checked={checked} />
+        </button>
+      </Switch>
     </div>
   );
 }
@@ -79,7 +79,7 @@ function NewChatSwitch({ composer }: { composer: PluginComposerApi }) {
     composer.experimental_closePopup();
   }
 
-  return <Switch state={on ? "pending" : "off"} error={null} onClick={toggle} />;
+  return <CanvasSwitch state={on ? "pending" : "off"} error={null} onClick={toggle} />;
 }
 
 type DisableState = { kind: "idle"; error: string | null } | { kind: "disabling" };
@@ -148,7 +148,7 @@ function ChatSwitch({ composer, threadId }: { composer: PluginComposerApi; threa
   }
 
   return (
-    <Switch
+    <CanvasSwitch
       state={state}
       error={disableState.kind === "idle" ? disableState.error : null}
       onClick={toggle}

@@ -118,7 +118,7 @@ Content takes Radix `ContextMenu.Content` props (`alignOffset`, `avoidCollisions
 
 | Prop | Type | Default | Effect |
 | --- | --- | --- | --- |
-| `size` | `"auto" \| "compact" \| "default" \| "wide"` | `"auto"` | Narrowest width: 112, 160, 176 or 208 px. |
+| `size` | `"auto" \| "compact" \| "default" \| "wide" \| "picker"` | `"auto"` | Minimum widths are 112, 160, 176 and 208 px. The picker uses 240 px. |
 | `scrollable` | `boolean` | `false` | The menu scrolls within the available height. Set this to cap it at 24rem too. |
 | `collisionPadding` | `number` | `8` | Space from the window edge. |
 | `aria-label` | `string` | | Names the menu; the native menu uses it in error messages ("Context menu" when absent). |
@@ -170,7 +170,7 @@ The long-press sheet is the [Dropdown menu](dropdown-menu.md) phone sheet: 44 px
 | State | How it looks | Driven by |
 | --- | --- | --- |
 | Trigger open | Style the trigger with `data-state="open"`. | Menu open |
-| Opening, closing | Fades in over 150 ms, fades out over 150 ms; submenus the same (`FLOATING_FADE_MOTION`) | Radix `data-state` |
+| Opening, closing | Fades in over 110 ms and out over 80 ms, including submenus (`FLOATING_FADE_MOTION`) | Radix `data-state` |
 | Highlighted, checked, disabled | As on [Dropdown menu](dropdown-menu.md) | Radix data attributes |
 | Pressing (phone) | Nothing for 500 ms | Finger or pen down |
 | Lifted (phone) | Row scaled to 1.02 with the float shadow | `data-long-press-lifted` while the sheet is open |
@@ -221,7 +221,14 @@ The long-press sheet is the [Dropdown menu](dropdown-menu.md) phone sheet: 44 px
 | Any other element inside the content (a field, a custom row) | Error "… contains content that requires an HTML context menu"; no menu opens |
 | No items | Error "… has no native menu items"; no menu opens |
 
-The native collector normalizes labels and limits them to 110 characters. The bridge requires nonempty labels up to 120 characters, unique IDs up to 64 characters and at most 200 items in total. Invalid requests throw in development and log an error in production. The navigation rail and microphone use HTML menus for interactive content.
+Use a short action name. Put changing status and long descriptions in the detail field.
+Thread actions keep the detail on the web row and omit long details from native titles.
+Web menus and submenus default to a maximum of 22rem or the available width, whichever is smaller. Long unbroken text wraps. The project picker uses `size="picker"` for a 15rem width.
+
+The native collector normalizes labels and limits them to 110 UTF-16 units at a grapheme boundary.
+`compactDesktopMenuLabel` in the desktop contract shortens visible titles to 40 display columns.
+Electron receives the original collected text for accessibility and hover when shortened.
+The operating system controls native menu animation. The bridge requires nonempty labels up to 120 characters, unique IDs up to 64 characters and at most 200 items in total. Invalid requests throw in development and log an error in production. The navigation rail and microphone use HTML menus for interactive content.
 
 `native-context-menu-coverage.test.ts` only counts roots per file; it never reads what is inside them. HTML-only content is caught at run time on the Mac, where the bridge throws in development and logs in production. So open every new or changed menu once in the Mac app in development.
 

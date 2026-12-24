@@ -1,3 +1,4 @@
+import { desktopDocumentCss } from "./desktop-document-theme.js";
 import { stripVTControlCharacters } from "node:util";
 import { escapeHtmlText } from "@omnyo/domain/text-utils";
 import { z } from "zod";
@@ -94,15 +95,15 @@ function renderLocalView(viewModel: LocalViewModel): string {
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Omnyo</title>
   <style>
+    ${desktopDocumentCss()}
     :root {
-      color-scheme: light dark;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
     }
 
     body {
       align-items: center;
-      background: Canvas;
-      color: CanvasText;
+      background: var(--background);
+      color: var(--foreground);
       display: flex;
       height: 100vh;
       justify-content: center;
@@ -153,7 +154,7 @@ function renderLocalView(viewModel: LocalViewModel): string {
     }
 
     p {
-      color: color-mix(in srgb, CanvasText 74%, transparent);
+      color: var(--muted-foreground);
       font-size: 14px;
       line-height: 1.5;
       margin: 0;
@@ -182,34 +183,34 @@ function renderLocalView(viewModel: LocalViewModel): string {
     }
 
     .actions button.primary {
-      background: AccentColor;
-      color: AccentColorText;
+      background: var(--primary);
+      color: var(--primary-foreground);
     }
 
     .actions button.primary:hover:not(:disabled) {
-      background: color-mix(in srgb, AccentColor 88%, CanvasText);
+      background: var(--primary-hover);
     }
 
     .actions button.primary:active:not(:disabled) {
-      background: color-mix(in srgb, AccentColor 92%, black);
+      background: var(--primary-active);
     }
 
     .actions button.secondary {
-      background: color-mix(in srgb, CanvasText 8%, transparent);
-      box-shadow: inset 0 0 0 0.5px color-mix(in srgb, CanvasText 18%, transparent);
-      color: CanvasText;
+      background: var(--muted);
+      box-shadow: inset 0 0 0 0.5px var(--border);
+      color: var(--foreground);
     }
 
     .actions button.secondary:hover:not(:disabled) {
-      background: color-mix(in srgb, CanvasText 14%, transparent);
+      background: var(--state-hover);
     }
 
     .actions button.secondary:active:not(:disabled) {
-      background: color-mix(in srgb, CanvasText 20%, transparent);
+      background: var(--state-active);
     }
 
     .actions button:focus-visible {
-      outline: 3px solid color-mix(in srgb, AccentColor 50%, transparent);
+      outline: 3px solid var(--ring);
       outline-offset: 0;
     }
 
@@ -219,7 +220,7 @@ function renderLocalView(viewModel: LocalViewModel): string {
     }
 
     pre {
-      background: color-mix(in srgb, CanvasText 8%, transparent);
+      background: var(--muted);
       border-radius: 6px;
       font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
       font-size: 12px;
@@ -233,7 +234,7 @@ function renderLocalView(viewModel: LocalViewModel): string {
 
     .spinner {
       animation: spin 1s linear infinite;
-      color: color-mix(in srgb, CanvasText 60%, transparent);
+      color: var(--muted-foreground);
       display: block;
       height: 24px;
       margin: 0 auto;

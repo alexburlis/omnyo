@@ -1,3 +1,4 @@
+import { DESKTOP_STARTUP_BACKGROUND } from "../src/desktop-document-theme.js";
 import { EventEmitter } from "node:events";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -371,6 +372,23 @@ describe("desktop window factory", () => {
     },
   );
 
+  it("uses the same pre-paint backgrounds as the renderer", async () => {
+    const html = await readFile(
+      join(__dirname, "../../app/index.html"),
+      "utf8",
+    );
+
+    const startup =
+      /content\s*=\s*darkTheme\s*\?\s*"(#[\da-f]+)"\s*:\s*"(#[\da-f]+)"/i.exec(
+        html,
+      );
+
+    expect(startup?.slice(1).map((color) => color.toLowerCase())).toEqual([
+      DESKTOP_STARTUP_BACKGROUND.dark,
+      DESKTOP_STARTUP_BACKGROUND.light,
+    ]);
+  });
+
   it.each([true, false])(
     "matches each window's page color without resetting on missing metadata (dark: %s)",
     async (dark) => {
@@ -384,7 +402,11 @@ describe("desktop window factory", () => {
       const [first, second] = createdWindows;
 
       if (!first || !second) throw new Error("Expected two windows");
-      expect(first.backgroundColor).toBe(dark ? "#0f1116" : "#ffffff");
+      expect(first.backgroundColor).toBe(
+        dark
+          ? DESKTOP_STARTUP_BACKGROUND.dark
+          : DESKTOP_STARTUP_BACKGROUND.light,
+      );
 
       for (const color of ["#0f1116", "#ffffff", "#29344a", null]) {
         first.webContents.emit(
@@ -394,7 +416,11 @@ describe("desktop window factory", () => {
         );
 
         expect(first.backgroundColor).toBe(color ?? "#29344a");
-        expect(second.backgroundColor).toBe(dark ? "#0f1116" : "#ffffff");
+        expect(second.backgroundColor).toBe(
+          dark
+            ? DESKTOP_STARTUP_BACKGROUND.dark
+            : DESKTOP_STARTUP_BACKGROUND.light,
+        );
       }
     },
   );

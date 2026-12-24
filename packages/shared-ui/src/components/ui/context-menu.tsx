@@ -1,3 +1,4 @@
+import { FLOATING_PLACEMENT } from "./surface-styles.js";
 import * as React from "react";
 import * as ContextMenuPrimitive from "@radix-ui/react-context-menu";
 import { Slot } from "@radix-ui/react-slot";
@@ -12,8 +13,8 @@ import { usePortalScopeProps } from "../../lib/portal-scope";
 import { COARSE_POINTER_CHECK_SLOT_CLASS } from "./coarse-pointer-sizing.js";
 import {
   MENU_CHECKBOX_ITEM_BASE_CLASS,
-  MENU_CONTENT_BASE_CLASS,
-  MENU_CONTENT_SIZE_CLASSES,
+  MENU_INSET_CLASS,
+  menuContentClass,
   MENU_INDICATOR_SLOT_CLASS,
   MENU_ITEM_BASE_CLASS,
   MENU_ITEM_DESTRUCTIVE_STATE_CLASS,
@@ -26,7 +27,6 @@ import {
   type MenuContentSize,
 } from "./menu-styles.js";
 import { MenuHoverProvider, useMenuItemHover } from "./menu-item-hover.js";
-import { FLOATING_FADE_MOTION } from "./motion.js";
 import { Icon } from "../../components/ui/icon.js";
 import {
   ContextMenuShortcut,
@@ -118,26 +118,6 @@ type ContextMenuSeparatorElement = React.ComponentRef<
 type ContextMenuSeparatorProps = React.ComponentPropsWithoutRef<
   typeof ContextMenuPrimitive.Separator
 >;
-
-const CONTEXT_MENU_LAYER_CLASS =
-  "z-[70] max-w-[calc(100vw-1rem)] max-h-[var(--radix-context-menu-content-available-height)] overflow-y-auto overscroll-contain [overflow-wrap:anywhere]";
-
-function contextMenuContentClass(
-  size: MenuContentSize,
-  scrollable: boolean,
-  className?: string,
-) {
-  return cn(
-    MENU_CONTENT_BASE_CLASS,
-    MENU_CONTENT_SIZE_CLASSES[size],
-    CONTEXT_MENU_LAYER_CLASS,
-    scrollable &&
-      "max-h-[min(24rem,var(--radix-context-menu-content-available-height))]",
-    "origin-(--radix-context-menu-content-transform-origin)",
-    FLOATING_FADE_MOTION,
-    className,
-  );
-}
 
 type ContextMenuProps = React.ComponentProps<
   typeof ContextMenuPrimitive.Root
@@ -337,7 +317,11 @@ const HtmlContextMenuSubTrigger = React.forwardRef<
     return (
       <ContextMenuPrimitive.SubTrigger
         ref={ref}
-        className={cn(MENU_SUB_TRIGGER_BASE_CLASS, inset && "pl-7", className)}
+        className={cn(
+          MENU_SUB_TRIGGER_BASE_CLASS,
+          inset && MENU_INSET_CLASS,
+          className,
+        )}
         {...props}
         {...hoverProps}
       >
@@ -373,7 +357,7 @@ const HtmlContextMenuSubContent = React.forwardRef<
     {
       className,
       children,
-      collisionPadding = 8,
+      collisionPadding = FLOATING_PLACEMENT.collisionPadding,
       size = "auto",
       scrollable = false,
       onPointerUpCapture,
@@ -386,8 +370,9 @@ const HtmlContextMenuSubContent = React.forwardRef<
         ref={ref}
         {...usePortalScopeProps()}
         data-omnyo-context-menu=""
+        avoidCollisions={FLOATING_PLACEMENT.avoidCollisions}
         collisionPadding={collisionPadding}
-        className={contextMenuContentClass(size, scrollable, className)}
+        className={menuContentClass("context", { size, scrollable, className })}
         {...props}
         onContextMenu={handleMenuContextMenu(props.onContextMenu)}
         onPointerUpCapture={preventSecondaryPointerUp(onPointerUpCapture)}
@@ -409,7 +394,7 @@ const HtmlContextMenuContent = React.forwardRef<
     {
       className,
       children,
-      collisionPadding = 8,
+      collisionPadding = FLOATING_PLACEMENT.collisionPadding,
       size = "auto",
       scrollable = false,
       onPointerUpCapture,
@@ -422,8 +407,9 @@ const HtmlContextMenuContent = React.forwardRef<
         ref={ref}
         {...usePortalScopeProps()}
         data-omnyo-context-menu=""
+        avoidCollisions={FLOATING_PLACEMENT.avoidCollisions}
         collisionPadding={collisionPadding}
-        className={contextMenuContentClass(size, scrollable, className)}
+        className={menuContentClass("context", { size, scrollable, className })}
         {...props}
         onContextMenu={handleMenuContextMenu(props.onContextMenu)}
         onPointerUpCapture={preventSecondaryPointerUp(onPointerUpCapture)}
@@ -465,7 +451,7 @@ const HtmlContextMenuItem = React.forwardRef<
           variant === "destructive"
             ? MENU_ITEM_DESTRUCTIVE_STATE_CLASS
             : MENU_ITEM_NEUTRAL_STATE_CLASS,
-          inset && "pl-7",
+          inset && MENU_INSET_CLASS,
           className,
         )}
         {...props}
@@ -565,7 +551,7 @@ const HtmlContextMenuLabel = React.forwardRef<
 >(({ className, inset, ...props }, ref) => (
   <ContextMenuPrimitive.Label
     ref={ref}
-    className={cn(MENU_LABEL_BASE_CLASS, inset && "pl-7", className)}
+    className={cn(MENU_LABEL_BASE_CLASS, inset && MENU_INSET_CLASS, className)}
     {...props}
   />
 ));
@@ -596,6 +582,7 @@ const ContextMenuSubTrigger = React.forwardRef<
     <NativeContextMenuItem
       disabled={props.disabled}
       textValue={props.textValue}
+      aria-label={props["aria-label"]}
       submenu
     >
       {props.children}
@@ -699,7 +686,9 @@ const ContextMenuLabel = React.forwardRef<
   const root = React.useContext(NativeMenuRootContext);
 
   return root ? (
-    <NativeContextMenuLabel>{props.children}</NativeContextMenuLabel>
+    <NativeContextMenuLabel aria-label={props["aria-label"]}>
+      {props.children}
+    </NativeContextMenuLabel>
   ) : (
     <HtmlContextMenuLabel ref={ref} {...props} />
   );

@@ -1,3 +1,4 @@
+import { FLOATING_PLACEMENT } from "@omnyo/shared-ui/surface-styles";
 import {
   useEffect,
   useLayoutEffect,
@@ -187,9 +188,9 @@ function AnchoredComposerPopup(
             if (event.target === event.currentTarget) onExitEnd?.();
           }}
           side={placement}
-          sideOffset={8}
+          sideOffset={FLOATING_PLACEMENT.gap.detached}
           collisionBoundary={placementTarget.collisionBoundary}
-          collisionPadding={8}
+          collisionPadding={FLOATING_PLACEMENT.edge.standard}
           sticky="always"
           updatePositionStrategy="always"
           className={cn(
@@ -229,7 +230,7 @@ function useRetainedPopupExit(
 
     const timeout = window.setTimeout(
       () => setRetained(null),
-      MOTION_DURATION_MS.fast + TRANSITION_FALLBACK_SLACK_MS,
+      MOTION_DURATION_MS.dismiss + TRANSITION_FALLBACK_SLACK_MS,
     );
 
     return () => window.clearTimeout(timeout);

@@ -136,7 +136,7 @@ One look, two trigger sizes. Height on any coarse pointer comes from `pointer-co
 | Placeholder | Text in `--muted-foreground` | Value `""` or `undefined` (`data-placeholder`) |
 | Hover (trigger) | No change. `CONTROL_HOVER_TRANSITION` is set, but no hover colour, as on [Text field](text-field.md)'s `Input`. Don't add one with `className`. | |
 | Focus (trigger) | Border turns `--ring`, plus a 2 px outline in `--ring` at 35% with no offset, only for keyboard focus | `:focus-visible` (`FIELD_FOCUS_RING_CLASS`) |
-| Open | Radix sets `data-state="open"` and `aria-expanded="true"`. Desktop list fades in and grows from 97% over `--motion-duration-fast`, sliding 4 px from the trigger; it fades out on close. | `open` |
+| Open | Radix sets `data-state="open"` and `aria-expanded="true"`. The desktop list appears immediately, grows from 97% and slides 4 px from the trigger over `--motion-duration-floating` (110 ms). It fades out over `--motion-duration-dismiss` (80 ms). | `open` |
 | Highlighted row (desktop) | Fill `--system-accent`, text `--system-accent-foreground` (the macOS accent when set) | Pointer or keyboard (`data-highlighted`) |
 | Focused or pressed row (phone) | Fill `--state-hover` when focused, `--state-active` while pressed; 2 px inset outline for keyboard focus | `:focus`, `:active` |
 | Chosen row | Check mark | `value` |
@@ -196,7 +196,7 @@ One look, two trigger sizes. Height on any coarse pointer comes from `pointer-co
 | `--state-hover`, `--state-active` | `focus:bg-state-hover active:bg-state-active` | ink 5.9%, 11.8% | ink 13.8%, 22.5% | Phone rows |
 | `--background`, `--muted-foreground` | `bg-background`, `bg-muted-foreground/20` | `--canvas`; see above | `--canvas`; see above | Phone sheet and its grab handle |
 | `--border-hairline`, `--hairline` | `MENU_SEPARATOR_BASE_CLASS` | ink 12%; 1 px, 0.5 px on 2x screens | ink 20%; same | Separator |
-| `--motion-duration-fast` | `FLOATING_MENU_MOTION` | | | List open and close |
+| `--motion-duration-floating`, `--motion-duration-dismiss` | `FLOATING_MENU_MOTION` | 110 ms, 80 ms | same | List open and close |
 
 See [Color](../foundations/color.md), [Layers](../foundations/layers.md), [Elevation](../foundations/elevation.md), [Focus](../foundations/focus.md) and [Touch](../foundations/touch.md).
 

@@ -963,6 +963,21 @@ describe("BottomAnchoredScrollBody", () => {
     expect(anchorApi?.isAtBottom).toBe(true);
   });
 
+  it("lands a clamped jump just below the chat title", () => {
+    const ids = rowIds("row", 20);
+    const timeline = renderTimeline({ ids, heights: uniformHeights(ids) });
+    timeline.viewport.style.paddingTop = "48px";
+
+    const element = timeline.viewport.querySelector<HTMLElement>(
+      '[data-timeline-row-id="row-12"]',
+    )!;
+
+    act(() => {
+      anchorApi?.scrollElementIntoViewClampedToMaxScroll({ element });
+    });
+    expect(timeline.rowTop("row-12")).toBe(48);
+  });
+
   it("detaches when the page header asks to scroll to the top", () => {
     const ids = rowIds("row", 20);
     const timeline = renderTimeline({ ids, heights: uniformHeights(ids) });
@@ -1006,6 +1021,38 @@ describe("BottomAnchoredScrollBody", () => {
       timeline.setRows([...ids, "row-new"]);
       timeline.resizeRow("row-new", 400);
       expect(timeline.rowTop("row-12")).toBe(-30);
+    });
+
+    it("saves the first visible message below the title and restores it without the title", () => {
+      const ids = rowIds("row", 20);
+      const viewState = savedViewState(null);
+
+      const timeline = renderTimeline({
+        ids,
+        heights: uniformHeights(ids),
+        viewState,
+      });
+
+      timeline.viewport.style.paddingTop = "48px";
+      timeline.userScrollTo(1_275);
+      timeline.unmount();
+
+      const expected = {
+        kind: "anchor",
+        rowId: "row-13",
+        descendantIndex: null,
+        offset: -23,
+      } as const;
+
+      expect(viewState.write).toHaveBeenCalledExactlyOnceWith(expected);
+
+      const restored = renderTimeline({
+        ids,
+        heights: uniformHeights(ids),
+        viewState: savedViewState(expected),
+      });
+
+      expect(restored.rowTop("row-13")).toBe(-23);
     });
 
     it("saves the reader's message and offset when the view goes away", () => {

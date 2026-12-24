@@ -74,7 +74,7 @@
 
 .omnyo-inline-comparison__entry {
   min-width: 0;
-  padding-inline: 3px;
+  padding-inline: calc(var(--spacing) * 0.75);
 }
 
 .omnyo-inline-comparison__value-line {
@@ -219,7 +219,7 @@
   width: 1px;
   height: 1px;
   padding: 0;
-  margin: -1px;
+  margin: calc(var(--spacing) * -0.25);
   overflow: hidden;
   clip-path: inset(50%);
   white-space: nowrap;

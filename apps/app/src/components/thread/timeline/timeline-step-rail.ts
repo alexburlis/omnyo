@@ -178,7 +178,7 @@ export function timelineStepRails(
 
 const STEP_LINE_CLASS_NAME: Record<TimelineStepLine, string | null> = {
   none: null,
-  "from-dot": "before:top-[11px] before:bottom-0",
+  "from-dot": "before:top-2.75 before:bottom-0",
   through: "before:top-0 before:bottom-0",
   "to-dot": "before:top-0 before:h-[11px]",
 };
@@ -210,7 +210,7 @@ export function timelineStepRailClassName(rail: TimelineStepRail): string {
       ),
     rail.role === "head" &&
       cn(
-        "after:pointer-events-none after:absolute after:left-0 after:top-[7px] after:z-10 after:size-2 after:rounded-full after:content-['']",
+        "after:pointer-events-none after:absolute after:left-0 after:top-1.75 after:z-10 after:size-2 after:rounded-full after:content-['']",
         STEP_DOT_CLASS_NAME[rail.state],
       ),
   );

@@ -1,3 +1,4 @@
+import { FLOATING_PLACEMENT } from "@omnyo/shared-ui/surface-styles";
 import { ComposerPanel } from "../ComposerPanels";
 import { useState } from "react";
 import type { ThreadTimelineGoal } from "@omnyo/domain";
@@ -296,7 +297,7 @@ export function ThreadGoalCard({
       </PopoverTrigger>
       <PopoverContent
         align="end"
-        sideOffset={6}
+        sideOffset={FLOATING_PLACEMENT.gap.loose}
         mobileTitle="Goal"
         aria-label="Goal"
         className="w-80 max-w-[calc(100vw-1.5rem)] p-0"

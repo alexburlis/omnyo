@@ -20,7 +20,7 @@ import {
 } from "./ModelPickerMatrix";
 
 const OPTION_ROW_CLASS_NAME =
-  "flex flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-sm px-2 py-[0.3125rem] text-xs";
+  "flex flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-sm px-2 py-1.25 text-xs";
 
 const CHOICE_ITEM_CLASS_NAME = cn(
   "h-6 min-w-0 shrink-0 whitespace-nowrap rounded-md px-2 text-xs font-normal text-muted-foreground shadow-none hover:bg-transparent hover:text-foreground data-[state=on]:bg-state-active data-[state=on]:text-foreground data-[state=on]:shadow-xs data-[state=on]:hover:bg-state-active",
@@ -70,7 +70,7 @@ export function ModelReasoningMenu({
                 <div className="shrink-0 border-t border-border" />
                 <div className="shrink-0 p-1">
                   <div
-                    className="flex items-center justify-between gap-3 rounded-sm px-2 py-[0.3125rem] text-xs"
+                    className="flex items-center justify-between gap-3 rounded-sm px-2 py-1.25 text-xs"
                     title={section.description ?? undefined}
                   >
                     <span className="min-w-0 truncate">
@@ -157,7 +157,7 @@ function MenuActionButton({
         "relative flex w-full cursor-default select-none items-center gap-2 rounded-sm px-2 text-xs outline-none hover:bg-state-hover hover:text-foreground",
         LIST_HOVER_TRANSITION,
         MENU_ITEM_LAST_HOVERED_CLASS,
-        "py-[0.3125rem] max-md:pointer-coarse:py-2",
+        "py-1.25 max-md:pointer-coarse:py-2",
       )}
       {...hoverProps}
     >

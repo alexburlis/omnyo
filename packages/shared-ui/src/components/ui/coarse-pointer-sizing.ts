@@ -50,8 +50,35 @@ export const COARSE_POINTER_PROMPT_ICON_ACTION_BUTTON_CLASS =
 export const COARSE_POINTER_PROMPT_COMBO_BUTTON_CLASS =
   "h-8 w-8 rounded-l-none border-l border-l-primary-foreground/20 px-0 transition-[color,background-color,border-color,opacity,box-shadow] hover:border-l-primary-foreground/30 max-md:pointer-coarse:h-10 max-md:pointer-coarse:w-10";
 
-export const COARSE_POINTER_INPUT_HEIGHT_CLASS =
-  "h-7 pointer-coarse:h-9 max-md:pointer-coarse:h-10";
+export const CONTROL_SIZE = {
+  xs: {
+    height: "h-5",
+    touch: "pointer-coarse:h-9",
+    square: "size-5 pointer-coarse:size-9",
+    inset: "px-1.5",
+  },
+  sm: {
+    height: "h-6",
+    touch: "pointer-coarse:h-8",
+    square: "size-6 pointer-coarse:size-8",
+    inset: "px-2.5",
+    trackTouch: "pointer-coarse:h-7",
+  },
+  default: {
+    height: "h-7",
+    touch: "pointer-coarse:h-9",
+    square: "size-7 pointer-coarse:size-9",
+    inset: "px-3",
+    trackTouch: "pointer-coarse:h-8",
+  },
+  lg: {
+    height: "h-9",
+    touch: "pointer-coarse:h-10",
+    inset: "px-5",
+  },
+} as const;
+
+export const COARSE_POINTER_INPUT_HEIGHT_CLASS = `${CONTROL_SIZE.default.height} ${CONTROL_SIZE.default.touch} max-md:pointer-coarse:h-10`;
 
 export const COARSE_POINTER_COMPACT_ROW_HEIGHT_CLASS =
   "h-7 max-md:pointer-coarse:h-9";

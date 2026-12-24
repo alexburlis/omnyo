@@ -1,3 +1,4 @@
+import { NAVIGATION_ICONS } from "@/components/ui/navigation-icons";
 import { ChatBot, messageBot, ProposalBanner } from "./bot-chat.js";
 import { BotProfiles } from "./bot-profiles.js";
 import {
@@ -1482,7 +1483,7 @@ export default definePluginApp((app) => {
   app.slots.navPanel({
     id: "automations",
     title: "Bots",
-    icon: "Bot",
+    icon: NAVIGATION_ICONS.bots,
     path: PANEL_PATH,
     component: AutomationsPanel,
     experimental_sidebar: BotsSidebar,

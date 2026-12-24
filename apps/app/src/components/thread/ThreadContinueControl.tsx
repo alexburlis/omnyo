@@ -1,3 +1,4 @@
+import { FLOATING_PLACEMENT } from "@omnyo/shared-ui/surface-styles";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { PERMISSION_MODE_OPTIONS } from "@omnyo/client-core";
 import { Button } from "@omnyo/shared-ui/button";
@@ -572,7 +573,7 @@ export function ThreadContinueControl({
                   <PopoverContent
                     align="end"
                     side="top"
-                    sideOffset={8}
+                    sideOffset={FLOATING_PLACEMENT.gap.detached}
                     mobileTitle="Retry with another model"
                     autoFocusRef={
                       combinedModelOptions.length > 6

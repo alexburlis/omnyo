@@ -141,6 +141,7 @@ function parseCustomProperties(body: string): [string, string][] {
 }
 
 interface ModeRule {
+  webDefaultOnly: boolean;
   modes: Mode[];
   declarations: [string, string][];
 }
@@ -168,10 +169,20 @@ function modeRules(css: string): ModeRule[] {
 
   for (const rule of splitRules(stripComments(css))) {
     if (rule.prelude.startsWith("@")) continue;
-    const modes = modesForSelector(rule.prelude);
+
+    const webDefaultOnly =
+      rule.prelude === ":root:where(.dark:not([data-app-palette]))";
+
+    const modes: Mode[] = webDefaultOnly
+      ? ["dark"]
+      : modesForSelector(rule.prelude);
 
     if (modes.length === 0) continue;
-    rules.push({ modes, declarations: parseCustomProperties(rule.body) });
+    rules.push({
+      webDefaultOnly,
+      modes,
+      declarations: parseCustomProperties(rule.body),
+    });
   }
 
   return rules;
@@ -509,6 +520,7 @@ export interface NativeThemeModel {
 }
 
 export interface ThemeSources {
+  platform?: "ios" | "android";
   themeCss: string;
   mobileCss: string;
   paletteCss: ReadonlyMap<BuiltInThemeId, string>;
@@ -718,13 +730,15 @@ function assertRootOverridesHaveDarkTwins(rules: ModeRule[]): void {
 export function buildNativeThemeModel(
   sources: ThemeSources = readSources(),
 ): NativeThemeModel {
-  const baseRules = modeRules(sources.themeCss);
+  const webRules = modeRules(sources.themeCss);
+  const baseRules = webRules.filter((rule) => !rule.webDefaultOnly);
+  const defaultRules = sources.platform === "android" ? webRules : baseRules;
   const mobileRules = modeRules(sources.mobileCss);
   assertRootOverridesHaveDarkTwins(mobileRules);
 
   const defaultTokens = {
-    light: cascade("light", [baseRules, mobileRules]),
-    dark: cascade("dark", [baseRules, mobileRules]),
+    light: cascade("light", [defaultRules, mobileRules]),
+    dark: cascade("dark", [defaultRules, mobileRules]),
   };
 
   const webNames = new Set([
@@ -811,8 +825,10 @@ export function buildNativeThemeModel(
       }
     }
 
+    const themeRules = id === "default" ? defaultRules : baseRules;
+
     const resolveMode = (mode: Mode): Record<string, string> => {
-      const tokens = cascade(mode, [baseRules, mobileRules, paletteRules]);
+      const tokens = cascade(mode, [themeRules, mobileRules, paletteRules]);
       const resolved: Record<string, string> = {};
 
       for (const name of colorNames) {
@@ -984,6 +1000,7 @@ export function generateNativeThemeSource(): string {
 
   const android = buildNativeThemeModel({
     ...sources,
+    platform: "android",
     mobileCss: readFileSync(
       join(MOBILE_ROOT, "src/theme/android-overrides.css"),
       "utf8",

@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import { NAVIGATION_ICONS } from "@omnyo/shared-ui/navigation-icons";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
@@ -136,6 +137,31 @@ describe("Icon core/extended split", () => {
     const loaded = view.container.querySelector("svg[data-icon=Palette]");
     expect(loaded?.hasAttribute("data-icon-pending")).toBe(false);
     expect(loaded?.childElementCount).toBeGreaterThan(0);
+  });
+
+  it("renders distinct built-in artwork for every navigation destination", async () => {
+    const { icon } = await freshIconModules();
+    await icon.preloadExtendedIcons();
+
+    const names: IconModule["ICON_NAMES"] = Object.values(NAVIGATION_ICONS);
+
+    const view = render(
+      <>
+        {names.map((name) => (
+          <icon.Icon key={name} name={name} aria-hidden />
+        ))}
+      </>,
+    );
+
+    const artwork = names.map((name) => {
+      const glyph = view.container.querySelector(`svg[data-icon="${name}"]`);
+      expect(glyph?.hasAttribute("data-icon-pending"), name).toBe(false);
+      expect(glyph?.childElementCount, name).toBeGreaterThan(0);
+
+      return glyph?.innerHTML;
+    });
+
+    expect(new Set(artwork).size).toBe(names.length);
   });
 
   it("keeps ICON_NAMES equal to the disjoint union of the core and extended maps", async () => {

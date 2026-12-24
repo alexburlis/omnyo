@@ -612,7 +612,7 @@ export function WorkBoard({
         : "gap-1.5";
 
     /** Finished work lies on the page itself, its first line level with the cards beside it. */
-    const well = settled ? "p-1.5 pt-[9px]" : WORK_LANE_WELL_CLASS;
+    const well = settled ? "p-1.5 pt-2.25" : WORK_LANE_WELL_CLASS;
 
     if (loading)
       return (

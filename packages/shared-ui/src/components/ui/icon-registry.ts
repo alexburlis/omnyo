@@ -20,6 +20,7 @@ export const EXTENDED_ICON_NAMES = [
   "Beaker",
   "Bell",
   "BellDot",
+  "BookOpen",
   "BookUpload",
   "Bookshelf",
   "Browser",

@@ -37,7 +37,7 @@ export function PickerLoadingRows({
           key={widthClassName}
           {...rowDataAttributes}
           aria-hidden
-          className="flex items-center rounded-sm px-2 py-[0.3125rem] max-md:pointer-coarse:py-2"
+          className="flex items-center rounded-sm px-2 py-1.25 max-md:pointer-coarse:py-2"
         >
           <span className="flex h-3 w-full items-center">
             <DelayedLoading>

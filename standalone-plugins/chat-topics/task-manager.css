@@ -44,14 +44,14 @@
   color: var(--foreground);
   font-size: var(--text-xs, 0.75rem);
   line-height: 1.4;
-  animation: ct-task-overview-in var(--motion-duration-base) var(--motion-ease-standard);
+  animation: ct-task-overview-in var(--motion-duration-floating) var(--motion-ease-standard);
 }
 .ct-task-overview-title,
 .ct-task-preference {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 8px 12px;
+  gap: calc(var(--spacing) * 2);
+  padding: calc(var(--spacing) * 2) calc(var(--spacing) * 3);
 }
 .ct-task-overview-title > strong {
   margin-right: auto;
@@ -83,7 +83,7 @@
 }
 .ct-task-metric {
   min-width: 0;
-  padding-inline: 10px;
+  padding-inline: calc(var(--spacing) * 2.5);
 }
 .ct-task-metric + .ct-task-metric {
   border-left: 1px solid var(--border);
@@ -123,9 +123,9 @@
 .ct-task-search {
   display: flex;
   align-items: center;
-  gap: 6px;
-  margin: 0 12px 5px;
-  padding: 4px 8px;
+  gap: calc(var(--spacing) * 1.5);
+  margin: 0 calc(var(--spacing) * 3) calc(var(--spacing) * 1.25);
+  padding: var(--spacing) calc(var(--spacing) * 2);
   color: var(--muted-foreground);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
@@ -155,8 +155,8 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr) 5.5ch 7.5ch;
   align-items: center;
-  column-gap: 7px;
-  padding: 5px 12px;
+  column-gap: calc(var(--spacing) * 1.75);
+  padding: calc(var(--spacing) * 1.25) calc(var(--spacing) * 3);
   font-variant-numeric: tabular-nums;
 }
 .ct-task-process-heading {
@@ -191,7 +191,7 @@
 }
 .ct-task-name {
   display: flex;
-  gap: 5px;
+  gap: calc(var(--spacing) * 1.25);
   align-items: center;
   min-width: 0;
 }
@@ -212,7 +212,7 @@
   font-weight: 550;
 }
 .ct-task-process {
-  padding-left: 30px;
+  padding-left: calc(var(--spacing) * 7.5);
   color: var(--muted-foreground);
 }
 .ct-task-process small {
@@ -220,7 +220,7 @@
 }
 .ct-task-coverage,
 .ct-task-empty {
-  padding: 10px 12px;
+  padding: calc(var(--spacing) * 2.5) calc(var(--spacing) * 3);
   margin: 0;
 }
 .ct-task-chat ~ .ct-task-no-match {
@@ -231,33 +231,6 @@
   justify-content: space-between;
   cursor: pointer;
   font-weight: 550;
-}
-.ct-task-preference input {
-  appearance: none;
-  position: relative;
-  flex: none;
-  width: 27px;
-  height: 16px;
-  border-radius: 999px;
-  background: var(--muted-foreground);
-  cursor: pointer;
-}
-.ct-task-preference input::after {
-  content: "";
-  position: absolute;
-  left: 3px;
-  top: 3px;
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-  background: var(--canvas, var(--background));
-  transition: transform var(--motion-duration-fast) var(--motion-ease-standard);
-}
-.ct-task-preference input:checked {
-  background: var(--foreground);
-}
-.ct-task-preference input:checked::after {
-  transform: translateX(11px);
 }
 @media (pointer: coarse) {
   .ct-task-chat-title,
@@ -282,7 +255,8 @@
 }
 
 .ct-task-overview[data-state="closed"] {
-  animation: ct-task-overview-out var(--motion-duration-fast) var(--motion-ease-standard) forwards;
+  animation: ct-task-overview-out var(--motion-duration-dismiss) var(--motion-ease-standard)
+    forwards;
   pointer-events: none;
 }
 @keyframes ct-task-overview-out {
@@ -292,10 +266,6 @@
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .ct-task-preference input::after {
-    transition: none;
-  }
-
   .ct-task-overview {
     animation: none;
   }

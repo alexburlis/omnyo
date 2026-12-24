@@ -44,6 +44,8 @@ export const THEME_TOKENS = [
   "state-hover",
   "font-sans",
   "font-mono",
+  "shadow-sm",
+  "shadow-lg",
   "radius",
 ] as const;
 
@@ -102,9 +104,9 @@ function installAgentAnnotations(
     .hover { display: none; pointer-events: none; border: 1.5px solid var(--omnyo-primary); border-radius: 4px; background: color-mix(in oklab, var(--omnyo-primary) 10%, transparent); }
     .outline { pointer-events: none; border: 1.5px dashed color-mix(in oklab, var(--omnyo-primary) 70%, transparent); border-radius: 4px; }
     .label { display: none; pointer-events: none; max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 2px 6px; border-radius: 6px; background: var(--omnyo-primary); color: var(--omnyo-primary-foreground); font: 500 11px/16px var(--omnyo-font-mono, ui-monospace, monospace); }
-    .pin { pointer-events: auto; width: 20px; height: 20px; margin: -10px 0 0 -10px; border-radius: 999px; background: var(--omnyo-primary); color: var(--omnyo-primary-foreground); font: 600 11px/20px var(--omnyo-font-sans, system-ui, sans-serif); text-align: center; box-shadow: 0 0 0 2px var(--omnyo-canvas), 0 1px 4px rgb(0 0 0 / 0.3); cursor: pointer; padding: 0; border: 0; }
+    .pin { pointer-events: auto; width: 20px; height: 20px; margin: -10px 0 0 -10px; border-radius: 999px; background: var(--omnyo-primary); color: var(--omnyo-primary-foreground); font: 600 11px/20px var(--omnyo-font-sans, system-ui, sans-serif); text-align: center; box-shadow: 0 0 0 2px var(--omnyo-canvas), var(--omnyo-shadow-sm); cursor: pointer; padding: 0; border: 0; }
     .pin:focus-visible { outline: 2px solid var(--omnyo-ring); outline-offset: 2px; }
-    .editor { pointer-events: auto; width: 320px; max-width: calc(100vw - 16px); max-height: calc(100vh - 16px); overflow-y: auto; border: 1px solid var(--omnyo-border); border-radius: calc(var(--omnyo-radius, 0.5rem) + 4px); background: var(--omnyo-popover); color: var(--omnyo-popover-foreground); box-shadow: 0 12px 32px color-mix(in oklab, var(--omnyo-ink) 22%, transparent); font: 400 13px/1.4 var(--omnyo-font-sans, system-ui, sans-serif); }
+    .editor { pointer-events: auto; width: 320px; max-width: calc(100vw - 16px); max-height: calc(100vh - 16px); overflow-y: auto; border: 1px solid var(--omnyo-border); border-radius: calc(var(--omnyo-radius, 0.5rem) + 4px); background: var(--omnyo-popover); color: var(--omnyo-popover-foreground); box-shadow: var(--omnyo-shadow-lg); font: 400 13px/1.4 var(--omnyo-font-sans, system-ui, sans-serif); }
     .editor-head { display: flex; align-items: center; gap: 8px; padding: 8px 10px 0; min-width: 0; }
     .editor-title { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; color: var(--omnyo-muted-foreground); font: 500 11px/18px var(--omnyo-font-mono, ui-monospace, monospace); }
     .target-tag { flex-shrink: 0; color: var(--omnyo-popover-foreground); background: var(--omnyo-state-hover); padding: 0 6px; border-radius: 5px; white-space: nowrap; }

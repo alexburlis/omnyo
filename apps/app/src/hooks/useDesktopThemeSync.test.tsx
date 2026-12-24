@@ -71,11 +71,70 @@ afterEach(() => {
   cleanup();
   delete window.omnyoDesktop;
   window.localStorage.clear();
+  document.getElementById("omnyo-app-theme")?.remove();
+  document.documentElement.classList.remove("dark");
+  document.documentElement.removeAttribute("data-app-palette");
   vi.restoreAllMocks();
   vi.resetModules();
 });
 
 describe("desktop theme synchronization", () => {
+  it("syncs preview colors, alpha, OS changes and stops after unmount", async () => {
+    const media = installColorSchemeMediaQuery(true);
+    const desktopApi = createOmnyoDesktopApi(desktopInfo);
+    const send = vi.fn();
+    desktopApi.setWindowPalette = send;
+    window.omnyoDesktop = desktopApi;
+
+    let red = 25;
+
+    const context = {
+      fillStyle: "",
+      fillRect: vi.fn(),
+      getImageData: (_x: number, _y: number, width: number) => ({
+        data: new Uint8ClampedArray(
+          Array.from({ length: width }, () => [red, 2, 235, 32]).flat(),
+        ),
+      }),
+    };
+
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(
+      context as unknown as CanvasRenderingContext2D,
+    );
+    const { useDesktopThemeSync } = await import("./useDesktopThemeSync");
+
+    const { previewAppThemeCss, clearAppThemePreview } =
+      await import("@/lib/themes");
+
+    const { unmount } = renderHook(useDesktopThemeSync);
+
+    const palette = (scheme: string, value: string) =>
+      expect.objectContaining({
+        scheme,
+        colors: expect.objectContaining({
+          popover: value,
+          "state-hover": value,
+        }),
+      });
+
+    expect(send).toHaveBeenLastCalledWith(palette("dark", "#1902eb20"));
+    red = 51;
+    act(() => previewAppThemeCss(":root { --popover: red }"));
+    expect(send).toHaveBeenLastCalledWith(palette("dark", "#3302eb20"));
+    red = 25;
+    act(() => clearAppThemePreview());
+    expect(send).toHaveBeenLastCalledWith(palette("dark", "#1902eb20"));
+    await act(async () => media.setDark(false));
+    expect(send).toHaveBeenLastCalledWith(palette("light", "#1902eb20"));
+    unmount();
+    send.mockClear();
+    await act(async () => {
+      media.setDark(true);
+      previewAppThemeCss(":root { --popover: blue }");
+    });
+    expect(send).not.toHaveBeenCalled();
+  });
+
   it("keeps Electron on system while the resolved theme follows OS changes", async () => {
     const colorScheme = installColorSchemeMediaQuery(true);
     const setThemeCalls: OmnyoDesktopTheme[] = [];

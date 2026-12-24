@@ -1,0 +1,15 @@
+/* Scope to this document so portals and the chat share the same tokens.
+   Keep the real components' declarations until a setting is changed. */
+.op-scene [data-radix-popper-content-wrapper] [role="menu"] {
+  max-width: min(
+    var(--op-menu-width, 22rem),
+    var(--radix-popper-available-width, calc(100vw - 1rem))
+  );
+  padding: var(--op-menu-padding, calc(var(--spacing) * 1.25));
+}
+.op-scene [data-radix-popper-content-wrapper] [role^="menuitem"] {
+  padding-block: var(--op-row-padding, var(--spacing));
+}
+.op-scene .op-panel-padding {
+  padding: var(--op-panel-padding, calc(var(--spacing) * 4));
+}

@@ -1,3 +1,4 @@
+import { FLOATING_PLACEMENT } from "@omnyo/shared-ui/surface-styles";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import {
   experimental_copyToClipboard,
@@ -240,7 +241,7 @@ function ServerChip({
         <PopoverContent
           align="end"
           side="top"
-          sideOffset={6}
+          sideOffset={FLOATING_PLACEMENT.gap.loose}
           mobileTitle={endpoint}
           aria-label={`Dev server ${endpoint}`}
           className={`w-60 ${serverPopoverClass}`}
@@ -1132,7 +1133,7 @@ function DevServerChips({
           <PopoverContent
             align="end"
             side="top"
-            sideOffset={6}
+            sideOffset={FLOATING_PLACEMENT.gap.loose}
             ref={panel}
             autoFocusRef={panel}
             mobileTitle="Dev servers"
@@ -1268,7 +1269,7 @@ function ServerHeader({ threadId }: { threadId: string }) {
       <PopoverContent
         align="end"
         side="bottom"
-        sideOffset={6}
+        sideOffset={FLOATING_PLACEMENT.gap.loose}
         mobileTitle="Dev servers"
         aria-label="Dev servers"
         className={`w-80 ${serverPopoverClass}`}

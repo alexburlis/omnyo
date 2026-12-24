@@ -183,6 +183,7 @@ export const CATALOG: readonly CatalogEntry[] = [
     "toggle-group",
     "Toggle group",
     "Turn related options on or off, side by side.",
+    ["toggle-group", "toggle"],
   ),
   component(
     "Pickers",
@@ -225,7 +226,7 @@ export const CATALOG: readonly CatalogEntry[] = [
     "navigation-strip",
     "Navigation strip",
     "Switch between an app's top-level places, with badges.",
-    ["nav-strip"],
+    ["nav-strip", "navigation-icons"],
   ),
   component(
     "Navigation",
@@ -246,6 +247,7 @@ export const CATALOG: readonly CatalogEntry[] = [
     "card",
     "Card",
     "Group related content on a raised, sunken or clickable surface.",
+    ["card", "layout"],
   ),
   component(
     "Panels",
@@ -413,6 +415,7 @@ export const CATALOG_EXCLUSIONS: Readonly<Record<string, string>> = {
   drawer: `${STOCK} Dialog, which is a sheet on phones.`,
   "focus-ring": CLASS_NAMES,
   form: `${STOCK} Text field with aria-invalid.`,
+  "glass-toast": "The toast surface appears in Foundations, Color.",
   "hover-reveal": CLASS_NAMES,
   "hooks/use-browser-dimming-modal": BEHAVIOUR,
   "hooks/use-compact-viewport": BEHAVIOUR,
@@ -427,10 +430,15 @@ export const CATALOG_EXCLUSIONS: Readonly<Record<string, string>> = {
   "lib/portal-scope": BEHAVIOUR,
   "lib/random-uuid": BEHAVIOUR,
   "lib/utils": BEHAVIOUR,
+  "machine-platform-icon":
+    "Platform marks inherit text colour. See Foundations, Color.",
   "mcp-elicitation-field": "Drawn by the MCP elicitation form.",
   "mcp-elicitation-form":
     "Needs a live MCP request. See Plugins, Codex MCP elicitation.",
   "menu-item-hover": BEHAVIOUR,
+  "design-tokens": CLASS_NAMES,
+  "control-styles": CLASS_NAMES,
+  "surface-styles": CLASS_NAMES,
   "menu-styles": CLASS_NAMES,
   menubar: `${STOCK} Dropdown menu.`,
   motion: "Constants. See Foundations, Motion.",
@@ -453,7 +461,6 @@ export const CATALOG_EXCLUSIONS: Readonly<Record<string, string>> = {
   "sortable-motion": BEHAVIOUR,
   table: `${STOCK} Resource list.`,
   "thread-list-empty-state": "One app list. See Sidebar, Thread list states.",
-  toggle: `${STOCK} Button with aria-pressed.`,
   "use-dialog-state": BEHAVIOUR,
   "use-drag-click-suppression": BEHAVIOUR,
   "use-reorder-dnd": BEHAVIOUR,

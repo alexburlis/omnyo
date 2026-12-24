@@ -148,6 +148,52 @@ describe("native menu IPC", () => {
     close();
     await expect(result).resolves.toBeNull();
   });
+  it("bounds headings, triggers and choices without losing names or dispatch identity", async () => {
+    const heading = "会".repeat(48);
+    const title = "A".repeat(38) + "👩‍💻" + "B".repeat(5);
+    const common = "Path ".repeat(9);
+
+    const result = request({
+      items: [
+        { type: "label", id: "heading", label: heading },
+        {
+          ...item("parent"),
+          label: title,
+          submenu: [
+            { ...item("first"), label: common + "first" },
+            {
+              ...item("second"),
+              label: common + "second",
+              checked: true,
+              checkKind: "checkbox",
+            },
+          ],
+        },
+      ],
+    });
+
+    expect(mock.template[0]).toMatchObject({
+      label: "会".repeat(19) + "…",
+      accessibilityLabel: heading,
+      toolTip: heading,
+      enabled: false,
+    });
+    expect(mock.template[1]).toMatchObject({
+      label: "A".repeat(38) + "…",
+      accessibilityLabel: title,
+      toolTip: title,
+    });
+    const children = mock.template[1]?.submenu as MenuItemConstructorOptions[];
+    expect(children[0]?.label).toBe(children[1]?.label);
+    expect(children[1]).toMatchObject({
+      type: "checkbox",
+      checked: true,
+      accessibilityLabel: common + "second",
+      toolTip: common + "second",
+    });
+    children[1]?.click?.({} as never, undefined, {} as never);
+    await expect(result).resolves.toBe("second");
+  });
   it("accepts exactly three levels and two hundred nodes", async () => {
     const result = request({
       items: [

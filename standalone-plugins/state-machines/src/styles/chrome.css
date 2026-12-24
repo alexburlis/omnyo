@@ -15,10 +15,11 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  column-gap: 16px;
-  row-gap: 4px;
+  column-gap: calc(var(--spacing) * 4);
+  row-gap: var(--spacing);
   min-height: 48px;
-  padding: 6px 12px 6px 8px;
+  padding: calc(var(--spacing) * 1.5) calc(var(--spacing) * 3) calc(var(--spacing) * 1.5)
+    calc(var(--spacing) * 2);
   border-bottom: 1px solid var(--border-hairline);
   background: var(--background);
 }
@@ -27,7 +28,7 @@
   flex: 0 1 auto;
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--spacing);
   min-width: 0;
 }
 
@@ -40,13 +41,13 @@
 }
 
 .stm-page-heading:first-child {
-  padding-left: 8px;
+  padding-left: calc(var(--spacing) * 2);
 }
 
 .stm-page-title-row {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: calc(var(--spacing) * 2);
   min-width: 0;
 }
 
@@ -95,7 +96,7 @@
 .stm-meta-row {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: calc(var(--spacing) * 1.5);
   min-width: 0;
   overflow: hidden;
 }
@@ -146,7 +147,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: calc(var(--spacing) * 1.5);
   min-width: 0;
   margin-left: auto;
 }
@@ -159,12 +160,12 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: calc(var(--spacing) * 1.5);
 }
 
 .stm-page-bar-end > .stm-page-bar-actions:not(:first-child) {
-  margin-left: 4px;
-  padding-left: 10px;
+  margin-left: var(--spacing);
+  padding-left: calc(var(--spacing) * 2.5);
   border-left: 1px solid var(--border-hairline);
 }
 
@@ -172,8 +173,8 @@
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 8px 12px;
+  gap: calc(var(--spacing) * 1.5);
+  padding: calc(var(--spacing) * 2) calc(var(--spacing) * 3);
   border-bottom: 1px solid var(--border-hairline);
 }
 
@@ -182,7 +183,7 @@
 }
 
 .stm-reconnect {
-  padding: 6px 10px;
+  padding: calc(var(--spacing) * 1.5) calc(var(--spacing) * 2.5);
   border-radius: 8px;
   background: var(--surface-recessed);
   color: var(--muted-foreground);
@@ -206,11 +207,11 @@
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: calc(var(--spacing) * 4);
   width: 100%;
   max-width: 1040px;
   margin: 0 auto;
-  padding: 20px 24px 40px;
+  padding: calc(var(--spacing) * 5) calc(var(--spacing) * 6) calc(var(--spacing) * 10);
 }
 
 .stm-page-column--narrow {
@@ -223,7 +224,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 2px;
+  gap: calc(var(--spacing) * 0.5);
   min-width: 0;
 }
 
@@ -231,7 +232,7 @@
   display: inline-flex;
   align-items: center;
   height: 28px;
-  padding: 0 10px;
+  padding: 0 calc(var(--spacing) * 2.5);
   border: 0;
   border-radius: 7px;
   background: transparent;
@@ -309,8 +310,8 @@
 
 .stm-title-button {
   max-width: calc(100% + 6px);
-  margin: -2px 0 -2px -6px;
-  padding: 2px 6px;
+  margin: calc(var(--spacing) * -0.5) 0 calc(var(--spacing) * -0.5) calc(var(--spacing) * -1.5);
+  padding: calc(var(--spacing) * 0.5) calc(var(--spacing) * 1.5);
   overflow: hidden;
   border: 0;
   border-radius: 6px;
@@ -381,22 +382,22 @@
 .stm-page-section {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: calc(var(--spacing) * 2);
 }
 
 .stm-page-section-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: calc(var(--spacing) * 2);
 }
 
 .stm-card {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: calc(var(--spacing) * 3);
   min-width: 0;
-  padding: 16px;
+  padding: calc(var(--spacing) * 4);
   border: 1px solid var(--border);
   border-radius: 12px;
   background: var(--card);
@@ -406,7 +407,7 @@
 .stm-card-head {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: calc(var(--spacing) * 0.5);
 }
 
 .stm-card-note {
@@ -425,8 +426,8 @@
 }
 
 .stm-card-list > li + li {
-  margin-top: 8px;
-  padding-top: 8px;
+  margin-top: calc(var(--spacing) * 2);
+  padding-top: calc(var(--spacing) * 2);
   border-top: 1px solid var(--border-hairline);
 }
 
@@ -435,14 +436,14 @@
 .stm-runs {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: calc(var(--spacing) * 2);
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
 .stm-runs-count {
-  margin-left: 4px;
+  margin-left: var(--spacing);
   color: var(--muted-foreground);
   font-size: var(--text-xs);
   font-weight: 400;
@@ -451,7 +452,7 @@
 
 .stm-runs-empty {
   margin: 0;
-  padding: 20px 16px;
+  padding: calc(var(--spacing) * 5) calc(var(--spacing) * 4);
   border: 1px dashed var(--border);
   border-radius: 12px;
   color: var(--muted-foreground);
@@ -479,19 +480,19 @@
 .stm-run-head {
   display: flex;
   align-items: center;
-  gap: 4px 12px;
+  gap: var(--spacing) calc(var(--spacing) * 3);
   min-height: 44px;
-  padding: 4px 6px 4px 4px;
+  padding: var(--spacing) calc(var(--spacing) * 1.5) var(--spacing) var(--spacing);
 }
 
 .stm-run-toggle {
   flex: 1;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: calc(var(--spacing) * 2);
   min-width: 0;
   min-height: 36px;
-  padding: 0 8px;
+  padding: 0 calc(var(--spacing) * 2);
   border: 0;
   border-radius: 8px;
   background: none;
@@ -545,7 +546,7 @@
   flex-shrink: 0;
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: calc(var(--spacing) * 1.5);
   color: var(--muted-foreground);
   font-size: var(--text-xs);
   font-variant-numeric: tabular-nums;
@@ -559,15 +560,15 @@
 .stm-run-body {
   display: flex;
   flex-direction: column;
-  gap: 14px;
-  padding: 12px 16px 14px;
+  gap: calc(var(--spacing) * 3.5);
+  padding: calc(var(--spacing) * 3) calc(var(--spacing) * 4) calc(var(--spacing) * 3.5);
   border-top: 1px solid var(--border-hairline);
 }
 
 .stm-run-part {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: calc(var(--spacing) * 1.5);
   min-width: 0;
 }
 
@@ -575,7 +576,7 @@
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  gap: 8px;
+  gap: calc(var(--spacing) * 2);
 }
 
 /* The compact log's last row needs no rule above the card's own edge. */
@@ -586,7 +587,7 @@
 /* Day labels sit inside the card, so they neither stick nor paint the page. */
 .stm-run-part .stm-log-day {
   position: static;
-  padding: 6px 0 2px;
+  padding: calc(var(--spacing) * 1.5) 0 calc(var(--spacing) * 0.5);
   background: none;
 }
 
@@ -594,7 +595,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: calc(var(--spacing) * 1.5);
   margin: 0;
   padding: 0;
   list-style: none;
@@ -607,10 +608,10 @@
 .stm-run-chat {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: calc(var(--spacing) * 1.5);
   max-width: 320px;
   height: 28px;
-  padding: 0 10px 0 8px;
+  padding: 0 calc(var(--spacing) * 2.5) 0 calc(var(--spacing) * 2);
   border: 1px solid var(--border-hairline);
   border-radius: 8px;
   background: transparent;
@@ -665,21 +666,21 @@
 }
 
 .stm-overview-pad {
-  padding: 16px;
+  padding: calc(var(--spacing) * 4);
 }
 
 .stm-page-column > .stm-get-started {
-  margin-block: 8px;
+  margin-block: calc(var(--spacing) * 2);
 }
 
 .stm-get-started {
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: calc(var(--spacing) * 3.5);
   width: min(520px, calc(100% - 32px));
-  margin: 40px auto;
-  padding: 20px 24px;
+  margin: calc(var(--spacing) * 10) auto;
+  padding: calc(var(--spacing) * 5) calc(var(--spacing) * 6);
   border: 1px solid var(--border);
   border-radius: 12px;
   background: var(--card);
@@ -689,7 +690,7 @@
 .stm-steps {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: calc(var(--spacing) * 3);
   margin: 0;
   padding: 0;
   list-style: none;
@@ -701,7 +702,7 @@
 .stm-steps > li {
   position: relative;
   min-height: 22px;
-  padding-left: 34px;
+  padding-left: calc(var(--spacing) * 8.5);
   counter-increment: stm-step;
 }
 
@@ -739,11 +740,11 @@
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: calc(var(--spacing) * 3);
   width: 100%;
   max-width: 880px;
   margin: 0 auto;
-  padding: 16px 20px 32px;
+  padding: calc(var(--spacing) * 4) calc(var(--spacing) * 5) calc(var(--spacing) * 8);
 }
 
 /* Outline */
@@ -752,7 +753,7 @@
   display: flex;
   flex-direction: column;
   margin: 0;
-  padding: 4px;
+  padding: var(--spacing);
   border: 1px solid var(--border);
   border-radius: 12px;
   background: var(--card);
@@ -770,13 +771,14 @@
   position: relative;
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: calc(var(--spacing) * 2.5);
   min-height: 44px;
-  padding: 7px 8px 7px 10px;
+  padding: calc(var(--spacing) * 1.75) calc(var(--spacing) * 2) calc(var(--spacing) * 1.75)
+    calc(var(--spacing) * 2.5);
 }
 
 .stm-outline-state:not(:first-child) {
-  margin-top: 7px;
+  margin-top: calc(var(--spacing) * 1.75);
 }
 
 .stm-outline-state:not(:first-child)::before {
@@ -794,14 +796,14 @@
   display: flex;
   flex: 1;
   flex-direction: column;
-  gap: 1px;
+  gap: calc(var(--spacing) * 0.25);
   min-width: 0;
 }
 
 .stm-outline-state-title {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: calc(var(--spacing) * 1.5);
   min-width: 0;
   font-weight: 500;
 }
@@ -820,7 +822,7 @@
   flex-shrink: 0;
   align-items: center;
   height: 16px;
-  padding: 0 6px;
+  padding: 0 calc(var(--spacing) * 1.5);
   border-radius: 999px;
   background: var(--surface-recessed);
   color: var(--muted-foreground);
@@ -836,7 +838,7 @@
 .stm-outline-live {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: calc(var(--spacing) * 1.5);
   min-width: 0;
   color: var(--foreground);
   font-size: var(--text-xs);
@@ -850,9 +852,10 @@
 .stm-outline-transition {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: calc(var(--spacing) * 1.5);
   min-height: 30px;
-  padding: 3px 10px 3px 40px;
+  padding: calc(var(--spacing) * 0.75) calc(var(--spacing) * 2.5) calc(var(--spacing) * 0.75)
+    calc(var(--spacing) * 10);
   color: var(--muted-foreground);
   font-size: var(--text-xs);
 }
@@ -862,7 +865,7 @@
   flex-shrink: 1;
   max-width: 55%;
   height: 20px;
-  padding: 0 8px;
+  padding: 0 calc(var(--spacing) * 2);
   overflow: hidden;
   border: 1px solid var(--stm-hairline);
   border-radius: 999px;
@@ -939,25 +942,25 @@
 .stm-log {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: calc(var(--spacing) * 2.5);
 }
 
 .stm-log-toolbar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: calc(var(--spacing) * 2);
 }
 
 .stm-filter-group {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px;
+  gap: var(--spacing);
 }
 
 .stm-filter-chip {
   height: 26px;
-  padding: 0 10px;
+  padding: 0 calc(var(--spacing) * 2.5);
   border: 1px solid var(--border-hairline);
   border-radius: 999px;
   background: transparent;
@@ -994,7 +997,7 @@
 .stm-log-new {
   align-self: center;
   height: 24px;
-  padding: 0 10px;
+  padding: 0 calc(var(--spacing) * 2.5);
   border: 1px solid var(--border);
   border-radius: 999px;
   background: var(--popover);
@@ -1019,13 +1022,13 @@
 
 .stm-log-row--problem {
   box-shadow: inset 2px 0 0 var(--attention);
-  padding-left: 8px;
+  padding-left: calc(var(--spacing) * 2);
 }
 
 .stm-log-day {
   position: sticky;
   top: 0;
-  padding: 10px 0 4px;
+  padding: calc(var(--spacing) * 2.5) 0 var(--spacing);
   background: var(--background);
   color: var(--muted-foreground);
   font-size: var(--text-2xs);
@@ -1038,7 +1041,7 @@
   display: grid;
   grid-template-columns: 64px 16px 1fr auto auto;
   align-items: center;
-  gap: 8px;
+  gap: calc(var(--spacing) * 2);
   min-height: 34px;
   font-size: var(--text-sm);
 }
@@ -1068,8 +1071,8 @@
 .stm-log-detail {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 4px 0 12px 88px;
+  gap: calc(var(--spacing) * 2);
+  padding: var(--spacing) 0 calc(var(--spacing) * 3) calc(var(--spacing) * 22);
 }
 
 /* Host header status (outside the panel) */
@@ -1077,9 +1080,9 @@
 .stm-header-status {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: calc(var(--spacing) * 1.5);
   height: 26px;
-  padding: 0 8px;
+  padding: 0 calc(var(--spacing) * 2);
   border: 0;
   border-radius: 6px;
   background: transparent;
@@ -1095,12 +1098,12 @@
 
 @media (max-width: 767px) {
   .stm-page-bar {
-    padding-right: 8px;
+    padding-right: calc(var(--spacing) * 2);
   }
 
   .stm-page-column,
   .stm-scroll-column {
-    padding: 12px 12px 24px;
+    padding: calc(var(--spacing) * 3) calc(var(--spacing) * 3) calc(var(--spacing) * 6);
   }
 
   .stm-run-head {
@@ -1113,11 +1116,11 @@
 
   .stm-run-meta {
     flex: 1;
-    padding-left: 12px;
+    padding-left: calc(var(--spacing) * 3);
   }
 
   .stm-run-body {
-    padding: 12px;
+    padding: calc(var(--spacing) * 3);
   }
 
   .stm-hide-compact {

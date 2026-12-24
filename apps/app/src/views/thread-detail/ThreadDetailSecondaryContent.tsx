@@ -19,6 +19,7 @@ import { resolveReplacement } from "@/lib/plugin-slot-resolvers";
 import { usePluginSlots } from "@/lib/plugin-slots";
 import { useChatWidthClassName } from "@/lib/chat-width-preference";
 import { useOptionalPaneContext } from "./PaneContext";
+import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import { ThreadTimelinePane } from "./ThreadTimelinePane";
 
@@ -102,6 +103,7 @@ function ThreadDetailSecondaryContentBody({
 }: ThreadDetailSecondaryContentProps) {
   const chatWidthClassName = useChatWidthClassName();
   const pane = useOptionalPaneContext();
+  const isCompactViewport = useIsCompactViewport();
   const git = useThreadGit();
   const inspector = useThreadInspector();
   const { threadViews } = usePluginSlots();
@@ -138,6 +140,9 @@ function ThreadDetailSecondaryContentBody({
   return (
     <div
       className={threadPageFrameClassName(isBoundedPane)}
+      data-chat-scroll-under={
+        !isCompactViewport && !hasPluginThreadView ? "" : undefined
+      }
       {...chatFileDropSurfaceProps}
     >
       <SecondaryPanelLayout

@@ -27,8 +27,8 @@
 .app-picker .picker-header {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 14px 14px 4px;
+  gap: calc(var(--spacing) * 1.5);
+  padding: calc(var(--spacing) * 3.5) calc(var(--spacing) * 3.5) var(--spacing);
 }
 .app-picker .picker-search {
   position: relative;
@@ -44,7 +44,7 @@
 .app-picker .lg-input {
   width: 100%;
   height: 38px;
-  padding-inline: 36px 40px;
+  padding-inline: calc(var(--spacing) * 9) calc(var(--spacing) * 10);
   border-radius: 999px;
   border: 1px solid var(--border-hairline);
   background: var(--lg-control-surface);
@@ -70,13 +70,14 @@
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
-  padding: 0 12px 4px;
+  padding: 0 calc(var(--spacing) * 3) var(--spacing);
 }
 .app-picker .picker-heading {
   display: flex;
   align-items: baseline;
-  gap: 6px;
-  margin: 12px 9px 7px;
+  gap: calc(var(--spacing) * 1.5);
+  margin: calc(var(--spacing) * 3) calc(var(--spacing) * 2.25)
+    calc(var(--spacing) * 1.75);
   font-size: var(--text-xs);
   font-weight: 600;
 }
@@ -86,7 +87,7 @@
 .app-picker .lg-dock {
   position: relative;
   isolation: isolate;
-  padding: 6px;
+  padding: calc(var(--spacing) * 1.5);
 }
 .app-picker .lg-dock-shelf {
   position: absolute;
@@ -100,11 +101,11 @@
 .app-picker .picker-row {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 16px;
+  gap: calc(var(--spacing) * 4);
 }
 .app-picker .lg-dock .picker-row {
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 6px;
+  gap: calc(var(--spacing) * 1.5);
 }
 .app-picker [data-single-column="true"] .picker-library .picker-row {
   grid-template-columns: 1fr;
@@ -128,8 +129,8 @@
   flex: 1;
   user-select: none;
   cursor: pointer;
-  gap: 9px;
-  padding: 7px;
+  gap: calc(var(--spacing) * 2.25);
+  padding: calc(var(--spacing) * 1.75);
   text-align: left;
   font-size: var(--text-sm);
 }
@@ -139,8 +140,9 @@
 }
 .app-picker .lg-dock .lg-dock-item {
   flex-direction: column;
-  gap: 5px;
-  padding: 9px 2px 7px;
+  gap: calc(var(--spacing) * 1.25);
+  padding: calc(var(--spacing) * 2.25) calc(var(--spacing) * 0.5)
+    calc(var(--spacing) * 1.75);
   text-align: center;
   font-size: var(--text-xs);
 }
@@ -213,7 +215,7 @@
   position: absolute;
   top: -5px;
   right: -6px;
-  padding: 1px 4px;
+  padding: calc(var(--spacing) * 0.25) var(--spacing);
   border-radius: 999px;
   background: var(--primary);
   color: var(--primary-foreground);
@@ -221,7 +223,7 @@
 }
 .app-picker .picker-pin {
   border-radius: 999px;
-  margin-right: 4px;
+  margin-right: var(--spacing);
   background: var(--surface-recessed);
   color: var(--muted-foreground);
 }
@@ -231,7 +233,7 @@
   left: 1px;
   background: var(--popover);
   color: var(--foreground);
-  box-shadow: 0 1px 4px #0002;
+  box-shadow: var(--shadow-xs);
 }
 @media (hover: hover) and (pointer: fine) {
   .app-picker .lg-dock .picker-cell:not(:hover, :focus-within) .picker-pin {
@@ -249,8 +251,9 @@
   justify-content: space-between;
   flex-shrink: 0;
   flex-wrap: wrap;
-  padding: 9px 14px 13px;
-  gap: 4px;
+  padding: calc(var(--spacing) * 2.25) calc(var(--spacing) * 3.5)
+    calc(var(--spacing) * 3.25);
+  gap: var(--spacing);
 }
 .app-picker .picker-actions button:last-child {
   background: var(--state-hover);
@@ -262,17 +265,17 @@
 .picker-inline {
   --lg-control-surface: var(--state-hover);
   --lg-control-surface-hover: var(--state-hover);
-  padding: 6px 10px 0;
+  padding: calc(var(--spacing) * 1.5) calc(var(--spacing) * 2.5) 0;
 }
 .picker-inline .picker-header {
-  padding: 0 0 10px;
+  padding: 0 0 calc(var(--spacing) * 2.5);
   flex-shrink: 0;
 }
 .picker-inline .lg-input {
   height: 34px;
   border-radius: 10px;
-  padding-inline: 35px 32px;
-  box-shadow: inset 0 1px 2px #0001;
+  padding-inline: calc(var(--spacing) * 8.75) calc(var(--spacing) * 8);
+  box-shadow: inset 0 1px 2px var(--shadow-color);
 }
 .picker-inline .lg-input:focus {
   border-color: color-mix(
@@ -290,8 +293,8 @@
   border-radius: 9px;
 }
 .picker-inline .lg-dock-item {
-  gap: 11px;
-  padding: 6px 10px;
+  gap: calc(var(--spacing) * 2.75);
+  padding: calc(var(--spacing) * 1.5) calc(var(--spacing) * 2.5);
   min-height: 33px;
 }
 .picker-inline .picker-art {
@@ -318,13 +321,14 @@
   color: var(--timeline-accent);
 }
 .picker-inline .picker-link {
-  padding-inline: 6px;
+  padding-inline: calc(var(--spacing) * 1.5);
   height: 27px;
   font-size: var(--text-xs);
 }
 .picker-inline .picker-actions {
   flex-wrap: nowrap;
-  padding: 8px 4px 8px 9px;
+  padding: calc(var(--spacing) * 2) var(--spacing) calc(var(--spacing) * 2)
+    calc(var(--spacing) * 2.25);
 }
 .picker-inline .picker-actions button:last-child {
   background: none;

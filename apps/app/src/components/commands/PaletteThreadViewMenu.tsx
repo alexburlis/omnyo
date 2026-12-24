@@ -1,3 +1,4 @@
+import { FLOATING_PLACEMENT } from "@omnyo/shared-ui/surface-styles";
 import { useRef, useState } from "react";
 import { Button } from "@omnyo/shared-ui/button";
 import { usePointerCoarse } from "@omnyo/shared-ui/hooks/use-pointer-coarse";
@@ -23,8 +24,6 @@ import {
 import type { ThreadArchiveFilter } from "@/lib/thread-lifecycle-filter";
 
 const MENU_SECTION_LABEL_CLASS = "font-normal text-subtle-foreground";
-
-const MENU_GAP_PX = 8;
 
 function sortLabel(value: PaletteThreadSort): string {
   return (
@@ -53,7 +52,10 @@ export function PaletteThreadViewMenu({
 }) {
   const isPointerCoarse = usePointerCoarse();
   const triggerRef = useRef<HTMLButtonElement | null>(null);
-  const [sideOffset, setSideOffset] = useState(MENU_GAP_PX);
+
+  const [sideOffset, setSideOffset] = useState<number>(
+    FLOATING_PLACEMENT.gap.detached,
+  );
 
   return (
     <DropdownMenu
@@ -66,7 +68,7 @@ export function PaletteThreadViewMenu({
         setSideOffset(
           palette.getBoundingClientRect().right -
             trigger.getBoundingClientRect().right +
-            MENU_GAP_PX,
+            FLOATING_PLACEMENT.gap.detached,
         );
       }}
     >

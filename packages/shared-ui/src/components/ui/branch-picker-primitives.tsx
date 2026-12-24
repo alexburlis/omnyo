@@ -1,3 +1,4 @@
+import { FLOATING_PLACEMENT } from "./surface-styles.js";
 import { type ReactNode, type RefObject } from "react";
 import { cn } from "../../lib/utils";
 import { Button } from "./button";
@@ -24,7 +25,7 @@ import { blurActiveKeyboardInputWithin } from "./overlay-trigger";
 import { Popover, PopoverContent, PopoverTrigger } from "./popover";
 
 const BRANCH_PICKER_ROW_CLASS_NAME =
-  "flex w-full min-w-0 items-center gap-2 rounded-sm px-2 py-[0.3125rem] text-left text-xs outline-none hover:bg-state-hover hover:text-foreground focus-visible:bg-state-hover focus-visible:text-foreground";
+  "flex w-full min-w-0 items-center gap-2 rounded-sm px-2 py-1.25 text-left text-xs outline-none hover:bg-state-hover hover:text-foreground focus-visible:bg-state-hover focus-visible:text-foreground";
 
 const BRANCH_PICKER_HEADER_BASE_CLASS_NAME =
   "text-xs font-medium text-muted-foreground";
@@ -75,7 +76,7 @@ export function BranchPickerSectionHeader({
         className={cn(
           BRANCH_PICKER_HEADER_BASE_CLASS_NAME,
           positionClassName,
-          "py-[0.3125rem] pb-1.5",
+          "py-1.25 pb-1.5",
         )}
         title={subtitle}
       >
@@ -280,8 +281,8 @@ export function BranchPickerPopover({
       </PopoverTrigger>
       <PopoverContent
         align="start"
-        sideOffset={6}
-        collisionPadding={16}
+        sideOffset={FLOATING_PLACEMENT.gap.loose}
+        collisionPadding={FLOATING_PLACEMENT.edge.wide}
         mobileTitle={mobileTitle}
         autoFocusRef={inputRef}
         className={cn(BRANCH_PICKER_CONTENT_CLASS_NAME, contentClassName)}

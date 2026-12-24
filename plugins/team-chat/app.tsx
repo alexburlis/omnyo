@@ -1,3 +1,4 @@
+import { NAVIGATION_ICONS } from "@omnyo/shared-ui/navigation-icons";
 import { MessageRowsSkeleton, PinnedMessagesSkeleton } from "./app/load-state";
 import { LoadError } from "@omnyo/shared-ui/load-error";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -2035,7 +2036,7 @@ export default definePluginApp((app) => {
   app.slots.navPanel({
     id: "chat",
     title: "Team Chat",
-    icon: "MessageSquare",
+    icon: NAVIGATION_ICONS.team,
     path: "chat",
     experimental_railPlacement: "primary",
     experimental_useBadge: useTeamChatBadge,

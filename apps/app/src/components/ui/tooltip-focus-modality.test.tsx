@@ -13,6 +13,7 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from "@omnyo/shared-ui/tooltip";
+import { HOVER_DELAY_MS } from "@omnyo/shared-ui/motion";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 function renderTooltip(onFocus?: () => void) {
@@ -109,7 +110,7 @@ describe("tooltip focus modality", () => {
   });
 });
 
-it("delays hover by 700 ms and skips the delay for 500 ms after closing", () => {
+it("waits for tooltip hover intent and skips the wait briefly after closing", () => {
   vi.useFakeTimers();
 
   try {
@@ -130,7 +131,7 @@ it("delays hover by 700 ms and skips the delay for 500 ms after closing", () => 
     const second = screen.getByRole("button", { name: "Second" });
 
     fireEvent.pointerMove(first, { pointerType: "mouse" });
-    act(() => vi.advanceTimersByTime(699));
+    act(() => vi.advanceTimersByTime(HOVER_DELAY_MS.tooltip - 1));
     expect(first.getAttribute("data-state")).toBe("closed");
     act(() => vi.advanceTimersByTime(1));
     expect(first.getAttribute("data-state")).toBe("delayed-open");
@@ -141,7 +142,7 @@ it("delays hover by 700 ms and skips the delay for 500 ms after closing", () => 
       clientY: 500,
       pointerType: "mouse",
     });
-    act(() => vi.advanceTimersByTime(499));
+    act(() => vi.advanceTimersByTime(HOVER_DELAY_MS.tooltipSkip - 1));
     fireEvent.pointerMove(second, { pointerType: "mouse" });
     expect(second.getAttribute("data-state")).toBe("instant-open");
 
@@ -151,7 +152,7 @@ it("delays hover by 700 ms and skips the delay for 500 ms after closing", () => 
       clientY: 500,
       pointerType: "mouse",
     });
-    act(() => vi.advanceTimersByTime(500));
+    act(() => vi.advanceTimersByTime(HOVER_DELAY_MS.tooltipSkip));
     fireEvent.pointerMove(first, { pointerType: "mouse" });
     expect(first.getAttribute("data-state")).toBe("closed");
   } finally {

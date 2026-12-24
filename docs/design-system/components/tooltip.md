@@ -38,8 +38,8 @@ A Radix tooltip (`@radix-ui/react-tooltip` 1.2): a small caption on the raised s
 | `Tooltip` | component | Radix `Tooltip.Root`, unchanged. |
 | `TooltipTrigger` | component (`forwardRef<HTMLButtonElement>`) | Radix `Tooltip.Trigger` that opens on focus only after keyboard input. |
 | `TooltipContent` | component (`forwardRef<HTMLDivElement>`) | The caption, portaled, with Omnyo defaults and classes. |
-| `TOOLTIP_DELAY_MS` | `const` `700` | Hover delay before the first tooltip opens. |
-| `TOOLTIP_SKIP_DELAY_MS` | `const` `500` | Window after a tooltip closes in which the next one opens at once. |
+| `TOOLTIP_DELAY_MS` | `HOVER_DELAY_MS.tooltip` (700 ms) | Hover delay before the first tooltip opens. |
+| `TOOLTIP_SKIP_DELAY_MS` | `HOVER_DELAY_MS.tooltipSkip` (500 ms) | Window after a tooltip closes in which the next one opens at once. |
 
 ## Props
 
@@ -57,7 +57,7 @@ A Radix tooltip (`@radix-ui/react-tooltip` 1.2): a small caption on the raised s
 | Prop | Type | Default | Effect |
 | --- | --- | --- | --- |
 | `open`, `defaultOpen`, `onOpenChange` | `boolean`, `boolean`, `(open: boolean) => void` | uncontrolled | Open state. `defaultOpen` is for stories. |
-| `delayDuration` | `number` | the provider's | Per-tooltip delay. Only the table-of-contents markers use `0` (`apps/app/src/components/thread/toc/ThreadTableOfContents.tsx:1337`). |
+| `delayDuration` | `number` | the provider's | Per-tooltip delay. Table-of-contents markers use `HOVER_DELAY_MS.immediate` (0 ms). |
 | `disableHoverableContent` | `boolean` | the provider's | Per-tooltip. |
 
 ### `TooltipTrigger`
@@ -103,9 +103,9 @@ There is no arrow. The size does not change with the pointer, because a tooltip 
 | State | How it looks | Driven by |
 | --- | --- | --- |
 | Closed | Nothing | `data-state="closed"` |
-| Opening after the delay | Fades in, scales from 0.97 and slides 4 px from the trigger side over `--motion-duration-fast` (150 ms) (`TOOLTIP_MOTION`) | `data-state="delayed-open"` |
+| Opening after the delay | Fades in, scales from 0.97 and slides 4 px from the trigger side over `--motion-duration-floating` (110 ms) (`TOOLTIP_MOTION`) | `data-state="delayed-open"` |
 | Opening within the skip window, or on keyboard focus | Appears with no animation | `data-state="instant-open"` |
-| Closing | Fades out over `--motion-duration-fast` (150 ms) | `data-state="closed"` |
+| Closing | Fades out over `--motion-duration-dismiss` (80 ms) | `data-state="closed"` |
 
 With reduced motion the delayed open only fades: no scale and no slide.
 
@@ -136,7 +136,7 @@ Forced colours: the tooltip gets a 1 px `CanvasText` outline. With reduced trans
 
 ## Rules
 
-- Do keep one `TooltipProvider` at the app root. Don't add providers in app code; plugins inside the app use the app's provider, because the app hands its Radix tooltip module to plugins at run time (`apps/app/src/lib/plugin-frontend.ts:33`). The plugin build maps `@radix-ui/react-tooltip` to that module for standalone plugins too (`packages/plugin-build/src/runtime-shims.mjs:35`). No standalone plugin uses Tooltip yet, so check the first one in the app by hand. Tests and the catalog example wrap their own; a plugin's tests can copy the wrapper in `plugins/tasks/vitest.setup.ts`.
+- Do keep one `TooltipProvider` at the app root. Don't add providers in app code; plugins inside the app use the app's provider, because the app hands its Radix tooltip module to plugins at run time (`apps/app/src/lib/plugin-frontend.ts:33`). The plugin build maps `@radix-ui/react-tooltip` to that module for standalone plugins too (`packages/plugin-build/src/runtime-shims.mjs:35`). Chat Topics sets a shorter hover delay on its chip hints. Tests and the catalog example wrap their own; a plugin's tests can copy the wrapper in `plugins/tasks/vitest.setup.ts`.
 - Do use the same words in the tooltip and the `aria-label`.
 - Don't use `title` on a control that has `aria-label` or on `Button` (both are lint errors in `apps/app/src`). Use this component.
 - Don't put a tooltip on a `disabled` button: it takes no pointer events, so the tooltip never opens. Keep it focusable with `aria-disabled` if the tooltip must explain (as `ResourceOverflowMenuItems` does), and say why in text for touch users.
@@ -146,7 +146,7 @@ Forced colours: the tooltip gets a 1 px `CanvasText` outline. With reduced trans
 
 ## Tokens it uses
 
-Colour: `--popover`, `popover-foreground`. Material: `omnyo-glass-popover`, `--material-shadow-raised`. Shape: `rounded-md` (6 px). Type: `text-caption`. Motion: `TOOLTIP_MOTION`, `--motion-duration-fast`. See [Color](../foundations/color.md), [Elevation](../foundations/elevation.md), [Type](../foundations/type.md), [Motion](../foundations/motion.md) and [Layers](../foundations/layers.md).
+Colour: `--popover`, `popover-foreground`. Material: `omnyo-glass-popover`, `--material-shadow-raised`. Shape: `rounded-md` (6 px). Type: `text-caption`. Motion: `TOOLTIP_MOTION`, `--motion-duration-floating`, `--motion-duration-dismiss`, `HOVER_DELAY_MS`. See [Color](../foundations/color.md), [Elevation](../foundations/elevation.md), [Type](../foundations/type.md), [Motion](../foundations/motion.md) and [Layers](../foundations/layers.md).
 
 ## Hand-written versions to replace
 
@@ -169,7 +169,7 @@ Counts are from 17 December 2026 and leave out tests and stories. Family [`toolt
 
 | Site | What it does |
 | --- | --- |
-| `standalone-plugins/chat-topics/app.tsx` | `HoverHint` positions a clipped title and summary in a portal. It uses `omnyo-glass-popover`. The smaller `ChipHint` uses `TooltipContent` with a 350 ms delay. |
+| `standalone-plugins/chat-topics/app.tsx` | `HoverHint` positions a clipped title and summary in a portal. It uses `omnyo-glass-popover`. The smaller `ChipHint` uses `TooltipContent` with `HOVER_DELAY_MS.hint` (350 ms). |
 | `plugins/theme-preview/specimens.tsx:732` | `useDelayedTooltip`, its own timers (a specimen; check before moving) |
 
 **A nested provider.** `apps/app/src/components/layout/WindowTopRowControls.tsx:128` mounts a second `TooltipProvider` inside the app's, which splits the skip window between the top row and the rest of the app. Remove it. Nothing depends on it: the component renders only under the app's provider, and its test wraps its own.

@@ -16,6 +16,7 @@ import type {
   OmnyoDesktopMenuState,
   OmnyoDesktopVersionSummary,
 } from "@omnyo/desktop-contract";
+import { desktopMenuLabel } from "./desktop-menu-label.js";
 import { menuAcceleratorForCommand } from "./desktop-menu-shortcuts.js";
 import type { ConnectServerSyncSkipReason } from "./connect-server-sync.js";
 import { BUILTIN_SERVER_NAME } from "./server-target.js";
@@ -111,7 +112,7 @@ export function createServerMenuItems(
       click() {
         args.selectServer(server.id);
       },
-      label: server.name,
+      ...desktopMenuLabel(server.name),
       type: "radio" as const,
     }),
   );

@@ -56,7 +56,7 @@ export function AccountAvatar({
         )}
       >
         {connection === "problem" ? (
-          <span className="absolute inset-x-0.5 top-[3px] h-0.5 bg-canvas" />
+          <span className="absolute inset-x-0.5 top-0.75 h-0.5 bg-canvas" />
         ) : null}
       </span>
     </span>

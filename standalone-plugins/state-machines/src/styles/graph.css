@@ -208,10 +208,10 @@
   box-sizing: border-box;
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--spacing);
   height: 20px;
   max-width: 240px;
-  padding: 0 8px;
+  padding: 0 calc(var(--spacing) * 2);
   border: 1px solid var(--stm-hairline);
   border-radius: 999px;
   background: var(--stm-node-bg);
@@ -240,7 +240,7 @@
 
 .stm-edge-label-if {
   flex-shrink: 0;
-  padding: 0 3px;
+  padding: 0 calc(var(--spacing) * 0.75);
   border-radius: 4px;
   background: var(--surface-recessed);
   color: var(--subtle-foreground);
@@ -253,7 +253,7 @@
 .stm-edge-label-more {
   flex-shrink: 0;
   height: 14px;
-  padding: 0 4px;
+  padding: 0 var(--spacing);
   border-radius: 999px;
   background: var(--surface-recessed);
   color: var(--subtle-foreground);
@@ -309,8 +309,8 @@
   box-sizing: border-box;
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 0 12px;
+  gap: calc(var(--spacing) * 2.5);
+  padding: 0 calc(var(--spacing) * 3);
   border-radius: var(--stm-node-radius);
   border: 1px solid var(--stm-node-border);
   background: var(--stm-node-bg);
@@ -345,14 +345,14 @@
   display: flex;
   flex: 1;
   flex-direction: column;
-  gap: 2px;
+  gap: calc(var(--spacing) * 0.5);
   min-width: 0;
 }
 
 .stm-node-head {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: calc(var(--spacing) * 1.5);
   min-width: 0;
 }
 
@@ -370,7 +370,7 @@
 .stm-node-line {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: calc(var(--spacing) * 1.5);
   min-width: 0;
   color: var(--stm-node-sub);
   font-size: var(--text-xs);
@@ -393,7 +393,7 @@
   display: inline-flex;
   flex: 1;
   align-items: center;
-  gap: 6px;
+  gap: calc(var(--spacing) * 1.5);
   min-width: 0;
   font-weight: 500;
   font-variant-numeric: tabular-nums;
@@ -449,7 +449,7 @@
   display: inline-flex;
   flex-shrink: 0;
   align-items: center;
-  gap: 1px;
+  gap: calc(var(--spacing) * 0.25);
   color: var(--subtle-foreground);
   font-size: var(--text-2xs);
   font-weight: 500;
@@ -465,8 +465,8 @@
 .stm-node-badges {
   display: inline-flex;
   flex-shrink: 0;
-  gap: 2px;
-  margin-right: -4px;
+  gap: calc(var(--spacing) * 0.5);
+  margin-right: calc(var(--spacing) * -1);
 }
 
 .stm-badge {
@@ -690,9 +690,9 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 2px;
+  gap: calc(var(--spacing) * 0.5);
   max-width: max(120px, calc(100% - 24px - var(--stm-occlude-right, 0px)));
-  padding: 3px;
+  padding: calc(var(--spacing) * 0.75);
   border: 1px solid var(--border);
   border-radius: 10px;
   background: var(--stm-panel-bg);
@@ -711,14 +711,14 @@
 }
 
 .stm-tool--text {
-  padding: 0 8px;
+  padding: 0 calc(var(--spacing) * 2);
   font-weight: 500;
 }
 
 .stm-toolbar .stm-tool .stm-tool-caret {
   width: 12px;
   height: 12px;
-  margin-left: -1px;
+  margin-left: calc(var(--spacing) * -0.25);
   opacity: 0.7;
 }
 
@@ -732,7 +732,7 @@
   place-items: center;
   min-width: 16px;
   height: 16px;
-  padding: 0 4px;
+  padding: 0 var(--spacing);
   border-radius: 999px;
   background: var(--surface-recessed);
   color: var(--muted-foreground);
@@ -751,7 +751,7 @@
 .stm-toolbar-sep {
   width: 1px;
   height: 16px;
-  margin: 0 4px;
+  margin: 0 var(--spacing);
   background: var(--border);
 }
 
@@ -767,7 +767,7 @@
   display: inline-flex;
   align-items: center;
   height: 18px;
-  padding: 0 5px;
+  padding: 0 calc(var(--spacing) * 1.25);
   border: 1px solid var(--border);
   border-radius: 5px;
   background: var(--surface-recessed);
@@ -786,7 +786,7 @@
   max-width: max(120px, calc(100% - 24px - var(--stm-occlude-right, 0px)));
   max-height: calc(100% - 80px);
   overflow: auto;
-  padding: 12px;
+  padding: calc(var(--spacing) * 3);
   border-radius: 12px;
   color: var(--popover-foreground);
 }
@@ -795,7 +795,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 8px;
+  margin-bottom: calc(var(--spacing) * 2);
 }
 
 .stm-canvas-status {
@@ -806,7 +806,7 @@
   box-sizing: border-box;
   max-width: max(120px, calc(100% - 24px - var(--stm-occlude-right, 0px)));
   margin: 0;
-  padding: 4px 10px;
+  padding: var(--spacing) calc(var(--spacing) * 2.5);
   border: 1px solid var(--border);
   border-radius: 999px;
   background: var(--popover);
@@ -822,7 +822,7 @@
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 8px;
+  gap: calc(var(--spacing) * 2);
   pointer-events: none;
 }
 

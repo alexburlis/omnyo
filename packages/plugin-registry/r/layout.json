@@ -1,0 +1,22 @@
+{
+  "$schema": "https://ui.shadcn.com/schema/registry-item.json",
+  "name": "layout",
+  "type": "registry:ui",
+  "title": "layout",
+  "description": "Omnyo ui \"layout\" — vendored from the Omnyo app's own source (version-matched to this Omnyo release).",
+  "dependencies": [
+    "@radix-ui/react-slot"
+  ],
+  "registryDependencies": [
+    "@omnyo/surface-styles",
+    "@omnyo/utils"
+  ],
+  "files": [
+    {
+      "path": "registry/components/ui/layout.tsx",
+      "content": "import { forwardRef, type ComponentPropsWithoutRef } from \"react\";\nimport { Slot } from \"@radix-ui/react-slot\";\nimport { cn } from \"../../lib/utils\";\nimport { SPACE, type Space } from \"./surface-styles.js\";\n\nexport type LayoutProps = ComponentPropsWithoutRef<\"div\"> & {\n  asChild?: boolean;\n  gap?: Space;\n  inset?: Space;\n  /** Space before the group, independent of the gaps between its children. */\n  before?: Space;\n};\n\nfunction layout(name: string, direction: string) {\n  const Group = forwardRef<HTMLDivElement, LayoutProps>(\n    ({ asChild, gap = \"control\", inset, before, className, ...props }, ref) => {\n      const Root = asChild ? Slot : \"div\";\n\n      return (\n        <Root\n          ref={ref}\n          className={cn(\n            \"flex min-w-0\",\n            direction,\n            SPACE[gap].gap,\n            inset && SPACE[inset].inset,\n            before && SPACE[before].before,\n            className,\n          )}\n          {...props}\n        />\n      );\n    },\n  );\n\n  Group.displayName = name;\n\n  return Group;\n}\n\nexport const Stack = layout(\"Stack\", \"flex-col\");\n\nexport const Inline = layout(\"Inline\", \"items-center\");\n",
+      "type": "registry:ui",
+      "target": "components/ui/layout.tsx"
+    }
+  ]
+}

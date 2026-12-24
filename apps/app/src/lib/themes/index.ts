@@ -66,7 +66,9 @@ function renderAppThemeCss(): void {
   const style = getOrCreateStyleElement();
 
   if (!style) return;
-  const css = previewedAppThemeCss ?? committedAppThemeCss ?? style.textContent;
+  const css = previewedAppThemeCss ?? committedAppThemeCss ?? "";
+
+  document.documentElement.toggleAttribute("data-app-palette", Boolean(css));
 
   if (style.textContent !== css) {
     style.textContent = css;
@@ -88,6 +90,7 @@ export function applyAppThemeCss(css: string): void {
 }
 
 export function previewAppThemeCss(css: string): void {
+  committedAppThemeCss ??= getOrCreateStyleElement()?.textContent ?? "";
   previewedAppThemeCss = css;
   renderAppThemeCss();
 }

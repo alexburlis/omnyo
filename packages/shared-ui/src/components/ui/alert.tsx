@@ -4,7 +4,7 @@ import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "../../lib/utils";
 
 const alertVariants = cva(
-  "relative w-full rounded-xl border px-2.5 py-1.5 text-xs leading-5 has-[>[data-icon-root]]:pl-8 [&>[data-icon-root]]:absolute [&>[data-icon-root]]:left-2.5 [&>[data-icon-root]]:top-[9px] [&>[data-icon-root]]:size-3.5",
+  "relative w-full rounded-xl border px-2.5 py-1.5 text-xs leading-5 has-[>[data-icon-root]]:pl-8 [&>[data-icon-root]]:absolute [&>[data-icon-root]]:left-2.5 [&>[data-icon-root]]:top-2.25 [&>[data-icon-root]]:size-3.5",
   {
     variants: {
       variant: {

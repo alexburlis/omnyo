@@ -1,7 +1,6 @@
 import { PaneScopeChip } from "@/components/layout/PaneScopeChip";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import { isContainerContextMenuTarget } from "@omnyo/shared-ui/context-menu";
-import { Icon } from "@omnyo/shared-ui/icon";
 import {
   PaneHeaderContextMenu,
   PaneHeaderControls,
@@ -50,36 +49,28 @@ export function PluginPanelHeaderCenter({
   const split = pane?.isSplitPane === true;
   const key = `${chrome.pluginId}/${chrome.id ?? ""}`;
 
-  const space = split
+  const splitLabel = split
     ? {
-        "team-chat/chat": { label: "Team", icon: "MessageSquare" },
-        "tasks/tasks": { label: "Work", icon: "ListTodo" },
-        "canvas/project-canvas": { label: "Canvas", icon: "GridView" },
+        "team-chat/chat": "Team",
+        "tasks/tasks": "Work",
+        "canvas/project-canvas": "Canvas",
       }[key]
     : undefined;
 
   return (
     <div className="flex min-w-0 flex-1 items-center gap-2">
-      {space ? (
-        <Icon
-          name={space.icon}
-          className="size-4 shrink-0 text-muted-foreground"
-          aria-hidden="true"
-        />
-      ) : (
-        <PluginItemIcon
-          pluginId={chrome.pluginId}
-          icon={chrome.icon}
-          className="text-muted-foreground"
-        />
-      )}
+      <PluginItemIcon
+        pluginId={chrome.pluginId}
+        icon={chrome.icon}
+        className="text-muted-foreground"
+      />
       <p
         className={cn(
           "min-w-0 truncate text-[13.5px] font-semibold transition-colors",
           pane?.isSplitPane && !pane.isFocused && CONTEXT_INACTIVE_TEXT_CLASS,
         )}
       >
-        {space?.label ?? chrome.title}
+        {splitLabel ?? chrome.title}
       </p>
       {split ? (
         <span className="min-w-0 shrink">

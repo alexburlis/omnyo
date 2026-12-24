@@ -292,6 +292,17 @@ function menuLabel(children: React.ReactNode): string {
   return menuLabel(children.props.children);
 }
 
+function nativeLabel(
+  children: React.ReactNode,
+  ariaLabel?: string,
+  textValue?: string,
+) {
+  return (
+    truncateMenuLabel(textValue ?? menuLabel(children)) ||
+    truncateMenuLabel(ariaLabel ?? "")
+  );
+}
+
 function hrefFromChild(child: React.ReactNode): string | undefined {
   if (!React.isValidElement<{ href?: string; to?: string }>(child))
     return undefined;
@@ -304,6 +315,7 @@ function hrefFromChild(child: React.ReactNode): string | undefined {
 
 interface NativeItemProps {
   children?: React.ReactNode;
+  "aria-label"?: string;
   textValue?: string;
   disabled?: boolean;
   asChild?: boolean;
@@ -347,6 +359,7 @@ function selectEvent(onSelect: NativeItemProps["onSelect"]): Event {
 
 export function NativeContextMenuItem({
   children,
+  "aria-label": ariaLabel,
   textValue,
   disabled,
   asChild,
@@ -373,7 +386,7 @@ export function NativeContextMenuItem({
       build: () => ({
         type: "item",
         id,
-        label: truncateMenuLabel(textValue ?? menuLabel(children)),
+        label: nativeLabel(children, ariaLabel, textValue),
         enabled: !disabled,
         ...(checkKind
           ? {
@@ -411,14 +424,16 @@ export function NativeContextMenuItem({
 
 export function NativeContextMenuLabel({
   children,
+  "aria-label": ariaLabel,
 }: {
   children?: React.ReactNode;
+  "aria-label"?: string;
 }) {
   useRegistration((id) => ({
     build: () => ({
       type: "label",
       id,
-      label: truncateMenuLabel(menuLabel(children)),
+      label: nativeLabel(children, ariaLabel),
     }),
   }));
 

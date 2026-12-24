@@ -66,6 +66,33 @@ export const omnyoDesktopThemeSchema = z.enum(["system", "light", "dark"]);
 
 export type OmnyoDesktopTheme = z.infer<typeof omnyoDesktopThemeSchema>;
 
+export const desktopPaletteTokens = [
+  "background",
+  "popover",
+  "foreground",
+  "muted-foreground",
+  "border",
+  "state-hover",
+  "state-active",
+  "ring",
+  "destructive-text",
+  "primary",
+  "primary-foreground",
+  "success",
+] as const;
+
+export const omnyoDesktopWindowPaletteSchema = z.strictObject({
+  scheme: z.enum(["light", "dark"]),
+  colors: z.record(
+    z.enum(desktopPaletteTokens),
+    z.string().regex(/^#[0-9a-f]{8}$/),
+  ),
+});
+
+export type OmnyoDesktopWindowPalette = z.infer<
+  typeof omnyoDesktopWindowPaletteSchema
+>;
+
 export const omnyoDesktopClipboardContentSchema = z
   .object({
     text: z.string(),
@@ -263,6 +290,7 @@ export interface OmnyoDesktopApi extends OmnyoDesktopInfo {
   ): void;
   setAttention?(active: boolean): void;
   setTheme(theme: OmnyoDesktopTheme): void;
+  setWindowPalette?(palette: OmnyoDesktopWindowPalette): void;
   writeClipboard?(content: OmnyoDesktopClipboardContent): Promise<void>;
   resolveNativeFiles?(
     files: readonly File[],

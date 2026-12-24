@@ -17,6 +17,7 @@ import {
   HoverCardTrigger,
 } from "@omnyo/shared-ui/hover-card";
 import { cn } from "@omnyo/shared-ui/lib/utils";
+import { HOVER_DELAY_MS } from "@omnyo/shared-ui/motion";
 import { PROMPT_MENTION_PILL_CLASS } from "@/components/promptbox/mentions/prompt-mention-display";
 import { promptMentionClipboardDataAttributes } from "@/components/promptbox/mentions/prompt-mention-clipboard";
 import { promptImageAnchorText } from "@omnyo/client-core";
@@ -28,10 +29,6 @@ import {
 } from "./prompt-image-anchor";
 
 const UNCLEAR_LABEL = "Image link unclear. Remove it and add the image again.";
-
-const PREVIEW_OPEN_DELAY_MS = 300;
-
-const PREVIEW_CLOSE_DELAY_MS = 80;
 
 type PreviewMode = "closed" | "hover" | "pinned";
 
@@ -101,7 +98,7 @@ function useAnchorPreview() {
       }
 
       if (event.buttons !== 0) return;
-      schedule(() => show("hover"), PREVIEW_OPEN_DELAY_MS);
+      schedule(() => show("hover"), HOVER_DELAY_MS.preview);
     },
     enterPreview: () => {
       if (mode === "hover") window.clearTimeout(timerRef.current);
@@ -109,7 +106,7 @@ function useAnchorPreview() {
     leave: (event: PointerEvent<HTMLElement>) => {
       if (event.pointerType === "touch" || mode === "pinned") return;
 
-      if (mode === "hover") schedule(hide, PREVIEW_CLOSE_DELAY_MS);
+      if (mode === "hover") schedule(hide, HOVER_DELAY_MS.close);
       else window.clearTimeout(timerRef.current);
     },
   };

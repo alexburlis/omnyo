@@ -99,7 +99,7 @@ describe("AppPageHeader window top-left reserve", () => {
   });
 });
 
-it("puts desktop headers on the card without a seam and adds the transcript fade", () => {
+it("keeps the existing fade on non-chat desktop pages", () => {
   renderHeaderReserve({ open: true });
   const header = document.querySelector("header");
   expect(header?.classList.contains("bg-background")).toBe(true);
@@ -108,6 +108,28 @@ it("puts desktop headers on the card without a seam and adds the transcript fade
   expect(
     header?.querySelector("[data-page-header-fade]")?.classList.contains("h-4"),
   ).toBe(true);
+});
+
+it("keeps the chat title and actions above a single backdrop without a page fade", () => {
+  render(
+    <CompactViewportOverrideProvider isCompactViewport={false}>
+      <SidebarProvider open>
+        <AppPageHeader
+          surface="chat"
+          center={<span>Thread</span>}
+          actions={<button>Archive</button>}
+        />
+      </SidebarProvider>
+    </CompactViewportOverrideProvider>,
+  );
+  const header = screen.getByRole("banner");
+  expect(header.classList.contains("chat-page-header")).toBe(true);
+  expect(header.classList.contains("bg-background")).toBe(false);
+  expect(header.querySelector("[data-page-header-fade]")).toBeNull();
+  expect(
+    header.querySelector("[data-app-page-header-center]")?.textContent,
+  ).toBe("Thread");
+  expect(screen.getByRole("button", { name: "Archive" })).toBeDefined();
 });
 
 describe("row height and control axis", () => {
@@ -132,7 +154,7 @@ describe("row height and control axis", () => {
 
   it("uses the 40px row only for a dense header inside the framed card", () => {
     expect(renderRow({ dense: true, framed: true }).header).toContain(
-      "[--omnyo-app-chrome-row-height:2.5rem]",
+      "[--omnyo-app-chrome-row-height:var(--omnyo-dense-row-height)]",
     );
     cleanup();
     expect(renderRow({ dense: false, framed: true }).header).not.toContain(
@@ -231,6 +253,8 @@ describe("iOS scroll-under", () => {
     expect(bar.hasAttribute("data-compact-bottom-bar")).toBe(true);
     expect(bar.hasAttribute("data-scroll-under")).toBe(false);
     expect(bar.className).not.toContain("border-b");
+    expect(bar.classList.contains("bg-background")).toBe(true);
+    expect(bar.classList.contains("chat-page-header")).toBe(false);
   });
 
   it.each([false, true])(
@@ -243,7 +267,7 @@ describe("iOS scroll-under", () => {
         <CompactViewportOverrideProvider isCompactViewport>
           <SidebarProvider>
             <ToolbarScrollEdgeContext.Provider value={scrolled}>
-              <AppPageHeader />
+              <AppPageHeader surface="chat" />
             </ToolbarScrollEdgeContext.Provider>
           </SidebarProvider>
         </CompactViewportOverrideProvider>,
@@ -251,6 +275,7 @@ describe("iOS scroll-under", () => {
 
       const header = view.container.querySelector("header")!;
       expect(header.hasAttribute("data-scroll-under")).toBe(true);
+      expect(header.classList.contains("chat-page-header")).toBe(false);
       expect(header.className.includes("border-b-[0.5px]")).toBe(scrolled);
       expect(header.className.includes("backdrop-blur-[20px]")).toBe(scrolled);
       expect(header.className).not.toContain("bg-surface-scrim");

@@ -1,3 +1,4 @@
+import { FLOATING_PLACEMENT } from "@omnyo/shared-ui/surface-styles";
 import { useDefaultMachineId } from "@/components/promptbox/ThreadExecutionMachine";
 import { InterfaceOptions } from "@/components/settings/InterfaceOptions";
 import { MobileNeedsYouHeaderButton } from "@/components/thread/mobile-needs-you";
@@ -399,6 +400,7 @@ export function ThreadDetailHeader({
 
   return (
     <AppPageHeader
+      surface="chat"
       headerRef={headerRef}
       compactPlacement={bottomBar ? "bottom" : "top"}
       center={center}
@@ -625,7 +627,7 @@ function ThreadComposerDetails({
       </PopoverTrigger>
       <PopoverContent
         align="start"
-        sideOffset={6}
+        sideOffset={FLOATING_PLACEMENT.gap.loose}
         mobileTitle="Chat details"
         className="w-64 p-1.5 data-[state=closed]:animate-none!"
       >

@@ -61,6 +61,34 @@ afterEach(() => {
 });
 
 describe("usePluginNavPanelChrome", () => {
+  it.each([
+    ["chat-topics", "inbox", "Mail", "Inbox"],
+    ["team-chat", "chat", "MessageSquare", "Users"],
+    ["canvas", "project-canvas", "GridView", "Whiteboard"],
+    ["skill-discovery", "browse", "skill-discovery-library", "BookOpen"],
+    ["omnyo--storage-retention", "storage", "DatabaseRestore", "HardDrive"],
+    ["team-chat", "other", "MessageSquare", "MessageSquare"],
+    ["custom-plugin", "chat", "my-custom-icon", "my-custom-icon"],
+  ] as const)(
+    "uses the same icon for %s/%s before and after registration",
+    (pluginId, id, icon, expected) => {
+      const panel = { id, path: id, title: id, icon };
+      writeLastKnownPluginNavPanelChrome([{ pluginId, ...panel }]);
+      const { result } = renderHook(() => usePluginNavPanelChrome());
+      expect(result.current[0]?.chrome.icon).toBe(expected);
+      expect(result.current[0]?.panel).toBeNull();
+
+      act(() =>
+        setPluginSlotRegistrations(
+          pluginId,
+          registrations([{ ...panel, component: Body }]),
+        ),
+      );
+      expect(result.current[0]?.chrome.icon).toBe(expected);
+      expect(result.current[0]?.panel?.icon).toBe(icon);
+    },
+  );
+
   it("draws remembered chrome before boot and swaps to the live registration in place", () => {
     writeLastKnownPluginNavPanelChrome([TASKS, DOCS]);
     const { result } = renderHook(() => usePluginNavPanelChrome());

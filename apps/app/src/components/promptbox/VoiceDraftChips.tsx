@@ -11,10 +11,7 @@ export function VoiceEqualizerBars({ className }: { className?: string }) {
   return (
     <span
       aria-hidden="true"
-      className={cn(
-        "inline-flex h-3 shrink-0 items-center gap-[2px]",
-        className,
-      )}
+      className={cn("inline-flex h-3 shrink-0 items-center gap-0.5", className)}
     >
       <span className="omnyo-voice-eq-bar h-full w-[2px] rounded-full bg-current opacity-70" />
       <span className="omnyo-voice-eq-bar h-full w-[2px] rounded-full bg-current opacity-70" />

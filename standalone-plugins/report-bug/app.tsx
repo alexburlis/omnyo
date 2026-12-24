@@ -7,7 +7,6 @@ import {
   useState,
   useSyncExternalStore,
   type ClipboardEvent,
-  type CSSProperties,
   type DragEvent,
   type FormEvent,
   type KeyboardEvent,
@@ -32,6 +31,7 @@ import {
 import { Icon } from "@omnyo/shared-ui/icon";
 import { Input } from "@omnyo/shared-ui/input";
 import { getDisclosureRevealClass } from "@omnyo/shared-ui/motion";
+import { SuccessCheck } from "@omnyo/shared-ui/success-check";
 import { Textarea } from "@omnyo/shared-ui/textarea";
 import { toast } from "sonner";
 import {
@@ -75,8 +75,6 @@ interface OpenSignal {
 }
 
 const THANK_YOU_AUTOCLOSE_MS = 1_250;
-
-const SPARKLE_ANGLES = [0, 60, 120, 180, 240, 300] as const;
 
 let openSequence = 0;
 
@@ -129,14 +127,6 @@ function readOpenSignal(): OpenSignal {
 
 type SettingScalar = string | number | boolean | undefined;
 
-interface SparkleStyle extends CSSProperties {
-  "--rb-angle": string;
-}
-
-function getSparkleStyle(angle: number): SparkleStyle {
-  return { "--rb-angle": `${angle}deg` };
-}
-
 function parseAutoScreenshotSetting(raw: SettingScalar): boolean {
   return raw === undefined ? true : Boolean(raw);
 }
@@ -186,32 +176,9 @@ function ThankYouCelebration({
       role="status"
       aria-live="polite"
     >
-      <div className="report-bug-badge-wrap">
-        <span className="report-bug-badge-halo" aria-hidden="true" />
-        {SPARKLE_ANGLES.map((angle) => (
-          <span
-            key={angle}
-            className="report-bug-sparkle"
-            style={getSparkleStyle(angle)}
-            aria-hidden="true"
-          />
-        ))}
-        <div className="report-bug-badge-circle">
-          <svg viewBox="0 0 24 24" fill="none" className="size-6" aria-hidden="true">
-            <path
-              d="M5.5 12.5 10 17 18.5 7.5"
-              pathLength={1}
-              stroke="currentColor"
-              strokeWidth={2.25}
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              className="report-bug-check-path"
-            />
-          </svg>
-        </div>
-      </div>
+      <SuccessCheck animate size="lg" className="size-12 [&>svg]:size-6" />
 
-      <div className="report-bug-thankyou-copy mt-4 space-y-1">
+      <div className="mt-4 space-y-1">
         <DialogTitle className="text-center text-base font-semibold">
           Thanks for the report
         </DialogTitle>
@@ -222,7 +189,10 @@ function ThankYouCelebration({
       </div>
 
       <div className="report-bug-auto-close-track" aria-hidden="true">
-        <div className="report-bug-auto-close-fill" />
+        <div
+          className="report-bug-auto-close-fill"
+          style={{ animationDuration: `${THANK_YOU_AUTOCLOSE_MS}ms` }}
+        />
       </div>
     </div>
   );
@@ -859,10 +829,7 @@ function ReportBugOverlay() {
                               className="size-full object-cover object-top"
                             />
                             <span className="absolute inset-x-0 bottom-0 flex items-center gap-1 bg-gradient-to-t from-black/80 via-black/45 to-transparent px-1.5 py-1 text-[10px] font-medium text-white">
-                              <Icon
-                                name="ShieldCheck"
-                                className="size-3 shrink-0 text-emerald-400"
-                              />
+                              <Icon name="ShieldCheck" className="size-3 shrink-0 text-success" />
                               <span className="truncate">Redacted view</span>
                             </span>
                           </button>
@@ -980,7 +947,7 @@ function ReportBugOverlay() {
                     onClick={() => dispatch({ type: "TOGGLE_CONTEXT_EXPANDED" })}
                   >
                     <span className="flex min-w-0 items-center gap-1.5">
-                      <Icon name="EyeOff" className="size-3.5 shrink-0 text-emerald-500" />
+                      <Icon name="EyeOff" className="size-3.5 shrink-0 text-success-foreground" />
                       <span className="truncate font-medium text-foreground">
                         {state.context.view} · {state.context.routePattern}
                       </span>
@@ -1092,7 +1059,7 @@ function ReportBugOverlay() {
             <DialogHeader>
               <DialogTitle className="flex items-center gap-2 text-sm">
                 {state.lightboxImage.redacted ? (
-                  <Icon name="ShieldCheck" className="size-4 text-emerald-500" />
+                  <Icon name="ShieldCheck" className="size-4 text-success-foreground" />
                 ) : (
                   <Icon name="Images" className="size-4 text-muted-foreground" />
                 )}
