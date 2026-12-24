@@ -1043,6 +1043,73 @@
   box-shadow: var(--material-shadow-raised);
 }
 
+/* The sticky footer is a solid canvas. Paint the glass once across the
+   panels and editor without sampling the scrolling transcript beneath it.
+   Inset light follows the queue join and safe-area corners automatically. */
+@media (forced-colors: none) and (prefers-contrast: no-preference) and (not (prefers-reduced-transparency: reduce)) {
+  [data-follow-up-composer-anchor][data-composer-prompt-visible] {
+    --muted-foreground: var(--muted-foreground-on-fill);
+    --subtle-foreground: var(--subtle-foreground-on-fill);
+    --composer-reflection: color-mix(
+      in oklab,
+      var(--timeline-accent) 10%,
+      transparent
+    );
+    background-color: color-mix(in oklab, var(--popover) 72%, transparent);
+    background-image:
+      radial-gradient(
+        ellipse 66% 6rem at 0% 0%,
+        var(--composer-reflection),
+        transparent
+      ),
+      radial-gradient(
+        ellipse 44% 5rem at 100% 100%,
+        var(--composer-reflection),
+        transparent
+      ),
+      linear-gradient(155deg, #ffffff14, transparent 40%, #ffffff05);
+    box-shadow:
+      inset 0 0 0 var(--hairline) var(--material-line),
+      inset 1px 1px 0 light-dark(#ffffffed, #ffffff38),
+      inset -1px -1px 0 light-dark(#ffffff99, #ffffff12),
+      inset 0 -2px 6px #00000008,
+      var(--shadow-lift),
+      var(--shadow-md);
+
+    > [data-composer-banner-band] {
+      background: color-mix(in oklab, var(--ink) 3%, transparent);
+      box-shadow: inset 0 calc(-1 * var(--hairline)) var(--border-hairline);
+    }
+
+    & [data-panel-toggle] > :is(svg, [data-icon-root]):first-child {
+      color: var(--timeline-accent);
+    }
+
+    & [data-composer-suggestion="ready"] > p {
+      color: var(--subtle-foreground);
+    }
+
+    & [data-composer-suggestion-action] kbd {
+      opacity: 1;
+      color: var(--muted-foreground);
+      box-shadow: inset 0 0 0 var(--hairline) var(--material-line);
+    }
+
+    & [data-promptbox-submit-group] {
+      --glass-button-face: linear-gradient(155deg, #ffffff42, transparent 62%);
+    }
+
+    & [data-promptbox-send-menu]:has([data-promptbox-submit-action]:enabled) {
+      box-shadow: var(--shadow-control-primary);
+    }
+  }
+
+  /* Fade the existing activity rim in partway while editing. */
+  [data-composer-prompt-visible]:focus-within::after {
+    opacity: 0.55;
+  }
+}
+
 [data-follow-up-composer-anchor]:has(
     [data-composer-banner-attached]
       > [data-omnyo-plugin-root]

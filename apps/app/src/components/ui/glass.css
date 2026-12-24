@@ -51,8 +51,7 @@
        Keep the light on the container, leaving its controls to paint their
        own hover, selection and keyboard focus. */
     .omnyo-glass-panel,
-    [data-thread-header-pane-actions],
-    [data-follow-up-composer-anchor][data-composer-prompt-visible] {
+    [data-thread-header-pane-actions] {
       background-image: var(--glass-face);
     }
 
@@ -73,7 +72,10 @@
     .omnyo-glass-button:enabled,
     [data-promptbox-send-menu]:has([data-promptbox-submit-action]:enabled),
     .omnyo-glass-lens {
-      background-image: linear-gradient(rgb(255 255 255 / 7%), transparent);
+      background-image: var(
+        --glass-button-face,
+        linear-gradient(rgb(255 255 255 / 7%), transparent)
+      );
     }
   }
 
