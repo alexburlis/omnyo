@@ -1738,6 +1738,7 @@ export function PromptBoxInternal({
     composerMenuRef,
     setComposerMenu,
     activeTrigger,
+    projectPicker,
     setSelectedSuggestionKey,
     triggers,
     dismissComposerMenu,
@@ -3126,6 +3127,22 @@ export function PromptBoxInternal({
 
       if (!currentEditor || activeTrigger?.kind !== "mention") return;
 
+      if (projectPicker && item.kind === "project") {
+        if (projectPicker.disabled || projectPicker.isLoading) return;
+
+        currentEditor
+          .chain()
+          .focus()
+          .deleteRange({
+            from: activeTrigger.from,
+            to: activeTrigger.to,
+          })
+          .run();
+        void projectPicker.onChange(item.projectId);
+
+        return;
+      }
+
       const replacement = item.replacement.trim();
       insertPromptMentionPill({
         editor: currentEditor,
@@ -3147,7 +3164,12 @@ export function PromptBoxInternal({
         clearQuery: () => onMentionQueryChange(null, null),
       });
     },
-    [activeTrigger, insertPromptMentionPill, onMentionQueryChange],
+    [
+      activeTrigger,
+      insertPromptMentionPill,
+      onMentionQueryChange,
+      projectPicker,
+    ],
   );
 
   const applyCommandSuggestion = useCallback(
@@ -4743,7 +4765,10 @@ export function PromptBoxInternal({
                     optionIdPrefix={typeaheadOptionIdPrefix}
                     commandQuery={activeCommandQuery}
                     commandErrorMessage={commandErrorMessage}
-                    mentionErrorMessage={mentionErrorMessage}
+                    pickingProject={projectPicker !== undefined}
+                    mentionErrorMessage={
+                      projectPicker ? null : mentionErrorMessage
+                    }
                     selectedIndex={isFindSkillsSelected ? -1 : selectedIndex}
                     hasExplicitSelection={hasExplicitSelection}
                     findSkills={

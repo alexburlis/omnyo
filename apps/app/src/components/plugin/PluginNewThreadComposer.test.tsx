@@ -966,6 +966,45 @@ describe("PluginNewThreadComposer seeding", () => {
     );
   });
 
+  it("uses the project picked with @ for the first submission", async () => {
+    const submitted = vi.fn();
+
+    function Launcher() {
+      const [projectId, setProjectId] = useState("proj_1");
+
+      return (
+        <NewThreadComposer
+          projectId={projectId}
+          onProjectChange={setProjectId}
+          draftStorage={{ kind: "new-thread" }}
+          selectionScope="new-thread"
+          onSubmit={submitted}
+        >
+          {(composer) =>
+            composer.renderPromptBox({ mentionMenuPlacement: "bottom" })
+          }
+        </NewThreadComposer>
+      );
+    }
+
+    render(<Launcher />, { router: true });
+    await act(async () => {
+      latestPromptBoxProps().onChange("Review this", []);
+      await latestPromptBoxProps().typeahead.projectPicker.onChange("proj_2");
+    });
+    await waitFor(() => {
+      expect(latestPromptBoxProps().project.value).toBe("proj_2");
+      expect(latestPromptBoxProps().disabled).toBe(false);
+    });
+    await submit();
+    expect(submitted).toHaveBeenCalledWith(
+      expect.objectContaining({
+        projectId: "proj_2",
+        input: [expect.objectContaining({ text: "Review this" })],
+      }),
+    );
+  });
+
   it("forwards a requested mention menu placement to the prompt box", () => {
     render(
       <NewThreadComposer
@@ -1788,6 +1827,7 @@ describe("PluginNewThreadComposer seeding", () => {
     await waitFor(() => {
       expect(latestPromptBoxProps().disabled).toBe(false);
       expect(latestPromptBoxProps().project.allowNoProject).toBe(true);
+      expect(latestPromptBoxProps().typeahead.projectPicker).toBeUndefined();
     });
     await act(async () => {
       await latestPromptBoxProps().project.onChange(null);
