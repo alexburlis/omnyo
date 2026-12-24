@@ -1668,7 +1668,7 @@ export function registerPluginRoutes(
     ) {
       const signal = AbortSignal.any([
         context.req.raw.signal,
-        AbortSignal.timeout(3_000),
+        AbortSignal.timeout(id === "team-chat" ? 8_000 : 3_000),
       ]);
 
       await plugins.waitForPluginStartup(id, signal);
