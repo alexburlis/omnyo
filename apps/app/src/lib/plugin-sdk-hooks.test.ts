@@ -71,6 +71,54 @@ describe("callPluginRpc", () => {
     expect(headers.get("x-omnyo-app-surface")).toBe("web");
   });
 
+  it.each(["recovered", "disconnected"])(
+    "retries an opted-in Canvas read once before reporting a connection failure (%s)",
+    async (outcome) => {
+      const report = vi.fn();
+      setPluginErrorReporter(report);
+
+      try {
+        const fetchImpl = vi
+          .fn<FetchLike>()
+          .mockRejectedValueOnce(new TypeError("Failed to fetch"));
+
+        if (outcome === "recovered") {
+          fetchImpl.mockResolvedValueOnce(
+            jsonResponse({ ok: true, result: "loaded" }),
+          );
+        } else {
+          fetchImpl.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+        }
+
+        const read = callPluginRpc(
+          fetchImpl,
+          "canvas",
+          "project.get",
+          { projectId: "p_local" },
+          { pageLoad: true, timeoutMs: 10_000, retryOnConnectionError: true },
+        );
+
+        if (outcome === "recovered") {
+          await expect(read).resolves.toBe("loaded");
+          expect(report).not.toHaveBeenCalled();
+        } else {
+          await expect(read).rejects.toMatchObject({
+            stage: "transport",
+            status: null,
+          });
+          expect(report).toHaveBeenCalledOnce();
+        }
+
+        expect(fetchImpl).toHaveBeenCalledTimes(2);
+        expect(fetchImpl.mock.calls[1]?.[1]?.body).toBe(
+          fetchImpl.mock.calls[0]?.[1]?.body,
+        );
+      } finally {
+        setPluginErrorReporter(undefined);
+      }
+    },
+  );
+
   it("allows a slow Canvas project read to finish within its extended deadline", async () => {
     vi.useFakeTimers();
 
@@ -306,6 +354,7 @@ describe("callPluginRpc", () => {
     const result = callPluginRpc(fetchImpl, "glance", "cards.index");
 
     await expect(result).rejects.toBe(cause);
+    expect(fetchImpl).toHaveBeenCalledOnce();
     await expect(result).rejects.toMatchObject({
       status: null,
       stage: "transport",

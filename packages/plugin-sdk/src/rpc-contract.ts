@@ -211,6 +211,8 @@ export interface PluginRpcPageLoadOptions {
   readonly timeoutMs?: 5_000 | 10_000;
   /** Retry a safe read once with a fresh deadline if the first attempt times out before headers. */
   readonly retryOnHeaderTimeout?: true;
+  /** Retry a safe read once with a fresh deadline if fetch fails before headers. */
+  readonly retryOnConnectionError?: true;
 }
 
 export type PluginRpcCallArgs<Method extends PluginRpcMethodContract> =
