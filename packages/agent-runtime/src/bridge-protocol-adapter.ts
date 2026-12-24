@@ -70,6 +70,7 @@ export interface CreateBridgeAdapterOptions {
 }
 
 export type ProviderExecutionContext = {
+  additionalWorkspaceWriteRoots?: readonly string[];
   model?: string;
   serviceTier?: ServiceTier;
   reasoningLevel?: ReasoningLevel;
@@ -236,6 +237,15 @@ function toBridgeWireOptions(
   const providerOptions = {
     ...staticProviderOptions,
     ...options.providerOptions,
+    ...(options.additionalWorkspaceWriteRoots !== undefined
+      ? options.additionalWorkspaceWriteRoots.length > 0
+        ? {
+            additionalWorkspaceWriteRoots: [
+              ...options.additionalWorkspaceWriteRoots,
+            ],
+          }
+        : {}
+      : {}),
   };
 
   return {
@@ -896,7 +906,7 @@ function buildPluginStaticProviderOptions(
   return staticProviderOptions !== undefined ? { staticProviderOptions } : {};
 }
 
-function pickDeclaredEnv(
+export function pickDeclaredBridgeEnv(
   env: NodeJS.ProcessEnv,
   names: readonly string[],
 ): Record<string, string> {
@@ -940,7 +950,7 @@ export function createProviderForId(
         bridgeLaunch.dataDir,
       ],
       env: {
-        ...pickDeclaredEnv(process.env, bridgeLaunch.envPassthrough),
+        ...pickDeclaredBridgeEnv(process.env, bridgeLaunch.envPassthrough),
         ...adapterOptions.bridgeNodeEnv,
       },
     },

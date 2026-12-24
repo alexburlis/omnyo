@@ -4,6 +4,7 @@ import { mkdir, realpath } from "node:fs/promises";
 import path from "node:path";
 import {
   createAgentRuntime,
+  HostProviderBridgePool,
   type AgentRuntime,
   type AgentRuntimeOptions,
   type AgentRuntimeSkillRoot,
@@ -143,6 +144,7 @@ function buildProviderProcessExitDetail(
 export interface RuntimeEntry {
   environmentId: string;
   runtime: AgentRuntime;
+  sessionSkillCatalogHashes: Map<string, string>;
   shellEnvGeneration: number;
   skillCatalogHash: string | null;
   skillRoots: readonly AgentRuntimeSkillRoot[];
@@ -189,6 +191,7 @@ export interface RuntimeManagerOptions {
   bridgeBundleDir?: AgentRuntimeOptions["bridgeBundleDir"];
   containProviderProcess?: AgentRuntimeOptions["containProviderProcess"];
   createRuntime?: (options: AgentRuntimeOptions) => AgentRuntime;
+  poolProviderBridges?: boolean;
   dataDir?: string;
   dataDirSkillsRootPath?: string | null;
   fetchSkillTree?: FetchSkillTree;
@@ -340,6 +343,7 @@ export class RuntimeManager {
       bridgeBundleDir: args.bridgeBundleDir,
       shellEnv: args.shellEnv,
       createRuntime: args.createRuntime,
+      poolProviderBridges: false,
       provisionWorkspace: async (provision) => {
         if (provision.path !== args.workspacePath)
           throw new Error("Shared runtime workspace cannot change");
@@ -359,6 +363,7 @@ export class RuntimeManager {
   }
 
   private readonly createRuntime;
+  private readonly hostBridgePool: HostProviderBridgePool | null;
   private readonly hostWatcher;
   private readonly provisionWorkspace;
   private baseShellEnv;
@@ -458,6 +463,19 @@ export class RuntimeManager {
 
   constructor(private readonly options: RuntimeManagerOptions = {}) {
     this.createRuntime = options.createRuntime ?? createAgentRuntime;
+    this.hostBridgePool =
+      options.poolProviderBridges !== false &&
+      options.createRuntime === undefined &&
+      !process.env.OMNYO_AGENT_ISOLATION_MODE &&
+      options.dataDir !== undefined
+        ? new HostProviderBridgePool({
+            onStderr: options.onStderr,
+            workspacePath: path.join(
+              options.dataDir,
+              "provider-maintenance-workspace",
+            ),
+          })
+        : null;
     this.hostWatcher = options.hostWatcher;
     this.provisionWorkspace =
       options.provisionWorkspace ?? provisionIsolatedWorkspace;
@@ -469,6 +487,8 @@ export class RuntimeManager {
   }
 
   private deleteRuntimeEntry(environmentId: string): void {
+    const entry = this.entries.get(environmentId);
+    entry?.sessionSkillCatalogHashes.clear();
     this.entries.delete(environmentId);
     this.entryWriteRootsByEnvironmentId.delete(environmentId);
   }
@@ -1195,6 +1215,7 @@ export class RuntimeManager {
           ...this.pendingCatalogHashes.values(),
           ...[...this.entries.values()].flatMap((entry) => [
             ...entry.retainedSkillCatalogHashes,
+            ...entry.sessionSkillCatalogHashes.values(),
           ]),
         ],
         logger: this.getInjectedSkillsLogger(),
@@ -1728,6 +1749,7 @@ export class RuntimeManager {
     this.pendingEntries.clear();
 
     await Promise.allSettled(entries.map((entry) => entry.runtime.shutdown()));
+    await this.hostBridgePool?.shutdown();
 
     await Promise.all([
       ...this.pendingMaintenanceShutdowns,
@@ -1892,6 +1914,7 @@ export class RuntimeManager {
     });
 
     let runtime: AgentRuntime | null = null;
+    const sessionSkillCatalogHashes = new Map<string, string>();
     const shellEnv = this.getShellEnv();
     const shellEnvGeneration = this.shellEnvGeneration;
     const providerProcessEnv = providerProcessEnvFromShellEnv(shellEnv);
@@ -1901,6 +1924,13 @@ export class RuntimeManager {
       ...(args.skillConfig ? { skillRoots: args.skillConfig.skillRoots } : {}),
       ...(providerProcessEnv ? { env: providerProcessEnv } : {}),
       shellEnv,
+      shellEnvGeneration,
+      confinementKey: this.options.containProviderProcess
+        ? "contained"
+        : "none",
+      ...(this.hostBridgePool !== null
+        ? { hostBridgePool: this.hostBridgePool }
+        : {}),
       threadStorageRootPath: this.options.threadStorageRootPath ?? undefined,
       bridgeBundleDir: this.options.bridgeBundleDir,
       containProviderProcess: this.options.containProviderProcess,
@@ -1919,7 +1949,23 @@ export class RuntimeManager {
         })),
       onInteractiveRequest: this.options.onInteractiveRequest,
       onToolImageReady: this.options.onToolImageReady,
-      onThreadDetached: this.options.onThreadDetached,
+      onThreadAttached: ({ threadId }) => {
+        const activeHash =
+          this.entries.get(args.environmentId)?.skillCatalogHash ??
+          args.skillConfig?.catalogHash ??
+          null;
+
+        if (activeHash !== null) {
+          sessionSkillCatalogHashes.set(threadId, activeHash);
+        }
+      },
+      onThreadDetached: (info) => {
+        if (sessionSkillCatalogHashes.delete(info.threadId)) {
+          void this.cleanupUnusedInjectedSkillStagingDirs([]);
+        }
+
+        this.options.onThreadDetached?.(info);
+      },
       onStderr: this.options.onStderr,
       onProviderRecovery: (hint) => {
         this.options.logger?.debug(
@@ -1935,6 +1981,18 @@ export class RuntimeManager {
         );
       },
       onProcessExit: (info) => {
+        let releasedHash = false;
+
+        for (const thread of info.threads) {
+          if (sessionSkillCatalogHashes.delete(thread.threadId)) {
+            releasedHash = true;
+          }
+        }
+
+        if (releasedHash) {
+          void this.cleanupUnusedInjectedSkillStagingDirs([]);
+        }
+
         if (!info.expected) {
           for (const event of this.buildUnexpectedProviderExitEvents(info)) {
             this.options.onEvent?.({
@@ -1966,6 +2024,7 @@ export class RuntimeManager {
     return {
       environmentId: args.environmentId,
       runtime,
+      sessionSkillCatalogHashes,
       shellEnvGeneration,
       skillCatalogHash: args.skillConfig?.catalogHash ?? null,
       skillRoots: args.skillConfig?.skillRoots ?? [],

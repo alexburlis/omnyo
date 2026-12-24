@@ -1,6 +1,15 @@
 export { CompetingTurnError, createAgentRuntime } from "./runtime.js";
 
-export { bridgeLaunchProcessKey } from "./bridge-launch-process-key.js";
+export {
+  bridgeLaunchProcessKey,
+  canPoolBridgeLaunchOnHost,
+  hostBridgePoolKey,
+} from "./bridge-launch-process-key.js";
+
+export {
+  HostProviderBridgePool,
+  type HostProviderBridgePoolOptions,
+} from "./runtime-provider-process.js";
 
 export type {
   AgentRuntime,

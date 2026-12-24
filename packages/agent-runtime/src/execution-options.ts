@@ -12,6 +12,7 @@ interface AssertProviderSupportsExecutionOptionsArgs {
 }
 
 interface ToProviderExecutionContextArgs {
+  additionalWorkspaceWriteRoots?: readonly string[];
   envVars: Record<string, string>;
   execOpts: AgentRuntimeExecutionOptions;
   instructions: string | undefined;
@@ -67,6 +68,9 @@ export function toProviderExecutionContext(
   const permissionPolicy: RuntimePermissionPolicy = args.execOpts;
 
   return {
+    ...(args.additionalWorkspaceWriteRoots !== undefined
+      ? { additionalWorkspaceWriteRoots: args.additionalWorkspaceWriteRoots }
+      : {}),
     model: args.execOpts.model,
     serviceTier: args.execOpts.serviceTier,
     reasoningLevel: args.execOpts.reasoningLevel,
