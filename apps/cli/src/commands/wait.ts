@@ -1,5 +1,10 @@
 import { Command } from "commander";
-import { INBOX_TERMINAL_EXIT_EVENT_PREFIX } from "@omnyo/domain";
+import {
+  explicitWaitQuerySchema,
+  explicitWaitStateSchema,
+  INBOX_TERMINAL_EXIT_EVENT_PREFIX,
+} from "@omnyo/domain";
+import { OmnyoHttpError } from "@omnyo/sdk";
 import type {
   InboxEventCheckResponse,
   InboxEventSourceView,
@@ -16,7 +21,9 @@ import { durationUnitMs, matchDuration } from "../duration.js";
 import {
   collectOption,
   outputJson,
+  parseNonNegativeIntegerOption,
   printThreadContextLabel,
+  renderResult,
   requireThreadIdOrSelf,
   type ResolvedId,
 } from "./helpers.js";
@@ -52,6 +59,49 @@ interface WaitMetOptions extends WaitTargetOptions {
 }
 
 type CliSdk = ReturnType<typeof createCliOmnyoSdk>;
+
+async function waitCapability(sdk: CliSdk, threadId: string) {
+  const incompatible = new CliUsageError({
+    code: "unsupported_wait_version",
+    message: "Could not confirm explicit waits version 1 for this chat.",
+    hint: "Check the chat ID and use a matching CLI and coordinator.",
+  });
+
+  const capability = await sdk.experimental_inbox
+    .explicitCapability({ threadId })
+    .catch((error: unknown) => {
+      if (error instanceof OmnyoHttpError && error.status === 404)
+        throw incompatible;
+      throw error;
+    });
+
+  const parsed = explicitWaitStateSchema.safeParse(capability);
+
+  if (!parsed.success) throw incompatible;
+
+  return parsed.data;
+}
+
+export async function agentUsesExplicitWaits(
+  sdk: CliSdk,
+  threadId: string,
+): Promise<boolean> {
+  if (
+    process.env.OMNYO_AUTOMATION_ID?.trim() ||
+    resolveContextThreadId() !== threadId
+  )
+    return false;
+
+  return (await waitCapability(sdk, threadId)).enabled;
+}
+
+export async function requireExplicitWaits(
+  sdk: CliSdk,
+  threadId: string,
+): Promise<void> {
+  if (!(await waitCapability(sdk, threadId)).enabled)
+    throw new Error("This provider cannot suspend a turn with yieldUntil.");
+}
 
 interface WaitOutcome {
   description: string;
@@ -380,31 +430,59 @@ function registerOutcomeCommand(
 ): void {
   const outcome: WaitOutcome = WAIT_OUTCOMES[name];
 
-  wait
+  const command = wait
     .command(`${name} <waitId> [threadId]`)
     .description(outcome.description)
     .option("--self", SELF_HELP)
-    .option("--json", JSON_HELP)
-    .action(
-      action(
-        async (
-          waitId: string,
-          id: string | undefined,
-          opts: WaitTargetOptions,
-        ) => {
-          const target = resolveWaitThread(id, opts);
+    .option("--json", JSON_HELP);
 
-          const response = await outcome.send(createCliOmnyoSdk(getUrl()), {
+  if (name === "cancel")
+    command.option(
+      "--generation <n>",
+      "Cancel this exact explicit wait generation from omnyo wait status",
+    );
+
+  command.action(
+    action(
+      async (
+        waitId: string,
+        id: string | undefined,
+        opts: WaitTargetOptions & { generation?: string },
+      ) => {
+        const target = resolveWaitThread(id, opts);
+        const sdk = createCliOmnyoSdk(getUrl());
+
+        const generation = parseNonNegativeIntegerOption(
+          opts.generation,
+          "--generation",
+        );
+
+        if (generation !== undefined) {
+          if (generation === 0)
+            throw new Error("--generation must be positive.");
+
+          const result = await sdk.experimental_inbox.explicitCancel({
             threadId: target.id,
             waitId,
+            generation,
           });
 
-          if (outputJson(opts, { threadId: target.id, ...response })) return;
-          printThreadContextLabel(target);
-          console.log(outcome.describe(response));
-        },
-      ),
-    );
+          renderResult(opts, result);
+
+          return;
+        }
+
+        const response = await outcome.send(sdk, {
+          threadId: target.id,
+          waitId,
+        });
+
+        if (outputJson(opts, { threadId: target.id, ...response })) return;
+        printThreadContextLabel(target);
+        console.log(outcome.describe(response));
+      },
+    ),
+  );
 }
 
 export function registerWaitCommands(
@@ -414,7 +492,11 @@ export function registerWaitCommands(
   const wait = program
     .command("wait [threadId]")
     .description(
-      "Register a continuation that wakes this chat, then end the turn",
+      "Inspect explicit waits or register a scheduled, owner or legacy wait",
+    )
+    .addHelpText(
+      "after",
+      "\nOnly the runtime tool yieldUntil({handles, mode, nextStep, deadline, requestKey}) can suspend an enabled turn. Use mode any or all and a future deadline in Unix milliseconds. Keep working on ready results. End the turn immediately on yielding.",
     )
     .option("--self", SELF_HELP)
     .option(
@@ -424,13 +506,13 @@ export function registerWaitCommands(
     .option("--for <text>", "What the chat waits for, at most 60 characters")
     .option(
       "--chat <threadId>",
-      "Another chat delivers the result (repeatable)",
+      "Legacy chat dependency (repeatable). For explicit waits use omnyo callback request.",
       collectOption,
       [],
     )
     .option(
       "--event <key>",
-      "An event key wakes the chat (repeatable). Use terminal-exit:<terminalId> alone for an existing command terminal in this chat. omnyo wait sources lists the formats.",
+      "Legacy event key (repeatable), including terminal-exit:<terminalId>. For explicit waits use omnyo wait subscribe or the command handle.",
       collectOption,
       [],
     )
@@ -446,7 +528,7 @@ export function registerWaitCommands(
       "--by <deadline>",
       `Deadline (default 7 days): ${FUTURE_TIME_FORMS}`,
     )
-    .option("--resume <step>", "Next step the wake turn carries")
+    .option("--resume <step>", "Next step for a scheduled or legacy wait")
     .option(
       "--after <waitId>",
       "Register the successor of the wait that woke this turn; keeps its deadline",
@@ -457,9 +539,17 @@ export function registerWaitCommands(
         const request = waitRegistration(opts);
         const target = resolveWaitThread(id, opts);
 
-        const response = await createCliOmnyoSdk(
-          getUrl(),
-        ).experimental_inbox.registerWait({
+        const sdk = createCliOmnyoSdk(getUrl());
+
+        if (
+          (request.events.length || request.chats.length) &&
+          (await agentUsesExplicitWaits(sdk, target.id))
+        )
+          throw new Error(
+            "Use a command handle, omnyo wait subscribe or omnyo callback request. Call yieldUntil only when independent work is finished.",
+          );
+
+        const response = await sdk.experimental_inbox.registerWait({
           threadId: target.id,
           wait: request,
         });
@@ -468,6 +558,90 @@ export function registerWaitCommands(
         printThreadContextLabel(target);
         printRegistration(target.id, response);
       }),
+    );
+
+  wait
+    .command("status [threadId]")
+    .description(
+      "Show explicit wait support, current generation, deadline and progress",
+    )
+    .option("--self", SELF_HELP)
+    .option("--json", JSON_HELP)
+    .action(
+      action(async (id: string | undefined, opts: WaitTargetOptions) => {
+        const { id: threadId } = resolveWaitThread(id, opts);
+        renderResult(
+          opts,
+          await waitCapability(createCliOmnyoSdk(getUrl()), threadId),
+        );
+      }),
+    );
+
+  wait
+    .command("results [threadId]")
+    .description(
+      "Inspect completed and pending dependencies without suspending the turn",
+    )
+    .requiredOption(
+      "--handles <json>",
+      "JSON array of terminal, chat request or event handles",
+    )
+    .option("--self", SELF_HELP)
+    .option("--json", JSON_HELP)
+    .action(
+      action(
+        async (
+          id: string | undefined,
+          opts: WaitTargetOptions & { handles: string },
+        ) => {
+          const { id: threadId } = resolveWaitThread(id, opts);
+
+          const { handles } = explicitWaitQuerySchema.parse({
+            handles: JSON.parse(opts.handles),
+          });
+
+          renderResult(
+            opts,
+            await createCliOmnyoSdk(
+              getUrl(),
+            ).experimental_inbox.explicitResults({ threadId, handles }),
+          );
+        },
+      ),
+    );
+
+  wait
+    .command("subscribe [threadId]")
+    .description(
+      "Subscribe before starting the event producer and return a handle without waking the chat",
+    )
+    .requiredOption("--event <key>", "Event key from omnyo wait sources")
+    .requiredOption(
+      "--by <expiry>",
+      `Subscription expiry: ${FUTURE_TIME_FORMS}`,
+    )
+    .option("--self", SELF_HELP)
+    .option("--json", JSON_HELP)
+    .action(
+      action(
+        async (
+          id: string | undefined,
+          opts: WaitTargetOptions & { event: string; by: string },
+        ) => {
+          const { id: threadId } = resolveWaitThread(id, opts);
+          const expiresAt = parseFutureTime(opts.by, "--by");
+          const sdk = createCliOmnyoSdk(getUrl());
+          await requireExplicitWaits(sdk, threadId);
+          renderResult(
+            opts,
+            await sdk.experimental_inbox.explicitSubscribe({
+              threadId,
+              key: opts.event,
+              expiresAt,
+            }),
+          );
+        },
+      ),
     );
 
   registerOutcomeCommand(wait, "rearm", getUrl);
@@ -523,20 +697,28 @@ export function registerWaitCommands(
 
   wait
     .command("list [threadId]")
-    .description("List a chat's open waits")
+    .description("List open waits and the current explicit wait when available")
     .option("--self", SELF_HELP)
     .option("--json", JSON_HELP)
     .action(
       action(async (id: string | undefined, opts: WaitTargetOptions) => {
         const target = resolveWaitThread(id, opts);
 
-        const { waits } = await createCliOmnyoSdk(
+        const { waits, explicit } = await createCliOmnyoSdk(
           getUrl(),
         ).experimental_inbox.waits({ threadId: target.id });
 
-        if (outputJson(opts, { threadId: target.id, waits })) return;
+        if (outputJson(opts, { threadId: target.id, waits, explicit })) return;
         printThreadContextLabel(target);
-        printWaitList(target.id, waits);
+        const current = explicit?.current;
+
+        if (current) {
+          console.log(
+            `${current.waitId} · generation ${current.generation} · ${current.cancelled ? "cancelled, " : ""}${current.phase} · ${current.met}/${current.total} · deadline ${formatLocalTime(current.deadline)} · ${current.nextStep}`,
+          );
+        }
+
+        if (!current || waits.length) printWaitList(target.id, waits);
       }),
     );
 

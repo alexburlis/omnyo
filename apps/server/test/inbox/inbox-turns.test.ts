@@ -805,3 +805,400 @@ describe("inbox turns on the real server", () => {
     });
   });
 });
+
+import { waitForQueuedCommand } from "../helpers/commands.js";
+import {
+  enableWaits,
+  finishJob,
+  seedJob,
+  yieldFor,
+} from "./explicit-driver.js";
+import {
+  getEnvironment,
+  queuedThreadMessages,
+  updateTerminalSession,
+} from "@omnyo/db";
+import { sendThreadMessage } from "../../src/services/threads/thread-send.js";
+import { runInboxDueSweep } from "../../src/services/inbox/waits.js";
+import { getWait } from "../../src/services/inbox/store.js";
+
+describe("explicit yield transitions", () => {
+  it("returns already-ready results inline, preserves request identity and rejects conflicting keys and repeated handles", async () => {
+    await withTestHarness(async (harness) => {
+      const world = seedInboxWorld(harness, "host-yield-inline");
+      enableWaits(world);
+      const { id } = seedChat(world);
+      await ownerSend(world, id, "Inspect jobs");
+      const turn = await startSubmittedTurn(world, id);
+      const job = seedJob(world, id);
+      await finishJob(world, job, 4);
+      const handle = { kind: "terminal" as const, id: job.id };
+      const options = { requestKey: "inline", deadline: Date.now() + 60_000 };
+      const first = await yieldFor(world, turn, [handle], options);
+      expect(first).toMatchObject({
+        kind: "ready",
+        results: [{ handle, outcome: "failed" }],
+      });
+      expect(await yieldFor(world, turn, [handle], options)).toEqual(first);
+      expect(
+        await yieldFor(world, turn, [handle], {
+          ...options,
+          nextStep: "Other",
+        }),
+      ).toMatchObject({ kind: "rejected" });
+      expect(await yieldFor(world, turn, [handle, handle])).toMatchObject({
+        kind: "rejected",
+      });
+      expect(harness.db.select().from(threadWaits).all()).toMatchObject([
+        { explicitPhase: "inline", status: "closed" },
+      ]);
+      expect(pendingSubmitCount(world, id)).toBe(0);
+      await endTurn(world, turn, "completed");
+    });
+  });
+
+  it("claims all timely results visible during yield once, without waiting for the last job in any mode", async () => {
+    await withTestHarness(async (harness) => {
+      const world = seedInboxWorld(harness, "host-any");
+      enableWaits(world);
+      const { id } = seedChat(world);
+      await ownerSend(world, id, "Inspect jobs");
+      const turn = await startSubmittedTurn(world, id);
+      const jobs = [seedJob(world, id), seedJob(world, id), seedJob(world, id)];
+
+      const handles = jobs.map((job) => ({
+        kind: "terminal" as const,
+        id: job.id,
+      }));
+
+      const answer = await yieldFor(
+        world,
+        turn,
+        handles,
+        { mode: "any" },
+        async () => {
+          await Promise.all([
+            finishJob(world, jobs[0]!, 0),
+            finishJob(world, jobs[1]!, 7),
+          ]);
+          expect(pendingSubmitCount(world, id)).toBe(0);
+          expect(harness.db.select().from(threadWaits).all()).toMatchObject([
+            { explicitPhase: "yielding" },
+          ]);
+        },
+      );
+
+      if (answer.kind !== "yielding") throw new Error("Missing proposal");
+      await waitForQueuedCommand(
+        harness,
+        ({ command }) =>
+          command.type === "turn.submit" && command.threadId === id,
+      );
+
+      const before = getWait(harness.db, answer.waitId)?.explicitDelivery
+        ?.context;
+
+      expect(before?.results).toHaveLength(2);
+      expect(before?.missing).toEqual([handles[2]]);
+      await finishJob(world, jobs[2]!, null);
+      expect(
+        getWait(harness.db, answer.waitId)?.explicitDelivery?.context,
+      ).toEqual(before);
+
+      const read = await agentRequest(
+        world,
+        id,
+        `/threads/${id}/explicit-waits/results`,
+        { handles },
+      );
+
+      expect(await read.json()).toMatchObject({
+        results: [
+          { outcome: "succeeded" },
+          { outcome: "failed" },
+          { outcome: "unknown" },
+        ],
+      });
+      expect(pendingSubmitCount(world, id)).toBe(1);
+      await endTurn(world, await startSubmittedTurn(world, id), "completed");
+      expect(pendingSubmitCount(world, id)).toBe(0);
+      expect(harness.db.select().from(queuedThreadMessages).all()).toEqual([]);
+    });
+  });
+
+  it("reserves owner input through a system notice and settles it exactly once at the matching resume", async () => {
+    await withTestHarness(async (harness) => {
+      const world = seedInboxWorld(harness, "host-reservation");
+      enableWaits(world);
+      const { id } = seedChat(world);
+      await ownerSend(world, id, "Inspect jobs");
+      const turn = await startSubmittedTurn(world, id);
+      const job = seedJob(world, id);
+
+      const answer = await yieldFor(world, turn, [
+        { kind: "terminal", id: job.id },
+      ]);
+
+      if (answer.kind !== "yielding") throw new Error("Missing proposal");
+
+      const inputs = () =>
+        harness.db
+          .select()
+          .from(threadOwnerInputs)
+          .where(eq(threadOwnerInputs.threadId, id))
+          .all();
+
+      const reserved = [
+        {
+          reservedWaitId: answer.waitId,
+          reservedGeneration: answer.generation,
+          state: "owed",
+          receiptId: null,
+        },
+      ];
+
+      expect(inputs()).toMatchObject(reserved);
+
+      const status = await harness.app.request(
+        `/api/v1/threads/${id}/explicit-waits`,
+      );
+
+      expect(status.status).toBe(200);
+      expect(await status.json()).toMatchObject({
+        enabled: true,
+        current: {
+          phase: "waiting",
+          waitId: answer.waitId,
+          generation: answer.generation,
+          met: 0,
+          total: 1,
+        },
+      });
+      const inputId = inputs()[0]!.id;
+
+      const receipts = () =>
+        harness.db
+          .select()
+          .from(threadReceipts)
+          .all()
+          .filter((row) => JSON.parse(row.coveredInputIds).includes(inputId));
+
+      expect(receipts()).toEqual([]);
+      await sendThreadMessage(harness.deps, {
+        environment: getEnvironment(harness.db, world.environmentId)!,
+        payload: {
+          input: [{ type: "text", text: "A notice", mentions: [] }],
+          mode: "start",
+          model: "gpt-5",
+          permissionMode: "auto",
+          reasoningLevel: "medium",
+          serviceTier: "default",
+        },
+        systemNotice: { kind: "unlabeled", subject: null },
+        thread: getThread(harness.db, id)!,
+        trigger: "user",
+      });
+      const notice = await startSubmittedTurn(world, id);
+      expect(inputs()).toMatchObject(reserved);
+      await endTurn(world, notice, "completed");
+      expect(receipts()).toEqual([]);
+      expect(inputs()).toMatchObject(reserved);
+      await finishJob(world, job);
+      const resumed = await startSubmittedTurn(world, id);
+      expect(inputs()).toMatchObject([
+        {
+          state: "running",
+          turnId: resumed.turnId,
+          reservedWaitId: null,
+          receiptId: null,
+        },
+      ]);
+      await endTurn(world, resumed, "completed");
+      expect(inputs()).toMatchObject([
+        { state: "covered", receiptId: expect.any(String) },
+      ]);
+      expect(receipts()).toHaveLength(1);
+      expect(getWait(harness.db, answer.waitId)?.explicitPhase).toBe("closed");
+    });
+  });
+
+  it("includes an exit at deadline and times out once with missing references, retaining later results", async () => {
+    await withTestHarness(async (harness) => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+
+      try {
+        const world = seedInboxWorld(harness, "host-explicit-deadline");
+        enableWaits(world);
+        const { id } = seedChat(world);
+        await ownerSend(world, id, "Collect jobs");
+        const turn = await startSubmittedTurn(world, id);
+        const jobs = [seedJob(world, id), seedJob(world, id)];
+
+        const handles = jobs.map((job) => ({
+          kind: "terminal" as const,
+          id: job.id,
+        }));
+
+        const deadline = Date.now() + 2000;
+        const answer = await yieldFor(world, turn, handles, { deadline });
+
+        if (answer.kind !== "yielding") throw new Error("Missing proposal");
+        vi.setSystemTime(deadline);
+        updateTerminalSession(harness.db, {
+          scope: { kind: "terminal", terminalId: jobs[0]!.id },
+          update: {
+            kind: "exit",
+            exitCode: 0,
+            closeReason: "process-exit",
+            exitedAt: deadline,
+          },
+        });
+        await runInboxDueSweep(harness.deps, deadline);
+        expect(pendingSubmitCount(world, id)).toBe(0);
+        vi.setSystemTime(deadline + 1);
+        await runInboxDueSweep(harness.deps, deadline + 1);
+        await runInboxDueSweep(harness.deps, deadline + 1);
+        expect(
+          getWait(harness.db, answer.waitId)?.explicitDelivery?.context,
+        ).toMatchObject({
+          status: "timedOut",
+          results: [{ handle: handles[0], receivedAt: deadline }],
+          missing: [handles[1]],
+        });
+        await finishJob(world, jobs[1]!);
+        expect(pendingSubmitCount(world, id)).toBe(1);
+        await endTurn(world, await startSubmittedTurn(world, id), "completed");
+
+        const read = await agentRequest(
+          world,
+          id,
+          `/threads/${id}/explicit-waits/results`,
+          { handles },
+        );
+
+        expect(await read.json()).toMatchObject({
+          results: [{ outcome: "succeeded" }, { outcome: "succeeded" }],
+        });
+        expect(pendingSubmitCount(world, id)).toBe(0);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+  });
+
+  it("rejects stale cancellation and releases only the current reservation without stopping the producer", async () => {
+    await withTestHarness(async (harness) => {
+      const world = seedInboxWorld(harness, "host-explicit-cancel");
+      enableWaits(world);
+      const { id } = seedChat(world);
+      await ownerSend(world, id, "Inspect jobs");
+      const turn = await startSubmittedTurn(world, id);
+      const job = seedJob(world, id);
+      const handles = [{ kind: "terminal" as const, id: job.id }];
+      const answer = await yieldFor(world, turn, handles);
+
+      if (answer.kind !== "yielding") throw new Error("Missing proposal");
+
+      const cancel = (generation: number) =>
+        agentRequest(
+          world,
+          id,
+          `/threads/${id}/explicit-waits/${answer.waitId}/cancel`,
+          { generation },
+        );
+
+      expect((await cancel(answer.generation + 1)).status).toBe(409);
+      expect(getWait(harness.db, answer.waitId)?.explicitPhase).toBe("waiting");
+      expect((await cancel(answer.generation)).status).toBe(200);
+      expect(harness.db.select().from(threadOwnerInputs).all()).toMatchObject([
+        { state: "owed", reservedWaitId: null, receiptId: null },
+      ]);
+      await finishJob(world, job);
+
+      const read = await agentRequest(
+        world,
+        id,
+        `/threads/${id}/explicit-waits/results`,
+        { handles },
+      );
+
+      expect(await read.json()).toMatchObject({
+        results: [{ outcome: "succeeded" }],
+      });
+      expect(pendingSubmitCount(world, id)).toBe(0);
+    });
+  });
+});
+
+it("explicit yield is withdrawn when another call starts before the root completion", async () => {
+  await withTestHarness(async (harness) => {
+    const world = seedInboxWorld(harness, "host-yield-conflict");
+    enableWaits(world);
+    const { id } = seedChat(world);
+    await ownerSend(world, id, "Inspect two jobs");
+    const turn = await startSubmittedTurn(world, id);
+    const job = seedJob(world, id);
+    const handles = [{ kind: "terminal" as const, id: job.id }];
+
+    const answer = await yieldFor(world, turn, handles, {}, async () => {
+      const other = seedJob(world, id);
+      expect(
+        await yieldFor(world, turn, [{ kind: "terminal", id: other.id }]),
+      ).toMatchObject({ kind: "rejected" });
+    });
+
+    if (answer.kind !== "yielding") throw new Error("Missing proposal");
+    expect(getWait(harness.db, answer.waitId)).toMatchObject({
+      explicitPhase: "closed",
+      closedReason: "unconfirmed",
+    });
+    await finishJob(world, job);
+    expect(pendingSubmitCount(world, id)).toBe(0);
+    expect(harness.db.select().from(queuedThreadMessages).all()).toEqual([]);
+
+    const read = await agentRequest(
+      world,
+      id,
+      `/threads/${id}/explicit-waits/results`,
+      { handles },
+    );
+
+    expect(await read.json()).toMatchObject({
+      results: [{ outcome: "succeeded" }],
+    });
+  });
+});
+
+it("explicit yield keeps an owner's follow-up during the tool exchange as normal steering", async () => {
+  await withTestHarness(async (harness) => {
+    const world = seedInboxWorld(harness, "host-yield-steer");
+    enableWaits(world);
+    const { id } = seedChat(world);
+    await ownerSend(world, id, "Inspect a job");
+    const turn = await startSubmittedTurn(world, id);
+    const job = seedJob(world, id);
+
+    const answer = await yieldFor(
+      world,
+      turn,
+      [{ kind: "terminal", id: job.id }],
+      {},
+      async () => {
+        await ownerSend(world, id, "Show today's progress now");
+        await acceptSteer(world, turn);
+      },
+    );
+
+    if (answer.kind !== "yielding") throw new Error("Missing proposal");
+    expect(getWait(harness.db, answer.waitId)).toMatchObject({
+      explicitPhase: "closed",
+      closedReason: "unconfirmed",
+    });
+    await finishJob(world, job);
+    expect(pendingSubmitCount(world, id)).toBe(0);
+    expect(harness.db.select().from(threadOwnerInputs).all()).toMatchObject([
+      { reservedWaitId: null, turnId: turn.turnId },
+      { reservedWaitId: null, turnId: turn.turnId },
+    ]);
+  });
+});

@@ -29,6 +29,7 @@ import { resolvePreferredTestModel } from "@omnyo/test-helpers";
 import { createAgentRuntime } from "../runtime.js";
 import type {
   AgentRuntimeExecutionOptions,
+  AgentRuntimeOptions,
   AgentRuntimeSkillRoot,
 } from "../types.js";
 import { resolveIntegrationBridgeLaunch } from "./integration-provider-bridges.js";
@@ -844,13 +845,14 @@ interface TestContext {
   ownsTmpDir: boolean;
 }
 
-type TestToolCallHandler = (req: ToolCallRequest) => Promise<ToolCallResponse>;
+type TestToolCallHandler = AgentRuntimeOptions["onToolCall"];
 
 type TestInteractiveRequestHandler = (
   req: PendingInteractionCreate,
 ) => Promise<PendingInteractionResolution>;
 
 interface CreateTestRuntimeOptions {
+  onEvent?: AgentRuntimeOptions["onEvent"];
   onInteractiveRequest?: TestInteractiveRequestHandler;
   onToolCall?: TestToolCallHandler;
   skillRoots?: readonly AgentRuntimeSkillRoot[];
@@ -937,11 +939,18 @@ export function createTestRuntime(
     env: createRuntimeProcessEnv({ providerId, tmpDir }),
     skillRoots: opts?.skillRoots,
     workspacePath: tmpDir,
-    onEvent: (e) => events.push(e),
-    onToolCall: async (req) => {
+    onEvent: (event) => {
+      events.push(event);
+      opts?.onEvent?.(event);
+    },
+    onToolCall: async (req, signal) => {
       toolCalls.push(req);
 
-      if (opts?.onToolCall) return opts.onToolCall(req);
+      if (opts?.onToolCall) return opts.onToolCall(req, signal);
+
+      if (req.tool === "yieldUntil") {
+        throw new Error("yieldUntil requires a coordinator tool handler");
+      }
 
       return defaultToolHandler();
     },

@@ -2659,6 +2659,41 @@ describe("createRealtimeCacheEffects", () => {
     },
   );
 
+  it("refreshes only the changed chat's wait progress even when the Inbox entry is unchanged", async () => {
+    const { emitThread, watch, seed } = createRealtimeEffectsTestContext();
+    const current = ["inbox", "chat-waits", "thr_1", "same"];
+    const other = ["inbox", "chat-waits", "thr_2", "same"];
+    seed([
+      [current, 1],
+      [other, 1],
+    ]);
+    const { observer } = watch(current, async () => 2);
+    const unrelated = watch(other, async () => 2);
+
+    emitThread("thr_1", ["work-changed"]);
+    await vi.waitFor(() => expect(observer.getCurrentResult().data).toBe(2));
+    expect(unrelated.observer.getCurrentResult().data).toBe(1);
+  });
+
+  it.each(["reconnect", "resume"])(
+    "recovers wait progress missed before %s",
+    async (trigger) => {
+      const { effects, watch, seed } = createRealtimeEffectsTestContext();
+      const key = ["inbox", "chat-waits", "thr_1", "same"];
+      seed([[key, 1]]);
+      const { observer } = watch(key, async () => 2);
+
+      if (trigger === "reconnect")
+        effects.handleConnected({
+          reconnected: true,
+          disconnectedAt: Date.now(),
+        });
+      else effects.handleResumed();
+
+      await vi.waitFor(() => expect(observer.getCurrentResult().data).toBe(2));
+    },
+  );
+
   it("applies the reconnect watermark from the connected event", () => {
     const { effects, invalidated, queryClient } =
       createRealtimeEffectsTestContext();

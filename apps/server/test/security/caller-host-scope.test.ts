@@ -11,6 +11,10 @@ import { machineAccessStateSchema } from "@omnyo/server-contract";
 import { eq } from "drizzle-orm";
 import {
   createTerminalSession,
+  getTerminalSession,
+  listEvents,
+  listQueuedThreadMessages,
+  threadWaits,
   hosts,
   insertEvents,
   noopNotifier,
@@ -19,6 +23,7 @@ import {
   unarchiveThread,
 } from "@omnyo/db";
 import {
+  type ExplicitHandle,
   MACHINE_ACCESS_REQUEST_HEADER,
   INBOX_CALLER_AUTOMATION_HEADER,
   INBOX_CALLER_THREAD_HEADER,
@@ -30,6 +35,8 @@ import type {
 } from "@omnyo/host-daemon-contract";
 import { TUNNEL_PROOF_HEADER } from "@omnyo/tunnel-client";
 import { describe, expect, it, vi } from "vitest";
+import { getWait } from "../../src/services/inbox/store.js";
+import { refreshExplicitWaits } from "../../src/services/inbox/waits.js";
 import { registerPreview } from "../../src/services/previews/managed-previews.js";
 import { installFakePersonalWorkspaceProvider } from "../helpers/environment-provider.js";
 import {
@@ -53,6 +60,21 @@ import {
   withTestHarness,
   type TestAppHarness,
 } from "../helpers/test-app.js";
+import {
+  enableWaits,
+  finishJob,
+  seedJob,
+  yieldFor,
+} from "../inbox/explicit-driver.js";
+import {
+  agentRequest,
+  endTurn,
+  ownerSend,
+  pendingSubmitCount,
+  seedChat,
+  seedInboxWorld,
+  startSubmittedTurn,
+} from "../inbox/inbox-driver.js";
 
 const READ_RESULT: HostDaemonOnlineRpcResult<"host.read_file"> = {
   path: "/notes/secret.txt",
@@ -180,11 +202,24 @@ function setupTwoHosts(harness: TestAppHarness) {
   };
 }
 
-function setupCommandGrant(harness: TestAppHarness) {
-  const source = seedThreadFixture(harness, { session: { id: "host_source" } });
+function setupCommandTarget(harness: TestAppHarness) {
   const target = seedThreadFixture(harness, { session: { id: "host_target" } });
   const socket = createFakeDaemonSocket();
   harness.hub.registerDaemon(target.session.id, target.host.id, socket);
+
+  const command = {
+    cols: 100,
+    rows: 30,
+    start: { mode: "command", command: "id" },
+    target: { kind: "host_path", hostId: target.host.id, cwd: "/home/worker" },
+  };
+
+  return { target, socket, command };
+}
+
+function setupCommandGrant(harness: TestAppHarness) {
+  const source = seedThreadFixture(harness, { session: { id: "host_source" } });
+  const { target, socket, command } = setupCommandTarget(harness);
 
   const sibling = seedThread(harness.deps, {
     projectId: source.project.id,
@@ -201,15 +236,268 @@ function setupCommandGrant(harness: TestAppHarness) {
   const headers = { [INBOX_CALLER_THREAD_HEADER]: source.thread.id };
   const siblingHeaders = { [INBOX_CALLER_THREAD_HEADER]: sibling.id };
 
-  const command = {
-    cols: 100,
-    rows: 30,
-    start: { mode: "command", command: "id" },
-    target: { kind: "host_path", hostId: target.host.id, cwd: "/home/worker" },
-  };
-
   return { source, target, socket, grant, headers, siblingHeaders, command };
 }
+
+describe("explicit terminal wait access", () => {
+  const handle = (id: string) => ({ kind: "terminal", id }) as const;
+
+  async function setup(harness: TestAppHarness) {
+    const sourceHostId = "host_source";
+    const world = seedInboxWorld(harness, sourceHostId);
+    enableWaits(world);
+    const { id: threadId } = seedChat(world);
+    const { target, socket, command } = setupCommandTarget(harness);
+    const grant = { threadId, sourceHostId, targetHostId: target.host.id };
+    harness.deps.config.crossHostTerminalGrants = [grant];
+
+    await ownerSend(world, threadId, "Report both command results");
+    const turn = await startSubmittedTurn(world, threadId);
+    const local = seedJob(world, threadId);
+    const creating = agentRequest(world, threadId, "/terminals", command);
+    const open = await waitForDaemonMessage(socket);
+
+    if (open.type !== "terminal.open") throw new Error(open.type);
+    acknowledgeTerminalOpen(
+      { ...target, socket, harness },
+      open,
+      command.target.cwd,
+    );
+    expect((await creating).status).toBe(201);
+
+    const remote = getTerminalSession(harness.db, {
+      kind: "terminal",
+      terminalId: open.terminalId,
+    })!;
+
+    const handles = [handle(local.id), handle(remote.id)];
+
+    const inspect = (
+      requested: ExplicitHandle[] = handles,
+      caller = threadId,
+    ) =>
+      agentRequest(
+        world,
+        caller,
+        `/threads/${threadId}/explicit-waits/results`,
+        { handles: requested },
+      );
+
+    const finishRemote = () =>
+      finishJob({ ...world, sessionId: target.session.id }, remote, 7);
+
+    const requests = () =>
+      listEvents(harness.db, { threadId }).filter(
+        (event) => event.type === "client/turn/requested",
+      ).length;
+
+    const before = requests();
+
+    function expectSettled(resumes: number) {
+      expect(requests()).toBe(before + resumes);
+      expect(pendingSubmitCount(world, threadId)).toBe(0);
+      expect(
+        listQueuedThreadMessages(harness.db, threadId, {
+          includeClaimed: true,
+        }),
+      ).toEqual([]);
+    }
+
+    return {
+      world,
+      turn,
+      threadId,
+      local,
+      remote,
+      grant,
+      handles,
+      inspect,
+      finishRemote,
+      expectSettled,
+    };
+  }
+
+  async function expectDenied(response: Response, status = 403) {
+    expect(response.status).toBe(status);
+    const error = await readJson(response);
+    expect(error).toEqual({
+      code: "invalid_request",
+      message: expect.any(String),
+    });
+    expect(JSON.stringify(error)).not.toMatch(
+      /terminal:|Exit code|process-exit/u,
+    );
+  }
+
+  it("resumes once with both the local result and the granted remote result", async () => {
+    await withTestHarness(async (harness) => {
+      const {
+        world,
+        turn,
+        threadId,
+        local,
+        remote,
+        handles,
+        inspect,
+        finishRemote,
+        expectSettled,
+      } = await setup(harness);
+
+      const proposal = await yieldFor(world, turn, handles);
+
+      if (proposal.kind !== "yielding") throw new Error(proposal.kind);
+      await finishRemote();
+
+      const failed = {
+        handle: handle(remote.id),
+        outcome: "failed",
+        resultRef: "terminal:" + remote.id,
+      };
+
+      const succeeded = {
+        handle: handle(local.id),
+        outcome: "succeeded",
+        resultRef: "terminal:" + local.id,
+      };
+
+      expect(await readJson(await inspect())).toMatchObject({
+        results: [failed],
+        pending: [handle(local.id)],
+      });
+      expectSettled(0);
+
+      await finishJob(world, local);
+      const resumed = await startSubmittedTurn(world, threadId);
+      expect(getWait(harness.db, proposal.waitId)).toMatchObject({
+        explicitPhase: "accepted",
+        explicitDelivery: {
+          kind: "automatic",
+          context: {
+            results: expect.arrayContaining([
+              expect.objectContaining(succeeded),
+              expect.objectContaining(failed),
+            ]),
+            missing: [],
+          },
+        },
+      });
+      expect(await readJson(await inspect())).toMatchObject({
+        results: [succeeded, failed],
+        pending: [],
+      });
+      await endTurn(world, resumed, "completed");
+      await refreshExplicitWaits(harness.deps, threadId);
+      expectSettled(1);
+    });
+  });
+
+  it("withdraws a registered wait when a grant is revoked after observing the remote exit", async () => {
+    await withTestHarness(async (harness) => {
+      const {
+        world,
+        turn,
+        threadId,
+        local,
+        grant,
+        handles,
+        inspect,
+        finishRemote,
+        expectSettled,
+      } = await setup(harness);
+
+      const proposal = await yieldFor(world, turn, handles);
+
+      if (proposal.kind !== "yielding") throw new Error(proposal.kind);
+      await finishRemote();
+      expect(getWait(harness.db, proposal.waitId)?.explicitPhase).toBe(
+        "waiting",
+      );
+      expect(await readJson(await inspect())).toMatchObject({
+        results: [{ outcome: "failed" }],
+      });
+
+      harness.deps.config.crossHostTerminalGrants = [];
+      await finishJob(world, local);
+      await expectDenied(await inspect());
+      expect(getWait(harness.db, proposal.waitId)).toMatchObject({
+        explicitPhase: "closed",
+        explicitDelivery: null,
+        dispatchRequestId: null,
+      });
+      harness.deps.config.crossHostTerminalGrants = [grant];
+      await refreshExplicitWaits(harness.deps, threadId);
+      expectSettled(0);
+    });
+  });
+
+  it("rejects inaccessible and invalid handles before revealing any ready results", async () => {
+    await withTestHarness(async (harness) => {
+      const {
+        world,
+        turn,
+        threadId,
+        local,
+        remote,
+        inspect,
+        finishRemote,
+        expectSettled,
+      } = await setup(harness);
+
+      const sibling = seedChat(world);
+      const foreign = seedJob(world, sibling.id);
+
+      const shell = createTerminalSession(harness.db, {
+        cols: 80,
+        rows: 24,
+        daemonSessionId: world.sessionId,
+        environmentId: world.environmentId,
+        hostId: local.hostId,
+        initialCwd: local.initialCwd,
+        title: "Shell",
+        status: "running",
+        singleCommand: false,
+        threadId,
+      });
+
+      await finishJob(world, local);
+      await finishJob(world, foreign);
+      await finishRemote();
+      await expectDenied(await inspect([handle(local.id)], sibling.id));
+      harness.deps.config.crossHostTerminalGrants = [];
+
+      for (const id of [
+        remote.id,
+        foreign.id,
+        shell.id,
+        "missing-terminal",
+        local.id,
+      ]) {
+        const requested = [handle(local.id), handle(id)];
+        await expectDenied(
+          await inspect(requested),
+          id === local.id ? 400 : 403,
+        );
+        expect(await yieldFor(world, turn, requested, { mode: "any" })).toEqual(
+          {
+            kind: "rejected",
+            reason: "Invalid or unauthorized handle.",
+          },
+        );
+      }
+
+      await endTurn(world, turn, "completed");
+      await refreshExplicitWaits(harness.deps, threadId);
+      expect(
+        harness.db
+          .select()
+          .from(threadWaits)
+          .where(eq(threadWaits.threadId, threadId))
+          .all(),
+      ).toEqual([]);
+      expectSettled(0);
+    });
+  });
+});
 
 describe("remote command grants", () => {
   it.each([

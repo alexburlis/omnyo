@@ -356,6 +356,13 @@ export const OMNYO_TELEMETRY_ENV = defineEnvVar<boolean>({
   parse: parseBooleanEnvValue,
 });
 
+export const OMNYO_FF_EXPLICIT_WAITS_ENV = defineEnvVar<boolean>({
+  description:
+    "Enable Codex yieldUntil after client upgrade and offline wait reconciliation.",
+  name: "OMNYO_FF_EXPLICIT_WAITS",
+  parse: parseBooleanEnvValue,
+});
+
 export const OMNYO_FF_PLACEHOLDER_ENV = defineEnvVar<boolean>({
   description:
     "Permanent placeholder feature flag. Non-functional keep-alive so the flag system has at least one entry; do not gate behavior on it.",
@@ -532,6 +539,9 @@ export {
 } from "./default-sentry.js";
 
 export const DEFAULT_OMNYO_DEV_APP_HOST = "";
+
+export const DEFAULT_OMNYO_FF_EXPLICIT_WAITS =
+  defaultFeatureFlags.explicitWaits ?? false;
 
 export const DEFAULT_OMNYO_FF_PLACEHOLDER = defaultFeatureFlags.placeholder;
 

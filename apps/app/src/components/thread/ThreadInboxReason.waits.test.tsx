@@ -9,7 +9,12 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { InboxEntry, InboxSnapshot, InboxWaitView } from "@omnyo/domain";
+import type {
+  ExplicitWaitState,
+  InboxEntry,
+  InboxSnapshot,
+  InboxWaitView,
+} from "@omnyo/domain";
 import { ThreadInboxReason } from "./ThreadInboxReason";
 import type { ComponentProps } from "react";
 
@@ -18,6 +23,7 @@ const mocks = vi.hoisted(() => ({
   ancestors: vi.fn(),
   waits: vi.fn(),
   actOnInbox: vi.fn(),
+  explicitCancel: vi.fn(),
   refresh: vi.fn(),
 }));
 
@@ -31,7 +37,11 @@ vi.mock("@/hooks/queries/use-inbox-snapshot", () => ({
 vi.mock("@/lib/sdk", () => ({
   sdk: {
     threads: { experimental_listAncestors: mocks.ancestors },
-    experimental_inbox: { waits: mocks.waits, act: mocks.actOnInbox },
+    experimental_inbox: {
+      waits: mocks.waits,
+      act: mocks.actOnInbox,
+      explicitCancel: mocks.explicitCancel,
+    },
   },
 }));
 
@@ -61,21 +71,21 @@ vi.mock("./ThreadTitleMentions", () => ({
 }));
 
 function show(
-  entry: InboxEntry,
+  entry: InboxEntry | null,
   threadId = "root",
   parentThreadId: string | null = null,
 ) {
   mocks.snapshot = {
     revision: "one",
     generatedAt: 0,
-    inbox: [entry],
+    inbox: entry ? [entry] : [],
     waiting: [],
     running: [],
     shelf: [],
     counts: {
-      inbox: 1,
+      inbox: entry ? 1 : 0,
       questions: 0,
-      needsYou: 1,
+      needsYou: entry?.state === "needs-you" ? 1 : 0,
       running: 0,
       waiting: 0,
       onYou: [],
@@ -138,6 +148,20 @@ function chatWait(
   };
 }
 
+const confirmed = {
+  waitId: "explicit-build",
+  generation: 3,
+  phase: "waiting",
+  deadline: 1800000000000,
+  nextStep: "Review the build results",
+  met: 2,
+  total: 3,
+} satisfies NonNullable<ExplicitWaitState["current"]>;
+
+function explicit(current: ExplicitWaitState["current"]) {
+  return { waits: [], explicit: { version: 1, enabled: true, current } };
+}
+
 beforeEach(() => {
   mocks.waits.mockResolvedValue({ waits: [] });
   mocks.ancestors.mockResolvedValue({
@@ -151,6 +175,110 @@ afterEach(() => {
 });
 
 describe("ThreadInboxReason compact waits", () => {
+  it("shows a confirmed wait without an Inbox entry and cancels only its generation", async () => {
+    mocks.waits
+      .mockResolvedValueOnce(explicit(confirmed))
+      .mockResolvedValue(explicit(null));
+    mocks.explicitCancel.mockResolvedValue({ cancelled: true });
+    show(null);
+
+    const cancel = await screen.findByRole("button", {
+      name: "Cancel wait: Review the build results",
+    });
+
+    const status = screen.getByRole("status");
+    expect(status.textContent).toContain("2 of 3");
+    expect(status.textContent).toContain("Deadline");
+    expect(status.querySelector("time")?.dateTime).toBe(
+      new Date(confirmed.deadline).toISOString(),
+    );
+    expect(screen.getAllByRole("button")).toEqual([cancel]);
+    fireEvent.click(cancel);
+    await waitFor(() => expect(screen.queryByRole("status")).toBeNull());
+    expect(mocks.explicitCancel).toHaveBeenCalledExactlyOnceWith({
+      threadId: "root",
+      waitId: "explicit-build",
+      generation: 3,
+    });
+    expect(mocks.actOnInbox).not.toHaveBeenCalled();
+  });
+
+  it("links a family wait once and refreshes the child after an obsolete cancellation", async () => {
+    let generation = 3;
+    mocks.waits.mockImplementation(async ({ threadId }: { threadId: string }) =>
+      explicit(
+        threadId === "child"
+          ? { ...confirmed, generation, met: generation - 1 }
+          : null,
+      ),
+    );
+    mocks.explicitCancel.mockImplementationOnce(async () => {
+      generation = 4;
+      throw new Error("This wait is no longer current.");
+    });
+    show(
+      entry({
+        state: "waiting",
+        reason: { kind: "wait", threadId: "root", text: confirmed.nextStep },
+        waiting: {
+          group: "comes-back",
+          kind: "event",
+          reason: confirmed.nextStep,
+          waitId: confirmed.waitId,
+          waitThreadId: "child",
+          returnAt: confirmed.deadline,
+          checkAt: null,
+          checkCount: 0,
+          checking: false,
+          guaranteed: true,
+          behind: null,
+          retry: null,
+          questionId: null,
+        },
+      }),
+    );
+
+    const cancel = await screen.findByRole("button", {
+      name: "Cancel wait: Review the build results",
+    });
+
+    expect(screen.getAllByText(confirmed.nextStep)).toHaveLength(1);
+    expect(screen.getByRole("status").querySelectorAll("time")).toHaveLength(1);
+    fireEvent.click(cancel);
+    await waitFor(() =>
+      expect(screen.getByRole("status").textContent).toContain("3 of 3"),
+    );
+    expect(mocks.explicitCancel).toHaveBeenCalledExactlyOnceWith({
+      threadId: "child",
+      waitId: confirmed.waitId,
+      generation: 3,
+    });
+    expect(screen.getAllByRole("button")).toHaveLength(1);
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(mocks.actOnInbox).not.toHaveBeenCalled();
+  });
+
+  it("shows a cancelled delivery awaiting confirmation without a second cancel action", async () => {
+    mocks.waits.mockResolvedValue(
+      explicit({ ...confirmed, phase: "uncertain", cancelled: true }),
+    );
+    show(null);
+    const status = await screen.findByRole("status");
+    expect(status.textContent).toContain("Cancelled · delivery unconfirmed");
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+
+  it("keeps the owner's action and legacy wait visible during an unconfirmed yield", async () => {
+    mocks.waits.mockResolvedValue({
+      ...explicit({ ...confirmed, phase: "yielding" }),
+      waits: [chatWait("legacy", "Release build", [])],
+    });
+    show(entry());
+    await screen.findByRole("button", { name: "Cancel wait: Release build" });
+    expect(screen.getByText("Approve the change")).toBeTruthy();
+    expect(screen.queryByText(confirmed.nextStep)).toBeNull();
+  });
+
   it("renders each chat and loop wait once with one trailing cancel action", async () => {
     const release = chatWait("release", "Release build result", [
       { key: "chat:thr_release", kind: "chat", label: "Release", met: false },

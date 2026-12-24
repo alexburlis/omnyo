@@ -5,6 +5,7 @@ import {
   publishThreadWorkSchema,
   type PendingInteraction,
   type ResolvedThreadExecutionOptions,
+  type ChatRequestResponse,
   type ThreadAttentionResult,
   type ThreadAttentionSnapshot,
   type ThreadEventRow,
@@ -23,7 +24,10 @@ import {
   postRoute,
   queryRequest,
 } from "@omnyo/host-daemon-contract/hono-typed-routes";
-import { attentionCommandSchema } from "../api/thread-attention.js";
+import {
+  attentionCommandSchema,
+  chatRequestCommandSchema,
+} from "../api/thread-attention.js";
 import {
   createThreadGroupRequestSchema,
   deleteThreadGroupRequestSchema,
@@ -147,6 +151,11 @@ import {
 import type { ApiError } from "../errors.js";
 
 export const attentionRoutes = {
+  chatRequests: postRoute(
+    "/threads/:id/chat-requests",
+    jsonRequest(chatRequestCommandSchema),
+    jsonResponse<ChatRequestResponse>(),
+  ),
   thread: getRoute(
     "/threads/:id/attention",
     jsonResponse<ThreadAttentionSnapshot>(),

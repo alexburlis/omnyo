@@ -1,3 +1,5 @@
+import { dispatchExplicitResume } from "./dispatch-attempt.js";
+import { recoverExplicitResumes } from "./auto-recovery.js";
 import { ensureHostSessionReadyForWork } from "../hosts/host-lifecycle.js";
 import { isMachineWaitingForExecution } from "../machines/lifecycle.js";
 import { isServerMoveFrozen } from "../server-move/freeze-state.js";
@@ -291,6 +293,8 @@ async function executePreparedQueuedMessageDispatch(
         }
       }
 
+      await recoverExplicitResumes(deps, wake.hostId);
+
       return;
     case "host-available":
       for (const threadId of listThreadIdsWithHostAwayQueueWaits(deps.db)) {
@@ -306,9 +310,12 @@ async function executePreparedQueuedMessageDispatch(
         }
       }
 
+      await recoverExplicitResumes(deps, wake.hostId);
+
       return;
     case "workspace-ready":
       await runWorkspaceReadyDispatch(deps, wake.threadId);
+      await dispatchExplicitResume(deps, wake.threadId);
 
       return;
     case "thread-ready":
@@ -375,6 +382,7 @@ async function runThreadReadyDispatch(
       threadId,
       async () => {
         await sendNextQueuedMessageIfPresent(deps, { threadId });
+        await dispatchExplicitResume(deps, threadId);
       },
     );
   } catch (error) {
@@ -474,6 +482,8 @@ async function runInteractionSettledDispatch(
 
   if (cleared > 0) {
     await runThreadReadyDispatch(deps, threadId);
+  } else {
+    await dispatchExplicitResume(deps, threadId);
   }
 }
 

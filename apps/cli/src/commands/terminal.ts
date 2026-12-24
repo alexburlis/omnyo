@@ -18,7 +18,7 @@ import {
 } from "@omnyo/server-contract";
 import { action, CliExitError, CliUsageError } from "../action.js";
 import { createCliOmnyoSdk, resolveCliCallerHeaders } from "../client.js";
-import { waitRegistration } from "./wait.js";
+import { agentUsesExplicitWaits, waitRegistration } from "./wait.js";
 import { resolveContextThreadId } from "../context-env.js";
 import { terminalScopeHint } from "../context-hints.js";
 import { durationHelp, parseDurationMs } from "../duration.js";
@@ -136,7 +136,7 @@ export function registerTerminalCommands(
       .option("--attach", "Attach after creating")
       .option(
         "--resume <step>",
-        "Wake this chat once when its command exits, then perform this step",
+        "Legacy providers only. On enabled chats use the returned handle with yieldUntil.",
       )
       .option("--json", "Print machine-readable JSON output"),
   ).action(
@@ -168,9 +168,23 @@ export function registerTerminalCommands(
           throw new Error("--resume requires 1 to 2000 characters.");
       }
 
+      const explicit =
+        scope.kind === "thread" &&
+        resolvedStart.mode !== "shell" &&
+        (await agentUsesExplicitWaits(sdk, scope.threadId));
+
+      if (explicit && opts.resume !== undefined)
+        throw new CliUsageError({
+          code: "invalid_value",
+          message:
+            "--resume is unavailable in this chat. No terminal was created.",
+          hint: "Start the command without --resume. Pass its handle to yieldUntil when independent work is finished.",
+        });
+
       const session = await sdk.terminals.create({
         cols: parsePositiveInteger(opts.cols, DEFAULT_COLS, "--cols"),
         rows: parsePositiveInteger(opts.rows, DEFAULT_ROWS, "--rows"),
+        ...(explicit ? { explicitWaitVersion: 1 } : {}),
         scope,
         title: opts.title,
         start: resolvedStart,
@@ -220,8 +234,14 @@ export function registerTerminalCommands(
         return;
       }
 
-      if (outputJson(opts, session)) return;
+      const handle = explicit
+        ? { kind: "terminal", id: session.id }
+        : undefined;
+
+      if (outputJson(opts, handle ? { ...session, handle } : session)) return;
       console.log(`Created terminal ${session.id} (${session.title})`);
+
+      if (handle) console.log(`Handle: ${JSON.stringify(handle)}`);
 
       if (opts.attach) {
         await attachTerminal({

@@ -160,7 +160,121 @@ describe("omnyo terminal command output", () => {
     },
   );
 
-  it("arms a single exit event on the exact command, even after a fast exit", async () => {
+  it("returns a handle for an enabled chat's command without arming a wake", async () => {
+    const session = makeTerminalSession({
+      threadId: "thr_self",
+      status: "exited",
+      exitCode: 7,
+    });
+
+    const { json, spies } = await runCliCase({
+      args: [
+        "terminal",
+        "create",
+        "--thread",
+        "thr_self",
+        "--json",
+        "--",
+        "build",
+      ],
+      register,
+      env: { OMNYO_THREAD_ID: "thr_self" },
+      api: {
+        "v1.threads.:id.explicit-waits.$get": {
+          version: 1,
+          enabled: true,
+          current: null,
+        },
+        "v1.terminals.$post": session,
+        "v1.threads.:id.waits.$post": {},
+      },
+    });
+
+    expect(spies["v1.threads.:id.explicit-waits.$get"]).toHaveBeenCalledWith({
+      param: { id: "thr_self" },
+    });
+    expect(spies["v1.terminals.$post"]).toHaveBeenCalledOnce();
+    expect(spies["v1.terminals.$post"]).toHaveBeenCalledWith({
+      json: expect.objectContaining({ explicitWaitVersion: 1 }),
+    });
+    expect(spies["v1.threads.:id.waits.$post"]).not.toHaveBeenCalled();
+    expect(json()).toEqual({
+      ...session,
+      handle: { kind: "terminal", id: session.id },
+    });
+  });
+
+  it.each([
+    {
+      capability: { version: 1, enabled: true, current: null },
+      args: ["--resume", "Review"],
+      hint: "yieldUntil",
+    },
+    {
+      capability: { version: 2, enabled: false, current: null },
+      args: [],
+      hint: "version 1",
+    },
+    { capability: { version: 1 }, args: [], hint: "version 1" },
+    {
+      capability: new Response("Not found", { status: 404 }),
+      args: [],
+      hint: "version 1",
+    },
+  ])(
+    "rejects incompatible starts before launch %#",
+    async ({ capability, args, hint }) => {
+      vi.stubEnv("OMNYO_THREAD_ID", "thr_self");
+      const start = vi.fn();
+      stubServerApi({
+        "v1.threads.:id.explicit-waits.$get": async () => capability,
+        "v1.terminals.$post": start,
+      });
+      await expect(
+        runCommand(
+          [
+            "terminal",
+            "create",
+            "--thread",
+            "thr_self",
+            "--command",
+            "build",
+            ...args,
+          ],
+          register,
+        ),
+      ).rejects.toThrow("process.exit:1");
+      expect(start).not.toHaveBeenCalled();
+      expect(collectLogLines(vi.mocked(console.error)).join(" ")).toContain(
+        hint,
+      );
+    },
+  );
+
+  it("keeps scheduled automation outside the agent protocol", async () => {
+    const { json, spies } = await runCliCase({
+      args: [
+        "terminal",
+        "create",
+        "--thread",
+        "thr_self",
+        "--json",
+        "--",
+        "build",
+      ],
+      register,
+      env: { OMNYO_THREAD_ID: "thr_self", OMNYO_AUTOMATION_ID: "auto_daily" },
+      api: {
+        "v1.threads.:id.explicit-waits.$get": {},
+        "v1.terminals.$post": makeTerminalSession(),
+      },
+    });
+
+    expect(spies["v1.threads.:id.explicit-waits.$get"]).not.toHaveBeenCalled();
+    expect(json()).not.toHaveProperty("handle");
+  });
+
+  it("retains the single exit event on a legacy provider, even after a fast exit", async () => {
     const session = makeTerminalSession({
       id: "term_7j8z3w6xy5",
       threadId: "thr_self",
@@ -203,6 +317,11 @@ describe("omnyo terminal command output", () => {
       register,
       env: { OMNYO_THREAD_ID: "thr_self" },
       api: {
+        "v1.threads.:id.explicit-waits.$get": {
+          version: 1,
+          enabled: false,
+          current: null,
+        },
         "v1.terminals.$post": session,
         "v1.threads.:id.waits.$post": { wait, existing: false },
       },
@@ -259,6 +378,11 @@ describe("omnyo terminal command output", () => {
 
     stubServerApi({
       "v1.terminals.$post": start,
+      "v1.threads.:id.explicit-waits.$get": async () => ({
+        version: 1,
+        enabled: false,
+        current: null,
+      }),
       "v1.threads.:id.waits.$post": vi.fn(
         async () => new Response("unavailable", { status: 503 }),
       ),

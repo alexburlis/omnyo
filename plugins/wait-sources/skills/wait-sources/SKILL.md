@@ -5,6 +5,13 @@ description: "Wait on an outside event with omnyo wait --event: a URL answering 
 
 # Wait on outside events
 
+Check `omnyo wait status --self --json` first. In explicit-wait chats,
+owner-only sources below still require owner action. Agent subscriptions
+cannot bypass approval. For an eligible source, use
+`omnyo wait subscribe --self --event <key> --by <time> --json` and pass its
+handle to `yieldUntil` when blocked. The registration examples below apply
+to the owner and legacy chats.
+
 Use these keys with `omnyo wait --event <key>` when Omnyo itself can check the
 event. Prefer a callback, a sub-chat or `--chat` when another Omnyo chat or job
 will report the result. Run `omnyo wait sources` for every installed family and

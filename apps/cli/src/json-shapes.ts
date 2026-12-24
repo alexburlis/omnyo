@@ -20,7 +20,16 @@ export const JSON_SHAPE_BY_COMMAND_PATH: Readonly<Record<string, string>> = {
     "{revision, generatedAt, inbox: [entry], waiting: [entry], running: [entry], shelf: [entry], counts: {inbox, needsYou, questions, running, waiting, onYou, nextBackAt}, lastMove: {moveId, kind, threadId, at} | null}    (entry: {threadId, projectId, title, shelved, automationId, view, state, reason: {kind, text, threadId}, recap, archiveReady, optionalQuestion, pendingResults, card, waiting, running, sortAt, latch}; lists keep the app's order)",
   "inbox act": "{moveId: string | null, entry: entry | null}",
   wait: "{threadId, wait: {id, key, generation, kind, status, forText, marker, deadline, nextCheckAt, checkCount, createdBy, ownerAccepted, conditions: [{key, kind, label, met}]}, existing}",
-  "wait list": "{threadId, waits: [wait]}    (open waits only)",
+  "wait list": "{threadId, waits: [wait], explicit?: waitStatus}",
+  "wait status":
+    "{version, enabled, current: {waitId, generation, phase, cancelled?, deadline, nextStep, met, total} | null}",
+  "wait subscribe": "{handle: {kind: event, id, generation}}",
+  "wait results":
+    "{results: [{handle, outcome, resultRef, summary, receivedAt}], pending: [handle]}",
+  "wait cancel":
+    "{cancelled} with --generation, otherwise {threadId, wait, proposed}",
+  "callback request":
+    "{kind: requested, handle} | {kind: stored} | {kind: inbound, requests: [{threadId, handle, producerRequestId, producerTurnId}]}",
   "prompt-history list":
     "{entries: [{id, createdAt, input, projectId, threadId, scope}], nextCursor: string | null}",
   "project list":
@@ -39,6 +48,8 @@ export const JSON_SHAPE_BY_COMMAND_PATH: Readonly<Record<string, string>> = {
     "{id, name, projectId, hostId, path, branchName, baseBranch, status, lifecycle}",
   "terminal list":
     "{sessions: [{id, title, status, exitCode, closeReason, cols, rows}]}    (wrapped in .sessions)",
+  "terminal create":
+    "{id, title, status, handle?: {kind: terminal, id}, ...} or {session, wait, existing} with legacy --resume",
   "terminal output":
     '{chunks: [{seq, dataBase64}], nextSeq, truncated, status, exitCode, closeReason}    (chunk data is base64; status is "exited" once the command has finished)',
   "terminal wait": "{terminalId, matched, nextSeq, exitCode}",

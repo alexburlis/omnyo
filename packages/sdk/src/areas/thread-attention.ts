@@ -1,11 +1,20 @@
-import type { AttentionCommand } from "@omnyo/server-contract";
 import type {
+  AttentionCommand,
+  ChatRequestCommand,
+} from "@omnyo/server-contract";
+import type {
+  ChatRequestResponse,
   ThreadAttentionResult,
   ThreadAttentionSnapshot,
 } from "@omnyo/domain";
 import { signalRequestArgs, type CreateSdkAreaArgs } from "./common.js";
 
 export interface ExperimentalThreadAttentionArea {
+  chatRequests(args: {
+    threadId: string;
+    command: ChatRequestCommand;
+    signal?: AbortSignal;
+  }): Promise<ChatRequestResponse>;
   history(args: {
     threadId: string;
     signal?: AbortSignal;
@@ -26,6 +35,13 @@ export function createThreadAttentionArea({
   transport,
 }: CreateSdkAreaArgs): ExperimentalThreadAttentionArea {
   return {
+    chatRequests: (args) =>
+      transport.readJson(
+        transport.api.v1.threads[":id"]["chat-requests"].$post(
+          { param: { id: args.threadId }, json: args.command },
+          ...signalRequestArgs(args.signal),
+        ),
+      ),
     history: (args) =>
       transport.readJson(
         transport.api.v1.threads[":id"].attention.$get(

@@ -1,4 +1,7 @@
 import type {
+  ExplicitHandle,
+  ExplicitInspection,
+  ExplicitWaitState,
   InboxActRequest,
   InboxActResult,
   InboxEventCheckResponse,
@@ -69,6 +72,27 @@ export interface ExperimentalInboxArea {
     threadId: string;
     signal?: AbortSignal;
   }): Promise<InboxWaitListResponse>;
+  explicitCapability(args: {
+    threadId: string;
+    signal?: AbortSignal;
+  }): Promise<ExplicitWaitState>;
+  explicitResults(args: {
+    threadId: string;
+    handles: ExplicitHandle[];
+    signal?: AbortSignal;
+  }): Promise<ExplicitInspection>;
+  explicitSubscribe(args: {
+    threadId: string;
+    key: string;
+    expiresAt: number;
+    signal?: AbortSignal;
+  }): Promise<{ handle: ExplicitHandle }>;
+  explicitCancel(args: {
+    threadId: string;
+    waitId: string;
+    generation: number;
+    signal?: AbortSignal;
+  }): Promise<{ cancelled: boolean }>;
   registerWait(args: {
     threadId: string;
     wait: InboxWaitRegisterInput;
@@ -184,6 +208,39 @@ export function createInboxArea({
       transport.readJson(
         transport.api.v1.threads[":id"].waits.$get(
           { param: { id: args.threadId } },
+          ...signalRequestArgs(args.signal),
+        ),
+      ),
+    explicitCapability: (args) =>
+      transport.readJson(
+        transport.api.v1.threads[":id"]["explicit-waits"].$get(
+          { param: { id: args.threadId } },
+          ...signalRequestArgs(args.signal),
+        ),
+      ),
+    explicitResults: (args) =>
+      transport.readJson(
+        transport.api.v1.threads[":id"]["explicit-waits"].results.$post(
+          { param: { id: args.threadId }, json: { handles: args.handles } },
+          ...signalRequestArgs(args.signal),
+        ),
+      ),
+    explicitSubscribe: (args) =>
+      transport.readJson(
+        transport.api.v1.threads[":id"]["explicit-waits"].subscribe.$post(
+          {
+            param: { id: args.threadId },
+            json: { key: args.key, expiresAt: args.expiresAt },
+          },
+          ...signalRequestArgs(args.signal),
+        ),
+      ),
+    explicitCancel: (args) =>
+      transport.readJson(
+        transport.api.v1.threads[":id"]["explicit-waits"][
+          ":waitId"
+        ].cancel.$post(
+          { ...waitPath(args), json: { generation: args.generation } },
           ...signalRequestArgs(args.signal),
         ),
       ),

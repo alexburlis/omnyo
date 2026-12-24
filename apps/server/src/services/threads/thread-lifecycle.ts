@@ -4,6 +4,11 @@ import {
   staleCheckout,
   verifyStartupCheckout,
 } from "./checkout-recovery.js";
+import {
+  cancelExplicitWaitForStop,
+  getExplicitClaim,
+  rejectExplicitDispatch,
+} from "../inbox/explicit-dispatch.js";
 import { purgeHistoryCacheThread } from "./history-cache-writer.js";
 import { isPrivateBotThread } from "@omnyo/db";
 import { listOpenFailures, updateFailure } from "../inbox/store.js";
@@ -1027,6 +1032,70 @@ function settleThreadCommandFailure(
     return emptyCommandResultSideEffects();
   }
 
+  const claim = getExplicitClaim(args.deps.db, thread.id);
+
+  if (claim !== null && claim.requestId === args.command.requestId) {
+    const reason = args.report.errorCode;
+
+    if (
+      reason !== COMPETING_TURN_ERROR_CODE &&
+      reason !== "thread_busy_in_other_environment" &&
+      reason !== "workspace_type_mismatch" &&
+      reason !== "missing_executable"
+    ) {
+      return emptyCommandResultSideEffects();
+    }
+
+    if (claim.kind === "owner")
+      appendThreadEventInTransaction(args.deps.db, {
+        threadId: thread.id,
+        environmentId: thread.environmentId,
+        type: "client/turn/rejected",
+        scope: threadScope(),
+        data: {
+          requestId: args.command.requestId,
+          reason,
+          message: args.report.errorMessage,
+        },
+      });
+    rejectExplicitDispatch(args.deps.db, {
+      threadId: thread.id,
+      requestId: args.command.requestId,
+      now: Date.now(),
+    });
+
+    if (
+      thread.status === "active" &&
+      getActiveTurnId(args.deps, thread.id) === null
+    ) {
+      applyLoggedThreadLifecycleEventInTransaction(
+        args.deps,
+        { event: { type: "stop.settled" }, threadId: thread.id },
+        undefined,
+        { inbox: "silent" },
+      );
+    }
+
+    args.deps.hub.notifyThread(
+      thread.id,
+      claim.kind === "owner"
+        ? ["events-appended", "status-changed", "work-changed"]
+        : ["status-changed", "work-changed"],
+      audienceForThread(args.deps.db, thread.id),
+    );
+
+    if (listQueuedThreadMessages(args.deps.db, thread.id).length > 0)
+      postCommitActions.push({
+        run: (deps) =>
+          requestQueuedMessageDispatch(deps, {
+            kind: "thread-ready",
+            threadId: thread.id,
+          }),
+      });
+
+    return { postCommitActions };
+  }
+
   if (
     args.command.type === "turn.submit" &&
     args.report.errorCode === STEER_UNCONFIRMED_ERROR_CODE
@@ -1138,6 +1207,7 @@ function settleThreadCommandFailure(
       run: (deps) =>
         queueChildThreadTurnNotificationBestEffort(deps, {
           childThread: thread,
+          requestId: args.command.requestId,
           parentThreadId,
           turnStatus: "failed",
         }),
@@ -2402,7 +2472,10 @@ function markTurnStartDeadlineStopInTransaction(
     )
     .get();
 
-  if (stillAwaiting === undefined) {
+  if (
+    stillAwaiting === undefined ||
+    getExplicitClaim(deps.db, candidate.threadId) !== null
+  ) {
     return false;
   }
 
@@ -2840,6 +2913,13 @@ async function stopThreadExplicitly(
             )
               return { continuationId: null, interrupted: false };
 
+            if (interruptionReason === "manual-stop") {
+              cancelExplicitWaitForStop(tx, {
+                threadId: thread.id,
+                now: Date.now(),
+              });
+            }
+
             const continuationId =
               interruptionReason === "app-update"
                 ? queueAppUpdateContinuationInTransaction(
@@ -3188,6 +3268,7 @@ function interruptActiveThreads(
       }> = [];
 
       for (const thread of args.threads) {
+        if (getExplicitClaim(tx, thread.threadId) !== null) continue;
         const currentThread = getThread(tx, thread.threadId);
         const state = stateByThreadId.get(thread.threadId);
         const activeTurnId = state?.activeTurnId ?? null;
@@ -3275,6 +3356,7 @@ function interruptActiveThreads(
         });
       }
 
+      if (eventArgs.length === 0) return;
       appendThreadEventsInTransaction(tx, eventArgs);
 
       for (const candidate of recoveryCandidates) {
@@ -3323,6 +3405,7 @@ function interruptActiveThreads(
     { behavior: "immediate" },
   );
 
+  if (results.length === 0) return { threads: [] };
   shelfChanges.flushInto(deps.hub);
   deps.pendingInteractions.interruptPendingInteractionsForThreadIds({
     threadIds: results.map((result) => result.threadId),
@@ -3375,6 +3458,7 @@ function interruptActiveThreads(
     ) {
       void queueChildThreadTurnNotificationBestEffort(deps, {
         childThread: thread,
+        turnId: result.interruptedTurnId,
         parentThreadId: thread.parentThreadId,
         turnStatus: "interrupted",
         interruption: {
@@ -3446,6 +3530,7 @@ function queueMissingTurnContinuationInTransaction(
     isThreadContinuationInFlight(threadId) ||
     isThreadQueueAutoSendPaused(deps.db, threadId) ||
     deps.pendingInteractions.hasTurnBoundPendingThreadInteraction(threadId) ||
+    getExplicitClaim(deps.db, threadId) !== null ||
     getQueuedThreadContinuation(deps.db, threadId) !== null ||
     hasExceededDaemonRestartRetryBudget(deps.db, threadId)
   )
@@ -3477,6 +3562,7 @@ function queueAppUpdateContinuationInTransaction(
   thread: Thread,
 ): string | null {
   if (
+    getExplicitClaim(deps.db, thread.id) !== null ||
     (thread.status !== "active" &&
       thread.status !== "starting" &&
       !hasThreadUpdateBackgroundWork(deps.db, thread.id)) ||
@@ -3551,6 +3637,7 @@ function createInterruptedTurnContinuationInTransaction(
   text: string,
   options?: { asRetry?: boolean; replayUnacceptedInput?: boolean },
 ): string | null {
+  if (getExplicitClaim(deps.db, threadId) !== null) return null;
   const request = getLastStoredTurnRequestEvent(deps.db, threadId);
 
   if (request === null) {
@@ -3977,6 +4064,7 @@ export async function reconcileDaemonReportedThreads(
       .all();
 
     for (const thread of erroredThreads) {
+      if (getExplicitClaim(deps.db, thread.id) !== null) continue;
       applyLoggedThreadLifecycleEvent(deps, {
         event: { type: "run.started" },
         threadId: thread.id,
@@ -4006,6 +4094,8 @@ export async function reconcileDaemonReportedThreads(
     .all();
 
   const missingTurns = activeButMissing.filter((thread) => {
+    if (getExplicitClaim(deps.db, thread.id) !== null) return false;
+
     if (!isThreadQueueAutoSendPaused(deps.db, thread.id)) return true;
     finalizeStoppedThread(deps, { threadId: thread.id });
 
@@ -4054,6 +4144,8 @@ export async function reconcileDaemonReportedThreads(
   );
 
   for (const thread of inactiveButActive) {
+    if (getExplicitClaim(deps.db, thread.id) !== null) continue;
+
     if (blockedRevivalThreadIds.has(thread.id)) {
       continue;
     }
