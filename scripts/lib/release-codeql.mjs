@@ -12,6 +12,8 @@ const codeql = ["actions", "c-cpp", "javascript-typescript", "python"].map(
   (language) => "Analyze (" + language + ")",
 );
 
+const dependabotWorkflowPath = "dynamic/dependabot/dependabot-updates";
+
 export const DEFAULT_BASELINE_MAX_AGE_MS = 36 * 60 * 60 * 1000;
 
 export async function github(root, args) {
@@ -80,7 +82,61 @@ export async function ensureReleaseScan(root, commit, invoke = github) {
   return requireCandidate(run, commit);
 }
 
-export function verifyCheckRuns(runs, commit, suite) {
+function isDependabotCheckCandidate(run, commit) {
+  return (
+    run.head_sha === commit &&
+    run.app?.slug === "github-actions" &&
+    run.name === "Dependabot" &&
+    Number.isSafeInteger(run.check_suite?.id) &&
+    (run.status !== "completed" ||
+      !["success", "neutral", "skipped"].includes(run.conclusion))
+  );
+}
+
+function isIgnoredDependabotCheck(run, commit, ignoredDependabotSuites) {
+  return (
+    isDependabotCheckCandidate(run, commit) &&
+    ignoredDependabotSuites.has(run.check_suite.id)
+  );
+}
+
+async function dynamicDependabotSuites(root, commit, runs, invoke) {
+  if (!runs.some((run) => isDependabotCheckCandidate(run, commit)))
+    return new Set();
+
+  const pages = await invoke(root, [
+    "api",
+    "--paginate",
+    "--slurp",
+    repo + "/actions/runs?head_sha=" + commit + "&event=dynamic&per_page=100",
+  ]);
+
+  const workflowRuns = (Array.isArray(pages) ? pages : [pages]).flatMap(
+    (page) => (Array.isArray(page?.workflow_runs) ? page.workflow_runs : []),
+  );
+
+  const suites = new Set();
+
+  for (const workflowRun of workflowRuns) {
+    if (
+      workflowRun.head_sha === commit &&
+      workflowRun.path === dependabotWorkflowPath &&
+      workflowRun.event === "dynamic" &&
+      Number.isSafeInteger(workflowRun.check_suite_id)
+    ) {
+      suites.add(workflowRun.check_suite_id);
+    }
+  }
+
+  return suites;
+}
+
+export function verifyCheckRuns(
+  runs,
+  commit,
+  suite,
+  ignoredDependabotSuites = new Set(),
+) {
   for (const name of codeql)
     if (
       !runs.some(
@@ -94,17 +150,29 @@ export function verifyCheckRuns(runs, commit, suite) {
     )
       throw new Error("Missing green check for release commit: " + name);
 
-  for (const run of runs)
+  for (const run of runs) {
+    if (isIgnoredDependabotCheck(run, commit, ignoredDependabotSuites))
+      continue;
+
     if (
       run.head_sha !== commit ||
       run.status !== "completed" ||
       !["success", "neutral", "skipped"].includes(run.conclusion)
     )
       throw new Error("Pending or failed check on release commit: " + run.name);
+  }
 }
 
-function verifyCommitChecksDuringPendingCodeql(runs, commit, pendingScan) {
+function verifyCommitChecksDuringPendingCodeql(
+  runs,
+  commit,
+  pendingScan,
+  ignoredDependabotSuites = new Set(),
+) {
   for (const run of runs) {
+    if (isIgnoredDependabotCheck(run, commit, ignoredDependabotSuites))
+      continue;
+
     if (run.head_sha !== commit)
       throw new Error("Pending or failed check on release commit: " + run.name);
 
@@ -224,8 +292,20 @@ export async function checkGithub(root, commit, invoke = github, options = {}) {
 
   const commitRuns = pages.flatMap((page) => page.check_runs);
 
+  const ignoredDependabotSuites = await dynamicDependabotSuites(
+    root,
+    commit,
+    commitRuns,
+    invoke,
+  );
+
   if (scan && scan.status === "completed" && scan.conclusion === "success") {
-    verifyCheckRuns(commitRuns, commit, scan.check_suite_id);
+    verifyCheckRuns(
+      commitRuns,
+      commit,
+      scan.check_suite_id,
+      ignoredDependabotSuites,
+    );
 
     return {
       mode: "exact",
@@ -238,7 +318,12 @@ export async function checkGithub(root, commit, invoke = github, options = {}) {
   if (requireExact)
     throw new Error("CodeQL scan missing or pending for " + commit);
 
-  verifyCommitChecksDuringPendingCodeql(commitRuns, commit, scan);
+  verifyCommitChecksDuringPendingCodeql(
+    commitRuns,
+    commit,
+    scan,
+    ignoredDependabotSuites,
+  );
 
   const baseline = await latestCompletedBaseline(root, invoke, {
     maxBaselineAgeMs,
