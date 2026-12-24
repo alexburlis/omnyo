@@ -243,23 +243,27 @@ export async function callPluginRpc(
       controller?.signal,
     );
   } catch (cause) {
-    if (controller?.signal.aborted) {
-      const status =
-        cause instanceof Error ? Reflect.get(cause, "status") : null;
+    const status = cause instanceof Error ? Reflect.get(cause, "status") : null;
+    const receivedHeaders = typeof status === "number";
+    const timedOut = controller?.signal.aborted;
 
-      const receivedHeaders = typeof status === "number";
-
-      const retry = receivedHeaders
+    const retry = timedOut
+      ? receivedHeaders
         ? pageLoad?.retryOnBodyTimeout && status >= 200 && status < 300
-        : pageLoad?.retryOnHeaderTimeout;
+        : pageLoad?.retryOnHeaderTimeout
+      : pageLoad?.retryOnConnectionError &&
+        status === null &&
+        cause instanceof TypeError &&
+        Reflect.get(cause, "stage") === "transport";
 
-      if (retry) {
-        return callPluginRpc(fetchImpl, pluginId, method, input, {
-          pageLoad: true,
-          timeoutMs: pageLoad.timeoutMs,
-        });
-      }
+    if (pageLoad && retry) {
+      return callPluginRpc(fetchImpl, pluginId, method, input, {
+        pageLoad: true,
+        timeoutMs: pageLoad.timeoutMs,
+      });
+    }
 
+    if (timedOut) {
       const seconds = timeoutMs / 1000;
 
       const reason = receivedHeaders

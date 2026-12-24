@@ -213,6 +213,8 @@ export interface PluginRpcPageLoadOptions {
   readonly retryOnHeaderTimeout?: true;
   /** Retry a safe read once if the deadline expires while reading a successful HTTP response. */
   readonly retryOnBodyTimeout?: true;
+  /** Retry a safe read once with a fresh deadline if fetch fails before headers. */
+  readonly retryOnConnectionError?: true;
 }
 
 export type PluginRpcCallOptions =
