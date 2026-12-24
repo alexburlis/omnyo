@@ -247,10 +247,14 @@ export async function callPluginRpc(
 
       const receivedHeaders = typeof status === "number";
 
-      if (!receivedHeaders && options?.retryOnHeaderTimeout) {
+      const retry = receivedHeaders
+        ? options?.retryOnBodyTimeout && status >= 200 && status < 300
+        : options?.retryOnHeaderTimeout;
+
+      if (retry) {
         return callPluginRpc(fetchImpl, pluginId, method, input, {
           pageLoad: true,
-          timeoutMs: options.timeoutMs,
+          timeoutMs,
         });
       }
 
