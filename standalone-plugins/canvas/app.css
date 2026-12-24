@@ -861,7 +861,7 @@
   height: 12px;
   border-radius: 50%;
   background: var(--background);
-  box-shadow: 0 1px 2px rgb(0 0 0 / 0.25);
+  box-shadow: var(--shadow-xs);
   transition: transform 120ms;
 }
 
@@ -1151,7 +1151,7 @@
   color: var(--foreground);
   box-shadow:
     0 0 0 1px color-mix(in oklab, var(--foreground) 9%, transparent),
-    0 14px 30px -18px rgb(0 0 0 / 0.5);
+    var(--shadow-lg);
   font: inherit;
   text-align: left;
   cursor: zoom-in;
@@ -1197,7 +1197,7 @@
 .cnv-island-label[data-selected="true"] {
   box-shadow:
     0 0 0 2px var(--ring),
-    0 14px 30px -18px rgb(0 0 0 / 0.5);
+    var(--shadow-lg);
 }
 
 .cnv-island-label-title {

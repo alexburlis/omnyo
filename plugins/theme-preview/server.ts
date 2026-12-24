@@ -54,7 +54,7 @@ const SWATCH_TOKENS: ReadonlyArray<[keyof ThemeSwatch, readonly string[]]> = [
   ["card", ["card"]],
   ["primary", ["primary"]],
   ["accent", ["file-accent", "timeline-accent", "ring"]],
-  ["foreground", ["foreground"]],
+  ["foreground", ["foreground", "ink"]],
   ["fontSans", ["font-sans"]],
   ["fontMono", ["font-mono"]],
 ];
@@ -337,7 +337,9 @@ export function parseThemeSwatches(css: string): {
     source: Map<string, string>,
     mode: "light" | "dark",
   ): ThemeSwatch => {
-    const base = BUILTIN_SWATCHES.default[mode];
+    const base =
+      mode === "dark" ? CUSTOM_DARK_BASE : BUILTIN_SWATCHES.default.light;
+
     const tokens = new Map<string, string>();
 
     for (const [key, candidates] of SWATCH_TOKENS) {
@@ -386,7 +388,8 @@ async function readCustomThemeCss(
   return null;
 }
 
-const DEFAULT_FONT_SANS = '"Inter Variable", Inter, sans-serif';
+const DEFAULT_FONT_SANS =
+  '-apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif';
 
 const DEFAULT_FONT_MONO =
   'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace';
@@ -394,7 +397,8 @@ const DEFAULT_FONT_MONO =
 interface BuiltinPalette {
   canvas: string;
   primary: string;
-  accent: string;
+  accent?: string;
+  sidebar?: string;
   foreground: string;
 }
 
@@ -408,16 +412,16 @@ const BUILTIN_PALETTES: ReadonlyArray<{
     id: "default",
     name: "Default",
     light: {
-      canvas: "oklch(1 0 0)",
-      primary: "oklch(0.27 0 0)",
+      canvas: "oklch(0.997 0.002 268)",
+      primary: "oklch(0.27 0.014 268)",
       accent: "oklch(0.55 0.1 250)",
-      foreground: "oklch(0.3211 0 0)",
+      foreground: "oklch(0.25 0.012 268)",
     },
     dark: {
-      canvas: "oklch(0.21 0.011 268)",
-      primary: "oklch(0.82 0 0)",
-      accent: "oklch(0.72 0.09 250)",
-      foreground: "oklch(0.897 0.01 267)",
+      canvas: "#0e0e10",
+      sidebar: "#080809",
+      primary: "#f5f5f7",
+      foreground: "#eaeaed",
     },
   },
   {
@@ -426,13 +430,11 @@ const BUILTIN_PALETTES: ReadonlyArray<{
     light: {
       canvas: "#eceff4",
       primary: "#5e81ac",
-      accent: "#5e81ac",
       foreground: "#2e3440",
     },
     dark: {
       canvas: "#2e3440",
       primary: "#88c0d0",
-      accent: "#88c0d0",
       foreground: "#d8dee9",
     },
   },
@@ -458,7 +460,6 @@ const BUILTIN_PALETTES: ReadonlyArray<{
     light: {
       canvas: "#fdf6e3",
       primary: "#268bd2",
-      accent: "#268bd2",
       foreground: "#073642",
     },
     dark: {
@@ -474,13 +475,11 @@ const BUILTIN_PALETTES: ReadonlyArray<{
     light: {
       canvas: "#fbf1c7",
       primary: "#076678",
-      accent: "#076678",
       foreground: "#3c3836",
     },
     dark: {
       canvas: "#282828",
       primary: "#83a598",
-      accent: "#83a598",
       foreground: "#ebdbb2",
     },
   },
@@ -510,15 +509,24 @@ function makeBuiltinSwatch(
 
   return {
     canvas: palette.canvas,
-    sidebar: `color-mix(in oklch, ${palette.foreground} ${mix}, ${palette.canvas})`,
+    sidebar:
+      palette.sidebar ??
+      `color-mix(in oklch, ${palette.foreground} ${mix}, ${palette.canvas})`,
     card: palette.canvas,
     primary: palette.primary,
-    accent: palette.accent,
+    accent: palette.accent ?? palette.primary,
     foreground: palette.foreground,
     fontSans: DEFAULT_FONT_SANS,
     fontMono: DEFAULT_FONT_MONO,
   };
 }
+
+const CUSTOM_DARK_BASE = makeBuiltinSwatch("dark", {
+  canvas: "oklch(0.21 0.011 268)",
+  primary: "oklch(0.82 0.008 267)",
+  accent: "oklch(0.72 0.09 250)",
+  foreground: "oklch(0.897 0.01 267)",
+});
 
 export const BUILTIN_THEMES: ReadonlyArray<{ id: string; name: string }> =
   BUILTIN_PALETTES.map(({ id, name }) => ({ id, name }));

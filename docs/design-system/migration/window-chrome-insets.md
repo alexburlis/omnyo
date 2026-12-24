@@ -191,10 +191,10 @@ A traffic-light or leading-pair inset typed by hand. Use `MACOS_TRAFFIC_LIGHT_RE
 
 | File | Lines |
 | --- | --- |
-| [apps/app/src/components/layout/AppPageHeader.tsx](../../../apps/app/src/components/layout/AppPageHeader.tsx) | 180 |
-| [apps/app/src/components/layout/WindowTopRowControls.tsx](../../../apps/app/src/components/layout/WindowTopRowControls.tsx) | 167 |
-| [apps/app/src/components/onboarding/OnboardingViews.tsx](../../../apps/app/src/components/onboarding/OnboardingViews.tsx) | 248 |
-| [apps/app/src/components/thread/decision-view/DecisionView.tsx](../../../apps/app/src/components/thread/decision-view/DecisionView.tsx) | 353 |
+| [apps/app/src/components/layout/AppPageHeader.tsx](../../../apps/app/src/components/layout/AppPageHeader.tsx) | 187 |
+| [apps/app/src/components/onboarding/OnboardingViews.tsx](../../../apps/app/src/components/onboarding/OnboardingViews.tsx) | 262 |
+| [apps/app/src/components/thread/decision-view/DecisionView.tsx](../../../apps/app/src/components/thread/decision-view/DecisionView.tsx) | 468 |
+| [apps/app/src/components/ui/route-loading-skeleton.tsx](../../../apps/app/src/components/ui/route-loading-skeleton.tsx) | 45 |
 
 ### `inset-literal-css` — 1 lines in 1 files
 

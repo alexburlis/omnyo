@@ -249,7 +249,8 @@ Decide first; see Open questions.
       "file": "plugins/tasks/views/detail/attachments.tsx",
       "symbol": "image file name caption (317)",
       "note": "A caption on ink 55 % (`style` at 338) shown on hover or focus, handed here by Scrims and Hover reveal. Swap the inline style for `bg-media-scrim text-media-scrim-foreground` (Scrims recipe C) and keep it visible on focus."
-    }
+    },
+    {"file": "apps/app/src/components/promptbox/editor/PromptImageAnchorPill.tsx", "symbol": "Inline image preview", "lines": [356], "note": "Keep the dedicated inline image preview.", "leave": true}
   ]
 }
 ```
@@ -266,7 +267,7 @@ The composer's own chip and tile parts. `AttachmentChip`; delete each part when 
 
 | File | Lines |
 | --- | --- |
-| [apps/app/src/components/promptbox/AttachmentPreview.tsx](../../../apps/app/src/components/promptbox/AttachmentPreview.tsx) | 46, 58, 83, 106, 131, 210, 237 |
+| [apps/app/src/components/promptbox/AttachmentPreview.tsx](../../../apps/app/src/components/promptbox/AttachmentPreview.tsx) | 44, 56, 81, 104, 130, 209, 236 |
 
 ### `composer-image-tile` — 2 lines in 1 files
 
@@ -274,7 +275,7 @@ The composer's 96 × 64 px image tiles. A tile layout of `AttachmentChip`, once 
 
 | File | Lines |
 | --- | --- |
-| [apps/app/src/components/promptbox/AttachmentPreview.tsx](../../../apps/app/src/components/promptbox/AttachmentPreview.tsx) | 157, 459 |
+| [apps/app/src/components/promptbox/AttachmentPreview.tsx](../../../apps/app/src/components/promptbox/AttachmentPreview.tsx) | 156, 464 |
 
 ### `composer-remove-scrim` — 2 lines in 1 files
 
@@ -282,7 +283,7 @@ The scrim fill of the remove buttons over composer images (the buttons are compo
 
 | File | Lines |
 | --- | --- |
-| [apps/app/src/components/promptbox/AttachmentPreview.tsx](../../../apps/app/src/components/promptbox/AttachmentPreview.tsx) | 201, 487 |
+| [apps/app/src/components/promptbox/AttachmentPreview.tsx](../../../apps/app/src/components/promptbox/AttachmentPreview.tsx) | 200, 483 |
 
 ### `composer-spinner` — 3 lines in 1 files
 
@@ -290,7 +291,7 @@ Spinners in chips, tiles and the collapsed count. The chip's upload bar replaces
 
 | File | Lines |
 | --- | --- |
-| [apps/app/src/components/promptbox/AttachmentPreview.tsx](../../../apps/app/src/components/promptbox/AttachmentPreview.tsx) | 77, 169, 396 |
+| [apps/app/src/components/promptbox/AttachmentPreview.tsx](../../../apps/app/src/components/promptbox/AttachmentPreview.tsx) | 75, 168, 400 |
 
 ### `report-bug-tile` — 6 lines in 1 files
 
@@ -298,7 +299,7 @@ Report Bug's screenshot tiles and its add and retry tiles.
 
 | File | Lines |
 | --- | --- |
-| [standalone-plugins/report-bug/app.tsx](../../../standalone-plugins/report-bug/app.tsx) | 832, 838, 886, 898, 921, 965 |
+| [standalone-plugins/report-bug/app.tsx](../../../standalone-plugins/report-bug/app.tsx) | 832, 838, 883, 895, 918, 962 |
 
 ### `composer-chip-buttons` — 4 elements in 1 files
 
@@ -306,7 +307,7 @@ Raw buttons of the composer chip: the name that opens the file, Retry, Cancel or
 
 | File | Lines |
 | --- | --- |
-| [apps/app/src/components/promptbox/AttachmentPreview.tsx](../../../apps/app/src/components/promptbox/AttachmentPreview.tsx) | 226, 271, 281, 585 |
+| [apps/app/src/components/promptbox/AttachmentPreview.tsx](../../../apps/app/src/components/promptbox/AttachmentPreview.tsx) | 225, 270, 280, 531 |
 
 ### `composer-tile-buttons` — 4 elements in 1 files
 
@@ -314,7 +315,7 @@ Raw buttons of the composer image tiles: the ready image that opens the lightbox
 
 | File | Lines |
 | --- | --- |
-| [apps/app/src/components/promptbox/AttachmentPreview.tsx](../../../apps/app/src/components/promptbox/AttachmentPreview.tsx) | 182, 194, 422, 476 |
+| [apps/app/src/components/promptbox/AttachmentPreview.tsx](../../../apps/app/src/components/promptbox/AttachmentPreview.tsx) | 181, 193, 427, 473 |
 
 ### `report-bug-tile-buttons` — 4 elements in 1 files
 
@@ -322,7 +323,7 @@ The preview button that fills each Report Bug screenshot tile and the hover-reve
 
 | File | Lines |
 | --- | --- |
-| [standalone-plugins/report-bug/app.tsx](../../../standalone-plugins/report-bug/app.tsx) | 839, 869, 923, 944 |
+| [standalone-plugins/report-bug/app.tsx](../../../standalone-plugins/report-bug/app.tsx) | 839, 866, 920, 941 |
 
 ### `attach-input` — 5 lines in 5 files
 
@@ -330,11 +331,11 @@ Hidden file inputs beside chat and comment boxes. Match the Attachments pattern:
 
 | File | Lines |
 | --- | --- |
-| [apps/app/src/components/promptbox/PromptBoxInternal.tsx](../../../apps/app/src/components/promptbox/PromptBoxInternal.tsx) | 4477 |
+| [apps/app/src/components/promptbox/PromptBoxInternal.tsx](../../../apps/app/src/components/promptbox/PromptBoxInternal.tsx) | 4530 |
 | [plugins/tasks/views/activity/task-activity.tsx](../../../plugins/tasks/views/activity/task-activity.tsx) | 569 |
 | [plugins/tasks/views/detail/index.tsx](../../../plugins/tasks/views/detail/index.tsx) | 677 |
 | [plugins/tasks/views/manage/new-task-dialog.tsx](../../../plugins/tasks/views/manage/new-task-dialog.tsx) | 755 |
-| [plugins/team-chat/app/MessageComposer.tsx](../../../plugins/team-chat/app/MessageComposer.tsx) | 1248 |
+| [plugins/team-chat/app/MessageComposer.tsx](../../../plugins/team-chat/app/MessageComposer.tsx) | 1291 |
 
 ### Listed by hand
 
@@ -345,7 +346,7 @@ Hidden file inputs beside chat and comment boxes. Match the Attachments pattern:
 
 ## Left alone on purpose
 
-9 more sites match this family but stay as they are, for the reason in each rule. They are listed so that every raw element in the [census](README.md#census) has an owner.
+9 more sites match this family but stay as they are, for the reason in each rule, plus 1 listed by hand. They are listed so that every raw element in the [census](README.md#census) has an owner.
 
 ### `sent-and-saved-files` — 9 elements in 4 files
 
@@ -357,6 +358,12 @@ Leave: files already sent or saved (sent pills and images in a message, Tasks' s
 | [plugins/tasks/views/activity/task-activity.tsx](../../../plugins/tasks/views/activity/task-activity.tsx) | 143, 192 |
 | [plugins/tasks/views/detail/attachments.tsx](../../../plugins/tasks/views/detail/attachments.tsx) | 245, 305 |
 | [plugins/team-chat/app/ChannelTimeline.tsx](../../../plugins/team-chat/app/ChannelTimeline.tsx) | 698 |
+
+### Left alone, listed by hand
+
+| File | Where | Change |
+| --- | --- | --- |
+| [apps/app/src/components/promptbox/editor/PromptImageAnchorPill.tsx](../../../apps/app/src/components/promptbox/editor/PromptImageAnchorPill.tsx) | `Inline image preview`, lines 356 | Keep the dedicated inline image preview. |
 
 <!-- inventory:end -->
 

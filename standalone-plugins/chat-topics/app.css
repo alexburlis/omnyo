@@ -1407,17 +1407,17 @@
   inset: -25%;
   background: conic-gradient(
     from -18deg in oklab,
-    light-dark(#834b2b, #fff5df),
-    light-dark(#834b2bd9, #fff5dfd9) 0.833%,
-    light-dark(#834b2b80, #fff5df80) 2.083%,
-    light-dark(#834b2b26, #fff5df26) 3.333%,
+    var(--foreground),
+    color-mix(in oklab, var(--foreground) 85%, transparent) 0.833%,
+    color-mix(in oklab, var(--foreground) 50%, transparent) 2.083%,
+    color-mix(in oklab, var(--foreground) 15%, transparent) 3.333%,
     transparent 4.167% 53.333%,
-    light-dark(#51596816, #81899b16) 60.833%,
-    light-dark(#51596855, #81899b55) 68.333%,
-    light-dark(#505663d3, #babdc5d3) 78.889%,
-    light-dark(#505663, #babdc5) 84.167%,
-    light-dark(#965732, #edc8a9) 95%,
-    light-dark(#834b2b, #fff5df)
+    color-mix(in oklab, var(--muted-foreground) 9%, transparent) 60.833%,
+    color-mix(in oklab, var(--muted-foreground) 33%, transparent) 68.333%,
+    color-mix(in oklab, var(--muted-foreground) 83%, transparent) 78.889%,
+    var(--muted-foreground) 84.167%,
+    var(--timeline-accent) 95%,
+    var(--foreground)
   );
   animation: ct-status-spin 2s linear infinite;
 }
@@ -1428,13 +1428,13 @@
   width: 18px;
   height: 18px;
   border-radius: 5px;
-  background: #b9e0d0;
+  background: var(--success);
   fill: none;
-  stroke: #162f29;
+  stroke: var(--material-on-success);
   stroke-width: 2;
   stroke-linecap: round;
   stroke-linejoin: round;
-  outline: 1.5px solid #8cc4b3;
+  outline: 1.5px solid var(--success);
   outline-offset: 2px;
   pointer-events: none;
   animation: ctf-finish 1.8s both;
@@ -2469,14 +2469,14 @@
   background: var(--primary, var(--timeline-accent));
 }
 .ct-presence-dot[data-presence="watching"] {
-  background: var(--success, #22c55e);
+  background: var(--success);
 }
 .ct-presence-dot[data-presence="warning"] {
-  background: var(--warning-text, var(--attention, #f59e0b));
+  background: var(--warning-text, var(--attention));
 }
 .ct-presence-dot[data-presence="attention"],
 .ct-presence-dot[data-presence="error"] {
-  background: var(--destructive-text, var(--destructive, #ef4444));
+  background: var(--destructive-text, var(--destructive));
 }
 .ct-presence-dot[data-presence="paused"] {
   background: var(--subtle-foreground);
@@ -2508,20 +2508,20 @@
   background: color-mix(in oklab, var(--muted) 75%, transparent);
 }
 .ct-item-badge[data-tone="warning"] {
-  color: var(--warning-text, var(--attention, #d97706));
-  background: color-mix(in oklab, var(--warning, #f59e0b) 16%, transparent);
+  color: var(--warning-text, var(--attention));
+  background: color-mix(in oklab, var(--warning) 16%, transparent);
 }
 .ct-item-badge[data-tone="error"] {
-  color: var(--destructive-text, var(--destructive, #dc2626));
-  background: color-mix(in oklab, var(--destructive, #ef4444) 15%, transparent);
+  color: var(--destructive-text, var(--destructive));
+  background: color-mix(in oklab, var(--destructive) 15%, transparent);
 }
 .ct-item-badge[data-tone="info"] {
   color: var(--primary, var(--timeline-accent));
   background: color-mix(in oklab, var(--primary, var(--timeline-accent)) 14%, transparent);
 }
 .ct-item-badge[data-tone="success"] {
-  color: var(--success-foreground, var(--success, #16a34a));
-  background: color-mix(in oklab, var(--success, #22c55e) 14%, transparent);
+  color: var(--success-foreground, var(--success));
+  background: color-mix(in oklab, var(--success) 14%, transparent);
 }
 .ct-summary-badges {
   display: inline-flex;
@@ -2543,16 +2543,16 @@
   font-variant-numeric: tabular-nums;
 }
 .ct-summary-circle[data-tone="success"] {
-  background: var(--success, #16a34a);
-  color: #ffffff;
+  background: var(--success);
+  color: var(--material-on-success);
 }
 .ct-summary-circle[data-tone="warning"] {
-  background: var(--warning, #eab308);
-  color: #1c1400;
+  background: var(--warning);
+  color: var(--material-on-attention);
 }
 .ct-summary-circle[data-tone="error"] {
-  background: var(--destructive, #dc2626);
-  color: #ffffff;
+  background: var(--destructive);
+  color: var(--destructive-foreground);
 }
 .ct-run-icon {
   display: inline-flex;
@@ -2563,10 +2563,10 @@
   flex-shrink: 0;
 }
 .ct-run-icon--checkoff {
-  color: var(--success, #16a34a);
+  color: var(--success);
 }
 .ct-run-icon--needs-input {
-  color: var(--warning, #d97706);
+  color: var(--warning);
 }
 .ct-run-icon--running,
 .ct-run-icon--done {
@@ -2578,11 +2578,7 @@
   color: var(--muted-foreground);
 }
 .ct-row-link[data-row-state="needs-input"] .ct-row-summary {
-  color: color-mix(
-    in oklab,
-    var(--warning-text, var(--warning, #d97706)) 72%,
-    var(--muted-foreground)
-  );
+  color: color-mix(in oklab, var(--warning-text, var(--warning)) 72%, var(--muted-foreground));
 }
 .ct-run-age {
   flex-shrink: 0;

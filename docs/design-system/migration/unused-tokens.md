@@ -201,9 +201,9 @@ Variant A: the catalog's Unused row. Declarations, the mobile mapping and the cn
 
 | File | Lines |
 | --- | --- |
-| [apps/app/src/components/ui/theme.css](../../../apps/app/src/components/ui/theme.css) | 89, 134, 176, 177, 928, 1126, 1257, 1434 |
+| [apps/app/src/components/ui/theme.css](../../../apps/app/src/components/ui/theme.css) | 89, 134, 176, 177, 975, 1173, 1312, 1489 |
 | [apps/mobile/global.css](../../../apps/mobile/global.css) | 53 |
-| [apps/mobile/scripts/generate-native-theme.ts](../../../apps/mobile/scripts/generate-native-theme.ts) | 611 |
+| [apps/mobile/scripts/generate-native-theme.ts](../../../apps/mobile/scripts/generate-native-theme.ts) | 623 |
 | [packages/shared-ui/src/lib/utils.ts](../../../packages/shared-ui/src/lib/utils.ts) | 8 |
 
 ### `no-reader` — 10 lines in 2 files
@@ -212,8 +212,8 @@ Variants B and C: declarations nothing reads. The app.css keyframes at the glanc
 
 | File | Lines |
 | --- | --- |
-| [apps/app/src/app.css](../../../apps/app/src/app.css) | 7, 9, 11 |
-| [apps/app/src/components/ui/theme.css](../../../apps/app/src/components/ui/theme.css) | 1057, 1070, 1075, 1381, 1394, 1395, 1790 |
+| [apps/app/src/app.css](../../../apps/app/src/app.css) | 18, 20, 22 |
+| [apps/app/src/components/ui/theme.css](../../../apps/app/src/components/ui/theme.css) | 1104, 1117, 1122, 1436, 1449, 1450, 1980 |
 
 ### `tests` — 7 lines in 3 files
 
@@ -221,8 +221,8 @@ Assertions that name a removed token.
 
 | File | Lines |
 | --- | --- |
-| [apps/app/src/app.css.test.ts](../../../apps/app/src/app.css.test.ts) | 188 |
-| [apps/app/src/components/ui/theme.test.ts](../../../apps/app/src/components/ui/theme.test.ts) | 355, 476, 694, 747 |
+| [apps/app/src/app.css.test.ts](../../../apps/app/src/app.css.test.ts) | 210 |
+| [apps/app/src/components/ui/theme.test.ts](../../../apps/app/src/components/ui/theme.test.ts) | 355, 542, 760, 813 |
 | [apps/app/src/lib/cn-type-sizes.test.ts](../../../apps/app/src/lib/cn-type-sizes.test.ts) | 6, 14 |
 
 ### `guide-docs` — 1 lines in 1 files
@@ -231,7 +231,7 @@ The theming reference that tells theme authors about a removed token.
 
 | File | Lines |
 | --- | --- |
-| [plugins/omnyo-guide/skills/omnyo-cli/references/theming.md](../../../plugins/omnyo-guide/skills/omnyo-cli/references/theming.md) | 136 |
+| [plugins/omnyo-guide/skills/omnyo-cli/references/theming.md](../../../plugins/omnyo-guide/skills/omnyo-cli/references/theming.md) | 140 |
 
 <!-- inventory:end -->
 

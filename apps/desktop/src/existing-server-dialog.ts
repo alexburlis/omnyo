@@ -1,4 +1,4 @@
-import { desktopDialogAccentCss } from "./desktop-dialog-accent.js";
+import { desktopDocumentCss } from "./desktop-document-theme.js";
 import { readSystemAccent } from "./desktop-system-accent.js";
 import type { OmnyoDesktopWindowState } from "@omnyo/desktop-contract";
 import { ipcMain, type BrowserWindow } from "electron";
@@ -132,11 +132,11 @@ export function renderExistingServerDialogHtml(
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
   <title>Omnyo is already running</title>
   <style>
-    ${desktopDialogAccentCss(accent)}
+    ${desktopDocumentCss({ accent })}
 ${DESKTOP_DIALOG_BASE_CSS}
 
     .details {
-      border: 1px solid color-mix(in srgb, CanvasText 14%, transparent);
+      border: 1px solid var(--border);
       border-radius: 6px;
       padding: 8px 10px;
     }
@@ -149,7 +149,7 @@ ${DESKTOP_DIALOG_BASE_CSS}
     }
 
     .row span {
-      color: color-mix(in srgb, CanvasText 55%, transparent);
+      color: var(--muted-foreground);
       flex: 0 0 62px;
     }
 
@@ -171,9 +171,9 @@ ${DESKTOP_DIALOG_BASE_CSS}
     }
 
     button[data-choice="connect"] {
-      background: var(--dialog-accent);
-      border-color: var(--dialog-accent);
-      color: var(--dialog-accent-text);
+      background: var(--primary);
+      border-color: var(--primary);
+      color: var(--primary-foreground);
     }
   </style>
 </head>

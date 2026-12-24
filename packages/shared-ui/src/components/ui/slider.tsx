@@ -34,7 +34,7 @@ const Slider = React.forwardRef<
         aria-labelledby={ariaLabelledBy}
         aria-valuetext={ariaValueText}
         className={cn(
-          "relative block size-4 rounded-full border border-input bg-white after:absolute after:-inset-1 after:content-[''] pointer-coarse:size-6 pointer-coarse:after:-inset-2.5 shadow-[0_1px_1px_rgb(0_0_0/0.12),0_1px_3px_rgb(0_0_0/0.18),0_0_0_0.5px_rgb(0_0_0/0.06)] transition-colors data-disabled:pointer-events-none",
+          "relative block size-4 rounded-full border border-input bg-(--material-knob) after:absolute after:-inset-1 after:content-[''] pointer-coarse:size-6 pointer-coarse:after:-inset-2.5 shadow-(--material-knob-shadow) transition-colors data-disabled:pointer-events-none",
           FOCUS_RING_CLASS,
         )}
       />

@@ -1114,7 +1114,7 @@ function GithubPanel({ subPath }: PluginNavPanelProps) {
               {singleRepo && type !== "issue" && (
                 <Button
                   size="sm"
-                  className="ml-auto bg-success text-white hover:bg-success/90"
+                  className="ml-auto bg-success text-(--material-on-success) hover:bg-success/90"
                   onClick={() => {
                     if (!appNavigate.openUrl(`https://github.com/${singleRepo}/compare`))
                       toast.error("Could not open GitHub.");

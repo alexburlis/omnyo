@@ -219,7 +219,7 @@ A horizontal line drawn as an empty element between two groups (variant A). Dele
 | [plugins/environment-git-worktree/app.tsx](../../../plugins/environment-git-worktree/app.tsx) | 455 |
 | [plugins/environment-project-checkout/app.tsx](../../../plugins/environment-project-checkout/app.tsx) | 611 |
 | [plugins/workflows/src/app.tsx](../../../plugins/workflows/src/app.tsx) | 1377, 1398 |
-| [standalone-plugins/workspace-github/app.tsx](../../../standalone-plugins/workspace-github/app.tsx) | 988 |
+| [standalone-plugins/workspace-github/app.tsx](../../../standalone-plugins/workspace-github/app.tsx) | 1046 |
 
 ### `toolbar-tick` — 14 elements in 9 files
 
@@ -228,12 +228,12 @@ A short vertical tick between toolbar or header groups (variant B). Waits on Ope
 | File | Lines |
 | --- | --- |
 | [apps/app/src/components/layout/DesktopZoomIndicator.tsx](../../../apps/app/src/components/layout/DesktopZoomIndicator.tsx) | 126 |
-| [apps/app/src/components/pickers/ModelFavoritesBar.tsx](../../../apps/app/src/components/pickers/ModelFavoritesBar.tsx) | 627 |
-| [apps/app/src/components/plugin/PluginSidebarFooterCards.tsx](../../../apps/app/src/components/plugin/PluginSidebarFooterCards.tsx) | 109 |
-| [apps/app/src/components/thread/decision-view/DecisionView.tsx](../../../apps/app/src/components/thread/decision-view/DecisionView.tsx) | 403, 419, 439 |
+| [apps/app/src/components/pickers/ModelFavoritesBar.tsx](../../../apps/app/src/components/pickers/ModelFavoritesBar.tsx) | 636 |
+| [apps/app/src/components/plugin/PluginSidebarFooterCards.tsx](../../../apps/app/src/components/plugin/PluginSidebarFooterCards.tsx) | 119 |
+| [apps/app/src/components/thread/decision-view/DecisionView.tsx](../../../apps/app/src/components/thread/decision-view/DecisionView.tsx) | 518, 534, 554 |
 | [apps/app/src/components/thread/timeline/TimelineSelectionMenu.tsx](../../../apps/app/src/components/thread/timeline/TimelineSelectionMenu.tsx) | 266 |
 | [plugins/team-chat/app/ChannelTimeline.tsx](../../../plugins/team-chat/app/ChannelTimeline.tsx) | 855 |
-| [plugins/team-chat/app/MessageComposer.tsx](../../../plugins/team-chat/app/MessageComposer.tsx) | 1038, 1078 |
+| [plugins/team-chat/app/MessageComposer.tsx](../../../plugins/team-chat/app/MessageComposer.tsx) | 1076, 1116 |
 | [standalone-plugins/canvas/components/panel.tsx](../../../standalone-plugins/canvas/components/panel.tsx) | 851, 893, 911 |
 | [standalone-plugins/canvas/components/project-header.tsx](../../../standalone-plugins/canvas/components/project-header.tsx) | 278 |
 
@@ -243,8 +243,8 @@ A rule beside a label: each `h-px flex-1` line, or a label that draws both with 
 
 | File | Lines |
 | --- | --- |
-| [apps/app/src/components/thread/decision-view/DecisionContextPane.tsx](../../../apps/app/src/components/thread/decision-view/DecisionContextPane.tsx) | 726, 733 |
-| [apps/app/src/components/thread/timeline/ThreadTimelineRows.tsx](../../../apps/app/src/components/thread/timeline/ThreadTimelineRows.tsx) | 1397, 1399 |
+| [apps/app/src/components/thread/decision-view/DecisionContextPane.tsx](../../../apps/app/src/components/thread/decision-view/DecisionContextPane.tsx) | 640, 647 |
+| [apps/app/src/components/thread/timeline/ThreadTimelineRows.tsx](../../../apps/app/src/components/thread/timeline/ThreadTimelineRows.tsx) | 1419, 1421 |
 | [plugins/team-chat/app/ChannelTimeline.tsx](../../../plugins/team-chat/app/ChannelTimeline.tsx) | 1406, 1410, 1415, 1419 |
 | [plugins/team-chat/app/ThreadPane.tsx](../../../plugins/team-chat/app/ThreadPane.tsx) | 364, 368 |
 
@@ -254,7 +254,7 @@ A tick or a label's rule drawn in plugin CSS (variants B and C). Waits with them
 
 | File | Lines |
 | --- | --- |
-| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 1504 |
+| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 1628 |
 | [standalone-plugins/state-machines/src/styles/graph.css](../../../standalone-plugins/state-machines/src/styles/graph.css) | 751 |
 
 ### Listed by hand
@@ -275,7 +275,7 @@ Keep the native thematic break and its existing border in listings and Markdown.
 | --- | --- |
 | [apps/app/src/components/plugin/management/PluginMarketplaceListing.tsx](../../../apps/app/src/components/plugin/management/PluginMarketplaceListing.tsx) | 311 |
 | [apps/app/src/components/plugin/management/PluginOverviewMarkdown.tsx](../../../apps/app/src/components/plugin/management/PluginOverviewMarkdown.tsx) | 99 |
-| [apps/app/src/components/ui/markdown-preview.tsx](../../../apps/app/src/components/ui/markdown-preview.tsx) | 1584 |
+| [apps/app/src/components/ui/markdown-preview.tsx](../../../apps/app/src/components/ui/markdown-preview.tsx) | 1667 |
 
 <!-- inventory:end -->
 

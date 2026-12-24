@@ -20,6 +20,7 @@ detail behind them. When the two disagree, the code is right; fix the page.
 | Area | Covered | How it uses the system |
 | --- | --- | --- |
 | `apps/app` (desktop and web app) | Yes | Imports `@omnyo/shared-ui/<module>`. App-only parts are in [App parts](app-parts.md). |
+| `apps/desktop` | Yes | [Document styles](../../apps/desktop/src/desktop-document-theme.ts) use system colours before the renderer is ready. Find follows the palette of its own window through [the desktop contract](../../packages/desktop-contract/src/info.ts). |
 | `packages/shared-ui` | Yes | The components and tokens themselves. |
 | `packages/thread-view` and other packages that render in the app | Yes | Same imports as the app. |
 | `plugins/*` (bundled) | Yes | Forkable plugins use `@/components/ui/<module>`. For other plugins check the [package table](migration/README.md#packages). Some map `@/` to their own source and use `@omnyo/shared-ui/<module>`. |
@@ -39,6 +40,14 @@ detail behind them. When the two disagree, the code is right; fix the page.
 | Catalog examples | [`apps/app/.ladle/catalog/examples`](../../apps/app/.ladle/catalog/examples): the code each page runs and prints |
 | Plugin registry | [`packages/plugin-registry/r`](../../packages/plugin-registry/r): one JSON item per module a plugin can install |
 | Guards | `catalog-manifest.test.ts`, `design-tokens.test.ts`, the `omnyo/forkable-plugin-imports` lint rule and [`scripts/design-system-inventory.mjs`](../../scripts/design-system-inventory.mjs) |
+
+## Changing the shell
+
+Start in [Color](foundations/color.md#onyx). Set the value on the role in `theme.css` and use that role in the component. Use the existing shared components for focus, motion, sizing and interaction. Check the **Foundations → Color** gallery in light, default dark and a saved palette.
+
+- Regenerate native values with `pnpm --filter @omnyo/mobile theme:generate` and copied components with `pnpm --filter @omnyo/plugin-registry generate` through the build queue.
+- Run `pnpm test -- scripts/design-colors.test.mjs scripts/design-system-inventory.test.mjs apps/app/src/components/ui/theme.test.ts`. Run `node scripts/design-system-inventory.mjs --check` to check token documentation and component coverage.
+- [The colour check](../../scripts/design-colors.mjs) flags literal paint, palette utilities, stale allowances and standalone desktop documents missing their theme. Each exception names the file, value and occurrence count. Reserve these for colours with an independent meaning, such as a logo, chart data, a media scrim or a platform bootstrap value. Verify generated and dynamically computed colours at the consumer.
 
 ## Before you build
 
@@ -269,11 +278,11 @@ page's questions before migrating the family that depends on it, then delete
 them from the page. Generated from the pages:
 
 <!-- open-questions:start -->
-373 questions on 121 pages.
+372 questions on 121 pages.
 
 | Page | Open questions |
 | --- | --- |
-| [App parts](app-parts.md#open-questions) (`app-parts.md`) | 8 |
+| [App parts](app-parts.md#open-questions) (`app-parts.md`) | 7 |
 | [Dropdown menu](components/dropdown-menu.md#open-questions) (`components/dropdown-menu.md`) | 7 |
 | [Size and shape](foundations/size-and-shape.md#open-questions) (`foundations/size-and-shape.md`) | 7 |
 | [Dialog](components/dialog.md#open-questions) (`components/dialog.md`) | 6 |

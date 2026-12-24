@@ -1,10 +1,6 @@
 # Color
 
-Pick a surface, text or line colour from a role, never from a value. Every
-neutral in Omnyo is a mix of two anchors, `--canvas` (the page) and `--ink`
-(the text), so a palette changes two values and the whole interface follows.
-Hue is kept for meaning: status, diffs, the timeline accent and the system
-accent. This page owns the anchors, text tiers, surfaces, fills, lines, accent,
+Choose colours by role. The default dark palette is Onyx. Light mode and saved palettes derive most neutrals from `--canvas` and `--ink`. Use status colours for meaning and honour the user's system accent. This page owns the anchors, text tiers, surfaces, fills, lines, accent,
 chromatic tints, mention pills and the terminal and diff colours. Shadows and
 materials are on [Elevation](./elevation.md), hover, pressed and selected fills
 on [States](./states.md), status colours on [Status tones](./status-tones.md),
@@ -12,12 +8,46 @@ and the React Native copy on [Mobile tokens](./mobile-tokens.md).
 
 | | |
 | --- | --- |
-| Source | [`theme.css`](../../../apps/app/src/components/ui/theme.css): light block `:root, .light` (lines 842–1185), dark block `.dark` (1187–1478), Tailwind mapping `@theme inline` (30–144), window and accent overrides (1734–1765), contrast and transparency (1766–1844), forced colours (1848–1908) |
+| Source | [`theme.css`](../../../apps/app/src/components/ui/theme.css) owns the light and dark ramps, Onyx overrides, Tailwind mapping and accessibility rules. |
 | Palettes | [`apps/app/src/lib/themes/`](../../../apps/app/src/lib/themes/index.ts) |
 | Catalog | Foundations → Color (`foundations--color`), page [`theme.stories.tsx`](../../../apps/app/src/components/ui/theme.stories.tsx) |
 | Tests | [`theme.test.ts`](../../../apps/app/src/components/ui/theme.test.ts), [`text-tier-guard.test.ts`](../../../apps/app/src/components/ui/text-tier-guard.test.ts), [`preview.test.ts`](../../../apps/app/src/lib/themes/preview.test.ts) |
 
+## Onyx
+
+The root uses Onyx in dark mode when no palette stylesheet is active. The app sets `data-app-palette` before first paint for saved CSS and updates it for live previews. Named and custom palettes inherit the base ramp detailed below. Restore Onyx by clearing the stylesheet. The default light palette stays independent.
+
+| Surface | Tokens | Default dark |
+| --- | --- | --- |
+| Window, sidebar and sticky rows | `--window-backdrop`, `--sidebar`, `--material-chrome-edge` | `#080809` |
+| Chat, title and inline content | `--canvas`, `--background`, `--card` | `#0e0e10` |
+| Tool strip and account footer | `--rail-track`, `--material-bar-shadow` | `#171719` with an inset edge |
+| Selected chat and active tool | `--sidebar-selected`, `--rail-thumb`, `--state-active` | `#29292d` |
+| Hover | `--state-hover` | `#1e1e21` |
+| Header actions and composer | `--material-panel`, `--material-composer` | `#161618` |
+| User bubble and inline code | `--secondary`, `--material-code` | `#202023` and `#262629` |
+| Find and its edge | `--popover`, `--border` | `#252529` and `#353539` |
+| Body, secondary text and icons | `--ink`, `--muted-foreground`, `--chrome-foreground` | `#eaeaed` and `#ababb3` |
+| Primary action | `--control-primary` | `#f5f5f7` |
+| Success, warning and error text | `--success`, `--attention`, `--destructive-text` | `#76dfac`, `#f6bd68` and `#ff8084` |
+
+Use `--material-onyx-canvas` and `--material-onyx-ink` only for the Onyx definition and previews that explicitly show the dark palette. All active views read semantic roles. The desktop renderer resolves CSS expressions and sends validated sRGB values including alpha to its own window. Find uses these values for the field, count, controls, focus and no-match state. It updates in place as palettes change.
+
+The chat title uses `--material-header-tint` over the chat background. Apply `--material-header-filter` and `--material-header-mask` to its backdrop. Keep text and controls sharp. Use the solid background if the browser lacks backdrop filters or the user requests less transparency, more contrast or forced colours.
+
+| Shared treatment | Tokens |
+| --- | --- |
+| Mobile sidebar veil | `--material-sidebar-backdrop` |
+| Dialog and sheet backdrops | `--material-overlay`, `--material-scrim` |
+| Labels on filled status marks | `--material-on-success`, `--material-on-attention` |
+| Composer status edge | `--material-status-fade` |
+| Slider and switch | `--material-knob`, `--material-knob-shadow` |
+| Surface highlights | `--material-reflection`, `--material-glint`, `--material-glint-soft`, `--material-glint-medium`, `--material-glint-strong` |
+| Ultracode gradient and sparkle | `--material-ultra-start`, `--material-ultra-middle`, `--material-ultra-peak`, `--material-ultra-text` |
+
 ## How to read the values
+
+The dark column in the following tables describes the base ramp for named and custom palettes. Onyx replaces the roles above.
 
 - Dark mode is the `dark` class on `<html>`. `applyThemeClass` in
   [`useTheme.ts`](../../../apps/app/src/hooks/useTheme.ts) toggles it.
@@ -87,7 +117,7 @@ which need 3:1.
 | `--sidebar-accent-foreground` | `text-sidebar-accent-foreground` | ink | ink | Text on `--sidebar-accent`. |
 | `--sidebar-border` | `border-sidebar-border` | ink 14% | ink 18.1% | Lines inside the sidebar. |
 | `--sidebar-ring` | `ring-sidebar-ring` | `var(--primary)` | `var(--primary)` | The section drop-target ring (`SIDEBAR_SECTION_DROP_TARGET_CLASS`). |
-| `--omnyo-sidebar-shield` | none | `var(--material-chrome-solid)` | same | The opaque layer painted under translucent sticky sidebar rows so scrolled rows do not show through. `[data-framed]` sets it to `var(--background)`. |
+| `--omnyo-sidebar-shield` | none | `var(--material-chrome-solid)` | same | The opaque layer painted under translucent sticky sidebar rows so scrolled rows do not show through. `[data-framed]` uses `var(--material-chrome-edge)`. |
 
 ## Fills and actions
 
@@ -300,7 +330,7 @@ Other palette sources:
 
 | Condition | Token changes |
 | --- | --- |
-| `html[data-window-vibrancy]` (macOS native vibrancy, set by `useWindowVibrancyAttribute.ts`) | `--window-backdrop`: light `color-mix(in oklab, <ink 5%> 55%, transparent)`, dark `color-mix(in oklab, oklch(0.155 0.007 268) 72%, transparent)`. `html` and `body` turn transparent; `[data-app-ambient]` is hidden. |
+| `html[data-window-vibrancy]` (macOS native vibrancy, set by `useWindowVibrancyAttribute.ts`) | `--window-backdrop`: light `color-mix(in oklab, <ink 5%> 55%, transparent)`, Onyx stays solid, other dark palettes use `color-mix(in oklab, oklch(0.155 0.007 268) 72%, transparent)`. `html` and `body` turn transparent; `[data-app-ambient]` is hidden. |
 | `[data-framed]` (framed sidebar) | `--omnyo-sidebar-shield: var(--background)` |
 | `prefers-contrast: more`, light | `--border` ink 32%; `--border-hairline` ink 45% α; `--border-seam` ink 24%; `--input` ink 55%; `--muted-foreground` `oklch(0.36 0.01 268)`; `--subtle-foreground` `oklch(0.4 0.01 268)`; `--card-edge` ink 40% α |
 | `prefers-contrast: more`, dark | `--border` ink 42%; `--border-hairline` ink 50% α; `--border-seam` ink 30%; `--input` ink 60%; `--muted-foreground` `oklch(0.88 0.008 267)`; `--subtle-foreground` `oklch(0.82 0.008 267)`; `--destructive-text` `oklch(0.74 0.14 22)`; `--card-edge` ink 40% α |
@@ -399,8 +429,6 @@ Counts are matches in `apps/app/src`, `plugins` and `standalone-plugins`
 
 | Raw value | Count | Replace with |
 | --- | --- | --- |
-| `text-emerald-400`, `text-emerald-500` | 1, 2 ([`report-bug/app.tsx:864`, `:983`, `:1095`](../../../standalone-plugins/report-bug/app.tsx)) | `text-success-foreground` |
-| `text-neutral-950` on `bg-attention` | 1 ([`ThreadInboxReason.tsx:571`](../../../apps/app/src/components/thread/ThreadInboxReason.tsx)) | No token yet. `NavBadgeMark` writes the same need as `text-[color-mix(in_oklch,var(--attention)_20%,var(--ink))]`. Proposed: `--attention-foreground` ([Status tones](./status-tones.md)). |
 | `bg-white` behind a QR code | 2 ([`MobileAppSection.tsx:76`](../../../apps/app/src/components/settings/MobileAppSection.tsx), [`connect/app.tsx:324`](../../../plugins/connect/app.tsx)) | No token: keep. A QR code needs a white quiet zone in every palette. |
 | `bg-white` behind an embedded page | 1 ([`docs/app.tsx:1441`](../../../plugins/docs/app.tsx)) | No token: ask (an iframe page that assumes white) |
 | `text-white`, `bg-black/N` over media | 38 | See [Elevation](./elevation.md#raw-value--token), media scrims |
@@ -410,21 +438,17 @@ Counts are matches in `apps/app/src`, `plugins` and `standalone-plugins`
 | Raw value | Count | Replace with |
 | --- | --- | --- |
 | Hex in `plugins/theme-preview/server.ts` | 40 | No token: keep. It renders palette swatches. |
-| Hex in `standalone-plugins/chat-topics/app.css` | 34 | `#000` in masks: keep. Literal fallbacks (`#22c55e`, `#f59e0b`, `#ef4444`, `#d97706`, `#dc2626`, `#16a34a`, `#eab308`, `#ffffff`, `#1c1400`): drop the fallback, use `var(--success)`, `var(--warning)`, `var(--destructive)` and friends. |
 | Hex in `report-bug/redacted-screenshot.ts` | 10 | No token: keep. Canvas drawing of a redaction. |
 | Hex in `inline-vis/frame.ts` | 10 | Keep. Chart series 2–6 per mode (`frame.ts:59–62`); series 1 is `--timeline-accent` (`frame.ts:54`). See Open questions. |
 | Favicon hex in `favicon-color-preference.ts` | 9 | No token: keep (canvas-drawn) |
 | Provider `iconTint` hex (`acp-next` 8, `provider-pi` 2, `claude-code` 2) | 12 | No token: keep (brand marks) |
-| `#22c55e` fallbacks in `report-bug/app.css` | 6 | Drop the fallback: `var(--success)`, `var(--success-foreground)` |
 | `tasks/story-fixtures.ts` | 5 | Fixture data: keep |
 | `#000` mask in `FooterStatusLine.tsx` | 4 | Keep (mask, not paint) |
-| `sentry/src/ui/style.css` (`#8c78d8`, `#de697a`, `#58aa89` mixed 28% with ink) | 3 | Error: `--destructive-text`; success: `--success-foreground`; accent: ask |
 | `theme-preview/mock-frame.tsx` | 3 | Keep (preview of a palette) |
 | `#71717a` in `canvas/edges-canvas.ts`, `#888888` in `grid-canvas.ts` | 2 | Keep. They are first-frame defaults: `resolveColors` (`edges-canvas.ts:99–115`) and `resolveColor` (`grid-canvas.ts:50–64`) read `--foreground` and `--muted-foreground` with `getComputedStyle` at draw time and re-read when the root theme key changes. |
 | `#ff4f17` in onboarding | 2 | `--omnyo-brand`: keep (brand) |
-| `oklch` `--cnv-accent-*` in `canvas/app.css` | 13 (with `rgb(0 0 0 / 0.5)` shadows) | Accent hues: keep as plugin tokens. Shadows: [Elevation](./elevation.md). |
+| `oklch` `--cnv-accent-*` in `canvas/app.css` | 10 | Accent hues: keep as plugin tokens. Shadows: [Elevation](./elevation.md). |
 | `oklch` in `markdown-code-highlight.css` | 12 | `--sh-*`: keep (syntax palette) |
-| `oklch` gradient in `app.css` lines 524–546 | 8 | No token: keep (the ultracode gradient) |
 | Hue-based `oklch` in `team-chat/app/depth.ts` | 3 | No token: keep (computed hues) |
 | `oklch(0.62 0.12 var(--omnyo-project-hue))` in `ProjectFace.tsx:24` | 1 | No token: keep (project colour) |
 | `rgba(128,128,128,0.35)` in `canvas/edges-canvas.ts:53` | 1 | Keep: first-frame default, replaced by `--foreground` at 35% on the first draw |

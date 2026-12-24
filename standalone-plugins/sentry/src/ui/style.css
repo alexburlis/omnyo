@@ -1,11 +1,11 @@
 :where(.sentry-panel) {
-  --sentry-accent: color-mix(in oklch, var(--ink) 28%, #8c78d8);
+  --sentry-accent: color-mix(in oklch, var(--ink) 28%, var(--timeline-accent));
   --sentry-line: color-mix(in oklab, var(--ink) 12%, transparent);
   --sentry-soft: color-mix(in oklch, var(--ink) 3%, var(--canvas));
   --sentry-hover: color-mix(in oklch, var(--ink) 6%, var(--canvas));
   --sentry-muted: color-mix(in oklch, var(--ink) 64%, var(--canvas));
-  --sentry-error: color-mix(in oklch, var(--ink) 28%, #de697a);
-  --sentry-success: color-mix(in oklch, var(--ink) 28%, #58aa89);
+  --sentry-error: color-mix(in oklch, var(--ink) 28%, var(--destructive-text));
+  --sentry-success: color-mix(in oklch, var(--ink) 28%, var(--success));
   --sentry-warning: var(--warning-text);
   color: var(--ink);
   font: inherit;

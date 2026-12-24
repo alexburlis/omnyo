@@ -392,6 +392,7 @@ export function ThreadDetailHeader({
 
   return (
     <AppPageHeader
+      surface="chat"
       headerRef={headerRef}
       center={center}
       actions={actions}

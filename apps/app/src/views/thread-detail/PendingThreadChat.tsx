@@ -27,6 +27,8 @@ import {
   THREAD_TIMELINE_SHELL_PROPS,
   threadPageFrameClassName,
 } from "@/components/ui/page-shell";
+import "@/components/layout/AppPageHeader.css";
+import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import { CHROME_ROW_HEIGHT_CLASS } from "@/lib/omnyo-desktop";
 import {
   cancelPendingChat,
@@ -76,6 +78,7 @@ export function PendingThreadChat({ pendingId }: { pendingId: string }) {
     waitingToSendEntries.some((entry) => entry.state.kind === "waiting");
 
   const { isBoundedPane } = usePaneContext();
+  const isCompactViewport = useIsCompactViewport();
   const navigate = useImmediateRouteNavigate();
   const promptBoxRef = useRef<PromptBoxHandle | null>(null);
   const rootRef = useRef<HTMLDivElement | null>(null);
@@ -100,6 +103,7 @@ export function PendingThreadChat({ pendingId }: { pendingId: string }) {
     <div
       ref={rootRef}
       data-pending-thread-chat=""
+      data-chat-scroll-under={isCompactViewport ? undefined : ""}
       className={threadPageFrameClassName(isBoundedPane)}
       {...chatFileDropSurfaceProps}
       onFocus={(event) => insertTypeAheadOnEditorFocus(event, promptBoxRef)}
@@ -107,7 +111,11 @@ export function PendingThreadChat({ pendingId }: { pendingId: string }) {
       <div
         aria-hidden
         data-pending-chat-header=""
-        className={cn(CHROME_ROW_HEIGHT_CLASS, "shrink-0")}
+        className={cn(
+          CHROME_ROW_HEIGHT_CLASS,
+          "shrink-0",
+          !isCompactViewport && "chat-page-header",
+        )}
       />
       <PageShell
         {...THREAD_TIMELINE_SHELL_PROPS}

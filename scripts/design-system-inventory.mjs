@@ -57,7 +57,7 @@ const MANIFEST = "apps/app/.ladle/catalog/manifest.ts";
 
 const DOCS_DIR = "docs/design-system";
 
-const THEME = "apps/app/src/components/ui/theme.css";
+export const THEME = "apps/app/src/components/ui/theme.css";
 
 const SHARED_UI = "packages/shared-ui/src/";
 
@@ -80,7 +80,7 @@ const SKIPPED_SEGMENTS = [
   "/__snapshots__/",
 ];
 
-const TEST_FILE =
+export const TEST_FILE =
   /(\.test\.|\.spec\.|\.stories\.|\/tests?\/|\/e2e\/|\/fixtures\/)/u;
 
 const AREAS = [
@@ -287,8 +287,12 @@ export function matchingLines(rule, text, split = null) {
   return lines;
 }
 
-function trackedFiles(root) {
-  return execFileSync("git", ["ls-files", "-z"], {
+export function trackedFiles(root, { includeUntracked = false } = {}) {
+  const options = includeUntracked
+    ? ["--cached", "--others", "--exclude-standard"]
+    : [];
+
+  return execFileSync("git", ["ls-files", "-z", ...options], {
     cwd: root,
     encoding: "utf8",
     maxBuffer: 256 * 1024 * 1024,

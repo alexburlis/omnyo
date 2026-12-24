@@ -52,7 +52,7 @@ const Switch = React.forwardRef<HTMLButtonElement, SwitchProps>(
         data-slot="switch-thumb"
         data-state={checked ? "checked" : "unchecked"}
         className={cn(
-          "pointer-events-none block rounded-full bg-white shadow-[0_1px_1px_rgb(0_0_0/0.12),0_1px_3px_rgb(0_0_0/0.18),0_0_0_0.5px_rgb(0_0_0/0.06)] ring-0 transition-transform duration-(--motion-duration-base) ease-(--motion-ease-snappy) motion-reduce:transition-none data-[state=unchecked]:translate-x-0",
+          "pointer-events-none block rounded-full bg-(--material-knob) shadow-(--material-knob-shadow) ring-0 transition-transform duration-(--motion-duration-base) ease-(--motion-ease-snappy) motion-reduce:transition-none data-[state=unchecked]:translate-x-0",
           size === "default" &&
             "size-[18px] data-[state=checked]:translate-x-4",
           size === "sm" && "size-3 data-[state=checked]:translate-x-3",

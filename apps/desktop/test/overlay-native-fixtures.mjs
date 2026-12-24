@@ -147,9 +147,76 @@ export async function LocalUnlock(context) {
   }
 }
 
+async function checkFindTheme({ evaluate, until }, view) {
+  const read = (expression) => view.webContents.executeJavaScript(expression);
+  await until(
+    () => read('!!document.querySelector("#omnyo-find-input")'),
+    "Find loaded",
+  );
+
+  const initialDark = await evaluate(
+    'document.documentElement.classList.contains("dark")',
+  );
+
+  try {
+    await evaluate(`(async () => {
+      const themes = await import("/src/lib/themes/index.ts");
+      document.documentElement.classList.add("dark");
+      themes.previewAppThemeCss(themes.resolveAppThemeCss({ themeId: "default" }));
+    })()`);
+
+    const background =
+      'getComputedStyle(document.querySelector(".bar")).backgroundColor';
+
+    await until(
+      () => read(background + ' === "rgb(37, 37, 41)"'),
+      "Find Onyx surface",
+    );
+    assert.deepEqual(
+      await read(`(() => {
+      const input = document.querySelector("input");
+      const count = document.querySelector(".count");
+      const normalCount = getComputedStyle(count).color;
+      count.dataset.empty = "true";
+      const emptyCount = getComputedStyle(count).color;
+      delete count.dataset.empty;
+      return [
+        getComputedStyle(input).color,
+        getComputedStyle(input, "::placeholder").color,
+        normalCount, emptyCount,
+        getComputedStyle(document.querySelector('button[data-action="close"] svg')).stroke,
+        getComputedStyle(document.querySelector(".bar")).boxShadow,
+      ];
+    })()`),
+      [
+        "rgb(234, 234, 237)",
+        "rgb(171, 171, 179)",
+        "rgb(171, 171, 179)",
+        "rgb(255, 128, 132)",
+        "rgb(171, 171, 179)",
+        "none",
+      ],
+    );
+
+    await evaluate(`import("/src/lib/themes/index.ts").then(themes =>
+      themes.previewAppThemeCss(":root.dark { --popover: color-mix(in srgb, red 20%, blue); }"))`);
+    await until(
+      () => read(background + ' === "rgb(51, 0, 204)"'),
+      "Find mixed custom color",
+    );
+    assert.equal(view.getVisible(), true);
+  } finally {
+    await evaluate(`import("/src/lib/themes/index.ts").then(themes => {
+      document.documentElement.classList.toggle("dark", ${initialDark});
+      themes.clearAppThemePreview();
+    })`);
+  }
+}
+
 export async function NativeViews(context) {
   const { browser, find, host, wc, evaluate, until } = context;
   const { webView, findView } = await openViews(context);
+  await checkFindTheme(context, findView);
 
   for (const zoom of [1, 1.25]) {
     wc.setZoomFactor(zoom);

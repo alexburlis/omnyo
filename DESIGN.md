@@ -2,8 +2,8 @@
 
 Omnyo's chrome is achromatic ink over canvas with a few semantic tints. On
 desktop the work sits on one rounded 16 px card over a darker window backdrop.
-On macOS the backdrop uses the system window material, so the wallpaper shows
-faintly through it. On web, Windows and Linux the backdrop is opaque. When the
+The default dark palette, Onyx, uses a solid sidebar and window backdrop.
+In light mode and other palettes, macOS shows the system window material. On web, Windows and Linux the backdrop is opaque. When the
 user picks a macOS accent colour in System Settings, focus rings, checked
 controls, menu highlights and the keyboard-focused sidebar selection use that
 colour. Under Multicolor, the macOS default, they use Omnyo ink. Surfaces, text
@@ -488,7 +488,8 @@ interactive surface must also own hit testing, focus and dismissal.
 - Chat and plugin-page titles and actions sit in a 48 px header. Chats show the project before the editable title. Branch and chat details share the composer with Git changes. Chats without a composer keep details in the header.
 - The chat header ends with the companion toolbar, plugin actions, Open in (logo and chevron as one pill), Archive, one ⋯ menu, Close pane in a split, and the inspector toggle. The ⋯ menu lists the thread actions and ends with the pane actions (New chat beside, Close pane). Plugin panes keep a pane ⋯ menu and Close. Narrow panes fold Open in and Archive into the ⋯ menu and hide companion chips before the title shrinks.
 - Headers have no split button. Splitting is drag and drop of any row, tile or pane onto the content, `⌘ Click`, or **Open beside** in a context menu.
-- In dark mode the transcript and composer sit on a slightly deeper shade of the selected palette (`--chat-background`). User messages use the secondary fill. Inline diagrams share the chat background. The header, inspector and sidebar keep their own surfaces.
+- Desktop chats use one canvas for the title, transcript and inline diagrams. Content scrolls under a masked 16 px blur. Only the backdrop fades. Reduced transparency, extra contrast and forced colours use an opaque header. User messages use the secondary fill in dark mode. The composer uses `--material-composer`.
+- Use the [Onyx colour roles](docs/design-system/foundations/color.md#onyx) for the default dark shell. Resolve desktop Find colours from the owning window. Route standalone desktop documents through `desktopDocumentCss`. The [colour guard](scripts/design-colors.mjs) checks app, native shell, shared UI and plugin sources.
 - The transcript, inline asks and composer follow the owner's chat width and share a left edge.
 - Blocking structured asks (provider questions, required native questions, plan reviews, and command, file-change, tool, or permission approvals) auto-open as the fullscreen Decision view covering the entire chat pane including the header on both desktop and compact viewports, leaving one 40 px header bar for the whole pane. Prose asks stay one click away on the Needs you strip above the composer (and optional native questions expand on click) rather than taking over finished chats.
 - The Decision view uses one centered reading column up to 48 rem wide. Lead with the prompt, then show the full brief, highlighted code or diff, plan or latest message above the answer. Selectable previews replace the list of options. Actions follow short answers and stay in reach when the body scrolls. Jump to answer appears when the controls are below the visible area. Minimize (Esc) returns to the chat with a one-line bar in place of the composer. A new blocking ask opens the view again. Embedded chats and plugin thread views keep the inline card.

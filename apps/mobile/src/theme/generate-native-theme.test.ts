@@ -82,6 +82,7 @@ describe("generate-native-theme", () => {
 
   it("keeps Android colors aligned with the web palette in both modes", () => {
     const model = buildNativeThemeModel({
+      platform: "android",
       themeCss: readFileSync(
         new URL("../../../app/src/components/ui/theme.css", import.meta.url),
         "utf8",
@@ -100,6 +101,77 @@ describe("generate-native-theme", () => {
       expect(Object.keys(androidThemes.default[mode]).sort()).toEqual(
         Object.keys(nativeThemes.default[mode]).sort(),
       );
+    }
+  });
+
+  it("applies Onyx to Android default dark while retaining named and iOS surfaces", () => {
+    const manifest = JSON.parse(
+      readFileSync(new URL("../../app.json", import.meta.url), "utf8"),
+    );
+
+    expect(manifest.expo.plugins).toContainEqual([
+      "expo-splash-screen",
+      expect.objectContaining({
+        android: {
+          dark: { backgroundColor: androidThemes.default.dark.background },
+        },
+        dark: expect.objectContaining({
+          backgroundColor: nativeThemes.default.dark.background,
+        }),
+        backgroundColor: nativeThemes.default.light.background,
+      }),
+    ]);
+    expect(androidThemes.default.dark).toMatchObject({
+      background: "#0e0e10",
+      foreground: "#eaeaed",
+      sidebar: "#080809",
+      popover: "#252529",
+      border: "#353539",
+      stateHover: "#1e1e21",
+      stateActive: "#29292d",
+      surfaceGrouped: "#0e0e10",
+    });
+    expect(androidThemes.default.dark).not.toHaveProperty("materialPanel");
+    expect(androidThemes.default.dark).not.toHaveProperty("ambient1");
+    expect(nativeThemes.default.dark.sidebar).toBe("#1c1c1c");
+    expect(androidThemes.nord.dark.popover).toBe(
+      nativeThemes.nord.dark.popover,
+    );
+    expect(androidThemes.nord.dark.stateHover).toBe(
+      nativeThemes.nord.dark.stateHover,
+    );
+  });
+
+  it("resolves scoped hex anchors before Android overrides and excludes them elsewhere", () => {
+    const sources = {
+      themeCss: `
+        ${MINIMAL_THEME_CSS}
+        :root { --background: var(--canvas); }
+        :root:where(.dark:not([data-app-palette])) {
+          --canvas: #AbCdEf;
+          --ink: #123456;
+          --material-reflection: none;
+        }
+      `,
+      mobileCss: `.dark { --ink: #111; } ${MINIMAL_MOBILE_CSS}`,
+      paletteCss: emptyPalettes(),
+    };
+
+    const android = buildNativeThemeModel({ ...sources, platform: "android" });
+    const ios = buildNativeThemeModel({ ...sources, platform: "ios" });
+    expect(android.themes.get("default")?.dark).toEqual({
+      canvas: "#abcdef",
+      background: "#abcdef",
+      ink: "#111111",
+    });
+    expect(ios.themes.get("default")?.dark.background).toBe("#000000");
+    expect(android.themes.get("default")?.light).toEqual(
+      ios.themes.get("default")?.light,
+    );
+
+    for (const id of BUILTIN_THEME_IDS) {
+      if (id !== "default")
+        expect(android.themes.get(id)).toEqual(ios.themes.get(id));
     }
   });
 

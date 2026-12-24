@@ -6,6 +6,7 @@ import {
 } from "react";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import { CONTROL_HOVER_TRANSITION } from "@omnyo/shared-ui/motion";
+import { timelineViewportTop } from "@/components/ui/bottom-anchored-scroll-snapshot";
 import { useBottomAnchoredScrollActions } from "@/components/ui/bottom-anchored-scroll-body";
 
 interface UseOverflowMeasurementArgs {
@@ -172,7 +173,7 @@ function useContentHoldingToggle(
     }
 
     const rowTopVisible =
-      row.getBoundingClientRect().top >= scrollArea.getBoundingClientRect().top;
+      row.getBoundingClientRect().top >= timelineViewportTop(scrollArea);
 
     bottomAnchor.holdContentPosition({
       edge: expanding || rowTopVisible ? "top" : "bottom",

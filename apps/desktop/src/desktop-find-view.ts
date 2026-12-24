@@ -1,5 +1,7 @@
 import { WebContentsView, ipcMain, type IpcMainEvent } from "electron";
 
+import { TRANSPARENT_WINDOW_BACKGROUND } from "./desktop-document-theme.js";
+import { OMNYO_DESKTOP_SET_WINDOW_PALETTE_CHANNEL } from "./desktop-update-ipc.js";
 import type { z } from "zod";
 import {
   OMNYO_DESKTOP_FIND_BAR_ACTIVATE_CHANNEL,
@@ -16,7 +18,12 @@ import {
   FIND_BAR_VIEW_WIDTH,
   createFindBarViewUrl,
 } from "./find-bar-view.js";
-import type { OmnyoDesktopWindowFindRequest } from "@omnyo/desktop-contract";
+import type { TrustedIpcRegistrar } from "./desktop-ipc-sender.js";
+import {
+  omnyoDesktopWindowPaletteSchema,
+  type OmnyoDesktopWindowFindRequest,
+  type OmnyoDesktopWindowPalette,
+} from "@omnyo/desktop-contract";
 
 export interface FindViewBounds {
   height: number;
@@ -64,6 +71,7 @@ export interface DesktopFindViewManager {
     hostWindow: FindViewHostWindow,
     request: OmnyoDesktopWindowFindRequest,
   ): void;
+  setWindowPalette(hostId: number, palette: OmnyoDesktopWindowPalette): void;
   raise(hostId: number): void;
   setOccluded(hostId: number, occluded: boolean): void;
   close(hostWindow: FindViewHostWindow): void;
@@ -114,12 +122,28 @@ export function findBarViewBounds(
   };
 }
 
+export function registerDesktopWindowPaletteIpc(
+  trustedIpc: Pick<TrustedIpcRegistrar, "on">,
+  manager: DesktopFindViewManager,
+): void {
+  trustedIpc.on(
+    OMNYO_DESKTOP_SET_WINDOW_PALETTE_CHANNEL,
+    (event, payload: unknown) => {
+      const parsed = omnyoDesktopWindowPaletteSchema.safeParse(payload);
+
+      if (parsed.success)
+        manager.setWindowPalette(event.sender.id, parsed.data);
+    },
+  );
+}
+
 export function createDesktopFindViewManager({
   preloadPath,
   onBounds,
 }: CreateDesktopFindViewManagerArgs): DesktopFindViewManager {
   const entriesByHostId = new Map<number, FindViewEntry>();
   const entriesByViewId = new Map<number, FindViewEntry>();
+  const palettes = new Map<number, OmnyoDesktopWindowPalette>();
   const observedHostIds = new Set<number>();
 
   function observeHost(hostWindow: FindViewHostWindow): void {
@@ -154,8 +178,24 @@ export function createDesktopFindViewManager({
     }
 
     const view = createFindBarView(preloadPath);
-    view.setBackgroundColor("#00000000");
-    void view.webContents.loadURL(createFindBarViewUrl());
+    const hostId = hostWindow.webContents.id;
+    const initialPalette = palettes.get(hostId);
+    view.setBackgroundColor(TRANSPARENT_WINDOW_BACKGROUND);
+    view.webContents.once("did-finish-load", () => {
+      const current = palettes.get(hostId);
+
+      if (
+        current &&
+        current !== initialPalette &&
+        !view.webContents.isDestroyed()
+      ) {
+        view.webContents.send(
+          OMNYO_DESKTOP_SET_WINDOW_PALETTE_CHANNEL,
+          current,
+        );
+      }
+    });
+    void view.webContents.loadURL(createFindBarViewUrl(initialPalette));
 
     const entry: FindViewEntry = {
       activeRequestId: null,
@@ -301,6 +341,21 @@ export function createDesktopFindViewManager({
       entry.view.webContents.focus();
       entry.view.webContents.send(OMNYO_DESKTOP_FIND_BAR_ACTIVATE_CHANNEL);
     },
+    setWindowPalette(hostId, palette) {
+      palettes.set(hostId, palette);
+      const view = entriesByHostId.get(hostId)?.view;
+
+      if (
+        view &&
+        !view.webContents.isDestroyed() &&
+        !view.webContents.isLoadingMainFrame()
+      ) {
+        view.webContents.send(
+          OMNYO_DESKTOP_SET_WINDOW_PALETTE_CHANNEL,
+          palette,
+        );
+      }
+    },
     raise(hostId) {
       const entry = entriesByHostId.get(hostId);
 
@@ -336,6 +391,7 @@ export function createDesktopFindViewManager({
       layoutEntry(entry);
     },
     releaseWindow(hostWebContentsId) {
+      palettes.delete(hostWebContentsId);
       const entry = entriesByHostId.get(hostWebContentsId);
 
       if (entry === undefined) {
@@ -345,6 +401,8 @@ export function createDesktopFindViewManager({
       destroyEntry(entry);
     },
     destroyAll() {
+      palettes.clear();
+
       for (const entry of [...entriesByHostId.values()]) {
         destroyEntry(entry);
       }

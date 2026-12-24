@@ -1496,7 +1496,7 @@ div.sd-notice > .sd-notice-footer {
   position: fixed;
   inset: 0;
   z-index: 50;
-  background: rgb(0 0 0 / 0.44);
+  background: var(--material-overlay);
   backdrop-filter: blur(4px);
 }
 
@@ -1517,7 +1517,7 @@ div.sd-notice > .sd-notice-footer {
   background: var(--sd-canvas);
   color: var(--sd-ink);
   font-size: var(--text-sm);
-  box-shadow: var(--material-shadow-float, 0 24px 64px -16px rgb(0 0 0 / 0.45));
+  box-shadow: var(--material-shadow-float);
   overflow: hidden;
   animation: sd-modal-in 140ms var(--motion-ease-standard, cubic-bezier(0.2, 0, 0, 1));
 }

@@ -1212,7 +1212,7 @@ export function PersistentResponsiveDrawerShell({
         data-persistent-drawer-backdrop=""
         inert={!open}
         data-state={open ? "open" : "closed"}
-        className="fixed inset-0 z-50 bg-black/40"
+        className="fixed inset-0 z-50 bg-(--material-scrim)"
         style={{
           opacity: visualOpen ? 1 : 0,
           pointerEvents: open ? "auto" : "none",

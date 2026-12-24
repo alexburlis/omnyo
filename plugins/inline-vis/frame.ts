@@ -73,11 +73,6 @@ export function frameTheme(
     if (value.length > 0) variables[name] = value;
   }
 
-  const chatBackground =
-    appearance === "dark" ? readToken("--chat-background").trim() : "";
-
-  if (chatBackground) variables["--background"] = chatBackground;
-
   CHART_SERIES_AFTER_THE_ACCENT[appearance].forEach((color, index) => {
     variables[`--chart-${index + 2}`] = color;
   });

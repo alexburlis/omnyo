@@ -1,6 +1,5 @@
-/* Reflect the surrounding palette in the surface paint. The sidebar keeps
-   the system material. No masks or live backdrop reads on the scrolling rows,
-   composer, inspector or header. */
+/* Reflect the surrounding palette in the surface paint. The sidebar and
+   chat header own their material and masked backdrop independently. */
 @media (forced-colors: none) and (prefers-contrast: no-preference) and (not (prefers-reduced-transparency: reduce)) {
   :root,
   .light,
@@ -26,7 +25,7 @@
         var(--glass-reflection),
         transparent
       ),
-      linear-gradient(rgb(255 255 255 / 3%), transparent 4rem);
+      linear-gradient(var(--material-glint-soft), transparent 4rem);
   }
 
   @layer components {
@@ -36,7 +35,7 @@
     .omnyo-glass-panel,
     [data-thread-header-pane-actions],
     [data-follow-up-composer-anchor][data-composer-prompt-visible] {
-      background-image: var(--glass-face);
+      background-image: var(--material-reflection, var(--glass-face));
     }
 
     /* Leave the workspace itself flat. Only the inspector's top catches light. */
@@ -49,14 +48,17 @@
 
     [data-thread-header-pane-actions] {
       border-radius: var(--radius-xl);
-      background-color: var(--surface-raised);
+      background-color: var(--material-panel);
     }
 
     /* A vertical wash stays even on both round buttons and wide pills. */
     .omnyo-glass-button:enabled,
     [data-promptbox-send-menu]:has([data-promptbox-submit-action]:enabled),
     .omnyo-glass-lens {
-      background-image: linear-gradient(rgb(255 255 255 / 7%), transparent);
+      background-image: linear-gradient(
+        var(--material-glint-medium),
+        transparent
+      );
     }
   }
 

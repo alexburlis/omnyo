@@ -1,3 +1,4 @@
+import { desktopDocumentCss } from "./desktop-document-theme.js";
 import { spawn, type ChildProcess } from "node:child_process";
 import { mkdir, readdir, stat } from "node:fs/promises";
 import { watch, type FSWatcher } from "node:fs";
@@ -288,8 +289,8 @@ export function createLogViewerViewUrl(
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Omnyo - Server & Daemon Logs</title>
   <style>
+    ${desktopDocumentCss()}
     :root {
-      color-scheme: light dark;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
     }
 
@@ -298,8 +299,8 @@ export function createLogViewerViewUrl(
     }
 
     body {
-      background: Canvas;
-      color: CanvasText;
+      background: var(--background);
+      color: var(--foreground);
       display: grid;
       grid-template-rows: auto minmax(0, 1fr);
       height: 100vh;
@@ -308,7 +309,7 @@ export function createLogViewerViewUrl(
 
     header {
       align-items: center;
-      border-bottom: 1px solid color-mix(in srgb, CanvasText 14%, transparent);
+      border-bottom: 1px solid var(--border);
       display: grid;
       gap: 12px;
       grid-template-columns: minmax(0, 1fr) auto;
@@ -317,7 +318,7 @@ export function createLogViewerViewUrl(
     }
 
     .path {
-      color: color-mix(in srgb, CanvasText 60%, transparent);
+      color: var(--muted-foreground);
       font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
       font-size: 11px;
       line-height: 1.35;
@@ -335,10 +336,10 @@ export function createLogViewerViewUrl(
     button {
       height: 28px;
       appearance: none;
-      background: color-mix(in srgb, CanvasText 7%, transparent);
-      border: 1px solid color-mix(in srgb, CanvasText 18%, transparent);
+      background: var(--muted);
+      border: 1px solid var(--border);
       border-radius: 6px;
-      color: CanvasText;
+      color: var(--foreground);
       cursor: default;
       font: inherit;
       font-size: 12px;
@@ -347,12 +348,12 @@ export function createLogViewerViewUrl(
     }
 
     button:active {
-      background: color-mix(in srgb, CanvasText 13%, transparent);
+      background: var(--state-hover);
     }
 
     label {
       align-items: center;
-      color: color-mix(in srgb, CanvasText 72%, transparent);
+      color: var(--muted-foreground);
       display: inline-flex;
       font-size: 12px;
       gap: 6px;
@@ -369,8 +370,8 @@ export function createLogViewerViewUrl(
     }
 
     pre {
-      background: color-mix(in srgb, CanvasText 5%, transparent);
-      border: 1px solid color-mix(in srgb, CanvasText 12%, transparent);
+      background: var(--muted);
+      border: 1px solid var(--border);
       border-radius: 8px;
       font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
       font-size: 12px;
@@ -384,7 +385,7 @@ export function createLogViewerViewUrl(
     }
 
     .status {
-      color: color-mix(in srgb, CanvasText 64%, transparent);
+      color: var(--muted-foreground);
       font-size: 12px;
       min-width: 58px;
       text-align: right;

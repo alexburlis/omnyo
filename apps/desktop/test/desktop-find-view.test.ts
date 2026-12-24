@@ -1,3 +1,8 @@
+import {
+  desktopPaletteTokens,
+  omnyoDesktopWindowPaletteSchema,
+} from "@omnyo/desktop-contract";
+import { OMNYO_DESKTOP_SET_WINDOW_PALETTE_CHANNEL } from "../src/desktop-update-ipc.js";
 import type { WebContentsView } from "electron";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { OMNYO_DESKTOP_FIND_BAR_ACTIVATE_CHANNEL } from "../src/find-bar-ipc.js";
@@ -26,12 +31,15 @@ const electronMock = vi.hoisted(() => {
     public visible: boolean | null = null;
     public destroyed = false;
     public focusCount = 0;
+    public html = "";
+    public loading = true;
+    public finishLoad?: () => void;
     public readonly sendCalls: { channel: string; payload?: unknown }[] = [];
     public readonly webContents;
 
     constructor() {
       this.webContents = {
-        id: 42,
+        id: 42 + createdViews.length,
         focus: () => {
           this.focusCount += 1;
         },
@@ -40,7 +48,16 @@ const electronMock = vi.hoisted(() => {
         send: (channel: string, payload?: unknown) => {
           this.sendCalls.push({ channel, payload });
         },
-        loadURL: async () => {},
+        isLoadingMainFrame: () => this.loading,
+        once: (_event: "did-finish-load", listener: () => void) => {
+          this.finishLoad = () => {
+            this.loading = false;
+            listener();
+          };
+        },
+        loadURL: async (url: string) => {
+          this.html = decodeURIComponent(url);
+        },
         close: () => {
           this.destroyed = true;
         },
@@ -170,6 +187,62 @@ describe("createDesktopFindViewManager", () => {
     expect(view?.sendCalls).toEqual([
       { channel: OMNYO_DESKTOP_FIND_BAR_ACTIVATE_CHANNEL, payload: undefined },
     ]);
+  });
+
+  it("separates palettes, replays a change during load and updates without reopening", () => {
+    const host = new FakeHostWindow();
+    const other = new FakeHostWindow();
+    other.webContents.id = 8;
+
+    const manager = createDesktopFindViewManager({
+      preloadPath: "/tmp/find.cjs",
+    });
+
+    const dark = omnyoDesktopWindowPaletteSchema.parse({
+      scheme: "dark",
+      colors: Object.fromEntries(
+        desktopPaletteTokens.map((key) => [key, "#252529ff"]),
+      ),
+    });
+
+    const light = {
+      scheme: "light" as const,
+      colors: { ...dark.colors, popover: "#edededff" },
+    };
+
+    manager.setWindowPalette(7, dark);
+    manager.setWindowPalette(8, light);
+    manager.open(host, { topOffset: 48 });
+    manager.open(other, { topOffset: 48 });
+    const [first, second] = electronMock.createdViews;
+
+    if (!first || !second) throw new Error("Missing Find views");
+    expect(first.html).toContain("--popover: #252529ff");
+    expect(second.html).toContain("--popover: #edededff");
+    expect(first.html).not.toContain("CanvasText");
+
+    manager.setWindowPalette(7, light);
+    expect(first.sendCalls).toHaveLength(1);
+    first.finishLoad?.();
+    second.finishLoad?.();
+    expect(first.sendCalls.at(-1)).toEqual({
+      channel: OMNYO_DESKTOP_SET_WINDOW_PALETTE_CHANNEL,
+      payload: light,
+    });
+
+    manager.setWindowPalette(7, dark);
+    expect(first.sendCalls.at(-1)).toEqual({
+      channel: OMNYO_DESKTOP_SET_WINDOW_PALETTE_CHANNEL,
+      payload: dark,
+    });
+    expect(second.sendCalls).toHaveLength(1);
+    expect(first.focusCount).toBe(1);
+
+    manager.releaseWindow(7);
+    manager.open(new FakeHostWindow(), { topOffset: 48 });
+    expect(electronMock.createdViews.at(-1)?.html).toContain(
+      "--popover: Canvas",
+    );
   });
 
   it("keeps Find above later browser views and yields to covering renderer panels", () => {

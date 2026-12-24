@@ -2,6 +2,8 @@
 
 Draw a glyph at the interface weight.
 
+For an operating system, use `MachinePlatformIcon` from [`machine-platform-icon`](../../../packages/shared-ui/src/components/ui/machine-platform-icon.tsx). Its mark inherits the surrounding text colour. `PLATFORM_LABELS` supplies the visible label. `PlatformMark` renders the path inside a custom SVG and uses `AppleMark` for macOS.
+
 | | |
 | --- | --- |
 | Family | Media |

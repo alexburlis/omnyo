@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  desktopPaletteTokens,
+  omnyoDesktopWindowPaletteSchema,
   omnyoDesktopWindowStateSchema,
   omnyoDesktopInfoSchema,
 } from "../src/info.js";
@@ -84,5 +86,33 @@ describe("desktop window state", () => {
         systemAccent: { accent: "blue", selection: "#123abc" },
       }).success,
     ).toBe(false);
+  });
+});
+
+describe("desktop window palette", () => {
+  it("accepts only a complete set of fixed color tokens and resolved RGBA bytes", () => {
+    const colors = Object.fromEntries(
+      desktopPaletteTokens.map((token) => [token, "#abcdefff"]),
+    );
+
+    const valid = {
+      scheme: "dark",
+      colors: { ...colors, "state-hover": "#ffffff22" },
+    };
+
+    expect(omnyoDesktopWindowPaletteSchema.parse(valid)).toEqual(valid);
+
+    for (const invalid of [
+      { ...valid, scheme: "system" },
+      { ...valid, hostId: 7 },
+      { ...valid, colors: {} },
+      { ...valid, colors: { ...colors, extra: "#000000ff" } },
+      { ...valid, colors: { ...colors, primary: "var(--primary)" } },
+      { ...valid, colors: { ...colors, popover: "#deadbeef;</style>" } },
+    ]) {
+      expect(omnyoDesktopWindowPaletteSchema.safeParse(invalid).success).toBe(
+        false,
+      );
+    }
   });
 });

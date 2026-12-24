@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
+import { readFile } from "node:fs/promises";
 import { runInNewContext } from "node:vm";
-import { createPreviewShell } from "../../../src/services/previews/preview-shell.js";
+import {
+  createPreviewFrameFailure,
+  createPreviewShell,
+} from "../../../src/services/previews/preview-shell.js";
 import { parse } from "acorn";
 import {
   previewBootstrap,
@@ -287,6 +291,77 @@ describe("isolated preview runtime URLs", () => {
 });
 
 describe("preview shell branding and theme", () => {
+  it("keeps the shell and isolated error page aligned with both application palettes", async () => {
+    const [theme, shell, failure] = await Promise.all([
+      readFile(
+        new URL("../../../../app/src/components/ui/theme.css", import.meta.url),
+        "utf8",
+      ),
+      createPreviewShell("prv_registered").text(),
+      createPreviewFrameFailure(502).text(),
+    ]);
+
+    const light = /^\.light\s*\{([^}]*)\}/mu.exec(theme)?.[1];
+    const dark = /^\.dark\s*\{([^}]*)\}/mu.exec(theme)?.[1];
+
+    const onyx =
+      /^:root:where\(\.dark:not\(\[data-app-palette\]\)\)\s*\{([^}]*)\}/mu.exec(
+        theme,
+      )?.[1];
+
+    if (!light || !dark || !onyx)
+      throw new Error("Missing application palette");
+
+    const declarations = (css: string) =>
+      Object.fromEntries(
+        Array.from(
+          css.matchAll(/(--[\w-]+):\s*([^;]+);/gu),
+          ([, key, value]) => [key, value],
+        ),
+      );
+
+    const lightShell = /:root\s*\{([^}]*)\}/u.exec(shell)?.[1];
+    const darkShell = /:root\.dark\s*\{([^}]*)\}/u.exec(shell)?.[1];
+
+    if (!lightShell || !darkShell) throw new Error("Missing preview palette");
+
+    for (const [appCss, previewCss] of [
+      [light, lightShell],
+      [light + dark + onyx, darkShell],
+    ] as const) {
+      const expected = declarations(appCss);
+      const actual = declarations(previewCss);
+
+      for (const token of [
+        "--canvas",
+        "--ink",
+        "--primary",
+        "--primary-foreground",
+        "--input",
+        "--state-hover",
+        "--muted-foreground",
+        "--subtle-foreground",
+        "--destructive",
+        "--ring",
+      ]) {
+        let value = expected[token];
+
+        for (let depth = 0; depth < 4 && value !== actual[token]; depth++) {
+          const alias = /^var\((--[\w-]+)\)$/u.exec(value);
+
+          if (!alias) break;
+          value = expected[alias[1]];
+        }
+
+        expect(actual[token], token).toBe(value);
+      }
+    }
+
+    expect(failure).toContain(
+      `@media(prefers-color-scheme:dark){:root {${darkShell}}}`,
+    );
+  });
+
   it.each([
     { preference: "light", systemDark: true, dark: false },
     { preference: "dark", systemDark: false, dark: true },

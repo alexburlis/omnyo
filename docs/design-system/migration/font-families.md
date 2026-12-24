@@ -213,7 +213,7 @@ Variant B: a literal stack in a style object or library config. Read `--font-san
 
 | File | Lines |
 | --- | --- |
-| [apps/app/src/components/ui/markdown-mermaid-diagram.tsx](../../../apps/app/src/components/ui/markdown-mermaid-diagram.tsx) | 345 |
+| [apps/app/src/components/ui/markdown-mermaid-diagram.tsx](../../../apps/app/src/components/ui/markdown-mermaid-diagram.tsx) | 353 |
 
 ### `canvas-font` — 1 lines in 1 files
 
@@ -221,6 +221,6 @@ Variant C: a literal stack on a 2D canvas context. Resolve `--text-*` and `--fon
 
 | File | Lines |
 | --- | --- |
-| [standalone-plugins/canvas/components/edges-canvas.ts](../../../standalone-plugins/canvas/components/edges-canvas.ts) | 263 |
+| [standalone-plugins/canvas/components/edges-canvas.ts](../../../standalone-plugins/canvas/components/edges-canvas.ts) | 301 |
 
 <!-- inventory:end -->

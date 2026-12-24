@@ -21,7 +21,7 @@ import {
   type Rectangle,
   type WebContents,
 } from "electron";
-import { desktopDialogAccentCss } from "./desktop-dialog-accent.js";
+import { desktopDocumentCss } from "./desktop-document-theme.js";
 import {
   OMNYO_DESKTOP_MACOS_GUIDANCE_DISMISS_CHANNEL,
   OMNYO_DESKTOP_MACOS_GUIDANCE_REVEAL_IN_FINDER_CHANNEL,
@@ -319,7 +319,6 @@ function guidanceMeta(pane: GuidancePane) {
 /** CSS shared between native macOS floating guidance panels. */
 export const MACOS_GUIDANCE_COMMON_CSS = `
     :root {
-      color-scheme: light dark;
       font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif;
     }
 
@@ -347,9 +346,9 @@ export const MACOS_GUIDANCE_COMMON_CSS = `
       gap: 12px;
       padding: 14px 16px;
       border-radius: 14px;
-      background: light-dark(rgba(250, 250, 252, 0.96), rgba(32, 33, 38, 0.96));
-      border: 1px solid light-dark(rgba(0, 0, 0, 0.12), rgba(255, 255, 255, 0.14));
-      color: light-dark(#14151a, #f4f5f7);
+      background: var(--popover);
+      border: 1px solid var(--border);
+      color: var(--foreground);
       -webkit-app-region: drag;
     }
 
@@ -361,9 +360,9 @@ export const MACOS_GUIDANCE_COMMON_CSS = `
       display: flex;
       align-items: center;
       justify-content: center;
-      background: color-mix(in srgb, var(--dialog-accent) 14%, transparent);
-      border: 1px solid color-mix(in srgb, var(--dialog-accent) 42%, transparent);
-      color: var(--dialog-accent);
+      background: color-mix(in srgb, var(--primary) 14%, transparent);
+      border: 1px solid color-mix(in srgb, var(--primary) 42%, transparent);
+      color: var(--primary);
     }
 
     .copy {
@@ -386,7 +385,7 @@ export const MACOS_GUIDANCE_COMMON_CSS = `
     .subtitle {
       font-size: 11.5px;
       line-height: 1.3;
-      color: light-dark(rgba(20, 21, 26, 0.68), rgba(244, 245, 247, 0.68));
+      color: var(--muted-foreground);
     }
 
     .finder-row {
@@ -401,7 +400,7 @@ export const MACOS_GUIDANCE_COMMON_CSS = `
       border: 0;
       padding: 0;
       background: transparent;
-      color: var(--dialog-accent);
+      color: var(--primary);
       font-size: 11px;
       font-weight: 500;
       cursor: pointer;
@@ -429,8 +428,8 @@ export const MACOS_GUIDANCE_COMMON_CSS = `
       appearance: none;
       border: 0;
       border-radius: 6px;
-      background: var(--dialog-accent);
-      color: var(--dialog-accent-text);
+      background: var(--primary);
+      color: var(--primary-foreground);
       padding: 5px 9px;
       font: 500 12px -apple-system, sans-serif;
       cursor: pointer;
@@ -450,14 +449,14 @@ export const MACOS_GUIDANCE_COMMON_CSS = `
       gap: 10px;
       padding: 0 12px;
       border-radius: 11px;
-      background: color-mix(in srgb, var(--dialog-accent) 11%, transparent);
-      border: 1px solid color-mix(in srgb, var(--dialog-accent) 44%, transparent);
+      background: color-mix(in srgb, var(--primary) 11%, transparent);
+      border: 1px solid color-mix(in srgb, var(--primary) 44%, transparent);
       cursor: grab;
       transition: background 120ms ease, transform 120ms ease;
     }
 
     .drag-tile:hover {
-      background: color-mix(in srgb, var(--dialog-accent) 18%, transparent);
+      background: color-mix(in srgb, var(--primary) 18%, transparent);
     }
 
     .drag-tile:active {
@@ -474,9 +473,9 @@ export const MACOS_GUIDANCE_COMMON_CSS = `
       gap: 10px;
       padding: 0 12px;
       border-radius: 11px;
-      border: 1px solid color-mix(in srgb, var(--dialog-accent) 32%, transparent);
-      background: light-dark(rgba(255, 255, 255, 0.72), rgba(48, 50, 58, 0.72));
-      box-shadow: 0 10px 24px rgba(0, 0, 0, 0.24);
+      border: 1px solid color-mix(in srgb, var(--primary) 32%, transparent);
+      background: var(--popover);
+      box-shadow: var(--panel-shadow);
       opacity: 0;
       animation: omnyo-drag-hint 2.4s cubic-bezier(0.22, 1, 0.36, 1) 0.5s infinite;
     }
@@ -514,9 +513,9 @@ export const MACOS_GUIDANCE_COMMON_CSS = `
       justify-content: center;
       gap: 10px;
       border-radius: 14px;
-      background: light-dark(rgba(246, 253, 248, 0.98), rgba(20, 42, 30, 0.98));
-      border: 1px solid light-dark(rgba(22, 163, 74, 0.32), rgba(74, 222, 128, 0.35));
-      color: light-dark(#14532d, #dcfce7);
+      background: color-mix(in srgb, var(--success) 10%, var(--popover));
+      border: 1px solid color-mix(in srgb, var(--success) 35%, transparent);
+      color: var(--foreground);
       font-size: 13.5px;
       font-weight: 600;
     }
@@ -528,8 +527,8 @@ export const MACOS_GUIDANCE_COMMON_CSS = `
       display: flex;
       align-items: center;
       justify-content: center;
-      background: light-dark(rgba(22, 163, 74, 0.14), rgba(74, 222, 128, 0.18));
-      color: light-dark(#15803d, #4ade80);
+      background: color-mix(in srgb, var(--success) 16%, transparent);
+      color: var(--success);
     }
 
     @media (prefers-reduced-motion: reduce) {
@@ -555,8 +554,8 @@ export const MACOS_GUIDANCE_COMMON_CSS = `
       display: flex;
       align-items: center;
       justify-content: center;
-      background: var(--dialog-accent);
-      color: var(--dialog-accent-text);
+      background: var(--primary);
+      color: var(--primary-foreground);
       font-size: 13px;
       font-weight: 700;
     }
@@ -578,12 +577,12 @@ export const MACOS_GUIDANCE_COMMON_CSS = `
     .tile-hint {
       font-size: 10.5px;
       line-height: 1.25;
-      color: light-dark(rgba(20, 21, 26, 0.72), rgba(244, 245, 247, 0.72));
+      color: var(--muted-foreground);
     }
 
     .grip {
       flex: 0 0 auto;
-      stroke: light-dark(rgba(20, 21, 26, 0.45), rgba(244, 245, 247, 0.45));
+      stroke: var(--muted-foreground);
       stroke-width: 1.5;
       stroke-linecap: round;
     }
@@ -592,7 +591,7 @@ export const MACOS_GUIDANCE_COMMON_CSS = `
       flex: 0 0 176px;
       font-size: 11px;
       line-height: 1.35;
-      color: light-dark(rgba(20, 21, 26, 0.7), rgba(244, 245, 247, 0.7));
+      color: var(--muted-foreground);
     }
 
     .close-btn {
@@ -605,9 +604,9 @@ export const MACOS_GUIDANCE_COMMON_CSS = `
       align-items: center;
       justify-content: center;
       border-radius: 7px;
-      border: 1px solid light-dark(rgba(0, 0, 0, 0.12), rgba(255, 255, 255, 0.14));
-      background: light-dark(rgba(0, 0, 0, 0.04), rgba(255, 255, 255, 0.06));
-      color: light-dark(rgba(20, 21, 26, 0.65), rgba(244, 245, 247, 0.65));
+      border: 1px solid var(--border);
+      background: var(--muted);
+      color: var(--muted-foreground);
       cursor: pointer;
       font-size: 12px;
       line-height: 1;
@@ -615,8 +614,8 @@ export const MACOS_GUIDANCE_COMMON_CSS = `
     }
 
     .close-btn:hover {
-      background: light-dark(rgba(0, 0, 0, 0.09), rgba(255, 255, 255, 0.12));
-      color: light-dark(#14151a, #ffffff);
+      background: var(--state-hover);
+      color: var(--foreground);
     }`;
 
 export function renderMacosPermissionGuidanceHtml({
@@ -650,7 +649,7 @@ export function renderMacosPermissionGuidanceHtml({
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:">
   <title>Full Disk Access granted</title>
   <style>
-    ${desktopDialogAccentCss(accent)}
+    ${desktopDocumentCss({ accent })}
     ${MACOS_GUIDANCE_COMMON_CSS}
   </style>
 </head>
@@ -709,7 +708,7 @@ export function renderMacosPermissionGuidanceHtml({
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:">
   <title>Drop ${safeName} into ${safePaneLabel}</title>
   <style>
-    ${desktopDialogAccentCss(accent)}
+    ${desktopDocumentCss({ accent })}
     ${MACOS_GUIDANCE_COMMON_CSS}
   </style>
 </head>

@@ -338,6 +338,7 @@ import { registerDesktopBrowserIpc } from "./desktop-browser-main-ipc.js";
 import { resolveDesktopExternalUrl } from "./desktop-external-url.js";
 import {
   createDesktopFindViewManager,
+  registerDesktopWindowPaletteIpc,
   type DesktopFindViewManager,
 } from "./desktop-find-view.js";
 import { createBrowserImportService } from "./browser-import/browser-import.js";
@@ -4708,6 +4709,10 @@ async function runDesktopApp(): Promise<void> {
         host.send(WINDOW_FIND_BOUNDS_CHANNEL, bounds);
     },
   });
+  registerDesktopWindowPaletteIpc(
+    trustedApplicationIpc,
+    desktopFindViewManager,
+  );
   trustedApplicationIpc.on(
     WINDOW_FIND_OCCLUSION_CHANNEL,
     (event, occluded: unknown) => {

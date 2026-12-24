@@ -578,7 +578,7 @@ function NeedsYouLip({
               title={`Send: "${action.exactReply}"`}
               onClick={() => onPrimarySend(action.exactReply)}
               className={cn(
-                "inline-flex h-5 cursor-pointer items-center gap-1 rounded-md bg-attention px-1.5 text-caption font-medium text-neutral-950 pointer-coarse:h-9 pointer-coarse:px-3 hover:brightness-105 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-default disabled:opacity-60",
+                "inline-flex h-5 cursor-pointer items-center gap-1 rounded-md bg-attention px-1.5 text-caption font-medium text-(--material-on-attention) pointer-coarse:h-9 pointer-coarse:px-3 hover:brightness-105 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-default disabled:opacity-60",
                 CONTROL_PRESS_TRANSITION,
                 CONTROL_PRESS_FEEDBACK,
               )}

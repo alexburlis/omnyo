@@ -300,7 +300,7 @@ The settings description line, copied. Its header or row becomes SettingsSection
 | [plugins/account-pool/app.tsx](../../../plugins/account-pool/app.tsx) | 513 |
 | [plugins/storage-retention/app.tsx](../../../plugins/storage-retention/app.tsx) | 1021, 1931, 1980, 2198 |
 | [plugins/storage-retention/housekeeping-panel.tsx](../../../plugins/storage-retention/housekeeping-panel.tsx) | 169 |
-| [plugins/storage-retention/managed-panel.tsx](../../../plugins/storage-retention/managed-panel.tsx) | 310 |
+| [plugins/storage-retention/managed-panel.tsx](../../../plugins/storage-retention/managed-panel.tsx) | 314 |
 
 ### `plugin-settings-slot-rows` — 10 lines in 5 files
 

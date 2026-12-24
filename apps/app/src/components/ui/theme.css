@@ -870,6 +870,53 @@ html[data-native-platform="ios"]
   --muted: color-mix(in oklch, var(--ink) 11%, var(--canvas));
   /* Widened card tiers; tinted surfaces use the derived on-fill values. */
   --window-backdrop: color-mix(in oklch, var(--ink) 5%, var(--canvas));
+  --material-panel: var(--surface-raised);
+  --material-composer: var(--material-raised);
+  --material-code: color-mix(in oklab, var(--muted) 70%, transparent);
+  --material-chrome-edge: var(--background);
+  --material-overlay: rgb(0 0 0 / 25%);
+  --material-sidebar-backdrop: color-mix(
+    in oklab,
+    var(--sidebar) 18%,
+    transparent
+  );
+  --material-status-fade: #ffffff88;
+  --material-on-success: var(--ink);
+  --material-on-attention: #1c1400;
+  --material-scrim: rgb(0 0 0 / 40%);
+  --material-knob: white;
+  --material-knob-shadow:
+    0 1px 1px rgb(0 0 0 / 12%), 0 1px 3px rgb(0 0 0 / 18%),
+    0 0 0 0.5px rgb(0 0 0 / 6%);
+  --material-onyx-canvas: #0e0e10;
+  --material-onyx-ink: #eaeaed;
+  --material-header-filter: blur(16px);
+  --material-header-mask: linear-gradient(to bottom, black 50%, transparent);
+  --material-header-tint: color-mix(
+    in srgb,
+    var(--background) 65%,
+    transparent
+  );
+  --material-ultra-start: oklch(0.62 0.21 300);
+  --material-ultra-middle: oklch(0.74 0.18 318);
+  --material-ultra-peak: oklch(0.82 0.15 286);
+  --material-ultra-text: oklch(0.84 0.16 308);
+  --material-glint: white;
+  --material-glint-soft: color-mix(
+    in oklab,
+    var(--material-glint) 3%,
+    transparent
+  );
+  --material-glint-medium: color-mix(
+    in oklab,
+    var(--material-glint) 7%,
+    transparent
+  );
+  --material-glint-strong: color-mix(
+    in oklab,
+    var(--material-glint) 14%,
+    transparent
+  );
   --card-edge: color-mix(in oklab, var(--ink) 10%, transparent);
   --sidebar-selected: color-mix(in oklab, var(--ink) 9%, transparent);
   --omnyo-sidebar-shield: var(--material-chrome-solid);
@@ -1189,8 +1236,6 @@ html[data-native-platform="ios"]
   --canvas: oklch(0.21 0.011 268);
   --ink: oklch(0.897 0.01 267);
   --background: var(--canvas);
-  /* Resolve once against the chosen palette, including in nested chats. */
-  --chat-background: color-mix(in oklab, var(--background) 84%, black);
   --foreground: var(--ink);
   /* Cards stay flush with the canvas; floating overlays lift in dark mode so
    * menus, popovers, dialogs, and sheets separate cleanly without harsh lines. */
@@ -1209,6 +1254,14 @@ html[data-native-platform="ios"]
   --accent-foreground: var(--ink);
   --muted: color-mix(in oklch, var(--ink) 16%, var(--canvas));
   --window-backdrop: oklch(0.155 0.007 268);
+  --material-panel: var(--surface-raised);
+  --material-composer: var(--surface-raised-solid);
+  --material-code: color-mix(in oklab, var(--muted) 70%, transparent);
+  --material-chrome-edge: var(--background);
+  --material-overlay: rgb(0 0 0 / 45%);
+  --material-sidebar-backdrop: hsl(0 0% 0% / 0.22);
+  --material-status-fade: #0009;
+  --material-on-success: var(--canvas);
   --card-edge: color-mix(in oklab, var(--ink) 8%, transparent);
   --sidebar-selected: color-mix(in oklab, var(--ink) 10%, transparent);
   --omnyo-sidebar-shield: var(--material-chrome-solid);
@@ -1479,6 +1532,103 @@ html[data-native-platform="ios"]
   --diffs-dark-deletion-color: var(--diff-removed);
 }
 
+/* Navigation and footer treatments for the other palettes. */
+:root:not(.dark) .omnyo-lit-sidebar {
+  --rail-track: color-mix(in oklab, var(--ink) 6.5%, transparent);
+  --material-bar-shadow:
+    inset 0 1px 2px 0 color-mix(in oklab, var(--shadow-color) 75%, transparent),
+    inset 0 0 0 0.5px color-mix(in oklab, var(--ink) 8%, transparent),
+    0 1px 0 0 color-mix(in oklab, var(--canvas) 100%, transparent);
+
+  --rail-thumb: var(--canvas);
+  --rail-thumb-shadow:
+    inset 0 -1px 0 0 color-mix(in oklab, var(--ink) 4%, transparent),
+    0 0 0 0.5px color-mix(in oklab, var(--ink) 11%, transparent),
+    0 1px 1px 0 color-mix(in oklab, var(--shadow-color) 45%, transparent),
+    0 3px 8px -2px color-mix(in oklab, var(--shadow-color) 85%, transparent);
+  --rim-light: linear-gradient(
+    to bottom right,
+    color-mix(in oklab, var(--ink) 4%, transparent),
+    color-mix(in oklab, var(--ink) 7%, transparent) 40% 60%,
+    color-mix(in oklab, var(--ink) 14%, transparent)
+  );
+}
+
+.dark[data-app-palette] .omnyo-lit-sidebar {
+  --rail-track: color-mix(in oklab, var(--shadow-color) 80%, transparent);
+  --material-bar-shadow:
+    inset 0 1px 2px 0 color-mix(in oklab, var(--shadow-color) 100%, transparent),
+    inset 0 0 0 0.5px color-mix(in oklab, var(--shadow-color) 70%, transparent),
+    0 0.5px 0 0 color-mix(in oklab, var(--ink) 10%, transparent);
+
+  --rail-thumb: color-mix(in oklch, var(--ink) 15%, var(--canvas));
+  --rail-thumb-shadow:
+    inset 0 0.5px 0 0 color-mix(in oklab, var(--ink) 22%, transparent),
+    inset 0 -0.5px 0 0 color-mix(in oklab, var(--shadow-color) 50%, transparent),
+    0 0 0 0.5px color-mix(in oklab, var(--shadow-color) 70%, transparent),
+    0 1px 2px 0 color-mix(in oklab, var(--shadow-color) 90%, transparent),
+    0 4px 10px -3px color-mix(in oklab, var(--shadow-color) 100%, transparent);
+  --rim-light: linear-gradient(
+    to bottom right,
+    color-mix(in oklab, var(--ink) 30%, transparent),
+    color-mix(in oklab, var(--ink) 8%, transparent) 40% 60%,
+    color-mix(in oklab, var(--ink) 14%, transparent)
+  );
+}
+
+/* Onyx is the default dark palette. The .dark ramp above remains the
+ * foundation for other palettes, including partial user-defined styles.
+ * The native token generator also reads this rule for Android. */
+:root:where(.dark:not([data-app-palette])) {
+  --canvas: var(--material-onyx-canvas);
+  --ink: var(--material-onyx-ink);
+  --window-backdrop: #080809;
+  --sidebar: var(--window-backdrop);
+  --rail-track: #171719;
+  --sidebar-selected: #29292d;
+  --rail-thumb: var(--sidebar-selected);
+  --state-hover: #1e1e21;
+  --state-active: var(--sidebar-selected);
+  --sidebar-accent: var(--state-hover);
+  --secondary: #202023;
+  --accent: var(--secondary);
+  --muted: #262629;
+  --popover: #252529;
+  --surface-elevated: var(--sidebar-selected);
+  --border: #353539;
+  --border-seam: var(--border);
+  --sidebar-border: var(--border);
+  --card-edge: var(--border);
+  --muted-foreground: #ababb3;
+  --subtle-foreground: var(--muted-foreground);
+  --readback-foreground: var(--muted-foreground);
+  --muted-foreground-on-fill: var(--muted-foreground);
+  --subtle-foreground-on-fill: var(--muted-foreground);
+  --primary: #f5f5f7;
+  --primary-foreground: var(--sidebar);
+  --control-primary: var(--primary);
+  --control-primary-foreground: var(--primary-foreground);
+  --timeline-accent: var(--primary);
+  --success: #76dfac;
+  --destructive-text: #ff8084;
+  --attention: #f6bd68;
+  --warning: var(--attention);
+  --warning-text: var(--attention);
+  --sidebar-search-match: var(--sidebar-selected);
+  --material-line: var(--border);
+  --material-panel: #161618;
+  --material-composer: var(--material-panel);
+  --material-code: var(--muted);
+  --material-chrome: var(--sidebar);
+  --material-chrome-solid: var(--sidebar);
+  --material-chrome-edge: var(--sidebar);
+  --material-reflection: none;
+  --material-bar-shadow: inset 0 0 0 1px var(--material-line);
+  --ambient-1: transparent;
+  --ambient-2: transparent;
+  --ambient-3: transparent;
+}
+
 /* Filled surfaces inherit the stronger text tiers. :where keeps theme and
  * component colour overrides authoritative, including emphasized selections. */
 :where(
@@ -1494,6 +1644,7 @@ html[data-native-platform="ios"]
   [class~="bg-accent/20"],
   [class~="bg-accent/50"],
   [class~="bg-attention/10"],
+  [class~="bg-attention/12"],
   [class~="bg-attention/17"],
   [class~="bg-background/15"],
   [class~="bg-background/30"],
@@ -1582,6 +1733,8 @@ html[data-native-platform="ios"]
   [class~="bg-ring/50"],
   [class~="bg-ring/70"],
   [class~="bg-secondary"],
+  .dark [class~="dark:bg-secondary"],
+  [class~="[&\_code]:bg-muted"] code,
   [class~="bg-sidebar"],
   [class~="bg-sidebar-accent"],
   [class~="bg-sidebar-accent/25"],
@@ -1603,6 +1756,7 @@ html[data-native-platform="ios"]
   [class~="bg-status-needs-you/24"],
   [class~="bg-surface-attention"],
   [class~="bg-surface-destructive"],
+  [class~="bg-surface-destructive/60"],
   [class~="bg-surface-elevated"],
   [class~="bg-surface-raised"],
   [class~="bg-surface-raised-solid"],
@@ -1630,6 +1784,7 @@ html[data-native-platform="ios"]
   [class~="bg-timeline-accent/[0.06]"],
   [class~="bg-warning/10"],
   [class~="bg-warning/15"],
+  [class~="bg-warning/20"],
   [class~="bg-warning/25"],
   [class~="bg-warning/30"],
   [class~="bg-warning/35"],
@@ -1767,16 +1922,16 @@ html[data-native-platform="ios"]
   }
 }
 [data-framed] {
-  --omnyo-sidebar-shield: var(--background);
+  --omnyo-sidebar-shield: var(--material-chrome-edge);
 }
-html[data-window-vibrancy] {
+html[data-window-vibrancy]:not(.dark) {
   --window-backdrop: color-mix(
     in oklab,
     color-mix(in oklch, var(--ink) 5%, var(--canvas)) 55%,
     transparent
   );
 }
-html.dark[data-window-vibrancy] {
+html.dark[data-window-vibrancy][data-app-palette] {
   --window-backdrop: color-mix(
     in oklab,
     oklch(0.155 0.007 268) 72%,

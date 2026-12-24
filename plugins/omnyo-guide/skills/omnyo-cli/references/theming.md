@@ -125,14 +125,18 @@ semantic** tokens; the rest derive.
 | `--surface-thumb`                                                           | the sliding thumb of segmented controls                                       | canvas / ink 21%  |
 | `--sidebar`, `--sidebar-foreground`, `--sidebar-accent`, `--sidebar-border` | left sidebar surface, its text, hovered items, borders                        | canvas/ink mixes  |
 
-**Shell material — auto-derive; dark mode paints a glow behind translucent chrome, light mode falls back to today's surfaces, and Reduce Transparency makes every material opaque and turns the glow off. No shell surface blurs its backdrop:**
+**Shell material**
+
+Onyx is the default dark palette. A custom stylesheet activates the base ramp below. Set the canvas and ink first. The desktop chat title uses the same canvas with a masked backdrop blur. Reduced transparency, forced colours and increased contrast give it a solid background. Desktop Find reads the window's popover, border, focus and text tokens. The navigation strip and footer use the same rail track.
 
 | token                                                 | drives                                                                                  | derives                                            |
 | ----------------------------------------------------- | --------------------------------------------------------------------------------------- | -------------------------------------------------- |
 | `--ambient-1`, `--ambient-2`, `--ambient-3`           | the glow painted once behind the shell: top left, bottom centre, right edge             | tinted oklch (dark); `transparent` (light)         |
 | `--material-chrome`                                   | translucent chrome over the glow: sidebar, title bar, status bar                        | canvas/ink at 68% (dark); `= --sidebar` (light)    |
 | `--material-chrome-solid`                             | opaque twin of chrome; sticky rows use --omnyo-sidebar-shield                           | ink ~1.4% (dark); `= --sidebar` (light)            |
-| `--material-raised`                                   | raised surfaces lighter than the canvas: the composer and floating panels               | ink 4% at 92% (dark); `= --popover` (light)        |
+| `--material-raised`                                   | floating panels and menus                                                               | ink 4% at 92% (dark); `= --popover` (light)        |
+| `--material-composer`, `--material-panel`             | follow-up composer and header controls                                                  | raised material and raised surface                 |
+| `--material-code`                                     | inline code in chat                                                                     | muted fill                                         |
 | `--material-smoke`                                    | dark smoke: toasts and the running-chats island                                         | canvas with shadow (dark); `= --popover` (light)   |
 | `--material-line`, `--material-highlight`             | the 0.5px hairline edge and the top highlight on every material surface                 | translucent ink; `= --border`, transparent (light) |
 | `--material-shadow`                                   | shadow colour of material surfaces                                                      | `= --shadow-color`                                 |

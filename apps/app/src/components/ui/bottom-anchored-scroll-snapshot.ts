@@ -48,6 +48,17 @@ export function isTimelineScrollSnapshot(
   );
 }
 
+/** The desktop transcript scrolls behind the title. Its top padding reserves
+ * that covered strip, so reading offsets stay relative to the visible area. */
+export function timelineViewportTop(
+  viewport: HTMLElement,
+  rect = viewport.getBoundingClientRect(),
+): number {
+  return (
+    rect.top + (Number.parseFloat(getComputedStyle(viewport).paddingTop) || 0)
+  );
+}
+
 export function findFirstVisibleRow<T extends Element>(
   rows: ArrayLike<T>,
   viewportTop: number,

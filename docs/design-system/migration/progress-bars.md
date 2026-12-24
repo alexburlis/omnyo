@@ -223,7 +223,6 @@ The bar now has a name and a role. Put the bar and its text in one `role="status
   ],
   "sites": [
     { "file": "standalone-plugins/project-actions/bar-view.tsx", "symbol": "pa-meter (46)", "note": "A 2 px edge line with a width fill and its own sweep, `aria-hidden`. The CSS rule counts `.pa-meter`; this is the markup." },
-    { "file": "standalone-plugins/chat-topics/components/peek.tsx", "symbol": "PeekProgress (.ctf-peek-progress, role=progressbar)", "lines": [52], "leave": true, "note": "One segment per step up to SEGMENT_MAX, a bar only beyond that: a segment display for few steps, not a task bar. Excluded from `aria-progressbar`." },
     { "file": "plugins/automations/workflow-setup.tsx", "symbol": "FactsProgress (role=status)", "lines": [240], "leave": true, "note": "One `h-1.5 w-5` pill per weekly fact (filled, green when complete) beside a count: a segment display for a few steps, like PeekProgress and Glance's PhaseLane, not a Progress bar. Segments belong with Step indicators if they move." }
   ]
 }
@@ -251,9 +250,9 @@ Move the conditional role and the inner sweep together, retaining the accessible
 | File | Lines |
 | --- | --- |
 | [standalone-plugins/canvas/components/node.tsx](../../../standalone-plugins/canvas/components/node.tsx) | 857 |
-| [standalone-plugins/chat-topics/components/feed.tsx](../../../standalone-plugins/chat-topics/components/feed.tsx) | 1627 |
+| [standalone-plugins/chat-topics/components/feed.tsx](../../../standalone-plugins/chat-topics/components/feed.tsx) | 1721 |
 | [standalone-plugins/inline-ui/blocks.tsx](../../../standalone-plugins/inline-ui/blocks.tsx) | 151 |
-| [standalone-plugins/pursue/app.tsx](../../../standalone-plugins/pursue/app.tsx) | 220 |
+| [standalone-plugins/pursue/app.tsx](../../../standalone-plugins/pursue/app.tsx) | 308 |
 
 ### `native-progress` — 1 lines in 1 files
 
@@ -261,7 +260,7 @@ A native `<progress>`. `Progress` with the value as a percent.
 
 | File | Lines |
 | --- | --- |
-| [standalone-plugins/state-machines/src/ui/run/ActiveWork.tsx](../../../standalone-plugins/state-machines/src/ui/run/ActiveWork.tsx) | 352 |
+| [standalone-plugins/state-machines/src/ui/run/ActiveWork.tsx](../../../standalone-plugins/state-machines/src/ui/run/ActiveWork.tsx) | 411 |
 
 ### `track-and-fill` — 2 lines in 1 files
 
@@ -269,7 +268,7 @@ A rounded track with a width fill and no role. `Progress`.
 
 | File | Lines |
 | --- | --- |
-| [plugins/team-chat/app/SlackImportView.tsx](../../../plugins/team-chat/app/SlackImportView.tsx) | 1221, 1548 |
+| [plugins/team-chat/app/SlackImportView.tsx](../../../plugins/team-chat/app/SlackImportView.tsx) | 1228, 1562 |
 
 ### `loose-sweep` — 4 lines in 4 files
 
@@ -280,7 +279,7 @@ An indeterminate sweep in a track you drew. `<Progress value={null}>`.
 | [apps/app/src/components/secondary-panel/BrowserTabContent.tsx](../../../apps/app/src/components/secondary-panel/BrowserTabContent.tsx) | 305 |
 | [apps/app/src/components/ui/page-updating-indicator.tsx](../../../apps/app/src/components/ui/page-updating-indicator.tsx) | 98 |
 | [apps/app/src/components/ui/route-navigation-indicator.tsx](../../../apps/app/src/components/ui/route-navigation-indicator.tsx) | 88 |
-| [standalone-plugins/glance/components/companion.tsx](../../../standalone-plugins/glance/components/companion.tsx) | 345 |
+| [standalone-plugins/glance/components/companion.tsx](../../../standalone-plugins/glance/components/companion.tsx) | 337 |
 
 ### `css-progress` — 5 lines in 5 files
 
@@ -289,7 +288,7 @@ A plugin's own bar track (for State Machines, the `.stm-meter progress` rule; `.
 | File | Lines |
 | --- | --- |
 | [standalone-plugins/canvas/app.css](../../../standalone-plugins/canvas/app.css) | 535 |
-| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 1769 |
+| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 1940 |
 | [standalone-plugins/inline-ui/app.css](../../../standalone-plugins/inline-ui/app.css) | 272 |
 | [standalone-plugins/project-actions/app.css](../../../standalone-plugins/project-actions/app.css) | 66 |
 | [standalone-plugins/state-machines/src/styles/base.css](../../../standalone-plugins/state-machines/src/styles/base.css) | 520 |
@@ -302,7 +301,7 @@ A plugin's own bar track (for State Machines, the `.stm-meter progress` rule; `.
 
 ## Left alone on purpose
 
-1 more sites match this family but stay as they are, for the reason in each rule, plus 2 listed by hand. They are listed so that every raw element in the [census](README.md#census) has an owner.
+1 more sites match this family but stay as they are, for the reason in each rule, plus 1 listed by hand. They are listed so that every raw element in the [census](README.md#census) has an owner.
 
 ### `quota-meter` — 1 elements in 1 files
 
@@ -316,7 +315,6 @@ The labelled meter measures quota usage. Progress would imply a task that comple
 
 | File | Where | Change |
 | --- | --- | --- |
-| [standalone-plugins/chat-topics/components/peek.tsx](../../../standalone-plugins/chat-topics/components/peek.tsx) | `PeekProgress (.ctf-peek-progress, role=progressbar)`, lines 52 | One segment per step up to SEGMENT_MAX, a bar only beyond that: a segment display for few steps, not a task bar. Excluded from `aria-progressbar`. |
 | [plugins/automations/workflow-setup.tsx](../../../plugins/automations/workflow-setup.tsx) | `FactsProgress (role=status)`, lines 240 | One `h-1.5 w-5` pill per weekly fact (filled, green when complete) beside a count: a segment display for a few steps, like PeekProgress and Glance's PhaseLane, not a Progress bar. Segments belong with Step indicators if they move. |
 
 <!-- inventory:end -->

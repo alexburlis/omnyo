@@ -272,7 +272,7 @@ Numbered chips that mark reached and current steps by hand (Team Chat Slack impo
 
 | File | Lines |
 | --- | --- |
-| [plugins/team-chat/app/SlackImportView.tsx](../../../plugins/team-chat/app/SlackImportView.tsx) | 982 |
+| [plugins/team-chat/app/SlackImportView.tsx](../../../plugins/team-chat/app/SlackImportView.tsx) | 989 |
 
 ## Left alone on purpose
 
@@ -284,7 +284,7 @@ Onboarding's step markers are buttons (`aria-current="step"`, `group/step`) that
 
 | File | Lines |
 | --- | --- |
-| [apps/app/src/components/onboarding/OnboardingViews.tsx](../../../apps/app/src/components/onboarding/OnboardingViews.tsx) | 153 |
+| [apps/app/src/components/onboarding/OnboardingViews.tsx](../../../apps/app/src/components/onboarding/OnboardingViews.tsx) | 164 |
 
 ### Left alone, listed by hand
 

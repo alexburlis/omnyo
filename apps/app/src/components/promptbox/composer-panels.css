@@ -159,7 +159,7 @@
         z-index: 31;
         height: calc(var(--status-inset) + 8px);
         background:
-          linear-gradient(light-dark(#ffffff88, #0009), transparent 82%),
+          linear-gradient(var(--material-status-fade), transparent 82%),
           linear-gradient(
             var(--canvas) 50%,
             color-mix(in srgb, var(--canvas) 95%, transparent) 63%,

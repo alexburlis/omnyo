@@ -16,6 +16,11 @@ import {
   FOCUS_RING_CLASS,
   INSET_FOCUS_RING_CLASS,
 } from "@omnyo/shared-ui/focus-ring";
+import { GlassToast } from "@omnyo/shared-ui/glass-toast";
+import {
+  MachinePlatformIcon,
+  PLATFORM_LABELS,
+} from "@omnyo/shared-ui/machine-platform-icon";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { Input } from "@omnyo/shared-ui/input";
 import { cn } from "@omnyo/shared-ui/lib/utils";
@@ -503,6 +508,41 @@ const SURFACES = [
     use: "The main card: chats, pages and settings.",
   },
   {
+    name: "Navigation and account bars",
+    fill: "bg-(--rail-track)",
+    use: "The sidebar tool strip and account footer share this surface.",
+  },
+  {
+    name: "Selected chat",
+    fill: "bg-(--sidebar-selected)",
+    use: "The current conversation in the sidebar.",
+  },
+  {
+    name: "Chat controls",
+    fill: "bg-(--material-panel)",
+    use: "The actions beside the conversation title.",
+  },
+  {
+    name: "Composer",
+    fill: "bg-(--material-composer)",
+    use: "The follow-up input below the conversation.",
+  },
+  {
+    name: "User message",
+    fill: "bg-surface-recessed dark:bg-secondary",
+    use: "A sent message above the assistant reply.",
+  },
+  {
+    name: "Inline code",
+    fill: "bg-(--material-code)",
+    use: "A code span inside a reply.",
+  },
+  {
+    name: "Find",
+    fill: "bg-popover",
+    use: "Desktop Find receives the active window’s popover color.",
+  },
+  {
     name: "Card",
     fill: "bg-card",
     use: "Cards on a page. Same color as the background; a border and shadow lift it.",
@@ -799,6 +839,30 @@ const TINTS = [
 export function Color() {
   return (
     <CatalogPage id="color">
+      <Section
+        title="Platform icons and notifications"
+        note="Switch palettes to compare text, icon contrast and the floating surface."
+      >
+        <Stage>
+          <div className="flex flex-wrap items-center gap-4">
+            <div className="flex items-center gap-3 rounded-xl bg-(--rail-track) p-2 text-(--chrome-foreground)">
+              {(["darwin", "linux", "win32"] as const).map((platform) => (
+                <span
+                  key={platform}
+                  className="inline-flex items-center gap-1.5 text-xs"
+                >
+                  <MachinePlatformIcon platform={platform} className="size-4" />
+                  {PLATFORM_LABELS[platform]}
+                </span>
+              ))}
+            </div>
+            <GlassToast className="inline-flex items-center gap-2 rounded-2xl px-4 py-3 text-sm text-foreground">
+              <Icon name="Check" className="size-4 text-success-foreground" />
+              Changes saved
+            </GlassToast>
+          </div>
+        </Stage>
+      </Section>
       <Section
         title="Surfaces"
         note="From the back of the window to the front. Pick by role, not by how light it looks: the same class gives the right value in both themes."

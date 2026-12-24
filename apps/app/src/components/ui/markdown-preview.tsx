@@ -1127,7 +1127,7 @@ function MarkdownCode({
 
   return (
     <code
-      className="rounded bg-muted/70 px-1.5 py-0.5 font-mono text-xs"
+      className="rounded bg-(--material-code) px-1.5 py-0.5 font-mono text-xs"
       {...props}
     >
       {children}

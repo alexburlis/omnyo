@@ -149,14 +149,10 @@ import {
 } from "@/lib/composer-footer-height-memory";
 import { useChatWidthClassName } from "@/lib/chat-width-preference";
 import { usePointerCoarse } from "@omnyo/shared-ui/hooks/use-pointer-coarse";
-import { CHROME_ROW_CLASS } from "@/lib/omnyo-desktop";
-import { Skeleton } from "@omnyo/shared-ui/skeleton";
+import { RouteLoadingHeader } from "@/components/ui/route-loading-skeleton";
 import { ThreadRouteLoadingSkeleton } from "./ThreadRouteLoadingSkeleton";
 import { ThreadTimelineLoadingSkeleton } from "@/components/thread/timeline/ThreadTimelineLoadingSkeleton";
-import {
-  HEADER_ICON_BUTTON_CLASS,
-  HEADER_SEAM_CLASS,
-} from "@/components/layout/AppPageHeader";
+import { HEADER_ICON_BUTTON_CLASS } from "@/components/layout/AppPageHeader";
 import type { PluginThreadActionsInlineItem } from "@omnyo/plugin-sdk";
 import { ThreadActionsMenu } from "@/components/thread/ThreadActionsMenu";
 import { toThreadActionTarget } from "@/lib/thread-actions/thread-action-target";
@@ -3028,11 +3024,13 @@ function ThreadDetailViewContent(
         timelineRows.length > 0));
 
   if (showReadOnlyCachedTimeline) {
+    const showLoadFailure =
+      isThreadBootstrapUnavailable || threadQueryState.status === "unavailable";
+
     if (timelineRows.length === 0) {
       return (
         <ThreadRouteLoadingSkeleton isBoundedPane={isBoundedPane}>
-          {isThreadBootstrapUnavailable ||
-          threadQueryState.status === "unavailable" ? (
+          {showLoadFailure ? (
             <ThreadLoadFailure
               error={threadLoadError}
               onRetry={handleRetryThreadLoad}
@@ -3042,24 +3040,6 @@ function ThreadDetailViewContent(
         </ThreadRouteLoadingSkeleton>
       );
     }
-
-    const cachedHeader = (
-      <div
-        data-chat-header=""
-        className={cn(
-          CHROME_ROW_CLASS,
-          renderSecondaryPanelAsDrawer && HEADER_SEAM_CLASS,
-          "shrink-0 gap-2",
-          isBoundedPane
-            ? "px-4"
-            : renderSecondaryPanelAsDrawer
-              ? "px-3 pl-12 [html[data-native-tab-leading=pair]_&]:pl-[88px]"
-              : "px-4",
-        )}
-      >
-        <Skeleton className="h-4 w-40 max-w-[50%]" />
-      </div>
-    );
 
     const cachedFooter = (
       <ThreadComposerPlaceholder
@@ -3075,10 +3055,12 @@ function ThreadDetailViewContent(
       <div
         className={threadPageFrameClassName(isBoundedPane)}
         data-cached-thread-timeline-display=""
+        data-chat-scroll-under={
+          !renderSecondaryPanelAsDrawer && !showLoadFailure ? "" : undefined
+        }
       >
-        {cachedHeader}
-        {isThreadBootstrapUnavailable ||
-        threadQueryState.status === "unavailable" ? (
+        <RouteLoadingHeader isBoundedPane={isBoundedPane} chat />
+        {showLoadFailure ? (
           <ThreadLoadFailure
             error={threadLoadError}
             onRetry={handleRetryThreadLoad}

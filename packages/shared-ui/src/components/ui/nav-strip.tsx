@@ -520,8 +520,7 @@ function BadgedGlyph({
 
 const NAV_BADGE_TONE: Record<NavBadgeTone, string> = {
   neutral: "bg-(--chrome-foreground) text-background",
-  attention:
-    "bg-attention text-[color-mix(in_oklch,var(--attention)_20%,var(--ink))] dark:text-[color-mix(in_oklch,var(--attention)_20%,var(--canvas))]",
+  attention: "bg-attention text-(--material-on-attention)",
   failed: "bg-destructive text-destructive-foreground",
 };
 

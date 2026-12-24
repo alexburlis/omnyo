@@ -243,7 +243,7 @@
 .wd-segmented button[aria-pressed="true"] {
   background: var(--surface-raised-solid, var(--background));
   color: var(--foreground);
-  box-shadow: var(--pill-shadow, 0 1px 1px rgb(0 0 0 / 0.06));
+  box-shadow: var(--pill-shadow);
 
   --muted-foreground: var(--muted-foreground-on-fill);
   --subtle-foreground: var(--subtle-foreground-on-fill);

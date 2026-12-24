@@ -9,6 +9,7 @@ import type {
 } from "@omnyo/server-contract";
 import { useScrollOverflowState } from "@/components/thread/timeline/useScrollOverflowState";
 import { useBottomAnchoredScrollActions } from "@/components/ui/bottom-anchored-scroll-body.js";
+import { timelineViewportTop } from "@/components/ui/bottom-anchored-scroll-snapshot.js";
 import { revealTimelineRow } from "@/components/thread/timeline/reveal-timeline-row.js";
 import { useThreadConversationOutline } from "@/hooks/queries/thread-queries";
 import { useSenderThreadMetadataById } from "@/hooks/useSenderThreadMetadataById";
@@ -635,7 +636,7 @@ export function findActiveItemIds({
   }
 
   const scrollRect = scrollElement.getBoundingClientRect();
-  const scrollTop = scrollRect.top;
+  const scrollTop = timelineViewportTop(scrollElement, scrollRect);
   const scrollBottom = scrollRect.bottom;
   const isNearBottom = isScrollElementNearBottom(scrollElement);
   const rolesById = new Map<string, TocTab>();

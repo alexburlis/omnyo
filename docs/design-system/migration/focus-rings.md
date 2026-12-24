@@ -29,7 +29,7 @@ classes, 52 lines of the Tasks Work patch and 56 plain CSS outlines.
 | B. Box-shadow ring, inset | `focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring` | [`NeedsYouPage.tsx:105`](../../../apps/app/src/views/NeedsYouPage.tsx), [`monaco-editor/app.tsx:643`](../../../plugins/monaco-editor/app.tsx) |
 | C. Sidebar ring colour | `ring-sidebar-ring` with `focus-visible:ring-2` | [`provider-usage/app.tsx:346`](../../../plugins/provider-usage/app.tsx), `CHIP_FOCUS_CLASS` in [`SidebarUpdatesBadge.tsx:34`](../../../apps/app/src/components/sidebar/SidebarUpdatesBadge.tsx), [`sidebar.tsx:2968`](../../../apps/app/src/components/ui/sidebar.tsx) |
 | D. Offset ring, or `focus:` instead of `focus-visible:` | `focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2` | [`account-pool/app.tsx:1183`](../../../plugins/account-pool/app.tsx), [`pdf-preview/app.tsx:88`](../../../plugins/pdf-preview/app.tsx), [`new-task-dialog.tsx:703`](../../../plugins/tasks/views/manage/new-task-dialog.tsx) |
-| E. Ring drawn on another element | `group-focus-visible/tab-pill-affordance:ring-1` on a child; `has-focus-visible:ring-1` or `focus-within:outline-2` on a wrapper | [`tab-pill.tsx:19`](../../../apps/app/src/components/ui/tab-pill.tsx), [`ComposerWorkingTab.tsx:221`](../../../apps/app/src/components/promptbox/ComposerWorkingTab.tsx), [`workflow-setup.tsx:290`](../../../plugins/automations/workflow-setup.tsx) (a label around a visually hidden file input) |
+| E. Ring drawn on another element | `group-focus-visible/tab-pill-affordance:ring-1` on a child; `has-focus-visible:ring-1` or `focus-within:outline-2` on a wrapper | [`tab-pill.tsx:19`](../../../apps/app/src/components/ui/tab-pill.tsx), [`workflow-setup.tsx:290`](../../../plugins/automations/workflow-setup.tsx) (a label around a visually hidden file input) |
 | F. Field ring on a frame | `focus-within:border-ring focus-within:outline-2 … outline-ring/35` or `focus-within:ring-1 focus-within:ring-ring` on a box around a borderless input or editor | [`BrowserFindBar.tsx:142`](../../../apps/app/src/components/secondary-panel/BrowserFindBar.tsx), [`task-activity.tsx:525`](../../../plugins/tasks/views/activity/task-activity.tsx), [`MessageComposer.tsx:913`](../../../plugins/team-chat/app/MessageComposer.tsx) (`focus-within:border-ring/60`) |
 | G. Dead suppression | `focus-visible:ring-0` on a shared `Input` or `Textarea` | [`ModelReasoningPicker.tsx:2082`](../../../apps/app/src/components/pickers/ModelReasoningPicker.tsx), [`GitDiffToolbar.tsx:176`](../../../apps/app/src/components/secondary-panel/GitDiffToolbar.tsx), [`ThreadStorageSection.tsx:269`](../../../apps/app/src/components/secondary-panel/info/ThreadStorageSection.tsx), [`automations/detail-view.tsx:685`](../../../plugins/automations/detail-view.tsx) |
 | H. Hand-built outline classes | `focus-visible:outline-2 focus-visible:outline-ring`, `…outline-foreground`, `…outline-ring/60`, bare `focus-visible:outline`, or a full copy of a shared class | [`recipe-chooser.tsx:144`](../../../plugins/automations/src/recipe-chooser.tsx), [`bot-editor.tsx:60`](../../../plugins/automations/bot-editor.tsx), [`DiffReview.tsx:66`](../../../apps/app/src/components/git-diff/DiffReview.tsx), [`workflow-panel.tsx:1109`](../../../plugins/automations/workflow-panel.tsx) (the inset class at 60%), [`message-actions.tsx:406`](../../../apps/app/src/components/thread/timeline/message-actions.tsx), [`mention-card.tsx:65`](../../../standalone-plugins/workspace-github/components/mention-card.tsx) (bare `outline`, 1 px) |
@@ -197,12 +197,7 @@ affordance surface fills its button (`size-full`), so the button takes
 (drop `focus-visible:outline-none` from `TAB_PILL_AFFORDANCE_BUTTON_BASE_CLASS`
 too).
 
-When the visible thing is a wrapper and the focus is inside it (a `label`
-around an `sr-only` input, `ComposerWorkingTab` around its button), the
-shared module has no class yet. In `ComposerWorkingTab` the button is
-`sr-only` (`ComposerWorkingTab.tsx:256`) and the whole tab is what people
-click, so the ring stays on the wrapper: its
-`has-focus-visible:ring-1 has-focus-visible:ring-ring` (line 221) becomes
+For a visible wrapper around a visually hidden input, give the wrapper
 `CHILD_FOCUS_RING_CLASS`. Add it first (see
 [Missing from `focus-ring`](#missing-from-focus-ring-add-first)), then:
 
@@ -337,7 +332,7 @@ in their own commit, with a row each on [Focus](../foundations/focus.md) and
 in the catalog's Foundations → States "Focus" section
 ([`theme.stories.tsx`](../../../apps/app/src/components/ui/theme.stories.tsx),
 the `title="Focus"` section at line 2056). Both use the `has-focus-visible:` variant, which the app
-already compiles (`ComposerWorkingTab.tsx:221`); it is not one of the
+can compile. This differs from the
 `group-has-*` / `peer-has-*` forms that
 [`tailwind-has-variants.test.ts`](../../../apps/app/src/components/ui/tailwind-has-variants.test.ts)
 forbids.
@@ -560,9 +555,9 @@ Plain CSS then reads:
 
 _Generated by `node scripts/design-system-inventory.mjs` from the block above. Do not edit by hand; rerun it after a change._
 
-**357 matching lines in 173 files** (app 136 · plugins 136 · standalone plugins 85), plus 8 listed by hand.
+**360 matching lines in 179 files** (app 138 · plugins 138 · standalone plugins 84), plus 8 listed by hand.
 
-### `tw-ring` — 202 lines in 113 files
+### `tw-ring` — 201 lines in 118 files
 
 Variants A–E: focus drawn with a `ring-*` box shadow. Replace with `FOCUS_RING_CLASS` or `INSET_FOCUS_RING_CLASS` (rows, `ring-inset`). Skips `focus-within:` frames (listed by hand, or search-fields), error rings (text-fields) and the two rows list-rows lists by hand.
 
@@ -573,26 +568,27 @@ Variants A–E: focus drawn with a `ring-*` box shadow. Replace with `FOCUS_RING
 | [apps/app/src/components/git-diff/GitDiffCardHeader.tsx](../../../apps/app/src/components/git-diff/GitDiffCardHeader.tsx) | 165 |
 | [apps/app/src/components/layout/AppBreadcrumbs.tsx](../../../apps/app/src/components/layout/AppBreadcrumbs.tsx) | 54 |
 | [apps/app/src/components/native-shell/NativeShellPage.tsx](../../../apps/app/src/components/native-shell/NativeShellPage.tsx) | 30 |
-| [apps/app/src/components/onboarding/OnboardingViews.tsx](../../../apps/app/src/components/onboarding/OnboardingViews.tsx) | 163, 573, 776, 812, 820, 1365 |
+| [apps/app/src/components/onboarding/AccountStep.tsx](../../../apps/app/src/components/onboarding/AccountStep.tsx) | 246, 262 |
+| [apps/app/src/components/onboarding/InterfaceStep.tsx](../../../apps/app/src/components/onboarding/InterfaceStep.tsx) | 125 |
+| [apps/app/src/components/onboarding/OnboardingViews.tsx](../../../apps/app/src/components/onboarding/OnboardingViews.tsx) | 174, 584, 787, 823, 831, 1432, 1465 |
 | [apps/app/src/components/pickers/model-load-error-message.tsx](../../../apps/app/src/components/pickers/model-load-error-message.tsx) | 124 |
 | [apps/app/src/components/pickers/model-picker-chip.tsx](../../../apps/app/src/components/pickers/model-picker-chip.tsx) | 6 |
-| [apps/app/src/components/pickers/ModelFavoritesBar.tsx](../../../apps/app/src/components/pickers/ModelFavoritesBar.tsx) | 77, 788 |
-| [apps/app/src/components/pickers/ModelPickerMatrix.tsx](../../../apps/app/src/components/pickers/ModelPickerMatrix.tsx) | 171, 190, 193, 802, 1040 |
-| [apps/app/src/components/pickers/ModelReasoningPicker.tsx](../../../apps/app/src/components/pickers/ModelReasoningPicker.tsx) | 210, 2025 |
-| [apps/app/src/components/pickers/ModelSpeedControl.tsx](../../../apps/app/src/components/pickers/ModelSpeedControl.tsx) | 22 |
+| [apps/app/src/components/pickers/ModelFavoritesBar.tsx](../../../apps/app/src/components/pickers/ModelFavoritesBar.tsx) | 80, 797 |
+| [apps/app/src/components/pickers/ModelPickerMatrix.tsx](../../../apps/app/src/components/pickers/ModelPickerMatrix.tsx) | 186, 205, 208, 853, 1091 |
+| [apps/app/src/components/pickers/ModelReasoningPicker.tsx](../../../apps/app/src/components/pickers/ModelReasoningPicker.tsx) | 211, 2029 |
+| [apps/app/src/components/pickers/ModelSpeedControl.tsx](../../../apps/app/src/components/pickers/ModelSpeedControl.tsx) | 20 |
 | [apps/app/src/components/pickers/ParentThreadPicker.tsx](../../../apps/app/src/components/pickers/ParentThreadPicker.tsx) | 101 |
-| [apps/app/src/components/plugin/management/BrowsePluginsTab.tsx](../../../apps/app/src/components/plugin/management/BrowsePluginsTab.tsx) | 245 |
+| [apps/app/src/components/plugin/management/BrowsePluginsTab.tsx](../../../apps/app/src/components/plugin/management/BrowsePluginsTab.tsx) | 252 |
 | [apps/app/src/components/plugin/management/PluginAuthorPage.tsx](../../../apps/app/src/components/plugin/management/PluginAuthorPage.tsx) | 163, 189 |
 | [apps/app/src/components/plugin/management/PluginCard.tsx](../../../apps/app/src/components/plugin/management/PluginCard.tsx) | 137 |
 | [apps/app/src/components/plugin/management/PluginMarketplaceListing.tsx](../../../apps/app/src/components/plugin/management/PluginMarketplaceListing.tsx) | 71, 129, 184 |
 | [apps/app/src/components/plugin/PluginNotificationDescription.tsx](../../../apps/app/src/components/plugin/PluginNotificationDescription.tsx) | 73 |
 | [apps/app/src/components/plugin/PluginSettings.tsx](../../../apps/app/src/components/plugin/PluginSettings.tsx) | 608 |
-| [apps/app/src/components/promptbox/AttachmentPreview.tsx](../../../apps/app/src/components/promptbox/AttachmentPreview.tsx) | 107, 186, 199, 484, 592 |
-| [apps/app/src/components/promptbox/banner/QueuedMessagesList.tsx](../../../apps/app/src/components/promptbox/banner/QueuedMessagesList.tsx) | 1371, 2198 |
-| [apps/app/src/components/promptbox/banner/ThreadGoalCard.tsx](../../../apps/app/src/components/promptbox/banner/ThreadGoalCard.tsx) | 125 |
-| [apps/app/src/components/promptbox/ComposerWorkingTab.tsx](../../../apps/app/src/components/promptbox/ComposerWorkingTab.tsx) | 221 |
-| [apps/app/src/components/promptbox/dock/NewChatDock.tsx](../../../apps/app/src/components/promptbox/dock/NewChatDock.tsx) | 104, 113, 131 |
-| [apps/app/src/components/promptbox/editor/PromptImageAnchorPill.tsx](../../../apps/app/src/components/promptbox/editor/PromptImageAnchorPill.tsx) | 199 |
+| [apps/app/src/components/promptbox/AttachmentPreview.tsx](../../../apps/app/src/components/promptbox/AttachmentPreview.tsx) | 105, 185, 198, 480, 538 |
+| [apps/app/src/components/promptbox/banner/QueuedMessagesList.tsx](../../../apps/app/src/components/promptbox/banner/QueuedMessagesList.tsx) | 1408 |
+| [apps/app/src/components/promptbox/banner/ThreadGoalCard.tsx](../../../apps/app/src/components/promptbox/banner/ThreadGoalCard.tsx) | 266 |
+| [apps/app/src/components/promptbox/dock/NewChatDock.tsx](../../../apps/app/src/components/promptbox/dock/NewChatDock.tsx) | 98, 112 |
+| [apps/app/src/components/promptbox/editor/PromptImageAnchorPill.tsx](../../../apps/app/src/components/promptbox/editor/PromptImageAnchorPill.tsx) | 226, 287 |
 | [apps/app/src/components/promptbox/MicrophonePreferences.tsx](../../../apps/app/src/components/promptbox/MicrophonePreferences.tsx) | 139 |
 | [apps/app/src/components/secondary-panel/BrowserFindBar.tsx](../../../apps/app/src/components/secondary-panel/BrowserFindBar.tsx) | 82 |
 | [apps/app/src/components/secondary-panel/BrowserTabContent.tsx](../../../apps/app/src/components/secondary-panel/BrowserTabContent.tsx) | 209 |
@@ -604,10 +600,11 @@ Variants A–E: focus drawn with a `ring-*` box shadow. Replace with `FOCUS_RING
 | [apps/app/src/components/secondary-panel/NewTabContentSearch.tsx](../../../apps/app/src/components/secondary-panel/NewTabContentSearch.tsx) | 516 |
 | [apps/app/src/components/secondary-panel/NewTabFileSearch.tsx](../../../apps/app/src/components/secondary-panel/NewTabFileSearch.tsx) | 364 |
 | [apps/app/src/components/secondary-panel/ThreadMetadataContent.tsx](../../../apps/app/src/components/secondary-panel/ThreadMetadataContent.tsx) | 312, 527 |
-| [apps/app/src/components/secondary-panel/ThreadSecondaryPanel.tsx](../../../apps/app/src/components/secondary-panel/ThreadSecondaryPanel.tsx) | 1745 |
+| [apps/app/src/components/secondary-panel/ThreadSecondaryPanel.tsx](../../../apps/app/src/components/secondary-panel/ThreadSecondaryPanel.tsx) | 1761 |
+| [apps/app/src/components/settings/InterfaceDetailSetting.tsx](../../../apps/app/src/components/settings/InterfaceDetailSetting.tsx) | 149 |
 | [apps/app/src/components/settings/MachineAccessSettings.tsx](../../../apps/app/src/components/settings/MachineAccessSettings.tsx) | 375 |
 | [apps/app/src/components/settings/MachineEnvironmentSettings.tsx](../../../apps/app/src/components/settings/MachineEnvironmentSettings.tsx) | 485 |
-| [apps/app/src/components/settings/MachinesSettingsSection.tsx](../../../apps/app/src/components/settings/MachinesSettingsSection.tsx) | 241, 297, 339, 392, 677, 932 |
+| [apps/app/src/components/settings/MachinesSettingsSection.tsx](../../../apps/app/src/components/settings/MachinesSettingsSection.tsx) | 209, 254, 294, 603 |
 | [apps/app/src/components/settings/ProjectsSettingsSection.tsx](../../../apps/app/src/components/settings/ProjectsSettingsSection.tsx) | 222 |
 | [apps/app/src/components/settings/ShowMoreToggle.tsx](../../../apps/app/src/components/settings/ShowMoreToggle.tsx) | 25 |
 | [apps/app/src/components/settings/UpdatesSettingsSection.tsx](../../../apps/app/src/components/settings/UpdatesSettingsSection.tsx) | 305, 1327, 1514, 1596 |
@@ -619,54 +616,56 @@ Variants A–E: focus drawn with a `ring-*` box shadow. Replace with `FOCUS_RING
 | [apps/app/src/components/sidebar/SidebarListHeader.tsx](../../../apps/app/src/components/sidebar/SidebarListHeader.tsx) | 184 |
 | [apps/app/src/components/sidebar/SidebarUpdatesBadge.tsx](../../../apps/app/src/components/sidebar/SidebarUpdatesBadge.tsx) | 35 |
 | [apps/app/src/components/thread/ArchivedThreadToastDescription.tsx](../../../apps/app/src/components/thread/ArchivedThreadToastDescription.tsx) | 29 |
-| [apps/app/src/components/thread/decision-view/DecisionView.tsx](../../../apps/app/src/components/thread/decision-view/DecisionView.tsx) | 449 |
-| [apps/app/src/components/thread/pending-interactions/PendingInteractionShell.tsx](../../../apps/app/src/components/thread/pending-interactions/PendingInteractionShell.tsx) | 286, 325, 376 |
-| [apps/app/src/components/thread/ThreadInboxReason.tsx](../../../apps/app/src/components/thread/ThreadInboxReason.tsx) | 541, 571 |
+| [apps/app/src/components/thread/decision-view/DecisionView.tsx](../../../apps/app/src/components/thread/decision-view/DecisionView.tsx) | 564 |
+| [apps/app/src/components/thread/pending-interactions/PendingInteractionShell.tsx](../../../apps/app/src/components/thread/pending-interactions/PendingInteractionShell.tsx) | 289, 328, 379 |
+| [apps/app/src/components/thread/ThreadInboxReason.tsx](../../../apps/app/src/components/thread/ThreadInboxReason.tsx) | 551, 581 |
 | [apps/app/src/components/thread/timeline/ExpandableTimelineRow.tsx](../../../apps/app/src/components/thread/timeline/ExpandableTimelineRow.tsx) | 381 |
 | [apps/app/src/components/thread/timeline/PreviewActivityRow.tsx](../../../apps/app/src/components/thread/timeline/PreviewActivityRow.tsx) | 157 |
 | [apps/app/src/components/thread/timeline/StickyUserMessage.tsx](../../../apps/app/src/components/thread/timeline/StickyUserMessage.tsx) | 363 |
 | [apps/app/src/components/thread/timeline/TerminalOutputBlock.tsx](../../../apps/app/src/components/thread/timeline/TerminalOutputBlock.tsx) | 177 |
 | [apps/app/src/components/thread/timeline/ThreadContextWindowDetails.tsx](../../../apps/app/src/components/thread/timeline/ThreadContextWindowDetails.tsx) | 224 |
-| [apps/app/src/components/thread/timeline/ThreadContextWindowIndicator.tsx](../../../apps/app/src/components/thread/timeline/ThreadContextWindowIndicator.tsx) | 187 |
-| [apps/app/src/components/thread/timeline/ThreadTimelineRows.tsx](../../../apps/app/src/components/thread/timeline/ThreadTimelineRows.tsx) | 1687, 3391 |
+| [apps/app/src/components/thread/timeline/ThreadContextWindowIndicator.tsx](../../../apps/app/src/components/thread/timeline/ThreadContextWindowIndicator.tsx) | 181 |
+| [apps/app/src/components/thread/timeline/ThreadTimelineRows.tsx](../../../apps/app/src/components/thread/timeline/ThreadTimelineRows.tsx) | 1709, 3487 |
 | [apps/app/src/components/thread/timeline/TimelineCodeBlock.tsx](../../../apps/app/src/components/thread/timeline/TimelineCodeBlock.tsx) | 112 |
 | [apps/app/src/components/thread/timeline/TimelineDetailScroll.tsx](../../../apps/app/src/components/thread/timeline/TimelineDetailScroll.tsx) | 65 |
 | [apps/app/src/components/thread/timeline/TimelineRowDetails.tsx](../../../apps/app/src/components/thread/timeline/TimelineRowDetails.tsx) | 138 |
 | [apps/app/src/components/thread/timeline/TimelineSelectionMenu.tsx](../../../apps/app/src/components/thread/timeline/TimelineSelectionMenu.tsx) | 24 |
 | [apps/app/src/components/thread/timeline/ToolCallDetailBlock.tsx](../../../apps/app/src/components/thread/timeline/ToolCallDetailBlock.tsx) | 96 |
 | [apps/app/src/components/thread/timeline/TurnGitPill.tsx](../../../apps/app/src/components/thread/timeline/TurnGitPill.tsx) | 58, 63, 65 |
-| [apps/app/src/components/thread/toc/ThreadTableOfContents.tsx](../../../apps/app/src/components/thread/toc/ThreadTableOfContents.tsx) | 292, 1348, 1385 |
+| [apps/app/src/components/thread/toc/ThreadTableOfContents.tsx](../../../apps/app/src/components/thread/toc/ThreadTableOfContents.tsx) | 293, 1368, 1405 |
 | [apps/app/src/components/thread/WorkspaceChangesList.tsx](../../../apps/app/src/components/thread/WorkspaceChangesList.tsx) | 76 |
 | [apps/app/src/components/tools/plugin-detail-table.tsx](../../../apps/app/src/components/tools/plugin-detail-table.tsx) | 47, 123 |
-| [apps/app/src/components/tools/PluginCapabilities.tsx](../../../apps/app/src/components/tools/PluginCapabilities.tsx) | 547 |
-| [apps/app/src/components/tools/PluginDetail.tsx](../../../apps/app/src/components/tools/PluginDetail.tsx) | 126 |
+| [apps/app/src/components/tools/PluginCapabilities.tsx](../../../apps/app/src/components/tools/PluginCapabilities.tsx) | 545 |
+| [apps/app/src/components/tools/PluginDetail.tsx](../../../apps/app/src/components/tools/PluginDetail.tsx) | 116 |
 | [apps/app/src/components/ui/managed-preview-link.tsx](../../../apps/app/src/components/ui/managed-preview-link.tsx) | 462 |
-| [apps/app/src/components/ui/markdown-preview.tsx](../../../apps/app/src/components/ui/markdown-preview.tsx) | 1327 |
+| [apps/app/src/components/ui/markdown-preview.tsx](../../../apps/app/src/components/ui/markdown-preview.tsx) | 1318 |
 | [apps/app/src/components/ui/open-in-editor-button.tsx](../../../apps/app/src/components/ui/open-in-editor-button.tsx) | 28 |
 | [apps/app/src/components/ui/sidebar.tsx](../../../apps/app/src/components/ui/sidebar.tsx) | 3075 |
 | [apps/app/src/components/ui/tab-pill.tsx](../../../apps/app/src/components/ui/tab-pill.tsx) | 18, 112 |
-| [apps/app/src/views/MachineSettingsView.tsx](../../../apps/app/src/views/MachineSettingsView.tsx) | 162, 204, 713, 743 |
+| [apps/app/src/views/MachineSettingsView.tsx](../../../apps/app/src/views/MachineSettingsView.tsx) | 161, 203, 751, 781 |
 | [apps/app/src/views/NeedsYouPage.tsx](../../../apps/app/src/views/NeedsYouPage.tsx) | 105 |
-| [apps/app/src/views/thread-detail/ThreadDetailHeader.tsx](../../../apps/app/src/views/thread-detail/ThreadDetailHeader.tsx) | 559, 590 |
+| [apps/app/src/views/thread-detail/ThreadDetailHeader.tsx](../../../apps/app/src/views/thread-detail/ThreadDetailHeader.tsx) | 593, 634 |
 | [plugins/account-pool/AccountListRow.tsx](../../../plugins/account-pool/AccountListRow.tsx) | 180 |
 | [plugins/account-pool/app.tsx](../../../plugins/account-pool/app.tsx) | 1183 |
 | [plugins/account-usage/components/speed-allowance.tsx](../../../plugins/account-usage/components/speed-allowance.tsx) | 26, 206, 350 |
-| [plugins/account-usage/components/usage-footer.tsx](../../../plugins/account-usage/components/usage-footer.tsx) | 1296, 1378 |
+| [plugins/account-usage/components/usage-footer.tsx](../../../plugins/account-usage/components/usage-footer.tsx) | 1334, 1417 |
 | [plugins/agent-annotations/app.tsx](../../../plugins/agent-annotations/app.tsx) | 707 |
-| [plugins/automations/detail-view.tsx](../../../plugins/automations/detail-view.tsx) | 149, 446 |
+| [plugins/automations/detail-view.tsx](../../../plugins/automations/detail-view.tsx) | 151, 448 |
 | [plugins/automations/metadata.tsx](../../../plugins/automations/metadata.tsx) | 36 |
 | [plugins/automations/workflow-draft-reader.tsx](../../../plugins/automations/workflow-draft-reader.tsx) | 65 |
 | [plugins/automations/workflow-setup.tsx](../../../plugins/automations/workflow-setup.tsx) | 36 |
+| [plugins/composer-predictions/app.tsx](../../../plugins/composer-predictions/app.tsx) | 812 |
 | [plugins/connect/app.tsx](../../../plugins/connect/app.tsx) | 931 |
 | [plugins/docs/app.tsx](../../../plugins/docs/app.tsx) | 1076, 1350, 1401 |
-| [plugins/inline-vis/app.tsx](../../../plugins/inline-vis/app.tsx) | 137, 298, 323, 344 |
+| [plugins/inline-vis/app.tsx](../../../plugins/inline-vis/app.tsx) | 139, 300, 325, 346 |
+| [plugins/inline-vis/interactive-reply.tsx](../../../plugins/inline-vis/interactive-reply.tsx) | 34, 37, 221 |
 | [plugins/monaco-editor/app.tsx](../../../plugins/monaco-editor/app.tsx) | 643, 674 |
 | [plugins/monaco-editor/components/FileToolbar.tsx](../../../plugins/monaco-editor/components/FileToolbar.tsx) | 194, 234 |
 | [plugins/monaco-editor/components/FileTreePanel.tsx](../../../plugins/monaco-editor/components/FileTreePanel.tsx) | 176, 187 |
 | [plugins/pdf-preview/app.tsx](../../../plugins/pdf-preview/app.tsx) | 88 |
 | [plugins/plugin-api-docs/src/used-by.tsx](../../../plugins/plugin-api-docs/src/used-by.tsx) | 111 |
 | [plugins/provider-usage/app.tsx](../../../plugins/provider-usage/app.tsx) | 346, 841, 882, 935, 953 |
-| [plugins/push-notifications/chat-notices.tsx](../../../plugins/push-notifications/chat-notices.tsx) | 135, 357, 412, 420 |
+| [plugins/push-notifications/chat-notices.tsx](../../../plugins/push-notifications/chat-notices.tsx) | 125, 131, 376 |
 | [plugins/storage-retention/app.tsx](../../../plugins/storage-retention/app.tsx) | 1816, 2110, 2676 |
 | [plugins/tasks/views/activity/task-activity.tsx](../../../plugins/tasks/views/activity/task-activity.tsx) | 147, 196 |
 | [plugins/tasks/views/list/property-menus.tsx](../../../plugins/tasks/views/list/property-menus.tsx) | 140 |
@@ -674,13 +673,14 @@ Variants A–E: focus drawn with a `ring-*` box shadow. Replace with `FOCUS_RING
 | [plugins/tasks/views/manage/new-task-dialog.tsx](../../../plugins/tasks/views/manage/new-task-dialog.tsx) | 703 |
 | [plugins/theme-preview/specimens.tsx](../../../plugins/theme-preview/specimens.tsx) | 191, 714 |
 | [plugins/theme-preview/theme-picker.tsx](../../../plugins/theme-preview/theme-picker.tsx) | 133, 339 |
-| [standalone-plugins/glance/components/card.tsx](../../../standalone-plugins/glance/components/card.tsx) | 477, 557, 861, 897, 1004 |
-| [standalone-plugins/glance/components/companion.tsx](../../../standalone-plugins/glance/components/companion.tsx) | 333 |
-| [standalone-plugins/glance/components/dev-servers.tsx](../../../standalone-plugins/glance/components/dev-servers.tsx) | 119, 122, 125, 128, 134, 425, 1168 |
-| [standalone-plugins/glance/components/status-banner.tsx](../../../standalone-plugins/glance/components/status-banner.tsx) | 261 |
+| [standalone-plugins/glance/components/card.tsx](../../../standalone-plugins/glance/components/card.tsx) | 477, 557, 875 |
+| [standalone-plugins/glance/components/companion.tsx](../../../standalone-plugins/glance/components/companion.tsx) | 325 |
+| [standalone-plugins/glance/components/dev-servers.tsx](../../../standalone-plugins/glance/components/dev-servers.tsx) | 126, 142, 1257 |
+| [standalone-plugins/glance/components/status-banner.tsx](../../../standalone-plugins/glance/components/status-banner.tsx) | 262 |
+| [standalone-plugins/pursue/app.tsx](../../../standalone-plugins/pursue/app.tsx) | 187 |
 | [standalone-plugins/pursue/plan-runs.tsx](../../../standalone-plugins/pursue/plan-runs.tsx) | 147 |
-| [standalone-plugins/workspace-github/components/sync-notice.tsx](../../../standalone-plugins/workspace-github/components/sync-notice.tsx) | 147 |
-| [standalone-plugins/workspace-github/components/workbench.tsx](../../../standalone-plugins/workspace-github/components/workbench.tsx) | 261, 345, 583, 793, 824, 1010, 1254, 1296 |
+| [standalone-plugins/workspace-github/components/sync-notice.tsx](../../../standalone-plugins/workspace-github/components/sync-notice.tsx) | 162 |
+| [standalone-plugins/workspace-github/components/workbench.tsx](../../../standalone-plugins/workspace-github/components/workbench.tsx) | 260, 344, 582, 838, 869, 1049, 1296, 1337 |
 
 ### `tw-ring-zero` — 4 lines in 4 files
 
@@ -688,25 +688,24 @@ Variant G: `focus-visible:ring-0` on a shared `Input` or `Textarea` does nothing
 
 | File | Lines |
 | --- | --- |
-| [apps/app/src/components/pickers/ModelReasoningPicker.tsx](../../../apps/app/src/components/pickers/ModelReasoningPicker.tsx) | 2082 |
+| [apps/app/src/components/pickers/ModelReasoningPicker.tsx](../../../apps/app/src/components/pickers/ModelReasoningPicker.tsx) | 2086 |
 | [apps/app/src/components/secondary-panel/GitDiffToolbar.tsx](../../../apps/app/src/components/secondary-panel/GitDiffToolbar.tsx) | 176 |
 | [apps/app/src/components/secondary-panel/info/ThreadStorageSection.tsx](../../../apps/app/src/components/secondary-panel/info/ThreadStorageSection.tsx) | 269 |
-| [plugins/automations/detail-view.tsx](../../../plugins/automations/detail-view.tsx) | 685 |
+| [plugins/automations/detail-view.tsx](../../../plugins/automations/detail-view.tsx) | 687 |
 
-### `tw-outline` — 44 lines in 30 files
+### `tw-outline` — 45 lines in 30 files
 
 Variants H and I: focus drawn with hand-built `outline-*` classes, including copies of the shared classes. Replace with the shared class. Skips the Automations sidebar rows that list-rows counts.
 
 | File | Lines |
 | --- | --- |
-| [apps/app/src/components/commands/ThreadSearchPaletteMode.tsx](../../../apps/app/src/components/commands/ThreadSearchPaletteMode.tsx) | 613 |
+| [apps/app/src/components/commands/ThreadSearchPaletteMode.tsx](../../../apps/app/src/components/commands/ThreadSearchPaletteMode.tsx) | 656 |
 | [apps/app/src/components/git-diff/DiffReview.tsx](../../../apps/app/src/components/git-diff/DiffReview.tsx) | 66 |
-| [apps/app/src/components/promptbox/ComposerSuggestionCard.tsx](../../../apps/app/src/components/promptbox/ComposerSuggestionCard.tsx) | 363 |
 | [apps/app/src/components/thread/timeline/message-actions.tsx](../../../apps/app/src/components/thread/timeline/message-actions.tsx) | 406 |
 | [apps/app/src/components/ui/SplitResizeDivider.tsx](../../../apps/app/src/components/ui/SplitResizeDivider.tsx) | 278 |
 | [plugins/automations/bot-editor.tsx](../../../plugins/automations/bot-editor.tsx) | 60, 685 |
 | [plugins/automations/bot-home.tsx](../../../plugins/automations/bot-home.tsx) | 398 |
-| [plugins/automations/bots-sidebar.tsx](../../../plugins/automations/bots-sidebar.tsx) | 271, 298 |
+| [plugins/automations/bots-sidebar.tsx](../../../plugins/automations/bots-sidebar.tsx) | 269, 296 |
 | [plugins/automations/src/bot-event-rule.tsx](../../../plugins/automations/src/bot-event-rule.tsx) | 440, 523 |
 | [plugins/automations/src/bot-suggestion-review.tsx](../../../plugins/automations/src/bot-suggestion-review.tsx) | 11 |
 | [plugins/automations/src/bot-usage.tsx](../../../plugins/automations/src/bot-usage.tsx) | 112, 124 |
@@ -723,9 +722,10 @@ Variants H and I: focus drawn with hand-built `outline-*` classes, including cop
 | [plugins/tasks/views/work/publication.tsx](../../../plugins/tasks/views/work/publication.tsx) | 44 |
 | [plugins/team-chat/app/BotPanel.tsx](../../../plugins/team-chat/app/BotPanel.tsx) | 29 |
 | [plugins/workflows/src/worker-history.tsx](../../../plugins/workflows/src/worker-history.tsx) | 12 |
+| [standalone-plugins/glance/components/card.tsx](../../../standalone-plugins/glance/components/card.tsx) | 64, 759 |
 | [standalone-plugins/local-voice/app.tsx](../../../standalone-plugins/local-voice/app.tsx) | 247 |
-| [standalone-plugins/report-bug/app.tsx](../../../standalone-plugins/report-bug/app.tsx) | 841, 925 |
-| [standalone-plugins/self-improvement/app.tsx](../../../standalone-plugins/self-improvement/app.tsx) | 442 |
+| [standalone-plugins/report-bug/app.tsx](../../../standalone-plugins/report-bug/app.tsx) | 841, 922 |
+| [standalone-plugins/self-improvement/app.tsx](../../../standalone-plugins/self-improvement/app.tsx) | 444 |
 | [standalone-plugins/tidy/app.tsx](../../../standalone-plugins/tidy/app.tsx) | 339 |
 | [standalone-plugins/workspace-github/components/bot-draft.tsx](../../../standalone-plugins/workspace-github/components/bot-draft.tsx) | 197, 207, 217 |
 | [standalone-plugins/workspace-github/components/mention-card.tsx](../../../standalone-plugins/workspace-github/components/mention-card.tsx) | 56, 65, 80 |
@@ -747,23 +747,25 @@ Variant I: the Tasks Work patch, definitions, imports and uses. Use the shared c
 | [plugins/tasks/views/work/sidebar.tsx](../../../plugins/tasks/views/work/sidebar.tsx) | 36, 37, 38, 71, 81, 370, 523 |
 | [plugins/tasks/views/work/slip.tsx](../../../plugins/tasks/views/work/slip.tsx) | 13, 429 |
 
-### `css-outline` — 55 lines in 22 files
+### `css-outline` — 58 lines in 24 files
 
 Variant J: plain CSS outlines. Move to the class in TSX where the plugin renders the element; otherwise wait for the CSS tokens in Build first. `canvas/app.css:404` is a selection outline: leave it.
 
 | File | Lines |
 | --- | --- |
-| [plugins/ask-user-question/src/sidebar/callback-links-dom.ts](../../../plugins/ask-user-question/src/sidebar/callback-links-dom.ts) | 202 |
+| [apps/app/src/components/promptbox/composer-panels.css](../../../apps/app/src/components/promptbox/composer-panels.css) | 42 |
+| [apps/app/src/components/sidebar/app-rail.css](../../../apps/app/src/components/sidebar/app-rail.css) | 76 |
 | [plugins/docs/app.tsx](../../../plugins/docs/app.tsx) | 474 |
 | [plugins/storage-retention/src/worktrees/style.css](../../../plugins/storage-retention/src/worktrees/style.css) | 23, 722, 872 |
 | [standalone-plugins/branch-tree/app.css](../../../standalone-plugins/branch-tree/app.css) | 194 |
 | [standalone-plugins/canvas/app.css](../../../standalone-plugins/canvas/app.css) | 130, 295, 396, 401, 726, 797, 824, 1010, 1193 |
 | [standalone-plugins/canvas/editor.css](../../../standalone-plugins/canvas/editor.css) | 128, 636 |
-| [standalone-plugins/canvas/project.css](../../../standalone-plugins/canvas/project.css) | 205, 285, 540, 672, 756, 1084, 1292 |
+| [standalone-plugins/canvas/project.css](../../../standalone-plugins/canvas/project.css) | 197, 277, 532, 664, 748, 1076, 1284 |
 | [standalone-plugins/chat-groups/app.css](../../../standalone-plugins/chat-groups/app.css) | 38 |
-| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 547, 905, 1067, 2117, 2580 |
+| [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 634, 973, 1132, 2263, 2713 |
+| [standalone-plugins/chat-topics/decision-inbox.css](../../../standalone-plugins/chat-topics/decision-inbox.css) | 39 |
 | [standalone-plugins/chat-topics/task-manager.css](../../../standalone-plugins/chat-topics/task-manager.css) | 33, 139 |
-| [standalone-plugins/inline-ui/records.css](../../../standalone-plugins/inline-ui/records.css) | 195 |
+| [standalone-plugins/inline-ui/records.css](../../../standalone-plugins/inline-ui/records.css) | 225, 247 |
 | [standalone-plugins/project-actions/app.css](../../../standalone-plugins/project-actions/app.css) | 50, 263 |
 | [standalone-plugins/sentry/src/ui/style.css](../../../standalone-plugins/sentry/src/ui/style.css) | 123 |
 | [standalone-plugins/skill-discovery/app.css](../../../standalone-plugins/skill-discovery/app.css) | 43 |

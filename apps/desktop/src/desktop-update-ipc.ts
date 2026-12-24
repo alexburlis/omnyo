@@ -12,5 +12,8 @@ export const OMNYO_DESKTOP_ZOOM_COMMAND_CHANNEL = "omnyo-desktop:zoom-command";
 
 export const OMNYO_DESKTOP_SET_THEME_CHANNEL = "omnyo-desktop:set-theme";
 
+export const OMNYO_DESKTOP_SET_WINDOW_PALETTE_CHANNEL =
+  "omnyo-desktop:set-window-palette";
+
 export const OMNYO_DESKTOP_OPEN_EXTERNAL_URL_CHANNEL =
   "omnyo-desktop:open-external-url";

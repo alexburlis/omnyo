@@ -103,7 +103,7 @@ element must be positioned. `DESIGN.md`: the navigation-strip thumb uses
 
 ## Materials
 
-Materials are the shell's surfaces. Light mode keeps chrome and smoke opaque
+Materials are the shell’s surfaces. [Onyx](./color.md#onyx) uses solid chrome and disables ambient glow. The values below describe the base ramp. Light mode keeps chrome and smoke opaque
 and equal to the old surfaces (sidebar and popover); dark mode makes chrome
 and smoke translucent over the ambient glow. `--material-raised` is
 translucent in both modes. Reduce Transparency and increased contrast make
@@ -117,7 +117,7 @@ every material opaque.
 | `--material-line` | none (`border-(--material-line)`) | `var(--border)` | ink 10% α | The 0.5 px edge of every material surface; also `kbd`, question form, Decision view panes |
 | `--material-highlight` | none | `transparent` | ink 6% α | The top highlight inside the material shadows |
 | `--material-shadow` | none | `var(--shadow-color)` | same | The shadow colour inside the material shadows |
-| `--material-raised` | none (`bg-(--material-raised)`) | `color-mix(in oklab, var(--popover) 92%, transparent)` | popover 94% | Menus, popovers, tooltips, hover cards, navigation menu, inline rename editor, the composer, toasts, the notification centre |
+| `--material-raised` | none (`bg-(--material-raised)`) | `color-mix(in oklab, var(--popover) 92%, transparent)` | popover 94% | Menus, popovers, tooltips, hover cards, navigation menu, inline rename editor, toasts, the notification centre |
 | `--material-raised-filter` | none (`[backdrop-filter:var(--material-raised-filter)]`) | `blur(30px) saturate(180%)` | same | The glass behind `--material-raised` |
 | `--material-shadow-raised` | none (`shadow-(--material-shadow-raised)`) | `inset 0 0 0 0.5px var(--material-line)`, `inset 0 0.5px 0 var(--material-highlight)`, `0 10px 28px -8px var(--material-shadow)` | same | Floating surfaces: menus, popovers, tooltips, hover cards, the composer |
 | `--material-shadow-float` | none (`shadow-(--material-shadow-float)`) | the same two insets, `0 18px 40px -10px var(--material-shadow)`, `0 3px 10px` material-shadow 75% | same | Dialogs, alert dialogs, sheets, the bottom drawer in dark mode, the lifted compact long-press menu, toasts (`app-toast.tsx`), the notification centre |

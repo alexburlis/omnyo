@@ -1,3 +1,82 @@
+.chat-page-header {
+  position: relative;
+  z-index: 21;
+}
+
+/* Only the backdrop fades. The text, controls and drag targets stay sharp. */
+.chat-page-header::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background: var(--background);
+}
+
+@supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
+  .chat-page-header::before {
+    background: var(--material-header-tint);
+    -webkit-backdrop-filter: var(--material-header-filter);
+    backdrop-filter: var(--material-header-filter);
+    -webkit-mask-image: var(--material-header-mask);
+    mask-image: var(--material-header-mask);
+  }
+}
+
+@media (prefers-reduced-transparency: reduce),
+  (prefers-contrast: more),
+  (forced-colors: active) {
+  .chat-page-header::before {
+    background: var(--background);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    -webkit-mask-image: none;
+    mask-image: none;
+  }
+}
+
+[data-chat-scroll-under] {
+  --chat-scroll-inset: var(--omnyo-app-chrome-row-height);
+
+  &:has(> div > [data-chat-header] > [data-dense-row]) {
+    --chat-scroll-inset: var(--omnyo-dense-row-height);
+  }
+}
+
+/* Extend the split group's clip to the title. Its padding keeps the inspector
+ * and resize handle in place. Only the first panel contains the transcript. */
+[data-chat-scroll-under] [data-chat-header] + [data-split-resize-grid-root] {
+  margin-top: calc(-1 * var(--chat-scroll-inset));
+  padding-top: var(--chat-scroll-inset);
+
+  & > :first-child {
+    margin-top: calc(-1 * var(--chat-scroll-inset));
+  }
+}
+
+/* Preserve the thread size container's content height in short stacked panes.
+ * Cached and pending timelines have no size container. */
+[data-chat-scroll-under] [data-thread-window]:has(> .thread-timeline-shell) {
+  padding-top: var(--chat-scroll-inset);
+}
+
+[data-chat-scroll-under] .thread-timeline-shell {
+  margin-top: calc(-1 * var(--chat-scroll-inset));
+
+  & > [data-bottom-anchored-scroll] > [data-page-scroll-viewport] {
+    padding-top: var(--chat-scroll-inset);
+    scroll-padding-top: calc(var(--chat-scroll-inset) + 1rem);
+
+    & [data-sticky-user-message] {
+      top: var(--chat-scroll-inset);
+    }
+  }
+
+  & > [data-bottom-anchored-scroll] > [data-scroll-overlay] {
+    margin-top: var(--chat-scroll-inset);
+  }
+}
+
 @media (width < 48rem) {
   html[data-native-platform="ios"]
     [data-app-page-header][data-scroll-under]:has(
