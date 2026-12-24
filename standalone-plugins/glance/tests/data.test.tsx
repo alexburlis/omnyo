@@ -93,8 +93,6 @@ function cardRpc(
       }),
     "card.markSeen": () => ({ ok: true }),
     "cards.index": () => ({ cards: [] }),
-    "work.dismissFailure": () => ({ ok: true }),
-    "work.retryFailure": () => ({ ok: true }),
   };
 }
 
