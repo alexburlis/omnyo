@@ -78,7 +78,7 @@ type AppToastMethod = (
   options?: AppToastOptions,
 ) => string | number;
 
-const DEFAULT_TOAST_DURATION = 4000;
+export const DEFAULT_TOAST_DURATION = 4000;
 
 const TONE_ICON_CLASS: Record<AppToastTone, string> = {
   error: "text-destructive-text",

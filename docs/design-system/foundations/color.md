@@ -33,6 +33,8 @@ The root uses Onyx in dark mode when no palette stylesheet is active. The app se
 
 Use `--material-onyx-canvas` and `--material-onyx-ink` only for the Onyx definition and previews that explicitly show the dark palette. All active views read semantic roles. The desktop renderer resolves CSS expressions and sends validated sRGB values including alpha to its own window. Find uses these values for the field, count, controls, focus and no-match state. It updates in place as palettes change.
 
+The [design playground](../README.md#design-playground) can opt into `data-material-finish="glass"` on the preview document. The shared glass recipe then supplies the composer face, rim, header action reflections and lit navigation strip. Onyx keeps the same canvas and ink. The app defaults to matte Onyx. Use `--composer-reflection-strength` for the composer highlight (10%), `--glass-popover-blur` and `--glass-popover-opacity` for menus (20px and 76%), and `--glass-toast-blur` and `--glass-toast-opacity` for dark toasts (20px and 78%). Reduced transparency, extra contrast and forced colors still take precedence.
+
 The chat title uses `--material-header-tint` over the chat background. Apply `--material-header-filter` and `--material-header-mask` to its backdrop. Keep text and controls sharp. Use the solid background if the browser lacks backdrop filters or the user requests less transparency, more contrast or forced colours.
 
 | Shared treatment | Tokens |

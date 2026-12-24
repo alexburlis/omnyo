@@ -40,9 +40,13 @@
   @layer components {
     @supports (backdrop-filter: blur(1px)) {
       .omnyo-glass-popover {
-        background-color: color-mix(in oklab, var(--popover) 76%, transparent);
+        background-color: color-mix(
+          in oklab,
+          var(--popover) var(--glass-popover-opacity, 76%),
+          transparent
+        );
         background-image: var(--glass-face);
-        backdrop-filter: blur(20px) saturate(155%);
+        backdrop-filter: blur(var(--glass-popover-blur, 20px)) saturate(155%);
       }
     }
 

@@ -54,7 +54,7 @@
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) clamp(304px, 25vw, 348px);
+  grid-template-columns: minmax(0, 1fr) clamp(328px, 27vw, 360px);
 }
 .lab-workspace {
   display: flex;
@@ -145,8 +145,33 @@
   padding: calc(var(--spacing)*3) 0;
   border-bottom: 1px solid var(--border-hairline);
 }
-.lab-field:last-child {
+.lab-fields > :last-child .lab-field {
   border-bottom: 0;
+}
+.lab-finish {
+  justify-content: space-between;
+  padding-block: var(--spacing) calc(var(--spacing)*3);
+  border-bottom: var(--lab-border);
+}
+.lab-toasts {
+  padding-top: calc(var(--spacing)*2);
+}
+.lab-toasts h3 {
+  font-size: 13px;
+  font-weight: 600;
+}
+.lab-samples {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: calc(var(--spacing)*1.5);
+  margin-block: calc(var(--spacing)*1.5) calc(var(--spacing)*2);
+}
+.lab-samples button {
+  padding-inline: var(--spacing);
+  font-size: 12px;
+}
+.lab-toasts .lab-note {
+  padding-bottom: 0;
 }
 .lab-caption {
   min-height: 22px;
@@ -298,6 +323,10 @@
   .lab-actions,
   .lab-devices {
     gap: var(--spacing);
+  }
+  .lab-inspector [role="radio"] {
+    padding-inline: 1px;
+    font-size: 11px;
   }
   .lab-inspector {
     padding-inline: calc(var(--spacing)*3);

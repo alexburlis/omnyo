@@ -82,6 +82,29 @@ describe("Onyx playground", () => {
     expect(keys.sort()).toEqual(Object.keys(DEFAULTS).sort());
   });
 
+  it("retains the matte Onyx baseline and shares the glass and notification controls", () => {
+    const sample = decodeSettings(
+      "v1_glass-1_toastDuration-0_menuOpacity-70_toastBlur-12",
+    );
+
+    expect(DEFAULTS.glass).toBe(0);
+    expect(changedKeys(sample)).toEqual([
+      "glass",
+      "toastDuration",
+      "toastBlur",
+      "menuOpacity",
+    ]);
+    expect(handoff(sample)).toContain("matte → glass");
+    expect(handoff(sample)).toContain("4000ms → 0ms (hold until dismissed)");
+    expect(css).toContain('[data-material-finish="glass"]');
+    expect(css).toContain(
+      `--composer-reflection-strength, ${DEFAULTS.reflection}%`,
+    );
+    expect(css).toContain(
+      `--material-header-filter: blur(${DEFAULTS.headerBlur}px)`,
+    );
+  });
+
   it("serializes only edits in schema order and explains them in the handoff", () => {
     const settings = {
       ...DEFAULTS,

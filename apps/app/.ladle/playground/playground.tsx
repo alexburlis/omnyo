@@ -2,12 +2,14 @@ import { useEffect, useRef, useState } from "react";
 import { Button } from "@omnyo/shared-ui/button";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { Inspector } from "./inspector";
+import type { NotificationDemo } from "./notifications";
 import {
   DEFAULTS,
   changedKeys,
   encodeSettings,
   decodeSettings,
   handoff,
+  toastSample,
   type Settings,
 } from "./settings";
 import "./playground.css";
@@ -16,12 +18,16 @@ type Device = "desktop" | "phone";
 
 type CopyAction = "agent" | "link";
 
-function designURL(settings: Settings, device: Device) {
+type ToastPreview = { demo: NotificationDemo; replay: number };
+
+function designURL(settings: Settings, device: Device, demo: NotificationDemo) {
   const url = new URL(location.href);
   const design = encodeSettings(settings);
 
-  if (design) url.searchParams.set("design", design);
-  else url.searchParams.delete("design");
+  url.searchParams.set("design", design || "v1");
+
+  if (demo === "clear") url.searchParams.delete("toast");
+  else url.searchParams.set("toast", demo);
 
   if (design || device !== (window.innerWidth < 680 ? "phone" : "desktop"))
     url.searchParams.set("device", device);
@@ -35,11 +41,13 @@ function Viewport({
   device,
   settings,
   replay,
+  toast,
 }: {
   standalone: boolean;
   device: Device;
   settings: Settings;
   replay: number;
+  toast: ToastPreview;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const [bounds, resize] = useState({ width: 0, height: 0 });
@@ -88,7 +96,12 @@ function Viewport({
                 ? "?scene=1"
                 : "?story=start-here--sandbox&theme=dark&mode=preview&frame=playground"
             }
-            data-design={encodeSettings(settings) + ":" + replay}
+            data-design={[
+              encodeSettings(settings),
+              replay,
+              toast.demo,
+              toast.replay,
+            ].join(":")}
             style={{ width, height, transform: "scale(" + scale + ")" }}
           />
         </div>
@@ -104,8 +117,15 @@ type CopyStatus =
 
 export function Playground({ standalone = false }: { standalone?: boolean }) {
   const [settings, setSettings] = useState(() =>
-    decodeSettings(new URLSearchParams(location.search).get("design")),
+    decodeSettings(
+      new URLSearchParams(location.search).get("design") ?? "v1_glass-1",
+    ),
   );
+
+  const [toast, showToast] = useState<ToastPreview>(() => ({
+    demo: toastSample(new URLSearchParams(location.search).get("toast")),
+    replay: 1,
+  }));
 
   const [device, setDevice] = useState<Device>(() => {
     const saved = new URLSearchParams(location.search).get("device");
@@ -124,8 +144,12 @@ export function Playground({ standalone = false }: { standalone?: boolean }) {
 
   useEffect(() => {
     if (standalone)
-      history.replaceState(history.state, "", designURL(settings, device));
-  }, [standalone, settings, device]);
+      history.replaceState(
+        history.state,
+        "",
+        designURL(settings, device, toast.demo),
+      );
+  }, [standalone, settings, device, toast.demo]);
 
   useEffect(() => {
     if (status.kind !== "copied") return;
@@ -142,7 +166,9 @@ export function Playground({ standalone = false }: { standalone?: boolean }) {
 
   async function copy(action: CopyAction) {
     const text =
-      action === "agent" ? handoff(settings) : designURL(settings, device);
+      action === "agent"
+        ? handoff(settings)
+        : designURL(settings, device, toast.demo);
 
     try {
       await navigator.clipboard.writeText(text);
@@ -261,9 +287,18 @@ export function Playground({ standalone = false }: { standalone?: boolean }) {
             device={device}
             settings={original ? DEFAULTS : settings}
             replay={replay}
+            toast={toast}
           />
         </div>
-        <Inspector settings={settings} update={update} />
+        <Inspector
+          settings={settings}
+          update={update}
+          sample={toast.demo}
+          onToast={(demo) => {
+            showToast((previous) => ({ demo, replay: previous.replay + 1 }));
+            notify({ kind: "idle" });
+          }}
+        />
       </div>
     </main>
   );

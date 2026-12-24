@@ -3,9 +3,12 @@ import { Button } from "@omnyo/shared-ui/button";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { SegmentedControl } from "@omnyo/shared-ui/segmented-control";
 import { Slider } from "@omnyo/shared-ui/slider";
+import { Switch } from "@omnyo/shared-ui/switch";
+import type { NotificationDemo } from "./notifications";
 import {
   DEFAULTS,
   GROUPS,
+  TOAST_SAMPLES,
   changedKeys,
   handoff,
   type Settings,
@@ -29,7 +32,26 @@ function Field({
   const [draft, setDraft] = useState<string>();
 
   const change = (next: string | number) =>
-    update({ ...settings, [key]: next });
+    update({
+      ...settings,
+      [key]: next,
+      ...(key === "reflection" && next !== DEFAULTS.reflection
+        ? { glass: 1 }
+        : {}),
+    });
+
+  if (key === "glass")
+    return (
+      <label className="lab-caption lab-finish">
+        <span>Glass finish</span>
+        <Switch
+          id={id}
+          aria-label="Glass finish"
+          checked={Boolean(settings.glass)}
+          onCheckedChange={(checked) => change(checked ? 1 : 0)}
+        />
+      </label>
+    );
 
   const revert = () => {
     setDraft(undefined);
@@ -136,6 +158,8 @@ function Field({
 }
 
 const notes: Record<string, string> = {
+  Glass:
+    "Compare the glass composer and header controls with the matte Onyx finish.",
   Colors: "Pick a swatch or type a hex value. Only the preview changes.",
   Layout:
     "Open All projects for menu spacing. Right-click a chat to check long labels.",
@@ -143,8 +167,48 @@ const notes: Record<string, string> = {
     "Replay the menu, hover the branch or toggle activity. Use Phone to try sheet motion.",
 };
 
-export function Inspector({ settings, update }: EditorProps) {
-  const [section, setSection] = useState("Colors");
+function ToastExamples({
+  onToast,
+}: {
+  onToast: (demo: NotificationDemo) => void;
+}) {
+  return (
+    <section className="lab-toasts" aria-label="Notification examples">
+      <div className="lab-heading">
+        <h3>Notification toasts</h3>
+        <Button variant="ghost" size="sm" onClick={() => onToast("clear")}>
+          Clear
+        </Button>
+      </div>
+      <div className="lab-samples">
+        {(Object.keys(TOAST_SAMPLES) as NotificationDemo[])
+          .filter((key) => key !== "clear")
+          .map((key) => (
+            <Button
+              size="sm"
+              variant="outline"
+              key={key}
+              onClick={() => onToast(key)}
+            >
+              {TOAST_SAMPLES[key]}
+            </Button>
+          ))}
+      </div>
+      <p className="lab-note">Set duration to 0 to keep a toast open.</p>
+    </section>
+  );
+}
+
+export function Inspector({
+  settings,
+  update,
+  sample,
+  onToast,
+}: EditorProps & {
+  sample: NotificationDemo;
+  onToast: (demo: NotificationDemo) => void;
+}) {
+  const [section, setSection] = useState("Glass");
   const count = changedKeys(settings).length;
   const group = GROUPS.find((item) => item.label === section);
 
@@ -155,8 +219,11 @@ export function Inspector({ settings, update }: EditorProps) {
         <Button
           variant="ghost"
           size="sm"
-          onClick={() => update(DEFAULTS)}
-          disabled={!count}
+          onClick={() => {
+            update(DEFAULTS);
+            onToast("clear");
+          }}
+          disabled={!count && sample === "clear"}
         >
           <Icon name="RotateCcw" aria-hidden />
           Reset all
@@ -177,12 +244,12 @@ export function Inspector({ settings, update }: EditorProps) {
           <>
             <p className="lab-note">{notes[section]}</p>
             {group.controls.map((control) => (
-              <Field
-                key={control.key}
-                control={control}
-                settings={settings}
-                update={update}
-              />
+              <div key={control.key}>
+                {control.key === "toastDuration" && (
+                  <ToastExamples onToast={onToast} />
+                )}
+                <Field control={control} settings={settings} update={update} />
+              </div>
             ))}
           </>
         ) : (

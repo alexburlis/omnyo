@@ -4,6 +4,27 @@ import {
   MOTION_DURATION_MS,
 } from "@omnyo/shared-ui/design-tokens";
 
+import { DEFAULT_TOAST_DURATION } from "@/components/ui/app-toast";
+import type { NotificationDemo } from "./notifications";
+
+export const TOAST_SAMPLES = {
+  message: "Message",
+  success: "Success",
+  error: "Error",
+  warning: "Warning",
+  loading: "Loading",
+  stack: "Stack",
+  clear: "Clear",
+} satisfies Record<NotificationDemo, string>;
+
+export function toastSample(
+  value: string | null | undefined,
+): NotificationDemo {
+  return value && Object.hasOwn(TOAST_SAMPLES, value)
+    ? (value as NotificationDemo)
+    : "clear";
+}
+
 const colors = {
   sidebar: "#080809",
   canvas: "#0e0e10",
@@ -14,6 +35,14 @@ const colors = {
 };
 
 const numbers = {
+  glass: 0,
+  reflection: 10,
+  headerBlur: 16,
+  menuBlur: 20,
+  menuOpacity: 76,
+  toastDuration: DEFAULT_TOAST_DURATION,
+  toastBlur: 20,
+  toastOpacity: 78,
   radius: 8,
   spacing: 4,
   menuWidth: 352,
@@ -48,7 +77,7 @@ export type Control = {
   | {
       kind: "number";
       key: NumberKey;
-      unit: "px" | "ms";
+      unit: "px" | "ms" | "%" | "";
       min: number;
       max: number;
       step: number;
@@ -68,6 +97,23 @@ function pixels(
   step = 1,
 ): Control {
   return { kind: "number", key, label, source, min, max, step, unit: "px" };
+}
+
+function percent(
+  key: "reflection" | "menuOpacity" | "toastOpacity",
+  label: string,
+  source: string,
+): Control {
+  return {
+    kind: "number",
+    key,
+    label,
+    source,
+    unit: "%",
+    min: 0,
+    max: 100,
+    step: 1,
+  };
 }
 
 function timing(
@@ -92,6 +138,41 @@ export const GROUPS: readonly {
   label: string;
   controls: readonly Control[];
 }[] = [
+  {
+    label: "Glass",
+    controls: [
+      {
+        kind: "number",
+        key: "glass",
+        label: "Glass finish",
+        source: "data-material-finish",
+        min: 0,
+        max: 1,
+        step: 1,
+        unit: "",
+      },
+      {
+        kind: "number",
+        key: "toastDuration",
+        label: "Toast duration",
+        source: "DEFAULT_TOAST_DURATION",
+        min: 0,
+        max: 15000,
+        step: 100,
+        unit: "ms",
+      },
+      pixels("toastBlur", "Toast blur", "--glass-toast-blur", 0, 48),
+      percent("toastOpacity", "Toast opacity", "--glass-toast-opacity"),
+      percent(
+        "reflection",
+        "Composer reflection",
+        "--composer-reflection-strength",
+      ),
+      pixels("headerBlur", "Header blur", "--material-header-filter", 0, 48),
+      pixels("menuBlur", "Menu blur", "--glass-popover-blur", 0, 48),
+      percent("menuOpacity", "Menu opacity", "--glass-popover-opacity"),
+    ],
+  },
   {
     label: "Colors",
     controls: [
@@ -205,10 +286,14 @@ export function decodeSettings(value: string | null | undefined): Settings {
 }
 
 export function handoff(settings: Settings): string {
-  const lines = changes(settings).map(
-    ({ label, source, key, unit }) =>
-      `- ${label} (${source}) ${DEFAULTS[key]}${unit} → ${settings[key]}${unit}`,
-  );
+  const lines = changes(settings).map(({ label, source, key, unit }) => {
+    const delta =
+      key === "glass"
+        ? "matte → glass"
+        : `${DEFAULTS[key]}${unit} → ${settings[key]}${unit}`;
+
+    return `- ${label} (${source}) ${delta}${key === "toastDuration" && !settings[key] ? " (hold until dismissed)" : ""}`;
+  });
 
   return lines.length
     ? [

@@ -55,10 +55,10 @@
     .dark [data-sonner-toaster] [data-sonner-toast][data-styled="true"] {
       --lg-overlay-surface: color-mix(
         in oklab,
-        var(--popover) 78%,
+        var(--popover) var(--glass-toast-opacity, 78%),
         transparent
       );
-      --lg-surface-blur: 20px;
+      --lg-surface-blur: var(--glass-toast-blur, 20px);
       --lg-glass-sat: 1.8;
       --lg-specular-peak: 0.45;
       --lg-specular-floor: 0.07;

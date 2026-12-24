@@ -1,7 +1,13 @@
 import { useLayoutEffect, useSyncExternalStore } from "react";
 import { SheetDurationContext } from "@omnyo/shared-ui/responsive-overlay";
 import { Scene } from "./scene";
-import { changedKeys, decodeSettings, type SettingKey } from "./settings";
+import { Notifications } from "./notifications";
+import {
+  changedKeys,
+  decodeSettings,
+  toastSample,
+  type SettingKey,
+} from "./settings";
 import "./preview.css";
 
 function readFrame() {
@@ -22,6 +28,12 @@ function subscribe(update: () => void) {
 }
 
 const bindings: Partial<Record<SettingKey, string>> = {
+  reflection: "--composer-reflection-strength",
+  headerBlur: "--material-header-filter",
+  menuBlur: "--glass-popover-blur",
+  menuOpacity: "--glass-popover-opacity",
+  toastBlur: "--glass-toast-blur",
+  toastOpacity: "--glass-toast-opacity",
   sidebar: "--window-backdrop",
   canvas: "--material-onyx-canvas",
   ink: "--material-onyx-ink",
@@ -40,9 +52,9 @@ const bindings: Partial<Record<SettingKey, string>> = {
   panelPadding: "--op-panel-padding",
 };
 
-export function Preview() {
+export function Preview({ standalone = false }: { standalone?: boolean }) {
   const snapshot = useSyncExternalStore(subscribe, readFrame);
-  const [encoded, replay] = snapshot.split(":");
+  const [encoded, replay, toast, toastReplay] = snapshot.split(":");
   const settings = decodeSettings(encoded);
 
   useLayoutEffect(() => {
@@ -50,22 +62,41 @@ export function Preview() {
     const overrides = decodeSettings(encoded);
     const previous = new Map<string, string>();
     root.classList.add("op-scene");
+    const previousFinish = root.getAttribute("data-material-finish");
+
+    if (overrides.glass) root.dataset.materialFinish = "glass";
+    else root.removeAttribute("data-material-finish");
 
     for (const key of changedKeys(overrides)) {
       const property = bindings[key];
 
       if (!property) continue;
       const value = overrides[key];
-      const unit = property.startsWith("--motion-") ? "ms" : "px";
+
+      const unit = property.startsWith("--motion-")
+        ? "ms"
+        : key === "reflection" ||
+            key === "toastOpacity" ||
+            key === "menuOpacity"
+          ? "%"
+          : "px";
+
       previous.set(property, root.style.getPropertyValue(property));
       root.style.setProperty(
         property,
-        typeof value === "number" ? value + unit : value,
+        key === "headerBlur"
+          ? `blur(${value}px)`
+          : typeof value === "number"
+            ? value + unit
+            : value,
       );
     }
 
     return () => {
       root.classList.remove("op-scene");
+
+      if (previousFinish === null) root.removeAttribute("data-material-finish");
+      else root.setAttribute("data-material-finish", previousFinish);
 
       for (const [property, value] of previous)
         root.style.setProperty(property, value);
@@ -75,6 +106,14 @@ export function Preview() {
   return (
     <SheetDurationContext.Provider value={settings.sheet}>
       <Scene settings={settings} replay={Number(replay) || 0} />
+      {snapshot && (
+        <Notifications
+          standalone={standalone}
+          demo={toastSample(toast)}
+          replay={Number(toastReplay) || 0}
+          duration={settings.toastDuration}
+        />
+      )}
     </SheetDurationContext.Provider>
   );
 }

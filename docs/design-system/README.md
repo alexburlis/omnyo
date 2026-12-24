@@ -22,13 +22,18 @@ Run `pnpm design:play` from the repository root and open
 server with hot reload. The same editor is in **Start here → Playground**
 in the [component catalog](../../apps/app/.ladle/catalog/README.md).
 
-1. Change a color, layout value or duration. The sample chat uses shared UI,
-   the app sidebar and local sample data. Try chat search, right-click a row,
-   open the profile panel or hover over the branch.
-2. Select **Replay menu** for the project dropdown. Choose **Phone** to
-   try its compact sheet. **Original** compares against Onyx without losing
-   edits. **Reset all** clears them.
-3. **Copy link** captures the device and overrides. Reopen it on a machine
+1. A fresh preview opens with **Glass finish** enabled over Onyx. Select
+   **Original** to compare with the app’s matte Onyx default or **Reset all**
+   to clear the edits. Adjust the reflection on the composer, the header
+   blur, and the opacity and blur of menus and toasts.
+2. In **Glass**, try **Stack** for three sample notifications. Select
+   **Error** to retry or **Success** to undo a sample action. Set the preview
+   duration to 0 to keep a toast open. **Clear** dismisses the samples.
+3. Switch apps in the desktop icon strip, open the app picker from the title,
+   search chats, right-click a row, expand **Glance** or hover over the branch.
+   Destinations filter local sample chats. **Replay menu** opens the project
+   dropdown. Choose **Phone** to try its sheet and captioned navigation.
+4. **Copy link** captures the device, toast example and edits. Reopen it on a machine
    serving the same playground. **Changes** shows the affected tokens.
    **Copy for agent** copies their names and before/after values. Paste that
    list into a chat to request source edits.

@@ -74,7 +74,94 @@ try {
   };
 
   await page.goto(url.href);
+  await expect(page.locator('link[rel="icon"]')).toHaveAttribute(
+    "href",
+    /^data:image\/png/,
+  );
   await defaults();
+  const composer = preview.locator("[data-follow-up-composer-anchor]");
+  const glass = page.getByRole("switch", { name: "Glass finish" });
+  await expect(glass).toBeChecked();
+  await expect(composer).toHaveCSS("background-image", /radial-gradient/);
+  await glass.click();
+  await expect(composer).toHaveCSS("background-image", "none");
+  await glass.click();
+  await edit("reflection", "24");
+  await expect(root).toHaveCSS("--composer-reflection-strength", "24%");
+  await expect(composer).toHaveCSS("background-image", /radial-gradient/);
+  await preview.locator('[data-panel-toggle="Glance"]').click();
+  await expect(preview.getByRole("region", { name: "Glance" })).toBeVisible();
+
+  const rail = preview.getByRole("navigation", { name: "Primary navigation" });
+  const tabs = rail.getByRole("tab");
+
+  const widths = () =>
+    tabs.evaluateAll((items) =>
+      items.map((el) => el.getBoundingClientRect().width),
+    );
+
+  await expect(tabs).toHaveCount(7);
+  const initial = await widths();
+
+  for (const name of ["Inbox", "Tasks", "GitHub", "Chats"]) {
+    const target = rail.getByRole("tab", { name, exact: true });
+    await target.click();
+    await expect(target).toHaveAttribute("aria-selected", "true");
+    await expect(target).toHaveText("");
+    assert.deepEqual(await widths(), initial);
+  }
+
+  await preview.getByRole("button", { name: "Chats · All apps" }).click();
+  const appSearch = preview.getByLabel("Search apps");
+  await appSearch.fill("bot");
+  await expect(preview.locator(".picker-cell")).toHaveCount(1);
+  await appSearch.press("Escape");
+  await expect(appSearch).toBeHidden();
+
+  const panels = preview.locator("[data-app-toast-surface]");
+  const titles = preview.getByTestId("app-toast-title");
+
+  const clear = async () => {
+    await button("Clear").click();
+    await expect(panels).toHaveCount(0);
+  };
+
+  await edit("toastDuration", "0");
+  await button("Stack").click();
+  await expect(panels).toHaveCount(3);
+  const stackLink = new URL(page.url());
+  assert.equal(stackLink.searchParams.get("toast"), "stack");
+  assert.match(stackLink.searchParams.get("design"), /toastDuration-0/);
+  await expect(panels.first()).toHaveCSS("backdrop-filter", /blur\(20px\)/);
+  await edit("toastBlur", "8");
+  await expect(panels.first()).toHaveCSS("backdrop-filter", /blur\(8px\)/);
+  await expect(preview.locator("[data-sonner-toaster]")).toHaveAttribute(
+    "data-x-position",
+    "right",
+  );
+  await clear();
+  await button("Error").click();
+  await preview.getByRole("button", { name: "Retry", exact: true }).click();
+  await expect(titles).toHaveText(["Draft saved"]);
+  await clear();
+  await button("Success").click();
+  await preview.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(titles).toHaveText(["Chat restored"]);
+  await preview.getByRole("button", { name: "Dismiss notification" }).click();
+  await expect(panels).toHaveCount(0);
+
+  for (const demo of ["Loading", "Warning", "Message"]) {
+    await button(demo).click();
+    await expect(panels).toHaveCount(1);
+    await clear();
+  }
+
+  await button("Message").click();
+  await expect(panels).toHaveCount(1);
+  await edit("toastDuration", "600");
+  await expect(panels).toHaveCount(0);
+
+  await preview.getByRole("button", { name: "Search", exact: true }).click();
   const search = preview.getByLabel("Search chats");
   const rows = preview.locator("[data-sidebar-thread-id]");
   await expect(rows).toHaveCount(8);
@@ -143,7 +230,17 @@ try {
   await defaults();
   await tab("Layout");
   await expect(control("menuPadding")).toHaveValue("5");
-  await expect(page).toHaveURL(url.href);
+  const reset = new URL(url.href);
+  reset.searchParams.set("design", "v1");
+  await expect(page).toHaveURL(reset.href);
+  await tab("Glass");
+  await button("Stack").click();
+  await expect(panels).toHaveCount(3);
+  await button("Reset all").click();
+  await expect(panels).toHaveCount(0);
+  await expect(page).toHaveURL(reset.href);
+  await tab("Layout");
+  await expect(composer).toHaveCSS("background-image", "none");
 
   await edit("menuWidth", "240");
   await rows.first().click({ button: "right" });
@@ -159,6 +256,17 @@ try {
   await button("Phone").click();
   await expect.poll(width).toBeLessThan(500);
   await expect(preview.getByLabel("Message", { exact: true })).toBeVisible();
+  await tab("Glass");
+  await edit("toastDuration", "0");
+  await button("Stack").click();
+  await expect(preview.locator("[data-sonner-toaster]")).toHaveAttribute(
+    "data-x-position",
+    "center",
+  );
+  await expect(
+    preview.locator('[data-sonner-toast][data-visible="true"]'),
+  ).toHaveCount(2);
+  await clear();
   await button("Replay menu").click();
   const sheet = preview.getByRole("dialog", { name: "Projects" });
   await expect(sheet).toBeVisible();
@@ -175,7 +283,9 @@ try {
     await page.evaluate(() => document.documentElement.scrollWidth <= 390),
   );
   assert.deepEqual(errors, []);
-  console.log("PASS: live controls, menu, switch, sharing, reset and phone");
+  console.log(
+    "PASS: fixed icon rail, picker, glass, Glance, actionable toasts, live controls, menu, switch, sharing, reset and phone",
+  );
 } finally {
   await browser.close();
 }

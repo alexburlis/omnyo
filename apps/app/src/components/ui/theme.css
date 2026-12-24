@@ -900,7 +900,7 @@ html[data-native-platform="ios"]
   --material-onyx-ink: #eaeaed;
   --material-composer-reflection: color-mix(
     in oklab,
-    var(--timeline-accent) 10%,
+    var(--timeline-accent) var(--composer-reflection-strength, 10%),
     transparent
   );
   --material-composer-glass: color-mix(
@@ -1594,7 +1594,8 @@ html[data-native-platform="ios"]
   );
 }
 
-.dark[data-app-palette] .omnyo-lit-sidebar {
+.dark:is([data-app-palette], [data-material-finish="glass"])
+  .omnyo-lit-sidebar {
   --rail-track: color-mix(in oklab, var(--shadow-color) 80%, transparent);
   --material-bar-shadow:
     inset 0 1px 2px 0 color-mix(in oklab, var(--shadow-color) 100%, transparent),
@@ -1658,19 +1659,24 @@ html[data-native-platform="ios"]
   --material-line: var(--border);
   --material-panel: #161618;
   --material-composer: var(--material-panel);
-  --material-composer-glass: var(--material-composer);
-  --material-composer-face: none;
-  --material-composer-shadow: var(--material-shadow-raised);
-  --material-composer-button: none;
   --material-code: var(--muted);
   --material-chrome: var(--sidebar);
   --material-chrome-solid: var(--sidebar);
   --material-chrome-edge: var(--sidebar);
-  --material-reflection: none;
   --material-bar-shadow: inset 0 0 0 1px var(--material-line);
   --ambient-1: transparent;
   --ambient-2: transparent;
   --ambient-3: transparent;
+}
+
+/* Keep the finish independent of the palette so previews can compare
+ * the shared glass recipe with Onyx without changing any colors. */
+:root:where(.dark:not([data-app-palette], [data-material-finish="glass"])) {
+  --material-composer-glass: var(--material-composer);
+  --material-composer-face: none;
+  --material-composer-shadow: var(--material-shadow-raised);
+  --material-composer-button: none;
+  --material-reflection: none;
 }
 
 /* Filled surfaces inherit the stronger text tiers. :where keeps theme and
