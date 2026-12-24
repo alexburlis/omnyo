@@ -4,7 +4,7 @@ Notify when a chat finishes, needs input (even mid-turn), or errors in Settings 
 
 In Omnyo, alerts stay in the app. Chime plays enabled sounds for the connected workspace. The chat on screen gets no extra card or toast. Use Chime’s visible-chat mute to silence sounds there too.
 
-On desktop and web, up to two cards sit beside the chat. Over the conversation, one shows for 8 seconds. Hover or focus to pause. Answer directly, select the title to open the chat, **+N** to cycle or **×** to dismiss. Finished chats get a short toast with **Open chat**. A completion can wait up to 30 seconds for a reply suggestion (5 seconds to start).
+On desktop and web, up to two cards sit beside the chat. Over the conversation, one shows for 8 seconds. Hover or focus to pause. Click the title or message to open the chat and close the card immediately. You can also answer directly, use **+N** to cycle or **×** to dismiss. Finished chats get a short toast with **Open chat**. A completion can wait up to 30 seconds for a reply suggestion (5 seconds to start).
 
 When you switch away, the OS handles alerts. Browsers need an open HTTPS or localhost tab and permission. Desktop needs the app running (closing the last window quits on Windows and Linux). Mobile uses Expo push, with a toast in the foreground and system notifications in the background. Delivery failures reach `status` and Sentry.
 
