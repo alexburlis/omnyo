@@ -318,8 +318,9 @@ function buildCompactOpening(args: {
   minimalCoreOnly: boolean;
   toolNames: ReadonlySet<string>;
   skillNames: ReadonlySet<string>;
+  procedureNames: ReadonlySet<string>;
 }): string {
-  const { toolNames, skillNames } = args;
+  const { toolNames, skillNames, procedureNames } = args;
 
   if (args.minimalCoreOnly && !args.includeLookup) {
     const minimalParts = [
@@ -354,7 +355,7 @@ function buildCompactOpening(args: {
 
     if (toolNames.has("ManagedScratch")) {
       workflowParts.push(
-        "Use ManagedScratch for disposable files and managed previews.",
+        "Use ManagedScratch for disposable files; use managed previews for local dev servers.",
       );
     }
 
@@ -369,7 +370,7 @@ function buildCompactOpening(args: {
 
     const visualParts: string[] = [];
 
-    if (skillNames.has("canvas")) {
+    if (skillNames.has("canvas") || procedureNames.has("canvas")) {
       visualParts.push("Canvas for dashboards");
     }
 
@@ -443,7 +444,7 @@ function buildCompactOpening(args: {
     triggerParts.push("Use ManagedScratch for disposable intermediates.");
   }
 
-  if (skillNames.has("canvas")) {
+  if (skillNames.has("canvas") || procedureNames.has("canvas")) {
     triggerParts.push("For dashboards use Canvas.");
   }
 
@@ -498,7 +499,7 @@ function buildCompactOpening(args: {
 
   lookupItems.push("preview");
 
-  if (skillNames.has("canvas")) {
+  if (skillNames.has("canvas") || procedureNames.has("canvas")) {
     lookupItems.push("Canvas");
   }
 
@@ -754,7 +755,13 @@ export function deriveThreadContextCatalog(args: {
       name: item.pluginId,
       summary: summarizeText(item.text, item.pluginId),
       pluginId: item.pluginId,
-      keywords: [item.pluginId, item.pluginId.replace(/^omnyo--/u, "")],
+      keywords: [
+        ...new Set([
+          item.pluginId,
+          item.pluginId.replace(/^omnyo--/u, ""),
+          ...tokenizeQuery(item.text),
+        ]),
+      ],
       loadContent: () => item.text,
     });
   };
@@ -844,6 +851,11 @@ export function deriveThreadContextCatalog(args: {
     minimalCoreOnly,
     toolNames: new Set(args.selectedTools.map((record) => record.tool.name)),
     skillNames: productSkillNames,
+    procedureNames: new Set(
+      entries
+        .filter((entry) => entry.kind === "procedure")
+        .map((entry) => entry.name),
+    ),
   });
 
   const instructions = [
@@ -1203,55 +1215,114 @@ function isEntryActive(
   return pluginActiveCheck(entry.pluginId);
 }
 
-function scoreEntry(entry: ContextCatalogEntry, query: string): number {
+const LOOKUP_STOPWORDS = new Set([
+  "a",
+  "an",
+  "the",
+  "to",
+  "for",
+  "of",
+  "in",
+  "on",
+  "and",
+  "or",
+  "is",
+  "are",
+  "be",
+  "by",
+  "at",
+  "as",
+  "with",
+  "from",
+  "this",
+  "that",
+  "it",
+  "its",
+  "how",
+  "what",
+  "which",
+  "who",
+  "can",
+  "do",
+  "my",
+  "our",
+  "your",
+]);
+
+function scoreEntry(
+  entry: ContextCatalogEntry,
+  query: string,
+): { exact: boolean; matchedTokens: number; score: number } {
   const normalized = query.trim().toLowerCase();
 
   if (normalized.length === 0) {
-    return 0;
+    return { exact: false, matchedTokens: 0, score: 0 };
   }
+
+  const rawTokens = tokenizeQuery(normalized);
+
+  if (rawTokens.length === 0) {
+    return { exact: false, matchedTokens: 0, score: 0 };
+  }
+
+  const filteredTokens = rawTokens.filter(
+    (token) => !LOOKUP_STOPWORDS.has(token),
+  );
+
+  const tokens = filteredTokens.length > 0 ? filteredTokens : rawTokens;
 
   if (
     entry.id.toLowerCase() === normalized ||
     entry.name.toLowerCase() === normalized
   ) {
-    return 100;
+    return { exact: true, matchedTokens: tokens.length, score: 1000 };
   }
 
-  const tokens = tokenizeQuery(normalized);
+  const nameTokens = new Set(tokenizeQuery(entry.name));
 
-  if (tokens.length === 0) {
-    return 0;
-  }
+  const entryTokens = new Set([
+    ...tokenizeQuery(entry.id),
+    ...tokenizeQuery(entry.name),
+    ...tokenizeQuery(entry.summary),
+    ...(entry.pluginId ? tokenizeQuery(entry.pluginId) : []),
+    ...entry.keywords.flatMap((keyword) => tokenizeQuery(keyword)),
+  ]);
 
-  const haystack = [
-    entry.id,
-    entry.name,
-    entry.summary,
-    ...(entry.pluginId ? [entry.pluginId] : []),
-    ...entry.keywords,
-  ]
-    .join(" ")
-    .toLowerCase();
+  const entryTokenList = [...entryTokens];
 
+  let matchedTokens = 0;
   let score = 0;
 
   for (const token of tokens) {
     if (entry.name.toLowerCase() === token) {
-      score += 20;
-    } else if (entry.name.toLowerCase().includes(token)) {
-      score += 10;
-    } else if (
-      entry.keywords.some((keyword) => keyword.toLowerCase() === token)
-    ) {
+      matchedTokens += 1;
+      score += 25;
+    } else if (nameTokens.has(token)) {
+      matchedTokens += 1;
+      score += 16;
+    } else if (entryTokens.has(token)) {
+      matchedTokens += 1;
       score += 8;
-    } else if (haystack.includes(token)) {
-      score += 3;
-    } else {
-      return 0;
+    } else if (
+      token.length >= 4 &&
+      entryTokenList.some(
+        (entryToken) =>
+          entryToken.length >= 4 &&
+          (entryToken.startsWith(token) || token.startsWith(entryToken)),
+      )
+    ) {
+      matchedTokens += 1;
+      score += 5;
     }
   }
 
-  return score;
+  if (matchedTokens === 0) {
+    return { exact: false, matchedTokens: 0, score: 0 };
+  }
+
+  score += Math.round((matchedTokens / tokens.length) * 30);
+
+  return { exact: false, matchedTokens, score };
 }
 
 export function handleOmnyoLookupToolCall(args: {
@@ -1372,11 +1443,14 @@ export function handleOmnyoLookupToolCall(args: {
   });
 
   const scored = candidates
-    .map((entry) => ({ entry, score: scoreEntry(entry, query ?? "") }))
+    .map((entry) => ({ entry, ...scoreEntry(entry, query ?? "") }))
     .filter((item) => item.score > 0)
     .sort(
       (left, right) =>
-        right.score - left.score || left.entry.id.localeCompare(right.entry.id),
+        Number(right.exact) - Number(left.exact) ||
+        right.matchedTokens - left.matchedTokens ||
+        right.score - left.score ||
+        left.entry.id.localeCompare(right.entry.id),
     );
 
   if (scored.length === 0) {
@@ -1392,8 +1466,17 @@ export function handleOmnyoLookupToolCall(args: {
   }
 
   const top = scored[0];
+  const second = scored[1];
 
-  if (top && scored.length === 1) {
+  const isClearBestMatch =
+    top !== undefined &&
+    (scored.length === 1 ||
+      (top.exact && !second?.exact) ||
+      (top.matchedTokens >= 2 &&
+        top.matchedTokens > (second?.matchedTokens ?? 0) &&
+        top.score >= (second?.score ?? 0) * 1.35));
+
+  if (top && isClearBestMatch) {
     return {
       success: true,
       contentItems: [
@@ -1418,7 +1501,14 @@ export function handleOmnyoLookupToolCall(args: {
     };
   }
 
-  const topMatches = scored
+  const filteredMatches =
+    top && top.matchedTokens >= 2
+      ? scored.filter(
+          (item) => item.matchedTokens >= Math.ceil(top.matchedTokens / 2),
+        )
+      : scored;
+
+  const topMatches = filteredMatches
     .slice(0, MAX_AMBIGUOUS_RESULTS)
     .map(({ entry }) => ({
       id: entry.id,

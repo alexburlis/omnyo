@@ -474,17 +474,6 @@ describe("context catalog derivation, lookup, and dispatch validation", () => {
   it("keeps unproven routes and legacy host daemons on legacy context mode by default", () => {
     assertAllBundledPluginsClassified();
 
-    expect(
-      resolveAutomaticThreadContextPolicy({
-        providerId: "codex",
-        hostSupportsCatalogRevision: false,
-      }),
-    ).toMatchObject({
-      contextMode: "legacy",
-      discoveryStrategy: "static-full",
-      reason: "host daemon does not advertise supportsCatalogRevision",
-    });
-
     for (const providerId of [
       "codex",
       "claude-code",
@@ -492,7 +481,19 @@ describe("context catalog derivation, lookup, and dispatch validation", () => {
       "acp-antigravity",
       "acp-opencode",
     ]) {
+      expect(
+        resolveAutomaticThreadContextPolicy({
+          providerId,
+          hostSupportsCatalogRevision: false,
+        }),
+      ).toMatchObject({
+        contextMode: "legacy",
+        discoveryStrategy: "static-full",
+        reason: "host daemon does not advertise supportsCatalogRevision",
+      });
+
       expect(CONTEXT_ROUTE_POLICIES[providerId]?.status).toBe("unproven");
+      expect(CONTEXT_ROUTE_POLICIES[providerId]?.liveTrialPassed).toBe(false);
       expect(
         resolveAutomaticThreadContextPolicy({
           providerId,
@@ -507,5 +508,293 @@ describe("context catalog derivation, lookup, and dispatch validation", () => {
         hostSupportsCatalogRevision: true,
       }).contextMode,
     ).toBe("legacy");
+  });
+
+  it("indexes procedure tokens past the 180-char summary and resolves unique exact names in one round while keeping exact ties ambiguous", () => {
+    const padding = "intro ".repeat(45);
+
+    const catalog = deriveThreadContextCatalog({
+      sessionId: "sess-lookup-kw",
+      threadId: "thr-lookup-kw",
+      environmentId: "env-lookup-kw",
+      workspacePath: "/synthetic/ws",
+      providerId: "acp-antigravity",
+      model: "gemini-test",
+      actorUserId: "local-owner",
+      discoveryStrategy: "lazy-mcp",
+      supportsNativeUserQuestion: false,
+      questionOwnerThreadId: null,
+      interactiveOnly: false,
+      explicitWaits: false,
+      coreWaitInstructions: "Detailed wait instructions.",
+      selectedTools: [],
+      staticInstructions: [
+        {
+          pluginId: "glance",
+          text: `${padding}register and restart managed previews via omnyo preview register.`,
+        },
+        {
+          pluginId: "omnyo--tidy",
+          text: "Mentions canvas in passing only.",
+        },
+        {
+          pluginId: "canvas",
+          text: "Interactive board workflow.",
+        },
+        {
+          pluginId: "canvas",
+          text: "Dynamic canvas override workflow.",
+        },
+      ],
+      dynamicInstructions: [
+        {
+          pluginId: "canvas",
+          text: "Dynamic canvas entry sharing exact name.",
+        },
+        {
+          pluginId: "unique-board",
+          text: "Unique exact name procedure.",
+        },
+      ],
+      skillCatalogEntries: [],
+      skillTreeRegistry: new SkillTreeRegistry(),
+      dataDirAgentInstructions: null,
+      workspaceAgentInstructions: null,
+    });
+
+    setThreadContextCatalog(catalog);
+
+    const deepMatch = handleOmnyoLookupToolCall({
+      threadId: "thr-lookup-kw",
+      catalogRevision: catalog.revision,
+      input: { query: "register restart previews" },
+      isPluginActive: () => true,
+    });
+
+    expect(deepMatch.success).toBe(true);
+
+    const deepJson = JSON.parse(
+      deepMatch.contentItems[0]?.type === "inputText"
+        ? deepMatch.contentItems[0].text
+        : "{}",
+    ) as { status: string; id: string };
+
+    expect(deepJson.status).toBe("matched");
+    expect(deepJson.id).toBe("procedure:plugin:glance");
+
+    const uniqueExactCatalog = deriveThreadContextCatalog({
+      sessionId: "sess-lookup-exact",
+      threadId: "thr-lookup-exact",
+      environmentId: "env-lookup-exact",
+      workspacePath: "/synthetic/ws",
+      providerId: "acp-antigravity",
+      model: "gemini-test",
+      actorUserId: "local-owner",
+      discoveryStrategy: "lazy-mcp",
+      supportsNativeUserQuestion: false,
+      questionOwnerThreadId: null,
+      interactiveOnly: false,
+      explicitWaits: false,
+      coreWaitInstructions: "",
+      selectedTools: [],
+      staticInstructions: [
+        {
+          pluginId: "canvas",
+          text: "Turn on interactive board with omnyo canvas on.",
+        },
+        {
+          pluginId: "omnyo--tidy",
+          text: "Mentions canvas in passing only.",
+        },
+      ],
+      dynamicInstructions: [],
+      skillCatalogEntries: [],
+      skillTreeRegistry: new SkillTreeRegistry(),
+      dataDirAgentInstructions: null,
+      workspaceAgentInstructions: null,
+    });
+
+    setThreadContextCatalog(uniqueExactCatalog);
+
+    const exactMatch = handleOmnyoLookupToolCall({
+      threadId: "thr-lookup-exact",
+      catalogRevision: uniqueExactCatalog.revision,
+      input: { query: "canvas" },
+      isPluginActive: () => true,
+    });
+
+    expect(exactMatch.success).toBe(true);
+
+    const exactJson = JSON.parse(
+      exactMatch.contentItems[0]?.type === "inputText"
+        ? exactMatch.contentItems[0].text
+        : "{}",
+    ) as { status: string; id: string };
+
+    expect(exactJson.status).toBe("matched");
+    expect(exactJson.id).toBe("procedure:plugin:canvas");
+
+    const tieMatch = handleOmnyoLookupToolCall({
+      threadId: "thr-lookup-kw",
+      catalogRevision: catalog.revision,
+      input: { query: "canvas" },
+      isPluginActive: () => true,
+    });
+
+    expect(tieMatch.success).toBe(true);
+
+    const tieJson = JSON.parse(
+      tieMatch.contentItems[0]?.type === "inputText"
+        ? tieMatch.contentItems[0].text
+        : "{}",
+    ) as { status: string; matches: Array<{ id: string }> };
+
+    expect(tieJson.status).toBe("ambiguous");
+    expect(tieJson.matches.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("matches multi-word natural-language queries partially, avoids substring false positives, and reflects plugin procedures in lazy-mcp opening", () => {
+    const catalog = deriveThreadContextCatalog({
+      sessionId: "sess-nl-lookup",
+      threadId: "thr-nl-lookup",
+      environmentId: "env-nl-lookup",
+      workspacePath: "/synthetic/ws",
+      providerId: "acp-antigravity",
+      model: "gemini-test",
+      actorUserId: "local-owner",
+      discoveryStrategy: "lazy-mcp",
+      supportsNativeUserQuestion: true,
+      questionOwnerThreadId: null,
+      interactiveOnly: false,
+      explicitWaits: false,
+      coreWaitInstructions: "",
+      selectedTools: [
+        {
+          tool: {
+            name: "ManagedScratch",
+            description: "Allocate disposable scratch.",
+            inputSchema: { type: "object", properties: {} },
+          },
+          instructions: null,
+          pluginId: "omnyo--storage-retention",
+          registeredInputSchema: { type: "object", properties: {} },
+        },
+      ],
+      staticInstructions: [
+        {
+          pluginId: "canvas",
+          text: "Prefer Canvas for interactive dashboards built or revised during a chat: run omnyo canvas on to enable the board.",
+        },
+        {
+          pluginId: "inline-vis",
+          text: "Use charts for multi-point dashboards.",
+        },
+        {
+          pluginId: "glance",
+          text: "Register and restart managed previews via omnyo preview register and omnyo preview restart.",
+        },
+      ],
+      dynamicInstructions: [],
+      skillCatalogEntries: [
+        {
+          provenance: { kind: "plugin", pluginId: "tidy" },
+          runtimeSource: {
+            kind: "workspace-path",
+            sourceType: "project",
+            name: "ready-to-archive",
+            description:
+              "Inspect chats that are ready to archive with omnyo tidy list.",
+            sourceRootPath: "/synthetic/skills/ready-to-archive",
+            skillFilePath: "/synthetic/skills/ready-to-archive/SKILL.md",
+          },
+        },
+      ],
+      skillTreeRegistry: new SkillTreeRegistry(),
+      dataDirAgentInstructions: null,
+      workspaceAgentInstructions: null,
+    });
+
+    setThreadContextCatalog(catalog);
+
+    expect(catalog.instructions).toContain(
+      "Use ManagedScratch for disposable files; use managed previews for local dev servers.",
+    );
+    expect(catalog.instructions).toContain("Canvas for dashboards");
+
+    const previewRes = handleOmnyoLookupToolCall({
+      threadId: "thr-nl-lookup",
+      catalogRevision: catalog.revision,
+      input: { query: "managed preview register start local dev server" },
+      isPluginActive: () => true,
+    });
+
+    expect(previewRes.success).toBe(true);
+
+    const previewJson = JSON.parse(
+      previewRes.contentItems[0]?.type === "inputText"
+        ? previewRes.contentItems[0].text
+        : "{}",
+    ) as { status: string; id?: string; matches?: Array<{ id: string }> };
+
+    expect(["matched", "ambiguous"]).toContain(previewJson.status);
+    expect(previewJson.id ?? previewJson.matches?.[0]?.id).toBe(
+      "procedure:plugin:glance",
+    );
+
+    const boardRes = handleOmnyoLookupToolCall({
+      threadId: "thr-nl-lookup",
+      catalogRevision: catalog.revision,
+      input: { query: "interactive dashboard board" },
+      isPluginActive: () => true,
+    });
+
+    expect(boardRes.success).toBe(true);
+
+    const boardJson = JSON.parse(
+      boardRes.contentItems[0]?.type === "inputText"
+        ? boardRes.contentItems[0].text
+        : "{}",
+    ) as { status: string; id?: string };
+
+    expect(boardJson.status).toBe("matched");
+    expect(boardJson.id).toBe("procedure:plugin:canvas");
+
+    const archiveRes = handleOmnyoLookupToolCall({
+      threadId: "thr-nl-lookup",
+      catalogRevision: catalog.revision,
+      input: { query: "archive ready chats CLI command" },
+      isPluginActive: () => true,
+    });
+
+    expect(archiveRes.success).toBe(true);
+
+    const archiveJson = JSON.parse(
+      archiveRes.contentItems[0]?.type === "inputText"
+        ? archiveRes.contentItems[0].text
+        : "{}",
+    ) as { status: string; id?: string; matches?: Array<{ id: string }> };
+
+    expect(["matched", "ambiguous"]).toContain(archiveJson.status);
+    expect(archiveJson.id ?? archiveJson.matches?.[0]?.id).toBe(
+      "skill:ready-to-archive",
+    );
+
+    const onlyBoardRes = handleOmnyoLookupToolCall({
+      threadId: "thr-nl-lookup",
+      catalogRevision: catalog.revision,
+      input: { query: "board" },
+      isPluginActive: () => true,
+    });
+
+    expect(onlyBoardRes.success).toBe(true);
+
+    const onlyBoardJson = JSON.parse(
+      onlyBoardRes.contentItems[0]?.type === "inputText"
+        ? onlyBoardRes.contentItems[0].text
+        : "{}",
+    ) as { status: string; id?: string };
+
+    expect(onlyBoardJson.status).toBe("matched");
+    expect(onlyBoardJson.id).toBe("procedure:plugin:canvas");
   });
 });

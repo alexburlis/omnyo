@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import type { Server } from "node:http";
 import { createRequire } from "node:module";
@@ -338,7 +339,7 @@ function countTokensBatch(texts: readonly string[]): number[] {
     input: JSON.stringify(texts),
     encoding: "utf8",
     maxBuffer: 32 * 1024 * 1024,
-    timeout: 60_000,
+    timeout: 180_000,
   });
 
   const parsed: unknown = JSON.parse(stdout);
@@ -2470,7 +2471,32 @@ async function measureManifest(args: {
   }
 }
 
+function ensureCanvasMediaCodecStaged(): void {
+  const canvasRoot = path.join(REPO_ROOT, "standalone-plugins", "canvas");
+
+  const markerPath = path.join(
+    canvasRoot,
+    "dist",
+    "media-codec",
+    "platform.json",
+  );
+
+  const stageScript = path.join(canvasRoot, "scripts", "stage-assets.mjs");
+
+  if (existsSync(markerPath) || !existsSync(stageScript)) {
+    return;
+  }
+
+  execFileSync(process.execPath, [stageScript], {
+    cwd: canvasRoot,
+    stdio: "pipe",
+    timeout: 120_000,
+  });
+}
+
 async function main() {
+  ensureCanvasMediaCodecStaged();
+
   const { values } = parseArgs({
     options: {
       profile: { type: "string", default: "baseline" },

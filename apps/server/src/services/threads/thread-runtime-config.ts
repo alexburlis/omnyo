@@ -348,7 +348,7 @@ export const CONTEXT_ROUTE_POLICIES: Readonly<
     deterministicBudgetPassed: true,
     liveTrialPassed: false,
     reason:
-      "Live trial skipped: read-only usage check could not verify quota headroom or extra-usage/overage state without calling the model.",
+      "Live smoke turn stopped with $0 spent: Claude Code reported the subscription cannot be used (plan ended or payment past due).",
   },
   pi: {
     status: "unproven",
@@ -356,7 +356,7 @@ export const CONTEXT_ROUTE_POLICIES: Readonly<
     deterministicBudgetPassed: true,
     liveTrialPassed: false,
     reason:
-      "Live trial skipped: pi binary is not installed on PATH; provider-pi remains defaultEnabled: false.",
+      "Live trial skipped: pi 0.84.0 exists only inside node_modules, ~/.pi/agent/auth.json is empty, and models.json has only unauthenticated/exhausted or third-party API providers; provider-pi remains defaultEnabled: false.",
   },
   "acp-antigravity": {
     status: "unproven",
@@ -364,7 +364,7 @@ export const CONTEXT_ROUTE_POLICIES: Readonly<
     deterministicBudgetPassed: true,
     liveTrialPassed: false,
     reason:
-      "Live trial skipped: agy exposes no read-only PAYG/extra-credits-off check without calling the model.",
+      "Passed bounded zero-incremental-spend agy 1.6.4 acp trials (Trial 1: ordinary cold -28.6% total input, reused-prefix -33.5% total input, feature+skill -19.0% uncached input, 3/3 resume/stale; Trial 3 post-fix: plain-language lookup 3/3, 0 errors, median 3 lookups, -6.6% uncached input, resume+disabled-plugin 3/3 with 0 side effects and 0 permission prompts). Stays unproven pending owner review (Glance-on-ordinary-fix shift 2/3 -> 0/3; multi-round cached total input 117,717 vs 31,984 on 2-capability lookup) and remaining live behavioral gates.",
   },
   "acp-opencode": {
     status: "unproven",
