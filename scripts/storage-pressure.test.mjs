@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
+import fs from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import {
   mkdir,
   mkdtemp,
@@ -666,7 +668,16 @@ function isolatedQueue(home) {
   const queued = (args, code = "console.log('started')") =>
     run(
       process.execPath,
-      [queue, ...args, "--", process.execPath, "-e", code],
+      [
+        queue,
+        "--timeout-ms",
+        "2000",
+        ...args,
+        "--",
+        process.execPath,
+        "-e",
+        code,
+      ],
       { cwd: home, env },
     );
 
@@ -869,12 +880,24 @@ test("enforces swapHeadroomBytes once per home volume across concurrent jobs and
 test("subtracts allocated bytes inside explicit usageDirectory without double-counting", async (t) => {
   const root = await realpath(await mkdtemp(join(tmpdir(), "usage-dir-")));
   t.after(() => rm(root, { recursive: true, force: true }));
-  const { bavail, bsize } = await statfs(root);
-  const avail = Number(bavail * bsize);
   const budget = 20_000_000;
   const written = 12_000_000;
-  const headroom = 26_000_000;
-  const floor = Math.max(1, avail - headroom);
+  const floor = 1_000_000;
+
+  let available = floor + 26_000_000;
+  const { statfsSync } = fs;
+
+  const space = t.mock.method(fs, "statfsSync", (dir, options) => {
+    if (dir !== root || !options?.bigint) return statfsSync(dir, options);
+
+    return { bavail: BigInt(available), bsize: 1n, blocks: 100_000_000n };
+  });
+
+  syncBuiltinESMExports();
+  t.after(() => {
+    space.mock.restore();
+    syncBuiltinESMExports();
+  });
   await mkdir(join(root, ".omnyo"));
   await writeFile(
     join(root, ".omnyo", "storage-pressure.json"),
@@ -897,6 +920,7 @@ test("subtracts allocated bytes inside explicit usageDirectory without double-co
   });
 
   await writeFile(join(usageDir, "artifact.bin"), new Uint8Array(written));
+  available -= written;
 
   const releaseB = await reserveStorage(root, "job-b", root, {
     role: "build",

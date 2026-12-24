@@ -676,6 +676,15 @@ export async function withBuildQueue(options, fn) {
 }
 
 function pressureStatus(ticket) {
+  if (ticket.diskWait) {
+    const { retryAt } = ticket.diskWait;
+
+    return retryAt === null
+      ? ", waiting for disk space"
+      : ", waiting for disk space, next check at " +
+          new Date(retryAt).toISOString();
+  }
+
   return ticket.memoryPressure
     ? ", waiting for normal macOS memory pressure (" +
         ticket.memoryPressure +
@@ -726,7 +735,7 @@ async function runTicket(opts, task) {
         await rm(ticketPath, { force: true });
         process.env.OMNYO_BUILD_QUEUE_HELD = ticketId;
 
-        if (announced || retries)
+        if (announced || memoryRetries || diskRetries)
           process.stderr.write(
             `[omnyo-build-queue] acquired "${label}" after ${ticket.waitedMs}ms\n`,
           );
@@ -813,6 +822,8 @@ async function runTicket(opts, task) {
       }
     }
 
+    if (ticket.reentrant && build) await checkBuildSpace(cwd);
+
     if (ticket.reentrant && ticket.ticketId && !opts.vmInstall) return run();
 
     return withBuildReservation(cwd, opts.vmInstall, run, claimId, {
@@ -824,8 +835,6 @@ async function runTicket(opts, task) {
   if (typeof task !== "function") {
     throw new Error("withBuildQueue requires a callback function.");
   }
-
-  if (opts.build) await checkBuildSpace(cwd);
 
   if (process.env.OMNYO_BUILD_QUEUE_BYPASS === "1") {
     return callback({
@@ -900,6 +909,8 @@ async function runTicket(opts, task) {
   const createdMs = Date.now();
   const ticketId = `${rank}-${String(createdMs).padStart(15, "0")}-${String(process.pid).padStart(7, "0")}-${randomUUID()}`;
   const ticketPath = join(ticketsDir, `${ticketId}.json`);
+  // INVARIANT: Disk waiters sort after both priority ranks, even in older worktrees.
+  const diskPath = join(ticketsDir, `disk-${ticketId}.json`);
   const cancelPath = join(cancelDir, `${ticketId}.json`);
   const processStart = await readProcessStart(process.pid);
 
@@ -953,8 +964,8 @@ async function runTicket(opts, task) {
 
     if (opts.signal?.aborted) throw new Error("Build queue wait aborted.");
 
-    if (Date.now() - waitStart >= waitLimit)
-      throw new Error(
+    if (Date.now() - waitStart >= waitLimit) {
+      const error = new Error(
         "Timed out after " +
           waitLimit +
           'ms waiting in Omnyo build queue for "' +
@@ -962,49 +973,89 @@ async function runTicket(opts, task) {
           '"' +
           pressureStatus(record),
       );
+
+      if (record.diskWait) error.code = "STORAGE_PRESSURE";
+      throw error;
+    }
   }
 
-  const retryDelays = [2000, 5000, 10000, 20000, 30000, 45000];
-  let retries = 0;
+  const memoryDelays = [2000, 5000, 10000, 20000, 30000, 45000];
+  let memoryRetries = 0;
+  let diskRetries = 0;
 
-  async function waitForMemory(error) {
-    const delay = retryDelays[retries];
+  async function waitUntil(until) {
+    for (;;) {
+      await checkWaiting();
+      const remaining = Math.min(waitStart + waitLimit, until) - Date.now();
 
-    if (priority !== "normal" || error?.code !== "MEMORY_PRESSURE" || !delay)
-      throw error;
-    retries++;
+      if (remaining <= 0) return checkWaiting();
+      await changes.wait(remaining, opts.signal);
+    }
+  }
+
+  async function waitForPressure(error) {
+    if (priority !== "normal") throw error;
+
+    if (error?.code === "STORAGE_PRESSURE") {
+      delete record.memoryPressure;
+      const next = Date.now() + 60_000;
+      const retryAt = next < waitStart + waitLimit ? next : null;
+      record.diskWait = { retryAt };
+      await atomicWriteJson(ticketPath, record);
+      await rename(ticketPath, diskPath);
+
+      const notice =
+        retryAt === null
+          ? "deadline before next disk retry"
+          : "disk retry " + (diskRetries + 1);
+
+      process.stderr.write(
+        "[omnyo-build-queue] " +
+          notice +
+          pressureStatus(record) +
+          ". " +
+          error.message +
+          "\n",
+      );
+      await waitUntil(next);
+      diskRetries++;
+      delete record.diskWait;
+      await atomicWriteJson(diskPath, record);
+      await rename(diskPath, ticketPath);
+
+      return;
+    }
+
+    const delay = memoryDelays[memoryRetries];
+
+    if (error?.code !== "MEMORY_PRESSURE" || !delay) throw error;
+    memoryRetries++;
 
     if (record.memoryPressure !== error.severity) {
       record.memoryPressure = error.severity;
       await atomicWriteJson(ticketPath, record);
     }
 
-    const until = Math.min(waitStart + waitLimit, Date.now() + delay);
     process.stderr.write(
-      `[omnyo-build-queue] memory retry ${retries}/${retryDelays.length} before launch, retaining ticket${pressureStatus(record)}\n`,
+      `[omnyo-build-queue] memory retry ${memoryRetries}/${memoryDelays.length} before launch, retaining ticket${pressureStatus(record)}\n`,
     );
-
-    for (;;) {
-      await checkWaiting();
-      const remaining = until - Date.now();
-
-      if (remaining <= 0) return;
-      await changes.wait(remaining, opts.signal);
-    }
+    await waitUntil(Date.now() + delay);
   }
 
-  async function reserveBeforeCancel() {
-    opts.signal?.throwIfAborted();
-
+  async function checkAdmission({ reserve = false } = {}) {
     if (releasePreemption) return checkWaiting();
 
     for (;;) {
-      try {
-        releasePreemption = await reserveBuild(cwd, opts.vmInstall, claimId, {
-          build,
-          releasePromotion,
-        });
+      await checkWaiting();
 
+      try {
+        if (build) await checkBuildSpace(cwd);
+
+        if (reserve)
+          releasePreemption = await reserveBuild(cwd, opts.vmInstall, claimId, {
+            build,
+            releasePromotion,
+          });
         await checkWaiting();
 
         if (record.memoryPressure) {
@@ -1014,7 +1065,7 @@ async function runTicket(opts, task) {
 
         return;
       } catch (error) {
-        await waitForMemory(error);
+        await waitForPressure(error);
       }
     }
   }
@@ -1029,6 +1080,8 @@ async function runTicket(opts, task) {
   const changes = watchQueue(queueDir, cancelDir, ticketId);
 
   try {
+    if (build) await checkAdmission();
+
     if (scope !== null) {
       const existingTickets = await reapStaleTickets(ticketsDir);
 
@@ -1037,7 +1090,7 @@ async function runTicket(opts, task) {
           !signaledTickets.has(entry.record.ticketId) &&
           isOlderSameScopeTicket(entry.record, record)
         ) {
-          await reserveBeforeCancel();
+          await checkAdmission({ reserve: true });
 
           await requestCancel(queueDir, entry.record, record, {
             signalOwner: false,
@@ -1056,7 +1109,7 @@ async function runTicket(opts, task) {
         !signaledTickets.has(lockState.owner.ticketId) &&
         shouldPreemptOwner(record, lockState.owner)
       ) {
-        await reserveBeforeCancel();
+        await checkAdmission({ reserve: true });
 
         if (
           await requestCancel(queueDir, lockState.owner, record, {
@@ -1116,12 +1169,12 @@ async function runTicket(opts, task) {
       }
 
       if (state.phase === "admitted") {
-        if (opts.build) await checkBuildSpace(cwd);
-
         if ((await readJsonOrNull(ownerPath))?.ticketId !== ticketId)
           throw new Error("Queue ownership changed at admission.");
 
         try {
+          if (build) await checkBuildSpace(cwd);
+
           const result = await callback(
             {
               ticketId,
@@ -1140,13 +1193,12 @@ async function runTicket(opts, task) {
 
           return result;
         } catch (error) {
-          if (state.phase !== "admitted" || error?.code !== "MEMORY_PRESSURE")
-            throw error;
+          if (state.phase !== "admitted") throw error;
           await retireLock(queueDir, lockDir, state.claim, ticketId);
           state = { phase: "waiting" };
           await releasePreemption?.();
           releasePreemption = undefined;
-          await waitForMemory(error);
+          await waitForPressure(error);
           continue;
         }
       }
@@ -1233,7 +1285,7 @@ async function runTicket(opts, task) {
     }
 
     await Promise.all(
-      [ticketPath, cancelPath].map((path) =>
+      [ticketPath, diskPath, cancelPath].map((path) =>
         rm(path, { force: true }).catch(() => undefined),
       ),
     );
@@ -1254,10 +1306,17 @@ async function runTicket(opts, task) {
       waitMs: (state.acquiredAtMs ?? finishedAt) - waitStart,
       executionMs: finishedAt - (state.acquiredAtMs ?? finishedAt),
       cleanupMs: Date.now() - finishedAt,
-      memoryRetries: retries,
+      memoryRetries,
+      diskRetries,
     };
 
-    if (taskClass || opts.waitPolicy === "development" || retries)
+    if (
+      taskClass ||
+      opts.waitPolicy === "development" ||
+      memoryRetries ||
+      diskRetries ||
+      record.diskWait
+    )
       process.stderr.write(
         "[omnyo-build-queue] " + JSON.stringify(state) + "\n",
       );

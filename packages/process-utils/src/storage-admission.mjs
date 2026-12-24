@@ -146,8 +146,11 @@ async function measure({ directory, expectedBytes, minimumFreeBytes }, policy) {
   const requiredBytes = expectedBytes + reserve;
 
   if (available < BigInt(requiredBytes))
-    throw new Error(
-      `Storage admission needs ${requiredBytes} bytes but only ${available} bytes are available. No allocation was created.`,
+    throw Object.assign(
+      new Error(
+        `Storage admission needs ${requiredBytes} bytes but only ${available} bytes are available. No allocation was created.`,
+      ),
+      { code: "STORAGE_PRESSURE" },
     );
 
   return {

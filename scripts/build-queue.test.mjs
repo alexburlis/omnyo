@@ -800,7 +800,7 @@ test("a fixture's home storage policy still blocks jobs with a separate data dir
 
   const result = await runQueued(
     join(root, "queue"),
-    [],
+    ["--timeout-ms", "500"],
     [process.execPath, "-e", "console.log('ran')"],
     { OMNYO_DATA_DIR: join(root, "data") },
   );
@@ -865,7 +865,13 @@ test("a local reserve blocks builds before launch and leaves checks available", 
       [join(root, "pnpm"), "--filter", "desktop", "run", "desktop:build:win"],
     ],
   ]) {
-    const result = await runQueued(queueDir, options, command, env);
+    const result = await runQueued(
+      queueDir,
+      ["--timeout-ms", "500", ...options],
+      command,
+      env,
+    );
+
     assert.equal(result.code, 1);
     assert.match(result.stderr, /Storage admission needs 9007199254740991/u);
     assert.equal(result.stdout, "");
