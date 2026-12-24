@@ -109,9 +109,9 @@ The combined project list also shows each chat's status before the title.
 A project's chats sort into Needs you, Working, Pinned, Open, Waiting and Shelf. Needs you
 includes failed and blocked chats, in that order after questions. Open holds
 everything else, with chats that are ready to archive at its end. Waiting holds
-waiting and external chats in a folded bar with a live next-check whisper;
-clicking a row peeks inline with `It happened` / `Stop waiting` and an explicit
-`Open chat` button. External chats have only an outside
+waiting and external chats in a folded section that shows the next check.
+Click a row to open the chat. The arrow beside it shows the wait details and
+the available action, `It happened` or `Stop waiting`. External chats have only an outside
 event left that nobody in the chat can speed up, such as App Store review; the
 row reads "Awaiting" and names that event. Every view reads the same server-owned work
 summary. The row shows its recorded reason. A running chat in Projects shows
@@ -147,8 +147,8 @@ gestures and Command+A skip them. The Inbox ignores groups.
 The Inbox renders the server's cards and work views, one line per card. The
 capsule reveals the Working group. Opening a chat that needs your answer shows
 the question in the chat that asked it. Waiting is its own group after Open and
-starts folded with a live next-check whisper; click the bar to reveal rows and
-click a row to peek inline. Waiting chats do not block Inbox Zero, count as
+starts folded. Click the bar to see the waiting chats, then click a row to
+open the chat. Waiting chats do not block Inbox Zero, count as
 Inbox cards or enter Archive done chats.
 Saved Glance prose does not create an approval or a required reply.
 Rows move to their new section and position the moment a chat changes, with no
@@ -267,9 +267,9 @@ footer capsule expands Working in place; Esc collapses it.
   several chats in one category form a flat list; when several categories
   appear, each gets a heading. Each row puts the wait condition first with the
   chat title quieter beneath it, and the countdown at the right shows when it
-  checks again or returns. Clicking a waiting row opens an inline peek with full
-  status, `It happened` (for On you waits) or `Stop waiting` (for autonomous
-  waits), and an explicit `Open chat` button. Chats appear soonest first within
+  checks again or returns. Click the row or press Enter to open the chat.
+  The arrow beside the row shows the full status, `It happened` (for On you
+  waits) or `Stop waiting` (for autonomous waits), and `Open chat`. Chats appear soonest first within
   each category. The speech bubble counts replies since you last wrote to the
   chat or moved it in the Inbox.
 - **Row chips.** A stack chip with a number shows and hides the chat's subchats;

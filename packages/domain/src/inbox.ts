@@ -1192,6 +1192,26 @@ function scheduledSends(facts: InboxFamilyFacts): InboxWaitFacts[] {
   return facts.waits.filter((wait) => wait.kind === "send-later");
 }
 
+function waitingReason(wait: InboxWaitFacts): string {
+  const [condition] = wait.conditions;
+
+  if (
+    wait.kind === "event" &&
+    wait.conditions.length === 1 &&
+    condition?.kind === "event" &&
+    !condition.met
+  ) {
+    const capacity = /^mac-capacity:[^:]+:([1-9][0-9]?):\//u.exec(
+      condition.target ?? "",
+    );
+
+    if (capacity)
+      return `Waiting for RAM pressure to drop and free disk space to exceed ${capacity[1]}%`;
+  }
+
+  return wait.forText;
+}
+
 function waitingRow(
   facts: InboxFamilyFacts,
   checkingWaitId: string | null,
@@ -1243,7 +1263,7 @@ function waitingRow(
   const reason = primaryWait
     ? hostReason && !report && !checking
       ? `${hostReason} ${primaryWait.forText}`
-      : primaryWait.forText
+      : waitingReason(primaryWait)
     : held
       ? `Retrying: ${held.reason}`
       : (hostReason ?? snoozed?.question.label ?? "Waiting");

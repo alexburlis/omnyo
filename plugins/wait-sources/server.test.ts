@@ -319,6 +319,9 @@ describe("wait sources", () => {
     ).get("mac-capacity");
 
     const target = "host_1:3:/work:a";
+    expect(source?.describe(target)).toBe(
+      "RAM pressure to drop and free disk space to exceed 3%",
+    );
 
     for (let i = 0; i < 3; i++)
       expect(await check(source, [target])).toEqual([]);
