@@ -13,7 +13,10 @@ import {
 import type { OmnyoDesktopInfo } from "@omnyo/desktop-contract";
 import type { HostMacosPermissionsResponse } from "@omnyo/server-contract";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { MacosPermissionsActionClient } from "@/hooks/queries/macos-permissions-queries";
+import {
+  SETTINGS_RECOVERY_POLL_INTERVAL_MS,
+  type MacosPermissionsActionClient,
+} from "@/hooks/queries/macos-permissions-queries";
 import {
   createNoopDesktopBrowserApi,
   createOmnyoDesktopApi,
@@ -507,7 +510,7 @@ describe("MacosPermissionsSection", () => {
         permission: "fullDiskAccess",
       });
 
-      vi.advanceTimersByTime(2_000);
+      vi.advanceTimersByTime(SETTINGS_RECOVERY_POLL_INTERVAL_MS);
       expect(onRecheck).toHaveBeenCalledTimes(1);
 
       rerender(
@@ -527,7 +530,7 @@ describe("MacosPermissionsSection", () => {
       expect(dismissMacosPermissionHelper).not.toHaveBeenCalled();
 
       onRecheck.mockClear();
-      vi.advanceTimersByTime(6_000);
+      vi.advanceTimersByTime(SETTINGS_RECOVERY_POLL_INTERVAL_MS * 3);
       expect(onRecheck).not.toHaveBeenCalled();
     } finally {
       vi.useRealTimers();

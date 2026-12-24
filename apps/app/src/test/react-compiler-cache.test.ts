@@ -136,8 +136,8 @@ it("reuses compiler output across Vitest servers but not other dev servers", asy
     "export function Component({ name }: { name: string }) { return <div>Hello {name}</div>; }",
   );
 
-  async function transform() {
-    const compiler = await cachedReactCompiler(directory);
+  async function transform(targetDirectory = directory) {
+    const compiler = await cachedReactCompiler(targetDirectory);
 
     const server = await createServer({
       configFile: false,
@@ -181,6 +181,14 @@ it("reuses compiler output across Vitest servers but not other dev servers", asy
     expect(warm.code).toBe(cold.code);
     vi.stubEnv("VITEST", undefined);
     expect((await transform()).stats).toEqual({ hits: 0, misses: 0 });
+    vi.stubEnv("OMNYO_REACT_COMPILER_CACHE", "1");
+    const serveDirectory = resolve(root, "serve-cache");
+    const serveCold = await transform(serveDirectory);
+    expect(serveCold.stats).toEqual({ hits: 0, misses: 1 });
+    expect(serveCold.code).toBe(cold.code);
+    const serveWarm = await transform(serveDirectory);
+    expect(serveWarm.stats).toEqual({ hits: 1, misses: 0 });
+    expect(serveWarm.code).toBe(cold.code);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
