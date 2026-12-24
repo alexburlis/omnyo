@@ -16,6 +16,54 @@ function allowedGhArgs(args: string[]): boolean {
     return args.length === expected.length && expected.every((value, i) => args[i] === value);
   }
 
+  if (
+    args[0] === "pr" &&
+    (args[1] === "ready" ||
+      (args[1] === "edit" && ["--add-reviewer", "--remove-reviewer"].includes(args[5])))
+  ) {
+    if (
+      !/^[1-9]\d*$/.test(args[2] ?? "") ||
+      args[3] !== "-R" ||
+      !/^[\w.-]+\/[\w.-]+$/.test(args[4] ?? "")
+    )
+      return false;
+
+    return args[1] === "ready"
+      ? args.length === 5 || (args.length === 6 && args[5] === "--undo")
+      : args.length === 7 && /^[a-z\d][a-z\d-]{0,38}$/i.test(args[6]);
+  }
+
+  if (args[0] === "api" && args[1] === "--method" && args[2] === "POST") {
+    if (
+      /^repos\/[\w.-]+\/[\w.-]+\/pulls\/[1-9]\d*\/comments\/[1-9]\d*\/replies$/.test(args[3] ?? "")
+    )
+      return args.length === 6 && args[4] === "-f" && args[5].startsWith("body=");
+
+    if (
+      !/^repos\/[\w.-]+\/[\w.-]+\/pulls\/[1-9]\d*\/reviews$/.test(args[3] ?? "") ||
+      args[4] !== "-f" ||
+      !/^commit_id=[a-f0-9]{40}$/.test(args[5] ?? "") ||
+      args[6] !== "-f" ||
+      !/^event=(APPROVE|REQUEST_CHANGES|COMMENT)$/.test(args[7] ?? "")
+    )
+      return false;
+
+    return (
+      (args.length === 8 && args[7] === "event=APPROVE") ||
+      (args.length === 10 && args[8] === "-f" && args[9].startsWith("body=")) ||
+      (args.length === 16 &&
+        args[7] === "event=COMMENT" &&
+        args[8] === "-f" &&
+        args[9].startsWith("comments[][path]=") &&
+        args[10] === "-F" &&
+        /^comments\[\]\[line\]=[1-9]\d*$/.test(args[11]) &&
+        args[12] === "-f" &&
+        /^comments\[\]\[side\]=(LEFT|RIGHT)$/.test(args[13]) &&
+        args[14] === "-f" &&
+        args[15].startsWith("comments[][body]="))
+    );
+  }
+
   if (args[0] === "api" && args[1] === "--method") {
     if (args[2] === "PATCH") {
       return args.length === 4 && /^notifications\/threads\/\d+$/.test(args[3] ?? "");
@@ -65,6 +113,10 @@ function allowedGhArgs(args: string[]): boolean {
 
     return (
       endpoint === "user" ||
+      (args.length === 2 &&
+        /^repos\/[\w.-]+\/[\w.-]+\/compare\/[a-f0-9]{40}\.\.\.[a-f0-9]{40}\?per_page=1$/.test(
+          endpoint ?? "",
+        )) ||
       endpoint === "graphql" ||
       (args.length === 2 &&
         /^repos\/[\w.-]+\/[\w.-]+\/check-runs\/[1-9]\d*\/annotations\?per_page=100$/.test(

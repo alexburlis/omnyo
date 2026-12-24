@@ -521,6 +521,7 @@ function GithubPanel({ subPath }: PluginNavPanelProps) {
   const inspectorRef = useRef<HTMLDivElement | null>(null);
   const rootRef = useSlashFocus(inputRef);
   const activeKey = routeKey(route);
+  const full = route.view === "pull" && !!route.review;
 
   const parsed = useMemo(() => parseQuery(query), [query]);
   const type = parsed.kind ?? preferredType;
@@ -733,6 +734,13 @@ function GithubPanel({ subPath }: PluginNavPanelProps) {
   );
 
   const closeInspector = useCallback(() => {
+    if (route.view === "pull" && route.review) {
+      const { review: _, ...preview } = route;
+      navigate(preview);
+
+      return;
+    }
+
     navigate({ view: "list" });
     requestAnimationFrame(() => {
       if (activeKey === null) return;
@@ -740,7 +748,7 @@ function GithubPanel({ subPath }: PluginNavPanelProps) {
         ?.querySelector<HTMLButtonElement>(`[data-row-key="${escapeCssValue(activeKey)}"]`)
         ?.focus();
     });
-  }, [navigate, activeKey]);
+  }, [navigate, activeKey, route]);
 
   const step = useCallback(
     (direction: 1 | -1) => {
@@ -775,7 +783,13 @@ function GithubPanel({ subPath }: PluginNavPanelProps) {
         return;
       }
 
-      if (event.key !== "Escape" || route.view === "list") return;
+      if (
+        node.querySelector("[data-review-workspace] form") ||
+        event.target instanceof HTMLSelectElement
+      )
+        return;
+
+      if (event.defaultPrevented || event.key !== "Escape" || route.view === "list") return;
       closeInspector();
     };
 
@@ -785,12 +799,12 @@ function GithubPanel({ subPath }: PluginNavPanelProps) {
   }, [rootRef, route.view, closeInspector]);
 
   useEffect(() => {
-    if (activeKey === null) return;
+    if (activeKey === null || full) return;
     const column = listColumnRef.current;
 
     if (column === null || window.getComputedStyle(column).display !== "none") return;
     inspectorRef.current?.focus({ preventScroll: true });
-  }, [activeKey]);
+  }, [activeKey, full]);
 
   const warnings = useMemo(() => {
     if (status === null) return emptyList;
@@ -853,7 +867,7 @@ function GithubPanel({ subPath }: PluginNavPanelProps) {
       : [];
 
   const navigation: InspectorNavigation = {
-    layout: "pane",
+    layout: full ? "page" : "pane",
     backLabel: workViews.find((entry) => entry.id === view)?.label ?? "Launchpad",
     onBack: closeInspector,
     onClose: closeInspector,
@@ -959,6 +973,8 @@ function GithubPanel({ subPath }: PluginNavPanelProps) {
       <PullInspector
         key={activeKey + ":" + (route.taskId ?? "")}
         taskId={route.taskId}
+        review={route.review}
+        expand={() => navigate({ ...route, review: "files" })}
         repo={route.repo}
         number={route.number}
         navigation={navigation}
@@ -1019,12 +1035,13 @@ function GithubPanel({ subPath }: PluginNavPanelProps) {
       <div
         className={cn(
           "grid min-h-0 flex-1 grid-cols-1",
-          showInspector
+          !full && showInspector
             ? "@[60rem]/wgh:grid-cols-[minmax(0,1fr)_26rem] @[76rem]/wgh:grid-cols-[12.5rem_minmax(0,1fr)_28rem]"
-            : "@[76rem]/wgh:grid-cols-[12.5rem_minmax(0,1fr)]",
+            : !full && "@[76rem]/wgh:grid-cols-[12.5rem_minmax(0,1fr)]",
         )}
       >
         <aside
+          style={full ? { display: "none" } : undefined}
           aria-label="GitHub navigation"
           className="hidden min-h-0 flex-col gap-2 overflow-y-auto border-r border-border-seam bg-sidebar pt-2 @[76rem]/wgh:flex"
         >
@@ -1065,7 +1082,42 @@ function GithubPanel({ subPath }: PluginNavPanelProps) {
         </aside>
 
         <div
+          style={full ? { display: "none" } : undefined}
           ref={listColumnRef}
+          onKeyDownCapture={(event) => {
+            const row = event.target;
+
+            if (
+              !(row instanceof HTMLElement) ||
+              !row.dataset.rowKey ||
+              event.metaKey ||
+              event.ctrlKey ||
+              event.altKey
+            )
+              return;
+
+            const item = orderedRows.find(
+              (entry) => itemKey(entry.item) === row.dataset.rowKey,
+            )?.item;
+
+            if (item?.kind !== "pr") return;
+
+            if (event.key === " " || event.key === "d" || event.key === "Enter") {
+              event.preventDefault();
+              event.stopPropagation();
+
+              if (event.key === " ") {
+                if (activeKey === row.dataset.rowKey) closeInspector();
+                else selectItem(item);
+              } else
+                navigate({
+                  view: "pull",
+                  repo: item.repo,
+                  number: item.number,
+                  review: event.key === "d" ? "files" : "conversation",
+                });
+            }
+          }}
           className={cn(
             "@container/wgh-list mx-auto flex min-h-0 w-full min-w-0 max-w-6xl flex-col",
             inspecting && "hidden @[60rem]/wgh:flex",
@@ -1245,7 +1297,16 @@ function GithubPanel({ subPath }: PluginNavPanelProps) {
               )
             }
             onSelect={(item) => selectItem(item, route.view !== "list")}
-            onOpen={(item) => selectItem(item)}
+            onOpen={(item) =>
+              item.kind === "pr"
+                ? navigate({
+                    view: "pull",
+                    repo: item.repo,
+                    number: item.number,
+                    review: "conversation",
+                  })
+                : selectItem(item)
+            }
             listRef={listRef}
           />
           <StatusBar
@@ -1268,18 +1329,20 @@ function GithubPanel({ subPath }: PluginNavPanelProps) {
             ref={inspectorRef}
             tabIndex={-1}
           >
-            {status?.mentionDraftsEnabled && (route.view === "pull" || route.view === "issue") && (
-              <MentionInspector
-                key={activeKey}
-                target={{
-                  repo: route.repo,
-                  kind: route.view === "pull" ? "pr" : "issue",
-                  number: route.number,
-                }}
-                refresh={refresh}
-              />
-            )}
-            {status?.botDraftsEnabled && route.view === "pull" && (
+            {!full &&
+              status?.mentionDraftsEnabled &&
+              (route.view === "pull" || route.view === "issue") && (
+                <MentionInspector
+                  key={activeKey}
+                  target={{
+                    repo: route.repo,
+                    kind: route.view === "pull" ? "pr" : "issue",
+                    number: route.number,
+                  }}
+                  refresh={refresh}
+                />
+              )}
+            {!full && status?.botDraftsEnabled && route.view === "pull" && (
               <BotDraftInspector key={activeKey} repo={route.repo} number={route.number} />
             )}
             {inspector}

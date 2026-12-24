@@ -19,6 +19,7 @@ import {
   useIssueMutations,
   useLinks,
   useReadModel,
+  usePullReader,
   useSpawn,
   useViewer,
   type IssueDetail,
@@ -41,6 +42,8 @@ import {
   SectionLabel,
   StateGlyph,
 } from "./glyphs.js";
+import { ReviewWorkspace } from "./review-workspace.js";
+import type { ReviewTools } from "./review-browser.js";
 import { LaunchStatus } from "./launch-status.js";
 import { PrivateFollowUp } from "./review-follow-up.js";
 import { ItemActions } from "./item-actions.js";
@@ -213,7 +216,7 @@ function Verdict({
   );
 }
 
-function ChecksList({ checks }: { checks: PullCheck[] }) {
+function ChecksList({ checks, tools }: { checks: PullCheck[]; tools?: ReviewTools }) {
   const [expanded, setExpanded] = useState(false);
 
   const sorted = useMemo(
@@ -222,7 +225,7 @@ function ChecksList({ checks }: { checks: PullCheck[] }) {
   );
 
   if (sorted.length === 0) return null;
-  const visible = expanded ? sorted : sorted.slice(0, 5);
+  const visible = expanded || tools ? sorted : sorted.slice(0, 5);
 
   return (
     <ul className="mt-2 border-t border-border-seam pt-1" aria-label="Checks">
@@ -248,10 +251,20 @@ function ChecksList({ checks }: { checks: PullCheck[] }) {
             ) : (
               <span className="text-subtle-foreground">{glyph.label}</span>
             )}
+            {tools?.ask && check.status === "failure" && (
+              <Button
+                className="col-start-2 justify-self-start"
+                variant="outline"
+                size="sm"
+                onClick={() => tools.ask?.({ kind: "fix", check: check.name })}
+              >
+                Fix with agent
+              </Button>
+            )}
           </li>
         );
       })}
-      {sorted.length > 5 ? (
+      {!tools && sorted.length > 5 ? (
         <li>
           <button
             type="button"
@@ -624,7 +637,7 @@ function FileRow({
             <Diff patch={file.patch} path={file.path} />
           ) : (
             <p className="px-3 py-2 text-xs text-muted-foreground">
-              Diff too large to show here —{" "}
+              Patch unavailable or too large —{" "}
               <UrlLink href={`${url}/files`} className="underline">
                 view on GitHub ↗
               </UrlLink>
@@ -784,12 +797,16 @@ function AgentButton({
 
 export function PullInspector({
   taskId,
+  review,
+  expand,
   repo,
   number,
   navigation,
   workspaceEnvironmentId = null,
 }: {
   taskId?: string | undefined;
+  review?: "conversation" | "files";
+  expand?: () => void;
   repo: string;
   number: number;
   navigation: InspectorNavigation;
@@ -799,10 +816,9 @@ export function PullInspector({
   const { links } = useLinks();
   const navigate = experimental_useAppNavigate();
 
-  const fetchPull = useCallback(
-    () => rpc.call("getPull", { repo, number }).then((result) => result.pull),
-    [rpc, repo, number],
-  );
+  const read = usePullReader();
+
+  const fetchPull = useCallback(() => read(repo, number), [read, repo, number]);
 
   const {
     value: pull,
@@ -843,7 +859,7 @@ export function PullInspector({
           ? "Required"
           : "Not required";
 
-  return (
+  const conversation = (
     <article className="flex min-w-0 flex-col" aria-label={`Pull request #${number}`}>
       <InspectorHeader
         kind="pr"
@@ -854,7 +870,7 @@ export function PullInspector({
         number={number}
         url={pull.url}
         updatedAt={pull.updatedAt}
-        navigation={navigation}
+        navigation={review ? { layout: "page" } : navigation}
       >
         <div className="ml-6.5 mt-2.5 flex min-w-0 items-center gap-1.5">
           <Avatar login={pull.author} />
@@ -907,6 +923,11 @@ export function PullInspector({
         >
           <ChecksList checks={pull.checks} />
         </Verdict>
+        {!review && expand && (
+          <Button variant="outline" onClick={expand}>
+            Open full review
+          </Button>
+        )}
         <PrivateChecks taskId={taskId} key={pull.url} repo={repo} number={number} />
         {open && !refreshing && !error && pull.headRefOid ? (
           <LaunchStatus
@@ -916,7 +937,11 @@ export function PullInspector({
             head={pull.headRefOid}
           />
         ) : null}
-        <PrivateFollowUp key={`${repo}#${number}@${pull.headRefOid}`} repo={repo} number={number} />
+        <PrivateFollowUp
+          key={`follow-up:${repo}#${number}@${pull.headRefOid}`}
+          repo={repo}
+          number={number}
+        />
         {open ? <AgentButton kind="pr" repo={repo} number={number} open={open} /> : null}
         <div className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-2">
           <ItemActions
@@ -948,7 +973,7 @@ export function PullInspector({
         <CollapsibleBody body={pull.body} />
       </InspectorSection>
 
-      {pull.files.length > 0 ? (
+      {!review && pull.files.length > 0 ? (
         <InspectorSection
           label="Files changed"
           count={pull.files.length}
@@ -980,6 +1005,21 @@ export function PullInspector({
         />
       </InspectorSection>
     </article>
+  );
+
+  if (!review || !navigation.onClose) return conversation;
+
+  return (
+    <ReviewWorkspace
+      pull={pull}
+      initial={review}
+      stale={refreshing || error !== null}
+      reload={reload}
+      close={navigation.onClose}
+      checks={(tools) => <ChecksList checks={pull.checks} tools={tools} />}
+    >
+      {conversation}
+    </ReviewWorkspace>
   );
 }
 

@@ -14,6 +14,18 @@ import {
 } from "./mentions.js";
 import { personalResponse } from "./mention-source.js";
 import { AppReadError } from "./gh-failure.js";
+import {
+  applyReview,
+  changedPaths,
+  checkRevision,
+  contextSchema,
+  decision,
+  focusPrompt,
+  reviewContext,
+  reviewFocus,
+  revision,
+  type ReviewFocus,
+} from "./pull-review.js";
 import { GitHubAppAccess, githubAppProvider, RepositoryNotAuthorized } from "./github-app.js";
 import {
   launchMigrations,
@@ -92,6 +104,8 @@ export const repoNameSchema = z
 const itemNumberSchema = z.number().int().positive();
 
 const itemInputSchema = z.object({ repo: repoNameSchema, number: itemNumberSchema }).strict();
+
+const reviewedInput = itemInputSchema.extend({ head: revision, base: revision });
 
 const mergeMethodSchema = z.enum(["squash", "merge", "rebase"]);
 
@@ -228,6 +242,7 @@ const pullSchema = z
     baseRefName: z.string(),
     headRefName: z.string(),
     headRefOid: z.string().optional(),
+    baseRefOid: z.string().optional(),
     additions: z.number().nonnegative(),
     deletions: z.number().nonnegative(),
     changedFiles: z.number().int().nonnegative(),
@@ -259,6 +274,9 @@ const pullSchema = z
     reviewThreads: z.array(
       z
         .object({
+          id: z.number().int().positive().optional(),
+          side: z.enum(["LEFT", "RIGHT"]).nullish(),
+          originalLine: z.number().nullish(),
           path: z.string(),
           line: z.number().int().nonnegative().nullable(),
           diffHunk: z.string(),
@@ -423,9 +441,20 @@ export const githubRpcContract = defineRpcContract({
       })
       .strict(),
   },
+  reviewContext: { input: reviewedInput, output: contextSchema },
+  reviewChanges: {
+    input: reviewedInput.extend({ previous: revision }),
+    output: z.strictObject({ paths: z.array(z.string()) }),
+  },
+  submitReview: {
+    input: reviewedInput.extend({ login: z.string().min(1), action: decision }),
+    output: okResultSchema,
+  },
   getPull: {
-    input: itemInputSchema,
-    output: z.object({ pull: pullSchema }).strict(),
+    input: itemInputSchema.extend({
+      cached: z.strictObject({ base: revision, head: revision }).optional(),
+    }),
+    output: z.object({ pull: pullSchema, filesUnchanged: z.boolean().optional() }).strict(),
   },
   commentPull: {
     input: itemInputSchema.extend({ body: nonBlankStringSchema }).strict(),
@@ -469,7 +498,7 @@ export const githubRpcContract = defineRpcContract({
     output: z.object({ threadId: z.string().min(1) }).strict(),
   },
   startReview: {
-    input: itemInputSchema,
+    input: itemInputSchema.extend({ focus: reviewFocus.optional() }),
     output: z.object({ threadId: z.string().min(1) }).strict(),
   },
   listLinks: {
@@ -564,6 +593,7 @@ const ghPullSchema = ghIssueSchema.extend({
   baseRefName: z.string(),
   headRefName: z.string(),
   headRefOid: z.string().optional(),
+  baseRefOid: z.string().optional(),
   additions: z.number(),
   deletions: z.number(),
   changedFiles: z.number().optional(),
@@ -609,6 +639,7 @@ const ghReviewCommentSchema = z.object({
   path: z.string(),
   line: z.number().nullable().optional(),
   original_line: z.number().nullable().optional(),
+  side: z.enum(["LEFT", "RIGHT"]).nullish(),
   diff_hunk: z.string(),
   body: z.string(),
   created_at: z.string(),
@@ -3033,14 +3064,16 @@ export default async function plugin(api: PluginApi) {
     kind: "issue" | "pr",
     repo: string,
     number: number,
+    focus?: ReviewFocus,
   ): Promise<{ threadId: string }> {
     const item = getCachedItem(kind, repo, number);
     const title = item?.title ?? `${kind === "pr" ? "PR" : "issue"} #${number}`;
     const projectId = await resolveProjectId(repo);
     const ref = `${repo}#${number}`;
 
-    const prompt =
-      kind === "issue"
+    const prompt = focus
+      ? focusPrompt(repo, number, focus)
+      : kind === "issue"
         ? [
             `Work on GitHub issue ${ref}: ${title}`,
             "",
@@ -3670,26 +3703,58 @@ export default async function plugin(api: PluginApi) {
       };
     },
 
-    async getPull({ repo, number }) {
+    async reviewContext(input) {
+      const connection = await selectedConnection();
+
+      return reviewContext(input, connection === "personal", (args) =>
+        gh(args, 30000, undefined, connection),
+      );
+    },
+    async reviewChanges(input) {
+      const read = (args: string[]) => gh(args, 30000, undefined, "personal");
+      const context = await reviewContext(input, true, read);
+
+      if (context.previous !== input.previous)
+        throw new Error("Your review changed. Reload before comparing.");
+
+      return { paths: await changedPaths(input.repo, input.previous, input.head, read) };
+    },
+    async submitReview(input): Promise<{ ok: true }> {
+      await applyReview(input, (args) => gh(args, 30000, undefined, "personal"));
+      api.realtime.publish("data-changed", {});
+
+      return { ok: true };
+    },
+    async getPull({ repo, number, cached }) {
+      const connection = await selectedConnection();
+      const read = (args: string[]) => gh(args, 30000, undefined, connection);
+
       const prFields =
         "number,title,body,state,isDraft,author,createdAt,updatedAt,labels," +
-        "assignees,url,baseRefName,headRefName,headRefOid,additions,deletions," +
+        "assignees,url,baseRefName,headRefName,headRefOid,baseRefOid,additions,deletions," +
         "changedFiles,reviewDecision,mergeStateStatus,statusCheckRollup," +
         "comments,reviews,reviewRequests";
 
-      const [viewRaw, reviewCommentsRaw, filesRaw] = await Promise.all([
-        gh(["pr", "view", String(number), "-R", repo, "--json", prFields], 30_000),
-        gh(
-          ["api", "--paginate", "--slurp", `repos/${repo}/pulls/${number}/comments?per_page=100`],
-          30_000,
-        ),
-        gh(
-          ["api", "--paginate", "--slurp", `repos/${repo}/pulls/${number}/files?per_page=100`],
-          30_000,
-        ),
+      const pages = (part: "files" | "comments") =>
+        read([
+          "api",
+          "repos/" + repo + "/pulls/" + number + "/" + part + "?per_page=100",
+          "--paginate",
+          "--slurp",
+        ]);
+
+      const [viewRaw, reviewCommentsRaw, initialFiles] = await Promise.all([
+        read(["pr", "view", String(number), "-R", repo, "--json", prFields]),
+        pages("comments"),
+        cached ? null : pages("files"),
       ]);
 
       const view = ghPullSchema.parse(JSON.parse(viewRaw));
+
+      const filesUnchanged =
+        cached !== undefined && cached.head === view.headRefOid && cached.base === view.baseRefOid;
+
+      const filesRaw = filesUnchanged ? "[]" : (initialFiles ?? (await pages("files")));
 
       const checks = (view.statusCheckRollup ?? []).map((entry) => {
         const conclusion = String(entry.conclusion ?? entry.state ?? "").toUpperCase();
@@ -3721,6 +3786,9 @@ export default async function plugin(api: PluginApi) {
         .parse(parsePaginatedGhApi(reviewCommentsRaw));
 
       interface ReviewThread {
+        id: number;
+        side?: "LEFT" | "RIGHT" | null;
+        originalLine?: number | null;
         path: string;
         line: number | null;
         diffHunk: string;
@@ -3748,9 +3816,12 @@ export default async function plugin(api: PluginApi) {
           continue;
         }
 
-        const line = Number(comment.line ?? comment.original_line ?? NaN);
+        const line = Number(comment.line ?? NaN);
 
         const thread: ReviewThread = {
+          id,
+          side: comment.side ?? null,
+          originalLine: comment.original_line ?? null,
           path: String(comment.path ?? ""),
           line: Number.isFinite(line) ? line : null,
           diffHunk: comment.diff_hunk,
@@ -3778,6 +3849,7 @@ export default async function plugin(api: PluginApi) {
         });
 
       return {
+        filesUnchanged,
         pull: {
           repo,
           number,
@@ -3794,6 +3866,7 @@ export default async function plugin(api: PluginApi) {
           baseRefName: String(view.baseRefName ?? ""),
           headRefName: String(view.headRefName ?? ""),
           headRefOid: view.headRefOid ?? "",
+          baseRefOid: view.baseRefOid ?? "",
           additions: Number(view.additions ?? 0),
           deletions: Number(view.deletions ?? 0),
           changedFiles: Number(view.changedFiles ?? files.length),
@@ -3925,8 +3998,16 @@ export default async function plugin(api: PluginApi) {
       return await spawnOnItem("issue", repo, number);
     },
 
-    async startReview({ repo, number }) {
-      return await spawnOnItem("pr", repo, number);
+    async startReview({ repo, number, focus }) {
+      if (focus) {
+        if ((await selectedConnection()) !== "personal")
+          throw new Error("Focused reviews require personal GitHub access.");
+        await checkRevision({ repo, number, head: focus.head }, (args) =>
+          gh(args, 30000, undefined, "personal"),
+        );
+      }
+
+      return await spawnOnItem("pr", repo, number, focus);
     },
 
     async listLinks() {
