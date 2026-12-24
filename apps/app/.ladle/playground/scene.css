@@ -1,0 +1,17 @@
+.op-reading {
+  width: min(100% - clamp(24px, 7vw, 88px), 46rem);
+  margin-inline: auto;
+  flex-shrink: 0;
+}
+
+.op-transcript mark {
+  border-radius: var(--radius-sm);
+  background: var(--sidebar-search-match);
+  color: inherit;
+}
+
+.chat-page-header + .op-transcript {
+  margin-top: calc(-1 * var(--omnyo-app-chrome-row-height));
+  padding-top: var(--omnyo-app-chrome-row-height);
+  scroll-padding-top: var(--omnyo-app-chrome-row-height);
+}

@@ -1,4 +1,6 @@
 import { useState } from "react";
+import { Playground as DesignPlayground } from "../playground/playground";
+import { Preview } from "../playground/preview";
 import { EmptyState } from "@omnyo/shared-ui/empty-state";
 import { INSET_FOCUS_RING_CLASS } from "@omnyo/shared-ui/focus-ring";
 import { cn } from "@omnyo/shared-ui/lib/utils";
@@ -42,6 +44,14 @@ function matches(entry: CatalogEntry, query: string): boolean {
     .every((word) => text.includes(word));
 }
 
+export function Playground() {
+  return <DesignPlayground />;
+}
+
+export function Sandbox() {
+  return <Preview />;
+}
+
 export function Catalog() {
   const [query, setQuery] = useState("");
   const results = CATALOG.filter((entry) => matches(entry, query.trim()));
@@ -64,6 +74,12 @@ export function Catalog() {
             page shows the component the app ships.
           </p>
         </div>
+        <a
+          className="w-fit text-sm font-medium underline underline-offset-4"
+          href="?story=start-here--playground&mode=preview&theme=dark"
+        >
+          Open the design playground
+        </a>
         <SearchField
           aria-label="Search the design system"
           placeholder="Search by name or need, such as “rename” or “empty”"

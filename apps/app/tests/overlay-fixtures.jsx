@@ -55,6 +55,111 @@ import {
 
 import { measureServerOverlay } from "./overlay-dev-servers.jsx";
 
+export async function Playground() {
+  const { Preview } = await import("../.ladle/playground/preview");
+  const host = document.body.appendChild(document.createElement("div"));
+
+  host.style.cssText = "position:fixed;inset:0";
+  const root = createRoot(host);
+  const samples = [];
+
+  try {
+    root.render(
+      <TooltipProvider>
+        <Preview />
+      </TooltipProvider>,
+    );
+    await settle();
+    const menu = '[role="menu"]';
+
+    for (const [selector, action, surface, text] of [
+      ["[data-scene-projects]", "dropdown", menu, "Notebook"],
+      ['[data-sidebar-thread-id="0"]', "context", menu, "Open chat"],
+      [
+        'button[aria-label="Profile"]',
+        "popover",
+        '[role="dialog"]',
+        "Jamie Davis",
+      ],
+      [
+        'button[aria-label="More chat actions"]',
+        "dropdown",
+        menu,
+        "Unpin chat",
+      ],
+      ["[data-scene-model]", "dropdown", menu, "Gemini"],
+      ["[data-scene-branch]", "hover", ".op-panel-padding", "origin/main"],
+    ]) {
+      const opener = host.querySelector(selector);
+      assertReachable(opener);
+      opener.focus();
+
+      if (action === "context") {
+        const { x, y } = opener.getBoundingClientRect();
+        opener.dispatchEvent(
+          new MouseEvent("contextmenu", {
+            bubbles: true,
+            cancelable: true,
+            button: 2,
+            clientX: x + 24,
+            clientY: y + 8,
+          }),
+        );
+      } else if (action === "popover") opener.click();
+      else if (action === "hover") {
+        opener.dispatchEvent(
+          new PointerEvent("pointerover", {
+            bubbles: true,
+            pointerType: "mouse",
+          }),
+        );
+      } else {
+        opener.dispatchEvent(
+          new KeyboardEvent("keydown", {
+            key: "Enter",
+            code: "Enter",
+            bubbles: true,
+            cancelable: true,
+          }),
+        );
+      }
+
+      const find = () =>
+        Array.from(document.querySelectorAll(surface)).find(
+          (el) => el.textContent.includes(text) && !host.contains(el),
+        );
+
+      for (let i = 0; i < 100 && !find(); i++) await nextFrame();
+      await settle();
+      const panel = find();
+
+      if (!panel) throw new Error("Missing playground overlay for " + text);
+
+      if (surface === menu)
+        assertReachable(panel.querySelector('[role="menuitem"]'));
+      samples.push(window.inspectGeometry(panel));
+      panel.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Escape",
+          code: "Escape",
+          cancelable: true,
+          bubbles: true,
+        }),
+      );
+
+      for (let i = 0; i < 80 && panel.isConnected; i++) await nextFrame();
+      await settle();
+
+      if (panel.isConnected) throw new Error("Escape did not dismiss " + text);
+    }
+
+    return samples;
+  } finally {
+    root.unmount();
+    host.remove();
+  }
+}
+
 export async function DevServerChips() {
   return [
     await measureServerOverlay(ProjectHeader, { compact: false, count: 2 }),

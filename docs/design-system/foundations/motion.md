@@ -75,6 +75,14 @@ Changing it leaves panel slides and hover delays alone. If two frames no
 longer fit in `dismiss`, the app skips the exit on desktop menus, anchored
 dialogs, listboxes and Spotlight.
 
+## Preview sheet timing
+
+The [design playground](../README.md#design-playground) sets `SheetDurationContext`
+from `@omnyo/shared-ui/responsive-overlay` around its sample. The compact menu
+uses this value for both the panel transition and drag settling. An explicit
+`motionDurationMs` prop takes priority. Outside a provider the duration is
+`MOTION_DURATION_MS.sheet`. Reduced motion keeps the short fade.
+
 ## Hover delays
 
 `HOVER_DELAY_MS` sets the wait before a hover action and the time allowed

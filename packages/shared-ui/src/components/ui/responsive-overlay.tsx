@@ -930,6 +930,11 @@ type PersistentDrawerDrag = {
   height: number;
 };
 
+/** Keep animation, drag settling and focus restoration on the same clock. */
+export const SheetDurationContext = React.createContext<number>(
+  MOTION_DURATION_MS.sheet,
+);
+
 export function PersistentResponsiveDrawerShell({
   open,
   presented = true,
@@ -940,7 +945,7 @@ export function PersistentResponsiveDrawerShell({
   labelledBy,
   describedBy,
   contentClassName,
-  motionDurationMs = MOTION_DURATION_MS.sheet,
+  motionDurationMs: durationOverride,
   animateClose = true,
   portalPluginId,
   onContentAnimationEnd,
@@ -949,6 +954,8 @@ export function PersistentResponsiveDrawerShell({
   onInteractOutside,
   children,
 }: PersistentResponsiveDrawerShellProps) {
+  const defaultDuration = React.useContext(SheetDurationContext);
+  const motionDurationMs = durationOverride ?? defaultDuration;
   const panelRef = React.useRef<HTMLDivElement>(null);
   const backdropRef = React.useRef<HTMLDivElement>(null);
   const backdropPointerDownRef = React.useRef<PointerEvent | null>(null);

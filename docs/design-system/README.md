@@ -15,6 +15,28 @@ with these pages alone, without reading the component source first.
 "which component" table, status marks and navigation. These pages go into the
 detail behind them. When the two disagree, the code is right; fix the page.
 
+## Design playground
+
+Run `pnpm design:play` from the repository root and open
+[the playground](http://127.0.0.1:61019/). This starts a loopback-only Vite
+server with hot reload. The same editor is in **Start here → Playground**
+in the [component catalog](../../apps/app/.ladle/catalog/README.md).
+
+1. Change a color, layout value or duration. The sample chat uses shared UI,
+   the app sidebar and local sample data. Try chat search, right-click a row,
+   open the profile panel or hover over the branch.
+2. Select **Replay menu** for the project dropdown. Choose **Phone** to
+   try its compact sheet. **Original** compares against Onyx without losing
+   edits. **Reset all** clears them.
+3. **Copy link** captures the device and overrides. Reopen it on a machine
+   serving the same playground. **Changes** shows the affected tokens.
+   **Copy for agent** copies their names and before/after values. Paste that
+   list into a chat to request source edits.
+
+The preview changes only the sample. It cannot change a saved theme, send a
+chat, write source or publish a release. It renders browser menus. macOS
+controls native menu layout and timing.
+
 ## Change a shared default
 
 Use the [shared modules](modules.md#shared-defaults) for app screens and plugin components.

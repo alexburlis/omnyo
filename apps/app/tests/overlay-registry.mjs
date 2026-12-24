@@ -213,6 +213,19 @@ export const overlayRegistry = [
     activateLast: "click",
   },
   {
+    id: "Playground",
+    kind: "flow",
+    viewports: [[1120, 760, 1]],
+    sites: [
+      "apps/app/.ladle/playground/scene.tsx#Workspace DropdownMenuContent",
+      "apps/app/.ladle/playground/scene.tsx#Workspace ContextMenuContent",
+      "apps/app/.ladle/playground/scene.tsx#Workspace PopoverContent",
+      "apps/app/.ladle/playground/scene.tsx#Conversation.title DropdownMenuContent",
+      "apps/app/.ladle/playground/scene.tsx#Conversation DropdownMenuContent",
+      "apps/app/.ladle/playground/scene.tsx#Conversation HoverCardContent",
+    ],
+  },
+  {
     id: "ContextMenus",
     kind: "flow",
     minActions: 1,

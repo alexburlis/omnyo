@@ -4,6 +4,14 @@ The catalog shows every shared component, the tokens they use and a few finished
 patterns. Open it with `pnpm --filter @omnyo/app storybook` and start at **Start
 here**.
 
+## Try a design change
+
+Open **Start here → Playground** or run `pnpm design:play` for the
+[standalone playground](http://127.0.0.1:61019/). The [playground guide](../../../../docs/design-system/README.md#design-playground)
+covers menus, phone previews, shareable links and agent handoff. The
+**Sandbox** story is the preview frame. It keeps portaled menus, application
+tokens and viewport queries inside the sample.
+
 ## Find something
 
 1. Search **Start here** for what you want to do, not for a component name.

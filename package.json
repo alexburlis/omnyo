@@ -8,6 +8,7 @@
   },
   "scripts": {
     "prepare": "turbo run generate:templates generate:plugin-scaffold generate generate:omnyo-official-marketplace --filter=@omnyo/templates --filter=@omnyo/plugin-build --filter=@omnyo/server --output-logs=errors-only --summarize=false",
+    "design:play": "pnpm --filter @omnyo/app design:play",
     "design:sync": "node scripts/build-queue.mjs --dev-wait --build --execution-timeout-ms 480000 --label design-sync -- node scripts/sync-design-system.mjs",
     "scripts:prepare": "pnpm exec turbo run build --filter=@omnyo/scripts --output-logs=none --log-prefix=none --summarize=false",
     "cli:prepare": "pnpm exec turbo run build --filter=@omnyo/scripts --filter=@omnyo/cli --output-logs=none --log-prefix=none --summarize=false",
