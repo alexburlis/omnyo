@@ -13,7 +13,10 @@ export type Draft =
   | { kind: "draft" }
   | { kind: "reviewer" };
 
-type Submission = { kind: "editing" } | { kind: "sending" } | { kind: "failed"; message: string };
+type Submission =
+  | { kind: "editing" }
+  | { kind: "sending" }
+  | { kind: "failed"; message: string; pull: PullDetail };
 
 export const control =
   "min-h-8 max-w-full rounded-md border border-border bg-background px-2 text-xs";
@@ -25,6 +28,8 @@ export function ReviewForm({
   close,
   sent,
   disabled,
+  previousHead,
+  confirmRevision,
 }: {
   pull: PullDetail;
   draft: Draft;
@@ -32,6 +37,8 @@ export function ReviewForm({
   close: () => void;
   sent: () => void;
   disabled: boolean;
+  previousHead?: string;
+  confirmRevision: () => void;
 }) {
   const rpc = useRpc<typeof githubRpcContract>();
   const [state, setState] = useState<Submission>({ kind: "editing" });
@@ -41,7 +48,14 @@ export function ReviewForm({
   const busy = useRef(false);
   const sending = state.kind === "sending";
   const canDecide = pull.state === "OPEN" && pull.author.toLowerCase() !== login.toLowerCase();
-  const remove = pull.reviewRequests.some((r) => r.toLowerCase() === reviewer.trim().toLowerCase());
+  const [removal, setRemoval] = useState<string | null>(null);
+  const remove = removal !== null;
+
+  const requested = pull.reviewRequests.some(
+    (r) => r.toLowerCase() === (removal ?? reviewer.trim()).toLowerCase(),
+  );
+
+  const blocked = disabled || !!previousHead || state.kind === "failed";
   const message = body.trim();
 
   function action(): Decision {
@@ -49,7 +63,7 @@ export function ReviewForm({
       case "draft":
         return { kind: "draft", draft: pull.state !== "DRAFT" };
       case "reviewer":
-        return { kind: "reviewer", login: reviewer.trim(), remove };
+        return { kind: "reviewer", login: removal ?? reviewer.trim(), remove };
       case "reply":
         return { kind: "reply", body: message, commentId: draft.id };
       case "line":
@@ -68,11 +82,12 @@ export function ReviewForm({
 
   const invalid =
     pending.kind === "reviewer"
-      ? !/^[a-z\d][a-z\d-]{0,38}$/i.test(pending.login)
-      : pending.kind !== "draft" && pending.kind !== "APPROVE" && !message;
+      ? requested !== remove || !/^[a-z\d][a-z\d-]{0,38}$/i.test(pending.login)
+      : ((pending.kind === "APPROVE" || pending.kind === "REQUEST_CHANGES") && !canDecide) ||
+        (pending.kind !== "draft" && pending.kind !== "APPROVE" && !message);
 
   async function submit() {
-    if (busy.current || disabled || invalid || !pull.headRefOid || !pull.baseRefOid) return;
+    if (busy.current || blocked || invalid || !pull.headRefOid || !pull.baseRefOid) return;
     busy.current = true;
     setState({ kind: "sending" });
 
@@ -87,7 +102,7 @@ export function ReviewForm({
       });
       sent();
     } catch (error) {
-      setState({ kind: "failed", message: errorText(error) });
+      setState({ kind: "failed", message: errorText(error), pull });
     } finally {
       busy.current = false;
     }
@@ -99,17 +114,14 @@ export function ReviewForm({
     REQUEST_CHANGES: "Request changes",
     reply: "Post reply",
     draft: pull.state === "DRAFT" ? "Mark ready for review" : "Convert to draft",
-    reviewer: remove ? "Remove reviewer" : "Request review",
+    reviewer: remove ? "Remove @" + removal : "Request review",
   }[pending.kind];
 
   return (
     <form
       className="space-y-2 border-b border-border bg-surface-recessed p-3"
       aria-label="Submit GitHub review"
-      onSubmit={(event) => {
-        event.preventDefault();
-        void submit();
-      }}
+      onSubmit={(event) => event.preventDefault()}
     >
       <p className="break-all text-xs">
         GitHub · @{login} · {pull.repo}#{pull.number} · {pull.headRefOid?.slice(0, 8)}
@@ -139,11 +151,15 @@ export function ReviewForm({
           <input
             aria-label="GitHub login"
             placeholder="GitHub login"
-            value={reviewer}
+            value={removal ?? reviewer}
             disabled={sending}
-            onChange={(event) => setReviewer(event.target.value)}
+            onChange={(event) => {
+              setRemoval(null);
+              setReviewer(event.target.value);
+            }}
             className={control}
           />
+          {requested && !remove && <span className="text-xs">Review already requested.</span>}
           {pull.reviewRequests.map((name) => (
             <Button
               type="button"
@@ -151,9 +167,10 @@ export function ReviewForm({
               variant="outline"
               key={name}
               disabled={sending}
-              onClick={() => setReviewer(name)}
+              aria-pressed={name === removal}
+              onClick={() => setRemoval(name === removal ? null : name)}
             >
-              {name}
+              Remove @{name}…
             </Button>
           ))}
         </div>
@@ -171,15 +188,64 @@ export function ReviewForm({
         )
       )}
       {state.kind === "failed" && (
-        <p role="alert" className="text-xs text-destructive-text">
-          {state.message} Check GitHub before retrying.
-        </p>
+        <div role="alert" className="text-xs">
+          <p>{state.message} Check GitHub before retrying.</p>
+          {state.pull === pull ? (
+            <p>Reload to keep your draft and check the latest revision.</p>
+          ) : (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={disabled}
+              onClick={() => setState({ kind: "editing" })}
+            >
+              I verified this was not sent
+            </Button>
+          )}
+        </div>
       )}
-      <div className="flex flex-wrap gap-2">
-        <Button type="submit" size="sm" disabled={sending || disabled || invalid}>
+      {previousHead && (
+        <div role="alert" className="text-xs">
+          <p>
+            The revision changed since {previousHead.slice(0, 8)}. Review the latest diff before
+            sending.
+          </p>
+          {draft.kind === "line" ? (
+            <p>In Files changed, choose Move draft to line on the new diff.</p>
+          ) : (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={disabled || sending || state.kind === "failed"}
+              onClick={() => {
+                setChoice("COMMENT");
+                confirmRevision();
+              }}
+            >
+              Use revision {pull.headRefOid?.slice(0, 8)}
+            </Button>
+          )}
+        </div>
+      )}
+      <div className="sticky bottom-0 flex flex-wrap gap-2 bg-surface-recessed py-1">
+        <Button
+          type="button"
+          size="sm"
+          onClick={() => void submit()}
+          disabled={sending || blocked || invalid}
+        >
           {sending ? "Sending…" : label + " on GitHub"}
         </Button>
-        <Button type="button" size="sm" variant="outline" disabled={sending} onClick={close}>
+        <Button
+          type="button"
+          data-cancel=""
+          size="sm"
+          variant="outline"
+          disabled={sending}
+          onClick={close}
+        >
           Cancel
         </Button>
       </div>

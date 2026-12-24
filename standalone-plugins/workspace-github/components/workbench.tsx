@@ -1213,49 +1213,86 @@ function RowMenu({
   );
 }
 
-export const shortcuts = [
-  { keys: ["j", "↓"], action: "Move to the next item" },
-  { keys: ["k", "↑"], action: "Move to the previous item" },
-  { keys: ["Space"], action: "Toggle pull request preview" },
-  { keys: ["↵"], action: "Open review or issue details" },
-  { keys: ["d"], action: "Review changed files" },
-  { keys: ["1–4"], action: "Conversation, files, commits or checks" },
-  { keys: ["[", "]"], action: "Previous or next file" },
-  { keys: ["N", "n"], action: "Previous or next open thread" },
-  { keys: ["s", "w"], action: "Switch diff layout or wrap lines" },
-  { keys: ["o"], action: "Open the item on GitHub" },
-  { keys: ["←", "→"], action: "Collapse or expand a group header" },
-  { keys: ["/"], action: "Focus the filter" },
-  { keys: ["esc"], action: "Close the inspector or the filter" },
-  { keys: ["?"], action: "Show these shortcuts" },
-];
+const shortcuts = [
+  [
+    "PR list",
+    [
+      ["Next item", "j", "↓"],
+      ["Previous item", "k", "↑"],
+      ["Toggle preview", "Space"],
+      ["Open review", "Enter"],
+      ["Open changed files", "d"],
+      ["Open on GitHub", "o"],
+      ["Collapse or expand a group", "←", "→"],
+      ["Search the list", "/"],
+    ],
+  ],
+  [
+    "Full review",
+    [
+      ["Conversation", "1"],
+      ["Files changed", "2", "d"],
+      ["Commits", "3"],
+      ["Checks", "4"],
+    ],
+  ],
+  [
+    "Files changed",
+    [
+      ["Previous or next file", "[", "]"],
+      ["Next open thread", "n"],
+      ["Previous open thread", "Shift + N"],
+      ["Toggle split view", "s"],
+      ["Wrap long lines", "w"],
+      ["Fold or unfold file", "x"],
+      ["Find file, code or comment", "/"],
+    ],
+  ],
+  [
+    "Navigation",
+    [
+      ["Go back or leave search", "Esc"],
+      ["Show shortcuts", "?"],
+    ],
+  ],
+] as const;
 
 export function ShortcutSheet({
   open,
   onOpenChange,
+  restoreFocus,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  restoreFocus: () => void;
 }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-sm">
+      <DialogContent
+        className="max-h-[80dvh] max-w-sm overflow-y-auto"
+        onAfterCloseAutoFocus={restoreFocus}
+      >
         <DialogHeader>
           <DialogTitle>Keyboard shortcuts</DialogTitle>
-          <DialogDescription>Navigate the list without the mouse.</DialogDescription>
+          <DialogDescription>Use these keys outside text fields and menus.</DialogDescription>
         </DialogHeader>
-        <dl className="flex flex-col gap-1.5">
-          {shortcuts.map((entry) => (
-            <div key={entry.action} className="flex items-center justify-between gap-4 text-sm">
-              <dt className="text-foreground">{entry.action}</dt>
-              <dd className="flex shrink-0 gap-1">
-                {entry.keys.map((key) => (
-                  <Kbd key={key}>{key}</Kbd>
-                ))}
-              </dd>
-            </div>
-          ))}
-        </dl>
+        {shortcuts.map(([title, entries]) => (
+          <section key={title}>
+            <h3 className="mb-1 text-xs font-semibold text-muted-foreground">{title}</h3>
+            <dl className="flex flex-col gap-1.5">
+              {entries.map(([action, ...keys]) => (
+                <div key={action} className="flex items-center justify-between gap-4 text-sm">
+                  <dt>{action}</dt>
+                  <dd className="flex shrink-0 gap-1">
+                    {keys.map((key) => (
+                      <Kbd key={key}>{key}</Kbd>
+                    ))}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          </section>
+        ))}
       </DialogContent>
     </Dialog>
   );

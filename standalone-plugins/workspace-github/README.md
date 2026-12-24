@@ -61,11 +61,13 @@ Use `state: "open"` to reopen. Read `itemActions` before merging; use its `headO
 
 ## Review a pull request
 
-Press Space on a pull request to toggle its preview. Enter opens the conversation and `d` opens changed files. You can also choose Open full review in the preview. Escape returns to the preview, then the list. Keys 1 through 4 switch between Conversation, Files changed, Commits and Checks.
+Press `?` or choose Keyboard shortcuts in the review header to see shortcuts grouped by view. Press Space on a pull request to toggle its preview. Enter opens the conversation and `d` opens changed files. You can also choose Open full review in the preview. Escape returns to the preview, then the list. Keys 1 through 4 switch between Conversation, Files changed, Commits and Checks.
 
 In Files changed, use `[` and `]` to step through files, `n` and `N` to jump between open threads, `/` to filter by path, code or comment, `s` for split or unified diffs, `w` to wrap and `x` to fold a file. Viewed marks last for the current review session and revision. Since my last review filters the current PR files to paths that changed since your last submitted review. Diverged or incomplete comparisons are reported. Commit and review metadata each cover the latest 100 entries. Historical comments stay separate from current lines.
 
-Personal accounts can post a line comment, reply, submit a review, change draft status and request or remove an individual reviewer. Check the account, pull request and commit before sending. Each write requires a user action. A changed head or base requires a reload. The GitHub App has read-only access to these review features.
+Discussions appear below their complete diff hunk with the side and line number. Hide draft frees up space to inspect changes. Reload preserves the draft. After a revision change, confirm the new revision or choose a new line in Files changed. If sending failed, check GitHub for a duplicate before retrying.
+
+Personal accounts can post a line comment, reply, submit a review, change draft status and request or remove an individual reviewer. To remove a reviewer, choose their Remove button and confirm the named action. Typing a login never selects removal. Check the account, pull request and commit before sending. Each write requires a user action. A changed head or base requires a reload. The GitHub App has read-only access to these review features.
 
 Explain hunk, Address with agent and Fix with agent start linked chats for the selected revision. The first asks for an explanation. The other two request local fixes and verification. None authorizes publication.
 

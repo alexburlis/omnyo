@@ -798,6 +798,7 @@ function AgentButton({
 export function PullInspector({
   taskId,
   review,
+  onShowShortcuts,
   expand,
   repo,
   number,
@@ -806,6 +807,7 @@ export function PullInspector({
 }: {
   taskId?: string | undefined;
   review?: "conversation" | "files";
+  onShowShortcuts?: () => void;
   expand?: () => void;
   repo: string;
   number: number;
@@ -1013,6 +1015,7 @@ export function PullInspector({
     <ReviewWorkspace
       pull={pull}
       initial={review}
+      onShowShortcuts={onShowShortcuts}
       stale={refreshing || error !== null}
       reload={reload}
       close={navigation.onClose}

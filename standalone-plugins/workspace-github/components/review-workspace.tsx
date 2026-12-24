@@ -15,11 +15,12 @@ type Tab = (typeof tabs)[number];
 type Detail =
   | { kind: "loading" }
   | { kind: "failed"; message: string }
-  | { kind: "ready"; context: ReviewContext };
+  | { kind: "ready"; context: ReviewContext; pull: PullDetail };
 
 type Props = {
   pull: PullDetail;
   initial: "conversation" | "files";
+  onShowShortcuts?: () => void;
   close: () => void;
   reload: () => void;
   stale: boolean;
@@ -27,7 +28,16 @@ type Props = {
   checks: (tools: ReviewTools) => ReactNode;
 };
 
-export function ReviewWorkspace({ pull, initial, close, reload, stale, checks, children }: Props) {
+export function ReviewWorkspace({
+  pull,
+  initial,
+  onShowShortcuts,
+  close,
+  reload,
+  stale,
+  checks,
+  children,
+}: Props) {
   const { headRefOid: head, baseRefOid: base, repo, number } = pull;
   const rpc = useRpc<typeof githubRpcContract>();
   const [tab, setTab] = useState<Tab>(initial === "files" ? "Files changed" : "Conversation");
@@ -41,6 +51,7 @@ export function ReviewWorkspace({ pull, initial, close, reload, stale, checks, c
   } | null>(null);
 
   const draft = pending?.draft;
+  const [minimized, setMinimized] = useState(false);
   const [notice, setNotice] = useState("");
   const root = useRef<HTMLDivElement>(null);
   const { spawn, spawningKey } = useSpawn();
@@ -59,7 +70,7 @@ export function ReviewWorkspace({ pull, initial, close, reload, stale, checks, c
     setDetail({ kind: "loading" });
     rpc.call("reviewContext", { repo, number, head, base }).then(
       (context) => {
-        if (current) setDetail({ kind: "ready", context });
+        if (current) setDetail({ kind: "ready", context, pull });
       },
       (error) => {
         if (current) setDetail({ kind: "failed", message: errorText(error) });
@@ -75,15 +86,29 @@ export function ReviewWorkspace({ pull, initial, close, reload, stale, checks, c
 
     if (!node) return;
 
-    if (draft)
-      node.querySelector<HTMLElement>("form textarea,form input,form select,form button")?.focus();
+    if (draft && !minimized)
+      node
+        .querySelector<HTMLElement>("form textarea,form input,form select,form [data-cancel]")
+        ?.focus();
     else if (tab === "Files changed")
       node.querySelector<HTMLElement>("[data-review-files]")?.focus({ preventScroll: true });
     else node.focus({ preventScroll: true });
-  }, [tab, draft]);
-  const context = detail.kind === "ready" ? detail.context : null;
+  }, [tab, draft, minimized]);
+  const context = detail.kind === "ready" && detail.pull === pull ? detail.context : null;
   const open = pull.state === "OPEN" || pull.state === "DRAFT";
   const canAct = !stale && !!context?.personal && !draft;
+
+  const changed = pending && (pending.head !== head || pending.base !== base);
+
+  const verified = !!(
+    pending &&
+    open &&
+    !stale &&
+    context?.personal &&
+    context.login === pending.login &&
+    head &&
+    base
+  );
 
   const tools: ReviewTools = {
     pull,
@@ -93,6 +118,7 @@ export function ReviewWorkspace({ pull, initial, close, reload, stale, checks, c
         ? (next) => {
             setPending({ draft: next, head, base, login: context?.login ?? "" });
             setNotice("");
+            setMinimized(false);
           }
         : null,
     ask:
@@ -137,7 +163,12 @@ export function ReviewWorkspace({ pull, initial, close, reload, stale, checks, c
         }
       }}
     >
-      <div className="max-h-[55%] shrink-0 overflow-auto border-b border-border-seam">
+      <div
+        className={cn(
+          "shrink-0 overflow-auto border-b border-border-seam",
+          draft && !minimized ? "max-h-[75%]" : "max-h-[55%]",
+        )}
+      >
         <div className="flex flex-wrap items-center gap-2 p-2 text-sm">
           <Button size="sm" variant="ghost" onClick={close} disabled={!!draft}>
             ← Preview
@@ -150,9 +181,29 @@ export function ReviewWorkspace({ pull, initial, close, reload, stale, checks, c
               {repo}#{number} · {head?.slice(0, 8)} ↗
             </UrlLink>
           </div>
-          <Button size="sm" variant="outline" disabled={!!draft} onClick={reload}>
+          <Button size="sm" variant="outline" onClick={reload}>
             Reload
           </Button>
+          {pending && (
+            <Button
+              size="sm"
+              variant="outline"
+              aria-expanded={!minimized}
+              onClick={() => setMinimized(!minimized)}
+            >
+              {minimized ? "Resume draft" : "Hide draft"}
+            </Button>
+          )}
+          {onShowShortcuts && (
+            <Button
+              size="sm"
+              variant="ghost"
+              aria-label="Keyboard shortcuts"
+              onClick={onShowShortcuts}
+            >
+              ?
+            </Button>
+          )}
           {tools.edit && (
             <>
               <Button
@@ -197,36 +248,34 @@ export function ReviewWorkspace({ pull, initial, close, reload, stale, checks, c
             GitHub App · Read only. <UrlLink href={pull.url}>Review on GitHub</UrlLink>
           </p>
         )}
-        {pending &&
-          (pending.head !== head ||
-            pending.base !== base ||
-            (context && pending.login !== context.login)) && (
-            <p role="alert">
-              This draft belongs to an earlier revision or account. Copy your text before
-              cancelling.
-            </p>
-          )}
-        {pending && (
-          <ReviewForm
-            pull={pull}
-            draft={pending.draft}
-            login={pending.login}
-            disabled={
-              stale ||
-              !context?.personal ||
-              pending.login !== context.login ||
-              pending.head !== head ||
-              pending.base !== base
-            }
-            close={() => setPending(null)}
-            sent={() => {
-              setPending(null);
-              setNotice("Sent to GitHub.");
-              reload();
-            }}
-          />
+        {pending && context && pending.login !== context.login && (
+          <p role="alert">Switch back to @{pending.login} and reload to continue this draft.</p>
         )}
-        <nav aria-label="Review sections" className="flex overflow-x-auto px-2">
+        {pending && !open && (
+          <p role="alert">This pull request is closed. You can still copy your draft.</p>
+        )}
+        {pending && (
+          <div hidden={minimized}>
+            <ReviewForm
+              pull={pull}
+              draft={pending.draft}
+              login={pending.login}
+              disabled={!verified}
+              previousHead={changed ? pending.head : undefined}
+              confirmRevision={() => setPending({ ...pending, head, base })}
+              close={() => setPending(null)}
+              sent={() => {
+                setPending(null);
+                setNotice("Sent to GitHub.");
+                reload();
+              }}
+            />
+          </div>
+        )}
+        <nav
+          aria-label="Review sections"
+          className="grid grid-cols-2 @[32rem]/review:flex @[32rem]/review:flex-wrap"
+        >
           {tabs.map((name, i) => (
             <button
               type="button"
@@ -234,7 +283,7 @@ export function ReviewWorkspace({ pull, initial, close, reload, stale, checks, c
               onClick={() => setTab(name)}
               aria-current={tab === name ? "page" : undefined}
               className={cn(
-                "shrink-0 border-b-2 px-3 py-2 text-xs",
+                "min-w-0 break-words border-b-2 px-1 py-2 text-xs @[32rem]/review:px-3",
                 tab === name
                   ? "border-timeline-accent font-semibold"
                   : "border-transparent text-muted-foreground hover:text-foreground",
@@ -254,7 +303,18 @@ export function ReviewWorkspace({ pull, initial, close, reload, stale, checks, c
         {children}
       </div>
       <div className={tab === "Files changed" ? "flex min-h-0 flex-1 flex-col" : "hidden"}>
-        <ReviewFiles key={head + "-" + base} {...tools} />
+        <ReviewFiles
+          key={head + "-" + base}
+          {...tools}
+          reanchor={
+            verified && changed && pending?.draft.kind === "line"
+              ? (anchor) => {
+                  setPending({ ...pending, head, base, draft: { kind: "line", anchor } });
+                  setMinimized(false);
+                }
+              : undefined
+          }
+        />
       </div>
       {tab === "Checks" && (
         <div className="overflow-auto p-4">

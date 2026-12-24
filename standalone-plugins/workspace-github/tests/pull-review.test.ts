@@ -61,8 +61,8 @@ it("anchors each side, preserves line offsets and keeps historical comments off 
   );
 
   const { sections, unplaced } = annotate(file, threads);
-  expect(sections.map((s) => s.threads.map((t) => t.id))).toEqual([[43], [42], []]);
-  expect(sections.at(-1)?.patch).toContain("@@ -12,1 +12,2 @@");
+  expect(sections.map((s) => s.threads.map((t) => t.id))).toEqual([[43, 42]]);
+  expect(sections[0]?.patch).toBe(file.patch);
   expect(sections.flatMap((s) => s.anchors.map((a) => [a.side, a.line]))).toEqual([
     ["RIGHT", 10],
     ["LEFT", 11],
