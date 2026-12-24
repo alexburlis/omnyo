@@ -40,13 +40,8 @@
   overflow: hidden;
   margin: 0;
   padding: 0;
-  border: 1px solid var(--border);
   border-radius: var(--radius-xl, 14px);
-  background: var(--popover, var(--background));
   color: var(--foreground);
-  box-shadow:
-    0 4px 10px color-mix(in oklab, var(--ink) 8%, transparent),
-    0 12px 32px color-mix(in oklab, var(--ink) 12%, transparent);
   font-size: var(--text-xs, 0.75rem);
   line-height: 1.4;
   animation: ct-task-overview-in var(--motion-duration-base) var(--motion-ease-standard);

@@ -203,6 +203,19 @@ export const overlayRegistry = [
     ],
   },
   {
+    id: "ComposerGuide",
+    kind: "flow",
+    sites: [
+      "plugins/plugin-api-docs/src/wireframes.tsx#StaticEmbeddedComposer positioned layer",
+      "plugins/plugin-api-docs/src/wireframes.tsx#StaticEmbeddedComposer positioned layer #2",
+      "plugins/plugin-api-docs/src/wireframes.tsx#StaticEmbeddedComposer positioned layer #3",
+    ],
+    viewports: [
+      [980, 680, 1],
+      [1150, 860, 1.25],
+    ],
+  },
+  {
     id: "HeaderInteraction",
     minActions: 1,
     kind: "flow",

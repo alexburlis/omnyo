@@ -122,7 +122,7 @@ There is one look. The field takes the font of the text it replaces (`[font:inhe
 | Field | `-mx-1 px-1 py-0 rounded-sm bg-background dark:bg-popover`, inset 1 px ink 22% shadow | 4 px corners; 4 px side padding pulled back by `-mx-1`, so the text does not move; height is the inherited line height |
 | Field width | `min-w-0 flex-1`; with `fitContent`, `field-sizing-content` | Fills the space, or fits the text |
 | Clear button | `SIDEBAR_CONTROL_BUTTON_CLASS` (`rounded-md`, no padding, `outline-none`) plus `inline-flex items-center justify-center disabled:opacity-50`, with a RotateCcw icon (`COARSE_POINTER_ICON_SIZE_CLASS`) | 28 px (`h-7 w-7`), 36 px on a phone with a coarse pointer (`max-md:pointer-coarse`); 6 px corners; icon 16 px, 20 px on a phone |
-| Error bubble | `absolute left-0 top-full z-50 mt-1 w-full min-w-40 rounded-lg bg-(--material-raised) px-2 py-1 text-xs text-destructive-text shadow-(--material-shadow-raised) whitespace-normal` | Under the group, 4 px gap, as wide as the group and at least 160 px, 8 px corners, 8 px side and 4 px top and bottom padding, 12 px text that wraps |
+| Error bubble | `omnyo-glass-popover rounded-lg px-2 py-1 text-xs text-destructive-text` | Anchored 4 px from the group in a portal, up to 22 rem wide with wrapping and scrolling within the viewport |
 
 On any coarse pointer the theme sets every text input to at least 16 px (`font-size: max(1rem, var(--text-base))` in [`theme.css`](../../../apps/app/src/components/ui/theme.css)), so the field's text can be larger than the name it replaces.
 
@@ -178,8 +178,8 @@ On any coarse pointer the theme sets every text input to at least 16 px (`font-s
 | `--popover` | `dark:bg-popover` | `--canvas` | ink 7% in canvas | Field fill in dark |
 | `--ink` | inset shadow at 22% | | | Field edge |
 | `--ring` | `focus-visible:outline-ring/60` | `--primary` | `--primary` | Field focus outline |
-| `--material-raised` | `bg-(--material-raised)` | popover 92% over transparent | popover 94% over transparent | Error bubble. Reduced transparency and increased contrast make it solid `--popover`. |
-| `--material-shadow-raised` | `shadow-(--material-shadow-raised)` | 0.5 px inset `--material-line` edge, 0.5 px inset `--material-highlight` top, `0 10px 28px -8px` `--material-shadow` | same | Error bubble shadow |
+| `--popover` | `omnyo-glass-popover` | [Floating glass](../foundations/elevation.md#floating-glass) | same | Error bubble. Reduced transparency and increased contrast make it solid `--popover`. |
+| `--material-shadow-raised` | `omnyo-glass-popover` | 0.5 px inset `--material-line` edge, 0.5 px inset `--material-highlight` top, `0 10px 28px -8px` `--material-shadow` | same | Error bubble shadow |
 | `--destructive-text` | `text-destructive-text` | `oklch(0.45 0.19 25.8625)` | `oklch(0.68 0.15 22)` | Error text |
 | `--subtle-foreground`, `--muted-foreground` | `SIDEBAR_CONTROL_TONE_CLASS` | | | Clear button icon, and on hover |
 | `--state-hover`, `--state-active` | `hover:bg-state-hover active:bg-state-active` | ink 5.9%, 11.8% | ink 13.8%, 22.5% | Clear button fills |

@@ -220,19 +220,14 @@ rebuild the native dependency, for example `npm rebuild better-sqlite3`.
 
 ## CI And Validation
 
-- Public GitHub Actions CI ([`.github/workflows/ci.yml`](../.github/workflows/ci.yml))
-  runs two parallel jobs on Ubuntu with Node.js 22 (`Core` and `Plugins`) on
-  `push` to `main`, pull requests, and manual dispatches:
-  - `Core`: verifies source NUL bytes, Turbo plugin task sync, formatting, root
-    `oxlint` plus `@omnyo/relay` lint, core `apps/*` and `packages/*`
-    typechecking, cached core bundle builds (`@omnyo/app`, `@omnyo/server`,
-    `@omnyo/host-daemon`, `@omnyo/cli`, with React Compiler caching), and root
-    script tests.
-  - `Plugins`: verifies `standalone-plugins/*` lint, parallelized
-    `@omnyo/plugin-sdk` bundled type generation (`build:types`), and plugin
-    typechecking (`plugins/*` and `standalone-plugins/*`).
-- Full sharded workspace test suites (`pnpm test:full`) and forkable plugin
-  checks (`pnpm check:plugin-forks`) are run locally or on demand rather than on
-  every CI push.
-- `apps/mobile` typecheck and lint run inside the Ubuntu `Core` job like every
-  other core workspace package.
+- Pull requests use local verification. Automatic GitHub workflows target
+  pushes to `main` after merge.
+- [CodeQL](../.github/workflows/codeql.yml) checks the merged code. The
+  [Windows enrollment tests](../.github/workflows/windows-enrollment.yml)
+  run for changes to enrollment scripts, tests and their workflow.
+- When enabled, [CI](../.github/workflows/ci.yml) runs on qualifying pushes
+  to `main` or by manual dispatch. The Ubuntu job uses Node.js 22 for lint,
+  workspace typechecks, core builds, native overlay checks, root script tests
+  and database regressions.
+- Run the full sharded workspace suites (`pnpm test:full`) and forkable plugin
+  checks (`pnpm check:plugin-forks`) locally or on demand.

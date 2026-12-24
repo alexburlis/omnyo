@@ -990,29 +990,6 @@
   --muted-foreground: var(--muted-foreground-on-fill);
   --subtle-foreground: var(--subtle-foreground-on-fill);
 }
-.ct-tip {
-  margin: 0;
-  padding: 6px 10px;
-  border: 0;
-  border-radius: 6px;
-  background: var(--primary, var(--foreground));
-  font-size: 12px;
-  font-weight: 500;
-  line-height: 16px;
-  text-align: start;
-  white-space: normal;
-  color: var(--primary-foreground, var(--background));
-  pointer-events: none;
-  overflow: visible;
-  overflow-wrap: break-word;
-  animation: ct-tip-in var(--motion-duration-fast, 150ms)
-    var(--motion-ease-out, cubic-bezier(0, 0, 0.58, 1));
-}
-@keyframes ct-tip-in {
-  from {
-    opacity: 0;
-  }
-}
 .ct-pin {
   flex-shrink: 0;
   color: var(--muted-foreground);
@@ -2304,22 +2281,16 @@
   flex-direction: column;
   gap: 3px;
   padding: 7px 10px 8px;
-  border: 1px solid var(--border);
   border-radius: 8px;
-  background: var(--popover);
   color: var(--popover-foreground);
-  box-shadow: var(--shadow-md);
   pointer-events: none;
   overflow-wrap: anywhere;
-  animation: ct-hint-in 0.12s ease-out;
 }
 .ct-hint[data-side="above"] {
   transform: translateY(-100%);
 }
 @media (prefers-reduced-motion: reduce) {
-  .ct-thread-usage,
-  .ct-tip,
-  .ct-hint {
+  .ct-thread-usage {
     animation: none;
   }
   .ct-dot-ring,

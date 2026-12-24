@@ -66,7 +66,7 @@ export function DesktopZoomIndicator() {
         role="toolbar"
         aria-label="Zoom"
         className={cn(
-          "mt-2 mr-3 flex items-center gap-1 rounded-md border border-border bg-popover p-1 text-popover-foreground shadow-md motion-safe:transition-opacity motion-safe:duration-(--motion-duration-fast)",
+          "mt-2 mr-3 flex items-center gap-1 rounded-md omnyo-glass-popover p-1 text-popover-foreground motion-safe:transition-opacity motion-safe:duration-(--motion-duration-fast)",
           fading && "opacity-0",
         )}
         style={{ zoom: 1 / zoomFactor }}

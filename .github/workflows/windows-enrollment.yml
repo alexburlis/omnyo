@@ -1,7 +1,8 @@
 name: Windows enrollment
 
 on:
-  pull_request:
+  push:
+    branches: [main]
     paths:
       - ".github/workflows/windows-enrollment.yml"
       - "apps/server/src/assets/install-machine-windows.mjs"
@@ -13,7 +14,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: enrollment-${{ github.event.pull_request.number }}
+  group: enrollment-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:

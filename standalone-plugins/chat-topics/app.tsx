@@ -783,7 +783,7 @@ function HoverHint({ hint, onDismiss }: { hint: Hint; onDismiss: () => void }) {
     <div
       {...scope}
       role="tooltip"
-      className="ct-hint"
+      className="ct-hint omnyo-glass-popover"
       data-side={hint.side}
       style={{ left: hint.left, top: hint.top, maxWidth: hint.width }}
     >

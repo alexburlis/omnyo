@@ -17,7 +17,7 @@ export function PluginComposerPopup({
     popup.component;
 
   return (
-    <div className="overflow-hidden rounded-md border border-border bg-popover text-popover-foreground">
+    <div className="overflow-hidden rounded-md text-popover-foreground">
       <PluginSlotMount
         pluginId={pluginId}
         slotKind="composerPopup"

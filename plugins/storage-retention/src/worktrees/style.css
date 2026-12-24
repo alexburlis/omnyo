@@ -767,11 +767,8 @@ details[open]
   display: flex;
   overflow: auto;
   flex-direction: column;
-  background: var(--popover, var(--background));
   color: var(--foreground);
-  border: 1px solid var(--border);
   border-radius: 9px;
-  box-shadow: 0 8px 24px color-mix(in oklab, var(--ink) 13%, transparent);
   font-size: 11px;
   line-height: 1.5;
 }

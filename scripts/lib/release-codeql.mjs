@@ -24,14 +24,17 @@ export async function github(root, args) {
   return JSON.parse(stdout);
 }
 
+function isMainScan(run) {
+  return (
+    run.head_branch === "main" &&
+    run.path === ".github/workflows/codeql.yml" &&
+    ["push", "workflow_dispatch", "schedule"].includes(run.event) &&
+    Number.isSafeInteger(run.check_suite_id)
+  );
+}
+
 function requireCandidate(run, commit) {
-  if (
-    run.head_sha !== commit ||
-    run.head_branch !== "main" ||
-    run.path !== ".github/workflows/codeql.yml" ||
-    !["workflow_dispatch", "schedule"].includes(run.event) ||
-    !Number.isSafeInteger(run.check_suite_id)
-  )
+  if (run.head_sha !== commit || !isMainScan(run))
     throw new Error("CodeQL run does not match the release commit on main");
 
   if (run.status === "completed" && run.conclusion !== "success")
@@ -137,12 +140,7 @@ async function latestCompletedBaseline(
   if (!Array.isArray(runs)) throw new Error("Invalid CodeQL workflow response");
 
   const baseline = runs.find(
-    (run) =>
-      run.head_branch === "main" &&
-      run.path === ".github/workflows/codeql.yml" &&
-      ["workflow_dispatch", "schedule"].includes(run.event) &&
-      run.status === "completed" &&
-      Number.isSafeInteger(run.check_suite_id),
+    (run) => isMainScan(run) && run.status === "completed",
   );
 
   if (!baseline) throw new Error("CodeQL baseline missing on main");

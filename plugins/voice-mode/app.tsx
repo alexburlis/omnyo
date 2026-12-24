@@ -304,7 +304,7 @@ export function VoiceControls() {
   if (view.phase === "idle") return null;
 
   return (
-    <div className="pointer-events-none fixed bottom-[max(1.5rem,calc(var(--omnyo-effective-safe-bottom,var(--omnyo-safe-area-bottom,env(safe-area-inset-bottom)))_+_0.5rem))] left-1/2 z-49 flex max-w-[min(90%,32rem)] -translate-x-1/2 items-center gap-3 rounded-xl border bg-popover px-4 py-3 text-sm text-popover-foreground shadow-lg">
+    <div className="pointer-events-none fixed bottom-[max(1.5rem,calc(var(--omnyo-effective-safe-bottom,var(--omnyo-safe-area-bottom,env(safe-area-inset-bottom)))_+_0.5rem))] left-1/2 z-49 flex max-w-[min(90%,32rem)] -translate-x-1/2 items-center gap-3 rounded-xl omnyo-glass-popover px-4 py-3 text-sm text-popover-foreground">
       <span
         className="min-w-0 [overflow-wrap:anywhere]"
         role={view.phase === "error" ? "alert" : "status"}

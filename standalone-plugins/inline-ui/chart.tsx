@@ -365,7 +365,7 @@ function ChartView({ data }: { data: MiniChartData }) {
         </svg>
         {activePoint ? (
           <div
-            className="omnyo-inline-chart__tooltip"
+            className="omnyo-inline-chart__tooltip omnyo-glass-popover"
             id={tooltipId}
             role="tooltip"
             style={tooltipStyle}
@@ -490,9 +490,7 @@ const tooltipStyle: CSSProperties = {
   gap: "0.1rem",
   maxWidth: "min(80%, 260px)",
   padding: "0.35rem 0.5rem",
-  border: `1px solid ${borderColor}`,
   borderRadius: "0.3rem",
-  background: "var(--muted)",
   color: textColor,
   fontSize: "0.75rem",
   lineHeight: 1.4,

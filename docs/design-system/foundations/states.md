@@ -124,7 +124,7 @@ standalone plugins install
 
 | Export | Kind | Value or effect |
 | --- | --- | --- |
-| `MENU_CONTENT_BASE_CLASS` | string | `min-w-28 overflow-hidden rounded-xl bg-(--material-raised) p-[5px] text-popover-foreground shadow-(--material-shadow-raised) [backdrop-filter:var(--material-raised-filter)]` |
+| `MENU_CONTENT_BASE_CLASS` | string | `min-w-28 overflow-hidden rounded-xl omnyo-glass-popover p-[5px] text-popover-foreground` |
 | `MENU_CONTENT_SIZE_CLASSES` | object | `auto: ""`, `compact: "min-w-40"`, `default: "min-w-44"`, `wide: "min-w-52"` |
 | `MenuContentSize` | type | `"auto" \| "compact" \| "default" \| "wide"` |
 | `MENU_CONTENT_SCROLLABLE_CLASS` | string | `max-h-[min(24rem,calc(100vh-2rem))] overflow-y-auto` |
