@@ -103,6 +103,25 @@ export function createExpoPushModule(): PushNotificationsModule {
     setBadgeCount(count) {
       return Notifications.setBadgeCountAsync(count).then(() => undefined);
     },
+    async getPresentedNotifications() {
+      const items = await Notifications.getPresentedNotificationsAsync();
+
+      return items.map((item) => {
+        const rawData: unknown = item.request.content.data;
+
+        const data =
+          typeof rawData === "object" &&
+          rawData !== null &&
+          !Array.isArray(rawData)
+            ? (rawData as Record<string, unknown>)
+            : {};
+
+        return { identifier: item.request.identifier, data };
+      });
+    },
+    dismissNotification(identifier) {
+      return Notifications.dismissNotificationAsync(identifier);
+    },
   };
 }
 

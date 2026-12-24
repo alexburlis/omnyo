@@ -138,6 +138,8 @@ export function createFakePushModule(options: FakePushModuleOptions = {}) {
       return () => listeners.delete(listener);
     },
     setBadgeCount: async () => undefined,
+    getPresentedNotifications: vi.fn(async () => []),
+    dismissNotification: vi.fn(async () => undefined),
     rollToken: (deviceToken) => {
       for (const listener of listeners) listener(deviceToken);
     },
@@ -167,5 +169,6 @@ export function createFakePushApi(platform: "ios" | "android" = "ios") {
         tokenSuffix: "suffix",
       },
     ]),
+    checkStale: vi.fn<PushSubscriptionsApi["checkStale"]>(async () => []),
   };
 }

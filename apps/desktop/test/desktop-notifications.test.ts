@@ -4,7 +4,11 @@ import { WebSocketServer } from "ws";
 import { describe, expect, it, vi } from "vitest";
 import {
   createDesktopNotificationDelivery,
+  desktopNotificationGroupId,
+  desktopNotificationId,
   macNotificationAudio,
+  parseDesktopNotificationGroupThreadId,
+  parseDesktopNotificationKind,
   startDesktopNotifications,
 } from "../src/desktop-notifications.js";
 import { activateRemoteServer } from "../src/remote-server-load.js";
@@ -569,6 +573,209 @@ describe("desktop notification owner", () => {
       for (const client of websocket.clients) client.send(systemConfigChanged);
       await new Promise((resolve) => setTimeout(resolve, 25));
       expect(onSystemConfigChanged).toHaveBeenCalledTimes(2);
+    } finally {
+      owner.stop();
+
+      for (const client of websocket.clients) client.terminate();
+      await new Promise<void>((resolve) => websocket.close(() => resolve()));
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  it("parses macOS notification group and kind IDs and reconciles stale banners on reconnect", async () => {
+    expect(
+      parseDesktopNotificationGroupThreadId(
+        desktopNotificationGroupId("thread-1"),
+      ),
+    ).toBe("thread-1");
+    expect(parseDesktopNotificationGroupThreadId("other:thread-1")).toBeNull();
+    const finishedId = desktopNotificationId("n1", "turn-finished");
+    expect(parseDesktopNotificationKind(finishedId)).toBe("turn-finished");
+    expect(parseDesktopNotificationKind("legacy-id")).toBeNull();
+
+    const staleCalls: unknown[] = [];
+
+    const server = createServer(async (request, response) => {
+      const chunks: Buffer[] = [];
+
+      for await (const chunk of request) chunks.push(chunk);
+      const raw = Buffer.concat(chunks).toString();
+      response.setHeader("content-type", "application/json");
+
+      if (request.url?.endsWith("notifications.pending")) {
+        response.end(JSON.stringify({ ok: true, result: { messages: [] } }));
+      } else if (request.url?.endsWith("presence.report")) {
+        response.end(JSON.stringify({ ok: true, result: { ok: true } }));
+      } else if (request.url?.endsWith("notifications.stale")) {
+        staleCalls.push(JSON.parse(raw));
+        response.end(
+          JSON.stringify({
+            ok: true,
+            result: {
+              stale: [
+                { threadId: "t-all", kind: "turn-finished" },
+                { threadId: "t-part", kind: "turn-finished" },
+              ],
+            },
+          }),
+        );
+      } else {
+        response.writeHead(404).end();
+      }
+    });
+
+    const websocket = new WebSocketServer({ server });
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const address = server.address();
+
+    if (!address || typeof address === "string")
+      throw new Error("Missing port");
+
+    const removeNotificationIds = vi.fn();
+
+    const listDeliveredNotifications = vi.fn(async () => [
+      {
+        id: desktopNotificationId("1", "turn-finished"),
+        threadId: "t-all",
+        kind: "turn-finished" as const,
+      },
+      {
+        id: desktopNotificationId("2", "turn-finished"),
+        threadId: "t-part",
+        kind: "turn-finished" as const,
+      },
+      {
+        id: desktopNotificationId("3", "pending-interaction"),
+        threadId: "t-part",
+        kind: "pending-interaction" as const,
+      },
+    ]);
+
+    const args = {
+      ...options(),
+      removeNotificationIds,
+      listDeliveredNotifications,
+    };
+
+    const owner = startDesktopNotifications({
+      ...args,
+      serverUrl: `http://127.0.0.1:${address.port}`,
+      clientId: "desktop-test-owner",
+      fetchImpl: fetch,
+      getCookie: async () => "",
+      readPresence: () => ({ idleSeconds: 0, locked: false }),
+    });
+
+    try {
+      await vi.waitFor(() => {
+        expect(args.removeThreadNotifications).toHaveBeenCalledWith("t-all");
+        expect(removeNotificationIds).toHaveBeenCalledWith([
+          desktopNotificationId("2", "turn-finished"),
+        ]);
+      });
+      expect(staleCalls).toHaveLength(1);
+
+      removeNotificationIds.mockClear();
+
+      for (const client of websocket.clients)
+        client.send(
+          JSON.stringify({
+            type: "plugin-signal",
+            pluginId: "push-notifications",
+            channel: "omnyo-notification-dismiss-v1",
+            payload: { threadId: "t-part", kinds: ["pending-interaction"] },
+          }),
+        );
+      await vi.waitFor(() =>
+        expect(removeNotificationIds).toHaveBeenCalledWith([
+          desktopNotificationId("3", "pending-interaction"),
+        ]),
+      );
+
+      args.removeThreadNotifications.mockClear();
+
+      for (const client of websocket.clients)
+        client.send(
+          JSON.stringify({
+            type: "changed",
+            entity: "thread",
+            id: "t-del",
+            changes: ["thread-deleted"],
+          }),
+        );
+      await vi.waitFor(() =>
+        expect(args.removeThreadNotifications).toHaveBeenCalledWith("t-del"),
+      );
+      expect(args.onError).not.toHaveBeenCalled();
+    } finally {
+      owner.stop();
+
+      for (const client of websocket.clients) client.terminate();
+      await new Promise<void>((resolve) => websocket.close(() => resolve()));
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  it("ignores older servers that lack notifications.stale without closing the socket", async () => {
+    let staleAttempts = 0;
+
+    const server = createServer((request, response) => {
+      request.resume();
+      response.setHeader("content-type", "application/json");
+
+      if (request.url?.endsWith("notifications.pending")) {
+        response.end(JSON.stringify({ ok: true, result: { messages: [] } }));
+      } else if (request.url?.endsWith("presence.report")) {
+        response.end(JSON.stringify({ ok: true, result: { ok: true } }));
+      } else if (request.url?.endsWith("notifications.stale")) {
+        staleAttempts += 1;
+        response.writeHead(404).end(
+          JSON.stringify({
+            ok: false,
+            error: { code: "unknown_method", message: "unknown method" },
+          }),
+        );
+      } else {
+        response.writeHead(404).end();
+      }
+    });
+
+    const websocket = new WebSocketServer({ server });
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const address = server.address();
+
+    if (!address || typeof address === "string")
+      throw new Error("Missing port");
+
+    const args = {
+      ...options(),
+      listDeliveredNotifications: vi.fn(async () => [
+        {
+          id: desktopNotificationId("1", "turn-finished"),
+          threadId: "t-1",
+          kind: "turn-finished" as const,
+        },
+      ]),
+    };
+
+    const owner = startDesktopNotifications({
+      ...args,
+      serverUrl: `http://127.0.0.1:${address.port}`,
+      clientId: "desktop-test-owner",
+      fetchImpl: fetch,
+      getCookie: async () => "",
+      readPresence: () => ({ idleSeconds: 0, locked: false }),
+    });
+
+    try {
+      await vi.waitFor(() => expect(staleAttempts).toBe(1));
+      owner.reconcile();
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      expect(staleAttempts).toBe(1);
+      expect(args.onError).not.toHaveBeenCalled();
+      expect(websocket.clients.size).toBe(1);
     } finally {
       owner.stop();
 

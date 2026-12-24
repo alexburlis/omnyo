@@ -2,6 +2,20 @@ import type { PushNotificationTarget } from "@/data/notifications";
 
 let visible: { serverUrl: string; threadId: string } | undefined;
 
+const listeners = new Set<
+  (chat: { serverUrl: string; threadId: string }) => void
+>();
+
+export function subscribeVisibleChat(
+  listener: (chat: { serverUrl: string; threadId: string }) => void,
+): () => void {
+  listeners.add(listener);
+
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
 export function registerVisibleChat(serverUrl: string, path: string) {
   const threadId =
     /^\/(?:projects\/[^/]+\/)?threads\/([^/?#]+)\/?(?:[?#]|$)/u.exec(path)?.[1];
@@ -9,6 +23,8 @@ export function registerVisibleChat(serverUrl: string, path: string) {
   if (!threadId) return;
   const chat = { serverUrl: serverUrl.replace(/\/+$/u, ""), threadId };
   visible = chat;
+
+  for (const listener of listeners) listener(chat);
 
   return () => {
     if (visible === chat) visible = undefined;

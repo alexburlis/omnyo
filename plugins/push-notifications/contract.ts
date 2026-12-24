@@ -48,6 +48,31 @@ export const clientChannelSchema = z.enum(["web", "desktop"]);
 
 export const CLIENT_NOTIFICATION_CHANNEL = "omnyo-notification-v1";
 
+export const CLIENT_NOTIFICATION_DISMISS_CHANNEL =
+  "omnyo-notification-dismiss-v1";
+
+export const CHECK_STALE_NOTIFICATIONS_MAX_ITEMS = 200;
+
+export const clientNotificationDismissSchema = z
+  .object({
+    threadId: z.string().min(1),
+    kinds: z.array(pushNotificationKindSchema).optional(),
+  })
+  .strict();
+
+export type ClientNotificationDismiss = z.infer<
+  typeof clientNotificationDismissSchema
+>;
+
+export const notificationStaleItemSchema = z
+  .object({
+    threadId: z.string().min(1),
+    kind: pushNotificationKindSchema.nullable().optional(),
+  })
+  .strict();
+
+export type NotificationStaleItem = z.infer<typeof notificationStaleItemSchema>;
+
 export const RELATIVE_ROUTE_PATH_PATTERN = /^\/(?!\/)[^\\\r\n]*$/u;
 
 export const queuedNotificationInputSchema = z
@@ -158,6 +183,16 @@ export const pushNotificationsRpcContract = defineRpcContract({
   "notifications.test": {
     input: z.object({ channel: clientChannelSchema }).strict(),
     output: z.object({ ok: z.literal(true) }).strict(),
+  },
+  "notifications.stale": {
+    input: z
+      .object({
+        items: z
+          .array(notificationStaleItemSchema)
+          .max(CHECK_STALE_NOTIFICATIONS_MAX_ITEMS),
+      })
+      .strict(),
+    output: z.object({ stale: z.array(notificationStaleItemSchema) }).strict(),
   },
   "presence.report": {
     input: presenceReportSchema,

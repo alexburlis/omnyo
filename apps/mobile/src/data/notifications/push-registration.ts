@@ -8,6 +8,11 @@ import {
 
 export type PushPermissionState = "granted" | "denied" | "undetermined";
 
+export interface PresentedPushNotification {
+  identifier: string;
+  data: Record<string, unknown>;
+}
+
 export interface PushNotificationsModule {
   readonly projectId: string | null;
   readonly platform: PushPlatform;
@@ -17,6 +22,8 @@ export interface PushNotificationsModule {
   unregisterDevicePushToken(): Promise<void>;
   addTokenListener(listener: (deviceToken: string) => void): () => void;
   setBadgeCount(count: number): Promise<void>;
+  getPresentedNotifications(): Promise<PresentedPushNotification[]>;
+  dismissNotification(identifier: string): Promise<void>;
 }
 
 export type PushSkipReason =

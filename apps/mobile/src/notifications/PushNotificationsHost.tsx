@@ -9,6 +9,13 @@ import {
   useRealtimeConnectionState,
 } from "@/app-shell";
 import {
+  CLIENT_NOTIFICATION_DISMISS_CHANNEL,
+  clientNotificationDismissSchema,
+  createPresentedNotificationReconciler,
+  dismissPresentedForThread,
+  isDismissPushNotificationData,
+  isStaleRpcUnsupportedError,
+  notificationsStaleOutputSchema,
   parsePushNotificationData,
   resolvePushTargetProfile,
   isPushRegistrationAllowed,
@@ -19,12 +26,13 @@ import {
 import type { ServerProfile } from "@/lib/profiles";
 import { ActionSheet, toast, useSheet } from "@/ui";
 import { webViewShellHref } from "@/screens/shell/hrefs";
-import { isVisibleChat } from "./visible-chat";
+import { isVisibleChat, subscribeVisibleChat } from "./visible-chat";
 import { AppBadgeSync } from "./AppBadgeSync";
 import { getPushNotificationsModule } from "./expo-push-module";
 import {
   getPushRegistrationController,
   getPushStore,
+  getPushSubscriptionsApi,
   usePushStoreSnapshot,
 } from "./push-controller";
 import { probeThreadOnServer } from "./thread-probe";
@@ -40,10 +48,55 @@ export function PushNotificationsHost() {
   const router = useRouter();
   const profilesRef = useRef(profiles);
   const activeProfileIdRef = useRef(activeProfile?.id ?? null);
+  const connectionRef = useRef(connection);
+
+  const reconcilerRef = useRef<ReturnType<
+    typeof createPresentedNotificationReconciler
+  > | null>(null);
+
+  reconcilerRef.current ??= createPresentedNotificationReconciler({
+    notifications,
+  });
   useEffect(() => {
     profilesRef.current = profiles;
     activeProfileIdRef.current = activeProfile?.id ?? null;
-  }, [profiles, activeProfile]);
+    connectionRef.current = connection;
+  }, [profiles, activeProfile, connection]);
+
+  const reconcileNow = useCallback(() => {
+    const reconciler = reconcilerRef.current;
+
+    if (!reconciler) return;
+
+    void reconciler.reconcile({
+      profiles: profilesRef.current,
+      activeProfileId: activeProfileIdRef.current,
+      async checkStale(profile, items) {
+        const activeConnection = connectionRef.current;
+
+        if (
+          activeConnection?.client &&
+          activeConnection.profile.id === profile.id
+        ) {
+          try {
+            const result = await activeConnection.client.sdk.plugins.callRpc({
+              pluginId: "push-notifications",
+              method: "notifications.stale",
+              input: { items: [...items] },
+              outputSchema: notificationsStaleOutputSchema,
+            });
+
+            return result.stale;
+          } catch (error) {
+            if (isStaleRpcUnsupportedError(error)) return null;
+            throw error;
+          }
+        }
+
+        return getPushSubscriptionsApi().checkStale(profile.serverUrl, items);
+      },
+    });
+  }, []);
 
   const activeEnabled =
     activeProfile !== null &&
@@ -84,6 +137,15 @@ export function PushNotificationsHost() {
   useEffect(() => {
     Notifications.setNotificationHandler({
       handleNotification: async ({ request: { content } }) => {
+        if (isDismissPushNotificationData(content.data)) {
+          return {
+            shouldShowBanner: false,
+            shouldShowList: false,
+            shouldPlaySound: false,
+            shouldSetBadge: false,
+          };
+        }
+
         const target = parsePushNotificationData(content.data);
         const title = content.title?.trim();
         const body = content.body?.trim();
@@ -135,7 +197,15 @@ export function PushNotificationsHost() {
   useEffect(() => {
     if (!revealed || !activeProfile || !connected) return;
     void controller.sync(activeProfile);
-  }, [revealed, controller, activeProfile, connected, activeEnabled]);
+    reconcileNow();
+  }, [
+    revealed,
+    controller,
+    activeProfile,
+    connected,
+    activeEnabled,
+    reconcileNow,
+  ]);
 
   useEffect(() => {
     const onChange = (state: AppStateStatus) => {
@@ -143,12 +213,75 @@ export function PushNotificationsHost() {
       void controller.refreshPermission().then(() => {
         if (activeProfile) void controller.sync(activeProfile);
       });
+
+      if (activeProfile && connected) reconcileNow();
     };
 
     const subscription = AppState.addEventListener("change", onChange);
 
     return () => subscription.remove();
-  }, [controller, activeProfile]);
+  }, [controller, activeProfile, connected, reconcileNow]);
+
+  useEffect(
+    () =>
+      subscribeVisibleChat(({ serverUrl, threadId }) => {
+        void dismissPresentedForThread({
+          notifications,
+          threadId,
+          serverUrl,
+        }).catch(() => undefined);
+      }),
+    [notifications],
+  );
+
+  useEffect(() => {
+    const realtime = connection?.client?.realtime;
+    const serverUrl = connection?.profile.serverUrl;
+
+    if (!realtime || !serverUrl) return;
+
+    const unsubscribeSignal = realtime.onPluginSignal((signal) => {
+      if (
+        signal.pluginId !== "push-notifications" ||
+        signal.channel !== CLIENT_NOTIFICATION_DISMISS_CHANNEL
+      ) {
+        return;
+      }
+
+      const parsed = clientNotificationDismissSchema.safeParse(signal.payload);
+
+      if (!parsed.success) return;
+
+      void dismissPresentedForThread({
+        notifications,
+        threadId: parsed.data.threadId,
+        serverUrl,
+        kinds: parsed.data.kinds,
+      }).catch(() => undefined);
+    });
+
+    const unsubscribeChanged = realtime.onChanged((message) => {
+      if (message.entity !== "thread" || !message.id) return;
+
+      const shouldDismiss =
+        message.changes.includes("thread-deleted") ||
+        (message.changes.includes("read-state-changed") &&
+          typeof message.metadata?.listEntry?.lastReadAt === "number");
+
+      if (!shouldDismiss) return;
+
+      void dismissPresentedForThread({
+        notifications,
+        threadId: message.id,
+        serverUrl,
+      }).catch(() => undefined);
+    });
+
+    return () => {
+      unsubscribeSignal();
+      unsubscribeChanged();
+    };
+  }, [connection, notifications]);
 
   useEffect(
     () =>

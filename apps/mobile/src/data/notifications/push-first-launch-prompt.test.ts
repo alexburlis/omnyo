@@ -72,6 +72,8 @@ function setup(answer: PushPermissionState) {
     unregisterDevicePushToken: async () => undefined,
     addTokenListener: () => () => undefined,
     setBadgeCount: async () => undefined,
+    getPresentedNotifications: async () => [],
+    dismissNotification: async () => undefined,
   };
 
   const api = {
@@ -82,6 +84,7 @@ function setup(answer: PushPermissionState) {
       async () => undefined,
     ),
     list: vi.fn<PushSubscriptionsApi["list"]>(async () => []),
+    checkStale: vi.fn<PushSubscriptionsApi["checkStale"]>(async () => []),
   };
 
   const controller = createPushRegistrationController({

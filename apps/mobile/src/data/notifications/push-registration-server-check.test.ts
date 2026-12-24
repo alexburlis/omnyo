@@ -49,12 +49,15 @@ function setup(serverRows: () => Promise<PushSubscriptionRecord[]>) {
     unregisterDevicePushToken: async () => undefined,
     addTokenListener: () => () => undefined,
     setBadgeCount: async () => undefined,
+    getPresentedNotifications: async () => [],
+    dismissNotification: async () => undefined,
   };
 
   const api = {
     list: vi.fn((_serverUrl: string) => serverRows()),
     register: vi.fn(async () => ({ subscriptionId: "row-after" })),
     unregister: vi.fn(async () => undefined),
+    checkStale: vi.fn(async () => []),
   } satisfies PushSubscriptionsApi;
 
   const deps = {

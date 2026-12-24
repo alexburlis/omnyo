@@ -490,4 +490,33 @@ describe("canonical notification client identity", () => {
     expect(TestNotification.instances[0]?.options.tag).toBe("omnyo-thread-1");
     delivery.dispose();
   });
+
+  it("withdraws active web notifications by thread and optional kinds", async () => {
+    vi.spyOn(document, "hasFocus").mockReturnValue(false);
+    const delivery = createClientDelivery(vi.fn());
+    await delivery.deliver(
+      { ...message, id: "m1", kind: "turn-finished" },
+      true,
+    );
+    await delivery.deliver(
+      { ...message, id: "m2", kind: "pending-interaction" },
+      true,
+    );
+    await delivery.deliver(
+      { ...message, id: "m3", threadId: "thread-2", kind: "turn-finished" },
+      true,
+    );
+    expect(TestNotification.instances).toHaveLength(3);
+
+    delivery.withdrawThread("thread-1", ["turn-finished"]);
+    expect(
+      TestNotification.instances.map((n) => n.close.mock.calls.length),
+    ).toEqual([1, 0, 0]);
+
+    delivery.withdrawThread("thread-1");
+    expect(
+      TestNotification.instances.map((n) => n.close.mock.calls.length),
+    ).toEqual([1, 1, 0]);
+    delivery.dispose();
+  });
 });

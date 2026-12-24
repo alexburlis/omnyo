@@ -11,8 +11,11 @@ import {
 } from "@omnyo/plugin-sdk/app";
 import {
   CLIENT_NOTIFICATION_CHANNEL,
+  CLIENT_NOTIFICATION_DISMISS_CHANNEL,
+  clientNotificationDismissSchema,
   type pushNotificationsRpcContract,
 } from "./contract.js";
+import type { PushNotificationKind } from "./preferences.js";
 import {
   clientChannel,
   createClientDelivery,
@@ -63,6 +66,11 @@ function NotificationDelivery() {
   );
 
   const drain = useRef<() => Promise<void>>(async () => undefined);
+
+  const withdrawThread = useRef<
+    (threadId: string, kinds?: readonly PushNotificationKind[]) => void
+  >(() => undefined);
+
   useEffect(() => {
     const next = createClientDelivery(
       (id) => navigate.toThread(id),
@@ -199,6 +207,7 @@ function NotificationDelivery() {
     };
 
     drain.current = flush;
+    withdrawThread.current = next.withdrawThread;
 
     let lastResumeRefreshAt = 0;
 
@@ -221,6 +230,7 @@ function NotificationDelivery() {
     return () => {
       disposed = true;
       drain.current = async () => undefined;
+      withdrawThread.current = () => undefined;
       window.removeEventListener("focus", refresh);
       document.removeEventListener("visibilitychange", handleVisibilityChange);
       receive.current = async () => undefined;
@@ -232,6 +242,17 @@ function NotificationDelivery() {
       .current(payload)
       .finally(() => drain.current())
       .catch(() => undefined);
+  });
+  useRealtime(CLIENT_NOTIFICATION_DISMISS_CHANNEL, (payload) => {
+    const parsed = clientNotificationDismissSchema.safeParse(payload);
+
+    if (!parsed.success) return;
+    const { threadId, kinds } = parsed.data;
+    withdrawThread.current(threadId, kinds);
+
+    if (kinds === undefined || kinds.includes("turn-finished")) {
+      toast.dismiss("omnyo-notice-" + threadId);
+    }
   });
 
   return (

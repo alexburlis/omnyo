@@ -9,6 +9,7 @@ import { z } from "zod";
 import {
   addPushSubscriptionInputSchema,
   CLIENT_NOTIFICATION_CHANNEL,
+  CLIENT_NOTIFICATION_DISMISS_CHANNEL,
   clientNotificationSchema,
   THREAD_NOTIFICATIONS_CHANNEL,
   clientChannelSchema,
@@ -18,6 +19,8 @@ import {
   pushNotificationsRpcContract,
   type queuedNotificationInputSchema,
   type ClientNotification,
+  type ClientNotificationDismiss,
+  type NotificationStaleItem,
   type PushSubscriptionSummary,
   type ThreadNotificationsUpdate,
 } from "./contract.js";
@@ -27,6 +30,7 @@ import {
   NOTIFICATION_LEVEL_LABELS,
   notificationLevelSchema,
   ownNotificationLevelSchema,
+  type PushNotificationKind,
   type ThreadNotifications,
 } from "./preferences.js";
 import {
@@ -37,9 +41,15 @@ import {
 } from "./sender.js";
 import { createPresence } from "./presence.js";
 import { createPushSubscriptionStore } from "./subscriptions.js";
+import {
+  isThreadNotificationStale,
+  loadThreadNotificationSnapshot,
+  type ThreadNotificationSnapshot,
+} from "./thread-notification-state.js";
 
 interface PushNotificationsPluginOptions {
   coalesceMs?: number;
+  dismissCoalesceMs?: number;
   assessmentWaitMs?: number;
   assessmentStartGraceMs?: number;
   assessmentPollMs?: number;
@@ -136,6 +146,8 @@ export function createPushNotificationsPlugin(
   options: PushNotificationsPluginOptions = {},
 ) {
   return async function pushNotificationsPlugin(api: PluginApi): Promise<void> {
+    const now = () => (options.now ? options.now() : Date.now());
+
     const settings = api.settings.define({
       mobileEnabled: {
         type: "boolean",
@@ -228,7 +240,7 @@ export function createPushNotificationsPlugin(
 
       if (!existing) {
         existing = createPresence({
-          now: options.now ?? Date.now,
+          now,
           ...(options.presenceIdleMs === undefined
             ? {}
             : { idleMs: options.presenceIdleMs }),
@@ -259,6 +271,17 @@ export function createPushNotificationsPlugin(
           recipientUserId === undefined ? undefined : [recipientUserId],
         );
       },
+      onThreadInvalidated: async (threadId, kinds, recipientUserId) => {
+        api.realtime.publish(
+          CLIENT_NOTIFICATION_DISMISS_CHANNEL,
+          {
+            threadId,
+            ...(kinds === undefined ? {} : { kinds: [...kinds] }),
+          } satisfies ClientNotificationDismiss,
+          { userIds: [recipientUserId] },
+        );
+        await retireStaleAutomaticNoticesForThread(threadId, kinds);
+      },
       getDeliverySettings: () => settings.get(),
       presence,
       presenceForUser: presenceFor,
@@ -271,6 +294,9 @@ export function createPushNotificationsPlugin(
       ...(options.coalesceMs === undefined
         ? {}
         : { coalesceMs: options.coalesceMs }),
+      ...(options.dismissCoalesceMs === undefined
+        ? {}
+        : { dismissCoalesceMs: options.dismissCoalesceMs }),
       ...(options.assessmentWaitMs === undefined
         ? {}
         : { assessmentWaitMs: options.assessmentWaitMs }),
@@ -361,7 +387,7 @@ export function createPushNotificationsPlugin(
     function noticeExpired(record: NoticeRecord) {
       return (
         record.queuedAt === undefined ||
-        Date.now() - record.queuedAt >= noticeLifetimeMs
+        now() - record.queuedAt >= noticeLifetimeMs
       );
     }
 
@@ -518,7 +544,7 @@ export function createPushNotificationsPlugin(
           ({
             message,
             acceptedTargets: [],
-            queuedAt: Date.now(),
+            queuedAt: now(),
             ...(targetUserIds !== undefined
               ? { recipientUserIds: targetUserIds }
               : {}),
@@ -591,12 +617,10 @@ export function createPushNotificationsPlugin(
       return receipt;
     }
 
-    async function retireNotice(key: string, record: NoticeRecord) {
-      if (!noticeSettled(record)) return false;
-
+    async function retireNoticeRecord(key: string, record: NoticeRecord) {
       const queuedAt = record.queuedAt ?? 0;
 
-      if (Date.now() - queuedAt < receiptLifetimeMs) {
+      if (now() - queuedAt < receiptLifetimeMs) {
         const { acceptedTargets, message } = record;
 
         if (key.startsWith(automaticNoticePrefix))
@@ -616,6 +640,39 @@ export function createPushNotificationsPlugin(
       pendingNoticeIndex?.delete(key);
 
       return true;
+    }
+
+    async function retireNotice(key: string, record: NoticeRecord) {
+      if (!noticeSettled(record)) return false;
+
+      return retireNoticeRecord(key, record);
+    }
+
+    function retireStaleAutomaticNoticesForThread(
+      threadId: string,
+      kinds: readonly PushNotificationKind[] | undefined,
+    ) {
+      return mutateNotice(async () => {
+        const index = pendingNoticeIndex ?? (await loadPendingNotices());
+        pendingNoticeIndex = index;
+
+        for (const [key, record] of [...index]) {
+          if (
+            !key.startsWith(automaticNoticePrefix) ||
+            record.message.threadId !== threadId
+          )
+            continue;
+
+          if (
+            kinds !== undefined &&
+            record.message.kind !== null &&
+            !kinds.includes(record.message.kind)
+          )
+            continue;
+
+          await retireNoticeRecord(key, record);
+        }
+      });
     }
 
     async function loadPendingNotices() {
@@ -694,6 +751,9 @@ export function createPushNotificationsPlugin(
           return left < right ? -1 : left > right ? 1 : 0;
         });
 
+        const candidates: [string, NoticeRecord][] = [];
+        const threadIdsToCheck = new Set<string>();
+
         for (const [key, record] of entries) {
           if (await retireNotice(key, record)) continue;
 
@@ -705,8 +765,52 @@ export function createPushNotificationsPlugin(
             !noticeAccepted(record, input.channel, userId) &&
             (input.channel === undefined ||
               record.message.channels.includes(input.channel))
-          )
-            messages.push(record.message);
+          ) {
+            candidates.push([key, record]);
+
+            if (
+              key.startsWith(automaticNoticePrefix) &&
+              record.message.threadId !== null
+            ) {
+              threadIdsToCheck.add(record.message.threadId);
+            }
+          }
+        }
+
+        const snapshots = new Map<string, ThreadNotificationSnapshot>();
+
+        if (threadIdsToCheck.size > 0) {
+          await Promise.all(
+            [...threadIdsToCheck].map(async (threadId) => {
+              snapshots.set(
+                threadId,
+                await loadThreadNotificationSnapshot(api, threadId),
+              );
+            }),
+          );
+        }
+
+        for (const [key, record] of candidates) {
+          if (
+            key.startsWith(automaticNoticePrefix) &&
+            record.message.threadId !== null
+          ) {
+            const snapshot = snapshots.get(record.message.threadId);
+
+            if (
+              snapshot !== undefined &&
+              isThreadNotificationStale(
+                snapshot,
+                record.message.kind,
+                record.queuedAt,
+              )
+            ) {
+              await retireNoticeRecord(key, record);
+              continue;
+            }
+          }
+
+          messages.push(record.message);
         }
 
         return { messages };
@@ -817,7 +921,7 @@ export function createPushNotificationsPlugin(
     ) {
       if (
         receipt.queuedAt !== undefined &&
-        Date.now() - receipt.queuedAt < receiptLifetimeMs
+        now() - receipt.queuedAt < receiptLifetimeMs
       )
         return false;
 
@@ -862,6 +966,53 @@ export function createPushNotificationsPlugin(
         requireOwnerOrPluginCaller(ctx);
 
         return sendTest(channel, callerUserId(ctx));
+      },
+      "notifications.stale": async ({ items }, ctx) => {
+        const caller = callerUserId(ctx);
+        const seen = new Set<string>();
+        const candidates: NotificationStaleItem[] = [];
+        const threadIds = new Set<string>();
+
+        for (const item of items) {
+          const owner = api.experimental_team?.getThreadOwnerUserId(
+            item.threadId,
+          );
+
+          if (owner !== undefined && owner !== null && owner !== caller) {
+            continue;
+          }
+
+          const dedupeKey = `${item.threadId}\0${item.kind ?? ""}`;
+
+          if (seen.has(dedupeKey)) continue;
+          seen.add(dedupeKey);
+          candidates.push(item);
+          threadIds.add(item.threadId);
+        }
+
+        const snapshots = new Map<string, ThreadNotificationSnapshot>();
+
+        if (threadIds.size > 0) {
+          await Promise.all(
+            [...threadIds].map(async (threadId) => {
+              snapshots.set(
+                threadId,
+                await loadThreadNotificationSnapshot(api, threadId),
+              );
+            }),
+          );
+        }
+
+        const stale = candidates.filter((item) => {
+          const snapshot = snapshots.get(item.threadId);
+
+          return (
+            snapshot !== undefined &&
+            isThreadNotificationStale(snapshot, item.kind)
+          );
+        });
+
+        return { stale };
       },
       "presence.report": (input, ctx) => {
         presenceFor(callerUserId(ctx)).report(input);
@@ -1147,8 +1298,7 @@ export function createPushNotificationsPlugin(
       api.sdk.subscribe({
         event: "thread:changed",
         callback: (event) => {
-          if (event.id && event.changes.includes("interactions-changed"))
-            sender.onAttentionChanged(event.id);
+          sender.onThreadChanged(event);
         },
       }),
     );

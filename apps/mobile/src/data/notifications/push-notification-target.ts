@@ -4,11 +4,21 @@ import {
   matchProfileForWebLink,
   type LinkProfileLike,
 } from "@/lib/links/incoming-link";
+import {
+  pushNotificationKindSchema,
+  type PushNotificationKind,
+} from "./push-contract";
+import type { PresentedPushNotification } from "./push-registration";
 
 export interface PushNotificationTarget {
   threadId: string;
   projectId: string | null;
   serverUrl: string | null;
+}
+
+export interface PresentedPushTarget extends PushNotificationTarget {
+  identifier: string;
+  kind: PushNotificationKind | null;
 }
 
 const pushDataSchema = z.object({
@@ -30,6 +40,14 @@ function normalizedHint(value: string, preservePath: boolean): string | null {
   }
 }
 
+export function isDismissPushNotificationData(data: unknown): boolean {
+  return (
+    typeof data === "object" &&
+    data !== null &&
+    (data as { kind?: unknown }).kind === "dismiss"
+  );
+}
+
 export function parsePushNotificationData(
   data: unknown,
 ): PushNotificationTarget | null {
@@ -47,6 +65,25 @@ export function parsePushNotificationData(
       : fallbackUrl
         ? normalizedHint(fallbackUrl, false)
         : null,
+  };
+}
+
+export function parsePresentedPushNotification(
+  notification: PresentedPushNotification,
+): PresentedPushTarget | null {
+  if (isDismissPushNotificationData(notification.data)) return null;
+  const target = parsePushNotificationData(notification.data);
+
+  if (!target) return null;
+
+  const parsedKind = pushNotificationKindSchema.safeParse(
+    notification.data.kind,
+  );
+
+  return {
+    ...target,
+    identifier: notification.identifier,
+    kind: parsedKind.success ? parsedKind.data : null,
   };
 }
 

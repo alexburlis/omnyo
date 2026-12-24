@@ -541,7 +541,13 @@ iOS keeps its existing APNs registration behavior.
   banner); a tap on a background / cold-start notification opens the thread
   in the shell on the profile that owns it. The phone first matches
   the optional `serverUrl` hint. It probes saved profiles for the thread only
-  when no hint matches. The shell accepts a bridge `badge` message
+  when no hint matches. When a thread notification becomes stale (read,
+  archived, deleted, or resolved on any device), the server sends a best-effort
+  silent push (`contentAvailable: true`, `data.kind: "dismiss"`) handled
+  natively on iOS by `with-ios-notification-dismissal`, and the app also
+  reconciles delivered notifications via `notifications.stale`, realtime
+  `omnyo-notification-dismiss-v1` / `read-state-changed` / `thread-deleted`
+  events, and visible-chat navigation. The shell accepts a bridge `badge` message
   (`useShellBridge` → `updateAppBadgeCount`), and `AppBadgeSync` writes that
   count on background; the web app does not send it yet.
 - Simulator check without APNs: `xcrun simctl push <udid> app.getbb.mobile

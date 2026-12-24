@@ -150,7 +150,10 @@ import {
 } from "./desktop-ipc-sender.js";
 import {
   desktopNotificationGroupId,
+  desktopNotificationId,
   macNotificationAudio,
+  parseDesktopNotificationGroupThreadId,
+  parseDesktopNotificationKind,
   startDesktopNotifications,
   type DesktopPresence,
 } from "./desktop-notifications.js";
@@ -1709,14 +1712,19 @@ function readDesktopPresence(locked = false): DesktopPresence {
 function watchDesktopPresence(): void {
   const reportCurrent = () => desktopNotifications?.reportPresence();
 
+  const reportCurrentAndReconcile = () => {
+    desktopNotifications?.reportPresence();
+    desktopNotifications?.reconcile();
+  };
+
   const reportAway = () =>
     desktopNotifications?.reportPresence(readDesktopPresence(true));
 
   powerMonitor.on("lock-screen", reportAway);
   powerMonitor.on("suspend", reportAway);
   powerMonitor.on("user-did-resign-active", reportAway);
-  powerMonitor.on("unlock-screen", reportCurrent);
-  powerMonitor.on("resume", reportCurrent);
+  powerMonitor.on("unlock-screen", reportCurrentAndReconcile);
+  powerMonitor.on("resume", reportCurrentAndReconcile);
   powerMonitor.on("user-did-become-active", reportCurrent);
 }
 
@@ -1762,9 +1770,14 @@ function startSystemNotifications(serverUrl: string): void {
         ? owner.webContents.id
         : null;
     },
-    createNotification: ({ title, body, threadId, sound }) =>
+    createNotification: ({ id, title, body, threadId, kind, sound }) =>
       new Notification({
-        ...(process.platform === "darwin" ? macNotificationAudio(sound) : {}),
+        ...(process.platform === "darwin"
+          ? {
+              ...macNotificationAudio(sound),
+              id: desktopNotificationId(id, kind),
+            }
+          : {}),
         title,
         body,
         ...(threadId === null
@@ -1774,6 +1787,30 @@ function startSystemNotifications(serverUrl: string): void {
     removeThreadNotifications(threadId) {
       if (process.platform === "darwin")
         Notification.removeGroup(desktopNotificationGroupId(threadId));
+    },
+    removeNotificationIds(ids) {
+      if (process.platform === "darwin" && ids.length > 0)
+        Notification.remove([...ids]);
+    },
+    async listDeliveredNotifications() {
+      if (process.platform !== "darwin") return [];
+      const history = await Notification.getHistory();
+
+      return history.flatMap((notification) => {
+        const threadId = parseDesktopNotificationGroupThreadId(
+          notification.groupId,
+        );
+
+        if (threadId === null) return [];
+
+        return [
+          {
+            id: notification.id,
+            threadId,
+            kind: parseDesktopNotificationKind(notification.id),
+          },
+        ];
+      });
     },
     openThread(threadId) {
       void openDesktopNotificationThread({

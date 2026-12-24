@@ -3,6 +3,7 @@ import {
   pushNotificationsRpcContract,
   type ClientNotification,
 } from "./contract.js";
+import type { PushNotificationKind } from "./preferences.js";
 
 export type ClientChannel = "web" | "desktop";
 
@@ -198,7 +199,11 @@ export function createClientDelivery(
     return "background";
   }
 
-  const active = new Set<Notification>();
+  const active = new Map<
+    Notification,
+    { threadId: string | null; kind: PushNotificationKind | null }
+  >();
+
   let disposed = false;
   let preparation: Promise<string> | null = null;
 
@@ -234,7 +239,10 @@ export function createClientDelivery(
       tag: `omnyo-${message.threadId ?? message.id}`,
     });
 
-    active.add(notification);
+    active.set(notification, {
+      threadId: message.threadId,
+      kind: message.kind,
+    });
     notification.onclose = () => active.delete(notification);
     notification.onclick = () => {
       if (disposed) return;
@@ -345,11 +353,29 @@ export function createClientDelivery(
   return {
     prepare,
     deliver,
+    withdrawThread(
+      threadId: string,
+      kinds?: readonly PushNotificationKind[],
+    ): void {
+      for (const [notification, meta] of [...active]) {
+        if (meta.threadId !== threadId) continue;
+
+        if (
+          kinds !== undefined &&
+          meta.kind !== null &&
+          !kinds.includes(meta.kind)
+        )
+          continue;
+
+        notification.close();
+        active.delete(notification);
+      }
+    },
     dispose() {
       disposed = true;
       stopTracking?.();
 
-      for (const notification of active) notification.close();
+      for (const notification of active.keys()) notification.close();
       active.clear();
     },
   };

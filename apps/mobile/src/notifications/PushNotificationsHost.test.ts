@@ -13,11 +13,31 @@ interface NotificationResponse {
 
 const mocks = vi.hoisted(() => ({
   addTokenListener: vi.fn(() => () => undefined),
+  appStateListener: vi.fn<(state: string) => void>(),
+  callRpc: vi.fn(async () => ({ stale: [] as unknown[] })),
+  cleanups: [] as Array<() => void>,
   clearLastNotificationResponse: vi.fn(),
+  connection: null as {
+    profile: { id: string; serverUrl: string; mode: "direct" | "connect" };
+    client: {
+      sdk: { plugins: { callRpc: () => Promise<{ stale: unknown[] }> } };
+      realtime: {
+        onPluginSignal: (cb: (signal: unknown) => void) => () => void;
+        onChanged: (cb: (message: unknown) => void) => () => void;
+      };
+    };
+  } | null,
+  dismissNotification: vi.fn(async (_id: string) => undefined),
   getLastNotificationResponse: vi.fn(() => null),
+  getPresentedNotifications: vi.fn(
+    async () => [] as { identifier: string; data: Record<string, unknown> }[],
+  ),
   message: vi.fn<typeof import("@/ui").toast.message>(),
   platform: { OS: "ios" },
+  pluginSignalListener: null as ((signal: unknown) => void) | null,
+  changedListener: null as ((message: unknown) => void) | null,
   push: vi.fn(),
+  realtimeState: "disconnected" as "connected" | "disconnected",
   responseListener: vi.fn<(response: NotificationResponse) => void>(),
   setNotificationHandler: vi.fn(),
 }));
@@ -43,7 +63,11 @@ vi.mock("react", async (importOriginal) => {
   return {
     ...react,
     useCallback: (callback: unknown) => callback,
-    useEffect: (effect: () => void | (() => void)) => effect(),
+    useEffect: (effect: () => void | (() => void)) => {
+      const cleanup = effect();
+
+      if (typeof cleanup === "function") mocks.cleanups.push(cleanup);
+    },
     useMemo: (factory: () => unknown) => factory(),
     useRef: (current: unknown) => ({ current }),
   };
@@ -51,7 +75,15 @@ vi.mock("react", async (importOriginal) => {
 
 vi.mock("react-native", () => ({
   Platform: mocks.platform,
-  AppState: { addEventListener: vi.fn(() => ({ remove: vi.fn() })) },
+  AppState: {
+    addEventListener: vi.fn(
+      (_event: string, listener: (state: string) => void) => {
+        mocks.appStateListener.mockImplementation(listener);
+
+        return { remove: vi.fn() };
+      },
+    ),
+  },
 }));
 
 vi.mock("@/app-shell", () => {
@@ -67,12 +99,12 @@ vi.mock("@/app-shell", () => {
   return {
     useProfiles: () => ({
       activeProfile: profile,
-      connection: null,
+      connection: mocks.connection,
       profiles: [profile],
       status: "ready",
     }),
     useAppRevealed: () => true,
-    useRealtimeConnectionState: () => "disconnected",
+    useRealtimeConnectionState: () => mocks.realtimeState,
   };
 });
 
@@ -87,7 +119,9 @@ vi.mock("./AppBadgeSync", () => ({ AppBadgeSync: () => null }));
 vi.mock("./expo-push-module", () => ({
   getPushNotificationsModule: () => ({
     addTokenListener: mocks.addTokenListener,
+    dismissNotification: mocks.dismissNotification,
     getPermission: vi.fn(async () => "denied"),
+    getPresentedNotifications: mocks.getPresentedNotifications,
     projectId: null,
   }),
 }));
@@ -101,6 +135,7 @@ vi.mock("./push-controller", () => ({
     sync: vi.fn(),
   }),
   getPushStore: () => ({ hasPrompted: vi.fn(() => true) }),
+  getPushSubscriptionsApi: () => ({ checkStale: vi.fn(async () => []) }),
   usePushStoreSnapshot: () => ({
     enabledProfileIds: [],
     prompted: true,
@@ -137,10 +172,21 @@ async function foreground(content: Partial<NotificationContent>) {
   });
 }
 
+function runHostCleanups() {
+  while (mocks.cleanups.length > 0) mocks.cleanups.pop()?.();
+}
+
 describe.each(["ios", "android"])("PushNotificationsHost on %s", (os) => {
   beforeEach(() => {
+    runHostCleanups();
     vi.clearAllMocks();
     mocks.platform.OS = os;
+    mocks.connection = null;
+    mocks.realtimeState = "disconnected";
+    mocks.pluginSignalListener = null;
+    mocks.changedListener = null;
+    mocks.getPresentedNotifications.mockResolvedValue([]);
+    mocks.callRpc.mockResolvedValue({ stale: [] });
     PushNotificationsHost();
   });
 
@@ -213,5 +259,131 @@ describe.each(["ios", "android"])("PushNotificationsHost on %s", (os) => {
       expect(mocks.push).toHaveBeenCalledExactlyOnceWith(threadRoute),
     );
     expect(mocks.message).not.toHaveBeenCalled();
+  });
+
+  it("ignores silent dismiss payloads in the foreground handler", async () => {
+    await foreground({
+      data: { kind: "dismiss", threadIds: ["thr_1"] },
+      title: "Should not appear",
+    });
+    expect(mocks.message).not.toHaveBeenCalled();
+  });
+
+  it("dismisses delivered notifications when a chat becomes visible, on realtime dismiss/read/delete, and reconciles on connect and AppState active", async () => {
+    mocks.getPresentedNotifications.mockResolvedValue([
+      {
+        identifier: "n-finished",
+        data: { ...thread, kind: "turn-finished" },
+      },
+      {
+        identifier: "n-input",
+        data: { ...thread, kind: "pending-interaction" },
+      },
+    ]);
+    mocks.callRpc.mockResolvedValue({
+      stale: [{ threadId: "thr_1", kind: "turn-finished" }],
+    });
+    mocks.realtimeState = "connected";
+    mocks.connection = {
+      profile: {
+        id: "profile-1",
+        mode: "connect",
+        serverUrl: thread.serverUrl,
+      },
+      client: {
+        sdk: { plugins: { callRpc: mocks.callRpc } },
+        realtime: {
+          onPluginSignal(cb: (signal: unknown) => void) {
+            mocks.pluginSignalListener = cb;
+
+            return () => {
+              mocks.pluginSignalListener = null;
+            };
+          },
+          onChanged(cb: (message: unknown) => void) {
+            mocks.changedListener = cb;
+
+            return () => {
+              mocks.changedListener = null;
+            };
+          },
+        },
+      },
+    };
+
+    runHostCleanups();
+    PushNotificationsHost();
+
+    await vi.waitFor(() =>
+      expect(mocks.dismissNotification).toHaveBeenCalledExactlyOnceWith(
+        "n-finished",
+      ),
+    );
+
+    mocks.dismissNotification.mockClear();
+    mocks.callRpc.mockClear();
+    mocks.appStateListener("active");
+    await vi.waitFor(() => expect(mocks.callRpc).toHaveBeenCalledOnce());
+
+    mocks.dismissNotification.mockClear();
+
+    const leave = registerVisibleChat(
+      thread.serverUrl,
+      "/projects/proj_1/threads/thr_1",
+    );
+
+    try {
+      await vi.waitFor(() =>
+        expect(mocks.dismissNotification).toHaveBeenCalledTimes(2),
+      );
+    } finally {
+      leave?.();
+    }
+
+    mocks.dismissNotification.mockClear();
+    mocks.pluginSignalListener?.({
+      type: "plugin-signal",
+      pluginId: "push-notifications",
+      channel: "omnyo-notification-dismiss-v1",
+      payload: { threadId: "thr_1", kinds: ["pending-interaction"] },
+    });
+    await vi.waitFor(() =>
+      expect(mocks.dismissNotification).toHaveBeenCalledExactlyOnceWith(
+        "n-input",
+      ),
+    );
+
+    mocks.dismissNotification.mockClear();
+    mocks.changedListener?.({
+      type: "changed",
+      entity: "thread",
+      id: "thr_1",
+      changes: ["read-state-changed"],
+      metadata: { listEntry: { lastReadAt: null } },
+    });
+    await Promise.resolve();
+    expect(mocks.dismissNotification).not.toHaveBeenCalled();
+
+    mocks.changedListener?.({
+      type: "changed",
+      entity: "thread",
+      id: "thr_1",
+      changes: ["read-state-changed"],
+      metadata: { listEntry: { lastReadAt: 500 } },
+    });
+    await vi.waitFor(() =>
+      expect(mocks.dismissNotification).toHaveBeenCalledTimes(2),
+    );
+
+    mocks.dismissNotification.mockClear();
+    mocks.changedListener?.({
+      type: "changed",
+      entity: "thread",
+      id: "thr_1",
+      changes: ["thread-deleted"],
+    });
+    await vi.waitFor(() =>
+      expect(mocks.dismissNotification).toHaveBeenCalledTimes(2),
+    );
   });
 });
