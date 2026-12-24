@@ -19,6 +19,13 @@ export const PROMPT_STACK_INLAY_INSET_CLASS = CONTEXT_CARD_INSET_CLASS;
 
 export const PROMPT_STACK_INLAY_SEGMENT_CLASS = CONTEXT_CARD_SEGMENT_CLASS;
 
+export type PromptStackCardTone =
+  | "neutral"
+  | "error"
+  | "warning"
+  | "info"
+  | "success";
+
 export interface PromptStackCardProps {
   children: ReactNode;
   ariaLabel?: string;
@@ -26,6 +33,7 @@ export interface PromptStackCardProps {
   rootRef?: Ref<HTMLElement>;
   style?: CSSProperties;
   attachedToComposer?: boolean;
+  tone?: PromptStackCardTone;
 }
 
 export function PromptStackCard({
@@ -35,8 +43,11 @@ export function PromptStackCard({
   rootRef,
   style,
   attachedToComposer = false,
+  tone = "neutral",
 }: PromptStackCardProps) {
   const card = {
+    "data-composer-card": "",
+    "data-composer-card-tone": tone,
     "data-queue-attached": attachedToComposer ? "" : undefined,
     className: cn(CONTEXT_CARD_CLASS, attachedToComposer && "pb-3", className),
     style,

@@ -273,7 +273,7 @@ export function PendingInteractionShell({
           data-testid={testId}
           data-web-interface-refresh-blocked=""
           data-expanded={isExpanded ? "" : undefined}
-          className="@container min-w-0 max-w-full rounded-2xl border border-border bg-surface-recessed text-xs text-muted-foreground"
+          className="@container min-w-0 max-w-full rounded-2xl border border-border bg-surface-raised-solid text-xs text-muted-foreground"
         >
           <div className="flex min-h-8 min-w-0 items-center gap-1 pr-1 pointer-coarse:min-h-9">
             <button

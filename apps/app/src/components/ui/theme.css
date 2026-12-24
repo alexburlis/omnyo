@@ -1708,6 +1708,7 @@ html[data-native-platform="ios"]
 :where(
   .omnyo-glass-popover,
   .omnyo-glass-sheet,
+  [data-composer-card],
   [class~="bg-(--material-raised)"],
   [class~="bg-(--rail-track)"],
   [class~="bg-(--state-hover)"],

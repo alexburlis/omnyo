@@ -91,15 +91,14 @@
   [data-app-composer-role="primary"][data-has-prompt="true"] {
     position: relative;
     & > [data-composer-upper-chrome] {
-      display: flex;
-      flex-direction: column;
-      gap: var(--composer-gap);
-      position: absolute;
-      inset: auto 0 100%;
-      z-index: 20;
-      pointer-events: none;
-      & > * {
-        pointer-events: auto;
+      display: grid;
+      grid-template-rows: 1fr;
+      & > [data-composer-upper-chrome-clip] {
+        display: block;
+        min-height: 0;
+        overflow: hidden;
+        margin: -0.25rem -0.5rem 0;
+        padding: 0.25rem 0.5rem 0;
       }
     }
     & [data-composer-banner-band] {
@@ -113,11 +112,16 @@
       }
     }
   }
+  [data-composer-banner-band-content] {
+    max-height: min(28rem, calc(var(--omnyo-shell-height, 100dvh) * 0.45));
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
   [data-app-composer-role="primary"][data-has-dock-surface="true"] {
-    --composer-gap: 0px;
+    --composer-gap: 0.5rem;
     --mobile-composer-radius: 20px;
-    & > [data-composer-status-line] {
-      padding: 0 calc(var(--spacing) * 2.5) calc(var(--spacing) * 1.5);
+    & [data-composer-status-line]:not(.contents) {
+      padding: 0 calc(var(--spacing) * 1.5);
     }
     & [data-queue-attached] {
       border-top-left-radius: var(--mobile-composer-radius);
@@ -296,7 +300,8 @@
     [data-app-composer-role="primary"][data-has-prompt="true"]
       > [data-composer-upper-chrome] {
       transition:
-        transform var(--omnyo-keyboard-duration, var(--motion-duration-base))
+        grid-template-rows
+          var(--omnyo-keyboard-duration, var(--motion-duration-base))
           var(--motion-ease-sheet),
         opacity var(--omnyo-keyboard-duration, var(--motion-duration-base))
           var(--motion-ease-out),
@@ -345,7 +350,7 @@
     }
     & [data-app-composer-role="primary"][data-has-prompt="true"] {
       & > [data-composer-upper-chrome] {
-        transform: translate3d(0, 12px, 0);
+        grid-template-rows: 0fr;
         opacity: 0;
         pointer-events: none;
         visibility: hidden;
@@ -366,10 +371,7 @@
           [data-chat-header]
         )
         [data-chat-header]
-        > [data-app-page-header],
-      &
-        [data-app-composer-role="primary"][data-has-prompt="true"]
-        > [data-composer-upper-chrome] {
+        > [data-app-page-header] {
         transition:
           transform var(--omnyo-keyboard-duration, var(--motion-duration-base))
             var(--motion-ease-sheet),
@@ -378,6 +380,9 @@
           visibility 0s linear
             var(--omnyo-keyboard-duration, var(--motion-duration-base));
       }
+      &
+        [data-app-composer-role="primary"][data-has-prompt="true"]
+        > [data-composer-upper-chrome],
       &
         [data-app-composer-role="primary"][data-has-prompt="true"]
         [data-composer-banner-band] {

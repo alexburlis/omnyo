@@ -429,10 +429,8 @@ export function ThreadContinueControl({
     return (
       <PromptStackCard
         ariaLabel="Thread recovery"
-        className={cn(
-          RECOVERY_CARD_CONTAINER_CLASS,
-          "border-destructive/25 bg-destructive/[0.04] py-1.5 pl-3.5 pr-1.5",
-        )}
+        tone="error"
+        className={cn(RECOVERY_CARD_CONTAINER_CLASS, "py-1.5 pl-3.5 pr-1.5")}
       >
         <Notice
           variant="bare"
@@ -509,11 +507,8 @@ export function ThreadContinueControl({
   return (
     <PromptStackCard
       ariaLabel="Thread recovery"
-      className={cn(
-        RECOVERY_CARD_CONTAINER_CLASS,
-        "py-1.5 pl-3.5 pr-1.5",
-        !isAutoRetrying && "border-destructive/25 bg-destructive/[0.04]",
-      )}
+      tone={isAutoRetrying ? "neutral" : "error"}
+      className={cn(RECOVERY_CARD_CONTAINER_CLASS, "py-1.5 pl-3.5 pr-1.5")}
     >
       <Notice
         variant="bare"
