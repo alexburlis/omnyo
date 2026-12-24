@@ -21,12 +21,18 @@ import {
   threadQuestionInputSchema,
   threadQuestionAnswerSchema,
   threadQuestionAnsweredBySchema,
+  type ChatRequestHandle,
+  type ChatRequestResponse,
+  type Thread,
   type ThreadAttentionResult,
   type ThreadQuestionAnswer,
   type ThreadQuestionAnsweredBy,
   type ThreadQuestion,
 } from "@omnyo/domain";
-import type { AttentionCommand } from "@omnyo/server-contract";
+import type {
+  AttentionCommand,
+  ChatRequestCommand,
+} from "@omnyo/server-contract";
 import type { AppDeps } from "../../types.js";
 import { ApiError } from "../../errors.js";
 import { audienceForThread } from "../../ws/audience.js";
@@ -35,7 +41,20 @@ import { buildExecutionOptions } from "../threads/thread-commands.js";
 import { sendQueuedMessageNow } from "../threads/queued-messages.js";
 import { acknowledgeOwnerMessage, writeReceipt } from "../inbox/engine.js";
 import { getWait, updateWait } from "../inbox/store.js";
-import { dispatchWake, registerWait } from "../inbox/waits.js";
+import {
+  dispatchWake,
+  refreshExplicitWaits,
+  registerWait,
+} from "../inbox/waits.js";
+import {
+  attachChatRequest,
+  createChatRequest,
+  inboundChatRequests,
+  requireChatSource,
+  storeChatReply,
+} from "../inbox/chat-requests.js";
+import { canYield } from "../inbox/yield-boundary.js";
+import { acceptThreadSendRequest } from "../threads/thread-send-request.js";
 import {
   assertValidObsoleteWhenKeys,
   hasMetObsoleteWhenKey,
@@ -125,6 +144,71 @@ export function threadAttentionSnapshot(
       visible,
     ),
   };
+}
+
+export async function executeChatRequest(
+  deps: AppDeps,
+  caller: Thread,
+  command: ChatRequestCommand,
+): Promise<ChatRequestResponse> {
+  const threadId = caller.id;
+
+  if (command.action === "inbound")
+    return inboundChatRequests(deps.db, threadId);
+
+  if (command.action === "reply") {
+    const stored = deps.db.transaction(
+      (tx) => storeChatReply(tx, threadId, command),
+      { behavior: "immediate" },
+    );
+
+    if (stored) await refreshExplicitWaits(deps, command.threadId);
+
+    return { kind: "stored" };
+  }
+
+  if (!canYield(deps.db, caller.providerId))
+    conflict("This provider cannot create a chat request.");
+
+  const source = requireChatSource(deps.db, threadId, command.sourceThreadId);
+
+  if (deps.workerQuestions?.binding(source.id))
+    throw new ApiError(404, "invalid_request", "Chat request unavailable.");
+
+  if (deps.providerRegistry.isInteractiveOnly(source.providerId))
+    throw interactiveOnlyProviderError(deps, source.providerId);
+
+  if (command.action === "attach") {
+    const handle = deps.db.transaction(
+      (tx) => attachChatRequest(tx, threadId, command),
+      { behavior: "immediate" },
+    );
+
+    return { kind: "requested", handle };
+  }
+
+  let handle: ChatRequestHandle | undefined;
+
+  await acceptThreadSendRequest(deps, {
+    thread: source,
+    actor: { kind: "thread", threadId },
+    payload: {
+      input: [{ type: "text", text: command.text, mentions: [] }],
+      senderThreadId: threadId,
+      mode: "auto",
+    },
+    beforeRequestAppend: (tx, producerRequestId) => {
+      handle = createChatRequest(tx, {
+        threadId,
+        sourceThreadId: source.id,
+        producerRequestId,
+      });
+    },
+  });
+
+  if (!handle) conflict("The chat request was not admitted.");
+
+  return { kind: "requested", handle };
 }
 
 export async function executeAttentionCommand(
@@ -366,22 +450,33 @@ export async function executeAttentionCommand(
         now,
       });
   } else if (command.action === "clear") {
-    const wait = getWait(deps.db, command.id);
+    cleared = deps.db.transaction(
+      (tx) => {
+        const wait = getWait(tx, command.id);
 
-    cleared =
-      wait !== null && wait.threadId === threadId && wait.status !== "closed"
-        ? (updateWait(
-            deps.db,
-            wait.id,
-            {
-              status: "closed",
-              closedReason: "agent-cancel",
-              closedAt: Date.now(),
-            },
-            Date.now(),
-          ),
-          true)
-        : false;
+        if (!wait || wait.threadId !== threadId) return false;
+
+        if (wait.explicitPhase !== null || wait.migrationLink !== null)
+          conflict("Cancel an explicit wait using its current generation.");
+
+        if (wait.status === "closed") return false;
+
+        const now = Date.now();
+        updateWait(
+          tx,
+          wait.id,
+          {
+            status: "closed",
+            closedReason: "agent-cancel",
+            closedAt: now,
+          },
+          now,
+        );
+
+        return true;
+      },
+      { behavior: "immediate" },
+    );
   } else if (command.action === "answer" || command.action === "answers") {
     const resolution = await resolveQuestions(
       deps,

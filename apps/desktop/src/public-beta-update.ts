@@ -1,12 +1,13 @@
 import {
   PUBLIC_LINUX_RELEASE_URL,
+  PUBLIC_MAC_APP_ID,
   PUBLIC_MAC_RELEASE_URL,
   PUBLIC_WINDOWS_RELEASE_URL,
 } from "@omnyo/config/public-mac-release";
 
 import type { DesktopAutoUpdateFeedConfig } from "./desktop-update-provider.js";
 
-export const PUBLIC_BETA_UPDATE_APP_ID = "dev.omnyo.beta";
+export const PUBLIC_BETA_UPDATE_APP_ID = PUBLIC_MAC_APP_ID;
 
 export const PUBLIC_BETA_UPDATE_URL = PUBLIC_MAC_RELEASE_URL;
 

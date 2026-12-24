@@ -830,8 +830,9 @@ command before retrying. Never treat missing output as a pass.
 
 ### CodeQL for release candidates
 
-The advanced workflow in `.github/workflows/codeql.yml` runs on `main` daily
-at 04:00 Europe/Berlin and on dispatch. It has no push or pull request trigger.
+The advanced workflow in `.github/workflows/codeql.yml` runs when a commit
+lands on `main` or when dispatched for `main`. Opening or updating a pull
+request starts no scan.
 Keep GitHub default setup off while this workflow is active. Preparation needs
 GitHub Actions write access to dispatch a missing run.
 

@@ -820,7 +820,7 @@ export const MessageRow = memo(function MessageRow({
 
       {!isDeleted && !editing ? (
         <div
-          className={`absolute -top-2 right-2 z-10 flex items-center gap-0.5 rounded-lg border border-border bg-card p-0.5 shadow-sm transition-opacity duration-(--motion-duration-fast) group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 ${
+          className={`absolute -top-2 right-2 z-10 flex items-center gap-0.5 rounded-lg omnyo-glass-popover p-0.5 transition-opacity duration-(--motion-duration-fast) group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 ${
             touchActionsOpen
               ? "pointer-events-auto opacity-100"
               : "pointer-events-none opacity-0"
@@ -949,7 +949,7 @@ export const MessageRow = memo(function MessageRow({
       {customEmojiOpen ? (
         <div
           ref={emojiPickerRef}
-          className="absolute right-2 top-5 z-20 w-56 space-y-2 rounded-xl border border-border bg-card p-2 shadow-md"
+          className="absolute right-2 top-5 z-20 w-56 space-y-2 rounded-xl omnyo-glass-popover p-2"
         >
           <div className="grid grid-cols-8 gap-1">
             {COMMON_PICKER_EMOJIS.map((item) => (

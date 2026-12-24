@@ -1,4 +1,9 @@
 import {
+  storageGuard,
+  volumeSpace,
+} from "omnyo-environment-provider-host/storage-guard";
+import { DEFAULT_FREE_PERCENT } from "omnyo-environment-provider-host/storage-percent";
+import {
   isStorageEntryName,
   isRetentionTrashName,
   RETENTION_TRASH_PREFIX,
@@ -250,16 +255,19 @@ export default experimental_defineHostEntry({
 
       return { removed };
     },
-    async capacity({ path: target }) {
+    async capacity({ path: target }, context) {
       if (!path.isAbsolute(target)) throw new Error("Invalid storage path");
+
+      const { percent } = await storageGuard();
 
       for (let current = target; ; current = path.dirname(current)) {
         try {
-          const stats = await fs.statfs(current);
+          const stats = await volumeSpace(current, context.signal);
 
           return {
-            totalBytes: stats.blocks * stats.bsize,
-            freeBytes: stats.bavail * stats.bsize,
+            totalBytes: Number(stats.total),
+            freeBytes: Number(stats.available),
+            minimumFreePercent: percent ?? DEFAULT_FREE_PERCENT,
           };
         } catch (error) {
           if (

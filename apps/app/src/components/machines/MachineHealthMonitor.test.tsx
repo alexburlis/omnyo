@@ -171,6 +171,62 @@ describe("Machine health", () => {
     expect(row.getAttribute("aria-expanded")).toBe("false");
   });
 
+  it("graphs home disk usage separately from activity and reveals capacity on hover", async () => {
+    vi.mocked(sdk.hosts.health).mockResolvedValue({
+      hosts: [
+        {
+          ...health,
+          samples: [
+            { ...sample, at: NOW - 5000, diskFreeBytes: 100 * GB },
+            sample,
+          ],
+        },
+      ],
+    });
+    await mount();
+    const row = screen.getByRole("button");
+    const disk = within(row).getByText("Disk used");
+    expect(within(row).getByText("60%")).toBeDefined();
+    expect(within(row).getByText("Disk busy")).toBeDefined();
+    fireEvent.pointerMove(disk, { pointerType: "mouse" });
+    await advance(750);
+    const tip = screen.getByRole("tooltip", { hidden: true });
+    expect(tip.textContent).toContain("300 GB / 500 GB");
+    expect(tip.textContent).toContain("200 GB free");
+    expect(tip.textContent).toContain("Peak 80%");
+    expect(row.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.keyDown(document, { key: "Escape" });
+    await advance(200);
+    expect(screen.queryByRole("tooltip", { hidden: true })).toBeNull();
+    fireEvent.click(disk);
+    expect(screen.getByText("Peak 80%")).toBeDefined();
+    expect(screen.getByText("300 GB / 500 GB")).toBeDefined();
+  });
+
+  it.each([
+    [0, 500, "100%"],
+    [500, 500, "0%"],
+    [null, 500, "—"],
+    [100, null, "—"],
+    [0, 0, "—"],
+    [501, 500, "—"],
+  ] as const)(
+    "handles disk free %s and total %s",
+    async (diskFreeBytes, diskTotalBytes, expected) => {
+      vi.mocked(sdk.hosts.health).mockResolvedValue({
+        hosts: [
+          {
+            ...health,
+            samples: [{ ...sample, diskFreeBytes, diskTotalBytes }],
+          },
+        ],
+      });
+      await mount();
+      const label = screen.getByText("Disk used");
+      expect(label.parentElement?.textContent).toBe("Disk used" + expected);
+    },
+  );
+
   it("smooths three consecutive samples while preserving the original peak and resetting at a gap", async () => {
     vi.mocked(sdk.hosts.health).mockResolvedValue({
       hosts: [

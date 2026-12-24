@@ -1,6 +1,7 @@
 import type {
   PendingInteractionPayload,
   PendingInteractionResolution,
+  YieldOrigin,
 } from "@omnyo/domain";
 
 export interface ProviderRequestCommandPlan {
@@ -39,6 +40,7 @@ export interface DecodedToolCallRequest {
   providerThreadId: string;
   turnId: string | null;
   callId: string;
+  yieldOrigin?: YieldOrigin;
   tool: string;
   arguments?: unknown;
   threadId?: string;

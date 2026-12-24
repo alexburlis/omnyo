@@ -421,6 +421,15 @@ async function readAvailableWorkspace<
   }
 }
 
+async function submitTurnCommand(
+  command: CommandOf<"turn.submit">,
+  options: CommandDispatchOptions,
+) {
+  const entry = await ensureThreadRuntime(command, options);
+
+  return submitTurn(command, entry, options);
+}
+
 const commandHandlers: CommandHandlerMap = {
   "thread.rewind.discard": (command, options) =>
     withRetainedThreadEnvironment(command, options, () =>
@@ -485,9 +494,7 @@ const commandHandlers: CommandHandlerMap = {
             },
           };
 
-          const entry = await ensureThreadRuntime(resolved, options);
-
-          return submitTurn(resolved, entry, options);
+          return submitTurnCommand(resolved, options);
         },
       }),
     ),
@@ -1232,7 +1239,7 @@ async function dispatchSharedCommand(
     };
 
     if (command.type === "thread.stop") {
-      const result = await stopThreadRuntime(command, scoped);
+      const result = await commandHandlers["thread.stop"](command, scoped);
 
       if (result.activeTurnRetained !== true)
         await sharedExecution.closeRun(run);
@@ -1275,11 +1282,9 @@ async function dispatchSharedCommand(
         },
       };
 
-      const entry = await ensureThreadRuntime(resolved, scoped);
-
       return {
         handled: true,
-        result: await submitTurn(resolved, entry, scoped),
+        result: await submitTurnCommand(resolved, scoped),
       };
     }
 

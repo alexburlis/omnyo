@@ -158,20 +158,25 @@ export async function describeWaiters(
         ? Math.max(0, entry.timeoutMs - elapsedWaitMs)
         : null;
 
+    const startEstimate = entry.diskWait
+      ? { reason: "disk space", sampleCount: 0 }
+      : estimate;
+
     const row = {
       ...entry,
       position: index + 1,
       ahead: index + Number(lock.locked),
       elapsedWaitMs,
       remainingWaitMs,
-      estimate,
+      estimate: startEstimate,
       deadlineWarning:
         remainingWaitMs !== null &&
-        !estimate.reason &&
-        estimate.highMs >= remainingWaitMs,
+        !startEstimate.reason &&
+        startEstimate.highMs >= remainingWaitMs,
     };
 
-    estimate = addJob(estimate, entry, samples, now, false);
+    if (!entry.diskWait)
+      estimate = addJob(estimate, entry, samples, now, false);
 
     return row;
   });

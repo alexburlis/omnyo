@@ -131,3 +131,57 @@ it("makes permission denial visible while the sidebar is closed", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
   expect(screen.queryByRole("alert")).toBeNull();
 });
+
+it("sends stop at most once when ended while the start RPC is in flight", async () => {
+  const track = { stop: vi.fn() };
+  const stream = { getTracks: () => [track], getAudioTracks: () => [track] };
+  vi.stubGlobal("navigator", {
+    platform: "MacIntel",
+    mediaDevices: { getUserMedia: async () => stream },
+  });
+  vi.stubGlobal(
+    "RTCPeerConnection",
+    class {
+      connectionState = "new";
+      addTrack() {}
+      createDataChannel() {}
+      async createOffer() {
+        return { sdp: "offer-sdp" };
+      }
+      async setLocalDescription() {}
+      async setRemoteDescription() {}
+      close() {}
+    },
+  );
+  vi.stubGlobal(
+    "Audio",
+    class {
+      pause() {}
+    },
+  );
+
+  let resolveStart!: (sdp: string) => void;
+  rpc.call.mockImplementation((method: string) => {
+    if (method === "start") {
+      return new Promise<string>((resolve) => {
+        resolveStart = resolve;
+      });
+    }
+
+    return Promise.resolve(null);
+  });
+
+  render(<VoiceControls />);
+  shortcut(document.body);
+  await waitFor(() =>
+    expect(rpc.call.mock.calls.map(([method]) => method)).toEqual(["start"]),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "End call" }));
+  await act(async () => {
+    resolveStart("answer-sdp");
+  });
+  expect(rpc.call.mock.calls.map(([method]) => method)).toEqual([
+    "start",
+    "stop",
+  ]);
+});

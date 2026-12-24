@@ -52,6 +52,7 @@ function ResponsiveLongPressContextMenu({
   disabled,
   dragging,
   label,
+  shouldOpen,
   onOpenChange,
   renderItems,
 }: ResponsiveContextMenuProps) {
@@ -71,6 +72,7 @@ function ResponsiveLongPressContextMenu({
   return (
     <CompactLongPressMenu
       label={label}
+      shouldOpen={shouldOpen}
       disabled={disabled}
       dragging={dragging}
       onOpenChange={handleOpenChange}

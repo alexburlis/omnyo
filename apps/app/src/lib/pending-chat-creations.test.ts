@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, renderHook } from "@testing-library/react";
 import { createDeferredPromise } from "@omnyo/test-helpers";
 import type { ThreadResponse } from "@omnyo/server-contract";
 import type { InboxSnapshot } from "@omnyo/domain";
@@ -25,14 +26,15 @@ import {
   submitPendingChatMessage,
   reservePendingChatSubmission,
   takePendingChatHandoff,
+  usePendingChat,
+  usePendingChats,
 } from "./pending-chat-creations";
 import {
   attachVoiceJobAudio,
   createVoiceTranscriptionJob,
-  failVoiceJobCapture,
   resetVoiceTranscriptionStoreForTest,
   VoiceTranscriptionCancelledError,
-  VoiceTranscriptionFailedError,
+  waitForVoiceTranscriptionJob,
 } from "./voice-transcription-store";
 
 const REQUEST: NewThreadComposerSubmission = {
@@ -716,11 +718,25 @@ describe("pending chats in the Inbox", () => {
   });
 
   it("handles voice failure retry via retryPrepareInput and cancelPendingChat", async () => {
+    let transcribeAttempts = 0;
+
     const job = createVoiceTranscriptionJob({
       targetKey: "draft:pending-retry",
       mode: "send",
       durationMs: 2_500,
-      onTranscribe: async () => "Retried speech",
+      onTranscribe: async () => {
+        transcribeAttempts += 1;
+
+        if (transcribeAttempts === 1) throw new Error("Mic glitch");
+
+        return "Retried speech";
+      },
+    });
+
+    attachVoiceJobAudio(job.id, {
+      file: new File(["audio"], "retry.webm", { type: "audio/webm" }),
+      mimeType: "audio/webm",
+      durationMs: 2_500,
     });
 
     const create = vi.fn(async () =>
@@ -739,8 +755,9 @@ describe("pending chats in the Inbox", () => {
         input: [],
         pendingVoice: { jobIds: [job.id], durationMs: 2_500, hasUploads: true },
         prepareInput: async () => {
-          failVoiceJobCapture(job.id, "Mic glitch");
-          throw new VoiceTranscriptionFailedError([job.id], "Mic glitch");
+          await waitForVoiceTranscriptionJob(job.id);
+
+          return [];
         },
         retryPrepareInput,
       },
@@ -758,11 +775,6 @@ describe("pending chats in the Inbox", () => {
       reason: "Mic glitch",
     });
 
-    attachVoiceJobAudio(job.id, {
-      file: new File(["audio"], "retry.webm", { type: "audio/webm" }),
-      mimeType: "audio/webm",
-      durationMs: 2_500,
-    });
     retryPendingChat(pending.id);
     await vi.waitFor(() => {
       expect(create).toHaveBeenCalledWith(
@@ -807,6 +819,124 @@ describe("pending chats in the Inbox", () => {
     expect(new VoiceTranscriptionCancelledError().name).toBe(
       "VoiceTranscriptionCancelledError",
     );
+  });
+
+  it("keeps cancelled chats cancelled when an in-flight create resolves and avoids unrelated storage/listener churn", async () => {
+    const firstGate = createDeferredPromise<ThreadResponse>();
+
+    const first = createPendingChat({
+      queueOwner: {},
+      request: REQUEST,
+      create: () => firstGate.promise,
+      send: async () => {},
+      renderer,
+      prepare: async () => {},
+    });
+
+    const secondGate = createDeferredPromise<ThreadResponse>();
+
+    const second = createPendingChat({
+      queueOwner: {},
+      request: REQUEST,
+      create: () => secondGate.promise,
+      send: async () => {},
+      renderer,
+      prepare: async () => {},
+    });
+
+    let otherRenders = 0;
+    renderHook(() => {
+      otherRenders += 1;
+
+      return usePendingChat(second.id);
+    });
+    const baselineRenders = otherRenders;
+    const setItemSpy = vi.spyOn(Storage.prototype, "setItem");
+    setItemSpy.mockClear();
+
+    act(() => {
+      const slot = reservePendingChatSubmission(first.id);
+      slot.cancel();
+    });
+    expect(setItemSpy).not.toHaveBeenCalled();
+    expect(otherRenders).toBe(baselineRenders);
+    setItemSpy.mockRestore();
+
+    cancelPendingChat(first.id);
+    firstGate.resolve(
+      makeThreadResponse({
+        id: "real-resurrect",
+        projectId: REQUEST.projectId,
+      }),
+    );
+    await expect(first.completion).rejects.toBeInstanceOf(
+      VoiceTranscriptionCancelledError,
+    );
+    expect(getPendingChatSnapshot(first.id)?.status).toBe("cancelled");
+    expect(getPendingChatSnapshot(first.id)?.realThreadId).toBeNull();
+
+    secondGate.resolve(
+      makeThreadResponse({ id: "real-second", projectId: REQUEST.projectId }),
+    );
+    await second.completion;
+
+    const thirdGate = createDeferredPromise<ThreadResponse>();
+    const thirdStarted = createDeferredPromise<void>();
+
+    const third = createPendingChat({
+      queueOwner: {},
+      request: REQUEST,
+      create: () => {
+        thirdStarted.resolve();
+
+        return thirdGate.promise;
+      },
+      send: async () => {},
+      renderer,
+      prepare: async () => {},
+    });
+
+    await thirdStarted.promise;
+    cancelPendingChat(third.id);
+    thirdGate.reject(new Error("upload failed after cancel"));
+    await expect(third.completion).rejects.toBeInstanceOf(
+      VoiceTranscriptionCancelledError,
+    );
+
+    const fourthGate = createDeferredPromise<ThreadResponse>();
+
+    const fourth = createPendingChat({
+      queueOwner: {},
+      request: REQUEST,
+      create: () => fourthGate.promise,
+      send: async () => {},
+      renderer,
+      prepare: async () => {},
+    });
+
+    let listRenders = 0;
+
+    const listHook = renderHook(() => {
+      listRenders += 1;
+
+      return usePendingChats();
+    });
+
+    const beforeFollowupRenders = listRenders;
+
+    act(() => {
+      reservePendingChatSubmission(fourth.id);
+    });
+    expect(listRenders).toBe(beforeFollowupRenders);
+
+    listHook.rerender();
+    const freshList = renderHook(() => usePendingChats());
+    const found = freshList.result.current.find((c) => c.id === fourth.id);
+    expect(found?.messages).toHaveLength(2);
+    fourthGate.resolve(
+      makeThreadResponse({ id: "real-fourth", projectId: REQUEST.projectId }),
+    );
+    await fourth.completion;
   });
 });
 

@@ -7,7 +7,7 @@ export const ONBOARDING_PROVIDERS = [
   {
     id: "acp",
     name: "ACP",
-    pluginIds: ["omnyo--provider-acp-next", "provider-acp"],
+    pluginIds: ["omnyo--provider-acp-next"],
   },
   {
     id: "claude-code",
@@ -93,12 +93,10 @@ export function onboardingProviderChanges({
   id,
   enabled,
   plugins,
-  preferredAcpPluginId,
 }: {
   id: OnboardingProviderId;
   enabled: boolean;
   plugins: readonly Plugin[];
-  preferredAcpPluginId?: string | null;
 }): { pluginId: string; enabled: boolean }[] {
   const definition = ONBOARDING_PROVIDERS.find(
     (provider) => provider.id === id,
@@ -115,10 +113,7 @@ export function onboardingProviderChanges({
   if (enabled) {
     if (installed.some((plugin) => plugin.enabled)) return [];
 
-    const preferred =
-      (id === "acp"
-        ? installed.find((plugin) => plugin.id === preferredAcpPluginId)
-        : undefined) ?? installed[0];
+    const preferred = installed[0];
 
     return preferred === undefined
       ? []

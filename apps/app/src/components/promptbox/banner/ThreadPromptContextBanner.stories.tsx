@@ -70,7 +70,6 @@ function ContextBannerPreview({
         archivedSection={archived}
         environmentGoneSection={environmentGone}
         parentThreadSection={parentThread}
-        continuedInSection={null}
         expandedSection={expandedSection}
         onToggleSection={(next) =>
           setExpandedSection((previous) => (previous === next ? null : next))

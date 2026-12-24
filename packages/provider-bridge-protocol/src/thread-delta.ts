@@ -19,6 +19,7 @@ import {
   threadEventWarningCategorySchema,
   threadUsageCostSchema,
   workflowProgressSnapshotSchema,
+  yieldOriginSchema,
 } from "@omnyo/domain";
 import { z } from "zod";
 
@@ -439,6 +440,7 @@ export const threadDeltaNotificationParamsSchema = z
   .object({
     threadId: z.string().min(1),
     deltas: z.array(threadDeltaSchema),
+    yieldOrigin: yieldOriginSchema.optional(),
   })
   .passthrough();
 

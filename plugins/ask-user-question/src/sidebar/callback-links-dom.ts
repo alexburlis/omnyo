@@ -159,11 +159,8 @@ html[${ATTR_FOCUS}="hover"] ${ROW}:not(:has(${ANCHOR}[${ATTR_RELATED}])) {
   box-sizing: border-box;
   pointer-events: none;
   padding: 10px 12px;
-  border: 1px solid var(--border);
   border-radius: 12px;
-  background: var(--popover);
   color: var(--popover-foreground);
-  box-shadow: var(--shadow-md);
   font-size: 12px;
   line-height: 16px;
   animation: needs-you-link-in 140ms ease-out;
@@ -1033,7 +1030,7 @@ export class CallbackLinksDecorator {
   private ensureCard(): HTMLDivElement {
     if (this.card?.isConnected) return this.card;
     const card = document.createElement("div");
-    card.className = "needs-you-link-card";
+    card.className = "needs-you-link-card omnyo-glass-popover";
     card.setAttribute("aria-hidden", "true");
     card.hidden = true;
     document.body.appendChild(card);

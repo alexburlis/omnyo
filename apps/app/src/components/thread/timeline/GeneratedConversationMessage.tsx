@@ -20,7 +20,10 @@ import { type IconName } from "@omnyo/shared-ui/icon";
 import { MarkdownPreview } from "@/components/ui/markdown-preview.js";
 import { RouteAnchor } from "@/components/ui/app-route-anchor.js";
 import { useInboxSnapshot } from "@/hooks/queries/use-inbox-snapshot";
-import { inboxThreadWaitVersion } from "@/hooks/cache-owners/inbox-snapshot-cache-owner";
+import {
+  inboxChatWaitsKey,
+  inboxThreadWaitVersion,
+} from "@/hooks/cache-owners/inbox-snapshot-cache-owner";
 import { sdk } from "@/lib/sdk";
 import { AUTOMATION_DETAIL_ROUTE_PATH } from "@/lib/route-paths";
 import {
@@ -522,7 +525,7 @@ function CurrentInboxWaiters({ threadId }: { threadId: string }) {
   );
 
   const { data: waiterIds } = useQuery({
-    queryKey: ["inbox", "chat-waits", threadId, threadWaitVersion],
+    queryKey: [...inboxChatWaitsKey(threadId), threadWaitVersion],
     queryFn: ({ signal }) => sdk.experimental_inbox.waits({ threadId, signal }),
     select: (result) => result.waitingChatIds,
     staleTime: 30_000,

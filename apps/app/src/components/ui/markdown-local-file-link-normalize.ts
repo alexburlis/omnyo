@@ -1,6 +1,7 @@
 import {
   isWindowsDriveLocalFilePath,
   parseLocalFileHref,
+  parseLocalDirectoryPath,
   type MarkdownAbsoluteLocalFileLinkRouting,
 } from "./markdown-local-file-link.js";
 
@@ -443,37 +444,23 @@ function buildLocalFileMarkdownLinkRepair(
     return null;
   }
 
-  if (isWindowsDriveLocalFilePath(payload.destination)) {
-    const windowsDestination = payload.destination.replaceAll("\\", "/");
+  const windows = isWindowsDriveLocalFilePath(payload.destination);
 
-    if (
-      windowsDestination.includes("<") ||
-      windowsDestination.includes(">") ||
-      !parseLocalFileHref({
-        absoluteLinks: TRUSTED_HOST_ABSOLUTE_LINKS,
-        href: windowsDestination,
-      })
-    ) {
-      return null;
-    }
-
-    return {
-      endIndex: destinationEndIndex,
-      replacement: `${payload.leadingWhitespace}<${windowsDestination}>${payload.suffix}`,
-    };
-  }
-
-  const destination = unescapeMarkdownEscapes(payload.destination);
+  const destination = windows
+    ? payload.destination.replaceAll("\\", "/")
+    : unescapeMarkdownEscapes(payload.destination);
 
   if (
-    !MARKDOWN_WHITESPACE_PATTERN.test(destination) ||
+    (!windows &&
+      (!MARKDOWN_WHITESPACE_PATTERN.test(destination) ||
+        !isLocalFileMarkdownDestination(destination))) ||
     destination.includes("<") ||
     destination.includes(">") ||
-    !isLocalFileMarkdownDestination(destination) ||
-    !parseLocalFileHref({
-      absoluteLinks: TRUSTED_HOST_ABSOLUTE_LINKS,
-      href: destination,
-    })
+    (!parseLocalDirectoryPath(destination) &&
+      !parseLocalFileHref({
+        absoluteLinks: TRUSTED_HOST_ABSOLUTE_LINKS,
+        href: destination,
+      }))
   ) {
     return null;
   }

@@ -2,12 +2,14 @@ import type { InboxWaitView } from "@omnyo/domain";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   collectLogLines,
+  runCliCase,
   runCommand,
   setupCommandOutputTestEnvironment,
   stubServerApi,
 } from "../helpers/command-output-harness.js";
 import type { CommandRegistrar } from "../helpers/command-output-harness.js";
 import { registerWaitCommands } from "../../commands/wait.js";
+import { registerAttentionCommands } from "../../commands/attention.js";
 
 const NOW = Date.parse("2026-10-29T12:00:00Z");
 
@@ -23,6 +25,14 @@ const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 
 const MARKER = "[omnyo wait 11111111-2222-3333-4444-555555555555]";
+
+const CAPABILITY = "v1.threads.:id.explicit-waits.$get";
+
+const ENABLED = { version: 1, enabled: true, current: null };
+
+const LEGACY = { ...ENABLED, enabled: false };
+
+const SELF = { OMNYO_THREAD_ID: "thr_self" };
 
 function waitView(overrides: Partial<InboxWaitView> = {}): InboxWaitView {
   return {
@@ -60,11 +70,307 @@ describe("omnyo wait command output", () => {
     vi.useRealTimers();
   });
 
-  const register: CommandRegistrar = (program) =>
+  const register: CommandRegistrar = (program) => {
     registerWaitCommands(
       program.enablePositionalOptions(),
       () => "http://server",
     );
+    registerAttentionCommands(program, () => "http://server");
+  };
+
+  it("reports the exact current generation and progress", async () => {
+    const state = {
+      ...ENABLED,
+      current: {
+        waitId: "wait-1",
+        generation: 3,
+        phase: "waiting",
+        deadline: NOW + HOUR,
+        nextStep: "Review",
+        met: 1,
+        total: 2,
+      },
+    };
+
+    const { json } = await runCliCase({
+      args: ["wait", "status", "--self", "--json"],
+      register,
+      env: SELF,
+      api: { [CAPABILITY]: state },
+    });
+
+    expect(json()).toEqual(state);
+  });
+
+  it("returns an event handle without registering a wake", async () => {
+    vi.useFakeTimers({ now: NOW, toFake: ["Date"] });
+    const handle = { kind: "event", id: "event-1", generation: 3 };
+    const subscribe = "v1.threads.:id.explicit-waits.subscribe.$post";
+
+    const { json, spies } = await runCliCase({
+      args: [
+        "wait",
+        "subscribe",
+        "--self",
+        "--event",
+        "ci:build",
+        "--by",
+        "1h",
+        "--json",
+      ],
+      register,
+      env: SELF,
+      api: {
+        [CAPABILITY]: ENABLED,
+        [subscribe]: { handle },
+        "v1.threads.:id.waits.$post": {},
+      },
+    });
+
+    expect(spies[subscribe]).toHaveBeenCalledWith({
+      param: { id: "thr_self" },
+      json: { key: "ci:build", expiresAt: NOW + HOUR },
+    });
+    expect(spies["v1.threads.:id.waits.$post"]).not.toHaveBeenCalled();
+    expect(json()).toEqual({ handle });
+  });
+
+  it("shows a current explicit wait even with no legacy rows", async () => {
+    const { lines } = await runCliCase({
+      args: ["wait", "list", "--self"],
+      register,
+      env: SELF,
+      api: {
+        "v1.threads.:id.waits.$get": {
+          waits: [],
+          explicit: {
+            ...ENABLED,
+            current: {
+              waitId: "wait-1",
+              generation: 3,
+              phase: "waiting",
+              deadline: NOW + HOUR,
+              nextStep: "Review",
+              met: 1,
+              total: 2,
+            },
+          },
+        },
+      },
+    });
+
+    expect(lines()).toEqual([
+      `wait-1 · generation 3 · waiting · 1/2 · deadline ${localTime(NOW + HOUR)} · Review`,
+    ]);
+  });
+
+  it("inspects mixed handles without losing failed outcomes or pending dependencies", async () => {
+    const terminal = { kind: "terminal", id: "term-1" };
+
+    const pending = [
+      { kind: "chat", id: "reply-1", generation: 1 },
+      { kind: "event", id: "event-1", generation: 3 },
+    ];
+
+    const handles = [terminal, ...pending];
+
+    const response = {
+      results: [
+        {
+          handle: terminal,
+          outcome: "failed",
+          resultRef: "terminal:term-1",
+          summary: "Exit 7",
+          receivedAt: NOW,
+        },
+      ],
+      pending,
+    };
+
+    const results = "v1.threads.:id.explicit-waits.results.$post";
+
+    const { json, spies } = await runCliCase({
+      args: [
+        "wait",
+        "results",
+        "--self",
+        "--handles",
+        JSON.stringify(handles),
+        "--json",
+      ],
+      register,
+      env: SELF,
+      api: { [results]: response },
+    });
+
+    expect(spies[results]).toHaveBeenCalledWith({
+      param: { id: "thr_self" },
+      json: { handles },
+    });
+    expect(json()).toEqual(response);
+  });
+
+  it.each([2, 3])(
+    "only cancels the specified generation %i without a legacy retry",
+    async (generation) => {
+      vi.stubEnv("OMNYO_THREAD_ID", "thr_self");
+
+      const cancel = vi.fn(async () =>
+        generation === 3
+          ? { cancelled: true }
+          : new Response("This wait is no longer current.", { status: 409 }),
+      );
+
+      const legacy = vi.fn();
+      stubServerApi({
+        "v1.threads.:id.explicit-waits.:waitId.cancel.$post": cancel,
+        "v1.threads.:id.waits.:waitId.cancel.$post": legacy,
+      });
+
+      const command = runCommand(
+        [
+          "wait",
+          "cancel",
+          "wait-1",
+          "--self",
+          "--generation",
+          String(generation),
+          "--json",
+        ],
+        register,
+      );
+
+      if (generation === 3) {
+        await command;
+        expect(JSON.parse(logLines()[0] ?? "")).toEqual({ cancelled: true });
+      } else await expect(command).rejects.toThrow("process.exit:1");
+      expect(cancel).toHaveBeenCalledOnce();
+      expect(cancel).toHaveBeenCalledWith({
+        param: { id: "thr_self", waitId: "wait-1" },
+        json: { generation },
+      });
+      expect(legacy).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    [
+      "wait",
+      "--self",
+      "--event",
+      "terminal-exit:term_7j8z3w6xy5",
+      "--for",
+      "Build",
+    ],
+    [
+      "wait",
+      "--self",
+      "--chat",
+      "thr_src",
+      "--key",
+      "review",
+      "--for",
+      "Review",
+    ],
+    ["callback", "wait", "--self", "--from", "thr_src", "--reason", "Review"],
+  ])("rejects obsolete registrations on enabled chats %#", async (...args) => {
+    vi.stubEnv("OMNYO_THREAD_ID", "thr_self");
+    const post = vi.fn();
+    stubServerApi({
+      [CAPABILITY]: async () => ENABLED,
+      "v1.threads.:id.waits.$post": post,
+      "v1.threads.:id.attention.$post": post,
+    });
+    await expect(runCommand(args, register)).rejects.toThrow("process.exit:1");
+    expect(errorLines().join(" ")).toContain("yieldUntil");
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  const handle = { kind: "chat", id: "reply-1", generation: 2 };
+
+  it.each([
+    {
+      command: { action: "request", sourceThreadId: "thr_src", text: "Review" },
+      response: { kind: "requested", handle },
+    },
+    {
+      command: {
+        action: "attach",
+        sourceThreadId: "thr_src",
+        producerRequestId: "creq_23456789ab",
+      },
+      response: { kind: "requested", handle },
+    },
+    {
+      command: { action: "inbound" },
+      response: { kind: "inbound", requests: [] },
+    },
+    {
+      command: {
+        action: "reply",
+        threadId: "thr_consumer",
+        handle,
+        outcome: "failed",
+        summary: "Exit 7",
+      },
+      response: { kind: "stored" },
+    },
+  ])(
+    "uses a structured chat request for $command.action",
+    async ({ command, response }) => {
+      const route = "v1.threads.:id.chat-requests.$post";
+
+      const creates =
+        command.action === "request" || command.action === "attach";
+
+      const { json, spies } = await runCliCase({
+        args: [
+          "callback",
+          "request",
+          "--self",
+          "--value",
+          JSON.stringify(command),
+          "--json",
+        ],
+        register,
+        env: SELF,
+        api: { [CAPABILITY]: creates ? ENABLED : LEGACY, [route]: response },
+      });
+
+      expect(spies[route]).toHaveBeenCalledWith({
+        param: { id: "thr_self" },
+        json: command,
+      });
+      expect(json()).toEqual(response);
+    },
+  );
+
+  it("does not contact another chat if this provider lacks suspension", async () => {
+    vi.stubEnv("OMNYO_THREAD_ID", "thr_self");
+    const send = vi.fn();
+    stubServerApi({
+      [CAPABILITY]: async () => LEGACY,
+      "v1.threads.:id.chat-requests.$post": send,
+    });
+    await expect(
+      runCommand(
+        [
+          "callback",
+          "request",
+          "--self",
+          "--value",
+          JSON.stringify({
+            action: "request",
+            sourceThreadId: "thr_src",
+            text: "Review",
+          }),
+        ],
+        register,
+      ),
+    ).rejects.toThrow("process.exit:1");
+    expect(send).not.toHaveBeenCalled();
+    expect(errorLines().join(" ")).toContain("provider");
+  });
 
   it("registers a timed check at the times it was given", async () => {
     vi.useFakeTimers({ now: NOW, toFake: ["Date"] });
@@ -128,7 +434,10 @@ describe("omnyo wait command output", () => {
     }));
 
     vi.stubEnv("OMNYO_THREAD_ID", "thr_self");
-    stubServerApi({ "v1.threads.:id.waits.$post": post });
+    stubServerApi({
+      [CAPABILITY]: async () => LEGACY,
+      "v1.threads.:id.waits.$post": post,
+    });
 
     await runCommand(
       ["wait", "--self", "--event", key, "--for", "Build finishes"],
@@ -153,7 +462,10 @@ describe("omnyo wait command output", () => {
       existing: false,
     }));
 
-    stubServerApi({ "v1.threads.:id.waits.$post": post });
+    stubServerApi({
+      [CAPABILITY]: async () => LEGACY,
+      "v1.threads.:id.waits.$post": post,
+    });
 
     const args = [
       "wait",

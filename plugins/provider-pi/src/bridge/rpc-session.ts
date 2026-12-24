@@ -426,6 +426,34 @@ export class PiRpcSession {
     return state;
   }
 
+  async sendGoalCommand(text: string): Promise<void> {
+    const child = this.requireChild();
+    const data = await child.requestOk({ type: "get_commands" });
+
+    if (
+      !data ||
+      typeof data !== "object" ||
+      !("commands" in data) ||
+      !Array.isArray(data.commands) ||
+      !data.commands.some(
+        (command: unknown) =>
+          typeof command === "object" &&
+          command !== null &&
+          "name" in command &&
+          command.name === "goal" &&
+          "source" in command &&
+          command.source === "extension",
+      )
+    ) {
+      throw new Error("This Pi session has no /goal extension command.");
+    }
+
+    await child.requestOk({
+      type: "prompt",
+      message: text.trim().replace(/^\/goal\s+/u, "/goal "),
+    });
+  }
+
   prompt(text: string, images?: ImageContent[]): PiInputDispatch {
     const child = this.child;
 

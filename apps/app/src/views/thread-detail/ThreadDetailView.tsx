@@ -2611,6 +2611,15 @@ function ThreadDetailViewContent(
         return true;
       }
 
+      if (resolution.kind === "open-directory") {
+        void openPathInPreferredDirectoryTarget({
+          path: resolution.path,
+          lineNumber: null,
+        });
+
+        return true;
+      }
+
       if (resolution.kind === "open-in-target") {
         void openPathInFileTarget({
           lineNumber: getFilePreviewLineRangeStart({
@@ -2660,7 +2669,13 @@ function ThreadDetailViewContent(
 
       return true;
     },
-    [openHostFile, openPathInFileTarget, openStorageFile, openWorkspaceFile],
+    [
+      openHostFile,
+      openPathInFileTarget,
+      openPathInPreferredDirectoryTarget,
+      openStorageFile,
+      openWorkspaceFile,
+    ],
   );
 
   const handleOpenTimelineLocalFileLink = useCallback(
@@ -2854,7 +2869,11 @@ function ThreadDetailViewContent(
 
   const getLocalFileContextMenuItems = useCallback(
     (link: ThreadTimelineLocalFileLink) => {
-      const matching = matchingFileOpeners(pluginFileOpeners, link.path);
+      const directory = link.kind === "directory";
+
+      const matching = directory
+        ? []
+        : matchingFileOpeners(pluginFileOpeners, link.path);
 
       const lineNumber = getFilePreviewLineRangeStart({
         lineRange: link.lineRange,
@@ -2862,12 +2881,17 @@ function ThreadDetailViewContent(
 
       return buildLocalFileContextMenuItems({
         path: link.path,
-        fileOpenTargets,
+        directory,
+        fileOpenTargets: directory ? directoryOpenTargets : fileOpenTargets,
         matchingOpeners: matching,
         onOpenInTarget: (target) => {
-          void openPathInFileTarget({
+          const open = directory
+            ? openPathInDirectoryTarget
+            : openPathInFileTarget;
+
+          void open({
             lineNumber,
-            path: link.path,
+            path: directory ? link.path + "/" : link.path,
             rememberTarget: false,
             targetId: target.id,
           });
@@ -2883,8 +2907,10 @@ function ThreadDetailViewContent(
       });
     },
     [
+      directoryOpenTargets,
       fileOpenTargets,
       handleOpenTimelineLocalFileLink,
+      openPathInDirectoryTarget,
       openPathInFileTarget,
       pluginFileOpeners,
     ],
@@ -3264,6 +3290,7 @@ function ThreadDetailViewContent(
   const timelineHeader = (
     <div data-chat-header="" className="contents">
       <ThreadDetailHeader
+        hasComposer={hasComposer}
         actionsMenu={({
           includeResponsiveActions,
           isCompactViewport,
@@ -3484,6 +3511,8 @@ function ThreadDetailViewContent(
           parentThreadSection={parentThreadSection}
           childPendingInteractions={childPendingInteractions}
           childThreads={childThreads}
+          dismissedNeedsYouKey={dismissedProseKey}
+          onDismissNeedsYou={setDismissedProseKey}
           thread={thread}
           working={composerWorking}
         />
@@ -3823,7 +3852,6 @@ function ThreadDetailViewContent(
                 stoppingAnchorAt: thread.updatedAt,
                 threadId: thread.id,
                 threadRuntimeDisplayStatus: thread.runtime.displayStatus,
-                unreadDividerAutoScroll: false,
                 unreadDividerPlacement: unreadDividerState.placement,
                 workspaceRootPath: environment?.path ?? undefined,
               }}

@@ -12,6 +12,7 @@ import {
 import { createContentComponent, type Editor } from "@tiptap/react";
 import { useKeptThreadLifecycle } from "@/lib/kept-thread-lifecycle";
 import { COARSE_POINTER_TEXT_BASE_CLASS } from "@omnyo/shared-ui/coarse-pointer-sizing";
+import { Icon } from "@omnyo/shared-ui/icon";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import {
   PromptMentionLinkContext,
@@ -126,13 +127,13 @@ export type ComposerEditorLayout = "thread" | "root-compose";
 export const COMPOSER_EDITOR_AVAILABLE_HEIGHT_PROPERTY =
   "--composer-editor-available-height";
 
-const COMPOSER_EDITOR_MAX_HEIGHT_BY_LAYOUT: Record<
-  ComposerEditorLayout,
-  string
-> = {
+const DEFAULT_EDITOR_MAX_HEIGHT =
+  "calc(var(--omnyo-shell-height, 100dvh) * 0.2 - var(--composer-chrome-height, 3rem))";
+
+const EXPANDED_EDITOR_MAX_HEIGHT: Record<ComposerEditorLayout, string> = {
   thread: "calc(var(--omnyo-shell-height, 100dvh) * 0.5 - 3rem)",
   "root-compose":
-    "min(20rem, calc(var(--omnyo-shell-height, 100dvh) * 0.6 - 8rem))",
+    "min(max(20rem, calc(var(--omnyo-shell-height, 100dvh) * 0.25)), calc(var(--omnyo-shell-height, 100dvh) * 0.6 - 8rem))",
 };
 
 export function blurPromptEditor(editor: Editor | null | undefined): void {
@@ -143,6 +144,8 @@ export function blurPromptEditor(editor: Editor | null | undefined): void {
 export function ComposerEditorSlot({
   editor,
   scrollContainerRef,
+  hasDraft,
+  onResizeEditor,
   inputLocked,
   isCompactLayout,
   minHeight,
@@ -156,6 +159,8 @@ export function ComposerEditorSlot({
 }: {
   editor: Editor | null;
   scrollContainerRef: RefObject<HTMLDivElement | null>;
+  hasDraft: boolean;
+  onResizeEditor: () => void;
   inputLocked: boolean;
   isCompactLayout: boolean;
   minHeight: number;
@@ -167,69 +172,153 @@ export function ComposerEditorSlot({
   animateSuggestion: boolean;
   onPointerDown: (event: PointerEvent<HTMLDivElement>) => void;
 }) {
+  const [heightMode, setHeightMode] = useState<"fits" | "limited" | "expanded">(
+    "fits",
+  );
+
+  const expanded = heightMode === "expanded";
+
+  useLayoutEffect(() => {
+    const scroller = scrollContainerRef.current;
+    const form = scroller?.closest("form");
+
+    if (!scroller || !form || isCompactLayout || !hasDraft) {
+      setHeightMode("fits");
+
+      return;
+    }
+
+    const measure = () => {
+      if (!scroller.clientHeight || form.style.height) return;
+
+      const chrome = form.offsetHeight - scroller.offsetHeight;
+      scroller.style.setProperty("--composer-chrome-height", `${chrome}px`);
+
+      if (heightMode !== "expanded") {
+        setHeightMode(
+          scroller.scrollHeight > scroller.clientHeight ? "limited" : "fits",
+        );
+      }
+    };
+
+    measure();
+
+    if (heightMode !== "fits") onResizeEditor();
+
+    if (typeof ResizeObserver === "undefined") return;
+    let frame = 0;
+
+    const observer = new ResizeObserver(() => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(measure);
+    });
+
+    observer.observe(form);
+    observer.observe(scroller);
+
+    if (editor && !editor.isDestroyed) observer.observe(editor.view.dom);
+
+    return () => {
+      observer.disconnect();
+      cancelAnimationFrame(frame);
+    };
+  }, [
+    editor,
+    hasDraft,
+    heightMode,
+    isCompactLayout,
+    onResizeEditor,
+    scrollContainerRef,
+  ]);
+
+  const maxHeight = expanded
+    ? EXPANDED_EDITOR_MAX_HEIGHT[layout]
+    : DEFAULT_EDITOR_MAX_HEIGHT;
+
   const style: CSSProperties = {
     minHeight: isCompactLayout ? "48px" : `${minHeight}px`,
     height: isCompactLayout ? "48px" : undefined,
     maxHeight: isCompactLayout
       ? "48px"
-      : `min(${COMPOSER_EDITOR_MAX_HEIGHT_BY_LAYOUT[layout]}, var(${COMPOSER_EDITOR_AVAILABLE_HEIGHT_PROPERTY}, 100dvh))`,
+      : `min(${maxHeight}, var(${COMPOSER_EDITOR_AVAILABLE_HEIGHT_PROPERTY}, 100dvh))`,
   };
 
   return (
-    <div
-      ref={scrollContainerRef}
-      data-promptbox-editor-scroll=""
-      title={suggestionTitle}
-      aria-busy={inputLocked || undefined}
-      onPointerDown={onPointerDown}
-      className={cn(
-        "relative grid w-full overflow-y-auto bg-transparent px-4 py-2 outline-none",
-        leadingInset && "pl-2.5",
-        COARSE_POINTER_TEXT_BASE_CLASS,
-        "md:text-base",
-        "leading-relaxed",
-        isCompactLayout && "h-12 overflow-hidden pb-0 pr-2 pt-0",
-      )}
-      style={style}
-    >
-      {suggestion === null ? null : (
-        <div
-          data-promptbox-suggestion=""
-          className={cn(
-            "pointer-events-none flex min-w-0 items-start leading-[1.7] [grid-area:1/1]",
-            animateSuggestion &&
-              "animate-in fade-in-0 duration-(--motion-duration-fast)",
-          )}
-        >
-          {suggestion}
-        </div>
-      )}
-      <PromptMentionLinkContext.Provider value={resolveMentionLink ?? null}>
-        <PersistentEditorContent
-          editor={editor}
-          onKeyDown={(event) => {
-            if (event.key !== "Escape") return;
-
-            if (editor === null || editor.isEditable) return;
-            event.preventDefault();
-            blurPromptEditor(editor);
+    <>
+      {heightMode !== "fits" && (
+        <button
+          type="button"
+          aria-label={expanded ? "Collapse editor" : "Expand editor"}
+          aria-expanded={expanded}
+          className="mx-auto flex h-6 w-1/2 cursor-pointer items-center justify-center gap-1 rounded-md text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={() => {
+            setHeightMode(expanded ? "limited" : "expanded");
           }}
-          data-promptbox-editor-content=""
-          data-promptbox-compact-content={isCompactLayout ? "" : undefined}
-          className={cn(
-            "h-full min-h-full [grid-area:1/1]",
-            isCompactLayout && "flex items-center",
-            "[&_.ProseMirror]:min-h-full [&_.ProseMirror]:leading-[1.7] [&_.ProseMirror]:outline-none",
-            "[&_.ProseMirror_p]:m-0",
-            "[&_.ProseMirror_blockquote]:my-1 [&_.ProseMirror_blockquote]:border-l-2 [&_.ProseMirror_blockquote]:border-surface-selected-border [&_.ProseMirror_blockquote]:pl-3 [&_.ProseMirror_blockquote]:text-muted-foreground",
-            "[&_.ProseMirror_p.is-editor-empty:first-child::before]:pointer-events-none",
-            "[&_.ProseMirror_p.is-editor-empty:first-child::before]:float-left",
-            "[&_.ProseMirror_p.is-editor-empty:first-child::before]:h-0",
-            "[&_.ProseMirror_p.is-editor-empty:first-child::before]:text-subtle-foreground",
-            "[&_.ProseMirror_p.is-editor-empty:first-child::before]:font-light",
-          )}
-        />
-      </PromptMentionLinkContext.Provider>
-    </div>
+        >
+          <span className="h-px w-6 bg-current opacity-50" />
+          <Icon
+            name={expanded ? "ChevronDown" : "ChevronUp"}
+            className="size-4"
+          />
+          <span className="h-px w-6 bg-current opacity-50" />
+        </button>
+      )}
+      <div
+        ref={scrollContainerRef}
+        data-promptbox-editor-scroll=""
+        title={suggestionTitle}
+        aria-busy={inputLocked || undefined}
+        onPointerDown={onPointerDown}
+        className={cn(
+          "relative grid w-full overflow-y-auto bg-transparent px-4 py-2 outline-none",
+          leadingInset && "pl-2.5",
+          COARSE_POINTER_TEXT_BASE_CLASS,
+          "md:text-base",
+          "leading-relaxed",
+          isCompactLayout && "h-12 overflow-hidden pb-0 pr-2 pt-0",
+        )}
+        style={style}
+      >
+        {suggestion === null ? null : (
+          <div
+            data-promptbox-suggestion=""
+            className={cn(
+              "pointer-events-none flex min-w-0 items-start leading-[1.7] [grid-area:1/1]",
+              animateSuggestion &&
+                "animate-in fade-in-0 duration-(--motion-duration-fast)",
+            )}
+          >
+            {suggestion}
+          </div>
+        )}
+        <PromptMentionLinkContext.Provider value={resolveMentionLink ?? null}>
+          <PersistentEditorContent
+            editor={editor}
+            onKeyDown={(event) => {
+              if (event.key !== "Escape") return;
+
+              if (editor === null || editor.isEditable) return;
+              event.preventDefault();
+              blurPromptEditor(editor);
+            }}
+            data-promptbox-editor-content=""
+            data-promptbox-compact-content={isCompactLayout ? "" : undefined}
+            className={cn(
+              "h-full min-h-full [grid-area:1/1]",
+              isCompactLayout && "flex items-center",
+              "[&_.ProseMirror]:min-h-full [&_.ProseMirror]:leading-[1.7] [&_.ProseMirror]:outline-none",
+              "[&_.ProseMirror_p]:m-0",
+              "[&_.ProseMirror_blockquote]:my-1 [&_.ProseMirror_blockquote]:border-l-2 [&_.ProseMirror_blockquote]:border-surface-selected-border [&_.ProseMirror_blockquote]:pl-3 [&_.ProseMirror_blockquote]:text-muted-foreground",
+              "[&_.ProseMirror_p.is-editor-empty:first-child::before]:pointer-events-none",
+              "[&_.ProseMirror_p.is-editor-empty:first-child::before]:float-left",
+              "[&_.ProseMirror_p.is-editor-empty:first-child::before]:h-0",
+              "[&_.ProseMirror_p.is-editor-empty:first-child::before]:text-subtle-foreground",
+              "[&_.ProseMirror_p.is-editor-empty:first-child::before]:font-light",
+            )}
+          />
+        </PromptMentionLinkContext.Provider>
+      </div>
+    </>
   );
 }

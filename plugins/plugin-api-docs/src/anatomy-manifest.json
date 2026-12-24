@@ -36,14 +36,15 @@
         "anchor": [],
         "triggered": ["Search saved prompts", "Review this change"]
       },
-      "fixtureClassAnchors": ["bottom-full", "bg-popover"],
+      "fixtureClassAnchors": ["bottom-full", "omnyo-glass-popover"],
       "sources": [
         {
           "path": "apps/app/src/components/promptbox/ComposerPopupHost.tsx",
           "anchors": [
             "data-promptbox-typeahead-menu",
-            "bottom-full mb-2",
-            "top-full mt-2",
+            "side={placement}",
+            "sideOffset={8}",
+            "omnyo-glass-popover",
             "ResponsiveDrawerShell"
           ]
         },
@@ -108,9 +109,9 @@
         {
           "path": "packages/shared-ui/src/components/ui/dialog.tsx",
           "anchors": [
-            "fixed inset-0 z-50 bg-black/40",
-            "bg-background p-6 shadow-sm",
-            "sm:rounded-lg"
+            "fixed inset-0 z-50 bg-black/25 dark:bg-black/45",
+            "omnyo-glass-panel fixed",
+            "rounded-2xl bg-surface-elevated p-6 shadow-(--material-shadow-float)"
           ]
         }
       ]
@@ -152,8 +153,7 @@
       },
       "fixtureClassAnchors": [
         "absolute bottom-24 right-12",
-        "bg-popover",
-        "shadow-md"
+        "omnyo-glass-popover"
       ],
       "sources": [
         {
@@ -229,7 +229,9 @@
         },
         {
           "path": "apps/app/src/components/sidebar/AccountCard.tsx",
-          "anchors": ["<PluginSidebarFooterCards placement=\"status\" />"]
+          "anchors": [
+            "placement={isCompactViewport || usageInCard ? \"status\" : \"footer\"}"
+          ]
         },
         {
           "path": "apps/app/src/components/sidebar/SidebarListHeader.tsx",

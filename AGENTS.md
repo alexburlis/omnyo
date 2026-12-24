@@ -18,9 +18,11 @@
 
 ## GitHub checks
 
-CodeQL runs daily on `main` and asynchronously during release preparation. For PRs, inspect
-the actual required and reported checks. An empty check list is expected when
-no workflow applies. Never wait for a PR CodeQL run or dispatch one to merge.
+Keep automatic GitHub workflows off pull requests and feature branches. Run
+local checks before merging. Workflows target pushes to `main` after merge.
+Release preparation reuses CodeQL for the same commit or dispatches a missing
+scan asynchronously. Inspect required and reported PR checks. An empty list
+is expected. Never wait for a PR CodeQL run or dispatch one to merge.
 By default, release readiness and publication accept a fresh green `main` CodeQL
 baseline (`<=36h`) while an exact-SHA scan is queued or running; pass
 `--require-exact-codeql` when exact-SHA completion is explicitly required.

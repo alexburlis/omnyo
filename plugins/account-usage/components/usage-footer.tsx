@@ -1383,7 +1383,7 @@ export function FooterUsage({
         sideOffset={8}
         aria-label="Account usage details"
         mobileTitle="Account usage"
-        className="flex max-h-(--radix-popover-content-available-height) w-88 max-w-[calc(100vw_-_2rem)] flex-col bg-sidebar p-0 text-sidebar-foreground"
+        className="flex max-h-(--radix-popover-content-available-height) w-88 max-w-[calc(100vw_-_2rem)] flex-col p-0"
         onPointerEnter={details.enter}
         onPointerLeave={details.leave}
         onPointerDown={details.pin}

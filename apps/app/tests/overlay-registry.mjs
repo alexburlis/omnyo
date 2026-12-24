@@ -29,7 +29,7 @@ export const overlayRegistry = [
     sites: [
       "apps/desktop/src/desktop-browser-view.ts#createDesktopBrowserViewManager.createTabView WebContentsView",
       "apps/desktop/src/desktop-find-view.ts#createFindBarView WebContentsView",
-      "apps/desktop/src/desktop-dialog-window.ts#createDesktopDialogWindow BrowserWindow",
+      "apps/desktop/src/desktop-dialog-window.ts#createDesktopDialogWindow.window BrowserWindow",
       components + "/layout/BlockingOverlay.tsx#BlockingOverlay aria-modal",
       components +
         "/secondary-panel/CompactSecondaryPanelShelf.tsx#CompactSecondaryPanelShelf createPortal",
@@ -118,6 +118,17 @@ export const overlayRegistry = [
     hover: '[aria-label="Permission limit for Build: Full Access"]',
   },
   {
+    id: "InlinePreviewMenu",
+    kind: "surface",
+    sites: [
+      "plugins/inline-vis/preview-menu.tsx#PreviewMenu ContextMenuContent",
+    ],
+    selector: '[role="menu"]',
+    text: "Open in browser",
+    minActions: 2,
+    trigger: "button",
+  },
+  {
     id: "Picker",
     kind: "surface",
     sites: [
@@ -193,6 +204,17 @@ export const overlayRegistry = [
     activateLast: "click",
   },
   {
+    id: "ContextMenus",
+    kind: "flow",
+    minActions: 1,
+    sites: [
+      components + "/ui/GlobalContextMenuHost.tsx#GlobalContextMenuHost ContextMenuContent",
+      components + "/promptbox/ComposerToolbar.tsx#ComposerControl.control ContextMenuContent",
+      components + "/promptbox/VoiceInputButton.tsx#VoiceInputButton ContextMenuContent",
+      "standalone-plugins/chat-topics/components/task-manager.tsx#TaskManagerToggle ContextMenuContent",
+    ],
+  },
+  {
     id: "ComposerControls",
     kind: "flow",
     minActions: 1,
@@ -200,6 +222,19 @@ export const overlayRegistry = [
       components + "/promptbox/ComposerPanels.tsx#ComposerPanel createPortal",
       components +
         "/promptbox/ComposerToolbar.tsx#ComposerControl createPortal",
+    ],
+  },
+  {
+    id: "ComposerGuide",
+    kind: "flow",
+    sites: [
+      "plugins/plugin-api-docs/src/wireframes.tsx#StaticEmbeddedComposer positioned layer",
+      "plugins/plugin-api-docs/src/wireframes.tsx#StaticEmbeddedComposer positioned layer #2",
+      "plugins/plugin-api-docs/src/wireframes.tsx#StaticEmbeddedComposer positioned layer #3",
+    ],
+    viewports: [
+      [980, 680, 1],
+      [1150, 860, 1.25],
     ],
   },
   {

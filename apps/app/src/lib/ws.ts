@@ -1,5 +1,6 @@
 import ReconnectingWebSocket from "partysocket/ws";
 import { RealtimeTargetRetention } from "@omnyo/domain";
+import { assertNever } from "@omnyo/domain/core-ui";
 import {
   changedMessageLenientSchema,
   pluginSignalLenientSchema,
@@ -93,6 +94,24 @@ function createDefaultBrowserEvents(): WebSocketManagerBrowserEvents {
   };
 }
 
+type OpenProbeState =
+  | { kind: "idle" }
+  | {
+      kind: "periodic";
+      timer: ReturnType<typeof setTimeout>;
+      deadline: number;
+    }
+  | {
+      kind: "resume-first";
+      timer: ReturnType<typeof setTimeout>;
+      deadline: number;
+    }
+  | {
+      kind: "resume-retry";
+      timer: ReturnType<typeof setTimeout>;
+      deadline: number;
+    };
+
 type RealtimeConnectionLifecycle =
   | { kind: "idle" }
   | {
@@ -115,10 +134,7 @@ type RealtimeConnectionLifecycle =
       socket: ReconnectingWebSocket;
       host: string;
       pingTimer: ReturnType<typeof setInterval> | null;
-      pongTimer: ReturnType<typeof setTimeout> | null;
-      pongDeadline: number;
-      resumeProbeInFlight: boolean;
-      resumeProbeFailures: number;
+      probe: OpenProbeState;
     };
 
 function parseRealtimeMessage(parsed: unknown) {
@@ -242,10 +258,7 @@ export class WebSocketManager {
         socket,
         host: this.lifecycle.host,
         pingTimer: null,
-        pongTimer: null,
-        pongDeadline: 0,
-        resumeProbeInFlight: false,
-        resumeProbeFailures: 0,
+        probe: { kind: "idle" },
       };
       this.publishConnectionStatus();
       this.startPingLoop();
@@ -283,7 +296,10 @@ export class WebSocketManager {
 
       this.resolveInitialRealtimeSeqWaiters(null);
 
-      if (this.lifecycle.kind === "open" && this.lifecycle.pongTimer !== null) {
+      if (
+        this.lifecycle.kind === "open" &&
+        this.lifecycle.probe.kind !== "idle"
+      ) {
         this.replaceSocket(this.lastServerActivityAt);
 
         return;
@@ -317,6 +333,20 @@ export class WebSocketManager {
     );
   }
 
+  private exitOpenState(
+    state: Extract<RealtimeConnectionLifecycle, { kind: "open" }>,
+  ): void {
+    if (state.pingTimer !== null) {
+      clearInterval(state.pingTimer);
+      state.pingTimer = null;
+    }
+
+    if (state.probe.kind !== "idle") {
+      clearTimeout(state.probe.timer);
+      state.probe = { kind: "idle" };
+    }
+  }
+
   private replaceSocket(disconnectedAt: number): void {
     if (this.lifecycle.kind === "idle") {
       return;
@@ -324,7 +354,12 @@ export class WebSocketManager {
 
     this.resolveInitialRealtimeSeqWaiters(null);
     const socket = this.lifecycle.socket;
-    this.markSocketLost(disconnectedAt);
+
+    if (this.lifecycle.kind === "open") {
+      this.exitOpenState(this.lifecycle);
+      this.disconnectedAt ??= disconnectedAt;
+    }
+
     socket.onopen = null;
     socket.onmessage = null;
     socket.onclose = null;
@@ -410,7 +445,8 @@ export class WebSocketManager {
       case WebSocket.OPEN:
         if (
           this.lifecycle.kind === "open" &&
-          this.lifecycle.resumeProbeInFlight
+          (this.lifecycle.probe.kind === "resume-first" ||
+            this.lifecycle.probe.kind === "resume-retry")
         ) {
           return;
         }
@@ -458,12 +494,7 @@ export class WebSocketManager {
       return;
     }
 
-    if (this.lifecycle.pingTimer !== null) {
-      clearInterval(this.lifecycle.pingTimer);
-      this.lifecycle.pingTimer = null;
-    }
-
-    this.clearPongTimer();
+    this.exitOpenState(this.lifecycle);
   }
 
   private sendPing({
@@ -484,7 +515,11 @@ export class WebSocketManager {
 
     const openState = this.lifecycle;
 
-    if (mode === "periodic" && openState.resumeProbeInFlight) {
+    if (
+      mode === "periodic" &&
+      (openState.probe.kind === "resume-first" ||
+        openState.probe.kind === "resume-retry")
+    ) {
       return;
     }
 
@@ -497,55 +532,59 @@ export class WebSocketManager {
       return;
     }
 
-    if (mode === "resume") {
-      openState.resumeProbeInFlight = true;
-    }
-
     this.sendMessage({ type: "ping" });
     const deadline = now + timeoutMs;
 
-    if (openState.pongTimer !== null) {
-      if (openState.pongDeadline <= deadline) {
+    if (openState.probe.kind !== "idle") {
+      if (openState.probe.deadline <= deadline) {
         return;
       }
 
-      clearTimeout(openState.pongTimer);
+      clearTimeout(openState.probe.timer);
+      openState.probe = { kind: "idle" };
     }
 
-    const armPongTimer = (waitMs: number) => {
-      openState.pongDeadline = Date.now() + waitMs;
-      openState.pongTimer = setTimeout(() => {
+    const armPongTimer = (
+      kind: Exclude<OpenProbeState["kind"], "idle">,
+      waitMs: number,
+    ) => {
+      if (openState.probe.kind !== "idle") {
+        clearTimeout(openState.probe.timer);
+      }
+
+      const timer = setTimeout(() => {
         if (this.lifecycle !== openState) {
           return;
         }
 
-        if (mode === "resume" && openState.resumeProbeFailures === 0) {
-          openState.resumeProbeFailures = 1;
+        if (openState.probe.kind === "resume-first") {
           this.sendMessage({ type: "ping" });
-          armPongTimer(REALTIME_RESUME_RETRY_PONG_TIMEOUT_MS);
+          armPongTimer("resume-retry", REALTIME_RESUME_RETRY_PONG_TIMEOUT_MS);
 
           return;
         }
 
-        openState.resumeProbeInFlight = false;
-        openState.resumeProbeFailures = 0;
-        openState.pongTimer = null;
+        openState.probe = { kind: "idle" };
         this.reconnectNow();
       }, waitMs);
+
+      openState.probe = {
+        kind,
+        deadline: Date.now() + waitMs,
+        timer,
+      };
     };
 
-    armPongTimer(timeoutMs);
+    armPongTimer(mode === "resume" ? "resume-first" : "periodic", timeoutMs);
   }
 
   private clearPongTimer(): void {
-    if (this.lifecycle.kind === "open") {
-      this.lifecycle.resumeProbeInFlight = false;
-      this.lifecycle.resumeProbeFailures = 0;
-
-      if (this.lifecycle.pongTimer !== null) {
-        clearTimeout(this.lifecycle.pongTimer);
-        this.lifecycle.pongTimer = null;
-      }
+    if (
+      this.lifecycle.kind === "open" &&
+      this.lifecycle.probe.kind !== "idle"
+    ) {
+      clearTimeout(this.lifecycle.probe.timer);
+      this.lifecycle.probe = { kind: "idle" };
     }
   }
 
@@ -802,15 +841,7 @@ export class WebSocketManager {
   }
 
   getConnectionState(): WebSocketConnectionState {
-    switch (this.lifecycle.kind) {
-      case "idle":
-      case "connecting":
-        return "connecting";
-      case "reconnecting":
-        return "reconnecting";
-      case "open":
-        return "connected";
-    }
+    return this.connectionStatus.state;
   }
 
   getConnectionStatus(): WebSocketConnectionStatus {
@@ -856,6 +887,8 @@ export class WebSocketManager {
         since = null;
         failedAttempts = 0;
         break;
+      default:
+        return assertNever(this.lifecycle);
     }
 
     const current = this.connectionStatus;

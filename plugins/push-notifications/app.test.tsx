@@ -22,7 +22,7 @@ import {
 } from "@omnyo/plugin-sdk/testing/app";
 import { makeThreadResponse } from "@omnyo/plugin-sdk/testing";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { NativeQuestion } from "./chat-notice-model.js";
+import { LEAVE_MS, type NativeQuestion } from "./chat-notice-model.js";
 import {
   CLIENT_NOTIFICATION_CHANNEL,
   pushNotificationsRpcContract,
@@ -1069,7 +1069,7 @@ describe("chat notice cards", () => {
     expect(clearance()).toBe("");
   });
 
-  it("offers one-tap answers for an optional question a running chat asks", async () => {
+  it("opens the chat and removes the card immediately on a question click", async () => {
     foreground();
 
     const view = renderCards(
@@ -1108,12 +1108,27 @@ describe("chat notice cards", () => {
     });
 
     expect(shown.textContent).toContain("Needs you");
-    expect(
-      await within(shown).findByText("Which cleanup should the plan include?"),
-    ).toBeTruthy();
+
+    const prompt = await within(shown).findByText(
+      "Which cleanup should the plan include?",
+    );
+
     expect(
       within(shown).getByRole("button", { name: "Keep Postgres" }),
     ).toBeTruthy();
+
+    fireEvent.click(prompt);
+    expect(shown.isConnected).toBe(false);
+    expect(view.inspection.navigateCalls).toEqual([
+      {
+        method: "toThread",
+        threadId: "thr_q",
+        options: { experimental_userInitiated: true },
+      },
+    ]);
+    expect(view.inspection.sdkCalls.map(({ method }) => method)).not.toContain(
+      "experimental_attention.command",
+    );
   });
 
   it("keeps an approval's own text when an older question is still open", async () => {
@@ -1220,9 +1235,7 @@ describe("chat notice cards", () => {
     expect(
       within(shown).getByRole("button", { name: "Keep Postgres" }),
     ).toBeTruthy();
-    fireEvent.click(
-      within(shown).getByRole("button", { name: "SQLite (Recommended)" }),
-    );
+    fireEvent.click(within(shown).getByText("SQLite"));
 
     expect(
       view.inspection.sdkCalls.filter(
@@ -1482,6 +1495,28 @@ describe("chat notice cards", () => {
     await waitFor(() => expect(cards()).toEqual(["First"]));
     expect(screen.queryByRole("button", { name: /more waiting/ })).toBeNull();
     expect(view.inspection.navigateCalls).toEqual([]);
+  });
+
+  it("finishes dismissing even if the timer fires just before the deadline", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+
+    try {
+      foreground();
+      const view = renderCards([sidebarThread("thr_a", needsYou)]);
+      await view.behavior.emitRealtime(
+        CLIENT_NOTIFICATION_CHANNEL,
+        notice("one", "thr_a", "Review"),
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+      vi.setSystemTime(Date.now() - 1);
+      await act(() => vi.advanceTimersByTimeAsync(LEAVE_MS));
+      expect(cards()).toHaveLength(1);
+      await act(() => vi.advanceTimersByTimeAsync(1));
+      expect(cards()).toEqual([]);
+      expect(view.inspection.navigateCalls).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("docks two complete cards with no countdown and cycles waiting chats", async () => {
@@ -1836,7 +1871,7 @@ describe("chat notice cards", () => {
         options: { experimental_userInitiated: true },
       },
     ]);
-    await waitFor(() => expect(cards()).toEqual(["Second chat"]));
+    expect(cards()).toEqual(["Second chat"]);
     await view.behavior.emitRealtime(
       CLIENT_NOTIFICATION_CHANNEL,
       notice("two-new", "thr_two", "Second chat", "Approve file changes"),

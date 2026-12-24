@@ -4,7 +4,7 @@ import type {
   TimelineFileReadWorkRow,
   TimelineSearchWorkRow,
 } from "@omnyo/server-contract";
-import { assertNever } from "./assert-never.js";
+import { assertNever } from "@omnyo/domain/core-ui";
 import {
   formatTimelinePath,
   type TimelinePathDisplayMode,

@@ -152,7 +152,7 @@ Type sizes: `text-sm` is 13 px, and 15 px on a phone (`max-md` and a coarse poin
 
 | Part | Fine pointer | Coarse pointer | Type | Radius | Colours |
 | --- | --- | --- | --- | --- | --- |
-| `Command` | fills its parent | same | inherits | 12 px (`rounded-xl`) | `bg-popover`, `text-popover-foreground` |
+| `Command` | fills its parent | same | inherits | 12 px (`rounded-xl`) | `text-popover-foreground` on `bg-popover`, transparent inside a glass popover |
 | `CommandInput` band | 40 px input (`h-10`), 12 px side padding, 1 px bottom border | same | `text-sm`; 16 px on any coarse pointer (`pointer-coarse:text-base`, and `theme.css` raises every text input to 16 px) | none | placeholder `text-muted-foreground`; 16 px search glyph at 50 % opacity |
 | `CommandList` | at most 300 px tall, scrolls | same | | | |
 | `CommandGroup` | 4 px padding | same | heading `text-caption`, 14 px line, semibold | | heading `text-muted-foreground`, rows `text-foreground` |

@@ -20,6 +20,7 @@ import {
   UPDATE_ENVIRONMENT_DIRECTORY_TOOL_NAME,
 } from "../services/threads/thread-environment-directory.js";
 import { requireAuthenticatedDaemonSession } from "./session-state.js";
+import { proposeYield, YIELD_TOOL } from "../services/inbox/yield-boundary.js";
 import { awaitRequestEventsThrough } from "../services/hosts/event-receipt-watermarks.js";
 
 const textEncoder = new TextEncoder();
@@ -94,6 +95,16 @@ export function registerInternalToolCallRoutes(app: Hono, deps: AppDeps): void {
           "Thread does not belong to the session host",
         );
       }
+
+      if (payload.tool === YIELD_TOOL.name)
+        return context.json(
+          await proposeYield(
+            deps.db,
+            session.hostId,
+            payload,
+            context.req.raw.signal,
+          ),
+        );
 
       await awaitRequestEventsThrough(deps, {
         eventsThrough: payload.eventsThrough,

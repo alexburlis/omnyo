@@ -311,6 +311,32 @@ try {
     process.exit(0);
   }
 
+  const taskToggle = page.getByRole("switch", { name: "Task Manager" });
+  const taskMenu = page.getByRole("menu", { name: "Task Manager" });
+  const overview = page.getByRole("dialog", { name: "Task Manager overview" });
+  const initialUsage = await taskToggle.getAttribute("aria-checked");
+  await taskToggle.hover();
+  await overview.waitFor();
+  await taskToggle.click({ button: "right" });
+  await taskMenu.waitFor();
+  await overview.waitFor({ state: "hidden" });
+  const usageItem = taskMenu.getByRole("menuitemcheckbox", { name: "Show usage in sidebar" });
+  assert.equal(await usageItem.getAttribute("aria-checked"), initialUsage);
+  await usageItem.click();
+  await taskMenu.waitFor({ state: "hidden" });
+  assert.equal(await taskToggle.getAttribute("aria-checked"), String(initialUsage !== "true"));
+  await taskToggle.click({ button: "right" });
+  await usageItem.click();
+  await taskMenu.waitFor({ state: "hidden" });
+  await taskToggle.click({ button: "right" });
+  await taskMenu.getByRole("menuitem", { name: "Task Manager overview" }).click();
+  await taskMenu.waitFor({ state: "hidden" });
+  await overview.waitFor();
+  assert.equal(await taskToggle.getAttribute("aria-checked"), initialUsage);
+  await page.keyboard.press("Escape");
+  await overview.waitFor({ state: "hidden" });
+  result.checks.push("Task Manager hands off between the hover preview and its context menu");
+
   const viewMenu = page.getByRole("menu", { name: "Inbox view" });
 
   const rightClickEmptySpace = async () => {

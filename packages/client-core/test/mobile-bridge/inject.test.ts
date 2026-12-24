@@ -279,6 +279,29 @@ describe("buildBridgeInjectionScript", () => {
     expect(seen).toHaveLength(1);
   });
 
+  it("caches native keyboard events and notifies subscribers", () => {
+    const { native, run } = installBridge();
+    const seen: unknown[] = [];
+    native.subscribe((event: unknown) => seen.push(event));
+
+    const event = {
+      type: "keyboard",
+      phase: "will-show",
+      height: 320,
+      durationMs: 250,
+    } as const;
+
+    run(buildBridgeEventScript(event));
+    expect(
+      (native as NativeShellApi & { keyboard?: unknown }).keyboard,
+    ).toEqual({
+      phase: "will-show",
+      height: 320,
+      durationMs: 250,
+    });
+    expect(seen).toEqual([event]);
+  });
+
   it("re-applies the handshake instead of installing twice", () => {
     const { native, run, fakeWindow } = installBridge();
     const seen: unknown[] = [];

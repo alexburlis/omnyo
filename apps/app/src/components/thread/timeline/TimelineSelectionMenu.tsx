@@ -23,7 +23,7 @@ import type {
 const SELECTION_ACTION_BUTTON_CLASS =
   "inline-flex cursor-pointer items-center gap-1 rounded-md min-h-7 min-w-0 px-1.5 py-0.5 text-xs text-foreground transition-colors hover:bg-surface-recessed focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring select-none [&_[data-icon-root]]:shrink-0 max-md:pointer-coarse:min-h-11 max-md:pointer-coarse:px-2 max-md:pointer-coarse:py-1";
 
-const SELECTION_MENU_CONTENT_CLASS = `z-50 flex w-max max-h-(--radix-popover-content-available-height) max-w-(--radix-popover-content-available-width) flex-wrap overflow-auto origin-(--radix-popover-content-transform-origin) items-center gap-0.5 rounded-lg border bg-popover p-0.5 text-popover-foreground shadow-md outline-none data-[state=closed]:pointer-events-none ${FLOATING_POPOVER_MOTION}`;
+const SELECTION_MENU_CONTENT_CLASS = `z-50 flex w-max max-h-(--radix-popover-content-available-height) max-w-(--radix-popover-content-available-width) flex-wrap overflow-auto origin-(--radix-popover-content-transform-origin) items-center gap-0.5 rounded-lg omnyo-glass-popover p-0.5 text-popover-foreground outline-none data-[state=closed]:pointer-events-none ${FLOATING_POPOVER_MOTION}`;
 
 interface SelectionAction {
   icon: IconName;

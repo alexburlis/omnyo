@@ -915,9 +915,11 @@ export const hostDaemonToolCallRequestSchema = toolCallRequestSchema
     callId: true,
     tool: true,
     arguments: true,
+    yieldOrigin: true,
   })
   .extend({
     sessionId: z.string().min(1),
+    daemonInstanceId: z.string().min(1).optional(),
     eventsThrough: hostDaemonEventsThroughSchema.optional(),
   });
 

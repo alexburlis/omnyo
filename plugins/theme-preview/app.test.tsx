@@ -344,6 +344,7 @@ describe("Theme Preview", () => {
         return found as HTMLElement;
       });
 
+      expect(toc.querySelector(".omnyo-glass-popover")).not.toBeNull();
       const tabs = within(toc).getAllByRole("tab");
       expect(tabs.map((tab) => tab.textContent)).toEqual(["Agent", "You"]);
       expect(

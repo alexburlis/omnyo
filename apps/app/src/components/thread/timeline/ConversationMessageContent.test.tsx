@@ -24,6 +24,8 @@ import {
 } from "@/components/ui/markdown-message-directives";
 import { ConversationMessageContent } from "./ConversationMessageContent";
 import {
+  createVoiceTranscriptionJob,
+  getVoiceTranscriptionJob,
   registerOptimisticVoiceEntry,
   resetVoiceTranscriptionStoreForTest,
 } from "@/lib/voice-transcription-store";
@@ -917,9 +919,15 @@ it("passes saved mention resources with the trimmed quote text", () => {
 });
 
 it("renders VoiceMessageStatusPill and hides Sent attachments and actions for pending voice messages", () => {
-  registerOptimisticVoiceEntry("user_voice_opt", {
-    jobIds: ["job-opt"],
+  const job = createVoiceTranscriptionJob({
+    targetKey: "draft:voice-opt",
+    mode: "send",
     durationMs: 6_000,
+  });
+
+  registerOptimisticVoiceEntry("user_voice_opt", {
+    jobIds: [job.id],
+    durationMs: job.durationMs,
     hasUploads: false,
   });
 
@@ -951,10 +959,13 @@ it("renders VoiceMessageStatusPill and hides Sent attachments and actions for pe
     </MemoryRouter>,
   );
 
-  expect(
-    document.querySelector('[data-voice-message-status="transcribing"]'),
-  ).not.toBeNull();
+  const status = screen.getByRole("status");
+  expect(status.querySelector(".omnyo-voice-eq-bar")).toBeTruthy();
+  expect(status.querySelector('[data-icon="Spinner"]')).toBeNull();
   expect(screen.getByText(/Transcribing voice · 0:06/)).toBeTruthy();
   expect(screen.queryByText("Sent attachments")).toBeNull();
   expect(screen.queryByRole("button", { name: "Add to chat" })).toBeNull();
+
+  fireEvent.click(screen.getByRole("button", { name: "Cancel voice message" }));
+  expect(getVoiceTranscriptionJob(job.id)?.phase.kind).toBe("cancelled");
 });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseAutomationDueMessage } from "../src/timeline/automation-due-message.js";
+import { parseAutomationDueMessage } from "../src/index.js";
 
 describe("parseAutomationDueMessage", () => {
   it("returns the automation id and the prompt offset after the marker", () => {

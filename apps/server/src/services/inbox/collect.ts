@@ -276,7 +276,12 @@ export function collectInboxEntries(
     ),
   );
 
-  const waits = listOpenWaits(db, memberIds);
+  const waits = listOpenWaits(db, memberIds).filter(
+    (wait) =>
+      !wait.explicitPhase ||
+      wait.explicitPhase === "waiting" ||
+      wait.explicitPhase === "claimed",
+  );
 
   const conditions = listConditions(
     db,

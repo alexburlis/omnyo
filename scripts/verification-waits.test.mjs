@@ -96,13 +96,14 @@ const waiter = `
   const [script,root,label,options,advance] = process.argv.slice(2);
   const {withBuildQueue} = await import(pathToFileURL(script));
   const real = Date.now;
-  let advanced = false;
+  let ticks = 0;
   Date.now = () => {
-    if (!advanced && existsSync(root+"/advance")) {
-      advanced = true;
+    const next = ticks === 0 ? "advance" : "advance-" + (ticks + 1);
+    if (existsSync(root + "/" + next)) {
+      ticks++;
       console.log("advanced");
     }
-    return real() + (advanced ? Number(advance) : 0);
+    return real() + ticks * Number(advance);
   };
   try {
     await withBuildQueue({
@@ -780,6 +781,153 @@ test(
   },
 );
 
+async function diskQueue(t, policy) {
+  const f = await fixture(t);
+  const settings = join(f.root, ".omnyo");
+  await mkdir(settings);
+  const file = join(settings, policy + ".json");
+
+  async function setBlocked(blocked) {
+    const limits = {
+      minimumFreeBytes: 1,
+      buildExpectedBytes: blocked ? Number.MAX_SAFE_INTEGER - 1 : 1,
+    };
+
+    if (policy === "storage-pressure") {
+      limits.vmInstallationBytes = 1;
+      limits.swapHeadroomBytes = 0;
+    }
+
+    await writeFile(file, JSON.stringify(limits));
+  }
+
+  await setBlocked(true);
+
+  return { ...f, setBlocked };
+}
+
+for (const policy of ["storage-admission", "storage-pressure"]) {
+  test(
+    "disk retry yields to a check and resumes the same ticket once: " + policy,
+    watchdog,
+    async (t) => {
+      const { root, dir, launch, until, setBlocked } = await diskQueue(
+        t,
+        policy,
+      );
+
+      const job = launch([
+        "--input-type=module",
+        "-e",
+        waiter,
+        "waiter",
+        queue,
+        root,
+        "build",
+        JSON.stringify({ build: true }),
+        String(minute),
+      ]);
+
+      await until(job, () => job.log.includes("disk retry"));
+      const id = /ticket (\S+)/.exec(job.log)[1];
+      const status = await launch([queue, "--status", "--json"]).result;
+      const { owner, waiting } = JSON.parse(status.log);
+      assert.equal(owner, null);
+      assert.equal(waiting.length, 1);
+      assert.equal(waiting[0].ticketId, id);
+      assert.ok(waiting[0].diskWait.retryAt > Date.now());
+      assert.equal(waiting[0].estimate.reason, "disk space");
+      assert.equal(existsSync(join(dir, "lock")), false);
+
+      const check = await launch([
+        queue,
+        "--timeout-ms",
+        "5000",
+        "--",
+        process.execPath,
+        "-e",
+        "console.log('check')",
+      ]).result;
+
+      assert.equal(check.code, 0, check.log);
+      assert.match(check.log, /check/);
+      assert.equal(job.done, false);
+      assert.equal(job.log.match(/disk retry/g)?.length, 1);
+      await writeFile(join(root, "advance"), "");
+      await writeFile(join(dir, "tickets", "wake"), "");
+      await until(job, () => job.log.includes("disk retry 2"));
+      assert.equal(existsSync(join(dir, "lock")), false);
+      assert.equal(existsSync(join(root, "events")), false);
+      await setBlocked(false);
+      await writeFile(join(root, "advance-2"), "");
+      await rm(join(dir, "tickets", "wake"));
+      const result = await job.result;
+      assert.equal(result.code, 0, result.log);
+      assert.equal(/ran (\S+)/.exec(result.log)[1], id);
+      assert.match(result.log, /"diskRetries":2/);
+      assert.equal(
+        await readFile(join(root, "events"), "utf8"),
+        "build start\nbuild end\n",
+      );
+      assert.deepEqual(await readdir(join(dir, "tickets")), []);
+      assert.equal(existsSync(join(dir, "lock")), false);
+    },
+  );
+}
+
+test(
+  "disk retry honors cancellation, supersession, timeouts and release priority",
+  watchdog,
+  async (t) => {
+    const { dir, launch, until, setBlocked } = await diskQueue(
+      t,
+      "storage-pressure",
+    );
+
+    const submit = (...args) =>
+      launch([
+        queue,
+        "--build",
+        "--label",
+        "disk",
+        ...args,
+        "--",
+        process.execPath,
+        "-e",
+        "console.log('child-start')",
+      ]);
+
+    const timed = await submit("--timeout-ms", "500").result;
+    assert.equal(timed.code, 1, timed.log);
+    assert.match(timed.log, /Timed out after 500ms .*disk space/);
+    assert.doesNotMatch(timed.log, /next check at|child-start/);
+    assert.match(timed.log, /"diskRetries":0/);
+
+    const release = await submit("--priority", "release").result;
+    assert.equal(release.code, 1, release.log);
+    assert.match(release.log, /Storage pressure/);
+    assert.doesNotMatch(release.log, /disk retry|child-start/);
+
+    const cancelled = submit();
+    await until(cancelled, () => cancelled.log.includes("disk retry"));
+    cancelled.child.kill();
+    assert.equal((await cancelled.result).code, 143);
+    assert.doesNotMatch(cancelled.log, /child-start/);
+
+    const stale = submit("--supersede", "auto");
+    await until(stale, () => stale.log.includes("disk retry"));
+    await setBlocked(false);
+    const recent = await submit("--supersede", "auto").result;
+    assert.equal(recent.code, 0, recent.log);
+    assert.match(recent.log, /child-start/);
+    assert.equal((await stale.result).code, 143);
+    assert.match(stale.log, /superseded/);
+    assert.doesNotMatch(stale.log, /child-start/);
+    assert.deepEqual(await readdir(join(dir, "tickets")), []);
+    assert.equal(existsSync(join(dir, "lock")), false);
+  },
+);
+
 test(
   "memory refusal keeps the original ticket without holding a lock or replaying a child",
   { ...watchdog, skip: process.platform !== "darwin" },
@@ -876,7 +1024,7 @@ test(
       1,
       afterStart.log,
     );
-    assert.doesNotMatch(afterStart.log, /memory retry/);
+    assert.doesNotMatch(afterStart.log, /memory retry|disk retry/);
     assert.deepEqual(await readdir(join(dir, "tickets")), []);
   },
 );

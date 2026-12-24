@@ -197,6 +197,7 @@ describe("guide fixture boundaries", () => {
     expect(tabStrip).not.toContain("data-guide-badge=");
 
     for (const id of [
+      "thread-inspector",
       "browser-toolbar",
       "thread-panel",
       "file-opener",
@@ -305,7 +306,7 @@ describe("guide fixture boundaries", () => {
       .split(" ");
 
     expect(overlayClasses).toEqual(
-      expect.arrayContaining(["absolute", "z-[6]", "shadow-md"]),
+      expect.arrayContaining(["absolute", "z-[6]", "omnyo-glass-popover"]),
     );
     expect(markup.match(/data-guide-badge="app-overlay"/g)).toHaveLength(1);
   });
@@ -342,6 +343,7 @@ describe("guide fixture boundaries", () => {
   });
 
   it.each([
+    ["thread-inspector", "thread-inspector", "Changes"],
     ["browser-toolbar", "browser-toolbar", "https://example.com"],
     ["thread-panel", "thread-panel", "Release checklist"],
     ["file-opener", "file-viewer", "Checkout retry notes"],

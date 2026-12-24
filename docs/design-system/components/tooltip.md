@@ -92,8 +92,8 @@ One look.
 | Width | Fits the text, at most `min(20rem, available width)` (320 px); long text wraps (`break-words`) |
 | Type | `text-caption` (11 px), `text-popover-foreground` |
 | Radius | 6 px (`rounded-md`) |
-| Fill | `bg-(--material-raised)` (`--popover` at 92 % in light, 94 % in dark) behind `--material-raised-filter` (`blur(30px) saturate(180%)`) |
-| Shadow | `shadow-(--material-shadow-raised)` |
+| Fill | [Floating glass](../foundations/elevation.md#floating-glass) (`omnyo-glass-popover`) |
+| Shadow | `--material-shadow-raised` |
 | Layer | `z-50`, portaled with the `portal-scope` attributes (so it is carved out of window drag regions) |
 
 There is no arrow. The size does not change with the pointer, because a tooltip only opens with a mouse, a trackpad or the keyboard.
@@ -146,7 +146,7 @@ Forced colours: the tooltip gets a 1 px `CanvasText` outline. With reduced trans
 
 ## Tokens it uses
 
-Colour: `--material-raised` (from `--popover`), `popover-foreground`. Material: `--material-raised-filter`, `--material-shadow-raised`. Shape: `rounded-md` (6 px). Type: `text-caption`. Motion: `TOOLTIP_MOTION`, `--motion-duration-fast`. See [Color](../foundations/color.md), [Elevation](../foundations/elevation.md), [Type](../foundations/type.md), [Motion](../foundations/motion.md) and [Layers](../foundations/layers.md).
+Colour: `--popover`, `popover-foreground`. Material: `omnyo-glass-popover`, `--material-shadow-raised`. Shape: `rounded-md` (6 px). Type: `text-caption`. Motion: `TOOLTIP_MOTION`, `--motion-duration-fast`. See [Color](../foundations/color.md), [Elevation](../foundations/elevation.md), [Type](../foundations/type.md), [Motion](../foundations/motion.md) and [Layers](../foundations/layers.md).
 
 ## Hand-written versions to replace
 
@@ -165,11 +165,11 @@ Counts are from 17 December 2026 and leave out tests and stories. Family [`toolt
 
 **A raw button with only `title`.** Regex: `<button\b(?![^>]*\baria-label=)[^>]*\btitle=`. 40 in 29 files (11 in `apps/app/src`). None of them is icon-only: each has text or an image with `alt`. Most are rows whose `title` shows truncated text, which stay. A `title` that names an action or a reason the text does not show moves to a Tooltip, for example `apps/app/src/components/thread/timeline/TurnGitPill.tsx:163` (a commit row with `title="Copy commit SHA"`) and `apps/app/src/components/thread/ThreadInboxReason.tsx:565` (`Send: "…"`).
 
-**A hand-built hint.** Own timers and a `popover="manual"` bubble.
+**Custom hints.** Use the shared glass for a positioned hint or the shared Tooltip for an anchored control.
 
 | Site | What it does |
 | --- | --- |
-| `standalone-plugins/chat-topics/components/hint.tsx:25` | `useHint`: 350 ms delay, `.ct-tip` bubble (`position: fixed`, 6 px radius, 10 px by 6 px padding, 12 px type, `--primary` fill), `aria-hidden`; used by `row-rail.tsx:85` (`RowChip`, which is `MetaChip` by another name) and `:116` |
+| `standalone-plugins/chat-topics/app.tsx` | `HoverHint` positions a clipped title and summary in a portal. It uses `omnyo-glass-popover`. The smaller `ChipHint` uses `TooltipContent` with a 350 ms delay. |
 | `plugins/theme-preview/specimens.tsx:732` | `useDelayedTooltip`, its own timers (a specimen; check before moving) |
 
 **A nested provider.** `apps/app/src/components/layout/WindowTopRowControls.tsx:128` mounts a second `TooltipProvider` inside the app's, which splits the skip window between the top row and the rest of the app. Remove it. Nothing depends on it: the component renders only under the app's provider, and its test wraps its own.

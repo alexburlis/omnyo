@@ -1,4 +1,4 @@
-import type { WebContentsView } from "electron";
+import type { MenuItemConstructorOptions, WebContentsView } from "electron";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { OMNYO_DESKTOP_FIND_BAR_ACTIVATE_CHANNEL } from "../src/find-bar-ipc.js";
 import {
@@ -32,6 +32,7 @@ const electronMock = vi.hoisted(() => {
     constructor() {
       this.webContents = {
         id: 42,
+        on: vi.fn(),
         focus: () => {
           this.focusCount += 1;
         },
@@ -62,6 +63,8 @@ const electronMock = vi.hoisted(() => {
 
   return {
     createdViews,
+    popup: vi.fn(),
+    menus: [] as MenuItemConstructorOptions[][],
     listeners,
     WebContentsView: class extends FakeWebContentsView {
       constructor() {
@@ -78,6 +81,14 @@ const electronMock = vi.hoisted(() => {
 });
 
 vi.mock("electron", () => ({
+  BrowserWindow: class {},
+  Menu: {
+    buildFromTemplate(template: MenuItemConstructorOptions[]) {
+      electronMock.menus.push(template);
+
+      return { popup: electronMock.popup };
+    },
+  },
   ipcMain: electronMock.ipcMain,
   WebContentsView: electronMock.WebContentsView,
 }));
@@ -146,6 +157,8 @@ describe("createDesktopFindViewManager", () => {
   beforeEach(() => {
     electronMock.listeners.clear();
     electronMock.createdViews.length = 0;
+    electronMock.menus.length = 0;
+    electronMock.popup.mockClear();
   });
 
   it("opens the find bar clear of the window chrome the renderer reported", () => {
@@ -170,6 +183,44 @@ describe("createDesktopFindViewManager", () => {
     expect(view?.sendCalls).toEqual([
       { channel: OMNYO_DESKTOP_FIND_BAR_ACTIVATE_CHANNEL, payload: undefined },
     ]);
+  });
+
+  it("offers native edits and dismisses only Find after reopening", () => {
+    const host = new FakeHostWindow();
+
+    const manager = createDesktopFindViewManager({
+      preloadPath: "/tmp/find.cjs",
+    });
+
+    manager.open(host, { topOffset: 48 });
+    manager.close(host);
+    manager.open(host, { topOffset: 48 });
+    const view = electronMock.createdViews[0];
+    expect(view?.webContents.on).toHaveBeenCalledExactlyOnceWith(
+      "context-menu",
+      expect.any(Function),
+    );
+    const contextMenu = view?.webContents.on.mock.calls[0]?.[1];
+
+    const params = {
+      selectionText: "",
+      linkURL: "",
+      misspelledWord: "",
+      editFlags: { canPaste: true, canSelectAll: false },
+    };
+
+    contextMenu({}, { ...params, isEditable: true });
+    expect(electronMock.menus[0]).toContainEqual({
+      role: "paste",
+      enabled: true,
+    });
+    contextMenu({}, { ...params, isEditable: false });
+    expect(electronMock.popup).toHaveBeenCalledTimes(2);
+    const close = electronMock.menus[1]?.[0];
+    expect(close?.label).toBe("Close Find");
+    close?.click?.(undefined as never, undefined as never, undefined as never);
+    expect(view?.visible).toBe(false);
+    expect(host.isDestroyed()).toBe(false);
   });
 
   it("keeps Find above later browser views and yields to covering renderer panels", () => {

@@ -9,7 +9,10 @@ import type {
   PendingInteractionResolution,
   ToolCallRequest,
 } from "@omnyo/domain";
-import { isApprovalPendingInteractionPayload } from "@omnyo/domain";
+import {
+  isApprovalPendingInteractionPayload,
+  YIELD_UNTIL_TOOL_NAME,
+} from "@omnyo/domain";
 import type { BridgeProtocolAdapter } from "./bridge-protocol-adapter.js";
 import {
   type JsonRpcMessage,
@@ -32,6 +35,18 @@ export class RuntimeToolCalls {
       }
     >
   >();
+
+  hasPending(scope: string, threadId: string): boolean {
+    const calls = this.pending.get(scope);
+
+    if (!calls) return false;
+
+    for (const call of calls.values()) {
+      if (call.threadId === threadId) return true;
+    }
+
+    return false;
+  }
 
   start(scope: string, request: ToolCallRequest): AbortController | null {
     let calls = this.pending.get(scope);
@@ -200,12 +215,36 @@ function handleToolCallProviderRequest(
     return true;
   }
 
-  const resolvedTurnId = resolveRuntimeProviderRequestTurnId({
-    ...args,
-    requestKind: "tool call",
-    resolvedThreadId,
-    turnId: toolCallReq.turnId,
-  });
+  const scope = args.providerProcess.interactiveRequestScope;
+  const yielding = toolCallReq.tool === YIELD_UNTIL_TOOL_NAME;
+
+  const resolvedTurnId = yielding
+    ? toolCallReq.turnId
+    : resolveRuntimeProviderRequestTurnId({
+        ...args,
+        requestKind: "tool call",
+        resolvedThreadId,
+        turnId: toolCallReq.turnId,
+      });
+
+  if (
+    yielding &&
+    (!toolCallReq.yieldOrigin ||
+      args.providerProcess.adapter.id !== toolCallReq.yieldOrigin.providerId ||
+      resolvedThreadId !== toolCallReq.threadId ||
+      resolvedTurnId === null ||
+      resolvedTurnId !== args.getActiveTurnId(resolvedThreadId) ||
+      args.toolCalls.hasPending(scope, resolvedThreadId))
+  ) {
+    sendJsonRpcError({
+      child: args.providerProcess.child,
+      id: args.parsedId,
+      message:
+        "yieldUntil requires the active root turn and no competing tool calls",
+    });
+
+    return true;
+  }
 
   if (resolvedTurnId === null) {
     return true;
@@ -218,12 +257,12 @@ function handleToolCallProviderRequest(
     turnId: resolvedTurnId,
     callId: toolCallReq.callId,
     tool: toolCallReq.tool,
+    ...(yielding ? { yieldOrigin: toolCallReq.yieldOrigin } : {}),
     ...(toolCallReq.arguments !== undefined
       ? { arguments: toolCallReq.arguments }
       : {}),
   };
 
-  const scope = args.providerProcess.interactiveRequestScope;
   const controller = args.toolCalls.start(scope, scopedToolCallReq);
 
   if (!controller) return true;

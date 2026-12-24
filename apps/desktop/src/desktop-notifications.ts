@@ -275,6 +275,7 @@ export function startDesktopNotifications(
     getCookie(): Promise<string>;
     getHeaders?: () => Record<string, string> | Promise<Record<string, string>>;
     readPresence(): DesktopPresence;
+    onSystemConfigChanged?: () => void;
   },
 ) {
   const delivery = createDesktopNotificationDelivery(args);
@@ -447,6 +448,7 @@ export function startDesktopNotifications(
       presenceSupported = true;
       requestRefresh();
       reportPresence();
+      args.onSystemConfigChanged?.();
     },
   });
 
@@ -466,6 +468,13 @@ export function startDesktopNotifications(
     },
   });
 
+  const unsubscribeSystemConfig = sdk.subscribe({
+    event: "system:config-changed",
+    callback() {
+      if (!stopped) args.onSystemConfigChanged?.();
+    },
+  });
+
   return {
     refresh: requestRefresh,
     presentation: delivery.presentation,
@@ -482,6 +491,7 @@ export function startDesktopNotifications(
     },
     stop(): void {
       stopped = true;
+      unsubscribeSystemConfig();
       unsubscribeSystem();
       unsubscribeThreads();
       unsubscribeConnection();

@@ -4,7 +4,7 @@ import { availableParallelism, loadavg } from "node:os";
 import { resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
-import { checkMemoryPressure } from "../plugins/storage-retention/src/storage-pressure.mjs";
+import { checkMemoryPressure } from "../packages/environment-provider-host/src/storage-pressure.mjs";
 import {
   readBuildQueueStatus,
   resolveElectronCacheDir,

@@ -41,6 +41,8 @@ import {
 } from "@/lib/route-intent-preload";
 import { useOpenBesideLabel } from "./usePaneContentSplitDrag";
 
+export const TOOLS_ICON = "Wrench";
+
 export type RailEntry = SidebarVisibilityItem &
   (
     | { kind: "space"; open: () => void }
@@ -607,7 +609,7 @@ export function RailToolsLauncher({
             <PopoverTrigger asChild>
               <NavAction
                 ref={buttonRef}
-                icon={<Icon name="Toolbox" aria-hidden="true" />}
+                icon={<Icon name={TOOLS_ICON} aria-hidden="true" />}
                 label="Tools"
                 aria-label={badgeLabel ? `Tools, ${badgeLabel}` : "Tools"}
                 tooltip={`Tools${badgeLabel ? ` · ${badgeLabel}` : ""}${shortcut ? ` ${shortcut.label}` : ""}`}
@@ -625,7 +627,7 @@ export function RailToolsLauncher({
           aria-label="Tools launcher options"
         >
           <ContextMenuItem onSelect={() => changeOpen(true)}>
-            <Icon name="Toolbox" aria-hidden="true" />
+            <Icon name={TOOLS_ICON} aria-hidden="true" />
             Open tools
           </ContextMenuItem>
           <ContextMenuItem onSelect={onOpenPlugins}>

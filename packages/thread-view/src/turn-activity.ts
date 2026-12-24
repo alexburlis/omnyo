@@ -1,5 +1,5 @@
 import type { TimelineTurnActivity } from "@omnyo/server-contract";
-import { assertNever } from "./assert-never.js";
+import { assertNever } from "@omnyo/domain/core-ui";
 import type { EventProjectionMessage } from "./event-projection-types.js";
 import { relativizeWorkspacePath } from "./workspace-path.js";
 

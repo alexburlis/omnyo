@@ -1,8 +1,35 @@
 import { z } from "zod";
 import {
+  chatRequestHandleSchema,
+  clientTurnRequestIdSchema,
   threadQuestionInputSchema,
   threadQuestionAnswerSchema,
 } from "@omnyo/domain";
+
+const threadId = z.string().trim().min(1).max(128);
+
+export const chatRequestCommandSchema = z.discriminatedUnion("action", [
+  z.strictObject({
+    action: z.literal("request"),
+    sourceThreadId: threadId,
+    text: z.string().trim().min(1).max(32_768),
+  }),
+  z.strictObject({
+    action: z.literal("attach"),
+    sourceThreadId: threadId,
+    producerRequestId: clientTurnRequestIdSchema,
+  }),
+  z.strictObject({ action: z.literal("inbound") }),
+  z.strictObject({
+    action: z.literal("reply"),
+    threadId,
+    handle: chatRequestHandleSchema,
+    outcome: z.enum(["succeeded", "failed", "cancelled", "unknown"]),
+    summary: z.string().trim().min(1).max(2_000),
+  }),
+]);
+
+export type ChatRequestCommand = z.infer<typeof chatRequestCommandSchema>;
 
 const delegation = z.object({
   ruleId: z.string().trim().min(1).max(120),

@@ -1,3 +1,8 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { PluginContext } from "../src/components/plugin/plugin-context";
+import { GlobalContextMenuHost } from "../src/components/ui/GlobalContextMenuHost";
+import { VoiceInputButton } from "../src/components/promptbox/VoiceInputButton";
+import { TaskManagerToggle } from "../../../standalone-plugins/chat-topics/components/task-manager";
 import {
   ComposerPanelsProvider,
   ComposerPanel,
@@ -24,12 +29,17 @@ import { RoomSkillPicker } from "../src/components/promptbox/RoomSkillPicker";
 import { ComposerPopupHost } from "../src/components/promptbox/ComposerPopupHost";
 import { TimelineSelectionMenu } from "../src/components/thread/timeline/TimelineSelectionMenu";
 import { installPluginRuntime } from "../src/lib/plugin-frontend";
+import {
+  RealComposerAnnotated,
+  SurfaceMapContext,
+} from "../../../plugins/plugin-api-docs/src/wireframes";
 import { ToolbarCardView } from "../../../standalone-plugins/glance/components/companion";
 import { ProjectActionsBarView } from "../../../standalone-plugins/project-actions/bar-view";
 import "../../../standalone-plugins/project-actions/app.css";
 import { QueryProvider } from "../../../standalone-plugins/state-machines/src/ui/data/query";
 import { UpgradeInstanceDialog } from "../../../standalone-plugins/state-machines/src/ui/instance/UpgradeInstanceDialog";
 import { MachinePermissionPicker } from "../src/components/machines/MachineRowControls";
+import { PreviewMenu } from "../../../plugins/inline-vis/preview-menu";
 import { OptionPicker } from "../src/components/pickers/OptionPicker";
 import {
   AutomationsStep,
@@ -158,6 +168,128 @@ function ProjectHeader({ failed, onRetry, peer, children }) {
   );
 }
 
+export async function ContextMenus() {
+  installPluginRuntime();
+  const node = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(node);
+  const client = new QueryClient();
+  const media = Object.getOwnPropertyDescriptor(navigator, "mediaDevices");
+
+  Object.defineProperty(navigator, "mediaDevices", {
+    configurable: true,
+    value: undefined,
+  });
+  const samples = [];
+
+  try {
+    root.render(
+      <QueryClientProvider client={client}>
+        <PluginContext.Provider value="chat-topics">
+          <TooltipProvider>
+            {}
+            <GlobalContextMenuHost eventRoot={node} />
+            <div
+              style={{
+                position: "fixed",
+                right: 8,
+                bottom: 8,
+                display: "flex",
+                gap: 6,
+                overflow: "clip",
+                transform: "translateZ(0)",
+              }}
+            >
+              <button type="button" id="surface-actions">
+                Workspace
+              </button>
+              <ComposerToolbar enabled narrow={false}>
+                <ComposerControl name="Model">
+                  <button type="button" id="model-actions">
+                    Model
+                  </button>
+                </ComposerControl>
+              </ComposerToolbar>
+              <VoiceInputButton
+                type="button"
+                id="voice-actions"
+                warning={null}
+                aria-label="Start voice input"
+              >
+                Mic
+              </VoiceInputButton>
+              <TaskManagerToggle />
+            </div>
+          </TooltipProvider>
+        </PluginContext.Provider>
+      </QueryClientProvider>,
+    );
+    await settle();
+
+    for (const [selector, label, action] of [
+      ["#surface-actions", "Omnyo actions", "Select all"],
+      ["#model-actions", "Model controls", "Unpin Model"],
+      ["#voice-actions", "Voice preferences", "System default"],
+      [".ct-task-toggle", "Task Manager", "Show usage in sidebar"],
+    ]) {
+      const opener = node.querySelector(selector);
+      assertReachable(opener);
+
+      const restore =
+        selector === ".ct-task-toggle"
+          ? node.querySelector("#surface-actions")
+          : opener;
+
+      restore.focus();
+      const bounds = opener.getBoundingClientRect();
+      opener.dispatchEvent(
+        new MouseEvent("contextmenu", {
+          bubbles: true,
+          cancelable: true,
+          button: 2,
+          clientX: bounds.right - 1,
+          clientY: bounds.bottom - 1,
+        }),
+      );
+
+      const menu = () =>
+        document.querySelector(
+          '[data-omnyo-context-menu][aria-label="' + label + '"]',
+        );
+
+      for (let i = 0; i < 100 && !menu()?.textContent.includes(action); i++)
+        await nextFrame();
+      await settle();
+      const panel = menu();
+
+      if (
+        !panel ||
+        node.contains(panel) ||
+        document.querySelectorAll("[data-omnyo-context-menu]").length !== 1
+      )
+        throw new Error("Missing or duplicate menu for " + label);
+
+      const item = Array.from(
+        panel.querySelectorAll('[role^="menuitem"]'),
+      ).find((el) => el.textContent.includes(action));
+
+      if (!item) throw new Error("Missing action " + action);
+      item.scrollIntoView({ block: "nearest" });
+      assertReachable(item);
+      samples.push(window.inspectGeometry(panel));
+      await escapeAndRestore(item, restore);
+    }
+
+    return samples;
+  } finally {
+    root.unmount();
+    client.clear();
+    node.remove();
+
+    if (media) Object.defineProperty(navigator, "mediaDevices", media);
+    else delete navigator.mediaDevices;
+  }
+}
+
 export async function ComposerControls() {
   const node = document.body.appendChild(document.createElement("div"));
   const root = createRoot(node);
@@ -273,6 +405,52 @@ export async function ComposerControls() {
     assertReachable(more);
 
     return [sample];
+  } finally {
+    root.unmount();
+    node.remove();
+  }
+}
+
+export async function ComposerGuide() {
+  installPluginRuntime();
+  const node = document.body.appendChild(document.createElement("div"));
+  Object.assign(node.style, { position: "fixed", inset: "0" });
+  const root = createRoot(node);
+  const samples = [];
+
+  try {
+    for (const activeId of [
+      "mention-provider",
+      "composer-plus-menu",
+      "composer-actions",
+      null,
+    ]) {
+      root.render(
+        <SurfaceMapContext.Provider
+          value={{ activeId, setActiveId: () => {}, numberOf: () => 1 }}
+        >
+          <RealComposerAnnotated />
+        </SurfaceMapContext.Provider>,
+      );
+      await settle();
+      const panels = node.querySelectorAll("[data-guide-transient-for]");
+
+      if (panels.length !== (activeId ? 1 : 0))
+        throw new Error("Unexpected composer guide popover count");
+
+      if (!activeId) continue;
+
+      const panel = panels[0];
+
+      if (
+        panel.dataset.guideTransientFor !== activeId ||
+        !panel.classList.contains("omnyo-glass-popover")
+      )
+        throw new Error("Missing glass popover for " + activeId);
+      samples.push(window.inspectGeometry(panel));
+    }
+
+    return samples;
   } finally {
     root.unmount();
     node.remove();
@@ -425,6 +603,32 @@ export function MachinePermission() {
           onChange={() => {}}
         />
       </TooltipProvider>
+    </div>
+  );
+}
+
+export function InlinePreviewMenu() {
+  return (
+    <div style={strip}>
+      <PreviewMenu openPreview={() => {}} pageUrl={new URL("about:blank")}>
+        <button
+          type="button"
+          onClick={({ currentTarget }) => {
+            const { left, top } = currentTarget.getBoundingClientRect();
+
+            currentTarget.dispatchEvent(
+              new MouseEvent("contextmenu", {
+                bubbles: true,
+                cancelable: true,
+                clientX: left,
+                clientY: top,
+              }),
+            );
+          }}
+        >
+          Preview
+        </button>
+      </PreviewMenu>
     </div>
   );
 }

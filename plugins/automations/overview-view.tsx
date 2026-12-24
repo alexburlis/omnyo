@@ -35,6 +35,7 @@ import {
   ResourceFilterMenu,
   ResourceMeta,
   ResourceRow,
+  ResourceOverflowMenu,
   ResourceRowDetailChevron,
   ResourceSortMenu,
   ResourceTemplateBrowseCard,
@@ -54,10 +55,7 @@ import {
   PERSONAL_PROJECT_ID,
 } from "./lib/format-schedule.js";
 import { AutomationMetadataItem, automationErrorMessage } from "./metadata.js";
-import {
-  AutomationActionsMenu,
-  buildAutomationActionItems,
-} from "./actions-menu.js";
+import { buildAutomationActionItems } from "./actions-menu.js";
 import { StarterCatalog } from "./src/recipe-chooser.js";
 import { WorkflowCopies, WorkflowGraphs } from "./workflow-panel";
 
@@ -449,13 +447,9 @@ export function OverviewRow({
       contextMenuItems={contextMenuItems}
       onOpen={() => onNavigate(route)}
       actions={
-        <AutomationActionsMenu
-          name={automation.name}
-          pending={false}
-          onRunNow={() => {
-            void onRunNow(route);
-          }}
-          onDelete={() => onDelete(route, automation.name)}
+        <ResourceOverflowMenu
+          label={`${automation.name} actions`}
+          items={actionItems}
         />
       }
       actionsVisibility="always"
@@ -507,6 +501,12 @@ function AutomationProblemRow({
       ? "Add a prompt before running this automation."
       : "The stored configuration cannot be read.";
 
+  const actionItems = buildAutomationActionItems({
+    runDisabledReason,
+    onRunNow: () => {},
+    onDelete: () => onDelete(route, automation.name),
+  });
+
   const contextMenuItems: ResourceOverflowMenuItem[] = [
     {
       label: repairTarget !== null ? "Repair" : "Open",
@@ -514,11 +514,7 @@ function AutomationProblemRow({
       onSelect: () => onNavigate(route, openOptions),
     },
     { kind: "separator" },
-    ...buildAutomationActionItems({
-      runDisabledReason,
-      onRunNow: () => {},
-      onDelete: () => onDelete(route, automation.name),
-    }),
+    ...actionItems,
   ];
 
   return (
@@ -556,12 +552,9 @@ function AutomationProblemRow({
       contextMenuItems={contextMenuItems}
       onOpen={() => onNavigate(route, openOptions)}
       actions={
-        <AutomationActionsMenu
-          name={automation.name}
-          pending={false}
-          runDisabledReason={runDisabledReason}
-          onRunNow={() => {}}
-          onDelete={() => onDelete(route, automation.name)}
+        <ResourceOverflowMenu
+          label={`${automation.name} actions`}
+          items={actionItems}
         />
       }
       actionsVisibility="always"

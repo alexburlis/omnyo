@@ -529,6 +529,14 @@ export function claimWaitStatus(
   );
 }
 
+export function conditionsMet(
+  mode: WaitRow["readiness"],
+  total: number,
+  met: number,
+): boolean {
+  return total > 0 && (mode === "any" ? met > 0 : met === total);
+}
+
 export function insertConditions(
   db: DbQueryConnection,
   waitId: string,
@@ -671,6 +679,7 @@ export function listUnconsumedResults(
     .from(threadWaitResults)
     .where(
       and(
+        isNull(threadWaitResults.handleKind),
         eq(threadWaitResults.marker, marker),
         isNull(threadWaitResults.consumedAt),
       ),

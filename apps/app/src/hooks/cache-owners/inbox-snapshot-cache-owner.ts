@@ -253,6 +253,12 @@ export function subscribeInboxSnapshot(
   };
 }
 
+export function inboxChatWaitsKey(threadId?: string): QueryKey {
+  const prefix = ["inbox", "chat-waits"];
+
+  return threadId === undefined ? prefix : [...prefix, threadId];
+}
+
 export function inboxThreadWaitVersion(
   snapshot: InboxSnapshot | null,
   threadId: string,
@@ -284,9 +290,7 @@ export function invalidateInboxChatWaits(
 ): Promise<void[]> {
   return Promise.all(
     [...new Set(threadIds)].map((sourceId) =>
-      queryClient.invalidateQueries({
-        queryKey: ["inbox", "chat-waits", sourceId],
-      }),
+      queryClient.invalidateQueries({ queryKey: inboxChatWaitsKey(sourceId) }),
     ),
   );
 }
@@ -315,16 +319,13 @@ export function beginInboxWaitActionTransaction(
   const waitLists: [QueryKey, InboxWaitListSnapshot | undefined][] = [];
 
   for (const sourceId of uniqueIds) {
-    void queryClient.cancelQueries({
-      queryKey: ["inbox", "chat-waits", sourceId],
-    });
+    const queryKey = inboxChatWaitsKey(sourceId);
+    void queryClient.cancelQueries({ queryKey });
     waitLists.push(
-      ...queryClient.getQueriesData<InboxWaitListSnapshot>({
-        queryKey: ["inbox", "chat-waits", sourceId],
-      }),
+      ...queryClient.getQueriesData<InboxWaitListSnapshot>({ queryKey }),
     );
     queryClient.setQueriesData<InboxWaitListSnapshot>(
-      { queryKey: ["inbox", "chat-waits", sourceId] },
+      { queryKey },
       (current) =>
         current
           ? {

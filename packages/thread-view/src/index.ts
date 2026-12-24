@@ -11,7 +11,7 @@ export { isHumanThreadInput } from "./user-message-source.js";
 
 export type { ThreadTimelineTextFormat } from "./format-timeline-text.js";
 
-export { assertNever } from "./assert-never.js";
+export { assertNever } from "@omnyo/domain/core-ui";
 
 export { MissingProjectionTurnStartedError } from "./group-event-projection-turns.js";
 

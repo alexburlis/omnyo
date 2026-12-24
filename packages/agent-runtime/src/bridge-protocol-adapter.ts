@@ -14,7 +14,7 @@ import type {
   SessionOptionSelections,
   ThreadEvent,
 } from "@omnyo/domain";
-import { PROVIDER_FORK_VALUES } from "@omnyo/domain";
+import { PROVIDER_FORK_VALUES, YIELD_UNTIL_TOOL_NAME } from "@omnyo/domain";
 import {
   BRIDGE_INBOUND_REQUEST_METHODS,
   BRIDGE_NOTIFICATION_METHODS,
@@ -602,9 +602,52 @@ export function createBridgeProtocolAdapter(
           return [];
         }
 
-        return deltaAssembler.assemble({
-          threadId: parsed.data.threadId,
-          deltas: parsed.data.deltas,
+        const { threadId, deltas, yieldOrigin } = parsed.data;
+        const events = deltaAssembler.assemble({ threadId, deltas });
+
+        if (!yieldOrigin || options.id !== yieldOrigin.providerId)
+          return events;
+
+        const turnId = deltaAssembler.getAppTurnId(
+          threadId,
+          yieldOrigin.providerTurnId,
+        );
+
+        const callId = deltaAssembler.getAppItemId(
+          threadId,
+          yieldOrigin.providerCallId,
+        );
+
+        if (!turnId || !callId) return events;
+
+        return events.map((translated): ThreadEvent => {
+          if (
+            translated.scope.kind !== "turn" ||
+            translated.scope.turnId !== turnId
+          )
+            return translated;
+
+          if (
+            translated.type === "turn/completed" &&
+            translated.status === "completed" &&
+            translated.providerCheckpointId === yieldOrigin.providerTurnId
+          ) {
+            return { ...translated, yieldOrigin };
+          }
+
+          if (
+            (translated.type === "item/started" ||
+              translated.type === "item/completed") &&
+            translated.item.type === "toolCall" &&
+            translated.item.id === callId &&
+            translated.item.parentToolCallId === undefined &&
+            translated.item.server === "omnyo" &&
+            translated.item.tool === YIELD_UNTIL_TOOL_NAME
+          ) {
+            return { ...translated, item: { ...translated.item, yieldOrigin } };
+          }
+
+          return translated;
         });
       }
 
@@ -727,20 +770,33 @@ export function createBridgeProtocolAdapter(
         request.params,
       );
 
-      if (decoded === null || decoded.threadId === undefined) {
-        return decoded;
-      }
+      if (decoded === null) return null;
+      const { threadId, turnId, callId, yieldOrigin } = decoded;
+
+      const appTurnId =
+        threadId && turnId
+          ? deltaAssembler.getAppTurnId(threadId, turnId)
+          : undefined;
+
+      const appCallId =
+        threadId && deltaAssembler.getAppItemId(threadId, callId);
+
+      if (
+        decoded.tool === YIELD_UNTIL_TOOL_NAME &&
+        (!appTurnId ||
+          !appCallId ||
+          !yieldOrigin ||
+          yieldOrigin.providerId !== options.id ||
+          yieldOrigin.providerThreadId !== decoded.providerThreadId ||
+          yieldOrigin.providerTurnId !== turnId ||
+          yieldOrigin.providerCallId !== callId)
+      )
+        return null;
 
       return {
         ...decoded,
-        turnId:
-          decoded.turnId === null
-            ? null
-            : (deltaAssembler.getAppTurnId(decoded.threadId, decoded.turnId) ??
-              decoded.turnId),
-        callId:
-          deltaAssembler.getAppItemId(decoded.threadId, decoded.callId) ??
-          decoded.callId,
+        turnId: appTurnId ?? turnId,
+        callId: appCallId ?? callId,
       };
     },
 

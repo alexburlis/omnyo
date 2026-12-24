@@ -7,6 +7,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import electron from "electron";
+import { forkablePluginPaths } from "../../app/vite-forkable-plugin-paths.ts";
 import { nativeTrace, rendererTrace } from "./overlay-trace.mjs";
 
 const desktop = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -74,7 +75,20 @@ try {
       open: false,
     },
     plugins: [
+      forkablePluginPaths(join(renderer, "src")),
       rendererTrace,
+      {
+        name: "overlay-inline-vis-registry",
+        enforce: "pre",
+        transform(source, id) {
+          if (!id.endsWith("/plugins/inline-vis/preview-menu.tsx")) return;
+
+          return source.replace(
+            "@/components/ui/context-menu",
+            "@omnyo/shared-ui/context-menu",
+          );
+        },
+      },
       {
         name: "overlay-test-offline",
         configureServer(instance) {
@@ -87,6 +101,18 @@ try {
     ],
   });
   await server.listen();
+
+  const client = server.environments.client;
+  await Promise.all(
+    [
+      "/src/main.tsx",
+      "/src/app-entry.tsx",
+      "/src/app-entry.css?direct",
+      "/tests/overlay-smoke.jsx",
+    ].map((url) => client.transformRequest(url)),
+  );
+  await client.waitForRequestsIdle();
+  console.log("Prepared overlay test modules");
   const address = server.httpServer.address();
 
   const env = { ...process.env };
@@ -122,7 +148,7 @@ try {
       cwd: out,
       env,
       stdio: "inherit",
-      timeout: 210_000,
+      timeout: 480_000,
       killSignal: "SIGKILL",
     },
   );

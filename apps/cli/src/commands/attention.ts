@@ -1,9 +1,13 @@
 import { Command } from "commander";
-import { attentionCommandSchema } from "@omnyo/server-contract";
+import {
+  attentionCommandSchema,
+  chatRequestCommandSchema,
+} from "@omnyo/server-contract";
 import { action } from "../action.js";
 import { createCliOmnyoSdk } from "../client.js";
-import { requireThreadIdOrSelf, outputJson } from "./helpers.js";
+import { requireThreadIdOrSelf, outputJson, renderResult } from "./helpers.js";
 import { resolveContextThreadId } from "../context-env.js";
+import { agentUsesExplicitWaits, requireExplicitWaits } from "./wait.js";
 
 interface Target {
   self?: boolean;
@@ -100,7 +104,42 @@ export function registerAttentionCommands(
 
   const callbacks = program
     .command("callback")
-    .description("Durable waits for an existing chat's verified completion");
+    .description("Structured chat requests, replies and legacy callbacks");
+
+  callbacks
+    .command("request [threadId]")
+    .description(
+      "Send an authorized request, attach to an existing request, list inbound requests or store a reply",
+    )
+    .requiredOption(
+      "--value <json>",
+      "JSON command with action request, attach, inbound or reply",
+    )
+    .option("--self")
+    .option("--json")
+    .action(
+      action(
+        async (id: string | undefined, opts: Target & { value: string }) => {
+          const threadId = callbackOwner(id, opts);
+
+          const command = chatRequestCommandSchema.parse(
+            JSON.parse(opts.value),
+          );
+
+          const sdk = createCliOmnyoSdk(getUrl());
+
+          if (command.action === "request" || command.action === "attach")
+            await requireExplicitWaits(sdk, threadId);
+          renderResult(
+            opts,
+            await sdk.experimental_attention.chatRequests({
+              threadId,
+              command,
+            }),
+          );
+        },
+      ),
+    );
 
   callbacks
     .command("waiting [threadId]")
@@ -119,6 +158,7 @@ export function registerAttentionCommands(
     );
   callbacks
     .command("wait [threadId]")
+    .description("Register a marker callback on a legacy provider")
     .requiredOption("--from <threadId>")
     .requiredOption("--reason <text>")
     .option("--self")
@@ -129,10 +169,16 @@ export function registerAttentionCommands(
           id: string | undefined,
           opts: Target & { from: string; reason: string },
         ) => {
-          const result = await createCliOmnyoSdk(
-            getUrl(),
-          ).experimental_attention.command({
-            threadId: callbackOwner(id, opts),
+          const threadId = callbackOwner(id, opts);
+          const sdk = createCliOmnyoSdk(getUrl());
+
+          if (await agentUsesExplicitWaits(sdk, threadId))
+            throw new Error(
+              "Use omnyo callback request to request or attach to a specific job. Pass the returned handle to yieldUntil when independent work is finished.",
+            );
+
+          const result = await sdk.experimental_attention.command({
+            threadId,
             command: {
               action: "wait",
               sourceThreadId: opts.from,

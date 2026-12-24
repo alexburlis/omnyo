@@ -78,13 +78,19 @@ export function buildProjectMentionSuggestions({
     candidates: projects,
     query,
     limit,
-  }).map((project) => ({
+  }).map(projectMentionSuggestion);
+}
+
+export function projectMentionSuggestion(
+  project: NamedMentionCandidate,
+): ProjectMentionSuggestion {
+  return {
     kind: "project",
     path: `project:${project.id}`,
     replacement: `project:${project.id}`,
     projectId: project.id,
     name: getNamedMentionText(project),
-  }));
+  };
 }
 
 export function buildSectionMentionSuggestions({

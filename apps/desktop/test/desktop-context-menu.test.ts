@@ -294,7 +294,7 @@ describe("desktop context menu", () => {
     ]);
   });
 
-  it("does not show an empty menu for inert content", () => {
+  it("keeps unavailable Select All disabled for inert content", () => {
     const webContents = createFakeWebContents();
 
     expect(
@@ -302,7 +302,51 @@ describe("desktop context menu", () => {
         webContents,
         params: createContextMenuParams(),
       }),
-    ).toEqual([]);
+    ).toEqual([{ role: "selectAll", enabled: false }]);
+  });
+
+  it.each([
+    ["audio", "Audio"],
+    ["video", "Video"],
+  ] as const)("saves and copies %s through its owner", (mediaType, label) => {
+    const webContents = createFakeWebContents();
+    const srcURL = "https://example.com/recording";
+
+    const template = buildDesktopContextMenuTemplate({
+      webContents,
+      params: createContextMenuParams({
+        mediaType,
+        srcURL,
+        mediaFlags: { ...DEFAULT_MEDIA_FLAGS, canSave: true },
+      }),
+    });
+
+    expect(template.map((item) => item.label)).toEqual([
+      `Save ${label} As…`,
+      `Copy ${label} Address`,
+    ]);
+    clickMenuItem(template[0]);
+    writeClipboardText.mockClear();
+    clickMenuItem(template[1]);
+    expect(webContents.downloadedUrls).toEqual([srcURL]);
+    expect(writeClipboardText).toHaveBeenCalledWith(srcURL);
+  });
+
+  it.each([
+    ["https://example.com/stream", false],
+    ["file:///private/recording", true],
+    ["blob:https://example.com/stream", true],
+  ] as const)("respects media save restrictions on %s", (srcURL, canSave) => {
+    const template = buildDesktopContextMenuTemplate({
+      webContents: createFakeWebContents(),
+      params: createContextMenuParams({
+        mediaType: "video",
+        srcURL,
+        mediaFlags: { ...DEFAULT_MEDIA_FLAGS, canSave },
+      }),
+    });
+
+    expect(template.map((item) => item.label)).toEqual(["Copy Video Address"]);
   });
 
   it("saves a generated private host image through its owning web contents and copies its image pixels", () => {
@@ -488,7 +532,7 @@ describe("desktop context menu", () => {
     const frame = { name: "editor" } as WebFrameMain;
     registerDesktopContextMenu({ webContents, window });
 
-    expect(webContents.spellCheckerEnabledValues).toEqual([true]);
+    expect(webContents.spellCheckerEnabledValues).toEqual([]);
 
     const listener = webContents.on.mock.calls[0]?.[1];
     listener?.(
@@ -503,6 +547,9 @@ describe("desktop context menu", () => {
     await Promise.resolve();
 
     expect(popup).toHaveBeenCalledExactlyOnceWith({ window, frame });
+    webContents.destroyed = true;
+    listener?.(undefined as never, createContextMenuParams());
+    expect(popup).toHaveBeenCalledOnce();
   });
 
   it("offers Open Link in New Tab and Open Link in External Browser for http(s) links only", () => {
@@ -533,129 +580,7 @@ describe("desktop context menu", () => {
     expect(openExternalUrl).toHaveBeenCalledWith("https://example.com/docs");
 
     for (const nonWebUrl of [
-      "mailto:test@example.com",
-      "javascript:alert(1)",
-      "file:///tmp/notes.md",
-    ]) {
-      const nonWebTemplate = buildDesktopContextMenuTemplate({
-        webContents,
-        openExternalUrl,
-        openLinkInNewTab,
-        params: createContextMenuParams({ linkURL: nonWebUrl }),
-      });
-
-      expect(
-        nonWebTemplate.find((item) => item.label === "Open Link in New Tab"),
-      ).toBeUndefined();
-      expect(
-        nonWebTemplate.find(
-          (item) => item.label === "Open Link in External Browser",
-        ),
-      ).toBeUndefined();
-      expect(
-        nonWebTemplate.find((item) => item.label === "Copy Link"),
-      ).toBeDefined();
-    }
-  });
-
-  it("adds Copy Image Address for loaded images", () => {
-    const webContents = createFakeWebContents();
-    const srcURL = "https://omnyo.example/image.png";
-
-    const template = buildDesktopContextMenuTemplate({
-      webContents,
-      params: createContextMenuParams({
-        mediaType: "image",
-        hasImageContents: true,
-        srcURL,
-      }),
-    });
-
-    const copyAddress = template.find(
-      (item) => item.label === "Copy Image Address",
-    );
-
-    expect(copyAddress).toBeDefined();
-    writeClipboardText.mockClear();
-    clickMenuItem(copyAddress);
-    expect(writeClipboardText).toHaveBeenCalledWith(srcURL);
-  });
-
-  it("adds Back, Forward, Reload, and page URL actions when pageNavigation is supplied", () => {
-    const webContents = createFakeWebContents();
-    const openExternalUrl = vi.fn();
-    const goBack = vi.fn();
-    const goForward = vi.fn();
-    const reload = vi.fn();
-
-    const template = buildDesktopContextMenuTemplate({
-      webContents,
-      openExternalUrl,
-      pageNavigation: {
-        canGoBack: () => true,
-        canGoForward: () => false,
-        goBack,
-        goForward,
-        reload,
-      },
-      params: createContextMenuParams({
-        pageURL: "https://example.com/current",
-      }),
-    });
-
-    expect(template).toMatchObject([
-      { label: "Back", enabled: true },
-      { label: "Forward", enabled: false },
-      { label: "Reload" },
-      { type: "separator" },
-      { label: "Open Page in External Browser" },
-      { label: "Copy Page URL" },
-    ]);
-
-    clickMenuItem(template.find((item) => item.label === "Back"));
-    clickMenuItem(template.find((item) => item.label === "Reload"));
-    clickMenuItem(
-      template.find((item) => item.label === "Open Page in External Browser"),
-    );
-    writeClipboardText.mockClear();
-    clickMenuItem(template.find((item) => item.label === "Copy Page URL"));
-
-    expect(goBack).toHaveBeenCalledOnce();
-    expect(reload).toHaveBeenCalledOnce();
-    expect(openExternalUrl).toHaveBeenCalledWith("https://example.com/current");
-    expect(writeClipboardText).toHaveBeenCalledWith(
-      "https://example.com/current",
-    );
-  });
-
-  it("offers Open Link in New Tab and Open Link in External Browser for http(s) links only", () => {
-    const webContents = createFakeWebContents();
-    const openExternalUrl = vi.fn();
-    const openLinkInNewTab = vi.fn();
-
-    const httpTemplate = buildDesktopContextMenuTemplate({
-      webContents,
-      openExternalUrl,
-      openLinkInNewTab,
-      params: createContextMenuParams({
-        linkURL: "https://example.com/docs",
-      }),
-    });
-
-    expect(httpTemplate.map((item) => item.label)).toEqual([
-      "Open Link in New Tab",
-      "Open Link in External Browser",
-      "Copy Link",
-      "Save Link As…",
-    ]);
-
-    clickMenuItem(httpTemplate[0]);
-    clickMenuItem(httpTemplate[1]);
-
-    expect(openLinkInNewTab).toHaveBeenCalledWith("https://example.com/docs");
-    expect(openExternalUrl).toHaveBeenCalledWith("https://example.com/docs");
-
-    for (const nonWebUrl of [
+      "https://",
       "mailto:test@example.com",
       "javascript:alert(1)",
       "file:///tmp/notes.md",

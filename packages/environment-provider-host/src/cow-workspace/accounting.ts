@@ -1,20 +1,16 @@
 import { execFile } from "node:child_process";
 import fs from "node:fs/promises";
-import { homedir } from "node:os";
-import path from "node:path";
 import { promisify } from "node:util";
-import { z } from "zod";
+import {
+  storageGuard,
+  storagePolicyDirectories,
+  volumeSpace,
+} from "../storage-guard.mjs";
+import { hasFreePercent } from "../storage-percent.mjs";
 import { WorkspaceError } from "../git.js";
 import type { FileStorageInfo, VolumeSpaceInfo } from "./types.js";
 
 const execFileAsync = promisify(execFile);
-
-const storageGuardSchema = z
-  .object({
-    minimumFreePercent: z.number().int().min(1).max(99).optional(),
-    reserveBytes: z.number().int().nonnegative().safe().optional(),
-  })
-  .strict();
 
 const PYTHON_APFS_PRIVATE_SIZE_SCRIPT = [
   "import ctypes, json, struct, sys",
@@ -181,65 +177,12 @@ export async function inspectFilesStorage(
 export async function inspectVolumeSpace(
   dirPath: string,
 ): Promise<VolumeSpaceInfo> {
-  const info = await fs.statfs(dirPath, { bigint: true });
+  const { total, available, free } = await volumeSpace(dirPath);
 
   return {
-    totalBytes: Number(info.blocks * info.bsize),
-    availableBytes: Number(info.bavail * info.bsize),
-    freeBytes: Number(info.bfree * info.bsize),
-  };
-}
-
-async function readStorageGuardFile(
-  filePath: string,
-): Promise<{ minimumFreePercent: number; reserveBytes: number } | null> {
-  let raw: string;
-
-  try {
-    const stat = await fs.lstat(filePath);
-
-    if (!stat.isFile() || stat.size > 4096) {
-      throw new WorkspaceError(
-        "cow_storage_guard",
-        `Expected a small regular storage policy file at ${filePath}`,
-      );
-    }
-
-    raw = await fs.readFile(filePath, "utf8");
-  } catch (error) {
-    if (error instanceof Error && "code" in error && error.code === "ENOENT") {
-      return null;
-    }
-
-    throw error;
-  }
-
-  let parsedJson: unknown;
-
-  try {
-    parsedJson = JSON.parse(raw);
-  } catch (error) {
-    throw new WorkspaceError(
-      "cow_storage_guard",
-      `Invalid JSON in ${filePath}`,
-      {
-        cause: error,
-      },
-    );
-  }
-
-  const parsed = storageGuardSchema.safeParse(parsedJson);
-
-  if (!parsed.success) {
-    throw new WorkspaceError(
-      "cow_storage_guard",
-      `Invalid storage guard configuration in ${filePath}`,
-    );
-  }
-
-  return {
-    minimumFreePercent: parsed.data.minimumFreePercent ?? 3,
-    reserveBytes: parsed.data.reserveBytes ?? 0,
+    totalBytes: Number(total),
+    availableBytes: Number(available),
+    freeBytes: Number(free),
   };
 }
 
@@ -251,58 +194,32 @@ export async function checkBackingStorageAdmission(args: {
   requiredBytes: number;
   homeDir?: string;
 }): Promise<VolumeSpaceInfo> {
-  const home = args.homeDir ?? homedir();
-  const primary = path.join(home, ".omnyo");
-  const configured = process.env.OMNYO_DATA_DIR?.trim();
-
-  const dataDir =
-    configured && configured.length > 0
-      ? path.resolve(configured.replace(/^~(?=[/\\]|$)/u, () => home))
-      : primary;
-
-  const directories = [...new Set([primary, dataDir])];
-
-  const guards = await Promise.all(
-    directories.map((directory) =>
-      readStorageGuardFile(path.join(directory, "storage-guard.json")),
+  const [{ percent, reserveBytes }, space] = await Promise.all([
+    storageGuard(storagePolicyDirectories(args.homeDir)).catch(
+      (cause: unknown) => {
+        throw new WorkspaceError(
+          "cow_storage_guard",
+          "Cannot read the storage guard.",
+          { cause },
+        );
+      },
     ),
-  );
+    inspectVolumeSpace(args.backingDir),
+  ]);
 
-  const minimumFreePercent = Math.max(
-    0,
-    ...guards.map((guard) => guard?.minimumFreePercent ?? 0),
-  );
-
-  const reserveBytes = Math.max(
-    0,
-    ...guards.map((guard) => guard?.reserveBytes ?? 0),
-  );
-
-  const space = await inspectVolumeSpace(args.backingDir);
   const total = BigInt(space.totalBytes);
   const available = BigInt(space.availableBytes);
   const required = BigInt(Math.max(0, Math.ceil(args.requiredBytes)));
   const reserve = BigInt(reserveBytes);
 
-  if (total <= 0n || available < 0n) {
+  if (
+    available < required ||
+    (percent !== null && !hasFreePercent(available, total, percent))
+  ) {
     throw new WorkspaceError(
-      "cow_storage_guard",
-      `Cannot determine backing volume capacity for ${args.backingDir}`,
+      "cow_storage_pressure",
+      `Backing storage pressure on ${args.backingDir}: ${available} of ${total} bytes available. Need ${required} bytes${percent === null ? "" : ` and at least ${percent}% available`}.`,
     );
-  }
-
-  if (minimumFreePercent > 0) {
-    const remainingAfter = available - required;
-
-    if (
-      remainingAfter < 0n ||
-      remainingAfter * 100n <= total * BigInt(minimumFreePercent)
-    ) {
-      throw new WorkspaceError(
-        "cow_storage_pressure",
-        `Backing storage pressure on ${args.backingDir}: ${space.availableBytes} of ${space.totalBytes} bytes free, requiring ${args.requiredBytes} bytes while preserving >${minimumFreePercent}% free.`,
-      );
-    }
   }
 
   if (reserve > 0n && available < required + reserve) {

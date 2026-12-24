@@ -2564,6 +2564,19 @@ export function NewThreadComposer({
       pickerLocksRef.current = locks;
       const disabledReason = options.blockedReason ?? submitDisabledReason;
 
+      const project = {
+        isError: sidebarNavigationQuery.isError && !projects,
+        projects: projectOptions,
+        value: options.allowNoProject && isProjectless ? null : projectId,
+        onChange: handleProjectChange,
+        allowNoProject: options.allowNoProject,
+        createProject: options.createProject,
+        isLoading: !sidebarNavigationSettled,
+        disabled:
+          locks.project || isUploading || isCopyingAttachments || isSubmitting,
+        showChevronWhenDisabled: !locks.project,
+      };
+
       return (
         <LiveDraftNewThreadPromptBox
           promptDraft={promptDraft}
@@ -2585,17 +2598,17 @@ export function NewThreadComposer({
             onSelectEntry: restoreHistoryDraft,
             resetKey: projectId,
           }}
-          typeahead={
-            options.resolveMentionLink
+          typeahead={{
+            ...typeaheadConfig,
+            mention: options.resolveMentionLink
               ? {
-                  ...typeaheadConfig,
-                  mention: {
-                    ...typeaheadConfig.mention,
-                    resolveLink: options.resolveMentionLink,
-                  },
+                  ...typeaheadConfig.mention,
+                  resolveLink: options.resolveMentionLink,
                 }
-              : typeaheadConfig
-          }
+              : typeaheadConfig.mention,
+            projectPicker:
+              selectionScope === "new-thread" ? project : undefined,
+          }}
           attachments={{
             pendingUploads,
             projectId,
@@ -2710,20 +2723,7 @@ export function NewThreadComposer({
               )),
             header: options.header,
           }}
-          project={{
-            projects: projectOptions,
-            value: options.allowNoProject && isProjectless ? null : projectId,
-            onChange: handleProjectChange,
-            allowNoProject: options.allowNoProject,
-            createProject: options.createProject,
-            isLoading: !sidebarNavigationSettled,
-            disabled:
-              locks.project ||
-              isUploading ||
-              isCopyingAttachments ||
-              isSubmitting,
-            showChevronWhenDisabled: !locks.project,
-          }}
+          project={project}
           dock={options.selectionLayout === "dock" ? dockConfig : undefined}
           execution={buildExecutionControlsProps({
             disabled: locks.execution,
@@ -2827,6 +2827,8 @@ export function NewThreadComposer({
       serviceTier,
       sessionOptionSelectionsForProvider,
       sidebarNavigationSettled,
+      sidebarNavigationQuery.isError,
+      projects,
       supportsPermissionModeSelection,
       supportsServiceTier,
       submitDisabledReason,

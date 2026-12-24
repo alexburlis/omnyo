@@ -11,7 +11,7 @@ import type {
   TimelineTurnRow,
   TimelineWorkRow,
 } from "@omnyo/server-contract";
-import { assertNever } from "./assert-never.js";
+import { assertNever } from "@omnyo/domain/core-ui";
 import { parseSentThreadMessage } from "./tool-call-parsing.js";
 import { foldActivityCommandRows } from "./timeline-activity.js";
 import {

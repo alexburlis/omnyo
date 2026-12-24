@@ -191,6 +191,7 @@ export interface FakeBrowserWindowOptions {
 }
 
 export interface FakePopupWebContents {
+  emitContextMenu(params?: Partial<ContextMenuParams>): void;
   emitWindowOpen(
     url: string,
     details?: Partial<Omit<FakeWindowOpenDetails, "url">>,

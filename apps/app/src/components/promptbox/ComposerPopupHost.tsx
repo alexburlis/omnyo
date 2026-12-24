@@ -295,8 +295,8 @@ function ComposerPopupContent({
         drawer
           ? undefined
           : interactive
-            ? "max-h-[max(0px,var(--radix-popper-available-height))] overflow-auto rounded-md"
-            : "[--promptbox-typeahead-max-height:max(0px,var(--radix-popper-available-height))]"
+            ? "omnyo-glass-popover max-h-[max(0px,var(--radix-popper-available-height))] overflow-auto rounded-md"
+            : "omnyo-glass-popover rounded-xl [--promptbox-typeahead-max-height:max(0px,var(--radix-popper-available-height))]"
       }
     >
       {children}

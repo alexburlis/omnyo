@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
+import fs from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import {
   mkdir,
   mkdtemp,
@@ -21,10 +23,15 @@ import {
   checkWorkloadStorage,
   finishReservation,
   reserveStorage,
-} from "../plugins/storage-retention/src/storage-pressure.mjs";
+} from "../packages/environment-provider-host/src/storage-pressure.mjs";
+
+import {
+  volumeSpace,
+  storageGuard,
+} from "../packages/environment-provider-host/src/storage-guard.mjs";
 
 const moduleUrl = new URL(
-  "../plugins/storage-retention/src/storage-pressure.mjs",
+  "../packages/environment-provider-host/src/storage-pressure.mjs",
   import.meta.url,
 );
 
@@ -101,8 +108,9 @@ test("percentage guard uses current space on each affected device, not projected
 
   checkCapacity(prior, job, meter(49_110_761_472n), 3);
   checkCapacity(prior, job, meter(30_000_000_001n), 3);
+  checkCapacity(prior, job, meter(30_000_000_000n), 3);
 
-  for (const available of [30_000_000_000n, 29_999_999_999n]) {
+  for (const available of [0n, 29_999_999_999n]) {
     assert.throws(() => checkCapacity([], job, meter(available), 3), {
       code: "STORAGE_PRESSURE",
       message: /3%/,
@@ -137,6 +145,17 @@ test("percentage guard uses current space on each affected device, not projected
   );
 });
 
+test("defaults to 3% and ignores obsolete admission settings when a percentage is set", async (t) => {
+  const { home, file } = await fixture(t);
+  const dir = join(home, ".omnyo");
+  await rm(file);
+  assert.deepEqual(await storageGuard([dir]), { percent: 3, reserveBytes: 0 });
+  await writeFile(join(dir, "storage-admission.json"), "invalid old settings");
+  assert.equal((await storageGuard([dir])).percent, null);
+  await writeFile(join(dir, "storage-guard.json"), "{}");
+  assert.equal((await storageGuard([dir])).percent, 3);
+});
+
 test("changing the percentage applies to queue and scratch despite legacy byte settings", async (t) => {
   const { home, file } = await fixture(t);
   const { queued, env } = isolatedQueue(home);
@@ -160,6 +179,11 @@ test("changing the percentage applies to queue and scratch despite legacy byte s
     }),
   );
   await writeFile(guard, JSON.stringify({ minimumFreePercent: 1 }));
+  assert.equal((await queued(["--build"])).stdout.trim(), "started");
+  await writeFile(
+    join(env.OMNYO_DATA_DIR, "storage-admission.json"),
+    "obsolete",
+  );
   assert.equal((await queued(["--build"])).stdout.trim(), "started");
 
   const request = {
@@ -206,9 +230,9 @@ test("a standalone guard defaults to 3%, validates both files and preserves expl
 
   const legacy = () => assert.fail("legacy byte floor ran");
   await writeFile(guard, "{}");
-  const { blocks, bsize, bavail } = await statfs(root, { bigint: true });
+  const { total, available } = await volumeSpace(root);
 
-  if (bavail * 100n > blocks * 3n) {
+  if (available * 100n >= total * 3n) {
     await checkWorkloadStorage(explicit, legacy, root);
     await assert.rejects(
       checkWorkloadStorage(
@@ -222,14 +246,14 @@ test("a standalone guard defaults to 3%, validates both files and preserves expl
     await assert.rejects(checkWorkloadStorage(explicit, legacy, root), /3%/);
   }
 
-  assert.ok(bsize > 0n);
+  assert.ok(total > 0n);
   const { env, queued } = isolatedQueue(root);
   env.OMNYO_DATA_DIR = join(root, "data");
   await mkdir(env.OMNYO_DATA_DIR);
   const other = join(env.OMNYO_DATA_DIR, "storage-guard.json");
   await writeFile(other, '{"minimumFreePercent":99}');
 
-  if (bavail * 100n <= blocks * 99n)
+  if (available * 100n < total * 99n)
     await assert.rejects(queued([]), { stderr: /99%/ });
   await writeFile(other, '{"minimumFreePercent":"bad"}');
   await assert.rejects(queued([]), { stderr: /storage-guard.json/ });
@@ -355,6 +379,7 @@ async function memoryQueue(t, initial) {
   }
 
   await set(initial);
+  await writeFile(join(home, "available"), "16");
   await writeFile(
     file,
     JSON.stringify({
@@ -373,6 +398,13 @@ async function memoryQueue(t, initial) {
     const original = promisify(child.execFile);
     child.execFile = child.execFile.bind(child);
     child.execFile[promisify.custom] = async (file, args, ...rest) => {
+      if (file === "/usr/bin/osascript") {
+        const {statfsSync} = await import("node:fs");
+        const {blocks, bsize} = statfsSync(args.at(-1), {bigint: true});
+        const percent = readFileSync("available", "utf8");
+        if (percent === "unknown") return {stdout: ""};
+        return {stdout: String((blocks * bsize * BigInt(percent) + 99n) / 100n)};
+      }
       if (file !== "/usr/sbin/sysctl" || args[1] !== "kern.memorystatus_vm_pressure_level")
         return original(file, args, ...rest);
       const stdout = readFileSync("pressure", "utf8");
@@ -498,16 +530,31 @@ test(
     await writeFile(guard, JSON.stringify({ minimumFreePercent: 3 }));
     const job = f.launch();
     await waitForPressure(job, "warning");
-    const { bavail, blocks } = await statfs(f.home, { bigint: true });
     await f.set("1");
-
-    if (bavail * 100n <= blocks * 3n) {
-      await assert.rejects(job, { stdout: "", stderr: /3%/ });
-    } else {
-      assert.equal((await job).stdout.trim(), "started");
-    }
-
+    assert.equal((await job).stdout.trim(), "started");
     assert.deepEqual((await f.status()).waiting, []);
+  },
+);
+
+test(
+  "admits queued builds at the macOS minimum and holds low or unreadable capacity",
+  { skip: process.platform === "win32" },
+  async (t) => {
+    const { home, launch } = await memoryQueue(t, "1");
+    await writeFile(join(home, ".omnyo", "storage-guard.json"), "{}");
+    const available = join(home, "available");
+    await writeFile(available, "3");
+    assert.equal((await launch("--build")).stdout.trim(), "started");
+    await writeFile(available, "2");
+    await assert.rejects(launch("--build"), {
+      stdout: "",
+      stderr: /below the 3% limit/,
+    });
+    await writeFile(available, "unknown");
+    await assert.rejects(launch("--build"), {
+      stdout: "",
+      stderr: /macOS did not report/,
+    });
   },
 );
 
@@ -621,7 +668,16 @@ function isolatedQueue(home) {
   const queued = (args, code = "console.log('started')") =>
     run(
       process.execPath,
-      [queue, ...args, "--", process.execPath, "-e", code],
+      [
+        queue,
+        "--timeout-ms",
+        "2000",
+        ...args,
+        "--",
+        process.execPath,
+        "-e",
+        code,
+      ],
       { cwd: home, env },
     );
 
@@ -824,12 +880,24 @@ test("enforces swapHeadroomBytes once per home volume across concurrent jobs and
 test("subtracts allocated bytes inside explicit usageDirectory without double-counting", async (t) => {
   const root = await realpath(await mkdtemp(join(tmpdir(), "usage-dir-")));
   t.after(() => rm(root, { recursive: true, force: true }));
-  const { bavail, bsize } = await statfs(root);
-  const avail = Number(bavail * bsize);
   const budget = 20_000_000;
   const written = 12_000_000;
-  const headroom = 26_000_000;
-  const floor = Math.max(1, avail - headroom);
+  const floor = 1_000_000;
+
+  let available = floor + 26_000_000;
+  const { statfsSync } = fs;
+
+  const space = t.mock.method(fs, "statfsSync", (dir, options) => {
+    if (dir !== root || !options?.bigint) return statfsSync(dir, options);
+
+    return { bavail: BigInt(available), bsize: 1n, blocks: 100_000_000n };
+  });
+
+  syncBuiltinESMExports();
+  t.after(() => {
+    space.mock.restore();
+    syncBuiltinESMExports();
+  });
   await mkdir(join(root, ".omnyo"));
   await writeFile(
     join(root, ".omnyo", "storage-pressure.json"),
@@ -852,6 +920,7 @@ test("subtracts allocated bytes inside explicit usageDirectory without double-co
   });
 
   await writeFile(join(usageDir, "artifact.bin"), new Uint8Array(written));
+  available -= written;
 
   const releaseB = await reserveStorage(root, "job-b", root, {
     role: "build",

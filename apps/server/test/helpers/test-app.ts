@@ -565,6 +565,7 @@ async function createInternalTestAppHarness(
       async cleanup(): Promise<void> {
         await commandCatalogs.dispose();
         await commandMetadata.dispose();
+        pendingInteractions.dispose();
         clearAllThreadProvisionSchedules();
         setPluginEnvironmentProviderBridge(undefined);
         await pluginService.stop();

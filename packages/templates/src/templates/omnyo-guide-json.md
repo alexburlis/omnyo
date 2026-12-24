@@ -83,10 +83,28 @@ Fields beyond those shown exist; these are the ones scripts use.
     {threadId, wait: {id, key, generation, kind, status, forText, marker, deadline, nextCheckAt, checkCount, createdBy, ownerAccepted, conditions: [{key, kind, label, met}]}, existing}
 
   omnyo wait list [<thread-id>] --json
-    {threadId, waits: [wait]}    (open waits only)
+    {threadId, waits: [wait], explicit?: waitStatus}
 
-  omnyo wait rearm|met|done|cancel <wait-id> --json
-    {threadId, wait, proposed}    (proposed: an agent's cancel of a wait the owner created or accepted became a proposal)
+  omnyo wait status --self --json
+    {version, enabled, current: {waitId, generation, phase, cancelled?, deadline, nextStep, met, total} | null}
+
+  omnyo wait subscribe --self --event <key> --by <expiry> --json
+    {handle: {kind: event, id, generation}}
+
+  omnyo callback request --self --value <command-json> --json
+    {kind: requested, handle} | {kind: stored} | {kind: inbound, requests: [{threadId, handle, producerRequestId, producerTurnId}]}
+
+  omnyo wait results --self --handles <json-array> --json
+    {results: [{handle, outcome, resultRef, summary, receivedAt}], pending: [handle]}
+
+  omnyo wait cancel <wait-id> [--generation <n>] --json
+    {cancelled} with --generation, otherwise {threadId, wait, proposed}
+
+  Use the generation from `wait status` for an explicit wait. Cancelling leaves the producers running.
+  For an owner-created or accepted wait, `proposed: true` means the owner must approve cancellation.
+
+  omnyo wait rearm|met|done <wait-id> --json
+    {threadId, wait, proposed}
 
   omnyo wait sources --json
     {sources: [{family, owner, label, keyFormat, examples, approval, kind, everyMs, pendingKeys, health: {state, lastCheckAt, lastOkAt, lastError, consecutiveFailures, proof}}]}
@@ -159,6 +177,9 @@ Fields beyond those shown exist; these are the ones scripts use.
 
   omnyo terminal list --thread <id> --json
     {sessions: [{id, title, status, exitCode, closeReason, cols, rows}]}    (wrapped in .sessions)
+
+  omnyo terminal create --thread <id> --command <command> --json
+    {id, title, status, handle?: {kind: terminal, id}, ...} or {session, wait, existing} with legacy --resume
 
   omnyo terminal output <terminalId> --json
     {chunks: [{seq, dataBase64}], nextSeq, truncated, status, exitCode, closeReason}    (chunk data is base64; status is "exited" once the command has finished)

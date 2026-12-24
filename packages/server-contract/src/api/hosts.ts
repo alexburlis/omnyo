@@ -330,7 +330,7 @@ export type HostMacosOpenSpotlightSettingsResponse =
 
 export type HostProviderCliDetectionResponse =
   HostDaemonOnlineRpcResult<"host.detect_provider_clis"> & {
-    acpPluginId: "omnyo--provider-acp-next" | "provider-acp" | null;
+    acpPluginId: "omnyo--provider-acp-next" | null;
   };
 
 export const hostPickFolderRequestSchema = z

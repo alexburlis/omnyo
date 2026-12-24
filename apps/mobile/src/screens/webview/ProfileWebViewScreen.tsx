@@ -31,6 +31,7 @@ import {
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { KeyboardEvents } from "react-native-keyboard-controller";
 import { WebViewKeyboardFrame } from "./WebViewKeyboardFrame";
 import { WebView, type WebViewProps } from "react-native-webview";
 import { revealApp, useProfiles } from "@/app-shell";
@@ -136,6 +137,7 @@ export function ProfileWebViewScreen({ tab }: ProfileWebViewScreenProps) {
   const pageNavigates = useRef(false);
   const keepAwakeActiveRef = useRef(false);
   const pendingSessionReloadRef = useRef(false);
+  const keyboardShownWhileFocusedRef = useRef(false);
   const [load, setLoad] = useState<ShellLoadPhase>({ kind: "loading" });
   const [reloadKey, setReloadKey] = useState(0);
 
@@ -153,6 +155,7 @@ export function ProfileWebViewScreen({ tab }: ProfileWebViewScreenProps) {
   useEffect(() => {
     canGoBack.current = false;
     pageNavigates.current = false;
+    keyboardShownWhileFocusedRef.current = false;
   }, [loadScope, reloadKey]);
 
   useFocusEffect(
@@ -413,6 +416,51 @@ export function ProfileWebViewScreen({ tab }: ProfileWebViewScreenProps) {
     return () => subscription.remove();
   }, [bridge]);
 
+  const isWebViewReady = load.kind === "ready";
+  useEffect(() => {
+    const forward = (
+      phase: "will-show" | "did-show" | "will-hide" | "did-hide",
+      event: { height: number; duration: number },
+    ) => {
+      if (!isWebViewReady) return;
+
+      if (phase === "will-show" || phase === "did-show") {
+        if (!isFocused) return;
+        keyboardShownWhileFocusedRef.current = true;
+      } else if (!isFocused && !keyboardShownWhileFocusedRef.current) {
+        return;
+      } else if (phase === "did-hide") {
+        keyboardShownWhileFocusedRef.current = false;
+      }
+
+      bridge.send({
+        type: "keyboard",
+        phase,
+        height: Math.max(0, Math.round(event.height)),
+        durationMs: Math.max(0, Math.round(event.duration)),
+      });
+    };
+
+    const subscriptions = [
+      KeyboardEvents.addListener("keyboardWillShow", (event) =>
+        forward("will-show", event),
+      ),
+      KeyboardEvents.addListener("keyboardDidShow", (event) =>
+        forward("did-show", event),
+      ),
+      KeyboardEvents.addListener("keyboardWillHide", (event) =>
+        forward("will-hide", event),
+      ),
+      KeyboardEvents.addListener("keyboardDidHide", (event) =>
+        forward("did-hide", event),
+      ),
+    ];
+
+    return () => {
+      for (const subscription of subscriptions) subscription.remove();
+    };
+  }, [bridge, isFocused, isWebViewReady]);
+
   const previousFontScale = useRef(fontScale);
   useEffect(() => {
     if (Platform.OS !== "ios" || previousFontScale.current === fontScale)
@@ -469,6 +517,7 @@ export function ProfileWebViewScreen({ tab }: ProfileWebViewScreenProps) {
         "open-settings",
         "share-file",
         "appearance",
+        "keyboard",
         ...(Platform.OS === "ios"
           ? (["font-scale", "confirm-prompt"] as const)
           : []),

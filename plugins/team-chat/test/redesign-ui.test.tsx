@@ -764,6 +764,17 @@ describe("plugins/team-chat clean-room UI redesign", () => {
     const row = screen.getByTestId("message-row-msg_1");
     expect(row.className).toContain("bg-surface-selected");
     expect(screen.getByText("2 replies")).toBeTruthy();
+    const picker = within(row).getByRole("button", { name: "Pick emoji" });
+    const actions = picker.closest(".omnyo-glass-popover");
+    expect(actions).toBeTruthy();
+    fireEvent.click(picker);
+
+    const reactions = within(row)
+      .getByTitle(":rocket:")
+      .closest(".omnyo-glass-popover");
+
+    expect(reactions).toBeTruthy();
+    expect(reactions).not.toBe(actions);
     timelineSlot.unmount();
 
     const onOpenThread = vi.fn();

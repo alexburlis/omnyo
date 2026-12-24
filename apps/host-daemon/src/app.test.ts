@@ -3,8 +3,15 @@ import fs from "node:fs/promises";
 import { execFileSync } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
-import type { AgentRuntime, AgentRuntimeOptions } from "@omnyo/agent-runtime";
-import { createScriptedEchoRuntime } from "@omnyo/agent-runtime/test";
+import {
+  createAgentRuntime,
+  type AgentRuntime,
+  type AgentRuntimeOptions,
+} from "@omnyo/agent-runtime";
+import {
+  createScriptedEchoRuntime,
+  firstPartyPluginRootDir,
+} from "@omnyo/agent-runtime/test";
 import {
   threadScope,
   turnScope,
@@ -13,6 +20,8 @@ import {
 } from "@omnyo/domain";
 import {
   hostDaemonEventBatchRequestSchema,
+  hostDaemonToolCallRequestSchema,
+  ungroupHostDaemonEvents,
   hostDaemonInteractiveInterruptRequestSchema,
   type HostDaemonInteractiveRequestKey,
   type HostDaemonInteractiveRequestResponse,
@@ -1893,6 +1902,263 @@ describe("createHostDaemonApp", () => {
       await app.daemon.shutdown("test", 0);
     }
   });
+
+  it("binds a raw Codex yield to ordered runtime events and the posting daemon instance", async () => {
+    const workspacePath = await makeTempDir("omnyo-host-daemon-codex-yield-");
+
+    const bridgeDir = path.join(
+      firstPartyPluginRootDir("provider-codex"),
+      "src/bridge",
+    );
+
+    const scriptPath = path.join(workspacePath, "script.json");
+    const threadId = "thr_yield";
+    const tool = "yieldUntil";
+    const args = { requestKey: "test-request" };
+    const callId = "native-call";
+    const turnId = "native-turn";
+    const contentItems = [{ type: "inputText", text: "yielding" }];
+    const native = { threadId: "native-id-placeholder", turnId };
+
+    const item = {
+      type: "dynamicToolCall",
+      id: callId,
+      namespace: null,
+      tool,
+      arguments: args,
+      durationMs: null,
+    };
+
+    await fs.writeFile(
+      scriptPath,
+      JSON.stringify({
+        turns: [
+          [
+            {
+              method: "turn/started",
+              params: {
+                threadId: native.threadId,
+                turn: { id: turnId, status: "inProgress" },
+              },
+            },
+            {
+              method: "item/started",
+              params: {
+                ...native,
+                item: {
+                  ...item,
+                  status: "inProgress",
+                  contentItems: null,
+                  success: null,
+                },
+              },
+            },
+            {
+              kind: "request",
+              method: "item/tool/call",
+              params: { ...native, tool, callId, arguments: args },
+            },
+            {
+              method: "item/completed",
+              params: {
+                ...native,
+                item: {
+                  ...item,
+                  status: "completed",
+                  contentItems,
+                  success: true,
+                },
+              },
+            },
+            {
+              method: "turn/completed",
+              params: {
+                threadId: native.threadId,
+                turn: { id: turnId, status: "completed" },
+              },
+            },
+          ],
+        ],
+      }),
+    );
+
+    const ref: { runtime?: AgentRuntime } = {};
+
+    const { app, fetchRecorder } = await createAppFixture(
+      {
+        toolCallResponse: async () =>
+          Response.json({ contentItems, success: true }),
+      },
+      {
+        createRuntime(options) {
+          const runtime = createAgentRuntime({
+            ...options,
+            env: {
+              OMNYO_CODEX_BRIDGE_APP_SERVER_COMMAND: process.execPath,
+              OMNYO_CODEX_BRIDGE_APP_SERVER_ARGS: JSON.stringify([
+                path.join(bridgeDir, "fake-codex-app-server.mjs"),
+                scriptPath,
+              ]),
+            },
+          });
+
+          ref.runtime = runtime;
+
+          return runtime;
+        },
+      },
+    );
+
+    try {
+      await app.connection.start();
+      const environmentId = "env-yield";
+      await app.runtimeManager.ensureEnvironment({
+        environmentId,
+        workspacePath,
+      });
+
+      if (!ref.runtime) throw new Error("Missing runtime");
+
+      const options = {
+        model: "test-model",
+        serviceTier: "default",
+        reasoningLevel: "medium",
+        providerOptions: {},
+        permissionMode: "full",
+        permissionScope: "full",
+        approvalReviewer: null,
+        permissionEscalation: null,
+      } as const;
+
+      const { providerThreadId } = await ref.runtime.startThread({
+        environmentId,
+        threadId,
+        projectId: "p1",
+        providerId: "codex",
+        options,
+        bridgeLaunch: {
+          pluginId: "provider-codex",
+          dataDir: workspacePath,
+          providerOptions: {},
+          envPassthrough: [],
+          capabilities: DISPATCH_TEST_BRIDGE_LAUNCH.capabilities,
+          source: {
+            kind: "artifact",
+            digest: "scripted-codex",
+            artifactPath: path.join(bridgeDir, "bridge.ts"),
+          },
+        },
+        dynamicTools: [
+          { name: tool, description: "Wait", inputSchema: { type: "object" } },
+        ],
+      });
+
+      const clientRequestId = "creq_a2b3c4d5e6";
+      await ref.runtime.runTurn({
+        clientRequestId,
+        threadId,
+        input: [{ type: "text", text: "Wait", mentions: [] }],
+        options,
+      });
+
+      const posted = () =>
+        fetchRecorder.requests.flatMap((request) => {
+          if (request.pathname !== "/internal/session/events") return [];
+
+          const batch = hostDaemonEventBatchRequestSchema.parse(
+            JSON.parse(request.body ?? "{}"),
+          );
+
+          return ungroupHostDaemonEvents(batch.eventGroups).map(
+            ({ event }, i) => ({
+              index: (batch.firstEventIndex ?? 0) + i,
+              event,
+            }),
+          );
+        });
+
+      await vi.waitFor(
+        () =>
+          expect(
+            posted().some(({ event }) => event.type === "turn/completed"),
+          ).toBe(true),
+        { timeout: 5000 },
+      );
+
+      const calls = fetchRecorder.requests.filter(
+        (r) => r.pathname === "/internal/session/tool-call",
+      );
+
+      expect(calls).toHaveLength(1);
+
+      const call = hostDaemonToolCallRequestSchema.parse(
+        JSON.parse(calls[0]?.body ?? "{}"),
+      );
+
+      const yieldOrigin = {
+        version: 1,
+        providerId: "codex",
+        providerThreadId,
+        providerCallId: callId,
+        providerTurnId: turnId,
+      };
+
+      expect(call).toMatchObject({
+        tool,
+        arguments: args,
+        yieldOrigin,
+        providerThreadId,
+        threadId,
+        sessionId: "session-app-test",
+        daemonInstanceId: "instance-app-test",
+      });
+      expect(call.callId).not.toBe(callId);
+      expect(call.turnId).not.toBe(turnId);
+      const events = posted();
+      const opened = events.find(({ event }) => event.type === "item/started");
+
+      const accepted = events.find(
+        ({ event }) => event.type === "turn/input/accepted",
+      );
+
+      const scope = turnScope(call.turnId);
+      expect(accepted?.event).toMatchObject({ scope, clientRequestId });
+      expect(opened?.event).toMatchObject({
+        scope,
+        item: {
+          type: "toolCall",
+          tool,
+          id: call.callId,
+          yieldOrigin,
+          status: "pending",
+        },
+      });
+      expect(call.eventsThrough).toBe(opened?.index);
+      expect(
+        events.find(({ event }) => event.type === "item/completed")?.event,
+      ).toMatchObject({
+        scope,
+        item: {
+          type: "toolCall",
+          tool,
+          id: call.callId,
+          yieldOrigin,
+          status: "completed",
+          result: "yielding",
+        },
+      });
+      expect(
+        events.find(({ event }) => event.type === "turn/completed")?.event,
+      ).toMatchObject({
+        scope,
+        yieldOrigin,
+        providerCheckpointId: turnId,
+        status: "completed",
+      });
+    } finally {
+      await app.daemon.shutdown("test", 0);
+    }
+  }, 30_000);
 
   it.each(["before forwarding", "during forwarding"])(
     "does not log a cancelled dynamic tool call %s",

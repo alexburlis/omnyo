@@ -3488,23 +3488,17 @@ describe("DesktopBrowserViewManager", () => {
     expect(popupContents).toBeDefined();
     expect(popupWindow).toBeDefined();
 
-    if (popupWindow !== undefined) {
-      const popupFakeWebContents = electronMock.fakeWindows.at(-1)?.webContents;
-
-      if (popupFakeWebContents && "emitContextMenu" in popupFakeWebContents) {
-        (
-          popupFakeWebContents as {
-            emitContextMenu: (params?: Record<string, unknown>) => void;
-          }
-        ).emitContextMenu({
-          pageURL: "https://example.com/oauth",
-        });
-        const popupMenu = electronMock.builtMenuTemplates.at(-1);
-        expect(popupMenu?.map((item) => item.label)).toContain(
-          "Open Page in External Browser",
-        );
-      }
-    }
+    const beforePopup = electronMock.menuPopupCalls.length;
+    popupContents?.emitContextMenu({
+      pageURL: "https://example.com/oauth",
+      mediaType: "image",
+      hasImageContents: false,
+    });
+    expect(electronMock.menuPopupCalls).toHaveLength(beforePopup + 1);
+    const popupMenu = electronMock.builtMenuTemplates.at(-1);
+    expect(popupMenu?.map((item) => item.label)).toContain(
+      "Open Page in External Browser",
+    );
   });
 
   it("forwards main-frame omnyo:// import navigations and blank opens without triggering on redirects or subframes", () => {

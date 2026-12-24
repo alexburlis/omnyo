@@ -22,7 +22,9 @@ import {
 } from "@omnyo/config/app-update";
 import {
   FEED_NAME,
+  PUBLIC_MAC_APP_ID,
   PUBLIC_MAC_RELEASE_URL,
+  PUBLIC_MAC_TEAM_ID,
 } from "@omnyo/config/public-mac-release";
 import { RELEASE_VERSION_PATTERN } from "@omnyo/config/release-version";
 import { HOST_DAEMON_PROTOCOL_VERSION } from "@omnyo/host-daemon-contract";
@@ -37,9 +39,7 @@ import {
 
 const execFileAsync = promisify(execFile);
 
-export const PUBLIC_MAC_APP_ID = "dev.omnyo.beta";
-
-export const PUBLIC_MAC_TEAM_ID = "Z7T4C33A35";
+export { PUBLIC_MAC_APP_ID, PUBLIC_MAC_TEAM_ID };
 
 const MAX_PUBLIC_FEED_BYTES = 32 * 1024;
 

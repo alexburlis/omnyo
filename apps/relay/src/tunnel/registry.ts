@@ -107,6 +107,21 @@ export interface TunnelRegistryOptions {
   userBufferLimitBytes?: number;
 }
 
+type TunnelEntryLifecycle =
+  | {
+      kind: "active";
+      presenceTimer: ReturnType<typeof setTimeout> | null;
+      backlogBytes: number;
+      backlogByUser: Map<string, number>;
+      pausedUploads: Set<WsStream>;
+    }
+  | {
+      kind: "retiring";
+      backlogBytes: number;
+      backlogByUser: Map<string, number>;
+    }
+  | { kind: "closed" };
+
 interface TunnelEntry {
   routingKey: string;
   owner: TunnelOwner;
@@ -115,14 +130,19 @@ interface TunnelEntry {
   nextStreamId: number;
   streams: Map<number, Stream>;
   lastInboundAt: number;
-  presenceTimer: ReturnType<typeof setTimeout> | null;
-  closing: boolean;
-  backlogBytes: number;
-  backlogByUser: Map<string, number>;
-  backlogReleased: boolean;
-  pausedUploads: Set<WsStream>;
+  lifecycle: TunnelEntryLifecycle;
   invalidFrames: number;
   heartbeatPending: boolean;
+}
+
+function getBacklogBytes(entry: TunnelEntry): number {
+  return entry.lifecycle.kind === "closed" ? 0 : entry.lifecycle.backlogBytes;
+}
+
+function getBacklogByUser(entry: TunnelEntry, userId: string): number {
+  return entry.lifecycle.kind === "closed"
+    ? 0
+    : (entry.lifecycle.backlogByUser.get(userId) ?? 0);
 }
 
 interface StreamEnd {
@@ -320,21 +340,33 @@ export function createTunnelRegistry(
   }
 
   function schedulePresence(entry: TunnelEntry): void {
+    if (entry.lifecycle.kind !== "active") return;
+
     const delay =
       PRESENCE_INTERVAL_MIN_MS +
       Math.floor(random() * PRESENCE_INTERVAL_JITTER_MS);
 
-    entry.presenceTimer = setTimeout(() => {
-      if (entries.get(entry.routingKey) !== entry) return;
+    const timer = setTimeout(() => {
+      if (
+        entries.get(entry.routingKey) !== entry ||
+        entry.lifecycle.kind !== "active"
+      )
+        return;
       markPresence(entry.owner);
       schedulePresence(entry);
     }, delay);
-    unref(entry.presenceTimer);
+
+    entry.lifecycle.presenceTimer = timer;
+    unref(timer);
   }
 
   function stopPresence(entry: TunnelEntry): void {
-    if (entry.presenceTimer !== null) clearTimeout(entry.presenceTimer);
-    entry.presenceTimer = null;
+    if (entry.lifecycle.kind !== "active") return;
+
+    if (entry.lifecycle.presenceTimer !== null) {
+      clearTimeout(entry.lifecycle.presenceTimer);
+      entry.lifecycle.presenceTimer = null;
+    }
   }
 
   function ensureSweep(): void {
@@ -424,18 +456,22 @@ export function createTunnelRegistry(
     data: Uint8Array,
     onWritten?: (error?: Error) => void,
   ): boolean {
-    if (entry.socket.readyState !== WebSocket.OPEN) return false;
+    if (
+      entry.lifecycle.kind === "closed" ||
+      entry.socket.readyState !== WebSocket.OPEN
+    )
+      return false;
     const bytes = data.byteLength;
-    entry.backlogBytes += bytes;
+    entry.lifecycle.backlogBytes += bytes;
     backlogTotal += bytes;
-    addToUser(entry.backlogByUser, userId, bytes);
+    addToUser(entry.lifecycle.backlogByUser, userId, bytes);
     addToUser(backlogByUser, userId, bytes);
 
     entry.socket.send(data, (error) => {
-      if (!entry.backlogReleased) {
-        entry.backlogBytes -= bytes;
+      if (entry.lifecycle.kind !== "closed") {
+        entry.lifecycle.backlogBytes -= bytes;
         backlogTotal -= bytes;
-        addToUser(entry.backlogByUser, userId, -bytes);
+        addToUser(entry.lifecycle.backlogByUser, userId, -bytes);
         addToUser(backlogByUser, userId, -bytes);
       }
 
@@ -451,17 +487,88 @@ export function createTunnelRegistry(
   }
 
   function releaseBacklog(entry: TunnelEntry): void {
-    if (entry.backlogReleased) return;
-    entry.backlogReleased = true;
-    backlogTotal -= entry.backlogBytes;
-    entry.backlogBytes = 0;
+    if (entry.lifecycle.kind === "closed") return;
+    const lifecycle = entry.lifecycle;
+    stopPresence(entry);
+    backlogTotal -= lifecycle.backlogBytes;
 
-    for (const [userId, bytes] of entry.backlogByUser) {
+    for (const [userId, bytes] of lifecycle.backlogByUser) {
       addToUser(backlogByUser, userId, -bytes);
     }
 
-    entry.backlogByUser.clear();
-    entry.pausedUploads.clear();
+    lifecycle.backlogByUser.clear();
+
+    if (lifecycle.kind === "active") {
+      lifecycle.pausedUploads.clear();
+    }
+
+    entry.lifecycle = { kind: "closed" };
+  }
+
+  function closeTunnelEntry(
+    entry: TunnelEntry,
+    closeOptions: {
+      clean: boolean;
+      abandonReason: string;
+      wsCode: number;
+      offline: boolean;
+      closeSocketArgs?: { code: number; reason: string };
+      terminateSocket?: boolean;
+      logClosedCode?: number;
+      recordPresence?: boolean;
+      stopSweep?: boolean;
+    },
+  ): void {
+    const wasTracked = entries.get(entry.routingKey) === entry;
+
+    if (entry.lifecycle.kind === "closed") {
+      if (wasTracked) entries.delete(entry.routingKey);
+
+      return;
+    }
+
+    if (wasTracked) {
+      entries.delete(entry.routingKey);
+    }
+
+    releaseBacklog(entry);
+    abandonStreams(
+      entry,
+      closeOptions.abandonReason,
+      closeOptions.wsCode,
+      closeOptions.offline,
+    );
+
+    if (closeOptions.terminateSocket) {
+      entry.socket.terminate();
+    } else if (closeOptions.closeSocketArgs !== undefined) {
+      closeSocket(
+        entry.socket,
+        closeOptions.closeSocketArgs.code,
+        closeOptions.closeSocketArgs.reason,
+      );
+    }
+
+    if (wasTracked) {
+      if (closeOptions.recordPresence !== false) {
+        markPresence(entry.owner);
+      }
+
+      if (!closeOptions.clean) recordLoss(entry.routingKey);
+
+      if (closeOptions.logClosedCode !== undefined) {
+        log.info("tunnel.closed", {
+          routingKey: entry.routingKey,
+          ownerKind: entry.owner.kind,
+          code: closeOptions.logClosedCode,
+          clean: closeOptions.clean,
+        });
+      }
+
+      if (closeOptions.stopSweep !== false) {
+        stopSweepWhenIdle();
+      }
+    }
   }
 
   function dropStalledTunnel(
@@ -471,16 +578,22 @@ export function createTunnelRegistry(
     log.warn("tunnel.write_backlog", {
       routingKey: entry.routingKey,
       cause,
-      backlogBytes: entry.backlogBytes,
+      backlogBytes: getBacklogBytes(entry),
     });
-    releaseBacklog(entry);
-    entry.socket.terminate();
+    closeTunnelEntry(entry, {
+      clean: true,
+      abandonReason: "tunnel disconnected mid-request",
+      wsCode: GOING_AWAY_CLOSE_CODE,
+      offline: false,
+      terminateSocket: true,
+      logClosedCode: ABNORMAL_CLOSE_CODE,
+    });
   }
 
   function enforceBacklog(entry: TunnelEntry): void {
-    if (entry.backlogReleased) return;
+    if (entry.lifecycle.kind === "closed") return;
 
-    if (entry.backlogBytes > tunnelBacklogLimit) {
+    if (entry.lifecycle.backlogBytes > tunnelBacklogLimit) {
       dropStalledTunnel(entry, "tunnel");
 
       return;
@@ -490,10 +603,12 @@ export function createTunnelRegistry(
     let largest = entry;
 
     for (const candidate of entries.values()) {
-      if (candidate.backlogBytes > largest.backlogBytes) largest = candidate;
+      if (getBacklogBytes(candidate) > getBacklogBytes(largest)) {
+        largest = candidate;
+      }
     }
 
-    if (largest.backlogBytes > streamLimit)
+    if (getBacklogBytes(largest) > streamLimit)
       dropStalledTunnel(largest, "budget");
 
     if (sheddingOverBudget) return;
@@ -512,13 +627,17 @@ export function createTunnelRegistry(
   }
 
   function resumeUploads(entry: TunnelEntry): void {
-    if (entry.backlogBytes > streamLimit / 2) return;
+    if (
+      entry.lifecycle.kind !== "active" ||
+      entry.lifecycle.backlogBytes > streamLimit / 2
+    )
+      return;
 
-    for (const stream of [...entry.pausedUploads]) {
+    for (const stream of [...entry.lifecycle.pausedUploads]) {
       if (stream.phase.kind === "closed") {
-        entry.pausedUploads.delete(stream);
+        entry.lifecycle.pausedUploads.delete(stream);
       } else if (stream.uploadPendingBytes <= streamLimit / 2) {
-        entry.pausedUploads.delete(stream);
+        entry.lifecycle.pausedUploads.delete(stream);
 
         if (stream.phase.kind === "bound") {
           stream.phase.visitor.resume();
@@ -563,7 +682,9 @@ export function createTunnelRegistry(
     }
 
     if (stream.kind === "ws") {
-      stream.entry.pausedUploads.delete(stream);
+      if (stream.entry.lifecycle.kind === "active") {
+        stream.entry.lifecycle.pausedUploads.delete(stream);
+      }
     } else {
       stream.cancelUpload?.();
     }
@@ -737,7 +858,7 @@ export function createTunnelRegistry(
     let largestBytes = 0;
 
     for (const candidate of entries.values()) {
-      const bytes = candidate.backlogByUser.get(userId) ?? 0;
+      const bytes = getBacklogByUser(candidate, userId);
 
       if (bytes > largestBytes) {
         largest = candidate;
@@ -1234,11 +1355,11 @@ export function createTunnelRegistry(
 
     if (
       !isStreamClosed(stream) &&
-      !entry.backlogReleased &&
+      entry.lifecycle.kind === "active" &&
       (stream.uploadPendingBytes > streamLimit ||
-        entry.backlogBytes > streamLimit)
+        entry.lifecycle.backlogBytes > streamLimit)
     ) {
-      entry.pausedUploads.add(stream);
+      entry.lifecycle.pausedUploads.add(stream);
 
       if (!visitor.isPaused) visitor.pause();
     }
@@ -1391,7 +1512,7 @@ export function createTunnelRegistry(
             pending > 0 &&
             (pending >= HTTP_UPLOAD_WINDOW_FRAMES ||
               pendingBytes + size > HTTP_UPLOAD_WINDOW_BYTES ||
-              stream.entry.backlogBytes + frame.byteLength >
+              getBacklogBytes(stream.entry) + frame.byteLength >
                 Math.min(streamLimit, tunnelBacklogLimit) ||
               ownerLoad(stream.ownerUserId) + frame.byteLength >
                 userBufferLimit ||
@@ -1626,26 +1747,15 @@ export function createTunnelRegistry(
   }
 
   function onTunnelClosed(entry: TunnelEntry, code: number): void {
-    if (entries.get(entry.routingKey) !== entry) return;
-    entries.delete(entry.routingKey);
-    stopPresence(entry);
-    markPresence(entry.owner);
-    const clean = entry.closing || code === CLEAN_CLOSE_CODE;
-    abandonStreams(
-      entry,
-      "tunnel disconnected mid-request",
-      GOING_AWAY_CLOSE_CODE,
-      false,
-    );
+    const clean = code === CLEAN_CLOSE_CODE;
 
-    if (!clean) recordLoss(entry.routingKey);
-    log.info("tunnel.closed", {
-      routingKey: entry.routingKey,
-      ownerKind: entry.owner.kind,
-      code,
+    closeTunnelEntry(entry, {
       clean,
+      abandonReason: "tunnel disconnected mid-request",
+      wsCode: GOING_AWAY_CLOSE_CODE,
+      offline: false,
+      logClosedCode: code,
     });
-    stopSweepWhenIdle();
   }
 
   function rejectFrame(entry: TunnelEntry, error: InvalidFrameError): void {
@@ -1671,8 +1781,14 @@ export function createTunnelRegistry(
 
     if (entry.invalidFrames >= MAX_INVALID_FRAMES_PER_TUNNEL) {
       log.warn("tunnel.bad_frame_limit", { routingKey: entry.routingKey });
-      releaseBacklog(entry);
-      entry.socket.terminate();
+      closeTunnelEntry(entry, {
+        clean: false,
+        abandonReason: "tunnel disconnected mid-request",
+        wsCode: GOING_AWAY_CLOSE_CODE,
+        offline: false,
+        terminateSocket: true,
+        logClosedCode: ABNORMAL_CLOSE_CODE,
+      });
     }
   }
 
@@ -1681,30 +1797,64 @@ export function createTunnelRegistry(
       routingKey: entry.routingKey,
       error: error instanceof Error ? error.name : "unknown",
     });
-    releaseBacklog(entry);
-    entry.socket.terminate();
-    onTunnelClosed(entry, ABNORMAL_CLOSE_CODE);
+    closeTunnelEntry(entry, {
+      clean: false,
+      abandonReason: "tunnel disconnected mid-request",
+      wsCode: GOING_AWAY_CLOSE_CODE,
+      offline: false,
+      terminateSocket: true,
+      logClosedCode: ABNORMAL_CLOSE_CODE,
+    });
   }
 
-  function detach(entry: TunnelEntry): void {
-    entry.closing = true;
-    entries.delete(entry.routingKey);
-    stopPresence(entry);
-  }
-
-  function retireSocket(
+  function retireTunnelEntry(
     entry: TunnelEntry,
-    code: number,
-    reason: string,
+    options: {
+      code: number;
+      reason: string;
+      abandonReason: string;
+      offline: boolean;
+      recordPresence?: boolean;
+      stopSweep?: boolean;
+    },
   ): void {
-    if (entry.backlogBytes > GRACEFUL_RETIRE_BACKLOG_BYTES) {
-      dropStalledTunnel(entry, "retired");
+    if (entry.lifecycle.kind === "active") {
+      stopPresence(entry);
+      entry.lifecycle = {
+        kind: "retiring",
+        backlogBytes: entry.lifecycle.backlogBytes,
+        backlogByUser: entry.lifecycle.backlogByUser,
+      };
+    }
+
+    if (getBacklogBytes(entry) > GRACEFUL_RETIRE_BACKLOG_BYTES) {
+      log.warn("tunnel.write_backlog", {
+        routingKey: entry.routingKey,
+        cause: "retired",
+        backlogBytes: getBacklogBytes(entry),
+      });
+      closeTunnelEntry(entry, {
+        clean: true,
+        abandonReason: options.abandonReason,
+        wsCode: options.offline ? options.code : GOING_AWAY_CLOSE_CODE,
+        offline: options.offline,
+        terminateSocket: true,
+        recordPresence: options.recordPresence,
+        stopSweep: options.stopSweep,
+      });
 
       return;
     }
 
-    releaseBacklog(entry);
-    closeSocket(entry.socket, code, reason);
+    closeTunnelEntry(entry, {
+      clean: true,
+      abandonReason: options.abandonReason,
+      wsCode: options.offline ? options.code : GOING_AWAY_CLOSE_CODE,
+      offline: options.offline,
+      closeSocketArgs: { code: options.code, reason: options.reason },
+      recordPresence: options.recordPresence,
+      stopSweep: options.stopSweep,
+    });
   }
 
   function attach(attachment: TunnelAttachment): void {
@@ -1723,14 +1873,14 @@ export function createTunnelRegistry(
     const existing = entries.get(routingKey);
 
     if (existing !== undefined) {
-      detach(existing);
-      abandonStreams(
-        existing,
-        "tunnel reconnected mid-request",
-        GOING_AWAY_CLOSE_CODE,
-        false,
-      );
-      retireSocket(existing, CLEAN_CLOSE_CODE, TUNNEL_REPLACED_CLOSE_REASON);
+      retireTunnelEntry(existing, {
+        code: CLEAN_CLOSE_CODE,
+        reason: TUNNEL_REPLACED_CLOSE_REASON,
+        abandonReason: "tunnel reconnected mid-request",
+        offline: false,
+        recordPresence: false,
+        stopSweep: false,
+      });
       log.info("tunnel.replaced", { routingKey });
     }
 
@@ -1742,12 +1892,13 @@ export function createTunnelRegistry(
       nextStreamId: 1,
       streams: new Map(),
       lastInboundAt: now(),
-      presenceTimer: null,
-      closing: false,
-      backlogBytes: 0,
-      backlogByUser: new Map(),
-      backlogReleased: false,
-      pausedUploads: new Set(),
+      lifecycle: {
+        kind: "active",
+        presenceTimer: null,
+        backlogBytes: 0,
+        backlogByUser: new Map(),
+        pausedUploads: new Set(),
+      },
       invalidFrames: 0,
       heartbeatPending: false,
     };
@@ -1791,7 +1942,6 @@ export function createTunnelRegistry(
       log.warn("tunnel.socket_error", { routingKey });
     });
     socket.on("close", (code) => {
-      releaseBacklog(entry);
       onTunnelClosed(entry, code);
     });
 
@@ -1810,15 +1960,12 @@ export function createTunnelRegistry(
     const entry = entries.get(routingKey);
 
     if (entry !== undefined) {
-      detach(entry);
-      abandonStreams(
-        entry,
-        "tunnel closed by the relay",
-        GOING_AWAY_CLOSE_CODE,
-        false,
-      );
-      retireSocket(entry, CLEAN_CLOSE_CODE, reason);
-      markPresence(entry.owner);
+      retireTunnelEntry(entry, {
+        code: CLEAN_CLOSE_CODE,
+        reason,
+        abandonReason: "tunnel closed by the relay",
+        offline: false,
+      });
       log.info("tunnel.closed_by_relay", { routingKey });
     }
 
@@ -1828,9 +1975,14 @@ export function createTunnelRegistry(
 
   function closeAll(code: number, reason: string): void {
     for (const entry of [...entries.values()]) {
-      detach(entry);
-      abandonStreams(entry, reason, code, true);
-      retireSocket(entry, code, reason);
+      retireTunnelEntry(entry, {
+        code,
+        reason,
+        abandonReason: reason,
+        offline: true,
+        recordPresence: false,
+        stopSweep: false,
+      });
     }
 
     for (const routingKey of [...lost.keys()]) wakeWaiters(routingKey);
