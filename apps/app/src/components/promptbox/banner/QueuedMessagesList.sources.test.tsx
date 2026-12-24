@@ -88,7 +88,9 @@ describe("Queued message sources", () => {
       );
 
       fireEvent.click(
-        getByRole("button", { name: /(?:Toggle|Show).*queued messages/ }),
+        getByRole("button", {
+          name: /(?:Toggle|Show|Collapse).*queued messages/,
+        }),
       );
       expect(
         container.querySelector(
@@ -113,10 +115,14 @@ describe("Queued message sources", () => {
       });
       await waitFor(() => expect(getByText("Code review")).toBeTruthy());
       fireEvent.click(
-        getByRole("button", { name: /(?:Toggle|Show).*queued messages/ }),
+        getByRole("button", {
+          name: /(?:Toggle|Show|Collapse).*queued messages/,
+        }),
       );
       fireEvent.click(
-        getByRole("button", { name: /(?:Toggle|Show).*queued messages/ }),
+        getByRole("button", {
+          name: /(?:Toggle|Show|Collapse).*queued messages/,
+        }),
       );
       expect(getByText("Code review")).toBeTruthy();
       expect(getByText("System")).toBeTruthy();

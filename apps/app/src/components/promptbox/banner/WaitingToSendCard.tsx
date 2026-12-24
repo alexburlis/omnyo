@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { Button } from "@omnyo/shared-ui/button";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { cn } from "@omnyo/shared-ui/lib/utils";
-import { PromptStackCard } from "@/components/promptbox/banner/PromptStackCard";
+import { CONTEXT_CARD_CLASS } from "@omnyo/shared-ui/chrome-style-tokens";
 import { appToast } from "@/components/ui/app-toast";
 import {
   discardOutboxEntry,
@@ -111,136 +111,147 @@ export function WaitingToSendCard({
     return null;
   }
 
-  return (
-    <PromptStackCard
-      ariaLabel="Messages waiting to send"
-      attachedToComposer={attachedToComposer}
-    >
-      <div className="@container divide-y divide-border-hairline">
-        {entries.map((entry) => {
-          const paused = entry.state.kind === "paused";
-          const files = attachmentLabel(entry);
+  const content = (
+    <div className="@container divide-y divide-border-hairline">
+      {entries.map((entry) => {
+        const paused = entry.state.kind === "paused";
+        const files = attachmentLabel(entry);
 
-          const isConfirmingDiscard =
-            confirmingDiscardId === entry.submissionId;
+        const isConfirmingDiscard = confirmingDiscardId === entry.submissionId;
 
-          return (
-            <div
-              key={entry.submissionId}
-              role={paused ? "alert" : "status"}
-              data-waiting-to-send={entry.state.kind}
-              className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 px-2.5 py-1.5 text-xs leading-5"
-            >
-              <div className="flex min-w-[min(100%,12rem)] flex-1 items-center gap-1.5 @max-[26rem]:flex-wrap">
-                <Icon
-                  name={paused ? "AlertCircle" : "Spinner"}
-                  className={cn(
-                    "mr-0.5 size-3.5 shrink-0",
-                    paused
-                      ? "text-destructive-text"
-                      : "animate-spin text-subtle-foreground",
-                  )}
-                  aria-hidden
-                />
-                <span className="min-w-8 truncate text-foreground @max-[26rem]:flex-1">
-                  {entryPreview(entry)}
-                </span>
-                <span
-                  aria-hidden="true"
-                  className="ml-0.5 shrink-0 text-subtle-foreground"
-                >
-                  ·
-                </span>
-                {entry.state.kind === "paused" ? (
-                  <>
-                    <span className="shrink-0 font-medium text-destructive-text">
-                      Not sent
-                    </span>
-                    <span
-                      className="min-w-0 truncate text-muted-foreground @max-[26rem]:order-last @max-[26rem]:line-clamp-2 @max-[26rem]:basis-full @max-[26rem]:whitespace-normal @max-[26rem]:pl-5.5"
-                      title={entry.state.message}
-                    >
-                      {entry.state.message}
-                    </span>
-                  </>
-                ) : (
-                  <>
-                    <span className="shrink-0 font-medium text-muted-foreground">
-                      Waiting to send
-                    </span>
-                    <span className="min-w-0 truncate text-subtle-foreground @max-[26rem]:hidden">
-                      Retrying automatically
-                    </span>
-                  </>
+        return (
+          <div
+            key={entry.submissionId}
+            role={paused ? "alert" : "status"}
+            data-waiting-to-send={entry.state.kind}
+            className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 px-2.5 py-1.5 text-xs leading-5"
+          >
+            <div className="flex min-w-[min(100%,12rem)] flex-1 items-center gap-1.5 @max-[26rem]:flex-wrap">
+              <Icon
+                name={paused ? "AlertCircle" : "Spinner"}
+                className={cn(
+                  "mr-0.5 size-3.5 shrink-0",
+                  paused
+                    ? "text-destructive-text"
+                    : "animate-spin text-subtle-foreground",
                 )}
-                {files === null ? null : (
-                  <span className="inline-flex shrink-0 items-center gap-1 text-subtle-foreground">
-                    <Icon
-                      name="Paperclip"
-                      className="size-3"
-                      aria-hidden="true"
-                    />
-                    {files}
+                aria-hidden
+              />
+              <span className="min-w-8 truncate text-foreground @max-[26rem]:flex-1">
+                {entryPreview(entry)}
+              </span>
+              <span
+                aria-hidden="true"
+                className="ml-0.5 shrink-0 text-subtle-foreground"
+              >
+                ·
+              </span>
+              {entry.state.kind === "paused" ? (
+                <>
+                  <span className="shrink-0 font-medium text-destructive-text">
+                    Not sent
                   </span>
-                )}
-              </div>
-              {paused ? (
-                <div className="ml-auto flex shrink-0 items-center gap-1">
-                  <Button
-                    type="button"
-                    size="xs"
-                    variant="soft"
-                    onClick={() => {
-                      setConfirmingDiscardId(null);
-                      void retryOutboxEntry(entry.submissionId).catch(
-                        reportOutboxActionFailure,
-                      );
-                    }}
+                  <span
+                    className="min-w-0 truncate text-muted-foreground @max-[26rem]:order-last @max-[26rem]:line-clamp-2 @max-[26rem]:basis-full @max-[26rem]:whitespace-normal @max-[26rem]:pl-5.5"
+                    title={entry.state.message}
                   >
-                    <Icon name="RotateCcw" aria-hidden="true" />
-                    Try again
-                  </Button>
-                  {isConfirmingDiscard ? (
-                    <>
-                      <Button
-                        type="button"
-                        size="xs"
-                        variant="destructive"
-                        onClick={() => {
-                          setConfirmingDiscardId(null);
-                          void discardOutboxEntry(entry.submissionId).catch(
-                            reportOutboxActionFailure,
-                          );
-                        }}
-                      >
-                        Confirm discard
-                      </Button>
-                      <Button
-                        type="button"
-                        size="xs"
-                        variant="ghost"
-                        onClick={() => setConfirmingDiscardId(null)}
-                      >
-                        Cancel
-                      </Button>
-                    </>
-                  ) : (
+                    {entry.state.message}
+                  </span>
+                </>
+              ) : (
+                <>
+                  <span className="shrink-0 font-medium text-muted-foreground">
+                    Waiting to send
+                  </span>
+                  <span className="min-w-0 truncate text-subtle-foreground @max-[26rem]:hidden">
+                    Retrying automatically
+                  </span>
+                </>
+              )}
+              {files === null ? null : (
+                <span className="inline-flex shrink-0 items-center gap-1 text-subtle-foreground">
+                  <Icon
+                    name="Paperclip"
+                    className="size-3"
+                    aria-hidden="true"
+                  />
+                  {files}
+                </span>
+              )}
+            </div>
+            {paused ? (
+              <div className="ml-auto flex shrink-0 items-center gap-1">
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="soft"
+                  onClick={() => {
+                    setConfirmingDiscardId(null);
+                    void retryOutboxEntry(entry.submissionId).catch(
+                      reportOutboxActionFailure,
+                    );
+                  }}
+                >
+                  <Icon name="RotateCcw" aria-hidden="true" />
+                  Try again
+                </Button>
+                {isConfirmingDiscard ? (
+                  <>
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="destructive"
+                      onClick={() => {
+                        setConfirmingDiscardId(null);
+                        void discardOutboxEntry(entry.submissionId).catch(
+                          reportOutboxActionFailure,
+                        );
+                      }}
+                    >
+                      Confirm discard
+                    </Button>
                     <Button
                       type="button"
                       size="xs"
                       variant="ghost"
-                      className="text-muted-foreground"
-                      onClick={() => setConfirmingDiscardId(entry.submissionId)}
+                      onClick={() => setConfirmingDiscardId(null)}
                     >
-                      Discard
+                      Cancel
                     </Button>
-                  )}
-                </div>
-              ) : null}
-            </div>
-          );
-        })}
-      </div>
-    </PromptStackCard>
+                  </>
+                ) : (
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="ghost"
+                    className="text-muted-foreground"
+                    onClick={() => setConfirmingDiscardId(entry.submissionId)}
+                  >
+                    Discard
+                  </Button>
+                )}
+              </div>
+            ) : null}
+          </div>
+        );
+      })}
+    </div>
+  );
+
+  return (
+    <section
+      aria-label="Messages waiting to send"
+      data-composer-queue-section={attachedToComposer ? "" : undefined}
+      data-composer-outbox-section={attachedToComposer ? "" : undefined}
+      data-composer-card={attachedToComposer ? undefined : ""}
+      data-composer-card-tone={attachedToComposer ? undefined : "neutral"}
+      className={
+        attachedToComposer
+          ? "min-w-0 bg-[color-mix(in_oklab,var(--ink)_2%,transparent)]"
+          : CONTEXT_CARD_CLASS
+      }
+    >
+      {content}
+    </section>
   );
 }

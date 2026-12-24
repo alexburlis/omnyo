@@ -78,8 +78,10 @@ describe("WaitingToSendCard", () => {
       name: "Messages waiting to send",
     });
 
-    expect(card.hasAttribute("data-queue-attached")).toBe(true);
+    expect(card.hasAttribute("data-composer-queue-section")).toBe(true);
+    expect(card.hasAttribute("data-composer-outbox-section")).toBe(true);
     rerender(<WaitingToSendCard entries={entries} />);
+    expect(card.hasAttribute("data-composer-queue-section")).toBe(false);
     expect(card.hasAttribute("data-queue-attached")).toBe(false);
   });
 

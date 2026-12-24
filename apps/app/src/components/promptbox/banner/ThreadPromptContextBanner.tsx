@@ -13,6 +13,10 @@ import {
   PROMPT_STACK_INLAY_INSET_CLASS,
   PROMPT_STACK_INLAY_SEGMENT_CLASS,
 } from "@/components/promptbox/banner/PromptStackCard";
+import {
+  useRegisterComposerError,
+  useRegisterComposerStripItem,
+} from "@/components/promptbox/chrome/composer-chrome-registry";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import { Icon, type IconName } from "@omnyo/shared-ui/icon";
 import { AnimatedDisclosureBody } from "@/components/promptbox/banner/AnimatedBody";
@@ -438,35 +442,135 @@ export function ThreadPromptContextBanner({
   expandedSection,
   onToggleSection,
 }: ThreadPromptContextBannerProps) {
-  if (archivedSection || environmentGoneSection) {
-    const environmentGone = environmentGoneSection !== null;
+  const hasContextError = Boolean(archivedSection || environmentGoneSection);
+  const environmentGone = environmentGoneSection !== null;
 
-    const environmentGoneCopy = environmentGoneSection
-      ? ENVIRONMENT_GONE_STATUS_COPY[environmentGoneSection.status]
-      : null;
+  const environmentGoneCopy = environmentGoneSection
+    ? ENVIRONMENT_GONE_STATUS_COPY[environmentGoneSection.status]
+    : null;
+
+  const statusLabel =
+    environmentGoneCopy?.label ?? ARCHIVED_THREAD_STATUS_LABEL;
+
+  const description = environmentGoneCopy?.description ?? null;
+
+  const statusAction = archivedSection?.onUnarchive ? (
+    <PendingBannerActionButton
+      pending={Boolean(archivedSection.unarchivePending)}
+      label="Unarchive"
+      pendingLabel="Unarchiving..."
+      onClick={archivedSection.onUnarchive}
+    />
+  ) : environmentGoneSection?.onRestore ? (
+    <PendingBannerActionButton
+      pending={Boolean(environmentGoneSection.restorePending)}
+      label="Restore workspace"
+      pendingLabel="Restoring..."
+      onClick={environmentGoneSection.onRestore}
+    />
+  ) : null;
+
+  const errorRegistered = useRegisterComposerError(
+    hasContextError
+      ? {
+          id: "thread-context-status",
+          priority: 30,
+          tone: environmentGone ? "error" : "warning",
+          heading: statusLabel,
+          version: `${environmentGoneSection?.status ?? "archived"}:${Boolean(archivedSection?.unarchivePending)}:${Boolean(environmentGoneSection?.restorePending)}:${parentThreadSection?.href ?? ""}`,
+          renderPrimary: () => (
+            <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs text-muted-foreground">
+              <Icon
+                name={environmentGone ? "CircleX" : "Archive"}
+                className={cn(
+                  "size-3.5 shrink-0",
+                  environmentGone && "text-destructive-text",
+                )}
+                aria-hidden="true"
+              />
+              <span className="min-w-0 flex-1">
+                <span className="font-medium text-foreground">
+                  {statusLabel}
+                </span>
+                {description ? ` · ${description}` : null}
+              </span>
+              {statusAction}
+            </div>
+          ),
+          renderCompactRow: () => (
+            <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs text-muted-foreground">
+              <Icon
+                name={environmentGone ? "CircleX" : "Archive"}
+                className={cn(
+                  "size-3.5 shrink-0",
+                  environmentGone && "text-destructive-text",
+                )}
+                aria-hidden="true"
+              />
+              <span className="min-w-0 flex-1 truncate font-medium text-foreground">
+                {statusLabel}
+              </span>
+              {statusAction}
+            </div>
+          ),
+        }
+      : null,
+  );
+
+  const stripRegistered = useRegisterComposerStripItem(
+    parentThreadSection && !hasContextError
+      ? {
+          id: "thread-parent",
+          category: "notice",
+          priority: 58,
+          drawerGroup: "notices",
+          tone: "neutral",
+          version: `${parentThreadSection.relationship}:${parentThreadSection.href}:${parentThreadSection.parentThreadTitle}`,
+          renderStrip: () => (
+            <div className="flex min-w-0 flex-1 items-center gap-1.5 text-xs text-muted-foreground">
+              <Icon
+                name={PARENT_SECTION_ICON[parentThreadSection.relationship]}
+                className="size-3.5 shrink-0"
+                aria-hidden="true"
+              />
+              <span className="min-w-0 truncate">
+                {PARENT_SECTION_COPY[parentThreadSection.relationship].verb}{" "}
+                <NavLink to={parentThreadSection.href}>
+                  <ThreadTitle
+                    title={parentThreadSection.parentThreadTitle}
+                    className={PARENT_THREAD_TITLE_CLASS}
+                    inline
+                  />
+                </NavLink>
+              </span>
+            </div>
+          ),
+          renderDrawerSection: () => (
+            <div className="text-xs leading-relaxed text-muted-foreground">
+              {PARENT_SECTION_COPY[parentThreadSection.relationship].bodyLead}
+              <NavLink to={parentThreadSection.href}>
+                <ThreadTitle
+                  title={parentThreadSection.parentThreadTitle}
+                  className={PARENT_THREAD_TITLE_CLASS}
+                  inline
+                />
+              </NavLink>
+              .
+            </div>
+          ),
+        }
+      : null,
+  );
+
+  if (hasContextError) {
+    if (errorRegistered) return null;
 
     return (
       <ReadOnlyContextBanner
         iconName={environmentGone ? "CircleX" : "Archive"}
-        statusLabel={environmentGoneCopy?.label ?? ARCHIVED_THREAD_STATUS_LABEL}
-        description={environmentGoneCopy?.description ?? null}
-        statusAction={
-          archivedSection?.onUnarchive ? (
-            <PendingBannerActionButton
-              pending={Boolean(archivedSection.unarchivePending)}
-              label="Unarchive"
-              pendingLabel="Unarchiving..."
-              onClick={archivedSection.onUnarchive}
-            />
-          ) : environmentGoneSection?.onRestore ? (
-            <PendingBannerActionButton
-              pending={Boolean(environmentGoneSection.restorePending)}
-              label="Restore workspace"
-              pendingLabel="Restoring..."
-              onClick={environmentGoneSection.onRestore}
-            />
-          ) : null
-        }
+        statusLabel={statusLabel}
+        description={description}
+        statusAction={statusAction}
         parentThreadSection={parentThreadSection}
         expandedSection={expandedSection}
         onToggleSection={onToggleSection}
@@ -474,7 +578,7 @@ export function ThreadPromptContextBanner({
     );
   }
 
-  if (!parentThreadSection) return null;
+  if (!parentThreadSection || stripRegistered) return null;
 
   return (
     <PromptStackCard

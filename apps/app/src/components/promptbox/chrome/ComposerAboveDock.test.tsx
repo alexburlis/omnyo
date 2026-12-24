@@ -25,8 +25,10 @@ import { ComposerPanel, ComposerPanelsProvider } from "../ComposerPanels";
 import { PromptStackCard } from "../banner/PromptStackCard";
 import { MobileArchiveReadinessRow } from "../banner/MobileArchiveReadinessRow";
 import { MobileNeedsYouRow } from "@/components/thread/mobile-needs-you";
+import { MobileTwoTapArchiveButton } from "./MobileTwoTapArchiveButton";
 import { ThreadOwnerRecovery } from "@/components/thread/ThreadOwnerRecovery";
 import { ThreadContinueControl } from "@/components/thread/ThreadContinueControl";
+import { ThreadMachineStatusBanner } from "../banner/ThreadMachineStatus";
 import { NativeThreadAttention } from "@/components/thread/user-questions/NativeThreadAttention";
 import { PendingInteractionShell } from "@/components/thread/pending-interactions/PendingInteractionShell";
 import { MobilePendingInteractionProvider } from "@/components/thread/pending-interactions/MobilePendingInteraction";
@@ -34,6 +36,20 @@ import { MobilePendingInteractionProvider } from "@/components/thread/pending-in
 const viewportMocks = vi.hoisted(() => ({
   isCompactViewport: false,
   isPointerCoarse: false,
+  continuationData: {
+    available: true,
+    canRetryNow: true,
+    pending: false,
+    action: "retry" as const,
+    failureLabel: "Run failed",
+    cause: "The provider did not start the turn within 5 minutes.",
+    message: null as string | null,
+    retryAt: null as number | null,
+    retryAttempt: null as number | null,
+    model: "gpt-test",
+    permissionMode: null,
+    checkout: null,
+  },
   attentionState: {
     data: { questions: [], callbacks: [] } as {
       questions: unknown[];
@@ -83,20 +99,7 @@ vi.mock("@/hooks/queries/thread-continuation-queries", () => ({
     isError: false,
     error: null,
     refetch: vi.fn(),
-    data: {
-      available: true,
-      canRetryNow: true,
-      pending: false,
-      action: "retry",
-      failureLabel: "Run failed",
-      cause: "The provider did not start the turn within 5 minutes.",
-      message: null,
-      retryAt: null,
-      retryAttempt: null,
-      model: "gpt-test",
-      permissionMode: null,
-      checkout: null,
-    },
+    data: viewportMocks.continuationData,
   }),
   useContinueThread: () => ({ isPending: false, mutate: vi.fn() }),
 }));
@@ -226,6 +229,20 @@ afterEach(() => {
   resetPluginSlotStoreForTest();
   viewportMocks.isCompactViewport = false;
   viewportMocks.isPointerCoarse = false;
+  viewportMocks.continuationData = {
+    available: true,
+    canRetryNow: true,
+    pending: false,
+    action: "retry",
+    failureLabel: "Run failed",
+    cause: "The provider did not start the turn within 5 minutes.",
+    message: null,
+    retryAt: null,
+    retryAttempt: null,
+    model: "gpt-test",
+    permissionMode: null,
+    checkout: null,
+  };
   viewportMocks.attentionState = {
     data: { questions: [], callbacks: [] },
     error: null,
@@ -288,7 +305,7 @@ describe("ComposerAboveDock combinations", () => {
     },
   );
 
-  it("wraps owner recovery and native attention entries in composer cards and omits empty attention", () => {
+  it("routes owner recovery into the error card and native waits into the unified strip drawer", () => {
     const { container, rerender } = render(
       <FollowUpPromptBox
         {...baseProps()}
@@ -307,16 +324,14 @@ describe("ComposerAboveDock combinations", () => {
       />,
     );
 
-    const stack = container.querySelector("[data-composer-banner-stack]");
-    expect(stack?.querySelectorAll("[data-composer-card]")).toHaveLength(1);
+    const errorCard = container
+      .querySelector("[data-composer-error-card]")
+      ?.closest("[data-composer-card]");
+
+    expect(errorCard?.getAttribute("data-composer-card-tone")).toBe("warning");
     expect(
-      [...(stack?.children ?? [])].filter(
-        (child) => !child.hasAttribute("data-composer-queue"),
-      ),
+      container.querySelectorAll("[data-composer-error-card]"),
     ).toHaveLength(1);
-    expect(
-      stack?.firstElementChild?.getAttribute("data-composer-card-tone"),
-    ).toBe("warning");
 
     viewportMocks.attentionState = {
       data: {
@@ -352,12 +367,140 @@ describe("ComposerAboveDock combinations", () => {
       />,
     );
 
-    const cards = container.querySelectorAll("[data-composer-card]");
-    expect(cards).toHaveLength(2);
+    expect(container.querySelector("[data-composer-error-card]")).toBeNull();
+    const strip = container.querySelector("[data-composer-strip]");
+    expect(strip).not.toBeNull();
+    fireEvent.click(strip!.querySelector("button")!);
+    expect(
+      container.querySelector('[data-composer-strip-drawer="waits"]'),
+    ).not.toBeNull();
     expect(
       container.querySelector("[data-native-callback='thr_1']"),
     ).not.toBeNull();
-    expect(screen.getByLabelText("Waiting on this chat")).not.toBeNull();
+    expect(screen.getByText("Waiting on this chat")).not.toBeNull();
+  });
+
+  it("folds multiple detached errors into one card with inline expansion", () => {
+    viewportMocks.attentionState = {
+      data: { questions: [], callbacks: [] },
+      error: new Error("boom"),
+    };
+
+    const { container } = render(
+      <FollowUpPromptBox
+        {...baseProps()}
+        attention={
+          <>
+            <ThreadContinueControl threadId="thr_1" errored />
+            <ThreadMachineStatusBanner
+              host={
+                {
+                  id: "host_1",
+                  name: "Dev box",
+                  machineProviderId: "prov_1",
+                  lifecycle: { phase: "suspended" },
+                } as never
+              }
+              provider={undefined}
+              phase="suspended"
+              error="Resume timed out"
+              onResume={vi.fn()}
+            />
+            <ThreadOwnerRecovery
+              recovery={{
+                kind: "failed",
+                href: "/threads/thr_owner",
+                title: "Parent",
+              }}
+            />
+            <NativeThreadAttention threadId="thr_1" />
+          </>
+        }
+      />,
+    );
+
+    expect(
+      container.querySelectorAll("[data-composer-error-card]"),
+    ).toHaveLength(1);
+    expect(
+      container
+        .querySelector("[data-composer-error-card]")
+        ?.contains(screen.getByTestId("thread-continue-control")),
+    ).toBe(true);
+
+    const more = container.querySelector<HTMLButtonElement>(
+      "[data-composer-error-more]",
+    );
+
+    expect(more?.textContent).toContain("+3 more");
+    fireEvent.click(more!);
+    expect(
+      container.querySelectorAll("[data-composer-error-row]"),
+    ).toHaveLength(3);
+  });
+
+  it("routes auto-retrying onto the Tier 2 strip instead of the detached error card", () => {
+    viewportMocks.continuationData = {
+      ...viewportMocks.continuationData,
+      pending: true,
+      retryAt: Date.now() + 30_000,
+      retryAttempt: 2,
+      canRetryNow: true,
+    };
+
+    const { container } = render(
+      <FollowUpPromptBox
+        {...baseProps()}
+        attention={<ThreadContinueControl threadId="thr_1" errored />}
+      />,
+    );
+
+    expect(container.querySelector("[data-composer-error-card]")).toBeNull();
+    const strip = container.querySelector("[data-composer-strip]");
+    expect(
+      strip?.contains(screen.getByRole("button", { name: "Retry now" })),
+    ).toBe(true);
+  });
+
+  it("shares one unified strip row between live steps and Glance with a shared upward drawer", () => {
+    const { container } = render(
+      <ComposerPanelsProvider>
+        <ComposerPanel title="Glance" icon={null}>
+          <div>Glance body</div>
+        </ComposerPanel>
+        <FollowUpPromptBox
+          {...baseProps()}
+          working={{
+            kind: "detail",
+            label: "Verifying",
+            detail: "Running checks",
+            startedAt: Date.now(),
+            pendingTodos: {
+              sourceSeq: 1,
+              updatedAt: Date.now(),
+              items: [
+                { id: "1", text: "One", status: "completed" },
+                { id: "2", text: "Two", status: "completed" },
+                { id: "3", text: "Three", status: "completed" },
+                { id: "4", text: "Four", status: "completed" },
+              ],
+            },
+          }}
+        />
+      </ComposerPanelsProvider>,
+    );
+
+    const band = container.querySelector("[data-composer-banner-band]");
+    const strip = band?.querySelector("[data-composer-strip]");
+    expect(strip).not.toBeNull();
+    expect(strip?.textContent).toContain("4/4 steps");
+    expect(
+      strip?.contains(screen.getByRole("button", { name: "Glance" })),
+    ).toBe(true);
+    fireEvent.click(strip!.querySelector('[role="status"]')!);
+    expect(
+      strip?.querySelector('[data-composer-strip-drawer="live"]'),
+    ).not.toBeNull();
   });
 
   it("keeps native attention errors in an error-toned card", () => {
@@ -449,7 +592,7 @@ describe("ComposerAboveDock combinations", () => {
     ).toBe(true);
   });
 
-  it("keeps mobile working detail inside an opaque card when the status tray opens", () => {
+  it("keeps mobile working detail on the unified strip with an upward drawer above the flush queue", () => {
     viewportMocks.isCompactViewport = true;
 
     const { container } = render(
@@ -462,17 +605,24 @@ describe("ComposerAboveDock combinations", () => {
           startedAt: Date.now(),
         }}
         queue={
-          <PromptStackCard attachedToComposer ariaLabel="Queued messages">
-            <div>Queued</div>
-          </PromptStackCard>
+          <section data-composer-queue-section="" aria-label="Queued messages">
+            Queued
+          </section>
         }
         queuedMessageCount={1}
       />,
     );
 
-    const tray = container.querySelector("[data-composer-status-tray]");
-    const workingStatus = tray?.querySelector('[role="status"]');
-    expect(workingStatus?.closest("[data-composer-card]")).not.toBeNull();
+    expect(container.querySelector("[data-composer-status-tray]")).toBeNull();
+    const band = container.querySelector("[data-composer-banner-band]");
+    const strip = band?.querySelector("[data-composer-strip]");
+    const workingStatus = strip?.querySelector('[role="status"]');
+    expect(workingStatus).not.toBeNull();
+    fireEvent.click(workingStatus!);
+    expect(
+      strip?.querySelector('[data-composer-strip-drawer="live"]')?.textContent,
+    ).toContain("Running verification");
+    expect(band?.querySelector("[data-composer-queue-section]")).not.toBeNull();
   });
 
   it.each(["archive", "needs-you"] as const)(
@@ -561,5 +711,119 @@ describe("ComposerAboveDock combinations", () => {
     expect(
       screen.getByRole("dialog", { name: "Approval needed" }),
     ).toBeTruthy();
+  });
+
+  it("pins mobile two-tap Archive at the trailing edge of the unified strip in idle and active states", () => {
+    const onArchive = vi.fn();
+    viewportMocks.isCompactViewport = false;
+
+    const { container, rerender } = render(
+      <ComposerPanelsProvider>
+        <ComposerPanel title="Glance" icon={null}>
+          <div>Glance body</div>
+        </ComposerPanel>
+        <FollowUpPromptBox
+          {...baseProps()}
+          mobileArchiveAction={
+            <MobileTwoTapArchiveButton threadId="thr_1" onArchive={onArchive} />
+          }
+        />
+      </ComposerPanelsProvider>,
+    );
+
+    expect(container.querySelector("[data-mobile-archive-button]")).toBeNull();
+
+    viewportMocks.isCompactViewport = true;
+    rerender(
+      <ComposerPanelsProvider>
+        <ComposerPanel title="Glance" icon={null}>
+          <div>Glance body</div>
+        </ComposerPanel>
+        <FollowUpPromptBox
+          {...baseProps()}
+          mobileArchiveAction={
+            <MobileTwoTapArchiveButton threadId="thr_1" onArchive={onArchive} />
+          }
+        />
+      </ComposerPanelsProvider>,
+    );
+
+    const idleStrip = container.querySelector("[data-composer-strip-idle]");
+
+    const idleArchive = idleStrip?.querySelector<HTMLButtonElement>(
+      "[data-composer-strip-trailing] [data-mobile-archive-button]",
+    );
+
+    expect(idleArchive).not.toBeNull();
+    expect(idleStrip?.hasAttribute("data-has-trailing")).toBe(true);
+
+    rerender(
+      <ComposerPanelsProvider>
+        <ComposerPanel title="Glance" icon={null}>
+          <div>Glance body</div>
+        </ComposerPanel>
+        <FollowUpPromptBox
+          {...baseProps()}
+          working={{
+            kind: "detail",
+            label: "Verifying",
+            detail: "Running checks",
+            startedAt: Date.now(),
+            pendingTodos: {
+              sourceSeq: 1,
+              updatedAt: Date.now(),
+              items: [{ id: "1", text: "One", status: "in_progress" }],
+            },
+          }}
+          mobileArchiveAction={
+            <MobileTwoTapArchiveButton threadId="thr_1" onArchive={onArchive} />
+          }
+        />
+      </ComposerPanelsProvider>,
+    );
+
+    const activeStrip = container.querySelector("[data-composer-strip]");
+
+    const activeTrailing = activeStrip?.querySelector(
+      "[data-composer-strip-trailing]",
+    );
+
+    const activeArchive = activeTrailing?.querySelector<HTMLButtonElement>(
+      "[data-mobile-archive-button]",
+    );
+
+    expect(activeStrip?.hasAttribute("data-composer-strip-idle")).toBe(false);
+    expect(activeArchive).not.toBeNull();
+    expect(activeStrip?.lastElementChild).toBe(activeTrailing);
+
+    fireEvent.click(activeArchive!);
+    expect(onArchive).not.toHaveBeenCalled();
+    expect(activeArchive?.getAttribute("data-mobile-archive-button")).toBe(
+      "armed",
+    );
+    fireEvent.click(activeArchive!);
+    expect(onArchive).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <ComposerPanelsProvider>
+        <ComposerPanel title="Glance" icon={null}>
+          <div>Glance body</div>
+        </ComposerPanel>
+        <FollowUpPromptBox
+          {...baseProps()}
+          mobileActionRow={
+            <MobileArchiveReadinessRow
+              onNotReady={vi.fn()}
+              onArchive={vi.fn()}
+            />
+          }
+          mobileArchiveAction={
+            <MobileTwoTapArchiveButton threadId="thr_1" onArchive={onArchive} />
+          }
+        />
+      </ComposerPanelsProvider>,
+    );
+
+    expect(container.querySelector("[data-mobile-archive-button]")).toBeNull();
   });
 });

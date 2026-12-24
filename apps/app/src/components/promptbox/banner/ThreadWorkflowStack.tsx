@@ -11,6 +11,7 @@ import {
   ThreadWorkflowCard,
   ThreadWorkflowSummary,
 } from "@/components/promptbox/banner/ThreadWorkflowCard";
+import { useRegisterComposerStripItem } from "@/components/promptbox/chrome/composer-chrome-registry";
 import {
   PROMPT_STACK_DISCLOSURE_TRIGGER_CLASS,
   PromptStackCollapseRow,
@@ -65,7 +66,53 @@ export function ThreadWorkflowStack({
   const running = workflows.filter((workflow) => workflow.status === "pending");
   const front = running[0];
 
-  if (!front) {
+  const registered = useRegisterComposerStripItem(
+    front
+      ? {
+          id: "workflows",
+          category: "live",
+          priority: 34,
+          drawerGroup: "live",
+          tone: "active",
+          badgeCount: running.length,
+          version: running
+            .map(
+              (workflow) =>
+                `${workflow.id}:${workflow.workflow?.agents?.length ?? 0}`,
+            )
+            .join("|"),
+          renderStrip: ({ drawerOpen, toggleDrawer }) => (
+            <button
+              type="button"
+              aria-expanded={drawerOpen}
+              onClick={() => toggleDrawer("live")}
+              className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-md py-0.5 text-left text-xs hover:bg-state-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+            >
+              <ThreadWorkflowSummary workflow={front} />
+              {running.length > 1 ? (
+                <span className="shrink-0 text-2xs tabular-nums text-muted-foreground">
+                  +{running.length - 1}
+                </span>
+              ) : null}
+            </button>
+          ),
+          renderDrawerSection: () => (
+            <div className="flex flex-col gap-2">
+              {running.map((workflow) => (
+                <ThreadWorkflowCard
+                  key={workflow.id}
+                  workflow={workflow}
+                  isExpanded={expandedWorkflowIds.has(workflow.id)}
+                  onToggle={() => onToggleWorkflow(workflow.id)}
+                />
+              ))}
+            </div>
+          ),
+        }
+      : null,
+  );
+
+  if (!front || registered) {
     return null;
   }
 

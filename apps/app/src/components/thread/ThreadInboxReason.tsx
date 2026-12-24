@@ -35,6 +35,7 @@ import {
 } from "@omnyo/shared-ui/status-row";
 import { RouteAnchor } from "@/components/ui/app-route-anchor";
 import { PromptStackCard } from "@/components/promptbox/banner/PromptStackCard";
+import { useRegisterComposerStripItem } from "@/components/promptbox/chrome/composer-chrome-registry";
 import { ErrorDetail } from "@/components/ui/error-detail";
 import { formatErrorForDisplay } from "@/lib/http-error";
 import { getThreadRoutePath } from "@/lib/route-paths";
@@ -859,26 +860,6 @@ export function ThreadInboxReason({
 
   const showLip = section !== "waiting" && needsYou !== null && !isDismissed;
 
-  if (section === "needs-you") {
-    if (!showLip || needsYou === null) return null;
-
-    return (
-      <NeedsYouLip
-        expandedByDefault={expandNeedsYou}
-        needsYou={needsYou}
-        layout={layout}
-        role="status"
-        sending={sending}
-        resources={resources}
-        onPrimarySend={onSendExactReply ? handlePrimarySend : undefined}
-        onEditExactReply={onEditExactReply}
-        onFocusComposer={onFocusComposer}
-        onOpenDecision={onOpenDecision}
-        onDismiss={handleDismiss}
-      />
-    );
-  }
-
   const waitCount = actionableWaits.length + (explicitWait ? 1 : 0);
 
   const hasLinkedPrimary =
@@ -914,8 +895,6 @@ export function ThreadInboxReason({
     primaryTiming.length > 0 ||
     waitCount > 0;
 
-  if (!showLip && !hasWaitingContent) return null;
-
   const waitingReason = showWaitingHeadline ? (entry?.reason ?? null) : null;
 
   const primaryDetail =
@@ -935,22 +914,273 @@ export function ThreadInboxReason({
       </>
     ) : null;
 
+  const needsYouNode =
+    showLip && needsYou !== null ? (
+      <NeedsYouLip
+        expandedByDefault={expandNeedsYou}
+        needsYou={needsYou}
+        layout={layout}
+        role={section === "needs-you" ? "status" : undefined}
+        sending={sending}
+        resources={resources}
+        onPrimarySend={onSendExactReply ? handlePrimarySend : undefined}
+        onEditExactReply={onEditExactReply}
+        onFocusComposer={onFocusComposer}
+        onOpenDecision={onOpenDecision}
+        onDismiss={handleDismiss}
+      />
+    ) : null;
+
+  const waitingBodyNode = hasWaitingContent ? (
+    <div className="space-y-1.5" role="status">
+      {waitingReason !== null || primaryDetail !== null ? (
+        <Notice
+          tone="neutral"
+          icon="Clock"
+          variant="bare"
+          heading={
+            waitingReason !== null && waitingReason.kind !== "deliver"
+              ? "Waiting:"
+              : undefined
+          }
+          meta={waitingReason === null ? undefined : primaryDetail}
+        >
+          {waitingReason === null ? (
+            <span className="text-muted-foreground">{primaryDetail}</span>
+          ) : waitingReason.kind === "deliver" ? (
+            <DeliverReason
+              text={waitingReason.text}
+              waiterIds={
+                waitingReason.threadId === threadId
+                  ? (waitList?.waitingChatIds ?? NO_WAITERS)
+                  : NO_WAITERS
+              }
+            />
+          ) : (
+            waitingReason.text
+          )}
+        </Notice>
+      ) : null}
+      {waitCount > 0 ? (
+        <div>
+          <SectionHeader
+            title="Waiting on"
+            count={waitCount}
+            countLabel={
+              waitCount === 1 ? "1 open wait" : `${waitCount} open waits`
+            }
+            className="border-b border-border-seam px-1 pb-1"
+          />
+          <StatusList label="What this chat is waiting on" variant="plain">
+            {explicitWait ? (
+              <ExplicitWaitRow
+                key={`${explicitWait.threadId}:${explicitWait.waitId}:${explicitWait.generation}`}
+                wait={explicitWait}
+                now={now}
+                refresh={refreshWaits}
+              />
+            ) : null}
+            {actionableWaits.map((wait) => {
+              const linkedPrimary = wait.id === entry?.waiting?.waitId;
+              const sources = chatWaits.get(wait.id) ?? [];
+
+              const nextCheckAt =
+                wait.nextCheckAt ??
+                (linkedPrimary ? (entry?.waiting?.checkAt ?? null) : null);
+
+              const returnAt = linkedPrimary
+                ? (entry?.waiting?.returnAt ?? null)
+                : null;
+
+              const singleSourceTitle =
+                sources.length === 1 && sources[0]?.label === wait.forText;
+
+              const reportable =
+                wait.kind === "report" && wait.status === "live";
+
+              const failed =
+                waitAction.isError && waitAction.variables?.waitId === wait.id;
+
+              const watching = unmetWatchedLabels(wait);
+
+              const timing = waitTiming({ wait, nextCheckAt, returnAt, now });
+
+              const detailParts: ReactNode[] = [];
+
+              if (sources.length > 0 && !singleSourceTitle) {
+                detailParts.push(
+                  <span key="sources">
+                    Waiting on{" "}
+                    <WaitSources sources={sources} resources={resources} />
+                  </span>,
+                );
+              }
+
+              if (watching.length > 0) {
+                detailParts.push(
+                  <span key="watching">
+                    Watching for {watching.join(", ")}
+                  </span>,
+                );
+              }
+
+              if (timing.length > 0) {
+                detailParts.push(
+                  <span key="timing" className="text-subtle-foreground">
+                    <TimingLine items={timing} />
+                  </span>,
+                );
+              }
+
+              return (
+                <StatusRow
+                  key={wait.id}
+                  tone={waitTone(wait)}
+                  title={
+                    singleSourceTitle ? (
+                      <span className="block whitespace-normal break-words">
+                        <WaitSources sources={sources} resources={resources} />
+                      </span>
+                    ) : (
+                      <span
+                        className="line-clamp-2 block whitespace-normal break-words"
+                        title={wait.forText}
+                      >
+                        {wait.forText}
+                      </span>
+                    )
+                  }
+                  status={waitStatusLabel(wait)}
+                  detail={
+                    detailParts.length === 0 ? undefined : (
+                      <span className="flex flex-col">{detailParts}</span>
+                    )
+                  }
+                  error={
+                    failed
+                      ? waitError(
+                          waitAction.error,
+                          waitAction.variables?.action === "happened",
+                        )
+                      : undefined
+                  }
+                  actions={
+                    <>
+                      {reportable ? (
+                        <Button
+                          type="button"
+                          variant="soft"
+                          size="xs"
+                          aria-label={`It happened: ${wait.forText}`}
+                          onClick={() =>
+                            waitAction.mutate({
+                              action: "happened",
+                              threadId: waitOwnerId,
+                              waitId: wait.id,
+                              note: null,
+                            })
+                          }
+                        >
+                          It happened
+                        </Button>
+                      ) : null}
+                      <Button
+                        type="button"
+                        variant={reportable ? "ghost" : "soft"}
+                        size="xs"
+                        aria-label={`Cancel wait: ${wait.forText}`}
+                        onClick={() =>
+                          waitAction.mutate({
+                            action: "cancel-wait",
+                            threadId: waitOwnerId,
+                            waitId: wait.id,
+                          })
+                        }
+                      >
+                        Cancel
+                      </Button>
+                    </>
+                  }
+                />
+              );
+            })}
+          </StatusList>
+        </div>
+      ) : null}
+    </div>
+  ) : null;
+
+  const needsYouRegistered = useRegisterComposerStripItem(
+    section === "needs-you" && showLip && needsYou !== null
+      ? {
+          id: "needs-you",
+          category: "action",
+          priority: 20,
+          tone: "warning",
+          version: `${needsYou.latch}:${needsYou.text}:${sending}`,
+          renderStrip: () => needsYouNode,
+        }
+      : null,
+  );
+
+  const waitingRegistered = useRegisterComposerStripItem(
+    section === "waiting" && hasWaitingContent
+      ? {
+          id: "inbox-waits",
+          category: "wait",
+          priority: 40,
+          drawerGroup: "waits",
+          tone: "neutral",
+          badgeCount: Math.max(1, waitCount),
+          version: `${waitCount}:${waitingReason?.text ?? ""}:${actionableWaits.map((wait) => `${wait.id}:${wait.status}`).join("|")}:${explicitWait?.waitId ?? ""}`,
+          renderStrip: ({ drawerOpen, toggleDrawer }) => (
+            <button
+              type="button"
+              aria-expanded={drawerOpen}
+              onClick={() => toggleDrawer("waits")}
+              className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-md py-0.5 text-left text-xs text-muted-foreground hover:bg-state-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+            >
+              <Icon
+                name="Clock"
+                className="size-3.5 shrink-0"
+                aria-hidden="true"
+              />
+              <span className="min-w-0 truncate">
+                <span className="font-medium text-foreground">
+                  {waitCount > 0
+                    ? `Waiting on ${waitCount} ${waitCount === 1 ? "item" : "items"}`
+                    : "Waiting"}
+                </span>
+                {waitingReason !== null
+                  ? ` · ${waitingReason.text}`
+                  : explicitWait !== null
+                    ? ` · ${explicitWait.nextStep}`
+                    : actionableWaits[0]
+                      ? ` · ${actionableWaits[0].forText}`
+                      : null}
+              </span>
+            </button>
+          ),
+          renderDrawerSection: () => waitingBodyNode,
+        }
+      : null,
+  );
+
+  if (section === "needs-you") {
+    if (!showLip || needsYou === null || needsYouRegistered) return null;
+
+    return needsYouNode;
+  }
+
+  if (section === "waiting" && waitingRegistered) {
+    return null;
+  }
+
+  if (!showLip && !hasWaitingContent) return null;
+
   return (
     <div className="space-y-1.5" role="status">
-      {showLip && needsYou !== null ? (
-        <NeedsYouLip
-          expandedByDefault={expandNeedsYou}
-          needsYou={needsYou}
-          layout={layout}
-          sending={sending}
-          resources={resources}
-          onPrimarySend={onSendExactReply ? handlePrimarySend : undefined}
-          onEditExactReply={onEditExactReply}
-          onFocusComposer={onFocusComposer}
-          onOpenDecision={onOpenDecision}
-          onDismiss={handleDismiss}
-        />
-      ) : null}
+      {needsYouNode}
       {waitingReason !== null || primaryDetail !== null ? (
         <Notice
           tone="neutral"

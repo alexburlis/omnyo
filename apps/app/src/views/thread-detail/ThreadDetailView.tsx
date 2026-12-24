@@ -3531,6 +3531,7 @@ function ThreadDetailViewContent(
           onDismissNeedsYou={setDismissedProseKey}
           thread={thread}
           working={composerWorking}
+          hostConnectionNotice={hostConnectionNotice}
         />
       </ComposerThreadDetailsContext.Provider>
     </AfterThreadReadPaint>
@@ -3831,7 +3832,7 @@ function ThreadDetailViewContent(
                 contextBoundarySeq,
                 hasPagedHistory,
                 hasOlderTimelineRows,
-                hostConnectionNotice,
+                hostConnectionNotice: hasComposer ? null : hostConnectionNotice,
                 isCatchingUpTimeline,
                 isLoadingOlderTimelineRows,
                 isThreadTimelinePending,
@@ -3861,8 +3862,11 @@ function ThreadDetailViewContent(
                 resolveMentionLink,
                 readOnly: isReadOnlyDisplay,
                 showOngoingIndicator,
-                ongoingIndicatorPlacement:
-                  composerWorking === "timeline" ? "timeline" : "composer",
+                ongoingIndicatorPlacement: hasComposer
+                  ? "composer"
+                  : composerWorking === "timeline"
+                    ? "timeline"
+                    : "composer",
                 pendingTodos: timelineTodos,
                 timelineRows: displayedTimelineRows,
                 isStopping: thread.status === "stopping",

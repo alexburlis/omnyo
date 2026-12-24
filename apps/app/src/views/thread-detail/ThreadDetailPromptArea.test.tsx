@@ -1579,7 +1579,7 @@ describe("ThreadDetailPromptArea", () => {
     );
   });
 
-  it("joins a paused send to the editor only while it is the last queue card", async () => {
+  it("keeps a paused send flush in the dock until the inline queue editor opens", async () => {
     const outbox =
       await import("@/components/promptbox/banner/WaitingToSendCard");
 
@@ -1616,10 +1616,10 @@ describe("ThreadDetailPromptArea", () => {
         name: "Messages waiting to send",
       });
 
-      expect(card.hasAttribute("data-queue-attached")).toBe(true);
+      expect(card.hasAttribute("data-composer-queue-section")).toBe(true);
       mocks.queuedMessages = [makeQueuedMessage()];
       rerender(buildPromptAreaElement({ queuedMessageCount: 1 }));
-      expect(card.hasAttribute("data-queue-attached")).toBe(false);
+      expect(card.hasAttribute("data-composer-queue-section")).toBe(true);
       fireEvent.click(
         screen.getByRole("button", { name: "Edit queued message 1" }),
       );
@@ -1627,7 +1627,7 @@ describe("ThreadDetailPromptArea", () => {
       expect(
         screen.getByRole("region", { name: "Messages waiting to send" }),
       ).toBe(card);
-      expect(card.hasAttribute("data-queue-attached")).toBe(false);
+      expect(card.hasAttribute("data-composer-queue-section")).toBe(false);
     } finally {
       waiting.mockRestore();
     }
@@ -1639,9 +1639,7 @@ describe("ThreadDetailPromptArea", () => {
     renderPromptArea({ queuedMessageCount: 3 });
 
     screen.getByRole("status", { name: "Loading queued messages" });
-    expect(screen.getByLabelText("Queued messages").textContent).toBe(
-      "3queued messages",
-    );
+    expect(screen.getByLabelText("Queued messages").textContent).toBe("+2");
   });
 
   it("keeps sent-message edit submission out of the normal send path", async () => {

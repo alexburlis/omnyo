@@ -1,5 +1,4 @@
 import { ComposerControl } from "./ComposerToolbar";
-import { ComposerPanelSlot } from "./ComposerPanels";
 import { useInterfaceOption } from "@/lib/interface-detail";
 import {
   calculateContextWindowUsagePercent,
@@ -18,7 +17,6 @@ import type { FollowUpSubmitMode, PromptDraftState } from "@omnyo/client-core";
 import {
   memo,
   useCallback,
-  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -65,10 +63,11 @@ import {
 import {
   ComposerAboveDock,
   ComposerBannerStack,
-  ComposerStatusLine,
-  ComposerStatusTray,
-  ComposerStatusTrayToggle,
-  PromptStackCard,
+  ComposerChromeProvider,
+  ComposerErrorCard,
+  ComposerLiveActivityRegistrar,
+  ComposerUnifiedStrip,
+  useRegisterComposerStripItem,
 } from "./chrome";
 import type { ComposerWorkingState } from "./composer-activity";
 import {
@@ -233,6 +232,7 @@ export interface FollowUpPromptBoxProps {
   showScrollToBottomButton?: boolean;
   pendingInteraction?: ReactNode;
   mobileActionRow?: ReactNode;
+  mobileArchiveAction?: ReactNode;
   working?: ComposerWorkingState | null;
 }
 
@@ -306,7 +306,7 @@ function FollowUpPromptBoxWithComposer({
   stack,
   inlineCompanion = null,
   queue = null,
-  queuedMessageCount,
+  queuedMessageCount: _queuedMessageCount,
   activePromptMode = null,
   composer,
   contextWindowUsage,
@@ -337,6 +337,7 @@ function FollowUpPromptBoxWithComposer({
   showScrollToBottomButton = true,
   pendingInteraction = null,
   mobileActionRow = null,
+  mobileArchiveAction = null,
   working = null,
 }: FollowUpPromptBoxWithComposerProps) {
   const submitMode = composer.submitMode;
@@ -452,12 +453,10 @@ function FollowUpPromptBoxWithComposer({
   const focusOnOpen = useInterfaceOption("autoFocus");
   const showContextUsage = useInterfaceOption("contextUsage");
   const [autoFocus] = useState(focusOnOpen || isCompactViewport);
-  const [statusTrayOpenState, setStatusTrayOpenState] = useState(false);
   const [composerStateKey, setComposerStateKey] = useState(collapseResetKey);
 
   if (composerStateKey !== collapseResetKey) {
     setComposerStateKey(collapseResetKey);
-    setStatusTrayOpenState(false);
     setReturnedFromTerminal(false);
   }
 
@@ -473,24 +472,9 @@ function FollowUpPromptBoxWithComposer({
     ? null
     : pendingInteraction;
 
-  const usesStatusTray =
-    isCompactViewport && (!hasPendingInteraction || showsMobileActionRow);
-
-  const statusTrayId = useId();
-  const [statusTrayHasContent, setStatusTrayHasContent] = useState(false);
-
-  const statusTrayOpen =
-    usesStatusTray && statusTrayHasContent && statusTrayOpenState;
-
-  const toggleStatusTray = useCallback(() => {
-    setStatusTrayOpenState((current) => !current);
-  }, []);
-
-  const handleStatusTrayContentChange = useCallback((hasContent: boolean) => {
-    setStatusTrayHasContent(hasContent);
-
-    if (!hasContent) setStatusTrayOpenState(false);
-  }, []);
+  const hasDockSurface =
+    (!hasPendingInteraction && !showsMobileActionRow && !isTerminalShown) ||
+    showsMobileActionRow;
 
   const [arrivalFromHeight] = useState(arrivalHeight);
 
@@ -965,31 +949,7 @@ function FollowUpPromptBoxWithComposer({
           }
           suppressSuggestion={suppressSuggestion}
           editorLayout="thread"
-          modeHeader={
-            execution.handoff?.active ? (
-              <div className="flex min-h-7 items-center gap-1.5 text-xs text-subtle-foreground">
-                <Icon
-                  name="MessageSquarePlus"
-                  className="size-3.5 shrink-0"
-                  aria-hidden
-                />
-                <span>Handoff to new chat</span>
-                <Button
-                  type="button"
-                  size="icon"
-                  variant="ghost"
-                  className="ml-auto size-6 shrink-0 text-subtle-foreground"
-                  onClick={execution.handoff.onExit}
-                  disabled={executionControlsDisabled}
-                  aria-label="Exit handoff"
-                >
-                  <Icon name="X" className="size-3" aria-hidden />
-                </Button>
-              </div>
-            ) : isShellMode ? (
-              <ComposerShellModeHeader />
-            ) : null
-          }
+          modeHeader={null}
           footerStart={footerStart}
         />
       </div>
@@ -1007,55 +967,129 @@ function FollowUpPromptBoxWithComposer({
     <ComposerExtensionHost
       controller={extensionController}
       defaultRenderer={
-        <DefaultFollowUpComposer
-          threadId={
-            composerScope?.kind === "thread" ? composerScope.threadId : null
-          }
-          active={composer.threadRuntimeDisplayStatus === "active"}
-          machineStatus={
-            hasPendingInteraction && !showsMobileActionRow
-              ? machineStatus
-              : null
-          }
-          composerElement={composerElement}
-          composerLip={composerLip}
-          backgroundActivity={backgroundActivity}
-          showsPrompt={showsPrompt}
-          hasPluginComposerScope={
-            composerScope !== null &&
-            !suppressPluginComposerCustomizations &&
-            !hasPendingInteraction &&
-            !(
-              submitMode.kind === "blocked" &&
-              submitMode.reason === "pending-interaction"
-            )
-          }
-          isPrimaryComposer={isPrimaryComposer}
-          pendingInteraction={visiblePendingInteraction}
-          mobileActionRow={showsMobileActionRow ? mobileActionRow : null}
-          working={working}
-          showScrollToBottomButton={showScrollToBottomButton}
-          attention={attention}
-          stack={stack}
-          inlineCompanion={inlineCompanion}
-          queue={queue}
-          statusTray={
-            usesStatusTray
-              ? {
-                  id: statusTrayId,
-                  open: statusTrayOpen,
-                  hasContent: statusTrayHasContent,
-                  queuedMessageCount,
-                  resetKey: collapseResetKey,
-                  onContentChange: handleStatusTrayContentChange,
-                  onToggle: toggleStatusTray,
-                }
-              : null
-          }
-        />
+        <ComposerChromeProvider
+          enabled={hasDockSurface && !hasPendingInteraction}
+        >
+          <DefaultFollowUpComposer
+            threadId={
+              composerScope?.kind === "thread" ? composerScope.threadId : null
+            }
+            active={composer.threadRuntimeDisplayStatus === "active"}
+            machineStatus={
+              hasPendingInteraction && !showsMobileActionRow
+                ? machineStatus
+                : null
+            }
+            composerElement={composerElement}
+            composerLip={composerLip}
+            backgroundActivity={backgroundActivity}
+            showsPrompt={showsPrompt}
+            hasPluginComposerScope={
+              composerScope !== null &&
+              !suppressPluginComposerCustomizations &&
+              !hasPendingInteraction &&
+              !(
+                submitMode.kind === "blocked" &&
+                submitMode.reason === "pending-interaction"
+              )
+            }
+            isPrimaryComposer={isPrimaryComposer}
+            pendingInteraction={visiblePendingInteraction}
+            mobileActionRow={showsMobileActionRow ? mobileActionRow : null}
+            mobileArchiveAction={mobileArchiveAction}
+            working={working}
+            showWorkingTime={showWorkingTime}
+            isShellMode={isShellMode}
+            onExitShellMode={
+              setShellMode ? () => setShellMode(false) : undefined
+            }
+            handoff={execution.handoff ?? null}
+            executionControlsDisabled={executionControlsDisabled}
+            showScrollToBottomButton={showScrollToBottomButton}
+            attention={attention}
+            stack={stack}
+            inlineCompanion={inlineCompanion}
+            queue={queue}
+          />
+        </ComposerChromeProvider>
       }
     />
   );
+}
+
+function ComposerModeRegistrars({
+  isShellMode,
+  handoff,
+  executionControlsDisabled,
+  onExitShellMode,
+}: {
+  isShellMode: boolean;
+  handoff: ExecutionControlsProps["handoff"] | null;
+  executionControlsDisabled: boolean;
+  onExitShellMode?: () => void;
+}) {
+  useRegisterComposerStripItem(
+    isShellMode
+      ? {
+          id: "shell-mode",
+          category: "mode",
+          priority: 10,
+          tone: "mode",
+          version: "shell-mode",
+          renderStrip: () => (
+            <div className="flex min-w-0 flex-1 items-center gap-1.5">
+              <div className="min-w-0 flex-1">
+                <ComposerShellModeHeader />
+              </div>
+              {onExitShellMode ? (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="xs"
+                  aria-label="Exit shell mode"
+                  onClick={onExitShellMode}
+                >
+                  Esc
+                </Button>
+              ) : null}
+            </div>
+          ),
+        }
+      : handoff?.active
+        ? {
+            id: "handoff-mode",
+            category: "mode",
+            priority: 12,
+            tone: "mode",
+            version: `handoff:${executionControlsDisabled}`,
+            renderStrip: () => (
+              <div className="flex min-w-0 flex-1 items-center gap-1.5 text-xs text-muted-foreground">
+                <Icon
+                  name="MessageSquarePlus"
+                  className="size-3.5 shrink-0 text-timeline-accent"
+                  aria-hidden
+                />
+                <span className="font-medium text-foreground">
+                  Handoff to new chat
+                </span>
+                <Button
+                  type="button"
+                  size="icon"
+                  variant="ghost"
+                  className="ml-auto size-6 shrink-0 text-subtle-foreground"
+                  onClick={handoff.onExit}
+                  disabled={executionControlsDisabled}
+                  aria-label="Exit handoff"
+                >
+                  <Icon name="X" className="size-3" aria-hidden />
+                </Button>
+              </div>
+            ),
+          }
+        : null,
+  );
+
+  return null;
 }
 
 interface DefaultFollowUpComposerProps {
@@ -1070,21 +1104,18 @@ interface DefaultFollowUpComposerProps {
   isPrimaryComposer: boolean;
   pendingInteraction?: ReactNode;
   mobileActionRow: ReactNode;
+  mobileArchiveAction: ReactNode;
   working: ComposerWorkingState | null;
+  showWorkingTime: boolean;
+  isShellMode: boolean;
+  onExitShellMode?: () => void;
+  handoff: ExecutionControlsProps["handoff"] | null;
+  executionControlsDisabled: boolean;
   showScrollToBottomButton: boolean;
   attention: ReactNode | null;
   stack: ReactNode | null;
   inlineCompanion: ReactNode;
   queue: ReactNode | null;
-  statusTray: {
-    id: string;
-    open: boolean;
-    hasContent: boolean;
-    queuedMessageCount: number;
-    resetKey: string | number;
-    onContentChange: (hasContent: boolean) => void;
-    onToggle: () => void;
-  } | null;
 }
 
 function DefaultFollowUpComposer({
@@ -1099,72 +1130,94 @@ function DefaultFollowUpComposer({
   isPrimaryComposer,
   pendingInteraction = null,
   mobileActionRow,
+  mobileArchiveAction,
   working: activity,
+  showWorkingTime,
+  isShellMode,
+  onExitShellMode,
+  handoff,
+  executionControlsDisabled,
   showScrollToBottomButton,
   attention,
   stack,
   inlineCompanion,
   queue,
-  statusTray,
 }: DefaultFollowUpComposerProps) {
-  const hideWorkingTime = !useInterfaceOption("workingTime");
+  const isCompactViewport = useIsCompactViewport();
 
-  const working =
-    !backgroundActivity &&
-    activity &&
-    activity !== "timeline" &&
-    activity.kind === "detail"
-      ? activity
-      : null;
+  const workingActivity = activity && activity !== "timeline" ? activity : null;
 
   const workStarted = useChangedSinceMount(Boolean(activity));
-  const activityChanged = useChangedSinceMount(working?.label);
-
-  const announceActivity =
-    activity && activity !== "timeline" && (!statusTray || !working);
 
   const hasDockSurface = showsPrompt || mobileActionRow !== null;
+
+  const hasRichWorkingDetail =
+    workingActivity !== null &&
+    ((workingActivity.pendingTodos?.items.length ?? 0) > 0 ||
+      Boolean(workingActivity.thinkingDetails));
+
+  const workingIsOnStrip =
+    showsPrompt &&
+    hasDockSurface &&
+    workingActivity !== null &&
+    !(workingActivity.kind === "generic" && !hasRichWorkingDetail) &&
+    !(backgroundActivity !== null && !hasRichWorkingDetail);
+
+  const announceActivity = workingActivity !== null && !workingIsOnStrip;
+
+  const needsYouHeaderButtonVisible =
+    useMobileNeedsYouHeaderButtonVisible(threadId);
+
+  const showNeedsYouReopenButton =
+    isCompactViewport && needsYouHeaderButtonVisible;
 
   const statusContent = (
     <ComposerBannersSlot
       enabled={hasPluginComposerScope}
       placement="stack"
       attachedToComposer={
-        <div data-composer-queue="" className="contents">
-          {queue}
-        </div>
+        showsPrompt ? null : (
+          <div data-composer-queue="" className="contents">
+            {queue}
+          </div>
+        )
       }
     >
-      {statusTray === null ? attention : null}
+      {attention}
       {showsPrompt ? null : backgroundActivity}
       {stack}
     </ComposerBannersSlot>
   );
 
-  const showNeedsYouReopenButton =
-    useMobileNeedsYouHeaderButtonVisible(threadId);
+  const needsYouReopenButton =
+    showNeedsYouReopenButton && threadId !== null ? (
+      <MobileNeedsYouHeaderButton threadId={threadId} />
+    ) : null;
 
-  const trayToggle = statusTray?.hasContent ? (
-    <ComposerStatusTrayToggle
-      controlsId={statusTray.id}
-      open={statusTray.open}
-      queuedMessageCount={statusTray.queuedMessageCount}
-      onToggle={statusTray.onToggle}
-    />
-  ) : null;
+  const trailingArchiveAction =
+    isCompactViewport && showsPrompt ? mobileArchiveAction : null;
 
-  const statusLineToggle =
-    statusTray !== null && showNeedsYouReopenButton && threadId !== null ? (
-      <div className="flex shrink-0 items-center gap-1">
-        <MobileNeedsYouHeaderButton threadId={threadId} />
-        {trayToggle}
-      </div>
-    ) : (
-      trayToggle
-    );
+  const trailingAction =
+    needsYouReopenButton !== null || trailingArchiveAction !== null ? (
+      <>
+        {needsYouReopenButton}
+        {trailingArchiveAction}
+      </>
+    ) : null;
 
   return (
     <MobilePendingInteractionProvider>
+      <ComposerLiveActivityRegistrar
+        activity={showsPrompt ? workingActivity : null}
+        showWorkingTime={showWorkingTime}
+        hasBackgroundActivity={backgroundActivity !== null}
+      />
+      <ComposerModeRegistrars
+        isShellMode={isShellMode}
+        handoff={handoff}
+        executionControlsDisabled={executionControlsDisabled}
+        onExitShellMode={onExitShellMode}
+      />
       <ComposerAboveDock
         scrollToBottom={
           showScrollToBottomButton ? (
@@ -1185,101 +1238,33 @@ function DefaultFollowUpComposer({
                 {machineStatus}
               </div>
             ) : null}
-            {statusTray === null && pendingInteraction === null
+            {pendingInteraction === null && mobileActionRow === null
               ? inlineCompanion
               : null}
-            {statusTray === null ? (
-              <ComposerBannerStack className="gap-(--composer-gap) empty:hidden md:after:content-['']">
-                {statusContent}
-                {pendingInteraction}
-              </ComposerBannerStack>
-            ) : (
-              <>
-                <ComposerBannerStack className="empty:hidden">
-                  {attention}
-                  {pendingInteraction}
-                </ComposerBannerStack>
-                {mobileActionRow === null ? (
-                  <ComposerStatusLine
-                    companion={inlineCompanion}
-                    toggle={statusLineToggle}
-                    summary={
-                      working === null || statusTray.open ? null : (
-                        <span
-                          role="status"
-                          title={working.detail}
-                          className="flex min-w-0 flex-1 items-center gap-1.5 px-2 text-xs text-muted-foreground"
-                        >
-                          <span
-                            key={working.label}
-                            className={cn(
-                              "min-w-0 truncate",
-                              activityChanged && REVEALED_CONTENT_MOTION,
-                              "motion-reduce:animate-none",
-                            )}
-                          >
-                            {working.label}
-                          </span>
-                          {hideWorkingTime ||
-                          working.startedAt === null ? null : (
-                            <span
-                              aria-hidden="true"
-                              className="shrink-0 tabular-nums"
-                            >
-                              <LiveDurationText startedAt={working.startedAt} />
-                            </span>
-                          )}
-                        </span>
-                      )
-                    }
-                  />
-                ) : null}
-                <ComposerStatusTray
-                  id={statusTray.id}
-                  open={statusTray.open}
-                  resetKey={statusTray.resetKey}
-                  onContentChange={statusTray.onContentChange}
-                >
-                  {working === null ? null : (
-                    <PromptStackCard className="px-3 py-2">
-                      <p
-                        role="status"
-                        className="flex min-w-0 items-start gap-1.5 text-xs text-muted-foreground"
-                      >
-                        <span
-                          key={working.detail}
-                          className={cn(
-                            "min-w-0 wrap-anywhere",
-                            activityChanged && REVEALED_CONTENT_MOTION,
-                            "motion-reduce:animate-none",
-                          )}
-                        >
-                          {working.detail}
-                        </span>
-                        {statusTray.open && working.startedAt !== null ? (
-                          <span
-                            aria-hidden="true"
-                            className="shrink-0 tabular-nums"
-                          >
-                            <LiveDurationText startedAt={working.startedAt} />
-                          </span>
-                        ) : null}
-                      </p>
-                    </PromptStackCard>
-                  )}
-                  {statusContent}
-                </ComposerStatusTray>
-              </>
-            )}
+            <ComposerErrorCard />
+            <ComposerBannerStack className="gap-(--composer-gap) empty:hidden md:after:content-['']">
+              {statusContent}
+              {pendingInteraction}
+            </ComposerBannerStack>
           </>
         }
         crown={
           <>
-            {showsPrompt && isPrimaryComposer ? <ComposerPanelSlot /> : null}
+            {hasDockSurface ? (
+              <ComposerUnifiedStrip
+                showPanelsSlot={showsPrompt && isPrimaryComposer}
+                trailingAction={trailingAction}
+              />
+            ) : null}
             {showsPrompt ? composerLip : null}
             {showsPrompt ? backgroundActivity : null}
             {hasPluginComposerScope ? (
               <ComposerBannersSlot placement="adjacent" />
+            ) : null}
+            {showsPrompt && queue ? (
+              <div data-composer-queue="" className="contents">
+                {queue}
+              </div>
             ) : null}
           </>
         }
@@ -1288,13 +1273,9 @@ function DefaultFollowUpComposer({
             {mobileActionRow === null ? null : (
               <div
                 data-mobile-composer-action-row=""
-                className={cn(
-                  "flex min-w-0 items-center gap-1",
-                  trayToggle && "pr-2",
-                )}
+                className="flex min-w-0 items-center gap-1"
               >
                 <div className="min-w-0 flex-1">{mobileActionRow}</div>
-                {trayToggle}
               </div>
             )}
             {composerElement}
@@ -1309,9 +1290,9 @@ function DefaultFollowUpComposer({
                 )}
               />
             ) : null}
-            {showsPrompt && announceActivity ? (
+            {showsPrompt && announceActivity && workingActivity ? (
               <span role="status" className="sr-only">
-                {activity.label}
+                {workingActivity.label}
               </span>
             ) : null}
           </>
