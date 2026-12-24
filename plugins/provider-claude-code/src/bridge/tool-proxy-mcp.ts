@@ -25,11 +25,46 @@ export type ToolCallForwarder = (
   isError?: boolean;
 }>;
 
+export interface BuildBridgeMcpServerOptions {
+  toolSearchEnabled?: boolean;
+}
+
+export function isClaudeToolSearchDisabled(env: NodeJS.ProcessEnv): boolean {
+  const raw = env.ENABLE_TOOL_SEARCH?.trim().toLowerCase();
+
+  return raw === "0" || raw === "false" || raw === "off";
+}
+
+function buildToolMeta(
+  def: DynamicTool,
+  toolSearchEnabled: boolean,
+): Record<string, unknown> | undefined {
+  if (def.exposure === undefined || !toolSearchEnabled) {
+    return def.name === CLAUDE_USER_QUESTION_TOOL_NAME
+      ? { "anthropic/alwaysLoad": true }
+      : undefined;
+  }
+
+  if (def.exposure === "eager") {
+    return { "anthropic/alwaysLoad": true };
+  }
+
+  if (def.exposure === "deferred-native") {
+    return typeof def.searchHint === "string" && def.searchHint.length > 0
+      ? { "anthropic/searchHint": def.searchHint }
+      : undefined;
+  }
+
+  return undefined;
+}
+
 export function buildBridgeMcpServer(
   dynamicTools: DynamicTool[],
   forwardToolCall: ToolCallForwarder,
+  options?: BuildBridgeMcpServerOptions,
 ): McpSdkServerConfigWithInstance {
   const toolsByName = new Map(dynamicTools.map((def) => [def.name, def]));
+  const toolSearchEnabled = options?.toolSearchEnabled !== false;
 
   const instance = new McpServer(
     { name: OMNYO_BRIDGE_MCP_SERVER_NAME, version: "1.0.0" },
@@ -37,14 +72,16 @@ export function buildBridgeMcpServer(
   );
 
   instance.server.setRequestHandler(ListToolsRequestSchema, () => ({
-    tools: dynamicTools.map((def) => ({
-      name: def.name,
-      description: def.description,
-      inputSchema: normalizeInputSchema(def.inputSchema),
-      ...(def.name === CLAUDE_USER_QUESTION_TOOL_NAME
-        ? { _meta: { "anthropic/alwaysLoad": true } }
-        : {}),
-    })),
+    tools: dynamicTools.map((def) => {
+      const meta = buildToolMeta(def, toolSearchEnabled);
+
+      return {
+        name: def.name,
+        description: def.description,
+        inputSchema: normalizeInputSchema(def.inputSchema),
+        ...(meta !== undefined ? { _meta: meta } : {}),
+      };
+    }),
   }));
   instance.server.setRequestHandler(CallToolRequestSchema, async (request) => {
     const def = toolsByName.get(request.params.name);

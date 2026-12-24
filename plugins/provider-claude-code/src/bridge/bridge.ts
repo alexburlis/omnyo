@@ -131,6 +131,7 @@ import {
   buildBridgeMcpServer,
   getAllowedToolNames,
   getBridgeToolName,
+  isClaudeToolSearchDisabled,
   type ToolCallForwarder,
 } from "./tool-proxy-mcp.js";
 import { OMNYO_BRIDGE_MCP_SERVER_NAME } from "../tool-classification.js";
@@ -302,6 +303,7 @@ interface ThreadAttachment {
   approvedPlanPermissionMode: ClaudePermissionMode;
   forkBoundary: string | null;
   providerThreadId?: string;
+  catalogRevision?: string;
   sessionPermissionGrants: ClaudeSessionPermissionGrant[];
   threadIdRef: ThreadIdRef;
 }
@@ -313,6 +315,7 @@ interface CreateThreadAttachmentArgs {
   approvedPlanPermissionMode: ClaudePermissionMode;
   forkBoundary: string | null;
   providerThreadId?: string;
+  catalogRevision?: string;
   sessionConstructionConfig: SessionConstructionConfig;
   sessionOptions: SdkSessionOptions;
   threadIdRef: ThreadIdRef;
@@ -795,6 +798,9 @@ function createForwardToolCall(getThreadId: () => string): ToolCallForwarder {
 
     return forwardToolCall({
       arguments: args,
+      ...(attachment.catalogRevision !== undefined
+        ? { catalogRevision: attachment.catalogRevision }
+        : {}),
       providerThreadId: attachment.providerThreadId ?? threadId,
       scope: threadSession,
       threadId,
@@ -1464,6 +1470,9 @@ function createThreadAttachment(
     forkBoundary: args.forkBoundary,
     ...(args.providerThreadId
       ? { providerThreadId: args.providerThreadId }
+      : {}),
+    ...(args.catalogRevision !== undefined
+      ? { catalogRevision: args.catalogRevision }
       : {}),
     sessionPermissionGrants: [],
     threadIdRef: args.threadIdRef,
@@ -3249,6 +3258,7 @@ function attachThreadSession(
     const mcpServer = buildBridgeMcpServer(
       params.dynamicTools,
       createForwardToolCall(() => threadIdRef.current),
+      { toolSearchEnabled: !isClaudeToolSearchDisabled(env) },
     );
 
     sessionOptions.mcpServers = { [OMNYO_BRIDGE_MCP_SERVER_NAME]: mcpServer };
@@ -3262,6 +3272,9 @@ function attachThreadSession(
     approvedPlanPermissionMode: params.approvedPlanPermissionMode,
     forkBoundary,
     providerThreadId,
+    ...(params.catalogRevision !== undefined
+      ? { catalogRevision: params.catalogRevision }
+      : {}),
     sessionConstructionConfig: toSessionConstructionConfig(params, codeMode),
     sessionOptions,
     threadIdRef,
@@ -3478,6 +3491,7 @@ function toClaudeSessionParams(
     instructionMode: params.instructionMode,
     dynamicTools: params.dynamicTools,
     skillRoots: configuredSkillRoots ?? undefined,
+    catalogRevision: params.catalogRevision,
   });
 }
 
@@ -3499,6 +3513,10 @@ async function runTurnInput(
   const attachment = threadAttachments.get(params.threadId);
 
   if (attachment) {
+    if (params.catalogRevision !== undefined) {
+      attachment.catalogRevision = params.catalogRevision;
+    }
+
     if ("config" in params) {
       applyTurnEnvironment(attachment, params.config);
     }
@@ -3602,6 +3620,7 @@ async function handleTurnStart(
       buildClaudeTurnParams({
         threadId: params.threadId,
         providerThreadId: params.providerThreadId,
+        catalogRevision: params.catalogRevision,
         input: params.input,
         options: params.options,
       }),
@@ -3626,6 +3645,7 @@ async function handleTurnSteer(
         threadId: params.threadId,
         providerThreadId: params.providerThreadId,
         expectedTurnId: params.expectedTurnId,
+        catalogRevision: params.catalogRevision,
         input: params.input,
         options: params.options,
       }),

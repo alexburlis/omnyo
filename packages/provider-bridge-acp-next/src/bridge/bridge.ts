@@ -230,6 +230,8 @@ interface AcpThreadSession {
   supportsLoadSession: boolean;
   policy: AcpSessionPolicy;
   pendingInstructions: string | undefined;
+  catalogRevision: string | undefined;
+  lastInjectedCatalogRevision: string | undefined;
   activePromptKind: "starting" | "turn" | "compaction" | "agent" | null;
   compactionAgentMessage: string;
   compactionUpdateOutcome: AcpCompactionUpdateOutcome | undefined;
@@ -482,6 +484,9 @@ async function forwardDynamicToolCall(
     const result = await sendRuntimeRequest(
       "item/tool/call",
       {
+        ...(session.catalogRevision !== undefined
+          ? { catalogRevision: session.catalogRevision }
+          : {}),
         providerThreadId: session.providerThreadId,
         threadId: session.appThreadId,
         turnId: null,
@@ -619,6 +624,11 @@ async function buildPromptContentBlocks(
 
   if (instructions) {
     session.pendingInstructions = undefined;
+
+    if (session.catalogRevision !== undefined) {
+      session.lastInjectedCatalogRevision = session.catalogRevision;
+    }
+
     blocks.push({
       type: "text",
       text: `<system_instructions>\n${instructions}\n</system_instructions>`,
@@ -1259,6 +1269,8 @@ async function startAgentSessionWhilePending(
       workspaceWriteRoots: params.workspaceWriteRoots,
     },
     pendingInstructions: params.instructions,
+    catalogRevision: params.catalogRevision,
+    lastInjectedCatalogRevision: undefined,
     activePromptKind: null,
     compactionAgentMessage: "",
     compactionUpdateOutcome: undefined,
@@ -1308,6 +1320,10 @@ async function startAgentSessionWhilePending(
 
     if (sessionSetupMeta !== undefined) {
       session.pendingInstructions = undefined;
+
+      if (params.catalogRevision !== undefined) {
+        session.lastInjectedCatalogRevision = params.catalogRevision;
+      }
     }
 
     session.supportsImageInput = capabilities.prompt.image;
@@ -1503,7 +1519,14 @@ async function startAgentSessionWhilePending(
         configOptions: loadedConfigOptions,
         models: loadedModels,
       };
-      session.pendingInstructions = undefined;
+
+      if (
+        params.catalogRevision === undefined ||
+        sessionSetupMeta !== undefined ||
+        session.lastInjectedCatalogRevision === params.catalogRevision
+      ) {
+        session.pendingInstructions = undefined;
+      }
 
       await selectAcpNativeModel({
         session,
@@ -3253,6 +3276,7 @@ async function handleRequest(
         dialectId: decodeDialectId(params.options.providerOptions),
         cwd: params.cwd,
         dynamicTools: params.dynamicTools,
+        catalogRevision: params.catalogRevision,
         options: {
           ...params.options,
           skillRoots: configuredSkillRoots ?? undefined,
@@ -3295,6 +3319,10 @@ async function handleRequest(
         sendError(request.id, -32000, "No active ACP session");
 
         return;
+      }
+
+      if (params.catalogRevision !== undefined) {
+        session.catalogRevision = params.catalogRevision;
       }
 
       if (session.activePromptKind === "agent") {
@@ -3361,6 +3389,12 @@ async function handleRequest(
         claimedSession.activePromptKind = null;
       }
 
+      if (params.catalogRevision !== undefined) {
+        session.catalogRevision = params.catalogRevision;
+      }
+
+      dynamicToolBridge.resetTransientTools(session.appThreadId);
+
       const pending: AcpPendingTurnInput = {
         clientRequestId: params.clientRequestId,
         input: params.input,
@@ -3385,6 +3419,10 @@ async function handleRequest(
         sendError(request.id, -32000, "No active ACP session");
 
         return;
+      }
+
+      if (params.catalogRevision !== undefined) {
+        session.catalogRevision = params.catalogRevision;
       }
 
       if (session.activePromptKind === "agent") {

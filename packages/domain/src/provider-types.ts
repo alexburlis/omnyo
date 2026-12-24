@@ -201,6 +201,7 @@ export type YieldOrigin = z.infer<typeof yieldOriginSchema>;
 
 export const toolCallRequestSchema = z.object({
   yieldOrigin: yieldOriginSchema.optional(),
+  catalogRevision: z.string().min(1).optional(),
   requestId: z.union([z.string().min(1), z.number()]),
   threadId: z.string().min(1),
   providerThreadId: z.string().min(1),
@@ -219,11 +220,21 @@ export const toolCallResponseSchema = z.object({
 
 export type ToolCallResponse = z.infer<typeof toolCallResponseSchema>;
 
+export const dynamicToolExposureSchema = z.enum([
+  "eager",
+  "deferred-native",
+  "deferred-lookup",
+]);
+
+export type DynamicToolExposure = z.infer<typeof dynamicToolExposureSchema>;
+
 export const dynamicToolSchema = z.object({
   name: z.string(),
   description: z.string(),
   inputSchema: z.unknown(),
   presentation: threadEventItemPresentationSchema.optional(),
+  exposure: dynamicToolExposureSchema.optional(),
+  searchHint: z.string().min(1).max(512).optional(),
 });
 
 export type DynamicTool = z.infer<typeof dynamicToolSchema>;

@@ -91,6 +91,7 @@ interface ThreadConstructionBaseArgs {
   options: ProviderExecutionContext;
   dynamicTools?: DynamicTool[];
   instructionMode: InstructionMode;
+  catalogRevision?: string;
 }
 
 export interface BridgeAdapterRequests {
@@ -136,6 +137,7 @@ export interface BridgeAdapterRequests {
     input: PromptInput[];
     clientRequestId: ClientTurnRequestId;
     options: ProviderExecutionContext;
+    catalogRevision?: string;
   }): ProviderRequestCommandPlan;
   turnSteer(args: {
     threadId: string;
@@ -144,6 +146,7 @@ export interface BridgeAdapterRequests {
     input: PromptInput[];
     clientRequestId: ClientTurnRequestId;
     options: ProviderExecutionContext;
+    catalogRevision?: string;
   }): ProviderRequestCommandPlan;
   threadStop(args: {
     threadId: string;
@@ -313,6 +316,9 @@ export function createBridgeProtocolAdapter(
       ...(args.dynamicTools !== undefined
         ? { dynamicTools: args.dynamicTools }
         : {}),
+      ...(args.catalogRevision !== undefined
+        ? { catalogRevision: args.catalogRevision }
+        : {}),
       instructionMode: args.instructionMode,
     };
   }
@@ -436,6 +442,9 @@ export function createBridgeProtocolAdapter(
           providerThreadId: args.providerThreadId,
           input: args.input,
           clientRequestId: args.clientRequestId,
+          ...(args.catalogRevision !== undefined
+            ? { catalogRevision: args.catalogRevision }
+            : {}),
           options: toBridgeWireOptions(
             args.options,
             resolveStaticProviderOptions(),
@@ -454,6 +463,9 @@ export function createBridgeProtocolAdapter(
             ) ?? args.expectedTurnId,
           input: args.input,
           clientRequestId: args.clientRequestId,
+          ...(args.catalogRevision !== undefined
+            ? { catalogRevision: args.catalogRevision }
+            : {}),
           options: toBridgeWireOptions(
             args.options,
             resolveStaticProviderOptions(),

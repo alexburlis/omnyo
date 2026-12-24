@@ -344,6 +344,18 @@ async function handleRequest(
 
   switch (message.method) {
     case "initialize":
+      if (
+        env.tools.some(
+          (tool) =>
+            tool.exposure === "deferred-lookup" ||
+            tool.exposure === "deferred-native",
+        )
+      ) {
+        process.stderr.write(
+          `${ACP_BRIDGE_MCP_SERVER_NAME} MCP: stdio transport does not support deferred tool loading; exposing all ${env.tools.length} tools in static compatibility mode.\n`,
+        );
+      }
+
       writeResult(message.id, {
         protocolVersion:
           typeof objectParams(message.params).protocolVersion === "string"

@@ -77,6 +77,7 @@ interface CleanupInjectedSkillStagingDirsArgs {
 interface StagedInjectedSkills {
   catalogHash: string;
   skillRoots: readonly AgentRuntimeSkillRoot[];
+  stagedSkillsPath: string | null;
 }
 
 interface CopyInjectedSkillSourceArgs {
@@ -151,6 +152,7 @@ interface CatalogSkillEntry {
   name: string;
   sourceRootPath: string;
   sourceType: HostDaemonInjectedSkillSource["sourceType"];
+  visibility?: "eager" | "deferred";
 }
 
 interface CatalogFile {
@@ -558,6 +560,10 @@ function hashCollectedTrees(trees: readonly CollectedSkillTree[]): string {
         : tree.source.sourceRootPath,
     );
 
+    if (tree.source.visibility === "deferred") {
+      hash.update("\0visibility\0deferred");
+    }
+
     for (const file of tree.files) {
       hash.update("\0file\0");
       hash.update(file.relativePath);
@@ -619,6 +625,9 @@ function createCatalogFile(args: CreateCatalogFileArgs): CatalogFile {
           ? `skill-tree:${tree.source.treeHash}`
           : tree.source.sourceRootPath,
       sourceType: tree.source.sourceType,
+      ...(tree.source.visibility !== undefined
+        ? { visibility: tree.source.visibility }
+        : {}),
     })),
   };
 }
@@ -732,11 +741,32 @@ async function writeStageRoot(args: WriteStageRootArgs): Promise<string> {
   try {
     await fs.mkdir(path.join(tempRootPath, "skills"), { recursive: true });
 
+    const hasDeferred = args.trees.some(
+      (tree) => tree.source.visibility === "deferred",
+    );
+
+    if (hasDeferred) {
+      await fs.mkdir(path.join(tempRootPath, "eager-skills"), {
+        recursive: true,
+      });
+    }
+
     for (const tree of args.trees) {
       await copyCollectedTree({
         skillDirectoryPath: path.join(tempRootPath, "skills", tree.source.name),
         tree,
       });
+
+      if (hasDeferred && tree.source.visibility !== "deferred") {
+        await copyCollectedTree({
+          skillDirectoryPath: path.join(
+            tempRootPath,
+            "eager-skills",
+            tree.source.name,
+          ),
+          tree,
+        });
+      }
     }
 
     await fs.writeFile(
@@ -785,11 +815,36 @@ async function writeStageRootOnce(args: WriteStageRootArgs): Promise<string> {
 }
 
 function buildSkillRoots(args: BuildSkillRootsArgs): AgentRuntimeSkillRoot[] {
+  const hasDeferred = args.trees.some(
+    (tree) => tree.source.visibility === "deferred",
+  );
+
+  if (!hasDeferred) {
+    return [
+      {
+        id: `global-skills:${args.catalogHash}`,
+        path: path.join(args.stageRootPath, "skills"),
+        skills: args.trees.map((tree) => ({
+          name: tree.source.name,
+          description: tree.source.description,
+        })),
+      },
+    ];
+  }
+
+  const eagerTrees = args.trees.filter(
+    (tree) => tree.source.visibility !== "deferred",
+  );
+
+  if (eagerTrees.length === 0) {
+    return [];
+  }
+
   return [
     {
-      id: `global-skills:${args.catalogHash}`,
-      path: path.join(args.stageRootPath, "skills"),
-      skills: args.trees.map((tree) => ({
+      id: `global-skills:${args.catalogHash}:eager`,
+      path: path.join(args.stageRootPath, "eager-skills"),
+      skills: eagerTrees.map((tree) => ({
         name: tree.source.name,
         description: tree.source.description,
       })),
@@ -1097,6 +1152,7 @@ export async function stageInjectedSkillSources(
     return {
       catalogHash: EMPTY_SKILL_CATALOG_HASH,
       skillRoots: [],
+      stagedSkillsPath: null,
     };
   }
 
@@ -1210,6 +1266,7 @@ export async function stageInjectedSkillSources(
     return {
       catalogHash: EMPTY_SKILL_CATALOG_HASH,
       skillRoots: [],
+      stagedSkillsPath: null,
     };
   }
 
@@ -1228,6 +1285,7 @@ export async function stageInjectedSkillSources(
       stageRootPath,
       trees: sortedTrees,
     }),
+    stagedSkillsPath: path.join(stageRootPath, "skills"),
   };
 }
 

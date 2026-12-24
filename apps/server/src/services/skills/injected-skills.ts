@@ -21,6 +21,7 @@ const SKILL_FRONTMATTER_DELIMITER = "---";
 
 export interface ResolveInjectedSkillSourcesArgs {
   additionalSkillsRootPaths?: readonly string[];
+  generatedSkillsRootPaths?: readonly string[];
   dataDir: string;
   pluginSkillRoots?: readonly PluginSkillRoot[];
   pluginSkillSelections?: ReadonlyMap<string, ReadonlySet<string>>;
@@ -68,6 +69,7 @@ export function discoverPluginSkillIds(
 
 export type SkillCatalogProvenance =
   | { kind: "builtin" }
+  | { kind: "generated" }
   | { kind: "plugin"; pluginId: string }
   | { kind: "project" }
   | { kind: "user" };
@@ -129,6 +131,32 @@ export class SkillTreeRegistry {
   resolve(treeHash: string): string | undefined {
     return this.#rootsByHash.get(treeHash);
   }
+}
+
+export function readServerOwnedSkillContent(
+  source: HostDaemonInjectedSkillSource,
+  skillTreeRegistry: SkillTreeRegistry,
+): { content: string; basePath: string } {
+  if (source.kind === "tree") {
+    const rootPath = skillTreeRegistry.resolve(source.treeHash);
+
+    if (!rootPath) {
+      return {
+        content: `Skill "${source.name}" (${source.description}) tree is unavailable on this server.`,
+        basePath: `skill-tree:${source.treeHash}`,
+      };
+    }
+
+    const filePath = path.resolve(rootPath, source.entryPath);
+    const content = fs.readFileSync(filePath, "utf8");
+
+    return { content, basePath: path.dirname(filePath) };
+  }
+
+  return {
+    content: `Skill "${source.name}": ${source.description}\nRead ${source.skillFilePath} on the owning host.`,
+    basePath: source.sourceRootPath,
+  };
 }
 
 interface SkillCandidateSource {
@@ -701,6 +729,16 @@ export function resolveSkillCatalogEntries(
       }),
   );
 
+  const generatedSourceGroups = (args.generatedSkillsRootPaths ?? []).map(
+    (skillsRootPath) =>
+      readSkillsRoot({
+        logger,
+        skillTreeRegistry,
+        skillsRootPath,
+        sourceType: "data-dir",
+      }),
+  );
+
   const pluginSourceGroups = (args.pluginSkillRoots ?? []).map(
     ({ pluginId, rootPath }) => ({
       pluginId,
@@ -722,6 +760,7 @@ export function resolveSkillCatalogEntries(
     sharedSources: args.sharedSkillSources ?? [],
     dataDirSources,
     inheritedSourceGroups,
+    generatedSourceGroups,
     pluginSourceGroups,
   });
 }
@@ -733,6 +772,7 @@ export function mergeSkillCatalogEntries<T extends CatalogSource>(
     sharedSources: readonly T[];
     dataDirSources: T[];
     inheritedSourceGroups: T[][];
+    generatedSourceGroups?: T[][];
     pluginSourceGroups: { pluginId: string; sources: T[] }[];
   },
 ): ResolvedSkillCatalogEntry<T>[] {
@@ -747,6 +787,7 @@ export function mergeSkillCatalogEntries<T extends CatalogSource>(
   );
 
   const { dataDirSources, inheritedSourceGroups, pluginSourceGroups } = args;
+  const generatedSourceGroups = args.generatedSourceGroups ?? [];
 
   const configuredUserSources = [
     ...dataDirSources,
@@ -767,6 +808,25 @@ export function mergeSkillCatalogEntries<T extends CatalogSource>(
     configuredUserSources,
   );
 
+  const generatedSources = generatedSourceGroups.reduce<T[]>(
+    (higherPrioritySources, lowerPrioritySources) => [
+      ...higherPrioritySources,
+      ...excludeOverriddenLowerPriorityUserSources(logger, {
+        higherPrioritySources,
+        lowerPrioritySources,
+      }),
+    ],
+    [],
+  );
+
+  const activeGeneratedSources = excludeOverriddenLowerPriorityUserSources(
+    logger,
+    {
+      higherPrioritySources: userSources,
+      lowerPrioritySources: generatedSources,
+    },
+  );
+
   const pluginSources = pluginSourceGroups.reduce<T[]>(
     (higherPrioritySources, { sources: lowerPrioritySources }) => [
       ...higherPrioritySources,
@@ -781,13 +841,14 @@ export function mergeSkillCatalogEntries<T extends CatalogSource>(
   const activePluginSources = excludeOverriddenLowerPriorityUserSources(
     logger,
     {
-      higherPrioritySources: userSources,
+      higherPrioritySources: [...userSources, ...activeGeneratedSources],
       lowerPrioritySources: pluginSources,
     },
   );
 
   const globalSources = excludeCollisions(logger, [
     ...userSources,
+    ...activeGeneratedSources,
     ...activePluginSources,
   ]);
 
@@ -824,6 +885,10 @@ export function mergeSkillCatalogEntries<T extends CatalogSource>(
 
   for (const source of [...dataDirSources, ...inheritedSourceGroups.flat()]) {
     provenanceBySource.set(source, { kind: "user" });
+  }
+
+  for (const source of generatedSourceGroups.flat()) {
+    provenanceBySource.set(source, { kind: "generated" });
   }
 
   for (const group of pluginSourceGroups) {

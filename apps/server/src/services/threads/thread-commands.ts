@@ -309,6 +309,7 @@ export async function buildThreadStartCommand(
     thread: args.thread,
     environment: args.environment,
     model: args.execution.model,
+    input: args.input,
   });
 
   const bridgeLaunch = requireBridgeLaunchForProviderId(deps, args.providerId);
@@ -343,6 +344,9 @@ export async function buildThreadStartCommand(
       : { claudeProfileBinding: runtimeContext.claudeProfileBinding }),
     injectedSkillSources: runtimeContext.injectedSkillSources,
     instructionMode: runtimeContext.instructionMode,
+    ...(runtimeContext.catalogRevision !== undefined
+      ? { catalogRevision: runtimeContext.catalogRevision }
+      : {}),
     ...(runtimeContext.threadStoragePath === undefined
       ? {}
       : { threadStoragePath: runtimeContext.threadStoragePath }),
@@ -377,6 +381,9 @@ function buildPreparedTurnSubmitCommandPayload(
       providerId: args.runtimeContext.providerId,
     }),
     target: args.target,
+    ...(args.runtimeContext.catalogRevision !== undefined
+      ? { catalogRevision: args.runtimeContext.catalogRevision }
+      : {}),
     resumeContext: {
       ...(args.runtimeContext.executionContext
         ? { executionContext: args.runtimeContext.executionContext }
@@ -396,6 +403,9 @@ function buildPreparedTurnSubmitCommandPayload(
         : { claudeProfileBinding: args.runtimeContext.claudeProfileBinding }),
       injectedSkillSources: args.runtimeContext.injectedSkillSources,
       instructionMode: args.runtimeContext.instructionMode,
+      ...(args.runtimeContext.catalogRevision !== undefined
+        ? { catalogRevision: args.runtimeContext.catalogRevision }
+        : {}),
     },
   };
 }
@@ -425,6 +435,7 @@ export async function prepareTurnSubmitCommandPayload(
     thread: args.thread,
     environment: args.environment,
     model: args.execution.model,
+    input: args.input,
   });
 
   return buildPreparedTurnSubmitCommandPayload({

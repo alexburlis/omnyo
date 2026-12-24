@@ -1382,5 +1382,62 @@ describe("bridge permissions and interactions", () => {
       expect(questionRequest.id).toBeDefined();
       await env.stop(threadId);
     });
+
+    it("preserves redirects, subagent denial, and tool forwarding when AskUserQuestion is deferred-native", async () => {
+      const threadId = "thread-deferred-question";
+
+      await startQuestionThread(threadId, [
+        {
+          ...durableQuestionTool,
+          exposure: "deferred-native",
+          searchHint: "ask user decision question",
+        },
+      ]);
+
+      expect(env.latestOptions().allowedTools).toEqual([omnyoQuestionToolName]);
+      await expect(
+        questionDenial({ toolName: "AskUserQuestion" }),
+      ).resolves.toBe(omnyoRedirect);
+      await expect(
+        questionDenial({
+          toolName: omnyoQuestionToolName,
+          permissionMode: "plan",
+        }),
+      ).resolves.toBe(planRedirect);
+      await expect(
+        questionDenial({ toolName: omnyoQuestionToolName, agentId: "agent-1" }),
+      ).resolves.toBe(
+        "Subagents cannot ask the user. Return the question to the main agent.",
+      );
+      await expect(
+        questionDenial({ toolName: omnyoQuestionToolName }),
+      ).resolves.toBeNull();
+
+      const client = await connectBridgeTools();
+      const listed = await client.listTools();
+
+      expect(listed.tools[0]?._meta).toEqual({
+        "anthropic/searchHint": "ask user decision question",
+      });
+
+      const toolCallPromise = client
+        .callTool({
+          name: "AskUserQuestion",
+          arguments: createBridgeUserQuestionInput(),
+        })
+        .catch(() => undefined);
+
+      const toolCallReq = await env.waitForBridgeRequest(
+        (m) => m.method === BRIDGE_INBOUND_REQUEST_METHODS.toolCall,
+      );
+
+      env.respond(toolCallReq.id, {
+        success: true,
+        contentItems: [{ type: "inputText", text: '{"answers":{}}' }],
+      });
+      await toolCallPromise;
+      await client.close();
+      await env.stop(threadId);
+    });
   });
 });

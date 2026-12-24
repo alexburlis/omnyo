@@ -428,6 +428,7 @@ export class RuntimeManager {
     Promise<RuntimeEntry>
   >();
   private readonly pendingCatalogHashes = new Map<string, string>();
+  private readonly threadCatalogRevisions = new Map<string, string>();
   private readonly pendingEnvironmentProvisions = new Map<
     string,
     PendingEnvironmentProvision
@@ -1976,6 +1977,25 @@ export class RuntimeManager {
       workspace,
       path: workspace.path,
     };
+  }
+
+  setThreadCatalogRevision(
+    threadId: string,
+    catalogRevision: string | undefined,
+  ): void {
+    if (catalogRevision === undefined) {
+      this.threadCatalogRevisions.delete(threadId);
+    } else {
+      this.threadCatalogRevisions.set(threadId, catalogRevision);
+    }
+  }
+
+  getThreadCatalogRevision(threadId: string): string | undefined {
+    return this.threadCatalogRevisions.get(threadId);
+  }
+
+  clearThreadCatalogRevision(threadId: string): void {
+    this.threadCatalogRevisions.delete(threadId);
   }
 
   private provisionHostWorkspace(

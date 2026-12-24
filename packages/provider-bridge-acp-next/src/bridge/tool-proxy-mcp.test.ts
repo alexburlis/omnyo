@@ -500,4 +500,59 @@ describe("omnyo-bridge MCP cancellation", () => {
     expect((await result).isError).toBeFalsy();
     expect(bridge.cancelled).toHaveLength(0);
   }, 20_000);
+
+  it("keeps static tool listing on stdio and emits a visible compatibility notice for deferred exposure", async () => {
+    const bridge = await listenFakeBridge({ responseDelayMs: 0 });
+
+    const tools: DynamicTool[] = [
+      {
+        name: "omnyo_lookup",
+        description: "Lookup procedures.",
+        inputSchema: { type: "object", properties: {} },
+        exposure: "eager",
+      },
+      {
+        name: "deferred_demo",
+        description: "Deferred tool.",
+        inputSchema: { type: "object", properties: {} },
+        exposure: "deferred-lookup",
+      },
+    ];
+
+    const config = buildAcpMcpServerConfig({
+      bridgeArgs: ["--import", TSX_LOADER, BRIDGE_MODULE, "--mcp-stdio"],
+      command: process.execPath,
+      dynamicTools: tools,
+      host: "127.0.0.1",
+      port: bridge.port,
+      runtimeEnv: [],
+      threadId: "thr-stdio-compat",
+      token: "tok-stdio-compat",
+    });
+
+    const transport = new StdioClientTransport({
+      command: config.command,
+      args: config.args,
+      env: Object.fromEntries(config.env.map((e) => [e.name, e.value])),
+      stderr: "pipe",
+    });
+
+    let stderrText = "";
+    transport.stderr?.on("data", (chunk: Buffer) => {
+      stderrText += chunk.toString("utf8");
+    });
+
+    const client = new Client({ name: "test-stdio-compat", version: "1.0.0" });
+    cleanups.push(() => client.close());
+    await client.connect(transport);
+    const listed = await client.listTools();
+
+    expect(listed.tools.map((t) => t.name)).toEqual([
+      "omnyo_lookup",
+      "deferred_demo",
+    ]);
+    await expect
+      .poll(() => stderrText, { timeout: 1_000 })
+      .toContain("static compatibility mode");
+  }, 20_000);
 });

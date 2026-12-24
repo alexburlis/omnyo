@@ -37,6 +37,7 @@ const sessionConstructionFields = {
   dynamicTools: z.array(dynamicToolSchema).optional(),
   disallowedTools: z.array(z.string().min(1)).optional(),
   instructionMode: instructionModeSchema,
+  catalogRevision: z.string().min(1).optional(),
 };
 
 export const modelListParamsSchema = z
@@ -111,6 +112,7 @@ const turnInputFields = {
   input: z.array(promptInputSchema),
   clientRequestId: clientTurnRequestIdSchema,
   options: bridgeExecutionOptionsSchema,
+  catalogRevision: z.string().min(1).optional(),
 };
 
 export const turnStartParamsSchema = z.object(turnInputFields).passthrough();

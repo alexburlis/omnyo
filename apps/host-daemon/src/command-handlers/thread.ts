@@ -276,6 +276,10 @@ async function resumeThreadRuntimeIfMissing(
     options,
   );
 
+  const catalogRevision =
+    command.resumeContext.catalogRevision ??
+    ("catalogRevision" in command ? command.catalogRevision : undefined);
+
   await entry.runtime.resumeThread({
     bridgeLaunch,
     skillRoots: entry.skillRoots,
@@ -289,6 +293,7 @@ async function resumeThreadRuntimeIfMissing(
     instructions: resumeContext.instructions,
     dynamicTools: resumeContext.dynamicTools,
     instructionMode: resumeContext.instructionMode,
+    ...(catalogRevision !== undefined ? { catalogRevision } : {}),
   });
 }
 
@@ -366,6 +371,11 @@ export async function startThread(
         entry.path,
       );
 
+    options.runtimeManager.setThreadCatalogRevision(
+      command.threadId,
+      command.catalogRevision,
+    );
+
     const result = await entry.runtime.startThread({
       onBridgePhase: markTurnSubmitTraceSpan,
       bridgeLaunch,
@@ -381,6 +391,9 @@ export async function startThread(
       instructions: command.instructions,
       dynamicTools: command.dynamicTools,
       instructionMode: command.instructionMode,
+      ...(command.catalogRevision !== undefined
+        ? { catalogRevision: command.catalogRevision }
+        : {}),
       ...(command.fork ? { fork: command.fork } : {}),
     });
 
@@ -496,6 +509,10 @@ async function runSubmittedTurn(
   command: TurnSubmitCommand,
   entry: RuntimeEntry,
 ): Promise<void> {
+  const catalogRevision =
+    command.resumeContext.catalogRevision ??
+    ("catalogRevision" in command ? command.catalogRevision : undefined);
+
   const result = await entry.runtime.runTurn({
     onBridgePhase: markTurnSubmitTraceSpan,
     threadId: command.threadId,
@@ -504,6 +521,7 @@ async function runSubmittedTurn(
     options: command.options,
     contributedEnv: command.resumeContext.contributedEnv,
     instructions: command.resumeContext.instructions,
+    ...(catalogRevision !== undefined ? { catalogRevision } : {}),
   });
 
   if (result.status === "unconfirmed") {
@@ -522,6 +540,10 @@ async function steerSubmittedTurn(
   let targetTurnId = expectedTurnId;
   let activeTurnId: string | null = null;
 
+  const catalogRevision =
+    command.resumeContext.catalogRevision ??
+    ("catalogRevision" in command ? command.catalogRevision : undefined);
+
   for (let attempt = 0; attempt < TURN_SUBMIT_STEER_ATTEMPTS; attempt += 1) {
     const result = await entry.runtime.steerTurn({
       onBridgePhase: markTurnSubmitTraceSpan,
@@ -533,6 +555,7 @@ async function steerSubmittedTurn(
       options: command.options,
       contributedEnv: command.resumeContext.contributedEnv,
       instructions: command.resumeContext.instructions,
+      ...(catalogRevision !== undefined ? { catalogRevision } : {}),
     });
 
     if (result.status === "steered") {
@@ -687,6 +710,11 @@ export async function submitTurn(
         staged.input,
       );
     }
+
+    options.runtimeManager.setThreadCatalogRevision(
+      command.threadId,
+      command.resumeContext.catalogRevision ?? command.catalogRevision,
+    );
 
     await deliverSubmittedTurn(stagedCommand, entry);
   } catch (error) {

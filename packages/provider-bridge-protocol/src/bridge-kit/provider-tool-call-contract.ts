@@ -25,6 +25,9 @@ export function decodeNormalizedProviderToolCallRequest(
     ...(parsed.data.yieldOrigin
       ? { yieldOrigin: parsed.data.yieldOrigin }
       : {}),
+    ...(parsed.data.catalogRevision
+      ? { catalogRevision: parsed.data.catalogRevision }
+      : {}),
     tool: parsed.data.tool,
     ...(parsed.data.arguments !== undefined
       ? { arguments: parsed.data.arguments }

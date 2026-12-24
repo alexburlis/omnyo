@@ -32,6 +32,8 @@ type PluginAgentContributions = Pick<
       | "resolveProviderEnv"
       | "resolveProviderEnvHealth"
       | "resolveProviderModelNotice"
+      | "listLoadedPluginVersions"
+      | "isPluginRunning"
       | "getRpcHandler"
       | "invokeRpcHandler"
     >
@@ -51,6 +53,20 @@ export function getPluginSkillRootContributions(): PluginSkillRootContribution[]
 
 export function listPluginAgentTools(): PluginAgentToolContribution[] {
   return contributions?.listAgentTools() ?? [];
+}
+
+export function listLoadedPluginVersions(): ReadonlyMap<string, string> {
+  return (
+    contributions?.listLoadedPluginVersions?.() ?? new Map<string, string>()
+  );
+}
+
+export function isLoadedPluginActive(pluginId: string): boolean {
+  if (!contributions?.isPluginRunning) {
+    return true;
+  }
+
+  return contributions.isPluginRunning(pluginId);
 }
 
 export async function resolvePluginAgentConfiguration(args: {

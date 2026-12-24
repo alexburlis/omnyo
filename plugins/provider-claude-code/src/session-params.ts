@@ -95,6 +95,7 @@ function resolveClaudeSessionPermissionMode(
 
 interface BuildInternalSessionParamsArgs {
   additionalWorkspaceWriteRoots: readonly string[];
+  catalogRevision?: string | undefined;
   cwd: string;
   dynamicTools?: readonly DynamicTool[] | undefined;
   instructionMode: InstructionMode;
@@ -113,6 +114,8 @@ function buildInternalSessionParams(
     description: t.description,
     inputSchema: jsonValueSchema.parse(t.inputSchema),
     ...(t.presentation === undefined ? {} : { presentation: t.presentation }),
+    ...(t.exposure === undefined ? {} : { exposure: t.exposure }),
+    ...(t.searchHint === undefined ? {} : { searchHint: t.searchHint }),
   }));
 
   const permissionPolicy = args.options;
@@ -154,6 +157,9 @@ function buildInternalSessionParams(
     fullAccessApprovalsEnabled: args.options.fullAccessApprovalsEnabled,
     memoryEnabled: args.options.memoryEnabled,
     providerSubagentsEnabled: args.options.providerSubagentsEnabled,
+    ...(args.catalogRevision !== undefined
+      ? { catalogRevision: args.catalogRevision }
+      : {}),
     ...(dynamicTools && dynamicTools.length > 0 ? { dynamicTools } : {}),
   };
 }
@@ -217,6 +223,7 @@ interface BuildClaudeSessionParamsArgs {
   instructionMode: InstructionMode;
   dynamicTools?: readonly DynamicTool[] | undefined;
   skillRoots?: readonly ClaudeCodeSkillRoot[] | undefined;
+  catalogRevision?: string | undefined;
 }
 
 export function buildClaudeSessionParams(
@@ -231,6 +238,7 @@ export function buildClaudeSessionParams(
   return buildInternalSessionParams({
     additionalWorkspaceWriteRoots:
       providerOptions.additionalWorkspaceWriteRoots ?? [],
+    catalogRevision: args.catalogRevision,
     cwd: args.cwd,
     dynamicTools: args.dynamicTools,
     instructionMode: args.instructionMode,
@@ -271,6 +279,7 @@ interface BuildClaudeTurnParamsArgs {
   threadId: string;
   providerThreadId: string | null;
   expectedTurnId?: string | undefined;
+  catalogRevision?: string | undefined;
   input: readonly PromptInput[];
   options: ClaudeCanonicalExecutionOptions;
 }
@@ -319,6 +328,9 @@ export function buildClaudeTurnParams(
     permissionEscalation: args.options.permissionEscalation,
     ...(providerOptions.claudeCodePermissionMode !== undefined
       ? { claudeCodePermissionMode: providerOptions.claudeCodePermissionMode }
+      : {}),
+    ...(args.catalogRevision !== undefined
+      ? { catalogRevision: args.catalogRevision }
       : {}),
   };
 }

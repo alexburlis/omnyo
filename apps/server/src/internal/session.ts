@@ -263,6 +263,10 @@ export function registerInternalSessionRoutes(
       deps.hub.recordDaemonSeatbeltVerification(session.id);
     }
 
+    if (payload.supportsCatalogRevision === true) {
+      deps.hub.recordDaemonCatalogRevisionSupport(session.id);
+    }
+
     deps.hub.recordDaemonSessionLocalApiPort(session.id, payload.localApiPort);
     deps.hub.recordDaemonSessionRuntimeUpdate(session.id, {
       runtimeVersion: payload.runtimeVersion,

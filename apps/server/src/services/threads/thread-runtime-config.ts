@@ -12,6 +12,7 @@ import type {
   DynamicTool,
   InstructionMode,
   PermissionEscalation,
+  PromptInput,
   Thread,
   ThreadTurnInitiator,
   EnvironmentStatus,
@@ -33,12 +34,21 @@ import type { LoggedWorkSessionDeps } from "../../types.js";
 import { throwEnvironmentNotReady } from "../lib/lifecycle-api-errors.js";
 import { requireLiveThreadStoragePath } from "./thread-storage.js";
 import {
+  findPluginAgentTool,
   listPluginAgentTools,
   listPluginInstructionContributions,
   getPluginSkillRootContributions,
   resolvePluginAgentConfiguration,
   resolvePluginProviderEnv,
 } from "../plugins/plugin-agent-contributions.js";
+import {
+  clearThreadContextCatalogs,
+  deriveThreadContextCatalog,
+  setThreadContextCatalog,
+  type ProviderDiscoveryStrategy,
+  type ThreadContextMode,
+} from "./context-catalog.js";
+import { assertAllBundledPluginsClassified } from "./context-classification.js";
 import { resolveSkillCatalog } from "../skills/skill-catalog.js";
 import { discoverPluginSkillIds } from "../skills/injected-skills.js";
 import { UPDATE_ENVIRONMENT_DIRECTORY_TOOL } from "./thread-environment-directory.js";
@@ -214,6 +224,9 @@ interface ResolveThreadRuntimeCommandConfigArgs {
   environment: ThreadRuntimeCommandEnvironment;
   model: string;
   thread: Thread;
+  contextMode?: ThreadContextMode;
+  discoveryStrategy?: ProviderDiscoveryStrategy;
+  input?: readonly PromptInput[];
 }
 
 interface ResolvePermissionEscalationArgs {
@@ -234,6 +247,7 @@ export interface ResolvedThreadRuntimeCommandConfig {
   providerId: string;
   threadStoragePath?: string;
   workspacePath: string;
+  catalogRevision?: string;
 }
 
 function requireWorkspacePath(
@@ -307,6 +321,108 @@ function rememberPreparedWorkspaceIdentity(key: string): void {
   }
 
   preparedWorkspaceIdentities.add(key);
+}
+
+export interface ContextRoutePolicy {
+  status: "promoted" | "unproven" | "compat-only";
+  discoveryStrategy: ProviderDiscoveryStrategy;
+  deterministicBudgetPassed: boolean;
+  liveTrialPassed: boolean;
+  reason: string;
+}
+
+export const CONTEXT_ROUTE_POLICIES: Readonly<
+  Record<string, ContextRoutePolicy>
+> = {
+  codex: {
+    status: "unproven",
+    discoveryStrategy: "native-tool-search",
+    deterministicBudgetPassed: true,
+    liveTrialPassed: false,
+    reason:
+      "Live trial skipped: local Codex CLI quota exhausted (100%, zero credits); pooled accounts are shared/in-flight or carry paid credits.",
+  },
+  "claude-code": {
+    status: "unproven",
+    discoveryStrategy: "native-tool-search",
+    deterministicBudgetPassed: true,
+    liveTrialPassed: false,
+    reason:
+      "Live trial skipped: read-only usage check could not verify quota headroom or extra-usage/overage state without calling the model.",
+  },
+  pi: {
+    status: "unproven",
+    discoveryStrategy: "lookup-activation",
+    deterministicBudgetPassed: true,
+    liveTrialPassed: false,
+    reason:
+      "Live trial skipped: pi binary is not installed on PATH; provider-pi remains defaultEnabled: false.",
+  },
+  "acp-antigravity": {
+    status: "unproven",
+    discoveryStrategy: "lazy-mcp",
+    deterministicBudgetPassed: true,
+    liveTrialPassed: false,
+    reason:
+      "Live trial skipped: agy exposes no read-only PAYG/extra-credits-off check without calling the model.",
+  },
+  "acp-opencode": {
+    status: "unproven",
+    discoveryStrategy: "lookup-activation",
+    deterministicBudgetPassed: true,
+    liveTrialPassed: false,
+    reason:
+      "Zero-LLM probe proved SSE notifications/tools/list_changed refresh, but OAuth zero incremental spend cannot be verified read-only (stored xAI/Z.AI API keys excluded).",
+  },
+};
+
+export interface AutomaticThreadContextPolicy {
+  contextMode: ThreadContextMode;
+  discoveryStrategy: ProviderDiscoveryStrategy;
+  reason: string;
+}
+
+export function resolveAutomaticThreadContextPolicy(args: {
+  providerId: string;
+  hostSupportsCatalogRevision: boolean;
+}): AutomaticThreadContextPolicy {
+  if (!args.hostSupportsCatalogRevision) {
+    return {
+      contextMode: "legacy",
+      discoveryStrategy: "static-full",
+      reason: "host daemon does not advertise supportsCatalogRevision",
+    };
+  }
+
+  const route = CONTEXT_ROUTE_POLICIES[args.providerId];
+
+  if (!route) {
+    return {
+      contextMode: "legacy",
+      discoveryStrategy: "static-full",
+      reason: `provider "${args.providerId}" has no compact context policy`,
+    };
+  }
+
+  if (
+    route.status !== "promoted" ||
+    !route.deterministicBudgetPassed ||
+    !route.liveTrialPassed
+  ) {
+    return {
+      contextMode: "legacy",
+      discoveryStrategy: "static-full",
+      reason: route.reason,
+    };
+  }
+
+  assertAllBundledPluginsClassified();
+
+  return {
+    contextMode: "compact",
+    discoveryStrategy: route.discoveryStrategy,
+    reason: route.reason,
+  };
 }
 
 export async function resolveThreadRuntimeCommandConfig(
@@ -389,6 +505,8 @@ export async function resolveThreadRuntimeCommandConfig(
       environment,
       sessionId: shared.sessionId,
     });
+
+    clearThreadContextCatalogs(args.thread.id);
 
     return {
       ...workspace,
@@ -545,11 +663,15 @@ export async function resolveThreadRuntimeCommandConfig(
     }),
   ]);
 
-  const injectedSkillSources = resolveSkillCatalog(deps, {
+  const skillCatalogEntries = resolveSkillCatalog(deps, {
     projectSkillSources: workspaceAgentContext.projectSkillSources,
     sharedSkillSources: workspaceAgentContext.sharedSkills.runtimeSources,
     pluginSkillSelections: conditionalConfiguration.selectedSkillIdsByPlugin,
-  }).map((entry) => entry.runtimeSource);
+  });
+
+  const injectedSkillSources = skillCatalogEntries.map(
+    (entry) => entry.runtimeSource,
+  );
 
   const dataDirAgentInstructions = readDataDirAgentInstructions(
     deps.logger,
@@ -567,13 +689,108 @@ export async function resolveThreadRuntimeCommandConfig(
     (contribution) => contribution.tool,
   );
 
-  const instructionSections: string[] = [];
-
   const interactiveOnly = deps.providerRegistry.isInteractiveOnly(
     args.thread.providerId,
   );
 
   const questionOwnerThread = resolveQuestionOwnerThread(deps, args.thread);
+
+  const staticInstructions = resolveThreadPluginInstructionContributions({
+    threadId: args.thread.id,
+    projectId: args.thread.projectId,
+    logger: deps.logger,
+  });
+
+  const hostSupportsCatalogRevision =
+    daemonSessionId !== null &&
+    (deps.hub.daemonSupportsCatalogRevision?.(daemonSessionId) ?? false);
+
+  const automaticPolicy =
+    args.contextMode === undefined
+      ? resolveAutomaticThreadContextPolicy({
+          providerId: args.thread.providerId,
+          hostSupportsCatalogRevision,
+        })
+      : null;
+
+  const contextMode: ThreadContextMode =
+    args.contextMode ?? automaticPolicy?.contextMode ?? "legacy";
+
+  const discoveryStrategy: ProviderDiscoveryStrategy =
+    args.discoveryStrategy ??
+    automaticPolicy?.discoveryStrategy ??
+    "static-full";
+
+  if (contextMode === "compact") {
+    const coreWaitInstructions = [
+      interactiveOnly
+        ? INTERACTIVE_ONLY_CALLBACK_INSTRUCTIONS
+        : explicitWaits
+          ? EXPLICIT_WAIT_INSTRUCTIONS
+          : CALLBACK_INSTRUCTIONS,
+      explicitWaits
+        ? "Resources and scheduled automation own their completion routes."
+        : COMPLETION_ROUTE_INSTRUCTIONS,
+    ].join(" ");
+
+    const catalog = deriveThreadContextCatalog({
+      sessionId: daemonSessionId,
+      threadId: args.thread.id,
+      environmentId: environment.id,
+      workspacePath,
+      providerId: args.thread.providerId,
+      model: args.model,
+      actorUserId,
+      discoveryStrategy,
+      supportsNativeUserQuestion:
+        deps.providerRegistry.get(args.thread.providerId)?.info.capabilities
+          .supportsNativeUserQuestion ?? false,
+      questionOwnerThreadId: questionOwnerThread?.id ?? null,
+      interactiveOnly,
+      explicitWaits,
+      coreWaitInstructions,
+      selectedTools: dynamicToolContributions.map((contribution) => ({
+        ...contribution,
+        registeredInputSchema:
+          contribution.pluginId === null
+            ? contribution.tool.inputSchema
+            : (findPluginAgentTool(contribution.tool.name)?.record
+                .inputSchema ?? contribution.tool.inputSchema),
+      })),
+      staticInstructions,
+      dynamicInstructions: conditionalConfiguration.dynamicInstructions,
+      skillCatalogEntries,
+      skillTreeRegistry: deps.skillTreeRegistry,
+      dataDirAgentInstructions,
+      workspaceAgentInstructions: workspaceAgentContext.agentInstructions,
+      input: args.input,
+    });
+
+    setThreadContextCatalog(catalog);
+    markTurnTraceSpan("runtimeConfig.built");
+
+    return {
+      claudeProfileBinding:
+        claudeProfileBinding === null
+          ? null
+          : { profileId: claudeProfileBinding.profileId },
+      contributedEnv,
+      dynamicTools: [...catalog.dynamicTools],
+      injectedSkillSources: [...catalog.injectedSkillSources],
+      instructionMode: "append",
+      instructions: catalog.instructions,
+      projectId: args.thread.projectId,
+      providerId: args.thread.providerId,
+      threadStoragePath,
+      workspacePath,
+      catalogRevision: catalog.revision,
+    };
+  }
+
+  clearThreadContextCatalogs(args.thread.id);
+
+  const instructionSections: string[] = [];
+
   instructionSections.push(
     [
       questionOwnerThread === null
@@ -606,11 +823,7 @@ export async function resolveThreadRuntimeCommandConfig(
     }
   }
 
-  for (const contribution of resolveThreadPluginInstructionContributions({
-    threadId: args.thread.id,
-    projectId: args.thread.projectId,
-    logger: deps.logger,
-  })) {
+  for (const contribution of staticInstructions) {
     instructionSections.push(
       `The following instructions come from the Omnyo plugin "${contribution.pluginId}":`,
       contribution.text,
