@@ -2,6 +2,7 @@ import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { createRequire } from "node:module";
+import { createServer as createNetServer } from "node:net";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
@@ -19,6 +20,22 @@ const cache = join(desktop, "node_modules/.cache");
 await mkdir(cache, { recursive: true });
 
 const out = await mkdtemp(join(cache, "overlay-smoke-"));
+
+async function findFreePort() {
+  return await new Promise((resolvePort, rejectPort) => {
+    const probe = createNetServer();
+    probe.unref();
+    probe.on("error", rejectPort);
+    probe.listen(0, "127.0.0.1", () => {
+      const info = probe.address();
+      const port = typeof info === "object" && info ? info.port : 0;
+      probe.close((error) => {
+        if (error) rejectPort(error);
+        else resolvePort(port);
+      });
+    });
+  });
+}
 
 let server;
 
@@ -44,11 +61,18 @@ try {
 
   process.chdir(renderer);
   process.env.OMNYO_REACT_COMPILER_CACHE ??= "1";
+  const port = await findFreePort();
   server = await createServer({
     root: renderer,
     configFile: join(renderer, "vite.config.ts"),
     configLoader: "runner",
-    server: { host: "127.0.0.1", port: 0, hmr: false, open: false },
+    server: {
+      host: "127.0.0.1",
+      port,
+      strictPort: true,
+      hmr: false,
+      open: false,
+    },
     plugins: [
       rendererTrace,
       {

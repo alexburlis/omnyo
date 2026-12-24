@@ -72,6 +72,7 @@ const UNPREFIXED_BUNDLED_PLUGIN_IDS = [
   "team-chat",
   "theme-preview",
   "tidy",
+  "voice-mode",
   "workdesk",
   "workflows",
   "workspace-github",
