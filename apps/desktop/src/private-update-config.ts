@@ -7,6 +7,7 @@ import {
   RELEASE_VERSION_PATTERN,
 } from "@omnyo/config/release-version";
 import type { DesktopAutoUpdateFeedConfig } from "./desktop-update-provider.js";
+import { PUBLIC_MAC_TEAM_ID } from "@omnyo/config/public-mac-release";
 import {
   migrateLegacyPrivateServerUrl,
   PRIVATE_APP_HOSTNAME,
@@ -19,7 +20,7 @@ export const PRIVATE_UPDATE_ALLOWED_HOSTS: ReadonlySet<string> = new Set([
   "app.omnyohq.com",
 ]);
 
-export const PRIVATE_UPDATE_TEAM_ID = "Z7T4C33A35";
+export const PRIVATE_UPDATE_TEAM_ID = PUBLIC_MAC_TEAM_ID;
 
 export const PRIVATE_UPDATE_APP_ID = "dev.omnyo.private";
 

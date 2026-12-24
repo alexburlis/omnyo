@@ -7,6 +7,10 @@ import {
   type MacosPermissionsActionClient,
   useMacosPermissionsActions,
 } from "@/hooks/queries/macos-permissions-queries";
+import {
+  isLaunchAgentRepairBusy,
+  launchAgentRepairMode,
+} from "@/components/permissions/macos-permissions-presentation";
 import { MacosAppDragTile } from "@/components/permissions/MacosAppDragTile";
 import { OnboardingLayout, type OnboardingStepChrome } from "./OnboardingViews";
 import { SuccessCheck } from "./SuccessCheck";
@@ -93,8 +97,7 @@ export function OnboardingPermissionsStep({
     openPrivacySettings("fullDiskAccess", { originRect, reduceMotion });
   };
 
-  const isRepairBusy =
-    repairPhase === "submitting" || repairPhase === "restarting";
+  const isRepairBusy = isLaunchAgentRepairBusy(repairPhase);
 
   const showUnhealthyIdentity =
     !serviceCurrent &&
@@ -183,9 +186,7 @@ export function OnboardingPermissionsStep({
                   variant="soft"
                   disabled={isRepairBusy}
                   onClick={() =>
-                    void repairLaunchAgent(
-                      repairPhase === "scheduled_when_idle" ? "now" : "auto",
-                    )
+                    void repairLaunchAgent(launchAgentRepairMode(repairPhase))
                   }
                 >
                   {isRepairBusy

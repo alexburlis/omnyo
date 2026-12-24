@@ -55,7 +55,6 @@ function renderPane() {
             threadRuntimeDisplayStatus="idle"
             timelineError={false}
             timelineRows={[]}
-            unreadDividerAutoScroll={false}
             unreadDividerPlacement={null}
             workspaceRootPath={undefined}
           />

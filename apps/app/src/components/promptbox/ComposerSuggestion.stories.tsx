@@ -94,7 +94,6 @@ function SuggestionComposer({
             autoFocus={false}
             focusEndKey={focusNonce}
             placeholder="Ask for a follow-up"
-            onCollapse={compact ? undefined : () => {}}
             compact={
               compact
                 ? { isCompact: value === "", placeholder: "Reply" }

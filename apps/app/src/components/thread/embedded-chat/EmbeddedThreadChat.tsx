@@ -214,7 +214,7 @@ function EmbeddedThreadChatHostedFooter({
           takeover={takeover}
           viewState={viewState}
         >
-          <ThreadTimelineSurface {...surface} unreadDividerAutoScroll={false} />
+          <ThreadTimelineSurface {...surface} />
         </PageShell>
       </div>
     </CompactionQueuedMessagesProvider>

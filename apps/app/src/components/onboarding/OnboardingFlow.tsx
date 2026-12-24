@@ -797,7 +797,6 @@ function AgentStepContainer({
           id: choice.id,
           enabled: choice.selected,
           plugins: installedPlugins,
-          preferredAcpPluginId: detectionQuery.data?.acpPluginId,
         })) {
           await setPluginEnabled(change.pluginId, change.enabled);
         }

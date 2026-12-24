@@ -231,7 +231,6 @@ describe("unread divider retraction", () => {
                   threadRuntimeDisplayStatus="idle"
                   workspaceRootPath={undefined}
                   timelineRows={[userMessage(100), assistantMessage(500)]}
-                  unreadDividerAutoScroll={false}
                   unreadDividerPlacement={{
                     kind: "after-cutoff",
                     cutoffAt: 200,

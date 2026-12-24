@@ -120,8 +120,6 @@ import {
 import { isPromptDraftInputEmpty } from "@/hooks/usePromptDraftStorage";
 import { useComposerInputLock } from "@/lib/plugin-sdk-hooks";
 import { flushSync } from "react-dom";
-import { COARSE_POINTER_PROMPT_ICON_ACTION_BUTTON_CLASS } from "@omnyo/shared-ui/coarse-pointer-sizing";
-import { CHROME_SUBTLE_ICON_BUTTON_FOREGROUND_CLASS } from "@omnyo/shared-ui/chrome-style-tokens";
 import { usePointerCoarse } from "@omnyo/shared-ui/hooks/use-pointer-coarse";
 import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import { blurActiveKeyboardInputWithin } from "@omnyo/shared-ui/overlay-trigger";
@@ -144,7 +142,6 @@ import {
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import { ComposerSuggestion } from "./ComposerSuggestion";
 import { ComposerSuggestionCard } from "./ComposerSuggestionCard";
-import { PROMPT_STACK_EDGE_CARET_BUTTON_WIDTH_CLASS } from "./banner/PromptStackCard";
 import {
   AttachmentPreview,
   isImageAttachment,
@@ -681,7 +678,6 @@ interface PromptBoxInternalProps {
   suppressSuggestion?: boolean;
   onFocusCommand?: () => void;
   editorLayout?: ComposerEditorLayout;
-  onCollapse?: () => void;
   compact?: PromptBoxCompactConfig;
   surface?: PromptBoxSurface;
   heightAnimationKey?: string | number;
@@ -1383,7 +1379,6 @@ export function PromptBoxInternal({
   suppressSuggestion = false,
   onFocusCommand,
   editorLayout = "thread",
-  onCollapse,
   compact,
   surface = "raised",
   heightAnimationKey,
@@ -3955,13 +3950,6 @@ export function PromptBoxInternal({
     [history, revealEditorSelectionAfterSync],
   );
 
-  const collapsePromptBox = useCallback(() => {
-    if (!onCollapse) return;
-    capturePromptBoxHeight();
-    blurPromptEditor(editorRef.current);
-    onCollapse();
-  }, [capturePromptBoxHeight, onCollapse]);
-
   const handleAttachmentInputChange = useCallback(
     (event: ChangeEvent<HTMLInputElement>) => {
       const fileList = event.target.files;
@@ -4670,43 +4658,12 @@ export function PromptBoxInternal({
               )}
             >
               {!showCompactLayout && !replyField ? (
-                <>
-                  <div data-promptbox-expanded-only="">
-                    <AppCommandShortcutHint
-                      shortcut={focusComposerShortcut}
-                      className={cn(
-                        "absolute top-2 z-20 group-focus-within/promptbox:hidden",
-                        onCollapse ? "right-10" : "right-2",
-                      )}
-                    />
-                  </div>
-                  {onCollapse ? (
-                    <div
-                      data-promptbox-expanded-only=""
-                      data-promptbox-standard-actions=""
-                      inert={showVoiceActionGroup ? true : undefined}
-                      className="absolute right-[13px] top-2 z-20 flex items-center"
-                    >
-                      <Button
-                        type="button"
-                        size="icon"
-                        variant="ghost"
-                        onMouseDown={(event) => {
-                          event.preventDefault();
-                        }}
-                        onClick={collapsePromptBox}
-                        aria-label="Collapse prompt box"
-                        className={cn(
-                          CHROME_SUBTLE_ICON_BUTTON_FOREGROUND_CLASS,
-                          COARSE_POINTER_PROMPT_ICON_ACTION_BUTTON_CLASS,
-                          PROMPT_STACK_EDGE_CARET_BUTTON_WIDTH_CLASS,
-                        )}
-                      >
-                        <Icon name="ChevronDown" className="size-3.5" />
-                      </Button>
-                    </div>
-                  ) : null}
-                </>
+                <div data-promptbox-expanded-only="">
+                  <AppCommandShortcutHint
+                    shortcut={focusComposerShortcut}
+                    className="absolute right-2 top-2 z-20 group-focus-within/promptbox:hidden"
+                  />
+                </div>
               ) : null}
               {leading === undefined ? (
                 editorSlot

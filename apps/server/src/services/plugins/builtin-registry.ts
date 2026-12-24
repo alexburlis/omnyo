@@ -426,15 +426,6 @@ export function isRemovableBundledPlugin(
   return !plugin.autoInstall;
 }
 
-export interface BundledPluginReplacement {
-  pluginId: string;
-  replaces: string;
-  carriedSettings: readonly string[];
-}
-
-export const BUNDLED_PLUGIN_REPLACEMENTS: readonly BundledPluginReplacement[] =
-  [];
-
 const builtinPluginsModuleDir = path.dirname(fileURLToPath(import.meta.url));
 
 export function builtinPluginSource(name: string): string {

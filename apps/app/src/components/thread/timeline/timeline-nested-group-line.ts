@@ -10,38 +10,22 @@ export const NESTED_TIMELINE_GROUP_LINE_CLASS_NAME =
 
 export type TimelineRailPosition = "first" | "middle" | "last";
 
-export type TimelineRailInset = "inset" | "flush";
-
 export type TimelineRailEnd = "first-line" | "last-line";
 
 const RAIL_LINE_CLASS_NAME =
-  "relative before:pointer-events-none before:absolute before:w-px before:bg-timeline-rail before:content-['']";
+  "relative before:pointer-events-none before:absolute before:left-[9.5px] before:w-px before:bg-timeline-rail before:content-['']";
 
-const RAIL_X_CLASS_NAME: Record<TimelineRailInset, string> = {
-  inset: "before:left-[9.5px]",
-  flush: "before:left-[9.5px]",
-};
-
-export const TIMELINE_LEDGER_BODY_INSET_CLASS_NAME: Record<
-  TimelineRailInset,
-  string
-> = {
-  inset: "pl-8 pr-0",
-  flush: "pl-8 pr-0",
-};
+export const TIMELINE_LEDGER_BODY_INSET_CLASS_NAME = "pl-8 pr-0";
 
 export function timelineRailClassName({
   end,
-  inset,
   position,
 }: {
   end: TimelineRailEnd;
-  inset: TimelineRailInset;
   position: TimelineRailPosition;
 }): string {
   return cn(
     RAIL_LINE_CLASS_NAME,
-    RAIL_X_CLASS_NAME[inset],
     position === "first" && "before:bottom-0 before:top-3.5",
     position === "middle" && "before:bottom-0 before:top-0",
     position === "last" &&

@@ -7,7 +7,7 @@ import type {
   TimelineActivityIntent,
   TimelineRowPresentation,
 } from "@omnyo/server-contract";
-import { assertNever } from "./assert-never.js";
+import { assertNever } from "@omnyo/domain/core-ui";
 import { primaryTimelineActivityIntent } from "./timeline-activity-intents.js";
 import type { TimelineViewWorkRow } from "./timeline-view.js";
 

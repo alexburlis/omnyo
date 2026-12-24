@@ -14,10 +14,10 @@ import {
 import path from "node:path";
 import { promisify } from "node:util";
 import { isPluginOwnedIconPath, pluginPackageJsonSchema } from "@omnyo/domain";
+import { pathExists } from "@omnyo/process-utils";
 import { buildPluginApp } from "./build-plugin-app.js";
 import { buildPluginServer } from "./build-plugin-server.js";
 import { buildPluginHost } from "./build-plugin-host.js";
-import { pathExists } from "./plugin-sdk-install.js";
 import type { PluginBuildToolchain } from "./toolchain.js";
 
 const RUNTIME_DIRS = ["dist", "skills"] as const;

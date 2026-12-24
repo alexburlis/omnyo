@@ -105,10 +105,10 @@ the operator's approved interruption window.
 
 ## Interfaces and Dependencies
 
-- `pnpm public:mac-release --prepare --credential-overlay PATH --output-dir PATH`
-  prepares the standard release and writes its receipt.
-- `pnpm public:mac-release --promote --output-dir PATH` reuses a closed receipt
-  without loading the notarization overlay or invoking a build.
+- `pnpm release:prepare --commit <sha> --version <ver> --credential-overlay PATH --host-signing-overlay PATH --output-dir PATH`
+  prepares the standard release and writes its receipt (replacing direct `pnpm public:mac-release --prepare`).
+- `pnpm release:publish --commit <sha> --version <ver> --output-dir PATH` (or `pnpm release:ready`) reuses a closed receipt
+  without loading the notarization overlay or invoking a build (replacing direct `pnpm public:mac-release --promote`).
 - `runtime-prepared.json` binds the independently verified runtime snapshot,
   exact public source, runtime digest and protocol for the protected stage
   producer. It is ready before the desktop build starts.
