@@ -15,38 +15,92 @@ export function VoiceControls() {
   const [view, setView] = useState<View>({ phase: "idle" });
 
   useEffect(() => {
-    type Call = {
-      id: string;
-      peer?: RTCPeerConnection;
-      stream?: MediaStream;
-      speaker?: HTMLAudioElement;
-      timer?: number;
-      heartbeat?: number;
-      requested: boolean;
-    };
+    type ClientCallState =
+      | { kind: "idle" }
+      | { kind: "error"; message: string }
+      | {
+          kind: "acquiring-mic";
+          id: string;
+          timer: number;
+        }
+      | {
+          kind: "offering";
+          id: string;
+          timer: number;
+          stream: MediaStream;
+          peer: RTCPeerConnection;
+          speaker: HTMLAudioElement;
+          serverStartSent: boolean;
+        }
+      | {
+          kind: "awaiting-connection";
+          id: string;
+          timer: number;
+          stream: MediaStream;
+          peer: RTCPeerConnection;
+          speaker: HTMLAudioElement;
+          heartbeat: number;
+        }
+      | {
+          kind: "live";
+          id: string;
+          stream: MediaStream;
+          peer: RTCPeerConnection;
+          speaker: HTMLAudioElement;
+          heartbeat: number;
+        };
 
-    let active: Call | undefined;
+    let callState: ClientCallState = { kind: "idle" };
 
-    function finish(call: Call, message?: string) {
-      if (active !== call) return;
-      active = undefined;
-      window.clearTimeout(call.timer);
-      window.clearInterval(call.heartbeat);
-      call.stream?.getTracks().forEach((track) => track.stop());
-      call.peer?.close();
+    function isActiveCall(id: string): boolean {
+      return (
+        callState.kind !== "idle" &&
+        callState.kind !== "error" &&
+        callState.id === id
+      );
+    }
 
-      if (call.speaker) {
-        call.speaker.pause();
-        call.speaker.srcObject = null;
+    function finish(id: string, message?: string) {
+      if (!isActiveCall(id)) return;
+      const previous = callState;
+      callState = message ? { kind: "error", message } : { kind: "idle" };
+
+      if (
+        previous.kind === "acquiring-mic" ||
+        previous.kind === "offering" ||
+        previous.kind === "awaiting-connection"
+      ) {
+        window.clearTimeout(previous.timer);
+      }
+
+      if (previous.kind === "awaiting-connection" || previous.kind === "live") {
+        window.clearInterval(previous.heartbeat);
+      }
+
+      if (
+        previous.kind === "offering" ||
+        previous.kind === "awaiting-connection" ||
+        previous.kind === "live"
+      ) {
+        previous.stream.getTracks().forEach((track) => track.stop());
+        previous.peer.close();
+        previous.speaker.pause();
+        previous.speaker.srcObject = null;
       }
 
       setView(message ? { phase: "error", message } : { phase: "idle" });
 
-      if (call.requested)
-        void client.current.call("stop", { id: call.id }).catch(() => {});
+      const shouldSendStop =
+        (previous.kind === "offering" && previous.serverStartSent) ||
+        previous.kind === "awaiting-connection" ||
+        previous.kind === "live";
+
+      if (shouldSendStop) {
+        void client.current.call("stop", { id }).catch(() => {});
+      }
     }
 
-    async function connect(call: Call) {
+    async function connect(id: string, timer: number) {
       try {
         if (!navigator.mediaDevices?.getUserMedia)
           throw new Error("Microphone access requires HTTPS or localhost.");
@@ -55,42 +109,63 @@ export function VoiceControls() {
           audio: true,
         });
 
-        if (active !== call) {
+        if (!isActiveCall(id)) {
           stream.getTracks().forEach((track) => track.stop());
 
           return;
         }
 
-        call.stream = stream;
         const peer = new RTCPeerConnection();
-        call.peer = peer;
         const speaker = new Audio();
-        call.speaker = speaker;
+        let peerConnected = false;
+
+        callState = {
+          kind: "offering",
+          id,
+          timer,
+          stream,
+          peer,
+          speaker,
+          serverStartSent: false,
+        };
+
         peer.ontrack = ({ track }) => {
           speaker.srcObject = new MediaStream([track]);
           void speaker
             .play()
             .catch(() =>
-              finish(call, "Allow audio playback in Omnyo and try again."),
+              finish(id, "Allow audio playback in Omnyo and try again."),
             );
         };
 
         peer.onconnectionstatechange = () => {
-          if (active !== call) return;
+          if (!isActiveCall(id)) return;
 
           if (peer.connectionState === "connected") {
-            window.clearTimeout(call.timer);
-            setView({ phase: "live" });
+            if (callState.kind === "awaiting-connection") {
+              window.clearTimeout(callState.timer);
+              callState = {
+                kind: "live",
+                id,
+                stream: callState.stream,
+                peer: callState.peer,
+                speaker: callState.speaker,
+                heartbeat: callState.heartbeat,
+              };
+              setView({ phase: "live" });
+            } else if (callState.kind === "offering") {
+              peerConnected = true;
+            }
           } else if (
             peer.connectionState === "failed" ||
             peer.connectionState === "disconnected"
           ) {
-            finish(call, "The voice connection was interrupted.");
+            finish(id, "The voice connection was interrupted.");
           }
         };
 
         for (const track of stream.getAudioTracks()) {
-          track.onended = () => finish(call, "Microphone disconnected.");
+          track.onended = () => finish(id, "Microphone disconnected.");
           peer.addTrack(track, stream);
         }
 
@@ -98,36 +173,58 @@ export function VoiceControls() {
         const offer = await peer.createOffer();
         await peer.setLocalDescription(offer);
 
-        if (active !== call) return;
+        if (!isActiveCall(id) || callState.kind !== "offering") return;
 
         if (!offer.sdp) throw new Error("Could not prepare microphone audio.");
-        call.requested = true;
+        callState = { ...callState, serverStartSent: true };
 
         const sdp = await client.current.call("start", {
-          id: call.id,
+          id,
           offer: offer.sdp,
         });
 
-        if (active !== call) {
-          await client.current.call("stop", { id: call.id });
-
+        if (!isActiveCall(id)) {
           return;
         }
 
         await peer.setRemoteDescription({ type: "answer", sdp });
 
-        if (active !== call) return;
-        call.heartbeat = window.setInterval(() => {
-          void client.current.call("heartbeat", { id: call.id }).then(
+        if (!isActiveCall(id) || callState.kind !== "offering") return;
+
+        const heartbeat = window.setInterval(() => {
+          void client.current.call("heartbeat", { id }).then(
             (alive) => {
-              if (!alive) finish(call, "The voice session ended.");
+              if (!alive) finish(id, "The voice session ended.");
             },
-            () => finish(call, "Lost contact with your primary machine."),
+            () => finish(id, "Lost contact with your primary machine."),
           );
         }, 12_000);
+
+        if (peerConnected) {
+          window.clearTimeout(callState.timer);
+          callState = {
+            kind: "live",
+            id,
+            stream,
+            peer,
+            speaker,
+            heartbeat,
+          };
+          setView({ phase: "live" });
+        } else {
+          callState = {
+            kind: "awaiting-connection",
+            id,
+            timer: callState.timer,
+            stream,
+            peer,
+            speaker,
+            heartbeat,
+          };
+        }
       } catch (error) {
         finish(
-          call,
+          id,
           error instanceof Error
             ? error.message
             : "Could not start Voice Mode.",
@@ -136,29 +233,35 @@ export function VoiceControls() {
     }
 
     function toggle() {
-      if (active) {
-        finish(active);
+      if (callState.kind !== "idle" && callState.kind !== "error") {
+        finish(callState.id);
 
         return;
       }
 
       if (!globalThis.crypto?.randomUUID) {
+        callState = {
+          kind: "error",
+          message: "Open Omnyo over HTTPS or localhost to use Voice Mode.",
+        };
         setView({
           phase: "error",
-          message: "Open Omnyo over HTTPS or localhost to use Voice Mode.",
+          message: callState.message,
         });
 
         return;
       }
 
-      const call: Call = { id: crypto.randomUUID(), requested: false };
-      active = call;
-      setView({ phase: "connecting" });
-      call.timer = window.setTimeout(
-        () => finish(call, "Voice Mode timed out while connecting."),
+      const id = crypto.randomUUID();
+
+      const timer = window.setTimeout(
+        () => finish(id, "Voice Mode timed out while connecting."),
         50_000,
       );
-      void connect(call);
+
+      callState = { kind: "acquiring-mic", id, timer };
+      setView({ phase: "connecting" });
+      void connect(id, timer);
     }
 
     function keydown(event: KeyboardEvent) {
@@ -181,7 +284,9 @@ export function VoiceControls() {
     }
 
     function stop() {
-      if (active) finish(active);
+      if (callState.kind !== "idle" && callState.kind !== "error") {
+        finish(callState.id);
+      }
     }
 
     window.addEventListener("keydown", keydown, true);

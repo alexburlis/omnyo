@@ -869,4 +869,32 @@ describe("WebSocketManager connection status", () => {
     manager.disconnect();
     await expect(postOpenWaiter).resolves.toBeNull();
   });
+
+  it("emits once per reconnectNow and keeps getConnectionState aligned with getConnectionStatus", () => {
+    const manager = new WebSocketManager(createFakeBrowserEvents());
+    const onChange = vi.fn();
+    manager.onConnectionStateChange(onChange);
+
+    manager.connect();
+    getSocketAt(0).open();
+    onChange.mockClear();
+
+    manager.reconnectNow();
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(manager.getConnectionState()).toBe(
+      manager.getConnectionStatus().state,
+    );
+
+    getSocketAt(1).open();
+    expect(manager.getConnectionState()).toBe("connected");
+    expect(manager.getConnectionState()).toBe(
+      manager.getConnectionStatus().state,
+    );
+
+    manager.disconnect();
+    expect(manager.getConnectionState()).toBe("reconnecting");
+    expect(manager.getConnectionState()).toBe(
+      manager.getConnectionStatus().state,
+    );
+  });
 });

@@ -36,6 +36,7 @@ interface ConnectionFixtureArgs extends CreateServerClientFixtureArgs {
   serverHeaders?: Record<string, string>;
   protocolSelfUpdater?: ProtocolSelfUpdater;
   onSelfUpdateInstalled?: () => void | Promise<void>;
+  onSessionOpened?: ServerConnectionOptions["onSessionOpened"];
   onMachineShutdown?: () => void | Promise<void>;
   onCatalogRetain?: ServerConnectionOptions["onCatalogRetain"];
   onDiagnosticsPolicy?: ServerConnectionOptions["onDiagnosticsPolicy"];
@@ -215,6 +216,7 @@ function createConnectionFixture(args: ConnectionFixtureArgs = {}) {
     serverUrl: "http://127.0.0.1:3334",
     protocolSelfUpdater: args.protocolSelfUpdater,
     onSelfUpdateInstalled: args.onSelfUpdateInstalled,
+    onSessionOpened: args.onSessionOpened,
     onMachineShutdown: args.onMachineShutdown,
     onCatalogRetain: args.onCatalogRetain,
     onDiagnosticsPolicy: args.onDiagnosticsPolicy,
@@ -608,13 +610,14 @@ describe("ServerConnection", () => {
       onSelfUpdateInstalled,
     });
 
-    void connection.start();
+    const startPromise = connection.start();
     await vi.waitFor(() => {
       expect(handleProtocolMismatch).toHaveBeenCalledOnce();
       expect(handleProtocolMismatch).toHaveBeenCalledWith({ force: false });
       expect(onSelfUpdateInstalled).toHaveBeenCalledOnce();
     });
     await connection.shutdown();
+    await expect(startPromise).rejects.toThrow("Connection shut down");
   });
 
   it("forces a self-update attempt when the server accepted a user retry", async () => {
@@ -635,11 +638,12 @@ describe("ServerConnection", () => {
       protocolSelfUpdater: { handleProtocolMismatch },
     });
 
-    void connection.start();
+    const startPromise = connection.start();
     await vi.waitFor(() => {
       expect(handleProtocolMismatch).toHaveBeenCalledWith({ force: true });
     });
     await connection.shutdown();
+    await expect(startPromise).rejects.toThrow("Connection shut down");
   });
 
   it("keeps retrying after a protocol update failure instead of timing out startup", async () => {
@@ -662,7 +666,7 @@ describe("ServerConnection", () => {
       startupTimeoutMs: 100,
     });
 
-    void connection.start();
+    const startPromise = connection.start();
     await vi.advanceTimersByTimeAsync(200);
 
     expect(handleProtocolMismatch).toHaveBeenCalledOnce();
@@ -670,6 +674,7 @@ describe("ServerConnection", () => {
     await vi.advanceTimersByTimeAsync(5 * 60 * 1000);
     expect(checkForUpdates).toHaveBeenCalledOnce();
     await connection.shutdown();
+    await expect(startPromise).rejects.toThrow("Connection shut down");
     await vi.advanceTimersByTimeAsync(5 * 60 * 1000);
     expect(checkForUpdates).toHaveBeenCalledOnce();
   });
@@ -1480,5 +1485,101 @@ describe("ServerConnection", () => {
       parse.mockRestore();
       await connection.shutdown();
     }
+  });
+
+  it("clears startup timeout on shutdown, ignores stale onerror, and suppresses post-shutdown self-update callbacks", async () => {
+    vi.useFakeTimers();
+
+    try {
+      let resolveUpdate!: (value: "updated" | "skipped") => void;
+      const onSelfUpdateInstalled = vi.fn();
+
+      const checkForUpdates = vi.fn(
+        () =>
+          new Promise<"updated" | "skipped">((resolve) => {
+            resolveUpdate = resolve;
+          }),
+      );
+
+      const { connection, webSocket } = createConnectionFixture({
+        startupTimeoutMs: 500,
+        protocolSelfUpdater: { checkForUpdates },
+        onSelfUpdateInstalled,
+      });
+
+      const first = connection.start();
+      const firstRejection = first.catch(() => {});
+      await vi.advanceTimersByTimeAsync(5 * 60 * 1000);
+      expect(checkForUpdates).toHaveBeenCalledOnce();
+
+      const oldSocket = webSocket.sockets[0];
+      await connection.shutdown();
+      await firstRejection;
+      oldSocket?.onerror?.(new Error("stale"));
+
+      await connection.start();
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(connection.sessionId).not.toBeNull();
+
+      resolveUpdate("updated");
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(onSelfUpdateInstalled).not.toHaveBeenCalled();
+      await connection.shutdown();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("rejects start() if shutdown() runs while onSessionOpened is pending", async () => {
+    let releaseOpened!: () => void;
+    let enteredOpened!: () => void;
+    const openedEntered = new Promise<void>((r) => (enteredOpened = r));
+    const openedGate = new Promise<void>((r) => (releaseOpened = r));
+
+    const { connection } = createConnectionFixture({
+      onSessionOpened: async () => {
+        enteredOpened();
+        await openedGate;
+      },
+    });
+
+    const startPromise = connection.start();
+    await openedEntered;
+    await connection.shutdown();
+    await expect(startPromise).rejects.toThrow("Connection shut down");
+    releaseOpened();
+  });
+
+  it("resolves start() after reconnecting during a pending onSessionOpened", async () => {
+    let openCalls = 0;
+    let releaseFirst!: () => void;
+    let firstEntered!: () => void;
+    const firstOpenedEntered = new Promise<void>((r) => (firstEntered = r));
+    const firstOpenedGate = new Promise<void>((r) => (releaseFirst = r));
+
+    const { connection, webSocket } = createConnectionFixture({
+      sessionIds: ["session-1", "session-2"],
+      onSessionOpened: async () => {
+        openCalls += 1;
+
+        if (openCalls === 1) {
+          firstEntered();
+          await firstOpenedGate;
+        }
+      },
+    });
+
+    const startPromise = connection.start();
+    await firstOpenedEntered;
+
+    webSocket.sockets[0]!.reconnect();
+    releaseFirst();
+
+    await expect(startPromise).resolves.toMatchObject({
+      sessionId: "session-2",
+    });
+    expect(openCalls).toBe(2);
+    await connection.shutdown();
   });
 });

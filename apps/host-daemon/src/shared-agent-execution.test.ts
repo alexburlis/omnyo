@@ -530,3 +530,99 @@ describe.runIf(process.platform === "darwin")("shared daemon execution", () => {
     expect(disabled.hasProtectedWorkspaces).toBe(true);
   }, 30_000);
 });
+
+describe("SharedAgentExecution lifecycle state machine", () => {
+  it("keeps revoking locked across overlapping revokeAll calls, preserves Seatbelt verification, and keeps closing runs visible to forThread", async () => {
+    const manager = {
+      getRuntimeUpdateActivityCount: () => 0,
+      shutdownAll: async () => {},
+    } as unknown as RuntimeManager;
+
+    const controller = new SharedAgentExecution({
+      dataDir: "/tmp/omnyo-shared-unit",
+      serverUrl: "http://127.0.0.1:1",
+      serverHeaders: {},
+      runtimeManager: manager,
+      getSessionId: () => "sess-1",
+    });
+
+    const internal = controller as unknown as {
+      hostState: { kind: string };
+      runs: Map<string, unknown>;
+    };
+
+    internal.hostState = { kind: "verified" };
+
+    let releaseFirst!: () => void;
+    let releaseSecond!: () => void;
+    const firstClose = new Promise<void>((r) => (releaseFirst = r));
+    const secondClose = new Promise<void>((r) => (releaseSecond = r));
+
+    const makeRun = (
+      runId: string,
+      threadId: string,
+      closePromise: Promise<void>,
+    ) => ({
+      context: {
+        runId,
+        threadId,
+        sessionId: "sess-1",
+        actorUserId: "u1",
+        sourceEnvironmentId: "env1",
+        isolationMode: "sandboxed" as const,
+        expiresAt: Date.now() + 60_000,
+      },
+      workspacePath: `/tmp/ws/${runId}`,
+      assets: `/tmp/assets/${runId}`,
+      proxy: { close: () => closePromise },
+      runtimes: new Set(),
+      manager: { shutdownAll: async () => {} },
+      sandbox: { dispose: async () => {} },
+      tokens: new Set(),
+      lifecycle: {
+        kind: "active" as const,
+        timer: setTimeout(() => {}, 60_000),
+      },
+    });
+
+    const run1 = makeRun("r1", "t1", firstClose);
+    const run2 = makeRun("r2", "t2", secondClose);
+    internal.runs.set("r1", run1);
+    const revoke1 = controller.revokeAll();
+    expect(controller.isolationReport).toEqual({
+      backend: "darwin-seatbelt",
+      version: 1,
+      verified: true,
+    });
+    expect(controller.hasProtectedWorkspaces).toBe(true);
+    expect(controller.activeManagers()).toEqual([]);
+    expect(controller.forThread("t1")).toBe(run1);
+    expect(() =>
+      controller.require(run1.context, "t1", run1.workspacePath),
+    ).toThrow("not bound");
+    expect(() =>
+      controller.prepare(
+        {
+          ...run1.context,
+          runId: "r3",
+          threadId: "t3",
+        },
+        "/tmp/src",
+      ),
+    ).toThrow();
+
+    internal.runs.set("r2", run2);
+    const revoke2 = controller.revokeAll();
+    releaseFirst();
+    await revoke1;
+
+    expect(controller.forThread("t2")).toBe(run2);
+    expect(() =>
+      controller.require(run2.context, "t2", run2.workspacePath),
+    ).toThrow("not bound");
+
+    releaseSecond();
+    await revoke2;
+    expect(internal.hostState.kind).toBe("verified");
+  });
+});

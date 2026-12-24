@@ -436,6 +436,55 @@ describe("useEnvironmentDiffPatches", () => {
       expect(result.current.getPatchState(PATH).patch).toBe(freshPatch.patch),
     );
   });
+
+  it("deduplicates synchronous double loadPath calls and hides stale-generation loading", async () => {
+    const { wrapper } = createQueryClientTestHarness();
+    const request = createDeferredPromise<EnvironmentDiffPatchResponse>();
+    vi.mocked(sdk.environments.diffPatch).mockReturnValue(request.promise);
+
+    let renders = 0;
+
+    const { result } = renderHook(
+      () => {
+        renders += 1;
+
+        return useEnvironmentDiffPatches(ENVIRONMENT_ID, { target: TARGET });
+      },
+      { wrapper },
+    );
+
+    act(() => {
+      result.current.loadPath(PATH);
+      result.current.loadPath(PATH);
+    });
+    expect(sdk.environments.diffPatch).toHaveBeenCalledTimes(1);
+    expect(result.current.getPatchState(PATH).status).toBe("loading");
+
+    act(() => bumpDiffPatchFreshnessGeneration(ENVIRONMENT_ID));
+    expect(result.current.getPatchState(PATH).status).toBe("idle");
+
+    const beforeRetry = renders;
+    const retryRequest = createDeferredPromise<EnvironmentDiffPatchResponse>();
+    vi.mocked(sdk.environments.diffPatch).mockReturnValueOnce(
+      retryRequest.promise,
+    );
+    act(() => {
+      result.current.retry(PATH);
+    });
+    expect(renders - beforeRetry).toBe(1);
+    retryRequest.resolve(
+      availableResponse({ path: PATH, patch: "ok", truncated: false }),
+    );
+    request.resolve(
+      availableResponse({ path: PATH, patch: "stale", truncated: false }),
+    );
+    await waitFor(() =>
+      expect(result.current.getPatchState(PATH)).toMatchObject({
+        status: "loaded",
+        patch: "ok",
+      }),
+    );
+  });
 });
 
 describe("useEnvironmentDiffPatches cache retention", () => {
@@ -501,5 +550,53 @@ describe("useEnvironmentDiffPatches cache retention", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("aborts superseded in-flight requests and prevents stale same-generation cache clobber", async () => {
+    const { wrapper, queryClient } = createQueryClientTestHarness();
+    const first = createDeferredPromise<EnvironmentDiffPatchResponse>();
+    const second = createDeferredPromise<EnvironmentDiffPatchResponse>();
+    const signals: (AbortSignal | undefined)[] = [];
+
+    vi.mocked(sdk.environments.diffPatch).mockImplementation(async (args) => {
+      signals.push(args.signal);
+
+      return signals.length === 1 ? first.promise : second.promise;
+    });
+
+    const { result, unmount } = renderHook(
+      () => useEnvironmentDiffPatches(ENVIRONMENT_ID, { target: TARGET }),
+      { wrapper },
+    );
+
+    act(() => result.current.loadPath(PATH));
+    act(() => result.current.retry(PATH));
+    expect(signals).toHaveLength(2);
+    expect(signals[0]?.aborted).toBe(true);
+
+    const freshPatch: DiffPatchEntry = {
+      path: PATH,
+      patch: "new",
+      truncated: false,
+    };
+
+    const stalePatch: DiffPatchEntry = {
+      path: PATH,
+      patch: "old",
+      truncated: false,
+    };
+
+    await act(async () => {
+      second.resolve(availableResponse(freshPatch));
+      await second.promise;
+    });
+    expect(queryClient.getQueryData(patchKey())).toEqual(freshPatch);
+
+    await act(async () => {
+      first.resolve(availableResponse(stalePatch));
+      await first.promise;
+    });
+    expect(queryClient.getQueryData(patchKey())).toEqual(freshPatch);
+    unmount();
   });
 });
