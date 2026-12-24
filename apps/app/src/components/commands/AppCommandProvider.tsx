@@ -85,7 +85,11 @@ const AppCommandContextValue = createContext<AppCommandProviderValue | null>(
   null,
 );
 
-const AppCommandModifierHeldContext = createContext(false);
+interface ShortcutHintHold {
+  dismiss: () => void;
+}
+
+const ShortcutHintHoldContext = createContext<ShortcutHintHold | null>(null);
 
 const SHORTCUT_HINT_HOLD_DELAY_MS = 4_001;
 
@@ -128,8 +132,8 @@ export function AppCommandProvider({ children }: { children: ReactNode }) {
 
   const isDesktop = getOmnyoDesktopInfo() !== null;
 
-  const [isShortcutHintModifierHeld, setIsShortcutHintModifierHeld] =
-    useState(false);
+  const [shortcutHintHold, setShortcutHintHold] =
+    useState<ShortcutHintHold | null>(null);
 
   const keybindingsRef = useRef(keybindings);
 
@@ -181,7 +185,7 @@ export function AppCommandProvider({ children }: { children: ReactNode }) {
     let hold: number | "revealed" | null = null;
 
     const clearModifierHold = () => {
-      if (hold === "revealed") setIsShortcutHintModifierHeld(false);
+      if (hold === "revealed") setShortcutHintHold(null);
       else if (hold !== null) window.clearTimeout(hold);
       hold = null;
     };
@@ -210,7 +214,7 @@ export function AppCommandProvider({ children }: { children: ReactNode }) {
 
       hold = window.setTimeout(() => {
         hold = "revealed";
-        setIsShortcutHintModifierHeld(true);
+        setShortcutHintHold({ dismiss: resetPressedKeys });
       }, SHORTCUT_HINT_HOLD_DELAY_MS);
     };
 
@@ -668,11 +672,9 @@ export function AppCommandProvider({ children }: { children: ReactNode }) {
 
   return (
     <AppCommandContextValue.Provider value={value}>
-      <AppCommandModifierHeldContext.Provider
-        value={isShortcutHintModifierHeld}
-      >
+      <ShortcutHintHoldContext.Provider value={shortcutHintHold}>
         {children}
-      </AppCommandModifierHeldContext.Provider>
+      </ShortcutHintHoldContext.Provider>
     </AppCommandContextValue.Provider>
   );
 }
@@ -837,8 +839,12 @@ export function useSuspendAppShortcuts(): AppCommandProviderValue["suspendShortc
   );
 }
 
+export function useShortcutHintHold(): ShortcutHintHold | null {
+  return useContext(ShortcutHintHoldContext);
+}
+
 export function useIsAppCommandModifierHeld(): boolean {
-  return useContext(AppCommandModifierHeldContext);
+  return useShortcutHintHold() !== null;
 }
 
 export function useAppCommandShortcuts<Command extends KeyboardCommandId>(

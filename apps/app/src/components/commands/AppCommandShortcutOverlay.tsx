@@ -7,6 +7,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { useAtom } from "jotai";
 import { createPortal } from "react-dom";
 import * as PopoverPrimitive from "@radix-ui/react-popover";
 import { usePortalScopeProps } from "@/lib/portal-scope";
@@ -14,6 +15,7 @@ import {
   findAppKeybindingOverride,
   isMacKeyboardPlatform,
   keyboardPlatform,
+  matchesAppShortcut,
   type AppShortcut,
   type KeyboardCommandId,
 } from "@omnyo/domain";
@@ -29,7 +31,12 @@ import {
   useAppShortcutEditor,
   type AppShortcutCommandMetadata,
 } from "@/hooks/useAppShortcutEditor";
-import { appShortcutKeycaps, formatAppShortcut } from "@/lib/app-keybindings";
+import { shortcutGuideAtom, shortcutGuideBinding } from "@/lib/shortcut-guide";
+import {
+  appShortcutKeycaps,
+  formatAppShortcut,
+  isEditableKeyboardTarget,
+} from "@/lib/app-keybindings";
 import {
   APP_COMMAND_INLINE_HINT_ATTRIBUTE,
   APP_COMMAND_TARGET_SELECTOR,
@@ -41,7 +48,8 @@ import {
   readRecordedShortcut,
 } from "@/lib/keyboard-shortcut-settings";
 import {
-  useIsAppCommandModifierHeld,
+  hasOpenModal,
+  useShortcutHintHold,
   useSuspendAppShortcuts,
 } from "./AppCommandProvider";
 
@@ -264,64 +272,18 @@ function readLiveModifiers(event: {
 }
 
 export function AppCommandShortcutOverlay() {
-  const held = useIsAppCommandModifierHeld();
+  const hold = useShortcutHintHold();
   const suspendShortcuts = useSuspendAppShortcuts();
   const editor = useAppShortcutEditor();
   const [editing, setEditing] = useState<EditingState | null>(null);
-  const [toggledOpen, setToggledOpen] = useState(false);
+  const [guide, setGuide] = useAtom(shortcutGuideAtom);
   const [targets, setTargets] = useState<readonly ShortcutTarget[]>([]);
-  const [sheetCollapsed, setSheetCollapsed] = useState(readSheetCollapsed);
 
   const [hoveredCommand, setHoveredCommand] =
     useState<KeyboardCommandId | null>(null);
 
-  const active = held || toggledOpen || editing !== null;
+  const active = hold !== null || guide !== "closed" || editing !== null;
   const swallowGestureUntilRef = useRef(0);
-
-  useEffect(() => {
-    const isEditableElement = (target: EventTarget | null): boolean => {
-      if (!(target instanceof Element)) return false;
-
-      return (
-        target.closest(
-          'input, textarea, select, [contenteditable="true"], [role="textbox"]',
-        ) !== null
-      );
-    };
-
-    const handleToggleKey = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.repeat) return;
-
-      const isQuestionToggle =
-        event.key === "?" &&
-        !event.metaKey &&
-        !event.ctrlKey &&
-        !event.altKey &&
-        !isEditableElement(event.target);
-
-      const isSlashToggle =
-        (event.metaKey || event.ctrlKey) &&
-        !event.altKey &&
-        !event.shiftKey &&
-        event.key === "/";
-
-      if (isQuestionToggle || isSlashToggle) {
-        event.preventDefault();
-        setToggledOpen((current) => !current);
-
-        return;
-      }
-
-      if (event.key === "Escape" && toggledOpen && editing === null) {
-        event.preventDefault();
-        setToggledOpen(false);
-      }
-    };
-
-    window.addEventListener("keydown", handleToggleKey);
-
-    return () => window.removeEventListener("keydown", handleToggleKey);
-  }, [editing, toggledOpen]);
 
   const { defaults, isDesktop, overrides, platform, setPendingAssignment } =
     editor;
@@ -419,6 +381,83 @@ export function AppCommandShortcutOverlay() {
     if (restore?.isConnected) restore.focus({ preventScroll: true });
   }, [setPendingAssignment]);
 
+  const openerRef = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    if (active && document.activeElement instanceof HTMLElement) {
+      openerRef.current = document.activeElement;
+    } else {
+      openerRef.current = null;
+    }
+  }, [active]);
+
+  const dismiss = useCallback(() => {
+    const restoreFocus = document.activeElement?.closest(OVERLAY_SELECTOR);
+
+    if (latestRef.current.editing !== null) closeEditor();
+    setGuide("closed");
+    hold?.dismiss();
+
+    if (restoreFocus && openerRef.current?.isConnected)
+      openerRef.current.focus({ preventScroll: true });
+  }, [closeEditor, hold, setGuide]);
+
+  useEffect(() => {
+    const handleToggleKey = (event: KeyboardEvent) => {
+      if (
+        event.defaultPrevented ||
+        event.repeat ||
+        event.isComposing ||
+        editing !== null ||
+        !matchesAppShortcut(
+          event,
+          shortcutGuideBinding,
+          isMacKeyboardPlatform(platform),
+        )
+      )
+        return;
+
+      if (guide !== "closed") {
+        event.preventDefault();
+        dismiss();
+
+        return;
+      }
+
+      if (
+        isEditableKeyboardTarget(event.target) ||
+        (event.target instanceof Element &&
+          event.target.closest(
+            '[role="textbox"], [role="searchbox"], [role="combobox"]',
+          )) ||
+        hasOpenModal()
+      )
+        return;
+
+      event.preventDefault();
+      setGuide(readSheetCollapsed() ? "collapsed" : "expanded");
+    };
+
+    window.addEventListener("keydown", handleToggleKey);
+
+    return () => window.removeEventListener("keydown", handleToggleKey);
+  }, [dismiss, editing, guide, platform, setGuide]);
+
+  useEffect(() => {
+    if (guide === "closed" || editing !== null) return;
+
+    const handleEscape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing)
+        return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      dismiss();
+    };
+
+    window.addEventListener("keydown", handleEscape, true);
+
+    return () => window.removeEventListener("keydown", handleEscape, true);
+  }, [dismiss, editing, guide]);
+
   useEffect(() => {
     if (!active) return;
 
@@ -450,6 +489,7 @@ export function AppCommandShortcutOverlay() {
       }
 
       if (latestRef.current.editing !== null) closeEditor();
+      else dismiss();
     };
 
     const swallow = (event: Event) => {
@@ -484,7 +524,7 @@ export function AppCommandShortcutOverlay() {
         window.removeEventListener(type, swallow, true);
       }
     };
-  }, [active, closeEditor, openEditor]);
+  }, [active, closeEditor, dismiss, openEditor]);
 
   useEffect(() => {
     if (!active) {
@@ -512,7 +552,8 @@ export function AppCommandShortcutOverlay() {
 
   if (!active && targets.length === 0) return null;
 
-  const showSheet = active && (editing === null || editing.source === "sheet");
+  const showSheet =
+    guide !== "closed" && (editing === null || editing.source === "sheet");
 
   return createPortal(
     <div {...{ [OVERLAY_ATTRIBUTE]: "" }}>
@@ -525,14 +566,15 @@ export function AppCommandShortcutOverlay() {
       />
       {showSheet ? (
         <ShortcutSheet
-          collapsed={sheetCollapsed}
+          collapsed={guide === "collapsed"}
           editingCommand={editing?.command ?? null}
           editor={editor}
           isEditable={isEditable}
           onCollapsedChange={(collapsed) => {
             writeSheetCollapsed(collapsed);
-            setSheetCollapsed(collapsed);
+            setGuide(collapsed ? "collapsed" : "expanded");
           }}
+          onDismiss={dismiss}
           onEdit={(command, anchor) => openEditor(command, anchor, "sheet")}
           shortcutFor={shortcutFor}
         />
@@ -627,6 +669,7 @@ function ShortcutSheet({
   editor,
   isEditable,
   onCollapsedChange,
+  onDismiss,
   onEdit,
   shortcutFor,
 }: {
@@ -635,6 +678,7 @@ function ShortcutSheet({
   editor: ReturnType<typeof useAppShortcutEditor>;
   isEditable: (command: KeyboardCommandId) => boolean;
   onCollapsedChange: (collapsed: boolean) => void;
+  onDismiss: () => void;
   onEdit: (command: KeyboardCommandId, anchor: HTMLElement) => void;
   shortcutFor: (command: KeyboardCommandId) => AppShortcut | null;
 }) {
@@ -661,9 +705,26 @@ function ShortcutSheet({
 
   const total = groups.reduce((sum, group) => sum + group.rows.length, 0);
 
+  const closeButton = (
+    <Button
+      {...(collapsed ? portalScopeProps : {})}
+      aria-label="Close keyboard shortcuts"
+      className={cn(
+        "size-7 shrink-0",
+        collapsed && "pointer-events-auto rounded-full omnyo-glass-popover",
+      )}
+      onClick={onDismiss}
+      size="icon"
+      type="button"
+      variant="ghost"
+    >
+      <Icon className="size-3.5" name="X" />
+    </Button>
+  );
+
   if (collapsed) {
     return (
-      <div className="pointer-events-none fixed inset-x-0 bottom-6 z-90 flex justify-center">
+      <div className="pointer-events-none fixed inset-x-0 bottom-6 z-90 flex items-center justify-center gap-1">
         <button
           {...portalScopeProps}
           className={cn(
@@ -676,6 +737,7 @@ function ShortcutSheet({
           <Icon className="size-3.5 text-subtle-foreground" name="Keyboard" />
           Show all {total} shortcuts
         </button>
+        {closeButton}
       </div>
     );
   }
@@ -697,8 +759,8 @@ function ShortcutSheet({
               Keyboard shortcuts
             </h2>
             <p className="text-xs text-subtle-foreground">
-              Keep holding {modifierGlyph} and click any shortcut, or any badged
-              button, to change it.
+              Click a shortcut or {modifierGlyph}-click a badged button to
+              change it. Press Esc to close.
             </p>
           </div>
           <span className="shrink-0 text-xs tabular-nums text-subtle-foreground">
@@ -714,6 +776,7 @@ function ShortcutSheet({
           >
             <Icon className="size-3.5" name="ChevronDown" />
           </Button>
+          {closeButton}
         </header>
         <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
           <div className="columns-[15rem] gap-6">
