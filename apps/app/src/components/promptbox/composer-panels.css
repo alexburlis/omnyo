@@ -363,7 +363,6 @@
   [data-follow-up-composer] [data-promptbox-editor-scroll] {
     padding: 10px 16px 4px;
     min-height: 35px !important;
-    max-height: 77px !important;
     line-height: 21px;
     overscroll-behavior: contain;
     overflow-y: auto;

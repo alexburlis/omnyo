@@ -2870,18 +2870,56 @@ describe("PromptBoxInternal size controls", () => {
     ],
     [
       "root-compose",
-      "min(min(20rem, calc(var(--omnyo-shell-height, 100dvh) * 0.6 - 8rem)), var(--composer-editor-available-height, 100dvh))",
+      "min(min(max(20rem, calc(var(--omnyo-shell-height, 100dvh) * 0.25)), calc(var(--omnyo-shell-height, 100dvh) * 0.6 - 8rem)), var(--composer-editor-available-height, 100dvh))",
     ],
   ] as const)(
-    "caps the %s editor at its intended viewport height or the host's available space",
-    (layout, maxHeight) => {
-      renderBox({ editorLayout: layout });
+    "limits the %s composer to 20% until the edge is clicked, then resets on clear",
+    (layout, expandedHeight) => {
+      const onSubmit = vi.fn();
+      const props = { editorLayout: layout, onSubmit, autoFocus: false };
+      const view = renderBox(props);
 
-      const editorScroll = document.querySelector<HTMLElement>(
+      const scroller = document.querySelector<HTMLElement>(
         "[data-promptbox-editor-scroll]",
       );
 
-      expect(editorScroll?.style.maxHeight).toBe(maxHeight);
+      if (!scroller) throw new Error("Missing editor");
+
+      const defaultHeight =
+        "min(calc(var(--omnyo-shell-height, 100dvh) * 0.2 - var(--composer-chrome-height, 3rem)), var(--composer-editor-available-height, 100dvh))";
+
+      expect(scroller.style.maxHeight).toBe(defaultHeight);
+      expect(
+        screen.queryByRole("button", { name: "Expand editor" }),
+      ).toBeNull();
+
+      Object.defineProperties(scroller, {
+        clientHeight: { value: 100 },
+        offsetHeight: { value: 100 },
+        scrollHeight: { value: 400 },
+      });
+      Object.defineProperty(scroller.closest("form"), "offsetHeight", {
+        value: 146,
+      });
+      const draft = { ...props, value: "A long draft".repeat(100) };
+      rerenderBox(view, draft);
+      expect(scroller.style.getPropertyValue("--composer-chrome-height")).toBe(
+        "46px",
+      );
+      const edge = screen.getByRole("button", { name: "Expand editor" });
+      expect(edge.getAttribute("aria-expanded")).toBe("false");
+      fireEvent.click(edge);
+      expect(scroller.style.maxHeight).toBe(expandedHeight);
+      expect(edge.getAttribute("aria-expanded")).toBe("true");
+      fireEvent.click(screen.getByRole("button", { name: "Collapse editor" }));
+      expect(scroller.style.maxHeight).toBe(defaultHeight);
+      expect(onSubmit).not.toHaveBeenCalled();
+
+      fireEvent.click(edge);
+      rerenderBox(view, props);
+      expect(scroller.isConnected).toBe(true);
+      expect(scroller.style.maxHeight).toBe(defaultHeight);
+      expect(edge.isConnected).toBe(false);
     },
   );
 });
