@@ -26,7 +26,7 @@
 .lg-toast-root:not(.omnyo-app-toast > *),
 [data-sonner-toaster]
   [data-sonner-toast]:is(.omnyo-app-toast, [data-styled="true"]) {
-  border-radius: 16px;
+  border-radius: calc(var(--radius) + 10px);
   color: var(--popover-foreground);
   background: var(--popover);
   box-shadow: var(--material-shadow-float);
@@ -44,31 +44,37 @@
       );
       --lg-surface-blur: 16px;
       --lg-glass-sat: 1.6;
-      --lg-specular-peak: 0.7;
-      --lg-specular-floor: 0.35;
-      --lg-specular-counter: 0.55;
 
-      background:
-        radial-gradient(
-          circle at 12% 0%,
-          color-mix(in oklab, var(--material-glint) 9%, transparent),
-          transparent 65%
-        ),
-        linear-gradient(
-          180deg,
-          color-mix(in oklab, var(--material-glint) 5%, transparent),
-          transparent 45%
-        ),
-        var(--lg-overlay-surface);
+      background: var(--material-glass-sheen), var(--lg-overlay-surface);
       -webkit-backdrop-filter: blur(var(--lg-surface-blur))
         saturate(var(--lg-glass-sat));
-      backdrop-filter: blur(var(--lg-surface-blur))
+      backdrop-filter: blur(var(--lg-surface-blur)) var(--glass-edge-filter,)
         saturate(var(--lg-glass-sat));
+      box-shadow: var(--material-glass-bevel), var(--material-shadow-float);
+    }
+
+    [data-app-toast-action="soft"] {
+      background-color: var(--material-glass-control);
+      color: var(--popover-foreground);
       box-shadow:
-        inset 0 1px 0 var(--material-glint-strong),
-        inset 0 -1px 4px
-          color-mix(in oklab, var(--shadow-color) 25%, transparent),
-        var(--material-shadow-float);
+        inset 0 0 0 var(--hairline) var(--material-glint-medium),
+        inset 0 1px var(--material-glint-medium);
+    }
+
+    [data-app-toast-action="soft"]:hover {
+      background-color: color-mix(
+        in oklab,
+        var(--popover-foreground) 17%,
+        transparent
+      );
+    }
+
+    [data-app-toast-close]:hover {
+      background-color: color-mix(
+        in oklab,
+        var(--popover-foreground) 8%,
+        transparent
+      );
     }
 
     .dark .lg-toast-root:not(.omnyo-app-toast > *),
@@ -77,14 +83,12 @@
       [data-sonner-toast]:is(.omnyo-app-toast, [data-styled="true"]) {
       --lg-overlay-surface: color-mix(
         in oklab,
-        var(--popover) var(--glass-toast-opacity, 78%),
+        var(--popover) var(--glass-toast-opacity, 68%),
         transparent
       );
       --lg-surface-blur: var(--glass-toast-blur, 20px);
       --lg-glass-sat: 1.8;
-      --lg-specular-peak: 0.45;
-      --lg-specular-floor: 0.07;
-      --lg-specular-counter: 0.22;
+      --muted-foreground: var(--material-glass-label);
     }
 
     @supports (mask-composite: exclude) {
@@ -96,28 +100,10 @@
         position: absolute;
         inset: 0;
         z-index: 1;
-        padding: var(--hairline, 1px);
-        border-radius: 16px;
+        padding: 1px;
+        border-radius: calc(var(--radius) + 10px);
         pointer-events: none;
-        background: linear-gradient(
-          to bottom right,
-          color-mix(
-            in oklab,
-            var(--material-glint) calc(100% * var(--lg-specular-peak)),
-            transparent
-          ),
-          color-mix(
-              in oklab,
-              var(--material-glint) calc(100% * var(--lg-specular-floor)),
-              transparent
-            )
-            32% 68%,
-          color-mix(
-            in oklab,
-            var(--material-glint) calc(100% * var(--lg-specular-counter)),
-            transparent
-          )
-        );
+        background: var(--material-glass-rim);
         mask:
           linear-gradient(#000 0 0) content-box,
           linear-gradient(#000 0 0);

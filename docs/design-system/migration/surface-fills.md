@@ -518,7 +518,7 @@ A background hand-mixed from --ink or --foreground at 15 % or less. chat-topics 
 
 | File | Lines |
 | --- | --- |
-| [apps/app/src/app.css](../../../apps/app/src/app.css) | 1274 |
+| [apps/app/src/app.css](../../../apps/app/src/app.css) | 1318 |
 | [plugins/tasks/views/work/slip.tsx](../../../plugins/tasks/views/work/slip.tsx) | 34 |
 | [standalone-plugins/chat-topics/components/task-overview.tsx](../../../standalone-plugins/chat-topics/components/task-overview.tsx) | 225 |
 | [standalone-plugins/chat-topics/decision-inbox.css](../../../standalone-plugins/chat-topics/decision-inbox.css) | 327 |

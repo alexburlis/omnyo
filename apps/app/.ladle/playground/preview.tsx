@@ -1,5 +1,6 @@
 import { useLayoutEffect, useSyncExternalStore } from "react";
 import { SheetDurationContext } from "@omnyo/shared-ui/responsive-overlay";
+import { GlassLens } from "@/components/ui/glass-lens";
 import { Scene } from "./scene";
 import { Notifications } from "./notifications";
 import {
@@ -107,6 +108,7 @@ export function Preview({ standalone = false }: { standalone?: boolean }) {
 
   return (
     <SheetDurationContext.Provider value={settings.sheet}>
+      {settings.refraction === 1 && <GlassLens />}
       <Scene settings={settings} replay={Number(replay) || 0} />
       {snapshot && (
         <Notifications

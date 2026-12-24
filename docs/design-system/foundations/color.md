@@ -39,7 +39,9 @@ The Onyx composer blurs the scrolling conversation. The [design playground](../R
 | --- | --- | --- |
 | Composer | `--glass-composer-blur` (24px) | `--glass-composer-opacity` (56%) |
 | Menus | `--glass-popover-blur` (20px) | `--glass-popover-opacity` (76%) |
-| Toasts | `--glass-toast-blur` (20px) | `--glass-toast-opacity` (78%) |
+| Toasts | `--glass-toast-blur` (20px) | `--glass-toast-opacity` (68%) |
+
+The composer and toasts share a highlight, a fine rim and an inset bevel. On supported browsers, the shared GlassLens filter bends the backdrop near the edge. The playground’s Edge refraction switch lets you isolate that effect. If frames drop, the app keeps the blur and turns off refraction.
 
 Use `--composer-reflection-strength` for the composer highlight (10%). On Sonner notifications, put the blur and tint on the moving list item. Its filter and opacity transitions can prevent a child from sampling the conversation. The playground test checks the rendered pixels against solid fields and fine lines.
 
@@ -51,6 +53,8 @@ The chat title uses `--material-header-tint` over the chat background. Apply `--
 | Dialog and sheet backdrops | `--material-overlay`, `--material-scrim` |
 | Labels on filled status marks | `--material-on-success`, `--material-on-attention` |
 | Composer surface, reflection and controls | `--material-composer-glass`, `--material-composer-filter`, `--material-composer-face`, `--material-composer-reflection`, `--material-composer-shadow`, `--material-composer-button` |
+| Glass labels and buttons | `--material-glass-label`, `--material-glass-control` |
+| Glass lighting and edges | `--material-glass-sheen`, `--material-glass-rim`, `--material-glass-bevel`, `--glass-edge-filter`, `--composer-rim` |
 | Composer status edge | `--material-status-fade` |
 | Slider and switch | `--material-knob`, `--material-knob-shadow` |
 | Surface highlights | `--material-reflection`, `--material-glint`, `--material-glint-soft`, `--material-glint-medium`, `--material-glint-strong` |

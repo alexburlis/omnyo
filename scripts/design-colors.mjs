@@ -165,7 +165,7 @@ const mediaAndQrCodes = {
 };
 
 const masksAndComputedColorChecks = {
-  "apps/app/src/components/new-chat-launcher/NewChatLens.tsx": "#fff",
+  "apps/app/src/components/ui/glass-lens.tsx": "#fff",
   "apps/app/src/components/plugin/FooterStatusLine.tsx": "#000|#000|#000|#000",
   "apps/app/src/hooks/useTheme.ts": "rgba(0, 0, 0, 0)",
   "packages/shared-ui/src/components/ui/chart.tsx": "#ccc|#fff|#ccc|#ccc|#fff",

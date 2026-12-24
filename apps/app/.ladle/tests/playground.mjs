@@ -175,7 +175,17 @@ try {
   const composer = preview.locator("[data-follow-up-composer-anchor]");
   const glass = page.getByRole("switch", { name: "Glass finish" });
   await expect(glass).toBeChecked();
-  await expect(composer).toHaveCSS("backdrop-filter", /blur\(24px\)/);
+  const refraction = page.getByRole("switch", { name: "Edge refraction" });
+  await expect(refraction).toBeChecked();
+  await expect(composer).toHaveCSS("backdrop-filter", /omnyo-glass-edge/);
+  await refraction.click();
+  await expect(composer).toHaveCSS("backdrop-filter", /^blur\(24px\) saturate/);
+  await refraction.click();
+  await expect(composer).toHaveCSS("backdrop-filter", /omnyo-glass-edge/);
+  await root.evaluate((el) => el.setAttribute("data-slow-frames", ""));
+  await expect(composer).toHaveCSS("backdrop-filter", /^blur\(24px\) saturate/);
+  await root.evaluate((el) => el.removeAttribute("data-slow-frames"));
+  await expect(composer).toHaveCSS("backdrop-filter", /omnyo-glass-edge/);
   const map = preview.locator("[data-atlas-map]");
 
   const overlaps = async () => {
@@ -239,12 +249,14 @@ try {
   await edit("toastDuration", "0");
   await button("Stack").click();
   await expect(panels).toHaveCount(3);
+  await expect(button("Stack")).toHaveAttribute("aria-pressed", "true");
   const stackLink = new URL(page.url());
   assert.equal(stackLink.searchParams.get("toast"), "stack");
   assert.match(stackLink.searchParams.get("design"), /toastDuration-0/);
   const toast = preview.locator("[data-sonner-toast].omnyo-app-toast");
   await expect(toast.first()).toHaveCSS("filter", "none");
   await expect(toast.first()).toHaveCSS("backdrop-filter", /blur\(20px\)/);
+  await expect(toast.first()).toHaveCSS("backdrop-filter", /omnyo-glass-edge/);
   await expect(toast.last()).toHaveCSS("opacity", "1");
   await toast.evaluateAll(async (items) => {
     await Promise.all(

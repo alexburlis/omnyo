@@ -276,12 +276,12 @@ A literal backdrop-filter in CSS (the -webkit- twin on the line above is not cou
 
 | File | Lines |
 | --- | --- |
-| [apps/app/src/app.css](../../../apps/app/src/app.css) | 1169, 2423 |
+| [apps/app/src/app.css](../../../apps/app/src/app.css) | 1170, 2466 |
 | [apps/app/src/components/layout/AppPageHeader.css](../../../apps/app/src/components/layout/AppPageHeader.css) | 16, 115 |
 | [apps/app/src/components/new-chat-launcher/new-chat.css](../../../apps/app/src/components/new-chat-launcher/new-chat.css) | 55, 75, 101 |
 | [apps/app/src/components/promptbox/composer-panels.css](../../../apps/app/src/components/promptbox/composer-panels.css) | 190 |
-| [apps/app/src/components/ui/glass-toast.css](../../../apps/app/src/components/ui/glass-toast.css) | 36, 65 |
-| [apps/app/src/components/ui/glass.css](../../../apps/app/src/components/ui/glass.css) | 46, 57, 70, 124 |
+| [apps/app/src/components/ui/glass-toast.css](../../../apps/app/src/components/ui/glass-toast.css) | 36, 51 |
+| [apps/app/src/components/ui/glass.css](../../../apps/app/src/components/ui/glass.css) | 54, 65, 78, 132 |
 | [standalone-plugins/skill-discovery/app.css](../../../standalone-plugins/skill-discovery/app.css) | 1498 |
 
 <!-- inventory:end -->

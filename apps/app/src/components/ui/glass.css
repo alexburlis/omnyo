@@ -42,6 +42,14 @@
       linear-gradient(var(--material-glint-soft), transparent 4rem);
   }
 
+  /* Keep the native blur if the document has no lens, the compositor is
+     missing frames, or the engine can't composite SVG into a backdrop. */
+  @supports (-webkit-app-region: drag) {
+    :root:not([data-slow-frames]):has(#omnyo-glass-edge) {
+      --glass-edge-filter: url("#omnyo-glass-edge");
+    }
+  }
+
   @layer components {
     @supports (backdrop-filter: blur(1px)) or
       (-webkit-backdrop-filter: blur(1px)) {

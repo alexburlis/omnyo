@@ -265,7 +265,7 @@ Plugin CSS that styles a keycap (`.cnv-project-kbd`, `.sd-search kbd`, `.stm-kbd
 
 | File | Lines |
 | --- | --- |
-| [apps/app/src/app.css](../../../apps/app/src/app.css) | 1290 |
+| [apps/app/src/app.css](../../../apps/app/src/app.css) | 1333 |
 | [standalone-plugins/canvas/project.css](../../../standalone-plugins/canvas/project.css) | 1038, 1048, 1387, 1420 |
 | [standalone-plugins/chat-topics/app.css](../../../standalone-plugins/chat-topics/app.css) | 1258, 2238, 2239, 2676, 2875, 2879 |
 | [standalone-plugins/chat-topics/decision-inbox.css](../../../standalone-plugins/chat-topics/decision-inbox.css) | 335 |

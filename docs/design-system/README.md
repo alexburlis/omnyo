@@ -26,6 +26,7 @@ in the [component catalog](../../apps/app/.ladle/catalog/README.md).
    Scroll the chat to see the colours change beneath the composer or select
    **Latest** to reach the last message. Adjust composer blur, opacity and
    reflection, header blur, and the opacity and blur of menus and toasts.
+   Switch off **Edge refraction** to compare plain blur on supported browsers.
    Switch off **Glass finish** to try matte. **Original** shows the defaults
    while keeping edits. **Reset all** clears them.
 2. In **Glass**, try **Stack** for three sample notifications. Select

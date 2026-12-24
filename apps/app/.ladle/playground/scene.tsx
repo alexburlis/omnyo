@@ -930,7 +930,7 @@ function Conversation({
                   data-scene-model=""
                   size="sm"
                   variant="ghost"
-                  className="h-7 min-w-0 gap-1 px-1.5 text-xs text-muted-foreground"
+                  className="h-7 min-w-0 gap-1.5 rounded-full bg-foreground/5 px-2.5 text-xs text-foreground/90 inset-ring inset-ring-foreground/5 hover:bg-foreground/10"
                 >
                   <Icon name="Bot" />
                   {model}
@@ -959,7 +959,7 @@ function Conversation({
                 <span
                   tabIndex={0}
                   data-scene-branch=""
-                  className="flex min-w-0 items-center gap-1 rounded-md p-1 text-xs text-muted-foreground hover:bg-state-hover"
+                  className="flex min-w-0 items-center gap-1.5 rounded-full px-2 py-1 text-xs text-foreground/75 hover:bg-foreground/5"
                 >
                   <Icon name="GitBranch" className="size-4 shrink-0" />
                   <span className="truncate">main</span>

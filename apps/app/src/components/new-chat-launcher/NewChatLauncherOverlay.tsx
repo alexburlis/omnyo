@@ -13,7 +13,7 @@ import { appToast } from "@/components/ui/app-toast";
 import { whenCriticalLoadsSettled } from "@/lib/split-load";
 import { nextTypedAhead } from "@/lib/typed-ahead";
 import type { LauncherCloseReason } from "./LauncherComposer";
-import { NewChatLens } from "./NewChatLens";
+import { GlassLens } from "@/components/ui/glass-lens";
 import { LazyLauncherComposer } from "./LazyLauncherComposer";
 import {
   closeNewChatLauncher,
@@ -177,7 +177,7 @@ export function NewChatLauncherOverlay() {
         }}
       >
         <DialogTitle className="sr-only">New chat</DialogTitle>
-        <NewChatLens />
+        <GlassLens id="omnyo-new-chat-pane" />
         {open ? (
           <LazyLauncherComposer
             focusRequest={launcher.focusRequest}

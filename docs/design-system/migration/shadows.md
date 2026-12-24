@@ -317,7 +317,7 @@ Variant C: a shadow layer with a blur written out in CSS or a style object. Repl
 
 | File | Lines |
 | --- | --- |
-| [apps/app/src/app.css](../../../apps/app/src/app.css) | 1494, 1495 |
+| [apps/app/src/app.css](../../../apps/app/src/app.css) | 1537, 1538 |
 | [apps/app/src/components/sidebar/glassy/app-picker.css](../../../apps/app/src/components/sidebar/glassy/app-picker.css) | 278 |
 | [apps/app/src/lib/split-drag/splitDragSession.ts](../../../apps/app/src/lib/split-drag/splitDragSession.ts) | 335 |
 | [standalone-plugins/canvas/app.css](../../../standalone-plugins/canvas/app.css) | 75, 933, 951 |

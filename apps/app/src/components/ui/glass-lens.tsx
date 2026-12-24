@@ -1,4 +1,6 @@
-export function NewChatLens() {
+/** Derive the lens slope from the actual panel bounds. One definition can
+ * serve differently sized backdrops without measuring them on scroll. */
+export function GlassLens({ id = "omnyo-glass-edge" }: { id?: string }) {
   return (
     <svg
       aria-hidden="true"
@@ -9,7 +11,7 @@ export function NewChatLens() {
     >
       <defs>
         <filter
-          id="omnyo-new-chat-pane"
+          id={id}
           x="0"
           y="0"
           width="100%"

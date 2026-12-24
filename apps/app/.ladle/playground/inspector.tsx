@@ -4,6 +4,7 @@ import { Icon } from "@omnyo/shared-ui/icon";
 import { SegmentedControl } from "@omnyo/shared-ui/segmented-control";
 import { Slider } from "@omnyo/shared-ui/slider";
 import { Switch } from "@omnyo/shared-ui/switch";
+import { iconForTone } from "@/components/ui/app-toast";
 import type { NotificationDemo } from "./notifications";
 import {
   DEFAULTS,
@@ -41,14 +42,14 @@ function Field({
       ...(composerControl && next !== DEFAULTS[key] ? { glass: 1 } : {}),
     });
 
-  if (key === "glass")
+  if (key === "glass" || key === "refraction")
     return (
       <label className="lab-caption lab-finish">
-        <span>Glass finish</span>
+        <span>{label}</span>
         <Switch
           id={id}
-          aria-label="Glass finish"
-          checked={Boolean(settings.glass)}
+          aria-label={label}
+          checked={Boolean(value)}
           onCheckedChange={(checked) => change(checked ? 1 : 0)}
         />
       </label>
@@ -159,8 +160,7 @@ function Field({
 }
 
 const notes: Record<string, string> = {
-  Glass:
-    "Scroll the map under the composer to see the blur. Switch off glass to compare the matte finish.",
+  Glass: "Scroll the map behind the glass to see the effect.",
   Colors: "Pick a swatch or type a hex value. Only the preview changes.",
   Layout:
     "Open All projects for menu spacing. Right-click a chat to check long labels.",
@@ -170,7 +170,9 @@ const notes: Record<string, string> = {
 
 function ToastExamples({
   onToast,
+  sample,
 }: {
+  sample: NotificationDemo;
   onToast: (demo: NotificationDemo) => void;
 }) {
   return (
@@ -189,8 +191,19 @@ function ToastExamples({
               size="sm"
               variant="outline"
               key={key}
+              aria-pressed={sample === key}
               onClick={() => onToast(key)}
             >
+              <Icon
+                name={
+                  key === "stack"
+                    ? "Layers"
+                    : key === "loading"
+                      ? "Clock"
+                      : iconForTone(key)
+                }
+                aria-hidden
+              />
               {TOAST_SAMPLES[key]}
             </Button>
           ))}
@@ -247,7 +260,7 @@ export function Inspector({
             {group.controls.map((control) => (
               <div key={control.key}>
                 {control.key === "toastDuration" && (
-                  <ToastExamples onToast={onToast} />
+                  <ToastExamples onToast={onToast} sample={sample} />
                 )}
                 <Field control={control} settings={settings} update={update} />
               </div>

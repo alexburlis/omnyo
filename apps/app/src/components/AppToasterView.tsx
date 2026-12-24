@@ -36,7 +36,7 @@ export function AppToasterView() {
       position={isCompactViewport ? "top-center" : "top-right"}
       expand
       visibleToasts={isCompactViewport ? 2 : 3}
-      gap={6}
+      gap={8}
       offset={TOAST_OFFSET}
       mobileOffset={TOAST_OFFSET}
       swipeDirections={TOAST_SWIPE_DIRECTIONS}

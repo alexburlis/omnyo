@@ -36,6 +36,7 @@ const colors = {
 
 const numbers = {
   glass: 1,
+  refraction: 1,
   composerBlur: 24,
   composerOpacity: 56,
   reflection: 10,
@@ -44,7 +45,7 @@ const numbers = {
   menuOpacity: 76,
   toastDuration: DEFAULT_TOAST_DURATION,
   toastBlur: 20,
-  toastOpacity: 78,
+  toastOpacity: 68,
   radius: 8,
   spacing: 4,
   menuWidth: 352,
@@ -148,6 +149,16 @@ export const GROUPS: readonly {
         key: "glass",
         label: "Glass finish",
         source: "data-material-finish",
+        min: 0,
+        max: 1,
+        step: 1,
+        unit: "",
+      },
+      {
+        kind: "number",
+        key: "refraction",
+        label: "Edge refraction",
+        source: "--glass-edge-filter",
         min: 0,
         max: 1,
         step: 1,
@@ -298,7 +309,9 @@ export function handoff(settings: Settings): string {
     const delta =
       key === "glass"
         ? "glass → matte"
-        : `${DEFAULTS[key]}${unit} → ${settings[key]}${unit}`;
+        : key === "refraction"
+          ? "on → off"
+          : `${DEFAULTS[key]}${unit} → ${settings[key]}${unit}`;
 
     return `- ${label} (${source}) ${delta}${key === "toastDuration" && !settings[key] ? " (hold until dismissed)" : ""}`;
   });

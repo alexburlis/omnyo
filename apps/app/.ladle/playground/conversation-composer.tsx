@@ -45,7 +45,7 @@ function SceneGlance({ chat }: { chat: ComposerChat }) {
       </CollapsibleContent>
       <CollapsibleTrigger data-panel-toggle="Glance" className="group">
         <Icon name="ListTodo" className="size-4 shrink-0" />
-        <span className="truncate font-medium">Glance</span>
+        <span className="truncate font-medium tracking-tight">Glance</span>
         <Icon
           name="ChevronUp"
           className="ml-auto size-3.5 shrink-0 text-muted-foreground group-data-[state=open]:rotate-180"
@@ -96,7 +96,7 @@ export function SceneComposer({
                     : "Ask anything"
                 }
                 rows={1}
-                className="block max-h-[20dvh] w-full resize-none field-sizing-content overflow-y-auto bg-transparent px-4 py-2 text-base leading-relaxed outline-none placeholder:text-muted-foreground"
+                className="block max-h-[20dvh] w-full resize-none field-sizing-content overflow-y-auto bg-transparent px-4 py-2.5 text-base leading-relaxed outline-none placeholder:text-muted-foreground"
                 onChange={(event) => onDraft(event.target.value)}
                 onKeyDown={(event) => {
                   if (
