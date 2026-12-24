@@ -12,6 +12,7 @@ import {
   identifyPluginError,
   PLUGIN_READ_DEADLINE_MS,
 } from "./plugin-request-error";
+import { isFetchFailureMessage } from "./http-error";
 import { appSurfaceRequestInit } from "./app-surface";
 import { subscribeComposerSubmitted } from "./composer-submissions";
 import {
@@ -277,12 +278,27 @@ export async function callPluginRpc(
       );
     }
 
+    if (
+      options &&
+      !options.pageLoad &&
+      "willRetryOnDisconnect" in options &&
+      options.willRetryOnDisconnect &&
+      cause instanceof TypeError &&
+      Reflect.get(cause, "stage") === "transport" &&
+      Reflect.get(cause, "status") === null &&
+      Reflect.get(cause, "code") === undefined &&
+      isFetchFailureMessage(cause.message)
+    )
+      throw cause;
+
     throw identifyPluginError(
       pluginId,
       method,
       cause,
       "input",
-      options?.pageLoad ? undefined : options,
+      options && !options.pageLoad && "handlesConnectionFailure" in options
+        ? options
+        : undefined,
     );
   } finally {
     clearTimeout(deadline);

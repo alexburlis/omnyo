@@ -218,9 +218,15 @@ export interface PluginRpcPageLoadOptions {
 export type PluginRpcCallOptions =
   | PluginRpcPageLoadOptions
   | {
-      readonly pageLoad?: never;
+      readonly pageLoad?: false;
       /** The caller handles a disconnect locally. The RPC still rejects. */
       readonly handlesConnectionFailure: true;
+    }
+  | {
+      readonly pageLoad?: false;
+      /** The caller automatically retries a disconnected read. Omit on the final attempt.
+       * Intermediate fetch failures reject with the transport error and no incident ID. */
+      readonly willRetryOnDisconnect: true;
     };
 
 export type PluginRpcCallArgs<Method extends PluginRpcMethodContract> =

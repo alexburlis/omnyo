@@ -19,6 +19,7 @@ import {
   makeSameOriginErrorTransport,
   abortPendingWebErrorReports,
 } from "./web-error-transport";
+import { isFetchFailureMessage } from "./http-error";
 import { setPluginErrorReporter } from "./plugin-request-error";
 import { setVoiceDiagnosticsEnabled } from "./voice-diagnostics";
 import {
@@ -314,11 +315,7 @@ export function classifyWebRuntimeDiagnostic(
     };
   }
 
-  if (
-    /^(?:Failed to fetch|Load failed|NetworkError when attempting to fetch resource)$/u.test(
-      message,
-    )
-  ) {
+  if (isFetchFailureMessage(message)) {
     return {
       operation: "web-runtime",
       stage: "receive",
