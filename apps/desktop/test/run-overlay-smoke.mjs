@@ -43,6 +43,7 @@ try {
   });
 
   process.chdir(renderer);
+  process.env.OMNYO_REACT_COMPILER_CACHE ??= "1";
   server = await createServer({
     root: renderer,
     configFile: join(renderer, "vite.config.ts"),
@@ -106,6 +107,10 @@ try {
 
   if (code !== 0) throw new Error("Overlay smoke failed " + (signal ?? code));
 } finally {
-  await server?.close();
+  server?.httpServer?.closeAllConnections?.();
+  await Promise.race([
+    server?.close(),
+    new Promise((resolveTimeout) => setTimeout(resolveTimeout, 5_000).unref()),
+  ]);
   await rm(out, { recursive: true, force: true });
 }

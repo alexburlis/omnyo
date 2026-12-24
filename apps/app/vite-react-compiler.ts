@@ -550,6 +550,14 @@ export async function cachedReactCompiler(cacheDirectory?: string): Promise<
     };
   }
 
+  async function closeWorkerPool(): Promise<void> {
+    if (workerPool !== null) {
+      const pool = workerPool;
+      workerPool = null;
+      await pool.close();
+    }
+  }
+
   async function resolvePackageVersion(
     specifier: string,
     req = appRequire,
@@ -572,10 +580,13 @@ export async function cachedReactCompiler(cacheDirectory?: string): Promise<
       return environment.config.consumer === "client";
     },
     async configResolved(config: ResolvedConfig) {
-      useWorkerPool = config.command === "build" && !process.env.VITEST;
+      const cacheServe = process.env.OMNYO_REACT_COMPILER_CACHE === "1";
+
+      useWorkerPool =
+        (config.command === "build" || cacheServe) && !process.env.VITEST;
 
       if (
-        (config.command !== "build" && !process.env.VITEST) ||
+        (config.command !== "build" && !process.env.VITEST && !cacheServe) ||
         process.env.ENABLE_REACT_COMPILER_TIMINGS === "1" ||
         process.env.BABEL_SHOW_CONFIG_FOR
       ) {
@@ -737,11 +748,13 @@ export async function cachedReactCompiler(cacheDirectory?: string): Promise<
         }
       },
     },
+    configureServer(server) {
+      server.httpServer?.once("close", () => {
+        void closeWorkerPool();
+      });
+    },
     async buildEnd() {
-      if (workerPool !== null) {
-        await workerPool.close();
-        workerPool = null;
-      }
+      await closeWorkerPool();
 
       if (cache && !process.env.VITEST) {
         console.info(
@@ -750,10 +763,7 @@ export async function cachedReactCompiler(cacheDirectory?: string): Promise<
       }
     },
     async closeBundle() {
-      if (workerPool !== null) {
-        await workerPool.close();
-        workerPool = null;
-      }
+      await closeWorkerPool();
     },
   };
 }

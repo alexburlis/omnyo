@@ -331,7 +331,7 @@ export async function DecisionBrowser({ browser, host, wc, evaluate, until }) {
 
   try {
     assert.equal(await step(), "open");
-    await until(() => tabs().length === 1, "attached side browser");
+    await until(() => tabs().length === 1, "attached side browser", 15000);
     const [{ tabId, webContents }] = tabs();
     assert.equal(tabId, "decision-tab");
 
@@ -345,6 +345,7 @@ export async function DecisionBrowser({ browser, host, wc, evaluate, until }) {
         webContents.getURL().endsWith("/favicon-32x32.png") &&
         !webContents.isLoading(),
       "visible browser page",
+      15000,
     );
     await webContents.executeJavaScript("window.pageState = 'preserved'");
 
