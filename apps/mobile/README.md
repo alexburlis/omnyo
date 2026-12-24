@@ -564,8 +564,8 @@ payload.apns` with `{"aps":{"alert":{…}},"body":{"kind":"turn-finished",
   an unknown server opens Add server prefilled with
   the origin and the follow-up path. Universal links only resolve once
   `https://<handle>.omnyo.link/.well-known/apple-app-site-association` /
-  `assetlinks.json` are served (`packages/connect-db/src/app-links.ts` builds
-  them; the self-hosted relay does not serve them yet) and the app is
+  `assetlinks.json` are served (`packages/connect-db` has since folded into
+  `apps/relay`, which does not serve them yet) and the app is
   signed with the team id in that file; until then only the `omnyo://` scheme
   works, and wildcard associated-domain behavior still needs a physical
   device check. The realtime `thread-open` signal (`POST /threads/:id/open`,
@@ -651,9 +651,8 @@ push key); nobody needs a local Xcode signing setup to ship.
 - The `expo-modules-jsi` pnpm patch and the `lightningcss` override ship
   with the repo and apply on EAS; the default build image provides
   Xcode 26.x.
-- Universal links need the relay to serve the AASA built by
-  `packages/connect-db/src/app-links.ts`, the signed app's team id in that
-  file, and a physical-device check against `https://<handle>.omnyo.link/threads/…`. Android signing
+- Universal links need the relay to serve the AASA (`/.well-known/apple-app-site-association`),
+  and a physical-device check against `https://<handle>.omnyo.link/threads/…`. Android signing
   (`eas credentials -p android`, FCM V1, `ASSETLINKS_SHA256_FINGERPRINTS`)
   is still open.
 - `eas update` (JS-only fixes over the air) is deferred: `expo-updates` is

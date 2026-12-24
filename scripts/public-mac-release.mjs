@@ -29,6 +29,7 @@ import { fileURLToPath } from "node:url";
 import {
   ALIAS_ASSET_NAME,
   FEED_NAME,
+  PUBLIC_MAC_TEAM_ID,
   RELEASE_TAG,
   RELEASES_REPOSITORY,
 } from "../packages/config/src/public-mac-release.mjs";
@@ -45,7 +46,7 @@ import {
 
 const PUBLIC_SOURCE_ORIGIN = `https://github.com/${RELEASES_REPOSITORY}.git`;
 
-export const SIGNING_TEAM = "Z7T4C33A35";
+export const SIGNING_TEAM = PUBLIC_MAC_TEAM_ID;
 
 const RELEASE_RECEIPT = "prepared-release.json";
 

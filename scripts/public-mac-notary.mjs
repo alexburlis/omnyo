@@ -14,11 +14,10 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { isDeepStrictEqual, promisify } from "node:util";
 
+import { PUBLIC_MAC_TEAM_ID as teamId } from "../packages/config/src/public-mac-release.mjs";
 import { syncPath, writeAtomicRecord } from "./lib/release-record.mjs";
 
 const execute = promisify(execFile);
-
-const teamId = "Z7T4C33A35";
 
 const args = process.argv.slice(2);
 

@@ -10,7 +10,7 @@ import {
   getThreadEventScopeTurnId,
   requireThreadEventScopeTurnId,
 } from "@omnyo/domain";
-import { assertNever } from "./assert-never.js";
+import { assertNever } from "@omnyo/domain/core-ui";
 import { normalizeTurnGitActivity } from "./turn-git-activity.js";
 import type { EventMeta } from "./event-decode.js";
 import {
@@ -340,7 +340,8 @@ function applyExternalUserBoundaries(
         ? [
             {
               sequence: message.sourceSeqStart,
-              turnId: message.scope.kind === "turn" ? message.scope.turnId : null,
+              turnId:
+                message.scope.kind === "turn" ? message.scope.turnId : null,
             },
           ]
         : [],

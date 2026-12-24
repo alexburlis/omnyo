@@ -1,18 +1,8 @@
-import { readFile, stat } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
+import { PLUGIN_SDK_PACKAGE_NAME } from "@omnyo/domain";
+import { pathExists } from "@omnyo/process-utils";
 import { isRecord } from "./plugin-manifest.js";
-
-export const PLUGIN_SDK_PACKAGE_NAME = "@omnyo/plugin-sdk";
-
-export async function pathExists(path: string): Promise<boolean> {
-  try {
-    await stat(path);
-
-    return true;
-  } catch {
-    return false;
-  }
-}
 
 export async function installedPluginSdkDirectory(
   fromDir: string,

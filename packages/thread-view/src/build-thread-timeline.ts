@@ -38,7 +38,7 @@ import type {
   EventProjectionToolParsedIntent,
   EventProjectionUserMessage,
 } from "./event-projection-types.js";
-import { assertNever } from "./assert-never.js";
+import { assertNever } from "@omnyo/domain/core-ui";
 import { isHumanThreadInput } from "./user-message-source.js";
 import {
   durationToCompactString,

@@ -284,6 +284,8 @@ export interface ThreadDetailPromptAreaProps {
   steerActiveThreadOnEnter: boolean;
   composerFocusRequestNonce: number;
   onReplyWithComment?: () => void;
+  dismissedNeedsYouKey?: string | null;
+  onDismissNeedsYou?: (key: string) => void;
   thread: ThreadWithRuntime & { work?: ThreadWorkSummary | null };
   working: ComposerWorkingState | null;
 }
@@ -356,6 +358,8 @@ export function ThreadDetailPromptArea({
   steerActiveThreadOnEnter,
   composerFocusRequestNonce,
   onReplyWithComment,
+  dismissedNeedsYouKey: controlledDismissedNeedsYouKey,
+  onDismissNeedsYou,
   thread,
   working,
   goalBanner,
@@ -2353,7 +2357,6 @@ export function ThreadDetailPromptArea({
               ? null
               : parentThreadSection
           }
-          continuedInSection={null}
           expandedSection={expandedBannerSection}
           onToggleSection={handleToggleBannerSection}
         />
@@ -2667,9 +2670,17 @@ export function ThreadDetailPromptArea({
     inboxReasonParentId,
   );
 
-  const [dismissedNeedsYouKey, setDismissedNeedsYouKey] = useState<
+  const [localDismissedNeedsYouKey, setLocalDismissedNeedsYouKey] = useState<
     string | null
   >(null);
+
+  const dismissedNeedsYouKey =
+    controlledDismissedNeedsYouKey !== undefined
+      ? controlledDismissedNeedsYouKey
+      : localDismissedNeedsYouKey;
+
+  const setDismissedNeedsYouKey =
+    onDismissNeedsYou ?? setLocalDismissedNeedsYouKey;
 
   const needsYouKey =
     inboxReasonData.needsYou === null
@@ -2681,7 +2692,7 @@ export function ThreadDetailPromptArea({
 
   const handleDismissNeedsYou = useCallback(() => {
     if (needsYouKey !== null) setDismissedNeedsYouKey(needsYouKey);
-  }, [needsYouKey]);
+  }, [needsYouKey, setDismissedNeedsYouKey]);
 
   const handleSendExactAskReply = useCallback(
     async (exactReply: string) => {
@@ -2706,7 +2717,12 @@ export function ThreadDetailPromptArea({
 
       if (needsYouKey !== null) setDismissedNeedsYouKey(needsYouKey);
     },
-    [focusBottomPluginComposer, needsYouKey, promptDraft],
+    [
+      focusBottomPluginComposer,
+      needsYouKey,
+      promptDraft,
+      setDismissedNeedsYouKey,
+    ],
   );
 
   const handleOpenProseAskDecision = useCallback(() => {

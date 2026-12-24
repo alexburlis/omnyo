@@ -2880,30 +2880,6 @@ describe("PromptBoxInternal size controls", () => {
       expect(editorScroll?.style.maxHeight).toBe(maxHeight);
     },
   );
-
-  it("offers only the collapse action and releases editor focus", async () => {
-    const onCollapse = vi.fn();
-    renderBox({
-      onCollapse,
-    });
-    await waitForPromptFocus();
-
-    const collapseButton = screen.getByRole("button", {
-      name: "Collapse prompt box",
-    });
-
-    expect(collapseButton.classList).toContain("text-subtle-foreground");
-    expect(collapseButton.classList).toContain("w-6");
-    expect(collapseButton.classList).toContain("px-0");
-    expect(collapseButton.parentElement?.classList).toContain("right-[13px]");
-    expect(
-      collapseButton.querySelector('[data-icon="ChevronDown"]')?.classList,
-    ).toContain("size-3.5");
-    fireEvent.click(collapseButton);
-
-    expect(onCollapse).toHaveBeenCalledOnce();
-    expect(document.activeElement).not.toBe(getPromptEditorElement());
-  });
 });
 
 describe("PromptBoxInternal plugin composer actions", () => {

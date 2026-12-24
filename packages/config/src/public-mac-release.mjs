@@ -6,6 +6,10 @@ export const ALIAS_ASSET_NAME = "Omnyo-macOS.zip";
 
 export const FEED_NAME = "public-beta-mac.yml";
 
+export const PUBLIC_MAC_APP_ID = "dev.omnyo.beta";
+
+export const PUBLIC_MAC_TEAM_ID = "Z7T4C33A35";
+
 export const PUBLIC_MAC_RELEASE_URL = `https://github.com/${RELEASES_REPOSITORY}/releases/download/${RELEASE_TAG}/`;
 
 export const WINDOWS_RELEASE_TAG = "windows";

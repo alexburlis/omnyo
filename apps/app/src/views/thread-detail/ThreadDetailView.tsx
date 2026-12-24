@@ -3484,6 +3484,8 @@ function ThreadDetailViewContent(
           parentThreadSection={parentThreadSection}
           childPendingInteractions={childPendingInteractions}
           childThreads={childThreads}
+          dismissedNeedsYouKey={dismissedProseKey}
+          onDismissNeedsYou={setDismissedProseKey}
           thread={thread}
           working={composerWorking}
         />
@@ -3823,7 +3825,6 @@ function ThreadDetailViewContent(
                 stoppingAnchorAt: thread.updatedAt,
                 threadId: thread.id,
                 threadRuntimeDisplayStatus: thread.runtime.displayStatus,
-                unreadDividerAutoScroll: false,
                 unreadDividerPlacement: unreadDividerState.placement,
                 workspaceRootPath: environment?.path ?? undefined,
               }}

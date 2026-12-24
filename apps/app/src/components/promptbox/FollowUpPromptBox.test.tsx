@@ -153,7 +153,6 @@ vi.mock("@/components/promptbox/PromptBoxInternal", async () => {
       submitAccessory,
       contextIndicator,
       suppressPluginComposerCustomizations,
-      onCollapse,
       placeholder,
       onFocusCommand,
       inputMode,
@@ -196,7 +195,6 @@ vi.mock("@/components/promptbox/PromptBoxInternal", async () => {
       submitAccessory?: ReactNode;
       contextIndicator?: ReactNode;
       suppressPluginComposerCustomizations?: boolean;
-      onCollapse?: () => void;
       placeholder?: string;
       onFocusCommand?: () => void;
     }) => (
@@ -288,11 +286,6 @@ vi.mock("@/components/promptbox/PromptBoxInternal", async () => {
             {submitAccessory}
           </div>
           {contextIndicator}
-          {onCollapse ? (
-            <button type="button" onClick={onCollapse}>
-              Collapse prompt box
-            </button>
-          ) : null}
           {onEscape ? (
             <button type="button" onClick={onEscape}>
               Escape

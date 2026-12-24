@@ -112,7 +112,6 @@ export interface ThreadTimelineSurfaceProps {
   threadRuntimeDisplayStatus?: ThreadRuntimeDisplayStatus;
   readOnly?: boolean;
   onWorkingVisibilityChange?: (visible: boolean) => void;
-  unreadDividerAutoScroll?: boolean;
   unreadDividerPlacement?: ThreadTimelineUnreadDividerPlacement | null;
   workspaceRootPath: string | undefined;
 }
@@ -206,7 +205,6 @@ export function ThreadTimelineSurface({
   onWorkingVisibilityChange,
   threadId,
   threadRuntimeDisplayStatus,
-  unreadDividerAutoScroll,
   unreadDividerPlacement,
   workspaceRootPath,
 }: ThreadTimelineSurfaceProps) {
@@ -386,7 +384,6 @@ export function ThreadTimelineSurface({
                   threadId={threadId}
                   threadRuntimeDisplayStatus={threadRuntimeDisplayStatus}
                   readOnly={readOnly}
-                  unreadDividerAutoScroll={unreadDividerAutoScroll}
                   unreadDividerPlacement={unreadDividerPlacement}
                   workspaceRootPath={workspaceRootPath}
                 />

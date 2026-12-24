@@ -96,24 +96,8 @@ describe("onboarding provider selection", () => {
     ).toEqual(["Antigravity", "opencode"]);
   });
 
-  it("keeps an enabled legacy ACP instead of switching its adapter", () => {
-    expect(
-      onboardingProviderChanges({
-        id: "acp",
-        enabled: true,
-        plugins: [
-          { id: "provider-acp", enabled: true },
-          { id: "omnyo--provider-acp-next", enabled: false },
-        ],
-      }),
-    ).toEqual([]);
-  });
-
-  it("chooses the new adapter for a fresh selection and disables both to turn ACP off", () => {
-    const plugins = [
-      { id: "provider-acp", enabled: false },
-      { id: "omnyo--provider-acp-next", enabled: false },
-    ];
+  it("enables and disables omnyo--provider-acp-next when toggling ACP", () => {
+    const plugins = [{ id: "omnyo--provider-acp-next", enabled: false }];
 
     expect(
       onboardingProviderChanges({ id: "acp", enabled: true, plugins }),
@@ -122,28 +106,8 @@ describe("onboarding provider selection", () => {
       onboardingProviderChanges({
         id: "acp",
         enabled: false,
-        plugins: [
-          ...plugins.slice(0, 1),
-          { id: "omnyo--provider-acp-next", enabled: true },
-        ],
+        plugins: [{ id: "omnyo--provider-acp-next", enabled: true }],
       }),
-    ).toEqual([
-      { pluginId: "omnyo--provider-acp-next", enabled: false },
-      { pluginId: "provider-acp", enabled: false },
-    ]);
-  });
-
-  it("uses the adapter that owns saved custom agents", () => {
-    expect(
-      onboardingProviderChanges({
-        id: "acp",
-        enabled: true,
-        preferredAcpPluginId: "provider-acp",
-        plugins: [
-          { id: "provider-acp", enabled: false },
-          { id: "omnyo--provider-acp-next", enabled: false },
-        ],
-      }),
-    ).toEqual([{ pluginId: "provider-acp", enabled: true }]);
+    ).toEqual([{ pluginId: "omnyo--provider-acp-next", enabled: false }]);
   });
 });
