@@ -583,13 +583,13 @@ These match card-like classes but are not cards. The rules skip them; the reason
     {
       "file": "standalone-plugins/workspace-github/components/inspector.tsx",
       "symbol": "ReviewThreadEntry (li)",
-      "lines": [685],
+      "lines": [698],
       "note": "Frame around a path header, a diff hunk and comments, no fill. Card asChild variant=\"flat\" className=\"overflow-hidden\" around the li."
     },
     {
       "file": "standalone-plugins/workspace-github/app.tsx",
       "symbol": "pull requests to link (ul)",
-      "lines": [1269],
+      "lines": [1495],
       "note": "Bordered list with no fill; rows split by border-b. Card asChild variant=\"flat\" className=\"divide-y divide-border overflow-hidden\" around the ul, and drop the rows' border-b."
     },
     {
@@ -846,8 +846,8 @@ Wells on a recessed fill in plugin CSS (`--surface-recessed`, or Skill Discovery
 | [standalone-plugins/glance/components/card.tsx](../../../standalone-plugins/glance/components/card.tsx) | `Last reported well (section)`, lines 935 | Card asChild variant="recessed" className="space-y-0.5 px-2.5 py-2 text-xs text-muted-foreground" around the section. Section headers owns the h3 inside. |
 | [standalone-plugins/glance/components/companion.tsx](../../../standalone-plugins/glance/components/companion.tsx) | `ready-to-archive strip`, lines 65 | Sunken well. Card variant="recessed" role="group" className={`flex flex-wrap items-center gap-x-2 gap-y-1 px-2 py-1 text-xs ${className}`}. |
 | [standalone-plugins/glance/components/page.tsx](../../../standalone-plugins/glance/components/page.tsx) | `visual deliverables strip`, lines 306 | A strip glued under the clickable card at :231 with border-x border-b. Move both together: one Card holds the card's open link and the strip, so the frame is drawn once. |
-| [standalone-plugins/workspace-github/components/inspector.tsx](../../../standalone-plugins/workspace-github/components/inspector.tsx) | `ReviewThreadEntry (li)`, lines 685 | Frame around a path header, a diff hunk and comments, no fill. Card asChild variant="flat" className="overflow-hidden" around the li. |
-| [standalone-plugins/workspace-github/app.tsx](../../../standalone-plugins/workspace-github/app.tsx) | `pull requests to link (ul)`, lines 1269 | Bordered list with no fill; rows split by border-b. Card asChild variant="flat" className="divide-y divide-border overflow-hidden" around the ul, and drop the rows' border-b. |
+| [standalone-plugins/workspace-github/components/inspector.tsx](../../../standalone-plugins/workspace-github/components/inspector.tsx) | `ReviewThreadEntry (li)`, lines 698 | Frame around a path header, a diff hunk and comments, no fill. Card asChild variant="flat" className="overflow-hidden" around the li. |
+| [standalone-plugins/workspace-github/app.tsx](../../../standalone-plugins/workspace-github/app.tsx) | `pull requests to link (ul)`, lines 1495 | Bordered list with no fill; rows split by border-b. Card asChild variant="flat" className="divide-y divide-border overflow-hidden" around the ul, and drop the rows' border-b. |
 | [standalone-plugins/workspace-github/components/bulk-merge.tsx](../../../standalone-plugins/workspace-github/components/bulk-merge.tsx) | `Pull requests to merge (ul)`, lines 306 | Bordered list with no fill. Card asChild variant="flat" className="max-h-80 divide-y divide-border overflow-y-auto" around the ul, and drop the rows' border-b. |
 | [standalone-plugins/workspace-github/components/investigation-entry.tsx](../../../standalone-plugins/workspace-github/components/investigation-entry.tsx) | `investigation box (section)`, lines 111 | Padded box with no fill. Card asChild variant="flat" className="space-y-2 p-3" around the section. |
 | [standalone-plugins/report-bug/app.tsx](../../../standalone-plugins/report-bug/app.tsx) | `recent reports list (ul)`, lines 1146 | Bordered list with no fill. Card asChild variant="flat" className="divide-y divide-border" around the ul. |

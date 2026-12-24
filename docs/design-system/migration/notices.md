@@ -456,8 +456,8 @@ Hand-written "couldn't load" copy. Becomes `LoadError`. Files whose load errors 
 | [plugins/tasks/views/embed/index.tsx](../../../plugins/tasks/views/embed/index.tsx) | 227 |
 | [standalone-plugins/chat-topics/components/tag-settings.tsx](../../../standalone-plugins/chat-topics/components/tag-settings.tsx) | 296 |
 | [standalone-plugins/state-machines/src/ui/log/InstanceLog.tsx](../../../standalone-plugins/state-machines/src/ui/log/InstanceLog.tsx) | 342 |
-| [standalone-plugins/workspace-github/app.tsx](../../../standalone-plugins/workspace-github/app.tsx) | 870, 1178 |
-| [standalone-plugins/workspace-github/components/inspector.tsx](../../../standalone-plugins/workspace-github/components/inspector.tsx) | 548 |
+| [standalone-plugins/workspace-github/app.tsx](../../../standalone-plugins/workspace-github/app.tsx) | 899, 1246 |
+| [standalone-plugins/workspace-github/components/inspector.tsx](../../../standalone-plugins/workspace-github/components/inspector.tsx) | 561 |
 
 ### `tinted-box-dismiss` — 3 elements in 3 files
 

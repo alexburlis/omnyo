@@ -339,7 +339,7 @@ A z-index class of 40 or more outside the shared overlays. Variants A to D. Skip
 
 | File | Lines |
 | --- | --- |
-| [apps/app/src/components/commands/AppCommandShortcutOverlay.tsx](../../../apps/app/src/components/commands/AppCommandShortcutOverlay.tsx) | 569, 664, 682, 979 |
+| [apps/app/src/components/commands/AppCommandShortcutOverlay.tsx](../../../apps/app/src/components/commands/AppCommandShortcutOverlay.tsx) | 611, 725, 744, 1042 |
 | [apps/app/src/components/layout/AppShellFrame.tsx](../../../apps/app/src/components/layout/AppShellFrame.tsx) | 35 |
 | [apps/app/src/components/layout/BlockingOverlay.tsx](../../../apps/app/src/components/layout/BlockingOverlay.tsx) | 91 |
 | [apps/app/src/components/thread/timeline/TimelineSelectionMenu.tsx](../../../apps/app/src/components/thread/timeline/TimelineSelectionMenu.tsx) | 27 |

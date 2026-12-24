@@ -679,7 +679,7 @@ Variants A–E: focus drawn with a `ring-*` box shadow. Replace with `FOCUS_RING
 | [standalone-plugins/glance/components/status-banner.tsx](../../../standalone-plugins/glance/components/status-banner.tsx) | 280 |
 | [standalone-plugins/pursue/plan-runs.tsx](../../../standalone-plugins/pursue/plan-runs.tsx) | 147 |
 | [standalone-plugins/workspace-github/components/sync-notice.tsx](../../../standalone-plugins/workspace-github/components/sync-notice.tsx) | 162 |
-| [standalone-plugins/workspace-github/components/workbench.tsx](../../../standalone-plugins/workspace-github/components/workbench.tsx) | 260, 344, 581, 837, 868, 1048, 1295, 1336 |
+| [standalone-plugins/workspace-github/components/workbench.tsx](../../../standalone-plugins/workspace-github/components/workbench.tsx) | 261, 345, 582, 838, 869, 1054, 1344, 1385 |
 
 ### `tw-ring-zero` — 4 lines in 4 files
 

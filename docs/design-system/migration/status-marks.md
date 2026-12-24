@@ -475,7 +475,7 @@ A dot coloured by a ternary or `&&`. Presence dots, corner badges, meters and st
 | [apps/app/src/components/thread/timeline/TurnGitPill.tsx](../../../apps/app/src/components/thread/timeline/TurnGitPill.tsx) | 179 |
 | [apps/app/src/views/home-orientation/HomeOrientation.tsx](../../../apps/app/src/views/home-orientation/HomeOrientation.tsx) | 289 |
 | [standalone-plugins/workspace-github/app.tsx](../../../standalone-plugins/workspace-github/app.tsx) | 230 |
-| [standalone-plugins/workspace-github/components/workbench.tsx](../../../standalone-plugins/workspace-github/components/workbench.tsx) | 1299 |
+| [standalone-plugins/workspace-github/components/workbench.tsx](../../../standalone-plugins/workspace-github/components/workbench.tsx) | 1348 |
 
 ### `state-icon-maps` — 30 lines in 17 files
 
@@ -499,7 +499,7 @@ A dot coloured by a ternary or `&&`. Presence dots, corner badges, meters and st
 | [standalone-plugins/state-machines/src/ui/graph/Canvas.tsx](../../../standalone-plugins/state-machines/src/ui/graph/Canvas.tsx) | 1861 |
 | [standalone-plugins/state-machines/src/ui/screens/RunOverviewScreen.tsx](../../../standalone-plugins/state-machines/src/ui/screens/RunOverviewScreen.tsx) | 74, 675 |
 | [standalone-plugins/state-machines/src/ui/sidebar/project-sidebar.tsx](../../../standalone-plugins/state-machines/src/ui/sidebar/project-sidebar.tsx) | 319 |
-| [standalone-plugins/workspace-github/components/inspector.tsx](../../../standalone-plugins/workspace-github/components/inspector.tsx) | 164, 167, 179 |
+| [standalone-plugins/workspace-github/components/inspector.tsx](../../../standalone-plugins/workspace-github/components/inspector.tsx) | 167, 170, 182 |
 
 ### `local-mark-components` — 9 lines in 9 files
 

@@ -479,7 +479,7 @@ Neutral fills with an opacity modifier (bg-muted/N, bg-accent/N, bg-state-hover/
 | [plugins/account-usage/components/usage-footer.tsx](../../../plugins/account-usage/components/usage-footer.tsx) | 1059 |
 | [plugins/automations/detail-view.tsx](../../../plugins/automations/detail-view.tsx) | 449, 548, 758, 797 |
 | [plugins/composer-predictions/app.tsx](../../../plugins/composer-predictions/app.tsx) | 743, 770 |
-| [plugins/concurrency-limit/app.tsx](../../../plugins/concurrency-limit/app.tsx) | 454 |
+| [plugins/concurrency-limit/app.tsx](../../../plugins/concurrency-limit/app.tsx) | 465 |
 | [plugins/connect/app.tsx](../../../plugins/connect/app.tsx) | 615, 1290 |
 | [plugins/docs/app.tsx](../../../plugins/docs/app.tsx) | 1301 |
 | [plugins/inline-vis/reply-views.tsx](../../../plugins/inline-vis/reply-views.tsx) | 141 |

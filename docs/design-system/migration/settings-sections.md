@@ -309,7 +309,7 @@ A setting or group header drawn inside a plugin settings slot. Becomes SettingsW
 | File | Lines |
 | --- | --- |
 | [plugins/account-pool/app.tsx](../../../plugins/account-pool/app.tsx) | 1889 |
-| [plugins/concurrency-limit/app.tsx](../../../plugins/concurrency-limit/app.tsx) | 334, 363, 378, 443 |
+| [plugins/concurrency-limit/app.tsx](../../../plugins/concurrency-limit/app.tsx) | 345, 374, 389, 454 |
 | [plugins/environment-modal-sandbox/app.tsx](../../../plugins/environment-modal-sandbox/app.tsx) | 295, 396 |
 | [plugins/keep-awake/app.tsx](../../../plugins/keep-awake/app.tsx) | 233, 252 |
 | [plugins/provider-usage/settings.tsx](../../../plugins/provider-usage/settings.tsx) | 377 |

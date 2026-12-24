@@ -280,7 +280,7 @@ A literal backdrop-filter in CSS (the -webkit- twin on the line above is not cou
 | [apps/app/src/components/layout/AppPageHeader.css](../../../apps/app/src/components/layout/AppPageHeader.css) | 16, 146 |
 | [apps/app/src/components/new-chat-launcher/new-chat.css](../../../apps/app/src/components/new-chat-launcher/new-chat.css) | 55, 75, 101 |
 | [apps/app/src/components/ui/glass-toast.css](../../../apps/app/src/components/ui/glass-toast.css) | 19, 45 |
-| [apps/app/src/components/ui/glass.css](../../../apps/app/src/components/ui/glass.css) | 41, 45, 95 |
+| [apps/app/src/components/ui/glass.css](../../../apps/app/src/components/ui/glass.css) | 41, 49, 99 |
 | [standalone-plugins/skill-discovery/app.css](../../../standalone-plugins/skill-discovery/app.css) | 1498 |
 
 <!-- inventory:end -->

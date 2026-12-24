@@ -326,7 +326,7 @@ A 28–40 px centred square or circle with a fill or border, not pressable, hold
 
 | File | Lines |
 | --- | --- |
-| [apps/app/src/components/commands/AppCommandShortcutOverlay.tsx](../../../apps/app/src/components/commands/AppCommandShortcutOverlay.tsx) | 690 |
+| [apps/app/src/components/commands/AppCommandShortcutOverlay.tsx](../../../apps/app/src/components/commands/AppCommandShortcutOverlay.tsx) | 752 |
 | [apps/app/src/components/dialogs/ProjectPathDialog.tsx](../../../apps/app/src/components/dialogs/ProjectPathDialog.tsx) | 523 |
 | [apps/app/src/components/dialogs/ProviderCliInstallLogDialog.tsx](../../../apps/app/src/components/dialogs/ProviderCliInstallLogDialog.tsx) | 78 |
 | [apps/app/src/components/onboarding/OnboardingPermissionsStep.tsx](../../../apps/app/src/components/onboarding/OnboardingPermissionsStep.tsx) | 127 |

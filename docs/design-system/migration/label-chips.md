@@ -407,7 +407,7 @@ A small rounded grey pill with a word. Counts (`tabular-nums`), code, controls (
 | [plugins/team-chat/app/ThreadPane.tsx](../../../plugins/team-chat/app/ThreadPane.tsx) | 287 |
 | [standalone-plugins/canvas/components/project.tsx](../../../standalone-plugins/canvas/components/project.tsx) | 350, 3062, 3067 |
 | [standalone-plugins/glance/components/page.tsx](../../../standalone-plugins/glance/components/page.tsx) | 261 |
-| [standalone-plugins/workspace-github/app.tsx](../../../standalone-plugins/workspace-github/app.tsx) | 1013 |
+| [standalone-plugins/workspace-github/app.tsx](../../../standalone-plugins/workspace-github/app.tsx) | 1045 |
 
 ### `tinted-status-pills` — 6 lines in 4 files
 
@@ -474,7 +474,7 @@ A small rounded pill drawn by a border or an inset ring, with no fill, holding a
 | [plugins/tasks/views/list/row.tsx](../../../plugins/tasks/views/list/row.tsx) | 34 |
 | [plugins/team-chat/app/SlackImportView.tsx](../../../plugins/team-chat/app/SlackImportView.tsx) | 1516, 1738 |
 | [standalone-plugins/workspace-github/components/glyphs.tsx](../../../standalone-plugins/workspace-github/components/glyphs.tsx) | 224 |
-| [standalone-plugins/workspace-github/components/inspector.tsx](../../../standalone-plugins/workspace-github/components/inspector.tsx) | 1026, 1435, 1470 |
+| [standalone-plugins/workspace-github/components/inspector.tsx](../../../standalone-plugins/workspace-github/components/inspector.tsx) | 1069, 1478, 1513 |
 
 ### `css-chip-other-names` — 10 lines in 4 files
 

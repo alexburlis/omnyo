@@ -289,7 +289,7 @@ Variants A–D: a line, divider or ring colour with an opacity modifier, or mixe
 
 | File | Lines |
 | --- | --- |
-| [apps/app/src/components/commands/AppCommandShortcutOverlay.tsx](../../../apps/app/src/components/commands/AppCommandShortcutOverlay.tsx) | 595, 1021 |
+| [apps/app/src/components/commands/AppCommandShortcutOverlay.tsx](../../../apps/app/src/components/commands/AppCommandShortcutOverlay.tsx) | 637, 1084 |
 | [apps/app/src/components/layout/AppPageHeader.tsx](../../../apps/app/src/components/layout/AppPageHeader.tsx) | 45 |
 | [apps/app/src/components/machines/MachineHealthMonitor.tsx](../../../apps/app/src/components/machines/MachineHealthMonitor.tsx) | 244 |
 | [apps/app/src/components/onboarding/InterfaceStep.tsx](../../../apps/app/src/components/onboarding/InterfaceStep.tsx) | 128 |
@@ -310,7 +310,7 @@ Variants A–D: a line, divider or ring colour with an opacity modifier, or mixe
 | [plugins/automations/detail-view.tsx](../../../plugins/automations/detail-view.tsx) | 618, 1060 |
 | [plugins/automations/workflow-panel.tsx](../../../plugins/automations/workflow-panel.tsx) | 1233 |
 | [plugins/browser-automation/app.tsx](../../../plugins/browser-automation/app.tsx) | 52, 213 |
-| [plugins/concurrency-limit/app.tsx](../../../plugins/concurrency-limit/app.tsx) | 358, 376, 382, 441, 447 |
+| [plugins/concurrency-limit/app.tsx](../../../plugins/concurrency-limit/app.tsx) | 369, 387, 393, 452, 458 |
 | [plugins/docs/app.tsx](../../../plugins/docs/app.tsx) | 1301, 2182, 2272 |
 | [plugins/git/ChangeGroup.tsx](../../../plugins/git/ChangeGroup.tsx) | 42 |
 | [plugins/git/GitChangesTray.tsx](../../../plugins/git/GitChangesTray.tsx) | 138, 176 |

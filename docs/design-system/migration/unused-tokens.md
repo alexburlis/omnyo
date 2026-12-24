@@ -213,7 +213,7 @@ Variants B and C: declarations nothing reads. The app.css keyframes at the glanc
 | File | Lines |
 | --- | --- |
 | [apps/app/src/app.css](../../../apps/app/src/app.css) | 18, 20, 22 |
-| [apps/app/src/components/ui/theme.css](../../../apps/app/src/components/ui/theme.css) | 1144, 1157, 1162, 1476, 1489, 1490, 2027 |
+| [apps/app/src/components/ui/theme.css](../../../apps/app/src/components/ui/theme.css) | 1144, 1157, 1162, 1476, 1489, 1490, 2033 |
 
 ### `tests` — 7 lines in 3 files
 
