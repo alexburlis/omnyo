@@ -24,7 +24,10 @@ import {
   type TypeaheadMentionConfig,
 } from "./useComposerTypeaheadMenu";
 import { registerPaneComposerFocus } from "@/lib/pane-composer-focus";
-import type { PendingAttachmentUpload } from "./usePendingAttachmentUploads";
+import {
+  pendingImageAnchorPathFor,
+  type PendingAttachmentUpload,
+} from "./usePendingAttachmentUploads";
 import {
   clearFileDropHighlight,
   isFileDrag,
@@ -2769,14 +2772,26 @@ export function PromptBoxInternal({
     ? removeAttachment
     : attachmentConfig.onRemoveReference;
 
-  const { orderedAttachments, inlineImages, hasUnclearImages } = useMemo(() => {
-    if (attachments.length === 0 || mentionRanges.length === 0)
+  const {
+    orderedAttachments,
+    inlineImages,
+    inlineUploads,
+    trayUploads,
+    hasUnclearImages,
+  } = useMemo(() => {
+    if (
+      (!attachments.length && !pendingUploads?.length) ||
+      !mentionRanges.length
+    )
       return {
         orderedAttachments: attachments,
         inlineImages: undefined,
+        inlineUploads: undefined,
+        trayUploads: pendingUploads,
         hasUnclearImages: false,
       };
 
+    const pendingPaths = new Set<string>();
     let hasUnclearImages = false;
     const firstAnchor = new Map<PromptDraftAttachment, number>();
 
@@ -2786,6 +2801,12 @@ export function PromptBoxInternal({
         !isPromptImageAnchorMention(mention, value)
       )
         continue;
+
+      if (isPendingImageAnchorPath(mention.resource.path)) {
+        pendingPaths.add(mention.resource.path);
+        continue;
+      }
+
       const binding = resolvePromptImageAnchor(attachments, mention.resource);
 
       if (binding.status === "ambiguous") hasUnclearImages = true;
@@ -2812,8 +2833,41 @@ export function PromptBoxInternal({
       ),
     );
 
-    return { orderedAttachments, inlineImages, hasUnclearImages };
-  }, [attachments, imagePreviews, mentionRanges, value]);
+    if (pendingPaths.size === 0)
+      return {
+        orderedAttachments,
+        inlineImages,
+        inlineUploads: undefined,
+        trayUploads: pendingUploads,
+        hasUnclearImages,
+      };
+
+    for (const item of attachments) {
+      const path = pendingImageAnchorPathFor(item);
+
+      if (item.type === "localImage" && path && pendingPaths.has(path))
+        inlineImages.add(item);
+    }
+
+    const inlineUploads = new Map<string, PendingAttachmentUpload>();
+    const trayUploads: PendingAttachmentUpload[] = [];
+
+    for (const upload of pendingUploads ?? []) {
+      const path = pendingImageAnchorPathFor(upload.file);
+
+      if (path && pendingPaths.has(path) && upload.status !== "failed")
+        inlineUploads.set(path, upload);
+      else trayUploads.push(upload);
+    }
+
+    return {
+      orderedAttachments,
+      inlineImages,
+      inlineUploads,
+      trayUploads,
+      hasUnclearImages,
+    };
+  }, [attachments, imagePreviews, mentionRanges, pendingUploads, value]);
 
   const imageAnchorContext = useMemo<PromptImageAnchorState>(
     () => ({
@@ -2828,7 +2882,8 @@ export function PromptBoxInternal({
       activeKey: activeImageKey,
       setActiveKey: setActiveImageKey,
       resolve: (anchor) => {
-        if (isPendingImageAnchorPath(anchor.path)) return { status: "pending" };
+        if (isPendingImageAnchorPath(anchor.path))
+          return { status: "pending", upload: inlineUploads?.get(anchor.path) };
         const binding = resolvePromptImageAnchor(attachments, anchor);
 
         if (binding.status !== "bound") return binding;
@@ -2855,6 +2910,7 @@ export function PromptBoxInternal({
       attachmentProjectId,
       attachments,
       imagePreviews,
+      inlineUploads,
       onRemoveAttachment,
       orderedAttachments,
     ],
@@ -4719,7 +4775,7 @@ export function PromptBoxInternal({
                   inlineImages={inlineImages}
                   attachments={orderedAttachments}
                   imagePreviews={imagePreviews}
-                  pendingUploads={pendingUploads}
+                  pendingUploads={trayUploads}
                   attachmentProjectId={attachmentProjectId}
                   expandedImageIndex={expandedImageIndex}
                   onExpandedImageIndexChange={setExpandedImageIndex}

@@ -72,14 +72,22 @@ interface StartUploadsOptions {
 
 const EMPTY_UPLOADS: readonly PendingAttachmentUpload[] = [];
 
-const pendingImageAnchorFiles = new WeakMap<File, string>();
+const pendingImageAnchorPaths = new WeakMap<
+  File | PromptDraftAttachment,
+  string
+>();
 
-export function registerPendingImageAnchorFile(file: File, path: string) {
-  pendingImageAnchorFiles.set(file, path);
+export function registerPendingImageAnchor(
+  item: File | PromptDraftAttachment,
+  path: string,
+) {
+  pendingImageAnchorPaths.set(item, path);
 }
 
-export function pendingImageAnchorPathForFile(file: File): string | null {
-  return pendingImageAnchorFiles.get(file) ?? null;
+export function pendingImageAnchorPathFor(
+  item: File | PromptDraftAttachment,
+): string | null {
+  return pendingImageAnchorPaths.get(item) ?? null;
 }
 
 const uploadedAttachmentSources = new WeakMap<PromptDraftAttachment, File>();
@@ -89,6 +97,9 @@ export function recordUploadedAttachmentSource(
   file: File,
 ): void {
   uploadedAttachmentSources.set(attachment, file);
+  const path = pendingImageAnchorPathFor(file);
+
+  if (path) registerPendingImageAnchor(attachment, path);
 }
 
 export function uploadedAttachmentSource(
@@ -289,6 +300,7 @@ function startJob(job: UploadJob): void {
             reason: "Upload cancelled",
           };
         } else {
+          recordUploadedAttachmentSource(attachment, job.file);
           job.phase = { kind: "complete", controller, attachment };
 
           if (!job.claimed) {
@@ -296,7 +308,6 @@ function startJob(job: UploadJob): void {
             job.added = true;
           }
 
-          recordUploadedAttachmentSource(attachment, job.file);
           outcome = { attachment, failed: false, reason: null };
         }
       }

@@ -61,6 +61,7 @@ import { Dialog, DialogContent, DialogTitle } from "@omnyo/shared-ui/dialog";
 import { EditorView } from "@tiptap/pm/view";
 import {
   createRef,
+  Profiler,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -131,7 +132,10 @@ import {
   type PromptBoxHandle,
   type TypeaheadConfig,
 } from "./PromptBoxInternal";
-import { recordUploadedAttachmentSource } from "./usePendingAttachmentUploads";
+import {
+  recordUploadedAttachmentSource,
+  usePendingAttachmentUploads,
+} from "./usePendingAttachmentUploads";
 import {
   promptMentionClipboardDataAttributes,
   serializedTextForPromptMentionResource,
@@ -5408,6 +5412,111 @@ describe("PromptBoxInternal inline image anchors", () => {
         .getByRole("button", { name: "Remove Img1" })
         .closest(".ProseMirror"),
     ).toBeTruthy();
+  });
+
+  it("keeps image uploads inline while a batch settles and lets the user cancel in place", async () => {
+    const key = crypto.randomUUID();
+    const first = createDeferredPromise<PromptDraftAttachment>();
+    const second = createDeferredPromise<PromptDraftAttachment>();
+    const trayRenders: Element[] = [];
+    const promptBoxRef = createRef<PromptBoxHandle>();
+    const original = URL.createObjectURL;
+    const revoke = URL.revokeObjectURL;
+    URL.createObjectURL = vi.fn(() => "blob:pending");
+    URL.revokeObjectURL = vi.fn();
+
+    function UploadComposer() {
+      const [draft, setDraft] = useState(emptyPromptDraftState);
+      const { pendingUploads, startUploads } = usePendingAttachmentUploads(key);
+
+      return (
+        <PromptBoxInternal
+          {...createPromptBoxProps()}
+          value={draft.text}
+          mentionRanges={draft.mentions}
+          onChange={(text, mentions) =>
+            setDraft((current) => ({ ...current, text, mentions }))
+          }
+          promptBoxRef={promptBoxRef}
+          attachments={{
+            items: draft.attachments,
+            pendingUploads,
+            onUpdate: (update) =>
+              setDraft((current) => ({
+                ...current,
+                attachments: update(current.attachments),
+              })),
+            onAttachFiles: (files) =>
+              startUploads(files, {
+                upload: (file) =>
+                  file === files[0] ? first.promise : second.promise,
+                onUploaded: (attachment) =>
+                  setDraft((current) => ({
+                    ...current,
+                    attachments: [...current.attachments, attachment],
+                  })),
+                rejectionReason: () => null,
+              }),
+          }}
+        />
+      );
+    }
+
+    try {
+      render(
+        <MemoryRouter>
+          <Profiler
+            id="image-uploads"
+            onRender={() => {
+              const tray = document.querySelector(
+                "[data-promptbox-attachments]",
+              );
+
+              if (tray) trayRenders.push(tray);
+            }}
+          >
+            <UploadComposer />
+          </Profiler>
+        </MemoryRouter>,
+      );
+      await focusPromptEnd(promptBoxRef);
+      pasteClipboard({
+        files: ["first.png", "second.png"].map(
+          (name) => new File(["image"], name, { type: "image/png" }),
+        ),
+      });
+      const editor = getPromptEditorElement();
+
+      const cancel = await within(editor).findByRole("button", {
+        name: "Cancel upload of second.png",
+      });
+
+      await act(async () =>
+        first.resolve({
+          type: "localImage",
+          path: "uploads/a",
+          name: "first.png",
+        }),
+      );
+      expect(screen.getByLabelText("Image 1, uploading")).toBeTruthy();
+
+      fireEvent.click(cancel);
+      await act(async () =>
+        second.resolve({
+          type: "localImage",
+          path: "uploads/b",
+          name: "second.png",
+        }),
+      );
+      expect(
+        await screen.findByRole("button", { name: "Image 1, first.png" }),
+      ).toBeTruthy();
+      expect(editor.querySelectorAll("[data-image-anchor]")).toHaveLength(1);
+      expect(trayRenders).toEqual([]);
+    } finally {
+      URL.createObjectURL = original;
+      URL.revokeObjectURL = revoke;
+    }
   });
 
   it("moves only the dragged image to the drop caret in one undoable edit", async () => {
