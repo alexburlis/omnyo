@@ -42,16 +42,10 @@ export function annotate(file: PullFile, threads: Discussion[]) {
     if (!match) return { sections: [], unplaced: threads };
     let left = Number(match[1]);
     let right = Number(match[2]);
-    let fromLeft = left;
-    let fromRight = right;
-    let part: string[] = [];
-    let anchors: Anchor[] = [];
+    const anchors: Anchor[] = [];
+    const notes: Discussion[] = [];
 
-    for (let i = 0; i < lines.length; i++) {
-      const row = lines[i]!;
-      const notes: Discussion[] = [];
-      part.push(row);
-
+    for (const row of lines) {
       if (row.startsWith("-") || row.startsWith(" ")) {
         notes.push(...(indexed.get("LEFT" + left) ?? []));
 
@@ -64,38 +58,11 @@ export function annotate(file: PullFile, threads: Discussion[]) {
         anchors.push({ path: file.path, line: right, side: "RIGHT" });
         right++;
       }
-
-      if (lines[i + 1]?.startsWith("\\")) part.push(lines[++i]!);
-
-      if (!notes.length && i < lines.length - 1) continue;
-
-      for (const t of notes) unplaced.delete(t);
-      const oldStart = fromLeft === left && Number(match[1]) !== left ? left - 1 : fromLeft;
-      const newStart = fromRight === right && Number(match[2]) !== right ? right - 1 : fromRight;
-
-      const fragment =
-        "@@ -" +
-        oldStart +
-        "," +
-        (left - fromLeft) +
-        " +" +
-        newStart +
-        "," +
-        (right - fromRight) +
-        " @@";
-
-      const title = part.length === lines.length ? header : fragment;
-      sections.push({
-        patch: [title, ...part].join("\n") + "\n",
-        hunk: match[0],
-        anchors,
-        threads: notes,
-      });
-      part = [];
-      anchors = [];
-      fromLeft = left;
-      fromRight = right;
     }
+
+    // A standalone fragment would make the diff renderer infer a gap above it.
+    for (const t of notes) unplaced.delete(t);
+    sections.push({ patch: raw + "\n", hunk: match[0], anchors, threads: notes });
   }
 
   return { sections, unplaced: [...unplaced] };

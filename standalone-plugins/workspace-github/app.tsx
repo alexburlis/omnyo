@@ -518,6 +518,15 @@ function GithubPanel({ subPath }: PluginNavPanelProps) {
   const inputRef = useRef<HTMLInputElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
   const listColumnRef = useRef<HTMLDivElement | null>(null);
+  const shortcutOrigin = useRef<HTMLElement | null>(null);
+  const returningToPreview = useRef(false);
+
+  const showShortcuts = useCallback(() => {
+    shortcutOrigin.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setDialog({ kind: "shortcuts" });
+  }, []);
+
   const inspectorRef = useRef<HTMLDivElement | null>(null);
   const rootRef = useSlashFocus(inputRef);
   const activeKey = routeKey(route);
@@ -736,6 +745,7 @@ function GithubPanel({ subPath }: PluginNavPanelProps) {
   const closeInspector = useCallback(() => {
     if (route.view === "pull" && route.review) {
       const { review: _, ...preview } = route;
+      returningToPreview.current = true;
       navigate(preview);
 
       return;
@@ -778,7 +788,7 @@ function GithubPanel({ subPath }: PluginNavPanelProps) {
 
       if (event.key === "?" && !event.metaKey && !event.ctrlKey && !event.altKey) {
         event.preventDefault();
-        setDialog({ kind: "shortcuts" });
+        showShortcuts();
 
         return;
       }
@@ -796,13 +806,18 @@ function GithubPanel({ subPath }: PluginNavPanelProps) {
     node.addEventListener("keydown", onKeyDown);
 
     return () => node.removeEventListener("keydown", onKeyDown);
-  }, [rootRef, route.view, closeInspector]);
+  }, [rootRef, route.view, closeInspector, showShortcuts]);
 
   useEffect(() => {
     if (activeKey === null || full) return;
     const column = listColumnRef.current;
 
-    if (column === null || window.getComputedStyle(column).display !== "none") return;
+    if (
+      !returningToPreview.current &&
+      (!column || window.getComputedStyle(column).display !== "none")
+    )
+      return;
+    returningToPreview.current = false;
     inspectorRef.current?.focus({ preventScroll: true });
   }, [activeKey, full]);
 
@@ -974,6 +989,7 @@ function GithubPanel({ subPath }: PluginNavPanelProps) {
         key={activeKey + ":" + (route.taskId ?? "")}
         taskId={route.taskId}
         review={route.review}
+        onShowShortcuts={showShortcuts}
         expand={() => navigate({ ...route, review: "files" })}
         repo={route.repo}
         number={route.number}
@@ -1314,7 +1330,7 @@ function GithubPanel({ subPath }: PluginNavPanelProps) {
             incomplete={incomplete && status !== null}
             syncing={syncing}
             onSync={refresh}
-            onShowShortcuts={() => setDialog({ kind: "shortcuts" })}
+            onShowShortcuts={showShortcuts}
           />
         </div>
 
@@ -1352,6 +1368,13 @@ function GithubPanel({ subPath }: PluginNavPanelProps) {
 
       <ShortcutSheet
         open={dialog.kind === "shortcuts"}
+        restoreFocus={() => {
+          const origin = shortcutOrigin.current;
+          shortcutOrigin.current = null;
+
+          if (origin && rootRef.current?.contains(origin)) origin.focus({ preventScroll: true });
+          else inspectorRef.current?.focus({ preventScroll: true });
+        }}
         onOpenChange={(open) => setDialog(open ? { kind: "shortcuts" } : { kind: "none" })}
       />
       <BulkMergeDialog

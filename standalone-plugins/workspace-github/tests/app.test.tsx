@@ -1021,7 +1021,7 @@ it("reviews a specific revision with keyboard tabs, inline threads, files and gu
       startReview,
     },
     async (slot) => {
-      const explain = await slot.findByRole("button", { name: "Explain hunk" });
+      const explain = await slot.findByRole("button", { name: /^Explain hunk/ });
       expect(slot.getByRole("button", { name: "Address with agent" })).toBeTruthy();
       fireEvent.click(explain);
       await waitFor(() => expect(startReview).toHaveBeenCalledOnce());
@@ -1042,6 +1042,16 @@ it("reviews a specific revision with keyboard tabs, inline threads, files and gu
         "value",
         "src/data.ts",
       );
+      const fold = slot.getByRole("button", { name: /src.data.ts/, expanded: true });
+      fireEvent.keyDown(document.activeElement!, { key: "x" });
+      expect(document.activeElement).toBe(fold);
+      expect(fold.getAttribute("aria-expanded")).toBe("false");
+      fireEvent.keyDown(document.activeElement!, { key: "x" });
+      expect(fold.getAttribute("aria-expanded")).toBe("true");
+      fireEvent.keyDown(document.activeElement!, { key: "/" });
+      expect(document.activeElement).toBe(slot.getByLabelText("Filter changed files"));
+      fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+      expect(document.activeElement?.hasAttribute("data-review-files")).toBe(true);
       fireEvent.click(slot.getByRole("button", { name: "Since my last review" }));
       await waitFor(() =>
         expect(slot.getByRole("combobox", { name: "Changed file" })).toHaveProperty(
@@ -1071,3 +1081,127 @@ it("reviews a specific revision with keyboard tabs, inline threads, files and gu
     },
   );
 }, 30000);
+
+const revision = {
+  headRefOid: "a".repeat(40),
+  baseRefOid: "b".repeat(40),
+  reviewRequests: ["lee"],
+  changedFiles: 1,
+  files: [
+    {
+      path: "example.ts",
+      status: "modified",
+      patch: "@@ -1 +1,2 @@\n before\n+after\n",
+      additions: 1,
+      deletions: 0,
+    },
+  ],
+};
+
+const reviewContext = () => ({
+  login: "pat",
+  personal: true,
+  partial: false,
+  commits: [],
+  threads: [],
+  previous: null,
+});
+
+const reviewPath = "pulls/acme/widgets/3/files";
+
+it("keeps a failed draft through reload and requires confirmation against the new head", async () => {
+  let head = revision.headRefOid;
+
+  const submitReview = vi
+    .fn()
+    .mockRejectedValueOnce(new Error("Revision changed"))
+    .mockResolvedValue({ ok: true });
+
+  await withPanel(
+    reviewPath,
+    {
+      getPull: () => ({ pull: { ...pullDetail, ...revision, headRefOid: head } }),
+      reviewContext,
+      submitReview,
+    },
+    async (slot) => {
+      await click(await slot.findByRole("button", { name: "Review changes" }));
+      const message = slot.getByLabelText("Review message");
+      await changeValue(message, "Keep my notes");
+      const post = slot.getByRole("button", { name: "Post comment on GitHub" });
+      await click(post);
+      await slot.findByText(/Revision changed/);
+      expect(post).toHaveProperty("disabled", true);
+      head = "d".repeat(40);
+      await click(slot.getByText("Reload"));
+      const verify = await slot.findByText("I verified this was not sent");
+      await waitFor(() => expect(verify).toHaveProperty("disabled", false));
+      await click(verify);
+      expect(post).toHaveProperty("disabled", true);
+      await click(slot.getByText("Use revision dddddddd"));
+      expect(message).toHaveProperty("value", "Keep my notes");
+      await click(post);
+      expect(submitReview.mock.calls.at(-1)).toContainEqual(
+        expect.objectContaining({ head, action: { kind: "COMMENT", body: "Keep my notes" } }),
+      );
+    },
+  );
+});
+
+it("requires a fresh line after a revision change and keeps the message", async () => {
+  let head = revision.headRefOid;
+  const submitReview = vi.fn(() => ({ ok: true }));
+  await withPanel(
+    reviewPath,
+    {
+      getPull: () => ({ pull: { ...pullDetail, ...revision, headRefOid: head } }),
+      reviewContext,
+      submitReview,
+    },
+    async (slot) => {
+      await changeValue(await slot.findByLabelText(/Comment on line in example/), "0");
+      await changeValue(slot.getByLabelText("Review message"), "Line feedback");
+      await click(slot.getByText("Hide draft"));
+      head = "e".repeat(40);
+      await click(slot.getByText("Reload"));
+      const picker = await slot.findByLabelText(/Move draft to line in example/);
+      expect(submitReview).not.toHaveBeenCalled();
+      await changeValue(picker, "1");
+      expect(slot.getByLabelText("Review message")).toHaveProperty("value", "Line feedback");
+      await click(slot.getByText("Post comment on GitHub"));
+      expect(submitReview.mock.calls[0]).toContainEqual(
+        expect.objectContaining({
+          head,
+          action: {
+            kind: "COMMENT",
+            body: "Line feedback",
+            anchor: { path: "example.ts", side: "RIGHT", line: 2 },
+          },
+        }),
+      );
+    },
+  );
+});
+
+it("never infers removal from a login or writes on implicit form submission", async () => {
+  const submitReview = vi.fn(() => ({ ok: true }));
+  await withPanel(
+    reviewPath,
+    { getPull: () => ({ pull: { ...pullDetail, ...revision } }), reviewContext, submitReview },
+    async (slot) => {
+      await click(await slot.findByText("Reviewers", {}, { timeout: 5000 }));
+      const input = slot.getByLabelText("GitHub login");
+      await changeValue(input, "lee");
+      fireEvent.submit(slot.getByRole("form", { name: "Submit GitHub review" }));
+      expect(slot.getByText("Request review on GitHub")).toHaveProperty("disabled", true);
+      await changeValue(input, "jo");
+      fireEvent.submit(slot.getByRole("form", { name: "Submit GitHub review" }));
+      expect(submitReview).not.toHaveBeenCalled();
+      await click(slot.getByText("Remove @lee…"));
+      await click(slot.getByText("Remove @lee on GitHub"));
+      expect(submitReview.mock.calls[0]).toContainEqual(
+        expect.objectContaining({ action: { kind: "reviewer", login: "lee", remove: true } }),
+      );
+    },
+  );
+});

@@ -5,7 +5,7 @@ import { cn } from "@omnyo/shared-ui/lib/utils";
 import { errorText, type PullDetail } from "../data.js";
 import type { githubRpcContract } from "../server.js";
 import { annotate, discussions, groupFiles, type Discussion } from "../review-files.js";
-import type { ReviewContext, ReviewFocus } from "../pull-review.js";
+import type { Anchor, ReviewContext, ReviewFocus } from "../pull-review.js";
 import { control, type Draft } from "./review-form.js";
 import { DiffNumbers } from "./glyphs.js";
 
@@ -76,9 +76,16 @@ type Comparison =
   | { kind: "failed"; message: string }
   | { kind: "since"; paths: Set<string> };
 
-export function ReviewFiles({ pull, context, edit, ask }: ReviewTools) {
+export function ReviewFiles({
+  pull,
+  context,
+  edit,
+  ask,
+  reanchor,
+}: ReviewTools & { reanchor?: (anchor: Anchor) => void }) {
   const rpc = useRpc<typeof githubRpcContract>();
   const root = useRef<HTMLDivElement>(null);
+  const header = useRef<HTMLButtonElement>(null);
   const filter = useRef<HTMLInputElement>(null);
   const [comparison, setComparison] = useState<Comparison>({ kind: "all" });
   const [search, setSearch] = useState("");
@@ -154,10 +161,20 @@ export function ReviewFiles({ pull, context, edit, ask }: ReviewTools) {
     if (code) code.scrollTop = 0;
   }
 
+  function toggleFold() {
+    if (!path) return;
+    header.current?.focus();
+    setThreadId(null);
+    setFolded(new Map(folded).set(path, !collapsed));
+  }
+
   function step(delta: number) {
     const next = files[index + delta];
 
-    if (next) choose(next.path);
+    if (next) {
+      root.current?.focus({ preventScroll: true });
+      choose(next.path);
+    }
   }
 
   function thread(delta: number) {
@@ -254,7 +271,7 @@ export function ReviewFiles({ pull, context, edit, ask }: ReviewTools) {
             setWrap(!wrap);
             break;
           case "x":
-            if (path) setFolded(new Map(folded).set(path, !collapsed));
+            toggleFold();
             break;
           default:
             return;
@@ -268,6 +285,13 @@ export function ReviewFiles({ pull, context, edit, ask }: ReviewTools) {
           type="search"
           aria-label="Filter changed files"
           ref={filter}
+          onKeyDown={(event) => {
+            if (event.key !== "Escape") return;
+            event.preventDefault();
+            event.stopPropagation();
+            setSearch("");
+            root.current?.focus({ preventScroll: true });
+          }}
           value={search}
           onChange={(event) => setSearch(event.target.value)}
           placeholder="Find file, code or comment"
@@ -297,10 +321,22 @@ export function ReviewFiles({ pull, context, edit, ask }: ReviewTools) {
         <Button size="sm" variant="outline" disabled={!open.length} onClick={() => thread(1)}>
           Next thread · {open.length}
         </Button>
-        <Button size="sm" variant="outline" aria-pressed={split} onClick={() => setSplit(!split)}>
-          {split ? "Unified" : "Split"}
+        <Button
+          size="sm"
+          variant="outline"
+          className="aria-pressed:bg-state-active"
+          aria-pressed={split}
+          onClick={() => setSplit(!split)}
+        >
+          Split
         </Button>
-        <Button size="sm" variant="outline" aria-pressed={wrap} onClick={() => setWrap(!wrap)}>
+        <Button
+          size="sm"
+          variant="outline"
+          className="aria-pressed:bg-state-active"
+          aria-pressed={wrap}
+          onClick={() => setWrap(!wrap)}
+        >
           Wrap
         </Button>
         {context?.previous && (
@@ -308,14 +344,12 @@ export function ReviewFiles({ pull, context, edit, ask }: ReviewTools) {
             size="sm"
             variant="outline"
             disabled={comparison.kind === "loading"}
+            className="aria-pressed:bg-state-active"
+            aria-busy={comparison.kind === "loading"}
             aria-pressed={comparison.kind === "since"}
             onClick={() => void compare()}
           >
-            {comparison.kind === "loading"
-              ? "Comparing…"
-              : comparison.kind === "since"
-                ? "All files"
-                : "Since my last review"}
+            Since my last review
           </Button>
         )}
       </div>
@@ -378,7 +412,9 @@ export function ReviewFiles({ pull, context, edit, ask }: ReviewTools) {
                       {viewed.has(f.path) ? "✓ " : ""}
                       {f.path.slice(folder.length)}
                     </span>
-                    <DiffNumbers additions={f.additions} deletions={f.deletions} />
+                    <span className="tabular-nums text-foreground">
+                      +{f.additions} −{f.deletions}
+                    </span>
                   </button>
                 ))}
               </details>
@@ -390,7 +426,8 @@ export function ReviewFiles({ pull, context, edit, ask }: ReviewTools) {
                 type="button"
                 className="min-w-0 flex-1 break-all text-left font-mono"
                 aria-expanded={!collapsed}
-                onClick={() => setFolded(new Map(folded).set(file.path, !collapsed))}
+                ref={header}
+                onClick={toggleFold}
               >
                 {collapsed ? "▸ " : "▾ "}
                 {file.path}
@@ -425,6 +462,7 @@ export function ReviewFiles({ pull, context, edit, ask }: ReviewTools) {
                       {ask && (
                         <Button
                           variant="ghost"
+                          aria-label={"Explain hunk in " + file.path + " " + section.hunk}
                           size="sm"
                           onClick={() =>
                             ask({ kind: "explain", path: file.path, hunk: section.hunk })
@@ -433,18 +471,28 @@ export function ReviewFiles({ pull, context, edit, ask }: ReviewTools) {
                           Explain hunk
                         </Button>
                       )}
-                      {edit && !!section.anchors.length && (
+                      {(edit || reanchor) && !!section.anchors.length && (
                         <select
                           className={control}
-                          aria-label={"Comment on line in " + section.hunk}
+                          aria-label={
+                            (reanchor ? "Move draft to line in " : "Comment on line in ") +
+                            file.path +
+                            " " +
+                            section.hunk
+                          }
                           value=""
                           onChange={(e) => {
                             const anchor = section.anchors[Number(e.target.value)];
 
-                            if (anchor && e.target.value) edit({ kind: "line", anchor });
+                            if (!anchor || !e.target.value) return;
+
+                            if (reanchor) reanchor(anchor);
+                            else edit?.({ kind: "line", anchor });
                           }}
                         >
-                          <option value="">Comment on line…</option>
+                          <option value="">
+                            {reanchor ? "Move draft to line…" : "Comment on line…"}
+                          </option>
                           {section.anchors.map((a, j) => (
                             <option key={j} value={j}>
                               {a.side === "LEFT" ? "Old" : "New"} line {a.line}
