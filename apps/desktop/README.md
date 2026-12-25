@@ -569,6 +569,34 @@ private inputs. For example, use `"platforms":"ios"` and
 `"destinations":["internal-testflight-ios"]` with a protected iOS job.
 Keep the full reviewed plan for automatic preparation at batch merge.
 
+#### Automatic non-native releases on Mac Pro
+
+`pnpm release:auto` watches `origin/main` for the four non-native channels
+(`public-hot`, `omnyo-landing`, `omnyo-demo`, `omnyo-relay`), leaving all
+native desktop, Android, TestFlight, and App Store builds manual:
+
+```bash
+pnpm release:auto dry-run          # read-only CI/CodeQL + channel plan check
+pnpm release:auto status           # daemon PID, phase, and recent history
+pnpm release:auto pause --reason "Investigating deploy"
+pnpm release:auto resume
+pnpm release:auto install-launchd  # install/start app.omnyo.auto-release (run from clean main)
+pnpm release:auto uninstall-launchd
+```
+
+The daemon applies a **60 s debounce**, waits for green `CI (Node 22)` whenever
+`.github/workflows/ci.yml` is enabled on GitHub (skipping it for `Release Omnyo ...`,
+docs-only commits matching `ci.yml`'s `paths-ignore`, or while the workflow is
+disabled) plus a fresh `main` CodeQL baseline (`<=36h`), prepares and runs each
+channel's own build/test checks (including `@omnyo/relay` tests for relay deploys)
+in the dedicated `~/worktrees/omnyo/auto-release-lane` worktree, and **immediately
+interrupts an in-flight prepare** (process-group `SIGTERM`/`SIGKILL`) when a
+newer commit lands on `origin/main`. An already-started publish finishes safely
+before the daemon skips any remaining stale channels and debounces the new SHA.
+After 3 consecutive prepare/publish failures the daemon pauses until resumed.
+Signing and relay upload secrets stay in protected `.1p` overlays loaded only
+by `/Users/alex/bin/op run` with `OP_SHIM_FORCE_AGENT=1`.
+
 #### Daily native builds
 
 On the designated release Mac, review the latest main commit against the

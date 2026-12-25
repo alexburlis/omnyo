@@ -379,6 +379,9 @@ test("delivery scripts do not change shipped bytes, runtime build scripts still 
   const repo = await createFixture(t);
 
   const delivery = await repo.save({
+    "scripts/auto-release.mjs": "export {};",
+    "scripts/lib/auto-release-ci.mjs": "export {};",
+    "scripts/lib/auto-release-machine.mjs": "export {};",
     "scripts/daily-native.mjs": "export {};",
     "scripts/prepared-ios.mjs": "export {};",
     "scripts/lib/mobile-inputs.mjs": "export {};",

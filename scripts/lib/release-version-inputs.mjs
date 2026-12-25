@@ -77,10 +77,13 @@ export function isReleaseNeutralManifestChange(
 }
 
 const deliveryScripts = new Set([
+  "auto-release",
   "bump-plugin-sdk",
   "bump-version",
   "daily-native",
   "deploy-hosted-release",
+  "lib/auto-release-ci",
+  "lib/auto-release-machine",
   "lib/hosted-bundle",
   "lib/hosted-publisher",
   "lib/hosted-targets",
