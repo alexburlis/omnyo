@@ -50,6 +50,7 @@ beforeEach(() => {
 
 afterEach(() => {
   delete document.documentElement.dataset.desktopPlatform;
+  delete document.documentElement.dataset.nativePlatform;
   sheet.remove();
   fixture.remove();
 });
@@ -95,6 +96,20 @@ describe("desktop platform behavior", () => {
     expect(styleOf("role").cursor).toBe("pointer");
     expect(styleOf("grip").cursor).toBe("grab");
     expect(styleOf("button").userSelect).not.toBe("none");
+  });
+
+  it("keeps chrome out of text selection on native mobile platforms while keeping inputs selectable", () => {
+    document.documentElement.dataset.nativePlatform = "ios";
+
+    expect(styleOf("button").userSelect).toBe("none");
+    expect(getComputedStyle(fixture.querySelector("header")!).userSelect).toBe(
+      "none",
+    );
+    expect(
+      getComputedStyle(fixture.querySelector('[data-sidebar="sidebar"]')!)
+        .userSelect,
+    ).toBe("none");
+    expect(styleOf("input").userSelect).toBe("text");
   });
 });
 

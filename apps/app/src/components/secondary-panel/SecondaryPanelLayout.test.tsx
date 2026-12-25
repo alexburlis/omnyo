@@ -88,16 +88,24 @@ vi.mock("react-resizable-panels", async () => {
   return { Panel, PanelGroup };
 });
 
+const shelfMockState = vi.hoisted(() => ({
+  onDragOpenStart: undefined as (() => void) | undefined,
+}));
+
 vi.mock("./CompactSecondaryPanelShelf", async () => {
   const React = await import("react");
 
   const CompactSecondaryPanelShelf = ({
     children,
+    onDragOpenStart,
     open,
   }: {
     children?: ReactNode;
+    onDragOpenStart?: () => void;
     open: boolean;
   }) => {
+    shelfMockState.onDragOpenStart = onDragOpenStart;
+
     return React.createElement(
       "div",
       {
@@ -129,6 +137,7 @@ interface RenderLayoutArgs {
   isCompactViewport: boolean;
   mainHeader?: ReactNode;
   onClose?: () => void;
+  onPreloadPanel?: () => void;
   onToggle?: () => void;
   reportToPane?: boolean;
   splitPane?: SplitPaneArgs;
@@ -179,6 +188,7 @@ function renderLayout(args: RenderLayoutArgs) {
           open={renderArgs.open}
           onToggle={renderArgs.onToggle ?? noop}
           onClose={renderArgs.onClose ?? noop}
+          onPreloadPanel={renderArgs.onPreloadPanel}
           panelGroupKey={renderArgs.panelGroupKey}
           resetKey={renderArgs.resetKey}
           reportToPane={renderArgs.reportToPane}
@@ -852,5 +862,24 @@ describe("compact sidebar and right panel", () => {
       jotaiState.persistedWidthPercent = 40;
       panelGroupState.getLayout.mockReturnValue([60, 40]);
     }
+  });
+
+  it("forwards onPreloadPanel as onDragOpenStart without prematurely mounting drawerPanel", () => {
+    const onPreloadPanel = vi.fn();
+    renderLayout({
+      isCompactViewport: true,
+      onPreloadPanel,
+      open: false,
+      renderPanel: createPanelRenderer(),
+      resetKey: "thread-preload",
+    });
+
+    expect(shelfMockState.onDragOpenStart).toBe(onPreloadPanel);
+    act(() => {
+      shelfMockState.onDragOpenStart?.();
+    });
+    expect(onPreloadPanel).toHaveBeenCalledOnce();
+    expect(screen.queryByTestId("drawer-secondary-panel")).toBeNull();
+    expect(screen.getByTestId("drawer-fallback")).not.toBeNull();
   });
 });

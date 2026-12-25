@@ -111,4 +111,36 @@ describe("VoiceRecordingBar", () => {
     expect(screen.getByRole("status").textContent).toBe(warning);
     expect(screen.queryByTestId("waveform")).toBeNull();
   });
+
+  it.each([false, true])(
+    "fills the action row height and sizes mobile buttons to avoid bottom clipping (isCompact=%s)",
+    (isCompact) => {
+      const { container } = render(
+        <VoiceRecordingBar
+          isCompact={isCompact}
+          state="recording"
+          microphoneWarning={null}
+          stream={null}
+          submitIcon="ArrowUp"
+          onConfirm={vi.fn()}
+          onSend={vi.fn()}
+          onCancel={vi.fn()}
+        />,
+      );
+
+      const bar = container.querySelector("[data-voice-recording-bar]");
+      expect(bar).not.toBeNull();
+      expect(bar?.className).toContain("h-full");
+      expect(bar?.className).toContain("min-w-0");
+      expect(bar?.className).toContain("py-1");
+      expect(bar?.className).toContain("max-md:py-0.5");
+      expect(bar?.className).not.toContain("py-1.5");
+
+      for (const button of screen.getAllByRole("button")) {
+        expect(button.className).toContain("max-md:size-7");
+        expect(button.className).toContain("max-md:pointer-coarse:size-9");
+        expect(button.className).not.toContain("max-md:pointer-coarse:size-10");
+      }
+    },
+  );
 });

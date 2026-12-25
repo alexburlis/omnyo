@@ -98,6 +98,7 @@ const electronMock = vi.hoisted(() => {
   const invokeErrors = new Map<string, Error>();
   const listeners = new Map<string, IpcRendererListener>();
   const sendCalls: SendCall[] = [];
+  const visualZoomLimitsCalls: Array<[number, number]> = [];
   let exposedApi: OmnyoDesktopApi | null = null;
   let exposedName: string | null = null;
   let zoomFactor = 1;
@@ -113,6 +114,7 @@ const electronMock = vi.hoisted(() => {
     invokeErrors,
     listeners,
     sendCalls,
+    visualZoomLimitsCalls,
     reset(): void {
       exposedApi = null;
       exposedName = null;
@@ -120,6 +122,7 @@ const electronMock = vi.hoisted(() => {
       invokeErrors.clear();
       listeners.clear();
       sendCalls.length = 0;
+      visualZoomLimitsCalls.length = 0;
       zoomFactor = 1;
     },
     setZoomFactor(nextZoomFactor: number): void {
@@ -164,6 +167,12 @@ const electronMock = vi.hoisted(() => {
     webFrame: {
       getZoomFactor(): number {
         return zoomFactor;
+      },
+      setVisualZoomLevelLimits(
+        minimumLevel: number,
+        maximumLevel: number,
+      ): void {
+        visualZoomLimitsCalls.push([minimumLevel, maximumLevel]);
       },
     },
   };
@@ -510,6 +519,7 @@ describe("desktop preload browser API", () => {
   }, 10_000);
 
   it("converts zoomed renderer bounds to native window coordinates", () => {
+    expect(electronMock.visualZoomLimitsCalls).toEqual([[1, 1]]);
     electronMock.setZoomFactor(1.25);
 
     api.browser.attach({

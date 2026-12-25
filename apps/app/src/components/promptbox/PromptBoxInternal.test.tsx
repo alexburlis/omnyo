@@ -6242,6 +6242,28 @@ describe("PromptBoxInternal prompt actions", () => {
     }
   });
 
+  it("constrains promptbox grid and editor scroll container against horizontal overflow", () => {
+    renderPromptBox("");
+
+    const layout = document.querySelector("[data-promptbox-layout]");
+
+    const editorScroll = document.querySelector(
+      "[data-promptbox-editor-scroll]",
+    );
+
+    const editorContent = document.querySelector(
+      "[data-promptbox-editor-content]",
+    );
+
+    expect(layout?.classList.contains("grid-cols-[minmax(0,1fr)]")).toBe(true);
+    expect(layout?.classList.contains("min-w-0")).toBe(true);
+    expect(editorScroll?.classList.contains("grid-cols-[minmax(0,1fr)]")).toBe(
+      true,
+    );
+    expect(editorScroll?.classList.contains("overflow-x-hidden")).toBe(true);
+    expect(editorContent?.classList.contains("min-w-0")).toBe(true);
+  });
+
   it("keeps the custom caret reveal for composer-handled text pastes", async () => {
     const { changes, promptBoxRef } = renderPromptBox("");
 

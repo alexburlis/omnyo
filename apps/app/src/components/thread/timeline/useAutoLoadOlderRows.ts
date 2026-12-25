@@ -3,14 +3,18 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useDocumentVisible } from "@/lib/document-visibility";
 import { isEditableKeyboardTarget } from "@/lib/app-keybindings";
 import { useThreadInitialLoadRevealed } from "@/components/thread/ThreadInitialLoad";
-import { useBottomAnchoredScrollActions } from "@/components/ui/bottom-anchored-scroll-body.js";
+import {
+  useBottomAnchoredScrollActions,
+  waitForTimelineScrollIdle,
+} from "@/components/ui/bottom-anchored-scroll-body.js";
+import type { LoadOlderTimelineRowsHandler } from "./useThreadTimelineController";
 
 const LOAD_OLDER_ROWS_DISTANCE_PX = 1_200;
 
 interface UseAutoLoadOlderRowsArgs {
   hasOlderTimelineRows: boolean;
   isLoadingOlderTimelineRows: boolean;
-  onLoadOlderRows: (() => Promise<void> | void) | undefined;
+  onLoadOlderRows: LoadOlderTimelineRowsHandler | undefined;
 }
 
 interface AutoLoadOlderRows {
@@ -31,6 +35,8 @@ export function useAutoLoadOlderRows({
   onLoadOlderRows,
 }: UseAutoLoadOlderRowsArgs): AutoLoadOlderRows {
   const bottomAnchor = useBottomAnchoredScrollActions();
+  const bottomAnchorRef = useRef(bottomAnchor);
+  bottomAnchorRef.current = bottomAnchor;
   const visible = useDocumentVisible();
   const isInitialLoadRevealed = useThreadInitialLoadRevealed();
   const getScrollElement = bottomAnchor?.getScrollElement;
@@ -49,7 +55,20 @@ export function useAutoLoadOlderRows({
     inFlightRef.current = true;
     void (async () => {
       try {
-        await onLoadOlderRows();
+        const anchor = bottomAnchorRef.current;
+
+        if (
+          anchor &&
+          "waitUntilScrollIdle" in anchor &&
+          anchor.waitUntilScrollIdle
+        ) {
+          await onLoadOlderRows({
+            waitBeforeCommit: (signal) =>
+              waitForTimelineScrollIdle(anchor, signal),
+          });
+        } else {
+          await onLoadOlderRows();
+        }
       } catch {
         setAutoLoadFailed(true);
       } finally {

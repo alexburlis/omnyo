@@ -31,7 +31,11 @@ import {
 } from "@/test/fixtures/new-chat";
 import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
 import { createQueryClientTestHarness } from "@/test/queryClientTestHarness";
-import { NewChatDock, type NewChatDockProps } from "./NewChatDock";
+import {
+  NewChatDock,
+  NewChatDockPanel,
+  type NewChatDockProps,
+} from "./NewChatDock";
 import type { NewChatWhere } from "./new-chat-where";
 
 const bindings = vi.hoisted(() => ({ custom: false }));
@@ -510,5 +514,181 @@ describe("NewChatDock", () => {
     expect(select).toHaveBeenCalledExactlyOnceWith({
       environment: expect.objectContaining({ type: "host", hostId: RTX3090 }),
     });
+  });
+
+  it("keeps Cmd+Shift project cycling when the dock is rendered externally", () => {
+    vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+    const { wrapper } = createQueryClientTestHarness();
+    const onProjectChange = vi.fn();
+
+    render(
+      <NewChatDock
+        placement="external"
+        dock={{
+          where: {
+            machine: { kind: "host", hostId: MAC },
+            workspace: { kind: "checkout" },
+          },
+          defaultThreadMachineId: MAC,
+          rankedProjectIds: [omnyoProject.id, stratoclash.id],
+          select: vi.fn(async (selection) => selection),
+        }}
+        project={{
+          projects: [omnyoProject, stratoclash].map(({ id, name }) => ({
+            id,
+            name,
+          })),
+          value: omnyoProject.id,
+          onChange: onProjectChange,
+          allowNoProject: true,
+        }}
+        environment={{
+          value: "",
+          sources: omnyoProject.sources,
+          host: null,
+          isLocal: false,
+          machines: { hosts, localDaemonHostId: MAC, primaryHostId: MAC },
+          providers: NEW_CHAT_ENVIRONMENT_PROVIDERS,
+          providersByHostId: newChatProvidersByHostId({
+            hosts,
+            sources: omnyoProject.sources,
+          }),
+          inputsControlProviderIds: NEW_CHAT_INPUTS_CONTROL_PROVIDER_IDS,
+          onRequestMachineSetup: vi.fn(),
+        }}
+        worktree={{ options: [], value: null, onChange: vi.fn() }}
+        environmentProviderInputsSlot={null}
+        machineProviderInputsSlot={null}
+      >
+        <textarea aria-label="New prompt" defaultValue="Keep my draft" />
+      </NewChatDock>,
+      {
+        wrapper: ({ children }: { children: ReactNode }) =>
+          wrapper({
+            children: (
+              <MemoryRouter>
+                <AppCommandProvider>
+                  <TooltipProvider>{children}</TooltipProvider>
+                </AppCommandProvider>
+              </MemoryRouter>
+            ),
+          }),
+      },
+    );
+
+    expect(document.querySelector("[data-new-chat-dock]")).toBeNull();
+    expect(screen.queryByRole("group", { name: "Projects" })).toBeNull();
+
+    fireEvent.keyDown(screen.getByRole("textbox", { name: "New prompt" }), {
+      key: "ArrowRight",
+      metaKey: true,
+      shiftKey: true,
+    });
+    expect(onProjectChange).toHaveBeenCalledExactlyOnceWith(stratoclash.id);
+  });
+
+  it("renders a prominent compact-above dock panel with project icons, machine chips, and workspace actions", async () => {
+    const { wrapper } = createQueryClientTestHarness();
+    const onProjectChange = vi.fn();
+
+    const select = vi.fn(
+      async (selection: ExperimentalComposerSelection) => selection,
+    );
+
+    const compactSources = [
+      ...omnyoProject.sources,
+      {
+        ...omnyoProject.sources[0]!,
+        id: "src_proj_omnyo_rtx3090",
+        hostId: RTX3090,
+        isDefault: false,
+      },
+    ];
+
+    render(
+      <NewChatDockPanel
+        variant="compact-above"
+        dock={{
+          where: {
+            machine: { kind: "host", hostId: MAC },
+            workspace: { kind: "checkout" },
+          },
+          defaultThreadMachineId: MAC,
+          rankedProjectIds: [omnyoProject.id, stratoclash.id],
+          select,
+        }}
+        project={{
+          projects: [omnyoProject, stratoclash].map(({ id, name }) => ({
+            id,
+            name,
+          })),
+          value: omnyoProject.id,
+          onChange: onProjectChange,
+          allowNoProject: true,
+        }}
+        environment={{
+          value: "",
+          sources: compactSources,
+          host: null,
+          isLocal: false,
+          machines: { hosts, localDaemonHostId: MAC, primaryHostId: MAC },
+          providers: NEW_CHAT_ENVIRONMENT_PROVIDERS,
+          providersByHostId: newChatProvidersByHostId({
+            hosts,
+            sources: compactSources,
+          }),
+          inputsControlProviderIds: NEW_CHAT_INPUTS_CONTROL_PROVIDER_IDS,
+          onRequestMachineSetup: vi.fn(),
+        }}
+        worktree={{ options: [], value: null, onChange: vi.fn() }}
+        environmentProviderInputsSlot={null}
+        machineProviderInputsSlot={null}
+      />,
+      {
+        wrapper: ({ children }: { children: ReactNode }) =>
+          wrapper({
+            children: (
+              <MemoryRouter>
+                <AppCommandProvider>
+                  <TooltipProvider>{children}</TooltipProvider>
+                </AppCommandProvider>
+              </MemoryRouter>
+            ),
+          }),
+      },
+    );
+
+    const panel = document.querySelector("[data-new-chat-dock]");
+    expect(panel?.getAttribute("data-new-chat-dock-variant")).toBe(
+      "compact-above",
+    );
+    expect(panel?.className).toContain("omnyo-compact-new-chat-dock");
+    expect(panel?.className).toContain("new-chat-glass");
+
+    const projectBtn = screen.getByRole("button", { name: "Stratoclash" });
+    expect(projectBtn.className).toContain("text-caption");
+    fireEvent.click(projectBtn);
+    expect(onProjectChange).toHaveBeenCalledExactlyOnceWith(stratoclash.id);
+
+    await act(async () => {});
+
+    const machineBtn = screen.getByRole("button", { name: "Machine: 3090" });
+    expect(machineBtn.className).toContain("new-chat-machine-chip");
+    expect(
+      machineBtn.querySelector('svg[data-platform="linux"] path'),
+    ).not.toBeNull();
+    fireEvent.click(machineBtn);
+    await waitFor(() =>
+      expect(select).toHaveBeenCalledExactlyOnceWith({
+        environment: expect.objectContaining({ type: "host", hostId: RTX3090 }),
+      }),
+    );
+
+    expect(
+      screen.getByRole("button", { name: "Start in: main" }).className,
+    ).toContain("h-8.5");
+    expect(
+      screen.getByRole("button", { name: "New worktree" }).className,
+    ).toContain("h-8.5");
   });
 });

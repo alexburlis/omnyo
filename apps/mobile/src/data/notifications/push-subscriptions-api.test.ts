@@ -93,4 +93,44 @@ describe("createPushSubscriptionsApi", () => {
       ).rejects.toThrow(PUSH_NOTIFICATIONS_PLUGIN_DISABLED_STATUS);
     },
   );
+
+  it("checks stale notifications and returns null when unsupported or disabled", async () => {
+    const fetchImpl = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        jsonResponse(200, {
+          ok: true,
+          result: { stale: [{ threadId: "thr_1", kind: "turn-finished" }] },
+        }),
+      )
+      .mockResolvedValueOnce(
+        jsonResponse(404, {
+          ok: false,
+          error: { code: "unknown_method", message: "unknown method" },
+        }),
+      )
+      .mockResolvedValueOnce(
+        jsonResponse(503, {
+          ok: false,
+          error:
+            'plugin "push-notifications" is not running (status: disabled)',
+        }),
+      );
+
+    const api = createPushSubscriptionsApi(fetchImpl);
+    const items = [{ threadId: "thr_1", kind: "turn-finished" as const }];
+
+    expect(await api.checkStale("https://bee.example.test/", items)).toEqual(
+      items,
+    );
+    expect(fetchImpl).toHaveBeenCalledWith(
+      "https://bee.example.test/api/v1/plugins/push-notifications/rpc/notifications.stale",
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({ items }),
+      }),
+    );
+    expect(await api.checkStale("https://bee.example.test", items)).toBeNull();
+    expect(await api.checkStale("https://bee.example.test", items)).toBeNull();
+  });
 });

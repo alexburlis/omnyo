@@ -143,12 +143,30 @@ export function useMobileNeedsYouHeaderButtonVisible(
   );
 }
 
-export function MobileNeedsYouHeaderButton({ threadId }: { threadId: string }) {
+export function useMobileNeedsYouReopen(
+  threadId: string | null,
+): (() => void) | null {
   const owner = useContext(MobileNeedsYouContext);
   const state = owner?.state;
 
-  if (!state || !isMobileNeedsYouHeaderButtonVisible(owner, threadId))
+  if (
+    !owner ||
+    !state ||
+    !isMobileNeedsYouHeaderButtonVisible(owner, threadId)
+  ) {
     return null;
+  }
+
+  return () => {
+    if (owner.invokeReopen()) return;
+    owner.setState({ ...state, presentation: "reply" });
+  };
+}
+
+export function MobileNeedsYouHeaderButton({ threadId }: { threadId: string }) {
+  const reopen = useMobileNeedsYouReopen(threadId);
+
+  if (reopen === null) return null;
 
   return (
     <Button
@@ -157,10 +175,7 @@ export function MobileNeedsYouHeaderButton({ threadId }: { threadId: string }) {
       size="xs"
       className="shrink-0 text-attention-text"
       aria-label="Needs you: reopen pending request"
-      onClick={() => {
-        if (owner?.invokeReopen()) return;
-        owner?.setState({ ...state, presentation: "reply" });
-      }}
+      onClick={reopen}
     >
       Needs you
     </Button>

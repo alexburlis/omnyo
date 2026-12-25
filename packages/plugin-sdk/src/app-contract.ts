@@ -805,6 +805,10 @@ export type ExperimentalComposerPanel = ComponentType<{
   /** A temporary panel uses a toolbar trigger and restores the previous card on close. */
   trigger?: ReactNode;
   triggerLabel?: string;
+  /** Compact inline status shown beside the title (visible in both idle and active strip states). */
+  status?: ReactNode;
+  /** One-line summary shown in the idle strip when room allows; hidden when the strip is active/compact. */
+  summary?: ReactNode;
 }>;
 
 /**

@@ -5,7 +5,10 @@ import { COARSE_POINTER_HEADER_ICON_BUTTON_CLASS } from "@omnyo/shared-ui/coarse
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import { PluginHomepageSections } from "@/components/plugin/PluginHomepageSections";
 import { SecondaryPanelLayout } from "@/components/secondary-panel/SecondaryPanelLayout";
-import { LazyThreadSecondaryPanel } from "@/components/secondary-panel/lazySecondaryPanelComponents";
+import {
+  LazyThreadSecondaryPanel,
+  preloadThreadSecondaryPanel,
+} from "@/components/secondary-panel/lazySecondaryPanelComponents";
 import { PAGE_SHELL_CONTENT_STYLE } from "@/components/ui/page-shell-content-style.js";
 import {
   CHROME_ROW_HEIGHT_CLASS,
@@ -43,6 +46,7 @@ interface RootComposeSecondaryContentProps {
   children: ReactNode;
   isCompactHomeLayout: boolean;
   compactHomeIntro?: ReactNode;
+  compactHomeDock?: ReactNode;
   contentClassName?: string;
   isSecondaryPanelOpen: boolean;
   onToggleSecondaryPanel: () => void;
@@ -67,6 +71,7 @@ export function RootComposeSecondaryContent({
   children,
   isCompactHomeLayout,
   compactHomeIntro,
+  compactHomeDock,
   contentClassName,
   isSecondaryPanelOpen,
   onToggleSecondaryPanel,
@@ -116,13 +121,16 @@ export function RootComposeSecondaryContent({
           className="@container/page flex min-h-0 flex-1 flex-col"
           style={PAGE_SHELL_CONTENT_STYLE}
         >
-          <RootComposeCompactHome composer={children}>
+          <RootComposeCompactHome
+            composer={children}
+            aboveComposer={compactHomeDock}
+          >
             <PluginHomepageSections projectId={projectId} />
             {compactHomeIntro}
           </RootComposeCompactHome>
         </div>
       ) : (
-        <div className="@container/page min-h-0 flex-1 overflow-y-auto">
+        <div className="@container/page min-h-0 flex-1 overflow-x-hidden overflow-y-auto">
           <div
             className={cn(
               "mx-auto flex w-full flex-col px-4 pb-4 pt-2",
@@ -148,6 +156,7 @@ export function RootComposeSecondaryContent({
         open={isSecondaryPanelOpen}
         onToggle={onToggleSecondaryPanel}
         onClose={threadSecondaryPanelProps.onClose}
+        onPreloadPanel={preloadThreadSecondaryPanel}
         resetKey="new-thread"
         drawerLabel="Right panel"
         drawerFallback={<DrawerPanelLoadingSkeleton />}

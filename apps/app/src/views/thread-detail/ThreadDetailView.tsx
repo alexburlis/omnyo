@@ -3494,6 +3494,9 @@ function ThreadDetailViewContent(
       <MountedFooterHeightRecorder
         threadId={thread.id}
         hasComposer={hasComposer}
+        panelsSettled={
+          pluginFrontendsSettledOnce && hasThreadDetailBootstrapSettled
+        }
         isCompactViewport={renderSecondaryPanelAsDrawer}
         isCoarsePointer={isCoarsePointer}
         isRoomyPane={!isBoundedPane}
@@ -3963,17 +3966,30 @@ function ThreadDetailViewContent(
                 <ComposerPanelsProvider
                   enabled={hasComposer}
                   reservedHeight={
-                    hasComposer
-                      ? (recallComposerPanelsHeight(thread.id, {
-                          compact: renderSecondaryPanelAsDrawer,
-                          coarse: isCoarsePointer,
-                          roomy: !isBoundedPane,
-                        }) ??
-                        (hasThreadCompanions || goal != null
-                          ? renderSecondaryPanelAsDrawer
-                            ? 43
-                            : 36
-                          : 0))
+                    hasComposer &&
+                    (!pluginFrontendsSettledOnce ||
+                      !hasThreadDetailBootstrapSettled)
+                      ? (() => {
+                          const recalled = recallComposerPanelsHeight(
+                            thread.id,
+                            {
+                              compact: renderSecondaryPanelAsDrawer,
+                              coarse: isCoarsePointer,
+                              roomy: !isBoundedPane,
+                            },
+                          );
+
+                          if (recalled !== null) {
+                            return Math.min(recalled, 48);
+                          }
+
+                          return goal != null ||
+                            (hasThreadCompanions && thread.work != null)
+                            ? renderSecondaryPanelAsDrawer
+                              ? 40
+                              : 36
+                            : 0;
+                        })()
                       : 0
                   }
                 >
@@ -4016,12 +4032,14 @@ function ThreadDetailViewContent(
 function MountedFooterHeightRecorder({
   threadId,
   hasComposer,
+  panelsSettled,
   isCompactViewport,
   isCoarsePointer,
   isRoomyPane,
 }: {
   threadId: string;
   hasComposer: boolean;
+  panelsSettled: boolean;
   isCompactViewport: boolean;
   isCoarsePointer: boolean;
   isRoomyPane: boolean;
@@ -4071,6 +4089,8 @@ function MountedFooterHeightRecorder({
           "[data-composer-panels]",
         );
 
+        const toggle = role.querySelector<HTMLElement>("[data-panel-toggle]");
+
         const anchor = role.querySelector<HTMLElement>(
           "[data-follow-up-composer-anchor]",
         );
@@ -4081,14 +4101,17 @@ function MountedFooterHeightRecorder({
 
         observe(observer, role);
         observe(observer, panels);
+        observe(observer, toggle);
         observe(observer, anchor);
         observe(observer, band);
 
         const roleHeight = role.getBoundingClientRect().height;
-        const panelsHeight = panels?.getBoundingClientRect().height ?? 0;
+        const panelsHeight = toggle?.getBoundingClientRect().height ?? 0;
 
-        if (panels && panels.childElementCount > 0 && panelsHeight > 0) {
+        if (panelsHeight > 0) {
           rememberComposerPanelsHeight(threadId, bucket, panelsHeight);
+        } else if (panelsSettled) {
+          rememberComposerPanelsHeight(threadId, bucket, 0);
         }
 
         const bodyHeight = roleHeight - panelsHeight;
@@ -4099,7 +4122,9 @@ function MountedFooterHeightRecorder({
         const anchorHeight = anchor?.getBoundingClientRect().height ?? 0;
 
         const panelsInAnchor =
-          panels !== null && anchor !== null && anchor.contains(panels);
+          anchor !== null &&
+          ((toggle !== null && anchor.contains(toggle)) ||
+            (panels !== null && anchor.contains(panels)));
 
         const anchorBodyHeight = panelsInAnchor
           ? anchorHeight - panelsHeight
@@ -4172,7 +4197,14 @@ function MountedFooterHeightRecorder({
     record();
 
     return () => observer?.disconnect();
-  }, [hasComposer, isCoarsePointer, isCompactViewport, isRoomyPane, threadId]);
+  }, [
+    hasComposer,
+    isCoarsePointer,
+    isCompactViewport,
+    isRoomyPane,
+    panelsSettled,
+    threadId,
+  ]);
 
   return <span ref={markerRef} hidden aria-hidden="true" />;
 }

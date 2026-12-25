@@ -17,7 +17,12 @@ import type { ComposerTextEffectSource } from "@/lib/composer-text-effects";
 import { ComposerBannersSlot } from "@/components/plugin/PluginComposerBanners";
 import { ComposerBannerStack } from "./ComposerBannerStack";
 import { DOCKED_PROMPT_SURFACE } from "./prompt-box-surface";
-import { NewChatDock } from "@/components/promptbox/dock/NewChatDock";
+import {
+  NewChatDock,
+  NewChatDockPanel,
+  type NewChatDockPlacement,
+  type NewChatDockVariant,
+} from "@/components/promptbox/dock/NewChatDock";
 import type { NewChatDockConfig } from "@/components/promptbox/dock/new-chat-where";
 import { ProjectIcon } from "@/components/sidebar/ProjectFace";
 import { PERSONAL_PROJECT_ID } from "@omnyo/domain";
@@ -147,6 +152,7 @@ interface NewThreadPromptBoxUIProps {
   project?: NewThreadProjectConfig;
   execution: ExecutionControlsProps;
   dock?: NewChatDockConfig;
+  dockPlacement?: NewChatDockPlacement;
   promptBoxRef?: RefObject<PromptBoxHandle | null>;
 }
 
@@ -177,6 +183,7 @@ export const NewThreadPromptBoxUI = memo(function NewThreadPromptBoxUI({
   project,
   execution,
   dock,
+  dockPlacement,
   promptBoxRef: externalPromptBoxRef,
 }: NewThreadPromptBoxUIProps) {
   const localPromptBoxRef = useRef<PromptBoxHandle>(null);
@@ -237,6 +244,7 @@ export const NewThreadPromptBoxUI = memo(function NewThreadPromptBoxUI({
           project={project}
           execution={execution}
           dock={dock}
+          dockPlacement={dockPlacement}
           voice={voice}
           onFocusCommand={controller.focus}
         />
@@ -276,6 +284,7 @@ const DefaultNewThreadComposer = memo(function DefaultNewThreadComposer({
   project,
   execution,
   dock,
+  dockPlacement = "below",
   voice,
   onFocusCommand,
 }: DefaultNewThreadComposerProps) {
@@ -349,7 +358,11 @@ const DefaultNewThreadComposer = memo(function DefaultNewThreadComposer({
       autoFocus={autoFocus}
       onFocusCommand={onFocusCommand}
       editorLayout="root-compose"
-      surface={docked ? DOCKED_PROMPT_SURFACE : "raised"}
+      surface={
+        docked && dockPlacement !== "external"
+          ? DOCKED_PROMPT_SURFACE
+          : "raised"
+      }
       placeholder={placeholder}
       header={modeConfig.header}
       leading={
@@ -384,7 +397,7 @@ const DefaultNewThreadComposer = memo(function DefaultNewThreadComposer({
       data-app-composer=""
       data-app-composer-role="primary"
       data-promptbox-shell=""
-      className="w-full"
+      className="w-full min-w-0"
     >
       <ComposerBannerStack className="max-h-none overflow-visible empty:hidden after:content-['']">
         <ComposerBannersSlot ownerPlacement="before">
@@ -394,6 +407,7 @@ const DefaultNewThreadComposer = memo(function DefaultNewThreadComposer({
       {project ? (
         <NewChatDock
           dock={dock}
+          placement={dockPlacement}
           project={project}
           environment={modeConfig.environment}
           worktree={modeConfig.worktree}
@@ -627,10 +641,9 @@ export interface NewThreadPromptBoxProps extends Omit<
   modeConfig: NewThreadConnectedModeConfig;
 }
 
-export function NewThreadPromptBox({
-  modeConfig: threadConfig,
-  ...rest
-}: NewThreadPromptBoxProps) {
+function useConnectedNewThreadEnvironment(
+  environment: NewThreadConnectedEnvironmentConfig,
+): NewThreadEnvironmentConfig {
   const { data: hosts } = useHosts();
   const systemConfigQuery = useSystemConfig();
   const { providers: machineProviders } = useSystemMachineProviders();
@@ -648,13 +661,11 @@ export function NewThreadPromptBox({
 
   const { isLocalDaemonHost, localDaemonHostId } = useHostDaemon();
 
-  const parsedEnvironment = parseEnvironmentValue(
-    threadConfig.environment.value,
-  );
+  const parsedEnvironment = parseEnvironmentValue(environment.value);
 
   const selectedEnvironmentHostId =
     parsedEnvironment?.type === "provider"
-      ? (threadConfig.environment.selectedProviderHostId ?? null)
+      ? (environment.selectedProviderHostId ?? null)
       : null;
 
   const selectedHost =
@@ -673,22 +684,52 @@ export function NewThreadPromptBox({
     [availableHosts, hosts, localDaemonHostId, primaryHostId],
   );
 
-  const uiEnvironment = useMemo(
+  return useMemo(
     () => ({
-      ...threadConfig.environment,
-      machineProviders:
-        threadConfig.environment.machineProviders ?? machineProviders,
+      ...environment,
+      machineProviders: environment.machineProviders ?? machineProviders,
       host: selectedHost,
       isLocal: isLocalHost,
       machines,
     }),
-    [
-      threadConfig.environment,
-      machineProviders,
-      selectedHost,
-      isLocalHost,
-      machines,
-    ],
+    [environment, machineProviders, selectedHost, isLocalHost, machines],
+  );
+}
+
+export interface NewThreadDockPanelProps {
+  dock: NewChatDockConfig;
+  project: NewThreadProjectConfig;
+  environment: NewThreadConnectedEnvironmentConfig;
+  worktree: NewThreadWorktreeConfig;
+  environmentProviderInputsSlot?: ReactNode;
+  machineProviderInputsSlot?: ReactNode;
+  variant?: NewChatDockVariant;
+}
+
+export function NewThreadDockPanel({
+  environment,
+  environmentProviderInputsSlot = null,
+  machineProviderInputsSlot = null,
+  ...rest
+}: NewThreadDockPanelProps) {
+  const uiEnvironment = useConnectedNewThreadEnvironment(environment);
+
+  return (
+    <NewChatDockPanel
+      {...rest}
+      environment={uiEnvironment}
+      environmentProviderInputsSlot={environmentProviderInputsSlot}
+      machineProviderInputsSlot={machineProviderInputsSlot}
+    />
+  );
+}
+
+export function NewThreadPromptBox({
+  modeConfig: threadConfig,
+  ...rest
+}: NewThreadPromptBoxProps) {
+  const uiEnvironment = useConnectedNewThreadEnvironment(
+    threadConfig.environment,
   );
 
   return (

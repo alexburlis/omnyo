@@ -2,6 +2,7 @@ import {
   useEffect,
   useId,
   useRef,
+  type CSSProperties,
   type KeyboardEvent,
   type ReactNode,
 } from "react";
@@ -11,7 +12,11 @@ import {
   CONTROL_HOVER_TRANSITION,
   DISCLOSURE_CHEVRON_TRANSITION,
 } from "@omnyo/shared-ui/motion";
-import { ComposerPanelSlot, useComposerDrawer } from "../ComposerPanels";
+import {
+  ComposerPanelSlot,
+  useComposerDrawer,
+  useComposerPanelsState,
+} from "../ComposerPanels";
 import {
   useComposerStripItems,
   type ComposerDrawerGroup,
@@ -45,6 +50,47 @@ function groupItemsByDrawer(
   return groups;
 }
 
+function buildStripGridColumns({
+  panelCount,
+  hasItems,
+  hasOverflow,
+  hasTrailing,
+  showReservedOnly,
+}: {
+  panelCount: number;
+  hasItems: boolean;
+  hasOverflow: boolean;
+  hasTrailing: boolean;
+  showReservedOnly: boolean;
+}): string {
+  if (showReservedOnly) {
+    return "minmax(0, 1fr)";
+  }
+
+  if (!hasItems) {
+    const columns = Array.from({ length: panelCount }, () => "minmax(0, 1fr)");
+
+    if (hasTrailing) {
+      columns.push("auto");
+    }
+
+    return columns.join(" ");
+  }
+
+  const columns = Array.from({ length: panelCount }, () => "minmax(0, auto)");
+  columns.push("minmax(0, 1fr)");
+
+  if (hasOverflow) {
+    columns.push("auto");
+  }
+
+  if (hasTrailing) {
+    columns.push("auto");
+  }
+
+  return columns.join(" ");
+}
+
 export function ComposerUnifiedStrip({
   showPanelsSlot,
   trailingAction = null,
@@ -55,6 +101,7 @@ export function ComposerUnifiedStrip({
   resetKey?: string | number;
 }) {
   const items = useComposerStripItems();
+  const { panelCount, isReserved } = useComposerPanelsState();
   const { activeDrawer, closeDrawer, toggleDrawer } = useComposerDrawer();
   const drawerId = useId();
   const previousResetKeyRef = useRef(resetKey);
@@ -77,34 +124,21 @@ export function ComposerUnifiedStrip({
     }
   }, [activeDrawer, closeDrawer, openItems]);
 
-  if (items.length === 0) {
-    if (!showPanelsSlot && trailingAction === null) {
-      return null;
-    }
+  const hasItems = items.length > 0;
+  const hasPanels = showPanelsSlot && panelCount > 0;
 
-    return (
-      <div
-        data-composer-strip=""
-        data-composer-strip-idle=""
-        data-has-trailing={trailingAction ? "" : undefined}
-        className="flex min-w-0 flex-wrap items-center"
-      >
-        {showPanelsSlot ? <ComposerPanelSlot compact={false} /> : null}
-        {trailingAction ? (
-          <div
-            data-composer-strip-trailing=""
-            className="order-3 ml-auto flex shrink-0 items-center gap-1 px-1 py-0.5"
-          >
-            {trailingAction}
-          </div>
-        ) : null}
-      </div>
-    );
+  const showReservedOnly =
+    showPanelsSlot && !hasItems && !hasPanels && isReserved;
+
+  if (!hasItems && !hasPanels && !showReservedOnly) {
+    return null;
   }
 
-  const primary = items[0]!;
-  const secondary = items.slice(1);
-  const primaryGroup = primary.drawerGroup;
+  const showTrailing = trailingAction !== null && (hasItems || hasPanels);
+
+  const primary = hasItems ? items[0]! : null;
+  const secondary = hasItems ? items.slice(1) : [];
+  const primaryGroup = primary?.drawerGroup;
 
   const secondaryCountByGroup = new Map<ComposerDrawerGroup, number>();
 
@@ -132,6 +166,23 @@ export function ComposerUnifiedStrip({
 
   const defaultOverflowGroup = overflowGroups[0];
 
+  const gridColumns = buildStripGridColumns({
+    panelCount: hasPanels ? panelCount : 0,
+    hasItems,
+    hasOverflow: hasItems && overflowTotal > 0,
+    hasTrailing: showTrailing,
+    showReservedOnly,
+  });
+
+  const toneTintClass =
+    primary?.tone === "warning"
+      ? "bg-[color-mix(in_oklab,var(--attention)_10%,transparent)]"
+      : primary?.tone === "error"
+        ? "bg-[color-mix(in_oklab,var(--destructive)_10%,transparent)]"
+        : primary?.tone === "mode"
+          ? "bg-[color-mix(in_oklab,var(--timeline-accent)_8%,transparent)]"
+          : undefined;
+
   const handleStripKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     if (
       activeDrawer !== null &&
@@ -147,30 +198,31 @@ export function ComposerUnifiedStrip({
   return (
     <div
       data-composer-strip=""
-      data-composer-strip-tone={primary.tone ?? "neutral"}
+      data-composer-strip-idle={hasItems ? undefined : ""}
+      data-has-trailing={showTrailing ? "" : undefined}
+      data-composer-strip-panel-count={hasPanels ? panelCount : 0}
+      data-composer-strip-tone={
+        primary ? (primary.tone ?? "neutral") : undefined
+      }
+      style={{ "--composer-strip-columns": gridColumns } as CSSProperties}
       onKeyDown={handleStripKeyDown}
-      className={cn(
-        "flex min-w-0 flex-wrap items-center",
-        primary.tone === "warning" &&
-          "bg-[color-mix(in_oklab,var(--attention)_10%,transparent)]",
-        primary.tone === "error" &&
-          "bg-[color-mix(in_oklab,var(--destructive)_10%,transparent)]",
-        primary.tone === "mode" &&
-          "bg-[color-mix(in_oklab,var(--timeline-accent)_8%,transparent)]",
-      )}
+      className="@container/composer-strip grid min-w-0 grid-rows-[auto_auto] [grid-template-columns:var(--composer-strip-columns)]"
     >
-      {activeDrawer !== null && openItems && openItems.length > 0 ? (
+      {hasItems &&
+      activeDrawer !== null &&
+      openItems &&
+      openItems.length > 0 ? (
         <section
           id={drawerId}
           role="region"
           aria-label={DRAWER_LABELS[activeDrawer]}
           data-panel-body=""
           data-composer-strip-drawer={activeDrawer}
-          className="order-[-1] w-full flex-[0_1_100%] border-b border-border-hairline px-3 py-2 text-xs"
+          className="col-span-full row-start-1 border-b border-border-hairline px-3 py-2 text-xs"
         >
           {overflowGroups.length > 1 ||
           (primaryGroup &&
-            primary.renderDrawerSection &&
+            primary?.renderDrawerSection &&
             overflowGroups.some((group) => group !== primaryGroup)) ? (
             <div className="mb-2 flex items-center gap-1 border-b border-border-hairline pb-1.5">
               {DRAWER_ORDER.filter((group) => grouped.has(group)).map(
@@ -208,26 +260,36 @@ export function ComposerUnifiedStrip({
         </section>
       ) : null}
 
-      <div
-        data-composer-strip-main=""
-        className="order-0 flex min-h-8.5 min-w-0 flex-1 items-center gap-1.5 px-2.5 py-0.5 max-md:min-h-9"
-      >
-        {primary.renderStrip({
-          drawerOpen:
-            primaryGroup !== undefined && activeDrawer === primaryGroup,
-          activeDrawer,
-          toggleDrawer: (group) => {
-            const target = group ?? primaryGroup ?? defaultOverflowGroup;
+      {showPanelsSlot ? <ComposerPanelSlot compact={hasItems} /> : null}
 
-            if (target) toggleDrawer(target);
-          },
-        })}
-      </div>
+      {primary ? (
+        <div
+          data-composer-strip-main=""
+          className={cn(
+            "order-10 row-start-2 flex min-h-9 min-w-0 items-stretch max-md:min-h-10",
+            toneTintClass,
+          )}
+        >
+          {primary.renderStrip({
+            drawerOpen:
+              primaryGroup !== undefined && activeDrawer === primaryGroup,
+            activeDrawer,
+            toggleDrawer: (group) => {
+              const target = group ?? primaryGroup ?? defaultOverflowGroup;
 
-      {overflowTotal > 0 ? (
+              if (target) toggleDrawer(target);
+            },
+          })}
+        </div>
+      ) : null}
+
+      {hasItems && overflowTotal > 0 ? (
         <div
           data-composer-strip-overflow-wrap=""
-          className="order-1 flex shrink-0 items-center gap-0.5 border-l border-border-hairline pl-1 pr-1"
+          className={cn(
+            "order-11 row-start-2 flex shrink-0 items-center border-l border-border-hairline px-1.5",
+            toneTintClass,
+          )}
         >
           {defaultOverflowGroup ? (
             <button
@@ -262,12 +324,10 @@ export function ComposerUnifiedStrip({
         </div>
       ) : null}
 
-      {showPanelsSlot ? <ComposerPanelSlot compact /> : null}
-
-      {trailingAction ? (
+      {showTrailing ? (
         <div
           data-composer-strip-trailing=""
-          className="order-3 flex shrink-0 items-center gap-1 border-l border-border-hairline px-1 py-0.5"
+          className="order-12 row-start-2 flex shrink-0 items-center gap-1 border-l border-border-hairline px-1"
         >
           {trailingAction}
         </div>

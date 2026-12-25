@@ -4636,7 +4636,10 @@ export function PromptBoxInternal({
         ) : null}
         <div
           data-promptbox-layout=""
-          className={cn("grid", showCompactLayout && "relative")}
+          className={cn(
+            "grid min-w-0 grid-cols-[minmax(0,1fr)]",
+            showCompactLayout && "relative",
+          )}
           style={{ gridTemplateRows: "1fr" }}
         >
           <div

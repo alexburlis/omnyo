@@ -17,6 +17,7 @@ import {
   useRegisterComposerError,
   useRegisterComposerStripItem,
 } from "@/components/promptbox/chrome/composer-chrome-registry";
+import { ComposerStripRow } from "@/components/promptbox/chrome/ComposerStripRow";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import { Icon, type IconName } from "@omnyo/shared-ui/icon";
 import { AnimatedDisclosureBody } from "@/components/promptbox/banner/AnimatedBody";
@@ -527,7 +528,7 @@ export function ThreadPromptContextBanner({
           tone: "neutral",
           version: `${parentThreadSection.relationship}:${parentThreadSection.href}:${parentThreadSection.parentThreadTitle}`,
           renderStrip: () => (
-            <div className="flex min-w-0 flex-1 items-center gap-1.5 text-xs text-muted-foreground">
+            <ComposerStripRow className="text-muted-foreground">
               <Icon
                 name={PARENT_SECTION_ICON[parentThreadSection.relationship]}
                 className="size-3.5 shrink-0"
@@ -543,7 +544,7 @@ export function ThreadPromptContextBanner({
                   />
                 </NavLink>
               </span>
-            </div>
+            </ComposerStripRow>
           ),
           renderDrawerSection: () => (
             <div className="text-xs leading-relaxed text-muted-foreground">

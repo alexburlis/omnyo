@@ -86,6 +86,10 @@ export interface DesktopWindowWebContents extends DesktopContextMenuWebContents 
   ): void;
   openDevTools(options: DesktopWindowOpenDevToolsOptions): void;
   setWindowOpenHandler(handler: DesktopWindowOpenHandler): void;
+  setVisualZoomLevelLimits?(
+    minimumLevel: number,
+    maximumLevel: number,
+  ): Promise<void>;
   setZoomFactor(factor: number): void;
 }
 
@@ -395,6 +399,12 @@ export function createDesktopWindowFactory(
 
       const webContents = browserWindow.webContents;
 
+      const onDidFinishLoad = (): void => {
+        void webContents.setVisualZoomLevelLimits?.(1, 1);
+      };
+
+      onDidFinishLoad();
+      webContents.on("did-finish-load", onDidFinishLoad);
       webContents.on("will-frame-navigate", onWillFrameNavigate);
       webContents.on("will-redirect", onWillRedirect);
 
@@ -410,6 +420,7 @@ export function createDesktopWindowFactory(
         browserWindow.show();
       });
       browserWindow.on("closed", () => {
+        webContents.removeListener("did-finish-load", onDidFinishLoad);
         webContents.removeListener("will-frame-navigate", onWillFrameNavigate);
         webContents.removeListener("will-redirect", onWillRedirect);
         navigation.stop();

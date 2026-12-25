@@ -24,13 +24,19 @@ import { INERT_TYPEAHEAD_COMMAND_CONFIG } from "../useComposerTypeaheadMenu";
 import { ComposerPanel, ComposerPanelsProvider } from "../ComposerPanels";
 import { PromptStackCard } from "../banner/PromptStackCard";
 import { MobileArchiveReadinessRow } from "../banner/MobileArchiveReadinessRow";
-import { MobileNeedsYouRow } from "@/components/thread/mobile-needs-you";
 import { MobileTwoTapArchiveButton } from "./MobileTwoTapArchiveButton";
 import { ThreadOwnerRecovery } from "@/components/thread/ThreadOwnerRecovery";
 import { ThreadContinueControl } from "@/components/thread/ThreadContinueControl";
 import { ThreadMachineStatusBanner } from "../banner/ThreadMachineStatus";
 import { ThreadModelFallbackCard } from "../banner/ThreadModelFallbackCard";
 import { ThreadPromptModeCard } from "../banner/ThreadPromptModeCard";
+import { ThreadTodoCard } from "../banner/ThreadTodoCard";
+import { ComposerSuggestionCard } from "../ComposerSuggestionCard";
+import {
+  MobileNeedsYouProvider,
+  MobileNeedsYouRow,
+  useMobileNeedsYouPresentation,
+} from "@/components/thread/mobile-needs-you";
 import { NativeThreadAttention } from "@/components/thread/user-questions/NativeThreadAttention";
 import { PendingInteractionShell } from "@/components/thread/pending-interactions/PendingInteractionShell";
 import { MobilePendingInteractionProvider } from "@/components/thread/pending-interactions/MobilePendingInteraction";
@@ -998,5 +1004,359 @@ describe("ComposerAboveDock combinations", () => {
       strip?.querySelector('[data-composer-strip-drawer="notices"]')
         ?.textContent,
     ).toContain("Model fallback");
+  });
+
+  it("fills the idle strip with Glance summary and keeps Glance anchored left when active", () => {
+    const { container, rerender } = render(
+      <ComposerPanelsProvider>
+        <ComposerPanel
+          title="Glance"
+          icon={null}
+          status={<span data-testid="glance-dot" />}
+          summary="Working · Running checks"
+        >
+          <div>Glance body</div>
+        </ComposerPanel>
+        <FollowUpPromptBox {...baseProps()} />
+      </ComposerPanelsProvider>,
+    );
+
+    const idleStrip = container.querySelector<HTMLElement>(
+      "[data-composer-strip]",
+    )!;
+
+    expect(idleStrip.hasAttribute("data-composer-strip-idle")).toBe(true);
+    expect(idleStrip.getAttribute("data-composer-strip-panel-count")).toBe("1");
+    expect(idleStrip.style.getPropertyValue("--composer-strip-columns")).toBe(
+      "minmax(0, 1fr)",
+    );
+    expect(idleStrip.querySelector("[data-panel-summary]")?.textContent).toBe(
+      "Working · Running checks",
+    );
+    expect(
+      idleStrip
+        .querySelector("[data-composer-panels]")
+        ?.hasAttribute("data-composer-panels-compact"),
+    ).toBe(false);
+
+    rerender(
+      <ComposerPanelsProvider>
+        <ComposerPanel
+          title="Glance"
+          icon={null}
+          status={<span data-testid="glance-dot" />}
+          summary="Working · Running checks"
+        >
+          <div>Glance body</div>
+        </ComposerPanel>
+        <FollowUpPromptBox
+          {...baseProps()}
+          stack={
+            <ThreadPromptModeCard
+              activePromptMode={{
+                mode: "plan",
+                providerId: "codex",
+                prompt: "Design predictable strip",
+              }}
+              isExpanded={false}
+              onToggle={vi.fn()}
+            />
+          }
+        />
+      </ComposerPanelsProvider>,
+    );
+
+    const activeStrip = container.querySelector<HTMLElement>(
+      "[data-composer-strip]",
+    )!;
+
+    expect(activeStrip.hasAttribute("data-composer-strip-idle")).toBe(false);
+    expect(activeStrip.style.getPropertyValue("--composer-strip-columns")).toBe(
+      "minmax(0, auto) minmax(0, 1fr)",
+    );
+    expect(
+      activeStrip
+        .querySelector("[data-composer-panels]")
+        ?.getAttribute("data-composer-panels-compact"),
+    ).toBe("true");
+    expect(activeStrip.className).not.toContain("var(--timeline-accent)");
+    expect(
+      activeStrip.querySelector("[data-composer-strip-main]")?.className,
+    ).toContain("var(--timeline-accent)");
+  });
+
+  it("allocates two equal idle columns for Glance and Goal", () => {
+    const { container } = render(
+      <ComposerPanelsProvider>
+        <ComposerPanel
+          title="Codex goal"
+          panelKey="goal"
+          icon={null}
+          summary="Ship strip"
+        >
+          <div>Goal body</div>
+        </ComposerPanel>
+        <ComposerPanel title="Glance" icon={null} summary="Done · Ready">
+          <div>Glance body</div>
+        </ComposerPanel>
+        <FollowUpPromptBox {...baseProps()} />
+      </ComposerPanelsProvider>,
+    );
+
+    const strip = container.querySelector<HTMLElement>(
+      "[data-composer-strip]",
+    )!;
+
+    expect(strip.getAttribute("data-composer-strip-panel-count")).toBe("2");
+    expect(strip.style.getPropertyValue("--composer-strip-columns")).toBe(
+      "minmax(0, 1fr) minmax(0, 1fr)",
+    );
+  });
+
+  it.each([false, true])(
+    "collapses empty idle strip completely even with mobileArchiveAction (compact=%s)",
+    (compact) => {
+      viewportMocks.isCompactViewport = compact;
+
+      const { container } = render(
+        <ComposerPanelsProvider>
+          <FollowUpPromptBox
+            {...baseProps()}
+            mobileArchiveAction={
+              <MobileTwoTapArchiveButton threadId="thr_1" onArchive={vi.fn()} />
+            }
+          />
+        </ComposerPanelsProvider>,
+      );
+
+      expect(container.querySelector("[data-composer-strip]")).toBeNull();
+      expect(
+        container.querySelector("[data-mobile-archive-button]"),
+      ).toBeNull();
+    },
+  );
+
+  it("registers ThreadTodoCard into the Tier 2 strip and opens it in the live drawer", () => {
+    const { container } = render(
+      <FollowUpPromptBox
+        {...baseProps()}
+        stack={
+          <ThreadTodoCard
+            pendingTodos={{
+              sourceSeq: 1,
+              updatedAt: Date.now(),
+              items: [
+                { id: "t1", text: "Audit strip", status: "completed" },
+                { id: "t2", text: "Fix layout", status: "in_progress" },
+              ],
+            }}
+            isExpanded={false}
+            onToggle={vi.fn()}
+          />
+        }
+      />,
+    );
+
+    expect(container.querySelector("[data-composer-card]")).toBeNull();
+    const strip = container.querySelector("[data-composer-strip]");
+
+    const button = screen.getByRole("button", {
+      name: "To-do list: 1 of 2 items complete",
+    });
+
+    expect(strip?.contains(button)).toBe(true);
+    fireEvent.click(button);
+    expect(
+      strip?.querySelector('[data-composer-strip-drawer="live"]')?.textContent,
+    ).toContain("Fix layout");
+  });
+
+  it("keeps single-line strip layout for suggestion loading, failed, and none states", () => {
+    const { container, rerender } = render(
+      <FollowUpPromptBox
+        {...baseProps()}
+        stack={
+          <ComposerSuggestionCard
+            suggestion={{ status: "loading", onDismiss: vi.fn() }}
+            animate={false}
+          />
+        }
+      />,
+    );
+
+    expect(
+      container.querySelector('[data-composer-suggestion-card="loading"]')
+        ?.className,
+    ).toContain("flex-1");
+    expect(screen.getByText("Suggesting a reply…").className).toContain(
+      "flex-1",
+    );
+
+    rerender(
+      <FollowUpPromptBox
+        {...baseProps()}
+        stack={
+          <ComposerSuggestionCard
+            suggestion={{
+              status: "failed",
+              message: "Network timeout",
+              onRetry: vi.fn(),
+              onDismiss: vi.fn(),
+            }}
+            animate={false}
+          />
+        }
+      />,
+    );
+
+    expect(screen.getByRole("alert").textContent).toBe("Network timeout");
+    expect(screen.getByRole("alert").className).toContain("truncate");
+
+    rerender(
+      <FollowUpPromptBox
+        {...baseProps()}
+        stack={
+          <ComposerSuggestionCard
+            suggestion={{
+              status: "none",
+              reason: "Waiting on CI",
+              onRequest: vi.fn(),
+              onDismiss: vi.fn(),
+            }}
+            animate={false}
+          />
+        }
+      />,
+    );
+
+    expect(screen.getByText("Waiting on CI").className).toContain("truncate");
+  });
+
+  it("surfaces dismissed mobile Needs you across the full strip without a trailing ghost button", () => {
+    viewportMocks.isCompactViewport = true;
+
+    function PendingStateHarness() {
+      const mobileNeedsYou = useMobileNeedsYouPresentation("thr_1", "req_1");
+
+      return (
+        <FollowUpPromptBox
+          {...baseProps()}
+          pluginComposerScope={{ kind: "thread", threadId: "thr_1" }}
+          mobileActionRow={
+            mobileNeedsYou.presentation !== "chat" ? (
+              <MobileNeedsYouRow
+                text="Approve deploy"
+                onReply={mobileNeedsYou.reply}
+                onDismiss={mobileNeedsYou.dismiss}
+              />
+            ) : null
+          }
+        />
+      );
+    }
+
+    const { container } = render(
+      <MobileNeedsYouProvider>
+        <PendingStateHarness />
+      </MobileNeedsYouProvider>,
+    );
+
+    expect(
+      screen.getByRole("button", {
+        name: "Dismiss request and return to chat",
+      }),
+    ).toBeTruthy();
+
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Dismiss request and return to chat",
+      }),
+    );
+
+    const strip = container.querySelector("[data-composer-strip]");
+    expect(strip?.getAttribute("data-composer-strip-tone")).toBe("warning");
+    expect(strip?.querySelector("[data-composer-strip-trailing]")).toBeNull();
+    expect(
+      strip?.contains(
+        screen.getByRole("button", {
+          name: "Needs you: reopen pending request",
+        }),
+      ),
+    ).toBe(true);
+  });
+
+  it("surfaces secondary live activity in +1 overflow even when detail equals label", () => {
+    const { container } = render(
+      <FollowUpPromptBox
+        {...baseProps()}
+        stack={
+          <ThreadPromptModeCard
+            activePromptMode={{
+              mode: "plan",
+              providerId: "codex",
+              prompt: "Check overflow",
+            }}
+            isExpanded={false}
+            onToggle={vi.fn()}
+          />
+        }
+        working={{
+          kind: "detail",
+          label: "Running checks",
+          detail: "Running checks",
+          startedAt: Date.now(),
+        }}
+      />,
+    );
+
+    const strip = container.querySelector("[data-composer-strip]");
+
+    const overflow = strip?.querySelector<HTMLButtonElement>(
+      "[data-composer-strip-overflow]",
+    );
+
+    expect(overflow?.textContent).toContain("+1");
+    fireEvent.click(overflow!);
+    expect(
+      strip?.querySelector('[data-composer-strip-drawer="live"]')?.textContent,
+    ).toContain("Running checks");
+  });
+
+  it("removes empty contents wrappers for registered native callbacks and gives error card a container query", () => {
+    viewportMocks.attentionState = {
+      data: {
+        questions: [],
+        callbacks: [
+          {
+            id: "cb_1",
+            threadId: "thr_1",
+            sourceThreadId: null,
+            sourceTitle: "Worker",
+            sourceState: "working",
+            reason: "Waiting for build",
+            createdAt: Date.now(),
+          },
+        ],
+      },
+      error: null,
+    };
+
+    const { container } = render(
+      <FollowUpPromptBox
+        {...baseProps()}
+        attention={
+          <>
+            <ThreadContinueControl threadId="thr_1" errored />
+            <NativeThreadAttention threadId="thr_1" />
+          </>
+        }
+      />,
+    );
+
+    const stack = container.querySelector("[data-composer-banner-stack]");
+    expect(stack?.querySelector(".contents")).toBeNull();
+    expect(
+      container.querySelector("[data-composer-error-card]")?.className,
+    ).toContain("@container/thread-recovery");
   });
 });

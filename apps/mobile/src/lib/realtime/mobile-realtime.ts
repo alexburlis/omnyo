@@ -7,6 +7,7 @@ import {
   threadPaneActionSignalLenientSchema,
   type ChangedMessage,
   type ClientMessage,
+  type PluginSignal,
   type RealtimeSubscriptionTarget,
   type ThreadOpenSignal,
 } from "@omnyo/server-contract/mobile-realtime";
@@ -49,6 +50,7 @@ export interface MobileRealtime {
   subscribe(target: RealtimeSubscriptionTarget): void;
   unsubscribe(target: RealtimeSubscriptionTarget): void;
   onChanged(callback: (message: ChangedMessage) => void): () => void;
+  onPluginSignal(callback: (signal: PluginSignal) => void): () => void;
   onThreadOpen(callback: (signal: ThreadOpenSignal) => void): () => void;
   onConnected(
     callback: (event: MobileRealtimeConnectedEvent) => void,
@@ -111,6 +113,7 @@ export function createMobileRealtime(
 
   const subscriptions = new RealtimeTargetRetention();
   const changedCallbacks = new Set<(message: ChangedMessage) => void>();
+  const pluginSignalCallbacks = new Set<(signal: PluginSignal) => void>();
   const threadOpenCallbacks = new Set<(signal: ThreadOpenSignal) => void>();
 
   const connectedCallbacks = new Set<
@@ -412,7 +415,15 @@ export function createMobileRealtime(
 
       if (threadPaneActionSignalLenientSchema.safeParse(parsed).success) return;
 
-      if (pluginSignalLenientSchema.safeParse(parsed).success) return;
+      const pluginSignal = pluginSignalLenientSchema.safeParse(parsed);
+
+      if (pluginSignal.success) {
+        for (const callback of pluginSignalCallbacks) {
+          callback(pluginSignal.data);
+        }
+
+        return;
+      }
 
       const changed = changedMessageLenientSchema.safeParse(parsed);
 
@@ -573,6 +584,7 @@ export function createMobileRealtime(
       sendRaw({ type: "unsubscribe", target });
     },
     onChanged: (callback) => listen(changedCallbacks, callback),
+    onPluginSignal: (callback) => listen(pluginSignalCallbacks, callback),
     onThreadOpen: (callback) => listen(threadOpenCallbacks, callback),
     onConnected: (callback) => listen(connectedCallbacks, callback),
     onConnectFailed: (callback) => listen(connectFailedCallbacks, callback),
@@ -588,6 +600,7 @@ export function createMobileRealtime(
       stopPingLoop();
       closeActiveConnection();
       changedCallbacks.clear();
+      pluginSignalCallbacks.clear();
       threadOpenCallbacks.clear();
       connectFailedCallbacks.clear();
       connectedCallbacks.clear();

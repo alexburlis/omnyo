@@ -345,6 +345,18 @@ describe("mobile composer dock rounding and queue attachment", () => {
     expect(flatAppCss).toContain(
       '[data-compact-composer-dock-host] [data-overflow-fade="above"]',
     );
+    expect(flatAppCss).toContain(
+      "inset: -0.75rem 0 calc(-1 * var(--omnyo-effective-safe-bottom, 0px));",
+    );
+    expect(flatAppCss).toContain(
+      "[data-compact-composer-dock-host] [data-promptbox] { border-radius: 20px; }",
+    );
+    expect(flatAppCss).toContain(
+      "[data-compact-composer-dock-host] [data-promptbox-editor-scroll] { padding-top: calc(var(--spacing) * 3); padding-bottom: calc(var(--spacing) * 1.5); }",
+    );
+    expect(flatAppCss).toContain(
+      "[data-compact-composer-dock-host] [data-promptbox-action-row]:not([data-promptbox-compact] *) { padding: calc(var(--spacing) * 0.5) calc(var(--spacing) * 2.5) calc(var(--spacing) * 2); }",
+    );
     expect(glassCss).toContain(".omnyo-glass-sheet");
   });
 
@@ -353,6 +365,16 @@ describe("mobile composer dock rounding and queue attachment", () => {
       "[data-composer-queue-section] + [data-composer-queue-section]",
     );
     expect(flatAppCss).toContain("[data-composer-strip],");
+    expect(flatAppCss).toContain(
+      "~ [data-composer-queue] > [data-composer-queue-section]:first-child",
+    );
+    expect(flatAppCss).toContain('[data-glance-status-surface="composer"]');
+    expect(flatAppCss).toContain(
+      "[data-composer-upper-chrome-content] > [data-composer-banner-stack]:not(",
+    );
+    expect(flatAppCss).toContain(
+      "[data-thread-companion-toolbar]:not( :has([data-omnyo-plugin-root] > :not([hidden])) )",
+    );
     expect(flatAppCss).not.toContain(
       "> :is([data-composer-prompt-visible], [data-composer-mobile-action]) { --composer-leading-radius: 0px; }",
     );
@@ -368,5 +390,30 @@ describe("mobile composer dock rounding and queue attachment", () => {
     expect(flatAppCss).toContain("[data-composer-banner-band-content] > :is(");
     expect(flatAppCss).toContain("var(--color-status-needs-you)");
     expect(flatAppCss).not.toContain("var(--status-needs-you)");
+    expect(composerPanelsCss).toContain(
+      "[data-composer-strip] > [data-composer-panels]:not(:empty) { display: contents; }",
+    );
+    expect(composerPanelsCss).toContain(
+      "[data-composer-strip-idle] > [data-composer-panels]:empty[data-composer-panels-reserved]",
+    );
+    expect(composerPanelsCss).toContain(
+      "[data-composer-strip]:not([data-composer-strip-idle]) > [data-composer-panels]:empty { display: none; }",
+    );
+    expect(composerPanelsCss).toContain(
+      "> [data-panel-toggle] :is([data-panel-title], [data-panel-status-text])",
+    );
+    expect(composerPanelsCss).not.toContain(
+      "> [data-panel-toggle] > :is([data-panel-title], [data-panel-status] [data-panel-status-text])",
+    );
+    expect(composerPanelsCss).toContain(
+      "@container composer-strip (width < 28rem)",
+    );
+    expect(composerPanelsCss).toContain("height: 2.5rem;");
+  });
+
+  it("aligns mobile voice recording bar padding with the docked action row", () => {
+    expect(composerPanelsCss).toContain(
+      "& [data-voice-recording-bar]:not([data-promptbox-compact] *) { padding: 0 calc(var(--spacing) * 2) calc(var(--spacing) * 2); }",
+    );
   });
 });

@@ -1116,6 +1116,7 @@ export function PluginPanelRightPanelHost({
         open={isOpen}
         onToggle={togglePanel}
         onClose={hidePanel}
+        onPreloadPanel={preloadThreadSecondaryPanel}
         reportToPane={panel !== null}
         panelGroupKey={`plugin-panel-host:${panelHostId}`}
         resetKey={panelStateId}

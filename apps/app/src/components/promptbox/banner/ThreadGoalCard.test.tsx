@@ -114,7 +114,7 @@ describe("ThreadGoalCard", () => {
   });
 
   it("wires the composer goal's clear action to the current thread", () => {
-    render(
+    const { container } = render(
       <ThreadGoal
         placement="composer"
         goal={goal}
@@ -123,14 +123,17 @@ describe("ThreadGoalCard", () => {
       />,
     );
 
-    expect(screen.queryByText(goal.objective)).toBeNull();
+    expect(container.querySelector("[data-panel-summary]")?.textContent).toBe(
+      "Running tests",
+    );
     fireEvent.click(
       screen.getByRole("button", {
         name: /Codex goal, Active, Finish the activity model, Running tests/,
       }),
     );
-    expect(screen.getAllByText(goal.objective)).toHaveLength(1);
-    expect(screen.getAllByText("Running tests")).toHaveLength(1);
+    const region = screen.getByRole("region", { name: "Codex goal" });
+    expect(region.textContent).toContain(goal.objective);
+    expect(region.textContent).toContain("Running tests");
     expect(screen.queryByRole("dialog")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Clear goal" }));
     expect(mocks.clearThreadGoal.mutate).toHaveBeenCalledWith("thr_goal");
@@ -139,7 +142,7 @@ describe("ThreadGoalCard", () => {
   it.each(["blocked", "usageLimited", "budgetLimited", "paused"] as const)(
     "shows %s without claiming work is ongoing",
     (status) => {
-      render(
+      const { container } = render(
         <ThreadGoal
           placement="composer"
           goal={{ ...goal, status }}
@@ -147,7 +150,10 @@ describe("ThreadGoalCard", () => {
           activity="Running tests"
         />,
       );
-      expect(screen.queryByText(goal.objective)).toBeNull();
+
+      expect(container.querySelector("[data-panel-summary]")?.textContent).toBe(
+        goal.objective,
+      );
       expect(screen.queryByText("Running tests")).toBeNull();
       fireEvent.click(screen.getByRole("button", { name: /Codex goal/ }));
       expect(screen.queryByRole("button", { name: "Clear goal" })).toBeNull();

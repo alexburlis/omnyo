@@ -79,6 +79,7 @@ class FakeDesktopWindowWebContents
   };
   public readonly replacedMisspellings: string[] = [];
   public windowOpenHandler: DesktopWindowOpenHandler | null = null;
+  public readonly visualZoomLimits: Array<[number, number]> = [];
   public readonly zoomFactors: number[] = [];
   constructor(id: number) {
     super();
@@ -109,6 +110,15 @@ class FakeDesktopWindowWebContents
 
   setWindowOpenHandler(handler: DesktopWindowOpenHandler): void {
     this.windowOpenHandler = handler;
+  }
+
+  setVisualZoomLevelLimits(
+    minimumLevel: number,
+    maximumLevel: number,
+  ): Promise<void> {
+    this.visualZoomLimits.push([minimumLevel, maximumLevel]);
+
+    return Promise.resolve();
   }
 
   setZoomFactor(factor: number): void {
@@ -505,6 +515,21 @@ describe("desktop window factory", () => {
     expect(createdWindows[1]?.loadedUrls).toEqual(["http://127.0.0.1:38886"]);
     expect(createdWindows[0]?.webContents.zoomFactors).toEqual([1]);
     expect(createdWindows[1]?.webContents.zoomFactors).toEqual([1]);
+    expect(createdWindows[0]?.webContents.visualZoomLimits).toEqual([
+      [1, 1],
+      [1, 1],
+    ]);
+    expect(createdWindows[1]?.webContents.visualZoomLimits).toEqual([
+      [1, 1],
+      [1, 1],
+    ]);
+
+    createdWindows[0]?.webContents.emit("did-finish-load");
+    expect(createdWindows[0]?.webContents.visualZoomLimits).toEqual([
+      [1, 1],
+      [1, 1],
+      [1, 1],
+    ]);
 
     await factory.persistOpenWindows();
     await expect(

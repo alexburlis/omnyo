@@ -25,7 +25,7 @@ export interface MacosPermissionsSectionProps {
   hostId?: string | null;
   hostName: string;
   isThisMachine: boolean;
-  permissions: HostMacosPermissionsResponse;
+  permissions: HostMacosPermissionsResponse | null;
   checking?: boolean;
   onRecheck?: () => void;
   hostsApi?: MacosPermissionsActionClient;
@@ -75,6 +75,61 @@ export function MacosPermissionsSection({
   onRecheck,
   hostsApi,
 }: MacosPermissionsSectionProps) {
+  const {
+    actionError,
+    canDismissCaughtIssue,
+    canOpenSettingsForPermission,
+    canRepairLaunchAgent,
+    finishWorkerSetup,
+    dismissCaughtIssue,
+    isIssueDismissed,
+    openPrivacySettings,
+    repairLaunchAgent,
+    repairPhase,
+    repairConfirmed,
+    replacedApp,
+  } = useMacosPermissionsActions({
+    hostId,
+    settingsTarget: "machine",
+    fullDiskAccessStatus: permissions?.fullDiskAccess.status ?? null,
+    screenRecordingStatus: permissions?.screenRecording?.status ?? null,
+    attribution: permissions?.launchAgentAttribution ?? null,
+    pendingWhenIdle: permissions?.launchAgentRepair.pendingWhenIdle ?? false,
+    onRecheck,
+    hostsApi,
+  });
+
+  const isRepairBusy = isLaunchAgentRepairBusy(repairPhase);
+
+  if (!permissions) {
+    return (
+      <SettingsSection title="macOS permissions">
+        <p
+          role={isRepairBusy ? "status" : "alert"}
+          className="text-sm text-muted-foreground"
+        >
+          {isRepairBusy
+            ? `Waiting for ${hostName} to reconnect…`
+            : (actionError ??
+              (onRecheck
+                ? `Couldn’t check permissions on ${hostName}.`
+                : `Reconnect ${hostName} to check its permissions.`))}
+        </p>
+        {!isRepairBusy && onRecheck ? (
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={checking}
+            onClick={onRecheck}
+          >
+            Try again
+          </Button>
+        ) : null}
+      </SettingsSection>
+    );
+  }
+
   const fdaStatus = permissions.fullDiskAccess.status;
   const attribution = permissions.launchAgentAttribution;
 
@@ -96,29 +151,6 @@ export function MacosPermissionsSection({
         }
       : fullDiskAccessPresentation(fdaStatus, attribution);
 
-  const {
-    actionError,
-    canDismissCaughtIssue,
-    canOpenSettingsForPermission,
-    canRepairLaunchAgent,
-    finishWorkerSetup,
-    dismissCaughtIssue,
-    isIssueDismissed,
-    openPrivacySettings,
-    repairLaunchAgent,
-    repairPhase,
-    replacedApp,
-  } = useMacosPermissionsActions({
-    hostId,
-    settingsTarget: "machine",
-    fullDiskAccessStatus: fdaStatus,
-    screenRecordingStatus: permissions.screenRecording?.status ?? null,
-    attribution,
-    pendingWhenIdle: permissions.launchAgentRepair.pendingWhenIdle,
-    onRecheck,
-    hostsApi,
-  });
-
   const caughtIssues = (permissions.caughtIssues ?? []).filter(
     (issue) => !isIssueDismissed(issue),
   );
@@ -129,8 +161,6 @@ export function MacosPermissionsSection({
     repairPhase,
     permissions.launchAgentRepair.activeThreadCount,
   );
-
-  const isRepairBusy = isLaunchAgentRepairBusy(repairPhase);
 
   return (
     <SettingsSection
@@ -249,6 +279,17 @@ export function MacosPermissionsSection({
         />
       </StatusList>
 
+      {repairConfirmed ? (
+        <p role="status" className="text-sm text-muted-foreground">
+          The background service is using the installed app.
+        </p>
+      ) : null}
+      {actionError !== null ? (
+        <p role="alert" className="text-xs text-destructive-text">
+          {actionError}
+        </p>
+      ) : null}
+
       {caughtIssues.length > 0 ? (
         <div className="space-y-1.5">
           <p className="text-xs font-medium text-muted-foreground">
@@ -294,12 +335,6 @@ export function MacosPermissionsSection({
             ))}
           </StatusList>
         </div>
-      ) : null}
-
-      {actionError !== null ? (
-        <p role="alert" className="text-xs text-destructive-text">
-          {actionError}
-        </p>
       ) : null}
     </SettingsSection>
   );

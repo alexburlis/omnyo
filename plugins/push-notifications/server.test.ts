@@ -11,6 +11,7 @@ import { EnvHttpProxyAgent } from "undici";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   CLIENT_NOTIFICATION_CHANNEL,
+  CLIENT_NOTIFICATION_DISMISS_CHANNEL,
   clientNotificationSchema,
   listPushSubscriptionsOutputSchema,
   THREAD_NOTIFICATIONS_CHANNEL,
@@ -23,9 +24,20 @@ import { createPushNotificationsPlugin } from "./server.js";
 import {
   expoPushUrlSchema,
   isAllowedExpoPushUrl,
+  type ExpoAlertPushMessage,
   type ExpoPushMessage,
   type PushSenderFetch,
 } from "./sender.js";
+
+function alertMessage(
+  message: ExpoPushMessage | undefined,
+): ExpoAlertPushMessage {
+  if (!message || "contentAvailable" in message) {
+    throw new Error("Expected an alert push message");
+  }
+
+  return message;
+}
 
 const cleanups = createCleanupStack();
 
@@ -190,6 +202,7 @@ interface SetupOptions {
   nativeSound?: (kind: string) => string | null;
   appUrl?: string | null;
   assessmentWaitMs?: number;
+  dismissCoalesceMs?: number;
   expo?: FakeExpo;
   fetch?: PushSenderFetch;
   now?: () => number;
@@ -206,6 +219,14 @@ async function setup(options: SetupOptions = {}) {
   const metadata = new Map<string, Record<string, unknown>>();
   const changedListeners = new Set<ChangedListener>();
   let nextId = 1;
+
+  const getThread = vi.fn(async ({ threadId }: { threadId: string }) => {
+    const thread = threads.get(threadId);
+
+    if (!thread) throw new Error("Thread not found");
+
+    return thread;
+  });
 
   const attentionHistory = vi.fn(
     async ({ threadId }: { threadId: string }) => ({
@@ -258,13 +279,7 @@ async function setup(options: SetupOptions = {}) {
       },
       experimental_attention: { history: attentionHistory },
       threads: {
-        get: async ({ threadId }) => {
-          const thread = threads.get(threadId);
-
-          if (!thread) throw new Error("Thread not found");
-
-          return thread;
-        },
+        get: getThread,
         experimental_listAncestors: listAncestors,
         experimental_listDescendants: async ({
           threadIds,
@@ -366,6 +381,7 @@ async function setup(options: SetupOptions = {}) {
 
   await createPushNotificationsPlugin({
     coalesceMs: COALESCE_MS,
+    dismissCoalesceMs: options.dismissCoalesceMs ?? COALESCE_MS,
     assessmentPollMs: COALESCE_MS,
     assessmentStartGraceMs: COALESCE_MS * 8,
     assessmentWaitMs: options.assessmentWaitMs ?? 2_000,
@@ -380,18 +396,26 @@ async function setup(options: SetupOptions = {}) {
       : { receiptDelayMs: options.receiptDelayMs }),
   })(fake.api);
 
+  function emitThreadChanged(event: {
+    id?: string;
+    changes: readonly string[];
+    metadata?: { listEntry?: { lastReadAt?: number | null } };
+  }) {
+    for (const listener of changedListeners) listener(event);
+  }
+
   function attentionChanged(threadId: string) {
-    for (const listener of changedListeners)
-      listener({ id: threadId, changes: ["interactions-changed"] });
+    emitThreadChanged({ id: threadId, changes: ["interactions-changed"] });
   }
 
   async function addSubscription(
     expoPushToken = "ExponentPushToken[phone]",
     deviceLabel = "Phone",
+    platform: "ios" | "android" = "ios",
   ) {
     return fake.harness.behavior.callRpc("pushSubscriptions.add", {
       expoPushToken,
-      platform: "ios",
+      platform,
       deviceLabel,
     });
   }
@@ -494,9 +518,12 @@ async function setup(options: SetupOptions = {}) {
     addSubscription,
     attentionChanged,
     attentionHistory,
+    getThread,
     emitIdle,
+    emitThreadChanged,
     cleanup,
     clientSignals: () => signals(CLIENT_NOTIFICATION_CHANNEL),
+    dismissSignals: () => signals(CLIENT_NOTIFICATION_DISMISS_CHANNEL),
     levelUpdates: () =>
       signals(THREAD_NOTIFICATIONS_CHANNEL).map((signal) => signal.payload),
     expo,
@@ -807,7 +834,9 @@ describe("push sender", () => {
       });
       await vi.waitFor(() => expect(host.expo.requests).toHaveLength(1));
       expect(host.harness.realtimeSignals).toHaveLength(1);
-      expect(host.expo.requests[0]?.[0]?.body).toBe("All work is finished.");
+      expect(alertMessage(host.expo.requests[0]?.[0]).body).toBe(
+        "All work is finished.",
+      );
     },
   );
 
@@ -917,7 +946,9 @@ describe("push sender", () => {
         lastAssistantText: "Waiting for the child.",
       });
       await vi.waitFor(() => expect(host.expo.requests).toHaveLength(1));
-      expect(host.expo.requests[0]?.[0]?.data.threadId).toBe(thread.id);
+      expect(alertMessage(host.expo.requests[0]?.[0]).data.threadId).toBe(
+        thread.id,
+      );
     },
   );
 
@@ -936,7 +967,9 @@ describe("push sender", () => {
       lastAssistantText: "Waiting for the last child.",
     });
     await vi.waitFor(() => expect(host.expo.requests).toHaveLength(1));
-    expect(host.expo.requests[0]?.[0]?.data.threadId).toBe(thread.id);
+    expect(alertMessage(host.expo.requests[0]?.[0]).data.threadId).toBe(
+      thread.id,
+    );
   });
 
   it("ignores work in nested child chats when delivering parent completion", async () => {
@@ -950,7 +983,9 @@ describe("push sender", () => {
       lastAssistantText: "Waiting for the grandchild.",
     });
     await vi.waitFor(() => expect(host.expo.requests).toHaveLength(1));
-    expect(host.expo.requests[0]?.[0]?.data.threadId).toBe(thread.id);
+    expect(alertMessage(host.expo.requests[0]?.[0]).data.threadId).toBe(
+      thread.id,
+    );
   });
 
   it("finds the finishing chat past the first activity page", async () => {
@@ -967,7 +1002,9 @@ describe("push sender", () => {
       lastAssistantText: "Finished after reading all activity pages.",
     });
     await vi.waitFor(() => expect(host.expo.requests).toHaveLength(1));
-    expect(host.expo.requests[0]?.[0]?.data.threadId).toBe(thread.id);
+    expect(alertMessage(host.expo.requests[0]?.[0]).data.threadId).toBe(
+      thread.id,
+    );
   });
 
   it("withholds completion when its activity cannot be checked", async () => {
@@ -1163,10 +1200,11 @@ describe("push sender", () => {
     await vi.waitFor(() => expect(host.expo.requests).toHaveLength(4));
 
     const bodies = Object.fromEntries(
-      host.expo.requests.map((request) => [
-        request[0]?.title,
-        request[0]?.body,
-      ]),
+      host.expo.requests.map((request) => {
+        const message = alertMessage(request[0]);
+
+        return [message.title, message.body];
+      }),
     );
 
     expect(bodies).toEqual({
@@ -1314,7 +1352,9 @@ describe("push sender", () => {
     host.attentionChanged(thread.id);
 
     await vi.waitFor(() => expect(host.expo.requests).toHaveLength(1));
-    expect(host.expo.requests[0]?.[0]?.body).toBe("The new optional question");
+    expect(alertMessage(host.expo.requests[0]?.[0]).body).toBe(
+      "The new optional question",
+    );
   });
 
   it("distinguishes an approval from a question before selecting the sound", async () => {
@@ -1343,7 +1383,9 @@ describe("push sender", () => {
       interaction,
     });
     await vi.waitFor(() => expect(host.expo.requests).toHaveLength(1));
-    expect(host.expo.requests[0]?.[0]?.sound).toBe("omnyo-approval.wav");
+    expect(alertMessage(host.expo.requests[0]?.[0]).sound).toBe(
+      "omnyo-approval.wav",
+    );
   });
 
   it("drops a resolved interaction even while an older question stays open", async () => {
@@ -1489,7 +1531,7 @@ describe("push sender", () => {
     });
     await vi.waitFor(() => expect(host.expo.requests).toHaveLength(1));
     expect(host.clientSignals()).toHaveLength(1);
-    expect(host.expo.requests[0]?.[0]?.body).toBe(
+    expect(alertMessage(host.expo.requests[0]?.[0]).body).toBe(
       "Authenticate with GamesLike",
     );
 
@@ -1518,7 +1560,9 @@ describe("push sender", () => {
       interaction: distinctPrompt,
     });
     await vi.waitFor(() => expect(host.expo.requests).toHaveLength(2));
-    expect(host.expo.requests[1]?.[0]?.body).toBe("Choose another option?");
+    expect(alertMessage(host.expo.requests[1]?.[0]).body).toBe(
+      "Choose another option?",
+    );
 
     const afterResolution = urlInteraction("pint-after-4", "frag-4");
     host.interactions.set(thread.id, [afterResolution]);
@@ -1527,7 +1571,7 @@ describe("push sender", () => {
       interaction: afterResolution,
     });
     await vi.waitFor(() => expect(host.expo.requests).toHaveLength(3));
-    expect(host.expo.requests[2]?.[0]?.body).toBe(
+    expect(alertMessage(host.expo.requests[2]?.[0]).body).toBe(
       "Authenticate with GamesLike",
     );
   });
@@ -3940,5 +3984,328 @@ describe("multi-user notification targeting and access control", () => {
     expect(remainingOwnerSubs.subscriptions.map((s) => s.id)).toEqual([
       ownerSub.id,
     ]);
+  });
+});
+
+describe("cross-device notification invalidation", () => {
+  it("evaluates staleness across kinds, missing/archived threads, transient failures, and user ownership", async () => {
+    const host = await setup();
+
+    const readIdle = host.setThread({
+      id: "t-read-idle",
+      status: "idle",
+      latestAttentionAt: 100,
+      lastReadAt: 100,
+    });
+
+    const unreadIdle = host.setThread({
+      id: "t-unread-idle",
+      status: "idle",
+      latestAttentionAt: 100,
+      lastReadAt: 50,
+    });
+
+    const running = host.setThread({
+      id: "t-running",
+      status: "active",
+      latestAttentionAt: 100,
+      lastReadAt: null,
+    });
+
+    const errored = host.setThread({
+      id: "t-error",
+      status: "error",
+      latestAttentionAt: 100,
+      lastReadAt: 50,
+    });
+
+    const archived = host.setThread({
+      id: "t-archived",
+      status: "idle",
+      archivedAt: 200,
+    });
+
+    const withOldInput = host.setThread({
+      id: "t-input",
+      status: "active",
+      latestAttentionAt: 100,
+      lastReadAt: 500,
+    });
+
+    host.interactions.set(withOldInput.id, [
+      { ...pendingQuestion(withOldInput.id, "Old?"), createdAt: 300 },
+    ]);
+
+    const withFreshInput = host.setThread({
+      id: "t-input-fresh",
+      status: "active",
+      latestAttentionAt: 100,
+      lastReadAt: 200,
+    });
+
+    host.interactions.set(withFreshInput.id, [
+      { ...pendingQuestion(withFreshInput.id, "New?"), createdAt: 300 },
+    ]);
+    const transient = host.setThread({ id: "t-transient", status: "idle" });
+    const defaultGetThread = host.getThread.getMockImplementation()!;
+    host.getThread.mockImplementation(async (input) => {
+      if (input.threadId === transient.id) throw new Error("timeout");
+
+      return defaultGetThread(input);
+    });
+
+    const result = (await host.harness.behavior.callRpc("notifications.stale", {
+      items: [
+        { threadId: readIdle.id, kind: "turn-finished" },
+        { threadId: readIdle.id, kind: "turn-finished" },
+        { threadId: unreadIdle.id, kind: "turn-finished" },
+        { threadId: running.id, kind: "turn-finished" },
+        { threadId: errored.id, kind: "thread-error" },
+        { threadId: errored.id, kind: "turn-finished" },
+        { threadId: archived.id, kind: "turn-finished" },
+        { threadId: "t-missing", kind: "pending-interaction" },
+        { threadId: withOldInput.id, kind: "pending-interaction" },
+        { threadId: withFreshInput.id, kind: "pending-interaction" },
+        { threadId: withFreshInput.id, kind: null },
+        { threadId: readIdle.id, kind: null },
+        { threadId: transient.id, kind: "turn-finished" },
+      ],
+    })) as { stale: Array<{ threadId: string; kind?: string | null }> };
+
+    expect(result.stale).toEqual([
+      { threadId: readIdle.id, kind: "turn-finished" },
+      { threadId: running.id, kind: "turn-finished" },
+      { threadId: errored.id, kind: "turn-finished" },
+      { threadId: archived.id, kind: "turn-finished" },
+      { threadId: "t-missing", kind: "pending-interaction" },
+      { threadId: withOldInput.id, kind: "pending-interaction" },
+      { threadId: readIdle.id, kind: null },
+    ]);
+  });
+
+  it("prunes stale automatic thread notices from notifications.pending while keeping explicit and unread ones", async () => {
+    const host = await setup();
+
+    const readThread = host.setThread({
+      id: "t-pending-read",
+      status: "idle",
+      latestAttentionAt: 100,
+      lastReadAt: null,
+    });
+
+    const unreadThread = host.setThread({
+      id: "t-pending-unread",
+      status: "idle",
+      latestAttentionAt: 100,
+      lastReadAt: null,
+    });
+
+    await host.harness.behavior.callRpc("notifications.send", {
+      id: "explicit-1",
+      title: "Explicit",
+      body: "Always stays",
+    });
+    await host.emitIdle(readThread, "Read me");
+    await host.emitIdle(unreadThread, "Still unread");
+    await waitForCoalesce();
+
+    host.threads.set(readThread.id, { ...readThread, lastReadAt: 150 });
+
+    const pending = (await host.harness.behavior.callRpc(
+      "notifications.pending",
+      { channel: "desktop" },
+    )) as { messages: Array<{ id: string; threadId: string | null }> };
+
+    expect(pending.messages.map((m) => m.threadId)).toEqual([
+      null,
+      unreadThread.id,
+    ]);
+  });
+
+  it("emits dismiss signals and coalesces silent iOS push invalidations without overwriting lastSendOutcome or sending to Android", async () => {
+    let now = 10_000;
+    const host = await setup({ now: () => now, appUrl: "https://omnyo.test" });
+    await host.addSubscription("ExponentPushToken[ios]", "iPhone", "ios");
+    await host.addSubscription(
+      "ExponentPushToken[android]",
+      "Pixel",
+      "android",
+    );
+
+    const t1 = host.setThread({
+      id: "t-ios-1",
+      status: "idle",
+      latestAttentionAt: 100,
+      lastReadAt: null,
+    });
+
+    const t2 = host.setThread({
+      id: "t-ios-2",
+      status: "idle",
+      latestAttentionAt: 100,
+      lastReadAt: null,
+    });
+
+    await host.emitIdle(t1, "First done");
+    await host.emitIdle(t2, "Second done");
+    await vi.waitFor(() => expect(host.expo.requests).toHaveLength(2));
+    const outcomeBefore = await host.status();
+
+    host.emitThreadChanged({
+      id: t1.id,
+      changes: ["read-state-changed"],
+      metadata: { listEntry: { lastReadAt: null } },
+    });
+    await waitForCoalesce();
+    expect(host.dismissSignals()).toEqual([]);
+    expect(host.expo.requests).toHaveLength(2);
+
+    host.threads.set(t1.id, { ...t1, lastReadAt: 100 });
+    host.emitThreadChanged({
+      id: t1.id,
+      changes: ["read-state-changed"],
+      metadata: { listEntry: { lastReadAt: 100 } },
+    });
+    host.emitThreadChanged({
+      id: t2.id,
+      changes: ["thread-deleted"],
+    });
+
+    await vi.waitFor(() => expect(host.expo.requests).toHaveLength(3));
+    expect(host.dismissSignals().map((s) => s.payload)).toEqual(
+      expect.arrayContaining([{ threadId: t1.id }, { threadId: t2.id }]),
+    );
+
+    const silentBatch = host.expo.requests[2]!;
+    expect(silentBatch).toHaveLength(1);
+    expect(silentBatch[0]).toMatchObject({
+      to: "ExponentPushToken[ios]",
+      contentAvailable: true,
+      priority: "normal",
+      data: {
+        kind: "dismiss",
+        serverUrl: "https://omnyo.test",
+      },
+    });
+    expect(Object.keys(silentBatch[0]!).sort()).toEqual([
+      "contentAvailable",
+      "data",
+      "priority",
+      "to",
+    ]);
+
+    const silentData = silentBatch[0]!.data as {
+      threadIds: string[];
+      targets: Array<{ threadId: string; kinds?: string[] }>;
+    };
+
+    expect([...silentData.threadIds].sort()).toEqual([t1.id, t2.id]);
+    expect(silentData.targets).toEqual(
+      expect.arrayContaining([{ threadId: t1.id }, { threadId: t2.id }]),
+    );
+    expect(silentData.targets).toHaveLength(2);
+    expect(await host.status()).toMatchObject({
+      lastSendOutcome: outcomeBefore.lastSendOutcome,
+    });
+
+    now += 1_000;
+
+    const tPart = host.setThread({
+      id: "t-part",
+      status: "idle",
+      latestAttentionAt: 100,
+      lastReadAt: null,
+    });
+
+    await host.emitIdle(tPart, "Done");
+    await vi.waitFor(() => expect(host.expo.requests).toHaveLength(4));
+    const q = { ...pendingQuestion(tPart.id, "Approve?"), createdAt: now };
+    host.interactions.set(tPart.id, [q]);
+    await host.harness.behavior.emitThreadEvent("interaction.pending", {
+      thread: tPart,
+      interaction: q,
+    });
+    await vi.waitFor(() => expect(host.expo.requests).toHaveLength(5));
+
+    host.interactions.set(tPart.id, []);
+    host.emitThreadChanged({
+      id: tPart.id,
+      changes: ["interactions-changed"],
+    });
+    await vi.waitFor(() => expect(host.expo.requests).toHaveLength(6));
+    expect(host.expo.requests[5]?.[0]).toMatchObject({
+      to: "ExponentPushToken[ios]",
+      contentAvailable: true,
+      priority: "normal",
+      data: {
+        kind: "dismiss",
+        threadIds: [tPart.id],
+        targets: [{ threadId: tPart.id, kinds: ["pending-interaction"] }],
+      },
+    });
+  });
+
+  it("persists delivered mobile tracking across restarts", async () => {
+    const host = await setup();
+
+    let replacement: Awaited<
+      ReturnType<typeof host.harness.lifecycle.reload>
+    > | null = null;
+
+    try {
+      await host.addSubscription("ExponentPushToken[ios]", "iPhone", "ios");
+
+      const thread = host.setThread({
+        id: "t-restart",
+        status: "idle",
+        latestAttentionAt: 100,
+        lastReadAt: null,
+      });
+
+      await host.emitIdle(thread, "Before restart");
+      await vi.waitFor(() => expect(host.expo.requests).toHaveLength(1));
+
+      const restarted = await host.harness.lifecycle.reload(
+        createPushNotificationsPlugin({
+          fetch: host.expo.fetch,
+          dismissCoalesceMs: COALESCE_MS,
+        }),
+      );
+
+      replacement = restarted;
+
+      const restartedService =
+        restarted.harness.behavior.runService("push-sender");
+
+      try {
+        host.threads.set(thread.id, { ...thread, lastReadAt: 200 });
+        await vi.waitFor(
+          () => {
+            host.emitThreadChanged({
+              id: thread.id,
+              changes: ["read-state-changed"],
+              metadata: { listEntry: { lastReadAt: 200 } },
+            });
+            expect(host.expo.requests).toHaveLength(2);
+          },
+          { timeout: 2_000 },
+        );
+        expect(host.expo.requests[1]?.[0]).toMatchObject({
+          to: "ExponentPushToken[ios]",
+          contentAvailable: true,
+          priority: "normal",
+          data: {
+            kind: "dismiss",
+            threadIds: [thread.id],
+            targets: [{ threadId: thread.id }],
+          },
+        });
+      } finally {
+        restartedService.controller.abort();
+        await restartedService.done;
+      }
+    } finally {
+      if (replacement) await replacement.harness.lifecycle.dispose();
+    }
   });
 });

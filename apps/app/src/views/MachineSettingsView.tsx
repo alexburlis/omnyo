@@ -374,36 +374,28 @@ export function MachineSettingsView() {
     enabled: canCheckProviderStatus,
   });
 
-  const macosPermissions = canCheckProviderStatus
-    ? (macosPermissionsQuery.data ?? null)
-    : null;
-
   const { hash } = useLocation();
   const permissionsSection = useRef<HTMLDivElement>(null);
 
   const reviewPermissions = hash === MACOS_PERMISSIONS_HASH;
 
   const permissionsUnavailable =
-    reviewPermissions &&
-    (macosPermissionsQuery.isError || !canCheckProviderStatus);
+    macosPermissionsQuery.isError || !canCheckProviderStatus;
+
+  const isMac = macosPermissionsQuery.data?.platform === "darwin";
+
+  const showMacosPermissions =
+    isMac || (reviewPermissions && permissionsUnavailable);
 
   useEffect(() => {
-    if (
-      reviewPermissions &&
-      (macosPermissions?.platform === "darwin" || permissionsUnavailable)
-    ) {
+    if (reviewPermissions && showMacosPermissions) {
       permissionsSection.current?.focus({ preventScroll: true });
       permissionsSection.current?.scrollIntoView?.({ block: "start" });
     }
-  }, [
-    reviewPermissions,
-    hostId,
-    macosPermissions?.platform,
-    permissionsUnavailable,
-  ]);
+  }, [reviewPermissions, hostId, showMacosPermissions]);
 
   const macosSpotlightQuery = useHostMacosSpotlight(host?.id ?? null, {
-    enabled: canCheckProviderStatus && macosPermissions?.platform === "darwin",
+    enabled: canCheckProviderStatus && isMac,
   });
 
   const macosSpotlight = canCheckProviderStatus
@@ -652,45 +644,33 @@ export function MachineSettingsView() {
           />
         </SettingsSection>
 
-        {macosPermissions?.platform === "darwin" || permissionsUnavailable ? (
+        {showMacosPermissions ? (
           <div
             id={MACOS_PERMISSIONS_HASH.slice(1)}
             ref={permissionsSection}
             tabIndex={-1}
             className="scroll-mt-4"
           >
-            {permissionsUnavailable ? (
-              <SettingsSection title="macOS permissions">
-                <p role="alert" className="text-sm text-muted-foreground">
-                  {canCheckProviderStatus
-                    ? `Couldn’t check permissions on ${host.name}.`
-                    : `Reconnect ${host.name} to check its permissions.`}
-                </p>
-                {canCheckProviderStatus ? (
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    disabled={macosPermissionsQuery.isFetching}
-                    onClick={() => void macosPermissionsQuery.refetch()}
-                  >
-                    Try again
-                  </Button>
-                ) : null}
-              </SettingsSection>
-            ) : macosPermissions ? (
-              <MacosPermissionsSection
-                key={host.id}
-                hostId={host.id}
-                hostName={host.name}
-                isThisMachine={host.id === localDaemonHostId}
-                permissions={macosPermissions}
-                checking={macosPermissionsQuery.isFetching}
-                onRecheck={() => {
-                  void macosPermissionsQuery.refetch();
-                }}
-              />
-            ) : null}
+            <MacosPermissionsSection
+              key={host.id}
+              hostId={host.id}
+              hostName={host.name}
+              isThisMachine={host.id === localDaemonHostId}
+              permissions={
+                permissionsUnavailable
+                  ? null
+                  : (macosPermissionsQuery.data ?? null)
+              }
+              checking={macosPermissionsQuery.isFetching}
+              onRecheck={
+                canCheckProviderStatus
+                  ? () =>
+                      void macosPermissionsQuery.refetch({
+                        cancelRefetch: false,
+                      })
+                  : undefined
+              }
+            />
           </div>
         ) : null}
 

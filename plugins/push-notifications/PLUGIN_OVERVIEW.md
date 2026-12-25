@@ -6,7 +6,7 @@ In Omnyo, alerts stay in the app. Chime plays enabled sounds for the connected w
 
 On desktop and web, up to two cards sit beside the chat. Over the conversation, one shows for 8 seconds. Hover or focus to pause. Click the title or message to open the chat and close the card immediately. You can also answer directly, use **+N** to cycle or **×** to dismiss. Finished chats get a short toast with **Open chat**. A completion can wait up to 30 seconds for a reply suggestion (5 seconds to start).
 
-When you switch away, the OS handles alerts. Browsers need an open HTTPS or localhost tab and permission. Desktop needs the app running (closing the last window quits on Windows and Linux). Mobile uses Expo push, with a toast in the foreground and system notifications in the background. Delivery failures reach `status` and Sentry.
+When you switch away, OS alerts run: browsers need an open HTTPS/localhost tab and permission; desktop needs the app running (closing the last window quits on Windows/Linux); mobile uses Expo push. Stale thread alerts clear across devices via `omnyo-notification-dismiss-v1`, `notifications.stale`, queue pruning, and best-effort iOS silent pushes (`contentAvailable: true`). Failures reach `status` and Sentry.
 
 Thread levels are `all`, `input-only` (no finished turns), and `muted`, inheriting `childLevel` or `defaultLevel` with ancestor caps. Clicking opens its thread; events combine (questions first), read/archived/deleted/hidden threads stay silent, and same-origin tabs dedupe.
 
@@ -48,7 +48,7 @@ omnyo plugin rpc call push-notifications notifications.send --input-file notice.
 
 Input: `{ "id": "upstream:<id>", "title": "Update", "body": "Review it." }` (ID ≤200 chars `[A-Za-z0-9._:-]`, title ≤80, body ≤500; reusing an ID requires identical content).
 
-Receipt: `{ "id", "status": "queued" | "dispatched" | "expired", "duplicate", "durable": true, "acceptedTargetCount" }`. Notices wait 24 h for enabled web/desktop clients (in-app toast or system notification). Offline or disabled clients and clients unable to display the notice leave it pending. Dispatched means client ack, not OS display. Clients drain on mount, reconnect, focus, visibility, and notification signals, then call `notifications.ack` (`notifications.pending({ channel })` or `{}` lists pending notices). Receipts purge 15 min after a 2-day expiry.
+Receipt: `{ "id", "status": "queued" | "dispatched" | "expired", "duplicate", "durable": true, "acceptedTargetCount" }`. Notices wait 24 h for enabled web/desktop clients (dispatched means client ack, not OS display). Clients drain on mount, reconnect, focus, visibility, and signals, then call `notifications.ack` (`notifications.pending({ channel })` or `{}` lists pending). Stale automatic thread notices prune automatically. Receipts purge 15 min after a 2-day expiry.
 
 ## Credits
 

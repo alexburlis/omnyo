@@ -36,6 +36,7 @@ import {
 import { RouteAnchor } from "@/components/ui/app-route-anchor";
 import { PromptStackCard } from "@/components/promptbox/banner/PromptStackCard";
 import { useRegisterComposerStripItem } from "@/components/promptbox/chrome/composer-chrome-registry";
+import { ComposerStripButton } from "@/components/promptbox/chrome/ComposerStripRow";
 import { ErrorDetail } from "@/components/ui/error-detail";
 import { formatErrorForDisplay } from "@/lib/http-error";
 import { getThreadRoutePath } from "@/lib/route-paths";
@@ -443,6 +444,7 @@ function NeedsYouLip({
   expandedByDefault = false,
   needsYou,
   layout,
+  placement = "standalone",
   role,
   sending,
   onPrimarySend,
@@ -454,6 +456,7 @@ function NeedsYouLip({
   expandedByDefault?: boolean;
   needsYou: ThreadInboxNeedsYou;
   layout: "attached" | "standalone";
+  placement?: "standalone" | "strip" | "drawer";
   role?: "status";
   sending: boolean;
   onPrimarySend?: (exactReply: string) => void;
@@ -475,7 +478,14 @@ function NeedsYouLip({
       data-needs-you-lip=""
       data-needs-you-layout={layout}
       role={role}
-      className="flex min-h-8 min-w-0 items-center gap-2 py-1.5 pl-3 pr-1.5"
+      className={cn(
+        "flex min-w-0 items-center gap-2",
+        placement === "strip"
+          ? "h-full min-h-9 flex-1 px-3 py-1 max-md:min-h-10"
+          : placement === "drawer"
+            ? "min-h-7 flex-1 p-0"
+            : "min-h-8 py-1.5 pl-3 pr-1.5",
+      )}
     >
       <StatusDot tone="warning" />
       <button
@@ -544,7 +554,19 @@ function NeedsYouLip({
             onClick={onOpenDecision}
           >
             <Icon name="Maximize2" className="size-3" aria-hidden="true" />
-            {action.kind === "proposal" ? "Review" : "Decision"}
+            {action.kind === "proposal" ? (
+              "Review"
+            ) : (
+              <span
+                className={
+                  placement === "strip"
+                    ? "@max-[28rem]/composer-strip:sr-only"
+                    : undefined
+                }
+              >
+                Decision
+              </span>
+            )}
           </Button>
         ) : null}
         {action.kind !== "proposal" && (
@@ -818,12 +840,13 @@ export function ThreadInboxReason({
       </>
     ) : null;
 
-  const needsYouNode =
+  const renderNeedsYouLip = (placement: "standalone" | "strip" | "drawer") =>
     showLip && needsYou !== null ? (
       <NeedsYouLip
         expandedByDefault={expandNeedsYou}
         needsYou={needsYou}
         layout={layout}
+        placement={placement}
         role={section === "needs-you" ? "status" : undefined}
         sending={sending}
         onPrimarySend={onSendExactReply ? handlePrimarySend : undefined}
@@ -833,6 +856,8 @@ export function ThreadInboxReason({
         onDismiss={handleDismiss}
       />
     ) : null;
+
+  const needsYouNode = renderNeedsYouLip("standalone");
 
   const waitingBodyNode = hasWaitingContent ? (
     <div className="space-y-1.5" role="status">
@@ -1022,8 +1047,8 @@ export function ThreadInboxReason({
           drawerGroup: "notices",
           tone: "warning",
           version: `${needsYou.latch}:${needsYou.text}:${sending}`,
-          renderStrip: () => needsYouNode,
-          renderDrawerSection: () => needsYouNode,
+          renderStrip: () => renderNeedsYouLip("strip"),
+          renderDrawerSection: () => renderNeedsYouLip("drawer"),
         }
       : null,
   );
@@ -1039,11 +1064,10 @@ export function ThreadInboxReason({
           badgeCount: Math.max(1, waitCount),
           version: `${waitCount}:${waitingReason?.text ?? ""}:${actionableWaits.map((wait) => `${wait.id}:${wait.status}`).join("|")}:${explicitWait?.waitId ?? ""}:${waitAction.isError}:${waitAction.variables?.waitId ?? ""}:${waitAction.variables?.action ?? ""}`,
           renderStrip: ({ drawerOpen, toggleDrawer }) => (
-            <button
-              type="button"
-              aria-expanded={drawerOpen}
+            <ComposerStripButton
+              drawerOpen={drawerOpen}
               onClick={() => toggleDrawer("waits")}
-              className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-md py-0.5 text-left text-xs text-muted-foreground hover:bg-state-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+              className="text-muted-foreground"
             >
               <Icon
                 name="Clock"
@@ -1064,7 +1088,7 @@ export function ThreadInboxReason({
                       ? ` · ${actionableWaits[0].forText}`
                       : null}
               </span>
-            </button>
+            </ComposerStripButton>
           ),
           renderDrawerSection: () => waitingBodyNode,
         }

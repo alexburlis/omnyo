@@ -148,6 +148,8 @@ function ThreadCompanionInstance({
     asideFits,
   });
 
+  const portalPlacement = placement ?? (panel !== undefined ? "toolbar" : null);
+
   const [container] = useState(() => document.createElement("div"));
   const target = placement === null ? null : targets[placement];
 
@@ -173,7 +175,7 @@ function ThreadCompanionInstance({
     [container],
   );
 
-  if (placement === null) return null;
+  if (portalPlacement === null) return null;
   const Component = slot.component;
 
   return createPortal(
@@ -187,7 +189,7 @@ function ThreadCompanionInstance({
       <Component
         threadId={threadId}
         projectId={projectId}
-        placement={placement}
+        placement={portalPlacement}
         experimental_panel={panel}
       />
     </PluginSlotMount>,
