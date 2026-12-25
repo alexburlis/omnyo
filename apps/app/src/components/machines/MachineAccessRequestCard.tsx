@@ -289,6 +289,51 @@ export function MachineAccessRecovery({
   );
 }
 
+function RecentMachineAccess({
+  threadId,
+  ownerId,
+}: {
+  threadId: string;
+  ownerId: string;
+}) {
+  const snapshot = useMachineAccess(ownerId, "recent");
+  const [dismissed, setDismissed] = useState<string | null>(null);
+
+  if (!snapshot.isSuccess) return null;
+
+  const last = snapshot.data.audit.find(
+    (entry) => entry.threadId === threadId && entry.automationId === null,
+  );
+
+  if (!last || last.decision !== "expired" || last.id === dismissed)
+    return null;
+
+  return (
+    <div
+      role="status"
+      className="mb-2 flex items-center justify-between gap-2 rounded-xl border border-border bg-card px-3 py-2 text-xs"
+    >
+      <div className="min-w-0 wrap-anywhere">
+        <p className="font-medium">Access request expired</p>
+        <p className="text-subtle-foreground">
+          {accessKinds[last.capability].label} ·{" "}
+          <bdi>{last.sourceName || last.sourceHostId}</bdi> →{" "}
+          <bdi>{last.targetName || last.targetHostId}</bdi>
+        </p>
+        <p>Ask for a new request in this chat.</p>
+      </div>
+      <Button
+        type="button"
+        size="xs"
+        variant="ghost"
+        onClick={() => setDismissed(last.id)}
+      >
+        Dismiss
+      </Button>
+    </div>
+  );
+}
+
 function PendingMachineAccess({
   threadId,
   ownerId,
@@ -303,15 +348,6 @@ function PendingMachineAccess({
   );
 
   if (query.isError) {
-    if (
-      !requests?.length &&
-      !(
-        needsOwnerSession(query.error) &&
-        nativeShellServerSummary()?.mode === "connect"
-      )
-    )
-      return null;
-
     return (
       <PromptStackCard ariaLabel="Machine access unavailable" className="p-3">
         <MachineAccessRecovery query={query} />
@@ -319,15 +355,20 @@ function PendingMachineAccess({
     );
   }
 
-  if (!requests?.length) return null;
+  if (!requests?.length)
+    return query.isSuccess ? (
+      <RecentMachineAccess threadId={threadId} ownerId={ownerId} />
+    ) : null;
 
   return (
     <PromptStackCard
       ariaLabel="Machine access requested"
-      className="min-w-0 max-h-[35dvh] space-y-3 overflow-y-auto overscroll-contain p-3 max-md:mb-2"
+      className="mb-2 min-w-0 max-h-[min(26rem,calc(var(--omnyo-shell-height,100dvh)*0.7))] space-y-3 overflow-y-auto overscroll-contain p-3 md:max-h-[45dvh]"
     >
       {requests.map((entry) => (
-        <MachineAccessRequestCard key={entry.id} entry={entry} />
+        <div key={entry.id} id={"machine-access-" + entry.id} tabIndex={-1}>
+          <MachineAccessRequestCard entry={entry} />
+        </div>
       ))}
     </PromptStackCard>
   );

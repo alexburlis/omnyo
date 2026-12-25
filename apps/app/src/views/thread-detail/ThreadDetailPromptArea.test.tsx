@@ -1477,9 +1477,7 @@ describe("ThreadDetailPromptArea", () => {
         name: "Machine access requested",
       });
 
-      expect(screen.getByTestId("prompt-stack").contains(request)).toBe(
-        !compact,
-      );
+      expect(screen.getByTestId("prompt-stack").contains(request)).toBe(false);
       expect(within(request).getByText("/build/status.txt")).toBeDefined();
       expect(
         within(request).getByRole("button", { name: "Deny" }),

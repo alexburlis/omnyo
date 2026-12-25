@@ -1,5 +1,6 @@
 import { useEffect } from "react";
-import { useMatch, useNavigate } from "react-router-dom";
+import { useLocation, useMatch, useNavigate } from "react-router-dom";
+import { getThreadRoutePath } from "@/lib/route-paths";
 import { appToast } from "@/components/ui/app-toast";
 import { useMachineAccess } from "@/hooks/cache-owners/machine-access-cache-owner";
 
@@ -7,7 +8,26 @@ export function MachineAccessNotifications({ ownerId }: { ownerId: string }) {
   const machines = useMatch("/settings/machines/*");
   const query = useMachineAccess(ownerId, machines ? "settings" : "pending");
   const navigate = useNavigate();
-  const count = query.isSuccess ? query.data.requests.length : 0;
+  const { pathname, hash } = useLocation();
+
+  const requests = query.isSuccess
+    ? query.data.requests.filter(
+        (entry) =>
+          hash !== "#machine-access-" + entry.id ||
+          pathname !== getThreadRoutePath(entry),
+      )
+    : [];
+
+  const count = requests.length;
+
+  const chat =
+    !machines &&
+    requests.find((entry) => entry.automationId === null && entry.threadId);
+
+  const destination = chat
+    ? getThreadRoutePath(chat) + "#machine-access-" + chat.id
+    : "/settings/machines#pending-machine-requests";
+
   useEffect(() => {
     if (!count) return;
 
@@ -20,13 +40,12 @@ export function MachineAccessNotifications({ ownerId }: { ownerId: string }) {
           : count + " requests need your review.",
       action: {
         label: "Review",
-        onClick: () =>
-          void navigate("/settings/machines#pending-machine-requests"),
+        onClick: () => void navigate(destination),
       },
     });
 
     return () => appToast.dismiss(id);
-  }, [count, navigate]);
+  }, [count, destination, navigate]);
 
   return null;
 }

@@ -3031,7 +3031,6 @@ export function ThreadDetailPromptArea({
                 thread.deletedAt === null
               }
             />
-            {!isCompactViewport && <ThreadMachineAccess threadId={thread.id} />}
             <ThreadContinueControl
               key={thread.id}
               threadId={thread.id}
@@ -3145,9 +3144,11 @@ export function ThreadDetailPromptArea({
       {sentMessageEditorPortal}
       {mobileNativeOrProviderReply}
       {mobileNeedsYouSheet}
-      {isCompactViewport && readOnlyViewerPermission === null && (
-        <ThreadMachineAccess threadId={thread.id} />
-      )}
+      {readOnlyViewerPermission === null &&
+        thread.archivedAt === null &&
+        thread.deletedAt === null && (
+          <ThreadMachineAccess key={thread.id} threadId={thread.id} />
+        )}
       {bottomContent}
     </>
   );
