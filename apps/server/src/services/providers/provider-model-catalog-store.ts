@@ -46,6 +46,8 @@ const VALIDATION_MIN_AGE_MS = 60_000;
 
 const FAILURE_TTL_MS = 30_000;
 
+const SETUP_FAILURE_BACKOFF_MAX_MS = 5 * 60_000;
+
 const FAILURE_DETAIL_MAX_LENGTH = 300;
 
 const PREWARM_MIN_AGE_MS = 4 * 60 * 60_000;
@@ -117,6 +119,7 @@ type CatalogLastError =
       code: ProviderModelCatalogFailureCode;
       detail: string | null;
       failedAt: number;
+      consecutiveCount: number;
     }
   | {
       kind: "unavailable";
@@ -346,6 +349,22 @@ function lacksRequiredModel(
   );
 }
 
+function failureCooldownMs(
+  failure: Extract<CatalogLastError, { kind: "failure" }>,
+): number {
+  if (
+    failure.code === "auth_required" ||
+    failure.code === "missing_executable"
+  ) {
+    return Math.min(
+      SETUP_FAILURE_BACKOFF_MAX_MS,
+      FAILURE_TTL_MS * 2 ** Math.min(failure.consecutiveCount - 1, 4),
+    );
+  }
+
+  return FAILURE_TTL_MS;
+}
+
 function evaluate(
   entry: CatalogEntry,
   fingerprint: string,
@@ -358,7 +377,8 @@ function evaluate(
     fingerprint,
   );
 
-  const active = failure !== null && now - failure.failedAt < FAILURE_TTL_MS;
+  const active =
+    failure !== null && now - failure.failedAt < failureCooldownMs(failure);
 
   if (servable !== null) {
     const age = now - servable.fetchedAt;
@@ -399,15 +419,11 @@ function evaluate(
     return { kind: "wait" };
   }
 
-  if (active || failure.code === "timeout") {
-    return {
-      kind: "serve",
-      result: { kind: "error", code: failure.code, detail: failure.detail },
-      backgroundRefresh: !active,
-    };
-  }
-
-  return { kind: "wait" };
+  return {
+    kind: "serve",
+    result: { kind: "error", code: failure.code, detail: failure.detail },
+    backgroundRefresh: !active,
+  };
 }
 
 export function createProviderModelCatalogStore(options: {
@@ -642,12 +658,22 @@ export function createProviderModelCatalogStore(options: {
           ? toProviderModelCatalogFailureCode(error)
           : null;
 
+      const nextCode = code ?? "failed";
+
+      const previous =
+        entry.lastError?.kind === "failure" &&
+        entry.lastError.fingerprint === refresh.fingerprint &&
+        entry.lastError.code === nextCode
+          ? entry.lastError
+          : null;
+
       entry.lastError = {
         kind: "failure",
         fingerprint: refresh.fingerprint,
-        code: code ?? "failed",
+        code: nextCode,
         detail: toProviderModelCatalogFailureDetail(error),
         failedAt: now,
+        consecutiveCount: (previous?.consecutiveCount ?? 0) + 1,
       };
       level = code === null ? "error" : "warn";
       fields = { outcome: code ?? "failed", ...errorFields };
