@@ -99,6 +99,26 @@ describe("timeline work results", () => {
         commandRow({ command: "test", status: "error", exitCode: 2 }),
       ),
     ).toEqual({ label: "exit 2", tone: "negative" });
+    expect(
+      timelineWorkResult(
+        commandRow({
+          command: `rg -n "missing" src/ 2>/dev/null`,
+          status: "completed",
+          exitCode: 1,
+          output: "",
+        }),
+      ),
+    ).toEqual({ label: "no matches", tone: "muted" });
+    expect(
+      timelineWorkResult(
+        commandRow({
+          command: "diff -u a.ts b.ts",
+          status: "completed",
+          exitCode: 1,
+          output: "-old\n+new",
+        }),
+      ),
+    ).toEqual({ label: "exit 1", tone: "muted" });
     expect(timelineWorkResult(toolRow({ status: "error" }))).toEqual({
       label: "failed",
       tone: "negative",

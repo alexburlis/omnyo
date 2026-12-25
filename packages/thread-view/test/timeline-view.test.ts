@@ -14,6 +14,7 @@ import {
   buildTimelineWorkSummaryLabel,
   buildTimelineViewRows,
   createTimelineViewRowsCache,
+  foldLiveTimelineActivity,
   type ThreadTimelineViewRow,
   type TimelineBundleSummaryRow,
   type TimelineStepSummaryRow,
@@ -916,5 +917,72 @@ describe("cached grouping scope and structural updates", () => {
         );
       }
     }
+  });
+});
+
+describe("foldLiveTimelineActivity", () => {
+  it("prioritizes pending over error and separates settled milestones from live steps", () => {
+    const failed = commandRow({
+      id: "failed-1",
+      command: "pnpm build",
+      status: "error",
+      sourceSeqStart: 1,
+      sourceSeqEnd: 1,
+    });
+
+    const settled = commandRow({
+      id: "settled-1",
+      command: "pnpm lint",
+      status: "completed",
+      sourceSeqStart: 2,
+      sourceSeqEnd: 2,
+    });
+
+    const active1 = commandRow({
+      id: "active-1",
+      command: "pnpm test",
+      status: "pending",
+      sourceSeqStart: 3,
+      sourceSeqEnd: 3,
+    });
+
+    const active2 = commandRow({
+      id: "active-2",
+      command: "pnpm typecheck",
+      status: "pending",
+      sourceSeqStart: 4,
+      sourceSeqEnd: 4,
+    });
+
+    const folded = foldLiveTimelineActivity([
+      failed,
+      settled,
+      active1,
+      active2,
+    ]);
+
+    expect(folded).toHaveLength(2);
+    const settledBundle = expectBundleSummaryRow(folded[0]);
+    const activeBundle = expectBundleSummaryRow(folded[1]);
+    expect(settledBundle.liveRole).toBe("settled");
+    expect(settledBundle.status).toBe("error");
+    expect(settledBundle.children.map((child) => child.id)).toEqual([
+      "failed-1",
+      "settled-1",
+    ]);
+    expect(activeBundle.liveRole).toBe("active");
+    expect(activeBundle.status).toBe("pending");
+    expect(activeBundle.liveStep?.id).toBe("active-2");
+    expect(activeBundle.children.map((child) => child.id)).toEqual([
+      "active-1",
+      "active-2",
+    ]);
+
+    const singlePending = foldLiveTimelineActivity([failed, active1]);
+    expect(singlePending).toHaveLength(2);
+    expect(expectBundleSummaryRow(singlePending[0]).liveRole).toBe("settled");
+    expect(singlePending[1]?.id).toBe("active-1");
+
+    expect(foldLiveTimelineActivity([failed])).toEqual([failed]);
   });
 });

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   commandRow,
   fileChangeRow,
+  fileReadRow,
   toolRow,
 } from "@/test/fixtures/thread-timeline-rows";
 import { timelineRailPositions } from "./timeline-nested-group-line";
@@ -98,5 +99,46 @@ describe("timeline work summary notes", () => {
       ]),
     ).toEqual({ text: "1 failed, 1 interrupted", tone: "negative" });
     expect(timelineWorkSummaryNote([commandRow({ command: "ls" })])).toBeNull();
+  });
+
+  it("recovers build, lint, and exploration misses and ignores benign rg exit 1", () => {
+    expect(
+      timelineWorkSummaryNote([
+        commandRow({ command: "pnpm build", status: "error", exitCode: 2 }),
+        fileChangeRow({}),
+        commandRow({ command: "pnpm build", exitCode: 0 }),
+      ]),
+    ).toEqual({ text: "1 failed, then passed", tone: "meta" });
+
+    expect(
+      timelineWorkSummaryNote([
+        commandRow({
+          command: "pnpm exec oxlint --fix src/",
+          status: "error",
+          exitCode: 254,
+        }),
+        commandRow({
+          command: "pnpm exec oxlint --deny-warnings src/",
+          exitCode: 0,
+        }),
+      ]),
+    ).toEqual({ text: "1 failed, then passed", tone: "meta" });
+
+    expect(
+      timelineWorkSummaryNote([
+        fileReadRow({ path: "missing.ts", status: "error" }),
+        fileReadRow({ path: "actual.ts", status: "completed" }),
+      ]),
+    ).toBeNull();
+
+    expect(
+      timelineWorkSummaryNote([
+        commandRow({
+          command: `rg -n "missing" src/`,
+          status: "completed",
+          exitCode: 1,
+        }),
+      ]),
+    ).toBeNull();
   });
 });

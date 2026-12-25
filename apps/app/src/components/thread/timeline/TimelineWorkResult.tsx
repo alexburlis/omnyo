@@ -5,6 +5,7 @@ const TONES: Record<WorkResult["tone"], string> = {
   positive: "text-timeline-meta",
   negative: "text-destructive-text",
   warning: "text-warning-text",
+  muted: "text-timeline-meta",
 };
 
 export function TimelineWorkResult({ result }: { result: WorkResult }) {
