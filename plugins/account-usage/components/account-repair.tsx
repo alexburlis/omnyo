@@ -243,9 +243,13 @@ export function useAccountSignIn(
               update({
                 accountId,
                 step: "failed",
-                message: rpcErrorText(error).includes("chats to finish")
-                  ? "Wait for chats on this machine to finish, then try again."
-                  : "Couldn’t open Claude sign-in on this machine.",
+                message: rpcErrorText(error).includes(
+                  "this Claude account's chats to finish",
+                )
+                  ? "Wait for chats using this Claude account to finish, then try again."
+                  : rpcErrorText(error).includes("chats to finish")
+                    ? "Wait for chats on this machine to finish, then try again."
+                    : "Couldn’t open Claude sign-in on this machine.",
               });
           },
         );
