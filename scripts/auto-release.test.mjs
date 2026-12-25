@@ -10,6 +10,7 @@ import {
   buildLaunchAgentPlist,
   createAutoReleaseRunner,
   defaultAutoReleaseConfig,
+  isBuildQueuePreemptionError,
   spawnInterruptible,
 } from "./auto-release.mjs";
 import { commitExpectsMainCi, evaluateMainCi } from "./lib/auto-release-ci.mjs";
@@ -639,6 +640,271 @@ test("LaunchAgent plist passes plutil -lint and contains Connect env without sec
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test("isBuildQueuePreemptionError detects queue preemption and ignores aborts, timeouts, and test failures", () => {
+  const sigterm = Object.assign(new Error("node exited with signal SIGTERM"), {
+    exitSignal: "SIGTERM",
+    exitCode: null,
+  });
+
+  assert.equal(isBuildQueuePreemptionError(sigterm), true);
+
+  const code143 = Object.assign(new Error("node exited with code 143"), {
+    exitCode: 143,
+  });
+
+  assert.equal(isBuildQueuePreemptionError(code143), true);
+
+  const superseded = new Error(
+    '[omnyo-build-queue] aborted "candidate-preflight": superseded by "release:checks"',
+  );
+
+  assert.equal(isBuildQueuePreemptionError(superseded), true);
+
+  const cancelledQueued = new Error("command failed");
+
+  cancelledQueued.stderr =
+    '[omnyo-build-queue] cancelled queued "candidate-preflight": superseded by "public:mac-release"';
+  assert.equal(isBuildQueuePreemptionError(cancelledQueued), true);
+
+  const byCode = Object.assign(new Error("preempted"), {
+    code: "BUILD_QUEUE_PREEMPTED",
+  });
+
+  assert.equal(isBuildQueuePreemptionError(byCode), true);
+
+  const byName = new Error("superseded");
+  byName.name = "BuildQueueSupersededError";
+  assert.equal(isBuildQueuePreemptionError(byName), true);
+
+  const abortErr = new Error("aborted");
+  abortErr.name = "AbortError";
+  abortErr.code = "ABORT_ERR";
+  assert.equal(isBuildQueuePreemptionError(abortErr), false);
+
+  const testFailure = Object.assign(new Error("vitest exited with code 1"), {
+    exitCode: 1,
+    exitSignal: null,
+  });
+
+  assert.equal(isBuildQueuePreemptionError(testFailure), false);
+  assert.equal(
+    isBuildQueuePreemptionError(new Error("node timed out after 1500000ms")),
+    false,
+  );
+});
+
+test("prepare_preempted retries via debouncing, respects pause, resets on new SHA, and escalates after max retries", () => {
+  let model = {
+    ...createInitialModel(),
+    phase: {
+      kind: "preparing",
+      targetSha: SHA_A,
+      startedAtMs: 1_000,
+      step: "planning",
+    },
+  };
+
+  let res = reduceAutoRelease(
+    model,
+    {
+      type: "prepare_preempted",
+      sha: SHA_A,
+      reason: "superseded by release",
+      nowMs: 2_000,
+    },
+    { preemptRetryDelayMs: 5_000, maxPreemptRetries: 2 },
+  );
+
+  model = res.model;
+  assert.equal(model.phase.kind, "debouncing");
+  assert.equal(model.phase.targetSha, SHA_A);
+  assert.equal(model.phase.deadlineMs, 7_000);
+  assert.equal(model.preemptRetries, 1);
+  assert.equal(model.consecutiveFailures, 0);
+  assert.equal(model.lastFailedSha, null);
+  assert.equal(model.history.at(-1).outcome, "prepare_preempted");
+  assert.equal(model.history.at(-1).attempt, 1);
+  assert.deepEqual(res.effects, [
+    { type: "cleanup_run", sha: SHA_A, reason: "prepare_preempted" },
+  ]);
+
+  res = reduceAutoRelease(
+    model,
+    { type: "main_observed", sha: SHA_B, nowMs: 3_000 },
+    { debounceMs: 5_000 },
+  );
+  assert.equal(res.model.preemptRetries, 0);
+
+  model = {
+    ...res.model,
+    preemptRetries: 2,
+    phase: {
+      kind: "preparing",
+      targetSha: SHA_B,
+      startedAtMs: 10_000,
+      step: "planning",
+    },
+  };
+
+  res = reduceAutoRelease(
+    model,
+    {
+      type: "prepare_preempted",
+      sha: SHA_B,
+      reason: "superseded again",
+      nowMs: 11_000,
+    },
+    { preemptRetryDelayMs: 5_000, maxPreemptRetries: 2 },
+  );
+  assert.equal(res.model.phase.kind, "idle");
+  assert.equal(res.model.preemptRetries, 0);
+  assert.equal(res.model.consecutiveFailures, 1);
+  assert.equal(res.model.lastFailedSha, SHA_B);
+  assert.equal(res.model.history.at(-1).outcome, "prepare_failed");
+  assert.match(res.model.history.at(-1).reason, /Preempted 3 times/u);
+
+  const pausedPrepare = {
+    ...createInitialModel(),
+    pausedByOwner: true,
+    pausedReason: "Owner paused",
+    preemptRetries: 1,
+    phase: {
+      kind: "preparing",
+      targetSha: SHA_A,
+      startedAtMs: 20_000,
+      step: "planning",
+    },
+  };
+
+  res = reduceAutoRelease(pausedPrepare, {
+    type: "prepare_preempted",
+    sha: SHA_A,
+    reason: "superseded",
+    nowMs: 21_000,
+  });
+  assert.equal(res.model.phase.kind, "paused");
+  assert.equal(res.model.preemptRetries, 0);
+  assert.equal(res.model.history.at(-1).outcome, "paused_preparing");
+  assert.deepEqual(res.effects, [
+    { type: "cleanup_run", sha: SHA_A, reason: "paused" },
+  ]);
+});
+
+test("runner retries same SHA after prepare preemption and publishes with zero failures", async () => {
+  let currentNow = 0;
+  let model = createInitialModel();
+  let prepareAttempts = 0;
+  const cleaned = [];
+  const published = [];
+
+  const runner = createAutoReleaseRunner({
+    config: {
+      ...defaultAutoReleaseConfig(),
+      debounceMs: 100,
+      preemptRetryDelayMs: 100,
+    },
+    log: () => {},
+    effects: {
+      now: () => currentNow,
+      fetchRemoteMainSha: async () => SHA_A,
+      checkCi: async () => ({ status: "green", codeqlMode: "daily-baseline" }),
+      loadModel: async () => model,
+      saveModel: async (next) => {
+        model = next;
+      },
+      cleanupRunDir: async (sha) => {
+        cleaned.push(sha);
+      },
+      prepareForCommit: async () => {
+        prepareAttempts += 1;
+
+        if (prepareAttempts === 1) {
+          throw Object.assign(new Error("node exited with signal SIGTERM"), {
+            exitSignal: "SIGTERM",
+            exitCode: null,
+          });
+        }
+
+        return { noop: false, channels: [{ id: "omnyo-demo" }] };
+      },
+      publishChannel: async (sha, channel) => {
+        published.push(`${sha.slice(0, 4)}:${channel.id}`);
+
+        return { relayAssetsUploaded: false };
+      },
+    },
+  });
+
+  await runner.init();
+  await runner.tick();
+  currentNow = 150;
+  await runner.tick();
+  await runner.waitForIdleWork();
+
+  assert.equal(prepareAttempts, 1);
+  assert.deepEqual(cleaned, [SHA_A]);
+  assert.equal(runner.getModel().phase.kind, "debouncing");
+  assert.equal(runner.getModel().phase.targetSha, SHA_A);
+  assert.equal(runner.getModel().lastFailedSha, null);
+  assert.equal(runner.getModel().consecutiveFailures, 0);
+  assert.equal(runner.getModel().preemptRetries, 1);
+
+  currentNow = 300;
+  await runner.tick();
+  await runner.waitForIdleWork();
+
+  assert.equal(prepareAttempts, 2);
+  assert.deepEqual(published, [`${SHA_A.slice(0, 4)}:omnyo-demo`]);
+  assert.equal(runner.getModel().phase.kind, "idle");
+  assert.equal(runner.getModel().lastHandledSha, SHA_A);
+  assert.equal(runner.getModel().consecutiveFailures, 0);
+  assert.equal(runner.getModel().preemptRetries, 0);
+});
+
+test("runner syncs external resume clearing lastFailedSha while idle", async () => {
+  let currentNow = 0;
+
+  let persisted = {
+    ...createInitialModel(),
+    observedMainSha: SHA_A,
+    lastFailedSha: SHA_A,
+    lastFailureReason: "prior failure",
+    consecutiveFailures: 1,
+    phase: { kind: "idle" },
+  };
+
+  const runner = createAutoReleaseRunner({
+    config: { ...defaultAutoReleaseConfig(), debounceMs: 100 },
+    log: () => {},
+    effects: {
+      now: () => currentNow,
+      fetchRemoteMainSha: async () => SHA_A,
+      checkCi: async () => ({ status: "green", codeqlMode: "daily-baseline" }),
+      loadModel: async () => persisted,
+      saveModel: async (next) => {
+        persisted = next;
+      },
+    },
+  });
+
+  await runner.init();
+  await runner.tick();
+  assert.equal(runner.getModel().phase.kind, "idle");
+  assert.equal(runner.getModel().lastFailedSha, SHA_A);
+
+  persisted = reduceAutoRelease(persisted, {
+    type: "resume",
+    nowMs: 50,
+  }).model;
+  currentNow = 100;
+  await runner.tick();
+
+  assert.equal(runner.getModel().lastFailedSha, null);
+  assert.equal(runner.getModel().consecutiveFailures, 0);
+  assert.equal(runner.getModel().phase.kind, "debouncing");
+  assert.equal(runner.getModel().phase.targetSha, SHA_A);
 });
 
 test("auto-release modules are classified as delivery scripts", () => {

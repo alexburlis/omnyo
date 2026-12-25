@@ -5,6 +5,7 @@ import { CLIENT_IP_HEADER } from "../contracts.js";
 import {
   applyClientIp,
   clientAddressKey,
+  clientAddressKeys,
   clientSiteKey,
   createClientIpSource,
   prepareIncomingClientIp,
@@ -75,6 +76,40 @@ describe("rightmostForwardedFor", () => {
       rightmostForwardedFor({ "x-forwarded-for": "1.1.1.1, fe80::1%eth0" }),
     ).toBeNull();
   });
+
+  it("canonicalizes IPv6 per RFC 5952 and rejects malformed candidates", () => {
+    expect(
+      rightmostForwardedFor({ "x-forwarded-for": "2001:db8:0:1:1:1:1:1" }),
+    ).toBe("2001:db8:0:1:1:1:1:1");
+    expect(
+      rightmostForwardedFor({ "x-forwarded-for": "2001:db8:0:0:1:0:0:1" }),
+    ).toBe("2001:db8::1:0:0:1");
+    expect(
+      rightmostForwardedFor({ "x-forwarded-for": "0:0:0:0:0:0:0:0" }),
+    ).toBe("::");
+    expect(
+      rightmostForwardedFor({ "x-forwarded-for": "0:0:0:0:0:0:0:1" }),
+    ).toBe("::1");
+    expect(
+      rightmostForwardedFor({ "x-forwarded-for": "2001:db8:0:0:0:0:0:0" }),
+    ).toBe("2001:db8::");
+    expect(
+      rightmostForwardedFor({ "x-forwarded-for": "64:ff9b::192.0.2.33" }),
+    ).toBe("64:ff9b::c000:221");
+    expect(
+      rightmostForwardedFor({ "x-forwarded-for": "[198.51.100.7]:443" }),
+    ).toBe("198.51.100.7");
+
+    for (const invalid of [
+      ":::1",
+      "2001:db8::1::2",
+      "2001:db8::01.2.3.4",
+      "fe80::1%eth0",
+      "[2001:db8::1]:abc",
+    ]) {
+      expect(rightmostForwardedFor({ "x-forwarded-for": invalid })).toBeNull();
+    }
+  });
 });
 
 describe("clientAddressKey", () => {
@@ -97,6 +132,35 @@ describe("clientAddressKey", () => {
   it("returns keys that are not addresses unchanged", () => {
     expect(clientAddressKey("sawyer")).toBe("sawyer");
     expect(clientAddressKey("user:42")).toBe("user:42");
+  });
+});
+
+describe("clientAddressKeys", () => {
+  it("matches clientAddressKey and clientSiteKey across IPv4, IPv6, bracketed, mapped, and non-IP keys", () => {
+    const samples = [
+      "198.51.100.7",
+      "[198.51.100.7]:443",
+      "::ffff:198.51.100.7",
+      "2001:db8:1:2::1",
+      "[2001:DB8:1:ffff::9]:443",
+      "::1",
+      "::",
+      "2001:db8::",
+      "64:ff9b::192.0.2.33",
+      ":::1",
+      "2001:db8::1::2",
+      "2001:db8::01.2.3.4",
+      "fe80::1%eth0",
+      "[2001:db8::1]:abc",
+      "sawyer",
+    ];
+
+    for (const sample of samples) {
+      expect(clientAddressKeys(sample)).toEqual({
+        clientKey: clientAddressKey(sample),
+        siteKey: clientSiteKey(sample),
+      });
+    }
   });
 });
 
