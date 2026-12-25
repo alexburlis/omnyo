@@ -1303,6 +1303,23 @@
   background-color: var(--background);
 }
 
+@media (width < 48rem) {
+  [data-compact-composer-dock-host] [data-promptbox] {
+    border-radius: 20px;
+  }
+
+  [data-compact-composer-dock-host] [data-promptbox-editor-scroll] {
+    padding-top: calc(var(--spacing) * 3);
+    padding-bottom: calc(var(--spacing) * 1.5);
+  }
+
+  [data-compact-composer-dock-host]
+    [data-promptbox-action-row]:not([data-promptbox-compact] *) {
+    padding: calc(var(--spacing) * 0.5) calc(var(--spacing) * 2.5)
+      calc(var(--spacing) * 2);
+  }
+}
+
 @media (forced-colors: none) and (prefers-contrast: no-preference) and (not (prefers-reduced-transparency: reduce)) {
   @supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
     @layer components {
@@ -1396,7 +1413,7 @@
     }
 
     .omnyo-compact-composer-dock::before {
-      inset: -1.75rem 0 calc(-1 * var(--omnyo-effective-safe-bottom, 0px));
+      inset: -0.75rem 0 calc(-1 * var(--omnyo-effective-safe-bottom, 0px));
     }
 
     .omnyo-compact-home-top-fade {

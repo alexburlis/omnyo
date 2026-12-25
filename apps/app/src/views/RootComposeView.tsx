@@ -1228,8 +1228,18 @@ function RootComposeSurface({
     allowNoProject: true,
     createProject,
     onRequestMachineSetup: machineSetup.request,
-    selectionLayout: isCompactViewport ? "footer" : "dock",
+    selectionLayout: "dock",
+    dockPlacement: isCompactViewport ? "external" : "below",
   });
+
+  const compactHomeDock = isCompactViewport
+    ? composer.renderDock({
+        allowNoProject: true,
+        createProject,
+        onRequestMachineSetup: machineSetup.request,
+        variant: "compact-above",
+      })
+    : null;
 
   const notices = (
     <>
@@ -1287,6 +1297,7 @@ function RootComposeSurface({
                   contentClassName={ROOT_COMPOSE_STAGE_CONTENT_CLASS}
                   isCompactHomeLayout={isCompactViewport}
                   compactHomeIntro={<HomeGreeting layout="compact" />}
+                  compactHomeDock={compactHomeDock}
                   isSecondaryPanelOpen={isSecondaryPanelOpen}
                   onToggleSecondaryPanel={handleToggleSecondaryPanel}
                   projectId={surfaceProjectId}
