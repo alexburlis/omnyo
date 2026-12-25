@@ -792,7 +792,7 @@ describe("Glance server", () => {
     expect(initialConfig.tools.map((tool) => tool.name)).toEqual(["glance_set", "glance_show"]);
     expect(initialConfig.skills).toEqual(["glance"]);
     expect(initialConfig.instructions).toContain(
-      "call glance_set in a separate message before writing the final answer",
+      "call glance_set before writing the final answer; batch it in the same tool turn as report_chat_outcome",
     );
     expect(initialConfig.instructions).toContain("omnyo glance set --card-stdin");
     expect(initialConfig.instructions).toContain("Reserve done for full delivery and verification");

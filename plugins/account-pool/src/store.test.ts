@@ -1,7 +1,7 @@
 import Database from "better-sqlite3";
 import type { PluginKvStorage } from "@omnyo/plugin-sdk";
 import { createFakePluginHost } from "./fixtures/owner-host.js";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Account } from "./contracts.js";
 import {
   AccountStore,
@@ -344,5 +344,116 @@ describe("QuotaStore", () => {
       },
     ]);
     database.close();
+  });
+});
+
+describe("AccountStore cache & pooled token TTL", () => {
+  it("caches account reads in memory and refreshes on mutation", async () => {
+    const host = createFakePluginHost({ pluginId: "account-pool" });
+    cleanups.push(() => host.harness.lifecycle.dispose());
+    const getSpy = vi.spyOn(host.api.storage.kv, "get");
+
+    const store = new AccountStore(
+      host.api.storage.kv,
+      host.api.experimental_secrets,
+    );
+
+    expect(await store.list()).toEqual([]);
+    expect(await store.list()).toEqual([]);
+    expect(getSpy).toHaveBeenCalledTimes(1);
+
+    const added = await store.add(
+      {
+        provider: "codex",
+        kind: "api-key",
+        label: "Cached key",
+        email: null,
+        accountUuid: null,
+        subscriptionType: null,
+        rateLimitTier: null,
+        enabled: true,
+        priority: 1,
+      },
+      { kind: "api-key", apiKey: "sk-cached" },
+    );
+
+    expect(store.revision).toBeGreaterThan(0);
+    const listed = await store.list();
+    expect(listed.map((account) => account.id)).toEqual([added.id]);
+    expect(getSpy).toHaveBeenCalledTimes(1);
+
+    listed[0]!.allowedUserIds.push("mutated-user");
+    expect((await store.list())[0]!.allowedUserIds).toEqual([]);
+
+    const sibling = new AccountStore(
+      host.api.storage.kv,
+      host.api.experimental_secrets,
+    );
+
+    expect((await sibling.list()).map((account) => account.id)).toEqual([
+      added.id,
+    ]);
+    expect(sibling.revision).toBe(store.revision);
+
+    const addedBySibling = await sibling.add(
+      {
+        provider: "codex",
+        kind: "api-key",
+        label: "Sibling key",
+        email: null,
+        accountUuid: null,
+        subscriptionType: null,
+        rateLimitTier: null,
+        enabled: true,
+        priority: 2,
+      },
+      { kind: "api-key", apiKey: "sk-sibling" },
+    );
+
+    expect((await store.list()).map((account) => account.id)).toEqual([
+      added.id,
+      addedBySibling.id,
+    ]);
+    expect(store.revision).toBe(sibling.revision);
+    expect(getSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("quantizes actor-codex-pool tokens to 12h windows with 36h expiry", async () => {
+    const host = createFakePluginHost({ pluginId: "account-pool" });
+    cleanups.push(() => host.harness.lifecycle.dispose());
+    const baseMs = Date.UTC(2026, 11, 25, 13, 5, 0);
+
+    const tokens = new HubTokenStore(
+      host.api.experimental_secrets,
+      () => baseMs,
+    );
+
+    const laterSameWindowMs = Date.UTC(2026, 11, 25, 18, 45, 0);
+
+    const tokensLater = new HubTokenStore(
+      host.api.experimental_secrets,
+      () => laterSameWindowMs,
+    );
+
+    const t1 = await tokens.forRun({
+      actorUserId: "local-owner",
+      hostId: "host-one",
+      provider: "codex",
+      purpose: "actor-codex-pool",
+      sessionId: null,
+    });
+
+    const t2 = await tokensLater.forRun({
+      actorUserId: "local-owner",
+      hostId: "host-one",
+      provider: "codex",
+      purpose: "actor-codex-pool",
+      sessionId: null,
+    });
+
+    const id1 = await tokens.authenticateRun(t1);
+    const id2 = await tokensLater.authenticateRun(t2);
+    expect(id1?.expiresAt).toBe(id2?.expiresAt);
+    expect(id1!.expiresAt - baseMs).toBeGreaterThan(24 * 3600_000);
   });
 });

@@ -97,7 +97,7 @@ describe("context catalog derivation, lookup, and dispatch validation", () => {
         "Required after any work (even trivial edits)",
       );
       expect(manual.instructions).toMatch(
-        /Tidy.*\n- Call glance_set \(status, phase, headline\).*\n- Call report_chat_outcome.*\n- Only then reply/s,
+        /Tidy.*\n- (?:Activate the card tool via omnyo_lookup if needed\.\n- )?Batch glance_set \(status, phase, headline\) and report_chat_outcome \(with reply suggestions\) in one tool turn\./s,
       );
       expect(manual.instructions.match(/glance_set/g)).toHaveLength(1);
       expect(manual.eligibleToolByName.has("glance_set")).toBe(true);
@@ -539,16 +539,32 @@ describe("context catalog derivation, lookup, and dispatch validation", () => {
     });
   });
 
-  it("keeps unproven routes and legacy host daemons on legacy context mode by default", () => {
+  it("promotes verified routes on catalog-capable hosts while keeping unproven and legacy hosts on legacy mode", () => {
     assertAllBundledPluginsClassified();
 
-    for (const providerId of [
-      "codex",
-      "claude-code",
-      "pi",
-      "acp-antigravity",
-      "acp-opencode",
-    ]) {
+    for (const providerId of ["codex", "claude-code", "acp-antigravity"]) {
+      expect(
+        resolveAutomaticThreadContextPolicy({
+          providerId,
+          hostSupportsCatalogRevision: false,
+        }),
+      ).toMatchObject({
+        contextMode: "legacy",
+        discoveryStrategy: "static-full",
+        reason: "host daemon does not advertise supportsCatalogRevision",
+      });
+
+      expect(CONTEXT_ROUTE_POLICIES[providerId]?.status).toBe("promoted");
+      expect(CONTEXT_ROUTE_POLICIES[providerId]?.liveTrialPassed).toBe(true);
+      expect(
+        resolveAutomaticThreadContextPolicy({
+          providerId,
+          hostSupportsCatalogRevision: true,
+        }).contextMode,
+      ).toBe("compact");
+    }
+
+    for (const providerId of ["pi", "acp-opencode"]) {
       expect(
         resolveAutomaticThreadContextPolicy({
           providerId,

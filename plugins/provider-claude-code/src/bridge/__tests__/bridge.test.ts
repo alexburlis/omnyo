@@ -437,7 +437,7 @@ describe("bridge", () => {
     expect(options.systemPrompt).toEqual({
       type: "custom",
       prompt: "You are a manager.",
-      snapshot: false,
+      snapshot: true,
     });
   });
 
@@ -513,7 +513,7 @@ describe("bridge", () => {
       type: "preset",
       preset: "claude_code",
       append: "You are a coder.",
-      snapshot: false,
+      snapshot: true,
     });
     expect(options.effort).toBe("xhigh");
     expect(options.thinking).toEqual({

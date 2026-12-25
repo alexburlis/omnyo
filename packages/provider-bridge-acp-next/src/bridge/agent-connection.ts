@@ -61,6 +61,7 @@ export interface AcpAgentConnection {
   request<TResult>(args: AcpAgentRequestArgs<TResult>): Promise<TResult>;
   notify(method: string, params: unknown): void;
   kill(): Promise<void>;
+  forceKill?(): void;
   readonly exited: boolean;
 }
 
@@ -416,6 +417,30 @@ export function createAcpAgentConnection(
       rejectAllPending(notRunningError());
 
       return promise;
+    },
+
+    forceKill() {
+      const pid = child.pid;
+
+      if (typeof pid !== "number" || pid <= 0) {
+        return;
+      }
+
+      if (process.platform !== "win32") {
+        try {
+          process.kill(-pid, "SIGKILL");
+        } catch {
+          try {
+            process.kill(pid, "SIGKILL");
+          } catch {}
+        }
+      } else {
+        try {
+          child.kill("SIGKILL");
+        } catch {}
+      }
+
+      rejectAllPending(notRunningError());
     },
   };
 }

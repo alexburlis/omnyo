@@ -101,6 +101,9 @@ async function startPool(
   providers: FakeProviders,
   beforeHub?: (host: ReturnType<typeof createFakePluginHost>) => Promise<void>,
   env: NodeJS.ProcessEnv = {},
+  beforeSetup?: (
+    host: ReturnType<typeof createFakePluginHost>,
+  ) => Promise<void>,
 ) {
   const dataDir = await mkdtemp(path.join(tmpdir(), "omnyo-account-login-"));
 
@@ -135,6 +138,7 @@ async function startPool(
     anthropicUpstreamBaseUrl: UPSTREAM,
     codexUpstreamBaseUrl: UPSTREAM,
   });
+  await beforeSetup?.(host);
   await createAccountPoolPlugin({
     fetch: providers.fetch,
     env,
@@ -204,24 +208,33 @@ describe("Account Pooler logins", () => {
     const fetch = vi.spyOn(providers, "fetch");
     let reads = 0;
 
-    const { host, store } = await startPool(providers, async (fixture) => {
-      await fixture.api.storage.kv.set("accounts:v1", [RETIRED]);
-      await fixture.api.storage.kv.set("retry-route:old-thread", "claude");
-      await fixture.api.experimental_secrets.set(RETIRED_SECRET, "unreadable");
-      const secrets = fixture.api.experimental_secrets;
-      const read = secrets.get.bind(secrets);
+    const { host, store } = await startPool(
+      providers,
+      async (fixture) => {
+        await fixture.api.storage.kv.set("retry-route:old-thread", "claude");
+        await fixture.api.experimental_secrets.set(
+          RETIRED_SECRET,
+          "unreadable",
+        );
+        const secrets = fixture.api.experimental_secrets;
+        const read = secrets.get.bind(secrets);
 
-      vi.spyOn(secrets, "get").mockImplementation((key) => {
-        if (key === RETIRED_SECRET) reads++;
+        vi.spyOn(secrets, "get").mockImplementation((key) => {
+          if (key === RETIRED_SECRET) reads++;
 
-        return read(key);
-      });
+          return read(key);
+        });
 
-      new PoolAffinityStore(fixture.api.storage.database()).putBinding(
-        JSON.stringify(["claude", "host-one", "session:retired-session"]),
-        { accountId: RETIRED.id, lastUsedAt: Date.now() },
-      );
-    });
+        new PoolAffinityStore(fixture.api.storage.database()).putBinding(
+          JSON.stringify(["claude", "host-one", "session:retired-session"]),
+          { accountId: RETIRED.id, lastUsedAt: Date.now() },
+        );
+      },
+      {},
+      async (fixture) => {
+        await fixture.api.storage.kv.set("accounts:v1", [RETIRED]);
+      },
+    );
 
     const behavior = host.harness.behavior;
     await expect(

@@ -82,6 +82,7 @@ import {
   copyRetainedEventOutput,
   insertPreparedRetainedEventOutput,
   prepareCompletedEventOutputData,
+  type PreparedCompletedEventOutputData,
 } from "./retained-event-outputs.js";
 import { queryInSqliteVariableBatches } from "./sqlite-variable-batches.js";
 
@@ -160,6 +161,7 @@ export interface AppendDaemonEventInput {
   itemId: string | null;
   itemKind: ThreadEventItemType | null;
   parentToolCallId: string | null;
+  preparedOutput?: PreparedCompletedEventOutputData;
   providerThreadId: string | null;
   scope: ThreadEventScope;
   threadId: string;
@@ -596,6 +598,7 @@ function insertStoredEventRow(
     itemId: string | null;
     itemKind: ThreadEventItemType | null;
     parentToolCallId: string | null;
+    preparedOutput?: PreparedCompletedEventOutputData;
     providerThreadId: string | null;
     scopeKind: ThreadEventScopeKind;
     sequence: number;
@@ -606,12 +609,14 @@ function insertStoredEventRow(
 ): InsertStoredEventRowResult {
   const id = createEventId();
 
-  const prepared = prepareCompletedEventOutputData({
-    createdAt: args.createdAt,
-    data: args.data,
-    itemKind: args.itemKind,
-    type: args.type,
-  });
+  const prepared =
+    args.preparedOutput ??
+    prepareCompletedEventOutputData({
+      createdAt: args.createdAt,
+      data: args.data,
+      itemKind: args.itemKind,
+      type: args.type,
+    });
 
   const { querySql, statement } = prepareCachedQuery(
     db,
@@ -1183,6 +1188,9 @@ function appendDeliveredDaemonEventsInTransaction(
       itemId: input.itemId,
       itemKind: input.itemKind,
       parentToolCallId: input.parentToolCallId,
+      ...(input.preparedOutput !== undefined
+        ? { preparedOutput: input.preparedOutput }
+        : {}),
       providerThreadId: input.providerThreadId,
       scopeKind: input.scope.kind,
       sequence,

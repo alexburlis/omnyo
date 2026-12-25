@@ -30,6 +30,81 @@ const SLOW_UPLOAD_WARN_THRESHOLD_MS = 1_000;
 
 const SLOW_UPLOAD_WARN_INTERVAL_MS = 60_000;
 
+const MAX_COALESCED_DELTA_CHARS = 65_536;
+
+type CoalescibleTextDeltaEvent = Extract<
+  ThreadEvent,
+  {
+    type:
+      | "item/agentMessage/delta"
+      | "item/commandExecution/outputDelta"
+      | "item/reasoning/textDelta"
+      | "item/reasoning/summaryTextDelta"
+      | "item/fileChange/outputDelta"
+      | "item/plan/delta";
+  }
+>;
+
+function isCoalescibleTextDelta(
+  event: ThreadEvent,
+): event is CoalescibleTextDeltaEvent {
+  return (
+    event.type === "item/agentMessage/delta" ||
+    event.type === "item/commandExecution/outputDelta" ||
+    event.type === "item/reasoning/textDelta" ||
+    event.type === "item/reasoning/summaryTextDelta" ||
+    event.type === "item/fileChange/outputDelta" ||
+    event.type === "item/plan/delta"
+  );
+}
+
+function sameScope(
+  left: ThreadEvent["scope"],
+  right: ThreadEvent["scope"],
+): boolean {
+  if (left.kind !== right.kind) {
+    return false;
+  }
+
+  if (left.kind === "turn" && right.kind === "turn") {
+    return left.turnId === right.turnId;
+  }
+
+  return true;
+}
+
+function tryCoalesceTailEvent(
+  tail: ThreadEvent,
+  next: ThreadEvent,
+): ThreadEvent | null {
+  if (
+    tail.type === "provider/rateLimits/updated" &&
+    next.type === "provider/rateLimits/updated" &&
+    tail.providerThreadId === next.providerThreadId &&
+    sameScope(tail.scope, next.scope)
+  ) {
+    return next;
+  }
+
+  if (
+    isCoalescibleTextDelta(tail) &&
+    isCoalescibleTextDelta(next) &&
+    tail.type === next.type &&
+    tail.itemId === next.itemId &&
+    tail.providerThreadId === next.providerThreadId &&
+    tail.parentToolCallId === next.parentToolCallId &&
+    sameScope(tail.scope, next.scope) &&
+    tail.delta.length + next.delta.length <= MAX_COALESCED_DELTA_CHARS
+  ) {
+    return {
+      ...tail,
+      delta: tail.delta + next.delta,
+    };
+  }
+
+  return null;
+}
+
 export interface EventSinkInput {
   event: ThreadEvent;
   threadId: string;
@@ -218,6 +293,7 @@ export function createEventSink(options: CreateEventSinkOptions): EventSink {
   );
 
   let state: SinkDeliveryState = { kind: "idle" };
+  const inFlightEntries = new Set<PendingDeliveryEvent>();
   let backedUpSinceMs: number | null = deliverableCount === 0 ? null : now();
   let backpressureLogged = false;
   let retryDelayMs = INITIAL_RETRY_DELAY_MS;
@@ -521,7 +597,20 @@ export function createEventSink(options: CreateEventSinkOptions): EventSink {
         batch.push(entry);
       }
 
-      const processed = await deliverBatch(batch, abort.signal);
+      for (const entry of batch) {
+        inFlightEntries.add(entry);
+      }
+
+      let processed: number;
+
+      try {
+        processed = await deliverBatch(batch, abort.signal);
+      } finally {
+        for (const entry of batch) {
+          inFlightEntries.delete(entry);
+        }
+      }
+
       clearQueuePressureAndBackoffIfCaughtUp();
 
       if (processed < batch.length) return;
@@ -596,6 +685,27 @@ export function createEventSink(options: CreateEventSinkOptions): EventSink {
 
       if (backedUpSinceMs === null) {
         backedUpSinceMs = now();
+      }
+
+      if (!shouldFlushThreadEventImmediately(input.event)) {
+        const tail = queue[queue.length - 1];
+
+        if (
+          tail !== undefined &&
+          !inFlightEntries.has(tail) &&
+          tail.blockedReason === null &&
+          tail.instanceId === options.instanceId &&
+          tail.envelope.threadId === input.threadId
+        ) {
+          const merged = tryCoalesceTailEvent(tail.envelope.event, input.event);
+
+          if (merged !== null) {
+            tail.envelope = { threadId: input.threadId, event: merged };
+            scheduleFlush(DEFAULT_DEBOUNCE_MS);
+
+            return;
+          }
+        }
       }
 
       lastEventIndex += 1;

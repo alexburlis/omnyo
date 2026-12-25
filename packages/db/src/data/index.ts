@@ -511,8 +511,11 @@ export {
   hydrateRetainedEventOutputRows,
   hydrateRetainedEventOutputRowsWithinDataByteLimit,
   prepareCompletedEventOutputData,
+  prepareCompletedEventOutputDataAsync,
   insertPreparedRetainedEventOutput,
 } from "./retained-event-outputs.js";
+
+export type { PreparedCompletedEventOutputData } from "./retained-event-outputs.js";
 
 export {
   ARCHIVED_EVENT_OUTPUT_RETENTION_MS,

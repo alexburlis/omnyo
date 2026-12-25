@@ -163,6 +163,13 @@ export type RoutedThread = z.infer<typeof routedThreadSchema> & {
   threadId: string;
 };
 
+interface AccountStoreCache {
+  accounts: Account[] | null;
+  revision: number;
+}
+
+const accountStoreCacheByKv = new WeakMap<PluginKvStorage, AccountStoreCache>();
+
 export class AccountStore {
   private mutationLock: Promise<void> | null = null;
 
@@ -171,12 +178,53 @@ export class AccountStore {
     private readonly secrets: PluginSecrets,
   ) {}
 
+  private get cache(): AccountStoreCache {
+    let entry = accountStoreCacheByKv.get(this.kv);
+
+    if (!entry) {
+      entry = { accounts: null, revision: 0 };
+      accountStoreCacheByKv.set(this.kv, entry);
+    }
+
+    return entry;
+  }
+
+  get revision(): number {
+    return this.cache.revision;
+  }
+
+  private cloneAccounts(accounts: readonly Account[]): Account[] {
+    return accounts.map((account) => ({
+      ...account,
+      allowedUserIds: [...account.allowedUserIds],
+    }));
+  }
+
+  private setCachedAccounts(accounts: Account[]): void {
+    const cache = this.cache;
+    cache.accounts = this.cloneAccounts(accounts);
+    cache.revision += 1;
+  }
+
   async list(): Promise<Account[]> {
+    const cache = this.cache;
+
+    if (cache.accounts !== null) {
+      return this.cloneAccounts(cache.accounts);
+    }
+
     const value = await this.kv.get(ACCOUNTS_KEY);
 
-    if (value === undefined) return [];
+    if (value === undefined) {
+      cache.accounts = [];
 
-    return accountsSchema.parse(value);
+      return [];
+    }
+
+    const parsed = accountsSchema.parse(value);
+    cache.accounts = this.cloneAccounts(parsed);
+
+    return this.cloneAccounts(parsed);
   }
 
   async listRoutable(): Promise<Account[]> {
@@ -218,7 +266,9 @@ export class AccountStore {
         const accounts = await this.list();
         accounts.push(account);
         await this.kv.set(ACCOUNTS_KEY, accounts);
+        this.setCachedAccounts(accounts);
       } catch (error) {
+        this.cache.accounts = null;
         await this.secrets.delete(this.accountSecretName(account.id));
         throw error;
       }
@@ -234,6 +284,7 @@ export class AccountStore {
 
       if (next.length === accounts.length) return false;
       await this.kv.set(ACCOUNTS_KEY, next);
+      this.setCachedAccounts(next);
       await this.secrets.delete(this.accountSecretName(id));
       await this.kv.delete(this.rejectedRefreshKey(id));
 
@@ -295,16 +346,16 @@ export class AccountStore {
         );
       }
 
-      await this.kv.set(
-        ACCOUNTS_KEY,
-        accounts.map((account) => {
-          const position = positions.get(account.id);
+      const reordered = accounts.map((account) => {
+        const position = positions.get(account.id);
 
-          return position === undefined
-            ? account
-            : { ...account, priority: position + 1 };
-        }),
-      );
+        return position === undefined
+          ? account
+          : { ...account, priority: position + 1 };
+      });
+
+      await this.kv.set(ACCOUNTS_KEY, reordered);
+      this.setCachedAccounts(reordered);
     });
   }
 
@@ -334,6 +385,7 @@ export class AccountStore {
         lastUsedHostId,
       });
       await this.kv.set(ACCOUNTS_KEY, accounts);
+      this.cache.accounts = this.cloneAccounts(accounts);
 
       return true;
     });
@@ -368,6 +420,7 @@ export class AccountStore {
       const updated = accountSchema.parse(change(current));
       accounts[index] = updated;
       await this.kv.set(ACCOUNTS_KEY, accounts);
+      this.setCachedAccounts(accounts);
 
       return updated;
     });
@@ -538,10 +591,15 @@ export class HubTokenStore {
   async forRun(input: Omit<PoolRunIdentity, "expiresAt">): Promise<string> {
     const key = await this.forHost(input.hostId);
 
+    const expiresAt =
+      input.purpose === "actor-codex-pool"
+        ? Math.floor(this.now() / (12 * 3600000)) * (12 * 3600000) +
+          36 * 60 * 60 * 1000
+        : Math.floor(this.now() / 3600000) * 3600000 + 24 * 60 * 60 * 1000;
+
     const identity = poolRunIdentitySchema.parse({
       ...input,
-      expiresAt:
-        Math.floor(this.now() / 3600000) * 3600000 + 24 * 60 * 60 * 1000,
+      expiresAt,
     });
 
     const body = Buffer.from(JSON.stringify(identity)).toString("base64url");

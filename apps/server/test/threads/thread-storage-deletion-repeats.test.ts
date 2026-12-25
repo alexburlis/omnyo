@@ -27,6 +27,7 @@ import { runThreadLifecycleSweep } from "../../src/services/system/periodic-swee
 import {
   finalizeStoppedThread,
   reconcileDaemonReportedThreads,
+  requestThreadStorageDeletion,
 } from "../../src/services/threads/thread-lifecycle.js";
 import {
   listQueuedCommands,
@@ -1224,6 +1225,80 @@ describe("repeated thread storage deletion", () => {
         advanceProjectDeletion(harness.deps, { projectId: project.id }),
       ).resolves.toBe(true);
       expect(getProject(harness.db, project.id)).toBeNull();
+    });
+  });
+
+  it("backs off exponentially for repeated busy thread storage deletion failures", async () => {
+    await withTestHarness(async (harness) => {
+      const { environment, host, project } = seedHostProject(harness);
+
+      const thread = seedThread(harness.deps, {
+        environmentId: environment.id,
+        projectId: project.id,
+      });
+
+      markThreadDeleted(harness.db, harness.hub, { threadId: thread.id });
+
+      const baseNow = Date.now();
+      let now = baseNow;
+      const dateSpy = vi.spyOn(Date, "now").mockImplementation(() => now);
+
+      try {
+        requestThreadStorageDeletion(harness.deps, thread, {
+          hostId: host.id,
+          id: environment.id,
+        });
+
+        const firstCommand = await waitForStorageDelete(harness, thread.id);
+
+        await reportQueuedCommandError(harness, firstCommand, {
+          errorCode: "command_failed",
+          errorMessage: "Thread storage may still be in use",
+        });
+
+        now = baseNow + 59_000;
+        requestThreadStorageDeletion(harness.deps, thread, {
+          hostId: host.id,
+          id: environment.id,
+        });
+        expect(storageDeleteThreadIds(harness)).toEqual([]);
+
+        now = baseNow + 61_000;
+        requestThreadStorageDeletion(harness.deps, thread, {
+          hostId: host.id,
+          id: environment.id,
+        });
+
+        const secondCommand = await waitForStorageDelete(harness, thread.id);
+
+        await reportQueuedCommandError(harness, secondCommand, {
+          errorCode: "command_failed",
+          errorMessage: "Thread storage may still be in use",
+        });
+
+        now = baseNow + 61_000 + 119_000;
+        requestThreadStorageDeletion(harness.deps, thread, {
+          hostId: host.id,
+          id: environment.id,
+        });
+        expect(storageDeleteThreadIds(harness)).toEqual([]);
+
+        now = baseNow + 61_000 + 121_000;
+        requestThreadStorageDeletion(harness.deps, thread, {
+          hostId: host.id,
+          id: environment.id,
+        });
+
+        const thirdCommand = await waitForStorageDelete(harness, thread.id);
+
+        await reportQueuedCommandSuccess(harness, thirdCommand, {
+          providerCheckpointId: null,
+        });
+
+        await expect.poll(() => getThread(harness.db, thread.id)).toBeNull();
+      } finally {
+        dateSpy.mockRestore();
+      }
     });
   });
 });

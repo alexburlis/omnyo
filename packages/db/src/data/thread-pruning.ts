@@ -45,7 +45,7 @@ export const THREAD_PRUNING_MAX_BATCH_SIZE = 500;
 
 const RATE_LIMIT_BATCH_SIZE = 64;
 
-const LIVE_BATCH_SIZE = 32;
+const LIVE_BATCH_SIZE = 128;
 
 export function getNextThreadPruningPolicy(
   db: DbConnection,

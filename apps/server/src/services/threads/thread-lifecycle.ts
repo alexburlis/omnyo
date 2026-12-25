@@ -1687,7 +1687,7 @@ function storageDeletionHeld(db: DbQueryConnection, threadId: string) {
       JOIN native_cleanup_holds prior ON prior.session_id=h.session_id AND prior.host_id=h.host_id
         AND prior.provider_id=h.provider_id AND prior.rowid<h.rowid
       JOIN events e ON e.thread_id=prior.thread_id AND e.type='thread/identity'
-        AND lower(e.provider_thread_id)=h.session_id
+        AND e.provider_thread_id IN (h.session_id, upper(h.session_id))
       WHERE h.thread_id=${threadId} AND prior.thread_id!=h.thread_id AND h.reason='pending'
       LIMIT 1`),
     ) ||
@@ -1736,6 +1736,8 @@ export function settleThreadStorageDeleteCommandResult(
     ) {
       const { hostId, environmentId } = row.storageRetention ?? target;
 
+      threadStorageDeletionFailureCounts.delete(row.id);
+
       const receipt = {
         hostId,
         environmentId,
@@ -1754,15 +1756,15 @@ export function settleThreadStorageDeleteCommandResult(
         .where(eq(threads.id, row.id))
         .run();
     } else if (
-      args.command.nativeSessions &&
-      args.report.errorCode === "native_cleanup_pending" &&
-      row.environmentId === target.environmentId
+      (args.command.nativeSessions &&
+        args.report.errorCode === "native_cleanup_pending" &&
+        row.environmentId === target.environmentId) ||
+      isThreadStorageDeletionBackoffError(
+        args.report.errorCode,
+        args.report.errorMessage,
+      )
     ) {
-      threadStorageDeletionWaits.set(row.id, {
-        hostId: target.hostId,
-        phase: "pending",
-        retryAt: Date.now() + 60_000,
-      });
+      scheduleThreadStorageDeletionBackoff(row.id, target.hostId);
     }
 
     return emptyCommandResultSideEffects();
@@ -1824,6 +1826,7 @@ export function settleThreadStorageDeleteCommandResult(
     requested,
     result: cleanup,
   });
+  threadStorageDeletionFailureCounts.delete(args.command.threadId);
   markThreadStorageDeleted(args.deps.db, {
     threadId: args.command.threadId,
   });
@@ -1842,6 +1845,10 @@ const THREAD_STORAGE_RETENTION_RECEIPT_MESSAGE =
 
 export const THREAD_STORAGE_RETENTION_RETRY_MS = 60 * 60 * 1000;
 
+const THREAD_STORAGE_DELETION_INITIAL_BACKOFF_MS = 60_000;
+
+const THREAD_STORAGE_DELETION_MAX_BACKOFF_MS = 60 * 60 * 1000;
+
 interface ThreadStorageDeletionWait {
   hostId: string;
   phase: "pending" | "purging" | "drained";
@@ -1849,6 +1856,53 @@ interface ThreadStorageDeletionWait {
 }
 
 const threadStorageDeletionWaits = new Map<string, ThreadStorageDeletionWait>();
+
+const threadStorageDeletionFailureCounts = new Map<
+  string,
+  { hostId: string; count: number }
+>();
+
+function isThreadStorageDeletionBackoffError(
+  code: string | null | undefined,
+  message: string | null | undefined,
+): boolean {
+  if (code === "native_cleanup_pending") return true;
+  const text = message ?? "";
+
+  return (
+    text.includes("Native session may still be in use") ||
+    text.includes("Thread storage may still be in use") ||
+    text.includes("Missing Codex rollout")
+  );
+}
+
+function scheduleThreadStorageDeletionBackoff(
+  threadId: string,
+  hostId: string,
+): { failureCount: number; retryAfterMs: number } {
+  const previous = threadStorageDeletionFailureCounts.get(threadId);
+
+  const failureCount = previous?.hostId === hostId ? previous.count + 1 : 1;
+
+  threadStorageDeletionFailureCounts.set(threadId, {
+    hostId,
+    count: failureCount,
+  });
+
+  const retryAfterMs = Math.min(
+    THREAD_STORAGE_DELETION_INITIAL_BACKOFF_MS *
+      2 ** Math.min(failureCount - 1, 6),
+    THREAD_STORAGE_DELETION_MAX_BACKOFF_MS,
+  );
+
+  threadStorageDeletionWaits.set(threadId, {
+    hostId,
+    phase: "pending",
+    retryAt: Date.now() + retryAfterMs,
+  });
+
+  return { failureCount, retryAfterMs };
+}
 
 function isThreadStorageRetentionRefusal(
   code: string | null | undefined,
@@ -1997,6 +2051,7 @@ export function requestThreadStorageDeletion(
     (host !== null && host.destroyedAt !== null)
   ) {
     threadStorageDeletionWaits.delete(thread.id);
+    threadStorageDeletionFailureCounts.delete(thread.id);
     finalizeStoppedThread(deps, { threadId: thread.id });
 
     return;
@@ -2075,6 +2130,8 @@ export function requestThreadStorageDeletion(
       timeoutMs: LIVE_DAEMON_COMMAND_TIMEOUT_MS,
     })
       .then(() => {
+        threadStorageDeletionFailureCounts.delete(thread.id);
+
         if (
           heldByRetention &&
           getThread(deps.db, thread.id)?.storageRetention == null
@@ -2124,6 +2181,76 @@ export function requestThreadStorageDeletion(
                 retryAfterMs: THREAD_STORAGE_RETENTION_RETRY_MS,
               },
               "Thread storage deletion is held by a retention receipt",
+            );
+          }
+
+          return;
+        }
+
+        const existingWait = threadStorageDeletionWaits.get(thread.id);
+
+        if (
+          existingWait?.hostId === environment.hostId &&
+          existingWait.retryAt !== null &&
+          existingWait.retryAt > Date.now()
+        ) {
+          const failureCount =
+            threadStorageDeletionFailureCounts.get(thread.id)?.count ?? 1;
+
+          const retryAfterMs = Math.max(0, existingWait.retryAt - Date.now());
+
+          const logFields = {
+            err: error,
+            threadId: thread.id,
+            failureCount,
+            retryAfterMs,
+          };
+
+          if (failureCount === 1) {
+            deps.logger.warn(
+              logFields,
+              "Thread storage deletion command failed",
+            );
+          } else {
+            deps.logger.debug(
+              logFields,
+              "Thread storage deletion command failed; backing off",
+            );
+          }
+
+          return;
+        }
+
+        const errorCode =
+          error instanceof ApiError ? error.body.code : undefined;
+
+        const errorMessage =
+          error instanceof ApiError
+            ? error.body.message
+            : error instanceof Error
+              ? error.message
+              : String(error);
+
+        if (isThreadStorageDeletionBackoffError(errorCode, errorMessage)) {
+          const { failureCount, retryAfterMs } =
+            scheduleThreadStorageDeletionBackoff(thread.id, environment.hostId);
+
+          const logFields = {
+            err: error,
+            threadId: thread.id,
+            failureCount,
+            retryAfterMs,
+          };
+
+          if (failureCount === 1) {
+            deps.logger.warn(
+              logFields,
+              "Thread storage deletion command failed",
+            );
+          } else {
+            deps.logger.debug(
+              logFields,
+              "Thread storage deletion command failed; backing off",
             );
           }
 

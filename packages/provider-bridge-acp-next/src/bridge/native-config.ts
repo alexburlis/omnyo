@@ -353,7 +353,7 @@ async function selectAcpNativeReasoning(args: {
     thoughtLevelOption,
   );
 
-  if (value === undefined) {
+  if (value === undefined || thoughtLevelOption.currentValue === value) {
     return;
   }
 
@@ -399,7 +399,10 @@ async function selectAcpNativeServiceTier(args: {
 
   const value = serviceTier === "fast" ? "true" : "false";
 
-  if (!fastOption?.options?.some((option) => option.value === value)) {
+  if (
+    !fastOption?.options?.some((option) => option.value === value) ||
+    fastOption.currentValue === value
+  ) {
     return;
   }
 

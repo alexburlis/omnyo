@@ -1428,3 +1428,44 @@ it.each([
   },
   30_000,
 );
+
+it("does not rebuild a pooled session when actor-codex-pool token expiry refreshes", async () => {
+  const makePoolToken = (expiresAt: number, sig: string) =>
+    `run1.${Buffer.from(
+      JSON.stringify({
+        actorUserId: "local-owner",
+        hostId: "host-1",
+        provider: "codex",
+        purpose: "actor-codex-pool",
+        sessionId: null,
+        expiresAt,
+      }),
+    ).toString("base64url")}.${sig}`;
+
+  const farExpiry = Date.now() + 24 * 60 * 60 * 1_000;
+  const laterExpiry = farExpiry + 12 * 60 * 60 * 1_000;
+
+  const optsWithToken = (token: string) => ({
+    ...FULL_ACCESS_SESSION_OPTIONS,
+    envVars: {
+      CODEX_OPENAI_BASE_URL:
+        "http://127.0.0.1:38886/api/v1/plugins/account-pool/http/v1",
+      CODEX_POOL_AUTH_TOKEN: token,
+    },
+  });
+
+  const providerThreadId = await startSession(
+    optsWithToken(makePoolToken(farExpiry, "A".repeat(43))),
+  );
+
+  const turn = await sendTurn(
+    providerThreadId,
+    optsWithToken(makePoolToken(laterExpiry, "B".repeat(43))),
+  );
+
+  expect(turn.error).toBeUndefined();
+  expect(replacedMessages()).toHaveLength(0);
+  expect(
+    recordedRequests().filter((entry) => entry.method === "thread/resume"),
+  ).toHaveLength(0);
+}, 30_000);

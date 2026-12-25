@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   createEventSink,
   type CreateEventSinkOptions,
+  type EventPostBatch,
   type EventPostResult,
   type EventSink,
   type EventSinkInput,
@@ -1332,5 +1333,119 @@ describe("event sink retained delivery", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("coalesces consecutive queued deltas and rate-limit snapshots while keeping indices contiguous", async () => {
+    const posted: EventPostBatch[] = [];
+
+    const sink = createEventSink({
+      instanceId: "inst-coalesce",
+      isSessionOpen: () => true,
+      logger: createLogger(),
+      postEvents: async (batch) => {
+        posted.push(batch);
+
+        return {
+          acceptedEvents: batch.events.map((event, eventIndex) => ({
+            eventIndex,
+            sequence: eventIndex + 1,
+            threadId: event.threadId,
+          })),
+          rejectedEvents: [],
+        };
+      },
+    });
+
+    sink.emit({
+      threadId: "thr_c1",
+      event: {
+        type: "item/agentMessage/delta",
+        threadId: "thr_c1",
+        providerThreadId: "prov-1",
+        scope: { kind: "turn", turnId: "t1" },
+        itemId: "msg-1",
+        delta: "hel",
+      },
+    });
+    sink.emit({
+      threadId: "thr_c1",
+      event: {
+        type: "item/agentMessage/delta",
+        threadId: "thr_c1",
+        providerThreadId: "prov-1",
+        scope: { kind: "turn", turnId: "t1" },
+        itemId: "msg-1",
+        delta: "lo",
+      },
+    });
+    sink.emit({
+      threadId: "thr_c1",
+      event: {
+        type: "item/agentMessage/delta",
+        threadId: "thr_c1",
+        providerThreadId: "prov-1",
+        scope: { kind: "turn", turnId: "t1" },
+        itemId: "msg-2",
+        delta: "!",
+      },
+    });
+    sink.emit({
+      threadId: "thr_c1",
+      event: {
+        type: "provider/rateLimits/updated",
+        threadId: "thr_c1",
+        providerThreadId: "prov-1",
+        scope: { kind: "thread" },
+        rateLimits: {
+          providerId: "codex",
+          status: "allowed",
+          kind: "subscription-window",
+          windows: [],
+          reachedReason: null,
+          overageStatus: null,
+          overageReason: null,
+        },
+      },
+    });
+    sink.emit({
+      threadId: "thr_c1",
+      event: {
+        type: "provider/rateLimits/updated",
+        threadId: "thr_c1",
+        providerThreadId: "prov-1",
+        scope: { kind: "thread" },
+        rateLimits: {
+          providerId: "codex",
+          status: "warning",
+          kind: "subscription-window",
+          windows: [],
+          reachedReason: null,
+          overageStatus: null,
+          overageReason: null,
+        },
+      },
+    });
+
+    expect(sink.markThrough()).toBe(3);
+    await sink.flush();
+
+    expect(posted).toHaveLength(1);
+    expect(posted[0]?.events).toHaveLength(3);
+    expect(posted[0]?.events[0]?.event).toMatchObject({
+      type: "item/agentMessage/delta",
+      itemId: "msg-1",
+      delta: "hello",
+    });
+    expect(posted[0]?.events[1]?.event).toMatchObject({
+      type: "item/agentMessage/delta",
+      itemId: "msg-2",
+      delta: "!",
+    });
+    expect(posted[0]?.events[2]?.event).toMatchObject({
+      type: "provider/rateLimits/updated",
+      rateLimits: { status: "warning" },
+    });
+
+    await sink.dispose();
   });
 });

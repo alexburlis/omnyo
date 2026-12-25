@@ -523,6 +523,51 @@ export function resolveProjectSkillSourceFromContent(
   };
 }
 
+interface CachedSkillRootEntry {
+  signature: string;
+  sources: HostDaemonInjectedSkillSource[];
+}
+
+const cachedSkillRootsByRegistry = new WeakMap<
+  SkillTreeRegistry,
+  Map<string, CachedSkillRootEntry>
+>();
+
+function computeSkillRootSignature(
+  skillsRootPath: string,
+  rootStat: fs.Stats,
+  entries: readonly Dirent[],
+): string {
+  const parts = [
+    `${rootStat.mtimeMs}:${rootStat.ctimeMs}:${rootStat.size}:${entries.length}`,
+  ];
+
+  for (const entry of entries) {
+    const candidatePath = path.join(skillsRootPath, entry.name);
+
+    try {
+      const entryStat = fs.lstatSync(candidatePath);
+      parts.push(
+        `${entry.name}:${entryStat.mtimeMs}:${entryStat.ctimeMs}:${entryStat.size}`,
+      );
+
+      if (entry.isDirectory() && !entry.isSymbolicLink()) {
+        const skillFileStat = fs.lstatSync(
+          path.join(candidatePath, SKILL_FILE_NAME),
+        );
+
+        parts.push(
+          `f:${skillFileStat.mtimeMs}:${skillFileStat.ctimeMs}:${skillFileStat.size}`,
+        );
+      }
+    } catch {
+      parts.push(`${entry.name}:missing`);
+    }
+  }
+
+  return parts.join("|");
+}
+
 function readSkillsRoot(
   args: SkillRootScanArgs,
 ): HostDaemonInjectedSkillSource[] {
@@ -568,6 +613,26 @@ function readSkillsRoot(
     })
     .sort(sortDirentsByName);
 
+  const cacheKey = `${args.sourceType}\0${args.skillsRootPath}`;
+  let registryCache = cachedSkillRootsByRegistry.get(args.skillTreeRegistry);
+
+  if (registryCache === undefined) {
+    registryCache = new Map();
+    cachedSkillRootsByRegistry.set(args.skillTreeRegistry, registryCache);
+  }
+
+  const signature = computeSkillRootSignature(
+    args.skillsRootPath,
+    rootStat,
+    entries,
+  );
+
+  const cached = registryCache.get(cacheKey);
+
+  if (cached !== undefined && cached.signature === signature) {
+    return [...cached.sources];
+  }
+
   const sources: HostDaemonInjectedSkillSource[] = [];
 
   for (const entry of entries) {
@@ -604,7 +669,9 @@ function readSkillsRoot(
     }
   }
 
-  return sources;
+  registryCache.set(cacheKey, { signature, sources });
+
+  return [...sources];
 }
 
 export function resolveServerOwnedSkillCatalogEntries(
