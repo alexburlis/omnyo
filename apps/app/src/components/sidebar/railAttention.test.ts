@@ -448,7 +448,7 @@ describe("railRoots", () => {
     },
   );
 
-  it("uses the server's own state when a parent's family is working", () => {
+  it("reads the thread's own primary work label directly without experimental_ownState", () => {
     const thread = makeThreadListEntry({
       id: "parent",
       projectId: "project",
@@ -456,15 +456,8 @@ describe("railRoots", () => {
       latestAttentionAt: 200,
       work: makeThreadWorkSummary({
         primary: {
-          label: "working",
-          reason: { code: "owned-work", text: "Child working" },
-        },
-        experimental_ownState: {
-          primary: {
-            label: "open",
-            reason: { code: "assessment-missing", text: "Open" },
-          },
-          hasActivity: false,
+          label: "open",
+          reason: { code: "assessment-missing", text: "Open" },
         },
       }),
     });

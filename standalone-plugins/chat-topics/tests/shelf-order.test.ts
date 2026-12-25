@@ -55,7 +55,7 @@ describe("Shelf order", () => {
     assert.deepEqual(ids(tree.roots), ["active"]);
   });
 
-  it("keeps each project's Shelf in the shared key order, with sub-chats under their root", () => {
+  it("keeps each project's Shelf in the shared key order and hides sub-chats", () => {
     const tree = buildTree([
       shelved("late", "c"),
       shelved("early", "a", 100, { projectId: "other" }),
@@ -72,7 +72,8 @@ describe("Shelf order", () => {
 
     assert.deepEqual(shelves.get("omnyo"), ["middle", "late"]);
     assert.deepEqual(shelves.get("other"), ["early"]);
-    assert.deepEqual(ids(tree.nodes.get("late")?.children ?? []), ["kid"]);
+    assert.deepEqual(ids(tree.nodes.get("late")?.children ?? []), []);
+    assert.equal(tree.nodes.get("kid"), undefined);
   });
 });
 
@@ -168,7 +169,7 @@ describe("holding a dropped Shelf order", () => {
 });
 
 describe("Inbox Shelf order", () => {
-  it("follows the sidebar Shelf, groups sub-chats with their root and puts unknown chats last", () => {
+  it("follows the sidebar Shelf and puts hidden or unknown chats last", () => {
     const tree = buildTree([
       shelved("second", "b"),
       shelved("first", "a"),
@@ -181,7 +182,7 @@ describe("Inbox Shelf order", () => {
 
     assert.deepEqual(
       inShelfOrder(entries, tree.shelf, (entry) => entry.threadId).map((entry) => entry.threadId),
-      ["first", "kid", "second", "unknown-1", "unknown-2"],
+      ["first", "second", "unknown-1", "kid", "unknown-2"],
     );
   });
 });

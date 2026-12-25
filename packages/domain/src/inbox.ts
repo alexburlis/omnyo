@@ -4,6 +4,7 @@ import {
   chatRequestHandleSchema,
   threadQuestionInputSchema,
 } from "./thread-attention.js";
+import type { ThreadWorkLabel } from "./thread-work.js";
 
 const MINUTE = 60_000;
 
@@ -675,48 +676,73 @@ function deliverReason(facts: InboxFamilyFacts): string {
   )} on this chat`;
 }
 
+export function inboxStateFromWorkLabel(
+  label: ThreadWorkLabel,
+  code: string,
+  options?: { archived?: boolean; shelved?: boolean },
+): InboxState {
+  if (options?.archived) return "archive";
+
+  switch (label) {
+    case "needs-you":
+      return "needs-you";
+    case "working":
+      return "working";
+    case "failed":
+      return "failed";
+    case "blocked":
+      return "blocked";
+    case "waiting":
+      return "waiting";
+    case "external":
+    case "ready-to-archive":
+      return "finished";
+    case "open":
+      return options?.shelved || code === "shelved" ? "resting" : "finished";
+  }
+}
+
+function rootChatOf(facts: InboxFamilyFacts): InboxChatFacts | undefined {
+  return facts.chats.find((chat) => chat.isRoot);
+}
+
 function liveWaits(facts: InboxFamilyFacts): InboxWaitFacts[] {
   return facts.waits.filter(
-    (wait) => wait.status !== "proposed" && wait.kind !== "send-later",
+    (wait) =>
+      wait.threadId === facts.rootId &&
+      wait.status !== "proposed" &&
+      wait.kind !== "send-later",
   );
 }
 
 function questionCandidates(facts: InboxFamilyFacts) {
-  return facts.chats.flatMap((chat) => [
-    ...chat.requiredQuestions.map((question) => ({
-      chat,
+  const root = rootChatOf(facts);
+
+  if (!root) return [];
+
+  return [
+    ...root.requiredQuestions.map((question) => ({
+      chat: root,
       question,
       mode: "required" as const,
     })),
-    ...chat.optionalQuestions.map((question) => ({
-      chat,
+    ...root.optionalQuestions.map((question) => ({
+      chat: root,
       question,
       mode: "optional" as const,
     })),
-  ]);
+  ];
 }
 
 function actionableFailure(facts: InboxFamilyFacts): {
   chat: InboxChatFacts;
   failure: InboxFailureFacts;
 } | null {
-  const root = facts.chats.find((chat) => chat.isRoot);
+  const root = rootChatOf(facts);
 
-  if (root?.failure?.state === "actionable")
-    return { chat: root, failure: root.failure };
-
-  if (
-    facts.chats.some((chat) => chat.running || chat.working) ||
-    liveWaits(facts).length > 0
-  )
-    return null;
-
-  const child = facts.chats.find(
-    (chat) =>
-      !chat.isRoot && !chat.hidden && chat.failure?.state === "actionable",
-  );
-
-  return child?.failure ? { chat: child, failure: child.failure } : null;
+  return root?.failure?.state === "actionable"
+    ? { chat: root, failure: root.failure }
+    : null;
 }
 
 function hasTimedHold(failure: InboxFailureFacts): boolean {
@@ -724,41 +750,22 @@ function hasTimedHold(failure: InboxFailureFacts): boolean {
 }
 
 function heldFailure(facts: InboxFamilyFacts): InboxFailureFacts | null {
-  const rootFailure = facts.chats.find((chat) => chat.isRoot)?.failure;
+  const rootFailure = rootChatOf(facts)?.failure;
 
-  if (
-    rootFailure &&
+  return rootFailure &&
     rootFailure.state !== "actionable" &&
     hasTimedHold(rootFailure)
-  )
-    return rootFailure;
-
-  const childFailure = facts.chats.find(
-    (chat) =>
-      !chat.isRoot &&
-      !chat.hidden &&
-      chat.failure !== null &&
-      chat.failure.state !== "actionable" &&
-      hasTimedHold(chat.failure),
-  )?.failure;
-
-  return childFailure ?? null;
+    ? rootFailure
+    : null;
 }
 
 function ownerReceipts(facts: InboxFamilyFacts): InboxReceiptFacts[] {
-  const failed = actionableFailure(facts);
+  const root = rootChatOf(facts);
 
   return facts.receipts.filter((receipt) => {
-    if (receipt.cause === "problem")
-      return (
-        receipt.threadId === facts.rootId ||
-        receipt.threadId === failed?.chat.threadId
-      );
+    if (receipt.threadId !== facts.rootId) return false;
 
-    if (receipt.cause === "stall")
-      return !facts.chats.some(
-        (chat) => chat.threadId === receipt.threadId && chat.running,
-      );
+    if (receipt.cause === "stall") return !root?.running;
 
     return true;
   });
@@ -768,15 +775,15 @@ function isResumedAgentDeadline(
   facts: InboxFamilyFacts,
   receipt: InboxReceiptFacts,
 ): boolean {
+  const root = rootChatOf(facts);
+
   return (
     receipt.cause === "deadline" &&
     receipt.agentEventDeadline === true &&
-    facts.chats.some(
-      (chat) =>
-        chat.threadId === receipt.threadId &&
-        chat.working &&
-        chat.checkingWaitId === null,
-    )
+    receipt.threadId === facts.rootId &&
+    root !== undefined &&
+    root.working &&
+    root.checkingWaitId === null
   );
 }
 
@@ -819,6 +826,7 @@ function earliest(values: readonly (number | null)[]): number | null {
 function pendingProposal(facts: InboxFamilyFacts) {
   return facts.waits.find(
     (wait) =>
+      wait.threadId === facts.rootId &&
       (wait.status === "proposed" || wait.proposalKind === "stop-waiting") &&
       wait.proposalKind !== null &&
       wait.proposalKind !== "archive",
@@ -841,16 +849,16 @@ function proposalLabel(wait: InboxWaitFacts): string {
 }
 
 function hasOngoingWork(facts: InboxFamilyFacts): boolean {
+  const root = rootChatOf(facts);
+
   return (
-    facts.chats.some((chat) => chat.running || chat.hostEpisode !== null) ||
+    Boolean(root && (root.running || root.hostEpisode !== null)) ||
     liveWaits(facts).length > 0
   );
 }
 
 function hostWaitReason(facts: InboxFamilyFacts): string | null {
-  const host = facts.chats.find(
-    (chat) => chat.hostEpisode !== null,
-  )?.hostEpisode;
+  const host = rootChatOf(facts)?.hostEpisode ?? null;
 
   return host
     ? `Waiting for ${host.hostName?.trim() || "the execution machine"} to reconnect.`
@@ -868,7 +876,8 @@ function thenWaits(facts: InboxFamilyFacts): string | null {
 
   if (first) return first.forText;
 
-  const running = facts.chats.find((chat) => chat.running);
+  const root = rootChatOf(facts);
+  const running = root?.running ? root : undefined;
 
   return (
     running?.runningLabel ??
@@ -965,14 +974,11 @@ function deriveCheckingState(facts: InboxFamilyFacts): {
   checkingWaitId: string | null;
   checking: boolean;
 } {
-  const checkingWaitId =
-    facts.chats.find((chat) => chat.isRoot)?.checkingWaitId ?? null;
+  const checkingWaitId = rootChatOf(facts)?.checkingWaitId ?? null;
 
   return {
     checkingWaitId,
-    checking:
-      checkingWaitId !== null &&
-      !facts.chats.some((chat) => !chat.isRoot && chat.running),
+    checking: checkingWaitId !== null,
   };
 }
 
@@ -1142,9 +1148,8 @@ function questionEntry(
     ? "required"
     : "optional";
 
-  const asking = open.find(({ mode }) => mode === questionMode)?.chat;
-  const from = asking && !asking.isRoot ? asking.title : null;
-  const running = facts.chats.find((chat) => chat.running);
+  const root = rootChatOf(facts);
+  const running = root?.running ? root : undefined;
 
   return entry(facts, {
     view: "inbox",
@@ -1157,7 +1162,7 @@ function questionEntry(
         textOnly: true,
       }),
       questionMode,
-      questionFrom: from,
+      questionFrom: null,
     },
     running: running
       ? {
@@ -1192,7 +1197,9 @@ const WAITING_KIND: Readonly<Record<InboxWaitKind, InboxWaitingKind>> = {
 };
 
 function scheduledSends(facts: InboxFamilyFacts): InboxWaitFacts[] {
-  return facts.waits.filter((wait) => wait.kind === "send-later");
+  return facts.waits.filter(
+    (wait) => wait.threadId === facts.rootId && wait.kind === "send-later",
+  );
 }
 
 function waitingReason(wait: InboxWaitFacts): string {
@@ -1304,7 +1311,9 @@ function waitingRow(
 }
 
 function workBlocker(facts: InboxFamilyFacts): InboxChatFacts | undefined {
-  return facts.chats.find((chat) => chat.blockedLabel !== undefined);
+  const root = rootChatOf(facts);
+
+  return root?.blockedLabel !== undefined ? root : undefined;
 }
 
 export function decideInboxState(
@@ -1318,6 +1327,8 @@ export function decideInboxState(
   | "optionalQuestion"
   | "pendingResults"
 > {
+  const root = rootChatOf(facts);
+
   const assessed =
     facts.assessment.fresh && facts.assessment.availability === "available";
 
@@ -1362,12 +1373,17 @@ export function decideInboxState(
       facts.assessment.archiveEligible,
   });
 
-  if (facts.archivedAt !== null) return result("archive", "none", "");
+  if (facts.archivedAt !== null)
+    return result(
+      inboxStateFromWorkLabel("open", "archived", { archived: true }),
+      "none",
+      "",
+    );
 
   if (facts.continuation)
     return {
       ...result(
-        "finished",
+        inboxStateFromWorkLabel("open", "continued"),
         "recap",
         `Continued in ${facts.continuation.title}`,
         facts.continuation.threadId,
@@ -1382,13 +1398,14 @@ export function decideInboxState(
       ({ mode, question }) => mode === "required" && !question.textOnly,
     ) ?? open.find(({ mode }) => mode === "required");
 
-  const questionResult = ({ chat, question, mode }: (typeof open)[number]) =>
+  const questionResult = ({ chat, question }: (typeof open)[number]) =>
     result(
-      open.every((item) => item.question.textOnly) ? "blocked" : "needs-you",
+      inboxStateFromWorkLabel(
+        open.every((item) => item.question.textOnly) ? "blocked" : "needs-you",
+        "required-input",
+      ),
       "question",
-      mode === "required" && !chat.isRoot
-        ? `${chat.title}: ${question.label}`
-        : question.label,
+      question.label,
       chat.threadId,
       null,
     );
@@ -1398,22 +1415,23 @@ export function decideInboxState(
 
   if (failed)
     return result(
-      "failed",
+      inboxStateFromWorkLabel("failed", "run-failed"),
       "failure",
       formatErrorWithCode(
         `Failed: ${failed.failure.reason}`,
         failed.failure.errorCode,
       ),
-      failed.chat.threadId,
+      facts.rootId,
     );
-  const gap = facts.chats.find((chat) => chat.coverageGap !== null);
+
+  const gap = root?.coverageGap ? root : undefined;
 
   if (gap)
     return result(
-      "needs-you",
+      inboxStateFromWorkLabel("needs-you", "unverified-work"),
       "unverified",
       gap.coverageGap ?? "Work ownership could not be verified.",
-      gap.threadId,
+      facts.rootId,
     );
 
   const decision = [...receipts]
@@ -1424,37 +1442,43 @@ export function decideInboxState(
 
   if (proposal)
     return result(
-      "needs-you",
+      inboxStateFromWorkLabel("needs-you", "proposal"),
       "decision",
       proposalLabel(proposal),
-      proposal.threadId,
+      facts.rootId,
     );
 
   if (decision) {
+    const needsReply = resultPrimary(facts, receipts).kind === "reply";
+
     return result(
-      resultPrimary(facts, receipts).kind === "reply" ? "blocked" : "needs-you",
+      inboxStateFromWorkLabel(
+        needsReply ? "blocked" : "needs-you",
+        "decision-receipt",
+      ),
       "decision",
       decision.summary,
-      decision.threadId,
+      facts.rootId,
     );
   }
 
   const ask = ownerAsk(facts);
 
-  if (ask) return result("finished", "ask", ask);
+  if (ask)
+    return result(inboxStateFromWorkLabel("open", "assessed-ask"), "ask", ask);
 
   const { checkingWaitId, checking } = deriveCheckingState(facts);
 
-  const running = facts.chats.find((chat) => chat.running);
-  const working = facts.chats.find((chat) => chat.working);
+  const running = root?.running ? root : undefined;
+  const working = root?.working ? root : undefined;
   const snoozed = snoozedQuestion(facts);
 
   const activity = (chat: InboxChatFacts, badge = false) =>
     result(
-      "working",
+      inboxStateFromWorkLabel("working", "owned-work"),
       "activity",
       chat.runningLabel ?? "Working",
-      chat.threadId,
+      facts.rootId,
       badge && optional
         ? {
             id: optional.question.id,
@@ -1465,7 +1489,11 @@ export function decideInboxState(
     );
 
   const waiting = (row: InboxWaitingRow) =>
-    result("waiting", "wait", row.reason);
+    result(
+      inboxStateFromWorkLabel("waiting", "external-wait"),
+      "wait",
+      row.reason,
+    );
 
   if (working && !checking) {
     const row = snoozed?.mode === "required" ? waitingRow(facts, null) : null;
@@ -1476,10 +1504,21 @@ export function decideInboxState(
   const blocker = workBlocker(facts);
 
   if (!running && blocker?.blockedLabel !== undefined)
-    return result("blocked", "ask", blocker.blockedLabel, blocker.threadId);
+    return result(
+      inboxStateFromWorkLabel("blocked", "blocked"),
+      "ask",
+      blocker.blockedLabel,
+      facts.rootId,
+    );
 
   const owesDelivery = facts.shelvedAt === null && facts.waiters.length > 0;
-  const deliver = () => result("waiting", "deliver", deliverReason(facts));
+
+  const deliver = () =>
+    result(
+      inboxStateFromWorkLabel("waiting", "owes-delivery"),
+      "deliver",
+      deliverReason(facts),
+    );
 
   if (receipts.length > 0) {
     const continues = hasOngoingWork(facts);
@@ -1490,7 +1529,7 @@ export function decideInboxState(
       return running
         ? activity(running)
         : result(
-            "waiting",
+            inboxStateFromWorkLabel("waiting", "external-wait"),
             "wait",
             waitingRow(facts, checkingWaitId)?.reason ?? "Waiting",
           );
@@ -1514,21 +1553,32 @@ export function decideInboxState(
 
     if (owesDelivery) return deliver();
 
-    if (facts.shelvedAt !== null) return result("resting", "none", "");
+    if (facts.shelvedAt !== null)
+      return result(
+        inboxStateFromWorkLabel("open", "shelved", { shelved: true }),
+        "none",
+        "",
+      );
   }
 
   if (assessed)
-    return result("finished", "recap", recap || facts.assessment.reason);
+    return result(
+      inboxStateFromWorkLabel("open", "assessed-open"),
+      "recap",
+      recap || facts.assessment.reason,
+    );
   const missing = notAssessedReason(facts);
 
   return result(
-    "finished",
+    inboxStateFromWorkLabel("open", "assessment-unavailable"),
     "unassessed",
     `Finished, not assessed${missing ? `: ${missing}` : ""}`,
   );
 }
 
 export function projectInboxFamily(facts: InboxFamilyFacts): InboxEntry {
+  const root = rootChatOf(facts);
+
   if (facts.archivedAt !== null) return entry(facts, { view: "archive" });
 
   const activityAt = familyActivityAt(facts);
@@ -1563,12 +1613,12 @@ export function projectInboxFamily(facts: InboxFamilyFacts): InboxEntry {
     const primary: InboxPrimary = failure.canResume
       ? {
           kind: "resume",
-          targetThreadId: chat.threadId,
-          targetTitle: chat.isRoot ? null : chat.title,
+          targetThreadId: facts.rootId,
+          targetTitle: null,
         }
       : {
           kind: "problem-chooser",
-          targetThreadId: chat.threadId,
+          targetThreadId: facts.rootId,
           retryAllowed: !failure.outwardEffectRan,
         };
 
@@ -1582,7 +1632,7 @@ export function projectInboxFamily(facts: InboxFamilyFacts): InboxEntry {
     });
   }
 
-  const gap = facts.chats.find((chat) => chat.coverageGap !== null);
+  const gap = root?.coverageGap ? root : undefined;
 
   if (gap) {
     const card = baseCard(
@@ -1598,7 +1648,7 @@ export function projectInboxFamily(facts: InboxFamilyFacts): InboxEntry {
       card: {
         ...card,
         failure: {
-          threadId: gap.threadId,
+          threadId: facts.rootId,
           reason: gap.coverageGap ?? "Work ownership could not be verified.",
           queuedCount: 0,
           scheduledCount: 0,
@@ -1624,11 +1674,11 @@ export function projectInboxFamily(facts: InboxFamilyFacts): InboxEntry {
     return entry(facts, { view: "inbox", card });
   }
 
-  const running = facts.chats.find((chat) => chat.running);
+  const running = root?.running ? root : undefined;
   const snoozed = snoozedQuestion(facts);
 
   const { checkingWaitId, checking } = deriveCheckingState(facts);
-  const working = facts.chats.find((chat) => chat.working);
+  const working = root?.working ? root : undefined;
 
   const onlyWorkReports = receipts.every((receipt) =>
     isWorkReport(facts, receipt),

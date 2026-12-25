@@ -902,7 +902,7 @@ describe("push sender", () => {
   });
 
   it.each(["pending", "starting", "active", "stopping"] as const)(
-    "suppresses completion while a hidden child is %s",
+    "delivers completion even while a hidden child is %s",
     async (status) => {
       const host = await setup();
       await host.addSubscription();
@@ -916,13 +916,12 @@ describe("push sender", () => {
         thread,
         lastAssistantText: "Waiting for the child.",
       });
-      await waitForCoalesce();
-      expect(host.expo.requests).toEqual([]);
-      expect(host.harness.realtimeSignals).toEqual([]);
+      await vi.waitFor(() => expect(host.expo.requests).toHaveLength(1));
+      expect(host.expo.requests[0]?.[0]?.data.threadId).toBe(thread.id);
     },
   );
 
-  it("checks child turns past the first page", async () => {
+  it("ignores child turns past the first page when delivering parent completion", async () => {
     const host = await setup();
     await host.addSubscription();
     const thread = host.setThread();
@@ -936,12 +935,11 @@ describe("push sender", () => {
       thread,
       lastAssistantText: "Waiting for the last child.",
     });
-    await waitForCoalesce();
-    expect(host.expo.requests).toEqual([]);
-    expect(host.harness.realtimeSignals).toEqual([]);
+    await vi.waitFor(() => expect(host.expo.requests).toHaveLength(1));
+    expect(host.expo.requests[0]?.[0]?.data.threadId).toBe(thread.id);
   });
 
-  it("checks work in nested child chats", async () => {
+  it("ignores work in nested child chats when delivering parent completion", async () => {
     const host = await setup();
     await host.addSubscription();
     const thread = host.setThread();
@@ -951,9 +949,8 @@ describe("push sender", () => {
       thread,
       lastAssistantText: "Waiting for the grandchild.",
     });
-    await waitForCoalesce();
-    expect(host.expo.requests).toEqual([]);
-    expect(host.harness.realtimeSignals).toEqual([]);
+    await vi.waitFor(() => expect(host.expo.requests).toHaveLength(1));
+    expect(host.expo.requests[0]?.[0]?.data.threadId).toBe(thread.id);
   });
 
   it("finds the finishing chat past the first activity page", async () => {
@@ -2456,9 +2453,7 @@ describe("thread notification levels", () => {
       interaction: question,
     });
     await waitForCoalesce();
-    expect(host.clientSignals().map((signal) => signal.payload)).toEqual([
-      expect.objectContaining({ threadId: subWorker.id, body: "Ship it?" }),
-    ]);
+    expect(host.clientSignals().map((signal) => signal.payload)).toEqual([]);
 
     host.moveThread(worker.id, muted.id);
     await expect(host.getLevel(subWorker.id)).resolves.toMatchObject({
@@ -2795,17 +2790,13 @@ describe("thread notification levels", () => {
         threadId: failing.id,
         body: "Provider crashed",
       }),
-      expect.objectContaining({
-        threadId: inheritedQuiet.id,
-        body: "Merge?",
-      }),
     ]);
 
     await host.harness.behavior.setSettings({ defaultLevel: "input-only" });
     const plain = host.setThread({ id: "plain" });
     await host.emitIdle(plain, "Done");
     await waitForCoalesce();
-    expect(host.clientSignals()).toHaveLength(3);
+    expect(host.clientSignals()).toHaveLength(2);
   });
 
   it("notifies only chosen trees under a muted default, their workers no louder than the child level", async () => {
@@ -2844,10 +2835,7 @@ describe("thread notification levels", () => {
     await host.harness.behavior.setSettings({ childLevel: "all" });
     await host.emitIdle(plainWorker, "Worker done again");
     await waitForCoalesce();
-    expect(host.clientSignals().at(-1)?.payload).toMatchObject({
-      threadId: plainWorker.id,
-      body: "Worker done again",
-    });
+    expect(host.clientSignals()).toHaveLength(1);
   });
 });
 

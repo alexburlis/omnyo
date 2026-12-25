@@ -35,7 +35,6 @@ import {
   settleProducer,
   startProducer,
 } from "../services/inbox/engine.js";
-import { inboxRootOf } from "../services/inbox/family.js";
 import { createSharedInboxSnapshot } from "../services/inbox/shared-snapshot.js";
 import {
   getWait,
@@ -109,10 +108,11 @@ function requirePluginActor(actor: InboxActor, what: string): string {
 }
 
 function notifyRoot(deps: AppDeps, threadId: string): void {
-  const rootId = inboxRootOf(deps.db, threadId)?.id ?? threadId;
-
-  for (const id of new Set([threadId, rootId]))
-    deps.hub.notifyThread(id, ["work-changed"], audienceForThread(deps.db, id));
+  deps.hub.notifyThread(
+    threadId,
+    ["work-changed"],
+    audienceForThread(deps.db, threadId),
+  );
 }
 
 export function registerInboxRoutes(app: Hono, deps: AppDeps): void {

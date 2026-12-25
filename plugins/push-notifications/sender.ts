@@ -770,6 +770,16 @@ export function createPushSender(args: CreatePushSenderArgs): PushSender {
     newer.eventAt = Math.max(newer.eventAt, entry.eventAt);
   }
 
+  function isChildThread(thread: {
+    parentThreadId: string | null;
+    lifecycleOwnerThreadId?: string | null;
+  }): boolean {
+    return (
+      thread.parentThreadId !== null ||
+      (thread.lifecycleOwnerThreadId ?? null) !== null
+    );
+  }
+
   async function isWorkFinished(thread: ThreadResponse): Promise<boolean> {
     let found = false;
 
@@ -796,28 +806,6 @@ export function createPushSender(args: CreatePushSenderArgs): PushSender {
         api.log.warn(`Completion activity unavailable for thread ${thread.id}`);
 
         return false;
-      }
-    }
-
-    const parents = new Set([thread.id]);
-
-    for (const parentThreadId of parents) {
-      for (let offset = 0; ; offset += THREAD_ACTIVITY_PAGE_SIZE) {
-        const children = await api.sdk.threads.list({
-          parentThreadId,
-          includeHidden: true,
-          limit: THREAD_ACTIVITY_PAGE_SIZE,
-          offset,
-        });
-
-        for (const child of children) {
-          if (child.archivedAt !== null || child.deletedAt !== null) continue;
-
-          if (hasOpenWork(child)) return false;
-          parents.add(child.id);
-        }
-
-        if (children.length < THREAD_ACTIVITY_PAGE_SIZE) break;
       }
     }
 
@@ -1026,7 +1014,8 @@ export function createPushSender(args: CreatePushSenderArgs): PushSender {
       thread.deletedAt !== null ||
       thread.archivedAt !== null ||
       thread.visibility !== "visible" ||
-      thread.pluginHome
+      thread.pluginHome ||
+      isChildThread(thread)
     ) {
       return null;
     }
@@ -1772,6 +1761,7 @@ export function createPushSender(args: CreatePushSenderArgs): PushSender {
       );
     },
     onInteractionPending(payload) {
+      if (isChildThread(payload.thread)) return;
       schedule(
         payload.thread.id,
         "pending-interaction",
@@ -1779,10 +1769,11 @@ export function createPushSender(args: CreatePushSenderArgs): PushSender {
       );
     },
     onThreadFailed({ thread, error }) {
+      if (isChildThread(thread)) return;
       schedule(thread.id, "thread-error", firstLine(error ?? ""));
     },
     onThreadIdle({ thread, lastAssistantText }) {
-      if (thread.visibility !== "visible") return;
+      if (thread.visibility !== "visible" || isChildThread(thread)) return;
       schedule(thread.id, "turn-finished", lastAssistantText ?? "");
     },
     onPresenceReported() {

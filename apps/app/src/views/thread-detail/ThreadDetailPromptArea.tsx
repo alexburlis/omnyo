@@ -2801,8 +2801,7 @@ export function ThreadDetailPromptArea({
     !hasPendingInteraction &&
     !hasRequiredNativeQuestion &&
     readOnlyViewerPermission === null &&
-    inboxReasonData.needsYou !== null &&
-    inboxReasonData.needsYou.action.kind !== "open-chat";
+    inboxReasonData.needsYou !== null;
 
   const canActOnNeedsYou =
     !shouldHideComposer &&

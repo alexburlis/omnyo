@@ -379,18 +379,30 @@ describe("inbox turns on the real server", () => {
         const result = await snapshot(world);
         const shown = entryOf(result, root.id);
 
-        expect(result.inbox.map((entry) => entry.threadId)).toContain(root.id);
-        expect(result.running.map((entry) => entry.threadId)).not.toContain(
-          root.id,
-        );
-        expect(shown?.card).toMatchObject({
-          kind: "question",
-          questionMode: "optional",
-          questionIds: [question.id],
-          questionFrom: location === "root" ? null : asking.title,
-          actions: ["archive", "wait", "reply", "shelf"],
-        });
-        expect(shown?.running?.label).toBeTruthy();
+        if (location === "root") {
+          expect(result.inbox.map((entry) => entry.threadId)).toContain(
+            root.id,
+          );
+          expect(result.running.map((entry) => entry.threadId)).not.toContain(
+            root.id,
+          );
+          expect(shown?.card).toMatchObject({
+            kind: "question",
+            questionMode: "optional",
+            questionIds: [question.id],
+            questionFrom: null,
+            actions: ["archive", "wait", "reply", "shelf"],
+          });
+          expect(shown?.running?.label).toBeTruthy();
+        } else {
+          expect(result.running.map((entry) => entry.threadId)).toContain(
+            root.id,
+          );
+          expect(result.inbox.map((entry) => entry.threadId)).not.toContain(
+            root.id,
+          );
+        }
+
         expect(getThread(harness.db, root.id)?.status).toBe("active");
         expect(
           summarizeThreadAttention(

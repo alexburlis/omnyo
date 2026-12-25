@@ -31,7 +31,7 @@ import { readActiveRootWorkSignals } from "../threads/thread-work.js";
 import { ThreadWorkFacts } from "../threads/thread-work-facts.js";
 import { resolveFailedTurnDetails } from "../threads/turn-failed.js";
 import { isAdmittingToInbox } from "./admission.js";
-import { listFamilyThreads, type InboxThreadRow } from "./family.js";
+import { type InboxThreadRow } from "./family.js";
 import { readTurnProgress } from "./turn-progress.js";
 import {
   getLatestMove,
@@ -215,21 +215,7 @@ export function collectInboxEntries(
     roots.map(({ id }) => id),
   );
 
-  const families = listFamilyThreads(
-    db,
-    roots.map((root) => root.id),
-    { excludeHandoffPredecessors: true },
-  );
-
-  const memberIds = roots.flatMap((root) => [
-    root.id,
-    ...(families.get(root.id) ?? [])
-      .filter(
-        (member) =>
-          member.archivedAt === null && !isAdmittingToInbox(member.id),
-      )
-      .map((member) => member.id),
-  ]);
+  const memberIds = roots.map((root) => root.id);
 
   const listRows = listThreadsWithPendingInteractionState(db, {
     threadIds: memberIds,
@@ -475,24 +461,14 @@ export function collectInboxEntries(
   for (const root of roots) {
     const continuation = continuations.get(root.id);
     const rootSignals = rootSignalsByRoot.get(root.id);
-    const handledChildren = rootSignals?.handledChildThreadIds;
     const pluginWaits = rootSignals?.pluginWaits ?? [];
 
-    const members = [
-      root,
-      ...(families.get(root.id) ?? []).filter(
-        (member) => member.archivedAt === null,
-      ),
-    ];
+    const members = [root];
 
     const chats: InboxChatFacts[] = members.map((member) => {
       const entry = entries.get(member.id);
       const work = entry?.work ?? null;
-
-      const failure =
-        member.id !== root.id && handledChildren?.has(member.id)
-          ? undefined
-          : failuresByThread.get(member.id)?.at(-1);
+      const failure = failuresByThread.get(member.id)?.at(-1);
 
       const memberQueued = queuedByThread.get(member.id) ?? [];
 
@@ -737,10 +713,7 @@ export function collectInboxEntries(
       receipts: (receiptsByRoot.get(root.id) ?? [])
         .filter(
           (receipt) =>
-            !(
-              receipt.threadId !== root.id &&
-              handledChildren?.has(receipt.threadId)
-            ) &&
+            receipt.threadId === root.id &&
             (!isChatStallReceipt(receipt) ||
               ownerStallReceiptIds.has(receipt.id)),
         )

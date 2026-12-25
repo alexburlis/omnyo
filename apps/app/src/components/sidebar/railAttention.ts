@@ -21,15 +21,8 @@ export const EMPTY_RAIL_ATTENTION: Readonly<RailAttentionCounts> = {
   hasRunningWork: false,
 };
 
-function ownWorkLabel(thread: ThreadListEntry) {
-  return (
-    thread.work?.experimental_ownState?.primary.label ??
-    thread.work?.primary.label
-  );
-}
-
 export function railChatState(thread: ThreadListEntry): RailChatState {
-  switch (ownWorkLabel(thread)) {
+  switch (thread.work?.primary.label) {
     case "needs-you":
       return "needs";
     case "working":
@@ -63,14 +56,12 @@ export function railRoots(threads: readonly ThreadListEntry[]): RailRoot[] {
     )
     .map((thread) => {
       const work = thread.work;
-      const own = work?.experimental_ownState;
 
       return {
         thread,
         state: railChatState(thread),
         hasRunningWork:
-          ownWorkLabel(thread) === "working" ||
-          (own?.hasActivity ?? (work?.activity.length ?? 0) > 0),
+          work?.primary.label === "working" || (work?.activity.length ?? 0) > 0,
         unread: !isThreadRead(thread),
       };
     });
@@ -177,7 +168,7 @@ export function inboxTriage(
       continue;
     } else if (root.unread) {
       counts.unread += 1;
-    } else if (ownWorkLabel(root.thread) === "ready-to-archive") {
+    } else if (root.thread.work?.primary.label === "ready-to-archive") {
       counts.ready += 1;
     }
   }

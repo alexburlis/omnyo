@@ -932,14 +932,6 @@ describe("shared thread work API", () => {
             .set({ status: "active" })
             .where(eq(threads.id, grandchild.id))
             .run();
-          expect((await archive()).status).toBe(409);
-          expect(getThread(harness.db, parent.id)?.archivedAt).toBeNull();
-          expect(getThread(harness.db, grandchild.id)?.archivedAt).toBeNull();
-          harness.db
-            .update(threads)
-            .set({ status: "idle" })
-            .where(eq(threads.id, grandchild.id))
-            .run();
         }
 
         const response = await archive();
@@ -1311,18 +1303,6 @@ describe("shared thread work API", () => {
   });
 });
 
-const settledSignals: ThreadWorkContribution = {
-  kind: "signals",
-  signals: {
-    complete: true,
-    validUntil: Date.now() + 600_000,
-    activity: [],
-    waits: [],
-    failures: [],
-    postponement: null,
-  },
-};
-
 describe("work of chats a chat launched or parents", () => {
   it("records the calling chat as the launcher of a chat it creates", async () => {
     await withTestHarness(async (harness) => {
@@ -1362,7 +1342,7 @@ describe("work of chats a chat launched or parents", () => {
     });
   });
 
-  it("keeps a launcher out of Ready to archive while a chat it launched still works", async () => {
+  it("keeps a launcher ready to archive even while a chat it launched still works", async () => {
     await withTestHarness(async (harness) => {
       const {
         project,
@@ -1387,31 +1367,18 @@ describe("work of chats a chat launched or parents", () => {
           .status,
       ).toBe(200);
 
-      const held = await read(harness, launcher.id);
-      expect(held.primary.label).toBe("working");
-      expect(held.archive).toMatchObject({
-        eligible: false,
-        recommended: false,
+      const launcherWork = await read(harness, launcher.id);
+      expect(launcherWork.primary.label).toBe("ready-to-archive");
+      expect(launcherWork.archive).toMatchObject({
+        eligible: true,
+        recommended: true,
       });
-      expect(held.activity).toContainEqual(
-        expect.objectContaining({
-          id: launched.id,
-          phase: "running",
-          actor: { kind: "thread", id: launched.id, label: "Execute the plan" },
-        }),
-      );
-
-      expect(
-        (await publish(harness, launched.id, "release:1", settledSignals))
-          .status,
-      ).toBe(200);
-      expect((await read(harness, launcher.id)).primary.label).toBe(
-        "ready-to-archive",
-      );
+      expect(launcherWork.activity).toEqual([]);
+      expect((await read(harness, launched.id)).primary.label).toBe("working");
     });
   });
 
-  it("surfaces a visible failed child as failed rather than waiting while ignoring a failed hidden worker", async () => {
+  it("ignores both failed visible children and failed hidden workers on the parent", async () => {
     await withTestHarness(async (harness) => {
       const {
         project,
@@ -1429,9 +1396,6 @@ describe("work of chats a chat launched or parents", () => {
         lifecycleOwnerThreadId: parent.id,
         title: "Hidden worker",
       });
-      expect((await read(harness, parent.id)).primary.label).toBe(
-        "ready-to-archive",
-      );
 
       const child = seedThread(harness.deps, {
         projectId: project.id,
@@ -1441,23 +1405,16 @@ describe("work of chats a chat launched or parents", () => {
         title: "Child chat",
       });
 
-      const held = await read(harness, parent.id);
-      expect(held.primary.label).toBe("failed");
-      expect(held.waits).toEqual([]);
-      expect(held.experimental_ownState).toMatchObject({
-        primary: { label: "ready-to-archive" },
-        hasActivity: false,
-      });
-      expect(held.failures).toContainEqual(
-        expect.objectContaining({
-          code: "child-failed",
-          sourceId: child.id,
-        }),
-      );
+      const parentWork = await read(harness, parent.id);
+      expect(parentWork.primary.label).toBe("ready-to-archive");
+      expect(parentWork.waits).toEqual([]);
+      expect(parentWork.failures).toEqual([]);
+      expect("experimental_ownState" in parentWork).toBe(false);
+      expect((await read(harness, child.id)).primary.label).toBe("failed");
     });
   });
 
-  it("rolls a grandchild's work up through an idle launched chat and notifies each launcher", async () => {
+  it("keeps grandchild work local and only notifies the changed thread", async () => {
     await withTestHarness(async (harness) => {
       const { project, environment, thread: root } = seedThreadFixture(harness);
       await seedAssessedTurn(harness, root.id);
@@ -1494,23 +1451,17 @@ describe("work of chats a chat launched or parents", () => {
         unsubscribe();
       }
 
-      expect([...notified].sort()).toEqual(
-        [leaf.id, middle.id, root.id].sort(),
-      );
+      expect([...notified]).toEqual([leaf.id]);
 
       const rootWork = await read(harness, root.id);
-      expect(rootWork.primary.label).toBe("working");
-      expect(rootWork.experimental_ownState).toMatchObject({
-        primary: { label: "ready-to-archive" },
-        hasActivity: false,
-      });
-      expect(rootWork.activity).toContainEqual(
-        expect.objectContaining({ id: middle.id }),
-      );
+      expect(rootWork.primary.label).toBe("ready-to-archive");
+      expect(rootWork.activity).toEqual([]);
+      expect((await read(harness, middle.id)).primary.label).toBe("open");
+      expect((await read(harness, leaf.id)).primary.label).toBe("working");
     });
   });
 
-  it("settles work across a launch cycle", async () => {
+  it("keeps work strictly local even across a launch cycle", async () => {
     await withTestHarness(async (harness) => {
       const {
         project,
@@ -1534,12 +1485,12 @@ describe("work of chats a chat launched or parents", () => {
       expect(
         (await publish(harness, second.id, "release:1", activeSignals)).status,
       ).toBe(200);
-      expect((await read(harness, first.id)).primary.label).toBe("working");
+      expect((await read(harness, first.id)).primary.label).toBe("open");
       expect((await read(harness, second.id)).primary.label).toBe("working");
     });
   });
 
-  it("rolls a blocked visible child up as blocked rather than waiting", async () => {
+  it("does not roll a blocked visible child onto its parent", async () => {
     await withTestHarness(async (harness) => {
       const {
         project,
@@ -1571,9 +1522,10 @@ describe("work of chats a chat launched or parents", () => {
       });
 
       const parentWork = await read(harness, parent.id);
-      expect(parentWork.primary.label).toBe("blocked");
+      expect(parentWork.primary.label).toBe("ready-to-archive");
       expect(parentWork.waits).toEqual([]);
-      expect(parentWork.archive.eligible).toBe(false);
+      expect(parentWork.archive.eligible).toBe(true);
+      expect((await read(harness, child.id)).primary.label).toBe("needs-you");
     });
   });
 
@@ -1710,7 +1662,7 @@ describe("work of chats a chat launched or parents", () => {
     });
   });
 
-  it("excludes superseded handoff predecessors from continuation work while keeping real child waits and failures", async () => {
+  it("ignores reparented failed children and timed children across handoff continuations", async () => {
     await withTestHarness(async (harness) => {
       const {
         project,
@@ -1729,54 +1681,22 @@ describe("work of chats a chat launched or parents", () => {
         waitingOn: { kind: "time" },
       });
 
-      const second = seedThread(harness.deps, {
+      const continuation = seedThread(harness.deps, {
         projectId: project.id,
         environmentId: environment.id,
         originKind: "handoff",
         sourceThreadId: first.id,
-        status: "error",
+        status: "idle",
         title: "Handoff v2",
       });
 
       harness.db
         .update(threads)
-        .set({ parentThreadId: second.id })
+        .set({ parentThreadId: continuation.id })
         .where(eq(threads.id, first.id))
         .run();
 
-      harness.db
-        .insert(threadFailures)
-        .values({
-          id: "failure-v2",
-          threadId: second.id,
-          state: "actionable",
-          reason: "Old skill error",
-          createdAt: now,
-          updatedAt: now,
-        })
-        .run();
-
-      const continuation = seedThread(harness.deps, {
-        projectId: project.id,
-        environmentId: environment.id,
-        originKind: "handoff",
-        sourceThreadId: second.id,
-        status: "idle",
-        title: "Handoff v3",
-      });
-
-      harness.db
-        .update(threads)
-        .set({ parentThreadId: continuation.id })
-        .where(eq(threads.id, second.id))
-        .run();
-
       await seedAssessedTurn(harness, continuation.id);
-
-      const cleanWork = await read(harness, continuation.id);
-      expect(cleanWork.primary.label).toBe("ready-to-archive");
-      expect(cleanWork.waits).toEqual([]);
-      expect(cleanWork.failures).toEqual([]);
 
       const timedChild = seedThread(harness.deps, {
         projectId: project.id,
@@ -1811,27 +1731,28 @@ describe("work of chats a chat launched or parents", () => {
         now,
       });
 
-      const waitingWork = await read(harness, continuation.id);
-      expect(waitingWork.primary.label).toBe("waiting");
-      expect(waitingWork.waits).toContainEqual(
-        expect.objectContaining({ id: timedChild.id }),
-      );
-
       const failedChild = seedThread(harness.deps, {
         projectId: project.id,
         environmentId: environment.id,
         parentThreadId: continuation.id,
+        launchedByThreadId: first.id,
         status: "error",
-        title: "Real failed child",
+        title: "Campaign A independent verification on 3090",
       });
 
-      const failedWork = await read(harness, continuation.id);
-      expect(failedWork.primary.label).toBe("failed");
-      expect(failedWork.failures).toContainEqual(
-        expect.objectContaining({
-          code: "child-failed",
-          sourceId: failedChild.id,
-        }),
+      const work = await read(harness, continuation.id);
+      expect(work.primary.label).toBe("ready-to-archive");
+      expect(work.waits).toEqual([]);
+      expect(work.failures).toEqual([]);
+      expect(work.archive).toMatchObject({
+        eligible: true,
+        recommended: true,
+      });
+      expect((await read(harness, timedChild.id)).primary.label).toBe(
+        "waiting",
+      );
+      expect((await read(harness, failedChild.id)).primary.label).toBe(
+        "failed",
       );
     });
   });
@@ -1877,7 +1798,7 @@ describe("work of chats a chat launched or parents", () => {
     });
   });
 
-  it("suppresses child-failed escalation and surfaces plugin notices when handledChildThreadIds marks a skipped child", async () => {
+  it("keeps child failures off the parent and surfaces plugin notices without handledChildThreadIds", async () => {
     await withTestHarness(async (harness) => {
       const {
         project,
@@ -1917,6 +1838,9 @@ describe("work of chats a chat launched or parents", () => {
         { kind: "user", id: null, label: "You" },
       ]);
 
+      expect((await read(harness, parent.id)).primary.label).toBe("open");
+      expect((await read(harness, parent.id)).failures).toEqual([]);
+
       const contribution = {
         kind: "signals" as const,
         signals: {
@@ -1936,7 +1860,6 @@ describe("work of chats a chat launched or parents", () => {
           ],
           failures: [],
           postponement: null,
-          handledChildThreadIds: [failedChild.id],
           notices: [
             {
               id: "sm-skip:inv_1",
@@ -1955,16 +1878,6 @@ describe("work of chats a chat launched or parents", () => {
           ],
         },
       };
-
-      const inactivePublished = await publish(
-        harness,
-        parent.id,
-        "state-machines",
-        contribution,
-      );
-
-      expect(inactivePublished.status).toBe(200);
-      expect((await read(harness, parent.id)).primary.label).toBe("failed");
 
       const published = await publish(
         harness,

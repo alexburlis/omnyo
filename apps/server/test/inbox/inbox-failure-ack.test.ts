@@ -266,12 +266,7 @@ describe("exact failure acknowledgment on the real server", () => {
           ).json(),
         );
 
-      expect((await readParent()).failures).toContainEqual(
-        expect.objectContaining({
-          code: "child-failed",
-          failureId: failure.id,
-        }),
-      );
+      expect((await readParent()).failures).toEqual([]);
 
       expect((await retire(child.id)).status).toBe(403);
       expect((await retire()).status).toBe(200);
@@ -282,13 +277,7 @@ describe("exact failure acknowledgment on the real server", () => {
         state: "resolved",
         resolvedBy: "acknowledged",
       });
-      expect(after.receipts.at(-1)).toMatchObject({
-        outcomeRef: failure.id,
-        handledAt: expect.any(Number),
-        summary: expect.stringContaining(
-          "Parent retained the unfinished task.",
-        ),
-      });
+      expect(after.receipts).toEqual(before.receipts);
       expect(getThread(harness.db, child.id)?.status).toBe("idle");
       expect((await readParent()).failures).toEqual([]);
       expect(entryOf(await snapshot(world), parent.id)?.state).not.toBe(
@@ -428,14 +417,7 @@ describe("exact failure acknowledgment on the real server", () => {
       const after = rows(harness);
       expect(after.history).toEqual(before.history);
       expect(after.inputs).toEqual(before.inputs);
-      expect(after.receipts).toHaveLength(before.receipts.length + 1);
-      expect(after.receipts.at(-1)).toMatchObject({
-        outcomeRef: failureId,
-        summary: expect.stringContaining(
-          "Preparation was completed and verified by the parent.",
-        ),
-        handledAt: expect.any(Number),
-      });
+      expect(after.receipts).toEqual(before.receipts);
       expect(after.failures[0]).toMatchObject({
         turnId: turn.turnId,
         state: "resolved",
@@ -480,15 +462,8 @@ describe("exact failure acknowledgment on the real server", () => {
         }),
       );
       const parentBefore = await readWork(parentId);
-      expect(parentBefore.failures).toContainEqual(
-        expect.objectContaining({
-          code: "child-failed",
-          sourceId: childId,
-        }),
-      );
-      expect(parentBefore.waits).not.toContainEqual(
-        expect.objectContaining({ id: childId }),
-      );
+      expect(parentBefore.failures).toEqual([]);
+      expect(parentBefore.waits).toEqual([]);
       const before = rows(harness);
 
       const originalFailure = before.failures.find(
@@ -532,24 +507,7 @@ describe("exact failure acknowledgment on the real server", () => {
           updatedAt: expect.any(Number),
         }),
       ]);
-      expect(after.receipts).toHaveLength(before.receipts.length + 1);
-      expect(after.receipts.at(-1)).toMatchObject({
-        threadId: childId,
-        rootThreadId: parentId,
-        outcomeRef: failureId,
-        summary: expect.stringContaining(
-          "Preparation was completed and verified by the parent.",
-        ),
-        handledAt: expect.any(Number),
-      });
-
-      for (const receipt of before.receipts)
-        expect(after.receipts).toContainEqual({
-          ...receipt,
-          ...(receipt.id === originalFailure?.receiptId
-            ? { handledAt: expect.any(Number) }
-            : {}),
-        });
+      expect(after.receipts).toEqual(before.receipts);
       expect(getThread(harness.db, childId)?.status).toBe("idle");
       expect((await readWork(childId)).failures).toEqual([]);
       const parentAfter = await readWork(parentId);
@@ -1012,7 +970,7 @@ describe("exact failure acknowledgment on the real server", () => {
     });
   });
 
-  it("excludes handledChildThreadIds failures and surfaces plugin waits in Inbox while keeping child failures intact", async () => {
+  it("keeps child failures out of parent Inbox and surfaces plugin waits without handledChildThreadIds", async () => {
     await withTestHarness(async (harness) => {
       const fixture = await seedFailure(harness, "failed");
       const { world, parentId, childId, failureId } = fixture;
@@ -1023,8 +981,7 @@ describe("exact failure acknowledgment on the real server", () => {
       await endTurn(world, siblingTurn, "completed");
 
       const beforeEntry = entryOf(await snapshot(world), parentId);
-      expect(beforeEntry?.state).toBe("failed");
-      expect(beforeEntry?.view).toBe("inbox");
+      expect(beforeEntry?.state).not.toBe("failed");
 
       const published = await harness.app.request(
         `/api/v1/threads/${parentId}/work`,
@@ -1052,7 +1009,6 @@ describe("exact failure acknowledgment on the real server", () => {
                 ],
                 failures: [],
                 postponement: null,
-                handledChildThreadIds: [childId],
                 notices: [
                   {
                     id: "sm-skip:inv_1",

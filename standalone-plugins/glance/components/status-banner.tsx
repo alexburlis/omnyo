@@ -1,9 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import {
-  experimental_Icon as Icon,
-  experimental_useAppNavigate,
-  useSdk,
-} from "@omnyo/plugin-sdk/app";
+import { experimental_Icon as Icon, useSdk } from "@omnyo/plugin-sdk/app";
 import { Button } from "@omnyo/shared-ui/button";
 import { Notice } from "@omnyo/shared-ui/notice";
 import type { StatusTone } from "@omnyo/shared-ui/status-row";
@@ -38,7 +34,7 @@ function skippedStep(action: NoticeAction) {
   return { instanceId: refId.slice(0, separator), invocationId: refId.slice(separator + 1) };
 }
 
-type FailureOrigin = { kind: "child"; threadId: string } | { kind: "run" } | { kind: "job" };
+type FailureOrigin = { kind: "run" } | { kind: "job" };
 
 type BannerEntry =
   | {
@@ -76,7 +72,6 @@ type BannerActionState =
   | { kind: "error"; key: string; message: string };
 
 const failureTitles: Record<FailureOrigin["kind"], string> = {
-  child: "Child chat failed",
   run: "Run failed",
   job: "Background job failed",
 };
@@ -84,8 +79,6 @@ const failureTitles: Record<FailureOrigin["kind"], string> = {
 function failureOrigin(failure: WorkFailure | undefined, threadId: string): FailureOrigin {
   if (failure === undefined || failure.sourceId === null || failure.sourceId === threadId)
     return { kind: "run" };
-
-  if (failure.code === "child-failed") return { kind: "child", threadId: failure.sourceId };
 
   return { kind: "job" };
 }
@@ -146,8 +139,6 @@ function actionThreadId(entry: BannerEntry, threadId: string): string | null {
 
   if (entry.kind === "blocked") return null;
 
-  if (entry.origin.kind === "child") return entry.origin.threadId;
-
   return entry.origin.kind === "run" ? threadId : null;
 }
 
@@ -183,7 +174,6 @@ function dismissAction(sdk: ReturnType<typeof useSdk>, entry: BannerEntry, targe
 /** Renders compact status banners that say what failed and offer only actions that work for its source. */
 export function StatusBanner({ threadId, work, surface = "card" }: StatusBannerProps) {
   const sdk = useSdk();
-  const navigate = experimental_useAppNavigate();
   const [actionState, setActionState] = useState<BannerActionState>({ kind: "idle" });
   const [expanded, setExpanded] = useState<string | null>(null);
   const pending = useRef(false);
@@ -249,9 +239,6 @@ export function StatusBanner({ threadId, work, surface = "card" }: StatusBannerP
         const busy = isRetrying || isDismissing;
         const target = actionThreadId(entry, threadId);
 
-        const openThreadId =
-          entry.kind === "failed" && entry.origin.kind === "child" ? entry.origin.threadId : null;
-
         const dismiss = dismissAction(sdk, entry, target);
         const more = entry.kind === "failed" ? entry.more : [];
         const showMore = more.length > 0 && expanded === entry.key;
@@ -287,22 +274,6 @@ export function StatusBanner({ threadId, work, surface = "card" }: StatusBannerP
             actions={
               target !== null || dismiss ? (
                 <>
-                  {openThreadId !== null ? (
-                    <Button
-                      variant="ghost"
-                      size="xs"
-                      disabled={busy}
-                      onClick={() =>
-                        navigate.toThread(openThreadId, {
-                          experimental_userInitiated: true,
-                        })
-                      }
-                    >
-                      <Icon name="ArrowUpRight" aria-hidden="true" />
-                      <span>Open chat</span>
-                    </Button>
-                  ) : null}
-
                   {target !== null ? (
                     <Button
                       variant="soft"

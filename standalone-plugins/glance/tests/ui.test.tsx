@@ -2967,29 +2967,29 @@ describe("finished subtitles", () => {
   });
 
   it.each(["turn_1", null])(
-    "uses the owner session for the exact child failure with turn %s",
+    "renders a run failure without child redirect UI for turn %s",
     async (turnId) => {
       const { rpc } = fixtures();
       const retrySpy = vi.fn().mockResolvedValue({});
       const dismissSpy = vi.fn().mockResolvedValue({ acknowledged: true });
 
       const failedWork: ServerWork = {
-        ...serverWork("failed", "Child failed: hardware key required", ["Next owner unconfirmed"]),
+        ...serverWork("failed", "Hardware key required", ["Next owner unconfirmed"]),
         failures: [
           {
-            code: "child-failed",
-            text: "Replicate bug: Daybreak Blue hardware key required",
-            sourceId: "thr_child_1",
+            code: "run-failed",
+            text: "Daybreak Blue hardware key required",
+            sourceId: "thr_parent",
             failureId: "fail_1",
             turnId,
-            next: "Approve or dismiss this run on the failed child chat.",
+            next: "Re-authenticate and retry.",
           },
         ],
       };
 
-      const slot = renderSlot(
-        composerReadiness(),
-        {},
+      renderSlot(
+        { component: GlanceStatusSurfaces },
+        { showComposer: false },
         {
           pluginId: "glance",
           rpc,
@@ -3003,32 +3003,23 @@ describe("finished subtitles", () => {
         },
       );
 
-      const banner = await screen.findByRole("alert", { name: "Child chat failed" });
-      expect(banner.textContent).toContain("Child chat failed");
-      expect(banner.textContent).toContain("Replicate bug: Daybreak Blue hardware key required");
-      expect(banner.textContent).toContain("Approve or dismiss this run on the failed child chat.");
-      expect(banner.textContent).not.toContain("Next owner unconfirmed");
-      expect(banner.textContent).not.toContain("Next:");
+      const toggle = await screen.findByRole("button", { name: "Chat card" });
 
-      fireEvent.click(within(banner).getByRole("button", { name: "Open chat" }));
+      if (toggle.getAttribute("aria-expanded") !== "true") fireEvent.click(toggle);
 
-      expect(slot.inspection.navigateCalls).toEqual([
-        {
-          method: "toThread",
-          threadId: "thr_child_1",
-          options: { experimental_userInitiated: true },
-        },
-      ]);
+      const banner = await screen.findByRole("alert", { name: "Run failed" });
+      expect(banner.textContent).toContain("Daybreak Blue hardware key required");
+      expect(within(banner).queryByRole("button", { name: "Open chat" })).toBeNull();
 
       fireEvent.click(within(banner).getByRole("button", { name: "Retry" }));
       await waitFor(() => expect(retrySpy).toHaveBeenCalledTimes(1));
-      expect(retrySpy.mock.calls[0]?.[0]).toEqual({ threadId: "thr_child_1", now: true });
+      expect(retrySpy.mock.calls[0]?.[0]).toEqual({ threadId: "thr_parent", now: true });
 
       fireEvent.click(within(banner).getByRole("button", { name: "Dismiss" }));
       await waitFor(() => expect(dismissSpy).toHaveBeenCalledTimes(1));
 
       expect(dismissSpy.mock.calls[0]?.[0]).toEqual({
-        threadId: "thr_child_1",
+        threadId: "thr_parent",
         failureId: "fail_1",
         turnId,
         reason: "Dismissed in Glance",
@@ -3155,19 +3146,18 @@ describe("finished subtitles", () => {
     );
   });
 
-  it("keeps one compact child failure with actions when the companion has no stored card", async () => {
+  it("keeps one compact job failure banner without child redirect when the companion has no stored card", async () => {
     phoneViewport = true;
     const { data, rpc } = fixtures();
     data.view = null;
-    const retry = vi.fn().mockResolvedValue({});
 
     const work: ServerWork = {
-      ...serverWork("failed", "Child chat failed"),
+      ...serverWork("failed", "Background job failed"),
       failures: [
         {
-          code: "child-failed",
-          sourceId: "thr_child",
-          text: "Review the failed child run.",
+          code: "job-failed",
+          sourceId: "job_1",
+          text: "Review the failed background job.",
         },
       ],
     };
@@ -3177,7 +3167,6 @@ describe("finished subtitles", () => {
       {},
       {
         rpc,
-        sdk: { threads: { experimental_continue: retry } },
         composer: { scope: { kind: "thread", threadId: "thr_one" } },
         sidebarThreads: { threads: [thread("thr_one")] },
         experimental_threadWork: { thr_one: work },
@@ -3188,15 +3177,14 @@ describe("finished subtitles", () => {
     const composer = '[data-glance-status-surface="composer"]';
     await waitFor(() => expect(slot.container.querySelector(inline)).toBeTruthy());
 
-    const failure = screen.getByRole("alert", { name: "Child chat failed" });
+    const failure = screen.getByRole("alert", { name: "Background job failed" });
     expect(failure.closest(composer)).toBeTruthy();
-    fireEvent.click(within(failure).getByRole("button", { name: "Retry" }));
-    await waitFor(() =>
-      expect(retry).toHaveBeenCalledExactlyOnceWith({ threadId: "thr_child", now: true }),
-    );
+    expect(within(failure).queryByRole("button", { name: "Open chat" })).toBeNull();
 
     slot.rerender(<GlanceStatusSurfaces showComposer={false} />);
-    expect(screen.getByRole("alert", { name: "Child chat failed" }).closest(inline)).toBeTruthy();
+    expect(
+      screen.getByRole("alert", { name: "Background job failed" }).closest(inline),
+    ).toBeTruthy();
   });
 
   it("keeps a self failure in the expanded compact card and shows its shared notices once", async () => {

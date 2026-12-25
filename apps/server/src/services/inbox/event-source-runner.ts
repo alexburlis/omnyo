@@ -25,7 +25,6 @@ import {
   type EventSourceHealth,
   type EventSourceOutcome,
 } from "./event-sources.js";
-import { inboxRootOf } from "./family.js";
 import { reportEvent } from "./waits.js";
 import { listAutoPollableQuestionObsoleteKeys } from "../interactions/question-obsolescence.js";
 
@@ -435,11 +434,7 @@ export async function runEventSourcePoll(
 ): Promise<void> {
   const changed = await pollEventSources(deps, now);
 
-  const roots = new Set(
-    changed.map((id) => inboxRootOf(deps.db, id)?.id ?? id),
-  );
-
-  for (const id of roots)
+  for (const id of new Set(changed))
     deps.hub.notifyThread(id, ["work-changed"], audienceForThread(deps.db, id));
 }
 

@@ -12,7 +12,6 @@ import {
   surfaceDueProducerHolds,
   writeReceipt,
 } from "./engine.js";
-import { inboxRootOf } from "./family.js";
 import {
   runInboxDueSweep,
   sweepCoordinatorCommit,
@@ -96,13 +95,6 @@ export async function runInboxSweep(
 
   for (const threadId of await sweepWebCommit(deps, now)) changed.add(threadId);
 
-  const notify = new Set<string>();
-
-  for (const id of changed) {
-    notify.add(id);
-    notify.add(inboxRootOf(deps.db, id)?.id ?? id);
-  }
-
-  for (const id of notify)
+  for (const id of changed)
     deps.hub.notifyThread(id, ["work-changed"], audienceForThread(deps.db, id));
 }

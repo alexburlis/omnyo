@@ -18,7 +18,7 @@ import {
 } from "@/hooks/cache-owners/inbox-snapshot-cache-owner";
 import { appToast } from "@/components/ui/app-toast";
 import { useInboxSnapshot } from "@/hooks/queries/use-inbox-snapshot";
-import { Button, buttonVariants } from "@omnyo/shared-ui/button";
+import { Button } from "@omnyo/shared-ui/button";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import {
@@ -69,8 +69,7 @@ export type ThreadInboxNeedsYouAction =
       kind: "proposal";
       label: "Review";
       proposal: NonNullable<ReturnType<typeof inboxProposal>>;
-    }
-  | { kind: "open-chat"; label: "Open chat" };
+    };
 
 export interface ThreadInboxNeedsYou {
   latch: string;
@@ -303,22 +302,9 @@ type WaitAction = Extract<
 
 export function useThreadInboxReasonData(
   threadId: string,
-  parentThreadId: string | null,
+  _parentThreadId: string | null,
 ): ThreadInboxReasonData {
   const { snapshot, refresh } = useInboxSnapshot();
-
-  const ancestors = useQuery({
-    queryKey: ["inbox", "ancestors", threadId, parentThreadId],
-    queryFn: ({ signal }) =>
-      sdk.threads.experimental_listAncestors({
-        threadIds:
-          parentThreadId === null ? [threadId] : [threadId, parentThreadId],
-        signal,
-      }),
-    enabled: parentThreadId !== null,
-    staleTime: 5 * 60_000,
-    refetchOnWindowFocus: false,
-  });
 
   const threadWaitVersion = useMemo(
     () => inboxThreadWaitVersion(snapshot, threadId),
@@ -335,13 +321,6 @@ export function useThreadInboxReasonData(
       query?.queryKey[2] === threadId ? previous : undefined,
   });
 
-  const familyIds = new Set([
-    threadId,
-    ...(parentThreadId === null ? [] : [parentThreadId]),
-    ...(ancestors.data?.threads.flatMap(({ ancestorIds }) => ancestorIds) ??
-      []),
-  ]);
-
   const entry =
     snapshot === null
       ? undefined
@@ -352,66 +331,27 @@ export function useThreadInboxReasonData(
           ...snapshot.shelf,
         ].find(
           (candidate) =>
-            familyIds.has(candidate.threadId) ||
-            candidate.runs?.some((member) => familyIds.has(member.threadId)) ||
-            candidate.incident?.members.some((member) =>
-              familyIds.has(member.threadId),
+            candidate.threadId === threadId ||
+            candidate.runs?.some((member) => member.threadId === threadId) ||
+            candidate.incident?.members.some(
+              (member) => member.threadId === threadId,
             ),
         );
 
-  const primaryWaitThreadId =
-    entry?.threadId === threadId
-      ? (entry.waiting?.waitThreadId ?? threadId)
-      : threadId;
-
-  const primaryWaitVersion = useMemo(
-    () => inboxThreadWaitVersion(snapshot, primaryWaitThreadId),
-    [snapshot, primaryWaitThreadId],
-  );
-
-  const { data: primaryWaitList } = useQuery({
-    queryKey: [...inboxChatWaitsKey(primaryWaitThreadId), primaryWaitVersion],
-    queryFn: ({ signal }) =>
-      sdk.experimental_inbox.waits({ threadId: primaryWaitThreadId, signal }),
-    enabled: primaryWaitThreadId !== threadId,
-    staleTime: 5 * 60_000,
-    refetchOnWindowFocus: false,
-  });
+  const primaryWaitThreadId = threadId;
 
   const direct = waitList?.explicit?.current;
-  const primary = primaryWaitList?.explicit?.current;
 
   const explicitWait =
-    direct && direct.phase !== "yielding"
-      ? { ...direct, threadId }
-      : primary &&
-          primary.phase !== "yielding" &&
-          primary.waitId === entry?.waiting?.waitId
-        ? { ...primary, threadId: primaryWaitThreadId }
-        : null;
-
-  const directWaits = waitList?.waits;
+    direct && direct.phase !== "yielding" ? { ...direct, threadId } : null;
 
   const waitRecords = useMemo(
     () => [
       ...new Map(
-        [
-          ...(directWaits ?? []),
-          ...(primaryWaitThreadId === threadId
-            ? []
-            : (primaryWaitList?.waits ?? []).filter(
-                (wait) => wait.id === entry?.waiting?.waitId,
-              )),
-        ].map((wait) => [wait.id, wait]),
+        (waitList?.waits ?? []).map((wait) => [wait.id, wait]),
       ).values(),
     ],
-    [
-      directWaits,
-      primaryWaitList,
-      primaryWaitThreadId,
-      threadId,
-      entry?.waiting?.waitId,
-    ],
+    [waitList?.waits],
   );
 
   const chatWaits = useMemo(
@@ -441,7 +381,7 @@ export function useThreadInboxReasonData(
       entry.card.primary.proposalKind === "archive"
     ) &&
     !(entry.threadId === threadId && entry.waiting?.retry != null) &&
-    !(entry.reason.kind === "question" && entry.reason.threadId === threadId) &&
+    entry.reason.kind !== "question" &&
     !(
       entry.reason.kind === "recap" && entry.reason.threadId !== entry.threadId
     );
@@ -450,19 +390,13 @@ export function useThreadInboxReasonData(
     if (!showReason || entry?.state !== "needs-you") return null;
 
     const text = cleanNeedsYouText(entry.reason.text) || entry.reason.text;
-
-    const otherThreadQuestion =
-      entry.reason.kind === "question" && entry.reason.threadId !== threadId;
-
     const proposal = inboxProposal(entry);
 
     const action: ThreadInboxNeedsYouAction = proposal
       ? { kind: "proposal", label: "Review", proposal }
-      : otherThreadQuestion
-        ? { kind: "open-chat", label: "Open chat" }
-        : entry.reason.kind === "ask"
-          ? classifyNeedsYouAsk(entry.reason.text)
-          : { kind: "reply", label: "Reply" };
+      : entry.reason.kind === "ask"
+        ? classifyNeedsYouAsk(entry.reason.text)
+        : { kind: "reply", label: "Reply" };
 
     return {
       latch: entry.latch,
@@ -471,26 +405,22 @@ export function useThreadInboxReasonData(
       targetProjectId: entry.projectId,
       action,
     };
-  }, [entry, showReason, threadId]);
+  }, [entry, showReason]);
 
   const sourceIds = useMemo(
     () => [
-      ...new Set([
-        ...[...chatWaits.values()].flatMap((sources) =>
+      ...new Set(
+        [...chatWaits.values()].flatMap((sources) =>
           sources.map((source) => source.threadId),
         ),
-        ...(needsYou?.action.kind === "open-chat"
-          ? [needsYou.targetThreadId]
-          : []),
-      ]),
+      ),
     ],
-    [chatWaits, needsYou],
+    [chatWaits],
   );
 
   const resources = useRawThreadMentionResources(sourceIds);
 
-  const waitOwnerId =
-    entry && familyIds.has(entry.threadId) ? entry.threadId : threadId;
+  const waitOwnerId = threadId;
 
   const actionableWaits = waitRecords.filter(isActionableWait);
 
@@ -515,7 +445,6 @@ function NeedsYouLip({
   layout,
   role,
   sending,
-  resources,
   onPrimarySend,
   onEditExactReply,
   onFocusComposer,
@@ -527,7 +456,6 @@ function NeedsYouLip({
   layout: "attached" | "standalone";
   role?: "status";
   sending: boolean;
-  resources: ReturnType<typeof useRawThreadMentionResources>;
   onPrimarySend?: (exactReply: string) => void;
   onEditExactReply?: (exactReply: string) => void;
   onFocusComposer?: () => void;
@@ -541,16 +469,6 @@ function NeedsYouLip({
   const expandKey = `${needsYou.latch}:${needsYou.text}`;
   const expanded = expandedKey === expandKey;
   const { action } = needsYou;
-
-  const targetResource =
-    action.kind === "open-chat"
-      ? resources.get(needsYou.targetThreadId)
-      : undefined;
-
-  const targetProjectId =
-    targetResource?.kind === "thread" && targetResource.projectId !== undefined
-      ? targetResource.projectId
-      : needsYou.targetProjectId;
 
   return (
     <div
@@ -573,22 +491,8 @@ function NeedsYouLip({
         {needsYou.text}
       </button>
       <div className="flex shrink-0 items-center gap-1">
-        {action.kind === "open-chat" ? (
-          <RouteAnchor
-            href={getThreadRoutePath({
-              projectId: targetProjectId,
-              threadId: needsYou.targetThreadId,
-            })}
-            className={cn(
-              buttonVariants({ variant: "soft", size: "xs" }),
-              "font-medium no-underline",
-            )}
-          >
-            {action.label}
-            <Icon name="ArrowUpRight" aria-hidden="true" />
-          </RouteAnchor>
-        ) : (action.kind === "approve" || action.kind === "manual") &&
-          onPrimarySend ? (
+        {(action.kind === "approve" || action.kind === "manual") &&
+        onPrimarySend ? (
           <>
             <button
               type="button"
@@ -625,7 +529,7 @@ function NeedsYouLip({
             {action.label}
           </Button>
         ) : null}
-        {action.kind !== "open-chat" && onOpenDecision ? (
+        {onOpenDecision ? (
           <Button
             type="button"
             variant="ghost"
@@ -922,7 +826,6 @@ export function ThreadInboxReason({
         layout={layout}
         role={section === "needs-you" ? "status" : undefined}
         sending={sending}
-        resources={resources}
         onPrimarySend={onSendExactReply ? handlePrimarySend : undefined}
         onEditExactReply={onEditExactReply}
         onFocusComposer={onFocusComposer}

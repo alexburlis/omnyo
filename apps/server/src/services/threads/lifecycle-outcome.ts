@@ -29,7 +29,6 @@ import {
   recordRetryDecision,
   type InboxRunOutcome,
 } from "../inbox/engine.js";
-import { inboxRootOf } from "../inbox/family.js";
 import {
   getOpenMaintenanceRequest,
   readAutoCompactionMetadata,
@@ -261,13 +260,11 @@ function notifyInboxChanged(
   deps: { db: DbConnection | DbTransaction; hub: DbNotifier },
   args: { threadIds: readonly string[]; statusThreadId: string },
 ): void {
-  const roots = new Set(
-    args.threadIds.map((id) => inboxRootOf(deps.db, id)?.id ?? id),
-  );
+  const targets = new Set(args.threadIds);
 
-  roots.delete(args.statusThreadId);
+  targets.delete(args.statusThreadId);
 
-  for (const id of roots)
+  for (const id of targets)
     deps.hub.notifyThread(id, ["work-changed"], audienceForThread(deps.db, id));
 }
 

@@ -13,11 +13,5 @@ export function runningSubagents(
 }
 
 export function familyChildCount(node: ChatNode): number {
-  return (
-    runningSubagents(node.thread) +
-    node.children.reduce(
-      (count, child) => count + (child.continuation ? 0 : 1) + familyChildCount(child),
-      0,
-    )
-  );
+  return runningSubagents(node.thread);
 }

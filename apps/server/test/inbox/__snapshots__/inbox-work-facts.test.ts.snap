@@ -1,5 +1,5 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
-exports[`pins inbox and public work output with 0 expanded sources 1`] = `"e05389c72a71c843f9e4b33d4556437246bb0f4b5b907edfee178702f3bdff19"`;
+exports[`pins inbox and public work output with 0 expanded sources 1`] = `"1f7f832e38328618533394a970ea9faed2315f6838d3b4b62072fa0c1c9ea2cd"`;
 
-exports[`pins inbox and public work output with 3 expanded sources 1`] = `"e05389c72a71c843f9e4b33d4556437246bb0f4b5b907edfee178702f3bdff19"`;
+exports[`pins inbox and public work output with 3 expanded sources 1`] = `"1f7f832e38328618533394a970ea9faed2315f6838d3b4b62072fa0c1c9ea2cd"`;

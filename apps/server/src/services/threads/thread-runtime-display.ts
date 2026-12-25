@@ -1,10 +1,7 @@
 import { readThreadServiceTier } from "./thread-session-options.js";
 import type { ThreadWorkFacts } from "./thread-work-facts.js";
 import { getLastExecutionOptions } from "./thread-events.js";
-import {
-  buildThreadWorkSummaries,
-  type ResolveThreadWorkSources,
-} from "./thread-work.js";
+import { buildThreadWorkSummaries } from "./thread-work.js";
 import {
   getEnvironment,
   readThreadAttentionFacts,
@@ -369,33 +366,29 @@ export function toThreadResponseFromThread(
   })[0];
 
   const work =
-    buildThreadWorkSummaries(
-      deps,
-      [
-        {
-          ...threadWithRuntime,
-          activity: {
-            ...EMPTY_THREAD_ACTIVITY,
-            activeGoalCount: banner.activeGoalCount,
-            activePlanModeCount: banner.activePlanModeCount,
-            activeWorkflowCount: background?.activeWorkflowCount ?? 0,
-            activeBackgroundAgentCount:
-              background?.activeBackgroundAgentCount ?? 0,
-            activeBackgroundCommandCount:
-              background?.activeBackgroundCommandCount ?? 0,
-            activeSubagentCount: background?.activeSubagentCount ?? 0,
-          },
-          queuedWork:
-            (queue?.failedQueuedMessageCount ?? 0) > 0
-              ? "failed"
-              : (queue?.queuedMessageCount ?? 0) > 0
-                ? "waiting"
-                : "none",
-          hasPendingInteraction: pending?.hasPendingInteraction ?? false,
+    buildThreadWorkSummaries(deps, [
+      {
+        ...threadWithRuntime,
+        activity: {
+          ...EMPTY_THREAD_ACTIVITY,
+          activeGoalCount: banner.activeGoalCount,
+          activePlanModeCount: banner.activePlanModeCount,
+          activeWorkflowCount: background?.activeWorkflowCount ?? 0,
+          activeBackgroundAgentCount:
+            background?.activeBackgroundAgentCount ?? 0,
+          activeBackgroundCommandCount:
+            background?.activeBackgroundCommandCount ?? 0,
+          activeSubagentCount: background?.activeSubagentCount ?? 0,
         },
-      ],
-      threadWorkSourceResolver(deps),
-    ).get(args.thread.id) ?? null;
+        queuedWork:
+          (queue?.failedQueuedMessageCount ?? 0) > 0
+            ? "failed"
+            : (queue?.queuedMessageCount ?? 0) > 0
+              ? "waiting"
+              : "none",
+        hasPendingInteraction: pending?.hasPendingInteraction ?? false,
+      },
+    ]).get(args.thread.id) ?? null;
 
   return {
     ...threadWithRuntime,
@@ -617,24 +610,6 @@ function buildThreadQueuedWorkByThreadId(
   return result;
 }
 
-function threadWorkSourceResolver(
-  deps: ThreadRuntimeDisplayDeps,
-): ResolveThreadWorkSources {
-  return (threadIds) => {
-    const { entries, attentionFacts } = buildThreadListEntriesWithoutWork(
-      deps,
-      {
-        threads: listThreadsWithPendingInteractionState(deps.db, {
-          threadIds: [...threadIds],
-          includeHidden: true,
-        }),
-      },
-    );
-
-    return { sources: entries, attentionFacts };
-  };
-}
-
 export function toThreadListEntryResponses(
   deps: ThreadPromptBannerDeps,
   args: ToThreadListEntryResponsesArgs,
@@ -647,7 +622,6 @@ export function toThreadListEntryResponses(
   const summaries = buildThreadWorkSummaries(
     deps,
     entries,
-    threadWorkSourceResolver(deps),
     attentionFacts,
     args.workFacts,
   );
