@@ -5,6 +5,7 @@ import { EmbeddedThreadChat } from "@/components/thread/embedded-chat";
 import type { ThreadTimelineSurfaceProps } from "@/components/thread/timeline/ThreadTimelineSurface";
 import { ThreadTableOfContents } from "@/components/thread/toc/ThreadTableOfContents";
 import { useTimelineScrollViewState } from "@/components/thread/timeline/useTimelineScrollViewState";
+import type { LoadOlderTimelineRowsHandler } from "@/components/thread/timeline/useThreadTimelineController";
 
 interface ThreadTimelinePaneProps extends ThreadTimelineSurfaceProps {
   canSpawnChild: boolean;
@@ -13,7 +14,7 @@ interface ThreadTimelinePaneProps extends ThreadTimelineSurfaceProps {
   hasOlderTimelineRows: boolean;
   isLoadingOlderTimelineRows: boolean;
   isStopping: boolean;
-  onLoadOlderRows: () => void;
+  onLoadOlderRows: LoadOlderTimelineRowsHandler;
   resolveMentionLink: PromptMentionLinkResolver;
   stoppingAnchorAt: number;
   takeover?: ReactNode;

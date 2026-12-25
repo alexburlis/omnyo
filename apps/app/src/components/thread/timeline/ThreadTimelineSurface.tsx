@@ -44,6 +44,7 @@ import {
   type ThreadTimelineRowsProps,
 } from "./ThreadTimelineRows.js";
 import { useAutoLoadOlderRows } from "./useAutoLoadOlderRows.js";
+import type { LoadOlderTimelineRowsHandler } from "./useThreadTimelineController.js";
 import { useTimelineKeyboardDismiss } from "./useTimelineKeyboardDismiss";
 import { TimelineStatusIndicator } from "./TimelineStatusIndicator.js";
 import type { TimelineTitleActionResolver } from "./TimelineTitleView.js";
@@ -93,7 +94,7 @@ export interface ThreadTimelineSurfaceProps {
   onSelectionAddToChat?: ThreadTimelineAddToChatHandler;
   consumerMessageActions?: readonly ThreadTimelineConsumerMessageAction[];
   includePluginMessageActions?: boolean;
-  onLoadOlderRows?: () => Promise<void> | void;
+  onLoadOlderRows?: LoadOlderTimelineRowsHandler;
   onOpenLink?: ThreadTimelineLinkHandler;
   onOpenLocalFileLink?: ThreadTimelineLocalFileLinkHandler;
   onOpenPluginPanel?: ThreadTimelineOpenPluginPanelHandler;
@@ -472,7 +473,7 @@ function LoadOlderMessages({
 }: {
   hasOlderTimelineRows: boolean;
   isLoadingOlderTimelineRows: boolean;
-  onLoadOlderRows: () => Promise<void> | void;
+  onLoadOlderRows: LoadOlderTimelineRowsHandler;
 }) {
   const { isAutoLoadEnabled, loadOlderRows } = useAutoLoadOlderRows({
     hasOlderTimelineRows,

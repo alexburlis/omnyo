@@ -188,9 +188,11 @@ import {
 } from "./PluginTimelineRendererBody.js";
 import type { PromptMentionLinkResolver } from "@/components/promptbox/editor/prompt-mention-link";
 import {
+  syncBottomAnchoredLayout,
   useBottomAnchoredScroll,
   useBottomAnchoredScrollActions,
 } from "@/components/ui/bottom-anchored-scroll-body.js";
+import type { LoadOlderTimelineRowsHandler } from "./useThreadTimelineController.js";
 import {
   collectSearchedMessageAncestorRowIds,
   SearchMessageLocationProvider,
@@ -277,7 +279,7 @@ export interface ThreadTimelineRowsProps {
   hasPagedHistory?: boolean;
   hasOlderTimelineRows?: boolean;
   isLoadingOlderTimelineRows?: boolean;
-  onLoadOlderRows?: () => Promise<void> | void;
+  onLoadOlderRows?: LoadOlderTimelineRowsHandler;
   timelineRows: TimelineRow[];
   threadId?: string;
   threadRuntimeDisplayStatus?: ThreadRuntimeDisplayStatus;
@@ -335,7 +337,7 @@ interface TimelineRowsListProps {
   hasPagedHistory?: boolean;
   hasOlderTimelineRows?: boolean;
   isLoadingOlderTimelineRows?: boolean;
-  onLoadOlderRows?: () => Promise<void> | void;
+  onLoadOlderRows?: LoadOlderTimelineRowsHandler;
   rows: readonly ThreadTimelineViewRow[];
   scopeActive: boolean;
   showAssistantMessageActions: boolean;
@@ -3483,6 +3485,8 @@ function TimelineRowsList({
 
   const listRef = useRef<HTMLDivElement>(null);
 
+  const bottomAnchor = useBottomAnchoredScrollActions();
+
   const searchLocation = useSearchMessageLocation();
 
   const initialWindow = useInitialTimelineWindow({
@@ -3502,6 +3506,38 @@ function TimelineRowsList({
     items.length >= 24;
 
   const observedHeights = useHistoryRowWindow(listRef, windowEnabled);
+
+  const leadItem = items[initialWindow.start];
+
+  const leadKey =
+    leadItem === undefined
+      ? null
+      : leadItem.kind === "row"
+        ? leadItem.row.id
+        : leadItem.id;
+
+  const prevLeadKeyRef = useRef<string | null>(null);
+  const prevObservedHeightsRef = useRef(observedHeights);
+
+  useLayoutEffect(() => {
+    if (!isTopLevelList) return;
+
+    const prevLeadKey = prevLeadKeyRef.current;
+    const prevObservedHeights = prevObservedHeightsRef.current;
+    prevLeadKeyRef.current = leadKey;
+    prevObservedHeightsRef.current = observedHeights;
+
+    if (!bottomAnchor) return;
+
+    const leadChanged =
+      prevLeadKey !== null && leadKey !== null && prevLeadKey !== leadKey;
+
+    const heightsChanged = prevObservedHeights !== observedHeights;
+
+    if (leadChanged || heightsChanged) {
+      syncBottomAnchoredLayout(bottomAnchor);
+    }
+  }, [bottomAnchor, isTopLevelList, leadKey, observedHeights]);
 
   const listItems = items.slice(initialWindow.start).map((item, offset) => {
     const index = offset + initialWindow.start;

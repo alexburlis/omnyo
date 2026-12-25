@@ -3474,4 +3474,132 @@ describe("useThreadTimelineController commits", () => {
     });
     expect(hasThreadTimelineUnseenEvents(queryClient, "thread-1")).toBe(false);
   });
+
+  it("fetches older rows immediately but waits for waitBeforeCommit before committing them", async () => {
+    const commitGate = createDeferredPromise<void>();
+    vi.mocked(sdk.threads.timeline)
+      .mockResolvedValueOnce(
+        makeTimelineResponse({
+          rows: [newestLoadedRow],
+          maxSeq: 1,
+          timelinePage: {
+            historySnapshot: "snapshot-1",
+            hasOlderRows: true,
+            olderCursor: { anchorId: newestLoadedRow.id, anchorSeq: 1 },
+          },
+        }),
+      )
+      .mockResolvedValueOnce(
+        makeTimelineResponse({
+          rows: [olderPageRow],
+          maxSeq: 1,
+          timelinePage: { kind: "older", historySnapshot: "snapshot-1" },
+        }),
+      );
+
+    const { wrapper } = createQueryClientTestHarness();
+
+    const { result } = renderHook(
+      () => useThreadTimelineController({ threadId: "thread-1" }),
+      { wrapper },
+    );
+
+    await waitFor(() => {
+      expect(result.current.hasOlderTimelineRows).toBe(true);
+    });
+
+    const waitBeforeCommit = vi.fn(() => commitGate.promise);
+    let request: Promise<void> = Promise.resolve();
+    act(() => {
+      request = result.current.loadOlderTimelineRows({ waitBeforeCommit });
+    });
+
+    await waitFor(() => {
+      expect(sdk.threads.timeline).toHaveBeenCalledTimes(2);
+      expect(waitBeforeCommit).toHaveBeenCalledTimes(1);
+    });
+    expect(rowIds(result.current)).toEqual([newestLoadedRow.id]);
+
+    commitGate.resolve();
+    await act(async () => {
+      await request;
+    });
+    expect(rowIds(result.current)).toEqual([
+      olderPageRow.id,
+      newestLoadedRow.id,
+    ]);
+  });
+
+  it("aborts a deferred older-page commit when history changes while waiting", async () => {
+    const commitGate = createDeferredPromise<void>();
+    vi.mocked(sdk.threads.timeline)
+      .mockResolvedValueOnce(
+        makeTimelineResponse({
+          rows: [newestLoadedRow],
+          maxSeq: 1,
+          timelinePage: {
+            historySnapshot: "snapshot-1",
+            hasOlderRows: true,
+            olderCursor: { anchorId: newestLoadedRow.id, anchorSeq: 1 },
+          },
+        }),
+      )
+      .mockResolvedValueOnce(
+        makeTimelineResponse({
+          rows: [olderPageRow],
+          maxSeq: 1,
+          timelinePage: { kind: "older", historySnapshot: "snapshot-1" },
+        }),
+      );
+
+    const { queryClient, wrapper } = createQueryClientTestHarness();
+
+    const { result } = renderHook(
+      () => useThreadTimelineController({ threadId: "thread-1" }),
+      { wrapper },
+    );
+
+    await waitFor(() => {
+      expect(result.current.hasOlderTimelineRows).toBe(true);
+    });
+
+    let waitSignal: AbortSignal | undefined;
+    let request: Promise<void> = Promise.resolve();
+    act(() => {
+      request = result.current.loadOlderTimelineRows({
+        waitBeforeCommit: (signal) => {
+          waitSignal = signal;
+
+          return commitGate.promise;
+        },
+      });
+    });
+
+    await waitFor(() => {
+      expect(waitSignal).toBeDefined();
+    });
+
+    act(() => {
+      purgeThreadOpenHistoryCache(queryClient, "thread-1");
+      queryClient.setQueryData(
+        TIMELINE_QUERY_KEY,
+        makeTimelineResponse({
+          rows: [realtimeRow],
+          maxSeq: 2,
+          timelinePage: {
+            historySnapshot: "snapshot-2",
+            hasOlderRows: false,
+            olderCursor: null,
+          },
+        }),
+      );
+    });
+
+    commitGate.resolve();
+    await act(async () => {
+      await request;
+    });
+
+    expect(rowIds(result.current)).toEqual([realtimeRow.id]);
+  });
 });

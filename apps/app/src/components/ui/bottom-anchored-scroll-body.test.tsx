@@ -5,7 +5,11 @@ import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   BottomAnchoredScrollBody,
+  readIsTouchScrollInFlight,
+  syncBottomAnchoredLayout,
   useBottomAnchoredScroll,
+  useBottomAnchoredScrollActions,
+  waitForTimelineScrollIdle,
   type BottomAnchorContextValue,
 } from "@/components/ui/bottom-anchored-scroll-body";
 import type {
@@ -129,8 +133,11 @@ function rowIds(prefix: string, count: number): string[] {
 
 let anchorApi: BottomAnchorContextValue | null = null;
 
+let actionsApi: ReturnType<typeof useBottomAnchoredScrollActions> = null;
+
 function Probe() {
   anchorApi = useBottomAnchoredScroll();
+  actionsApi = useBottomAnchoredScrollActions();
 
   return null;
 }
@@ -228,6 +235,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   anchorApi = null;
+  actionsApi = null;
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -1303,5 +1311,319 @@ describe("BottomAnchoredScrollBody", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  describe("resilient prepend anchoring and touch momentum safety", () => {
+    it("preserves reading position via backup rows when the top row folds away and handles consecutive prepends", () => {
+      const ids = rowIds("row", 20);
+      const heights = uniformHeights(ids);
+      const timeline = renderTimeline({ ids, heights });
+
+      const row12 = timeline.viewport.querySelector<HTMLElement>(
+        '[data-timeline-row-id="row-12"]',
+      )!;
+
+      const row13 = timeline.viewport.querySelector<HTMLElement>(
+        '[data-timeline-row-id="row-13"]',
+      )!;
+
+      row12.dataset.timelineRowKind = "work";
+      row13.dataset.timelineRowKind = "assistant";
+
+      timeline.userScrollTo(1_230);
+      const beforeRow13 = timeline.rowTop("row-13");
+
+      const olderA = rowIds("older-a", 5);
+
+      for (const id of olderA) heights.set(id, 120);
+      const nextA = [...olderA, ...ids.filter((id) => id !== "row-12")];
+      timeline.setRows(nextA);
+
+      expect(timeline.rowTop("row-13")).toBe(beforeRow13);
+
+      const olderB = rowIds("older-b", 4);
+
+      for (const id of olderB) heights.set(id, 150);
+      timeline.setRows([...olderB, ...nextA]);
+
+      expect(timeline.rowTop("row-13")).toBe(beforeRow13);
+    });
+
+    it("falls back to the nearest conversation row beyond six folded siblings", () => {
+      const ids = rowIds("row", 25);
+      const heights = uniformHeights(ids);
+      const timeline = renderTimeline({ ids, heights });
+
+      for (let i = 10; i <= 18; i += 1) {
+        const el = timeline.viewport.querySelector<HTMLElement>(
+          `[data-timeline-row-id="row-${i}"]`,
+        )!;
+
+        el.dataset.timelineRowKind = i === 18 ? "user" : "work";
+      }
+
+      timeline.userScrollTo(1_020);
+      const beforeRow18 = timeline.rowTop("row-18");
+
+      const older = rowIds("older", 6);
+
+      for (const id of older) heights.set(id, 100);
+      const removed = new Set(rowIds("row", 8).map((_, i) => `row-${10 + i}`));
+      timeline.setRows([...older, ...ids.filter((id) => !removed.has(id))]);
+
+      expect(timeline.rowTop("row-18")).toBe(beforeRow18);
+    });
+
+    it("preserves scroll position in holdContentPosition when the passed boundary element unmounts", () => {
+      const ids = rowIds("row", 20);
+      const heights = uniformHeights(ids);
+      const timeline = renderTimeline({ ids, heights });
+
+      timeline.userScrollTo(1_000);
+      const beforeRow11 = timeline.rowTop("row-11");
+
+      const row10 = timeline.viewport.querySelector<HTMLElement>(
+        '[data-timeline-row-id="row-10"]',
+      )!;
+
+      const older = rowIds("older", 4);
+
+      for (const id of older) heights.set(id, 150);
+
+      act(() => {
+        anchorApi?.holdContentPosition({
+          edge: "top",
+          element: row10,
+          update: () => {
+            timeline.commitRows([
+              ...older,
+              ...ids.filter((id) => id !== "row-10"),
+            ]);
+          },
+        });
+      });
+
+      expect(timeline.rowTop("row-11")).toBe(beforeRow11);
+    });
+
+    it("adjusts scrollTop synchronously via syncBottomAnchoredLayout before ResizeObserver fires", () => {
+      const ids = rowIds("row", 20);
+      const heights = uniformHeights(ids);
+      const timeline = renderTimeline({ ids, heights });
+
+      timeline.userScrollTo(1_000);
+      const before = timeline.rowTop("row-10");
+
+      const older = rowIds("older", 5);
+
+      for (const id of older) heights.set(id, 120);
+      timeline.commitRows([...older, ...ids]);
+      expect(timeline.rowTop("row-10")).toBe(before + 600);
+
+      act(() => {
+        if (actionsApi) syncBottomAnchoredLayout(actionsApi);
+      });
+
+      expect(timeline.rowTop("row-10")).toBe(before);
+    });
+
+    it("does not swallow a concurrent height change when scrollTop matches expectedScrollTop", () => {
+      const ids = rowIds("row", 20);
+      const heights = uniformHeights(ids);
+      const timeline = renderTimeline({ ids, heights });
+
+      timeline.userScrollTo(1_000);
+      const before = timeline.rowTop("row-10");
+
+      const olderA = rowIds("older-a", 3);
+
+      for (const id of olderA) heights.set(id, 100);
+      timeline.commitRows([...olderA, ...ids]);
+      act(() => {
+        if (actionsApi) syncBottomAnchoredLayout(actionsApi);
+      });
+      const expectedTop = timeline.viewport.scrollTop;
+      expect(timeline.rowTop("row-10")).toBe(before);
+
+      const olderB = rowIds("older-b", 4);
+
+      for (const id of olderB) heights.set(id, 100);
+      timeline.commitRows([...olderB, ...olderA, ...ids]);
+      timeline.viewport.scrollTop = expectedTop;
+      timeline.deliverScrollEvent();
+
+      expect(timeline.rowTop("row-10")).toBe(before);
+    });
+
+    it("tracks touch scroll phases, settles on scrollend or quiet timeout, and honors AbortSignal", async () => {
+      vi.useFakeTimers();
+
+      try {
+        const ids = rowIds("row", 20);
+        const timeline = renderTimeline({ ids, heights: uniformHeights(ids) });
+        const { viewport } = timeline;
+
+        expect(actionsApi && readIsTouchScrollInFlight(actionsApi)).toBe(false);
+        await expect(
+          actionsApi ? waitForTimelineScrollIdle(actionsApi) : undefined,
+        ).resolves.toBeUndefined();
+
+        act(() => {
+          viewport.dispatchEvent(new Event("touchstart"));
+        });
+        expect(actionsApi && readIsTouchScrollInFlight(actionsApi)).toBe(true);
+        act(() => {
+          viewport.dispatchEvent(new Event("touchend"));
+        });
+        expect(actionsApi && readIsTouchScrollInFlight(actionsApi)).toBe(false);
+
+        act(() => {
+          viewport.dispatchEvent(new Event("touchstart"));
+          viewport.scrollTop = 900;
+          viewport.dispatchEvent(new Event("scroll"));
+          viewport.dispatchEvent(new Event("touchend"));
+        });
+        expect(actionsApi && readIsTouchScrollInFlight(actionsApi)).toBe(true);
+        let settled = false;
+
+        const idlePromise = actionsApi
+          ? waitForTimelineScrollIdle(actionsApi).then(() => {
+              settled = true;
+            })
+          : Promise.resolve();
+
+        await act(async () => {
+          viewport.dispatchEvent(new Event("scrollend"));
+          await idlePromise;
+        });
+        expect(settled).toBe(true);
+        expect(actionsApi && readIsTouchScrollInFlight(actionsApi)).toBe(false);
+
+        act(() => {
+          viewport.dispatchEvent(new Event("touchstart"));
+          viewport.scrollTop = 800;
+          viewport.dispatchEvent(new Event("scroll"));
+          viewport.dispatchEvent(new Event("touchend"));
+        });
+        let timedOut = false;
+
+        const timeoutPromise = actionsApi
+          ? waitForTimelineScrollIdle(actionsApi).then(() => {
+              timedOut = true;
+            })
+          : Promise.resolve();
+
+        await act(async () => {
+          vi.advanceTimersByTime(150);
+          await timeoutPromise;
+        });
+        expect(timedOut).toBe(true);
+        expect(actionsApi && readIsTouchScrollInFlight(actionsApi)).toBe(false);
+
+        act(() => {
+          viewport.dispatchEvent(new Event("touchstart"));
+        });
+        const controller = new AbortController();
+        let aborted = false;
+
+        const abortedPromise = actionsApi
+          ? waitForTimelineScrollIdle(actionsApi, controller.signal).then(
+              () => {
+                aborted = true;
+              },
+            )
+          : Promise.resolve();
+
+        await act(async () => {
+          controller.abort();
+          await abortedPromise;
+        });
+        expect(aborted).toBe(true);
+        expect(actionsApi && readIsTouchScrollInFlight(actionsApi)).toBe(true);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("recovers from post-prepend scrollTop clobbers before child listeners run and brakes momentum on repeat", () => {
+      const frames: FrameRequestCallback[] = [];
+      vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) =>
+        frames.push(cb),
+      );
+      vi.stubGlobal("cancelAnimationFrame", vi.fn());
+
+      const ids = rowIds("row", 20);
+      const heights = uniformHeights(ids);
+      const timeline = renderTimeline({ ids, heights });
+      const { viewport } = timeline;
+
+      const observedByChild: number[] = [];
+      viewport.addEventListener("scroll", () => {
+        observedByChild.push(viewport.scrollTop);
+      });
+
+      timeline.userScrollTo(400);
+      const before = timeline.rowTop("row-4");
+      observedByChild.length = 0;
+
+      const older = rowIds("older", 6);
+
+      for (const id of older) heights.set(id, 100);
+      timeline.setRows([...older, ...ids]);
+      expect(viewport.scrollTop).toBe(1_000);
+      expect(timeline.rowTop("row-4")).toBe(before);
+
+      viewport.scrollTop = 400;
+      timeline.deliverScrollEvent();
+      expect(viewport.scrollTop).toBe(1_000);
+      expect(observedByChild).toEqual([1_000]);
+      expect(viewport.style.overflowY).toBe("");
+
+      viewport.scrollTop = 400;
+      timeline.deliverScrollEvent();
+      expect(viewport.scrollTop).toBe(1_000);
+      expect(viewport.style.overflowY).toBe("hidden");
+      expect(frames.length).toBe(1);
+
+      act(() => frames.shift()?.(16));
+      expect(viewport.style.overflowY).toBe("");
+    });
+
+    it("does not fight desktop wheel or Home/PageUp input after a prepend", () => {
+      const ids = rowIds("row", 20);
+      const heights = uniformHeights(ids);
+      const timeline = renderTimeline({ ids, heights });
+      const { viewport } = timeline;
+
+      timeline.userScrollTo(400);
+      const older = rowIds("older", 6);
+
+      for (const id of older) heights.set(id, 100);
+      timeline.setRows([...older, ...ids]);
+      expect(viewport.scrollTop).toBe(1_000);
+
+      act(() => {
+        viewport.dispatchEvent(new WheelEvent("wheel", { deltaY: -600 }));
+        viewport.scrollTop = 400;
+        viewport.dispatchEvent(new Event("scroll"));
+      });
+      expect(viewport.scrollTop).toBe(400);
+
+      timeline.userScrollTo(1_000);
+      const moreOlder = rowIds("older-2", 6);
+
+      for (const id of moreOlder) heights.set(id, 100);
+      timeline.setRows([...moreOlder, ...older, ...ids]);
+      expect(viewport.scrollTop).toBe(1_600);
+
+      act(() => {
+        document.body.dispatchEvent(
+          new KeyboardEvent("keydown", { key: "Home", bubbles: true }),
+        );
+        viewport.scrollTop = 0;
+        viewport.dispatchEvent(new Event("scroll"));
+      });
+      expect(viewport.scrollTop).toBe(0);
+    });
   });
 });
