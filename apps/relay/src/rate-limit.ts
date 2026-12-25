@@ -5,7 +5,7 @@ import {
   type RelayRateLimitName,
   type RelayRateLimiters,
 } from "./contracts.js";
-import { clientAddressKey, clientSiteKey } from "./net/client-ip.js";
+import { clientAddressKeys } from "./net/client-ip.js";
 
 export const RATE_LIMIT_MAX_BUCKETS = 20_000;
 
@@ -108,8 +108,7 @@ export function createTokenBucketRateLimiter(
 
   function take(key: string): boolean {
     const at = now();
-    const clientKey = clientAddressKey(key);
-    const siteKey = clientSiteKey(key);
+    const { clientKey, siteKey } = clientAddressKeys(key);
 
     if (siteKey !== null && sites.available(siteKey, at) < 1) return false;
     const admitted = clients.available(clientKey, at) >= 1;

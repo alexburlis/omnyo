@@ -13,6 +13,10 @@ export const DEFAULT_CI_APPEAR_GRACE_MS = 180_000;
 
 export const DEFAULT_MAX_CONSECUTIVE_FAILURES = 3;
 
+export const DEFAULT_PREEMPT_RETRY_DELAY_MS = 60_000;
+
+export const DEFAULT_MAX_PREEMPT_RETRIES = 6;
+
 export const HISTORY_LIMIT = 25;
 
 export function createInitialModel({
@@ -28,6 +32,7 @@ export function createInitialModel({
     lastFailureReason: null,
     lastRelayAssetsSha,
     consecutiveFailures: 0,
+    preemptRetries: 0,
     pausedByOwner: false,
     pausedReason: null,
     history: [],
@@ -79,7 +84,9 @@ export function reduceAutoRelease(model, event, config = {}) {
           }
 
           return {
-            model: startDebouncing(base, sha, nowMs, debounceMs),
+            model: startDebouncing(base, sha, nowMs, debounceMs, {
+              preemptRetries: 0,
+            }),
             effects: [],
           };
         }
@@ -89,6 +96,7 @@ export function reduceAutoRelease(model, event, config = {}) {
             return {
               model: {
                 ...base,
+                preemptRetries: 0,
                 phase: {
                   kind: "debouncing",
                   targetSha: sha,
@@ -122,7 +130,9 @@ export function reduceAutoRelease(model, event, config = {}) {
         case "waiting_ci": {
           if (sha !== model.phase.targetSha) {
             return {
-              model: startDebouncing(base, sha, nowMs, debounceMs),
+              model: startDebouncing(base, sha, nowMs, debounceMs, {
+                preemptRetries: 0,
+              }),
               effects: [],
             };
           }
@@ -136,6 +146,7 @@ export function reduceAutoRelease(model, event, config = {}) {
 
             return {
               model: startDebouncing(base, sha, nowMs, debounceMs, {
+                preemptRetries: 0,
                 history: appendHistory(model.history, {
                   sha: supersededSha,
                   outcome: "superseded_preparing",
@@ -251,6 +262,7 @@ export function reduceAutoRelease(model, event, config = {}) {
           lastFailedSha: null,
           lastFailureReason: null,
           consecutiveFailures: 0,
+          preemptRetries: 0,
           phase: { kind: "idle" },
           history: appendHistory(model.history, {
             sha: event.sha,
@@ -306,6 +318,80 @@ export function reduceAutoRelease(model, event, config = {}) {
       };
     }
 
+    case "prepare_preempted": {
+      if (
+        model.phase.kind !== "preparing" ||
+        model.phase.targetSha !== event.sha
+      ) {
+        return { model, effects: [] };
+      }
+
+      const reason = event.reason ?? "prepare preempted";
+
+      if (model.pausedByOwner) {
+        return {
+          model: {
+            ...model,
+            preemptRetries: 0,
+            phase: {
+              kind: "paused",
+              reason: model.pausedReason ?? "Paused by owner",
+              pausedAtMs: event.nowMs,
+              failedSha: null,
+            },
+            history: appendHistory(model.history, {
+              sha: event.sha,
+              outcome: "paused_preparing",
+              reason,
+              startedAtMs: model.phase.startedAtMs,
+              finishedAtMs: event.nowMs,
+            }),
+          },
+          effects: [{ type: "cleanup_run", sha: event.sha, reason: "paused" }],
+        };
+      }
+
+      const nextRetries = (model.preemptRetries ?? 0) + 1;
+
+      const maxPreemptRetries =
+        config.maxPreemptRetries ?? DEFAULT_MAX_PREEMPT_RETRIES;
+
+      const retryDelayMs =
+        config.preemptRetryDelayMs ??
+        config.debounceMs ??
+        DEFAULT_PREEMPT_RETRY_DELAY_MS;
+
+      if (nextRetries > maxPreemptRetries) {
+        return reduceAutoRelease(
+          { ...model, preemptRetries: 0 },
+          {
+            type: "prepare_failed",
+            sha: event.sha,
+            reason: `Preempted ${nextRetries} times without completing: ${reason}`,
+            nowMs: event.nowMs,
+          },
+          config,
+        );
+      }
+
+      return {
+        model: startDebouncing(model, event.sha, event.nowMs, retryDelayMs, {
+          preemptRetries: nextRetries,
+          history: appendHistory(model.history, {
+            sha: event.sha,
+            outcome: "prepare_preempted",
+            attempt: nextRetries,
+            reason,
+            startedAtMs: model.phase.startedAtMs,
+            finishedAtMs: event.nowMs,
+          }),
+        }),
+        effects: [
+          { type: "cleanup_run", sha: event.sha, reason: "prepare_preempted" },
+        ],
+      };
+    }
+
     case "prepare_failed": {
       if (
         model.phase.kind !== "preparing" ||
@@ -322,6 +408,7 @@ export function reduceAutoRelease(model, event, config = {}) {
         model: {
           ...model,
           consecutiveFailures,
+          preemptRetries: 0,
           lastFailedSha: event.sha,
           lastFailureReason: reason,
           phase: tripped
@@ -392,6 +479,7 @@ export function reduceAutoRelease(model, event, config = {}) {
             {
               ...model,
               lastRelayAssetsSha,
+              preemptRetries: 0,
               history: appendHistory(model.history, {
                 sha: event.sha,
                 outcome: "superseded_publishing",
@@ -443,6 +531,7 @@ export function reduceAutoRelease(model, event, config = {}) {
           lastFailedSha: null,
           lastFailureReason: null,
           consecutiveFailures: 0,
+          preemptRetries: 0,
           phase: { kind: "idle" },
           history: appendHistory(model.history, {
             sha: event.sha,
@@ -487,6 +576,7 @@ export function reduceAutoRelease(model, event, config = {}) {
           model: {
             ...model,
             consecutiveFailures,
+            preemptRetries: 0,
             lastFailedSha: event.sha,
             lastFailureReason: reason,
             history,
@@ -509,6 +599,7 @@ export function reduceAutoRelease(model, event, config = {}) {
             {
               ...model,
               consecutiveFailures,
+              preemptRetries: 0,
               lastFailedSha: event.sha,
               lastFailureReason: reason,
               history,
@@ -525,6 +616,7 @@ export function reduceAutoRelease(model, event, config = {}) {
         model: {
           ...model,
           consecutiveFailures,
+          preemptRetries: 0,
           lastFailedSha: event.sha,
           lastFailureReason: reason,
           history,
@@ -607,6 +699,7 @@ export function reduceAutoRelease(model, event, config = {}) {
           pausedByOwner: false,
           pausedReason: null,
           consecutiveFailures: 0,
+          preemptRetries: 0,
           lastFailedSha: null,
           lastFailureReason: null,
           phase: model.phase.kind === "paused" ? { kind: "idle" } : model.phase,
