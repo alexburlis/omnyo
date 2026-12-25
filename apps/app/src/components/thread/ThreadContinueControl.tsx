@@ -24,6 +24,10 @@ import { invalidateThreadContinuation } from "@/hooks/cache-owners/thread-contin
 import { sdk } from "@/lib/sdk";
 import type { ModelPickerOption } from "@/components/pickers/model-picker-option";
 import { PromptStackCard } from "@/components/promptbox/banner/PromptStackCard";
+import {
+  useRegisterComposerError,
+  useRegisterComposerStripItem,
+} from "@/components/promptbox/chrome/composer-chrome-registry";
 import { ErrorDetail } from "@/components/ui/error-detail";
 import { formatErrorForDisplay } from "@/lib/http-error";
 import {
@@ -368,26 +372,6 @@ export function ThreadContinueControl({
     );
   }, [combinedModelOptions, modelSearch]);
 
-  if (phase.kind === "hidden" || phase.kind === "starting") {
-    return null;
-  }
-
-  if (phase.kind === "checkout") {
-    return (
-      <ThreadCheckoutRecovery
-        key={JSON.stringify([
-          threadId,
-          phase.setup.provisioningId,
-          phase.setup.hostId,
-          phase.setup.path,
-        ])}
-        threadId={threadId}
-        setup={phase.setup}
-        message={phase.message}
-      />
-    );
-  }
-
   const submitContinue = (nextModel?: string) => {
     setActionError(null);
     setModelPickerOpen(false);
@@ -423,58 +407,11 @@ export function ThreadContinueControl({
       </p>
     ) : null;
 
-  if (phase.kind === "load-error") {
-    const loadError = errorText(state.error);
-
-    return (
-      <PromptStackCard
-        ariaLabel="Thread recovery"
-        tone="error"
-        className={cn(RECOVERY_CARD_CONTAINER_CLASS, "py-1.5 pl-3.5 pr-1.5")}
-      >
-        <Notice
-          variant="bare"
-          tone="error"
-          role="alert"
-          className={RECOVERY_NOTICE_NARROW_CLASS}
-          data-testid="thread-continue-control"
-          heading="This chat stopped, and its recovery status didn’t load"
-          actions={
-            <>
-              <Button
-                type="button"
-                size="xs"
-                variant="ghost"
-                onClick={() => void state.refetch()}
-              >
-                Reload status
-              </Button>
-              <Button
-                type="button"
-                size="xs"
-                variant="default"
-                disabled={continuation.isPending}
-                onClick={() => submitContinue()}
-              >
-                <Icon name="RotateCcw" aria-hidden="true" />
-                <span>Retry</span>
-              </Button>
-            </>
-          }
-          footer={
-            loadError !== null || actionErrorRow !== null ? (
-              <div className={RECOVERY_FOOTER_CLASS}>
-                {loadError !== null ? <ErrorDetail text={loadError} /> : null}
-                {actionErrorRow}
-              </div>
-            ) : null
-          }
-        />
-      </PromptStackCard>
-    );
-  }
-
   const isAutoRetrying = phase.kind === "auto-retrying";
+  const isLoadError = phase.kind === "load-error";
+
+  const isActionableError =
+    phase.kind === "ready" || phase.kind === "unavailable";
 
   const canAttempt =
     phase.kind === "ready" ||
@@ -502,14 +439,191 @@ export function ThreadContinueControl({
         )?.label
       : undefined;
 
-  const hasFooter = phase.error !== null || actionError !== null;
+  let modelSwitcherButton: ReactNode = null;
 
-  return (
-    <PromptStackCard
-      ariaLabel="Thread recovery"
-      tone={isAutoRetrying ? "neutral" : "error"}
-      className={cn(RECOVERY_CARD_CONTAINER_CLASS, "py-1.5 pl-3.5 pr-1.5")}
-    >
+  if (canAttempt && (hasCatalogModelSwitch || modelControl)) {
+    modelSwitcherButton = (
+      <Popover open={modelPickerOpen} onOpenChange={setModelPickerOpen}>
+        <PopoverTrigger asChild>
+          <Button
+            type="button"
+            size="xs"
+            variant="soft"
+            aria-label="Retry with another model"
+            disabled={continuation.isPending}
+          >
+            <span
+              aria-hidden="true"
+              className="@max-[20rem]/thread-recovery:hidden"
+            >
+              Retry with another model
+            </span>
+            <span
+              aria-hidden="true"
+              className="hidden @max-[20rem]/thread-recovery:inline"
+            >
+              Other model
+            </span>
+            <Icon
+              name="ChevronDown"
+              className="text-muted-foreground"
+              aria-hidden="true"
+            />
+          </Button>
+        </PopoverTrigger>
+        <PopoverContent
+          align="end"
+          side="top"
+          sideOffset={FLOATING_PLACEMENT.gap.detached}
+          mobileTitle="Retry with another model"
+          autoFocusRef={
+            combinedModelOptions.length > 6 ? searchInputRef : undefined
+          }
+          className="w-80 p-2"
+        >
+          {hasCatalogModelSwitch ? (
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between px-1.5 pt-0.5">
+                <span className="text-xs font-medium text-foreground">
+                  Retry with another model
+                </span>
+                {approvalLabel ? (
+                  <span className="text-2xs text-muted-foreground">
+                    {approvalLabel}
+                  </span>
+                ) : null}
+              </div>
+
+              {combinedModelOptions.length > 6 ? (
+                <Input
+                  ref={searchInputRef}
+                  value={modelSearch}
+                  onChange={(event) => setModelSearch(event.target.value)}
+                  placeholder="Filter models..."
+                  aria-label="Filter models"
+                  className="h-8 text-xs"
+                />
+              ) : null}
+
+              <div className="max-h-64 space-y-0.5 overflow-y-auto pr-0.5">
+                {filteredModelOptions.length === 0 ? (
+                  <p className="px-2 py-3 text-center text-xs text-muted-foreground">
+                    No matching models
+                  </p>
+                ) : (
+                  filteredModelOptions.map((option) => {
+                    const isCurrent =
+                      currentModel !== null && option.value === currentModel;
+
+                    return (
+                      <button
+                        key={option.value}
+                        type="button"
+                        disabled={continuation.isPending}
+                        onClick={() => submitContinue(option.value)}
+                        className={cn(
+                          "flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors",
+                          "hover:bg-state-hover hover:text-foreground focus-visible:bg-state-hover focus-visible:outline-none",
+                          isCurrent && "bg-state-hover/50",
+                        )}
+                      >
+                        <span className="min-w-0 truncate font-medium text-foreground">
+                          {option.label}
+                        </span>
+                        {isCurrent ? (
+                          <span className="shrink-0 rounded border border-border px-1.5 py-0.5 text-2xs text-muted-foreground">
+                            Failed
+                          </span>
+                        ) : null}
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-2.5 p-1">
+              <p className="text-xs font-medium text-foreground">
+                Retry with another model
+              </p>
+              <div className="flex flex-wrap items-center gap-2">
+                {modelControl}
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="default"
+                  disabled={!hasAlternateModel || continuation.isPending}
+                  onClick={() => submitContinue(model)}
+                >
+                  Retry with selected model
+                </Button>
+              </div>
+            </div>
+          )}
+        </PopoverContent>
+      </Popover>
+    );
+  }
+
+  const loadError = isLoadError ? errorText(state.error) : null;
+
+  const retryCountdownText = isAutoRetrying
+    ? `${phase.retryAt !== null ? retryCountdownLabel(phase.retryAt, now) : "Automatic retry"}${phase.attempt !== null && phase.attempt > 1 ? ` · attempt ${phase.attempt}` : ""}`
+    : null;
+
+  const renderLoadErrorNotice = () => (
+    <Notice
+      variant="bare"
+      tone="error"
+      role="alert"
+      className={RECOVERY_NOTICE_NARROW_CLASS}
+      data-testid="thread-continue-control"
+      heading="This chat stopped, and its recovery status didn’t load"
+      actions={
+        <>
+          <Button
+            type="button"
+            size="xs"
+            variant="ghost"
+            onClick={() => void state.refetch()}
+          >
+            Reload status
+          </Button>
+          <Button
+            type="button"
+            size="xs"
+            variant="default"
+            disabled={continuation.isPending}
+            onClick={() => submitContinue()}
+          >
+            <Icon name="RotateCcw" aria-hidden="true" />
+            <span>Retry</span>
+          </Button>
+        </>
+      }
+      footer={
+        loadError !== null || actionErrorRow !== null ? (
+          <div className={RECOVERY_FOOTER_CLASS}>
+            {loadError !== null ? <ErrorDetail text={loadError} /> : null}
+            {actionErrorRow}
+          </div>
+        ) : null
+      }
+    />
+  );
+
+  const renderRecoveryNotice = () => {
+    if (
+      phase.kind !== "ready" &&
+      phase.kind !== "unavailable" &&
+      phase.kind !== "auto-retrying"
+    ) {
+      return null;
+    }
+
+    const hasFooter = phase.error !== null || actionError !== null;
+
+    return (
       <Notice
         variant="bare"
         tone={isAutoRetrying ? "neutral" : "error"}
@@ -520,151 +634,13 @@ export function ThreadContinueControl({
         heading={phase.title}
         meta={
           isAutoRetrying ? (
-            <span className="tabular-nums">
-              {phase.retryAt !== null
-                ? retryCountdownLabel(phase.retryAt, now)
-                : "Automatic retry"}
-              {phase.attempt !== null && phase.attempt > 1
-                ? ` · attempt ${phase.attempt}`
-                : ""}
-            </span>
+            <span className="tabular-nums">{retryCountdownText}</span>
           ) : null
         }
         actions={
           canAttempt ? (
             <>
-              {hasCatalogModelSwitch || modelControl ? (
-                <Popover
-                  open={modelPickerOpen}
-                  onOpenChange={setModelPickerOpen}
-                >
-                  <PopoverTrigger asChild>
-                    <Button
-                      type="button"
-                      size="xs"
-                      variant="soft"
-                      aria-label="Retry with another model"
-                      disabled={continuation.isPending}
-                    >
-                      <span
-                        aria-hidden="true"
-                        className="@max-[20rem]/thread-recovery:hidden"
-                      >
-                        Retry with another model
-                      </span>
-                      <span
-                        aria-hidden="true"
-                        className="hidden @max-[20rem]/thread-recovery:inline"
-                      >
-                        Other model
-                      </span>
-                      <Icon
-                        name="ChevronDown"
-                        className="text-muted-foreground"
-                        aria-hidden="true"
-                      />
-                    </Button>
-                  </PopoverTrigger>
-                  <PopoverContent
-                    align="end"
-                    side="top"
-                    sideOffset={FLOATING_PLACEMENT.gap.detached}
-                    mobileTitle="Retry with another model"
-                    autoFocusRef={
-                      combinedModelOptions.length > 6
-                        ? searchInputRef
-                        : undefined
-                    }
-                    className="w-80 p-2"
-                  >
-                    {hasCatalogModelSwitch ? (
-                      <div className="space-y-1.5">
-                        <div className="flex items-center justify-between px-1.5 pt-0.5">
-                          <span className="text-xs font-medium text-foreground">
-                            Retry with another model
-                          </span>
-                          {approvalLabel ? (
-                            <span className="text-2xs text-muted-foreground">
-                              {approvalLabel}
-                            </span>
-                          ) : null}
-                        </div>
-
-                        {combinedModelOptions.length > 6 ? (
-                          <Input
-                            ref={searchInputRef}
-                            value={modelSearch}
-                            onChange={(event) =>
-                              setModelSearch(event.target.value)
-                            }
-                            placeholder="Filter models..."
-                            aria-label="Filter models"
-                            className="h-8 text-xs"
-                          />
-                        ) : null}
-
-                        <div className="max-h-64 space-y-0.5 overflow-y-auto pr-0.5">
-                          {filteredModelOptions.length === 0 ? (
-                            <p className="px-2 py-3 text-center text-xs text-muted-foreground">
-                              No matching models
-                            </p>
-                          ) : (
-                            filteredModelOptions.map((option) => {
-                              const isCurrent =
-                                currentModel !== null &&
-                                option.value === currentModel;
-
-                              return (
-                                <button
-                                  key={option.value}
-                                  type="button"
-                                  disabled={continuation.isPending}
-                                  onClick={() => submitContinue(option.value)}
-                                  className={cn(
-                                    "flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors",
-                                    "hover:bg-state-hover hover:text-foreground focus-visible:bg-state-hover focus-visible:outline-none",
-                                    isCurrent && "bg-state-hover/50",
-                                  )}
-                                >
-                                  <span className="min-w-0 truncate font-medium text-foreground">
-                                    {option.label}
-                                  </span>
-                                  {isCurrent ? (
-                                    <span className="shrink-0 rounded border border-border px-1.5 py-0.5 text-2xs text-muted-foreground">
-                                      Failed
-                                    </span>
-                                  ) : null}
-                                </button>
-                              );
-                            })
-                          )}
-                        </div>
-                      </div>
-                    ) : (
-                      <div className="space-y-2.5 p-1">
-                        <p className="text-xs font-medium text-foreground">
-                          Retry with another model
-                        </p>
-                        <div className="flex flex-wrap items-center gap-2">
-                          {modelControl}
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="default"
-                            disabled={
-                              !hasAlternateModel || continuation.isPending
-                            }
-                            onClick={() => submitContinue(model)}
-                          >
-                            Retry with selected model
-                          </Button>
-                        </div>
-                      </div>
-                    )}
-                  </PopoverContent>
-                </Popover>
-              ) : null}
-
+              {modelSwitcherButton}
               <Button
                 type="button"
                 size="xs"
@@ -699,6 +675,152 @@ export function ThreadContinueControl({
           </span>
         ) : null}
       </Notice>
+    );
+  };
+
+  const errorRegistered = useRegisterComposerError(
+    isLoadError
+      ? {
+          id: "thread-continue-control",
+          priority: 10,
+          tone: "error",
+          heading: "Recovery status unavailable",
+          version: `load-error:${loadError ?? ""}:${actionError ?? ""}:${continuation.isPending}`,
+          renderPrimary: renderLoadErrorNotice,
+          renderCompactRow: renderLoadErrorNotice,
+        }
+      : isActionableError
+        ? {
+            id: "thread-continue-control",
+            priority: 10,
+            tone: "error",
+            heading: phase.title,
+            version: `${phase.kind}:${phase.title}:${phase.error ?? ""}:${phase.hint ?? ""}:${actionError ?? ""}:${continuation.isPending}:${modelPickerOpen}:${modelSearch}`,
+            renderPrimary: renderRecoveryNotice,
+            renderCompactRow: renderRecoveryNotice,
+          }
+        : null,
+  );
+
+  const stripRegistered = useRegisterComposerStripItem(
+    isAutoRetrying
+      ? {
+          id: "thread-auto-retry",
+          category: "action",
+          priority: 22,
+          drawerGroup: "notices",
+          tone: "neutral",
+          version: `${phase.title}:${retryCountdownText ?? ""}:${phase.error ?? ""}:${phase.hint ?? ""}:${actionError ?? ""}:${continuation.isPending}:${modelPickerOpen}:${modelSearch}`,
+          renderStrip: ({ drawerOpen, toggleDrawer }) => (
+            <div
+              data-testid="thread-continue-control"
+              data-composer-auto-retry=""
+              className="flex min-w-0 flex-1 items-center gap-1.5"
+            >
+              <button
+                type="button"
+                aria-expanded={drawerOpen}
+                onClick={() => toggleDrawer("notices")}
+                className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-md py-0.5 text-left text-xs text-foreground hover:bg-state-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+              >
+                <Icon
+                  name="Clock"
+                  className="size-3.5 shrink-0 text-muted-foreground"
+                  aria-hidden="true"
+                />
+                <span className="min-w-0 truncate font-medium">
+                  {phase.title}
+                </span>
+                <span className="shrink-0 text-muted-foreground tabular-nums">
+                  {retryCountdownText}
+                </span>
+              </button>
+              {canAttempt ? (
+                <div className="flex shrink-0 items-center gap-1">
+                  {modelSwitcherButton}
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="soft"
+                    disabled={continuation.isPending}
+                    className="font-medium"
+                    onClick={() => submitContinue()}
+                  >
+                    <Icon name="RotateCcw" aria-hidden="true" />
+                    <span>Retry now</span>
+                  </Button>
+                </div>
+              ) : null}
+            </div>
+          ),
+          renderDrawerSection: () => (
+            <div className="space-y-1.5 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-medium text-foreground">
+                  {phase.title}
+                </span>
+                <span className="tabular-nums text-muted-foreground">
+                  {retryCountdownText}
+                </span>
+              </div>
+              {phase.hint !== null ? (
+                <p className="whitespace-pre-line text-muted-foreground">
+                  {phase.hint}
+                </p>
+              ) : null}
+              {phase.error !== null ? <ErrorDetail text={phase.error} /> : null}
+              {actionErrorRow}
+            </div>
+          ),
+        }
+      : null,
+  );
+
+  if (phase.kind === "hidden" || phase.kind === "starting") {
+    return null;
+  }
+
+  if (phase.kind === "checkout") {
+    return (
+      <ThreadCheckoutRecovery
+        key={JSON.stringify([
+          threadId,
+          phase.setup.provisioningId,
+          phase.setup.hostId,
+          phase.setup.path,
+        ])}
+        threadId={threadId}
+        setup={phase.setup}
+        message={phase.message}
+      />
+    );
+  }
+
+  if (isLoadError) {
+    if (errorRegistered) return null;
+
+    return (
+      <PromptStackCard
+        ariaLabel="Thread recovery"
+        tone="error"
+        className={cn(RECOVERY_CARD_CONTAINER_CLASS, "py-1.5 pl-3.5 pr-1.5")}
+      >
+        {renderLoadErrorNotice()}
+      </PromptStackCard>
+    );
+  }
+
+  if (isAutoRetrying && stripRegistered) return null;
+
+  if (isActionableError && errorRegistered) return null;
+
+  return (
+    <PromptStackCard
+      ariaLabel="Thread recovery"
+      tone={isAutoRetrying ? "neutral" : "error"}
+      className={cn(RECOVERY_CARD_CONTAINER_CLASS, "py-1.5 pl-3.5 pr-1.5")}
+    >
+      {renderRecoveryNotice()}
     </PromptStackCard>
   );
 }

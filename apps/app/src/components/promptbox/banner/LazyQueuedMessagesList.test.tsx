@@ -95,7 +95,7 @@ it("downloads the queue only for queued work, warming it from the pending summar
     screen.queryByRole("status", { name: "Loading queued messages" }),
   ).toBeNull();
   fireEvent.click(
-    screen.getByRole("button", { name: /(?:Toggle|Show).*queued messages/ }),
+    screen.getByRole("button", { name: /(?:Toggle|Show).*queued messages?/ }),
   );
   screen.getByRole("button", { name: "Send queued message 1 now" });
   screen.getByRole("button", { name: "Reorder queued message 2" });

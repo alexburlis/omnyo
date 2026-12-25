@@ -1,5 +1,10 @@
 import { useState } from "react";
 import { PromptStackCard } from "@/components/promptbox/banner/PromptStackCard";
+import {
+  useRegisterComposerError,
+  useRegisterComposerStripItem,
+} from "@/components/promptbox/chrome/composer-chrome-registry";
+import { Icon } from "@omnyo/shared-ui/icon";
 import { QuestionForm } from "@/components/ui/question-form";
 import type { ThreadCallback, ThreadQuestion } from "@omnyo/domain";
 import { ErrorDetail } from "@/components/ui/error-detail";
@@ -26,6 +31,52 @@ import {
 import { nativeDecisionRequest } from "@/components/thread/decision-view/useThreadDecisionRequest";
 import { useNativeQuestionAnswering } from "./native-question-answering";
 
+function NativeAttentionLoadError() {
+  const registered = useRegisterComposerError({
+    id: "native-attention-error",
+    priority: 70,
+    tone: "error",
+    heading: "Attention unavailable",
+    renderPrimary: () => (
+      <div
+        role="alert"
+        className="flex items-center gap-1.5 text-xs text-destructive-text"
+      >
+        <Icon
+          name="AlertCircle"
+          className="size-3.5 shrink-0"
+          aria-hidden="true"
+        />
+        <span>Questions and waiting updates could not be loaded.</span>
+      </div>
+    ),
+    renderCompactRow: () => (
+      <div
+        role="alert"
+        className="flex items-center gap-1.5 text-xs text-destructive-text"
+      >
+        <Icon
+          name="AlertCircle"
+          className="size-3.5 shrink-0"
+          aria-hidden="true"
+        />
+        <span>Questions and waiting updates could not be loaded.</span>
+      </div>
+    ),
+  });
+
+  if (registered) return null;
+
+  return (
+    <PromptStackCard
+      tone="error"
+      className="px-3.5 py-2 text-xs text-destructive-text"
+    >
+      <div role="alert">Questions and waiting updates could not be loaded.</div>
+    </PromptStackCard>
+  );
+}
+
 export function NativeThreadAttention({
   threadId,
   providerName,
@@ -41,17 +92,7 @@ export function NativeThreadAttention({
 }) {
   const snapshot = useThreadAttention();
 
-  if (snapshot.error)
-    return (
-      <PromptStackCard
-        tone="error"
-        className="px-3.5 py-2 text-xs text-destructive-text"
-      >
-        <div role="alert">
-          Questions and waiting updates could not be loaded.
-        </div>
-      </PromptStackCard>
-    );
+  if (snapshot.error) return <NativeAttentionLoadError />;
 
   const questions =
     snapshot.data?.questions.filter(
@@ -206,6 +247,36 @@ function NativeQuestionFlow({
   );
 }
 
+function NativeCallbackBody({
+  callback,
+  sourceDetail,
+}: {
+  callback: ThreadCallback;
+  sourceDetail: string | null;
+}) {
+  return (
+    <div
+      role="status"
+      data-native-callback={callback.threadId}
+      className="text-xs text-muted-foreground"
+    >
+      <span>Waiting for another chat</span>
+      {" · "}
+      {callback.sourceThreadId === null ? (
+        <span>{callback.sourceTitle}</span>
+      ) : (
+        <AttentionThreadLink
+          threadId={callback.sourceThreadId}
+          title={callback.sourceTitle}
+        />
+      )}
+      <div>{callback.reason}</div>
+      <CallbackAge createdAt={callback.createdAt} />
+      {sourceDetail ? <div>{sourceDetail}</div> : null}
+    </div>
+  );
+}
+
 function NativeCallback({ callback }: { callback: ThreadCallback }) {
   const sourceDetail = {
     working: null,
@@ -218,23 +289,41 @@ function NativeCallback({ callback }: { callback: ThreadCallback }) {
     unverified: "The source chat's progress could not be verified.",
   }[callback.sourceState];
 
+  const registered = useRegisterComposerStripItem({
+    id: "native-callback",
+    category: "wait",
+    priority: 42,
+    drawerGroup: "waits",
+    tone:
+      callback.sourceState === "error" || callback.sourceState === "needs-input"
+        ? "warning"
+        : "neutral",
+    version: `${callback.id}:${callback.sourceState}:${callback.reason}`,
+    renderStrip: ({ drawerOpen, toggleDrawer }) => (
+      <button
+        type="button"
+        aria-expanded={drawerOpen}
+        onClick={() => toggleDrawer("waits")}
+        className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-md py-0.5 text-left text-xs text-muted-foreground hover:bg-state-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+      >
+        <Icon name="Clock" className="size-3.5 shrink-0" aria-hidden="true" />
+        <span className="min-w-0 truncate">
+          <span className="font-medium text-foreground">Waiting for chat</span>
+          {" · "}
+          {callback.sourceTitle}
+        </span>
+      </button>
+    ),
+    renderDrawerSection: () => (
+      <NativeCallbackBody callback={callback} sourceDetail={sourceDetail} />
+    ),
+  });
+
+  if (registered) return null;
+
   return (
     <PromptStackCard className="px-3.5 py-2 text-xs text-muted-foreground">
-      <div role="status" data-native-callback={callback.threadId}>
-        <span>Waiting for another chat</span>
-        {" · "}
-        {callback.sourceThreadId === null ? (
-          <span>{callback.sourceTitle}</span>
-        ) : (
-          <AttentionThreadLink
-            threadId={callback.sourceThreadId}
-            title={callback.sourceTitle}
-          />
-        )}
-        <div>{callback.reason}</div>
-        <CallbackAge createdAt={callback.createdAt} />
-        {sourceDetail ? <div>{sourceDetail}</div> : null}
-      </div>
+      <NativeCallbackBody callback={callback} sourceDetail={sourceDetail} />
     </PromptStackCard>
   );
 }
@@ -257,12 +346,9 @@ function WaitingChats({ callbacks }: { callbacks: ThreadCallback[] }) {
     (entries) => entries,
   );
 
-  return (
-    <PromptStackCard
-      ariaLabel="Waiting on this chat"
-      className="space-y-1 px-3.5 py-2 text-xs text-muted-foreground"
-    >
-      <div>Waiting on this chat</div>
+  const list = (
+    <div className="space-y-1 text-xs text-muted-foreground">
+      <div className="font-medium text-foreground">Waiting on this chat</div>
       <ul className="space-y-2">
         {callbacks.map((callback) => {
           const thread = threads?.find(
@@ -293,6 +379,47 @@ function WaitingChats({ callbacks }: { callbacks: ThreadCallback[] }) {
           );
         })}
       </ul>
+    </div>
+  );
+
+  const registered = useRegisterComposerStripItem({
+    id: "waiting-chats",
+    category: "wait",
+    priority: 43,
+    drawerGroup: "waits",
+    tone: "neutral",
+    badgeCount: callbacks.length,
+    version: callbacks
+      .map((callback) => `${callback.id}:${callback.reason}`)
+      .join("|"),
+    renderStrip: ({ drawerOpen, toggleDrawer }) => (
+      <button
+        type="button"
+        aria-expanded={drawerOpen}
+        onClick={() => toggleDrawer("waits")}
+        className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-md py-0.5 text-left text-xs text-muted-foreground hover:bg-state-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+      >
+        <Icon name="Clock" className="size-3.5 shrink-0" aria-hidden="true" />
+        <span className="min-w-0 truncate">
+          <span className="font-medium text-foreground">
+            {callbacks.length === 1
+              ? "1 chat waiting on this chat"
+              : `${callbacks.length} chats waiting on this chat`}
+          </span>
+        </span>
+      </button>
+    ),
+    renderDrawerSection: () => list,
+  });
+
+  if (registered) return null;
+
+  return (
+    <PromptStackCard
+      ariaLabel="Waiting on this chat"
+      className="space-y-1 px-3.5 py-2 text-xs text-muted-foreground"
+    >
+      {list}
     </PromptStackCard>
   );
 }

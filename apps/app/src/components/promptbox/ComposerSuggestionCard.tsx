@@ -9,6 +9,7 @@ import {
   TooltipTrigger,
   TooltipContent,
 } from "@omnyo/shared-ui/tooltip";
+import { useRegisterComposerStripItem } from "./chrome/composer-chrome-registry";
 
 type Status = Exclude<ExperimentalComposerSuggestion, { status: "ready" }>;
 
@@ -21,6 +22,35 @@ export function ComposerSuggestionCard({
 }) {
   const dismiss = <CardIconAction onDismiss={suggestion.onDismiss} />;
 
+  const body = renderState();
+
+  const version =
+    suggestion.status === "loading"
+      ? "loading"
+      : suggestion.status === "failed"
+        ? `failed:${suggestion.message}`
+        : `none:${suggestion.reason}`;
+
+  const registered = useRegisterComposerStripItem({
+    id: "composer-suggestion",
+    category: "notice",
+    priority: 52,
+    drawerGroup: "notices",
+    tone: suggestion.status === "failed" ? "error" : "neutral",
+    version,
+    renderStrip: () => (
+      <div
+        data-composer-suggestion-card={suggestion.status}
+        className="flex min-w-0 flex-1 items-center"
+      >
+        {body}
+      </div>
+    ),
+    renderDrawerSection: () => body,
+  });
+
+  if (registered) return null;
+
   return (
     <section
       aria-label="Suggested reply"
@@ -32,7 +62,7 @@ export function ComposerSuggestionCard({
           "animate-in fade-in-0 duration-(--motion-duration-base)",
       )}
     >
-      {renderState()}
+      {body}
     </section>
   );
 

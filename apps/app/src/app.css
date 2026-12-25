@@ -1013,20 +1013,26 @@
 
 [data-composer-banner-band-content]
   > :is(
+    [data-composer-strip],
     [data-composer-panels]:not(:empty),
     [data-needs-you-lip],
     .composer-background-activity,
     [data-composer-banner-attached]:has(
       [data-omnyo-plugin-root] > :not(:empty, [hidden])
-    )
+    ),
+    [data-composer-queue] > [data-composer-queue-section],
+    [data-composer-queue-section]
   )
   ~ :is(
+    [data-composer-strip],
     [data-composer-panels]:not(:empty),
     [data-needs-you-lip],
     .composer-background-activity,
     [data-composer-banner-attached]:has(
       [data-omnyo-plugin-root] > :not(:empty, [hidden])
-    )
+    ),
+    [data-composer-queue] > [data-composer-queue-section],
+    [data-composer-queue-section]
   ) {
   border-top: var(--hairline) solid var(--border-hairline);
 }
@@ -1138,6 +1144,16 @@
     var(--attention) 10%,
     var(--surface-raised-solid)
   );
+}
+
+:is(
+    [data-follow-up-composer-anchor][data-composer-prompt-visible],
+    [data-follow-up-composer-anchor][data-composer-mobile-action]
+  )
+  [data-composer-strip]
+  [data-needs-you-lip][data-needs-you-layout="attached"],
+[data-composer-strip] [data-needs-you-lip][data-needs-you-layout="attached"] {
+  background-color: transparent;
 }
 
 [data-follow-up-composer-anchor] {
@@ -1397,18 +1413,13 @@ html[data-window-vibrancy]
   }
 }
 
-[data-queue-attached]:not([data-has-dock-surface="false"] *) {
-  border-bottom-width: 0;
-  border-bottom-right-radius: 0;
-  border-bottom-left-radius: 0;
-}
-
 [data-composer-upper-chrome-content]
   > :is(
     [data-composer-machine-status]:not(:empty),
     [data-thread-companion-inline]:not(:empty),
     [data-composer-status-line]:not(.contents),
-    [data-composer-status-tray][data-shown]
+    [data-composer-status-tray][data-shown],
+    [data-composer-card]
   ) {
   margin-bottom: var(--composer-gap);
 }
@@ -1426,71 +1437,9 @@ html[data-window-vibrancy]
   content: none;
 }
 
-/* A nested draft or a closed tray cannot join the outer editor. */
-[data-promptbox-shell][data-has-dock-surface="true"] {
-  > [data-composer-upper-chrome] {
-    margin-bottom: 0;
-
-    @media (prefers-reduced-motion: no-preference) {
-      transition: margin-bottom var(--motion-duration-base)
-        var(--motion-ease-smooth);
-    }
-  }
-
-  > [data-composer-upper-chrome]
-    > [data-composer-upper-chrome-clip]
-    > [data-composer-upper-chrome-content]
-    > :is(
-      [data-composer-banner-stack],
-      [data-composer-status-tray][data-shown]
-    ) {
-    @media (prefers-reduced-motion: no-preference) {
-      transition: margin-bottom var(--motion-duration-base)
-        var(--motion-ease-smooth);
-    }
-  }
-
-  &:has(
-    > [data-composer-upper-chrome]
-      > [data-composer-upper-chrome-clip]
-      > [data-composer-upper-chrome-content]
-      > [data-composer-banner-stack]:last-child
-      > [data-composer-queue]
-      > [data-queue-attached]:last-child,
-    > [data-composer-upper-chrome]
-      > [data-composer-upper-chrome-clip]
-      > [data-composer-upper-chrome-content]
-      > [data-composer-status-tray][data-shown]:last-child
-      > [data-composer-status-content]
-      > [data-composer-queue]
-      > [data-queue-attached]:last-child
-  ) {
-    > [data-composer-upper-chrome] {
-      /* Only overlap the card's pb-3 outside -clip so overflow: hidden never cuts it. */
-      margin-bottom: -0.75rem;
-    }
-
-    > [data-composer-upper-chrome]
-      > [data-composer-upper-chrome-clip]
-      > [data-composer-upper-chrome-content]
-      > :is(
-        [data-composer-banner-stack]:has(> [data-composer-queue]),
-        [data-composer-status-tray][data-shown]
-      ) {
-      margin-bottom: 0;
-    }
-
-    > [data-composer-upper-chrome]
-      > [data-composer-upper-chrome-clip]
-      > [data-composer-upper-chrome-content]
-      > [data-composer-banner-stack]:has(> [data-composer-queue])::after {
-      content: none;
-    }
-
-    > :is([data-composer-prompt-visible], [data-composer-mobile-action]) {
-      --composer-leading-radius: 0px;
-    }
-  }
+/* Flush queue sections inside the glass dock share the composer's border and radius. */
+[data-composer-queue-section] + [data-composer-queue-section] {
+  border-top: var(--hairline) solid var(--border-hairline);
 }
 
 @media (prefers-reduced-motion: no-preference) {

@@ -9,6 +9,10 @@ export interface ComposerActivity {
   detail: string;
   kind: "generic" | "detail";
   startedAt: number | null;
+  pendingTodos?: ThreadTimelinePendingTodos | null;
+  thinkingDetails?: string | null;
+  isThinking?: boolean;
+  reasoningId?: string | null;
 }
 
 export function activeTurnStartedAt(
@@ -44,23 +48,33 @@ export function resolveComposerWorkingState({
   rows: readonly TimelineRow[];
   pendingTodos: ThreadTimelinePendingTodos | null;
 }): ComposerWorkingState {
-  if (pendingTodos?.items.length) return "timeline";
-
   const activity = summarizeLiveActivity({
     activeThinking,
     rows,
     label: undefined,
   });
 
-  if (activity.isThinking && activeThinking?.text.trim()) return "timeline";
+  const hasTodoSteps = (pendingTodos?.items.length ?? 0) > 0;
+
+  const thinkingDetails = activeThinking?.text.trim()
+    ? activeThinking.text
+    : null;
 
   const label =
-    activity.label ?? (activity.isThinking ? "Thinking" : "Working");
+    activity.label ??
+    (activity.isThinking || thinkingDetails !== null ? "Thinking" : "Working");
 
   return {
     label,
     detail: activity.detail ?? label,
-    kind: activity.label === undefined ? "generic" : "detail",
+    kind:
+      activity.label !== undefined || hasTodoSteps || thinkingDetails !== null
+        ? "detail"
+        : "generic",
     startedAt: activity.startedAt ?? activeTurnStartedAt(rows),
+    pendingTodos: hasTodoSteps ? pendingTodos : null,
+    thinkingDetails,
+    isThinking: activity.isThinking || thinkingDetails !== null,
+    reasoningId: activeThinking?.id ?? null,
   };
 }

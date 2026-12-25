@@ -213,6 +213,13 @@ import {
   LiveDraftFollowUpPromptBox,
   type LiveDraftFollowUpComposerProps,
 } from "@/components/promptbox/LiveDraftFollowUpPromptBox";
+import {
+  MobileTwoTapArchiveButton,
+  ThreadWorkErrorRegistrar,
+  useRegisterComposerError,
+} from "@/components/promptbox/chrome";
+import type { HostConnectionNotice } from "@/components/thread/timeline/ThreadTimelineSurface";
+import { Icon } from "@omnyo/shared-ui/icon";
 import type { ComposerChildThread } from "@/components/promptbox/child-thread-activity";
 import type { ComposerWorkingState } from "@/components/promptbox/composer-activity";
 import type { SendMessageMutationLike } from "./threadDetailMutationTypes";
@@ -257,6 +264,54 @@ const NO_SESSION_OPTION_SELECTIONS: SessionOptionChoices = {};
 
 const EMPTY_QUEUED_MESSAGES: readonly ThreadQueuedMessage[] = [];
 
+function HostConnectionErrorRegistrar({
+  notice,
+}: {
+  notice: HostConnectionNotice | null;
+}) {
+  useRegisterComposerError(
+    notice === null
+      ? null
+      : {
+          id: "host-offline",
+          priority: 20,
+          tone: "error",
+          heading: notice.label,
+          version: notice.label,
+          renderPrimary: () => (
+            <div
+              role="alert"
+              data-host-connection-notice=""
+              className="flex items-center gap-1.5 text-xs text-destructive-text"
+            >
+              <Icon
+                name="AlertCircle"
+                className="size-3.5 shrink-0"
+                aria-hidden="true"
+              />
+              <span className="min-w-0 font-medium">{notice.label}</span>
+            </div>
+          ),
+          renderCompactRow: () => (
+            <div
+              role="alert"
+              data-host-connection-notice=""
+              className="flex items-center gap-1.5 text-xs text-destructive-text"
+            >
+              <Icon
+                name="AlertCircle"
+                className="size-3.5 shrink-0"
+                aria-hidden="true"
+              />
+              <span className="min-w-0 truncate">{notice.label}</span>
+            </div>
+          ),
+        },
+  );
+
+  return null;
+}
+
 export interface ThreadDetailPromptAreaProps {
   ownerRecovery?: ReactNode;
   goalBanner?: ReactNode;
@@ -288,6 +343,7 @@ export interface ThreadDetailPromptAreaProps {
   onDismissNeedsYou?: (key: string) => void;
   thread: ThreadWithRuntime & { work?: ThreadWorkSummary | null };
   working: ComposerWorkingState | null;
+  hostConnectionNotice?: HostConnectionNotice | null;
 }
 
 interface ThreadComposerSelectionState extends CommittedExecutionSelectionState {
@@ -362,6 +418,7 @@ export function ThreadDetailPromptArea({
   onDismissNeedsYou,
   thread,
   working,
+  hostConnectionNotice = null,
   goalBanner,
 }: ThreadDetailPromptAreaProps) {
   const readOnlyViewerPermission = useReadOnlyViewerPermission(
@@ -2267,7 +2324,13 @@ export function ThreadDetailPromptArea({
   const composerWorking =
     queuedMessagesAwaitingCompaction.length === 0 ? working : null;
 
-  const timelineOwnsTodos = composerWorking === "timeline";
+  const timelineOwnsTodos =
+    composerWorking === "timeline" ||
+    Boolean(
+      composerWorking &&
+      composerWorking.pendingTodos &&
+      composerWorking.pendingTodos.items.length > 0,
+    );
 
   const hasChildActivity = !shouldHideComposer && childThreads.length > 0;
 
@@ -2469,9 +2532,6 @@ export function ThreadDetailPromptArea({
     : queuedMessagesPending
       ? queuedMessageCount
       : listedQueuedMessages.length;
-
-  const hasMessageList =
-    visibleQueueCount > 0 || queuedMessageEditor !== undefined;
 
   const promptQueue = useMemo(
     () =>
@@ -2924,6 +2984,15 @@ export function ThreadDetailPromptArea({
         attachments={bottomAttachmentsConfig}
         suppressSuggestion={hasDirectNeedsYouAction}
         mobileActionRow={mobileNeedsYouRow ?? archiveReadinessRow}
+        mobileArchiveAction={
+          isCompactViewport &&
+          !shouldHideComposer &&
+          readOnlyViewerPermission === null &&
+          thread.archivedAt === null &&
+          thread.deletedAt === null ? (
+            <MobileTwoTapArchiveButton thread={thread} />
+          ) : null
+        }
         composerLip={
           <>
             {goalBanner}
@@ -2953,6 +3022,16 @@ export function ThreadDetailPromptArea({
         }
         attention={
           <>
+            <HostConnectionErrorRegistrar notice={hostConnectionNotice} />
+            <ThreadWorkErrorRegistrar
+              threadId={thread.id}
+              work={thread.work}
+              suppressSelfFailure={
+                thread.status === "error" &&
+                thread.archivedAt === null &&
+                thread.deletedAt === null
+              }
+            />
             <ThreadMachineAccess threadId={thread.id} />
             <ThreadContinueControl
               key={thread.id}
@@ -3014,7 +3093,9 @@ export function ThreadDetailPromptArea({
             <>
               <WaitingToSendCard
                 entries={waitingToSendEntries}
-                attachedToComposer={!shouldHideComposer && !hasMessageList}
+                attachedToComposer={
+                  !shouldHideComposer && queuedMessageEditor === undefined
+                }
               />
               {promptQueue}
             </>

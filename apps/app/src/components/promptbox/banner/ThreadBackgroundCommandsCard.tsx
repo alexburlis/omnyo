@@ -41,6 +41,7 @@ import {
   PromptStackTrailing,
   useOwnerRevealedIds,
 } from "@/components/promptbox/banner/prompt-stack-header";
+import { useRegisterComposerStripItem } from "@/components/promptbox/chrome/composer-chrome-registry";
 
 const BODY_ID = "thread-background-commands-card-body";
 
@@ -316,6 +317,123 @@ function BackgroundCommandsCard({
     childThreads.length === 1 && !commands.length && !foregroundActivity
       ? childThreads[0]
       : null;
+
+  const drawerRows = (
+    <div
+      className={cn(
+        "flex flex-col gap-0.5 pb-0.5 pt-1.5",
+        childThreads.length > 0 &&
+          "max-h-40 overflow-y-auto overscroll-contain",
+      )}
+    >
+      {foregroundActivity ? (
+        <div className="flex min-w-0 items-start gap-2 px-3 py-0.5 text-xs">
+          <span className="min-w-0 flex-1 wrap-anywhere">
+            {foregroundActivity.detail}
+          </span>
+          {showWorkingTime && foregroundActivity.startedAt !== null ? (
+            <span className="shrink-0 tabular-nums text-subtle-foreground">
+              <LiveDurationText startedAt={foregroundActivity.startedAt} />
+            </span>
+          ) : null}
+        </div>
+      ) : null}
+      {childThreads.map((child) => (
+        <ChildThreadLink key={child.id} child={child} />
+      ))}
+      {commands.map((row, index) => {
+        const display = backgroundActivityDisplay(row);
+        const model = backgroundActivityModel(row);
+
+        const stagger = getStaggerItemProps(
+          index,
+          commands.length,
+          revealedIds?.has(row.id) ?? false,
+        );
+
+        return (
+          <div
+            key={row.id}
+            className={cn(
+              "flex min-h-6 min-w-0 gap-2 px-3 py-0.5 text-xs",
+              useCompactSummary ? "items-start" : "items-center",
+              stagger.className,
+            )}
+            style={stagger.style}
+          >
+            <span className="flex h-[1lh] shrink-0 items-center">
+              <Icon
+                name={display.icon}
+                className="size-3.5 text-subtle-foreground"
+                aria-hidden="true"
+              />
+            </span>
+            <span
+              className={cn(
+                "min-w-0 flex-1 text-foreground",
+                useCompactSummary ? "line-clamp-2 break-words" : "truncate",
+              )}
+              title={row.description}
+            >
+              {row.description}
+            </span>
+            {model ? (
+              <span
+                className="shrink-0 whitespace-nowrap font-mono text-2xs text-subtle-foreground"
+                title={`Model: ${model}`}
+              >
+                {model}
+              </span>
+            ) : null}
+            <span className="shrink-0 whitespace-nowrap tabular-nums text-subtle-foreground">
+              <LiveDurationText startedAt={row.startedAt} />
+            </span>
+          </div>
+        );
+      })}
+    </div>
+  );
+
+  const registered = useRegisterComposerStripItem({
+    id: "background-activity",
+    category: "live",
+    priority: 35,
+    drawerGroup: "live",
+    tone: state === "pending" ? "warning" : "active",
+    badgeCount: commands.length + childThreads.length,
+    version: `${state}:${label}:${commands.length}:${childThreads.length}:${foregroundActivity?.label ?? ""}`,
+    renderStrip: ({ drawerOpen, toggleDrawer }) => (
+      <button
+        type="button"
+        aria-expanded={drawerOpen}
+        onClick={() => toggleDrawer("live")}
+        className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-md py-0.5 text-left text-xs hover:bg-state-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+      >
+        <Icon
+          name={icon}
+          className={activityIconClass(state, "size-3.5 shrink-0")}
+          aria-hidden="true"
+        />
+        <span className="min-w-0 truncate text-foreground" title={label}>
+          {label}
+          {onlyChild ? (
+            <span className="font-normal text-muted-foreground">
+              {" · "}
+              <ThreadTitle title={onlyChild.title} inline tooltip />
+            </span>
+          ) : null}
+        </span>
+      </button>
+    ),
+    renderDrawerSection: () => (
+      <div className="space-y-1 text-xs">
+        <div className="font-medium text-foreground">{groupLabel}</div>
+        {drawerRows}
+      </div>
+    ),
+  });
+
+  if (registered) return null;
 
   return (
     <PromptStackCard

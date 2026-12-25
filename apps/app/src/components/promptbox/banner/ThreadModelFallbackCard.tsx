@@ -3,6 +3,7 @@ import type { ThreadTimelineModelFallback } from "@omnyo/domain";
 import { Button } from "@omnyo/shared-ui/button";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { PromptStackCard } from "@/components/promptbox/banner/PromptStackCard";
+import { useRegisterComposerStripItem } from "@/components/promptbox/chrome/composer-chrome-registry";
 import { rawStringLocalStorage } from "@/lib/browser-storage";
 
 interface ThreadModelFallbackCardProps {
@@ -44,49 +45,84 @@ export function ThreadModelFallbackCard({
   const occurrence = String(fallback.sourceSeq);
   const storageKey = dismissalStorageKey(threadId);
 
-  const [dismissedOccurrence, setDismissedOccurrence] = useState(() =>
-    rawStringLocalStorage.getItem(storageKey, ""),
+  const [dismissedState, setDismissedState] = useState(() => ({
+    storageKey,
+    occurrence: rawStringLocalStorage.getItem(storageKey, ""),
+  }));
+
+  if (dismissedState.storageKey !== storageKey) {
+    setDismissedState({
+      storageKey,
+      occurrence: rawStringLocalStorage.getItem(storageKey, ""),
+    });
+  }
+
+  const dismissed =
+    dismissedState.storageKey === storageKey &&
+    dismissedState.occurrence === occurrence;
+
+  const dismiss = () => {
+    rawStringLocalStorage.setItem(storageKey, occurrence);
+    setDismissedState({ storageKey, occurrence });
+  };
+
+  const row = (
+    <div
+      role="status"
+      aria-live="polite"
+      className="flex min-w-0 flex-1 items-center gap-1.5 text-xs"
+    >
+      <Icon
+        name="AlertTriangle"
+        className="size-3.5 shrink-0 text-warning-text"
+        aria-hidden="true"
+      />
+      <span className="shrink-0 font-medium text-foreground">
+        Model fallback
+      </span>
+      <span
+        className="min-w-0 flex-1 truncate text-muted-foreground"
+        title={fallback.message}
+      >
+        Switched from {modelLabel(fallback.originalModel)} to{" "}
+        {modelLabel(fallback.fallbackModel)}
+      </span>
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon-xs"
+        aria-label="Dismiss model fallback"
+        className="shrink-0 text-muted-foreground"
+        onClick={dismiss}
+      >
+        <Icon name="X" aria-hidden="true" />
+      </Button>
+    </div>
   );
 
-  if (dismissedOccurrence === occurrence) {
+  const registered = useRegisterComposerStripItem(
+    dismissed
+      ? null
+      : {
+          id: "model-fallback",
+          category: "notice",
+          priority: 50,
+          drawerGroup: "notices",
+          tone: "warning",
+          version: `${occurrence}:${fallback.originalModel}:${fallback.fallbackModel}`,
+          renderStrip: () => row,
+          renderDrawerSection: () => row,
+        },
+  );
+
+  if (dismissed || registered) {
     return null;
   }
 
   return (
     <PromptStackCard ariaLabel="Model fallback" className="overflow-hidden">
-      <div
-        role="status"
-        aria-live="polite"
-        className="flex min-h-8 items-center gap-1.5 py-1.5 pl-3.5 pr-1.5 text-xs"
-      >
-        <Icon
-          name="AlertTriangle"
-          className="size-3.5 shrink-0 text-warning-text"
-          aria-hidden="true"
-        />
-        <span className="shrink-0 font-medium text-foreground">
-          Model fallback
-        </span>
-        <span
-          className="min-w-0 flex-1 truncate text-muted-foreground"
-          title={fallback.message}
-        >
-          Switched from {modelLabel(fallback.originalModel)} to{" "}
-          {modelLabel(fallback.fallbackModel)}
-        </span>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-xs"
-          aria-label="Dismiss model fallback"
-          className="shrink-0 text-muted-foreground"
-          onClick={() => {
-            rawStringLocalStorage.setItem(storageKey, occurrence);
-            setDismissedOccurrence(occurrence);
-          }}
-        >
-          <Icon name="X" aria-hidden="true" />
-        </Button>
+      <div className="flex min-h-8 items-center py-1.5 pl-3.5 pr-1.5">
+        {row}
       </div>
     </PromptStackCard>
   );
