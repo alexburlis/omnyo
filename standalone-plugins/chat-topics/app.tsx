@@ -51,7 +51,7 @@ import {
   type InboxActRequest,
   type InboxEntry,
 } from "./lib/inbox.ts";
-import { needsYouTone, type NeedsYouTone } from "./lib/needs-you.ts";
+import { type NeedsYouTone } from "./lib/needs-you.ts";
 import { cleanNeedsYouSubtitle } from "./lib/subtitle.ts";
 import { SharedChatSpinners } from "./components/shared-chat-spinners.tsx";
 import "./components/shared-chat-spinners.css";
@@ -336,12 +336,16 @@ function rowWaitsOnYou(item: ChatItem, scoped: boolean): boolean {
   return scoped && item.section === "need" && item.depth === 0 && item.folder === null;
 }
 
+function rowIsFailed(item: ChatItem, scoped: boolean): boolean {
+  return scoped && item.section === "failed" && item.depth === 0 && item.folder === null;
+}
+
 function secondLine(item: ChatItem, scoped: boolean): string | null {
   if (item.section === "shelf") return null;
 
   return (
     rowSummary(item.node, item.thread.experimental_subtitle) ??
-    (rowWaitsOnYou(item, scoped)
+    (rowWaitsOnYou(item, scoped) || rowIsFailed(item, scoped)
       ? cleanNeedsYouSubtitle(rowLine(item.node).reason, item.thread.displayTitle)
       : null)
   );
@@ -435,6 +439,7 @@ const ChatRow = memo(function ChatRow({
   const detail = rowLine(node);
   const label = detail.reason ?? "Work summary unavailable";
   const waitsOnYou = rowWaitsOnYou(item, scoped);
+  const isFailedRow = rowIsFailed(item, scoped);
   const summary = secondLine(item, scoped);
   const isPeekWait = section === "waiting" && depth === 0;
   const peekOpen = isPeekWait && waitPeekOpen;
@@ -482,6 +487,7 @@ const ChatRow = memo(function ChatRow({
         data-working={dot === "run" || undefined}
         data-asking={asking}
         data-needs-you={waitsOnYou ? "" : undefined}
+        data-failed-row={isFailedRow ? "" : undefined}
         data-unread={unread}
         data-depth={indent}
         data-continuation={node.continuation ? "earlier" : undefined}
@@ -574,11 +580,7 @@ const ChatRow = memo(function ChatRow({
             <StateDot thread={thread} kind="run" label={label} agents={childCount} />
           ) : isRenaming || dot === "run" || alsoWorking ? null : (
             <RowTrailing
-              mark={
-                !scoped || shelved || (waitsOnYou && rootAttention(node).state !== "failed")
-                  ? null
-                  : dot
-              }
+              mark={!scoped || shelved || waitsOnYou ? null : dot}
               at={threadActivityAt(thread)}
             />
           )}
@@ -624,20 +626,19 @@ const ChatRow = memo(function ChatRow({
         ) : null}
         <RowRail
           lead={
-            !waitsOnYou || rowFailure !== null ? null : rootAttention(node).state === "failed" &&
-              onRetry !== undefined ? (
-              <NeedsYouAction kind="retry" title={title} onAct={() => onRetry(thread.id)} />
-            ) : (
+            rowFailure !== null ? null : waitsOnYou ? (
               <NeedsYouAction
                 kind="reply"
                 title={title}
                 opensThread
                 onAct={() => onReply(thread.id)}
               />
-            )
+            ) : isFailedRow && onRetry !== undefined ? (
+              <NeedsYouAction kind="retry" title={title} onAct={() => onRetry(thread.id)} />
+            ) : null
           }
           action={
-            !waitsOnYou && node.state === "failed" && onRetry !== undefined ? (
+            !waitsOnYou && !isFailedRow && node.state === "failed" && onRetry !== undefined ? (
               <button
                 type="button"
                 className="ct-retry-button"
@@ -1074,13 +1075,13 @@ function ChatList(props: PluginThreadListProps) {
       const collapsed = isFolded(key, section.folded);
       const more = pages !== null && pages.hasNextPage;
 
-      const failedThreadIds =
-        section.key === "need"
-          ? section.rows
-              .flatMap((row) => (row.kind === "chat" ? [row.entry] : row.members))
-              .filter((entry) => rootAttention(entry.node).state === "failed")
-              .map((entry) => entry.node.thread.id)
-          : [];
+      const isFailedSection = section.key === "failed";
+
+      const failedThreadIds = isFailedSection
+        ? section.rows
+            .flatMap((row) => (row.kind === "chat" ? [row.entry] : row.members))
+            .map((entry) => entry.node.thread.id)
+        : [];
 
       const waits = section.key === "need" && scopedGroup !== null;
       const waitEntries: InboxEntry[] = [];
@@ -1117,8 +1118,14 @@ function ChatList(props: PluginThreadListProps) {
         more,
         folded: section.folded,
         collapsed,
-        tone: waits ? needsYouTone(section.count, failedThreadIds.length) : null,
-        failedThreadIds: waits && !collapsed ? [] : failedThreadIds,
+        tone:
+          waits && section.count > 0
+            ? "attention"
+            : isFailedSection && scopedGroup !== null && section.count > 0
+              ? "failed"
+              : null,
+        failedThreadIds:
+          isFailedSection && scopedGroup !== null && !collapsed ? [] : failedThreadIds,
         whisper: waitWhisper?.text ?? null,
         checking: waitWhisper?.checking ?? false,
       });
@@ -1151,7 +1158,7 @@ function ChatList(props: PluginThreadListProps) {
           appendNode(member.node, 0, section.key, null, row.group.id);
       }
 
-      if (waits && failedThreadIds.length > 1)
+      if (isFailedSection && scopedGroup !== null && failedThreadIds.length > 1)
         result.push({
           kind: "needs-foot",
           key: `needs-foot:${key}`,

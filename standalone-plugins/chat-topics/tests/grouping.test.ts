@@ -301,7 +301,9 @@ describe("shared work grouping", () => {
 
     const sections = sectionProject(rootsInProject(tree.roots, "b"));
     assert.deepEqual(
-      sections.find((section) => section.key === "need")?.entries.map(({ node }) => node.thread.id),
+      sections
+        .find((section) => section.key === "failed")
+        ?.entries.map(({ node }) => node.thread.id),
       ["independent"],
     );
     assert.equal(
@@ -328,7 +330,7 @@ describe("shared work grouping", () => {
 
     assert.deepEqual(
       sectionProject(tree.roots)
-        .find((section) => section.key === "need")
+        .find((section) => section.key === "failed")
         ?.entries.map(({ node }) => node.thread.id),
       ["independent"],
     );
@@ -376,14 +378,17 @@ it("keeps an optional question on a failed chat out of Needs you", () => {
   assert.equal(stateOfWork(summary), "failed");
 });
 
-it("puts questions ahead of failures inside Needs you", () => {
+it("keeps questions in Needs you and failures in Failed", () => {
   const tree = buildTree([chat("failed", "failed"), chat("question", "needs-you")]);
   assert.deepEqual(
     sectionProject(tree.roots).map((section) => [
       section.label,
       section.entries.map((entry) => entry.node.thread.id),
     ]),
-    [["Needs you", ["question", "failed"]]],
+    [
+      ["Needs you", ["question"]],
+      ["Failed", ["failed"]],
+    ],
   );
 });
 
@@ -401,7 +406,7 @@ it("moves only a running chat's optional choice into Needs you, leaving family s
   const expected = [
     ["open", "idle", "idle", "open", false, false],
     ["working", "run", "need", "need", true, true],
-    ["failed", "failed", "failed", "need", false, false],
+    ["failed", "failed", "failed", "failed", false, false],
     ["needs-you", "need", "need", "need", false, false],
   ] as const;
 
