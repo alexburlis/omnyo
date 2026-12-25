@@ -3,9 +3,13 @@ import { Button } from "@omnyo/shared-ui/button";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { SegmentedControl } from "@omnyo/shared-ui/segmented-control";
 import { Slider } from "@omnyo/shared-ui/slider";
+import { Switch } from "@omnyo/shared-ui/switch";
+import { iconForTone } from "@/components/ui/app-toast";
+import type { NotificationDemo } from "./notifications";
 import {
   DEFAULTS,
   GROUPS,
+  TOAST_SAMPLES,
   changedKeys,
   handoff,
   type Settings,
@@ -28,8 +32,28 @@ function Field({
   const changed = value !== DEFAULTS[key];
   const [draft, setDraft] = useState<string>();
 
+  const composerControl =
+    key === "reflection" || key === "composerBlur" || key === "composerOpacity";
+
   const change = (next: string | number) =>
-    update({ ...settings, [key]: next });
+    update({
+      ...settings,
+      [key]: next,
+      ...(composerControl && next !== DEFAULTS[key] ? { glass: 1 } : {}),
+    });
+
+  if (key === "glass" || key === "refraction")
+    return (
+      <label className="lab-caption lab-finish">
+        <span>{label}</span>
+        <Switch
+          id={id}
+          aria-label={label}
+          checked={Boolean(value)}
+          onCheckedChange={(checked) => change(checked ? 1 : 0)}
+        />
+      </label>
+    );
 
   const revert = () => {
     setDraft(undefined);
@@ -136,15 +160,136 @@ function Field({
 }
 
 const notes: Record<string, string> = {
+  Glass: "Scroll the map behind the glass to see the effect.",
   Colors: "Pick a swatch or type a hex value. Only the preview changes.",
   Layout:
     "Open All projects for menu spacing. Right-click a chat to check long labels.",
   Motion:
-    "Replay the menu, hover the branch or toggle activity. Use Phone to try sheet motion.",
+    "Toggle Glance in the composer to try panel timing. Replay the menu or use Phone to try sheets.",
 };
 
-export function Inspector({ settings, update }: EditorProps) {
-  const [section, setSection] = useState("Colors");
+function sampleIcon(key: Exclude<NotificationDemo, "clear">) {
+  if (key === "needs") return "CircleQuestion";
+
+  if (key === "stack") return "Layers";
+
+  if (key === "loading") return "Clock";
+
+  return iconForTone(key);
+}
+
+function ToastExamples({
+  onToast,
+  sample,
+}: {
+  sample: NotificationDemo;
+  onToast: (demo: NotificationDemo) => void;
+}) {
+  return (
+    <section className="lab-toasts" aria-label="Notification examples">
+      <div className="lab-heading">
+        <h3>Notification toasts</h3>
+        <Button variant="ghost" size="sm" onClick={() => onToast("clear")}>
+          Clear
+        </Button>
+      </div>
+      <div className="lab-samples">
+        {(Object.keys(TOAST_SAMPLES) as NotificationDemo[])
+          .filter((key) => key !== "clear")
+          .map((key) => (
+            <Button
+              size="sm"
+              variant="outline"
+              key={key}
+              className={key === "needs" ? "lab-needs" : undefined}
+              aria-pressed={sample === key}
+              onClick={() => onToast(key)}
+            >
+              <Icon name={sampleIcon(key)} aria-hidden />
+              {TOAST_SAMPLES[key]}
+            </Button>
+          ))}
+      </div>
+      <p className="lab-note">
+        {sample === "needs"
+          ? "The question stays until you answer. Replies only affect this preview."
+          : "Set duration to 0 to keep a toast open."}
+      </p>
+    </section>
+  );
+}
+
+function GlanceCompare({
+  settings,
+  update,
+  onToggleGlance,
+}: EditorProps & { onToggleGlance: () => void }) {
+  const isNew =
+    settings.expand === DEFAULTS.expand &&
+    settings.collapse === DEFAULTS.collapse;
+
+  const isPrevious = settings.expand === 250 && settings.collapse === 250;
+
+  return (
+    <section
+      className="lab-glance-compare"
+      aria-label="Glance motion comparison"
+    >
+      <div className="lab-heading">
+        <h3>Glance speed</h3>
+        <Button size="sm" variant="outline" onClick={onToggleGlance}>
+          <Icon name="ListTodo" aria-hidden />
+          Toggle Glance
+        </Button>
+      </div>
+      <div className="lab-compare-presets">
+        <Button
+          size="sm"
+          variant="outline"
+          aria-pressed={isNew}
+          onClick={() => {
+            update({
+              ...settings,
+              expand: DEFAULTS.expand,
+              collapse: DEFAULTS.collapse,
+            });
+            onToggleGlance();
+          }}
+        >
+          {`New (${DEFAULTS.expand} / ${DEFAULTS.collapse} ms)`}
+        </Button>
+        <Button
+          size="sm"
+          variant="outline"
+          aria-pressed={isPrevious}
+          onClick={() => {
+            update({ ...settings, expand: 250, collapse: 250 });
+            onToggleGlance();
+          }}
+        >
+          Previous (250 / 250 ms)
+        </Button>
+      </div>
+      <p className="lab-note">
+        48% faster opening and 60% faster closing. Clicking either preset
+        applies its timing and toggles Glance immediately.
+      </p>
+    </section>
+  );
+}
+
+export function Inspector({
+  settings,
+  update,
+  sample,
+  onToast,
+  onToggleGlance,
+}: EditorProps & {
+  sample: NotificationDemo;
+  onToast: (demo: NotificationDemo) => void;
+  onToggleGlance: () => void;
+}) {
+  const [section, setSection] = useState("Glass");
   const count = changedKeys(settings).length;
   const group = GROUPS.find((item) => item.label === section);
 
@@ -155,8 +300,11 @@ export function Inspector({ settings, update }: EditorProps) {
         <Button
           variant="ghost"
           size="sm"
-          onClick={() => update(DEFAULTS)}
-          disabled={!count}
+          onClick={() => {
+            update(DEFAULTS);
+            onToast("clear");
+          }}
+          disabled={!count && sample === "clear"}
         >
           <Icon name="RotateCcw" aria-hidden />
           Reset all
@@ -176,13 +324,20 @@ export function Inspector({ settings, update }: EditorProps) {
         {group ? (
           <>
             <p className="lab-note">{notes[section]}</p>
-            {group.controls.map((control) => (
-              <Field
-                key={control.key}
-                control={control}
+            {section === "Motion" && (
+              <GlanceCompare
                 settings={settings}
                 update={update}
+                onToggleGlance={onToggleGlance}
               />
+            )}
+            {group.controls.map((control) => (
+              <div key={control.key}>
+                {control.key === "toastDuration" && (
+                  <ToastExamples onToast={onToast} sample={sample} />
+                )}
+                <Field control={control} settings={settings} update={update} />
+              </div>
             ))}
           </>
         ) : (

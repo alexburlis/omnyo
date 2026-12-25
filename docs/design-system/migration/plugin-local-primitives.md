@@ -332,7 +332,7 @@ Variant B: a 30 s or 60 s clock, from a local hook (useNow, useClock, useNowTick
 | File | Lines |
 | --- | --- |
 | [plugins/account-usage/components/usage-panel.tsx](../../../plugins/account-usage/components/usage-panel.tsx) | 64 |
-| [plugins/push-notifications/chat-notices.tsx](../../../plugins/push-notifications/chat-notices.tsx) | 167 |
+| [plugins/push-notifications/chat-notices.tsx](../../../plugins/push-notifications/chat-notices.tsx) | 171 |
 | [plugins/scheduled-send/app.tsx](../../../plugins/scheduled-send/app.tsx) | 260 |
 | [plugins/tasks/shell/navigation-panel.tsx](../../../plugins/tasks/shell/navigation-panel.tsx) | 105 |
 | [plugins/tasks/views/activity/task-activity.tsx](../../../plugins/tasks/views/activity/task-activity.tsx) | 692 |

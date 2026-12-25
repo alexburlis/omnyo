@@ -132,21 +132,23 @@ const PreferredThemeOverrideContext = React.createContext<Theme | null>(null);
 
 export const PreferredThemeOverride = PreferredThemeOverrideContext.Provider;
 
+const ignoreThemeChanges = () => () => {};
+
 export function usePreferredTheme(): Theme {
   const override = React.useContext(PreferredThemeOverrideContext);
 
-  const documentTheme = React.useSyncExternalStore<Theme>(
-    subscribePreferredTheme,
+  return React.useSyncExternalStore<Theme>(
+    override === null ? subscribePreferredTheme : ignoreThemeChanges,
     () => {
+      if (override !== null) return override;
+
       if (typeof window === "undefined") return "light";
       currentTheme = getPreferredTheme();
 
       return currentTheme;
     },
-    () => "light",
+    () => override ?? "light",
   );
-
-  return override ?? documentTheme;
 }
 
 function subscribeThemePreference(listener: ThemeListener): () => void {

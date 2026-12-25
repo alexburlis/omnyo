@@ -16,6 +16,7 @@ import type {
 import type { ComposerTextEffectSource } from "@/lib/composer-text-effects";
 import { ComposerBannersSlot } from "@/components/plugin/PluginComposerBanners";
 import { ComposerBannerStack } from "./ComposerBannerStack";
+import { DOCKED_PROMPT_SURFACE } from "./prompt-box-surface";
 import { NewChatDock } from "@/components/promptbox/dock/NewChatDock";
 import type { NewChatDockConfig } from "@/components/promptbox/dock/new-chat-where";
 import { ProjectIcon } from "@/components/sidebar/ProjectFace";
@@ -348,7 +349,7 @@ const DefaultNewThreadComposer = memo(function DefaultNewThreadComposer({
       autoFocus={autoFocus}
       onFocusCommand={onFocusCommand}
       editorLayout="root-compose"
-      surface={docked ? "flat" : "raised"}
+      surface={docked ? DOCKED_PROMPT_SURFACE : "raised"}
       placeholder={placeholder}
       header={modeConfig.header}
       leading={

@@ -8,7 +8,8 @@ here**.
 
 Open **Start here → Playground** or run `pnpm design:play` for the
 [standalone playground](http://127.0.0.1:61019/). The [playground guide](../../../../docs/design-system/README.md#design-playground)
-covers menus, phone previews, shareable links and agent handoff. The
+covers the glass finish, notification toasts, icon navigation, phone previews,
+shareable links and agent handoff. The
 **Sandbox** story is the preview frame. It keeps portaled menus, application
 tokens and viewport queries inside the sample.
 

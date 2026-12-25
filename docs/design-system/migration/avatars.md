@@ -268,7 +268,7 @@ Content, attachments and captured frames. Preserve alt text, image sources, load
 | [apps/app/src/components/promptbox/editor/PromptImageAnchorPill.tsx](../../../apps/app/src/components/promptbox/editor/PromptImageAnchorPill.tsx) | 254, 309 |
 | [apps/app/src/components/secondary-panel/BrowserTabContent.tsx](../../../apps/app/src/components/secondary-panel/BrowserTabContent.tsx) | 1105 |
 | [apps/app/src/components/secondary-panel/FilePreview.tsx](../../../apps/app/src/components/secondary-panel/FilePreview.tsx) | 1306 |
-| [apps/app/src/components/sidebar/ProjectFace.tsx](../../../apps/app/src/components/sidebar/ProjectFace.tsx) | 170, 210 |
+| [apps/app/src/components/sidebar/ProjectFace.tsx](../../../apps/app/src/components/sidebar/ProjectFace.tsx) | 172, 212 |
 | [apps/app/src/components/thread/timeline/ConversationAttachments.tsx](../../../apps/app/src/components/thread/timeline/ConversationAttachments.tsx) | 273 |
 | [apps/app/src/components/thread/timeline/TimelineRowDetails.tsx](../../../apps/app/src/components/thread/timeline/TimelineRowDetails.tsx) | 153 |
 | [apps/app/src/components/ui/markdown-preview.tsx](../../../apps/app/src/components/ui/markdown-preview.tsx) | 1573 |
@@ -293,7 +293,7 @@ These are application and project marks, pairing QR codes and custom emoji. Pres
 | [apps/app/src/components/plugin/management/plugin-ui.tsx](../../../apps/app/src/components/plugin/management/plugin-ui.tsx) | 181 |
 | [apps/app/src/components/settings/BrowserSourceIcon.tsx](../../../apps/app/src/components/settings/BrowserSourceIcon.tsx) | 14 |
 | [apps/app/src/components/settings/MobileAppSection.tsx](../../../apps/app/src/components/settings/MobileAppSection.tsx) | 73 |
-| [apps/app/src/components/sidebar/ProjectFace.tsx](../../../apps/app/src/components/sidebar/ProjectFace.tsx) | 170, 210 |
+| [apps/app/src/components/sidebar/ProjectFace.tsx](../../../apps/app/src/components/sidebar/ProjectFace.tsx) | 172, 212 |
 | [apps/app/src/components/ui/omnyo-logo.tsx](../../../apps/app/src/components/ui/omnyo-logo.tsx) | 8, 14 |
 | [apps/app/src/components/workspace-open-target/WorkspaceOpenTargetIcon.tsx](../../../apps/app/src/components/workspace-open-target/WorkspaceOpenTargetIcon.tsx) | 90, 104 |
 | [plugins/connect/app.tsx](../../../plugins/connect/app.tsx) | 320 |

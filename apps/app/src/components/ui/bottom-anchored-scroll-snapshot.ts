@@ -54,9 +54,17 @@ export function timelineViewportTop(
   viewport: HTMLElement,
   rect = viewport.getBoundingClientRect(),
 ): number {
-  return (
-    rect.top + (Number.parseFloat(getComputedStyle(viewport).paddingTop) || 0)
-  );
+  const viewportPadding =
+    Number.parseFloat(getComputedStyle(viewport).paddingTop) || 0;
+
+  const contentInset =
+    viewportPadding > 0 || !(viewport.firstElementChild instanceof HTMLElement)
+      ? 0
+      : Number.parseFloat(
+          getComputedStyle(viewport.firstElementChild).paddingTop,
+        ) || 0;
+
+  return rect.top + viewportPadding + contentInset;
 }
 
 export function findFirstVisibleRow<T extends Element>(

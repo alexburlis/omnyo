@@ -583,13 +583,13 @@ These match card-like classes but are not cards. The rules skip them; the reason
     {
       "file": "standalone-plugins/workspace-github/components/inspector.tsx",
       "symbol": "ReviewThreadEntry (li)",
-      "lines": [685],
+      "lines": [698],
       "note": "Frame around a path header, a diff hunk and comments, no fill. Card asChild variant=\"flat\" className=\"overflow-hidden\" around the li."
     },
     {
       "file": "standalone-plugins/workspace-github/app.tsx",
       "symbol": "pull requests to link (ul)",
-      "lines": [1269],
+      "lines": [1495],
       "note": "Bordered list with no fill; rows split by border-b. Card asChild variant=\"flat\" className=\"divide-y divide-border overflow-hidden\" around the ul, and drop the rows' border-b."
     },
     {
@@ -645,7 +645,7 @@ These match card-like classes but are not cards. The rules skip them; the reason
     {
       "file": "plugins/push-notifications/chat-notices.tsx",
       "symbol": "open chat overlay (button)",
-      "lines": [398],
+      "lines": [406],
       "leave": true,
       "note": "Already the recipe's stretched open button: an empty absolute inset-0 button under pointer-events-none content, in a notice that holds its own buttons (Dismiss, Open chat, Later, answers). Its inset ring is Focus rings' and its hover fill Surface fills'."
     },
@@ -846,8 +846,8 @@ Wells on a recessed fill in plugin CSS (`--surface-recessed`, or Skill Discovery
 | [standalone-plugins/glance/components/card.tsx](../../../standalone-plugins/glance/components/card.tsx) | `Last reported well (section)`, lines 935 | Card asChild variant="recessed" className="space-y-0.5 px-2.5 py-2 text-xs text-muted-foreground" around the section. Section headers owns the h3 inside. |
 | [standalone-plugins/glance/components/companion.tsx](../../../standalone-plugins/glance/components/companion.tsx) | `ready-to-archive strip`, lines 65 | Sunken well. Card variant="recessed" role="group" className={`flex flex-wrap items-center gap-x-2 gap-y-1 px-2 py-1 text-xs ${className}`}. |
 | [standalone-plugins/glance/components/page.tsx](../../../standalone-plugins/glance/components/page.tsx) | `visual deliverables strip`, lines 306 | A strip glued under the clickable card at :231 with border-x border-b. Move both together: one Card holds the card's open link and the strip, so the frame is drawn once. |
-| [standalone-plugins/workspace-github/components/inspector.tsx](../../../standalone-plugins/workspace-github/components/inspector.tsx) | `ReviewThreadEntry (li)`, lines 685 | Frame around a path header, a diff hunk and comments, no fill. Card asChild variant="flat" className="overflow-hidden" around the li. |
-| [standalone-plugins/workspace-github/app.tsx](../../../standalone-plugins/workspace-github/app.tsx) | `pull requests to link (ul)`, lines 1269 | Bordered list with no fill; rows split by border-b. Card asChild variant="flat" className="divide-y divide-border overflow-hidden" around the ul, and drop the rows' border-b. |
+| [standalone-plugins/workspace-github/components/inspector.tsx](../../../standalone-plugins/workspace-github/components/inspector.tsx) | `ReviewThreadEntry (li)`, lines 698 | Frame around a path header, a diff hunk and comments, no fill. Card asChild variant="flat" className="overflow-hidden" around the li. |
+| [standalone-plugins/workspace-github/app.tsx](../../../standalone-plugins/workspace-github/app.tsx) | `pull requests to link (ul)`, lines 1495 | Bordered list with no fill; rows split by border-b. Card asChild variant="flat" className="divide-y divide-border overflow-hidden" around the ul, and drop the rows' border-b. |
 | [standalone-plugins/workspace-github/components/bulk-merge.tsx](../../../standalone-plugins/workspace-github/components/bulk-merge.tsx) | `Pull requests to merge (ul)`, lines 306 | Bordered list with no fill. Card asChild variant="flat" className="max-h-80 divide-y divide-border overflow-y-auto" around the ul, and drop the rows' border-b. |
 | [standalone-plugins/workspace-github/components/investigation-entry.tsx](../../../standalone-plugins/workspace-github/components/investigation-entry.tsx) | `investigation box (section)`, lines 111 | Padded box with no fill. Card asChild variant="flat" className="space-y-2 p-3" around the section. |
 | [standalone-plugins/report-bug/app.tsx](../../../standalone-plugins/report-bug/app.tsx) | `recent reports list (ul)`, lines 1146 | Bordered list with no fill. Card asChild variant="flat" className="divide-y divide-border" around the ul. |
@@ -902,7 +902,7 @@ One bordered, rounded, muted frame around a project's chats, drawn in `::after` 
 | --- | --- | --- |
 | [apps/app/src/components/showcase-hero/ShowcaseHeroCarousel.tsx](../../../apps/app/src/components/showcase-hero/ShowcaseHeroCarousel.tsx) | `orbit chip (button.omnyo-hero-chip)`, lines 290 | Decorative chip in the showcase hero drawing: aria-hidden, tabIndex -1, placed by ORBIT_POSITIONS with a drift animation and accent inline styles. |
 | [plugins/docs/app.tsx](../../../plugins/docs/app.tsx) | `Open in tab overlay (button)`, lines 1347 | Already the recipe's stretched open button: an empty absolute inset-0 button over the clipped document preview in the section card (:1158). Its ring is Focus rings' and its h-20 fade App parts to share's (:1322). |
-| [plugins/push-notifications/chat-notices.tsx](../../../plugins/push-notifications/chat-notices.tsx) | `open chat overlay (button)`, lines 398 | Already the recipe's stretched open button: an empty absolute inset-0 button under pointer-events-none content, in a notice that holds its own buttons (Dismiss, Open chat, Later, answers). Its inset ring is Focus rings' and its hover fill Surface fills'. |
+| [plugins/push-notifications/chat-notices.tsx](../../../plugins/push-notifications/chat-notices.tsx) | `open chat overlay (button)`, lines 406 | Already the recipe's stretched open button: an empty absolute inset-0 button under pointer-events-none content, in a notice that holds its own buttons (Dismiss, Open chat, Later, answers). Its inset ring is Focus rings' and its hover fill Surface fills'. |
 
 <!-- inventory:end -->
 

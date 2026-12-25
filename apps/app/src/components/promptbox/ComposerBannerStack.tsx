@@ -1,4 +1,10 @@
-import { useLayoutEffect, useRef, type ReactNode } from "react";
+import {
+  createContext,
+  useContext,
+  useLayoutEffect,
+  useRef,
+  type ReactNode,
+} from "react";
 import {
   MOTION_DURATION_MS,
   usePrefersReducedMotion,
@@ -6,6 +12,11 @@ import {
 import { observeSharedResize } from "@/lib/shared-resize-observer";
 import { glidePromptBoxHeight } from "./prompt-box-height-glide";
 import { cn } from "@omnyo/shared-ui/lib/utils";
+
+export const ComposerTimingContext = createContext<{
+  expand: number;
+  collapse: number;
+}>(MOTION_DURATION_MS);
 
 export const COMPOSER_BANNER_GRID_CLASS =
   "min-w-0 grid-cols-[minmax(0,1fr)] gap-2";
@@ -35,6 +46,7 @@ export function ComposerBannerBand({ children }: { children: ReactNode }) {
   const bandRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const reducedMotion = usePrefersReducedMotion();
+  const { expand, collapse } = useContext(ComposerTimingContext);
 
   useLayoutEffect(() => {
     const band = bandRef.current;
@@ -66,7 +78,6 @@ export function ComposerBannerBand({ children }: { children: ReactNode }) {
         if (height === next.height && width === next.width) return;
 
         if (band.ownerDocument.body.hasAttribute("data-software-keyboard")) {
-          previous = next;
           cancelGlide?.();
 
           return;
@@ -77,10 +88,7 @@ export function ComposerBannerBand({ children }: { children: ReactNode }) {
         if (width !== next.width) return;
 
         cancelGlide = glidePromptBoxHeight(band, currentHeight, {
-          durationMs:
-            height < next.height
-              ? MOTION_DURATION_MS.base
-              : MOTION_DURATION_MS.fast,
+          durationMs: currentHeight < next.height ? expand : collapse,
         });
       },
     });
@@ -89,7 +97,7 @@ export function ComposerBannerBand({ children }: { children: ReactNode }) {
       unobserve();
       cancelGlide?.();
     };
-  }, [reducedMotion]);
+  }, [reducedMotion, expand, collapse]);
 
   return (
     <div ref={bandRef} data-composer-banner-band="">

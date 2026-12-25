@@ -3,7 +3,6 @@ import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import {
   getDisclosureDurationMs,
-  MOTION_DURATION_MS,
   MOTION_EASE,
   usePrefersReducedMotion,
 } from "@omnyo/shared-ui/motion";
@@ -99,7 +98,7 @@ export function HeightTransition({ visible, children }: HeightTransitionProps) {
   const durationMs = getDisclosureDurationMs(visible);
 
   const transition = reducedMotion
-    ? `opacity ${MOTION_DURATION_MS.fast}ms ${MOTION_EASE.standard}`
+    ? `opacity ${durationMs}ms ${MOTION_EASE.standard}`
     : `height ${durationMs}ms ${MOTION_EASE.smooth}, opacity ${durationMs}ms ${MOTION_EASE.smooth}`;
 
   useLayoutEffect(() => {

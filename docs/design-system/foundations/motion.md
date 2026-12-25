@@ -58,12 +58,14 @@ When each is used, in full: [`DESIGN.md`, Durations](../../../DESIGN.md#duration
 | --- | --- | --- | --- | --- | --- |
 | `--motion-duration-floating` | `duration-(--motion-duration-floating)` | `110ms` | same | `MOTION_DURATION_MS.floating` | Menus, selects, popovers, hover cards and delayed tooltip entrances. |
 | `--motion-duration-dismiss` | `duration-(--motion-duration-dismiss)` | `80ms` | same | `.dismiss` | Floating surface exits and Spotlight dismissal. |
+| `--motion-duration-expand` | `duration-(--motion-duration-expand)` | `130ms` | same | `.expand` | Glance, composer panels, disclosure chevrons and inline panels opening. |
+| `--motion-duration-collapse` | `duration-(--motion-duration-collapse)` | `100ms` | same | `.collapse` | Composer panels and inline panels closing. |
 | `--motion-duration-toggle` | `duration-(--motion-duration-toggle)` | `140ms` | same | `.toggle` | Toggle colours, switch thumb, checkbox mark, radio dot and sliding segmented indicator. |
 | `--motion-duration-fast` | `duration-(--motion-duration-fast)`, the default for `transition-*` | `150ms` | same | `.fast` | Hover colour, press-in, dialog and scrim exits and reduced-motion crossfades. |
-| `--motion-duration-base` | `duration-(--motion-duration-base)`, the default for `animate-in` | `250ms` | same | `.base` | Dialog and scrim entrances, collapse, press release, chevrons and arrival fades. |
-| `--motion-duration-slow` | `duration-(--motion-duration-slow)` | `350ms` | same | `.slow` | Expand; spotlight rise; FLIP morphs; larger reveals. |
-| `--motion-duration-sheet` | `duration-(--motion-duration-sheet)` | `240ms` | same | `.sheet` | Bottom sheets and compact dialog drawers. The default ceiling of `getDragSettleMs`. |
-| `--motion-duration-drawer` | `duration-(--motion-duration-drawer)` | `180ms` | same | `.drawer` | The compact secondary-panel shelf and the page inset that moves with it. |
+| `--motion-duration-base` | `duration-(--motion-duration-base)`, the default for `animate-in` | `250ms` | same | `.base` | Dialog and scrim entrances, press release and arrival fades. |
+| `--motion-duration-slow` | `duration-(--motion-duration-slow)` | `350ms` | same | `.slow` | Spotlight rise, FLIP morphs and larger reveals. |
+| `--motion-duration-sheet` | `duration-(--motion-duration-sheet)` | `160ms` | same | `.sheet` | Bottom sheets and compact dialog drawers. The default ceiling of `getDragSettleMs`. |
+| `--motion-duration-drawer` | `duration-(--motion-duration-drawer)` | `120ms` | same | `.drawer` | The compact secondary-panel shelf and the page inset that moves with it. |
 | `--motion-duration-sidebar` | `duration-(--motion-duration-sidebar)` | `60ms` | same | `.sidebar` | Desktop left sidebar show and hide. The floor of `getDragSettleMs`. |
 | `--motion-duration-panel` | `duration-(--motion-duration-panel)` | `90ms` | same | `.panel` | Desktop right panel show and hide. |
 | `--motion-duration-stagger` | none | `30ms` | same | `.stagger` | The step between staggered items. |
@@ -75,7 +77,13 @@ Changing it leaves panel slides and hover delays alone. If two frames no
 longer fit in `dismiss`, the app skips the exit on desktop menus, anchored
 dialogs, listboxes and Spotlight.
 
-## Preview sheet timing
+## Preview panel and sheet timing
+
+Under **Motion**, set **Panel open** and **Panel close**, then toggle **Glance**.
+The sample uses the app's `ComposerPanel`. Its surrounding `ComposerBannerBand`
+reads these settings from `ComposerTimingContext`. The app uses the shared
+defaults. A mid-animation toggle continues from the displayed height.
+Setting a duration to zero skips the glide, as does reduced motion.
 
 The [design playground](../README.md#design-playground) sets `SheetDurationContext`
 from `@omnyo/shared-ui/responsive-overlay` around its sample. The compact menu
@@ -114,8 +122,8 @@ defaults) maps Tailwind's motion theme onto the tokens.
 | `--animate-pulse` | `pulse 2s var(--motion-ease-in-out) infinite` | `animate-pulse`. |
 | `--animate-in` | `omnyo-motion-enter`, default duration `base`, curve `standard` | `animate-in` (tw-animate-css classes such as `fade-in-0`, `zoom-in-95`, `slide-in-from-top-1` set its inputs). |
 | `--animate-out` | `omnyo-motion-exit`, default duration `fast`, curve `standard` | `animate-out`. |
-| `--animate-accordion-down` / `--animate-accordion-up` | `omnyo-accordion-down` (`slow`) / `omnyo-accordion-up` (`base`), curve `smooth` | Radix Accordion content. |
-| `--animate-collapsible-down` / `--animate-collapsible-up` | `omnyo-collapsible-down` (`slow`) / `omnyo-collapsible-up` (`base`), curve `smooth` | Radix Collapsible content. |
+| `--animate-accordion-down` / `--animate-accordion-up` | `omnyo-accordion-down` (`expand`) / `omnyo-accordion-up` (`collapse`), curve `smooth` | Radix Accordion content. |
+| `--animate-collapsible-down` / `--animate-collapsible-up` | `omnyo-collapsible-down` (`expand`) / `omnyo-collapsible-up` (`collapse`), curve `smooth` | Radix Collapsible content. |
 | `--animate-glance-text-in` (`app.css`) | `glance-text-in var(--motion-duration-base) var(--motion-ease-out)` | Glance text arrival. |
 | `--animate-glance-sweep` (`app.css`) | `glance-sweep calc(var(--motion-duration-slow) * 4) var(--motion-ease-smooth) infinite` | Glance sweep loop (1.4 s). |
 | `--animate-glance-attention` (`app.css`) | `glance-attention calc(var(--motion-duration-slow) * 3) var(--motion-ease-out)` | Glance attention cue (1.05 s). |
@@ -205,10 +213,10 @@ standalone plugins, then in shared-ui, tests and stories excluded.
 | `getStaggerDelayMs(index, count)` | function | `0` when `count <= 1` or `index <= 0`; else `round(min(index, count - 1) × min(30, 150 / (count - 1)))`. The last item starts within 150 ms. | 0 (tests) |
 | `getStaggerItemProps(index, count, enabled)` | function | `{}` when not enabled; else `{ className: STAGGER_ITEM_CLASS, style }` | 4 / 5 / 0 |
 | `useChangedSinceMount(value)` | hook | `true` once `value` differs (`Object.is`) from its first render. Gate arrival motion on it so first paint does not animate. | 4 / 0 / 0 |
-| `DISCLOSURE_CHEVRON_TRANSITION` | class | `transition-transform`, `base`, `smooth`; `motion-reduce:transition-none` | 36 / 36 / 0; 12 |
-| `getDisclosureDurationMs(expanding)` | function | `350` expanding, `250` collapsing | 10 / 0 / 0 |
-| `getDisclosureDurationClass(expanding)` | function | `duration-(--motion-duration-slow)` or `duration-(--motion-duration-base)` | 3 / 0 / 0 |
-| `getDisclosureRevealClass(expanded)` | function | `grid transition-[grid-template-rows,opacity] ease-(--motion-ease-smooth)`; expanded `grid-rows-[1fr] opacity-100` over `slow`, collapsed `pointer-events-none grid-rows-[0fr] opacity-0` over `base`. Reduce Motion: opacity only, `fast`. | 12 / 11 / 2; 2 |
+| `DISCLOSURE_CHEVRON_TRANSITION` | class | `transition-transform`, `expand`, `smooth`; `motion-reduce:transition-none` | 36 / 36 / 0; 12 |
+| `getDisclosureDurationMs(expanding)` | function | `130` expanding, `100` collapsing | 10 / 0 / 0 |
+| `getDisclosureDurationClass(expanding)` | function | `duration-(--motion-duration-expand)` or `duration-(--motion-duration-collapse)` | 3 / 0 / 0 |
+| `getDisclosureRevealClass(expanded)` | function | `grid transition-[grid-template-rows,opacity] ease-(--motion-ease-smooth)`; expanded `grid-rows-[1fr] opacity-100` over `expand`, collapsed `pointer-events-none grid-rows-[0fr] opacity-0` over `collapse`. Reduced motion keeps only the fade. | 12 / 11 / 2; 2 |
 | `FLOATING_MENU_MOTION` | class | Moves 4 px from the trigger and scales from 0.97 over `floating`. Fades out over `dismiss`. | 0; 6 |
 | `FLOATING_POPOVER_MOTION` | class | Uses `FLOATING_MENU_MOTION` for popovers and hover cards. | 8 / 0 / 0; 4 |
 | `FLOATING_FADE_MOTION` | class | Context menus and submenus appear in place over `floating` and fade out over `dismiss`. | 0; 2 |
@@ -220,7 +228,7 @@ standalone plugins, then in shared-ui, tests and stories excluded.
 | `getSortableTransition(reducedMotion)` | function | `null` under Reduce Motion, else `SORTABLE_TRANSITION` | 7 / 2 / 0; 2 |
 | `getSortableDropAnimation(reducedMotion)` | function | `null` under Reduce Motion or when `smooth` cannot be resolved; else `{ duration: 250, easing: <resolved smooth curve> }` for dnd-kit's WAAPI drop | 2 / 0 / 0 |
 | `prefersReducedMotion()` | function | Reads `(prefers-reduced-motion: reduce)` once (`getMediaQuerySnapshot`) | 41 / 0 / 0; 2 |
-| `getDragSettleMs(remainingFraction, reducedMotion, maxMs = 240)` | function | `0` under Reduce Motion or when 1% or less remains; else `round(min(maxMs, max(60, maxMs × remaining)))` | 2 / 0 / 0; 3 |
+| `getDragSettleMs(remainingFraction, reducedMotion, maxMs = 160)` | function | `0` under Reduce Motion or when 1% or less remains; else `round(min(maxMs, max(60, maxMs × remaining)))` | 2 / 0 / 0; 3 |
 | `SpringMotion` | type | `{ response, dampingRatio, durationMs }` (SwiftUI terms; settled within 0.5% at `durationMs`) | 3 / 0 / 0 |
 | `MOTION_SPRING` | object | `{ drawer: { response: 0.4, dampingRatio: 0.86, durationMs: 450 } }` | 0 (only tests: `motion-spring.test.ts`, `AppNavRail.test.tsx`, `AppLayoutSidebar.test.tsx`) |
 | `projectGestureMomentum(velocityPerSecond)` | function | Where a release coasts under scroll-view deceleration 0.998 | 3 / 0 / 0 |

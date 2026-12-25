@@ -235,4 +235,13 @@ describe("StickyUserMessage motion", () => {
     firstFrame();
     expect(strip("first question")).toBeTruthy();
   });
+
+  it("marks the strip wrapper and tightens top padding to attach flush to the header", () => {
+    render(<Timeline mode="visible" />);
+    firstFrame();
+    const wrapper = strip("first question");
+    expect(wrapper.hasAttribute("data-sticky-user-strip")).toBe(true);
+    expect(wrapper.className).toContain("pt-0");
+    expect(wrapper.className).toContain("pb-1");
+  });
 });

@@ -22,13 +22,24 @@ Run `pnpm design:play` from the repository root and open
 server with hot reload. The same editor is in **Start here → Playground**
 in the [component catalog](../../apps/app/.ladle/catalog/README.md).
 
-1. Change a color, layout value or duration. The sample chat uses shared UI,
-   the app sidebar and local sample data. Try chat search, right-click a row,
-   open the profile panel or hover over the branch.
-2. Select **Replay menu** for the project dropdown. Choose **Phone** to
-   try its compact sheet. **Original** compares against Onyx without losing
-   edits. **Reset all** clears them.
-3. **Copy link** captures the device and overrides. Reopen it on a machine
+1. A fresh preview opens with the Onyx glass composer over a transit map.
+   Scroll the chat to see the colours change beneath the composer or select
+   **Latest** to reach the last message. Adjust composer blur, opacity and
+   reflection, header blur, and the opacity and blur of menus and toasts.
+   Switch off **Edge refraction** to compare plain blur on supported browsers.
+   Switch off **Glass finish** to try matte. **Original** shows the defaults
+   while keeping edits. **Reset all** clears them.
+2. In **Glass**, try **Stack** for three sample notifications. Select
+   **Error** to retry or **Success** to undo a sample action. Set the preview
+   duration to 0 to keep a toast open. Try **Needs you** to preview a question
+   alongside a timed notification. The sample waits for your answer and does
+   not affect any chat. **Clear** dismisses the samples.
+3. Switch apps in the desktop icon strip, open the app picker from the title,
+   search chats, right-click a row, expand **Glance** or hover over the branch.
+   Adjust **Panel open** and **Panel close** under **Motion**, then toggle **Glance** to try both speeds.
+   Destinations filter local sample chats. **Replay menu** opens the project
+   dropdown. Choose **Phone** to try its sheet and captioned navigation.
+4. **Copy link** captures the device, toast example and edits. Reopen it on a machine
    serving the same playground. **Changes** shows the affected tokens.
    **Copy for agent** copies their names and before/after values. Paste that
    list into a chat to request source edits.
@@ -49,7 +60,8 @@ The command updates theme durations, plugin registry items and the mobile theme.
 | Placement and margins | `FLOATING_PLACEMENT` controls anchor and edge distances. `SPACE` sets named gaps, insets and top margins for `Stack` and `Inline`. |
 | Popovers, sheets and dialogs | `surface-styles.ts` controls panel layout. `menu-styles.ts` controls menu widths, rows and separators. |
 | Buttons, toggles, fields | `control-styles.ts` uses the sizes in `coarse-pointer-sizing.ts` and shared focus and motion styles. |
-| Onyx palette, type, radii, spacing unit and easing | Edit [theme.css](../../apps/app/src/components/ui/theme.css). Use semantic roles in components. |
+| Onyx palette anchors, glass defaults, layout defaults | `design-tokens.ts` defines `ONYX_PALETTE`, `GLASS_DEFAULTS` and `LAYOUT_DEFAULTS`; `pnpm design:sync` writes them into [theme.css](../../apps/app/src/components/ui/theme.css). |
+| Type, remaining Onyx tokens and easing | Edit [theme.css](../../apps/app/src/components/ui/theme.css). Use semantic roles in components. |
 
 ## Scope
 
@@ -314,7 +326,7 @@ page's questions before migrating the family that depends on it, then delete
 them from the page. Generated from the pages:
 
 <!-- open-questions:start -->
-361 questions on 120 pages.
+360 questions on 120 pages.
 
 | Page | Open questions |
 | --- | --- |
@@ -371,7 +383,6 @@ them from the page. Generated from the pages:
 | [Motion](foundations/motion.md#open-questions) (`foundations/motion.md`) | 3 |
 | [Status tones](foundations/status-tones.md#open-questions) (`foundations/status-tones.md`) | 3 |
 | [Avatars](migration/avatars.md#open-questions) (`migration/avatars.md`) | 3 |
-| [Composer stack](migration/composer-stack.md#open-questions) (`migration/composer-stack.md`) | 3 |
 | [Control heights](migration/control-heights.md#open-questions) (`migration/control-heights.md`) | 3 |
 | [Copy buttons](migration/copy-buttons.md#open-questions) (`migration/copy-buttons.md`) | 3 |
 | [Dialogs](migration/dialogs.md#open-questions) (`migration/dialogs.md`) | 3 |
@@ -401,6 +412,7 @@ them from the page. Generated from the pages:
 | [Toggle group](components/toggle-group.md#open-questions) (`components/toggle-group.md`) | 2 |
 | [Layers](foundations/layers.md#open-questions) (`foundations/layers.md`) | 2 |
 | [Code blocks](migration/code-blocks.md#open-questions) (`migration/code-blocks.md`) | 2 |
+| [Composer stack](migration/composer-stack.md#open-questions) (`migration/composer-stack.md`) | 2 |
 | [Disabled opacity](migration/disabled-opacity.md#open-questions) (`migration/disabled-opacity.md`) | 2 |
 | [Dividers](migration/dividers.md#open-questions) (`migration/dividers.md`) | 2 |
 | [Icon tiles](migration/icon-tiles.md#open-questions) (`migration/icon-tiles.md`) | 2 |

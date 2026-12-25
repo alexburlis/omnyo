@@ -1,0 +1,112 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 800 400" fill="none">
+  <defs>
+    <!-- Irregular blocks, lanes and building footprints, rotated by district. -->
+    <pattern id="blocks" width="122" height="87" patternUnits="userSpaceOnUse">
+      <path fill="#263346" d="M3 3h19v9H3zM27 3h12v10h-5V8h-7zM44 3h29v10h-6V6H44zM80 2h13v11H80zM98 2h22v6H98zM4 20h17v18H4zM30 20h8v6h-8zM43 19h12v7H43zM61 20h12v15H61zM80 23h21v5H80zM105 19h14v18h-14zM4 45h27v6H4zM31 53h21v9H31zM58 44h15v20H58zM80 44h22v9H80zM110 46h8v16h-8zM5 69h34v10H5zM46 69h6v15h-6zM80 70h10v13H80zM94 69h24v7H94z"/>
+      <path stroke="#334359" stroke-width=".85" d="M23 0v41m18-41v30l14 11v46M96 0v16m7 0v49M28 41v24m14 0v22M0 16h122M23 29h32m22 4h26M0 65h122M0 55h28m49 2h26"/>
+      <path stroke="#405066" stroke-width="1.45" d="M1 0v87M77 0v87M0 1h122M0 41h122"/>
+    </pattern>
+    <pattern id="west" xlink:href="#blocks" patternTransform="rotate(-18)"/>
+    <pattern id="center" xlink:href="#blocks" patternTransform="rotate(13) scale(.8)"/>
+    <pattern id="east" xlink:href="#blocks" patternTransform="rotate(-8) scale(1.13)"/>
+    <pattern id="south" xlink:href="#blocks" patternTransform="rotate(-32) scale(.92)"/>
+    <path id="shore" d="M-15 119C51 145 77 191 152 206S256 184 310 198C372 214 399 253 458 239S526 146 570 111L629 64L653 86L666 76L649 58L664 48L677 65L683 61L673 44L695 34L708 58L715 55L707 30Q752 13 812 17V92Q781 88 753 95L756 110L745 112L742 97L732 99L734 110L726 113L721 102L708 106L715 122L704 125L697 110C635 126 606 158 582 203S508 301 440 303C361 305 332 236 276 236S189 286 95 255Q26 232 -15 233Z"/>
+    <path id="avenues" d="M-5 129L206 60L290 116L364 133L468 58L588 24M222 -5L206 60L165 186M-5 192L169 136L222 149L297 166L334 -5M-5 54L121 12L173 172Q182 197 207 193L256 184Q303 174 348 197L397 221C468 256 499 184 521 146S563 84 615 55L716 -5M298 166L343 206M368 227L423 -5M457 230L477 147L591 -5M477 147L528 159M-5 279L61 265Q112 261 181 298L248 359L371 362L449 314L569 289L660 203L815 181M122 405L181 298L264 250Q283 239 312 263L338 286Q412 370 522 293L600 218L632 172L684 147L810 129M266 406L242 362L288 247M373 362L405 405M519 404L525 295L632 252L722 312L807 299M692 109L710 239L746 405M759 94L777 218L807 243"/>
+    <path id="ring-road" d="M22 -5L68 133Q74 153 94 163L137 182Q168 198 193 174L242 126L305 71L383 35Q405 23 436 31L501 47L549 -6M-5 381L100 318Q156 282 200 330L270 406M491 406L529 355L589 314L678 236Q702 212 738 208L806 199"/>
+    <path id="bridges" d="M52 157L29 254M161 188V279M244 181L255 261M345 195L315 266M425 218L441 323M500 199L547 269M563 102L627 162M734 20L747 114"/>
+    <path id="rose" d="M-8 85H76Q84 85 91 92L119 120Q127 128 139 128H395Q400 128 405 133L445 173Q454 182 466 182H702Q714 182 722 190L770 238Q778 246 790 246H810"/>
+    <path id="amber" d="M82 -12V36Q82 49 91 58L156 123Q161 128 161 135V179Q161 191 169 199L290 320Q299 329 311 329H530Q539 329 546 322L705 163Q713 155 724 155H810"/>
+    <path id="blue" d="M347 -10L391 34Q400 43 400 55V213Q400 229 411 240L492 321Q500 329 500 340V410"/>
+    <path id="green" d="M-8 304H143Q155 304 163 296L192 267Q201 258 214 258H258Q270 258 278 250L440 88Q448 80 460 80H523Q535 80 543 72L627 -12"/>
+    <circle id="stop" r="4.7" fill="#f3f8ff" stroke="#111927" stroke-width="2.2"/>
+    <g id="transfer">
+      <circle r="8" fill="#f4f9ff" stroke="#111927" stroke-width="2.5"/>
+      <circle r="3.5" fill="#192132"/>
+    </g>
+  </defs>
+
+  <rect width="800" height="400" fill="#192433"/>
+  <g opacity=".8">
+    <path fill="url(#west)" d="M0 0H222L206 60L165 186L173 229H0Z"/>
+    <path fill="url(#center)" d="M222 0H591L477 147L453 255H172L165 186L206 60Z"/>
+    <path fill="url(#west)" d="M591 0H800V89L468 273L453 255L477 147Z"/>
+    <path fill="url(#south)" d="M0 204L261 221L405 255L525 295L519 400H0Z"/>
+    <path fill="url(#east)" d="M519 400L525 295L459 259L674 74H800V400Z"/>
+    <path fill="url(#blocks)" d="M181 298L259 253Q285 238 312 263L338 286L382 323L371 362L248 359Z"/>
+  </g>
+
+  <!-- Botanical gardens and the southern green belt. -->
+  <g fill="#183f3b" stroke="#28594f">
+    <path d="M120 11L165 -4H210L197 54L144 72Z M145 79L199 62L184 111L176 119L160 117Z M214 55L230 -5H282L267 54L250 77Z"/>
+    <path d="M32 258L58 252L70 279L42 288Z M344 80L371 86L365 114L338 108Z M477 187L501 193L483 214L473 210Z M316 336L343 319L357 341L329 358Z"/>
+    <path d="M588 319L630 277L674 306L696 349L763 334L787 409H594Q578 362 588 319Z M712 241L744 236L750 279L719 283Z"/>
+  </g>
+  <g stroke="#3b7162" stroke-width="1.1">
+    <path d="M140 1C142 43 184 3 197 54M135 47Q166 49 190 6M154 79L184 111M159 117L190 67M222 29L265 50M250 77Q226 26 275 -5"/>
+    <path d="M591 364Q620 348 634 303L674 306M604 405Q648 335 717 368L766 338M627 282L655 354L648 406M690 342Q670 360 734 402"/>
+  </g>
+  <path fill="#102f43" d="M161 23C141 28 151 42 160 37S167 29 179 28S184 14 176 16Z M670 371C667 363 692 365 703 376S734 382 729 394S710 397 696 389S676 391 670 371Z"/>
+
+  <g stroke-linejoin="round">
+    <use xlink:href="#avenues" stroke="#151e2f" stroke-width="5.5"/>
+    <use xlink:href="#avenues" stroke="#425169" stroke-width="2.6"/>
+    <use xlink:href="#ring-road" stroke="#536076" stroke-width="3.6"/>
+    <use xlink:href="#ring-road" stroke="#1b273a" stroke-width="1.2"/>
+    <use xlink:href="#shore" stroke="#162535" stroke-width="7"/>
+    <use xlink:href="#shore" fill="#103350" stroke="#305775" stroke-width="2"/>
+    <use xlink:href="#shore" stroke="#216089" stroke-width="12" opacity=".21"/>
+    <path d="M-5 209C85 212 118 283 243 231S360 304 470 285S561 156 668 108L737 68L810 51" stroke="#33759a" stroke-width="1.2" stroke-dasharray="4 5"/>
+    <path d="M7 155L-3 179M15 160L5 184M23 166L13 189M31 172L21 194M79 186L74 203M86 189L81 205M93 192L88 208M680 113L672 94M672 116L664 97M664 119L656 100M656 122L648 103M648 125L640 106" stroke="#365467" stroke-width="3"/>
+    <path d="M360 234C392 252 412 257 438 255S472 246 485 243Q456 265 429 265T360 234Z M540 195Q548 171 573 146L566 161L558 178Z" fill="#245154" stroke="#386464"/>
+    <use xlink:href="#bridges" stroke="#112337" stroke-width="6"/>
+    <use xlink:href="#bridges" stroke="#425974" stroke-width="3.3"/>
+  </g>
+
+  <!-- Separate the route casings from the colors at interchanges. -->
+  <g stroke="#0c1423" stroke-width="9.5">
+    <use xlink:href="#rose"/>
+    <use xlink:href="#amber"/>
+    <use xlink:href="#blue"/>
+    <use xlink:href="#green"/>
+  </g>
+  <g stroke-width="5.8">
+    <use xlink:href="#rose" stroke="#ff648c"/>
+    <use xlink:href="#amber" stroke="#ffba59"/>
+    <use xlink:href="#blue" stroke="#58adff"/>
+    <use xlink:href="#green" stroke="#43e7b9"/>
+  </g>
+  <use xlink:href="#stop" x="48" y="85"/>
+  <use xlink:href="#stop" x="278" y="128"/>
+  <use xlink:href="#stop" x="496" y="182"/>
+  <use xlink:href="#stop" x="612" y="182"/>
+  <use xlink:href="#stop" x="750" y="218"/>
+  <use xlink:href="#stop" x="106" y="73"/>
+  <use xlink:href="#stop" x="161" y="178"/>
+  <use xlink:href="#stop" x="366" y="329"/>
+  <use xlink:href="#stop" x="597" y="271"/>
+  <use xlink:href="#stop" x="754" y="155"/>
+  <use xlink:href="#stop" x="400" y="62"/>
+  <use xlink:href="#stop" x="400" y="199"/>
+  <use xlink:href="#stop" x="500" y="379"/>
+  <use xlink:href="#stop" x="91" y="304"/>
+  <use xlink:href="#stop" x="350" y="178"/>
+  <use xlink:href="#stop" x="491" y="80"/>
+  <use xlink:href="#stop" x="582" y="33"/>
+  <use xlink:href="#transfer" x="161" y="128"/>
+  <use xlink:href="#transfer" x="228" y="258"/>
+  <use xlink:href="#transfer" x="500" y="329"/>
+  <use xlink:href="#transfer" x="686" y="182"/>
+  <g transform="translate(400 128)">
+    <circle r="21" fill="#67ebd3" fill-opacity=".17" stroke="#98ffed" stroke-opacity=".58" stroke-width="1.25"/>
+    <circle r="12" fill="#fff" stroke="#0e1a2b" stroke-width="3"/>
+    <circle r="5.5" fill="#122334"/>
+  </g>
+  <g fill="#e1e9fa" font-family="system-ui, sans-serif" font-size="15" font-weight="550" stroke="#131d2b" stroke-width="4" stroke-linejoin="round" paint-order="stroke" text-anchor="middle">
+    <text x="114" y="154">Gardens</text>
+    <text x="278" y="111">Museum</text>
+    <text x="491" y="63">Quay</text>
+    <text x="91" y="287">West End</text>
+    <text x="704" y="210">Harbor</text>
+    <text x="429" y="135" fill="#fff" font-size="21" font-weight="700" text-anchor="start">Central</text>
+  </g>
+</svg>

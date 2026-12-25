@@ -3,6 +3,7 @@ import Alert02Icon from "@hugeicons/core-free-icons/Alert02Icon";
 import ArrowReloadHorizontalIcon from "@hugeicons/core-free-icons/ArrowReloadHorizontalIcon";
 import ArrowRight01Icon from "@hugeicons/core-free-icons/ArrowRight01Icon";
 import ArrowRight02Icon from "@hugeicons/core-free-icons/ArrowRight02Icon";
+import Cancel01Icon from "@hugeicons/core-free-icons/Cancel01Icon";
 import CancelCircleIcon from "@hugeicons/core-free-icons/CancelCircleIcon";
 import CheckmarkCircle02Icon from "@hugeicons/core-free-icons/CheckmarkCircle02Icon";
 import CloudIcon from "@hugeicons/core-free-icons/CloudIcon";
@@ -153,6 +154,7 @@ const ICON_MAP = {
   Settings: Settings01Icon,
   Smartphone: SmartPhone01Icon,
   Trash2: Delete02Icon,
+  X: Cancel01Icon,
 } as const satisfies Record<string, IconSvgElement>;
 
 export type IconName = keyof typeof ICON_MAP;

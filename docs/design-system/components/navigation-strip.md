@@ -2,6 +2,8 @@
 
 Switch between an app's top-level places, with badges.
 
+**Desktop app rail.** Use the [rail grid](../../../apps/app/src/components/sidebar/app-rail.css) with `variant="inline"`. Follow [RailSpaceTile](../../../apps/app/src/components/sidebar/RailSpaceTile.tsx) by passing an empty visible label, a meaningful `aria-label` and a tooltip. The active icon keeps its width when selected. The phone rail uses `captioned` with visible labels. The sizing table below describes the generic strip. The [playground](../README.md#design-playground) uses the app rail.
+
 | | |
 | --- | --- |
 | Family | Navigation |

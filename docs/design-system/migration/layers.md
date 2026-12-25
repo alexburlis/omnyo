@@ -339,14 +339,14 @@ A z-index class of 40 or more outside the shared overlays. Variants A to D. Skip
 
 | File | Lines |
 | --- | --- |
-| [apps/app/src/components/commands/AppCommandShortcutOverlay.tsx](../../../apps/app/src/components/commands/AppCommandShortcutOverlay.tsx) | 569, 664, 682, 979 |
+| [apps/app/src/components/commands/AppCommandShortcutOverlay.tsx](../../../apps/app/src/components/commands/AppCommandShortcutOverlay.tsx) | 611, 725, 744, 1042 |
 | [apps/app/src/components/layout/AppShellFrame.tsx](../../../apps/app/src/components/layout/AppShellFrame.tsx) | 35 |
 | [apps/app/src/components/layout/BlockingOverlay.tsx](../../../apps/app/src/components/layout/BlockingOverlay.tsx) | 91 |
 | [apps/app/src/components/thread/timeline/TimelineSelectionMenu.tsx](../../../apps/app/src/components/thread/timeline/TimelineSelectionMenu.tsx) | 27 |
 | [apps/app/src/components/ui/route-navigation-indicator.tsx](../../../apps/app/src/components/ui/route-navigation-indicator.tsx) | 84 |
 | [apps/app/src/lib/iframe-drag-guard.tsx](../../../apps/app/src/lib/iframe-drag-guard.tsx) | 21 |
 | [apps/app/src/lib/split-resize-snap.ts](../../../apps/app/src/lib/split-resize-snap.ts) | 86, 87 |
-| [apps/app/src/views/RootComposeView.tsx](../../../apps/app/src/views/RootComposeView.tsx) | 1170 |
+| [apps/app/src/views/RootComposeView.tsx](../../../apps/app/src/views/RootComposeView.tsx) | 1182 |
 | [plugins/tasks/editor/tasks-editor.tsx](../../../plugins/tasks/editor/tasks-editor.tsx) | 712 |
 | [plugins/tasks/views/board/index.tsx](../../../plugins/tasks/views/board/index.tsx) | 1071 |
 | [plugins/voice-mode/app.tsx](../../../plugins/voice-mode/app.tsx) | 307 |

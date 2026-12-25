@@ -341,10 +341,11 @@ export function StickyUserMessage({
       {shown ? (
         <div
           ref={stripRef}
+          data-sticky-user-strip=""
           aria-hidden={current ? undefined : true}
           inert={current ? undefined : true}
           className={cn(
-            'relative -mx-4 max-md:-mx-3 bg-background px-4 max-md:px-3 py-0.5 [[data-native-platform="ios"]_&]:bg-[color-mix(in_oklab,var(--canvas)_80%,transparent)] [[data-native-platform="ios"]_&]:backdrop-blur-[20px] [[data-native-platform="ios"]_&]:backdrop-saturate-[180%]',
+            'relative -mx-4 max-md:-mx-3 bg-background px-4 max-md:px-3 pt-0 pb-1 [[data-native-platform="ios"]_&]:bg-[color-mix(in_oklab,var(--canvas)_80%,transparent)] [[data-native-platform="ios"]_&]:backdrop-blur-[20px] [[data-native-platform="ios"]_&]:backdrop-saturate-[180%]',
             !stripMoves && "transition-none",
             stripMoves &&
               current &&

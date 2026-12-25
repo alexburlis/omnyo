@@ -78,14 +78,14 @@ type AppToastMethod = (
   options?: AppToastOptions,
 ) => string | number;
 
-const DEFAULT_TOAST_DURATION = 4000;
+export const DEFAULT_TOAST_DURATION = 4000;
 
 const TONE_ICON_CLASS: Record<AppToastTone, string> = {
-  error: "text-destructive-text",
-  loading: "text-muted-foreground",
-  message: "text-muted-foreground",
-  success: "text-success-foreground",
-  warning: "text-warning-text",
+  error: "bg-destructive/15 text-destructive-text",
+  loading: "bg-timeline-accent/12 text-timeline-accent",
+  message: "bg-timeline-accent/12 text-timeline-accent",
+  success: "bg-success/15 text-success-foreground",
+  warning: "bg-warning/15 text-warning-text",
 };
 
 export function iconForTone(tone: AppToastTone): IconName {
@@ -132,8 +132,9 @@ function AppToastActionButton({
       type="button"
       variant={emphasis}
       size="xs"
+      data-app-toast-action={emphasis}
       className={cn(
-        "shrink-0",
+        "h-auto min-h-6.5 max-w-full rounded-full px-3 py-1 text-xs font-medium whitespace-normal wrap-anywhere pointer-coarse:h-auto pointer-coarse:min-h-9",
         emphasis === "ghost" && "text-muted-foreground",
       )}
       onClick={handleClick}
@@ -158,98 +159,102 @@ export function AppToastContent({
 }: AppToastContentProps) {
   const narrowViewport = useMediaQuery("(width < 600px)");
 
-  const hasActions =
-    action !== undefined || undo !== undefined || cancel !== undefined;
+  const actionCount = [action, undo, cancel].filter(Boolean).length;
 
-  const actions = hasActions ? (
-    <>
-      {action ? (
-        <AppToastActionButton
-          action={action}
-          emphasis="soft"
-          id={persistent ? undefined : id}
-          priority="primary"
-        />
-      ) : null}
-      {undo ? (
-        <AppToastActionButton
-          action={{
-            label: "Undo",
-            onClick: () => {
-              undo();
+  const actions =
+    actionCount > 0 ? (
+      <div
+        className={cn(
+          "flex max-w-full flex-wrap gap-1.5",
+          actionCount > 1 && "basis-full",
+        )}
+      >
+        {action ? (
+          <AppToastActionButton
+            action={action}
+            emphasis="soft"
+            id={persistent ? undefined : id}
+            priority="primary"
+          />
+        ) : null}
+        {undo ? (
+          <AppToastActionButton
+            action={{
+              label: "Undo",
+              onClick: () => {
+                undo();
 
-              if (notificationId !== null) {
-                dismissNotification(notificationId);
-              }
-            },
-          }}
-          emphasis={action === undefined ? "soft" : "ghost"}
-          id={id}
-          priority="secondary"
-        />
-      ) : null}
-      {cancel ? (
-        <AppToastActionButton
-          action={cancel}
-          emphasis="ghost"
-          id={persistent ? undefined : id}
-          priority="secondary"
-        />
-      ) : null}
-    </>
-  ) : null;
+                if (notificationId !== null) {
+                  dismissNotification(notificationId);
+                }
+              },
+            }}
+            emphasis={action === undefined ? "soft" : "ghost"}
+            id={id}
+            priority="secondary"
+          />
+        ) : null}
+        {cancel ? (
+          <AppToastActionButton
+            action={cancel}
+            emphasis={actionCount === 1 ? "soft" : "ghost"}
+            id={persistent ? undefined : id}
+            priority="secondary"
+          />
+        ) : null}
+      </div>
+    ) : null;
 
   return (
     <GlassToast
       data-app-toast-surface=""
       className={cn(
-        "max-w-[calc(100vw-32px)] shrink-0 py-2.5 pr-2.5 pl-3",
+        "max-w-[calc(100vw-24px)] shrink-0 py-2.5 pr-1.5 pl-2.5",
         narrowViewport
-          ? "w-[calc(100vw-32px-env(safe-area-inset-left)-env(safe-area-inset-right))]"
+          ? "w-[calc(100vw-24px-env(safe-area-inset-left)-env(safe-area-inset-right))]"
           : "w-[var(--width,320px)]",
       )}
     >
       <div className="flex min-w-0 items-start gap-2.5">
         <div
           className={cn(
-            "mt-0.5 flex size-4 shrink-0 items-center justify-center",
+            "mt-0.5 grid size-7.5 shrink-0 place-items-center rounded-row inset-ring inset-ring-current/10 pointer-coarse:mt-0.75",
             TONE_ICON_CLASS[tone],
           )}
         >
           <Icon
             name={iconForTone(tone)}
-            className={cn("size-4", tone === "loading" && "animate-spin")}
+            className={cn("size-4.5", tone === "loading" && "animate-spin")}
             style={{ margin: 0 }}
             aria-hidden
           />
         </div>
-        <div className="min-w-0 flex-1">
-          <div className="max-h-[min(10rem,18dvh)] overflow-y-auto overscroll-contain whitespace-pre-wrap [overflow-wrap:anywhere]">
+        <div className="flex min-h-8.5 min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1.5 pointer-coarse:min-h-9">
+          <div className="max-h-[min(10rem,18dvh)] min-w-0 flex-auto overflow-y-auto overscroll-contain whitespace-pre-wrap wrap-anywhere">
             <div
               data-testid="app-toast-title"
-              className="text-sm font-medium leading-5"
+              className="text-sm leading-snug font-semibold tracking-[-0.01em]"
             >
               {title}
             </div>
             {description ? (
               <div
                 data-testid="app-toast-description"
-                className="mt-0.5 text-xs leading-5 text-muted-foreground"
+                className="mt-0.5 text-xs text-muted-foreground"
               >
                 {description}
               </div>
             ) : null}
           </div>
-          {hasActions ? (
-            <div className="mt-2 flex flex-wrap gap-1.5">{actions}</div>
-          ) : null}
+          {actions}
         </div>
         {dismissible ? (
           <Button
             type="button"
             variant="ghost"
             size="icon"
-            className="-my-1 -mr-1 size-7 shrink-0 rounded-full text-muted-foreground"
+            data-app-toast-close=""
+            className="mt-0.75 -ml-1 shrink-0 rounded-full text-muted-foreground pointer-coarse:mt-0 [&_[data-icon-root]]:size-3.5 pointer-coarse:[&_[data-icon-root]]:size-4"
             aria-label="Dismiss notification"
             onClick={() => (onDismiss ? onDismiss() : dismissToast(id))}
           >

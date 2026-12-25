@@ -117,25 +117,27 @@ export function useChangedSinceMount<T>(value: T): boolean {
 }
 
 export const DISCLOSURE_CHEVRON_TRANSITION =
-  "transition-transform duration-(--motion-duration-base) ease-(--motion-ease-smooth) motion-reduce:transition-none";
+  "transition-transform duration-(--motion-duration-expand) ease-(--motion-ease-smooth) motion-reduce:transition-none";
 
 export function getDisclosureDurationMs(expanding: boolean): number {
-  return expanding ? MOTION_DURATION_MS.slow : MOTION_DURATION_MS.base;
+  return expanding ? MOTION_DURATION_MS.expand : MOTION_DURATION_MS.collapse;
 }
 
 export function getDisclosureDurationClass(expanding: boolean): string {
   return expanding
-    ? "duration-(--motion-duration-slow)"
-    : "duration-(--motion-duration-base)";
+    ? "duration-(--motion-duration-expand)"
+    : "duration-(--motion-duration-collapse)";
 }
 
 export function getDisclosureRevealClass(expanded: boolean): string {
   const base =
-    "grid transition-[grid-template-rows,opacity] ease-(--motion-ease-smooth) motion-reduce:transition-[opacity] motion-reduce:duration-(--motion-duration-fast)";
+    "grid transition-[grid-template-rows,opacity] ease-(--motion-ease-smooth) motion-reduce:transition-[opacity]";
 
-  return expanded
-    ? `${base} grid-rows-[1fr] opacity-100 duration-(--motion-duration-slow)`
-    : `${base} pointer-events-none grid-rows-[0fr] opacity-0 duration-(--motion-duration-base)`;
+  const state = expanded
+    ? "grid-rows-[1fr] opacity-100"
+    : "pointer-events-none grid-rows-[0fr] opacity-0";
+
+  return `${base} ${state} ${getDisclosureDurationClass(expanded)}`;
 }
 
 const OVERLAY_ENTER =

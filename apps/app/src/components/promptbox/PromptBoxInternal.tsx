@@ -140,6 +140,10 @@ import {
   type PromptDraftState,
 } from "@omnyo/client-core";
 import { cn } from "@omnyo/shared-ui/lib/utils";
+import {
+  promptBoxFrameClass,
+  type PromptBoxSurface,
+} from "./prompt-box-surface";
 import { ComposerSuggestion } from "./ComposerSuggestion";
 import { ComposerSuggestionCard } from "./ComposerSuggestionCard";
 import {
@@ -644,7 +648,7 @@ export type MentionMenuPlacement = "top" | "bottom";
 
 export type PromptBoxPlusMenu = "inline" | "attachments" | "none";
 
-export type PromptBoxSurface = "raised" | "flat";
+export type { PromptBoxSurface } from "./prompt-box-surface";
 
 interface PromptBoxInternalProps {
   id?: string;
@@ -4586,12 +4590,7 @@ export function PromptBoxInternal({
             top: event.clientY,
           });
         }}
-        className={cn(
-          "group/promptbox relative w-full rounded-2xl",
-          surface === "raised" &&
-            "omnyo-glass-panel bg-(--material-raised) shadow-(--material-shadow-raised)",
-          showCompactLayout && "overflow-hidden",
-        )}
+        className={promptBoxFrameClass(surface, showCompactLayout)}
       >
         <input
           ref={attachmentInputRef}

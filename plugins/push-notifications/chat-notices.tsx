@@ -76,7 +76,10 @@ const DRAW_WAIT_MS = 1_500;
 
 const CARD_WIDTH = 312;
 
-const CHROME_INSET = `calc(env(safe-area-inset-top) + var(--omnyo-app-chrome-row-height, 3rem) + ${CHAT_NOTICE_GAP}px)`;
+const CHROME_INSET = `calc(var(--omnyo-safe-area-top, env(safe-area-inset-top, 0px)) + var(--omnyo-app-chrome-row-height, 3rem) + ${CHAT_NOTICE_GAP}px)`;
+
+const COMPACT_CHROME_INSET =
+  "calc(var(--omnyo-safe-area-top, env(safe-area-inset-top, 0px)) + 8px)";
 
 const TOAST_WIDTH_WITH_INSET = 320 + 16;
 
@@ -93,6 +96,7 @@ const INITIAL_PLACEMENT: ChatNoticePlacement = {
   left: 0,
   top: 0,
   width: CARD_WIDTH,
+  compact: false,
 };
 
 const TONES = {
@@ -245,7 +249,11 @@ export function ChatNotices({
   }, [stack, send]);
 
   if (shown.length === 0) return null;
-  const top = `max(${placement.top}px, ${CHROME_INSET})`;
+
+  const top = placement.compact
+    ? `max(${placement.top}px, ${COMPACT_CHROME_INSET})`
+    : `max(${placement.top}px, ${CHROME_INSET})`;
+
   const height = `calc(var(--omnyo-shell-height, 100dvh) - ${top} - env(safe-area-inset-bottom) - ${CHAT_NOTICE_GAP}px)`;
   const hidden = hiddenChatNoticeCount(stack);
   const cycleTarget = shown.find((entry) => entry.phase.kind === "card");
@@ -256,7 +264,7 @@ export function ChatNotices({
       aria-label="Chat notifications"
       aria-live="polite"
       data-chat-notices={placement.mode}
-      className="pointer-events-none fixed z-30 flex flex-col gap-2"
+      className="pointer-events-none fixed z-35 flex flex-col gap-2"
       style={{
         left: placement.left,
         top,
@@ -405,9 +413,9 @@ function ChatNoticeCard({
       <div className="pointer-events-none relative -mr-1 flex shrink-0 items-center gap-2">
         <span
           aria-hidden
-          className={`grid size-7 shrink-0 place-items-center rounded-full ${tone.tile}`}
+          className={`grid size-7.5 shrink-0 place-items-center rounded-row inset-ring inset-ring-current/10 ${tone.tile}`}
         >
-          <Icon name={tone.icon} className="size-4" aria-hidden />
+          <Icon name={tone.icon} className="size-4.5" aria-hidden />
         </span>
         <div className="min-w-0 flex-1">
           <p className="truncate text-sm font-semibold leading-snug">
@@ -974,7 +982,8 @@ function samePlacement(
     left.mode === right.mode &&
     left.left === right.left &&
     left.top === right.top &&
-    left.width === right.width
+    left.width === right.width &&
+    left.compact === right.compact
   );
 }
 

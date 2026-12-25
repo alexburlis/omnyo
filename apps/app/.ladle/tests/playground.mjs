@@ -1,6 +1,99 @@
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 
+/**
+ * A computed blur can still sample an empty backdrop. Solid fields should
+ * change the panel's tint, while fine lines should lose their sharp edges.
+ */
+async function assertGlass(page, preview, surfaces) {
+  const column = preview.locator(".op-transcript [data-page-content-column]");
+
+  const pattern = await column.evaluateHandle((el) => {
+    const sheet = document.createElement("style");
+    sheet.textContent = `
+      .op-transcript [data-page-content-column] { position: relative; }
+      .op-transcript [data-page-content-column]::after {
+        content: ""; position: absolute; inset: 0; pointer-events: none;
+        background: var(--test-pattern);
+      }`;
+    el.append(sheet);
+
+    return sheet;
+  });
+
+  const boxes = await Promise.all(
+    surfaces.map((surface) => surface.boundingBox()),
+  );
+
+  const samples = [];
+
+  try {
+    for (const fill of [
+      "black",
+      "white",
+      "repeating-linear-gradient(90deg, black 0 4px, white 4px 8px)",
+    ]) {
+      await column.evaluate(
+        (el, color) => el.style.setProperty("--test-pattern", color),
+        fill,
+      );
+      const frame = await page.screenshot();
+      samples.push(
+        await page.evaluate(
+          async ({ png, bounds }) => {
+            const image = new Image();
+            image.src = "data:image/png;base64," + png;
+            await image.decode();
+            const canvas = document.createElement("canvas");
+            canvas.height = 1;
+            const ctx = canvas.getContext("2d", { willReadFrequently: true });
+
+            return bounds.map(({ x, y, width, height }) => {
+              canvas.width = Math.floor(width / 2);
+              ctx.drawImage(
+                image,
+                -Math.round(x + width / 4),
+                -Math.round(y + (height * 2) / 3),
+              );
+
+              return Array.from(
+                ctx
+                  .getImageData(0, 0, canvas.width, 1)
+                  .data.filter((_, i) => i % 4 === 0),
+              );
+            });
+          },
+          { png: frame.toString("base64"), bounds: boxes },
+        ),
+      );
+    }
+  } finally {
+    await pattern.evaluate((el) => {
+      el.parentElement.style.removeProperty("--test-pattern");
+      el.remove();
+    });
+    await pattern.dispose();
+  }
+
+  for (const [i, surface] of surfaces.entries()) {
+    const [dark, light, lines] = samples.map((capture) => capture[i]);
+    const mean = (values) => values.reduce((a, b) => a + b, 0) / values.length;
+    const tint = mean(light) - mean(dark);
+
+    const signal = lines.map((value, j) => value - (dark[j] + light[j]) / 2);
+
+    const edges = mean(
+      signal.slice(1).map((value, j) => Math.abs(value - signal[j])),
+    );
+
+    assert(tint > 5, `${surface} blocked the backdrop (${tint})`);
+    assert(
+      edges < tint / 16,
+      `${surface} showed sharp lines (${edges} of ${tint})`,
+    );
+  }
+}
+
 const playwright = process.env.OMNYO_FRONTEND_PLAYWRIGHT_MODULE;
 
 assert(playwright, "Set OMNYO_FRONTEND_PLAYWRIGHT_MODULE to @playwright/test");
@@ -44,6 +137,11 @@ try {
   const preview = page.frameLocator('iframe[title="Omnyo preview"]');
   const root = preview.locator("html");
   const button = (name) => page.getByRole("button", { name, exact: true });
+
+  const toolbarToggleGlance = page
+    .locator(".lab-bar")
+    .getByRole("button", { name: "Toggle Glance", exact: true });
+
   const tab = (name) => page.getByRole("radio", { name, exact: true }).click();
   const control = (key) => page.locator("#control-" + key);
 
@@ -73,8 +171,252 @@ try {
     await expect(root).toHaveCSS("--motion-duration-floating", "420ms");
   };
 
-  await page.goto(url.href);
+  await page.goto(url.href, { timeout: 60_000 });
+  await expect(page.locator('link[rel="icon"]')).toHaveAttribute(
+    "href",
+    /^data:image\/png/,
+  );
   await defaults();
+  const composer = preview.locator("[data-follow-up-composer-anchor]");
+  const editor = composer.locator("[data-promptbox]");
+
+  await expect(editor).toHaveCSS("backdrop-filter", "none");
+  await expect(editor).toHaveCSS("background-image", "none");
+  await expect(editor).toHaveCSS("box-shadow", "none");
+  await expect(control("reflection")).toHaveValue("5");
+  const glass = page.getByRole("switch", { name: "Glass finish" });
+  await expect(glass).toBeChecked();
+  const refraction = page.getByRole("switch", { name: "Edge refraction" });
+  await expect(refraction).toBeChecked();
+  await expect(composer).toHaveCSS("backdrop-filter", /omnyo-glass-edge/);
+  await refraction.click();
+  await expect(composer).toHaveCSS("backdrop-filter", /^blur\(24px\) saturate/);
+  await refraction.click();
+  await expect(composer).toHaveCSS("backdrop-filter", /omnyo-glass-edge/);
+  await root.evaluate((el) => el.setAttribute("data-slow-frames", ""));
+  await expect(composer).toHaveCSS("backdrop-filter", /^blur\(24px\) saturate/);
+  await root.evaluate((el) => el.removeAttribute("data-slow-frames"));
+  await expect(composer).toHaveCSS("backdrop-filter", /omnyo-glass-edge/);
+  const map = preview.locator("[data-atlas-map]");
+
+  const overlaps = async () => {
+    const [art, dock] = await Promise.all([
+      map.boundingBox(),
+      composer.boundingBox(),
+    ]);
+
+    return art.y < dock.y && art.y + art.height > dock.y + dock.height / 2;
+  };
+
+  await expect.poll(overlaps).toBe(true);
+  await glass.click();
+  await expect(composer).toHaveCSS("background-image", "none");
+  await expect(composer).toHaveCSS("backdrop-filter", "none");
+  await glass.click();
+  await edit("composerBlur", "13");
+  await expect(composer).toHaveCSS("backdrop-filter", /blur\(13px\)/);
+  await edit("composerBlur", "24");
+  await edit("composerOpacity", "67");
+  await expect(composer).toHaveCSS("background-color", /0\.67/);
+  await edit("composerOpacity", "56");
+  await edit("reflection", "24");
+  await expect(root).toHaveCSS("--composer-reflection-strength", "24%");
+  await expect(composer).toHaveCSS("background-image", /radial-gradient/);
+
+  const rail = preview.getByRole("navigation", { name: "Primary navigation" });
+  const tabs = rail.getByRole("tab");
+
+  const widths = () =>
+    tabs.evaluateAll((items) =>
+      items.map((el) => el.getBoundingClientRect().width),
+    );
+
+  await expect(tabs).toHaveCount(7);
+  const initial = await widths();
+
+  for (const name of ["Inbox", "Tasks", "GitHub", "Chats"]) {
+    const target = rail.getByRole("tab", { name, exact: true });
+    await target.click();
+    await expect(target).toHaveAttribute("aria-selected", "true");
+    await expect(target).toHaveText("");
+    assert.deepEqual(await widths(), initial);
+  }
+
+  await preview.getByRole("button", { name: "Chats · All apps" }).click();
+  const appSearch = preview.getByLabel("Search apps");
+  await appSearch.fill("bot");
+  await expect(preview.locator(".picker-cell")).toHaveCount(1);
+  await appSearch.press("Escape");
+  await expect(appSearch).toBeHidden();
+
+  const panels = preview.locator("[data-app-toast-surface]");
+  const titles = preview.getByTestId("app-toast-title");
+
+  const clear = async () => {
+    await button("Clear").click();
+    await expect(panels).toHaveCount(0);
+  };
+
+  await edit("toastDuration", "0");
+  await button("Stack").click();
+  await expect(panels).toHaveCount(3);
+  await expect(button("Stack")).toHaveAttribute("aria-pressed", "true");
+  const stackLink = new URL(page.url());
+  assert.equal(stackLink.searchParams.get("toast"), "stack");
+  assert.match(stackLink.searchParams.get("design"), /toastDuration-0/);
+  const toast = preview.locator("[data-sonner-toast].omnyo-app-toast");
+  await expect(toast.first()).toHaveCSS("filter", "none");
+  await expect(toast.first()).toHaveCSS("backdrop-filter", /blur\(20px\)/);
+  await expect(toast.first()).toHaveCSS("backdrop-filter", /omnyo-glass-edge/);
+  await expect(toast.last()).toHaveCSS("opacity", "1");
+  await toast.evaluateAll(async (items) => {
+    await Promise.all(
+      items.flatMap((el) =>
+        el.getAnimations().map((animation) => animation.finished),
+      ),
+    );
+  });
+  await assertGlass(page, preview, [
+    ...(await toast.all()),
+    composer,
+    preview.locator(".chat-page-header"),
+  ]);
+  await edit("toastBlur", "8");
+  await expect(toast.first()).toHaveCSS("backdrop-filter", /blur\(8px\)/);
+  await expect(preview.locator("[data-sonner-toaster]")).toHaveAttribute(
+    "data-x-position",
+    "right",
+  );
+  await clear();
+
+  await preview.locator("[data-page-scroll-viewport]").evaluate((vp) => {
+    const row = vp.querySelector('[data-timeline-row-id="a1"]');
+
+    if (row) {
+      vp.scrollTop +=
+        row.getBoundingClientRect().top - vp.getBoundingClientRect().top - 48;
+      vp.dispatchEvent(new Event("scroll"));
+    }
+  });
+  await expect(
+    preview.locator(
+      '[data-sticky-user-message][data-state="open"] [data-sticky-user-strip]',
+    ),
+  ).toBeVisible();
+
+  const desktopStickyGeometry = await preview.locator("html").evaluate(() => {
+    const header = document.querySelector("header[data-app-page-header]");
+    const strip = document.querySelector("[data-sticky-user-strip]");
+
+    return {
+      headerHeight: header?.getBoundingClientRect().height ?? 0,
+      headerBottom: header?.getBoundingClientRect().bottom ?? 0,
+      stripTop: strip?.getBoundingClientRect().top ?? 0,
+    };
+  });
+
+  assert(
+    Math.abs(
+      desktopStickyGeometry.stripTop - desktopStickyGeometry.headerBottom,
+    ) <= 2,
+    `StickyUserMessage detached from header: ${JSON.stringify(desktopStickyGeometry)}`,
+  );
+  await preview.getByRole("button", { name: "Jump to latest" }).click();
+  await expect.poll(overlaps).toBe(false);
+  const glance = preview.locator('[data-panel-toggle="Glance"]');
+  const band = preview.locator("[data-composer-banner-band]");
+
+  const settled = () =>
+    expect.poll(() => band.evaluate((node) => node.style.height)).toBe("");
+
+  await toolbarToggleGlance.click();
+  await expect(preview.getByRole("region", { name: "Glance" })).toBeVisible();
+  await settled();
+  await toolbarToggleGlance.click();
+  await expect(glance).toHaveAttribute("aria-expanded", "false");
+  await settled();
+
+  await tab("Motion");
+  await button("Previous (250 / 250 ms)").click();
+  await expect(root).toHaveCSS("--motion-duration-expand", "250ms");
+  await expect(band).toHaveCSS("transition-duration", "0.25s");
+  await expect(preview.getByRole("region", { name: "Glance" })).toBeVisible();
+  await settled();
+  await button("New (130 / 100 ms)").click();
+  await expect
+    .poll(() =>
+      root.evaluate((el) => {
+        const duration = getComputedStyle(el).getPropertyValue(
+          "--motion-duration-expand",
+        );
+
+        return CSSNumericValue.parse(duration).to("ms").value;
+      }),
+    )
+    .toBe(130);
+  await expect(band).toHaveCSS("transition-duration", "0.1s");
+  await expect(glance).toHaveAttribute("aria-expanded", "false");
+  await settled();
+  await edit("expand", "490");
+  await edit("collapse", "390");
+  await expect(root).toHaveCSS("--motion-duration-collapse", "390ms");
+  await glance.click();
+  await expect(band).toHaveCSS("transition-duration", "0.49s");
+  await expect(preview.getByRole("region", { name: "Glance" })).toBeVisible();
+  await settled();
+  await glance.press("Escape");
+  await expect(band).toHaveCSS("transition-duration", "0.39s");
+  await settled();
+  await expect(glance).toHaveAttribute("aria-expanded", "false");
+  await edit("expand", "0");
+  await expect(root).toHaveCSS("--motion-duration-expand", "0ms");
+  await glance.click();
+  await expect(preview.getByRole("region", { name: "Glance" })).toBeVisible();
+  await settled();
+  await glance.press("Escape");
+  await settled();
+  await edit("expand", "130");
+  await edit("collapse", "100");
+  await tab("Glass");
+  await button("Error").click();
+  await preview.getByRole("button", { name: "Retry", exact: true }).click();
+  await expect(titles).toHaveText(["Draft saved"]);
+  await clear();
+  await button("Success").click();
+  await preview.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(titles).toHaveText(["Chat restored"]);
+  await preview.getByRole("button", { name: "Dismiss notification" }).click();
+  await expect(panels).toHaveCount(0);
+
+  for (const demo of ["Loading", "Warning", "Message"]) {
+    await button(demo).click();
+    await expect(panels).toHaveCount(1);
+    await clear();
+  }
+
+  await button("Message").click();
+  await expect(panels).toHaveCount(1);
+  await edit("toastDuration", "600");
+  await expect(panels).toHaveCount(0);
+
+  await edit("toastDuration", "0");
+  await button("Needs you").click();
+  await expect(titles).toHaveText([
+    "Needs you · Weekend timetable",
+    "Preview ready",
+  ]);
+  assert.equal(new URL(page.url()).searchParams.get("toast"), "needs");
+  await expect(toast.first()).toHaveAttribute("data-x-position", "right");
+  await expect(
+    panels.first().getByRole("button", { name: "Dismiss notification" }),
+  ).toHaveCount(0);
+  await edit("toastDuration", "600");
+  await expect(titles).toHaveText(["Needs you · Weekend timetable"]);
+  await preview.getByRole("button", { name: "Include buses" }).click();
+  await expect(titles).toHaveText(["Preview answer"]);
+  await clear();
+
+  await preview.getByRole("button", { name: "Search", exact: true }).click();
   const search = preview.getByLabel("Search chats");
   const rows = preview.locator("[data-sidebar-thread-id]");
   await expect(rows).toHaveCount(8);
@@ -143,7 +485,17 @@ try {
   await defaults();
   await tab("Layout");
   await expect(control("menuPadding")).toHaveValue("5");
-  await expect(page).toHaveURL(url.href);
+  const reset = new URL(url.href);
+  reset.searchParams.set("design", "v1");
+  await expect(page).toHaveURL(reset.href);
+  await tab("Glass");
+  await button("Stack").click();
+  await expect(panels).toHaveCount(3);
+  await button("Reset all").click();
+  await expect(panels).toHaveCount(0);
+  await expect(page).toHaveURL(reset.href);
+  await tab("Layout");
+  await expect(composer).toHaveCSS("backdrop-filter", /blur\(24px\)/);
 
   await edit("menuWidth", "240");
   await rows.first().click({ button: "right" });
@@ -159,6 +511,102 @@ try {
   await button("Phone").click();
   await expect.poll(width).toBeLessThan(500);
   await expect(preview.getByLabel("Message", { exact: true })).toBeVisible();
+  await expect(
+    preview.locator("[data-app-content-shell][data-compact-chat-chromeless]"),
+  ).toHaveCount(1);
+
+  await toolbarToggleGlance.click();
+  await expect(preview.getByRole("region", { name: "Glance" })).toBeVisible();
+  await settled();
+  await toolbarToggleGlance.click();
+  await expect(glance).toHaveAttribute("aria-expanded", "false");
+  await settled();
+
+  await preview.locator("[data-page-scroll-viewport]").evaluate(async (vp) => {
+    vp.scrollTop = Math.max(0, vp.scrollHeight - vp.clientHeight - 40);
+    vp.dispatchEvent(new Event("scroll"));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    vp.dispatchEvent(new WheelEvent("wheel", { deltaY: -120, bubbles: true }));
+    vp.scrollTop = Math.max(0, vp.scrollTop - 160);
+    vp.dispatchEvent(new Event("scroll"));
+  });
+  const scrollTitle = preview.locator("[data-compact-scroll-title]");
+  await expect(scrollTitle).toHaveAttribute("data-state", "open");
+
+  const scrollTitleStyle = await scrollTitle.evaluate((el) => {
+    const pseudo = getComputedStyle(el, "::before");
+    const btn = el.querySelector("button");
+
+    return {
+      backdropFilter: pseudo.backdropFilter || pseudo.webkitBackdropFilter,
+      backgroundColor: pseudo.backgroundColor,
+      buttonHeight: btn?.getBoundingClientRect().height ?? 0,
+    };
+  });
+
+  assert(
+    /blur\(/.test(scrollTitleStyle.backdropFilter),
+    `CompactScrollTitle missing blur backdrop: ${JSON.stringify(scrollTitleStyle)}`,
+  );
+  assert(
+    scrollTitleStyle.buttonHeight <= 36,
+    `CompactScrollTitle not vertically compact: ${scrollTitleStyle.buttonHeight}`,
+  );
+  await tab("Glass");
+  await edit("toastDuration", "0");
+  await button("Stack").click();
+  await expect(preview.locator("[data-sonner-toaster]")).toHaveAttribute(
+    "data-x-position",
+    "center",
+  );
+  await expect(
+    preview.locator('[data-sonner-toast][data-visible="true"]'),
+  ).toHaveCount(2);
+  await expect(scrollTitle).toHaveCSS("opacity", "0");
+
+  const mobileToastBox = await preview.locator("html").evaluate(() => {
+    const toaster = document.querySelector("[data-sonner-toaster]");
+    const firstToast = document.querySelector("[data-sonner-toast]");
+    const firstPanel = document.querySelector("[data-app-toast-surface]");
+
+    return {
+      innerWidth: window.innerWidth,
+      toasterRight: toaster?.getBoundingClientRect().right ?? 0,
+      toastTop: firstToast?.getBoundingClientRect().top ?? 0,
+      toastWidth: firstToast?.getBoundingClientRect().width ?? 0,
+      panelWidth: firstPanel?.getBoundingClientRect().width ?? 0,
+    };
+  });
+
+  assert(
+    mobileToastBox.toasterRight <= mobileToastBox.innerWidth + 1,
+    `Mobile toaster overflows viewport: ${JSON.stringify(mobileToastBox)}`,
+  );
+  assert(
+    Math.abs(mobileToastBox.toastTop - 52) <= 2,
+    `Mobile toast top should be ~52px (44px safe-area + 8px), got ${mobileToastBox.toastTop}`,
+  );
+  assert(Math.abs(mobileToastBox.toastWidth - mobileToastBox.panelWidth) < 1);
+  await clear();
+
+  await preview.locator("[data-page-scroll-viewport]").evaluate((vp) => {
+    vp.dispatchEvent(new WheelEvent("wheel", { deltaY: 120, bubbles: true }));
+    vp.scrollTop += 40;
+    vp.dispatchEvent(new Event("scroll"));
+  });
+  await expect(scrollTitle).toHaveAttribute("data-state", "closed");
+  await button("Needs you").click();
+  await expect(panels).toHaveCount(2);
+  await preview.getByRole("button", { name: "Trains only" }).click();
+  await expect(titles).toHaveText(["Preview answer", "Preview ready"]);
+  await clear();
+  await button("Sidebar").click();
+  await expect(
+    preview
+      .getByRole("dialog", { name: "Projects" })
+      .or(preview.getByRole("button", { name: "Hide sidebar" })),
+  ).toBeVisible();
+  await preview.getByRole("button", { name: "Hide sidebar" }).click();
   await button("Replay menu").click();
   const sheet = preview.getByRole("dialog", { name: "Projects" });
   await expect(sheet).toBeVisible();
@@ -175,7 +623,9 @@ try {
     await page.evaluate(() => document.documentElement.scrollWidth <= 390),
   );
   assert.deepEqual(errors, []);
-  console.log("PASS: live controls, menu, switch, sharing, reset and phone");
+  console.log(
+    "PASS: fixed icon rail, picker, glass, Glance, actionable toasts, live controls, menu, switch, sharing, reset and phone",
+  );
 } finally {
   await browser.close();
 }

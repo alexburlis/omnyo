@@ -3,7 +3,16 @@ import "@omnyo/shared-ui/icon-extended";
 import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
 import { Playground } from "./playground";
 import { Preview } from "./preview";
+import iconUrl from "../../public/favicon-32x32-dev.png?inline";
 import "./standalone.css";
+
+const favicon = document.createElement("link");
+
+favicon.rel = "icon";
+
+favicon.href = iconUrl;
+
+document.head.appendChild(favicon);
 
 const root = document.getElementById("playground");
 
@@ -13,6 +22,6 @@ const frame = new URLSearchParams(location.search).has("scene");
 
 createRoot(root).render(
   <TooltipProvider>
-    {frame ? <Preview /> : <Playground standalone />}
+    {frame ? <Preview standalone /> : <Playground standalone />}
   </TooltipProvider>,
 );

@@ -136,6 +136,68 @@ it("exposes the panel portal host immediately before the slot mounts and disable
   expect(observed[0]).toBe(false);
 });
 
+it("uses the current on-screen height when an opening panel changes size", () => {
+  const resizeObserver = installControlledResizeObserver();
+  const { container } = render(<ComposerBannerBand>Glance</ComposerBannerBand>);
+
+  const band = container.querySelector<HTMLElement>(
+    "[data-composer-banner-band]",
+  );
+
+  const content = container.querySelector<HTMLElement>(
+    "[data-composer-banner-band-content]",
+  );
+
+  if (!band || !content) throw new Error("Missing banner band");
+
+  let target = 160;
+  vi.spyOn(content, "getBoundingClientRect").mockImplementation(
+    () => new DOMRect(0, 0, 0, target),
+  );
+  vi.spyOn(band, "getBoundingClientRect").mockImplementation(
+    () => new DOMRect(0, 0, 0, band.style.height ? 45 : target),
+  );
+  resizeObserver.triggerObserved();
+  expect(band.style.transition).toContain("height 130ms");
+  target = 110;
+  resizeObserver.triggerObserved();
+  expect(band.style.height).toBe("110px");
+  expect(band.style.transition).toContain("height 130ms");
+  target = 36;
+  resizeObserver.triggerObserved();
+  expect(band.style.transition).toContain("height 100ms");
+  fireEvent.transitionEnd(band, { propertyName: "height" });
+  expect(band.style.height).toBe("");
+});
+
+it("reserves the last panel height only while waiting for content", () => {
+  const panel = (populated: boolean) => (
+    <ComposerPanelsProvider reservedHeight={180}>
+      {populated && (
+        <ComposerPanel title="Glance" icon={null}>
+          Progress
+        </ComposerPanel>
+      )}
+      <ComposerPanelSlot />
+    </ComposerPanelsProvider>
+  );
+
+  const view = render(panel(false));
+
+  const host = view.container.querySelector<HTMLElement>(
+    "[data-composer-panels]",
+  );
+
+  expect(host?.matches(":empty[data-composer-panels-reserved]")).toBe(true);
+  expect(
+    host?.style.getPropertyValue("--composer-panels-reserved-height"),
+  ).toBe("180px");
+  view.rerender(panel(true));
+  expect(host?.contains(button("Glance"))).toBe(true);
+  expect(host?.matches(":empty[data-composer-panels-reserved]")).toBe(false);
+  expect(host?.style.minHeight).toBe("");
+});
+
 it("skips ComposerBannerBand height glide while the software keyboard is active", () => {
   const resizeObserver = installControlledResizeObserver();
 

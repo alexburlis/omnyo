@@ -72,7 +72,7 @@ None of its own. The frame is the [Dialog](dialog.md) frame.
 
 | State | How it looks | Driven by |
 | --- | --- | --- |
-| Open | Dialog fades and scales from 0.95 over 250 ms; a phone sheet slides up over 240 ms. With reduced motion both only fade | `open` |
+| Open | Dialog fades and scales from 0.95 over 250 ms; a phone sheet slides up over 160 ms. With reduced motion both only fade | `open` |
 | Closing | Fades and scales back to 0.95 over 150 ms with its last children | `open` false |
 | Field focused | Field has focus with its text selected | Opening on a wide window when `usePointerCoarse()` is false |
 | Nothing focused | Focus stays on the element that opened it, outside the dialog | Opening on a wide window with a coarse pointer (a tablet) |

@@ -219,7 +219,7 @@ A horizontal line drawn as an empty element between two groups (variant A). Dele
 | [plugins/environment-git-worktree/app.tsx](../../../plugins/environment-git-worktree/app.tsx) | 455 |
 | [plugins/environment-project-checkout/app.tsx](../../../plugins/environment-project-checkout/app.tsx) | 612 |
 | [plugins/workflows/src/app.tsx](../../../plugins/workflows/src/app.tsx) | 1377, 1398 |
-| [standalone-plugins/workspace-github/app.tsx](../../../standalone-plugins/workspace-github/app.tsx) | 1046 |
+| [standalone-plugins/workspace-github/app.tsx](../../../standalone-plugins/workspace-github/app.tsx) | 1079 |
 
 ### `toolbar-tick` — 14 elements in 9 files
 

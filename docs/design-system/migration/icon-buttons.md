@@ -570,14 +570,14 @@ A raw button (or a class constant for one) with a square size, centring and a ho
 | [plugins/plugin-api-docs/src/used-by.tsx](../../../plugins/plugin-api-docs/src/used-by.tsx) | 55, 174, 191 |
 | [plugins/prompt-library/app.tsx](../../../plugins/prompt-library/app.tsx) | 815 |
 | [plugins/provider-usage/app.tsx](../../../plugins/provider-usage/app.tsx) | 935, 953 |
-| [plugins/push-notifications/chat-notices.tsx](../../../plugins/push-notifications/chat-notices.tsx) | 125 |
+| [plugins/push-notifications/chat-notices.tsx](../../../plugins/push-notifications/chat-notices.tsx) | 129 |
 | [plugins/tasks/views/list/property-menus.tsx](../../../plugins/tasks/views/list/property-menus.tsx) | 140 |
 | [plugins/tasks/views/manage/new-task-dialog.tsx](../../../plugins/tasks/views/manage/new-task-dialog.tsx) | 748 |
 | [plugins/team-chat/app.tsx](../../../plugins/team-chat/app.tsx) | 509, 684 |
 | [plugins/team-chat/app/MessageComposer.tsx](../../../plugins/team-chat/app/MessageComposer.tsx) | 1085, 1094, 1103, 1112, 1125, 1134 |
 | [plugins/workflows/src/app.tsx](../../../plugins/workflows/src/app.tsx) | 103 |
-| [standalone-plugins/workspace-github/components/inspector.tsx](../../../standalone-plugins/workspace-github/components/inspector.tsx) | 584 |
-| [standalone-plugins/workspace-github/components/workbench.tsx](../../../standalone-plugins/workspace-github/components/workbench.tsx) | 229, 493 |
+| [standalone-plugins/workspace-github/components/inspector.tsx](../../../standalone-plugins/workspace-github/components/inspector.tsx) | 597 |
+| [standalone-plugins/workspace-github/components/workbench.tsx](../../../standalone-plugins/workspace-github/components/workbench.tsx) | 230, 494 |
 
 ### `raw-padded` — 18 lines in 7 files
 
@@ -625,7 +625,7 @@ A square button whose glyph is a character (Team Chat's Bold, Italic and Striket
 | --- | --- |
 | [plugins/team-chat/app/ChannelTimeline.tsx](../../../plugins/team-chat/app/ChannelTimeline.tsx) | 830 |
 | [plugins/team-chat/app/MessageComposer.tsx](../../../plugins/team-chat/app/MessageComposer.tsx) | 1049, 1058, 1067 |
-| [standalone-plugins/workspace-github/components/workbench.tsx](../../../standalone-plugins/workspace-github/components/workbench.tsx) | 1332 |
+| [standalone-plugins/workspace-github/components/workbench.tsx](../../../standalone-plugins/workspace-github/components/workbench.tsx) | 1381 |
 
 ### `plugin-icon-class` — 63 lines in 27 files
 
@@ -759,7 +759,7 @@ Left alone: a dnd-kit drag handle (`ref={setActivatorNodeRef}`, `{...listeners}`
 
 | File | Lines |
 | --- | --- |
-| [apps/app/src/components/promptbox/banner/QueuedMessagesList.tsx](../../../apps/app/src/components/promptbox/banner/QueuedMessagesList.tsx) | 1404 |
+| [apps/app/src/components/promptbox/banner/QueuedMessagesList.tsx](../../../apps/app/src/components/promptbox/banner/QueuedMessagesList.tsx) | 1409 |
 | [apps/app/src/components/secondary-panel/NewTabActions.tsx](../../../apps/app/src/components/secondary-panel/NewTabActions.tsx) | 311 |
 
 ### `emoji-cells` — 3 elements in 2 files

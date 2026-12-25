@@ -82,6 +82,37 @@ describe("Onyx playground", () => {
     expect(keys.sort()).toEqual(Object.keys(DEFAULTS).sort());
   });
 
+  it("tracks the Onyx glass defaults and shares matte and notification settings", () => {
+    const sample = decodeSettings(
+      "v1_glass-0_toastDuration-0_menuOpacity-70_toastBlur-12",
+    );
+
+    expect(DEFAULTS.glass).toBe(1);
+    expect(css).toContain(`--glass-composer-blur: ${DEFAULTS.composerBlur}px;`);
+    expect(css).toContain(
+      `--glass-composer-opacity: ${DEFAULTS.composerOpacity}%;`,
+    );
+    expect(css).toContain(`--glass-popover-blur: ${DEFAULTS.menuBlur}px;`);
+    expect(css).toContain(`--glass-popover-opacity: ${DEFAULTS.menuOpacity}%;`);
+    expect(css).toContain(`--glass-toast-blur: ${DEFAULTS.toastBlur}px;`);
+    expect(css).toContain(`--glass-toast-opacity: ${DEFAULTS.toastOpacity}%;`);
+    expect(changedKeys(sample)).toEqual([
+      "glass",
+      "toastDuration",
+      "toastBlur",
+      "menuOpacity",
+    ]);
+    expect(handoff(sample)).toContain("glass → matte");
+    expect(handoff(sample)).toContain("4000ms → 0ms (hold until dismissed)");
+    expect(css).toContain('[data-material-finish="glass"]');
+    expect(css).toContain(
+      `--composer-reflection-strength: ${DEFAULTS.reflection}%;`,
+    );
+    expect(css).toContain(
+      `--material-header-filter: blur(${DEFAULTS.headerBlur}px);`,
+    );
+  });
+
   it("serializes only edits in schema order and explains them in the handoff", () => {
     const settings = {
       ...DEFAULTS,

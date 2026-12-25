@@ -85,7 +85,7 @@ The props interfaces (`ConfirmDeleteDialogProps`, `ConfirmDeleteDialogContentPro
 
 | State | How it looks | Driven by |
 | --- | --- | --- |
-| Open | Dialog scales from 0.95 and fades in over `--motion-duration-base` (250 ms); the backdrop fades. On a phone the sheet slides up over `--motion-duration-sheet` (240 ms) on `--motion-ease-sheet`, and fades instead under reduced motion | `open` |
+| Open | Dialog scales from 0.95 and fades in over `--motion-duration-base` (250 ms); the backdrop fades. On a phone the sheet slides up over `--motion-duration-sheet` (160 ms) on `--motion-ease-sheet`, and fades instead under reduced motion | `open` |
 | Closing | Fades and scales back to 0.95 over `--motion-duration-fast` (150 ms), keeping its last children until the exit ends | `DialogContent` retains them |
 | Consequence | Red `destructive` confirm button; focus on the dialog frame | `intent` omitted or `"consequence"` |
 | Deliberate | Filled `default` confirm button with focus | `intent="deliberate"` |

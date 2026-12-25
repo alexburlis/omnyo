@@ -575,6 +575,8 @@ row above says.
 ```inventory
 {
   "rules": [
+    {"id": "composer-panel-trigger", "tag": "button", "pattern": "data-panel-trigger=", "paths": ["apps/app/src/components/promptbox/ComposerPanels.tsx"], "note": "Use the shared button for the panel toolbar and preserve its focus target."},
+    {"id": "composer-mobile-archive", "tag": "button", "pattern": "data-mobile-archive-button=", "paths": ["apps/app/src/components/promptbox/chrome/MobileTwoTapArchiveButton.tsx"], "note": "Keep the two-tap confirmation and touch target when moving to the shared button."},
     {"id": "startup-reload", "pattern": "createElement\\(\"button\"\\)", "paths": ["apps/app/src/main.tsx"], "leave": true, "note": "Reload has to work when startup fails before React mounts. Keep the native button and its reload listener."},
     {"id": "external-embed-gate", "pattern": "createElement\\(\"button\"\\)", "paths": ["plugins/docs/app.tsx"], "leave": true, "note": "Notes returns a DOM node to the editor. Keep the explicit click before creating the external iframe and preserve its sandbox."},
     {"id": "callback-edge", "pattern": "createElement\\(\"button\"\\)", "paths": ["plugins/ask-user-question/src/sidebar/callback-links-dom.ts"], "leave": true, "note": "The sidebar overlay owns these positioned chips outside React. Preserve their edge assignment, focus and click listeners."},
@@ -665,7 +667,7 @@ row above says.
     { "file": "standalone-plugins/canvas/components/fullscreen.tsx", "symbol": "focus return (36)", "note": "`querySelector(\".cnv-header-button\")` → a data attribute on the new header Button." },
     { "file": "standalone-plugins/canvas/components/world.tsx", "symbol": "zoom percentage", "note": "`cnv-hud-button min-w-[46px]` → `variant=\"ghost\" size=\"sm\" className=\"min-w-[46px] tabular-nums\"`.", "lines": [1686] },
     { "file": "standalone-plugins/workdesk/views.tsx", "symbol": "SourceLinks", "note": "`.wd-sources button` pill → `variant=\"outline\" size=\"xs\"`.", "lines": [332] },
-    {"file": "plugins/push-notifications/chat-notices.tsx", "symbol": "Cycle notices, Quick answer and continue", "lines": [428, 589, 666], "note": "Use the shared buttons pattern."},
+    {"file": "plugins/push-notifications/chat-notices.tsx", "symbol": "Cycle notices, Quick answer and continue", "lines": [446, 597, 674], "note": "Use the shared buttons pattern."},
     { "file": "apps/app/src/components/thread/ThreadInboxReason.tsx", "symbol": "approve or manual Send", "note": "Attention fill (`bg-attention text-neutral-950`); Button has no attention variant. Left until that open question is answered.", "lines": [595], "leave": true },
     { "file": "apps/app/src/components/ui/managed-preview-link.tsx", "symbol": "Restart", "note": "`variant=\"outline\" size=\"xs\"`.", "lines": [456] },
     { "file": "apps/app/src/components/thread/decision-view/DecisionView.tsx", "symbol": "DecisionHeader Back to chat", "note": "`variant=\"ghost\" size=\"sm\"`, `icon-sm` when narrow.", "lines": [558] },
@@ -709,18 +711,19 @@ row above says.
     { "file": "apps/app/src/components/pickers/ParentThreadPicker.tsx", "symbol": "picker trigger", "note": "→ `variant=\"ghost\" size=\"xs\" className=\"-mx-1 w-fit max-w-full min-w-0\"` inside `PopoverTrigger asChild`.", "lines": [97] },
     { "file": "apps/app/src/components/promptbox/banner/ThreadGoalCard.tsx", "symbol": "goal pill trigger", "note": "Bordered pill → `variant=\"outline\"`, default size, inside `PopoverTrigger asChild`.", "lines": [263] },
     { "file": "apps/app/src/components/thread/timeline/TurnGitPill.tsx", "symbol": "git summary pill (`PILL_CLASS`)", "note": "→ `variant=\"outline\" size=\"xs\"` inside `PopoverTrigger asChild`; delete `PILL_CLASS`.", "lines": [385] },
-    { "file": "apps/app/src/views/thread-detail/ThreadDetailHeader.tsx", "symbol": "composer chat details trigger", "note": "→ `variant=\"ghost\" className=\"max-w-48\"` inside `PopoverTrigger asChild`.", "lines": [610] },
+    { "file": "apps/app/src/views/thread-detail/ThreadDetailHeader.tsx", "symbol": "composer chat details trigger", "note": "→ `variant=\"ghost\" className=\"max-w-48\"` inside `PopoverTrigger asChild`.", "lines": [626] },
     { "file": "standalone-plugins/glance/components/dev-servers.tsx", "symbol": "ServerChip trigger, DevServerChips, ServerHeader", "note": "`chipClass` / `splitChipButtonClass` triggers → `variant=\"ghost\"` (keep `rounded-r-none` when split); the header trigger → `variant=\"ghost\" size=\"sm\"`.", "lines": [211, 408, 1102, 1256] },
     { "file": "standalone-plugins/stats/app.tsx", "symbol": "Explore dimension shortcuts", "note": "`.stats-dimension-shortcuts button` → `variant=\"ghost\" size=\"xs\" aria-pressed={groupBy === dimension}`.", "lines": [504] },
-    { "file": "standalone-plugins/workspace-github/app.tsx", "symbol": "repository scope chip", "note": "Ring-bordered chip → `variant=\"outline\" size=\"xs\"` with the `X` icon.", "lines": [1167] },
-    { "file": "standalone-plugins/workspace-github/components/inspector.tsx", "symbol": "AgentLinks chips", "note": "Ring-bordered chips → `variant=\"outline\" size=\"xs\"`.", "lines": [471] },
-    { "file": "standalone-plugins/workspace-github/components/workbench.tsx", "symbol": "Merge all, sync status trigger", "note": "→ `variant=\"ghost\" size=\"xs\"`; the sync trigger stays in `DropdownMenuTrigger asChild`.", "lines": [865, 1293] },
+    { "file": "standalone-plugins/workspace-github/app.tsx", "symbol": "repository scope chip", "note": "Ring-bordered chip → `variant=\"outline\" size=\"xs\"` with the `X` icon.", "lines": [1235] },
+    { "file": "standalone-plugins/workspace-github/components/inspector.tsx", "symbol": "AgentLinks chips", "note": "Ring-bordered chips → `variant=\"outline\" size=\"xs\"`.", "lines": [484] },
+    { "file": "standalone-plugins/workspace-github/components/workbench.tsx", "symbol": "Merge all, sync status trigger", "note": "→ `variant=\"ghost\" size=\"xs\"`; the sync trigger stays in `DropdownMenuTrigger asChild`.", "lines": [866, 1342] },
     { "file": "apps/app/src/components/promptbox/banner/prompt-banner-actions.tsx", "symbol": "PromptBannerActionButton", "note": "Already `buttonVariants({ variant: \"soft\", size: \"xs\" })`; the wrapper only adds `disabled:cursor-not-allowed`.", "lines": [18], "leave": true },
-    { "file": "apps/app/src/components/commands/AppCommandShortcutOverlay.tsx", "symbol": "collapsed sheet Show all shortcuts", "note": "A floating restore pill on a `pointer-events-none` overlay layer, like `ScrollToBottomButton`; materials and layers change its glass and z in place.", "lines": [665], "leave": true },
+    { "file": "apps/app/src/components/commands/AppCommandShortcutOverlay.tsx", "symbol": "collapsed sheet Show all shortcuts", "note": "A floating restore pill on a `pointer-events-none` overlay layer, like `ScrollToBottomButton`; materials and layers change its glass and z in place.", "lines": [726], "leave": true },
     { "file": "standalone-plugins/canvas/components/project.tsx", "symbol": "`.cnv-project-exit` Exit full screen", "note": "A 30 px pill on the raised material (`--material-raised`, `--shadow-md`) placed `absolute` over the board; no variant draws a floating material, and shadows swaps its shadow in place (`project.css:884`).", "lines": [2930], "leave": true },
     { "file": "apps/app/src/components/ui/scroll-to-bottom-button.tsx", "symbol": "ScrollToBottomButton", "note": "The floating frosted \"Latest\" pill over the transcript; no variant draws a floating material pill. Materials and shadows change its classes.", "lines": [55], "leave": true },
-    { "file": "apps/app/src/components/thread/timeline/StickyUserMessage.tsx", "symbol": "Jump to your message strip", "note": "A floating full-width strip with a seam border and float shadow over the transcript; materials, shadows and hover-reveal change it in place.", "lines": [358], "leave": true },
+    { "file": "apps/app/src/components/thread/timeline/StickyUserMessage.tsx", "symbol": "Jump to your message strip", "note": "A floating full-width strip with a seam border and float shadow over the transcript; materials, shadows and hover-reveal change it in place.", "lines": [359], "leave": true },
     {"file": "apps/app/src/components/layout/AppPageHeader.tsx", "symbol": "Compact title and scroll target", "note": "The compact header and empty tap target let the reader return to the top.", "lines": [120, 166], "leave": true},
+    {"file": "apps/app/src/components/thread/CompactScrollTitle.tsx", "symbol": "Compact scroll-up title tap target", "note": "Floating fade-to-blur chat title over the compact chromeless transcript that scrolls to the top.", "lines": [190], "leave": true},
     { "file": "apps/app/src/components/sidebar/SidebarListHeader.tsx", "symbol": "project switcher title", "note": "A 30 px title-bar control with the chrome radius and 650 weight; control-heights and icon-buttons leave the sidebar header until Button has a chrome size.", "lines": [171], "leave": true },
     { "file": "apps/app/src/components/thread/terminal/TerminalMobileControls.tsx", "symbol": "Key", "note": "A `flex-1` 44 px key of the phone terminal keyboard that keeps the terminal focused on press; no Button size is a stretching key.", "lines": [36], "leave": true },
     { "file": "plugins/account-usage/components/usage-footer.tsx", "symbol": "FooterUsage popover trigger", "note": "Its content is the quota meters, a 64 px column in the rail; no Button size holds a meter column.", "lines": [1314], "leave": true },
@@ -731,7 +734,6 @@ row above says.
     { "file": "standalone-plugins/chat-topics/components/feed.tsx", "symbol": "peekRowButton `.ctf-peek-button`", "note": "A touch-only 36 px row affordance with a progress ring that opens the peek sheet, not an action button.", "lines": [607], "leave": true },
     { "file": "standalone-plugins/state-machines/src/ui/graph/Canvas.tsx", "symbol": "graph state node, edge label", "note": "Positioned and sized by the graph layout, with roving focus and drag; their geometry is the drawing.", "lines": [1434, 1798], "leave": true },
     {"file": "apps/app/src/components/onboarding/OnboardingGate.tsx", "symbol": "Retry or continue setup", "lines": [63, 72], "note": "Use the shared buttons pattern."},
-    {"file": "apps/app/src/components/promptbox/ComposerPanels.tsx", "symbol": "Panel toolbar", "lines": [231], "note": "Use the shared buttons pattern."},
     {"file": "apps/app/src/components/sidebar/AppNavRail.tsx", "symbol": "App switcher", "lines": [941], "note": "Keep the dedicated app switcher.", "leave": true},
     {"file": "apps/app/src/components/sidebar/AppNavRail.tsx", "symbol": "Add apps", "lines": [1076], "note": "Use the shared component for this role."},
     {"file": "plugins/inline-vis/interactive-reply.tsx", "symbol": "Reset and toggle source", "lines": [310, 359], "note": "Use the shared buttons pattern."},
@@ -746,7 +748,23 @@ row above says.
 
 _Generated by `node scripts/design-system-inventory.mjs` from the block above. Do not edit by hand; rerun it after a change._
 
-**478 matching lines in 96 files** (plugins 38 · standalone plugins 437 · app 3), plus 67 listed by hand.
+**480 matching lines in 98 files** (app 5 · plugins 38 · standalone plugins 437), plus 66 listed by hand.
+
+### `composer-panel-trigger` — 1 elements in 1 files
+
+Use the shared button for the panel toolbar and preserve its focus target.
+
+| File | Lines |
+| --- | --- |
+| [apps/app/src/components/promptbox/ComposerPanels.tsx](../../../apps/app/src/components/promptbox/ComposerPanels.tsx) | 290 |
+
+### `composer-mobile-archive` — 1 elements in 1 files
+
+Keep the two-tap confirmation and touch target when moving to the shared button.
+
+| File | Lines |
+| --- | --- |
+| [apps/app/src/components/promptbox/chrome/MobileTwoTapArchiveButton.tsx](../../../apps/app/src/components/promptbox/chrome/MobileTwoTapArchiveButton.tsx) | 86 |
 
 ### `plugin-button-class` — 182 lines in 47 files
 
@@ -926,7 +944,7 @@ A Tasks menu or popover trigger drawn by the caller's class string: `RAIL_ROW_CL
 | [standalone-plugins/canvas/components/fullscreen.tsx](../../../standalone-plugins/canvas/components/fullscreen.tsx) | `focus return (36)` | `querySelector(".cnv-header-button")` → a data attribute on the new header Button. |
 | [standalone-plugins/canvas/components/world.tsx](../../../standalone-plugins/canvas/components/world.tsx) | `zoom percentage`, lines 1686 | `cnv-hud-button min-w-[46px]` → `variant="ghost" size="sm" className="min-w-[46px] tabular-nums"`. |
 | [standalone-plugins/workdesk/views.tsx](../../../standalone-plugins/workdesk/views.tsx) | `SourceLinks`, lines 332 | `.wd-sources button` pill → `variant="outline" size="xs"`. |
-| [plugins/push-notifications/chat-notices.tsx](../../../plugins/push-notifications/chat-notices.tsx) | `Cycle notices, Quick answer and continue`, lines 428, 589, 666 | Use the shared buttons pattern. |
+| [plugins/push-notifications/chat-notices.tsx](../../../plugins/push-notifications/chat-notices.tsx) | `Cycle notices, Quick answer and continue`, lines 446, 597, 674 | Use the shared buttons pattern. |
 | [apps/app/src/components/ui/managed-preview-link.tsx](../../../apps/app/src/components/ui/managed-preview-link.tsx) | `Restart`, lines 456 | `variant="outline" size="xs"`. |
 | [apps/app/src/components/thread/decision-view/DecisionView.tsx](../../../apps/app/src/components/thread/decision-view/DecisionView.tsx) | `DecisionHeader Back to chat`, lines 558 | `variant="ghost" size="sm"`, `icon-sm` when narrow. |
 | [standalone-plugins/glance/components/card.tsx](../../../standalone-plugins/glance/components/card.tsx) | `NotReadyButton, ArchiveButton`, lines 442, 533 | Raw button with `buttonVariants` or hand classes → one Button per component. |
@@ -968,14 +986,13 @@ A Tasks menu or popover trigger drawn by the caller's class string: `RAIL_ROW_CL
 | [apps/app/src/components/pickers/ParentThreadPicker.tsx](../../../apps/app/src/components/pickers/ParentThreadPicker.tsx) | `picker trigger`, lines 97 | → `variant="ghost" size="xs" className="-mx-1 w-fit max-w-full min-w-0"` inside `PopoverTrigger asChild`. |
 | [apps/app/src/components/promptbox/banner/ThreadGoalCard.tsx](../../../apps/app/src/components/promptbox/banner/ThreadGoalCard.tsx) | `goal pill trigger`, lines 263 | Bordered pill → `variant="outline"`, default size, inside `PopoverTrigger asChild`. |
 | [apps/app/src/components/thread/timeline/TurnGitPill.tsx](../../../apps/app/src/components/thread/timeline/TurnGitPill.tsx) | `git summary pill (`PILL_CLASS`)`, lines 385 | → `variant="outline" size="xs"` inside `PopoverTrigger asChild`; delete `PILL_CLASS`. |
-| [apps/app/src/views/thread-detail/ThreadDetailHeader.tsx](../../../apps/app/src/views/thread-detail/ThreadDetailHeader.tsx) | `composer chat details trigger`, lines 610 | → `variant="ghost" className="max-w-48"` inside `PopoverTrigger asChild`. |
+| [apps/app/src/views/thread-detail/ThreadDetailHeader.tsx](../../../apps/app/src/views/thread-detail/ThreadDetailHeader.tsx) | `composer chat details trigger`, lines 626 | → `variant="ghost" className="max-w-48"` inside `PopoverTrigger asChild`. |
 | [standalone-plugins/glance/components/dev-servers.tsx](../../../standalone-plugins/glance/components/dev-servers.tsx) | `ServerChip trigger, DevServerChips, ServerHeader`, lines 211, 408, 1102, 1256 | `chipClass` / `splitChipButtonClass` triggers → `variant="ghost"` (keep `rounded-r-none` when split); the header trigger → `variant="ghost" size="sm"`. |
 | [standalone-plugins/stats/app.tsx](../../../standalone-plugins/stats/app.tsx) | `Explore dimension shortcuts`, lines 504 | `.stats-dimension-shortcuts button` → `variant="ghost" size="xs" aria-pressed={groupBy === dimension}`. |
-| [standalone-plugins/workspace-github/app.tsx](../../../standalone-plugins/workspace-github/app.tsx) | `repository scope chip`, lines 1167 | Ring-bordered chip → `variant="outline" size="xs"` with the `X` icon. |
-| [standalone-plugins/workspace-github/components/inspector.tsx](../../../standalone-plugins/workspace-github/components/inspector.tsx) | `AgentLinks chips`, lines 471 | Ring-bordered chips → `variant="outline" size="xs"`. |
-| [standalone-plugins/workspace-github/components/workbench.tsx](../../../standalone-plugins/workspace-github/components/workbench.tsx) | `Merge all, sync status trigger`, lines 865, 1293 | → `variant="ghost" size="xs"`; the sync trigger stays in `DropdownMenuTrigger asChild`. |
+| [standalone-plugins/workspace-github/app.tsx](../../../standalone-plugins/workspace-github/app.tsx) | `repository scope chip`, lines 1235 | Ring-bordered chip → `variant="outline" size="xs"` with the `X` icon. |
+| [standalone-plugins/workspace-github/components/inspector.tsx](../../../standalone-plugins/workspace-github/components/inspector.tsx) | `AgentLinks chips`, lines 484 | Ring-bordered chips → `variant="outline" size="xs"`. |
+| [standalone-plugins/workspace-github/components/workbench.tsx](../../../standalone-plugins/workspace-github/components/workbench.tsx) | `Merge all, sync status trigger`, lines 866, 1342 | → `variant="ghost" size="xs"`; the sync trigger stays in `DropdownMenuTrigger asChild`. |
 | [apps/app/src/components/onboarding/OnboardingGate.tsx](../../../apps/app/src/components/onboarding/OnboardingGate.tsx) | `Retry or continue setup`, lines 63, 72 | Use the shared buttons pattern. |
-| [apps/app/src/components/promptbox/ComposerPanels.tsx](../../../apps/app/src/components/promptbox/ComposerPanels.tsx) | `Panel toolbar`, lines 231 | Use the shared buttons pattern. |
 | [apps/app/src/components/sidebar/AppNavRail.tsx](../../../apps/app/src/components/sidebar/AppNavRail.tsx) | `Add apps`, lines 1076 | Use the shared component for this role. |
 | [plugins/inline-vis/interactive-reply.tsx](../../../plugins/inline-vis/interactive-reply.tsx) | `Reset and toggle source`, lines 310, 359 | Use the shared buttons pattern. |
 | [standalone-plugins/chat-topics/components/decision-field.tsx](../../../standalone-plugins/chat-topics/components/decision-field.tsx) | `Approve or deny`, lines 28 | Use the shared buttons pattern. |
@@ -984,7 +1001,7 @@ A Tasks menu or popover trigger drawn by the caller's class string: `RAIL_ROW_CL
 
 ## Left alone on purpose
 
-16 more sites match this family but stay as they are, for the reason in each rule, plus 18 listed by hand. They are listed so that every raw element in the [census](README.md#census) has an owner.
+16 more sites match this family but stay as they are, for the reason in each rule, plus 19 listed by hand. They are listed so that every raw element in the [census](README.md#census) has an owner.
 
 ### `startup-reload` — 1 lines in 1 files
 
@@ -1034,11 +1051,12 @@ These controls belong to synthetic pages used to verify browser actions and scre
 | [apps/app/src/components/thread/ThreadInboxReason.tsx](../../../apps/app/src/components/thread/ThreadInboxReason.tsx) | `approve or manual Send`, lines 595 | Attention fill (`bg-attention text-neutral-950`); Button has no attention variant. Left until that open question is answered. |
 | [apps/app/src/components/settings/MachinesSettingsSection.tsx](../../../apps/app/src/components/settings/MachinesSettingsSection.tsx) | `permission limit trigger`, lines 292 | Tinted pill whose warning branch (`bg-warning/15 text-warning-text`) has no Button tone. Left until that open question is answered; then `variant="soft" size="xs"`. |
 | [apps/app/src/components/promptbox/banner/prompt-banner-actions.tsx](../../../apps/app/src/components/promptbox/banner/prompt-banner-actions.tsx) | `PromptBannerActionButton`, lines 18 | Already `buttonVariants({ variant: "soft", size: "xs" })`; the wrapper only adds `disabled:cursor-not-allowed`. |
-| [apps/app/src/components/commands/AppCommandShortcutOverlay.tsx](../../../apps/app/src/components/commands/AppCommandShortcutOverlay.tsx) | `collapsed sheet Show all shortcuts`, lines 665 | A floating restore pill on a `pointer-events-none` overlay layer, like `ScrollToBottomButton`; materials and layers change its glass and z in place. |
+| [apps/app/src/components/commands/AppCommandShortcutOverlay.tsx](../../../apps/app/src/components/commands/AppCommandShortcutOverlay.tsx) | `collapsed sheet Show all shortcuts`, lines 726 | A floating restore pill on a `pointer-events-none` overlay layer, like `ScrollToBottomButton`; materials and layers change its glass and z in place. |
 | [standalone-plugins/canvas/components/project.tsx](../../../standalone-plugins/canvas/components/project.tsx) | ``.cnv-project-exit` Exit full screen`, lines 2930 | A 30 px pill on the raised material (`--material-raised`, `--shadow-md`) placed `absolute` over the board; no variant draws a floating material, and shadows swaps its shadow in place (`project.css:884`). |
 | [apps/app/src/components/ui/scroll-to-bottom-button.tsx](../../../apps/app/src/components/ui/scroll-to-bottom-button.tsx) | `ScrollToBottomButton`, lines 55 | The floating frosted "Latest" pill over the transcript; no variant draws a floating material pill. Materials and shadows change its classes. |
-| [apps/app/src/components/thread/timeline/StickyUserMessage.tsx](../../../apps/app/src/components/thread/timeline/StickyUserMessage.tsx) | `Jump to your message strip`, lines 358 | A floating full-width strip with a seam border and float shadow over the transcript; materials, shadows and hover-reveal change it in place. |
+| [apps/app/src/components/thread/timeline/StickyUserMessage.tsx](../../../apps/app/src/components/thread/timeline/StickyUserMessage.tsx) | `Jump to your message strip`, lines 359 | A floating full-width strip with a seam border and float shadow over the transcript; materials, shadows and hover-reveal change it in place. |
 | [apps/app/src/components/layout/AppPageHeader.tsx](../../../apps/app/src/components/layout/AppPageHeader.tsx) | `Compact title and scroll target`, lines 120, 166 | The compact header and empty tap target let the reader return to the top. |
+| [apps/app/src/components/thread/CompactScrollTitle.tsx](../../../apps/app/src/components/thread/CompactScrollTitle.tsx) | `Compact scroll-up title tap target`, lines 190 | Floating fade-to-blur chat title over the compact chromeless transcript that scrolls to the top. |
 | [apps/app/src/components/sidebar/SidebarListHeader.tsx](../../../apps/app/src/components/sidebar/SidebarListHeader.tsx) | `project switcher title`, lines 171 | A 30 px title-bar control with the chrome radius and 650 weight; control-heights and icon-buttons leave the sidebar header until Button has a chrome size. |
 | [apps/app/src/components/thread/terminal/TerminalMobileControls.tsx](../../../apps/app/src/components/thread/terminal/TerminalMobileControls.tsx) | `Key`, lines 36 | A `flex-1` 44 px key of the phone terminal keyboard that keeps the terminal focused on press; no Button size is a stretching key. |
 | [plugins/account-usage/components/usage-footer.tsx](../../../plugins/account-usage/components/usage-footer.tsx) | `FooterUsage popover trigger`, lines 1314 | Its content is the quota meters, a 64 px column in the rail; no Button size holds a meter column. |

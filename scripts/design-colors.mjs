@@ -79,6 +79,12 @@ function colorSites(file, source) {
         blank,
       );
 
+  if (file === "packages/shared-ui/src/components/ui/design-tokens.ts")
+    text = text.replace(
+      /export const ONYX_PALETTE = \{[\s\S]*?^\} as const;/mu,
+      blank,
+    );
+
   const sites = [];
 
   for (const pattern of [HEX, COLOR_FUNCTION, UTILITY, NAMED]) {
@@ -165,7 +171,7 @@ const mediaAndQrCodes = {
 };
 
 const masksAndComputedColorChecks = {
-  "apps/app/src/components/new-chat-launcher/NewChatLens.tsx": "#fff",
+  "apps/app/src/components/ui/glass-lens.tsx": "#fff",
   "apps/app/src/components/plugin/FooterStatusLine.tsx": "#000|#000|#000|#000",
   "apps/app/src/hooks/useTheme.ts": "rgba(0, 0, 0, 0)",
   "packages/shared-ui/src/components/ui/chart.tsx": "#ccc|#fff|#ccc|#ccc|#fff",

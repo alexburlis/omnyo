@@ -5,6 +5,10 @@
   min-width: 0;
   font-size: var(--text-sm);
 
+  &:empty[data-composer-panels-reserved] {
+    min-height: var(--composer-panels-reserved-height);
+  }
+
   &:empty:not([data-composer-panels-reserved]) {
     display: none;
   }
@@ -177,7 +181,7 @@
     }
   }
   [data-app-content-shell][data-compact-chat-chromeless] {
-    --status-inset: env(safe-area-inset-top, 0px);
+    --status-inset: var(--omnyo-safe-area-top, env(safe-area-inset-top, 0px));
     padding-top: 0;
     & > main {
       overflow-y: clip;

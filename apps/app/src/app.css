@@ -1157,9 +1157,10 @@
 }
 
 [data-follow-up-composer-anchor] {
-  --composer-leading-radius: 1rem;
+  --composer-radius: calc(var(--radius) + 12px);
+  --composer-leading-radius: var(--composer-radius);
   border-radius: var(--composer-leading-radius) var(--composer-leading-radius)
-    1rem 1rem;
+    var(--composer-radius) var(--composer-radius);
 }
 
 [data-follow-up-composer-anchor][data-composer-prompt-visible],
@@ -1182,42 +1183,49 @@
 }
 
 @media (forced-colors: none) and (prefers-contrast: no-preference) and (not (prefers-reduced-transparency: reduce)) {
-  @layer components {
-    [data-promptbox].omnyo-glass-panel {
+  @supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
+    @layer components {
+      [data-promptbox].omnyo-glass-panel {
+        --muted-foreground: var(--muted-foreground-on-fill);
+        --subtle-foreground: var(--subtle-foreground-on-fill);
+        background-color: var(--material-composer-glass);
+        background-image: var(--material-composer-face);
+        box-shadow: var(--material-composer-shadow);
+        -webkit-backdrop-filter: var(--material-composer-filter);
+        backdrop-filter: var(--material-composer-filter);
+      }
+    }
+
+    :is(
+      [data-follow-up-composer-anchor][data-composer-prompt-visible],
+      [data-follow-up-composer-anchor][data-composer-mobile-action]
+    ) {
       --muted-foreground: var(--muted-foreground-on-fill);
       --subtle-foreground: var(--subtle-foreground-on-fill);
       background-color: var(--material-composer-glass);
       background-image: var(--material-composer-face);
       box-shadow: var(--material-composer-shadow);
-    }
-
-    @supports (backdrop-filter: blur(1px)) or
-      (-webkit-backdrop-filter: blur(1px)) {
-      [data-promptbox].omnyo-glass-panel {
-        -webkit-backdrop-filter: var(--material-composer-filter);
-        backdrop-filter: var(--material-composer-filter);
-      }
-    }
-  }
-
-  :is(
-    [data-follow-up-composer-anchor][data-composer-prompt-visible],
-    [data-follow-up-composer-anchor][data-composer-mobile-action]
-  ) {
-    --muted-foreground: var(--muted-foreground-on-fill);
-    --subtle-foreground: var(--subtle-foreground-on-fill);
-    background-color: var(--material-composer-glass);
-    background-image: var(--material-composer-face);
-    box-shadow: var(--material-composer-shadow);
-  }
-
-  @supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
-    :is(
-      [data-follow-up-composer-anchor][data-composer-prompt-visible],
-      [data-follow-up-composer-anchor][data-composer-mobile-action]
-    ) {
       -webkit-backdrop-filter: var(--material-composer-filter);
       backdrop-filter: var(--material-composer-filter);
+    }
+
+    @supports (mask-composite: exclude) {
+      [data-follow-up-composer-anchor]:is(
+          [data-composer-prompt-visible],
+          [data-composer-mobile-action]
+        )::before {
+        content: "";
+        position: absolute;
+        inset: 0;
+        border-radius: inherit;
+        pointer-events: none;
+        padding: 1px;
+        background: var(--composer-rim, var(--material-glass-rim));
+        mask:
+          linear-gradient(black 0 0) content-box,
+          linear-gradient(black 0 0);
+        mask-composite: exclude;
+      }
     }
 
     [data-scroll-footer] > [data-page-shell-footer],
@@ -1244,9 +1252,9 @@
       background: linear-gradient(
         to bottom,
         transparent 0%,
-        color-mix(in oklab, var(--canvas) 48%, transparent) 30%,
-        color-mix(in oklab, var(--canvas) 78%, transparent) 62%,
-        color-mix(in oklab, var(--canvas) 92%, transparent) 100%
+        color-mix(in oklab, var(--canvas) 24%, transparent) 30%,
+        color-mix(in oklab, var(--canvas) 42%, transparent) 62%,
+        color-mix(in oklab, var(--canvas) 78%, transparent) 100%
       );
       -webkit-backdrop-filter: blur(18px) saturate(160%);
       backdrop-filter: blur(18px) saturate(160%);
@@ -1299,8 +1307,14 @@
     [data-follow-up-composer-anchor][data-composer-mobile-action]
   ) {
     > [data-composer-banner-band] {
-      background: color-mix(in oklab, var(--ink) 3%, transparent);
-      box-shadow: inset 0 calc(-1 * var(--hairline)) var(--border-hairline);
+      background: linear-gradient(
+          to right,
+          transparent,
+          var(--border-hairline) 1rem calc(100% - 1rem),
+          transparent
+        )
+        bottom / 100% var(--hairline) no-repeat;
+      box-shadow: none;
     }
 
     & [data-needs-you-lip][data-needs-you-layout="attached"] {
@@ -1309,6 +1323,23 @@
 
     & [data-panel-toggle] > :is(svg, [data-icon-root]):first-child {
       color: var(--timeline-accent);
+    }
+
+    & [data-panel-toggle="Glance"] {
+      color: var(--material-glass-label);
+      transition: background-color var(--motion-duration-fast)
+        var(--motion-ease-out);
+
+      &:hover {
+        background-color: color-mix(in oklab, var(--ink) 5%, transparent);
+        color: var(--foreground);
+      }
+    }
+
+    & [data-promptbox-submit-action]:disabled {
+      background-color: var(--material-glass-control);
+      box-shadow: inset 0 0 0 var(--hairline) var(--material-glint-medium);
+      color: var(--muted-foreground);
     }
 
     & [data-composer-suggestion="ready"] > p {
@@ -1332,11 +1363,16 @@
 
   /* Fade the existing activity rim in partway while editing. */
   [data-composer-prompt-visible]:focus-within::after {
-    opacity: 0.55;
+    opacity: 0.32;
   }
 }
 
-[data-follow-up-composer-anchor]:has(
+/* A plugin can remain visible without an editor. Only that standalone
+   banner needs its own backdrop. A visible dock owns its rim and blur. */
+[data-follow-up-composer-anchor]:not(
+    [data-composer-prompt-visible],
+    [data-composer-mobile-action]
+  ):has(
     [data-composer-banner-attached]
       > [data-omnyo-plugin-root]
       > :not(:empty, [hidden])
@@ -1351,20 +1387,15 @@
 }
 
 html[data-window-vibrancy]
-  [data-follow-up-composer-anchor]:has(
+  [data-follow-up-composer-anchor]:not(
+    [data-composer-prompt-visible],
+    [data-composer-mobile-action]
+  ):has(
     [data-composer-banner-attached]
       > [data-omnyo-plugin-root]
       > :not(:empty, [hidden])
   )::before {
   backdrop-filter: none;
-}
-
-[data-follow-up-composer-anchor][data-composer-prompt-visible]
-  > [data-follow-up-composer]
-  [data-promptbox] {
-  border-radius: inherit;
-  background: transparent;
-  box-shadow: none;
 }
 
 [data-composer-banner-band-content] > .composer-background-activity {

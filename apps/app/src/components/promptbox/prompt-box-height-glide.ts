@@ -13,7 +13,7 @@ export function glidePromptBoxHeight(
   fromHeight: number,
   { durationMs }: PromptBoxHeightGlideOptions,
 ): () => void {
-  if (prefersReducedMotion()) return () => {};
+  if (durationMs <= 0 || prefersReducedMotion()) return () => {};
 
   const previousTransition = form.style.transition;
   const previousWillChange = form.style.willChange;

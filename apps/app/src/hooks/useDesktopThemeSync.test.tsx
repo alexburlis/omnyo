@@ -79,6 +79,27 @@ afterEach(() => {
 });
 
 describe("desktop theme synchronization", () => {
+  it("keeps a preview override independent of the system theme", async () => {
+    installColorSchemeMediaQuery(false);
+
+    const { PreferredThemeOverride, usePreferredTheme } =
+      await import("./useTheme");
+
+    document.documentElement.classList.add("dark");
+
+    const { result } = renderHook(usePreferredTheme, {
+      wrapper: ({ children }) => (
+        <PreferredThemeOverride value="dark">{children}</PreferredThemeOverride>
+      ),
+    });
+
+    expect(result.current).toBe("dark");
+    expect(document.documentElement.classList.contains("dark")).toBe(true);
+    expect(window.matchMedia).not.toHaveBeenCalledWith(
+      "(prefers-color-scheme: dark)",
+    );
+  });
+
   it("syncs preview colors, alpha, OS changes and stops after unmount", async () => {
     const media = installColorSchemeMediaQuery(true);
     const desktopApi = createOmnyoDesktopApi(desktopInfo);

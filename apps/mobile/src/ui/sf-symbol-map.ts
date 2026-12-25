@@ -44,6 +44,7 @@ export const SF_SYMBOL_MAP = {
   Settings: "gearshape",
   Smartphone: "iphone",
   Trash2: "trash",
+  X: "xmark",
 } as const satisfies Partial<Record<IconName, SFSymbol>>;
 
 const SYMBOL_BY_NAME: Partial<Record<IconName, SFSymbol>> = SF_SYMBOL_MAP;

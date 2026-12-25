@@ -2,12 +2,14 @@ import { useEffect, useRef, useState } from "react";
 import { Button } from "@omnyo/shared-ui/button";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { Inspector } from "./inspector";
+import type { NotificationDemo } from "./notifications";
 import {
   DEFAULTS,
   changedKeys,
   encodeSettings,
   decodeSettings,
   handoff,
+  toastSample,
   type Settings,
 } from "./settings";
 import "./playground.css";
@@ -16,12 +18,16 @@ type Device = "desktop" | "phone";
 
 type CopyAction = "agent" | "link";
 
-function designURL(settings: Settings, device: Device) {
+type ToastPreview = { demo: NotificationDemo; replay: number };
+
+function designURL(settings: Settings, device: Device, demo: NotificationDemo) {
   const url = new URL(location.href);
   const design = encodeSettings(settings);
 
-  if (design) url.searchParams.set("design", design);
-  else url.searchParams.delete("design");
+  url.searchParams.set("design", design || "v1");
+
+  if (demo === "clear") url.searchParams.delete("toast");
+  else url.searchParams.set("toast", demo);
 
   if (design || device !== (window.innerWidth < 680 ? "phone" : "desktop"))
     url.searchParams.set("device", device);
@@ -35,11 +41,17 @@ function Viewport({
   device,
   settings,
   replay,
+  toast,
+  glanceToggle,
+  sidebarToggle,
 }: {
   standalone: boolean;
   device: Device;
   settings: Settings;
   replay: number;
+  toast: ToastPreview;
+  glanceToggle: number;
+  sidebarToggle: number;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const [bounds, resize] = useState({ width: 0, height: 0 });
@@ -88,7 +100,14 @@ function Viewport({
                 ? "?scene=1"
                 : "?story=start-here--sandbox&theme=dark&mode=preview&frame=playground"
             }
-            data-design={encodeSettings(settings) + ":" + replay}
+            data-design={[
+              encodeSettings(settings),
+              replay,
+              toast.demo,
+              toast.replay,
+              glanceToggle,
+              sidebarToggle,
+            ].join(":")}
             style={{ width, height, transform: "scale(" + scale + ")" }}
           />
         </div>
@@ -107,6 +126,11 @@ export function Playground({ standalone = false }: { standalone?: boolean }) {
     decodeSettings(new URLSearchParams(location.search).get("design")),
   );
 
+  const [toast, showToast] = useState<ToastPreview>(() => ({
+    demo: toastSample(new URLSearchParams(location.search).get("toast")),
+    replay: 1,
+  }));
+
   const [device, setDevice] = useState<Device>(() => {
     const saved = new URLSearchParams(location.search).get("device");
 
@@ -119,13 +143,19 @@ export function Playground({ standalone = false }: { standalone?: boolean }) {
 
   const [original, compare] = useState(false);
   const [replay, play] = useState(0);
+  const [glanceToggle, setGlanceToggle] = useState(0);
+  const [sidebarToggle, setSidebarToggle] = useState(0);
   const [status, notify] = useState<CopyStatus>({ kind: "idle" });
   const edited = changedKeys(settings).length > 0;
 
   useEffect(() => {
     if (standalone)
-      history.replaceState(history.state, "", designURL(settings, device));
-  }, [standalone, settings, device]);
+      history.replaceState(
+        history.state,
+        "",
+        designURL(settings, device, toast.demo),
+      );
+  }, [standalone, settings, device, toast.demo]);
 
   useEffect(() => {
     if (status.kind !== "copied") return;
@@ -142,7 +172,9 @@ export function Playground({ standalone = false }: { standalone?: boolean }) {
 
   async function copy(action: CopyAction) {
     const text =
-      action === "agent" ? handoff(settings) : designURL(settings, device);
+      action === "agent"
+        ? handoff(settings)
+        : designURL(settings, device, toast.demo);
 
     try {
       await navigator.clipboard.writeText(text);
@@ -245,6 +277,26 @@ export function Playground({ standalone = false }: { standalone?: boolean }) {
               >
                 {original ? "Showing original" : "Original"}
               </Button>
+              {device === "phone" && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  aria-label="Sidebar"
+                  onClick={() => setSidebarToggle((v) => v + 1)}
+                >
+                  <Icon name="PanelLeft" aria-hidden />
+                  Sidebar
+                </Button>
+              )}
+              <Button
+                size="sm"
+                variant="outline"
+                aria-label="Toggle Glance"
+                onClick={() => setGlanceToggle((v) => v + 1)}
+              >
+                <Icon name="ListTodo" aria-hidden />
+                Toggle Glance
+              </Button>
               <Button
                 size="sm"
                 variant="outline"
@@ -261,9 +313,21 @@ export function Playground({ standalone = false }: { standalone?: boolean }) {
             device={device}
             settings={original ? DEFAULTS : settings}
             replay={replay}
+            toast={toast}
+            glanceToggle={glanceToggle}
+            sidebarToggle={sidebarToggle}
           />
         </div>
-        <Inspector settings={settings} update={update} />
+        <Inspector
+          settings={settings}
+          update={update}
+          sample={toast.demo}
+          onToggleGlance={() => setGlanceToggle((v) => v + 1)}
+          onToast={(demo) => {
+            showToast((previous) => ({ demo, replay: previous.replay + 1 }));
+            notify({ kind: "idle" });
+          }}
+        />
       </div>
     </main>
   );

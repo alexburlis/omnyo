@@ -244,7 +244,7 @@ An icon inside a shared `Button` needs no size at all; the button's `[&_[data-ic
     { "file": "plugins/secrets/app.tsx", "symbol": "reveal button icon (177)", "note": "`ViewIcon` / `ViewOffSlashIcon` → `Icon name=\"Eye\"` / `\"EyeOff\"`. The file's other raw icon (216) is a spinner, counted in [Spinners](spinners.md)." },
     {"file": "apps/app/src/components/machines/MachineHealthCharts.tsx", "symbol": "Usage graph", "lines": [271], "note": "Keep the dedicated usage graph.", "leave": true},
     {"file": "apps/app/src/components/machines/MachineLabel.tsx", "symbol": "Platform mark", "lines": [31], "note": "Keep the dedicated platform mark.", "leave": true},
-    {"file": "apps/app/src/components/new-chat-launcher/NewChatLens.tsx", "symbol": "Lens filter", "lines": [3], "note": "Keep the dedicated lens filter.", "leave": true},
+    {"file": "apps/app/src/components/ui/glass-lens.tsx", "symbol": "Lens filter", "lines": [5], "note": "Keep the shared backdrop filter.", "leave": true},
     {"file": "apps/app/src/components/permissions/MacosDragHandle.tsx", "symbol": "Drag handle", "lines": [56], "note": "Use the shared icons pattern."},
     {"file": "apps/app/src/components/pickers/ModelSpeedControl.tsx", "symbol": "Speed filter", "lines": [59], "note": "Keep the dedicated speed filter.", "leave": true},
     {"file": "apps/app/src/components/settings/InterfaceDetailSetting.tsx", "symbol": "Interface example", "lines": [15], "note": "Keep the dedicated interface example.", "leave": true},
@@ -378,7 +378,7 @@ These charts, connectors, usage arcs and countdowns encode values or geometry. P
 | [plugins/account-usage/components/usage-avatar-ring.tsx](../../../plugins/account-usage/components/usage-avatar-ring.tsx) | 55 |
 | [plugins/account-usage/components/usage-footer.tsx](../../../plugins/account-usage/components/usage-footer.tsx) | 477 |
 | [plugins/account-usage/components/usage-rail.tsx](../../../plugins/account-usage/components/usage-rail.tsx) | 265 |
-| [plugins/push-notifications/chat-notices.tsx](../../../plugins/push-notifications/chat-notices.tsx) | 756 |
+| [plugins/push-notifications/chat-notices.tsx](../../../plugins/push-notifications/chat-notices.tsx) | 764 |
 | [standalone-plugins/canvas/components/board-layer.tsx](../../../standalone-plugins/canvas/components/board-layer.tsx) | 439 |
 | [standalone-plugins/canvas/components/bound-module.tsx](../../../standalone-plugins/canvas/components/bound-module.tsx) | 200 |
 | [standalone-plugins/canvas/components/project-chat.tsx](../../../standalone-plugins/canvas/components/project-chat.tsx) | 500 |
@@ -437,7 +437,7 @@ The sidebar overlay draws connectors between measured rows, outside React.
 | --- | --- | --- |
 | [apps/app/src/components/machines/MachineHealthCharts.tsx](../../../apps/app/src/components/machines/MachineHealthCharts.tsx) | `Usage graph`, lines 271 | Keep the dedicated usage graph. |
 | [apps/app/src/components/machines/MachineLabel.tsx](../../../apps/app/src/components/machines/MachineLabel.tsx) | `Platform mark`, lines 31 | Keep the dedicated platform mark. |
-| [apps/app/src/components/new-chat-launcher/NewChatLens.tsx](../../../apps/app/src/components/new-chat-launcher/NewChatLens.tsx) | `Lens filter`, lines 3 | Keep the dedicated lens filter. |
+| [apps/app/src/components/ui/glass-lens.tsx](../../../apps/app/src/components/ui/glass-lens.tsx) | `Lens filter`, lines 5 | Keep the shared backdrop filter. |
 | [apps/app/src/components/pickers/ModelSpeedControl.tsx](../../../apps/app/src/components/pickers/ModelSpeedControl.tsx) | `Speed filter`, lines 59 | Keep the dedicated speed filter. |
 | [apps/app/src/components/settings/InterfaceDetailSetting.tsx](../../../apps/app/src/components/settings/InterfaceDetailSetting.tsx) | `Interface example`, lines 15 | Keep the dedicated interface example. |
 | [apps/app/src/components/ui/scroll-to-bottom-button.tsx](../../../apps/app/src/components/ui/scroll-to-bottom-button.tsx) | `Jump button filter`, lines 26 | Keep the dedicated jump button filter. |

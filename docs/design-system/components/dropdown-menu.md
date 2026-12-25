@@ -229,7 +229,7 @@ Rows (`MENU_ITEM_BASE_CLASS`, `MENU_COMPACT_ITEM_BASE_CLASS`):
 
 | State | How it looks | Driven by |
 | --- | --- | --- |
-| Opening | Clicks and keyboard commands open the menu immediately. It scales from 0.97 and slides 4 px from the trigger over `--motion-duration-floating` (110 ms) using `FLOATING_MENU_MOTION`. Submenus appear in place with `FLOATING_FADE_MOTION`. The phone sheet slides up over 240 ms. | `data-state="open"`, `data-side` |
+| Opening | Clicks and keyboard commands open the menu immediately. It scales from 0.97 and slides 4 px from the trigger over `--motion-duration-floating` (110 ms) using `FLOATING_MENU_MOTION`. Submenus appear in place with `FLOATING_FADE_MOTION`. The phone sheet slides up over 160 ms. | `data-state="open"`, `data-side` |
 | Closing | Fades out over `--motion-duration-dismiss` (80 ms). Reduce Motion removes travel and scaling in both directions. | `data-state="closed"` |
 | Highlighted | Accent fill (table above) | Radix `data-highlighted`, `:focus`, or `data-last-hovered`: the last row under the pointer keeps the fill when the pointer leaves the menu; an arrow, Home, End or Page key clears it (`menu-item-hover`) |
 | Pressed | No scale while open (`LIST_HOVER_TRANSITION`) | |

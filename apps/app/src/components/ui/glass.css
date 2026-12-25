@@ -42,14 +42,27 @@
       linear-gradient(var(--material-glint-soft), transparent 4rem);
   }
 
+  /* Keep the native blur if the document has no lens, the compositor is
+     missing frames, or the engine can't composite SVG into a backdrop. */
+  @supports (-webkit-app-region: drag) {
+    :root:not([data-slow-frames]):has(#omnyo-glass-edge) {
+      --glass-edge-filter: url("#omnyo-glass-edge");
+    }
+  }
+
   @layer components {
     @supports (backdrop-filter: blur(1px)) or
       (-webkit-backdrop-filter: blur(1px)) {
       .omnyo-glass-popover {
-        background-color: color-mix(in oklab, var(--popover) 76%, transparent);
+        background-color: color-mix(
+          in oklab,
+          var(--popover) var(--glass-popover-opacity, 76%),
+          transparent
+        );
         background-image: var(--glass-face);
-        -webkit-backdrop-filter: blur(20px) saturate(155%);
-        backdrop-filter: blur(20px) saturate(155%);
+        -webkit-backdrop-filter: blur(var(--glass-popover-blur, 20px))
+          saturate(155%);
+        backdrop-filter: blur(var(--glass-popover-blur, 20px)) saturate(155%);
       }
 
       .omnyo-glass-sheet {

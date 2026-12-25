@@ -1,14 +1,47 @@
+export const ONYX_PALETTE = {
+  sidebar: "#080809",
+  canvas: "#0e0e10",
+  panel: "#161618",
+  popover: "#252529",
+  ink: "#eaeaed",
+  accent: "#f5f5f7",
+} as const;
+
+export const GLASS_DEFAULTS = {
+  finish: 1,
+  refraction: 1,
+  composerBlur: 24,
+  composerOpacity: 56,
+  reflection: 5,
+  headerBlur: 16,
+  menuBlur: 20,
+  menuOpacity: 76,
+  toastBlur: 20,
+  toastOpacity: 68,
+} as const;
+
+export const LAYOUT_DEFAULTS = {
+  radiusPx: 8,
+  spacingPx: 4,
+  menuWidthPx: 352,
+  menuPaddingPx: 5,
+  rowPaddingPx: 4,
+  panelPaddingPx: 16,
+} as const;
+
 export const MOTION_DURATION_MS = {
   floating: 110,
   dismiss: 80,
   toggle: 140,
+  expand: 130,
+  collapse: 100,
   fast: 150,
   base: 250,
   slow: 350,
-  sheet: 240,
+  sheet: 160,
   sidebar: 60,
   panel: 90,
-  drawer: 180,
+  drawer: 120,
   stagger: 30,
   voice: 1000,
   "voice-step": 180,

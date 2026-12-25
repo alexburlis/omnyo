@@ -101,6 +101,7 @@ import {
   CONTROL_HOVER_TRANSITION,
   DISCLOSURE_CHEVRON_TRANSITION,
   getSortableTransition,
+  getDisclosureDurationClass,
   MOTION_DURATION_MS,
   resolveMotionEase,
   usePrefersReducedMotion,
@@ -2286,9 +2287,9 @@ function QueuedMessagesSurface({
         "transition-[height,margin,border-radius,padding,opacity] ease-smooth motion-reduce:transition-none",
         presence === "entered" && "omnyo-queue-card-enter",
         presence === "exiting" && "pointer-events-none",
-        (isFlushAttached ? isExpanded : !inlineEditor && isExpanded)
-          ? "duration-(--motion-duration-slow)"
-          : "duration-(--motion-duration-base)",
+        getDisclosureDurationClass(
+          isExpanded && (isFlushAttached || !inlineEditor),
+        ),
       )}
     >
       {body}

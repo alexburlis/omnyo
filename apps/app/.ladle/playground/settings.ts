@@ -1,25 +1,61 @@
 import {
   FLOATING_PLACEMENT,
+  GLASS_DEFAULTS,
   HOVER_DELAY_MS,
+  LAYOUT_DEFAULTS,
   MOTION_DURATION_MS,
+  ONYX_PALETTE,
 } from "@omnyo/shared-ui/design-tokens";
 
+import { DEFAULT_TOAST_DURATION } from "@/components/ui/app-toast";
+import type { NotificationDemo } from "./notifications";
+
+export const TOAST_SAMPLES = {
+  message: "Message",
+  success: "Success",
+  error: "Error",
+  warning: "Warning",
+  loading: "Loading",
+  stack: "Stack",
+  needs: "Needs you",
+  clear: "Clear",
+} satisfies Record<NotificationDemo, string>;
+
+export function toastSample(
+  value: string | null | undefined,
+): NotificationDemo {
+  return value && Object.hasOwn(TOAST_SAMPLES, value)
+    ? (value as NotificationDemo)
+    : "clear";
+}
+
 const colors = {
-  sidebar: "#080809",
-  canvas: "#0e0e10",
-  panel: "#161618",
-  popover: "#252529",
-  ink: "#eaeaed",
-  accent: "#f5f5f7",
+  sidebar: ONYX_PALETTE.sidebar,
+  canvas: ONYX_PALETTE.canvas,
+  panel: ONYX_PALETTE.panel,
+  popover: ONYX_PALETTE.popover,
+  ink: ONYX_PALETTE.ink,
+  accent: ONYX_PALETTE.accent,
 };
 
 const numbers = {
-  radius: 8,
-  spacing: 4,
-  menuWidth: 352,
-  menuPadding: 5,
-  rowPadding: 4,
-  panelPadding: 16,
+  glass: GLASS_DEFAULTS.finish,
+  refraction: GLASS_DEFAULTS.refraction,
+  composerBlur: GLASS_DEFAULTS.composerBlur,
+  composerOpacity: GLASS_DEFAULTS.composerOpacity,
+  reflection: GLASS_DEFAULTS.reflection,
+  headerBlur: GLASS_DEFAULTS.headerBlur,
+  menuBlur: GLASS_DEFAULTS.menuBlur,
+  menuOpacity: GLASS_DEFAULTS.menuOpacity,
+  toastDuration: DEFAULT_TOAST_DURATION,
+  toastBlur: GLASS_DEFAULTS.toastBlur,
+  toastOpacity: GLASS_DEFAULTS.toastOpacity,
+  radius: LAYOUT_DEFAULTS.radiusPx,
+  spacing: LAYOUT_DEFAULTS.spacingPx,
+  menuWidth: LAYOUT_DEFAULTS.menuWidthPx,
+  menuPadding: LAYOUT_DEFAULTS.menuPaddingPx,
+  rowPadding: LAYOUT_DEFAULTS.rowPaddingPx,
+  panelPadding: LAYOUT_DEFAULTS.panelPaddingPx,
   gap: FLOATING_PLACEMENT.sideOffset,
   edge: FLOATING_PLACEMENT.collisionPadding,
   preview: HOVER_DELAY_MS.preview,
@@ -27,6 +63,8 @@ const numbers = {
   floating: MOTION_DURATION_MS.floating,
   dismiss: MOTION_DURATION_MS.dismiss,
   toggle: MOTION_DURATION_MS.toggle,
+  expand: MOTION_DURATION_MS.expand,
+  collapse: MOTION_DURATION_MS.collapse,
   sheet: MOTION_DURATION_MS.sheet,
 };
 
@@ -48,7 +86,7 @@ export type Control = {
   | {
       kind: "number";
       key: NumberKey;
-      unit: "px" | "ms";
+      unit: "px" | "ms" | "%" | "";
       min: number;
       max: number;
       step: number;
@@ -70,8 +108,33 @@ function pixels(
   return { kind: "number", key, label, source, min, max, step, unit: "px" };
 }
 
+function percent(
+  key: "reflection" | "composerOpacity" | "menuOpacity" | "toastOpacity",
+  label: string,
+  source: string,
+): Control {
+  return {
+    kind: "number",
+    key,
+    label,
+    source,
+    unit: "%",
+    min: 0,
+    max: 100,
+    step: 1,
+  };
+}
+
 function timing(
-  key: "preview" | "close" | "floating" | "dismiss" | "toggle" | "sheet",
+  key:
+    | "preview"
+    | "close"
+    | "floating"
+    | "dismiss"
+    | "toggle"
+    | "sheet"
+    | "expand"
+    | "collapse",
   label: string,
 ): Control {
   const delay = key === "preview" || key === "close";
@@ -92,6 +155,57 @@ export const GROUPS: readonly {
   label: string;
   controls: readonly Control[];
 }[] = [
+  {
+    label: "Glass",
+    controls: [
+      {
+        kind: "number",
+        key: "glass",
+        label: "Glass finish",
+        source: "data-material-finish",
+        min: 0,
+        max: 1,
+        step: 1,
+        unit: "",
+      },
+      {
+        kind: "number",
+        key: "refraction",
+        label: "Edge refraction",
+        source: "--glass-edge-filter",
+        min: 0,
+        max: 1,
+        step: 1,
+        unit: "",
+      },
+      {
+        kind: "number",
+        key: "toastDuration",
+        label: "Toast duration",
+        source: "DEFAULT_TOAST_DURATION",
+        min: 0,
+        max: 15000,
+        step: 100,
+        unit: "ms",
+      },
+      pixels("toastBlur", "Toast blur", "--glass-toast-blur", 0, 48),
+      percent("toastOpacity", "Toast opacity", "--glass-toast-opacity"),
+      pixels("composerBlur", "Composer blur", "--glass-composer-blur", 0, 48),
+      percent(
+        "composerOpacity",
+        "Composer opacity",
+        "--glass-composer-opacity",
+      ),
+      percent(
+        "reflection",
+        "Composer reflection",
+        "--composer-reflection-strength",
+      ),
+      pixels("headerBlur", "Header blur", "--material-header-filter", 0, 48),
+      pixels("menuBlur", "Menu blur", "--glass-popover-blur", 0, 48),
+      percent("menuOpacity", "Menu opacity", "--glass-popover-opacity"),
+    ],
+  },
   {
     label: "Colors",
     controls: [
@@ -137,10 +251,12 @@ export const GROUPS: readonly {
   {
     label: "Motion",
     controls: [
+      timing("expand", "Panel open"),
+      timing("collapse", "Panel close"),
       timing("preview", "Hover delay"),
       timing("close", "Close delay"),
-      timing("floating", "Open"),
-      timing("dismiss", "Dismiss"),
+      timing("floating", "Menu open"),
+      timing("dismiss", "Menu dismiss"),
       timing("toggle", "Toggle"),
       timing("sheet", "Sheet"),
     ],
@@ -205,10 +321,16 @@ export function decodeSettings(value: string | null | undefined): Settings {
 }
 
 export function handoff(settings: Settings): string {
-  const lines = changes(settings).map(
-    ({ label, source, key, unit }) =>
-      `- ${label} (${source}) ${DEFAULTS[key]}${unit} → ${settings[key]}${unit}`,
-  );
+  const lines = changes(settings).map(({ label, source, key, unit }) => {
+    const delta =
+      key === "glass"
+        ? "glass → matte"
+        : key === "refraction"
+          ? "on → off"
+          : `${DEFAULTS[key]}${unit} → ${settings[key]}${unit}`;
+
+    return `- ${label} (${source}) ${delta}${key === "toastDuration" && !settings[key] ? " (hold until dismissed)" : ""}`;
+  });
 
   return lines.length
     ? [
