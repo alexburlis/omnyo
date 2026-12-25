@@ -27,6 +27,8 @@ const CAUGHT_ISSUE_TTL_MS = 24 * 60 * 60 * 1000;
 
 const IDLE_REPAIR_POLL_MS = 5_000;
 
+const DETACHED_RESTART_EXIT_TIMEOUT_MS = 60_000;
+
 const PENDING_COORDINATOR_REPAIR = "macos.pendingCoordinatorRepair";
 
 type RepairDeps = WorkSessionDeps & Pick<ServerAppDeps, "appUpdate">;
@@ -794,7 +796,10 @@ export async function requestMacosLaunchAgentRepair(
       command: { type: "host.macos_permissions.repair_launch_agent", restart },
     });
 
-    if (result.status === "restarting") releaseRestart = undefined;
+    if (result.status === "restarting" && releaseRestart) {
+      setTimeout(releaseRestart, DETACHED_RESTART_EXIT_TIMEOUT_MS).unref();
+      releaseRestart = undefined;
+    }
 
     if (result.status === "plist_updated") {
       scheduleMacosLaunchAgentRepairWhenIdle(deps, hostId);
