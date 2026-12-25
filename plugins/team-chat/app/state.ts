@@ -173,6 +173,12 @@ export function beginBootstrapOptimistic(
   return getChatStore(rpc).beginOptimistic(patch);
 }
 
+export const teamChatStartupRead = {
+  pageLoad: true,
+  timeoutMs: 10_000,
+  retryOnServiceUnavailable: true,
+} as const;
+
 export function useTeamChatBootstrap() {
   const rpc = useRpc<typeof teamChatRpcContract>();
   const store = getChatStore(rpc);
@@ -186,7 +192,7 @@ export function useTeamChatBootstrap() {
       const data = await rpc.call(
         "bootstrap",
         { initialChannelId },
-        { pageLoad: true, timeoutMs: 10_000 },
+        teamChatStartupRead,
       );
 
       store.syncFromResource(data, false, null, () => invalidateRef.current());

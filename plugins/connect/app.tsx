@@ -1606,12 +1606,19 @@ function useConnectStatus() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const latestStatusRequest = useRef(0);
 
+  const readStatus = useCallback(
+    () =>
+      rpc
+        .call("status", null, { handlesConnectionFailure: true })
+        .then(asStatus),
+    [rpc],
+  );
+
   const refetch = useCallback(() => {
     const request = ++latestStatusRequest.current;
-    rpc.call("status").then(
-      (result) => {
+    readStatus().then(
+      (next) => {
         if (request !== latestStatusRequest.current) return;
-        const next = asStatus(result);
 
         if (next !== null) {
           connectStatusCache.set(rpc, { status: next, fetchedAt: Date.now() });
@@ -1628,7 +1635,7 @@ function useConnectStatus() {
         setLoadError(errorText(error));
       },
     );
-  }, [rpc]);
+  }, [rpc, readStatus]);
 
   useEffect(() => {
     const cached = readCachedConnectStatus(rpc);
@@ -1645,14 +1652,11 @@ function useConnectStatus() {
     const shared =
       connectStatusInFlight.get(rpc) ??
       (() => {
-        const pending = rpc
-          .call("status")
-          .then((result) => asStatus(result))
-          .finally(() => {
-            if (connectStatusInFlight.get(rpc) === pending) {
-              connectStatusInFlight.delete(rpc);
-            }
-          });
+        const pending = readStatus().finally(() => {
+          if (connectStatusInFlight.get(rpc) === pending) {
+            connectStatusInFlight.delete(rpc);
+          }
+        });
 
         connectStatusInFlight.set(rpc, pending);
 
@@ -1678,7 +1682,7 @@ function useConnectStatus() {
         setLoadError(errorText(error));
       },
     );
-  }, [rpc]);
+  }, [rpc, readStatus]);
 
   useEffect(() => {
     const previous = previousConnectionState.current;

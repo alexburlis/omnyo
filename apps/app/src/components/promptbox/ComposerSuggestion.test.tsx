@@ -318,6 +318,14 @@ describe("composer suggestion", () => {
     const text = await screen.findByText(reply);
     const preview = text.closest("[data-promptbox-suggestion]");
     expect(preview?.classList.contains("absolute")).toBe(false);
+    expect(preview?.classList.contains("relative")).toBe(true);
+    expect(preview?.classList.contains("z-10")).toBe(true);
+    expect(preview?.classList.contains("pointer-events-none")).toBe(true);
+    expect(
+      screen
+        .getByRole("button", { name: "Insert suggestion" })
+        .parentElement?.classList.contains("z-10"),
+    ).toBe(true);
     expect(text.classList.contains("truncate")).toBe(false);
     fireEvent.pointerDown(editorElement());
     expect(text.isConnected).toBe(true);

@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { useLayoutEffect } from "react";
+import { useRpc } from "@omnyo/plugin-sdk/app";
 import { act, cleanup, fireEvent, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { loadPluginApp, renderSlot } from "@omnyo/plugin-sdk/testing/app";
@@ -839,17 +841,32 @@ describe("Connect settings realtime recovery", () => {
     ).toHaveLength(3);
   });
 
-  it("retries an initial failed status load when realtime connects", async () => {
+  it("handles status disconnects locally on load and reconnect", async () => {
+    const Settings = app.settingsSections[0]!.component;
+    let call: ReturnType<typeof vi.spyOn> | undefined;
+
+    function Probe() {
+      const rpc = useRpc();
+      useLayoutEffect(() => {
+        const spy = vi.spyOn(rpc, "call");
+        call = spy;
+
+        return () => spy.mockRestore();
+      }, [rpc]);
+
+      return <Settings />;
+    }
+
     let reachable = false;
 
     const slot = renderSlot(
-      app.settingsSections[0]!,
+      { component: Probe },
       {},
       {
         realtimeConnectionState: "connecting",
         rpc: {
           status: () => {
-            if (!reachable) throw new Error("offline");
+            if (!reachable) throw new TypeError("offline");
 
             return connected();
           },
@@ -859,10 +876,17 @@ describe("Connect settings realtime recovery", () => {
 
     await slot.findByText("Failed to load remote-access status: offline");
 
+    expect(call).toHaveBeenNthCalledWith(1, "status", null, {
+      handlesConnectionFailure: true,
+    });
+
     reachable = true;
     await slot.behavior.setRealtimeConnectionState("connected");
 
     await slot.findByText("Connected");
+    expect(call).toHaveBeenNthCalledWith(2, "status", null, {
+      handlesConnectionFailure: true,
+    });
     expect(slot.queryByText(/Failed to load/)).toBeNull();
   });
 

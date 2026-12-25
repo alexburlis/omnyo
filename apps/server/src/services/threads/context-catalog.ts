@@ -323,7 +323,7 @@ export function compactClosingInstructions(
     }
 
     steps.push(
-      "Batch glance_set (status, phase, headline) and report_chat_outcome (with reply suggestions) in one tool turn.",
+      "Batch glance_set (status, phase, headline) and report_chat_outcome (with user-voice next-message drafts) in one tool turn.",
     );
   } else if (hasGlance) {
     if (strategy === "lookup-activation") {
@@ -332,7 +332,7 @@ export function compactClosingInstructions(
 
     steps.push("Call glance_set (status, phase, headline).");
   } else if (hasReport) {
-    steps.push("Call report_chat_outcome with reply suggestions.");
+    steps.push("Call report_chat_outcome with user-voice next-message drafts.");
   }
 
   steps.push("Only then reply with verified results or blockers.");

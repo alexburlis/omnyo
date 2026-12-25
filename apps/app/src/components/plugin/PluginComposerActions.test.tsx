@@ -315,5 +315,22 @@ describe("ComposerActionsSlot overflow", () => {
     ).toBeNull();
     expect(screen.getByRole("button", { name: "Plugin action" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Omnyo action" })).toBeTruthy();
+
+    const wrapper = screen
+      .getByRole("button", { name: "Plugin action" })
+      .closest("[data-plugin-composer-action]");
+
+    expect(wrapper?.className).toContain(
+      "has-[>[data-omnyo-plugin-root]:empty]:hidden",
+    );
+    expect(wrapper?.className).toContain(
+      "has-[>[data-omnyo-plugin-root]>[data-composer-control]:empty]:hidden",
+    );
+    expect(wrapper?.className).toContain(
+      "[&>[data-omnyo-plugin-root]>[data-composer-control]>button]:rounded-md",
+    );
+    expect(wrapper?.className).toContain(
+      "[&>[data-omnyo-plugin-root]>[data-composer-control]>button]:border-transparent",
+    );
   });
 });

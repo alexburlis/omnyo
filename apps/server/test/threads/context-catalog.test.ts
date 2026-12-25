@@ -97,7 +97,7 @@ describe("context catalog derivation, lookup, and dispatch validation", () => {
         "Required after any work (even trivial edits)",
       );
       expect(manual.instructions).toMatch(
-        /Tidy.*\n- (?:Activate the card tool via omnyo_lookup if needed\.\n- )?Batch glance_set \(status, phase, headline\) and report_chat_outcome \(with reply suggestions\) in one tool turn\./s,
+        /Tidy.*\n- (?:Activate the card tool via omnyo_lookup if needed\.\n- )?Batch glance_set \(status, phase, headline\) and report_chat_outcome \(with user-voice next-message drafts\) in one tool turn\./s,
       );
       expect(manual.instructions.match(/glance_set/g)).toHaveLength(1);
       expect(manual.eligibleToolByName.has("glance_set")).toBe(true);

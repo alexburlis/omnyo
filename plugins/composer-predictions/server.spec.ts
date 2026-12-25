@@ -17,6 +17,7 @@ import {
   poolPredictionSchema,
   predictionSchema,
 } from "./contract";
+import { reportSubmissionSchema } from "./completion-report";
 import plugin from "./server";
 
 type WorkSummary = NonNullable<
@@ -4923,6 +4924,49 @@ describe("automatic compaction", () => {
         "report_chat_outcome",
       ]);
       expect(sameChatConfig.instructions).toContain("suggestedReply");
+      expect(sameChatConfig.instructions).toMatch(/user's voice/i);
+      expect(sameChatConfig.instructions).toMatch(/never.*assistant reply/i);
+
+      const reportTool = sameChatConfig.tools[0];
+      expect(reportTool?.description).toMatch(/user's voice/i);
+      expect(reportTool?.instructions).toMatch(/user's voice/i);
+      expect(reportTool?.instructions).toMatch(/never.*assistant reply/i);
+      expect(reportTool?.instructions).toContain("suggestedReply");
+      expect(reportTool?.instructions).toContain("alternateReply");
+
+      for (const field of ["suggestedReply", "alternateReply"] as const) {
+        expect(reportSubmissionSchema.shape[field].description).toMatch(
+          /user's voice/i,
+        );
+        expect(reportSubmissionSchema.shape[field].description).toMatch(
+          /Never write your own assistant reply/i,
+        );
+      }
+
+      const jsonSchema = z.toJSONSchema(reportSubmissionSchema) as {
+        properties?: Record<string, { description?: string }>;
+      };
+
+      expect(jsonSchema.properties?.suggestedReply?.description).toMatch(
+        /user's voice/i,
+      );
+      expect(jsonSchema.properties?.alternateReply?.description).toMatch(
+        /user's voice/i,
+      );
+      expect(
+        (
+          reportTool?.inputSchema as {
+            properties?: Record<string, { description?: string }>;
+          }
+        )?.properties?.suggestedReply?.description,
+      ).toMatch(/user's voice/i);
+      expect(
+        (
+          reportTool?.inputSchema as {
+            properties?: Record<string, { description?: string }>;
+          }
+        )?.properties?.alternateReply?.description,
+      ).toMatch(/user's voice/i);
 
       await test.harness.setSettings({ enabled: false });
       expect(await test.harness.callRpc("mode", null)).toEqual({

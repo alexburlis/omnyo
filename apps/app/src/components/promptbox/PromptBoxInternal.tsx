@@ -4938,19 +4938,20 @@ export function PromptBoxInternal({
                     {showCompactLayout ? (
                       submitAccessory
                     ) : (
-                      <ComposerRailExtras
-                        fillsRow={narrowActionRow}
-                        pinned={statusActions}
-                      >
+                      <>
+                        <ComposerRailExtras
+                          fillsRow={narrowActionRow}
+                          pinned={statusActions}
+                        >
+                          {submitAccessory}
+                        </ComposerRailExtras>
                         <ComposerActionsSlot
                           includePluginContributions={
                             !suppressPluginComposerCustomizations
                           }
                           includeStatusActions={false}
-                        >
-                          {submitAccessory}
-                        </ComposerActionsSlot>
-                      </ComposerRailExtras>
+                        />
+                      </>
                     )}
                     {contextIndicator && (
                       <ComposerControl name="Context" fold>
