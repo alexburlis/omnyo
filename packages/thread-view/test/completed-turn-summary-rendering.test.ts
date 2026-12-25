@@ -1153,4 +1153,58 @@ describe("completed turn activity counts", () => {
 
     expect(activity).toMatchObject({ commands: 2, searches: 0 });
   });
+
+  it("excludes benign exit-1 probes and recovered misses from turn failure counts across providers", () => {
+    const activity = finishedActivity((event) => [
+      event.commandCompleted({
+        itemId: "rg-miss-agy",
+        command: `rg -n "claudeProfile|withClaudeProfile" apps/ 2>/dev/null`,
+        exitCode: 1,
+        status: "completed",
+      }),
+      event.commandCompleted({
+        itemId: "rg-miss-codex",
+        command: `/bin/zsh -lc "rg -n missing src/"`,
+        exitCode: 1,
+        status: "failed",
+      }),
+      event.commandCompleted({
+        itemId: "auth-status-claude",
+        command: `claude auth status --json 2>&1`,
+        exitCode: 1,
+        status: "failed",
+      }),
+      event.commandCompleted({
+        itemId: "lint-fail",
+        command: "pnpm exec oxlint --fix src/",
+        exitCode: 254,
+        status: "failed",
+      }),
+      event.commandCompleted({
+        itemId: "lint-pass",
+        command: "pnpm exec oxlint --deny-warnings src/",
+        exitCode: 0,
+        status: "completed",
+      }),
+    ]);
+
+    expect(activity?.failures).toBe(0);
+
+    const unrecovered = finishedActivity((event) => [
+      event.commandCompleted({
+        itemId: "test-fail",
+        command: "pnpm test",
+        exitCode: 1,
+        status: "failed",
+      }),
+      event.commandCompleted({
+        itemId: "status-after",
+        command: "git status",
+        exitCode: 0,
+        status: "completed",
+      }),
+    ]);
+
+    expect(unrecovered?.failures).toBe(1);
+  });
 });

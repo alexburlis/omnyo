@@ -48,6 +48,7 @@ import { useTimelineKeyboardDismiss } from "./useTimelineKeyboardDismiss";
 import { TimelineStatusIndicator } from "./TimelineStatusIndicator.js";
 import type { TimelineTitleActionResolver } from "./TimelineTitleView.js";
 import { TimelineReasoningExpansionProvider } from "./TimelineReasoningExpansion.js";
+import { TimelineLiveProgressRow } from "./TimelineLiveProgressRow.js";
 import { TimelineWorkingIndicator } from "./TimelineWorkingIndicator.js";
 import { FailedVoiceSendBubbles } from "./VoiceMessageStatus.js";
 import { summarizeLiveActivity } from "./live-activity.js";
@@ -273,7 +274,7 @@ export function ThreadTimelineSurface({
   );
 
   const isOngoingIndicatorSustained = useSustainedFlag(
-    showWorkingIndicator,
+    showOngoingIndicator && messagesAwaitingCompaction.length === 0,
     SHORT_LIVED_STATUS_DELAY_MS,
   );
 
@@ -286,6 +287,19 @@ export function ThreadTimelineSurface({
     showWorkingIndicator &&
     ongoingIndicatorPlacement === "timeline" &&
     (timelineRowsWithPendingStop.length > 0 || isOngoingIndicatorSustained);
+
+  const showInlineLiveProgressRow =
+    ongoingIndicatorPlacement === "composer" &&
+    showOngoingIndicator &&
+    messagesAwaitingCompaction.length === 0 &&
+    !timelineError &&
+    !isThreadTimelinePending &&
+    !liveActivity.isStreamingReply &&
+    !liveActivity.hasPendingWork &&
+    (timelineRowsWithPendingStop.length > 0 ||
+      showActiveThinking ||
+      hasPendingTodoSteps ||
+      isOngoingIndicatorSustained);
 
   useLayoutEffect(() => {
     if (!isOngoingIndicatorVisible || !onWorkingVisibilityChange) return;
@@ -383,9 +397,27 @@ export function ThreadTimelineSurface({
                   timelineRows={timelineRowsWithPendingStop}
                   threadId={threadId}
                   threadRuntimeDisplayStatus={threadRuntimeDisplayStatus}
+                  hasLiveProgressTail={
+                    showInlineLiveProgressRow || isOngoingIndicatorVisible
+                  }
                   readOnly={readOnly}
                   unreadDividerPlacement={unreadDividerPlacement}
                   workspaceRootPath={workspaceRootPath}
+                />
+              ) : null}
+              {showInlineLiveProgressRow ? (
+                <TimelineLiveProgressRow
+                  key={activityKey}
+                  details={activeThinkingDetails}
+                  reasoningId={activeThinking?.id}
+                  isThinking={showActiveThinking}
+                  label={liveActivity.label}
+                  pendingTodos={pendingTodos}
+                  startedAt={
+                    liveActivity.startedAt ??
+                    activeTurnStartedAt(visibleTimelineRows) ??
+                    undefined
+                  }
                 />
               ) : null}
               <CompactionQueuedMessages
