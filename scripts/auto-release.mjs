@@ -241,9 +241,10 @@ function escapeXml(value) {
     .replaceAll("'", "&apos;");
 }
 
-export function buildLaunchAgentPlist(config) {
-  const pathValue = [
+export function buildAutoReleasePath(config, existingPath = "") {
+  const baseEntries = [
     join(config.home, "bin"),
+    join(config.home, ".local", "bin"),
     dirname(config.nodePath),
     "/opt/homebrew/bin",
     "/usr/local/bin",
@@ -251,7 +252,17 @@ export function buildLaunchAgentPlist(config) {
     "/bin",
     "/usr/sbin",
     "/sbin",
-  ].join(":");
+  ];
+
+  const extraEntries = existingPath
+    ? existingPath.split(":").filter(Boolean)
+    : [];
+
+  return Array.from(new Set([...baseEntries, ...extraEntries])).join(":");
+}
+
+export function buildLaunchAgentPlist(config) {
+  const pathValue = buildAutoReleasePath(config);
 
   const programArgs = [
     config.nodePath,
@@ -573,6 +584,7 @@ export function createAutoReleaseRunner({
 
   const childEnv = (extra = {}) => ({
     ...process.env,
+    PATH: buildAutoReleasePath(config, process.env.PATH ?? ""),
     OP_SHIM_FORCE_AGENT: "1",
     OP_SHIM_STATE_DIR: join(config.home, ".config", "op-shim"),
     OMNYO_CHIBISTACK_MCP_URL: config.chibistackMcpUrl,
