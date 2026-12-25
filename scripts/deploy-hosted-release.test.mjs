@@ -1,6 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { hostedRelease } from "./deploy-hosted-release.mjs";
+import {
+  hostedRelease,
+  isTransientHealthzError,
+} from "./deploy-hosted-release.mjs";
 import { readHostedBaselines } from "./lib/hosted-targets.mjs";
 
 const previous = "a".repeat(40);
@@ -363,4 +366,132 @@ test("no branch changes after an unverified upload or a moving main", async () =
     );
     assert.deepEqual(mutations(), []);
   }
+});
+
+test("retries transient relay healthz errors during swap and still closes Kuma window", async () => {
+  const { io, calls, data } = fixture();
+  const baseRequest = io.request;
+
+  const failures = [
+    new TypeError("fetch failed"),
+    new Error("Hosted read failed (HTTP 502)"),
+    Object.assign(new Error("timed out"), { name: "TimeoutError" }),
+  ];
+
+  let healthzCalls = 0;
+
+  io.request = async (url, opts) => {
+    if (url === "https://omnyo.link/healthz") {
+      calls.push(url);
+      const next = failures[healthzCalls];
+      healthzCalls += 1;
+
+      if (next) throw next;
+
+      return "live\n";
+    }
+
+    return baseRequest(url, opts);
+  };
+
+  await hostedRelease([...args, "--deploy", "--relay"], io);
+  assert.equal(healthzCalls, 4);
+  assert.equal(data.window, false);
+  const lastHealthz = calls.lastIndexOf("https://omnyo.link/healthz");
+  const closeIndex = calls.indexOf("kuma-maintenance close 471");
+  assert.ok(lastHealthz >= 0 && closeIndex > lastHealthz);
+});
+
+test("stops after bounded consecutive transient relay healthz retries", async () => {
+  const { io, data } = fixture();
+  const baseRequest = io.request;
+  let healthzCalls = 0;
+
+  io.request = async (url, opts) => {
+    if (url === "https://omnyo.link/healthz") {
+      healthzCalls += 1;
+      throw new TypeError("fetch failed");
+    }
+
+    return baseRequest(url, opts);
+  };
+
+  await assert.rejects(
+    hostedRelease([...args, "--deploy", "--relay"], io),
+    /fetch failed.*Kuma 471 present/u,
+  );
+  assert.equal(healthzCalls, 7);
+  assert.equal(data.window, true);
+});
+
+test("fails fast on non-transient relay healthz errors", async () => {
+  assert.equal(
+    isTransientHealthzError(
+      Object.assign(new Error("reset"), { code: "ECONNRESET" }),
+    ),
+    true,
+  );
+  assert.equal(
+    isTransientHealthzError(
+      Object.assign(new Error("socket"), { cause: { code: "UND_ERR_SOCKET" } }),
+    ),
+    true,
+  );
+  assert.equal(
+    isTransientHealthzError(new Error("Hosted read failed (HTTP 503)")),
+    true,
+  );
+  assert.equal(
+    isTransientHealthzError(new Error("Hosted read failed (HTTP 504)")),
+    true,
+  );
+
+  const nonTransient = [
+    new Error("Hosted read failed (HTTP 404)"),
+    new Error("Hosted read failed (HTTP 500)"),
+    new TypeError("fetch failed", { cause: new Error("unexpected redirect") }),
+  ];
+
+  for (const error of nonTransient) {
+    assert.equal(isTransientHealthzError(error), false);
+    const { io, data } = fixture();
+    const baseRequest = io.request;
+    let healthzCalls = 0;
+
+    io.request = async (url, opts) => {
+      if (url === "https://omnyo.link/healthz") {
+        healthzCalls += 1;
+        throw error;
+      }
+
+      return baseRequest(url, opts);
+    };
+
+    await assert.rejects(hostedRelease([...args, "--deploy", "--relay"], io));
+    assert.equal(healthzCalls, 1);
+    assert.equal(data.window, true);
+  }
+});
+
+test("timeout preserves last transient relay healthz probe error", async () => {
+  const { io, data } = fixture();
+  data.pin = data.live = commit;
+  const baseRequest = io.request;
+  let time = 0;
+  io.now = () => time;
+  io.sleep = async () => {
+    time += 40_000;
+  };
+
+  io.request = async (url, opts) => {
+    if (url === "https://omnyo.link/healthz")
+      throw new TypeError("fetch failed");
+
+    return baseRequest(url, opts);
+  };
+
+  await assert.rejects(
+    hostedRelease([...args, "--verify-only", "--relay"], io),
+    /Relay health timed out: fetch failed/u,
+  );
 });

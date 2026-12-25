@@ -84,6 +84,7 @@ import {
   buildTimelineActivityIntentTitles,
   buildTimelineRowTitle,
   buildTimelineViewRows,
+  buildTimelineWorkSummaryLabel,
   buildWorkSummaryPreview,
   createTimelineViewRowsCache,
   hasTimelineExplorationIntent,
@@ -280,9 +281,17 @@ export interface ThreadTimelineRowsProps {
   timelineRows: TimelineRow[];
   threadId?: string;
   threadRuntimeDisplayStatus?: ThreadRuntimeDisplayStatus;
+  hasLiveProgressTail?: boolean;
   readOnly?: boolean;
   unreadDividerPlacement?: ThreadTimelineUnreadDividerPlacement | null;
   workspaceRootPath: string | undefined;
+}
+
+const TimelineLiveProgressTailContext = createContext(false);
+
+interface TimelineGlyphContextOptions {
+  scopeActive?: boolean;
+  hasLiveProgressTail?: boolean;
 }
 
 interface TimelineRendererStaticContextValue {
@@ -2085,12 +2094,25 @@ function isAwaitingApproval(row: ThreadTimelineViewRow): boolean {
 
 function timelineRowGlyphState(
   row: ThreadTimelineViewRow,
+  options?: TimelineGlyphContextOptions,
 ): TimelineRowGlyphState {
   switch (row.kind) {
     case "conversation":
     case "turn":
       return "idle";
     case "bundle-summary":
+      if (row.status === "pending") return "running";
+
+      if (
+        options?.scopeActive &&
+        (row.liveRole !== undefined || row.liveStep !== undefined)
+      ) {
+        return options.hasLiveProgressTail ? "idle" : "running";
+      }
+
+      return timelineWorkSummaryNote(row.children)?.tone === "negative"
+        ? "failed"
+        : "idle";
     case "step-summary":
       if (row.status === "pending") return "running";
 
@@ -2112,8 +2134,19 @@ function timelineRowGlyphState(
 }
 
 /** An idle step may have finished, been stopped or refused, or be waiting for you. */
-function timelineRowSettledTone(row: ThreadTimelineViewRow): StatusTone {
+function timelineRowSettledTone(
+  row: ThreadTimelineViewRow,
+  options?: TimelineGlyphContextOptions,
+): StatusTone {
   if (isAwaitingApproval(row)) return "warning";
+
+  if (
+    row.kind === "bundle-summary" &&
+    options?.scopeActive &&
+    row.liveRole === "settled"
+  ) {
+    return "success";
+  }
 
   const denied = "approvalStatus" in row && row.approvalStatus === "denied";
 
@@ -2164,12 +2197,14 @@ function renderLedgerRowGlyph(
     iconUrl,
     style,
     state,
+    settledTone,
   }: {
     icon: IconName | undefined;
     fallback?: IconName;
     iconUrl: string | undefined;
     style: CSSProperties | undefined;
     state: TimelineRowGlyphState;
+    settledTone: StatusTone;
   },
 ): ReactNode {
   if (shouldUseAgyDotGlyph(row, iconUrl, style)) {
@@ -2181,7 +2216,7 @@ function renderLedgerRowGlyph(
     return (
       <TimelineRowDotGlyph
         state={state}
-        settledTone={timelineRowSettledTone(row)}
+        settledTone={settledTone}
         variant={isReasoning ? "hollow" : "solid"}
         dotKind={isReasoning ? "thought" : "work"}
       />
@@ -2407,6 +2442,7 @@ function TimelineRowView({
   );
 
   const staticLeadingIconUrl = useLeadingIconUrlForRow(row);
+  const hasLiveProgressTail = useContext(TimelineLiveProgressTailContext);
 
   if (row.kind === "conversation") {
     if (row.role === "user" && row.maintenance === "auto-compaction") {
@@ -2438,7 +2474,8 @@ function TimelineRowView({
   }
 
   if (titleState.kind === "compact-activity-intents") {
-    const glyphState = timelineRowGlyphState(row);
+    const glyphOptions = { scopeActive, hasLiveProgressTail };
+    const glyphState = timelineRowGlyphState(row, glyphOptions);
     const lastIndex = titleState.titles.length - 1;
 
     return (
@@ -2458,7 +2495,7 @@ function TimelineRowView({
                 settledTone={
                   glyphState === "running"
                     ? "success"
-                    : timelineRowSettledTone(row)
+                    : timelineRowSettledTone(row, glyphOptions)
                 }
               />
             }
@@ -2515,7 +2552,14 @@ function TimelineRowView({
           fallback: "ListTodo",
           iconUrl: staticLeadingIconUrl,
           style: leadingIconStyleForRow(row),
-          state: timelineRowGlyphState(row),
+          state: timelineRowGlyphState(row, {
+            scopeActive,
+            hasLiveProgressTail,
+          }),
+          settledTone: timelineRowSettledTone(row, {
+            scopeActive,
+            hasLiveProgressTail,
+          }),
         })}
         figure={<TimelineRowFigure timing={timelineRowFigureTiming(row)} />}
       >
@@ -2612,8 +2656,12 @@ function TimelineExpandableRowView({
   const limitLiveExpansion = !useInterfaceOption("liveSteps");
   const minimalistLiveActivity = useAtomValue(minimalistLiveActivityAtom);
 
+  const hasLiveProgressTail = useContext(TimelineLiveProgressTailContext);
+  const glyphOptions = { scopeActive, hasLiveProgressTail };
+
   const liveBundle =
-    row.kind === "bundle-summary" && row.liveStep !== undefined;
+    row.kind === "bundle-summary" &&
+    (row.liveRole !== undefined || row.liveStep !== undefined);
 
   const ledgerRow = isTimelineLedgerRow(row);
 
@@ -2624,10 +2672,10 @@ function TimelineExpandableRowView({
 
   const summaryNote = useMemo(
     () =>
-      isSummary && (liveBundle || row.status !== "pending")
+      isSummary && !(scopeActive && liveBundle) && row.status !== "pending"
         ? timelineWorkSummaryNote(row.children)
         : null,
-    [row, isSummary, liveBundle],
+    [row, isSummary, liveBundle, scopeActive],
   );
 
   const compactSummary =
@@ -2645,13 +2693,13 @@ function TimelineExpandableRowView({
 
   const displayTitle = useMemo(() => {
     if (compactSummary && isSummary && row.status !== "pending") {
-      const { breakdown } = summarizeMiddleFoldedRows([row]);
+      const milestone = buildTimelineWorkSummaryLabel(row, { active: false });
 
       return {
         ...title,
-        plain: breakdown,
+        plain: milestone,
         segments: [
-          { text: breakdown, em: false, shimmer: false, truncate: true },
+          { text: milestone, em: false, shimmer: false, truncate: true },
         ],
       };
     }
@@ -2713,6 +2761,13 @@ function TimelineExpandableRowView({
   const workflowProgress =
     row.kind === "work" && row.workKind === "workflow" ? row.workflow : null;
 
+  const parallelCountNote =
+    row.kind === "bundle-summary" &&
+    row.liveRole === "active" &&
+    row.children.length > 1
+      ? `+${row.children.length - 1} more`
+      : null;
+
   const resultContent =
     visibleResult !== null ? (
       <TimelineWorkResult result={visibleResult} />
@@ -2727,6 +2782,13 @@ function TimelineExpandableRowView({
         )}
       >
         {summaryNote.text}
+      </span>
+    ) : parallelCountNote !== null ? (
+      <span
+        data-timeline-work-parallel-count=""
+        className="shrink-0 whitespace-nowrap text-xs text-timeline-meta"
+      >
+        {parallelCountNote}
       </span>
     ) : workflowProgress !== null &&
       workflowProgress.phases.length > 1 &&
@@ -2779,7 +2841,8 @@ function TimelineExpandableRowView({
                     : "ListTodo",
                 iconUrl: leadingIconUrl,
                 style: leadingIconStyle,
-                state: timelineRowGlyphState(row),
+                state: timelineRowGlyphState(row, glyphOptions),
+                settledTone: timelineRowSettledTone(row, glyphOptions),
               }),
               figure: (
                 <TimelineRowFigure timing={timelineRowFigureTiming(row)} />
@@ -2932,6 +2995,10 @@ function isMiddleFoldableLedgerRow(
     row.kind === "work" &&
     (row.workKind === "question" || row.workKind === "form")
   ) {
+    return false;
+  }
+
+  if (row.kind === "bundle-summary" && row.liveRole !== undefined) {
     return false;
   }
 
@@ -3206,6 +3273,7 @@ function stepRailSpacingSteps(
 function timelineStepLink(
   row: ThreadTimelineViewRow,
   continuesTurn: boolean,
+  options?: TimelineGlyphContextOptions,
 ): TimelineStepLink {
   if (row.kind === "conversation") {
     return row.role === "assistant"
@@ -3215,7 +3283,11 @@ function timelineStepLink(
 
   if (!isTimelineRailRow(row)) return { kind: "other" };
 
-  return { kind: "work", continuesTurn, state: timelineRowGlyphState(row) };
+  return {
+    kind: "work",
+    continuesTurn,
+    state: timelineRowGlyphState(row, options),
+  };
 }
 
 function TimelineRowsList({
@@ -3335,9 +3407,13 @@ function TimelineRowsList({
     unreadDividerPlacement,
   ]);
 
+  const hasLiveProgressTail = useContext(TimelineLiveProgressTailContext);
+
   const rails = useMemo((): TimelineRowRail[] => {
     const continuesTurn = (rhythm: TimelineRowRhythm | null): boolean =>
       rhythm === null || rhythm === "within";
+
+    const glyphOptions = { scopeActive, hasLiveProgressTail };
 
     const steps =
       spacing === "bundle"
@@ -3345,7 +3421,11 @@ function TimelineRowsList({
         : timelineStepRails(
             items.map((item) =>
               item.kind === "row"
-                ? timelineStepLink(item.row, continuesTurn(item.rhythm))
+                ? timelineStepLink(
+                    item.row,
+                    continuesTurn(item.rhythm),
+                    glyphOptions,
+                  )
                 : { kind: "other" },
             ),
           );
@@ -3393,7 +3473,13 @@ function TimelineRowsList({
         step: null,
       };
     });
-  }, [compactActivityIntents, items, scopeActive, spacing]);
+  }, [
+    compactActivityIntents,
+    hasLiveProgressTail,
+    items,
+    scopeActive,
+    spacing,
+  ]);
 
   const listRef = useRef<HTMLDivElement>(null);
 
@@ -3873,22 +3959,26 @@ function ThreadTimelineRowsForTimelineView(props: ThreadTimelineRowsProps) {
                       <MaintenanceRunOutcomesContext.Provider
                         value={maintenanceRunOutcomes}
                       >
-                        <TimelineRowsList
-                          hasPagedHistory={props.hasPagedHistory}
-                          hasOlderTimelineRows={props.hasOlderTimelineRows}
-                          isLoadingOlderTimelineRows={
-                            props.isLoadingOlderTimelineRows
-                          }
-                          onLoadOlderRows={props.onLoadOlderRows}
-                          rows={rows}
-                          scopeActive={scopeActive}
-                          showAssistantMessageActions={!props.readOnly}
-                          compactActivityIntents={false}
-                          spacing="top-level"
-                          unreadDividerPlacement={
-                            props.unreadDividerPlacement ?? null
-                          }
-                        />
+                        <TimelineLiveProgressTailContext.Provider
+                          value={props.hasLiveProgressTail ?? false}
+                        >
+                          <TimelineRowsList
+                            hasPagedHistory={props.hasPagedHistory}
+                            hasOlderTimelineRows={props.hasOlderTimelineRows}
+                            isLoadingOlderTimelineRows={
+                              props.isLoadingOlderTimelineRows
+                            }
+                            onLoadOlderRows={props.onLoadOlderRows}
+                            rows={rows}
+                            scopeActive={scopeActive}
+                            showAssistantMessageActions={!props.readOnly}
+                            compactActivityIntents={false}
+                            spacing="top-level"
+                            unreadDividerPlacement={
+                              props.unreadDividerPlacement ?? null
+                            }
+                          />
+                        </TimelineLiveProgressTailContext.Provider>
                       </MaintenanceRunOutcomesContext.Provider>
                     </CollapsedDecisionProseContext.Provider>
                   </MarkdownTablesContainedContext.Provider>

@@ -241,12 +241,22 @@ describe("timeline ledger rows", () => {
 
     const header = screen.getByRole("button", { name: /Running pnpm test/ });
     expect(header.getAttribute("aria-expanded")).toBe("false");
-    expect(header.textContent).toContain("2 failed");
+    expect(header.textContent).not.toContain("2 failed");
+    expect(header.textContent).toContain("+1 more");
     expect(container.querySelectorAll("[data-timeline-row-id]")).toHaveLength(
-      1,
+      2,
     );
+    expect(
+      container.querySelector('[data-timeline-row-glyph="failed"]'),
+    ).toBeNull();
     expect(screen.queryByText("Running suite")).toBeNull();
     expect(screen.queryByText("build failed")).toBeNull();
+
+    const settledHeader = screen.getByRole("button", {
+      name: /Ran 2 commands/i,
+    });
+
+    expect(settledHeader.textContent).not.toContain("failed");
 
     rerender(
       activeRows(
@@ -257,11 +267,11 @@ describe("timeline ledger rows", () => {
         ),
       ),
     );
-    expect(screen.getByRole("button", { name: /Running pnpm lint/ })).toBe(
-      header,
-    );
-    expect(header.getAttribute("aria-expanded")).toBe("false");
-    fireEvent.click(header);
+    expect(
+      screen.getByRole("button", { name: /Running pnpm lint/ }),
+    ).toBeTruthy();
+    expect(settledHeader.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(settledHeader);
 
     const failed = container.querySelector<HTMLButtonElement>(
       '[data-timeline-row-id="broken"] button[aria-expanded]',
@@ -270,6 +280,85 @@ describe("timeline ledger rows", () => {
     expect(failed?.getAttribute("aria-expanded")).toBe("false");
     fireEvent.click(failed!);
     expect(await screen.findByText("build failed")).toBeTruthy();
+  });
+
+  it("keeps active settled milestones calm with a live progress tail and leaves benign rg exit-1 closed", () => {
+    localStorage.setItem("omnyo.interfaceDetail", "minimalist");
+
+    const rows = [
+      commandRow({
+        id: "rg-miss",
+        command: `rg -n "missing" src/ 2>/dev/null`,
+        seq: 1,
+        status: "completed",
+        exitCode: 1,
+        output: "",
+      }),
+      commandRow({
+        id: "broken",
+        command: "pnpm build",
+        seq: 2,
+        status: "error",
+        exitCode: 2,
+        output: "build failed",
+      }),
+    ];
+
+    const { container } = render(
+      <Provider>
+        <TooltipProvider>
+          <QueryClientProvider client={new QueryClient()}>
+            <MemoryRouter>
+              <ThreadTimelineRows
+                timelineRows={rows}
+                threadRuntimeDisplayStatus="active"
+                hasLiveProgressTail
+                workspaceRootPath={undefined}
+              />
+            </MemoryRouter>
+          </QueryClientProvider>
+        </TooltipProvider>
+      </Provider>,
+    );
+
+    expect(
+      container.querySelector('[data-timeline-row-glyph="failed"]'),
+    ).toBeNull();
+    expect(
+      container.querySelector("[data-timeline-work-summary-note]"),
+    ).toBeNull();
+    expect(
+      container
+        .querySelector("[data-agy-dot] [data-tone]")
+        ?.getAttribute("data-tone"),
+    ).toBe("success");
+
+    localStorage.setItem("omnyo.interfaceDetail", "detailed");
+    cleanup();
+
+    const detailed = render(
+      <Provider>
+        {rowsView(
+          [
+            commandRow({
+              id: "rg-detailed",
+              command: `rg -n "missing" src/`,
+              status: "completed",
+              exitCode: 1,
+              output: "",
+            }),
+          ],
+          "idle",
+        )}
+      </Provider>,
+    );
+
+    const rgHeader = detailed.container.querySelector<HTMLButtonElement>(
+      '[data-timeline-row-id="rg-detailed"] button[aria-expanded]',
+    );
+
+    expect(rgHeader?.getAttribute("aria-expanded")).toBe("false");
+    expect(rgHeader?.textContent).toContain("no matches");
   });
 
   it("keeps decisions and progress messages visible alongside a single Minimalist action", async () => {
@@ -321,7 +410,13 @@ describe("timeline ledger rows", () => {
     expect(header.getAttribute("aria-expanded")).toBe("false");
     expect(screen.queryByText("echo one")).toBeNull();
     expect(screen.queryByText("6 passed")).toBeNull();
-    fireEvent.click(header);
+
+    const milestone = screen.getByRole("button", {
+      name: /Ran 2 commands, edited 1 file/i,
+    });
+
+    expect(milestone.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(milestone);
     expect(await screen.findByText("6 passed")).toBeTruthy();
     expect(screen.getByText("echo one")).toBeTruthy();
   });
