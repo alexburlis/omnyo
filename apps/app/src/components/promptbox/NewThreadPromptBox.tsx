@@ -397,7 +397,7 @@ const DefaultNewThreadComposer = memo(function DefaultNewThreadComposer({
       data-app-composer=""
       data-app-composer-role="primary"
       data-promptbox-shell=""
-      className="w-full"
+      className="w-full min-w-0"
     >
       <ComposerBannerStack className="max-h-none overflow-visible empty:hidden after:content-['']">
         <ComposerBannersSlot ownerPlacement="before">

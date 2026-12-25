@@ -410,4 +410,10 @@ describe("mobile composer dock rounding and queue attachment", () => {
     );
     expect(composerPanelsCss).toContain("height: 2.5rem;");
   });
+
+  it("aligns mobile voice recording bar padding with the docked action row", () => {
+    expect(composerPanelsCss).toContain(
+      "& [data-voice-recording-bar]:not([data-promptbox-compact] *) { padding: 0 calc(var(--spacing) * 2) calc(var(--spacing) * 2); }",
+    );
+  });
 });

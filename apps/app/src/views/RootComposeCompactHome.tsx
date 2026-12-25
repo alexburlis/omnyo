@@ -145,7 +145,7 @@ export function RootComposeCompactHome({
         ref={scrollViewportRef}
         data-testid="root-compose-compact-scroll-viewport"
         data-page-scroll-viewport=""
-        className="absolute inset-0 overflow-y-auto overscroll-contain"
+        className="absolute inset-0 overflow-x-hidden overflow-y-auto overscroll-contain"
       >
         <div
           ref={scrollContentRef}

@@ -130,7 +130,7 @@ export function RootComposeSecondaryContent({
           </RootComposeCompactHome>
         </div>
       ) : (
-        <div className="@container/page min-h-0 flex-1 overflow-y-auto">
+        <div className="@container/page min-h-0 flex-1 overflow-x-hidden overflow-y-auto">
           <div
             className={cn(
               "mx-auto flex w-full flex-col px-4 pb-4 pt-2",

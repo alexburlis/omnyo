@@ -1939,7 +1939,7 @@ export function BottomAnchoredScrollBody({
         <div
           ref={containerRef}
           data-bottom-anchored-scroll=""
-          className="grid min-h-0 flex-1 grid-rows-[minmax(auto,1fr)] overflow-hidden"
+          className="grid min-h-0 min-w-0 flex-1 grid-cols-[minmax(0,1fr)] grid-rows-[minmax(auto,1fr)] overflow-hidden"
         >
           <div
             ref={scrollAreaRef}

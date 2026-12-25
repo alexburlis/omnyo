@@ -235,6 +235,9 @@
       padding: 0 calc(var(--spacing) * 2) calc(var(--spacing) * 2);
       gap: calc(var(--spacing) * 0.25);
     }
+    & [data-voice-recording-bar]:not([data-promptbox-compact] *) {
+      padding: 0 calc(var(--spacing) * 2) calc(var(--spacing) * 2);
+    }
   }
   [data-app-content-shell][data-compact-chat-chromeless] {
     --status-inset: var(--omnyo-safe-area-top, env(safe-area-inset-top, 0px));
