@@ -6,6 +6,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { promisify } from "node:util";
 import {
+  buildAutoReleasePath,
   buildLaunchAgentPlist,
   createAutoReleaseRunner,
   defaultAutoReleaseConfig,
@@ -607,10 +608,26 @@ test("LaunchAgent plist passes plutil -lint and contains Connect env without sec
   const plistPath = join(dir, "app.omnyo.auto-release.plist");
 
   try {
-    const xml = buildLaunchAgentPlist(defaultAutoReleaseConfig());
+    const config = defaultAutoReleaseConfig();
+    const xml = buildLaunchAgentPlist(config);
     assert.match(xml, /<key>OP_SHIM_FORCE_AGENT<\/key>\s*<string>1<\/string>/u);
     assert.match(xml, /OP_SHIM_STATE_DIR/u);
     assert.match(xml, /\/Users\/alex\/bin:/u);
+    assert.match(
+      xml,
+      new RegExp(`${join(config.home, ".local", "bin")}:`, "u"),
+    );
+
+    const mergedPath = buildAutoReleasePath(
+      config,
+      `${join(config.home, "bin")}:/custom/bin:${join(config.home, ".local", "bin")}:/usr/bin`,
+    );
+
+    const parts = mergedPath.split(":");
+    assert.equal(parts[0], join(config.home, "bin"));
+    assert.equal(parts[1], join(config.home, ".local", "bin"));
+    assert.ok(parts.includes("/custom/bin"));
+    assert.equal(new Set(parts).size, parts.length);
     assert.doesNotMatch(xml, /op:\/\//u);
     assert.doesNotMatch(xml, /PUBLIC_ASSET_UPLOAD_TOKEN/u);
     assert.doesNotMatch(xml, /OMNYO_HOST_ARTIFACT_SIGNING_KEY/u);
