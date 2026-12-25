@@ -20,6 +20,7 @@ import {
   noopNotifier,
   threads,
   archiveThread,
+  environments,
   unarchiveThread,
 } from "@omnyo/db";
 import {
@@ -45,6 +46,7 @@ import {
 } from "../helpers/host-rpc.js";
 import { readJson } from "../helpers/json.js";
 import {
+  seedEnvironment,
   seedPrimaryHost,
   seedThread,
   seedThreadFixture,
@@ -1647,85 +1649,272 @@ describe("machine access decisions", () => {
     });
   });
 
-  it("holds the original command, consumes an owner decision once and retains only that terminal", async () => {
+  it("honors Auto access for a project workspace without granting a shell or access to other projects", async () => {
     await withTestHarness(async (harness) => {
-      const { command, headers, siblingHeaders, socket, target } =
+      const { source, target, headers, command, socket } =
         setupCommandGrant(harness);
 
-      harness.deps.config.crossHostTerminalGrants = [];
       const owner = ownerAccess(harness);
 
-      const creating = harness.app.request(
-        ...jsonPost("/api/v1/terminals", command, {
-          ...headers,
-          [MACHINE_ACCESS_REQUEST_HEADER]: "1",
-        }),
+      const workspace = seedEnvironment(harness.deps, {
+        hostId: target.host.id,
+        projectId: source.project.id,
+        path: "/repo",
+      });
+
+      await owner.submit("automatic", { targetHostId: target.host.id });
+
+      const run = (environmentId: string, start: object) =>
+        harness.app.request(
+          ...jsonPost(
+            "/api/v1/terminals",
+            {
+              ...command,
+              start,
+              target: { kind: "environment", environmentId },
+            },
+            headers,
+          ),
+        );
+
+      expect((await run(workspace.id, { mode: "shell" })).status).toBe(403);
+      expect((await run(target.environment.id, command.start)).status).toBe(
+        403,
       );
 
-      const id = await owner.requestId();
-      const request = (await owner.state()).requests[0]!;
-      expect(request.detail).toContain(command.target.cwd);
-      expect(request.capability).toEqual("command");
-      expect(readDaemonOperationMessages(socket)).toEqual([]);
-      const payload = { id, decision: "once" };
+      const creating = run(workspace.id, {
+        mode: "argv",
+        argv: ["git", "branch"],
+      });
 
-      for (const caller of [
-        headers,
-        {},
-        { ...owner.headers, ...headers },
-        { ...owner.headers, origin: "https://other.invalid" },
-      ]) {
-        expect(
-          (
-            await harness.app.request(
-              ...jsonPost(owner.route + "/decide", payload, caller),
-            )
-          ).status,
-        ).toBe(403);
-      }
-
-      expect(
-        (await owner.submit("decide", { id, decision: "automation" })).status,
-      ).toBe(409);
-      expect((await owner.submit("decide", payload)).status).toBe(200);
-      expect((await owner.submit("decide", payload)).status).toBe(409);
       const open = await waitForDaemonMessage(socket);
 
       if (open.type !== "terminal.open") throw new Error(open.type);
-      expect(open.start).toEqual(command.start);
-      acknowledgeTerminalOpen(
-        { ...target, socket, harness },
-        open,
-        command.target.cwd,
-      );
+      acknowledgeTerminalOpen({ ...target, socket, harness }, open, "/repo");
       expect((await creating).status).toBe(201);
       const url = "/api/v1/terminals/" + open.terminalId;
-      expect((await harness.app.request(url, { headers })).status).toBe(200);
-      expect(
-        (await harness.app.request(url, { headers: siblingHeaders })).status,
-      ).toBe(403);
-      expect(
-        (await harness.app.request(...jsonPost(url + "/restart", {}, headers)))
-          .status,
-      ).toBe(403);
-      expect(
-        (
-          await harness.app.request(
-            ...jsonPost("/api/v1/terminals", command, headers),
-          )
-        ).status,
-      ).toBe(403);
-      expect((await owner.state()).grants).toEqual([]);
-      expect((await owner.state()).audit.map((e) => e.decision)).toEqual([
-        "once",
-      ]);
-      expect(
-        readDaemonOperationMessages(socket).filter(
-          (m) => m.type === "terminal.open",
-        ),
-      ).toHaveLength(1);
+      harness.deps.terminalSessions.handleDaemonTerminalMessage({
+        hostId: target.host.id,
+        sessionId: target.session.id,
+        message: {
+          type: "terminal.exited",
+          terminalId: open.terminalId,
+          exitCode: 0,
+          closeReason: "process-exit",
+        },
+      });
+      const output = harness.app.request(url + "/output", { headers });
+      const attach = await waitForDaemonMessage(socket, 1);
+
+      if (attach.type !== "terminal.attach") throw new Error(attach.type);
+
+      const chunks = [
+        { seq: 0, dataBase64: Buffer.from("main").toString("base64") },
+      ];
+
+      harness.deps.terminalSessions.handleDaemonTerminalMessage({
+        hostId: target.host.id,
+        sessionId: target.session.id,
+        message: {
+          type: "terminal.replay",
+          terminalId: open.terminalId,
+          requestId: attach.requestId,
+          chunks,
+          replayStartSeq: 0,
+          nextSeq: 1,
+        },
+      });
+      expect(await readJson(await output)).toMatchObject({
+        chunks,
+        exitCode: 0,
+      });
+      const id = (await owner.state()).automatic![0]!.id;
+      await owner.submit("revoke", { id });
+      expect((await harness.app.request(url, { headers })).status).toBe(403);
     });
   });
+  it.each(["deny", "expire", "moved"] as const)(
+    "never dispatches a remote checkout after %s",
+    async (scenario) => {
+      await withTestHarness(async (harness) => {
+        const { source, target, headers, command, socket } =
+          setupCommandGrant(harness);
+
+        const owner = ownerAccess(harness);
+
+        const workspace = seedEnvironment(harness.deps, {
+          hostId: target.host.id,
+          projectId: source.project.id,
+          path: "/reviewed",
+        });
+
+        const [url, init] = jsonPost(
+          "/api/v1/terminals",
+          {
+            ...command,
+            target: { kind: "environment", environmentId: workspace.id },
+          },
+          { ...headers, [MACHINE_ACCESS_REQUEST_HEADER]: "1" },
+        );
+
+        if (scenario === "expire")
+          vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        const creating = harness.app.request(url, init);
+        const id = await owner.requestId();
+
+        if (scenario === "expire") {
+          await vi.advanceTimersByTimeAsync(120_000);
+          vi.useRealTimers();
+        } else {
+          if (scenario === "moved")
+            harness.db
+              .update(environments)
+              .set({ path: "/different" })
+              .where(eq(environments.id, workspace.id))
+              .run();
+
+          const response = await owner.submit("decide", {
+            id,
+            decision: scenario === "deny" ? "deny" : "chat",
+          });
+
+          expect(response.status).toBe(scenario === "deny" ? 200 : 409);
+        }
+
+        expect(await readJson(await creating)).toMatchObject({
+          code:
+            scenario === "moved"
+              ? "machine_access_changed"
+              : scenario === "deny"
+                ? "machine_access_denied"
+                : "machine_access_expired",
+        });
+        expect(readDaemonOperationMessages(socket)).toEqual([]);
+        expect((await owner.state()).grants).toEqual([]);
+      });
+    },
+  );
+  it.each(["machine", "environment"])(
+    "applies one owner decision only to the requested %s command",
+    async (scope) => {
+      await withTestHarness(async (harness) => {
+        const { source, command, headers, siblingHeaders, socket, target } =
+          setupCommandGrant(harness);
+
+        harness.deps.config.crossHostTerminalGrants = [];
+        const owner = ownerAccess(harness);
+
+        const workspace = seedEnvironment(harness.deps, {
+          hostId: target.host.id,
+          projectId: source.project.id,
+          path: "/workspace/remote",
+        });
+
+        const env = scope === "environment";
+        const cwd = env ? workspace.path! : command.target.cwd;
+
+        const payloadTarget = env
+          ? { kind: "environment", environmentId: workspace.id }
+          : command.target;
+
+        const creating = harness.app.request(
+          ...jsonPost(
+            "/api/v1/terminals",
+            { ...command, target: payloadTarget },
+            {
+              ...headers,
+              [MACHINE_ACCESS_REQUEST_HEADER]: "1",
+            },
+          ),
+        );
+
+        const id = await owner.requestId();
+        const request = (await owner.state()).requests[0]!;
+        expect(request.detail).toContain(cwd);
+        expect(request.capability).toEqual("command");
+        expect(readDaemonOperationMessages(socket)).toEqual([]);
+        const payload = { id, decision: "once" };
+
+        for (const caller of [
+          headers,
+          {},
+          { ...owner.headers, ...headers },
+          { ...owner.headers, origin: "https://other.invalid" },
+        ]) {
+          expect(
+            (
+              await harness.app.request(
+                ...jsonPost(owner.route + "/decide", payload, caller),
+              )
+            ).status,
+          ).toBe(403);
+        }
+
+        expect(
+          (await owner.submit("decide", { id, decision: "automation" })).status,
+        ).toBe(409);
+        expect((await owner.submit("decide", payload)).status).toBe(200);
+        expect((await owner.submit("decide", payload)).status).toBe(409);
+        const open = await waitForDaemonMessage(socket);
+
+        if (open.type !== "terminal.open") throw new Error(open.type);
+        expect(open.start).toEqual(command.start);
+
+        if (env)
+          expect(open.target).toMatchObject({
+            kind: "workspace",
+            environmentId: workspace.id,
+            workspaceContext: { workspacePath: cwd },
+          });
+        acknowledgeTerminalOpen({ ...target, socket, harness }, open, cwd);
+        expect((await creating).status).toBe(201);
+        const url = "/api/v1/terminals/" + open.terminalId;
+        const key = "terminal-exit:" + open.terminalId;
+
+        const wait = jsonPost(
+          "/api/v1/threads/" + source.thread.id + "/waits",
+          { key, events: [key], for: "Wait for command" },
+          headers,
+        );
+
+        expect((await harness.app.request(...wait)).status).toBe(200);
+        expect(
+          (
+            await harness.app.request(url + "/output", {
+              headers: siblingHeaders,
+            })
+          ).status,
+        ).toBe(403);
+        expect((await harness.app.request(url, { headers })).status).toBe(200);
+        expect(
+          (await harness.app.request(url, { headers: siblingHeaders })).status,
+        ).toBe(403);
+        expect(
+          (
+            await harness.app.request(
+              ...jsonPost(url + "/restart", {}, headers),
+            )
+          ).status,
+        ).toBe(403);
+        expect(
+          (
+            await harness.app.request(
+              ...jsonPost("/api/v1/terminals", command, headers),
+            )
+          ).status,
+        ).toBe(403);
+        expect((await owner.state()).grants).toEqual([]);
+        expect((await owner.state()).audit.map((e) => e.decision)).toEqual([
+          "once",
+        ]);
+        expect(
+          readDaemonOperationMessages(socket).filter(
+            (m) => m.type === "terminal.open",
+          ),
+        ).toHaveLength(1);
+      });
+    },
+  );
   it.each(["chat", "project"] as const)(
     "limits %s reads to the selected host, scope and capability until revocation",
     async (scope) => {

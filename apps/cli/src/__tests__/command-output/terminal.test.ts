@@ -7,6 +7,7 @@ import {
   INBOX_CALLER_THREAD_HEADER,
   TERMINAL_DATA_MAX_BYTES,
 } from "@omnyo/domain";
+import { makeEnvironment } from "../helpers/command-output-fixtures.js";
 import * as nodeWebsocket from "@omnyo/sdk/node-websocket";
 import {
   collectLogLines,
@@ -19,6 +20,7 @@ import {
   type CommandRegistrar,
 } from "../helpers/command-output-harness.js";
 import {
+  registerRunCommand,
   registerTerminalCommands,
   resolveSendData,
 } from "../../commands/terminal.js";
@@ -54,6 +56,155 @@ function makeHost(overrides: Record<string, unknown> = {}) {
     ...overrides,
   };
 }
+
+describe("omnyo run", () => {
+  setupCommandOutputTestEnvironment();
+
+  const register: CommandRegistrar = (program) =>
+    registerRunCommand(program, () => "http://server");
+
+  const args = ["run", "--machine", "laptop", "--", "git", "branch", "-vv"];
+
+  const env = makeEnvironment({
+    id: "env-1",
+    hostId: "host-1",
+    projectId: "proj-1",
+    path: "/repo",
+    status: "ready",
+  });
+
+  const api = {
+    "v1.hosts.$get": [
+      makeHost({ availability: "available", executionEnabled: true }),
+    ],
+    "v1.projects.:id.$get": {
+      id: "proj-1",
+      sources: [{ hostId: "host-1", path: "/repo" }],
+    },
+    "v1.environments.$get": [env],
+    "v1.terminals.$post": makeTerminalSession(),
+    "v1.terminals.:terminalId.output.$get": {
+      status: "exited",
+      exitCode: 0,
+      nextSeq: 1,
+      truncated: false,
+      chunks: [{ seq: 0, dataBase64: Buffer.from("main").toString("base64") }],
+    },
+  };
+
+  it("selects the project's ready checkout, preserves argv and returns command output", async () => {
+    vi.stubEnv("OMNYO_PROJECT_ID", "proj-1");
+    const write = vi.spyOn(process.stdout, "write").mockReturnValue(true);
+    const { spies } = await runCliCase({ args, register, api });
+    expect(spies["v1.terminals.$post"]).toHaveBeenCalledWith({
+      json: expect.objectContaining({
+        target: { kind: "environment", environmentId: "env-1" },
+        start: { mode: "argv", argv: ["git", "branch", "-vv"] },
+      }),
+    });
+    expect(write).toHaveBeenCalledWith(Buffer.from("main"));
+  });
+
+  it("streams each chunk once and preserves the command exit code", async () => {
+    vi.stubEnv("OMNYO_PROJECT_ID", "proj-1");
+    const write = vi.spyOn(process.stdout, "write").mockReturnValue(true);
+    const first = api["v1.terminals.:terminalId.output.$get"];
+
+    const output = vi
+      .fn()
+      .mockResolvedValueOnce({ ...first, status: "running", exitCode: null })
+      .mockResolvedValue({ ...first, exitCode: 7, chunks: [] });
+
+    const previous = process.exitCode;
+
+    try {
+      await runCliCase({
+        args: [
+          "run",
+          "--machine",
+          "laptop",
+          "--environment",
+          "env-1",
+          "--",
+          "git",
+          "branch",
+        ],
+        register,
+        api: {
+          ...api,
+          "v1.environments.:id.$get": env,
+          "v1.terminals.:terminalId.output.$get": output,
+        },
+      });
+      expect(process.exitCode).toBe(7);
+      expect(write).toHaveBeenCalledTimes(1);
+      expect(output).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          query: expect.objectContaining({ sinceSeq: 1 }),
+        }),
+      );
+    } finally {
+      process.exitCode = previous;
+    }
+  });
+
+  it.each([
+    "disconnected",
+    "away",
+    "disabled",
+    "missing source",
+    "no checkout",
+  ])("stops before dispatch for %s", async (problem) => {
+    vi.stubEnv("OMNYO_PROJECT_ID", "proj-1");
+    const create = vi.fn();
+    await expect(
+      runCliCase({
+        args,
+        register,
+        api: {
+          ...api,
+          "v1.hosts.$get": [
+            makeHost({
+              availability: problem === "away" ? "away" : "available",
+              executionEnabled: problem !== "disabled",
+              status: problem === "disconnected" ? "disconnected" : "connected",
+            }),
+          ],
+          "v1.projects.:id.$get":
+            problem === "missing source"
+              ? { id: "proj-1", sources: [] }
+              : api["v1.projects.:id.$get"],
+          "v1.environments.$get": problem === "no checkout" ? [] : [env],
+          "v1.terminals.$post": create,
+        },
+      }),
+    ).rejects.toThrow("process.exit:1");
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it("never guesses between worktrees", async () => {
+    vi.stubEnv("OMNYO_PROJECT_ID", "proj-1");
+    const create = vi.fn();
+    await expect(
+      runCliCase({
+        args,
+        register,
+        api: {
+          ...api,
+          "v1.environments.$get": [
+            env,
+            { ...env, id: "env-2", path: "/other" },
+          ],
+          "v1.terminals.$post": create,
+        },
+      }),
+    ).rejects.toThrow("process.exit:1");
+    expect(create).not.toHaveBeenCalled();
+    expect(vi.mocked(console.error).mock.calls.flat().join(" ")).toContain(
+      "env-2",
+    );
+  });
+});
 
 describe("omnyo terminal command output", () => {
   setupCommandOutputTestEnvironment();

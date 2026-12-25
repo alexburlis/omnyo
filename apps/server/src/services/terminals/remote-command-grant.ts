@@ -89,15 +89,12 @@ export function canReadBoundCommand(
   sourceHostId: string,
   session: TerminalSessionRow,
 ) {
-  if (
-    session.environmentId !== null ||
-    session.threadId !== thread.id ||
-    !session.singleCommand
-  )
-    return false;
+  if (session.threadId !== thread.id || !session.singleCommand) return false;
 
   if (canReadInteractiveCommand(deps, session, thread, sourceHostId))
     return true;
+
+  if (session.environmentId !== null) return false;
   const source = getHost(deps.db, sourceHostId);
   const target = getHost(deps.db, session.hostId);
 
@@ -127,9 +124,9 @@ export function hasRemoteCommandAccess(
   return (
     session.singleCommand &&
     session.threadId !== null &&
-    session.environmentId === null &&
-    (session.threadId ===
-      remoteCommandThreadId(context, deps, session.hostId) ||
+    ((session.environmentId === null &&
+      session.threadId ===
+        remoteCommandThreadId(context, deps, session.hostId)) ||
       canReadMachineCommand(context, deps, session))
   );
 }

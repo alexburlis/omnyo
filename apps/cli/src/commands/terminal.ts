@@ -19,12 +19,19 @@ import {
 import { action, CliExitError, CliUsageError } from "../action.js";
 import { createCliOmnyoSdk, resolveCliCallerHeaders } from "../client.js";
 import { agentUsesExplicitWaits, waitRegistration } from "./wait.js";
-import { resolveContextThreadId } from "../context-env.js";
+import {
+  resolveContextProjectId,
+  resolveContextThreadId,
+} from "../context-env.js";
 import { terminalScopeHint } from "../context-hints.js";
 import { durationHelp, parseDurationMs } from "../duration.js";
 import { columnWidths, printBorderlessTable } from "../table.js";
 import { outputJson } from "./helpers.js";
-import { resolveMachineHostId, resolveMachineTargetOption } from "./machine.js";
+import {
+  resolveMachineHostId,
+  resolveMachineId,
+  resolveMachineTargetOption,
+} from "./machine.js";
 
 const DEFAULT_COLS = 80;
 
@@ -92,6 +99,110 @@ type TerminalStartResolution =
   | { mode: "shell" }
   | { mode: "command"; command: string }
   | { mode: "argv"; argv: string[] };
+
+interface RunOptions {
+  machine: string;
+  environment?: string;
+}
+
+async function resolveRunEnvironment(
+  sdk: ReturnType<typeof createCliOmnyoSdk>,
+  opts: RunOptions,
+) {
+  const projectId = resolveContextProjectId();
+
+  if (!projectId) throw new Error("Run this command from an Omnyo project.");
+
+  const [hosts, project] = await Promise.all([
+    sdk.hosts.list({ includeCreating: true }),
+    sdk.projects.get({ projectId }),
+  ]);
+
+  const hostId = resolveMachineId(hosts, opts.machine);
+  const host = hosts.find((h) => h.id === hostId);
+
+  if (
+    host?.status !== "connected" ||
+    host.availability !== "available" ||
+    !host.executionEnabled
+  )
+    throw new Error("Machine is unavailable for execution: " + opts.machine);
+
+  if (!project.sources.some((source) => source.hostId === hostId))
+    throw new Error("No project source on " + opts.machine);
+
+  const matches =
+    opts.environment !== undefined
+      ? [
+          await sdk.environments.get({
+            environmentId: opts.environment,
+          }),
+        ]
+      : await sdk.environments.list({
+          projectId,
+          hostId,
+          status: "ready",
+        });
+
+  const [env] = matches;
+
+  if (
+    !env ||
+    env.status !== "ready" ||
+    !env.path ||
+    env.projectId !== projectId ||
+    env.hostId !== hostId
+  )
+    throw new Error("No matching ready checkout on " + opts.machine);
+
+  if (matches.length > 1)
+    throw new Error(
+      "Select a checkout with --environment <id>: " +
+        matches.map((e) => e.id + " (" + e.path + ")").join(", "),
+    );
+
+  return env.id;
+}
+
+export function registerRunCommand(
+  program: Command,
+  getUrl: () => string,
+): void {
+  program
+    .command("run <argv...>")
+    .description(
+      "Run one command in this project's checkout and print its output",
+    )
+    .requiredOption("--machine <id-or-name>", "Execution machine")
+    .option("--environment <id>", "Select a checkout when several are ready")
+    .action(
+      action(async (argv: string[], opts: RunOptions) => {
+        const baseUrl = getUrl();
+        const sdk = createCliOmnyoSdk(baseUrl);
+        const environmentId = await resolveRunEnvironment(sdk, opts);
+
+        const { id: terminalId } = await sdk.terminals.create({
+          cols: DEFAULT_COLS,
+          rows: DEFAULT_ROWS,
+          scope: { kind: "environment", environmentId },
+          start: { mode: "argv", argv },
+        });
+
+        const result = await waitForTerminal({
+          baseUrl,
+          terminalId,
+          opts: { exit: true, fromStart: true },
+          stream: true,
+        });
+
+        if (result.exitCode === null)
+          throw new Error(
+            "Command ended without an exit code in terminal " + terminalId,
+          );
+        process.exitCode = result.exitCode;
+      }),
+    );
+}
 
 export function registerTerminalCommands(
   program: Command,
@@ -907,6 +1018,7 @@ function decodeChunks(chunks: readonly { dataBase64: string }[]): string {
 }
 
 async function waitForTerminal(args: {
+  stream?: boolean;
   baseUrl: string;
   opts: TerminalWaitOptions;
   terminalId: string;
@@ -970,7 +1082,18 @@ async function waitForTerminal(args: {
 
   while (Date.now() <= deadline) {
     if (hasExit) {
-      const session = await sdk.terminals.get({ terminalId: args.terminalId });
+      const terminalId = args.terminalId;
+
+      const session = args.stream
+        ? await sdk.terminals.output({ terminalId, sinceSeq: nextSeq ?? 0 })
+        : await sdk.terminals.get({ terminalId });
+
+      if ("chunks" in session) {
+        if (session.truncated)
+          console.error("Output truncated for terminal " + terminalId);
+        writeOutputChunks(session.chunks);
+        nextSeq = session.nextSeq;
+      }
 
       if (session.status === "exited") {
         return {
@@ -992,6 +1115,7 @@ async function waitForTerminal(args: {
     });
 
     nextSeq = output.nextSeq;
+
     const searched = `${seen}${decodeChunks(output.chunks)}`;
     seen = searched.slice(-TERMINAL_WAIT_MATCH_WINDOW_CHARS);
 

@@ -7,6 +7,15 @@ editingNotes: Keep scope selectors and ID-only commands aligned with omnyo termi
 ---
 Terminal commands
 
+For a short project command, use the machine name or ID:
+
+  omnyo run --machine laptop -- git status --short
+
+If several checkouts are ready, add --environment <id> before --.
+The command uses the existing machine approval flow. It prints output and
+returns the exit code. After 30 seconds, use the reported terminal ID to
+continue waiting. Do not start the command again.
+
 Use terminals for long-running commands that should stay alive for the user,
 such as dev servers, watch tasks, REPLs, and database consoles. A terminal is a
 real persistent PTY and appears in the Omnyo UI.
