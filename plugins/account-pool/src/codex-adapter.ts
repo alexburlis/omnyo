@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { parseCodexRequestBody } from "./request-body.js";
+import { parseCodexRequestBodyAsync } from "./request-body.js";
 import {
   EMPTY_FAMILY_WEEKLY,
   type AccountQuota,
@@ -540,7 +540,7 @@ export function createCodexAdapter(options: {
     provider: "codex",
     upstreamName: "ChatGPT",
 
-    parseRequest: parseCodexRequestBody,
+    parseRequest: parseCodexRequestBodyAsync,
     inspectModelRejection: inspectCodexModelRejection,
     upstreamUrl(request, settings, account) {
       if (account.kind === "oauth")

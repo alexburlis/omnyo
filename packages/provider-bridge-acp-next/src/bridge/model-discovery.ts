@@ -67,7 +67,25 @@ const ACP_NATIVE_REASONING_DISCOVERY_TIMEOUT_MS = 5_000;
 
 const ACP_DISCOVERY_SESSION_RESTORE_TIMEOUT_MS = 10_000;
 
-const SESSION_MODEL_DISCOVERY_TTL_MS = 60_000;
+const SESSION_MODEL_DISCOVERY_TTL_MS = 600_000;
+
+function discoveryLaunchArgs(
+  agentArgs: readonly string[],
+  dialectId: string,
+): string[] {
+  if (
+    dialectId === "antigravity" &&
+    !agentArgs.some(
+      (arg) =>
+        arg === "--include-default-customizations" ||
+        arg.startsWith("--include-default-customizations="),
+    )
+  ) {
+    return [...agentArgs, "--include-default-customizations=false"];
+  }
+
+  return [...agentArgs];
+}
 
 export const ACP_DEFAULT_MODEL: AvailableModel = {
   id: ACP_DEFAULT_MODEL_ID,
@@ -388,7 +406,7 @@ export async function loadDeclaredSessionOptions(
 
   const connection = createAcpAgentConnection({
     command: agent.command,
-    args: agent.args,
+    args: discoveryLaunchArgs(agent.args, effectiveDialectId),
     cwd: agent.cwd ?? process.cwd(),
     env: childEnv,
     recordThreadId: null,
@@ -580,7 +598,7 @@ async function loadSessionDiscoveredModelsSerial(
 
   const connection = createAcpAgentConnection({
     command: agent.command,
-    args: agent.args,
+    args: discoveryLaunchArgs(agent.args, effectiveDialectId),
     cwd: agent.cwd ?? process.cwd(),
     env: childEnv,
     recordThreadId: null,

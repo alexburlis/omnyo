@@ -222,7 +222,7 @@ export function registerCompletionReports(
     name: toolName,
     description:
       "Record this chat's outcome separately from the reply for Omnyo's archive assessment.",
-    instructions: `In a separate tool call before writing your final reply text (never in the same message as or after your final reply), report complete with the outcome and verification, or open with the material blocker and next step. For complete, use kind action only if this request actually implemented and verified a change or performed a requested operation. Use informational for answers, read-only investigations, reviews, recommendations, plans and drafts, even when tools were used or an earlier request changed something. A later request to implement the advice can qualify as action. Partial or unverified work stays open. Use the fewest plain words (aim <= 80 chars each): no commit SHAs, file paths, URLs, commands, HTTP codes, version dumps, or raw logs. Use the tool for bookkeeping and answer the user normally. Keep private content and credentials out of the report. ${CLI_FALLBACK_INSTRUCTION}`,
+    instructions: `Before writing your final reply text (batch in the same tool turn as glance_set or your final tool calls; never put the report in your final reply prose), report complete with the outcome and verification, or open with the material blocker and next step. For complete, use kind action only if this request actually implemented and verified a change or performed a requested operation. Use informational for answers, read-only investigations, reviews, recommendations, plans and drafts, even when tools were used or an earlier request changed something. A later request to implement the advice can qualify as action. Partial or unverified work stays open. Use the fewest plain words (aim <= 80 chars each): no commit SHAs, file paths, URLs, commands, HTTP codes, version dumps, or raw logs. Use the tool for bookkeeping and answer the user normally. Keep private content and credentials out of the report. ${CLI_FALLBACK_INSTRUCTION}`,
     presentation: { suppress: true },
     parameters: reportSubmissionSchema,
     async execute(payload, { threadId, signal }) {
@@ -242,7 +242,7 @@ export function registerCompletionReports(
       tools: active ? [toolName] : [],
       ...(active
         ? {
-            instructions: `When reporting this turn's outcome with report_chat_outcome, include suggestedReply and a distinct alternateReply, even when work is complete. Draft specific next messages in the user's voice for review. For finished work, suggest a useful check or clarification grounded in the result. Do not invent consent, repeat the request, or restart paused work. Keep it within the agreed scope and leave out credentials and private details. These are drafts only. ${CLI_FALLBACK_INSTRUCTION}`,
+            instructions: `When reporting this turn's outcome with report_chat_outcome, include suggestedReply and a distinct alternateReply, even when work is complete. Draft specific next messages in the user's voice for review. For finished work, suggest a useful check or clarification grounded in the result. Do not invent consent, repeat the request, or restart paused work. Keep it within the agreed scope and leave out credentials and private details. These are drafts only.`,
           }
         : {}),
     };

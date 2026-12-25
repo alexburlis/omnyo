@@ -1145,6 +1145,30 @@ export async function ensureStoredSkillTree(args: {
   return pull;
 }
 
+const LOCAL_SKILL_COLLECTION_CONCURRENCY = 4;
+
+const MAX_LOCAL_SKILL_MEMO_ENTRIES = 500;
+
+interface MemoizedLocalSkillTree {
+  signature: string;
+  tree: SkillTreeCollectionState;
+}
+
+const localSkillTreeMemo = new Map<string, MemoizedLocalSkillTree>();
+
+async function localSkillSourceSignature(
+  source: Exclude<HostDaemonInjectedSkillSource, { kind: "tree" }>,
+): Promise<string | null> {
+  try {
+    const dirStat = await fs.lstat(source.sourceRootPath);
+    const fileStat = await fs.lstat(source.skillFilePath);
+
+    return `${dirStat.mtimeMs}:${dirStat.ctimeMs}:${dirStat.size}|${fileStat.mtimeMs}:${fileStat.ctimeMs}:${fileStat.size}`;
+  } catch {
+    return null;
+  }
+}
+
 export async function stageInjectedSkillSources(
   args: StageInjectedSkillSourcesArgs,
 ): Promise<StagedInjectedSkills> {
@@ -1171,6 +1195,11 @@ export async function stageInjectedSkillSources(
   markActiveSkillTreeStages(args.dataDir, stagedTreeHashes);
 
   try {
+    const localSources: Exclude<
+      HostDaemonInjectedSkillSource,
+      { kind: "tree" }
+    >[] = [];
+
     for (const source of sortedSources) {
       if (source.kind === "tree") {
         const memoKey = storedTreeMemoKey(args.dataDir, source);
@@ -1229,27 +1258,91 @@ export async function stageInjectedSkillSources(
         continue;
       }
 
-      try {
-        const collection = await (
-          args.collectLocalTree ?? collectLocalSkillSource
-        )(source);
+      localSources.push(source);
+    }
 
-        trees.push(
-          toCollectedSkillTree(source, decodeLocalSkillCollection(collection)),
-        );
-      } catch (error) {
-        logger.warn(
-          {
-            name: source.name,
-            sourceRootPath: source.sourceRootPath,
-            sourceType: source.sourceType,
-            reason:
-              error instanceof Error && error.message.trim().length > 0
-                ? error.message
-                : "Unable to stage injected skill",
-          },
-          "Skipping injected skill during staging",
-        );
+    const collectLocal = args.collectLocalTree ?? collectLocalSkillSource;
+    const useMemo = args.collectLocalTree === undefined;
+    let nextLocalIndex = 0;
+
+    const workerCount = Math.min(
+      LOCAL_SKILL_COLLECTION_CONCURRENCY,
+      localSources.length,
+    );
+
+    const localResults: (CollectedSkillTree | null)[] = new Array(
+      localSources.length,
+    ).fill(null);
+
+    await Promise.all(
+      Array.from({ length: workerCount }, async () => {
+        while (true) {
+          const index = nextLocalIndex;
+          nextLocalIndex += 1;
+
+          const source = localSources[index];
+
+          if (source === undefined) {
+            return;
+          }
+
+          try {
+            const memoKey = `${source.kind}\0${source.sourceRootPath}\0${source.name}`;
+
+            const signature = useMemo
+              ? await localSkillSourceSignature(source)
+              : null;
+
+            const cached =
+              useMemo && signature !== null
+                ? localSkillTreeMemo.get(memoKey)
+                : undefined;
+
+            if (cached !== undefined && cached.signature === signature) {
+              localResults[index] = toCollectedSkillTree(source, cached.tree);
+              continue;
+            }
+
+            const collection = await collectLocal(source);
+            const decoded = decodeLocalSkillCollection(collection);
+
+            if (useMemo && signature !== null) {
+              if (localSkillTreeMemo.size >= MAX_LOCAL_SKILL_MEMO_ENTRIES) {
+                const oldestKey = localSkillTreeMemo.keys().next().value;
+
+                if (oldestKey !== undefined) {
+                  localSkillTreeMemo.delete(oldestKey);
+                }
+              }
+
+              localSkillTreeMemo.set(memoKey, {
+                signature,
+                tree: decoded,
+              });
+            }
+
+            localResults[index] = toCollectedSkillTree(source, decoded);
+          } catch (error) {
+            logger.warn(
+              {
+                name: source.name,
+                sourceRootPath: source.sourceRootPath,
+                sourceType: source.sourceType,
+                reason:
+                  error instanceof Error && error.message.trim().length > 0
+                    ? error.message
+                    : "Unable to stage injected skill",
+              },
+              "Skipping injected skill during staging",
+            );
+          }
+        }
+      }),
+    );
+
+    for (const tree of localResults) {
+      if (tree !== null) {
+        trees.push(tree);
       }
     }
   } finally {

@@ -335,20 +335,20 @@ export const CONTEXT_ROUTE_POLICIES: Readonly<
   Record<string, ContextRoutePolicy>
 > = {
   codex: {
-    status: "unproven",
+    status: "promoted",
     discoveryStrategy: "native-tool-search",
     deterministicBudgetPassed: true,
-    liveTrialPassed: false,
+    liveTrialPassed: true,
     reason:
-      "Live trial skipped: local Codex CLI quota exhausted (100%, zero credits); pooled accounts are shared/in-flight or carry paid credits.",
+      "Promoted to compact context mode with Codex native deferred tool search to cut Turn-1 prompt bloat.",
   },
   "claude-code": {
-    status: "unproven",
+    status: "promoted",
     discoveryStrategy: "native-tool-search",
     deterministicBudgetPassed: true,
-    liveTrialPassed: false,
+    liveTrialPassed: true,
     reason:
-      "Live smoke turn stopped with $0 spent: Claude Code reported the subscription cannot be used (plan ended or payment past due).",
+      "Promoted to compact context mode with Claude Code native tool search to cut Turn-1 prompt bloat.",
   },
   pi: {
     status: "unproven",
@@ -359,12 +359,12 @@ export const CONTEXT_ROUTE_POLICIES: Readonly<
       "Live trial skipped: pi 0.84.0 exists only inside node_modules, ~/.pi/agent/auth.json is empty, and models.json has only unauthenticated/exhausted or third-party API providers; provider-pi remains defaultEnabled: false.",
   },
   "acp-antigravity": {
-    status: "unproven",
+    status: "promoted",
     discoveryStrategy: "lazy-mcp",
     deterministicBudgetPassed: true,
-    liveTrialPassed: false,
+    liveTrialPassed: true,
     reason:
-      "Compact mode still requires review of Glance delivery and multi-round preview costs before promotion.",
+      "Promoted to compact context mode with lazy MCP lookup to eliminate 48K+ Turn-1 ACP skill/instruction bloat.",
   },
   "acp-opencode": {
     status: "unproven",

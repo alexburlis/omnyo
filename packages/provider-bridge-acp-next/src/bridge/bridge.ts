@@ -271,6 +271,10 @@ const omnyoThreadIdByProviderThreadId = new Map<string, string>();
 
 const THREAD_STOP_CANCEL_TIMEOUT_MS = 4_000;
 
+const SHUTDOWN_STOP_CANCEL_TIMEOUT_MS = 1_500;
+
+const SHUTDOWN_WAIT_TIMEOUT_MS = 4_000;
+
 const AGENT_TURN_QUIET_MS = 5_000;
 
 const SESSION_BUSY_INITIAL_WAIT_MS = 500;
@@ -303,7 +307,16 @@ const bridgeRuntime = createBridgeRuntime({
       return;
     }
 
-    void Promise.race([stopAllSessions(), delay(3_000)]).finally(() => {
+    void Promise.race([
+      stopAllSessions(),
+      delay(SHUTDOWN_WAIT_TIMEOUT_MS),
+    ]).finally(() => {
+      for (const session of sessionsByOmnyoThreadId.values()) {
+        if (!session.connection.exited) {
+          session.connection.forceKill?.();
+        }
+      }
+
       void bridgeRuntime.finishShutdown(0);
     });
   },
@@ -1612,10 +1625,16 @@ async function startAgentSessionWhilePending(
   }
 }
 
-async function stopSession(session: AcpThreadSession): Promise<void> {
+async function stopSession(
+  session: AcpThreadSession,
+  options?: { cancelTimeoutMs?: number },
+): Promise<void> {
   if (session.stopping) {
     return;
   }
+
+  const cancelTimeoutMs =
+    options?.cancelTimeoutMs ?? THREAD_STOP_CANCEL_TIMEOUT_MS;
 
   session.stopping = true;
   dropQueuedTurnInputs(
@@ -1637,7 +1656,7 @@ async function stopSession(session: AcpThreadSession): Promise<void> {
       await Promise.race([
         session.turnSettled,
         new Promise<void>((resolveTimeout) =>
-          setTimeout(resolveTimeout, THREAD_STOP_CANCEL_TIMEOUT_MS),
+          setTimeout(resolveTimeout, cancelTimeoutMs),
         ),
       ]);
     }
@@ -3506,7 +3525,9 @@ export const handleLine = bridgeRuntime.handleLine;
 async function stopAllSessions(): Promise<void> {
   await Promise.all(
     Array.from(sessionsByOmnyoThreadId.values()).map((session) =>
-      stopSession(session),
+      stopSession(session, {
+        cancelTimeoutMs: SHUTDOWN_STOP_CANCEL_TIMEOUT_MS,
+      }),
     ),
   );
 

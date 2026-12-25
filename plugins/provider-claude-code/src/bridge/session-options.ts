@@ -329,12 +329,12 @@ export function buildSessionOptions(
           type: "custom",
           prompt:
             params.baseInstructions ?? "You are a helpful coding assistant.",
-          snapshot: false,
+          snapshot: true,
         }
       : {
           type: "preset",
           preset: "claude_code",
-          snapshot: false,
+          snapshot: true,
           ...(params.baseInstructions && params.baseInstructions.length > 0
             ? { append: params.baseInstructions }
             : {}),

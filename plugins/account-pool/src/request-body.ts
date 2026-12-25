@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
-import { zstdDecompressSync } from "node:zlib";
+import { promisify } from "node:util";
+import { zstdDecompress, zstdDecompressSync } from "node:zlib";
 import { z } from "zod";
 import type { ModelFamily } from "./contracts.js";
 import { modelFamily } from "./quota.js";
@@ -204,6 +205,8 @@ function parseMetadata(
   }
 }
 
+const zstdDecompressAsync = promisify(zstdDecompress);
+
 function decodeCodexBodyBytes(
   body: Uint8Array,
   headers: Headers,
@@ -218,6 +221,27 @@ function decodeCodexBodyBytes(
 
   try {
     return zstdDecompressSync(body, { maxOutputLength });
+  } catch {
+    return null;
+  }
+}
+
+async function decodeCodexBodyBytesAsync(
+  body: Uint8Array,
+  headers: Headers,
+  maxOutputLength = MAX_DECODED_CODEX_BODY_BYTES,
+): Promise<Uint8Array | null> {
+  const encoding = headers.get("content-encoding")?.trim().toLowerCase();
+
+  if (encoding === undefined || encoding === "" || encoding === "identity")
+    return body;
+
+  if (encoding !== "zstd") return null;
+
+  try {
+    const output = await zstdDecompressAsync(body, { maxOutputLength });
+
+    return output instanceof Uint8Array ? output : new Uint8Array(output);
   } catch {
     return null;
   }
@@ -383,12 +407,10 @@ export function codexRejectionRequestDiagnostic(
   };
 }
 
-export function parseCodexRequestBody(
-  body: Uint8Array,
+function parseDecodedCodexRequestBody(
+  decoded: Uint8Array | null,
   headers: Headers,
 ): ParsedCodexRequestBody {
-  const decoded = decodeCodexBodyBytes(body, headers);
-
   const request = parseMetadata(
     decoded === null ? null : new TextDecoder().decode(decoded),
   );
@@ -448,4 +470,24 @@ export function parseCodexRequestBody(
     parentAffinityId:
       parentSessionId === null ? null : `session:${parentSessionId}`,
   };
+}
+
+export function parseCodexRequestBody(
+  body: Uint8Array,
+  headers: Headers,
+): ParsedCodexRequestBody {
+  return parseDecodedCodexRequestBody(
+    decodeCodexBodyBytes(body, headers),
+    headers,
+  );
+}
+
+export async function parseCodexRequestBodyAsync(
+  body: Uint8Array,
+  headers: Headers,
+): Promise<ParsedCodexRequestBody> {
+  return parseDecodedCodexRequestBody(
+    await decodeCodexBodyBytesAsync(body, headers),
+    headers,
+  );
 }
