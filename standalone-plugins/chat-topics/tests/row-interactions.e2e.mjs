@@ -3197,7 +3197,7 @@ try {
 
     const waiting = await projectIds();
 
-    assert.deepEqual([...waiting].sort(), [...waitingIds, "error"].sort());
+    assert.deepEqual([...waiting].sort(), [...waitingIds].sort());
     const last = waiting.at(-1);
 
     await setActive(last);
@@ -4822,7 +4822,7 @@ try {
       { plain: true },
     );
     await page
-      .locator('[data-needs-you][data-feed-row="error"]')
+      .locator('[data-feed-section="failed"] [data-feed-row="error"]')
       .getByRole("button", { name: /^Retry / })
       .waitFor();
 
