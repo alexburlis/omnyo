@@ -72,6 +72,73 @@ describe("callPluginRpc", () => {
     expect(headers.get("x-omnyo-app-surface")).toBe("web");
   });
 
+  it.each([
+    { method: "attention.list", recovered: true },
+    { method: "bootstrap", recovered: false },
+  ])(
+    "retries an opted-in $method read once on HTTP 503 before reporting",
+    async ({ method, recovered }) => {
+      const report = vi.fn();
+      setPluginErrorReporter(report);
+
+      try {
+        const starting = jsonResponse(
+          { ok: false, error: "Team Chat is starting" },
+          false,
+          503,
+        );
+
+        const fetchImpl = vi
+          .fn<FetchLike>()
+          .mockResolvedValueOnce(starting)
+          .mockResolvedValueOnce(
+            recovered
+              ? jsonResponse({ ok: true, result: { items: ["mention"] } })
+              : starting,
+          );
+
+        const options = {
+          pageLoad: true,
+          timeoutMs: 10_000,
+          retryOnServiceUnavailable: true,
+        } as const;
+
+        const read = callPluginRpc(fetchImpl, "team-chat", method, {}, options);
+
+        if (recovered) {
+          await expect(read).resolves.toEqual({ items: ["mention"] });
+          expect(report).not.toHaveBeenCalled();
+        } else {
+          await expect(read).rejects.toMatchObject({
+            stage: "http",
+            status: 503,
+          });
+          expect(report).toHaveBeenCalledOnce();
+        }
+
+        expect(fetchImpl).toHaveBeenCalledTimes(2);
+        expect(fetchImpl.mock.calls[1]?.[1]?.signal).not.toBe(
+          fetchImpl.mock.calls[0]?.[1]?.signal,
+        );
+      } finally {
+        setPluginErrorReporter(undefined);
+      }
+    },
+  );
+
+  it("does not replay a mutation on HTTP 503", async () => {
+    const fetchImpl = vi
+      .fn<FetchLike>()
+      .mockResolvedValue(jsonResponse({ ok: false }, false, 503));
+
+    await expect(
+      callPluginRpc(fetchImpl, "team-chat", "attention.dismiss", {
+        messageId: "mention",
+      }),
+    ).rejects.toMatchObject({ status: 503 });
+    expect(fetchImpl).toHaveBeenCalledOnce();
+  });
+
   const [loadCanvasRpc] = Object.values(
     import.meta.glob<{
       readProjectCanvas(

@@ -9,7 +9,7 @@ import {
 import type { teamChatRpcContract } from "../contract";
 import type { TeamAttentionItem } from "../contract-shared";
 import { buildChannelSubPath } from "./types";
-import { useTeamChatBootstrap } from "./state";
+import { teamChatStartupRead, useTeamChatBootstrap } from "./state";
 
 export function useTeamNeedsYouItems(): readonly ExperimentalNeedsYouItem[] {
   const rpc = useRpc<typeof teamChatRpcContract>();
@@ -18,7 +18,7 @@ export function useTeamNeedsYouItems(): readonly ExperimentalNeedsYouItem[] {
 
   const resource = usePluginResource<{ items: TeamAttentionItem[] }>({
     key: ["team-chat", "attention"],
-    load: () => rpc.call("attention.list", {}),
+    load: () => rpc.call("attention.list", {}, teamChatStartupRead),
     staleTime: 60_000,
   });
 
