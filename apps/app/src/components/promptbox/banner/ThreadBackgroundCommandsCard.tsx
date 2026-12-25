@@ -42,6 +42,7 @@ import {
   useOwnerRevealedIds,
 } from "@/components/promptbox/banner/prompt-stack-header";
 import { useRegisterComposerStripItem } from "@/components/promptbox/chrome/composer-chrome-registry";
+import { ComposerStripButton } from "@/components/promptbox/chrome/ComposerStripRow";
 
 const BODY_ID = "thread-background-commands-card-body";
 
@@ -403,11 +404,9 @@ function BackgroundCommandsCard({
     badgeCount: commands.length + childThreads.length,
     version: `${state}:${label}:${commands.length}:${childThreads.length}:${foregroundActivity?.label ?? ""}`,
     renderStrip: ({ drawerOpen, toggleDrawer }) => (
-      <button
-        type="button"
-        aria-expanded={drawerOpen}
+      <ComposerStripButton
+        drawerOpen={drawerOpen}
         onClick={() => toggleDrawer("live")}
-        className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-md py-0.5 text-left text-xs hover:bg-state-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
       >
         <Icon
           name={icon}
@@ -423,7 +422,7 @@ function BackgroundCommandsCard({
             </span>
           ) : null}
         </span>
-      </button>
+      </ComposerStripButton>
     ),
     renderDrawerSection: () => (
       <div className="space-y-1 text-xs">

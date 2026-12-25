@@ -20,13 +20,13 @@ interface VoiceRecordingBarProps {
 }
 
 const CONTROL_BUTTON_CLASS =
-  "size-8 rounded-full p-0 max-md:pointer-coarse:size-10";
+  "size-8 shrink-0 rounded-full p-0 max-md:size-7 max-md:pointer-coarse:size-9";
 
 const ACTION_BUTTON_CLASS =
-  "size-8 rounded-md p-0 max-md:pointer-coarse:size-10";
+  "size-8 shrink-0 rounded-md p-0 max-md:size-7 max-md:pointer-coarse:size-9";
 
 export function VoiceRecordingBar({
-  isCompact,
+  isCompact: _isCompact,
   state,
   stream,
   microphoneWarning,
@@ -45,10 +45,8 @@ export function VoiceRecordingBar({
 
   return (
     <div
-      className={cn(
-        "flex flex-row items-center gap-2 px-2",
-        isCompact ? "h-full py-1" : "py-1.5",
-      )}
+      data-voice-recording-bar=""
+      className="flex h-full min-w-0 flex-row items-center gap-2 px-2 py-1 max-md:py-0.5"
     >
       <Button
         type="button"

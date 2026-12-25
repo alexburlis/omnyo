@@ -51,6 +51,7 @@ import {
 import { useHorizontalDismissDrag } from "./use-horizontal-dismiss-drag.js";
 import {
   HORIZONTAL_SWIPE_BROWSER_EDGE_GUARD_PX,
+  isBottomSystemGestureStart,
   useHorizontalSwipeGesture,
   type HorizontalSwipeSession,
 } from "./use-horizontal-swipe-gesture.js";
@@ -2617,7 +2618,7 @@ const SidebarTrigger = React.forwardRef<
           size="icon"
           className={cn(
             COARSE_POINTER_HEADER_ICON_BUTTON_CLASS,
-            "touch-manipulation select-none",
+            "touch-pan-x touch-pan-y select-none",
             className,
           )}
           aria-expanded={ariaExpanded ?? isExpanded}
@@ -2720,13 +2721,17 @@ const SidebarInset = React.forwardRef<
       });
     },
     onDragCancel: (session, event) => {
-      const velocityX = getSidebarMobileReleaseVelocity(
-        session,
-        event.timeStamp,
-      );
+      if (
+        document.hidden ||
+        event.type === "blur" ||
+        event.type === "pagehide"
+      ) {
+        recoverInterruptedMobileSwipe();
 
-      const shouldOpen = shouldOpenSidebarMobileSwipe(session, velocityX);
-      settleMobileSwipe(shouldOpen, session.progress, velocityX);
+        return;
+      }
+
+      settleMobileSwipe(false, session.progress, 0);
     },
     onAbortedBeforeDrag: clearSidebarMobileDragStyles,
     onUnmount: () => {
@@ -2767,7 +2772,12 @@ const SidebarInset = React.forwardRef<
       target: EventTarget | null;
       canPreventDefault: boolean;
     }) => {
-      if (isNativeTabBackSwipeStart(args.x)) return;
+      if (
+        isNativeTabBackSwipeStart(args.x) ||
+        isBottomSystemGestureStart(args.y, window)
+      ) {
+        return;
+      }
 
       if (openMobileRef.current) {
         if (

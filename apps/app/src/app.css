@@ -90,6 +90,9 @@
 
   html.omnyo-app-shell-root {
     height: var(--omnyo-shell-height);
+  }
+
+  :where(html.omnyo-app-shell-root, html.omnyo-app-shell-root *) {
     touch-action: pan-x pan-y;
   }
 
@@ -172,7 +175,43 @@
    */
   .select-none
     :where(input, textarea, [contenteditable]:not([contenteditable="false"])) {
+    -webkit-user-select: text;
     user-select: text;
+  }
+
+  @media (pointer: coarse) {
+    html.omnyo-app-shell-root,
+    body.omnyo-app-shell {
+      -webkit-user-select: none;
+      user-select: none;
+      -webkit-touch-callout: none;
+    }
+
+    html.omnyo-app-shell-root
+      :where(
+        input:not(
+          [type="checkbox"],
+          [type="radio"],
+          [type="range"],
+          [type="button"],
+          [type="submit"],
+          [type="reset"],
+          [type="file"],
+          [type="color"],
+          [type="hidden"]
+        ),
+        textarea,
+        [contenteditable]:not([contenteditable="false"])
+      ) {
+      -webkit-user-select: text;
+      user-select: text;
+      -webkit-touch-callout: default;
+    }
+
+    html.omnyo-app-shell-root
+      :where(.select-text, .select-all, [data-message-selecting-text="true"]) {
+      -webkit-touch-callout: default;
+    }
   }
 
   .chat-prompt-box {
@@ -968,6 +1007,12 @@
   row-gap: 0;
 }
 
+[data-thread-companion-toolbar]:not(
+  :has([data-omnyo-plugin-root] > :not([hidden]))
+) {
+  display: none;
+}
+
 [data-thread-companion-inline]:not([data-thread-companion-inline-reserved]):not(
     :has([data-omnyo-plugin-root] > :not([hidden]))
   ),
@@ -1018,9 +1063,19 @@
     [data-needs-you-lip],
     .composer-background-activity,
     [data-composer-banner-attached]:has(
-      [data-omnyo-plugin-root] > :not(:empty, [hidden])
+      [data-omnyo-plugin-root]
+        > :not(:empty, [hidden]):not(
+          [data-glance-status-surface="composer"]:not(
+            :has(
+              > :not(
+                [data-glance-status-banner="failed"],
+                [data-glance-status-banner="blocked"]
+              )
+            )
+          )
+        )
     ),
-    [data-composer-queue] > [data-composer-queue-section],
+    [data-composer-queue]:has(> [data-composer-queue-section]),
     [data-composer-queue-section]
   )
   ~ :is(
@@ -1029,12 +1084,78 @@
     [data-needs-you-lip],
     .composer-background-activity,
     [data-composer-banner-attached]:has(
-      [data-omnyo-plugin-root] > :not(:empty, [hidden])
+      [data-omnyo-plugin-root]
+        > :not(:empty, [hidden]):not(
+          [data-glance-status-surface="composer"]:not(
+            :has(
+              > :not(
+                [data-glance-status-banner="failed"],
+                [data-glance-status-banner="blocked"]
+              )
+            )
+          )
+        )
     ),
-    [data-composer-queue] > [data-composer-queue-section],
     [data-composer-queue-section]
-  ) {
+  ),
+[data-composer-banner-band-content]
+  > :is(
+    [data-composer-strip],
+    [data-composer-panels]:not(:empty),
+    [data-needs-you-lip],
+    .composer-background-activity,
+    [data-composer-banner-attached]:has(
+      [data-omnyo-plugin-root]
+        > :not(:empty, [hidden]):not(
+          [data-glance-status-surface="composer"]:not(
+            :has(
+              > :not(
+                [data-glance-status-banner="failed"],
+                [data-glance-status-banner="blocked"]
+              )
+            )
+          )
+        )
+    )
+  )
+  ~ [data-composer-queue]
+  > [data-composer-queue-section]:first-child {
   border-top: var(--hairline) solid var(--border-hairline);
+}
+
+:is(
+    [data-follow-up-composer-anchor][data-composer-prompt-visible],
+    [data-follow-up-composer-anchor][data-composer-mobile-action]
+  )
+  > [data-composer-banner-band]:not(
+    :has(
+      > [data-composer-banner-band-clip]
+        > [data-composer-banner-band-content]
+        > :is(
+          [data-composer-strip],
+          [data-composer-panels]:not(:empty),
+          [data-needs-you-lip],
+          .composer-background-activity,
+          [data-composer-banner-attached]:has(
+            [data-omnyo-plugin-root]
+              > :not(:empty, [hidden]):not(
+                [data-glance-status-surface="composer"]:not(
+                  :has(
+                    > :not(
+                      [data-glance-status-banner="failed"],
+                      [data-glance-status-banner="blocked"]
+                    )
+                  )
+                )
+              )
+          ),
+          [data-composer-queue]:has(> [data-composer-queue-section]),
+          [data-composer-queue-section]
+        )
+    )
+  ) {
+  background: none;
+  box-shadow: none;
 }
 
 [data-composer-card][data-composer-card-tone="error"] {
@@ -1182,6 +1303,23 @@
   background-color: var(--background);
 }
 
+@media (width < 48rem) {
+  [data-compact-composer-dock-host] [data-promptbox] {
+    border-radius: 20px;
+  }
+
+  [data-compact-composer-dock-host] [data-promptbox-editor-scroll] {
+    padding-top: calc(var(--spacing) * 3);
+    padding-bottom: calc(var(--spacing) * 1.5);
+  }
+
+  [data-compact-composer-dock-host]
+    [data-promptbox-action-row]:not([data-promptbox-compact] *) {
+    padding: calc(var(--spacing) * 0.5) calc(var(--spacing) * 2.5)
+      calc(var(--spacing) * 2);
+  }
+}
+
 @media (forced-colors: none) and (prefers-contrast: no-preference) and (not (prefers-reduced-transparency: reduce)) {
   @supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
     @layer components {
@@ -1275,7 +1413,7 @@
     }
 
     .omnyo-compact-composer-dock::before {
-      inset: -1.75rem 0 calc(-1 * var(--omnyo-effective-safe-bottom, 0px));
+      inset: -0.75rem 0 calc(-1 * var(--omnyo-effective-safe-bottom, 0px));
     }
 
     .omnyo-compact-home-top-fade {
@@ -1424,6 +1562,16 @@ html[data-window-vibrancy]
   margin-bottom: var(--composer-gap);
 }
 
+[data-composer-upper-chrome-content]
+  > [data-composer-banner-stack]:not(
+    :has(
+      > :not(.contents, :empty, [hidden]),
+      > .contents > :not(:empty, [hidden])
+    )
+  ) {
+  display: none;
+}
+
 [data-composer-upper-chrome-content] > [data-composer-banner-stack]::after {
   content: "";
   display: block;
@@ -1433,7 +1581,14 @@ html[data-window-vibrancy]
 [data-composer-upper-chrome-content]
   > [data-composer-banner-stack]:empty::after,
 [data-composer-upper-chrome-content]
-  > [data-composer-banner-stack]:not(:has(*))::after {
+  > [data-composer-banner-stack]:not(:has(*))::after,
+[data-composer-upper-chrome-content]
+  > [data-composer-banner-stack]:not(
+    :has(
+      > :not(.contents, :empty, [hidden]),
+      > .contents > :not(:empty, [hidden])
+    )
+  )::after {
   content: none;
 }
 
@@ -2289,6 +2444,10 @@ html[data-window-vibrancy]
   > [data-sidebar="panel"]
   :is(.omnyo-spinner, .animate-spin, .animate-pulse),
 [data-sidebar="panel"][data-vaul-drawer-direction][data-state="closed"]
+  :is(.omnyo-spinner, .animate-spin, .animate-pulse),
+[data-testid="secondary-panel-shelf"][data-state="closed"]:not(
+    [data-secondary-panel-dragging]
+  )
   :is(.omnyo-spinner, .animate-spin, .animate-pulse) {
   animation-play-state: paused;
 }
@@ -2365,7 +2524,9 @@ html[data-window-vibrancy]
       [data-sidebar="panel"][data-vaul-drawer-direction][data-state="closed"]:not(
           [data-sidebar-mobile-dragging]
         ),
-      [data-testid="secondary-panel-shelf"][data-state="closed"]
+      [data-testid="secondary-panel-shelf"][data-state="closed"]:not(
+          [data-secondary-panel-dragging]
+        )
     ) {
     height: var(--omnyo-keyboard-baseline-height, var(--omnyo-shell-height));
     --omnyo-effective-safe-bottom: var(

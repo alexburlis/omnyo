@@ -10,7 +10,7 @@
   color: var(--subtle-foreground, var(--muted-foreground));
   background: transparent;
   cursor: pointer;
-  touch-action: manipulation;
+  touch-action: pan-x pan-y;
 }
 .ct-task-toggle:hover {
   color: var(--muted-foreground);
@@ -233,6 +233,11 @@
   font-weight: 550;
 }
 @media (pointer: coarse) {
+  .ct-task-search input,
+  .ct-task-overview-title select {
+    font-size: max(1rem, var(--text-base, 1rem));
+  }
+
   .ct-task-chat-title,
   .ct-task-preference {
     min-height: 44px;

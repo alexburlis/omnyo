@@ -6,7 +6,10 @@ import { useState, type ComponentProps, type ReactNode } from "react";
 import { PluginComposerHostScopeProvider } from "@/components/plugin/plugin-composer-host";
 import { PluginThreadView } from "@/components/plugin/PluginThreadView";
 import { SecondaryPanelLayout } from "@/components/secondary-panel/SecondaryPanelLayout";
-import { LazyThreadSecondaryPanel } from "@/components/secondary-panel/lazySecondaryPanelComponents";
+import {
+  LazyThreadSecondaryPanel,
+  preloadThreadSecondaryPanel,
+} from "@/components/secondary-panel/lazySecondaryPanelComponents";
 import type { ThreadMetadataContentProps } from "@/components/secondary-panel/ThreadMetadataContent";
 import {
   PageShellFooter,
@@ -137,6 +140,11 @@ function ThreadDetailSecondaryContentBody({
 
   const isInactiveSplitBody = pane?.isSplitPane === true && !pane.isFocused;
 
+  const handlePreloadSecondaryPanel = () => {
+    preloadThreadSecondaryPanel();
+    void ThreadDetailInspector.preload();
+  };
+
   return (
     <div
       className={threadPageFrameClassName(isBoundedPane)}
@@ -149,6 +157,7 @@ function ThreadDetailSecondaryContentBody({
         open={isSecondaryPanelOpen}
         onToggle={onToggleSecondaryPanel}
         onClose={threadSecondaryPanelProps.onClose}
+        onPreloadPanel={handlePreloadSecondaryPanel}
         panelGroupKey="thread-detail"
         resetKey={timeline.threadId}
         drawerLabel="Thread details"

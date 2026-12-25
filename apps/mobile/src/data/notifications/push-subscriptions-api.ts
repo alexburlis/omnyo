@@ -1,9 +1,11 @@
 import { OmnyoHttpError, createMobileBrowserSdk } from "@omnyo/sdk/mobile";
 import { z } from "zod";
 import {
+  notificationsStaleOutputSchema,
   pushSubscriptionsAddOutputSchema,
   pushSubscriptionsListOutputSchema,
   pushSubscriptionsRemoveOutputSchema,
+  type NotificationStaleItem,
   type PushSubscriptionInput,
   type PushSubscriptionRecord,
   type PushSubscriptionRef,
@@ -43,6 +45,7 @@ type RpcErrorCode = z.infer<typeof rpcErrorCodeSchema>;
 type PushRpcInput =
   | PushSubscriptionInput
   | { id: string }
+  | { items: NotificationStaleItem[] }
   | Record<string, never>;
 
 class PushRpcError extends Error {
@@ -91,6 +94,16 @@ function isMissingSubscriptionError(error: Error): boolean {
   );
 }
 
+export function isStaleRpcUnsupportedError(error: unknown): boolean {
+  const mapped = error instanceof PushRpcError ? error : mapRpcError(error);
+
+  return (
+    (mapped instanceof PushRpcError && mapped.code === "unknown_method") ||
+    mapped.message === PUSH_NOTIFICATIONS_PLUGIN_DISABLED_STATUS ||
+    /unknown method/iu.test(mapped.message)
+  );
+}
+
 export interface PushSubscriptionsApi {
   register(
     serverUrl: string,
@@ -98,6 +111,10 @@ export interface PushSubscriptionsApi {
   ): Promise<{ subscriptionId: string }>;
   unregister(serverUrl: string, ref: PushSubscriptionRef): Promise<void>;
   list(serverUrl: string): Promise<PushSubscriptionRecord[]>;
+  checkStale(
+    serverUrl: string,
+    items: readonly NotificationStaleItem[],
+  ): Promise<NotificationStaleItem[] | null>;
 }
 
 export function createPushSubscriptionsApi(
@@ -186,5 +203,22 @@ export function createPushSubscriptionsApi(
       }
     },
     list,
+    async checkStale(serverUrl, items) {
+      if (items.length === 0) return [];
+
+      try {
+        const result = await callRpc(
+          serverUrl,
+          "notifications.stale",
+          { items: [...items] },
+          notificationsStaleOutputSchema,
+        );
+
+        return result.stale;
+      } catch (error) {
+        if (isStaleRpcUnsupportedError(error)) return null;
+        throw error;
+      }
+    },
   };
 }

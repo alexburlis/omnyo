@@ -281,7 +281,9 @@ describe("createMobileRealtime", () => {
 
     const changed: unknown[] = [];
     const opens: unknown[] = [];
+    const signals: unknown[] = [];
     realtime.onChanged((m) => changed.push(m));
+    realtime.onPluginSignal((s) => signals.push(s));
     realtime.onThreadOpen((s) => opens.push(s));
     realtime.connect();
     const socket = factory.latest();
@@ -336,6 +338,14 @@ describe("createMobileRealtime", () => {
         id: "t1",
         changes: ["events-appended"],
         metadata: { hasPendingInteraction: true },
+      },
+    ]);
+    expect(signals).toEqual([
+      {
+        type: "plugin-signal",
+        pluginId: "tasks",
+        channel: "updated",
+        payload: { id: 1 },
       },
     ]);
     expect(opens).toEqual([

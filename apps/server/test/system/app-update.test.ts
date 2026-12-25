@@ -2402,6 +2402,26 @@ describe("public coordinator updates", () => {
     });
   });
 
+  it("allows retry when the coordinator survives a detached Mac restart", async () => {
+    const { service } = setupPublicUpdate();
+    await withTestHarness({ appUpdateService: service }, async (harness) => {
+      const local = setupRepair(harness);
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+
+      try {
+        expect((await local.request("now")).status).toBe(200);
+        vi.advanceTimersByTime(36_000);
+        expect((await local.request("now")).status).toBe(409);
+        vi.advanceTimersByTime(24_000);
+        expect((await local.request("now")).status).toBe(200);
+        expect(local.restarts).toEqual([true, true]);
+      } finally {
+        vi.useRealTimers();
+        service.dispose();
+      }
+    });
+  });
+
   it("keeps the repair pending while the worker holds admission and releases ownership on a no-op", async () => {
     const { service } = setupPublicUpdate();
 

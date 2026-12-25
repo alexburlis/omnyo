@@ -10,6 +10,11 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@omnyo/shared-ui/popover";
+import { INSET_FOCUS_RING_CLASS } from "@omnyo/shared-ui/focus-ring";
+import {
+  CONTROL_HOVER_TRANSITION,
+  DISCLOSURE_CHEVRON_TRANSITION,
+} from "@omnyo/shared-ui/motion";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import type {
   ThreadContinueState,
@@ -28,6 +33,7 @@ import {
   useRegisterComposerError,
   useRegisterComposerStripItem,
 } from "@/components/promptbox/chrome/composer-chrome-registry";
+import { ComposerStripRow } from "@/components/promptbox/chrome/ComposerStripRow";
 import { ErrorDetail } from "@/components/ui/error-detail";
 import { formatErrorForDisplay } from "@/lib/http-error";
 import {
@@ -712,16 +718,20 @@ export function ThreadContinueControl({
           tone: "neutral",
           version: `${phase.title}:${retryCountdownText ?? ""}:${phase.error ?? ""}:${phase.hint ?? ""}:${actionError ?? ""}:${continuation.isPending}:${modelPickerOpen}:${modelSearch}`,
           renderStrip: ({ drawerOpen, toggleDrawer }) => (
-            <div
+            <ComposerStripRow
               data-testid="thread-continue-control"
               data-composer-auto-retry=""
-              className="flex min-w-0 flex-1 items-center gap-1.5"
+              className="@container/thread-recovery gap-2"
             >
               <button
                 type="button"
                 aria-expanded={drawerOpen}
                 onClick={() => toggleDrawer("notices")}
-                className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-md py-0.5 text-left text-xs text-foreground hover:bg-state-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                className={cn(
+                  "flex h-full min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-sm text-left text-xs text-foreground hover:bg-state-hover",
+                  CONTROL_HOVER_TRANSITION,
+                  INSET_FOCUS_RING_CLASS,
+                )}
               >
                 <Icon
                   name="Clock"
@@ -734,6 +744,15 @@ export function ThreadContinueControl({
                 <span className="shrink-0 text-muted-foreground tabular-nums">
                   {retryCountdownText}
                 </span>
+                <Icon
+                  name="ChevronUp"
+                  className={cn(
+                    "ml-auto size-3.5 shrink-0 text-muted-foreground",
+                    DISCLOSURE_CHEVRON_TRANSITION,
+                    drawerOpen && "rotate-180",
+                  )}
+                  aria-hidden="true"
+                />
               </button>
               {canAttempt ? (
                 <div className="flex shrink-0 items-center gap-1">
@@ -751,7 +770,7 @@ export function ThreadContinueControl({
                   </Button>
                 </div>
               ) : null}
-            </div>
+            </ComposerStripRow>
           ),
           renderDrawerSection: () => (
             <div className="space-y-1.5 text-xs">

@@ -155,6 +155,7 @@ vi.mock("@/lib/native", () => ({
 
 vi.mock("@/lib/shell", async () => ({
   ...(await import("@/lib/shell/shell-url")),
+  ...(await import("@/lib/shell/shell-zoom")),
   SHELL_ORIGIN_WHITELIST: ["https://*"],
   clearWebsiteData: vi.fn(async () => {}),
   decideShellNavigation: () => "load",
@@ -237,6 +238,11 @@ describe("ProfileWebViewScreen ShellWebView native props (ENG-06)", () => {
     expect(
       capturedProps.lastWebViewProps.injectedJavaScriptBeforeContentLoaded,
     ).toContain('"fontScale":1.941');
+    expect(
+      capturedProps.lastWebViewProps.injectedJavaScriptBeforeContentLoaded,
+    ).toContain("__omnyoDisableZoomInstalled");
+    expect(capturedProps.lastWebViewProps.setBuiltInZoomControls).toBe(false);
+    expect(capturedProps.lastWebViewProps.setDisplayZoomControls).toBe(false);
     expect(capturedProps.lastWebViewProps.style).toEqual({
       backgroundColor: "transparent",
     });

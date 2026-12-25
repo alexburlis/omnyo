@@ -7,6 +7,8 @@ import {
   type NewThreadProjectConfig,
   type NewThreadWorktreeConfig,
 } from "@/components/promptbox/NewThreadPromptBox";
+import { NewChatDockPanel } from "@/components/promptbox/dock/NewChatDock";
+import type { NewChatDockConfig } from "@/components/promptbox/dock/new-chat-where";
 import { ModelPickerStoryQueryProvider } from "../../.ladle/model-picker-query-provider";
 import {
   HOST_IDS,
@@ -59,6 +61,16 @@ const storyModeConfig = {
 
 const storyExecution = makeExecutionControlsProps();
 
+const storyDock: NewChatDockConfig = {
+  where: {
+    machine: { kind: "host", hostId: HOST_IDS.local },
+    workspace: { kind: "checkout" },
+  },
+  defaultThreadMachineId: HOST_IDS.local,
+  rankedProjectIds: STORY_PROJECTS.map((project) => project.id),
+  select: async (selection) => selection,
+};
+
 export function StoryComposer({
   initialValue = "",
 }: {
@@ -91,6 +103,8 @@ export function StoryComposer({
         modeConfig={storyModeConfig}
         project={storyProject}
         execution={storyExecution}
+        dock={storyDock}
+        dockPlacement="external"
       />
     </ModelPickerStoryQueryProvider>
   );
@@ -100,6 +114,19 @@ export function CompactHomePage({ composerValue }: { composerValue?: string }) {
   return (
     <RootComposeCompactHome
       composer={<StoryComposer initialValue={composerValue} />}
+      aboveComposer={
+        <ModelPickerStoryQueryProvider>
+          <NewChatDockPanel
+            dock={storyDock}
+            project={storyProject}
+            environment={storyEnvironment}
+            worktree={storyWorktree}
+            environmentProviderInputsSlot={null}
+            machineProviderInputsSlot={null}
+            variant="compact-above"
+          />
+        </ModelPickerStoryQueryProvider>
+      }
     >
       {null}
     </RootComposeCompactHome>

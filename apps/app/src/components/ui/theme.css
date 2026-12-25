@@ -501,7 +501,7 @@ html[data-native-platform="ios"]
     input:not([type="checkbox"], [type="radio"], [type="range"]),
     textarea,
     select,
-    [contenteditable="true"]
+    [contenteditable]:not([contenteditable="false"])
   ) {
     font-size: max(1rem, var(--text-base));
   }
@@ -509,6 +509,26 @@ html[data-native-platform="ios"]
   .xterm-helper-textarea {
     font-size: 16px !important;
   }
+}
+
+html[data-native-platform="ios"]
+  :where(
+    input:not(
+      [type="checkbox"],
+      [type="radio"],
+      [type="range"],
+      [type="button"],
+      [type="submit"],
+      [type="reset"],
+      [type="file"],
+      [type="color"],
+      [type="hidden"]
+    ),
+    textarea,
+    select,
+    [contenteditable]:not([contenteditable="false"])
+  ) {
+  font-size: max(1rem, var(--text-base));
 }
 
 @media (max-width: 767px) and (pointer: coarse) {
@@ -2255,7 +2275,7 @@ html[data-window-focused="false"] {
   textarea,
   select,
   label {
-    touch-action: manipulation;
+    touch-action: pan-x pan-y;
   }
 
   .omnyo-icon-stroke {

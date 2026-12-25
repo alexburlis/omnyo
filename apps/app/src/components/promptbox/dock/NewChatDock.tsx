@@ -53,6 +53,7 @@ import { ProjectSelector } from "@/components/pickers/ProjectSelector";
 import { ProjectIcon } from "@/components/sidebar/ProjectFace";
 import { appToast } from "@/components/ui/app-toast";
 import { useProjectSourceBranches } from "@/hooks/queries/project-queries";
+import { shellHaptic } from "@/lib/native-shell/native-shell";
 import { useComposerShortcutCapture } from "@/components/commands/composer-shortcut-capture";
 import type {
   NewThreadEnvironmentConfig,
@@ -102,6 +103,15 @@ const CHIP_CLASS_NAME = cn(
   CONTROL_HOVER_TRANSITION,
 );
 
+const COMPACT_CHIP_CLASS_NAME = cn(
+  "inline-flex h-8.5 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl px-3 text-xs text-muted-foreground outline-none",
+  "hover:bg-state-hover hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring",
+  "aria-pressed:bg-state-active aria-pressed:font-medium aria-pressed:text-foreground",
+  "aria-expanded:bg-state-active aria-expanded:text-foreground",
+  "disabled:cursor-default disabled:opacity-60 disabled:hover:bg-transparent",
+  CONTROL_HOVER_TRANSITION,
+);
+
 const PROJECT_COMMANDS = [
   "newChat.previousProject",
   "newChat.nextProject",
@@ -115,10 +125,40 @@ const CELL_CLASS_NAME = cn(
   CONTROL_HOVER_TRANSITION,
 );
 
+const COMPACT_PROJECT_CELL_CLASS_NAME = cn(
+  "new-chat-tile flex min-w-0 shrink-0 flex-col items-center justify-center gap-1.5 rounded-xl px-1.5 py-2 text-caption leading-tight tracking-tight text-muted-foreground outline-none",
+  "hover:bg-state-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
+  "aria-pressed:bg-state-active aria-pressed:font-medium aria-pressed:text-foreground aria-expanded:bg-state-active aria-expanded:text-foreground",
+  "disabled:cursor-default disabled:opacity-60",
+  CONTROL_HOVER_TRANSITION,
+);
+
+const COMPACT_MACHINE_CHIP_CLASS_NAME = cn(
+  "new-chat-machine-chip inline-flex h-9 max-w-[11rem] min-w-0 shrink-0 items-center gap-1.5 rounded-xl px-2.5 text-xs text-muted-foreground outline-none",
+  "hover:bg-state-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
+  "aria-pressed:bg-state-active aria-pressed:font-medium aria-pressed:text-foreground aria-expanded:bg-state-active aria-expanded:text-foreground",
+  "disabled:cursor-default disabled:opacity-60",
+  CONTROL_HOVER_TRANSITION,
+);
+
 const MENU_ROW_CLASS_NAME = cn(
-  "flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs text-foreground outline-none",
+  "flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs text-foreground outline-none max-md:gap-2.5 max-md:rounded-xl max-md:px-3 max-md:py-2.5 max-md:text-sm",
   "hover:bg-state-hover focus-visible:bg-state-hover disabled:cursor-default disabled:opacity-60 disabled:hover:bg-transparent",
 );
+
+export type NewChatDockVariant = "default" | "compact-above";
+
+export type NewChatDockPlacement = "below" | "above" | "external";
+
+export interface NewChatDockPanelProps {
+  dock: NewChatDockConfig;
+  project: NewThreadProjectConfig;
+  environment: NewThreadEnvironmentConfig;
+  worktree: NewThreadWorktreeConfig;
+  environmentProviderInputsSlot: ReactNode;
+  machineProviderInputsSlot: ReactNode;
+  variant?: NewChatDockVariant;
+}
 
 export interface NewChatDockProps {
   dock?: NewChatDockConfig;
@@ -128,6 +168,8 @@ export interface NewChatDockProps {
   children: ReactNode;
   environmentProviderInputsSlot: ReactNode;
   machineProviderInputsSlot: ReactNode;
+  placement?: NewChatDockPlacement;
+  variant?: NewChatDockVariant;
 }
 
 type KeepEditorFocus = ((event: MouseEvent) => void) | undefined;
@@ -155,6 +197,101 @@ function useHostScopedPicks() {
   };
 }
 
+export function NewChatDockPanel({
+  dock,
+  project,
+  environment,
+  worktree,
+  environmentProviderInputsSlot,
+  machineProviderInputsSlot,
+  variant = "default",
+}: NewChatDockPanelProps) {
+  const isPointerCoarse = usePointerCoarse();
+  const keepEditorFocus = isPointerCoarse ? undefined : preventEditorBlur;
+  const runHostScoped = useHostScopedPicks();
+  const projectless = project.value === null;
+  const isCompactAbove = variant === "compact-above";
+
+  const pickProject = (projectId: string | null) => {
+    if (projectId !== project.value) shellHaptic("selection");
+    runHostScoped(() => project.onChange(projectId));
+  };
+
+  const names = useMemo(
+    () => new Map(project.projects.map((entry) => [entry.id, entry.name])),
+    [project.projects],
+  );
+
+  const ranked = useMemo(
+    () => dock.rankedProjectIds.filter((id) => names.has(id)),
+    [dock.rankedProjectIds, names],
+  );
+
+  const pickWhere = (pick: WherePick) => {
+    const selection = wherePickSelection(
+      dock.where,
+      pick,
+      dock.defaultThreadMachineId,
+    );
+
+    if (selection === null) return;
+    shellHaptic("selection");
+    runHostScoped(() => dock.select(selection));
+  };
+
+  const whereAndNote = (
+    <>
+      <WhereLine
+        where={dock.where}
+        projectId={project.value}
+        projectless={projectless}
+        environment={environment}
+        worktreeOptions={worktree.options}
+        keepEditorFocus={keepEditorFocus}
+        onPick={pickWhere}
+        environmentProviderInputsSlot={environmentProviderInputsSlot}
+        machineProviderInputsSlot={machineProviderInputsSlot}
+        variant={variant}
+      />
+      <MachineSwitchNote
+        where={dock.where}
+        project={project}
+        environment={environment}
+        defaultThreadMachineId={dock.defaultThreadMachineId}
+        variant={variant}
+      />
+    </>
+  );
+
+  return (
+    <div
+      data-new-chat-dock=""
+      data-new-chat-dock-variant={isCompactAbove ? "compact-above" : undefined}
+      className={
+        isCompactAbove
+          ? "@container/dock new-chat-glass omnyo-compact-new-chat-dock flex select-none flex-col gap-2.5 rounded-[20px] bg-(--material-raised) px-2.5 py-2.5 shadow-(--material-shadow-raised)"
+          : "@container/dock flex select-none flex-col gap-1.5 px-2 py-1.5"
+      }
+    >
+      <ProjectDock
+        rankedProjectIds={ranked}
+        names={names}
+        project={project}
+        keepEditorFocus={keepEditorFocus}
+        onPick={pickProject}
+        variant={variant}
+      />
+      {isCompactAbove ? (
+        <div className="flex flex-col gap-2 border-t border-border-hairline pt-2 empty:hidden">
+          {whereAndNote}
+        </div>
+      ) : (
+        whereAndNote
+      )}
+    </div>
+  );
+}
+
 export function NewChatDock({
   dock,
   project,
@@ -163,11 +300,10 @@ export function NewChatDock({
   children,
   environmentProviderInputsSlot,
   machineProviderInputsSlot,
+  placement = "below",
+  variant = "default",
 }: NewChatDockProps) {
-  const isPointerCoarse = usePointerCoarse();
-  const keepEditorFocus = isPointerCoarse ? undefined : preventEditorBlur;
   const runHostScoped = useHostScopedPicks();
-  const projectless = project.value === null;
 
   const pickProject = (projectId: string | null) =>
     runHostScoped(() => project.onChange(projectId));
@@ -201,50 +337,38 @@ export function NewChatDock({
     },
   );
 
-  if (!dock) return <div onKeyDownCapture={captureProject}>{children}</div>;
-
-  const pickWhere = (pick: WherePick) => {
-    const selection = wherePickSelection(
-      dock.where,
-      pick,
-      dock.defaultThreadMachineId,
+  if (!dock)
+    return (
+      <div onKeyDownCapture={captureProject} className="min-w-0">
+        {children}
+      </div>
     );
 
-    if (selection !== null) runHostScoped(() => dock.select(selection));
-  };
+  if (placement === "external") {
+    return (
+      <div onKeyDownCapture={captureProject} className="min-w-0">
+        {children}
+      </div>
+    );
+  }
+
+  const panel = (
+    <NewChatDockPanel
+      dock={dock}
+      project={project}
+      environment={environment}
+      worktree={worktree}
+      environmentProviderInputsSlot={environmentProviderInputsSlot}
+      machineProviderInputsSlot={machineProviderInputsSlot}
+      variant={variant}
+    />
+  );
 
   return (
     <div onKeyDownCapture={captureProject} className="min-w-0">
+      {placement === "above" ? panel : null}
       {children}
-      <div
-        data-new-chat-dock=""
-        className="@container/dock flex select-none flex-col gap-1.5 px-2 py-1.5"
-      >
-        <ProjectDock
-          rankedProjectIds={ranked}
-          names={names}
-          project={project}
-          keepEditorFocus={keepEditorFocus}
-          onPick={pickProject}
-        />
-        <WhereLine
-          where={dock.where}
-          projectId={project.value}
-          projectless={projectless}
-          environment={environment}
-          worktreeOptions={worktree.options}
-          keepEditorFocus={keepEditorFocus}
-          onPick={pickWhere}
-          environmentProviderInputsSlot={environmentProviderInputsSlot}
-          machineProviderInputsSlot={machineProviderInputsSlot}
-        />
-        <MachineSwitchNote
-          where={dock.where}
-          project={project}
-          environment={environment}
-          defaultThreadMachineId={dock.defaultThreadMachineId}
-        />
-      </div>
+      {placement === "below" ? panel : null}
     </div>
   );
 }
@@ -268,14 +392,17 @@ function ProjectDock({
   project,
   keepEditorFocus,
   onPick,
+  variant = "default",
 }: {
   rankedProjectIds: readonly string[];
   names: ReadonlyMap<string, string>;
   project: NewThreadProjectConfig;
   keepEditorFocus: KeepEditorFocus;
   onPick: (projectId: string | null) => void;
+  variant?: NewChatDockVariant;
 }) {
   const inRouter = useInRouterContext();
+  const isCompactAbove = variant === "compact-above";
   const { cells, moreShows } = dockCells(rankedProjectIds, project.value);
 
   const moreLabel =
@@ -285,8 +412,15 @@ function ProjectDock({
         ? "No project"
         : (names.get(moreShows.projectId) ?? "Project");
 
+  const tileClassName = isCompactAbove
+    ? COMPACT_PROJECT_CELL_CLASS_NAME
+    : CELL_CLASS_NAME;
+
   const renderTile = (projectId: string) => (
-    <ProjectIcon projectId={projectId} className="size-8 rounded-lg" />
+    <ProjectIcon
+      projectId={projectId}
+      className={isCompactAbove ? "size-9 rounded-[10px]" : "size-8 rounded-lg"}
+    />
   );
 
   return (
@@ -308,7 +442,7 @@ function ProjectDock({
                 disabled={project.disabled}
                 onMouseDown={keepEditorFocus}
                 onClick={() => onPick(projectId)}
-                className={CELL_CLASS_NAME}
+                className={tileClassName}
               >
                 {renderTile(projectId)}
                 <span className="max-w-full truncate">{projectName}</span>
@@ -361,10 +495,16 @@ function ProjectDock({
               aria-label={`More projects: ${moreLabel}`}
               aria-pressed={moreShows !== null}
               disabled={project.disabled}
-              className={CELL_CLASS_NAME}
+              className={tileClassName}
             >
               {moreShows === null ? (
-                <span className="grid size-8 place-items-center rounded-lg bg-surface-recessed">
+                <span
+                  className={
+                    isCompactAbove
+                      ? "grid size-9 place-items-center rounded-[10px] bg-surface-recessed"
+                      : "grid size-8 place-items-center rounded-lg bg-surface-recessed"
+                  }
+                >
                   <Icon name="ChevronDown" className="size-4" aria-hidden />
                 </span>
               ) : (
@@ -481,6 +621,7 @@ function WhereLine({
   onPick,
   environmentProviderInputsSlot,
   machineProviderInputsSlot,
+  variant = "default",
 }: {
   where: NewChatWhere;
   projectId: string | null;
@@ -491,7 +632,10 @@ function WhereLine({
   onPick: (pick: WherePick) => void;
   environmentProviderInputsSlot: ReactNode;
   machineProviderInputsSlot: ReactNode;
+  variant?: NewChatDockVariant;
 }) {
+  const isCompactAbove = variant === "compact-above";
+
   const {
     host,
     newWorktreeAvailable,
@@ -516,10 +660,14 @@ function WhereLine({
           onPick({ kind: "hostless", providerId })
         }
         onSetup={(target) => environment.onRequestMachineSetup?.(target)}
+        variant={variant}
       />
       <div
         data-new-chat-where=""
-        className="flex flex-wrap items-center justify-center gap-1 empty:hidden"
+        className={cn(
+          "flex flex-wrap items-center justify-center empty:hidden",
+          isCompactAbove ? "gap-1.5" : "gap-1",
+        )}
       >
         {!projectless && host !== null && projectId !== null ? (
           <>
@@ -532,6 +680,7 @@ function WhereLine({
               otherProviders={otherProviders}
               disabled={disabled}
               onPick={(workspace) => onPick({ kind: "workspace", workspace })}
+              variant={variant}
             />
             {newWorktreeAvailable ? (
               <button
@@ -548,7 +697,9 @@ function WhereLine({
                         : { kind: "new-worktree" },
                   })
                 }
-                className={CHIP_CLASS_NAME}
+                className={
+                  isCompactAbove ? COMPACT_CHIP_CLASS_NAME : CHIP_CLASS_NAME
+                }
               >
                 <Icon name="GitBranch" className="size-3.5" aria-hidden />
                 New worktree
@@ -657,6 +808,7 @@ function MachineMenu({
   onPickHost,
   onPickHostless,
   onSetup,
+  variant = "default",
 }: {
   where: NewChatWhere;
   rows: readonly NewChatMachineOption[] | null;
@@ -667,7 +819,10 @@ function MachineMenu({
   onPickHost: (hostId: string) => void;
   onPickHostless: (providerId: string) => void;
   onSetup: (host: Host) => void;
+  variant?: NewChatDockVariant;
 }) {
+  const isCompactAbove = variant === "compact-above";
+
   if (rows === null) {
     return (
       <span role="status" className="self-center text-xs text-muted-foreground">
@@ -728,17 +883,30 @@ function MachineMenu({
   const overflow = choices.slice(visible.length);
   const hiddenSelection = overflow.find((choice) => choice.selected);
 
+  const itemClassName = isCompactAbove
+    ? COMPACT_MACHINE_CHIP_CLASS_NAME
+    : CELL_CLASS_NAME;
+
+  const iconClassName = isCompactAbove ? "size-4" : "size-5";
+
+  const labelClassName = isCompactAbove
+    ? "min-w-0 truncate"
+    : "max-w-full truncate";
+
   return (
     <div
       role="group"
       aria-label="Machines"
-      className="flex flex-wrap justify-center gap-1"
+      className={cn(
+        "flex flex-wrap justify-center",
+        isCompactAbove ? "gap-1.5" : "gap-1",
+      )}
     >
       {visible.map((choice) => (
         <button
           key={choice.key}
           type="button"
-          className={CELL_CLASS_NAME}
+          className={itemClassName}
           aria-label={`Machine: ${choice.name}`}
           aria-description={machineDescription(choice)}
           aria-pressed={choice.selected}
@@ -749,10 +917,10 @@ function MachineMenu({
           <MachineChoiceIcon
             localHostId={localHostId}
             choice={choice}
-            className="size-5"
+            className={iconClassName}
           />
           <span
-            className="max-w-full truncate"
+            className={labelClassName}
             title={[choice.name, machineDescription(choice)]
               .filter(Boolean)
               .join(" · ")}
@@ -766,7 +934,7 @@ function MachineMenu({
           <DropdownMenuTrigger asChild disabled={disabled}>
             <button
               type="button"
-              className={CELL_CLASS_NAME}
+              className={itemClassName}
               aria-label={
                 hiddenSelection
                   ? `More machines: ${hiddenSelection.name}`
@@ -781,9 +949,9 @@ function MachineMenu({
               <MachineChoiceIcon
                 localHostId={localHostId}
                 choice={hiddenSelection}
-                className="size-5"
+                className={iconClassName}
               />
-              <span className="max-w-full truncate">
+              <span className={labelClassName}>
                 {hiddenSelection?.name ?? "More"}
               </span>
             </button>
@@ -899,6 +1067,7 @@ function WorkspaceMenu({
   otherProviders,
   disabled,
   onPick,
+  variant = "default",
 }: {
   projectId: string;
   host: Host;
@@ -908,7 +1077,9 @@ function WorkspaceMenu({
   otherProviders: readonly SystemEnvironmentProvider[];
   disabled: boolean;
   onPick: (workspace: Exclude<NewChatWorkspace, { kind: "personal" }>) => void;
+  variant?: NewChatDockVariant;
 }) {
+  const isCompactAbove = variant === "compact-above";
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const branches = useProjectSourceBranches(projectId, host.id, { limit: 1 });
@@ -961,7 +1132,7 @@ function WorkspaceMenu({
         <button
           type="button"
           aria-label={`Start in: ${label}`}
-          className={CHIP_CLASS_NAME}
+          className={isCompactAbove ? COMPACT_CHIP_CLASS_NAME : CHIP_CLASS_NAME}
         >
           <Icon
             name={
@@ -990,7 +1161,8 @@ function WorkspaceMenu({
         align="center"
         aria-label="Start in"
         mobileTitle="Start in"
-        className="w-72 p-1.5"
+        mobileClassName="omnyo-glass-sheet rounded-t-[24px] border-x-0 border-b-0 border-t border-(--material-line) shadow-(--material-shadow-float)"
+        className="w-72 p-1.5 max-md:w-full max-md:px-2 max-md:pt-1 max-md:pb-3"
       >
         <MenuHeading>Start in</MenuHeading>
         <MenuRow
@@ -1018,7 +1190,7 @@ function WorkspaceMenu({
             placeholder="Search worktrees"
             aria-label="Search worktrees"
             className={cn(
-              "mb-1 h-7 w-full rounded-md border border-input bg-surface-recessed px-2 text-xs text-foreground placeholder:text-subtle-foreground",
+              "mb-1 h-7 w-full rounded-md border border-input bg-surface-recessed px-2 text-xs text-foreground placeholder:text-subtle-foreground max-md:h-10 max-md:rounded-xl max-md:px-3 max-md:text-sm",
               FIELD_FOCUS_RING_CLASS,
             )}
           />
@@ -1084,7 +1256,7 @@ function WorkspaceMenu({
 
 function MenuHeading({ children }: { children: string }) {
   return (
-    <div className="px-2 pb-1 pt-2 text-2xs font-medium text-subtle-foreground first:pt-1">
+    <div className="px-2 pb-1 pt-2 text-2xs font-medium text-subtle-foreground first:pt-1 max-md:px-3 max-md:text-xs">
       {children}
     </div>
   );
@@ -1143,11 +1315,13 @@ function MachineSwitchNote({
   project,
   environment,
   defaultThreadMachineId,
+  variant = "default",
 }: {
   where: NewChatWhere;
   project: NewThreadProjectConfig;
   environment: NewThreadEnvironmentConfig;
   defaultThreadMachineId: string | null;
+  variant?: NewChatDockVariant;
 }) {
   const hosts = environment.machines?.hosts ?? [];
 
@@ -1179,7 +1353,12 @@ function MachineSwitchNote({
   if (note === null) return null;
 
   return (
-    <p className="flex justify-center gap-1.5 px-4.5 pb-3 text-center text-xs text-muted-foreground">
+    <p
+      className={cn(
+        "flex justify-center gap-1.5 text-center text-xs text-muted-foreground",
+        variant === "compact-above" ? "px-2 pb-0.5 pt-0.5" : "px-4.5 pb-3",
+      )}
+    >
       <Icon name="Info" className="mt-0.5 size-3.5 shrink-0" aria-hidden />
       <span>{note}</span>
     </p>

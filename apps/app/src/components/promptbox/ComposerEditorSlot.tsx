@@ -271,7 +271,7 @@ export function ComposerEditorSlot({
         aria-busy={inputLocked || undefined}
         onPointerDown={onPointerDown}
         className={cn(
-          "relative grid w-full overflow-y-auto bg-transparent px-4 py-2 outline-none",
+          "relative grid w-full min-w-0 grid-cols-[minmax(0,1fr)] overflow-x-hidden overflow-y-auto bg-transparent px-4 py-2 outline-none",
           leadingInset && "pl-2.5",
           COARSE_POINTER_TEXT_BASE_CLASS,
           "md:text-base",
@@ -305,9 +305,9 @@ export function ComposerEditorSlot({
             data-promptbox-editor-content=""
             data-promptbox-compact-content={isCompactLayout ? "" : undefined}
             className={cn(
-              "h-full min-h-full [grid-area:1/1]",
+              "h-full min-h-full min-w-0 [grid-area:1/1]",
               isCompactLayout && "flex items-center",
-              "[&_.ProseMirror]:min-h-full [&_.ProseMirror]:leading-[1.7] [&_.ProseMirror]:outline-none",
+              "[&_.ProseMirror]:min-h-full [&_.ProseMirror]:leading-[1.7] [&_.ProseMirror]:break-words [&_.ProseMirror]:outline-none",
               "[&_.ProseMirror_p]:m-0",
               "[&_.ProseMirror_blockquote]:my-1 [&_.ProseMirror_blockquote]:border-l-2 [&_.ProseMirror_blockquote]:border-surface-selected-border [&_.ProseMirror_blockquote]:pl-3 [&_.ProseMirror_blockquote]:text-muted-foreground",
               "[&_.ProseMirror_p.is-editor-empty:first-child::before]:pointer-events-none",

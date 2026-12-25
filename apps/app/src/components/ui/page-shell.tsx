@@ -140,7 +140,7 @@ export function PageShell({
           data-page-scroll-viewport=""
           data-toolbar-scroll-edge=""
           className={cn(
-            "@container/page min-h-0 flex-1 overflow-y-auto",
+            "@container/page min-h-0 flex-1 overflow-x-hidden overflow-y-auto",
             scrollAreaClassName,
           )}
         >

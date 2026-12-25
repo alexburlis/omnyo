@@ -30,6 +30,8 @@ export {
   subscribeToShellCommands,
 } from "./shell-commands";
 
+export { buildDisableZoomScript, VIEWPORT_NO_ZOOM_CONTENT } from "./shell-zoom";
+
 export {
   buildNativeTabBarScript,
   joinInjectedScripts,

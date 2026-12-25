@@ -10,6 +10,7 @@ import {
   TooltipContent,
 } from "@omnyo/shared-ui/tooltip";
 import { useRegisterComposerStripItem } from "./chrome/composer-chrome-registry";
+import { ComposerStripRow } from "./chrome/ComposerStripRow";
 
 type Status = Exclude<ExperimentalComposerSuggestion, { status: "ready" }>;
 
@@ -39,12 +40,9 @@ export function ComposerSuggestionCard({
     tone: suggestion.status === "failed" ? "error" : "neutral",
     version,
     renderStrip: () => (
-      <div
-        data-composer-suggestion-card={suggestion.status}
-        className="flex min-w-0 flex-1 items-center"
-      >
-        {body}
-      </div>
+      <ComposerStripRow data-composer-suggestion-card={suggestion.status}>
+        {renderStripState()}
+      </ComposerStripRow>
     ),
     renderDrawerSection: () => body,
   });
@@ -65,6 +63,89 @@ export function ComposerSuggestionCard({
       {body}
     </section>
   );
+
+  function renderStripState(): ReactNode {
+    switch (suggestion.status) {
+      case "loading":
+        return (
+          <>
+            <Icon
+              name="Sparkles"
+              className="size-3.5 shrink-0 animate-shine-icon"
+              aria-hidden="true"
+            />
+            <span
+              role="status"
+              className="min-w-0 flex-1 truncate animate-shine text-muted-foreground"
+            >
+              Suggesting a reply…
+            </span>
+            <CardRowAction
+              label="Stop suggesting a reply"
+              onClick={() => suggestion.onDismiss()}
+            >
+              <Icon name="Square" /> Stop
+            </CardRowAction>
+          </>
+        );
+      case "failed":
+        return (
+          <>
+            <Icon
+              name="AlertCircle"
+              className="size-3.5 shrink-0 text-destructive-text"
+              aria-hidden="true"
+            />
+            <span className="shrink-0 font-medium text-destructive-text">
+              Couldn’t suggest a reply
+            </span>
+            <span
+              role="alert"
+              title={suggestion.message}
+              className="min-w-0 flex-1 truncate text-muted-foreground"
+            >
+              {suggestion.message}
+            </span>
+            <div className="ml-auto flex shrink-0 items-center gap-1">
+              <CardRowAction label="Retry" onClick={() => suggestion.onRetry()}>
+                <Icon name="RotateCcw" />
+                Retry
+              </CardRowAction>
+              {dismiss}
+            </div>
+          </>
+        );
+      case "none":
+        return (
+          <>
+            <Icon
+              name="Sparkles"
+              className="size-3.5 shrink-0 text-muted-foreground"
+              aria-hidden="true"
+            />
+            <span className="shrink-0 font-medium text-foreground">
+              No suggested reply
+            </span>
+            <span
+              title={suggestion.reason}
+              className="min-w-0 flex-1 truncate text-muted-foreground"
+            >
+              {suggestion.reason}
+            </span>
+            <div className="ml-auto flex shrink-0 items-center gap-1">
+              <CardRowAction
+                label="Suggest a reply anyway"
+                onClick={() => suggestion.onRequest()}
+              >
+                <Icon name="Sparkles" />
+                Suggest anyway
+              </CardRowAction>
+              {dismiss}
+            </div>
+          </>
+        );
+    }
+  }
 
   function renderState(): ReactNode {
     switch (suggestion.status) {

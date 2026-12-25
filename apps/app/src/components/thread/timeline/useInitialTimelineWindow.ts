@@ -8,8 +8,14 @@ import {
 } from "react";
 import {
   readIsAtBottom,
+  readIsTouchScrollInFlight,
   useBottomAnchoredScrollActions,
+  waitForTimelineScrollIdle,
 } from "@/components/ui/bottom-anchored-scroll-body";
+import {
+  findFirstVisibleRow,
+  timelineViewportTop,
+} from "@/components/ui/bottom-anchored-scroll-snapshot";
 
 export const INITIAL_TIMELINE_ROWS = 6;
 
@@ -84,6 +90,8 @@ export function useInitialTimelineWindow({
   const latest = useRef({ anchor, count, start });
   latest.current = { anchor, count, start };
 
+  const pendingIdleRevealRef = useRef<AbortController | null>(null);
+
   const reveal = useCallback(
     (reason: "interaction" | "background" | "all" = "interaction") => {
       const { anchor: current, count: total, start: first } = latest.current;
@@ -91,6 +99,27 @@ export function useInitialTimelineWindow({
       if (first === 0) return;
 
       const following = current && readIsAtBottom(current);
+
+      if (
+        reason !== "all" &&
+        current &&
+        !following &&
+        readIsTouchScrollInFlight(current)
+      ) {
+        if (pendingIdleRevealRef.current === null) {
+          const controller = new AbortController();
+          pendingIdleRevealRef.current = controller;
+          void waitForTimelineScrollIdle(current, controller.signal).then(
+            () => {
+              if (controller.signal.aborted) return;
+              pendingIdleRevealRef.current = null;
+              reveal("interaction");
+            },
+          );
+        }
+
+        return;
+      }
 
       const mounted = total - first;
 
@@ -115,9 +144,20 @@ export function useInitialTimelineWindow({
         );
 
       if (current && !following) {
-        const element = listRef.current?.querySelector<HTMLElement>(
-          "[data-timeline-row-id]",
-        );
+        const list = listRef.current;
+        const viewport = current.getScrollElement();
+
+        const firstVisible =
+          list && viewport
+            ? (findFirstVisibleRow(list.children, timelineViewportTop(viewport))
+                ?.element ?? null)
+            : null;
+
+        const element =
+          firstVisible instanceof HTMLElement &&
+          firstVisible.hasAttribute("data-timeline-row-id")
+            ? firstVisible
+            : list?.querySelector<HTMLElement>("[data-timeline-row-id]");
 
         if (element) {
           current.holdContentPosition({ edge: "top", element, update });
@@ -129,6 +169,21 @@ export function useInitialTimelineWindow({
       update();
     },
     [listRef],
+  );
+
+  useEffect(() => {
+    if (start === 0) {
+      pendingIdleRevealRef.current?.abort();
+      pendingIdleRevealRef.current = null;
+    }
+  }, [start]);
+
+  useEffect(
+    () => () => {
+      pendingIdleRevealRef.current?.abort();
+      pendingIdleRevealRef.current = null;
+    },
+    [],
   );
 
   useLayoutEffect(() => {

@@ -47,7 +47,7 @@ function Key({
         onPress();
       }}
       className={cn(
-        "flex h-11 min-w-0 flex-1 touch-manipulation items-center justify-center rounded-md font-mono text-xs font-medium text-muted-foreground transition-colors hover:bg-state-hover hover:text-foreground active:bg-state-active active:text-foreground disabled:opacity-40",
+        "flex h-11 min-w-0 flex-1 touch-pan-x touch-pan-y items-center justify-center rounded-md font-mono text-xs font-medium text-muted-foreground transition-colors hover:bg-state-hover hover:text-foreground active:bg-state-active active:text-foreground disabled:opacity-40",
         INSET_FOCUS_RING_CLASS,
         active && "bg-state-active text-foreground",
         className,

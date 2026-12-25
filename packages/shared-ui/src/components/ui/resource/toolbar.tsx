@@ -243,7 +243,7 @@ export function ResourceToolbar({
               }}
               className={cn(
                 "h-8 truncate pl-8 focus:text-clip pointer-coarse:pl-8 max-md:pointer-coarse:h-8",
-                expandSearchOnFocus && "text-xs max-md:pointer-coarse:text-xs",
+                expandSearchOnFocus && "text-xs pointer-coarse:text-base",
                 (searchExpanded || (!searchCondensed && searchValue)) &&
                   "pr-8 pointer-coarse:pr-8",
               )}

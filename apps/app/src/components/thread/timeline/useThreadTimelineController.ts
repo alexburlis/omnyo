@@ -91,6 +91,14 @@ interface UseThreadTimelineControllerArgs {
   threadId: string;
 }
 
+export interface LoadOlderTimelineRowsOptions {
+  waitBeforeCommit?: (signal: AbortSignal) => Promise<void>;
+}
+
+export type LoadOlderTimelineRowsHandler = (
+  options?: LoadOlderTimelineRowsOptions,
+) => Promise<void> | void;
+
 export interface UseThreadTimelineControllerResult {
   activePromptMode: ThreadTimelineResponse["activePromptMode"];
   activeThinking: ThreadTimelineResponse["activeThinking"];
@@ -106,7 +114,9 @@ export interface UseThreadTimelineControllerResult {
   hasOlderTimelineRows: boolean;
   isCatchingUpTimeline: boolean;
   isLoadingOlderTimelineRows: boolean;
-  loadOlderTimelineRows: () => Promise<void>;
+  loadOlderTimelineRows: (
+    options?: LoadOlderTimelineRowsOptions,
+  ) => Promise<void>;
   pendingTodos: ThreadTimelineResponse["pendingTodos"];
   refetchLatestTimeline: () => Promise<unknown>;
   timelineError: Error | null;
@@ -876,262 +886,272 @@ export function useThreadTimelineController({
 
   const hasOlderTimelineRows = nextOlderCursor !== null;
 
-  const readOlderTimelinePage = useCallback(async (): Promise<void> => {
-    const current = currentTrackerRef.current;
-    const latestTimeline = current.latestTimeline;
-    const nextOlderCursor = current.loaded.olderCursor;
-
-    if (
-      !enabled ||
-      !isDocumentVisible ||
-      isPageHidden ||
-      pageHiddenRef.current ||
-      olderPageRequestRef.current !== null ||
-      !latestTimeline ||
-      !nextOlderCursor ||
-      !threadId
-    ) {
-      return;
-    }
-
-    const controller = new AbortController();
-
-    const request: PendingOlderPageRequest = {
-      controller,
-      cursor: nextOlderCursor,
-      historyGeneration: current.historyGeneration,
-      runtimeId:
-        verifiedRuntimeId ??
-        runtimeId ??
-        getThreadOpenRuntimeId(queryClient) ??
-        getThreadTimelineRuntimeId(queryClient, threadId),
-      surfaceKey,
-      historySnapshot: current.loaded.historySnapshot,
-    };
-
-    olderPageRequestRef.current = request;
-    setIsLoadingOlderTimelineRows(true);
-
-    try {
-      const currentRuntimeId =
-        queryClient.getQueryData<string>(runtimeIdentityKey);
+  const readOlderTimelinePage = useCallback(
+    async (options?: LoadOlderTimelineRowsOptions): Promise<void> => {
+      const current = currentTrackerRef.current;
+      const latestTimeline = current.latestTimeline;
+      const nextOlderCursor = current.loaded.olderCursor;
 
       if (
-        controller.signal.aborted ||
-        olderPageRequestRef.current !== request ||
-        getThreadTimelineHistoryGeneration(queryClient, threadId) !==
-          request.historyGeneration ||
-        (request.runtimeId !== undefined &&
-          currentRuntimeId !== undefined &&
-          currentRuntimeId !== request.runtimeId)
+        !enabled ||
+        !isDocumentVisible ||
+        isPageHidden ||
+        pageHiddenRef.current ||
+        olderPageRequestRef.current !== null ||
+        !latestTimeline ||
+        !nextOlderCursor ||
+        !threadId
       ) {
         return;
       }
 
-      const response = await sdk.threads.timeline({
-        beforeAnchorId: request.cursor.anchorId,
-        beforeAnchorSeq: String(request.cursor.anchorSeq),
-        deferContent: THREAD_TIMELINE_DEFER_CONTENT,
-        segmentLimit: String(latestTimeline.timelinePage.segmentLimit),
-        signal: controller.signal,
-        threadId,
-      });
+      const controller = new AbortController();
 
-      if (
-        controller.signal.aborted ||
-        olderPageRequestRef.current !== request ||
-        getThreadTimelineHistoryGeneration(queryClient, threadId) !==
-          request.historyGeneration ||
-        (request.runtimeId !== undefined &&
-          queryClient.getQueryData<string>(runtimeIdentityKey) !== undefined &&
-          queryClient.getQueryData<string>(runtimeIdentityKey) !==
-            request.runtimeId)
-      ) {
-        return;
-      }
+      const request: PendingOlderPageRequest = {
+        controller,
+        cursor: nextOlderCursor,
+        historyGeneration: current.historyGeneration,
+        runtimeId:
+          verifiedRuntimeId ??
+          runtimeId ??
+          getThreadOpenRuntimeId(queryClient) ??
+          getThreadTimelineRuntimeId(queryClient, threadId),
+        surfaceKey,
+        historySnapshot: current.loaded.historySnapshot,
+      };
 
-      updateLoadedTimeline((current) => {
+      olderPageRequestRef.current = request;
+      setIsLoadingOlderTimelineRows(true);
+
+      try {
+        const currentRuntimeId =
+          queryClient.getQueryData<string>(runtimeIdentityKey);
+
         if (
           controller.signal.aborted ||
-          (current.runtimeId !== undefined &&
-            request.runtimeId !== undefined &&
-            current.runtimeId !== request.runtimeId) ||
-          current.historyGeneration !== request.historyGeneration ||
-          current.loaded.surfaceKey !== request.surfaceKey ||
-          !areTimelineHistorySnapshotsCompatible(
-            current.loaded.historySnapshot,
-            request.historySnapshot,
-          ) ||
-          !areTimelineHistorySnapshotsCompatible(
-            current.loaded.historySnapshot,
-            response.timelinePage.historySnapshot,
-          ) ||
-          !areTimelinePaginationCursorsEqual({
-            left: current.loaded.olderCursor,
-            right: request.cursor,
-          }) ||
+          olderPageRequestRef.current !== request ||
+          getThreadTimelineHistoryGeneration(queryClient, threadId) !==
+            request.historyGeneration ||
+          (request.runtimeId !== undefined &&
+            currentRuntimeId !== undefined &&
+            currentRuntimeId !== request.runtimeId)
+        ) {
+          return;
+        }
+
+        const response = await sdk.threads.timeline({
+          beforeAnchorId: request.cursor.anchorId,
+          beforeAnchorSeq: String(request.cursor.anchorSeq),
+          deferContent: THREAD_TIMELINE_DEFER_CONTENT,
+          segmentLimit: String(latestTimeline.timelinePage.segmentLimit),
+          signal: controller.signal,
+          threadId,
+        });
+
+        if (options?.waitBeforeCommit) {
+          await options.waitBeforeCommit(controller.signal);
+        }
+
+        if (
+          controller.signal.aborted ||
+          olderPageRequestRef.current !== request ||
+          getThreadTimelineHistoryGeneration(queryClient, threadId) !==
+            request.historyGeneration ||
+          (request.runtimeId !== undefined &&
+            queryClient.getQueryData<string>(runtimeIdentityKey) !==
+              undefined &&
+            queryClient.getQueryData<string>(runtimeIdentityKey) !==
+              request.runtimeId)
+        ) {
+          return;
+        }
+
+        updateLoadedTimeline((current) => {
+          if (
+            controller.signal.aborted ||
+            (current.runtimeId !== undefined &&
+              request.runtimeId !== undefined &&
+              current.runtimeId !== request.runtimeId) ||
+            current.historyGeneration !== request.historyGeneration ||
+            current.loaded.surfaceKey !== request.surfaceKey ||
+            !areTimelineHistorySnapshotsCompatible(
+              current.loaded.historySnapshot,
+              request.historySnapshot,
+            ) ||
+            !areTimelineHistorySnapshotsCompatible(
+              current.loaded.historySnapshot,
+              response.timelinePage.historySnapshot,
+            ) ||
+            !areTimelinePaginationCursorsEqual({
+              left: current.loaded.olderCursor,
+              right: request.cursor,
+            }) ||
+            getThreadTimelineHistoryGeneration(queryClient, threadId) !==
+              request.historyGeneration
+          ) {
+            return current;
+          }
+
+          const latest = current.latestTimeline ?? latestTimeline;
+
+          const page = mountedOlderRangeFromPage(
+            response,
+            `older:${request.cursor.anchorId}`,
+            latest,
+          );
+
+          return {
+            ...current,
+            runtimeId: request.runtimeId ?? current.runtimeId,
+            ...loadedFromMountedRanges(
+              prependMountedHistoryPage(current.ranges, page),
+              latest,
+              surfaceKey,
+              prependOlderTimelineRows({
+                olderRows: page.rows,
+                loadedRows: current.loaded.rows,
+              }),
+            ),
+          };
+        });
+      } catch (error) {
+        if (
+          controller.signal.aborted ||
+          olderPageRequestRef.current !== request ||
+          currentTrackerRef.current.historyGeneration !==
+            request.historyGeneration ||
           getThreadTimelineHistoryGeneration(queryClient, threadId) !==
             request.historyGeneration
         ) {
-          return current;
+          return;
         }
 
-        const latest = current.latestTimeline ?? latestTimeline;
+        if (
+          !(error instanceof Error) ||
+          !isStaleTimelinePaginationCursorError(error)
+        ) {
+          throw error;
+        }
 
-        const page = mountedOlderRangeFromPage(
-          response,
-          `older:${request.cursor.anchorId}`,
-          latest,
-        );
+        const latestTimelineResult = await refetchLatestTimeline();
 
-        return {
-          ...current,
-          runtimeId: request.runtimeId ?? current.runtimeId,
-          ...loadedFromMountedRanges(
-            prependMountedHistoryPage(current.ranges, page),
-            latest,
-            surfaceKey,
-            prependOlderTimelineRows({
-              olderRows: page.rows,
-              loadedRows: current.loaded.rows,
-            }),
-          ),
-        };
-      });
-    } catch (error) {
-      if (
-        controller.signal.aborted ||
-        olderPageRequestRef.current !== request ||
-        currentTrackerRef.current.historyGeneration !==
-          request.historyGeneration ||
-        getThreadTimelineHistoryGeneration(queryClient, threadId) !==
-          request.historyGeneration
-      ) {
-        return;
-      }
-
-      if (
-        !(error instanceof Error) ||
-        !isStaleTimelinePaginationCursorError(error)
-      ) {
-        throw error;
-      }
-
-      const latestTimelineResult = await refetchLatestTimeline();
-
-      if (
-        controller.signal.aborted ||
-        olderPageRequestRef.current !== request ||
-        currentTrackerRef.current.historyGeneration !==
-          request.historyGeneration ||
-        getThreadTimelineHistoryGeneration(queryClient, threadId) !==
-          request.historyGeneration
-      ) {
-        return;
-      }
-
-      const recoveredLatestTimeline =
-        latestTimelineResult.data ?? latestTimeline;
-
-      updateLoadedTimeline((current) => {
         if (
           controller.signal.aborted ||
-          (current.runtimeId !== undefined &&
-            request.runtimeId !== undefined &&
-            current.runtimeId !== request.runtimeId) ||
-          current.historyGeneration !== request.historyGeneration ||
-          current.loaded.surfaceKey !== request.surfaceKey ||
-          !areTimelinePaginationCursorsEqual({
-            left: current.loaded.olderCursor,
-            right: request.cursor,
-          })
+          olderPageRequestRef.current !== request ||
+          currentTrackerRef.current.historyGeneration !==
+            request.historyGeneration ||
+          getThreadTimelineHistoryGeneration(queryClient, threadId) !==
+            request.historyGeneration
         ) {
-          return current;
+          return;
         }
 
-        if (!recoveredLatestTimeline) {
-          return {
-            ...current,
-            pages: [],
-            ranges: [],
-            loaded: { ...current.loaded, olderCursor: null },
-          };
-        }
+        const recoveredLatestTimeline =
+          latestTimelineResult.data ?? latestTimeline;
 
-        const loaded = recoverLoadedTimelineAfterStaleCursor({
-          current: current.loaded,
-          latestTimeline: recoveredLatestTimeline,
-          surfaceKey: request.surfaceKey,
-        });
+        updateLoadedTimeline((current) => {
+          if (
+            controller.signal.aborted ||
+            (current.runtimeId !== undefined &&
+              request.runtimeId !== undefined &&
+              current.runtimeId !== request.runtimeId) ||
+            current.historyGeneration !== request.historyGeneration ||
+            current.loaded.surfaceKey !== request.surfaceKey ||
+            !areTimelinePaginationCursorsEqual({
+              left: current.loaded.olderCursor,
+              right: request.cursor,
+            })
+          ) {
+            return current;
+          }
 
-        if (
-          readTimelineHistoryIdentity(current.loaded.historySnapshot) !==
-            null &&
-          areTimelineHistorySnapshotsCompatible(
-            current.loaded.historySnapshot,
-            recoveredLatestTimeline.timelinePage.historySnapshot,
-          )
-        ) {
-          const ranges = reconcileMountedHistory(
-            current.ranges,
-            recoveredLatestTimeline,
-            current.loaded.latestWindowEndSequence,
-          );
+          if (!recoveredLatestTimeline) {
+            return {
+              ...current,
+              pages: [],
+              ranges: [],
+              loaded: { ...current.loaded, olderCursor: null },
+            };
+          }
 
-          const oldest = ranges[0];
+          const loaded = recoverLoadedTimelineAfterStaleCursor({
+            current: current.loaded,
+            latestTimeline: recoveredLatestTimeline,
+            surfaceKey: request.surfaceKey,
+          });
 
-          if (oldest)
-            ranges[0] = { ...oldest, olderCursor: loaded.olderCursor };
+          if (
+            readTimelineHistoryIdentity(current.loaded.historySnapshot) !==
+              null &&
+            areTimelineHistorySnapshotsCompatible(
+              current.loaded.historySnapshot,
+              recoveredLatestTimeline.timelinePage.historySnapshot,
+            )
+          ) {
+            const ranges = reconcileMountedHistory(
+              current.ranges,
+              recoveredLatestTimeline,
+              current.loaded.latestWindowEndSequence,
+            );
+
+            const oldest = ranges[0];
+
+            if (oldest)
+              ranges[0] = { ...oldest, olderCursor: loaded.olderCursor };
+
+            return {
+              ...current,
+              runtimeId: request.runtimeId ?? current.runtimeId,
+              latestTimeline: recoveredLatestTimeline,
+              ...loadedFromMountedRanges(
+                ranges,
+                recoveredLatestTimeline,
+                request.surfaceKey,
+              ),
+            };
+          }
 
           return {
             ...current,
             runtimeId: request.runtimeId ?? current.runtimeId,
             latestTimeline: recoveredLatestTimeline,
-            ...loadedFromMountedRanges(
-              ranges,
-              recoveredLatestTimeline,
-              request.surfaceKey,
-            ),
+            loaded,
+            pages: [latestTimelinePage(recoveredLatestTimeline)],
+            ranges: [
+              mountedRangeFromPage(
+                recoveredLatestTimeline,
+                `head:${recoveredLatestTimeline.maxSeq}`,
+              ),
+            ],
           };
+        });
+      } finally {
+        if (olderPageRequestRef.current === request) {
+          olderPageRequestRef.current = null;
+          setIsLoadingOlderTimelineRows(false);
         }
-
-        return {
-          ...current,
-          runtimeId: request.runtimeId ?? current.runtimeId,
-          latestTimeline: recoveredLatestTimeline,
-          loaded,
-          pages: [latestTimelinePage(recoveredLatestTimeline)],
-          ranges: [
-            mountedRangeFromPage(
-              recoveredLatestTimeline,
-              `head:${recoveredLatestTimeline.maxSeq}`,
-            ),
-          ],
-        };
-      });
-    } finally {
-      if (olderPageRequestRef.current === request) {
-        olderPageRequestRef.current = null;
-        setIsLoadingOlderTimelineRows(false);
       }
-    }
-  }, [
-    enabled,
-    isDocumentVisible,
-    isPageHidden,
-    queryClient,
-    runtimeIdentityKey,
-    refetchLatestTimeline,
-    runtimeId,
-    verifiedRuntimeId,
-    surfaceKey,
-    threadId,
-    updateLoadedTimeline,
-  ]);
+    },
+    [
+      enabled,
+      isDocumentVisible,
+      isPageHidden,
+      queryClient,
+      runtimeIdentityKey,
+      refetchLatestTimeline,
+      runtimeId,
+      verifiedRuntimeId,
+      surfaceKey,
+      threadId,
+      updateLoadedTimeline,
+    ],
+  );
 
   const loadOlderTimelineRows = useCallback(
-    () =>
-      nextOlderCursor === null ? Promise.resolve() : readOlderTimelinePage(),
+    (options?: LoadOlderTimelineRowsOptions) =>
+      nextOlderCursor === null
+        ? Promise.resolve()
+        : readOlderTimelinePage(options),
     [nextOlderCursor, readOlderTimelinePage],
   );
 

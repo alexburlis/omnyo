@@ -4,6 +4,7 @@ import { Button } from "@omnyo/shared-ui/button";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { PromptStackCard } from "@/components/promptbox/banner/PromptStackCard";
 import { useRegisterComposerStripItem } from "@/components/promptbox/chrome/composer-chrome-registry";
+import { ComposerStripRow } from "@/components/promptbox/chrome/ComposerStripRow";
 import { rawStringLocalStorage } from "@/lib/browser-storage";
 
 interface ThreadModelFallbackCardProps {
@@ -110,7 +111,35 @@ export function ThreadModelFallbackCard({
           drawerGroup: "notices",
           tone: "warning",
           version: `${occurrence}:${fallback.originalModel}:${fallback.fallbackModel}`,
-          renderStrip: () => row,
+          renderStrip: () => (
+            <ComposerStripRow role="status" aria-live="polite">
+              <Icon
+                name="AlertTriangle"
+                className="size-3.5 shrink-0 text-warning-text"
+                aria-hidden="true"
+              />
+              <span className="shrink-0 font-medium text-foreground">
+                Model fallback
+              </span>
+              <span
+                className="min-w-0 flex-1 truncate text-muted-foreground"
+                title={fallback.message}
+              >
+                Switched from {modelLabel(fallback.originalModel)} to{" "}
+                {modelLabel(fallback.fallbackModel)}
+              </span>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-xs"
+                aria-label="Dismiss model fallback"
+                className="shrink-0 text-muted-foreground"
+                onClick={dismiss}
+              >
+                <Icon name="X" aria-hidden="true" />
+              </Button>
+            </ComposerStripRow>
+          ),
           renderDrawerSection: () => row,
         },
   );

@@ -57,16 +57,16 @@ import { glidePromptBoxHeight } from "./prompt-box-height-glide";
 import { COMPOSER_TOOL_BUTTON_CLASS } from "./composer-tool-button";
 import { ComposerBannersSlot } from "@/components/plugin/PluginComposerBanners";
 import { MobilePendingInteractionProvider } from "@/components/thread/pending-interactions/MobilePendingInteraction";
-import {
-  MobileNeedsYouHeaderButton,
-  useMobileNeedsYouHeaderButtonVisible,
-} from "@/components/thread/mobile-needs-you";
+import { useMobileNeedsYouReopen } from "@/components/thread/mobile-needs-you";
+import { StatusDot } from "@omnyo/shared-ui/status-dot";
 import {
   ComposerAboveDock,
   ComposerBannerStack,
   ComposerChromeProvider,
   ComposerErrorCard,
   ComposerLiveActivityRegistrar,
+  ComposerStripButton,
+  ComposerStripRow,
   ComposerUnifiedStrip,
   useRegisterComposerStripItem,
 } from "./chrome";
@@ -1020,6 +1020,44 @@ function FollowUpPromptBoxWithComposer({
   );
 }
 
+function MobileNeedsYouReopenRegistrar({
+  threadId,
+  enabled,
+}: {
+  threadId: string | null;
+  enabled: boolean;
+}) {
+  const reopen = useMobileNeedsYouReopen(enabled ? threadId : null);
+
+  useRegisterComposerStripItem(
+    reopen === null
+      ? null
+      : {
+          id: "mobile-needs-you-reopen",
+          category: "action",
+          priority: 19,
+          tone: "warning",
+          version: threadId ?? "",
+          renderStrip: () => (
+            <ComposerStripButton
+              aria-label="Needs you: reopen pending request"
+              onClick={reopen}
+            >
+              <StatusDot tone="warning" />
+              <span className="shrink-0 font-medium text-foreground">
+                Needs you
+              </span>
+              <span className="min-w-0 truncate text-muted-foreground">
+                · Tap to reopen
+              </span>
+            </ComposerStripButton>
+          ),
+        },
+  );
+
+  return null;
+}
+
 function ComposerModeRegistrars({
   isShellMode,
   handoff,
@@ -1040,7 +1078,7 @@ function ComposerModeRegistrars({
           tone: "mode",
           version: "shell-mode",
           renderStrip: () => (
-            <div className="flex min-w-0 flex-1 items-center gap-1.5">
+            <ComposerStripRow>
               <div className="min-w-0 flex-1">
                 <ComposerShellModeHeader />
               </div>
@@ -1055,7 +1093,7 @@ function ComposerModeRegistrars({
                   Esc
                 </Button>
               ) : null}
-            </div>
+            </ComposerStripRow>
           ),
         }
       : handoff?.active
@@ -1063,28 +1101,51 @@ function ComposerModeRegistrars({
             id: "handoff-mode",
             category: "mode",
             priority: 12,
+            drawerGroup: "notices",
             tone: "mode",
             version: `handoff:${executionControlsDisabled}`,
             renderStrip: () => (
-              <div className="flex min-w-0 flex-1 items-center gap-1.5 text-xs text-muted-foreground">
+              <ComposerStripRow className="text-muted-foreground">
                 <Icon
                   name="MessageSquarePlus"
                   className="size-3.5 shrink-0 text-timeline-accent"
                   aria-hidden
                 />
-                <span className="font-medium text-foreground">
+                <span className="min-w-0 truncate font-medium text-foreground">
                   Handoff to new chat
                 </span>
                 <Button
                   type="button"
-                  size="icon"
+                  size="icon-xs"
                   variant="ghost"
-                  className="ml-auto size-6 shrink-0 text-subtle-foreground"
+                  className="ml-auto shrink-0 text-subtle-foreground"
                   onClick={handoff.onExit}
                   disabled={executionControlsDisabled}
                   aria-label="Exit handoff"
                 >
                   <Icon name="X" className="size-3" aria-hidden />
+                </Button>
+              </ComposerStripRow>
+            ),
+            renderDrawerSection: () => (
+              <div className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+                <Icon
+                  name="MessageSquarePlus"
+                  className="size-3.5 shrink-0 text-timeline-accent"
+                  aria-hidden
+                />
+                <span className="min-w-0 flex-1 font-medium text-foreground">
+                  Handoff to new chat
+                </span>
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="ghost"
+                  onClick={handoff.onExit}
+                  disabled={executionControlsDisabled}
+                  aria-label="Exit handoff"
+                >
+                  Exit
                 </Button>
               </div>
             ),
@@ -1170,12 +1231,6 @@ function DefaultFollowUpComposer({
 
   const announceActivity = workingActivity !== null && !workingIsOnStrip;
 
-  const needsYouHeaderButtonVisible =
-    useMobileNeedsYouHeaderButtonVisible(threadId);
-
-  const showNeedsYouReopenButton =
-    isCompactViewport && needsYouHeaderButtonVisible;
-
   const statusContent = (
     <ComposerBannersSlot
       enabled={hasPluginComposerScope}
@@ -1194,21 +1249,8 @@ function DefaultFollowUpComposer({
     </ComposerBannersSlot>
   );
 
-  const needsYouReopenButton =
-    showNeedsYouReopenButton && threadId !== null ? (
-      <MobileNeedsYouHeaderButton threadId={threadId} />
-    ) : null;
-
-  const trailingArchiveAction =
-    isCompactViewport && showsPrompt ? mobileArchiveAction : null;
-
   const trailingAction =
-    needsYouReopenButton !== null || trailingArchiveAction !== null ? (
-      <>
-        {needsYouReopenButton}
-        {trailingArchiveAction}
-      </>
-    ) : null;
+    isCompactViewport && showsPrompt ? mobileArchiveAction : null;
 
   return (
     <MobilePendingInteractionProvider>
@@ -1216,6 +1258,10 @@ function DefaultFollowUpComposer({
         activity={showsPrompt ? workingActivity : null}
         showWorkingTime={showWorkingTime}
         hasBackgroundActivity={backgroundActivity !== null}
+      />
+      <MobileNeedsYouReopenRegistrar
+        threadId={threadId}
+        enabled={isCompactViewport && showsPrompt}
       />
       <ComposerModeRegistrars
         isShellMode={isShellMode}

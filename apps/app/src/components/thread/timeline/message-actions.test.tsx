@@ -254,6 +254,8 @@ describe("MessageTouchActions", () => {
 
     const selection = window.getSelection();
     expect(column.className).not.toContain("select-none");
+    expect(column.className).toContain("select-text");
+    expect(column.getAttribute("data-message-selecting-text")).toBe("true");
     expect(selection?.toString()).toContain("Found a real bug.");
     expect(
       selection?.getRangeAt(0).intersectsNode(screen.getByTestId("prose")),
@@ -265,6 +267,8 @@ describe("MessageTouchActions", () => {
     });
 
     expect(column.className).toContain("select-none");
+    expect(column.className).not.toContain("select-text");
+    expect(column.getAttribute("data-message-selecting-text")).toBeNull();
   });
 });
 

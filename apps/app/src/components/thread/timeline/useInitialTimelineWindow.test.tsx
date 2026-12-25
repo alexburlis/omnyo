@@ -322,3 +322,71 @@ it("reads the live scroll edge for a prepend without rerendering the list on edg
   expect(renders).not.toHaveBeenCalled();
   expect(ready).toHaveBeenCalledTimes(1);
 });
+
+it("defers reveal while a touch scroll is in flight and cancels cleanly on unmount", async () => {
+  let resolveIdle!: () => void;
+  let inFlight = true;
+
+  const touchActions = {
+    ...anchor,
+    getIsAtBottom: () => false,
+    syncLayout: vi.fn(),
+    isTouchScrollInFlight: () => inFlight,
+    waitUntilScrollIdle: vi.fn(
+      (signal?: AbortSignal) =>
+        new Promise<void>((resolve) => {
+          resolveIdle = resolve;
+          signal?.addEventListener("abort", () => resolve(), { once: true });
+        }),
+    ),
+  };
+
+  const view = render(
+    <BottomAnchorActionsContext value={touchActions}>
+      <BottomAnchorContext value={{ ...anchor, isAtBottom: false }}>
+        <Timeline />
+      </BottomAnchorContext>
+    </BottomAnchorActionsContext>,
+  );
+
+  expect(mounted).toEqual([34, 35, 36, 37, 38, 39]);
+  fireEvent.touchMove(viewport, { touches: [{ clientY: 100 }] });
+  fireEvent.wheel(viewport, { deltaY: -10 });
+  expect(mounted).toEqual([34, 35, 36, 37, 38, 39]);
+  expect(touchActions.waitUntilScrollIdle).toHaveBeenCalledTimes(1);
+  expect(anchor.holdContentPosition).not.toHaveBeenCalled();
+
+  inFlight = false;
+  await act(async () => {
+    resolveIdle();
+  });
+
+  expect(anchor.holdContentPosition).toHaveBeenCalledTimes(1);
+  expect(mounted).toHaveLength(12);
+  view.unmount();
+
+  mounted = [];
+  inFlight = true;
+  let abortSignal: AbortSignal | undefined;
+  touchActions.waitUntilScrollIdle.mockImplementationOnce(
+    (signal?: AbortSignal) => {
+      abortSignal = signal;
+
+      return new Promise<void>(() => {});
+    },
+  );
+  vi.mocked(anchor.holdContentPosition).mockClear();
+
+  const secondView = render(
+    <BottomAnchorActionsContext value={touchActions}>
+      <BottomAnchorContext value={{ ...anchor, isAtBottom: false }}>
+        <Timeline />
+      </BottomAnchorContext>
+    </BottomAnchorActionsContext>,
+  );
+
+  fireEvent.wheel(viewport, { deltaY: -10 });
+  expect(abortSignal?.aborted).toBe(false);
+  secondView.unmount();
+  expect(abortSignal?.aborted).toBe(true);
+});

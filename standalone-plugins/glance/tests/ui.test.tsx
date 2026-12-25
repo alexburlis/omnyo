@@ -2301,8 +2301,14 @@ describe("Glance user journeys", () => {
         component: () => (
           <Companion
             {...companionProps("inline")}
-            experimental_panel={({ title, children }) => (
-              <section aria-label={title}>{children}</section>
+            experimental_panel={({ title, status, summary, children }) => (
+              <section aria-label={title}>
+                <div data-testid="panel-meta">
+                  <span data-testid="panel-status">{status}</span>
+                  <span data-testid="panel-summary">{summary}</span>
+                </div>
+                {children}
+              </section>
             )}
           />
         ),
@@ -2312,9 +2318,129 @@ describe("Glance user journeys", () => {
     );
     const card = await screen.findByRole("region", { name: "Glance" });
     await within(card).findByText("Ship the redesigned preview");
+    expect(within(card).getByTestId("panel-summary").textContent).toBe("Idle");
     expect(within(card).getAllByText("Ready to review the preview")).toHaveLength(1);
     expect(screen.queryByRole("button", { name: "Close chat card" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Chat card" })).toBeNull();
+  });
+
+  it("passes live panel summary for loaded, work, and failed card states", async () => {
+    const Companion = companion().component;
+
+    const loadedFixtures = fixtures();
+    const loadedView = { ...loadedFixtures.view, threadId: "thr_loaded" };
+
+    const loadedRpc: PluginRpcTestHandlers<GlanceRpcContract> = {
+      ...loadedFixtures.rpc,
+      "card.read": () => ({ view: loadedView }),
+      "card.get": () => ({
+        view: loadedView,
+        conversationSeq: loadedFixtures.data.conversationSeq,
+      }),
+    };
+
+    const activeWork = serverWork("needs-you", "Ready to review the preview");
+    const activeThread = { ...thread("thr_loaded"), experimental_work: activeWork };
+
+    const loadedRender = renderSlot(
+      {
+        component: () => (
+          <Companion
+            {...companionProps("inline")}
+            threadId="thr_loaded"
+            experimental_panel={({ title, status, summary, children }) => (
+              <section aria-label={title}>
+                <span data-testid="panel-status">{status}</span>
+                <span data-testid="panel-summary">{summary}</span>
+                {children}
+              </section>
+            )}
+          />
+        ),
+      },
+      {},
+      {
+        rpc: loadedRpc,
+        sidebarThreads: { threads: [activeThread] },
+        experimental_threadWork: { thr_loaded: activeWork },
+      },
+    );
+
+    const loadedCard = await screen.findByRole("region", { name: "Glance" });
+    await within(loadedCard).findByText("Ship the redesigned preview");
+    const loadedSummary = within(loadedCard).getByTestId("panel-summary").textContent;
+    expect(loadedSummary).toContain("Needs you");
+    expect(loadedSummary).toContain("Ready to review the preview");
+    loadedRender.unmount();
+
+    const workFixtures = fixtures();
+
+    const workRpc: PluginRpcTestHandlers<GlanceRpcContract> = {
+      ...workFixtures.rpc,
+      "card.read": () => ({ view: null }),
+    };
+
+    const work = serverWork("working", "Running checks");
+    const liveThread = { ...thread("thr_work"), experimental_work: work };
+
+    const workView = renderSlot(
+      {
+        component: () => (
+          <Companion
+            {...companionProps("inline")}
+            threadId="thr_work"
+            experimental_panel={({ title, status, summary, children }) => (
+              <section aria-label={title}>
+                <span data-testid="panel-status">{status}</span>
+                <span data-testid="panel-summary">{summary}</span>
+                {children}
+              </section>
+            )}
+          />
+        ),
+      },
+      {},
+      {
+        rpc: workRpc,
+        sidebarThreads: { threads: [liveThread] },
+        experimental_threadWork: { thr_work: work },
+      },
+    );
+
+    const workCard = await screen.findByRole("region", { name: "Glance" });
+    expect(within(workCard).getByTestId("panel-summary").textContent).toContain("Running checks");
+    workView.unmount();
+
+    const failFixtures = fixtures();
+
+    const failRpc: PluginRpcTestHandlers<GlanceRpcContract> = {
+      ...failFixtures.rpc,
+      "card.read": () => Promise.reject(new Error("Card read failed")),
+    };
+
+    renderSlot(
+      {
+        component: () => (
+          <Companion
+            {...companionProps("inline")}
+            threadId="thr_fail"
+            experimental_panel={({ title, status, summary, children }) => (
+              <section aria-label={title}>
+                <span data-testid="panel-status">{status}</span>
+                <span data-testid="panel-summary">{summary}</span>
+                {children}
+              </section>
+            )}
+          />
+        ),
+      },
+      {},
+      { rpc: failRpc, sidebarThreads: { threads: [thread("thr_fail")] } },
+    );
+
+    const failCard = await screen.findByRole("region", { name: "Glance" });
+    await within(failCard).findByText("Card unavailable");
+    expect(within(failCard).getByTestId("panel-summary").textContent).toBe("Card unavailable");
   });
 
   it("shows the redesigned dynamic view beside the chat and marks it seen after two visible seconds", async () => {

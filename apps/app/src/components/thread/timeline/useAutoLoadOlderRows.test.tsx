@@ -3,8 +3,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, renderHook } from "@testing-library/react";
 import type { ReactNode } from "react";
-import { BottomAnchorContext } from "@/components/ui/bottom-anchored-scroll-body.js";
-import type { BottomAnchorContextValue } from "@/components/ui/bottom-anchored-scroll-body.js";
+import {
+  BottomAnchorContext,
+  BottomAnchoredScrollBody,
+  type BottomAnchorContextValue,
+} from "@/components/ui/bottom-anchored-scroll-body.js";
+import type { LoadOlderTimelineRowsOptions } from "./useThreadTimelineController.js";
 import { installControlledResizeObserver } from "@/test/mocks/browser-apis";
 import { useAutoLoadOlderRows } from "./useAutoLoadOlderRows.js";
 
@@ -455,5 +459,149 @@ describe("useAutoLoadOlderRows", () => {
 
     act(() => view.result.current.loadOlderRows());
     expect(onLoadOlderRows).toHaveBeenCalledTimes(2);
+  });
+
+  it("defers older-row commits during touch flicks until scrollend without cascading extra loads", async () => {
+    const resize = installControlledResizeObserver();
+    const { render } = await import("@testing-library/react");
+    const { useState } = await import("react");
+
+    const rowHeights = new Map<string, number>();
+
+    const initialIds = Array.from({ length: 20 }, (_, i) => `row-${i}`);
+
+    for (const id of initialIds) rowHeights.set(id, 100);
+    const olderIds = Array.from({ length: 6 }, (_, i) => `older-${i}`);
+
+    for (const id of olderIds) rowHeights.set(id, 100);
+
+    let commitTriggerCount = 0;
+    let fetchCount = 0;
+    let currentOrder = initialIds;
+
+    function TestTimeline() {
+      const [ids, setIds] = useState(initialIds);
+      const [loading, setLoading] = useState(false);
+
+      const handleLoadOlder = async (
+        options?: LoadOlderTimelineRowsOptions,
+      ) => {
+        fetchCount += 1;
+        setLoading(true);
+        await options?.waitBeforeCommit?.(new AbortController().signal);
+        commitTriggerCount += 1;
+        const nextOrder = [...olderIds, ...ids];
+        currentOrder = nextOrder;
+        setIds(nextOrder);
+        setLoading(false);
+      };
+
+      function AutoLoader() {
+        useAutoLoadOlderRows({
+          hasOlderTimelineRows: true,
+          isLoadingOlderTimelineRows: loading,
+          onLoadOlderRows: handleLoadOlder,
+        });
+
+        return null;
+      }
+
+      return (
+        <BottomAnchoredScrollBody footer={null} maxWidthClassName="max-w-none">
+          <AutoLoader />
+          <div data-timeline-row-list="top-level">
+            {ids.map((id) => (
+              <div key={id} data-timeline-row-id={id}>
+                {id}
+              </div>
+            ))}
+          </div>
+        </BottomAnchoredScrollBody>
+      );
+    }
+
+    const view = render(<TestTimeline />);
+
+    const viewport = view.container.querySelector<HTMLElement>(
+      "[data-page-scroll-viewport]",
+    )!;
+
+    let scrollTop = 0;
+
+    const totalHeight = () =>
+      currentOrder.reduce((sum, id) => sum + (rowHeights.get(id) ?? 0), 0);
+
+    const maxScroll = () => Math.max(0, totalHeight() - 500);
+    Object.defineProperty(viewport, "clientHeight", {
+      configurable: true,
+      get: () => 500,
+    });
+    Object.defineProperty(viewport, "scrollHeight", {
+      configurable: true,
+      get: () => Math.max(500, totalHeight()),
+    });
+    Object.defineProperty(viewport, "scrollTop", {
+      configurable: true,
+      get: () => scrollTop,
+      set: (value: number) => {
+        scrollTop = Math.min(maxScroll(), Math.max(0, value));
+      },
+    });
+    vi.spyOn(viewport, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(0, 0, 320, 500),
+    );
+
+    const placeRows = () => {
+      for (const row of viewport.querySelectorAll<HTMLElement>(
+        "[data-timeline-row-id]",
+      )) {
+        vi.spyOn(row, "getBoundingClientRect").mockImplementation(() => {
+          const id = row.dataset.timelineRowId ?? "";
+          const index = currentOrder.indexOf(id);
+          let top = 0;
+
+          for (const prev of currentOrder.slice(0, index)) {
+            top += rowHeights.get(prev) ?? 0;
+          }
+
+          return new DOMRect(0, top - scrollTop, 320, rowHeights.get(id) ?? 0);
+        });
+      }
+    };
+
+    placeRows();
+    act(() => resize.trigger());
+    act(() => {
+      viewport.dispatchEvent(new Event("scroll"));
+    });
+
+    act(() => {
+      viewport.dispatchEvent(new Event("touchstart"));
+      viewport.dispatchEvent(new Event("touchmove"));
+      viewport.scrollTop = 400;
+      viewport.dispatchEvent(new Event("scroll"));
+      viewport.dispatchEvent(new Event("touchend"));
+    });
+
+    await act(async () => {});
+    expect(fetchCount).toBe(1);
+    expect(commitTriggerCount).toBe(0);
+
+    const row4 = viewport.querySelector<HTMLElement>(
+      '[data-timeline-row-id="row-4"]',
+    )!;
+
+    const beforeRow4Top = row4.getBoundingClientRect().top;
+
+    await act(async () => {
+      viewport.dispatchEvent(new Event("scrollend"));
+    });
+
+    placeRows();
+    act(() => resize.trigger());
+
+    expect(commitTriggerCount).toBe(1);
+    expect(fetchCount).toBe(1);
+    expect(row4.getBoundingClientRect().top).toBe(beforeRow4Top);
   });
 });

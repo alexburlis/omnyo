@@ -13,6 +13,7 @@ import {
   ComposerPanel,
   ComposerPanelSlot,
   useComposerPanel,
+  useComposerPanelsState,
 } from "./ComposerPanels";
 
 afterEach(() => {
@@ -270,4 +271,58 @@ it("avoids display: none inside body[data-software-keyboard=composer] and freeze
   expect(appCss).toContain("--omnyo-keyboard-baseline-height");
   expect(appCss).toContain("--omnyo-keyboard-baseline-safe-bottom");
   expect(appCss).toContain("[data-composer-banner-band-clip]");
+});
+
+it("renders panel summary text and tracks exact visible panel count across temporary open/close", () => {
+  function Probe() {
+    const { panelCount, isReserved } = useComposerPanelsState();
+
+    return (
+      <div
+        data-testid="panel-probe"
+        data-count={String(panelCount)}
+        data-reserved={String(isReserved)}
+      />
+    );
+  }
+
+  const view = render(
+    <Provider>
+      <ComposerPanelsProvider reservedHeight={36}>
+        <Probe />
+        <ComposerPanel
+          title="Glance"
+          icon={null}
+          status={<span data-testid="status">dot</span>}
+          summary="Working · Running checks"
+        >
+          Progress
+        </ComposerPanel>
+        <ComposerPanel
+          title="Dev servers"
+          trigger="2"
+          triggerLabel="2 servers"
+          icon={null}
+        >
+          Web and API
+        </ComposerPanel>
+        <ComposerPanelSlot />
+      </ComposerPanelsProvider>
+    </Provider>,
+  );
+
+  const probe = screen.getByTestId("panel-probe");
+  expect(probe.getAttribute("data-count")).toBe("1");
+  expect(probe.getAttribute("data-reserved")).toBe("true");
+  expect(
+    view.container.querySelector("[data-panel-summary]")?.textContent,
+  ).toBe("Working · Running checks");
+  expect(view.container.querySelector("[data-panel-status]")?.textContent).toBe(
+    "dot",
+  );
+
+  fireEvent.click(button("2 servers"));
+  expect(probe.getAttribute("data-count")).toBe("1");
+  fireEvent.click(button("Dev servers"));
+  expect(probe.getAttribute("data-count")).toBe("1");
 });

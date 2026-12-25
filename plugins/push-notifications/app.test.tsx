@@ -25,6 +25,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LEAVE_MS, type NativeQuestion } from "./chat-notice-model.js";
 import {
   CLIENT_NOTIFICATION_CHANNEL,
+  CLIENT_NOTIFICATION_DISMISS_CHANNEL,
   pushNotificationsRpcContract,
 } from "./contract.js";
 import type { ThreadNotificationInputs } from "./preferences.js";
@@ -1462,6 +1463,26 @@ describe("chat notice cards", () => {
     await waitFor(() => expect(cards()).toEqual(["Waiting chat"]));
     expect(acks(view)).toHaveLength(3);
     expect(native).not.toHaveBeenCalled();
+
+    await view.behavior.emitRealtime(CLIENT_NOTIFICATION_CHANNEL, {
+      ...notice("done-2", "thr_done", "Finished again", "Finished"),
+      kind: "turn-finished",
+    });
+    expect(await screen.findByText("Finished again")).toBeTruthy();
+
+    await view.behavior.emitRealtime(CLIENT_NOTIFICATION_DISMISS_CHANNEL, {
+      threadId: "thr_done",
+      kinds: ["pending-interaction"],
+    });
+    expect(screen.queryByText("Finished again")).toBeTruthy();
+
+    await view.behavior.emitRealtime(CLIENT_NOTIFICATION_DISMISS_CHANNEL, {
+      threadId: "thr_done",
+      kinds: ["turn-finished"],
+    });
+    await waitFor(() =>
+      expect(screen.queryByText("Finished again")).toBeNull(),
+    );
   });
 
   it("shows one card at a time over the chat, cycles the rest, and hides a dismissed card", async () => {
