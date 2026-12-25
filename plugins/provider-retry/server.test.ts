@@ -713,6 +713,88 @@ describe("provider retry plugin", () => {
     },
   );
 
+  it.each([
+    {
+      providerId: "codex",
+      inputAccepted: false,
+      turnId: null,
+      attemptNumber: 1,
+      retry: true,
+    },
+    {
+      providerId: "codex",
+      inputAccepted: true,
+      turnId: null,
+      attemptNumber: 1,
+      retry: false,
+    },
+    {
+      providerId: "codex",
+      inputAccepted: false,
+      turnId: "turn-1",
+      attemptNumber: 1,
+      retry: false,
+    },
+    {
+      providerId: "claude-code",
+      inputAccepted: false,
+      turnId: null,
+      attemptNumber: 1,
+      retry: false,
+    },
+    {
+      providerId: "codex",
+      inputAccepted: false,
+      turnId: null,
+      attemptNumber: 5,
+      retry: false,
+    },
+  ])(
+    "handles codex_thread_closing for $providerId, accepted=$inputAccepted, turnId=$turnId, attempt=$attemptNumber",
+    async ({ providerId, inputAccepted, turnId, attemptNumber, retry }) => {
+      const host = createHost();
+      host.harness.sdk.stub("threads.get", async () =>
+        makeThreadResponse({ id: THREAD_ID, providerId }),
+      );
+      host.harness.sdk.stub("providers.list", async () => [
+        { id: providerId, capabilities: { interactiveOnly: false } },
+      ]);
+      await plugin(host.api);
+
+      const { errors } = await host.harness.behavior.emitThreadEvent(
+        "turn.failed",
+        failure({
+          inputAccepted,
+          turnId,
+          attemptNumber,
+          errorInfo: {
+            category: "unknown",
+            providerCode: "codex_thread_closing",
+            httpStatusCode: null,
+          },
+          rateLimits: rateLimits({ providerId }),
+        }),
+      );
+
+      expect(errors).toEqual([]);
+      expect(host.retries).toHaveLength(retry ? 1 : 0);
+
+      if (retry) {
+        expect(host.retries[0]).toMatchObject({
+          threadId: THREAD_ID,
+          turnRequestId: REQUEST_ID,
+          reason: "Waiting for Codex session to close",
+        });
+        expect(host.retries[0]?.sendAt).toBeGreaterThanOrEqual(
+          NOW_MS + OVERLOAD_RETRY_BASE_MS,
+        );
+        expect(host.retries[0]?.sendAt).toBeLessThan(
+          NOW_MS + OVERLOAD_RETRY_BASE_MS * 2,
+        );
+      }
+    },
+  );
+
   it("asks core to retry the failed turn at the reset window", async () => {
     const host = createHost();
 
