@@ -3092,4 +3092,91 @@ describe("mobile sidebar swipe performance and responsiveness", () => {
     settleMobileToggle();
     expect(panel?.dataset.state).toBe("open");
   });
+
+  it("ignores swipe starts inside the bottom iOS home-indicator zone", () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("innerHeight", 800);
+    document.documentElement.style.setProperty(
+      "--omnyo-safe-area-bottom",
+      "34px",
+    );
+
+    try {
+      renderSelectableSwipeHarness();
+      settleMobileRealization();
+
+      const prose = screen.getByText("Selectable message prose");
+      const panel = getMobilePanel();
+
+      fireTouch(prose, "touchstart", createTouch(30, 750, 1));
+      vi.advanceTimersByTime(16);
+      fireTouch(window, "touchmove", createTouch(240, 750, 1));
+      fireTouchEnd(window, createTouch(240, 750, 1));
+      settleMobileToggle();
+      expect(panel?.dataset.state).toBe("closed");
+
+      fireTouch(prose, "touchstart", createTouch(30, 740, 2));
+      vi.advanceTimersByTime(16);
+      fireTouch(window, "touchmove", createTouch(240, 740, 2));
+      fireTouchEnd(window, createTouch(240, 740, 2));
+      settleMobileToggle();
+      expect(panel?.dataset.state).toBe("open");
+    } finally {
+      document.documentElement.style.removeProperty("--omnyo-safe-area-bottom");
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it.each(["touchcancel", "blur", "visibilitychange"] as const)(
+    "never opens the left sidebar when a fast rightward swipe is interrupted by %s",
+    (eventKind) => {
+      vi.useFakeTimers();
+
+      renderSelectableSwipeHarness();
+      settleMobileRealization();
+
+      const prose = screen.getByText("Selectable message prose");
+      const panel = getMobilePanel();
+
+      fireTouch(prose, "touchstart", createTouch(30, 160, 1));
+      vi.advanceTimersByTime(10);
+      fireTouch(window, "touchmove", createTouch(120, 160, 1));
+      vi.advanceTimersByTime(10);
+      fireTouch(window, "touchmove", createTouch(210, 160, 1));
+
+      if (eventKind === "touchcancel") {
+        const cancelEvent = new Event("touchcancel", {
+          bubbles: true,
+          cancelable: true,
+        });
+
+        Object.defineProperties(cancelEvent, {
+          touches: { value: createTouchList() },
+          changedTouches: { value: createTouchList(createTouch(210, 160, 1)) },
+        });
+        fireEvent(window, cancelEvent);
+      } else if (eventKind === "blur") {
+        fireEvent(window, new Event("blur"));
+      } else {
+        Object.defineProperty(document, "hidden", {
+          configurable: true,
+          value: true,
+        });
+        fireEvent(document, new Event("visibilitychange"));
+      }
+
+      try {
+        settleMobileToggle();
+        expect(panel?.dataset.state).toBe("closed");
+        expect(getDrawerPanelTranslate()).toBe("");
+      } finally {
+        if (eventKind === "visibilitychange") {
+          Object.defineProperty(document, "hidden", {
+            configurable: true,
+            value: false,
+          });
+        }
+      }
+    },
+  );
 });
