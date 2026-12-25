@@ -211,6 +211,20 @@ const MODELS_ETAG_HEADER = "x-models-etag";
 
 const MAX_REMEMBERED_MODELS_ETAGS = 256;
 
+const VERIFIED_ACCOUNT_MODEL_TTL_MS = 60 * 60 * 1_000;
+
+const MERGED_MODEL_CATALOG_CACHE_TTL_MS = 5 * 60 * 1_000;
+
+interface CachedMergedModelCatalog {
+  body: string;
+  etag: string | null;
+  status: number;
+  statusText: string;
+  contentType: string | null;
+  fetchedAt: number;
+  accountsRevision: number;
+}
+
 const CATALOG_TOO_LARGE =
   "The Codex model list exceeded the Account Pooler's size limit.";
 
@@ -376,6 +390,11 @@ export class AccountPoolHub {
   private readonly modelsEtags = new Map<string, string>();
   private readonly catalogProbeRetryAt = new Map<string, number>();
   private readonly catalogInvalidatedAt = new Map<string, number>();
+  private readonly verifiedAccountModels = new Map<string, number>();
+  private readonly mergedModelCatalogCache = new Map<
+    string,
+    CachedMergedModelCatalog
+  >();
 
   constructor(private readonly options: HubOptions) {}
 
@@ -523,6 +542,8 @@ export class AccountPoolHub {
             this.options.quotas.clearPredictionRejection(accountId);
             this.options.quotas.clearModelCatalog(accountId);
             this.catalogProbeRetryAt.delete(accountId);
+            this.clearVerifiedModelsForAccount(accountId);
+            this.mergedModelCatalogCache.clear();
           })
           .finally(() => {
             if (this.refreshes.get(accountId) === flight)
@@ -727,12 +748,14 @@ export class AccountPoolHub {
             );
     }
 
-    let parsed: ReturnType<ProviderAdapter["parseRequest"]> | undefined;
+    let parsed:
+      | Awaited<ReturnType<ProviderAdapter["parseRequest"]>>
+      | undefined;
 
     if (entry) {
       const headers = new Headers(dispatch.headers);
       headers.delete("content-encoding");
-      parsed = adapter.parseRequest(entry.bytes, headers);
+      parsed = await adapter.parseRequest(entry.bytes, headers);
     }
 
     const body = await wire;
@@ -766,6 +789,40 @@ export class AccountPoolHub {
     adapter: ProviderAdapter,
     identity: PoolRunIdentity,
   ): Promise<Response> {
+    const clientVersion = new URL(request.url).searchParams.get(
+      "client_version",
+    );
+
+    const cacheKey = `${identity.actorUserId}\0${clientVersion ?? ""}`;
+    const accountsRevision = this.options.accounts.revision;
+
+    if (identity.purpose !== "model-list") {
+      const cached = this.mergedModelCatalogCache.get(cacheKey);
+
+      if (
+        cached !== undefined &&
+        cached.accountsRevision === accountsRevision &&
+        this.options.now() - cached.fetchedAt <
+          MERGED_MODEL_CATALOG_CACHE_TTL_MS
+      ) {
+        const headers = new Headers();
+
+        if (cached.contentType !== null) {
+          headers.set("content-type", cached.contentType);
+        }
+
+        if (cached.etag !== null) {
+          headers.set("etag", cached.etag);
+        }
+
+        return new Response(cached.body, {
+          status: cached.status,
+          statusText: cached.statusText,
+          headers,
+        });
+      }
+    }
+
     const served: { account: Account | null } = { account: null };
 
     const response = await this.forward(
@@ -825,10 +882,6 @@ export class AccountPoolHub {
     const parsed = parseModelCatalog(body);
 
     if (parsed === null) return reply(body);
-
-    const clientVersion = new URL(request.url).searchParams.get(
-      "client_version",
-    );
 
     const baseEtag = response.headers.get("etag");
 
@@ -894,6 +947,16 @@ export class AccountPoolHub {
     if (!merged.changed) {
       if (baseEtag !== null) this.rememberModelsEtag(contributing, baseEtag);
 
+      this.mergedModelCatalogCache.set(cacheKey, {
+        body,
+        etag: baseEtag,
+        status: response.status,
+        statusText: response.statusText,
+        contentType: headers.get("content-type"),
+        fetchedAt: now,
+        accountsRevision: this.options.accounts.revision,
+      });
+
       return reply(body);
     }
 
@@ -902,6 +965,16 @@ export class AccountPoolHub {
     headers.delete("content-length");
     headers.set("content-type", "application/json");
     headers.set("etag", etag);
+
+    this.mergedModelCatalogCache.set(cacheKey, {
+      body: merged.text,
+      etag,
+      status: response.status,
+      statusText: response.statusText,
+      contentType: "application/json",
+      fetchedAt: now,
+      accountsRevision: this.options.accounts.revision,
+    });
 
     return reply(merged.text);
   }
@@ -950,6 +1023,7 @@ export class AccountPoolHub {
     this.catalogInvalidatedAt.set(account.id, now);
     this.catalogProbeRetryAt.delete(account.id);
     this.options.quotas.clearModelCatalog(account.id);
+    this.mergedModelCatalogCache.clear();
     this.options.onAccountsChanged();
   }
 
@@ -2660,7 +2734,7 @@ export class AccountPoolHub {
     sessionId: string | null,
     isModelList = false,
     bot?: IncludedRoute,
-    parsedHistory?: ReturnType<ProviderAdapter["parseRequest"]>,
+    parsedHistory?: Awaited<ReturnType<ProviderAdapter["parseRequest"]>>,
   ): Promise<Response> {
     const signal = AbortSignal.any([request.signal, this.stopped.signal]);
 
@@ -2699,7 +2773,9 @@ export class AccountPoolHub {
         .map((account) => account.id),
     );
 
-    const parsed = parsedHistory ?? adapter.parseRequest(body, request.headers);
+    const parsed =
+      parsedHistory ?? (await adapter.parseRequest(body, request.headers));
+
     const family = parsed.family;
 
     const model =
@@ -3259,7 +3335,14 @@ export class AccountPoolHub {
 
           let modelRejected = false;
 
-          if (model !== null) {
+          const skipOkSseInspection =
+            model !== null &&
+            response.ok &&
+            !bot &&
+            !selected.markedIncompatible &&
+            this.isVerifiedAccountModel(selected.account.id, model);
+
+          if (model !== null && !skipOkSseInspection) {
             const inspected = await adapter.inspectModelRejection(
               response,
               model,
@@ -3306,8 +3389,13 @@ export class AccountPoolHub {
           if (response.ok && !modelRejected) {
             selected.accept();
 
-            if (model !== null && selected.markedIncompatible)
-              this.clearModelRejection(selected.account, model);
+            if (model !== null) {
+              this.markVerifiedAccountModel(selected.account.id, model);
+
+              if (selected.markedIncompatible) {
+                this.clearModelRejection(selected.account, model);
+              }
+            }
 
             served?.(selected.account);
           }
@@ -4422,7 +4510,41 @@ export class AccountPoolHub {
     );
   }
 
+  private isVerifiedAccountModel(accountId: string, model: string): boolean {
+    const key = `${accountId}\0${model}`;
+    const verifiedAt = this.verifiedAccountModels.get(key);
+
+    if (verifiedAt === undefined) return false;
+
+    if (this.options.now() - verifiedAt >= VERIFIED_ACCOUNT_MODEL_TTL_MS) {
+      this.verifiedAccountModels.delete(key);
+
+      return false;
+    }
+
+    return true;
+  }
+
+  private markVerifiedAccountModel(accountId: string, model: string): void {
+    this.verifiedAccountModels.set(
+      `${accountId}\0${model}`,
+      this.options.now(),
+    );
+  }
+
+  private clearVerifiedModelsForAccount(accountId: string): void {
+    const prefix = `${accountId}\0`;
+
+    for (const key of this.verifiedAccountModels.keys()) {
+      if (key.startsWith(prefix)) {
+        this.verifiedAccountModels.delete(key);
+      }
+    }
+  }
+
   private recordModelRejection(account: Account, model: string): void {
+    this.verifiedAccountModels.delete(`${account.id}\0${model}`);
+    this.mergedModelCatalogCache.clear();
     this.options.quotas.recordModelRejection({
       accountId: account.id,
       model,
@@ -4433,6 +4555,7 @@ export class AccountPoolHub {
   }
 
   private clearModelRejection(account: Account, model: string): void {
+    this.mergedModelCatalogCache.clear();
     this.options.quotas.clearModelRejection(account.id, model);
     this.options.onAccountsChanged();
   }

@@ -263,33 +263,90 @@ function isCodexSharedAppServerEnabled(
   );
 }
 
-function isPooledCodexTokenValue(token: string): boolean {
+const POOL_TOKEN_REBUILD_MARGIN_MS = 2 * 60 * 60 * 1_000;
+
+function parsePooledCodexTokenIdentity(token: string): {
+  stableKey: string;
+  expiresAt: number | null;
+} | null {
   const parts = token.split(".");
 
   if (parts.length !== 3 || parts[0] !== "run1" || !parts[1] || !parts[2]) {
-    return false;
+    return null;
   }
 
   try {
     const parsed = JSON.parse(
       Buffer.from(parts[1], "base64url").toString("utf8"),
     ) as {
+      actorUserId?: unknown;
+      hostId?: unknown;
+      provider?: unknown;
       purpose?: unknown;
       sessionId?: unknown;
+      expiresAt?: unknown;
     };
 
-    return parsed.purpose === "actor-codex-pool" || parsed.sessionId === null;
+    if (parsed.purpose !== "actor-codex-pool" && parsed.sessionId !== null) {
+      return null;
+    }
+
+    return {
+      stableKey: JSON.stringify({
+        actorUserId: parsed.actorUserId ?? null,
+        hostId: parsed.hostId ?? null,
+        provider: parsed.provider ?? null,
+        purpose: parsed.purpose ?? null,
+        sessionId: parsed.sessionId ?? null,
+      }),
+      expiresAt:
+        typeof parsed.expiresAt === "number" &&
+        Number.isFinite(parsed.expiresAt)
+          ? parsed.expiresAt
+          : null,
+    };
   } catch {
-    return false;
+    return null;
   }
+}
+
+function isPooledCodexTokenValue(token: string): boolean {
+  return parsePooledCodexTokenIdentity(token) !== null;
+}
+
+function stableCodexPoolTokenKey(token: string): string {
+  const identity = parsePooledCodexTokenIdentity(token);
+
+  return identity !== null ? identity.stableKey : token;
+}
+
+function readPoolTokenExpiresAt(token: string | undefined): number | null {
+  if (!token) {
+    return null;
+  }
+
+  return parsePooledCodexTokenIdentity(token)?.expiresAt ?? null;
+}
+
+function normalizePoolTokenEnvEntries(
+  entries: [string, string][],
+): [string, string][] {
+  return entries.map(([key, value]) =>
+    key === CODEX_POOL_AUTH_TOKEN_ENV ||
+    key === "OMNYO_ACCOUNT_POOL_PARENT_TOKEN"
+      ? [key, stableCodexPoolTokenKey(value)]
+      : [key, value],
+  );
 }
 
 function nonContextEnvironmentHash(
   envVars: Readonly<Record<string, string>> | undefined,
 ): string {
-  const entries = Object.entries(envVars ?? {})
-    .filter(([key]) => !OMNYO_CONTEXT_ENV_NAMES.has(key))
-    .sort(([left], [right]) => left.localeCompare(right));
+  const entries = normalizePoolTokenEnvEntries(
+    Object.entries(envVars ?? {})
+      .filter(([key]) => !OMNYO_CONTEXT_ENV_NAMES.has(key))
+      .sort(([left], [right]) => left.localeCompare(right)),
+  );
 
   return createHash("sha256").update(JSON.stringify(entries)).digest("hex");
 }
@@ -314,7 +371,9 @@ function codexAppServerPoolKey(
       JSON.stringify({
         codexHome: resolveCodexHome(homedir(), launchEnv),
         openaiBaseUrl: launchEnv[CODEX_POOL_BASE_URL_ENV] ?? null,
-        poolAuthToken: poolAuthToken || null,
+        poolAuthToken: poolAuthToken
+          ? stableCodexPoolTokenKey(poolAuthToken)
+          : null,
         nonContextEnvHash: nonContextEnvironmentHash(envVars),
       }),
     )
@@ -694,6 +753,7 @@ interface SharedCodexAppServer {
   startMutex: Promise<void>;
   lastFootprintCheckAtMs: number;
   footprintCheckInFlight: boolean;
+  poolTokenExpiresAtMs: number | null;
   closing: boolean;
   killPromise: Promise<void> | null;
 }
@@ -721,6 +781,7 @@ interface CodexBridgeSession {
   configuredInstructions: InstructionSectionDigests;
   instructionsInContext: InstructionSectionDigests | null;
   environmentHash: string;
+  poolTokenExpiresAtMs: number | null;
   legacyPoolProviderAdmissionV1: LegacyPoolProviderAdmissionV1 | null;
   turnPermissionSettings: ReturnType<typeof toCodexPermissionSettings>;
   sandboxControl: CodexSandboxControl;
@@ -774,6 +835,18 @@ function createSubAgentUnloader(
     mainThreadId: () => session().codexThreadId,
     connection: () => session().connection,
     isSubAgentOpen: (threadId) => session().translator.isSubAgentOpen(threadId),
+    isForeignSessionThread: (threadId) => {
+      const current = session();
+      const shared = current.sharedConnection;
+
+      if (shared === null || threadId === current.codexThreadId) {
+        return false;
+      }
+
+      const owner = shared.threadLifecycle.getOwner(threadId);
+
+      return owner !== undefined && owner !== current;
+    },
     warn: (message) => {
       process.stderr.write(`${message}\n`);
     },
@@ -1461,10 +1534,25 @@ function acquireSharedConnection(
   poolKey: string,
   envVars: Readonly<Record<string, string>> | undefined,
 ): SharedCodexAppServer {
+  const incomingTokenExpiresAtMs = readPoolTokenExpiresAt(
+    appServerLaunchEnv(envVars)[CODEX_POOL_AUTH_TOKEN_ENV],
+  );
+
   const existing = sharedConnectionsByPoolKey.get(poolKey);
 
   if (existing && !existing.closing && !existing.connection.exited) {
-    return existing;
+    const existingExpiringSoon =
+      existing.poolTokenExpiresAtMs !== null &&
+      incomingTokenExpiresAtMs !== null &&
+      incomingTokenExpiresAtMs > existing.poolTokenExpiresAtMs &&
+      Date.now() >=
+        existing.poolTokenExpiresAtMs - POOL_TOKEN_REBUILD_MARGIN_MS;
+
+    if (!existingExpiringSoon) {
+      return existing;
+    }
+
+    sharedConnectionsByPoolKey.delete(poolKey);
   }
 
   let shared!: SharedCodexAppServer;
@@ -1539,6 +1627,7 @@ function acquireSharedConnection(
     startMutex: Promise.resolve(),
     lastFootprintCheckAtMs: 0,
     footprintCheckInFlight: false,
+    poolTokenExpiresAtMs: incomingTokenExpiresAtMs,
     closing: false,
     killPromise: null,
   };
@@ -1686,8 +1775,10 @@ function requestedDaybreak(options: BridgeExecutionOptions): boolean | null {
 function environmentHash(
   envVars: Readonly<Record<string, string>> | undefined,
 ): string {
-  const entries = Object.entries(envVars ?? {}).sort(([left], [right]) =>
-    left.localeCompare(right),
+  const entries = normalizePoolTokenEnvEntries(
+    Object.entries(envVars ?? {}).sort(([left], [right]) =>
+      left.localeCompare(right),
+    ),
   );
 
   return createHash("sha256").update(JSON.stringify(entries)).digest("hex");
@@ -3064,6 +3155,9 @@ async function constructThreadSession(
     ),
     instructionsInContext: null,
     environmentHash: envHash,
+    poolTokenExpiresAtMs: readPoolTokenExpiresAt(
+      launchEnv[CODEX_POOL_AUTH_TOKEN_ENV],
+    ),
     legacyPoolProviderAdmissionV1: null,
     turnPermissionSettings: toCodexPermissionSettings({
       additionalWorkspaceWriteRoots: decoded.additionalWorkspaceWriteRoots,
@@ -3733,6 +3827,7 @@ function registerResumableSession(session: CodexBridgeSession): void {
     configuredInstructions: session.configuredInstructions,
     instructionsInContext: session.instructionsInContext,
     environmentHash: session.environmentHash,
+    poolTokenExpiresAtMs: session.poolTokenExpiresAtMs,
     legacyPoolProviderAdmissionV1: session.legacyPoolProviderAdmissionV1,
     turnPermissionSettings: session.turnPermissionSettings,
     sandboxControl: session.sandboxControl,
@@ -4182,6 +4277,27 @@ async function requireLiveSessionForTurn(
       params.options,
       "Execution settings changed; the codex session was rebuilt to apply them.",
     );
+  } else {
+    const turnPoolTokenExpiresAtMs = readPoolTokenExpiresAt(
+      turnEnvVars[CODEX_POOL_AUTH_TOKEN_ENV],
+    );
+
+    const activeTokenExpiresAtMs =
+      session.sharedConnection?.poolTokenExpiresAtMs ??
+      session.poolTokenExpiresAtMs;
+
+    if (
+      activeTokenExpiresAtMs !== null &&
+      turnPoolTokenExpiresAtMs !== null &&
+      turnPoolTokenExpiresAtMs > activeTokenExpiresAtMs &&
+      Date.now() >= activeTokenExpiresAtMs - POOL_TOKEN_REBUILD_MARGIN_MS
+    ) {
+      session = await rebuildThreadSession(
+        session,
+        params.options,
+        "Account pool token approached expiry; the codex session was rebuilt with a fresh token.",
+      );
+    }
   }
 
   if (session.connection === null) {

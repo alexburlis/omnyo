@@ -52,7 +52,7 @@ function describeCard(view: CardView | null): string {
   return lines.join("\n");
 }
 
-const cardInstructions = `On each substantive turn, call glance_set in a separate message before writing the final answer. If unavailable, use omnyo glance set --card-stdin with one JSON line (≤16 KiB) in a quoted heredoc.
+const cardInstructions = `On each substantive turn, call glance_set before writing the final answer; batch it in the same tool turn as report_chat_outcome or your final tool calls rather than taking an extra round. If unavailable, use omnyo glance set --card-stdin with one JSON line (≤16 KiB) in a quoted heredoc.
 
 Use short, plain rows about the main request. Set goal (≤80 characters) on the first card and update only when the owner changes the request. Give the current outcome and impact in headline (one sentence, ≤90). Name the next actor and action in next (≤80). Omit recaps, process narration, side tasks, repeated titles and unrelated outcomes. Keep logs, IDs, paths, status codes, commands, versions, timings and check counts out of rows and sidebar unless essential to act.
 

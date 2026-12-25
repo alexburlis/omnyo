@@ -872,7 +872,7 @@ describe("acp bridge", () => {
       await listModels();
       expect(launchCount()).toBe(1);
 
-      vi.setSystemTime(1_061_000);
+      vi.setSystemTime(1_601_000);
       const refreshed = await listModels();
       expect(launchCount()).toBe(2);
       expect(refreshed).toMatchObject({

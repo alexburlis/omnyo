@@ -50,6 +50,7 @@ export interface SubAgentUnloadHost {
   mainThreadId(): string | null;
   connection(): CodexAppServerConnection | null;
   isSubAgentOpen(threadId: string): boolean;
+  isForeignSessionThread?(threadId: string): boolean;
   warn(message: string): void;
 }
 
@@ -221,7 +222,11 @@ export class SubAgentUnloader {
 
     const threads = await Promise.all(
       loaded.data
-        .filter((threadId) => !this.pending.has(threadId))
+        .filter(
+          (threadId) =>
+            !this.pending.has(threadId) &&
+            !(this.host.isForeignSessionThread?.(threadId) ?? false),
+        )
         .map((threadId) => this.read(connection, threadId)),
     );
 

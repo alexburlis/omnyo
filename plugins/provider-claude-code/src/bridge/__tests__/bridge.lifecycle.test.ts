@@ -173,7 +173,7 @@ describe("bridge session lifecycle and updates", () => {
         type: "preset",
         preset: "claude_code",
         append: instructions,
-        snapshot: false,
+        snapshot: true,
       }),
     },
     {
@@ -181,7 +181,7 @@ describe("bridge session lifecycle and updates", () => {
       expectedSystemPrompt: (instructions: string) => ({
         type: "custom",
         prompt: instructions,
-        snapshot: false,
+        snapshot: true,
       }),
     },
   ] as const)(

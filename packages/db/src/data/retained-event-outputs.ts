@@ -1,4 +1,5 @@
-import { zstdCompressSync, zstdDecompressSync } from "node:zlib";
+import { promisify } from "node:util";
+import { zstdCompress, zstdCompressSync, zstdDecompressSync } from "node:zlib";
 import { and, eq, gt, inArray, lte, sql } from "drizzle-orm";
 import {
   parseLegacyImageGenerationCompletion,
@@ -26,6 +27,7 @@ interface PreparedRetainedEventOutput {
   expiresAt: number;
   outputPath: RetainedEventOutputPath;
   value: string;
+  encodedValue?: string;
 }
 
 interface TruncatedOutput {
@@ -230,6 +232,8 @@ export function prepareLegacyImageGenerationOutputData(args: {
   });
 }
 
+const zstdCompressAsync = promisify(zstdCompress);
+
 const RETAINED_OUTPUT_COMPRESSION_MIN_CHARS = 512;
 
 const RETAINED_OUTPUT_ZSTD_ENCODING = "zstd-b64";
@@ -253,6 +257,45 @@ function encodeRetainedOutputValue(value: string): string {
   return Buffer.byteLength(envelope, "utf8") < rawBytes ? envelope : rawJson;
 }
 
+async function encodeRetainedOutputValueAsync(value: string): Promise<string> {
+  const rawJson = JSON.stringify(value);
+
+  if (rawJson.length < RETAINED_OUTPUT_COMPRESSION_MIN_CHARS) {
+    return rawJson;
+  }
+
+  const rawBytes = Buffer.byteLength(rawJson, "utf8");
+  const compressed = await zstdCompressAsync(Buffer.from(rawJson, "utf8"));
+
+  const envelope = JSON.stringify({
+    __omnyoEncoding: RETAINED_OUTPUT_ZSTD_ENCODING,
+    jsonBytes: rawBytes,
+    data: compressed.toString("base64"),
+  });
+
+  return Buffer.byteLength(envelope, "utf8") < rawBytes ? envelope : rawJson;
+}
+
+export async function prepareCompletedEventOutputDataAsync(
+  args: PrepareCompletedEventOutputDataArgs,
+): Promise<PreparedCompletedEventOutputData> {
+  const prepared = prepareCompletedEventOutputData(args);
+
+  if (prepared.retainedOutput === null) {
+    return prepared;
+  }
+
+  return {
+    data: prepared.data,
+    retainedOutput: {
+      ...prepared.retainedOutput,
+      encodedValue: await encodeRetainedOutputValueAsync(
+        prepared.retainedOutput.value,
+      ),
+    },
+  };
+}
+
 export function insertPreparedRetainedEventOutput(
   db: DbQueryConnection,
   args: InsertPreparedRetainedEventOutputArgs,
@@ -263,7 +306,9 @@ export function insertPreparedRetainedEventOutput(
       expiresAt: args.output.expiresAt,
       outputPath: args.output.outputPath,
       threadId: args.threadId,
-      value: encodeRetainedOutputValue(args.output.value),
+      value:
+        args.output.encodedValue ??
+        encodeRetainedOutputValue(args.output.value),
     })
     .onConflictDoNothing()
     .run();

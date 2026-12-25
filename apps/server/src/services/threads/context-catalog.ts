@@ -314,15 +314,24 @@ export function compactClosingInstructions(
 ): string {
   const steps = ["Check Tidy obligations."];
 
-  if (toolNames.has("glance_set")) {
+  const hasGlance = toolNames.has("glance_set");
+  const hasReport = toolNames.has("report_chat_outcome");
+
+  if (hasGlance && hasReport) {
+    if (strategy === "lookup-activation") {
+      steps.push("Activate the card tool via omnyo_lookup if needed.");
+    }
+
+    steps.push(
+      "Batch glance_set (status, phase, headline) and report_chat_outcome (with reply suggestions) in a single tool turn before replying.",
+    );
+  } else if (hasGlance) {
     if (strategy === "lookup-activation") {
       steps.push("Activate the card tool via omnyo_lookup if needed.");
     }
 
     steps.push("Call glance_set (status, phase, headline).");
-  }
-
-  if (toolNames.has("report_chat_outcome")) {
+  } else if (hasReport) {
     steps.push("Call report_chat_outcome with reply suggestions.");
   }
 

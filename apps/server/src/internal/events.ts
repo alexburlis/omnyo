@@ -12,6 +12,7 @@ import {
   listStoredTurnCompletedKeys,
   listThreadEnvironmentAssignmentsOnHost,
   MissingStoredTurnStartedError,
+  prepareCompletedEventOutputDataAsync,
   PrimaryWriteBusyError,
   readDaemonEventReceiptIndex,
   recordDaemonEventReceipt,
@@ -26,6 +27,7 @@ import type {
   AppendDaemonEventsResult,
   DaemonEventReceiptKey,
   DbTransaction,
+  PreparedCompletedEventOutputData,
 } from "@omnyo/db";
 import {
   hostDaemonEventBatchRequestSchema,
@@ -1791,6 +1793,36 @@ export function registerInternalEventRoutes(
         }
       };
 
+      const preparedOutputs = new WeakMap<
+        HostDaemonEventEnvelope,
+        PreparedCompletedEventOutputData
+      >();
+
+      const preparedAt = Date.now();
+
+      await Promise.all(
+        validatedEntries.map(async (entry) => {
+          if (entry.envelope.event.type !== "item/completed") {
+            return;
+          }
+
+          const stored = toStoredEvent({
+            envelope: entry.envelope,
+            environmentId: entry.environmentId,
+          });
+
+          preparedOutputs.set(
+            entry.envelope,
+            await prepareCompletedEventOutputDataAsync({
+              createdAt: preparedAt,
+              data: stored.data,
+              itemKind: stored.itemKind,
+              type: stored.type,
+            }),
+          );
+        }),
+      );
+
       const writeStartedAt = performance.now();
 
       try {
@@ -1865,13 +1897,22 @@ export function registerInternalEventRoutes(
                 preserveTerminalProvisioningStatus(deps, entry),
               );
 
-              const indexedInputs = labelledEntries.map((entry) => ({
-                eventIndex: entry.eventIndex,
-                input: toStoredEvent({
+              const indexedInputs = labelledEntries.map((entry) => {
+                const stored = toStoredEvent({
                   envelope: entry.envelope,
                   environmentId: entry.environmentId,
-                }),
-              }));
+                });
+
+                const preparedOutput = preparedOutputs.get(entry.envelope);
+
+                return {
+                  eventIndex: entry.eventIndex,
+                  input:
+                    preparedOutput !== undefined
+                      ? { ...stored, preparedOutput }
+                      : stored,
+                };
+              });
 
               const eventInputs = indexedInputs.map((entry) => entry.input);
 

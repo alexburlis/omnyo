@@ -63,9 +63,19 @@ export function captureNativeCleanupHolds(
     const imported = db.get(sql`SELECT 1 FROM native_thread_imports
       WHERE host_id=${hostId} AND provider_id=${providerId} AND lower(source_provider_thread_id)=${id} LIMIT 1`);
 
+    const upperId = id.toUpperCase();
+
+    const candidateIds =
+      sessionId !== id && sessionId !== upperId
+        ? [id, upperId, sessionId]
+        : [id, upperId];
+
     const shared =
       db.get(sql`SELECT 1 FROM events e JOIN threads t ON t.id=e.thread_id
-      WHERE e.type='thread/identity' AND lower(e.provider_thread_id)=${id}
+      WHERE e.type='thread/identity' AND e.provider_thread_id IN (${sql.join(
+        candidateIds.map((value) => sql`${value}`),
+        sql`, `,
+      )})
         AND e.thread_id!=${threadId}
         AND ${phase === "draining" ? sql`t.storage_deleted_at IS NULL` : sql`t.deleted_at IS NULL`} LIMIT 1`);
 

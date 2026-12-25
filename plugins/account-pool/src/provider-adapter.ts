@@ -103,21 +103,23 @@ export async function failedUsageRefresh(
   return { kind: "failed" };
 }
 
+export interface ParsedProviderRequest {
+  family: ModelFamily;
+  model: string | null;
+  serviceTier: string | null;
+  measurement?: CodexMeasurement | null;
+  cacheContext?: CacheContext;
+  affinityId: string | null;
+  parentAffinityId: string | null;
+}
+
 export interface ProviderAdapter {
   provider: PoolProvider;
   upstreamName: string;
   parseRequest(
     body: Uint8Array,
     headers: Headers,
-  ): {
-    family: ModelFamily;
-    model: string | null;
-    serviceTier: string | null;
-    measurement?: CodexMeasurement | null;
-    cacheContext?: CacheContext;
-    affinityId: string | null;
-    parentAffinityId: string | null;
-  };
+  ): ParsedProviderRequest | Promise<ParsedProviderRequest>;
   inspectModelRejection(
     response: Response,
     model: string,
