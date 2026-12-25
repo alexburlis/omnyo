@@ -317,8 +317,16 @@ omnyo run --machine laptop -- git branch -vv
 
 Use the exact machine name or ID. If several checkouts are ready, choose
 one with `--environment <id>` before `--`. Omnyo prints the output and returns
-the command's exit code. After 30 seconds it stops waiting and reports the
-terminal ID. Check that terminal before starting another command.
+the command's exit code.
+
+The 30-second wait starts after the command launches. If the wait times out,
+the command can still be running. Set `TERMINAL_ID` to the reported ID in the same
+chat to wait for completion and read its output without launching it again.
+
+```sh
+omnyo terminal wait "$TERMINAL_ID" --exit
+omnyo terminal output "$TERMINAL_ID"
+```
 
 ### Approve access from a chat
 
