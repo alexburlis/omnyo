@@ -35,13 +35,9 @@ export interface NativeShellChatSummary {
 }
 
 /**
- * Counts chats the way the Chat Topics sidebar's Needs You and Running
- * sections do, so the Chats header never disagrees with the list below it:
- * every listed chat (visible, neither shelved nor archived, sub-chats
- * included) counts once, under its primary work label. A chat that needs you
- * and also has background work counts as needing you only. The sidebar rail's
- * per-root attention counts (`railAttention.ts`) define "running" more widely
- * and stay out of this summary.
+ * Counts top-level chats the way the Chat Topics sidebar's Needs You and
+ * Working sections do: every visible, active root chat (neither shelved nor
+ * archived, excluding child chats) counts once under its primary work label.
  */
 export function summarizeChats(
   threads: readonly ThreadListEntry[],
@@ -50,7 +46,12 @@ export function summarizeChats(
   let running = 0;
 
   for (const thread of threads) {
-    if (thread.visibility !== "visible") continue;
+    if (
+      thread.visibility !== "visible" ||
+      thread.parentThreadId !== null ||
+      thread.lifecycleOwnerThreadId !== null
+    )
+      continue;
 
     if (getThreadLifecycle(thread) !== "active") continue;
     const label = thread.work?.primary.label;

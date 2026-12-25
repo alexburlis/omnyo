@@ -62,7 +62,6 @@ import {
   overridesOpenFailure,
   resolveFailuresForOverride,
 } from "../inbox/engine.js";
-import { inboxRootOf } from "../inbox/family.js";
 import { isCommandTimeoutError } from "../lib/error-log-fields.js";
 import {
   parseStoredQueuedThreadMessageSystemNotice,
@@ -913,13 +912,10 @@ export function releaseFailurePauseForQueuedRecovery(
   );
 
   if (released) {
-    const targetThreadId =
-      inboxRootOf(deps.db, args.threadId)?.id ?? args.threadId;
-
     deps.hub.notifyThread(
-      targetThreadId,
+      args.threadId,
       ["work-changed"],
-      audienceForThread(deps.db, targetThreadId),
+      audienceForThread(deps.db, args.threadId),
     );
   }
 

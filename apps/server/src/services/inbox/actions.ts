@@ -36,12 +36,7 @@ import {
   endProducers,
   writeReceipt,
 } from "./engine.js";
-import {
-  familyIdsOf,
-  getInboxThread,
-  inboxRootOf,
-  isInboxDomainRoot,
-} from "./family.js";
+import { familyIdsOf, getInboxThread, isInboxDomainRoot } from "./family.js";
 import {
   consumeResults,
   deleteWakeRows,
@@ -55,6 +50,7 @@ import {
   listConditions,
   listOpenFailures,
   listOpenWaits,
+  listOutstandingReceipts,
   listOwnerInputs,
   listPendingChatConditionsForSource,
   listUnconsumedResults,
@@ -183,7 +179,7 @@ function listOpenWaitsForReceipts(
   const receipts = getReceipts(db, receiptIds);
   const roots = [...new Set(receipts.map((receipt) => receipt.rootThreadId))];
 
-  return roots.flatMap((rootId) => listOpenWaits(db, familyIdsOf(db, rootId)));
+  return roots.length === 0 ? [] : listOpenWaits(db, roots);
 }
 
 function recordMove(
@@ -213,25 +209,21 @@ function notifyRoots(
     deps.hub.notifyThread(id, ["work-changed"], audienceForThread(deps.db, id));
 }
 
-function familyBlocked(
+function rootBlocked(
   entry: InboxEntry,
   db: DbQueryConnection,
   rootId: string,
 ): boolean {
   if (entry.card?.questionMode === "required") return true;
 
-  return familyIdsOf(db, rootId, { excludeHandoffPredecessors: true }).some(
-    (id) => {
-      const thread = getInboxThread(db, id);
+  const thread = getInboxThread(db, rootId);
 
-      return (
-        thread !== null &&
-        thread.archivedAt === null &&
-        (thread.status === "active" ||
-          thread.status === "starting" ||
-          thread.status === "stopping")
-      );
-    },
+  return (
+    thread !== null &&
+    thread.archivedAt === null &&
+    (thread.status === "active" ||
+      thread.status === "starting" ||
+      thread.status === "stopping")
   );
 }
 
@@ -379,7 +371,7 @@ export function archiveRootViaInbox(
     if (!displayed.includes(id))
       refused("Archive needs every outstanding cause displayed first.");
 
-  if (!args.stopRunning && familyBlocked(entry, deps.db, root.id))
+  if (!args.stopRunning && rootBlocked(entry, deps.db, root.id))
     refused(
       "The chat has a pending question or running work; use stop and archive.",
     );
@@ -387,6 +379,10 @@ export function archiveRootViaInbox(
   const { move, writeSet } = deps.db.transaction(
     (tx) => {
       const writeSet = archiveWriteSet(tx, { rootId: root.id, now: args.now });
+
+      const allOutstanding = listOutstandingReceipts(tx, [root.id]).map(
+        (receipt) => receipt.id,
+      );
 
       const move = recordMove(tx, {
         rootThreadId: root.id,
@@ -397,7 +393,7 @@ export function archiveRootViaInbox(
       });
 
       setReceiptsHandled(tx, {
-        ids: displayed,
+        ids: [...new Set([...displayed, ...allOutstanding])],
         moveId: move.id,
         now: args.now,
       });
@@ -412,13 +408,14 @@ export function archiveRootViaInbox(
   const archivedThreadIds =
     thread === null
       ? []
-      : archiveThreadAndChildren(deps, { parentThread: thread });
+      : archiveThreadAndChildren(deps, {
+          parentThread: thread,
+          stopRunning: args.stopRunning,
+        });
 
   notifyRoots(deps, [
     root.id,
-    ...writeSet.waiterWaits.map(
-      (wait) => inboxRootOf(deps.db, wait.threadId)?.id ?? wait.threadId,
-    ),
+    ...writeSet.waiterWaits.map((wait) => wait.threadId),
   ]);
 
   return { moveId: move.id, archivedThreadIds };
@@ -781,7 +778,7 @@ function requireWaitOn(
     wait === null ||
     wait.explicitPhase ||
     wait.migrationLink ||
-    !familyIdsOf(db, rootId).includes(wait.threadId)
+    wait.threadId !== rootId
   )
     throw new ApiError(404, "wait_not_found", "Wait not found");
 
@@ -834,7 +831,7 @@ export async function actOnInbox(
       const members = wanted.map((id) => {
         const member = collectInboxEntry(deps, id, now);
 
-        if (member === null || familyBlocked(member, deps.db, id)) updated();
+        if (member === null || rootBlocked(member, deps.db, id)) updated();
 
         return {
           id,
@@ -1558,7 +1555,7 @@ export function proposeShelve(
   threadId: string,
   now: number,
 ): void {
-  const root = inboxRootOf(deps.db, threadId);
+  const root = getInboxThread(deps.db, threadId);
 
   if (root === null || !isInboxDomainRoot(root) || root.archivedAt !== null)
     return;
@@ -1626,21 +1623,12 @@ export function unattendedArchiveRefusal(
   if (root.shelvedAt !== null)
     return "Shelf chats are only archived by the owner.";
 
-  const ids = familyIdsOf(deps.db, rootId, {
-    excludeHandoffPredecessors: true,
-  });
+  const ids = [rootId];
 
   if (
-    ids.some((id) => {
-      const thread = getInboxThread(deps.db, id);
-
-      return (
-        thread !== null &&
-        (thread.status === "active" ||
-          thread.status === "starting" ||
-          thread.status === "stopping")
-      );
-    })
+    root.status === "active" ||
+    root.status === "starting" ||
+    root.status === "stopping"
   )
     return "Work is running in this chat.";
 

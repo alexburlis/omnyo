@@ -1,7 +1,7 @@
 import type { PluginSidebarThread } from "@omnyo/plugin-sdk/app";
 import { ChatSpinner } from "./chat-spinner.tsx";
 import { StatusDot, type StatusTone } from "@omnyo/shared-ui/status-dot";
-import { familyStopping, rootAttention, type ChatNode, type ChatState } from "../lib/grouping.ts";
+import { isStopping, rootAttention, type ChatNode, type ChatState } from "../lib/grouping.ts";
 
 export type DotKind = "need" | "failed" | "blk" | "run" | "stop" | "que" | "ext" | "done" | "idle";
 
@@ -35,8 +35,8 @@ export const SHARED_MARK: Readonly<Partial<Record<DotKind, StatusTone>>> = {
   done: "success",
 };
 
-export function nodeDot(node: Pick<ChatNode, "state" | "family">): DotKind {
-  return familyStopping(node) ? "stop" : DOT_OF_STATE[node.state];
+export function nodeDot(node: Pick<ChatNode, "state" | "thread">): DotKind {
+  return isStopping(node.thread, node.state) ? "stop" : DOT_OF_STATE[node.state];
 }
 
 export function rootDot(node: ChatNode): DotKind {

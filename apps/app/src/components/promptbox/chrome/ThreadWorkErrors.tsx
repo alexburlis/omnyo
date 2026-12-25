@@ -3,17 +3,12 @@ import type { ThreadWorkSummary } from "@omnyo/domain";
 import { Button } from "@omnyo/shared-ui/button";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { Notice } from "@omnyo/shared-ui/notice";
-import { useActivatedRouteNavigate } from "@/components/ui/app-route-anchor";
-import { getThreadRoutePath } from "@/lib/route-paths";
 import { sdk } from "@/lib/sdk";
 import { useRegisterComposerError } from "./composer-chrome-registry";
 
 type WorkFailure = ThreadWorkSummary["failures"][number];
 
-type FailureOrigin =
-  | { kind: "child"; threadId: string }
-  | { kind: "run" }
-  | { kind: "job" };
+type FailureOrigin = { kind: "run" } | { kind: "job" };
 
 interface WorkErrorEntry {
   key: string;
@@ -28,7 +23,6 @@ interface WorkErrorEntry {
 }
 
 const FAILURE_TITLES: Record<FailureOrigin["kind"], string> = {
-  child: "Child chat failed",
   run: "Run failed",
   job: "Background job failed",
 };
@@ -43,10 +37,6 @@ function failureOrigin(
     failure.sourceId === threadId
   ) {
     return { kind: "run" };
-  }
-
-  if (failure.code === "child-failed") {
-    return { kind: "child", threadId: failure.sourceId };
   }
 
   return { kind: "job" };
@@ -112,8 +102,6 @@ function targetThreadIdFor(
 ): string | null {
   if (entry.kind === "blocked") return null;
 
-  if (entry.origin.kind === "child") return entry.origin.threadId;
-
   return entry.origin.kind === "run" ? threadId : null;
 }
 
@@ -132,7 +120,6 @@ function ThreadWorkErrorItem({
   entry: WorkErrorEntry;
   compact: boolean;
 }) {
-  const activateRoute = useActivatedRouteNavigate();
   const [actionState, setActionState] = useState<ActionState>({ kind: "idle" });
   const [expanded, setExpanded] = useState(false);
   const pendingRef = useRef(false);
@@ -147,11 +134,6 @@ function ThreadWorkErrorItem({
   }, []);
 
   const target = targetThreadIdFor(entry, threadId);
-
-  const openThreadId =
-    entry.kind === "failed" && entry.origin.kind === "child"
-      ? entry.origin.threadId
-      : null;
 
   const canDismiss =
     entry.kind === "failed" && target !== null && entry.failureId !== null;
@@ -198,30 +180,6 @@ function ThreadWorkErrorItem({
     }
   };
 
-  const openChildChat = (childId: string) => {
-    void sdk.threads
-      .get({ threadId: childId })
-      .then((child) =>
-        activateRoute(
-          getThreadRoutePath({
-            projectId: child.projectId,
-            threadId: child.id,
-          }),
-        ),
-      )
-      .catch((reason: unknown) => {
-        if (!mountedRef.current) return;
-        setActionState({
-          kind: "error",
-          key: entry.key,
-          message:
-            reason instanceof Error
-              ? reason.message
-              : "Could not open child chat.",
-        });
-      });
-  };
-
   return (
     <Notice
       variant="bare"
@@ -247,18 +205,6 @@ function ThreadWorkErrorItem({
       actions={
         target !== null || canDismiss ? (
           <>
-            {openThreadId !== null ? (
-              <Button
-                type="button"
-                variant="ghost"
-                size="xs"
-                disabled={busy}
-                onClick={() => openChildChat(openThreadId)}
-              >
-                <Icon name="ArrowUpRight" aria-hidden="true" />
-                <span>Open chat</span>
-              </Button>
-            ) : null}
             {target !== null ? (
               <Button
                 type="button"

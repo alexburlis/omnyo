@@ -52,7 +52,7 @@ const publishErrorStatusSchema = publishErrorSchema.transform(
 function isUnsupportedSignalsSchemaFailure(status: number | null, message: string): boolean {
   if (status === 400) return true;
 
-  return /unrecognized_keys|handledChildThreadIds|notices|invalid_request/i.test(message);
+  return /unrecognized_keys|notices|invalid_request/i.test(message);
 }
 
 /** Suggests the most direct next step for a skipped state-machine invocation failure. */
@@ -67,9 +67,8 @@ export function skippedStepNextAction(reason: string): string {
 }
 
 /**
- * Publishes live State Machines home-thread work signals (`waits`, `handledChildThreadIds`,
- * and `notices`) so handled skipped steps never falsely fail the home coordinator thread while
- * keeping exact failure context and 1-click Dismiss/Retry controls visible.
+ * Publishes live State Machines home-thread work signals (`waits` and `notices`) so skipped
+ * steps keep exact failure context and 1-click Dismiss/Retry controls visible.
  */
 export class HomeWorkSync {
   private readonly published = new Map<string, PublishedSnapshot>();
@@ -231,12 +230,6 @@ export class HomeWorkSync {
         continue;
       }
 
-      const handledChildThreadIds = [
-        ...new Set(
-          skipped.map((inv) => inv.threadId).filter((value): value is string => value !== null),
-        ),
-      ];
-
       const undismissed = skipped.filter((inv) => inv.dismissedAt === null);
 
       const notices: NonNullable<PublishWorkSignals["notices"]> = [];
@@ -284,7 +277,7 @@ export class HomeWorkSync {
             ]
           : [];
 
-      const digest = JSON.stringify({ waits, handledChildThreadIds, notices });
+      const digest = JSON.stringify({ waits, notices });
       const prior = this.published.get(homeThreadId);
 
       if (prior && prior.digest === digest && now - prior.publishedAt < leaseRefreshThresholdMs) {
@@ -301,9 +294,6 @@ export class HomeWorkSync {
       };
 
       const fullSignals: PublishWorkSignals = { ...baseSignals };
-
-      if (handledChildThreadIds.length > 0)
-        fullSignals.handledChildThreadIds = handledChildThreadIds;
 
       if (notices.length > 0) fullSignals.notices = notices;
 
@@ -325,10 +315,7 @@ export class HomeWorkSync {
           continue;
         }
 
-        if (
-          isUnsupportedSignalsSchemaFailure(status, message) &&
-          (handledChildThreadIds.length > 0 || notices.length > 0)
-        ) {
+        if (isUnsupportedSignalsSchemaFailure(status, message) && notices.length > 0) {
           try {
             await this.sdk.threads.experimental_publishWork({
               threadId: homeThreadId,

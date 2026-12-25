@@ -31,7 +31,6 @@ import {
 } from "../services/interactions/thread-attention.js";
 import { inboxActorFromHeaders } from "../services/inbox/actor.js";
 import { humanActionContext } from "../services/system/bot-access.js";
-import { familyIdsOf } from "../services/inbox/family.js";
 import { adoptLegacyAttention } from "../services/interactions/thread-attention-adoption.js";
 
 export function registerThreadAttentionRoutes(
@@ -203,18 +202,14 @@ function forwardCallbackSourceChanges(deps: AppDeps): void {
         .where(eq(threads.id, id))
         .get();
 
-      const family = changes.includes("work-changed")
-        ? familyIdsOf(deps.db, id)
-        : [id];
-
       const sources =
         changed?.originPluginId === "workflows" &&
         changed.lifecycleOwnerThreadId !== null
-          ? [...family, changed.lifecycleOwnerThreadId]
-          : family;
+          ? [id, changed.lifecycleOwnerThreadId]
+          : [id];
 
       const waiters = new Set([
-        ...family,
+        ...sources,
         ...listCallbackWaiterIds(deps.db, sources),
       ]);
 

@@ -183,16 +183,31 @@ export default async function plugin(api: PluginApi) {
       }),
   );
 
+function isChildThread(thread: {
+  parentThreadId: string | null;
+  lifecycleOwnerThreadId: string | null;
+}): boolean {
+  return (
+    thread.parentThreadId !== null || thread.lifecycleOwnerThreadId !== null
+  );
+}
+
   async function publishChimeNotification(
     kind: EventKind,
-    thread: { id: string; projectId: string; visibility: "visible" | "hidden" },
+    thread: {
+      id: string;
+      projectId: string;
+      visibility: "visible" | "hidden";
+      parentThreadId: string | null;
+      lifecycleOwnerThreadId: string | null;
+    },
     interactionId?: string,
     turnSeq?: number,
     expectedGeneration?: number,
   ): Promise<void> {
     if (lifecycle.kind === "disposed") return;
 
-    if (thread.visibility === "hidden") return;
+    if (thread.visibility === "hidden" || isChildThread(thread)) return;
 
     if (
       expectedGeneration !== undefined &&
@@ -628,6 +643,8 @@ export default async function plugin(api: PluginApi) {
   }
 
   api.events.on("thread.active", ({ thread }) => {
+    if (isChildThread(thread)) return;
+
     const generation = resetThreadOnInvalidation(thread.id, false);
 
     if (generation === null) return;
@@ -638,11 +655,7 @@ export default async function plugin(api: PluginApi) {
   api.events.on("thread.idle", async ({ thread }) => {
     if (lifecycle.kind === "disposed") return;
 
-    if (thread.visibility === "hidden") {
-      if (thread.lifecycleOwnerThreadId) recheckCompletion(thread.lifecycleOwnerThreadId);
-
-      return;
-    }
+    if (thread.visibility === "hidden" || isChildThread(thread)) return;
 
     const threadState = getThreadState(thread.id);
 
@@ -705,7 +718,7 @@ export default async function plugin(api: PluginApi) {
   });
 
   api.events.on("thread.failed", ({ thread }) => {
-    if (lifecycle.kind === "disposed") return;
+    if (lifecycle.kind === "disposed" || isChildThread(thread)) return;
 
     const generation = getThreadState(thread.id).generation;
 
@@ -713,7 +726,7 @@ export default async function plugin(api: PluginApi) {
   });
 
   api.events.on("interaction.pending", ({ thread, interaction }) => {
-    if (lifecycle.kind === "disposed") return;
+    if (lifecycle.kind === "disposed" || isChildThread(thread)) return;
 
     const kind = classifyPendingInteraction(interaction);
 

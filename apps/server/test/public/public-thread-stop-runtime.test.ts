@@ -1147,7 +1147,7 @@ describe("thread runtime stop", () => {
     });
   });
 
-  it("refreshes the child and parent as blocked after Stop then enqueue, until Send now", async () => {
+  it("refreshes the child as blocked after Stop then enqueue without polluting parent, until Send now", async () => {
     await withTestHarness(async (harness) => {
       const {
         project,
@@ -1223,14 +1223,20 @@ describe("thread runtime stop", () => {
 
       const entries = await refresh();
 
-      for (const id of [child.id, parent.id]) {
-        const entry = entries.find((row) => row.id === id);
-        expect(entry?.status).toBe("idle");
-        expect(entry?.work?.primary.label).toBe("blocked");
-        expect(entry?.work?.primary.reason.text).toMatch(/paused after stop/i);
-        expect(entry?.work?.activity).toEqual([]);
-        expect(entry?.work?.waits).toEqual([]);
-      }
+      const childEntry = entries.find((row) => row.id === child.id);
+      expect(childEntry?.status).toBe("idle");
+      expect(childEntry?.work?.primary.label).toBe("blocked");
+      expect(childEntry?.work?.primary.reason.text).toMatch(
+        /paused after stop/i,
+      );
+      expect(childEntry?.work?.activity).toEqual([]);
+      expect(childEntry?.work?.waits).toEqual([]);
+
+      const parentEntry = entries.find((row) => row.id === parent.id);
+      expect(parentEntry?.status).toBe("idle");
+      expect(parentEntry?.work?.primary.label).not.toBe("blocked");
+      expect(parentEntry?.work?.activity).toEqual([]);
+      expect(parentEntry?.work?.waits).toEqual([]);
 
       const inbox = inboxSnapshotSchema.parse(
         await (await harness.app.request("/api/v1/inbox")).json(),
@@ -1261,10 +1267,12 @@ describe("thread runtime stop", () => {
       ).toHaveLength(1);
       const running = await refresh();
 
-      for (const id of [parent.id, child.id])
-        expect(running.find((row) => row.id === id)?.work?.primary.label).toBe(
-          "working",
-        );
+      expect(
+        running.find((row) => row.id === child.id)?.work?.primary.label,
+      ).toBe("working");
+      expect(
+        running.find((row) => row.id === parent.id)?.work?.primary.label,
+      ).not.toBe("working");
     });
   });
 

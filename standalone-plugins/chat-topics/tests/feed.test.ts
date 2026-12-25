@@ -9,7 +9,7 @@ import {
   upcomingDay,
   upcomingLabel,
 } from "../lib/feed.ts";
-import { buildTree, hasFamilyActivity, type ChatNode } from "../lib/grouping.ts";
+import { buildTree, hasOwnActivity, type ChatNode } from "../lib/grouping.ts";
 import { chat, work } from "./work-fixtures.ts";
 
 function node(
@@ -52,7 +52,7 @@ describe("shared work presentation", () => {
     assert.deepEqual(rowLine(unnamed), { verb: "Awaiting", reason: "Recorded external reason" });
   });
 
-  it("keeps the family badge and explanation on the same supplied work summary", () => {
+  it("keeps a parent badge and explanation on its own work summary without child rollups", () => {
     const tree = buildTree([
       chat("root", "ready-to-archive"),
       chat("scope", "needs-you", { parentThreadId: "root", displayTitle: "Release scope" }),
@@ -61,15 +61,16 @@ describe("shared work presentation", () => {
     const root = tree.nodes.get("root");
     assert.ok(root);
 
-    assert.equal(root.state, "need");
+    assert.equal(root.state, "done");
     assert.deepEqual(rowLine(root), {
-      verb: "Needs you",
-      reason: "Sub-chat Release scope: Recorded needs-you reason",
+      verb: "Ready to archive",
+      reason: "Recorded ready-to-archive reason",
     });
     assert.equal(root.own, "done");
+    assert.equal(tree.nodes.get("scope"), undefined);
   });
 
-  it("retains another child's advancing work alongside the family's required answer", () => {
+  it("ignores child work and child questions on a shelved parent row", () => {
     const tree = buildTree([
       chat("root", "ready-to-archive", { shelvedAt: 50, isUnread: true }),
       chat("scope", "needs-you", { parentThreadId: "root", displayTitle: "Release scope" }),
@@ -94,12 +95,11 @@ describe("shared work presentation", () => {
     assert.ok(root);
 
     assert.equal(root.own, "done");
-    assert.equal(root.state, "need");
+    assert.equal(root.state, "done");
     assert.equal(root.thread.isUnread, true);
     assert.equal(root.thread.work?.postponement, null);
-    assert.equal(rowLine(root).verb, "Needs you");
-    assert.match(rowLine(root).reason ?? "", /Sub-chat Release scope: Recorded needs-you reason/u);
-    assert.match(rowLine(root).reason ?? "", /Sub-chat Release job: Installing the release/u);
+    assert.equal(rowLine(root).verb, "Ready to archive");
+    assert.doesNotMatch(rowLine(root).reason ?? "", /Sub-chat/u);
   });
 
   it("shows why a summary is unavailable without inventing work from runtime fields", () => {
@@ -149,11 +149,11 @@ describe("shared work presentation", () => {
     assert.match(rowLine(item).reason ?? "", /Where should personal docs live\?/u);
     assert.match(rowLine(item).reason ?? "", /Review fixes/u);
     assert.equal(item.thread.work?.primary.label, "working");
-    assert.equal(hasFamilyActivity(item), true);
+    assert.equal(hasOwnActivity(item.thread), true);
     assert.equal(node("working").state, "run");
   });
 
-  it("retains a child's optional decision without hiding a sibling's work", () => {
+  it("keeps a child's optional decision and sibling work off the parent row", () => {
     const tree = buildTree([
       chat("root", "open"),
       chat("job", "working", {
@@ -181,10 +181,10 @@ describe("shared work presentation", () => {
 
     const root = tree.roots[0];
     assert.ok(root);
-    assert.equal(root.state, "run");
-    assert.equal(rowLine(root).verb, "Open decision");
-    assert.match(rowLine(root).reason ?? "", /Sub-chat Personal docs: Choose a docs location/u);
-    assert.equal(hasFamilyActivity(root), true);
+    assert.equal(root.state, "idle");
+    assert.equal(root.children.length, 0);
+    assert.equal(hasOwnActivity(root.thread), false);
+    assert.doesNotMatch(rowLine(root).reason ?? "", /Sub-chat/u);
   });
 
   it("retains a failure explanation when the chat is read", () => {
@@ -358,7 +358,7 @@ describe("sidebar summaries", () => {
 });
 
 for (const label of ["working", "waiting", "open"] as const) {
-  it(`keeps a failed child out of its ${label} parent's status and explanation`, () => {
+  it(`keeps a failed child hidden and out of its ${label} parent's status and explanation`, () => {
     const tree = buildTree([
       chat("parent", label),
       chat("child", "failed", {
@@ -370,16 +370,13 @@ for (const label of ["working", "waiting", "open"] as const) {
     ]);
 
     const parent = tree.nodes.get("parent");
-    const child = tree.nodes.get("child");
     assert.ok(parent);
-    assert.ok(child);
+    assert.equal(tree.nodes.get("child"), undefined);
     assert.equal(
       rowLine(parent).verb,
       label === "working" ? "Working" : label === "waiting" ? "Waiting" : "Open",
     );
     assert.doesNotMatch(rowLine(parent).reason ?? "", /failed/iu);
-    assert.equal(child.state, "failed");
-    assert.match(rowLine(child).reason ?? "", /Child provider failed/u);
   });
 }
 

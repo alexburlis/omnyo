@@ -146,7 +146,7 @@ describe("inbox background work on the real server", () => {
   });
 
   it.each([
-    { creator: "owner", state: "needs-you", kind: "decision" },
+    { creator: "owner", state: "blocked", kind: "decision" },
     { creator: "agent", state: "waiting", kind: "deliver" },
   ] as const)(
     "shows a stored $creator callback reminder only while the source owes the result, then settles it on delivery",

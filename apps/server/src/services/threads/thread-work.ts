@@ -1,6 +1,5 @@
 import { createHash } from "node:crypto";
-import { audienceForThread } from "../../ws/audience.js";
-import { and, asc, eq, inArray, isNull, ne, or, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, ne } from "drizzle-orm";
 import {
   advanceThreadHistoryRewriteRevision,
   advanceThreadWorkObligationRevision,
@@ -10,14 +9,16 @@ import {
   readStoredThreadWork,
   readThreadAttentionFacts,
   threadPluginMetadata,
+  threadTurnMarks,
   threadWaitConditions,
   threadWaits,
-  threads,
   type DbConnection,
   type ThreadAttentionFacts,
   type ThreadConversationSequences,
 } from "@omnyo/db";
 import {
+  chatsWaitingPhrase,
+  isChatStallReceipt,
   isGenericFailureReason,
   pendingInteractionPayloadSchema,
   projectThreadWork,
@@ -30,17 +31,23 @@ import {
   type ThreadRuntimeState,
   type ThreadStatus,
   type ThreadVisibility,
-  type ThreadWorkActivity,
   type ThreadWorkActor,
-  type ThreadWorkBlocker,
   type ThreadWorkEvidence,
-  type ThreadWorkFailure,
   type ThreadWorkSummary,
   type ThreadWorkWait,
 } from "@omnyo/domain";
 import type { NotificationHub } from "../../ws/hub.js";
 import type { ProviderRegistryService } from "../providers/provider-registry.js";
-import { listOpenFailures, type FailureRow } from "../inbox/store.js";
+import {
+  listActiveProducers,
+  listExpiredAgentEventWaits,
+  listOpenFailures,
+  listOutstandingReceipts,
+  listOwnerInputs,
+  listPendingChatConditionsForSources,
+  type FailureRow,
+  type ProducerRow,
+} from "../inbox/store.js";
 import { getLastThreadErrorMessage } from "./thread-data.js";
 import {
   loadFailedTurnErrorMessage,
@@ -71,49 +78,15 @@ export interface ThreadWorkSource {
   queuedWork: ThreadQueuedWork;
   hasPendingInteraction: boolean;
   archivedAt: number | null;
+  shelvedAt: number | null;
   deletedAt: number | null;
 }
-
-export interface ThreadWorkSources {
-  sources: readonly ThreadWorkSource[];
-  attentionFacts: ReadonlyMap<string, ThreadAttentionFacts>;
-}
-
-export type ResolveThreadWorkSources = (
-  threadIds: readonly string[],
-) => ThreadWorkSources;
-
-interface ThreadWorkGraph {
-  sources: Map<string, ThreadWorkSource>;
-  attentionFacts: Map<string, ThreadAttentionFacts>;
-  dependents: Map<string, string[]>;
-}
-
-type DependentWork =
-  | { kind: "activity"; activity: ThreadWorkActivity }
-  | { kind: "failure"; failure: ThreadWorkFailure }
-  | { kind: "blocker"; blocker: ThreadWorkBlocker }
-  | { kind: "wait"; wait: ThreadWorkWait }
-  | {
-      kind: "postponement";
-      postponement: NonNullable<ThreadWorkEvidence["postponement"]>;
-    }
-  | { kind: "unverified"; reason: string };
 
 const OBLIGATION_CHANGES: ReadonlySet<ThreadChangeKind> = new Set([
   "status-changed",
   "queue-changed",
   "interactions-changed",
   "history-rewritten",
-]);
-
-const DEPENDENT_WORK_CHANGES: ReadonlySet<ThreadChangeKind> = new Set([
-  ...OBLIGATION_CHANGES,
-  "thread-created",
-  "thread-deleted",
-  "work-changed",
-  "archived-changed",
-  "parent-changed",
 ]);
 
 function readContributorAvailability(
@@ -132,7 +105,6 @@ function readContributorAvailability(
 }
 
 export interface ActiveRootWorkSignals {
-  readonly handledChildThreadIds: ReadonlySet<string>;
   readonly pluginWaits: readonly ThreadWorkWait[];
 }
 
@@ -162,7 +134,6 @@ function activeRootWorkSignalsFromSignals(
   available: ReadonlyMap<string, boolean>,
   now: number,
 ): ActiveRootWorkSignals {
-  const handledChildThreadIds = new Set<string>();
   const pluginWaits: ThreadWorkWait[] = [];
 
   for (const contribution of [...contributions].sort((a, b) =>
@@ -170,13 +141,10 @@ function activeRootWorkSignalsFromSignals(
   )) {
     if (!isContributionActiveAndValid(contribution, available, now)) continue;
 
-    for (const handledId of contribution.value.handledChildThreadIds ?? [])
-      handledChildThreadIds.add(handledId);
-
     pluginWaits.push(...contribution.value.waits);
   }
 
-  return { handledChildThreadIds, pluginWaits };
+  return { pluginWaits };
 }
 
 export function readActiveRootWorkSignals(
@@ -197,11 +165,7 @@ export function readActiveRootWorkSignals(
       now,
     );
 
-    if (
-      signals.handledChildThreadIds.size > 0 ||
-      signals.pluginWaits.length > 0
-    )
-      result.set(threadId, signals);
+    if (signals.pluginWaits.length > 0) result.set(threadId, signals);
   }
 
   return result;
@@ -219,44 +183,6 @@ export function setThreadWorkContributorStates(
   read: () => ReadonlyMap<string, boolean>,
 ): void {
   contributorStates.set(db, read);
-}
-
-function listWorkAncestorIds(db: DbConnection, threadId: string): string[] {
-  const seen = new Set([threadId]);
-  const ancestors: string[] = [];
-  let frontier = [threadId];
-
-  while (frontier.length > 0) {
-    const next: string[] = [];
-
-    for (const row of db
-      .select({
-        parentId: threads.parentThreadId,
-        ownerId: threads.lifecycleOwnerThreadId,
-        launcherId: threads.launchedByThreadId,
-        predecessorId: sql<
-          string | null
-        >`CASE WHEN ${threads.originKind} = 'handoff' THEN ${threads.sourceThreadId} END`,
-      })
-      .from(threads)
-      .where(inArray(threads.id, frontier))
-      .all())
-      for (const id of [
-        row.parentId,
-        row.ownerId,
-        row.launcherId,
-        row.predecessorId,
-      ]) {
-        if (id === null || seen.has(id)) continue;
-        seen.add(id);
-        ancestors.push(id);
-        next.push(id);
-      }
-
-    frontier = next;
-  }
-
-  return ancestors;
 }
 
 function advancesObligation(
@@ -316,44 +242,12 @@ export function registerThreadWorkRevisions(
 ): void {
   if (registeredHubs.has(hub)) return;
   registeredHubs.add(hub);
-  const notifying = new Set<string>();
 
-  hub.onThreadChanged((threadId, changes, metadata) => {
-    if (notifying.has(threadId)) return;
-
+  hub.onThreadChanged((threadId, changes) => {
     if (advancesObligation(db, threadId, changes)) {
       if (changes.includes("history-rewritten"))
         advanceThreadHistoryRewriteRevision(db, threadId);
       advanceThreadWorkObligationRevision(db, threadId);
-
-      const owner = db
-        .select({ id: threads.lifecycleOwnerThreadId })
-        .from(threads)
-        .where(eq(threads.id, threadId))
-        .get()?.id;
-
-      if (owner !== null && owner !== undefined && owner !== threadId)
-        advanceThreadWorkObligationRevision(db, owner);
-    }
-
-    if (
-      !changes.some((change) => DEPENDENT_WORK_CHANGES.has(change)) &&
-      metadata?.backgroundActivityChanged !== true
-    )
-      return;
-
-    for (const ancestorId of listWorkAncestorIds(db, threadId)) {
-      notifying.add(ancestorId);
-
-      try {
-        hub.notifyThread(
-          ancestorId,
-          ["work-changed"],
-          audienceForThread(db, ancestorId),
-        );
-      } finally {
-        notifying.delete(ancestorId);
-      }
     }
   });
 }
@@ -362,228 +256,22 @@ function digest(value: unknown): string {
   return createHash("sha256").update(JSON.stringify(value)).digest("hex");
 }
 
-function collectThreadWorkGraph(
-  db: DbConnection,
-  roots: readonly ThreadWorkSource[],
-  attentionFacts: ReadonlyMap<string, ThreadAttentionFacts>,
-  resolveSources: ResolveThreadWorkSources,
-): ThreadWorkGraph {
-  const sources = new Map(roots.map((source) => [source.id, source]));
-  const facts = new Map(attentionFacts);
-  const dependents = new Map<string, string[]>();
-  const expanded = new Set<string>();
-  let frontier = [...sources.keys()];
-
-  while (frontier.length > 0) {
-    const found = new Set<string>();
-
-    for (const id of frontier) expanded.add(id);
-
-    for (let offset = 0; offset < frontier.length; offset += 400) {
-      const batch = frontier.slice(offset, offset + 400);
-      const members = new Set(batch);
-
-      const rows = db
-        .select({
-          id: threads.id,
-          parentId: threads.parentThreadId,
-          ownerId: threads.lifecycleOwnerThreadId,
-          launcherId: threads.launchedByThreadId,
-        })
-        .from(threads)
-        .where(
-          and(
-            or(
-              inArray(threads.parentThreadId, batch),
-              inArray(threads.lifecycleOwnerThreadId, batch),
-              inArray(threads.launchedByThreadId, batch),
-            ),
-            isNull(threads.archivedAt),
-            isNull(threads.deletedAt),
-          ),
-        )
-        .all();
-
-      const rowIds = [...new Set(rows.map((row) => row.id))];
-      const handoffPredecessors = new Set<string>();
-
-      for (
-        let childOffset = 0;
-        childOffset < rowIds.length;
-        childOffset += 400
-      ) {
-        const childBatch = rowIds.slice(childOffset, childOffset + 400);
-
-        for (const continuation of db
-          .select({ sourceId: threads.sourceThreadId })
-          .from(threads)
-          .where(
-            and(
-              inArray(threads.sourceThreadId, childBatch),
-              eq(threads.originKind, "handoff"),
-              isNull(threads.deletedAt),
-            ),
-          )
-          .all()) {
-          if (continuation.sourceId !== null)
-            handoffPredecessors.add(continuation.sourceId);
-        }
-      }
-
-      for (const row of rows) {
-        if (handoffPredecessors.has(row.id)) continue;
-
-        let linked = false;
-
-        for (const ancestorId of [row.parentId, row.ownerId, row.launcherId]) {
-          if (
-            ancestorId === null ||
-            ancestorId === row.id ||
-            !members.has(ancestorId)
-          )
-            continue;
-          const children = dependents.get(ancestorId) ?? [];
-
-          if (!children.includes(row.id)) children.push(row.id);
-          dependents.set(ancestorId, children);
-          linked = true;
-        }
-
-        if (linked) found.add(row.id);
-      }
-    }
-
-    const missing = [...found].filter((id) => !sources.has(id));
-
-    if (missing.length > 0) {
-      const resolved = resolveSources(missing);
-
-      for (const source of resolved.sources) sources.set(source.id, source);
-
-      for (const [id, fact] of resolved.attentionFacts) facts.set(id, fact);
-    }
-
-    frontier = [...found].filter((id) => sources.has(id) && !expanded.has(id));
+function proposalLabelForWait(
+  proposalKind: string | null,
+  forText: string,
+): string {
+  switch (proposalKind) {
+    case "report":
+      return `On you: ${forText}?`;
+    case "watch":
+      return `Watch: ${forText}?`;
+    case "stop-waiting":
+      return `Stop waiting: ${forText}?`;
+    case "shelve":
+      return "Shelve?";
+    default:
+      return `Wait: ${forText}`;
   }
-
-  return { sources, attentionFacts: facts, dependents };
-}
-
-function dependentsFirst(graph: ThreadWorkGraph): ThreadWorkSource[] {
-  const order: ThreadWorkSource[] = [];
-  const visited = new Set<string>();
-
-  const visit = (source: ThreadWorkSource): void => {
-    if (visited.has(source.id)) return;
-    visited.add(source.id);
-
-    for (const childId of graph.dependents.get(source.id) ?? []) {
-      const child = graph.sources.get(childId);
-
-      if (child !== undefined) visit(child);
-    }
-
-    order.push(source);
-  };
-
-  for (const source of graph.sources.values()) visit(source);
-
-  return order;
-}
-
-function dependentWork(
-  child: ThreadWorkSource,
-  work: ThreadWorkSummary,
-): DependentWork | null {
-  const label =
-    [child.title, child.titleFallback].find((value) => value?.trim()) ??
-    (child.visibility === "hidden" ? "Background worker" : "Linked chat");
-
-  const actor = { kind: "thread" as const, id: child.id, label };
-
-  if (work.primary.label === "working")
-    return {
-      kind: "activity",
-      activity: {
-        id: child.id,
-        kind: child.originPluginId === "workflows" ? "workflow" : "agent",
-        label,
-        phase: work.activity.some((activity) => activity.phase === "running")
-          ? "running"
-          : "queued",
-        actor,
-      },
-    };
-
-  if (child.visibility === "hidden") return null;
-
-  if (work.primary.label === "failed") {
-    const childFailure = work.failures[0];
-
-    return {
-      kind: "failure",
-      failure: {
-        code: "child-failed",
-        text: `${label}: ${work.primary.reason.text}`.slice(0, 1000),
-        sourceId: child.id,
-        ...(childFailure?.failureId !== undefined && {
-          failureId: childFailure.failureId,
-        }),
-        ...(childFailure?.turnId !== undefined && {
-          turnId: childFailure.turnId,
-        }),
-      },
-    };
-  }
-
-  if (work.primary.label === "blocked")
-    return {
-      kind: "blocker",
-      blocker: {
-        id: child.id,
-        code: "child-blocked",
-        reason: `${label}: ${work.primary.reason.text}`.slice(0, 1000),
-        actor,
-      },
-    };
-
-  if (work.primary.label === "needs-you" && !work.archive.eligible)
-    return {
-      kind: "blocker",
-      blocker: {
-        id: child.id,
-        code: "child-needs-you",
-        reason: `${label}: ${work.primary.reason.text}`.slice(0, 1000),
-        actor,
-      },
-    };
-
-  if (work.primary.label === "waiting")
-    return {
-      kind: "wait",
-      wait: {
-        id: child.id,
-        reason: `${label}: ${work.primary.reason.text}`.slice(0, 1000),
-        actor,
-      },
-    };
-
-  if (work.postponement !== null)
-    return {
-      kind: "postponement",
-      postponement: {
-        ...work.postponement,
-        reason: `${label}: ${work.postponement.reason}`.slice(0, 1000),
-      },
-    };
-
-  if (!work.archive.eligible)
-    return {
-      kind: "unverified",
-      reason: `${label}: ${work.primary.reason.text}`.slice(0, 1000),
-    };
-
-  return null;
 }
 
 interface PendingWaitCondition {
@@ -616,11 +304,29 @@ function inboxWaitActor(
   };
 }
 
-function readInboxWaits(
+interface ReadThreadWorkWaitsResult {
+  waitsByThread: Map<string, ThreadWorkWait[]>;
+  snoozesByThread: Map<
+    string,
+    Array<{ questionId: string; until: number | null }>
+  >;
+  proposalsByThread: Map<string, { id: string; label: string }>;
+  checkingWaitById: Map<string, ThreadWorkWait>;
+}
+
+function readThreadWorkWaits(
   db: DbConnection,
   ids: readonly string[],
-): Map<string, ThreadWorkWait[]> {
-  const result = new Map<string, ThreadWorkWait[]>();
+): ReadThreadWorkWaitsResult {
+  const waitsByThread = new Map<string, ThreadWorkWait[]>();
+
+  const snoozesByThread = new Map<
+    string,
+    Array<{ questionId: string; until: number | null }>
+  >();
+
+  const proposalsByThread = new Map<string, { id: string; label: string }>();
+  const checkingWaitById = new Map<string, ThreadWorkWait>();
 
   for (let offset = 0; offset < ids.length; offset += 400) {
     const rows = db
@@ -628,22 +334,58 @@ function readInboxWaits(
         id: threadWaits.id,
         threadId: threadWaits.threadId,
         kind: threadWaits.kind,
+        status: threadWaits.status,
         forText: threadWaits.forText,
         questionId: threadWaits.questionId,
+        deadline: threadWaits.deadline,
+        proposalKind: threadWaits.proposalKind,
       })
       .from(threadWaits)
       .where(
         and(
           inArray(threadWaits.threadId, ids.slice(offset, offset + 400)),
-          inArray(threadWaits.status, ["live", "evaluating", "dispatched"]),
+          inArray(threadWaits.status, [
+            "proposed",
+            "live",
+            "evaluating",
+            "dispatched",
+          ]),
           ne(threadWaits.kind, "send-later"),
         ),
       )
       .orderBy(asc(threadWaits.createdAt))
-      .all()
-      .filter((row) => !(row.kind === "date" && row.questionId !== null));
+      .all();
 
     if (rows.length === 0) continue;
+
+    const liveRows = rows.filter((row) => {
+      if (
+        (row.status === "proposed" || row.proposalKind === "stop-waiting") &&
+        row.proposalKind !== null &&
+        row.proposalKind !== "archive"
+      ) {
+        if (!proposalsByThread.has(row.threadId)) {
+          proposalsByThread.set(row.threadId, {
+            id: row.id,
+            label: proposalLabelForWait(row.proposalKind, row.forText),
+          });
+        }
+
+        return row.status !== "proposed";
+      }
+
+      if (row.kind === "date" && row.questionId !== null) {
+        const list = snoozesByThread.get(row.threadId) ?? [];
+        list.push({ questionId: row.questionId, until: row.deadline });
+        snoozesByThread.set(row.threadId, list);
+
+        return false;
+      }
+
+      return row.status !== "proposed";
+    });
+
+    if (liveRows.length === 0) continue;
 
     const pending = new Map<string, PendingWaitCondition[]>();
 
@@ -659,7 +401,7 @@ function readInboxWaits(
         and(
           inArray(
             threadWaitConditions.waitId,
-            rows.map((row) => row.id),
+            liveRows.map((row) => row.id),
           ),
           eq(threadWaitConditions.state, "pending"),
         ),
@@ -670,10 +412,8 @@ function readInboxWaits(
       pending.set(condition.waitId, entries);
     }
 
-    for (const row of rows) {
-      const waits = result.get(row.threadId) ?? [];
-
-      waits.push({
+    for (const row of liveRows) {
+      const wait: ThreadWorkWait = {
         id: row.id,
         reason:
           `${row.kind === "report" ? "On you" : "Waiting for"}: ${row.forText}`.slice(
@@ -681,12 +421,24 @@ function readInboxWaits(
             1000,
           ),
         actor: inboxWaitActor(row.kind, pending.get(row.id) ?? []),
-      });
-      result.set(row.threadId, waits);
+      };
+
+      const waits = waitsByThread.get(row.threadId) ?? [];
+      waits.push(wait);
+      waitsByThread.set(row.threadId, waits);
+
+      if (row.kind === "check" || row.kind === "join") {
+        checkingWaitById.set(row.id, wait);
+      }
     }
   }
 
-  return result;
+  return {
+    waitsByThread,
+    snoozesByThread,
+    proposalsByThread,
+    checkingWaitById,
+  };
 }
 
 export function buildThreadWorkSummaries(
@@ -698,44 +450,113 @@ export function buildThreadWorkSummaries(
     providerRegistry?: Pick<ProviderRegistryService, "isInteractiveOnly">;
   },
   roots: readonly ThreadWorkSource[],
-  resolveSources: ResolveThreadWorkSources,
   attentionFacts?: ReadonlyMap<string, ThreadAttentionFacts>,
   workFacts = new ThreadWorkFacts(db),
 ): Map<string, ThreadWorkSummary> {
-  const graph = collectThreadWorkGraph(
-    db,
-    roots,
-    attentionFacts ??
-      readThreadAttentionFacts(
-        db,
-        roots.map((source) => source.id),
-      ),
-    resolveSources,
-  );
-
-  const sources = dependentsFirst(graph);
+  const sources = [...roots];
   const ids = sources.map((source) => source.id);
-  const facts = graph.attentionFacts;
+
+  if (ids.length === 0) return new Map();
+
+  const facts = attentionFacts ?? readThreadAttentionFacts(db, ids);
   const stored = readStoredThreadWork(db, ids);
   const maintenanceBases = readMaintenanceBases(db, ids);
-  const inboxWaits = readInboxWaits(db, ids);
+
+  const {
+    waitsByThread: inboxWaits,
+    snoozesByThread,
+    proposalsByThread,
+    checkingWaitById,
+  } = readThreadWorkWaits(db, ids);
+
   const retryingFailures = listRetryingFailures(db, ids);
-
-  const errorSourceIds = sources
-    .filter(
-      (source) => source.status === "error" && !retryingFailures.has(source.id),
-    )
-    .map((source) => source.id);
-
   const openFailureByThread = new Map<string, FailureRow>();
 
-  for (let offset = 0; offset < errorSourceIds.length; offset += 400) {
-    for (const row of listOpenFailures(
-      db,
-      errorSourceIds.slice(offset, offset + 400),
-    ))
+  for (let offset = 0; offset < ids.length; offset += 400) {
+    for (const row of listOpenFailures(db, ids.slice(offset, offset + 400)))
       openFailureByThread.set(row.threadId, row);
   }
+
+  const producersByThread = new Map<string, ProducerRow>();
+
+  for (const producer of listActiveProducers(db, ids)) {
+    if (!producersByThread.has(producer.threadId))
+      producersByThread.set(producer.threadId, producer);
+  }
+
+  const openMarksByThread = new Map<
+    string,
+    typeof threadTurnMarks.$inferSelect
+  >();
+
+  for (let offset = 0; offset < ids.length; offset += 400) {
+    for (const mark of db
+      .select()
+      .from(threadTurnMarks)
+      .where(
+        and(
+          inArray(threadTurnMarks.threadId, ids.slice(offset, offset + 400)),
+          isNull(threadTurnMarks.endedAt),
+        ),
+      )
+      .all()) {
+      openMarksByThread.set(mark.threadId, mark);
+    }
+  }
+
+  const runningOwnerInputsByThread = new Map<
+    string,
+    Array<{ turnId: string | null }>
+  >();
+
+  for (const input of listOwnerInputs(db, {
+    threadIds: ids,
+    states: ["running"],
+  })) {
+    const entries = runningOwnerInputsByThread.get(input.threadId) ?? [];
+    entries.push({ turnId: input.turnId });
+    runningOwnerInputsByThread.set(input.threadId, entries);
+  }
+
+  const waitersByThread = new Map<
+    string,
+    Array<{ threadId: string; createdBy: string }>
+  >();
+
+  for (const row of listPendingChatConditionsForSources(db, ids)) {
+    const sourceId = row.condition.target;
+
+    if (sourceId === null || row.condition.state === "met") continue;
+    const entries = waitersByThread.get(sourceId) ?? [];
+    entries.push({
+      threadId: row.wait.threadId,
+      createdBy: row.wait.createdBy,
+    });
+    waitersByThread.set(sourceId, entries);
+  }
+
+  const receiptsByThread = new Map<
+    string,
+    ReturnType<typeof listOutstandingReceipts>
+  >();
+
+  const deadlineWaitIds: string[] = [];
+
+  for (const receipt of listOutstandingReceipts(db, ids)) {
+    if (receipt.threadId !== receipt.rootThreadId) continue;
+    const entries = receiptsByThread.get(receipt.threadId) ?? [];
+    entries.push(receipt);
+    receiptsByThread.set(receipt.threadId, entries);
+
+    if (receipt.cause === "deadline" && receipt.waitId !== null)
+      deadlineWaitIds.push(receipt.waitId);
+  }
+
+  const agentEventDeadlines = new Map(
+    listExpiredAgentEventWaits(db, [...new Set(deadlineWaitIds)]).map(
+      (wait) => [wait.id, wait.threadId],
+    ),
+  );
 
   const archiveCandidates = [...stored.entries()].flatMap(
     ([threadId, state]) => {
@@ -759,12 +580,7 @@ export function buildThreadWorkSummaries(
   );
 
   const completion = readBoundCompletionEvidence(db, archiveCandidates);
-
-  const continuations = readWorkContinuations(
-    db,
-    archiveCandidates.map(({ threadId }) => threadId),
-  );
-
+  const continuations = readWorkContinuations(db, ids);
   const available = readContributorAvailability(db);
 
   const interactions = new Map<
@@ -812,28 +628,12 @@ export function buildThreadWorkSummaries(
       a.pluginId.localeCompare(b.pluginId),
     );
 
-    const { handledChildThreadIds } = activeRootWorkSignalsFromSignals(
-      contributions,
-      available,
-      now,
-    );
+    const snoozes = snoozesByThread.get(source.id) ?? [];
 
-    const delegated: DependentWork[] = [];
+    let snoozedRequiredQuestion: ThreadWorkEvidence["snoozedRequiredQuestion"] =
+      null;
 
-    for (const childId of graph.dependents.get(source.id) ?? []) {
-      const child = graph.sources.get(childId);
-      const work = result.get(childId);
-
-      if (child === undefined || work === undefined) continue;
-      const fact = dependentWork(child, work);
-
-      if (fact === null) continue;
-
-      if (fact.kind === "failure" && handledChildThreadIds.has(childId))
-        continue;
-
-      delegated.push(fact);
-    }
+    let snoozedOptionalWait: ThreadWorkWait | null = null;
 
     const evidence: ThreadWorkEvidence = {
       revision: "",
@@ -856,9 +656,32 @@ export function buildThreadWorkSummaries(
       assessment: null,
       postponement: null,
       closed: source.archivedAt !== null || source.deletedAt !== null,
+      shelved: source.shelvedAt !== null,
+      continuation: continuations.get(source.id) ?? null,
+      proposal: proposalsByThread.get(source.id) ?? null,
     };
 
     for (const question of attention?.questions ?? []) {
+      const snooze = snoozes.find((entry) => entry.questionId === question.id);
+
+      if (snooze !== undefined) {
+        if (question.question.mode === "required") {
+          snoozedRequiredQuestion ??= {
+            id: question.id,
+            label: question.question.prompt,
+            until: snooze.until ?? now,
+          };
+        } else {
+          snoozedOptionalWait ??= {
+            id: `snooze:${question.id}`,
+            reason: question.question.prompt,
+            actor: { kind: "user", id: null, label: "You" },
+          };
+        }
+
+        continue;
+      }
+
       const input = {
         id: question.id,
         label: question.question.prompt,
@@ -870,6 +693,8 @@ export function buildThreadWorkSummaries(
         evidence.requiredInput.push(input);
       else evidence.optionalInput.push(input);
     }
+
+    evidence.snoozedRequiredQuestion = snoozedRequiredQuestion;
 
     for (const interaction of interactions.get(source.id) ?? [])
       if (interaction.status === "pending") {
@@ -964,6 +789,12 @@ export function buildThreadWorkSummaries(
       });
 
     const retrying = retryingFailures.get(source.id);
+    const openFailure = openFailureByThread.get(source.id);
+
+    const hasTimedOpenFailure =
+      openFailure !== undefined &&
+      openFailure.state !== "actionable" &&
+      openFailure.decisionDeadline !== null;
 
     if (source.status === "error" && retrying !== undefined) {
       const retryReason = !isGenericFailureReason(retrying.reason)
@@ -975,9 +806,26 @@ export function buildThreadWorkSummaries(
         reason: `Retrying: ${retryReason}`.slice(0, 1000),
         actor: { kind: "external", id: retrying.id, label: "Automatic retry" },
       });
-    } else if (source.status === "error") {
-      const openFailure = openFailureByThread.get(source.id);
+    } else if (hasTimedOpenFailure && openFailure !== undefined) {
+      const retryReason = !isGenericFailureReason(openFailure.reason)
+        ? openFailure.reason
+        : (resolveFailedTurnDetails(db, source.id, {
+            turnId: openFailure.turnId,
+          })?.message ?? openFailure.reason);
 
+      evidence.waits.push({
+        id: openFailure.id,
+        reason: `Retrying: ${retryReason}`.slice(0, 1000),
+        actor: {
+          kind: "external",
+          id: openFailure.id,
+          label: "Automatic retry",
+        },
+      });
+    } else if (
+      source.status === "error" ||
+      (openFailure !== undefined && openFailure.state === "actionable")
+    ) {
       const needsFallback =
         openFailure === undefined ||
         isGenericFailureReason(openFailure.reason) ||
@@ -1042,8 +890,10 @@ export function buildThreadWorkSummaries(
         });
     }
 
+    const activeProducer = producersByThread.get(source.id);
+
     if (
-      source.activity.activeGoalCount > 0 ||
+      (source.activity.activeGoalCount > 0 && activeProducer === undefined) ||
       source.activity.activePlanModeCount > 0
     ) {
       evidence.coverageComplete = false;
@@ -1177,46 +1027,85 @@ export function buildThreadWorkSummaries(
       };
     }
 
-    const own = delegated.length > 0 ? projectThreadWork(evidence) : null;
+    const openMark = openMarksByThread.get(source.id);
 
-    if (own !== null) {
-      const delegatedActivity = delegated.flatMap((fact) =>
-        fact.kind === "activity" ? [fact.activity] : [],
+    const turnHasOwnerInput =
+      openMark !== undefined &&
+      (runningOwnerInputsByThread.get(source.id) ?? []).some(
+        (input) => input.turnId === openMark.turnId || input.turnId === null,
       );
 
-      const insertionIndex = lifecycle.turn === null ? 0 : 1;
-      evidence.activity = [
-        ...evidence.activity.slice(0, insertionIndex),
-        ...delegatedActivity,
-        ...evidence.activity.slice(insertionIndex),
-      ];
-      evidence.failures = [
-        ...evidence.failures,
-        ...delegated.flatMap((fact) =>
-          fact.kind === "failure" ? [fact.failure] : [],
-        ),
-      ];
-      evidence.blockers = [
-        ...(evidence.blockers ?? []),
-        ...delegated.flatMap((fact) =>
-          fact.kind === "blocker" ? [fact.blocker] : [],
-        ),
-      ];
-      evidence.waits = [
-        ...delegated.flatMap((fact) =>
-          fact.kind === "wait" ? [fact.wait] : [],
-        ),
-        ...evidence.waits,
-      ];
+    const checkingWait =
+      evidence.activity.length > 0 &&
+      openMark?.waitId !== null &&
+      openMark?.waitId !== undefined &&
+      !turnHasOwnerInput
+        ? (checkingWaitById.get(openMark.waitId) ?? null)
+        : null;
 
-      for (const fact of delegated) {
-        if (fact.kind === "postponement")
-          evidence.postponement ??= fact.postponement;
-        else if (fact.kind === "unverified") {
-          evidence.coverageComplete = false;
-          evidence.unknownReason ??= fact.reason;
-        }
-      }
+    evidence.checkingWait = checkingWait;
+
+    const liveTurnRunning = lifecycle.turn !== null;
+
+    const ownReceipts = (receiptsByThread.get(source.id) ?? []).filter(
+      (receipt) => !isChatStallReceipt(receipt) || !liveTurnRunning,
+    );
+
+    const decision = [...ownReceipts].reverse().find((receipt) => {
+      if (
+        receipt.cause === "result" ||
+        receipt.cause === "problem" ||
+        receipt.cause === "question"
+      )
+        return false;
+
+      if (
+        receipt.cause === "deadline" &&
+        receipt.waitId !== null &&
+        agentEventDeadlines.get(receipt.waitId) === source.id &&
+        evidence.activity.length > 0 &&
+        checkingWait === null
+      )
+        return false;
+
+      return true;
+    });
+
+    const waiters = waitersByThread.get(source.id) ?? [];
+
+    const hasOngoing =
+      evidence.activity.length > 0 ||
+      lifecycle.hostWait !== null ||
+      evidence.waits.length > 0;
+
+    if (decision !== undefined) {
+      const hasDeadWake = ownReceipts.some(
+        (receipt) => receipt.cause === "dead-wake",
+      );
+
+      const hasOwedWaiter =
+        !hasOngoing &&
+        (ownReceipts.some(isChatStallReceipt)
+          ? waiters.length > 0
+          : waiters.some((waiter) => waiter.createdBy !== "agent"));
+
+      evidence.decisionReceipt = {
+        id: decision.id,
+        summary: decision.summary,
+        needsReply: hasDeadWake || hasOwedWaiter,
+      };
+    }
+
+    if (snoozedOptionalWait !== null && evidence.activity.length === 0) {
+      evidence.waits.push(snoozedOptionalWait);
+    }
+
+    if (source.shelvedAt === null && waiters.length > 0) {
+      const distinctTitles = [...new Set(waiters.map((w) => w.threadId))];
+
+      evidence.owesDelivery = {
+        reason: chatsWaitingPhrase(distinctTitles.map(() => "A chat")),
+      };
     }
 
     evidence.revision = digest([
@@ -1225,6 +1114,7 @@ export function buildThreadWorkSummaries(
       source.status,
       source.runtime.displayStatus,
       source.queuedWork,
+      evidence.failures.length === 0 ? source.shelvedAt : null,
       attention?.questions.map((question) => [
         question.id,
         question.revision,
@@ -1241,9 +1131,14 @@ export function buildThreadWorkSummaries(
       evidence.requiredInput,
       evidence.failures,
       evidence.notices,
-      [...handledChildThreadIds].sort(),
       evidence.blockers,
       evidence.waits,
+      evidence.snoozedRequiredQuestion,
+      evidence.proposal,
+      evidence.decisionReceipt,
+      evidence.checkingWait,
+      evidence.owesDelivery,
+      evidence.continuation,
       evidence.postponement,
       evidence.unknownReason,
       contributions.map((contribution) => [
@@ -1273,18 +1168,7 @@ export function buildThreadWorkSummaries(
         saved.conversation.lastInput,
         saved.conversation.lastStarted,
       ]);
-    result.set(
-      source.id,
-      own === null
-        ? work
-        : {
-            ...work,
-            experimental_ownState: {
-              primary: own.primary,
-              hasActivity: own.activity.length > 0,
-            },
-          },
-    );
+    result.set(source.id, work);
   }
 
   return result;

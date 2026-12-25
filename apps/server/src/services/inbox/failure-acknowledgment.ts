@@ -28,7 +28,7 @@ import {
 } from "../threads/thread-lifecycle.js";
 import { parseStoredSystemError } from "../threads/turn-failed.js";
 import type { InboxActor } from "./actor.js";
-import { getInboxThread, inboxRootOf } from "./family.js";
+import { getInboxThread, inboxRootOf, isInboxDomainRoot } from "./family.js";
 import {
   getFailure,
   getLatestThreadFailure,
@@ -245,34 +245,36 @@ export function acknowledgeFailure(
       )
         refuse("The failure still has a retry decision or scheduled recovery.");
 
-      const root = inboxRootOf(tx, args.threadId);
-
-      if (root === null) refuse("The failure's root no longer exists.");
-
       const actorLabel =
         args.actor.kind === "thread"
           ? `parent chat ${args.actor.threadId}`
           : "owner";
 
-      const receipt = insertReceipt(tx, {
-        threadId: args.threadId,
-        rootThreadId: root.id,
-        cause: "result",
-        summary: `Acknowledged failure ${failure.id} for ${identity}, by ${actorLabel}: ${args.reason}`,
-        outcomeRef: failure.id,
-        waitId: null,
-        coveredInputIds: [],
-        now: args.now,
-      });
+      const resolvedReceiptIds = [
+        ...(failure.receiptId === null ? [] : [failure.receiptId]),
+      ];
 
-      setReceiptsHandled(tx, {
-        ids: [
-          receipt.id,
-          ...(failure.receiptId === null ? [] : [failure.receiptId]),
-        ],
-        moveId: null,
-        now: args.now,
-      });
+      if (isInboxDomainRoot(target)) {
+        const receipt = insertReceipt(tx, {
+          threadId: args.threadId,
+          rootThreadId: target.id,
+          cause: "result",
+          summary: `Acknowledged failure ${failure.id} for ${identity}, by ${actorLabel}: ${args.reason}`,
+          outcomeRef: failure.id,
+          waitId: null,
+          coveredInputIds: [],
+          now: args.now,
+        });
+
+        resolvedReceiptIds.unshift(receipt.id);
+      }
+
+      if (resolvedReceiptIds.length > 0)
+        setReceiptsHandled(tx, {
+          ids: resolvedReceiptIds,
+          moveId: null,
+          now: args.now,
+        });
 
       const resolved = updateFailure(
         tx,

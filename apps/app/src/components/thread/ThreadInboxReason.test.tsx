@@ -326,31 +326,18 @@ describe("ThreadInboxReason", () => {
     );
   });
 
-  it("cancels a child wait using its owning root and offers no report for a join", async () => {
+  it("does not look up a root entry or cancel root waits when a child is opened", async () => {
     mocks.waits.mockResolvedValue({
       waits: [chatWait("build", "Build finishes", [])],
     });
-    mocks.actOnInbox.mockResolvedValue({ moveId: "move", entry: null });
     show(entry(), "child", "parent");
-    fireEvent.click(
-      await screen.findByRole("button", {
-        name: "Cancel wait: Build finishes",
-      }),
-    );
-
-    await waitFor(() =>
-      expect(mocks.actOnInbox).toHaveBeenCalledExactlyOnceWith({
-        request: {
-          action: "cancel-wait",
-          threadId: "root",
-          waitId: "build",
-        },
-      }),
-    );
-    expect(screen.queryByRole("button", { name: /It happened/u })).toBeNull();
+    await waitFor(() => expect(mocks.waits).toHaveBeenCalled());
+    expect(mocks.ancestors).not.toHaveBeenCalled();
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(mocks.actOnInbox).not.toHaveBeenCalled();
   });
 
-  it("shows the selected family wait and its known deadline in the root chat", async () => {
+  it("ignores a wait owned by another thread instead of fetching it across the family", async () => {
     mocks.waits.mockImplementation(
       async ({ threadId }: { threadId: string }) => ({
         waits:
@@ -362,7 +349,6 @@ describe("ThreadInboxReason", () => {
             : [],
       }),
     );
-    mocks.actOnInbox.mockResolvedValue({ moveId: "move", entry: null });
 
     show(
       entry({
@@ -386,23 +372,17 @@ describe("ThreadInboxReason", () => {
       }),
     );
 
-    expect(screen.getByRole("status").querySelector("time")?.dateTime).toBe(
-      new Date(1800000000000).toISOString(),
-    );
-    fireEvent.click(
-      await screen.findByRole("button", {
-        name: "Cancel wait: Build finishes",
-      }),
-    );
     await waitFor(() =>
-      expect(mocks.actOnInbox).toHaveBeenCalledExactlyOnceWith({
-        request: {
-          action: "cancel-wait",
-          threadId: "root",
-          waitId: "build",
-        },
-      }),
+      expect(mocks.waits).toHaveBeenCalledWith(
+        expect.objectContaining({ threadId: "root" }),
+      ),
     );
+    expect(mocks.waits).not.toHaveBeenCalledWith(
+      expect.objectContaining({ threadId: "child" }),
+    );
+    expect(
+      screen.queryByRole("button", { name: "Cancel wait: Build finishes" }),
+    ).toBeNull();
     expect(
       screen.queryByRole("button", {
         name: "Cancel wait: Unrelated child wait",
@@ -781,7 +761,7 @@ describe("ThreadInboxReason", () => {
     expect(screen.getByRole("status")).toBeTruthy();
   });
 
-  it("links Open chat to a cross-thread question and separates waiting from needs-you sections", async () => {
+  it("does not surface a cross-thread question or Open chat link and still shows own waits", async () => {
     mocks.waits.mockResolvedValue({
       waits: [
         {
@@ -804,12 +784,9 @@ describe("ThreadInboxReason", () => {
       layout: "attached",
     });
 
-    const lip = await screen.findByRole("status");
-
-    expect(lip.getAttribute("data-needs-you-layout")).toBe("attached");
-    expect(
-      screen.getByRole("link", { name: "Open chat" }).getAttribute("href"),
-    ).toBe("/projects/source-project/threads/thr_child");
+    await waitFor(() => expect(mocks.waits).toHaveBeenCalled());
+    expect(screen.queryByRole("link", { name: "Open chat" })).toBeNull();
+    expect(screen.queryByText("Helper: Pick the release target")).toBeNull();
     expect(screen.queryByText("Security check")).toBeNull();
 
     view.unmount();
@@ -853,7 +830,7 @@ describe("ThreadInboxReason", () => {
     expect(screen.queryByText(/Needs you|Waiting:/u)).toBeNull();
   });
 
-  it("names the waiting chats in plain text when they belong to another family member", async () => {
+  it("does not show the parent's waiting chats when a child is opened", async () => {
     show(
       entry({
         state: "waiting",
@@ -868,9 +845,8 @@ describe("ThreadInboxReason", () => {
       "parent",
     );
 
-    expect((await screen.findByRole("status")).textContent).toBe(
-      "Release and Review are waiting on this chat",
-    );
+    await waitFor(() => expect(mocks.waits).toHaveBeenCalled());
+    expect(screen.queryByRole("status")).toBeNull();
     expect(screen.queryByRole("link")).toBeNull();
   });
 
@@ -882,14 +858,13 @@ describe("ThreadInboxReason", () => {
     );
     expect(screen.queryByRole("status")).toBeNull();
   });
-  it("finds a child's family root regardless of ancestor order", async () => {
+  it("does not look up ancestors or show root state when a child is opened", async () => {
     show(entry(), "child", "parent");
-    expect(await screen.findByRole("status")).toBeTruthy();
-    expect(mocks.ancestors).toHaveBeenCalledWith(
-      expect.objectContaining({ threadIds: ["child", "parent"] }),
-    );
+    await waitFor(() => expect(mocks.waits).toHaveBeenCalled());
+    expect(mocks.ancestors).not.toHaveBeenCalled();
+    expect(screen.queryByRole("status")).toBeNull();
   });
-  it("shows a root question when a child is opened", async () => {
+  it("does not show a root question when a child is opened", async () => {
     show(
       entry({
         reason: { kind: "question", text: "Which option?", threadId: "root" },
@@ -897,11 +872,10 @@ describe("ThreadInboxReason", () => {
       "child",
       "parent",
     );
-    expect((await screen.findByRole("status")).textContent).toContain(
-      "Which option?",
-    );
+    await waitFor(() => expect(mocks.waits).toHaveBeenCalled());
+    expect(screen.queryByRole("status")).toBeNull();
   });
-  it("finds a family root represented by a grouped run", async () => {
+  it("does not match a grouped root run when a child is opened", async () => {
     const grouped = entry({
       threadId: "group",
       runs: [
@@ -917,7 +891,8 @@ describe("ThreadInboxReason", () => {
     });
 
     show(grouped, "child", "parent");
-    expect(await screen.findByRole("status")).toBeTruthy();
+    await waitFor(() => expect(mocks.waits).toHaveBeenCalled());
+    expect(screen.queryByRole("status")).toBeNull();
   });
   it("keeps stale completion assessments and working states out of the footer", () => {
     const view = show(
@@ -937,7 +912,7 @@ describe("ThreadInboxReason", () => {
     expect(screen.queryByRole("status")).toBeNull();
   });
 
-  it("hides duplicate self-thread failures while keeping child failures visible", () => {
+  it("hides duplicate self-thread failures", () => {
     const view = show(
       entry({
         state: "failed",

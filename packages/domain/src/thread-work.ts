@@ -93,10 +93,6 @@ export const threadWorkSignalsSchema = z
     waits: z.array(threadWorkWaitSchema).max(100),
     failures: z.array(threadWorkFailureSchema).max(100),
     postponement: threadWorkPostponementSchema.nullable(),
-    handledChildThreadIds: z
-      .array(z.string().trim().min(1).max(120))
-      .max(500)
-      .optional(),
     notices: z.array(threadWorkNoticeSchema).max(50).optional(),
   })
   .strict();
@@ -157,12 +153,6 @@ export const threadWorkSummarySchema = z.object({
   basis: z.string(),
   interactiveOnly: z.literal(true).optional(),
   primary: threadWorkPrimarySchema,
-  experimental_ownState: z
-    .object({
-      primary: threadWorkPrimarySchema,
-      hasActivity: z.boolean(),
-    })
-    .optional(),
   activity: z.array(threadWorkActivitySchema),
   requiredInput: z.array(threadWorkInputSchema),
   optionalInput: z.array(threadWorkInputSchema),
@@ -249,6 +239,21 @@ export interface ThreadWorkEvidence {
   assessment: ThreadWorkAssessment | null;
   postponement: z.infer<typeof threadWorkPostponementSchema> | null;
   closed: boolean;
+  snoozedRequiredQuestion?: {
+    id: string;
+    label: string;
+    until: number;
+  } | null;
+  proposal?: { id: string; label: string } | null;
+  decisionReceipt?: {
+    id: string;
+    summary: string;
+    needsReply: boolean;
+  } | null;
+  checkingWait?: ThreadWorkWait | null;
+  owesDelivery?: { reason: string } | null;
+  shelved?: boolean;
+  continuation?: { threadId: string; title: string } | null;
 }
 
 export const THREAD_WORK_LABELS: Record<ThreadWorkLabel, string> = {
@@ -510,8 +515,20 @@ export function projectThreadWork(
   const requiresManualFollowUp =
     evidence.interactiveOnly === true && externalEvent !== null;
 
+  const snoozedRequiredQuestion = evidence.snoozedRequiredQuestion ?? null;
+  const proposal = evidence.proposal ?? null;
+  const decisionReceipt = evidence.decisionReceipt ?? null;
+  const checkingWait = evidence.checkingWait ?? null;
+
+  const owesDelivery = evidence.shelved
+    ? null
+    : (evidence.owesDelivery ?? null);
+
+  const continuation = evidence.continuation ?? null;
+
   const eligible =
     !evidence.closed &&
+    continuation === null &&
     evidence.coverageComplete &&
     evidence.requiredInput.length === 0 &&
     evidence.activity.length === 0 &&
@@ -519,10 +536,16 @@ export function projectThreadWork(
     blockers.length === 0 &&
     evidence.waits.length === 0 &&
     evidence.postponement === null &&
+    proposal === null &&
+    decisionReceipt === null &&
+    snoozedRequiredQuestion === null &&
+    checkingWait === null &&
+    owesDelivery === null &&
     !requiresManualFollowUp;
 
   const recommended =
     eligible &&
+    !evidence.shelved &&
     ownerAsk === null &&
     externalEvent === null &&
     fresh &&
@@ -533,7 +556,11 @@ export function projectThreadWork(
   let code = "assessment-" + assessment.availability;
   let reason = evidence.unknownReason ?? assessment.reason;
 
-  if (evidence.requiredInput.length > 0) {
+  if (continuation !== null) {
+    label = "open";
+    code = "continued";
+    reason = `Continued in ${continuation.title}`;
+  } else if (evidence.requiredInput.length > 0) {
     const decision = evidence.requiredInput.find((input) => !input.textOnly);
     label = decision ? "needs-you" : "blocked";
     code = "required-input";
@@ -541,6 +568,26 @@ export function projectThreadWork(
       decision?.label ??
       evidence.requiredInput[0]?.label ??
       "Answer the pending question.";
+  } else if (evidence.activity.length === 0 && evidence.failures.length > 0) {
+    label = "failed";
+    code = evidence.failures[0]?.code ?? "work-failed";
+    reason = evidence.failures[0]?.text ?? "Work needs recovery.";
+  } else if (proposal !== null) {
+    label = "needs-you";
+    code = "proposal";
+    reason = proposal.label;
+  } else if (decisionReceipt !== null) {
+    label = decisionReceipt.needsReply ? "blocked" : "needs-you";
+    code = "decision-receipt";
+    reason = decisionReceipt.summary;
+  } else if (snoozedRequiredQuestion !== null) {
+    label = evidence.interactiveOnly ? "blocked" : "waiting";
+    code = "snoozed-question";
+    reason = snoozedRequiredQuestion.label;
+  } else if (checkingWait !== null) {
+    label = evidence.interactiveOnly ? "blocked" : "waiting";
+    code = "checking-wait";
+    reason = checkingWait.reason;
   } else if (evidence.activity.length > 0) {
     label = "working";
     code = "owned-work";
@@ -549,10 +596,6 @@ export function projectThreadWork(
       evidence.activity.length === 1
         ? first
         : `${first.slice(0, 940)}; ${evidence.activity.length - 1} other active items`;
-  } else if (evidence.failures.length > 0) {
-    label = "failed";
-    code = evidence.failures[0]?.code ?? "work-failed";
-    reason = evidence.failures[0]?.text ?? "Work needs recovery.";
   } else if (blockers.length > 0) {
     label = "blocked";
     code = blockers[0]?.code ?? "blocked";
@@ -562,10 +605,14 @@ export function projectThreadWork(
     code = evidence.interactiveOnly ? "interactive-only-wait" : "external-wait";
     reason =
       evidence.waits[0]?.reason ?? "Waiting for the recorded dependency.";
+  } else if (owesDelivery !== null) {
+    label = "waiting";
+    code = "owes-delivery";
+    reason = owesDelivery.reason;
   } else if (evidence.postponement !== null) {
     code = "postponed";
     reason = evidence.postponement.reason;
-  } else if (ownerAsk !== null && !evidence.closed) {
+  } else if (ownerAsk !== null && !evidence.closed && !evidence.shelved) {
     label = "open";
     code = "assessed-ask";
     reason = ownerAsk;
@@ -584,6 +631,10 @@ export function projectThreadWork(
   } else if (!evidence.coverageComplete) {
     code = "unverified-work";
     reason = evidence.unknownReason ?? "Work ownership could not be verified.";
+  } else if (evidence.shelved) {
+    label = "open";
+    code = "shelved";
+    reason = "Shelved.";
   } else if (fresh && candidate?.availability === "available") {
     code = "assessed-open";
     reason = candidate.reason;
@@ -591,6 +642,8 @@ export function projectThreadWork(
 
   const actors: ThreadWorkActor[] = [
     ...(code === "required-input" ||
+    code === "proposal" ||
+    code === "decision-receipt" ||
     code === "assessed-ask" ||
     label === "failed" ||
     code === "manual-follow-up-required"
@@ -598,6 +651,7 @@ export function projectThreadWork(
       : []),
     ...evidence.activity.map((activity) => activity.actor),
     ...blockers.map((blocker) => blocker.actor),
+    ...(checkingWait === null ? [] : [checkingWait.actor]),
     ...evidence.waits.map((wait) => wait.actor),
     ...(evidence.postponement === null
       ? []

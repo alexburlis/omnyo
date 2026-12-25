@@ -3,10 +3,10 @@ import { describe, it } from "node:test";
 import {
   buildTree,
   countReachable,
-  familyStopping,
   groupProjects,
   inboxRoots,
   inboxSections,
+  isStopping,
   rootAttention,
   rootsInProject,
   sectionProject,
@@ -105,20 +105,17 @@ describe("shared work grouping", () => {
     assert.equal(tree.nodes.get("one")?.own, "run");
   });
 
-  it("marks a working family as stopping only while nothing in it still runs", () => {
+  it("marks a working root as stopping based on its own status", () => {
     const stopping = buildTree([chat("one", "working", { status: "stopping" })]).nodes.get("one");
 
-    const stillRunning = buildTree([
-      chat("root", "working", { status: "stopping" }),
-      chat("kid", "working", { status: "active", parentThreadId: "root" }),
-    ]).nodes.get("root");
+    const active = buildTree([chat("root", "working", { status: "active" })]).nodes.get("root");
 
     const idle = buildTree([chat("one", "open", { status: "stopping" })]).nodes.get("one");
 
-    assert.ok(stopping !== undefined && stillRunning !== undefined && idle !== undefined);
-    assert.equal(familyStopping(stopping), true);
-    assert.equal(familyStopping(stillRunning), false);
-    assert.equal(familyStopping(idle), false);
+    assert.ok(stopping !== undefined && active !== undefined && idle !== undefined);
+    assert.equal(isStopping(stopping.thread, stopping.state), true);
+    assert.equal(isStopping(active.thread, active.state), false);
+    assert.equal(isStopping(idle.thread, idle.state), false);
   });
 
   it("shows Open when the shared summary is unavailable", () => {
@@ -172,7 +169,7 @@ describe("shared work grouping", () => {
     assert.equal(rootAttention(node).unread, false);
   });
 
-  it("retains family ordering and promotes a child's already classified activity", () => {
+  it("hides child chats and keeps root on its own work summary", () => {
     const tree = buildTree([
       chat("root", "open", { createdAt: 1, isUnread: true }),
       chat("older", "working", { parentThreadId: "root", createdAt: 2 }),
@@ -181,17 +178,13 @@ describe("shared work grouping", () => {
 
     const [root] = tree.roots;
     assert.ok(root);
-    assert.equal(root.state, "run");
-    assert.equal(showsUnread(root), false);
-    assert.deepEqual(root.children.map(showsUnread), [true, false]);
-    assert.deepEqual(
-      root.children.map((child) => child.thread.id),
-      ["newer", "older"],
-    );
-    assert.equal(countReachable(tree.roots), 3);
+    assert.equal(root.state, "idle");
+    assert.equal(showsUnread(root), true);
+    assert.deepEqual(root.children, []);
+    assert.equal(countReachable(tree.roots), 1);
   });
 
-  it("keeps child input in the family without projecting it into project sections", () => {
+  it("hides child and grandchild input from the parent and project sections", () => {
     const tree = buildTree([
       chat("root"),
       chat("child", "needs-you", { parentThreadId: "root" }),
@@ -199,7 +192,7 @@ describe("shared work grouping", () => {
     ]);
 
     assert.equal(tree.nodes.get("root")?.own, "idle");
-    assert.equal(tree.nodes.get("root")?.state, "need");
+    assert.equal(tree.nodes.get("root")?.state, "idle");
     assert.deepEqual(
       inboxRoots(tree).map((node) => node.thread.id),
       ["root"],
@@ -211,15 +204,10 @@ describe("shared work grouping", () => {
       ]),
       [["idle", ["root"]]],
     );
-    assert.deepEqual(
-      tree.roots[0]?.children.map((node) => node.thread.id),
-      ["child"],
-    );
-    assert.deepEqual(
-      tree.nodes.get("child")?.children.map((node) => node.thread.id),
-      ["grandchild"],
-    );
-    assert.equal(countReachable(inboxRoots(tree)), 3);
+    assert.deepEqual(tree.roots[0]?.children, []);
+    assert.equal(tree.nodes.get("child"), undefined);
+    assert.equal(tree.nodes.get("grandchild"), undefined);
+    assert.equal(countReachable(inboxRoots(tree)), 1);
   });
 
   it("uses the shared family priority while retaining every child's evidence", () => {
@@ -246,55 +234,47 @@ describe("shared work grouping", () => {
     ]);
 
     assert.equal(tree.nodes.get("root")?.own, "done");
-    assert.equal(tree.nodes.get("root")?.state, "run");
-    assert.equal(tree.nodes.get("failed")?.thread.work?.failures[0]?.code, "job-failed");
-    assert.equal(tree.nodes.get("running")?.thread.work?.activity[0]?.id, "job");
+    assert.equal(tree.nodes.get("root")?.state, "done");
+    assert.equal(tree.nodes.has("failed"), false);
+    assert.equal(tree.nodes.has("running"), false);
   });
 
-  it("keeps the project section independent of family readiness", () => {
+  it("keeps the project section independent of hidden agent-spawned children", () => {
     const tree = buildTree([
       chat("root", "ready-to-archive"),
       chat("child", "open", { parentThreadId: "root" }),
     ]);
 
     assert.equal(tree.nodes.get("root")?.own, "done");
-    assert.equal(tree.nodes.get("root")?.state, "idle");
+    assert.equal(tree.nodes.get("root")?.state, "done");
+    assert.equal(tree.nodes.has("child"), false);
     assert.equal(sectionProject(tree.roots)[0]?.key, "open");
   });
 
-  it("uses top-level own work for project and Live state while preserving the full family", () => {
+  it("keeps child and owned threads out of the sidebar tree and uses own work directly", () => {
     const tree = buildTree([
-      chat("root", "working", {
-        work: work("working", {
-          experimental_ownState: {
-            primary: { label: "open", reason: { code: "fixture", text: "Root is open" } },
-            hasActivity: false,
-          },
-        }),
-        isUnread: true,
-      }),
+      chat("root", "open", { isUnread: true }),
       chat("child", "needs-you", { parentThreadId: "root" }),
       chat("owned", "working", { lifecycleOwnerThreadId: "missing", isUnread: true }),
     ]);
 
     const root = tree.nodes.get("root");
-    const owned = tree.nodes.get("owned");
 
-    assert.ok(root && owned);
-    assert.equal(root.state, "need");
+    assert.ok(root);
+    assert.equal(tree.nodes.has("child"), false);
+    assert.equal(tree.nodes.has("owned"), false);
+    assert.equal(root.state, "idle");
     assert.deepEqual(rootAttention(root), {
       state: "idle",
       unread: true,
       running: false,
       asking: false,
-      reason: "Root is open",
+      reason: root.thread.work?.primary.reason.text ?? null,
     });
-    assert.equal(rootAttention(owned).running, false);
-    assert.equal(rootAttention(owned).unread, false);
     assert.equal(sectionProject(tree.roots)[0]?.key, "open");
   });
 
-  it("keeps hidden and archived chats out while preserving orphans and cycles", () => {
+  it("keeps hidden, archived, and non-continuation child threads out of the tree", () => {
     const tree = buildTree([
       chat("hidden", "working", { isHidden: true }),
       chat("archived", "blocked", { isArchived: true }),
@@ -303,11 +283,11 @@ describe("shared work grouping", () => {
       chat("cycle-b", "working", { parentThreadId: "cycle-a" }),
     ]);
 
-    assert.equal(tree.nodes.size, 3);
-    assert.equal(countReachable(tree.roots), 3);
+    assert.equal(tree.nodes.size, 0);
+    assert.equal(countReachable(tree.roots), 0);
   });
 
-  it("keeps diagnostics visible without grouping exposed children as project failures", () => {
+  it("hides child chats with missing, hidden, archived, or cross-project owners", () => {
     const tree = buildTree([
       chat("missing-owner-child", "failed", { parentThreadId: "missing", projectId: "b" }),
       chat("hidden", "open", { isHidden: true }),
@@ -326,12 +306,9 @@ describe("shared work grouping", () => {
         ?.entries.map(({ node }) => node.thread.id),
       ["independent"],
     );
-    assert.deepEqual(
-      sections
-        .find((section) => section.key === "open")
-        ?.entries.map(({ node }) => node.thread.id)
-        .sort(),
-      ["archived-owner-child", "cross-project-child", "hidden-owner-child", "missing-owner-child"],
+    assert.equal(
+      sections.find((section) => section.key === "open"),
+      undefined,
     );
     assert.deepEqual(
       inboxSections(tree)
@@ -339,13 +316,13 @@ describe("shared work grouping", () => {
         ?.roots.map((node) => node.thread.id),
       ["independent"],
     );
-    assert.equal(tree.nodes.get("missing-owner-child")?.state, "failed");
-    assert.equal(tree.nodes.get("hidden-owner-child")?.state, "blk");
-    assert.equal(tree.nodes.get("cross-project-child")?.state, "failed");
+    assert.equal(tree.nodes.get("missing-owner-child"), undefined);
+    assert.equal(tree.nodes.get("hidden-owner-child"), undefined);
+    assert.equal(tree.nodes.get("cross-project-child"), undefined);
     assert.equal(tree.nodes.get("owner")?.state, "run");
   });
 
-  it("keeps a lifecycle-owned failure out of owner attention without a sidebar parent", () => {
+  it("hides lifecycle-owned chats without a sidebar parent", () => {
     const tree = buildTree([
       chat("lifecycle-owned", "failed", { lifecycleOwnerThreadId: "parent" }),
       chat("independent", "failed"),
@@ -357,10 +334,10 @@ describe("shared work grouping", () => {
         ?.entries.map(({ node }) => node.thread.id),
       ["independent"],
     );
-    assert.equal(tree.nodes.get("lifecycle-owned")?.state, "failed");
+    assert.equal(tree.nodes.get("lifecycle-owned"), undefined);
   });
 
-  it("retains project grouping, pinning and cross-project family access", () => {
+  it("retains project grouping and pinning while hiding cross-project children", () => {
     const tree = buildTree([
       chat("root", "working", { projectId: "a" }),
       chat("child", "blocked", { parentThreadId: "root", projectId: "b" }),
@@ -369,10 +346,8 @@ describe("shared work grouping", () => {
 
     assert.equal(groupProjects(tree).length, 2);
     assert.deepEqual(
-      rootsInProject(tree.roots, "b")
-        .map((node) => node.thread.id)
-        .sort(),
-      ["child", "pinned"],
+      rootsInProject(tree.roots, "b").map((node) => node.thread.id),
+      ["pinned"],
     );
     assert.equal(
       sectionProject(tree.roots).find((section) => section.key === "pinned")?.entries[0]?.node
@@ -417,15 +392,14 @@ it("keeps questions in Needs you and failures in Failed", () => {
   );
 });
 
-it("keeps a blocked child's diagnostics with its parent without raising attention", () => {
+it("hides a blocked child and leaves its parent waiting", () => {
   const tree = buildTree([
     chat("root", "waiting"),
     chat("child", "blocked", { parentThreadId: "root" }),
   ]);
 
   assert.equal(tree.roots[0]?.state, "que");
-  assert.equal(tree.nodes.get("child")?.state, "blk");
-  assert.equal(tree.nodes.get("child")?.thread.work?.primary.label, "blocked");
+  assert.equal(tree.nodes.get("child"), undefined);
 });
 
 it("moves only a running chat's optional choice into Needs you, leaving family state alone", () => {
@@ -516,7 +490,7 @@ it("keeps all Needs you chats sorted newest to oldest without hoisting older ask
   );
 });
 
-it("keeps a sub-chat's question on its parent row without moving the parent", () => {
+it("hides a sub-chat's question and keeps its parent on its own state", () => {
   const tree = buildTree([
     chat("root", "working", { work: work("working", { activity: runningTurnActivity }) }),
     chat("child", "working", {
@@ -530,10 +504,10 @@ it("keeps a sub-chat's question on its parent row without moving the parent", ()
 
   const root = tree.nodes.get("root");
   assert.ok(root);
-  assert.equal(rowLine(root).verb, "Open decision");
-  assert.match(rowLine(root).reason ?? "", /Sub-chat child: Optional choice/u);
+  assert.equal(rowLine(root).verb, "Working");
+  assert.doesNotMatch(rowLine(root).reason ?? "", /Optional choice/u);
   assert.equal(rootAttention(root).asking, false);
-  assert.equal(rootAttention(tree.nodes.get("child")!).asking, false);
+  assert.equal(tree.nodes.get("child"), undefined);
   assert.equal(sectionProject(tree.roots)[0]?.key, "run");
 });
 
@@ -619,10 +593,7 @@ it("sorts resumed older chats ahead of newer-created chats by latest activity ac
     ],
   );
 
-  assert.deepEqual(
-    tree.nodes.get("open-resumed")?.children.map((c) => c.thread.id),
-    ["child-resumed", "child-newer"],
-  );
+  assert.deepEqual(tree.nodes.get("open-resumed")?.children, []);
 
   assert.deepEqual(
     inboxSections(tree).map((s) => [s.id, s.roots.map((r) => r.thread.id)]),

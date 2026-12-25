@@ -51,7 +51,7 @@ import {
   type ReceiptRow,
   type WaitRow,
 } from "./store.js";
-import { getInboxThread, inboxRootOf } from "./family.js";
+import { getInboxThread, isInboxDomainRoot } from "./family.js";
 import {
   bindChatRequests,
   getTurnMark,
@@ -103,14 +103,18 @@ export function writeReceipt(
     now: number;
   },
 ): ReceiptRow | null {
-  const root = inboxRootOf(db, args.threadId);
+  const thread = getInboxThread(db, args.threadId);
 
-  if (root === null || root.archivedAt !== null || root.deletedAt !== null)
+  if (
+    thread === null ||
+    !isInboxDomainRoot(thread) ||
+    thread.archivedAt !== null
+  )
     return null;
 
   return insertReceipt(db, {
-    rootThreadId: root.id,
-    threadId: args.threadId,
+    rootThreadId: thread.id,
+    threadId: thread.id,
     cause: args.cause,
     summary: args.summary,
     outcomeRef: args.outcomeRef,
@@ -242,9 +246,7 @@ export function applyInboxRunEnd(
 
   if (thread === null) return { changedThreadIds: [] };
 
-  const root = inboxRootOf(db, thread.id);
-  const rootId = root?.id ?? thread.id;
-  const isRoot = rootId === thread.id;
+  const isRoot = isInboxDomainRoot(thread);
   const mark = getOpenTurnMark(db, thread.id);
 
   if (args.turnId && mark && mark.turnId !== args.turnId)
@@ -260,7 +262,7 @@ export function applyInboxRunEnd(
 
   const runningIds = running.map((input) => input.id);
   const wait = mark?.waitId ? getWait(db, mark.waitId) : null;
-  const changed = [thread.id, rootId];
+  const changed = [thread.id];
   const yielded = finishYield(db, args, runningIds);
 
   if (mark !== null)
@@ -996,12 +998,15 @@ export function acknowledgeOwnerMessage(
   db: DbQueryConnection,
   args: { threadId: string; now: number },
 ): string[] {
-  const root = inboxRootOf(db, args.threadId);
+  const thread = getInboxThread(db, args.threadId);
 
-  if (root === null) return [];
+  if (thread === null || !isInboxDomainRoot(thread)) return [];
 
-  const ids = listOutstandingReceipts(db, [root.id])
-    .filter((receipt) => receipt.createdAt <= args.now)
+  const ids = listOutstandingReceipts(db, [thread.id])
+    .filter(
+      (receipt) =>
+        receipt.threadId === thread.id && receipt.createdAt <= args.now,
+    )
     .map((receipt) => receipt.id);
 
   setReceiptsHandled(db, { ids, moveId: null, now: args.now });

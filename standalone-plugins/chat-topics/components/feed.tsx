@@ -66,9 +66,9 @@ import { setRunningExpanded, useRunningExpanded } from "../lib/feed-store.ts";
 import {
   SHELF_SECTION,
   buildTree,
-  familyStopping,
   groupThreadOf,
-  hasFamilyActivity,
+  hasOwnActivity,
+  isStopping,
   rootAttention,
   showsUnread,
   threadActivityAt,
@@ -747,7 +747,7 @@ function KidRow({ node, thread, context }: KidRowProps) {
   const openInPane = !active && context.openThreadIds.has(thread.id);
   const selected = useChatSelected(thread.id);
   const dot = nodeDot(node);
-  const alsoWorking = node.state !== "run" && hasFamilyActivity(node);
+  const alsoWorking = node.state !== "run" && hasOwnActivity(node.thread);
   const unread = !alsoWorking && showsUnread(node);
   const line = rowLine(node);
   const why = line.reason === null ? line.verb : `${line.verb}: ${line.reason}`;
@@ -1706,7 +1706,9 @@ function FeedMember(props: FeedMemberProps) {
 
   const waitId = presented ? null : happenedWaitId(item.entry);
   const node = context.tree.nodes.get(itemThreadId(item));
-  const stopping = item.entry.state === "working" && node !== undefined && familyStopping(node);
+
+  const stopping =
+    item.entry.state === "working" && node !== undefined && isStopping(node.thread, node.state);
 
   return (
     <FeedRow
