@@ -38,6 +38,7 @@
     "release:companions": "node scripts/build-desktop-companions.mjs",
     "release:preprepare": "node scripts/preprepare-release.mjs",
     "release:hot": "node scripts/public-hot.mjs",
+    "release:auto": "node scripts/auto-release.mjs",
     "release:plan": "node scripts/release-channel-plan.mjs",
     "relay:upload-public-assets": "node scripts/upload-relay-public-assets.mjs",
     "omnyo-app:prepare": "node scripts/build-queue.mjs --label omnyo-app:prepare --supersede auto -- turbo run build --filter=omnyo-app --output-logs=none --log-prefix=none --summarize=false",
