@@ -135,6 +135,7 @@ interface LaunchConfig {
 interface LoginJob {
   state: ClaudeProfileLoginState;
   child: ChildProcess;
+  locationKind: StoredProfile["location"]["kind"];
 }
 
 interface ProfileCheck {
@@ -145,6 +146,7 @@ interface ProfileCheck {
 
 interface ThreadProfileUse {
   profileId: string | null;
+  providerId: string | null;
   inFlight: number;
   resumable: boolean;
 }
@@ -540,13 +542,82 @@ export function forgetClaudeProfileThread(args: {
   state(profileRoot(args.options.dataDir)).threadProfiles.delete(args.threadId);
 }
 
+function threadUsesProfileCredentials(args: {
+  current: StoredProfile;
+  existingProfileIds: ReadonlySet<string> | null;
+  boundProfileId: string | null;
+  providerId: string | null;
+}): boolean {
+  if (args.boundProfileId === args.current.id) return true;
+
+  if (args.current.location.kind !== "existing") return false;
+
+  if (args.boundProfileId !== null)
+    return args.existingProfileIds?.has(args.boundProfileId) ?? false;
+
+  return args.providerId === null || args.providerId === "claude-code";
+}
+
+function hasActiveChatsForProfile(args: {
+  retained: RootState;
+  current: StoredProfile;
+  existingProfileIds: ReadonlySet<string> | null;
+  options: CommandDispatchOptions;
+}): boolean {
+  for (const binding of args.retained.threadProfiles.values()) {
+    if (
+      binding.inFlight > 0 &&
+      threadUsesProfileCredentials({
+        current: args.current,
+        existingProfileIds: args.existingProfileIds,
+        boundProfileId: binding.profileId,
+        providerId: binding.providerId,
+      })
+    )
+      return true;
+  }
+
+  const activeThreadIds = new Set([
+    ...args.options.runtimeManager.listActiveThreads().map((t) => t.threadId),
+    ...args.options.runtimeManager
+      .listOpenBackgroundWork()
+      .map((w) => w.threadId),
+  ]);
+
+  for (const threadId of activeThreadIds) {
+    const binding = args.retained.threadProfiles.get(threadId);
+
+    const ownerProviderId =
+      args.options.runtimeManager
+        .listThreadOwnerEntries(threadId)
+        .map((entry) => entry.runtime.getProviderSession(threadId)?.providerId)
+        .find((id) => id !== undefined) ?? null;
+
+    if (
+      threadUsesProfileCredentials({
+        current: args.current,
+        existingProfileIds: args.existingProfileIds,
+        boundProfileId: binding?.profileId ?? null,
+        providerId: ownerProviderId ?? binding?.providerId ?? null,
+      })
+    )
+      return true;
+  }
+
+  return false;
+}
+
 export async function withClaudeProfileUse<TResult>(args: {
   options: CommandDispatchOptions;
   threadId: string;
-  context: { claudeProfileBinding?: { profileId: string } };
+  context: {
+    claudeProfileBinding?: { profileId: string };
+    providerId?: string;
+  };
   work: () => Promise<TResult>;
 }): Promise<TResult> {
   const profileId = args.context.claudeProfileBinding?.profileId ?? null;
+  const providerId = args.context.providerId ?? null;
   const root = profileRoot(args.options.dataDir);
   const retained = state(root);
   const existing = retained.threadProfiles.get(args.threadId);
@@ -556,7 +627,16 @@ export async function withClaudeProfileUse<TResult>(args: {
       "The Claude account binding for this chat changed or is missing.",
     );
 
-  const binding = existing ?? { profileId, inFlight: 0, resumable: false };
+  const binding = existing ?? {
+    profileId,
+    providerId,
+    inFlight: 0,
+    resumable: false,
+  };
+
+  if (binding.providerId === null && providerId !== null)
+    binding.providerId = providerId;
+
   binding.inFlight += 1;
   retained.threadProfiles.set(args.threadId, binding);
 
@@ -570,6 +650,15 @@ export async function withClaudeProfileUse<TResult>(args: {
         if (profile.disabledAt !== undefined)
           unavailable("This Claude account is disabled.");
       });
+    else if (
+      providerId === "claude-code" &&
+      [...retained.jobs.values()].some(
+        (job) => job.state === "running" && job.locationKind === "existing",
+      )
+    )
+      unavailable(
+        "Finish signing in to the selected Claude account and try again.",
+      );
 
     result = await args.work();
     binding.resumable = profileId !== null;
@@ -1061,12 +1150,26 @@ export async function manageClaudeProfiles(
       )
         unavailable("Claude sign-in is still closing. Try again in a moment.");
 
+      const existingProfileIds =
+        current.fingerprint !== null && current.location.kind === "existing"
+          ? new Set(
+              (await listStoredProfiles(root))
+                .filter((profile) => profile.location.kind === "existing")
+                .map((profile) => profile.id),
+            )
+          : null;
+
       if (
         current.fingerprint !== null &&
-        options.runtimeManager.getRuntimeUpdateActivityCount("provider") > 0
+        hasActiveChatsForProfile({
+          retained,
+          current,
+          existingProfileIds,
+          options,
+        })
       )
         unavailable(
-          "Wait for the device's chats to finish before signing in again.",
+          "Wait for this Claude account's chats to finish before signing in again.",
         );
 
       const args = ["auth", "login", "--claudeai"];
@@ -1108,7 +1211,12 @@ export async function manageClaudeProfiles(
         timeout: 180_000,
       });
 
-      const job: LoginJob = { state: "running", child };
+      const job: LoginJob = {
+        state: "running",
+        child,
+        locationKind: current.location.kind,
+      };
+
       retained.jobs.set(stored.id, job);
       retained.checks.clear();
       child.once("error", () => {

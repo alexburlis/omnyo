@@ -558,6 +558,397 @@ describe.skipIf(process.platform !== "darwin" && process.platform !== "linux")(
         manageClaudeProfiles({ action: "list" }, options),
       ).resolves.toMatchObject({ supported: true });
     });
+
+    it("allows re-signing into a separate profile while unrelated chats are active and same-profile chats are idle", async () => {
+      const { add, options, profileConfig, signIn, threadControls } =
+        await fixture();
+
+      const first = await add("First");
+      const second = await add("Second");
+      await signIn(profileConfig(first.id), "first@example.com", "org-1");
+      await signIn(profileConfig(second.id), "second@example.com", "org-2");
+      await manageClaudeProfiles(
+        { action: "status", profileId: first.id },
+        options,
+      );
+      await manageClaudeProfiles(
+        { action: "status", profileId: second.id },
+        options,
+      );
+
+      await options.runtimeManager.ensureEnvironment({
+        environmentId: "env-claude",
+        workspacePath: options.dataDir,
+      });
+
+      for (const { threadId, providerId } of [
+        { threadId: "codex-active", providerId: "codex" },
+        { threadId: "agy-active", providerId: "acp-antigravity" },
+        { threadId: "claude-unprofiled-active", providerId: "claude-code" },
+      ]) {
+        await withClaudeProfileUse({
+          options,
+          threadId,
+          context: { providerId },
+          work: async () => {
+            threadControls.setProviderSession(threadId, {
+              providerId,
+              providerThreadId: `provider-${threadId}`,
+            });
+            threadControls.setActiveTurn(threadId, `turn-${threadId}`);
+          },
+        });
+      }
+
+      await withClaudeProfileUse({
+        options,
+        threadId: "second-active",
+        context: {
+          providerId: "claude-code",
+          claudeProfileBinding: { profileId: second.id },
+        },
+        work: async () => {
+          threadControls.setProviderSession("second-active", {
+            providerId: "claude-code",
+            providerThreadId: "provider-second-active",
+          });
+          threadControls.setActiveTurn("second-active", "turn-second-active");
+        },
+      });
+
+      await withClaudeProfileUse({
+        options,
+        threadId: "first-idle",
+        context: {
+          providerId: "claude-code",
+          claudeProfileBinding: { profileId: first.id },
+        },
+        work: async () => {
+          threadControls.setProviderSession("first-idle", {
+            providerId: "claude-code",
+            providerThreadId: "provider-first-idle",
+          });
+        },
+      });
+
+      try {
+        await expect(
+          manageClaudeProfiles(
+            { action: "loginStart", profileId: first.id },
+            options,
+          ),
+        ).resolves.toMatchObject({ action: "loginStart" });
+      } finally {
+        await manageClaudeProfiles(
+          { action: "loginCancel", profileId: first.id },
+          options,
+        ).catch(() => undefined);
+      }
+    });
+
+    it("blocks re-signing into a separate profile only while a chat bound to it is active, running background work, or launching", async () => {
+      const { add, options, profileConfig, runtime, signIn, threadControls } =
+        await fixture();
+
+      const first = await add("First");
+      await signIn(profileConfig(first.id), "first@example.com", "org-1");
+      await manageClaudeProfiles(
+        { action: "status", profileId: first.id },
+        options,
+      );
+
+      await options.runtimeManager.ensureEnvironment({
+        environmentId: "env-claude",
+        workspacePath: options.dataDir,
+      });
+
+      const threadId = "first-chat";
+
+      const expectedError =
+        "Wait for this Claude account's chats to finish before signing in again.";
+
+      await withClaudeProfileUse({
+        options,
+        threadId,
+        context: {
+          providerId: "claude-code",
+          claudeProfileBinding: { profileId: first.id },
+        },
+        work: async () => {
+          threadControls.setProviderSession(threadId, {
+            providerId: "claude-code",
+            providerThreadId: "provider-first-chat",
+          });
+          threadControls.setActiveTurn(threadId, "turn-first-chat");
+        },
+      });
+
+      try {
+        await expect(
+          manageClaudeProfiles(
+            { action: "loginStart", profileId: first.id },
+            options,
+          ),
+        ).rejects.toThrow(expectedError);
+
+        threadControls.endActiveTurn(threadId);
+        await expect(
+          manageClaudeProfiles(
+            { action: "loginStart", profileId: first.id },
+            options,
+          ),
+        ).resolves.toMatchObject({ action: "loginStart" });
+        await manageClaudeProfiles(
+          { action: "loginCancel", profileId: first.id },
+          options,
+        );
+
+        vi.spyOn(runtime, "listOpenBackgroundWork").mockReturnValueOnce([
+          { threadId, itemIds: ["bg-1"] },
+        ]);
+        await expect(
+          manageClaudeProfiles(
+            { action: "loginStart", profileId: first.id },
+            options,
+          ),
+        ).rejects.toThrow(expectedError);
+
+        const gate = createDeferredPromise<void>();
+        const entered = createDeferredPromise<void>();
+
+        const launch = withClaudeProfileUse({
+          options,
+          threadId: "first-launching",
+          context: {
+            providerId: "claude-code",
+            claudeProfileBinding: { profileId: first.id },
+          },
+          work: async () => {
+            entered.resolve();
+            await gate.promise;
+          },
+        });
+
+        await entered.promise;
+        await expect(
+          manageClaudeProfiles(
+            { action: "loginStart", profileId: first.id },
+            options,
+          ),
+        ).rejects.toThrow(expectedError);
+
+        gate.resolve();
+        await launch;
+        await expect(
+          manageClaudeProfiles(
+            { action: "loginStart", profileId: first.id },
+            options,
+          ),
+        ).resolves.toMatchObject({ action: "loginStart" });
+      } finally {
+        await manageClaudeProfiles(
+          { action: "loginCancel", profileId: first.id },
+          options,
+        ).catch(() => undefined);
+      }
+    });
+
+    it("scopes existing-profile re-sign-in to unprofiled and existing-profile Claude chats", async () => {
+      const {
+        add,
+        existingConfig,
+        options,
+        profileConfig,
+        signIn,
+        slow,
+        threadControls,
+      } = await fixture();
+
+      await signIn(existingConfig, "existing@example.com", "org-existing");
+      const firstExisting = await add("Existing One", true);
+      const separate = await add("Separate");
+      await signIn(
+        profileConfig(separate.id),
+        "separate@example.com",
+        "org-sep",
+      );
+      await manageClaudeProfiles(
+        { action: "status", profileId: separate.id },
+        options,
+      );
+
+      await options.runtimeManager.ensureEnvironment({
+        environmentId: "env-claude",
+        workspacePath: options.dataDir,
+      });
+
+      const expectedError =
+        "Wait for this Claude account's chats to finish before signing in again.";
+
+      await withClaudeProfileUse({
+        options,
+        threadId: "codex-chat",
+        context: { providerId: "codex" },
+        work: async () => {
+          threadControls.setProviderSession("codex-chat", {
+            providerId: "codex",
+            providerThreadId: "provider-codex-chat",
+          });
+          threadControls.setActiveTurn("codex-chat", "turn-codex");
+        },
+      });
+
+      await withClaudeProfileUse({
+        options,
+        threadId: "separate-chat",
+        context: {
+          providerId: "claude-code",
+          claudeProfileBinding: { profileId: separate.id },
+        },
+        work: async () => {
+          threadControls.setProviderSession("separate-chat", {
+            providerId: "claude-code",
+            providerThreadId: "provider-separate-chat",
+          });
+          threadControls.setActiveTurn("separate-chat", "turn-separate");
+        },
+      });
+
+      let secondExistingId: string | undefined;
+
+      try {
+        await expect(
+          manageClaudeProfiles(
+            { action: "loginStart", profileId: firstExisting.id },
+            options,
+          ),
+        ).resolves.toMatchObject({ action: "loginStart" });
+        await manageClaudeProfiles(
+          { action: "loginCancel", profileId: firstExisting.id },
+          options,
+        );
+
+        await withClaudeProfileUse({
+          options,
+          threadId: "unprofiled-active",
+          context: { providerId: "claude-code" },
+          work: async () => {
+            threadControls.setProviderSession("unprofiled-active", {
+              providerId: "claude-code",
+              providerThreadId: "provider-unprofiled-active",
+            });
+            threadControls.setActiveTurn("unprofiled-active", "turn-unprof");
+          },
+        });
+
+        await expect(
+          manageClaudeProfiles(
+            { action: "loginStart", profileId: firstExisting.id },
+            options,
+          ),
+        ).rejects.toThrow(expectedError);
+
+        threadControls.endActiveTurn("unprofiled-active");
+
+        const gate = createDeferredPromise<void>();
+        const entered = createDeferredPromise<void>();
+
+        const launch = withClaudeProfileUse({
+          options,
+          threadId: "unprofiled-launching",
+          context: { providerId: "claude-code" },
+          work: async () => {
+            entered.resolve();
+            await gate.promise;
+          },
+        });
+
+        await entered.promise;
+        await expect(
+          manageClaudeProfiles(
+            { action: "loginStart", profileId: firstExisting.id },
+            options,
+          ),
+        ).rejects.toThrow(expectedError);
+        gate.resolve();
+        await launch;
+
+        await withClaudeProfileUse({
+          options,
+          threadId: "prior-existing-chat",
+          context: {
+            providerId: "claude-code",
+            claudeProfileBinding: { profileId: firstExisting.id },
+          },
+          work: async () => {
+            threadControls.setProviderSession("prior-existing-chat", {
+              providerId: "claude-code",
+              providerThreadId: "provider-prior-existing-chat",
+            });
+            threadControls.setActiveTurn("prior-existing-chat", "turn-prior");
+          },
+        });
+
+        await manageClaudeProfiles(
+          { action: "remove", profileId: firstExisting.id },
+          options,
+        );
+        const secondExisting = await add("Existing Two", true);
+        secondExistingId = secondExisting.id;
+
+        await expect(
+          manageClaudeProfiles(
+            { action: "loginStart", profileId: secondExisting.id },
+            options,
+          ),
+        ).rejects.toThrow(expectedError);
+
+        threadControls.endActiveTurn("prior-existing-chat");
+
+        await slow("auth", true);
+
+        const started = await manageClaudeProfiles(
+          { action: "loginStart", profileId: secondExisting.id },
+          options,
+        );
+
+        expect(started).toMatchObject({ loginState: "running" });
+
+        await expect(
+          withClaudeProfileUse({
+            options,
+            threadId: "unprofiled-blocked",
+            context: { providerId: "claude-code" },
+            work: async () => {
+              throw new Error("Should not admit unprofiled Claude chat");
+            },
+          }),
+        ).rejects.toThrow(
+          "Finish signing in to the selected Claude account and try again.",
+        );
+
+        await expect(
+          withClaudeProfileUse({
+            options,
+            threadId: "codex-allowed",
+            context: { providerId: "codex" },
+            work: async () => "ok",
+          }),
+        ).resolves.toBe("ok");
+      } finally {
+        await slow("auth", false).catch(() => undefined);
+        await manageClaudeProfiles(
+          { action: "loginCancel", profileId: firstExisting.id },
+          options,
+        ).catch(() => undefined);
+
+        if (secondExistingId !== undefined)
+          await manageClaudeProfiles(
+            { action: "loginCancel", profileId: secondExistingId },
+            options,
+          ).catch(() => undefined);
+      }
+    });
   },
 );
 

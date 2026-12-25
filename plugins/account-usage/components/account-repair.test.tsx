@@ -372,6 +372,102 @@ describe("repairing an account from the usage details", () => {
     await harness.lifecycle.dispose();
   });
 
+  it.each([
+    [
+      "Wait for this Claude account's chats to finish before signing in again.",
+      "Sign-in failed · Wait for chats using this Claude account to finish, then try again.",
+    ],
+    [
+      "Wait for the device's chats to finish before signing in again.",
+      "Sign-in failed · Wait for chats on this machine to finish, then try again.",
+    ],
+  ])(
+    "explains active-chat sign-in refusal for %s",
+    async (serverError, expectedText) => {
+      const target = { hostId: "mac", profileId: ACCOUNT_ID };
+
+      const profile = {
+        id: ACCOUNT_ID,
+        label: "Work",
+        status: "sign-in-required" as const,
+        loginExpiresAt: null,
+      };
+
+      const { api, harness } = createFakePluginHost({
+        pluginId: "omnyo--account-usage",
+      });
+
+      harness.sdk.stub("system.config", () => ({
+        primaryHostId: "mac",
+        primaryHostPlatform: "darwin",
+      }));
+      harness.sdk.stub("hosts.list", () => []);
+      harness.sdk.stub("experimental_inbox.snapshot", () => ({ inbox: [] }));
+      harness.sdk.stub("providers.claudeProfiles.list", () => ({
+        action: "list",
+        supported: true,
+        profiles: [profile],
+      }));
+      harness.sdk.stub("plugins.callRpc", ({ method }) =>
+        method === "status.get"
+          ? {
+              accepting: true,
+              inFlight: 0,
+              enabledAccountCount: 0,
+              routing: { claude: true, codex: true },
+              accounts: [],
+            }
+          : { switchThreshold: 0.98 },
+      );
+      plugin(api);
+
+      const loginStart = vi.fn(async () => {
+        throw new Error(serverError);
+      });
+
+      const mounted = renderSlot(
+        { component: UsagePanel },
+        { layout: "footer" },
+        {
+          sdk: {
+            providers: {
+              claudeProfiles: {
+                loginStart,
+                loginGet: vi.fn(),
+                loginCancel: vi.fn(),
+                status: vi.fn(),
+              },
+            },
+          },
+          rpc: {
+            refreshClaude: () => harness.callRpc("refreshClaude", null),
+            snapshot: () => harness.callRpc("snapshot", null),
+            refresh: () => harness.callRpc("refresh", null),
+          },
+        },
+      );
+
+      mounts.push(mounted);
+      fireEvent.click(
+        await mounted.findByRole("button", { name: /show usage details/i }),
+      );
+
+      const details = within(
+        await mounted.findByRole("dialog", { name: /account usage details/i }),
+      );
+
+      fireEvent.click(
+        await details.findByRole("button", { name: /^Sign in again/ }),
+      );
+
+      const failure = await details.findByRole("alert");
+
+      expect(loginStart).toHaveBeenCalledWith(target);
+      expect(failure.textContent).toBe(expectedText);
+      await harness.lifecycle.dispose();
+    },
+  );
+
   it("does not offer or forward subscription sign-in for a legacy Claude account", async () => {
     const { details, harness, poolCalls } = await mountPanel(
       account(
