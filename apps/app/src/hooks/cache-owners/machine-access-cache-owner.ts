@@ -15,17 +15,17 @@ const accessKey = machineAccessQueryKeyPrefix();
 
 export function useMachineAccess(
   ownerId: string | null,
-  view: "pending" | "settings",
+  view: "pending" | "settings" | "recent",
 ) {
   const visible = useDocumentVisible();
 
   return useQuery({
-    queryKey: [...accessKey, ownerId, view],
+    queryKey: [...accessKey, ownerId, view === "recent" ? "settings" : view],
     enabled: visible && ownerId !== null,
     gcTime: 0,
     retry: false,
 
-    refetchInterval: view === "settings" ? 15_000 : 60_000,
+    refetchInterval: view === "recent" ? false : 15_000,
     queryFn: async ({ signal }) =>
       machineAccessStateSchema.parse(
         await request<unknown>(

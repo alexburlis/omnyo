@@ -564,9 +564,7 @@ export function MachineSettingsView() {
         />
 
         <MachineAccessPermissions
-          ownerId={
-            isOwner && teamMeQuery.isSuccess ? teamMeQuery.data.userId : null
-          }
+          profile={teamMeQuery}
           hosts={hosts}
           targetId={host.id}
         >

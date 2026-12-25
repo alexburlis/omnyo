@@ -1154,11 +1154,12 @@ function EmbeddedThreadChatWithComposer({
     <div className={cn("relative", surfaceClassName)}>
       <OverflowFade placement="above" tone={surfaceTone} />
       <div className="px-4 pb-4 pt-2">
+        <ThreadMachineAccess key={threadId} threadId={threadId} />
         <LiveDraftFollowUpPromptBox
           promptBox={LazyFollowUpPromptBox}
           promptDraft={promptDraft}
           attachments={bottomAttachmentsConfig}
-          attention={<ThreadMachineAccess threadId={threadId} />}
+          attention={null}
           stack={null}
           working={timelineWorkingVisible ? "timeline" : null}
           queue={queuedMessagesStack}

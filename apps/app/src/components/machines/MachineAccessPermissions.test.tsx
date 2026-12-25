@@ -14,16 +14,28 @@ import type {
 } from "@omnyo/server-contract";
 import { makeHost } from "@omnyo/test-helpers/domain-fixtures";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { DEFAULT_SOLO_TEAM_ME, teamMeQueryKey } from "@/lib/team";
+import { DEFAULT_SOLO_TEAM_ME, teamMeQueryKey, useTeamMe } from "@/lib/team";
 import { createQueryClientTestHarness } from "@/test/queryClientTestHarness";
 import {
   MachineAccessPermissions,
   MachineAutomaticAccess,
 } from "./MachineAccessPermissions";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, useLocation } from "react-router-dom";
 import { appToast } from "@/components/ui/app-toast";
 import { MachineAccessNotifications } from "./MachineAccessNotifications";
 import { ThreadMachineAccess } from "./MachineAccessRequestCard";
+import {
+  canRequestConnectSignIn,
+  nativeShellServerSummary,
+  shellRequestConnectSignIn,
+} from "@/lib/native-shell";
+
+vi.mock("@/lib/native-shell", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/native-shell")>()),
+  nativeShellServerSummary: vi.fn(() => null),
+  canRequestConnectSignIn: vi.fn(() => false),
+  shellRequestConnectSignIn: vi.fn(),
+}));
 
 vi.mock("@/lib/ws", () => ({
   wsManager: { subscribe: vi.fn(), unsubscribe: vi.fn() },
@@ -67,6 +79,22 @@ const hosts = [
   makeHost({ id: subject.targetHostId, name: subject.targetName }),
 ];
 
+function TestSettings({ children }: { children: React.ReactNode }) {
+  const profile = useTeamMe();
+
+  return (
+    <MachineAccessPermissions profile={profile} hosts={hosts}>
+      {children}
+    </MachineAccessPermissions>
+  );
+}
+
+function LocationProbe() {
+  const { pathname, hash } = useLocation();
+
+  return <output data-testid="route">{pathname + hash}</output>;
+}
+
 function mount({
   member = false,
   settings = false,
@@ -74,6 +102,8 @@ function mount({
   detail = false,
   away = false,
   fail = false,
+  profileFails = () => false,
+  forbidden = () => false,
   ...snapshot
 }: Partial<MachineAccessState> & {
   member?: boolean;
@@ -82,6 +112,8 @@ function mount({
   detail?: boolean;
   away?: boolean;
   fail?: boolean;
+  profileFails?: () => boolean;
+  forbidden?: () => boolean;
 }) {
   const { queryClient, wrapper } = createQueryClientTestHarness();
   const me = { ...DEFAULT_SOLO_TEAM_ME, role: member ? "member" : "owner" };
@@ -103,10 +135,25 @@ function mount({
     async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = new URL(String(input), window.location.origin);
 
+      if (url.pathname === "/api/v1/team/me")
+        return profileFails()
+          ? Response.json({}, { status: 503 })
+          : Response.json(me);
+
       if (init?.method !== "POST") {
         reads.push(url.pathname + url.search);
 
-        return Response.json(state);
+        if (forbidden())
+          return Response.json(
+            { code: "forbidden", message: "Owner session required" },
+            { status: 403 },
+          );
+
+        return Response.json(
+          url.searchParams.has("pending")
+            ? { ...state, audit: [], grants: [], automations: [] }
+            : state,
+        );
       }
 
       writes.push({ path: url.pathname, body: JSON.parse(String(init.body)) });
@@ -132,22 +179,26 @@ function mount({
   );
 
   render(
-    notify ? (
-      <MemoryRouter>
-        <MachineAccessNotifications ownerId={me.userId} />
-      </MemoryRouter>
-    ) : settings ? (
-      <MachineAccessPermissions ownerId={me.userId} hosts={hosts}>
-        {detail && (
-          <MachineAutomaticAccess
-            host={away ? { ...hosts[1]!, availability: "away" } : hosts[1]!}
-            detail
-          />
-        )}
-      </MachineAccessPermissions>
-    ) : (
-      <ThreadMachineAccess threadId={subject.threadId} />
-    ),
+    <MemoryRouter initialEntries={[settings ? "/settings/machines" : "/"]}>
+      {notify && (
+        <>
+          <LocationProbe />
+          <MachineAccessNotifications ownerId={me.userId} />
+        </>
+      )}
+      {settings ? (
+        <TestSettings>
+          {detail && (
+            <MachineAutomaticAccess
+              host={away ? { ...hosts[1]!, availability: "away" } : hosts[1]!}
+              detail
+            />
+          )}
+        </TestSettings>
+      ) : (
+        !notify && <ThreadMachineAccess threadId={subject.threadId} />
+      )}
+    </MemoryRouter>,
     { wrapper },
   );
 
@@ -156,6 +207,10 @@ function mount({
 
 afterEach(() => {
   cleanup();
+  vi.mocked(appToast.message).mockClear();
+  vi.mocked(nativeShellServerSummary).mockReset();
+  vi.mocked(canRequestConnectSignIn).mockReset();
+  vi.mocked(shellRequestConnectSignIn).mockReset();
   vi.unstubAllGlobals();
   vi.useRealTimers();
   Reflect.deleteProperty(document, "visibilityState");
@@ -240,6 +295,63 @@ describe("Cross-machine permissions", () => {
     expect(screen.queryByRole("button")).toBeNull();
   });
 
+  it.each([false, true])(
+    "offers account sign-in on a paired phone and refreshes without granting access (settings %s)",
+    async (settings) => {
+      vi.mocked(nativeShellServerSummary).mockReturnValue({
+        mode: "connect",
+        host: "example.test",
+      });
+      vi.mocked(canRequestConnectSignIn).mockReturnValue(true);
+      let signedIn = false;
+      vi.mocked(shellRequestConnectSignIn).mockImplementation(async () => {
+        signedIn = true;
+
+        return { signedIn };
+      });
+
+      const { writes } = mount({
+        settings,
+        requests: [request],
+        forbidden: () => !signedIn,
+      });
+
+      const signIn = await screen.findByRole("button", {
+        name: "Sign in with Omnyo account",
+      });
+
+      expect(screen.queryByText(request.detail)).toBeNull();
+      expect(
+        screen.queryByRole("button", { name: "Allow this chat" }),
+      ).toBeNull();
+      fireEvent.click(signIn);
+      await screen.findByRole("button", { name: "Allow this chat" });
+      expect(shellRequestConnectSignIn).toHaveBeenCalledTimes(1);
+      expect(writes).toEqual([]);
+    },
+  );
+
+  it("removes stale request details when the owner session loses access", async () => {
+    let forbidden = false;
+
+    const { queryClient, writes } = mount({
+      requests: [request],
+      forbidden: () => forbidden,
+    });
+
+    await screen.findByRole("button", { name: "Allow this chat" });
+    forbidden = true;
+    await act(async () => {
+      await queryClient.invalidateQueries({ queryKey: ["machineAccess"] });
+    });
+    await screen.findByRole("alert");
+    expect(document.body.textContent).not.toContain(request.detail);
+    expect(
+      screen.queryByRole("button", { name: "Allow this chat" }),
+    ).toBeNull();
+    expect(writes).toEqual([]);
+  });
+
   it("alerts the owner outside the chat without putting commands in notifications", async () => {
     const { state, queryClient } = mount({
       notify: true,
@@ -265,6 +377,155 @@ describe("Cross-machine permissions", () => {
     await waitFor(() =>
       expect(appToast.dismiss).toHaveBeenCalledWith("notice"),
     );
+  });
+
+  it("takes Review to the current requesting chat even when another request replaces it", async () => {
+    const { state, queryClient, writes } = mount({
+      notify: true,
+      requests: [request],
+    });
+
+    async function review(expected: string) {
+      await waitFor(() => expect(appToast.message).toHaveBeenCalled());
+
+      const action = vi.mocked(appToast.message).mock.calls.at(-1)?.[1]?.action;
+      expect(action?.label).toBe("Review");
+      const trigger = render(<button onClick={action?.onClick}>Review</button>);
+      fireEvent.click(trigger.getByText("Review"));
+      trigger.unmount();
+      expect(screen.getByTestId("route").textContent).toBe(expected);
+    }
+
+    await review("/projects/project_1/threads/chat_1#machine-access-request_1");
+    expect(appToast.message).toHaveBeenCalledTimes(1);
+    expect(appToast.dismiss).toHaveBeenCalledWith("notice");
+    vi.mocked(appToast.message).mockClear();
+    state.requests = [
+      {
+        ...request,
+        id: "next",
+        projectId: "proj_personal",
+        threadId: "chat_2",
+      },
+    ];
+
+    await act(async () => {
+      await queryClient.invalidateQueries({ queryKey: ["machineAccess"] });
+    });
+    await review("/threads/chat_2#machine-access-next");
+    expect(writes).toEqual([]);
+  });
+
+  it("shows a recent expiry directly in the reopened chat without enabling old actions", async () => {
+    const prior = { ...subject, id: "event", decision: "expired" as const };
+
+    const { state, queryClient, writes } = mount({
+      audit: [
+        {
+          ...prior,
+          id: "elsewhere",
+          threadId: "other",
+          targetName: "Private host",
+        },
+        prior,
+      ],
+    });
+
+    const notice = await screen.findByRole("status");
+    expect(notice.textContent).toContain("expired");
+    expect(notice.textContent).toContain("Laptop → Builder");
+    expect(notice.textContent).not.toContain("Private host");
+    expect(
+      screen.queryByRole("button", { name: "Allow this chat" }),
+    ).toBeNull();
+
+    state.requests = [request];
+    await act(async () => {
+      await queryClient.invalidateQueries({ queryKey: ["machineAccess"] });
+    });
+    await screen.findByRole("button", { name: "Allow this chat" });
+    expect(screen.queryByRole("status")).toBeNull();
+
+    state.requests = [];
+    state.audit.unshift({ ...prior, id: "newer", decision: "deny" });
+    await act(async () => {
+      await queryClient.invalidateQueries({ queryKey: ["machineAccess"] });
+    });
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("button", { name: "Allow this chat" }),
+      ).toBeNull(),
+    );
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(writes).toEqual([]);
+  });
+
+  it("offers a retry in the chat if the first permission read fails", async () => {
+    let unavailable = true;
+
+    const { writes } = mount({
+      requests: [request],
+      forbidden: () => unavailable,
+    });
+
+    await screen.findByRole("alert");
+    expect(document.body.textContent).not.toContain(request.detail);
+    unavailable = false;
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await screen.findByRole("button", { name: "Allow this chat" });
+    expect(writes).toEqual([]);
+  });
+
+  it("targets the pending section from Review and Saved rules without a second request feed", async () => {
+    const { reads, writes } = mount({
+      settings: true,
+      notify: true,
+      requests: [request],
+    });
+
+    const section = await screen.findByRole("region", {
+      name: "Pending requests",
+    });
+
+    await waitFor(() => expect(appToast.message).toHaveBeenCalled());
+    const action = vi.mocked(appToast.message).mock.calls.at(-1)?.[1]?.action;
+    expect(action?.label).toBe("Review");
+    const trigger = render(<button onClick={action?.onClick}>Review</button>);
+    fireEvent.click(trigger.getByText("Review"));
+    expect(screen.getByTestId("route").textContent).toBe(
+      "/settings/machines#pending-machine-requests",
+    );
+    expect(section.id).toBe("pending-machine-requests");
+    expect(
+      screen
+        .getByRole("link", { name: "Review pending requests" })
+        .getAttribute("href"),
+    ).toBe(screen.getByTestId("route").textContent);
+    expect(reads).toEqual(["/api/v1/machine-access"]);
+    expect(writes).toEqual([]);
+  });
+
+  it("explains a failed profile refresh and retries without showing cached commands", async () => {
+    let fail = false;
+
+    const { queryClient, writes } = mount({
+      settings: true,
+      requests: [request],
+      profileFails: () => fail,
+    });
+
+    await screen.findByRole("button", { name: "Allow this chat" });
+    fail = true;
+    await act(async () => {
+      await queryClient.invalidateQueries({ queryKey: teamMeQueryKey() });
+    });
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("profile");
+    expect(document.body.textContent).not.toContain(request.detail);
+    fail = false;
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await screen.findByRole("button", { name: "Allow this chat" });
+    expect(writes).toEqual([]);
   });
 
   it("finds a new request in an open chat, expires it and stops polling while hidden", async () => {
@@ -327,6 +588,7 @@ describe("Cross-machine permissions", () => {
       });
 
       expect(reads).toEqual(["/api/v1/machine-access?pending=true"]);
+      expect(card.querySelector("#machine-access-request_1")).not.toBeNull();
       expect(card.textContent).toContain("Laptop → Builder");
       expect(card.textContent).toContain("Check changes");
       expect(card.textContent).toContain(request.detail);

@@ -62,6 +62,12 @@ const hostDraftMocks = vi.hoisted(() => ({
   subscribed: false,
 }));
 
+vi.mock("@/components/machines/MachineAccessRequestCard", () => ({
+  ThreadMachineAccess: ({ threadId }: { threadId: string }) => (
+    <div data-testid="machine-review">{threadId}</div>
+  ),
+}));
+
 vi.mock("@/components/promptbox/FollowUpPromptBox", async () => {
   const { usePluginComposerHostDraft } =
     await import("@/components/plugin/plugin-composer-host");
@@ -499,6 +505,17 @@ describe("EmbeddedThreadChat", () => {
     hostDraftMocks.latestHost = null;
     hostDraftMocks.textAtNotify = [];
     hostDraftMocks.subscribed = false;
+  });
+
+  it("keeps the machine review above the embedded composer when its banners collapse", () => {
+    renderEmbeddedChat({ threadId: "thr_child" });
+    const review = screen.getByTestId("machine-review");
+    expect(review.textContent).toBe("thr_child");
+    expect(
+      review.compareDocumentPosition(
+        screen.getByTestId("embedded-chat-composer"),
+      ) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
   });
 
   it("applies the requested surface tone to the timeline and footer", () => {
