@@ -3227,6 +3227,14 @@ export function PromptBoxInternal({
       if (!composerMenuOpen || event.defaultPrevented) return false;
 
       if (event.key === "Escape") {
+        if (
+          popupOpen &&
+          event.target instanceof Element &&
+          event.target.closest("[data-composer-popup-escape='custom']") !== null
+        ) {
+          return false;
+        }
+
         event.preventDefault();
         event.stopPropagation();
         dismissComposerMenu(true);
@@ -3261,6 +3269,8 @@ export function PromptBoxInternal({
     [isFocusedPane],
   );
 
+  const popupOpenSeqRef = useRef(0);
+
   const openPopupForPlugin = useCallback(
     (pluginId: string, popupId: string, initialSkillQuery?: string) => {
       const contribution = popups.find(
@@ -3273,6 +3283,7 @@ export function PromptBoxInternal({
         kind: "plugin",
         key: contribution.key,
         open: true,
+        openSeq: ++popupOpenSeqRef.current,
         ...(initialSkillQuery === undefined ? {} : { initialSkillQuery }),
       });
 
@@ -3292,7 +3303,7 @@ export function PromptBoxInternal({
       !currentEditor.isEditable ||
       currentMenu?.kind !== "suggestions" ||
       currentMenu.trigger.kind !== "command" ||
-      currentMenu.trigger.char !== "/"
+      (currentMenu.trigger.char !== "/" && currentMenu.trigger.char !== "$")
     )
       return;
 
@@ -4385,6 +4396,15 @@ export function PromptBoxInternal({
           !typeaheadMenuRef.current?.contains(event.target)
         )
           return;
+
+        if (
+          popupOpen &&
+          event.target instanceof Element &&
+          event.target.closest("[data-composer-popup-escape='custom']") !== null
+        ) {
+          return;
+        }
+
         event.preventDefault();
         event.stopPropagation();
         dismissComposerMenu(true);
@@ -4414,6 +4434,7 @@ export function PromptBoxInternal({
   }, [
     composerMenuOpen,
     dismissComposerMenu,
+    popupOpen,
     suggestion,
     suggestionTakesEscape,
     voiceTakesEscape,
@@ -4707,7 +4728,12 @@ export function PromptBoxInternal({
               >
                 {popupContribution !== null ? (
                   <PluginComposerPopup
-                    key={popupContribution.key}
+                    key={
+                      composerMenu?.kind === "plugin" &&
+                      composerMenu.initialSkillQuery !== undefined
+                        ? `${popupContribution.key}:${composerMenu.openSeq}`
+                        : popupContribution.key
+                    }
                     contribution={popupContribution}
                     initialSkillQuery={
                       composerMenu?.kind === "plugin"

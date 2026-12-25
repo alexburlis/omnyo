@@ -60,6 +60,15 @@ export function ComposerPopupHost(props: ComposerPopupHostProps) {
       if (popupRef.current?.contains(event.target)) return;
 
       if (composerRef.current?.contains(event.target)) return;
+
+      if (
+        interactive &&
+        event.target instanceof Element &&
+        event.target.closest("[data-omnyo-context-menu]") !== null
+      ) {
+        return;
+      }
+
       onClose(false);
     };
 
@@ -67,7 +76,7 @@ export function ComposerPopupHost(props: ComposerPopupHostProps) {
 
     return () =>
       document.removeEventListener("pointerdown", dismissOutside, true);
-  }, [composerRef, drawer, onClose, open, popupRef]);
+  }, [composerRef, drawer, interactive, onClose, open, popupRef]);
 
   if (drawer) {
     return (
@@ -253,15 +262,46 @@ function ComposerPopupContent({
 
     if (!content || !open || !interactive) return;
 
-    const frame = window.requestAnimationFrame(() => {
+    const focusFirst = () => {
+      if (content.contains(document.activeElement)) return true;
+
       const firstInput = content.querySelector<HTMLElement>(
         'input:not([disabled]), textarea:not([disabled]), select:not([disabled]), button:not([disabled]), [tabindex="0"]',
       );
 
-      firstInput?.focus({ preventScroll: true });
+      if (!firstInput) return false;
+      firstInput.focus({ preventScroll: true });
+
+      if (
+        firstInput instanceof HTMLInputElement &&
+        firstInput.value.length > 0 &&
+        (firstInput.type === "text" || firstInput.type === "search")
+      ) {
+        const end = firstInput.value.length;
+        firstInput.setSelectionRange(end, end);
+      }
+
+      return true;
+    };
+
+    let observer: MutationObserver | null = null;
+
+    const frame = window.requestAnimationFrame(() => {
+      if (focusFirst() || typeof MutationObserver === "undefined") return;
+
+      observer = new MutationObserver(() => {
+        if (focusFirst()) {
+          observer?.disconnect();
+          observer = null;
+        }
+      });
+      observer.observe(content, { childList: true, subtree: true });
     });
 
-    return () => window.cancelAnimationFrame(frame);
+    return () => {
+      window.cancelAnimationFrame(frame);
+      observer?.disconnect();
+    };
   }, [interactive, open, popupKey, popupRef]);
 
   useLayoutEffect(() => {
@@ -296,7 +336,7 @@ function ComposerPopupContent({
         drawer
           ? undefined
           : interactive
-            ? "omnyo-glass-popover max-h-[max(0px,var(--radix-popper-available-height))] overflow-auto rounded-md"
+            ? "omnyo-glass-popover max-h-[max(0px,var(--radix-popper-available-height))] overflow-auto rounded-xl [--promptbox-typeahead-max-height:max(0px,var(--radix-popper-available-height))]"
             : "omnyo-glass-popover rounded-xl [--promptbox-typeahead-max-height:max(0px,var(--radix-popper-available-height))]"
       }
     >

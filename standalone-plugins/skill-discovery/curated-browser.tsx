@@ -1,8 +1,12 @@
 import { useEffect, useId, useMemo, useReducer, useRef, useState } from "react";
-import { experimental_copyToClipboard, useRpc } from "@omnyo/plugin-sdk/app";
+import {
+  experimental_Icon as Icon,
+  experimental_copyToClipboard,
+  useRpc,
+} from "@omnyo/plugin-sdk/app";
 import { ResourceContextMenu } from "@omnyo/shared-ui/resource-list";
 import type { z } from "zod";
-import { curatedRpc, searchCurated, type CuratedEntry } from "./curated-contract";
+import { curatedRpc, searchCurated, searchInstalled, type CuratedEntry } from "./curated-contract";
 import type { Workspace } from "./library-contract";
 import type { InstalledSource } from "./library-view";
 import {
@@ -18,10 +22,35 @@ type Review = z.infer<(typeof curatedRpc)["catalogReview"]["output"]>;
 
 type Receipt = z.infer<(typeof curatedRpc)["catalogConfirm"]["output"]>;
 
-export type InstalledChoice = { source: InstalledSource; disabledReason: string | null };
+export type InstalledChoice = {
+  source: InstalledSource;
+  disabledReason: string | null;
+  variantCount?: number;
+};
+
+function formatScope(scope: string): string {
+  switch (scope) {
+    case "omnyo-project":
+    case "shared-project":
+    case "provider-project":
+      return "Project";
+    case "omnyo-user":
+    case "shared-user":
+    case "provider-user":
+      return "User";
+    case "omnyo-builtin":
+      return "Built-in";
+    case "plugin":
+      return "Plugin";
+    default:
+      return scope;
+  }
+}
 
 export function CuratedBrowser({
   initialQuery = "",
+  presentation = "page",
+  loadingInstalled = false,
   workspace,
   installed = [],
   chooseInstalled,
@@ -32,6 +61,8 @@ export function CuratedBrowser({
   close,
 }: {
   initialQuery?: string;
+  presentation?: "popover" | "page";
+  loadingInstalled?: boolean;
   workspace: Workspace | null;
   installed?: InstalledChoice[];
   chooseInstalled?(source: InstalledSource): void;
@@ -47,6 +78,7 @@ export function CuratedBrowser({
   const [reload, setReload] = useState(0);
   const [query, setQuery] = useState(initialQuery);
   const [highlight, setHighlight] = useState(0);
+  const previousInitialQueryRef = useRef(initialQuery);
   const mounted = useRef(true);
   const request = useRef(0);
   const activeTicket = useRef<number | null>(null);
@@ -59,16 +91,24 @@ export function CuratedBrowser({
   onBusyRef.current = onBusy;
   const workspaceKey = JSON.stringify(workspace);
 
-  const installedMatches = useMemo(() => {
-    const needle = query.trim().toLowerCase();
+  useEffect(() => {
+    if (previousInitialQueryRef.current === initialQuery) return;
+    previousInitialQueryRef.current = initialQuery;
+    setQuery(initialQuery);
+    setHighlight(0);
+  }, [initialQuery]);
 
-    return installed
-      .filter(({ source }) =>
-        `${source.name} ${source.description ?? ""} ${source.filePath}`
-          .toLowerCase()
-          .includes(needle),
-      )
-      .slice(0, 30);
+  const installedMatches = useMemo(() => {
+    const bySource = new Map(installed.map((choice) => [choice.source, choice]));
+
+    return searchInstalled(
+      installed.map((choice) => choice.source),
+      query,
+    ).flatMap((source) => {
+      const choice = bySource.get(source);
+
+      return choice ? [choice] : [];
+    });
   }, [installed, query]);
 
   const queryRef = useRef(query);
@@ -140,11 +180,17 @@ export function CuratedBrowser({
     [catalog, query, installed],
   );
 
-  const count = installedMatches.length + matches.length;
-  const highlighted = Math.min(highlight, Math.max(0, count - 1));
+  const pending = isCuratedPending(action);
+  const pendingEntryId = action.kind === "preparing" ? action.entryId : null;
+  const error = action.kind === "browsing" || action.kind === "reviewing" ? action.error : "";
+  const status = action.kind === "browsing" || action.kind === "preparing" ? action.status : "";
 
-  const reviewId =
-    action.kind === "reviewing" || action.kind === "installing" ? action.value.reviewId : null;
+  const review =
+    action.kind === "reviewing" || action.kind === "installing"
+      ? { entry: action.entry, value: action.value }
+      : null;
+
+  const reviewId = review?.value.reviewId ?? null;
 
   useEffect(() => {
     if (reviewId !== null) reviewHeading.current?.focus();
@@ -262,19 +308,80 @@ export function CuratedBrowser({
     }
   }
 
-  const pending = isCuratedPending(action);
-  const pendingEntryId = action.kind === "preparing" ? action.entryId : null;
-  const error = action.kind === "browsing" || action.kind === "reviewing" ? action.error : "";
-  const status = action.kind === "browsing" || action.kind === "preparing" ? action.status : "";
+  const rows = useMemo(() => {
+    const installedItems = installedMatches.map(({ source, disabledReason }) => ({
+      key: source.id,
+      label: `Insert ${source.name}`,
+      disabled: pending || disabledReason !== null || !chooseInstalled,
+      activate: () => chooseInstalled?.(source),
+    }));
 
-  const review =
-    action.kind === "reviewing" || action.kind === "installing"
-      ? { entry: action.entry, value: action.value }
-      : null;
+    const curatedItems = matches.map((entry) => {
+      const installOnly = !chooseCurated || !entry.useOnce;
+
+      return {
+        key: entry.id,
+        label:
+          chooseCurated && entry.useOnce
+            ? `Use ${entry.name} once`
+            : `Review install of ${entry.name}`,
+        disabled: pending || (installOnly && !workspace),
+        activate: () => void activate(entry, installOnly),
+      };
+    });
+
+    return [...installedItems, ...curatedItems];
+  }, [
+    installedMatches,
+    matches,
+    pending,
+    chooseInstalled,
+    chooseCurated,
+    workspace,
+    catalog,
+    action,
+  ]);
+
+  const enabledIndices = useMemo(
+    () => rows.flatMap((row, index) => (row.disabled ? [] : [index])),
+    [rows],
+  );
+
+  const count = installedMatches.length + matches.length;
+
+  const highlighted =
+    enabledIndices.length === 0
+      ? -1
+      : enabledIndices.includes(highlight)
+        ? highlight
+        : (enabledIndices.find((index) => index >= highlight) ?? enabledIndices[0]!);
+
+  function moveHighlight(delta: 1 | -1) {
+    if (enabledIndices.length === 0) return;
+    const position = enabledIndices.indexOf(highlighted);
+
+    const next =
+      enabledIndices[
+        (position + (delta === 1 ? 1 : enabledIndices.length - 1)) % enabledIndices.length
+      ]!;
+
+    setHighlight(next);
+
+    const row = resultList.current?.querySelector<HTMLElement>(
+      `[data-curated-row-index="${next}"]`,
+    );
+
+    row?.scrollIntoView({ block: "nearest" });
+    dispatch({ type: "status_announced", status: rows[next]?.label ?? "" });
+  }
+
+  const isLoading = loadingInstalled || catalogState.kind === "loading";
 
   return (
     <div
       className="sd-curated"
+      data-presentation={presentation}
+      data-composer-popup-escape={review || installingBusy ? "custom" : undefined}
       onKeyDown={(event) => {
         if (event.nativeEvent.isComposing) return;
 
@@ -291,14 +398,19 @@ export function CuratedBrowser({
           ).filter((button) => !button.disabled);
 
           const current = buttons.indexOf(event.target);
-          buttons[
-            (current + (event.key === "ArrowDown" ? 1 : buttons.length - 1)) % buttons.length
-          ]?.focus();
+
+          if (buttons.length > 0) {
+            buttons[
+              (current + (event.key === "ArrowDown" ? 1 : buttons.length - 1)) % buttons.length
+            ]?.focus();
+          }
         }
 
         if (event.key === "Escape") {
           event.preventDefault();
           event.stopPropagation();
+
+          if (installingBusy) return;
 
           if (review) back();
           else close?.();
@@ -307,172 +419,244 @@ export function CuratedBrowser({
     >
       {review ? (
         <>
-          <button type="button" className="sd-button" onClick={back} disabled={pending}>
-            Back to results
-          </button>
-          <h2 ref={reviewHeading} tabIndex={-1}>
-            Install {review.entry.name}
-          </h2>
-          <p>{review.entry.description}</p>
-          <dl className="sd-meta">
-            <dt>Publisher</dt>
-            <dd>{review.entry.publisher}</dd>
-            <dt>License</dt>
-            <dd>{review.entry.license}</dd>
-            <dt>Source</dt>
-            <dd>
-              <a href={review.entry.sourceUrl} target="_blank" rel="noreferrer">
-                View source
-              </a>
-            </dd>
-            <dt>Destination</dt>
-            <dd>
-              <code>{review.value.workspacePath}</code>
-            </dd>
-            <dt>SHA-256</dt>
-            <dd>
-              <code>{review.value.digest}</code>
-            </dd>
-          </dl>
-          <div className="sd-pack-contents">
-            <h3>Files to install</h3>
-            {review.value.pack.skills.map((skill) => (
-              <div key={skill.id}>
-                <strong>{skill.id}</strong>
-                {skill.files.map((file) => (
-                  <details key={file.path}>
-                    <summary>
-                      <code>{file.path}</code>
-                    </summary>
-                    <pre className="sd-file-content">{file.content}</pre>
-                  </details>
-                ))}
-              </div>
-            ))}
+          <div className="sd-curated-review-header">
+            <button
+              type="button"
+              className="sd-curated-icon-btn"
+              aria-label="Back to results"
+              disabled={pending}
+              onClick={back}
+            >
+              <Icon name="ArrowLeft" aria-hidden="true" />
+            </button>
+            <h2 ref={reviewHeading} tabIndex={-1}>
+              Install {review.entry.name}
+            </h2>
+            {presentation === "popover" && close && (
+              <button
+                type="button"
+                className="sd-curated-icon-btn"
+                aria-label="Close"
+                disabled={installingBusy}
+                onClick={close}
+              >
+                <Icon name="X" aria-hidden="true" />
+              </button>
+            )}
           </div>
-          <button
-            className="sd-button sd-primary"
-            type="button"
-            disabled={pending}
-            onClick={() => void confirm()}
-          >
-            {action.kind === "installing"
-              ? "Installing…"
-              : chooseCurated
-                ? "Install and use"
-                : "Install"}
-          </button>
+          <div className="sd-curated-review-body">
+            <p>{review.entry.description}</p>
+            <dl className="sd-meta">
+              <dt>Publisher</dt>
+              <dd>{review.entry.publisher}</dd>
+              <dt>License</dt>
+              <dd>{review.entry.license}</dd>
+              <dt>Source</dt>
+              <dd>
+                <a href={review.entry.sourceUrl} target="_blank" rel="noreferrer">
+                  View source
+                </a>
+              </dd>
+              <dt>Destination</dt>
+              <dd>
+                <code>{review.value.workspacePath}</code>
+              </dd>
+              <dt>SHA-256</dt>
+              <dd>
+                <code>{review.value.digest}</code>
+              </dd>
+            </dl>
+            <div className="sd-pack-contents">
+              <h3>Files to install</h3>
+              {review.value.pack.skills.map((skill) => (
+                <div key={skill.id}>
+                  <strong>{skill.id}</strong>
+                  {skill.files.map((file) => (
+                    <details key={file.path}>
+                      <summary>
+                        <code>{file.path}</code>
+                      </summary>
+                      <pre className="sd-file-content">{file.content}</pre>
+                    </details>
+                  ))}
+                </div>
+              ))}
+            </div>
+            {error && (
+              <p role="alert" className="sd-notice">
+                {error}
+              </p>
+            )}
+          </div>
+          <div className="sd-curated-review-footer">
+            <button type="button" className="sd-button" onClick={back} disabled={pending}>
+              Back to results
+            </button>
+            <button
+              className="sd-button sd-primary"
+              type="button"
+              disabled={pending}
+              onClick={() => void confirm()}
+            >
+              {action.kind === "installing"
+                ? "Installing…"
+                : chooseCurated
+                  ? "Install and use"
+                  : "Install"}
+            </button>
+          </div>
         </>
       ) : (
         <>
-          <label htmlFor={searchId}>Search skills</label>
-          <input
-            id={searchId}
-            ref={input}
-            autoFocus
-            type="search"
-            className="sd-curated-search"
-            placeholder="Search skills"
-            value={query}
-            aria-controls={`${searchId}-results`}
-            aria-describedby={`${searchId}-status`}
-            onChange={(event) => {
-              setQuery(event.target.value);
-              setHighlight(0);
-              dispatch({ type: "query_changed" });
-            }}
-            onKeyDown={(event) => {
-              if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+          <div className="sd-curated-header">
+            <label htmlFor={searchId} className="sd-sr-only">
+              Search skills
+            </label>
+            <span className="sd-curated-search-icon" aria-hidden="true">
+              <Icon
+                name={isLoading ? "Spinner" : "Search"}
+                className={isLoading ? "sd-spin" : undefined}
+              />
+            </span>
+            <input
+              id={searchId}
+              ref={input}
+              autoFocus
+              type="text"
+              autoComplete="off"
+              spellCheck={false}
+              className="sd-curated-search"
+              placeholder="Search skills…"
+              value={query}
+              aria-controls={`${searchId}-results`}
+              aria-describedby={`${searchId}-status`}
+              onChange={(event) => {
+                setQuery(event.target.value);
+                setHighlight(0);
+                dispatch({ type: "query_changed" });
+              }}
+              onKeyDown={(event) => {
+                if (event.nativeEvent.isComposing || event.keyCode === 229) return;
 
-              if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-                event.preventDefault();
-                event.stopPropagation();
+                if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  moveHighlight(event.key === "ArrowDown" ? 1 : -1);
+                } else if (event.key === "Enter") {
+                  event.preventDefault();
+                  event.stopPropagation();
 
-                const next = count
-                  ? (highlighted + (event.key === "ArrowDown" ? 1 : count - 1)) % count
-                  : 0;
-
-                setHighlight(next);
-
-                const option =
-                  resultList.current?.querySelectorAll<HTMLButtonElement>("[data-curated-primary]")[
-                    next
-                  ];
-
-                option?.scrollIntoView({ block: "nearest" });
-                dispatch({
-                  type: "status_announced",
-                  status: option?.getAttribute("aria-label") ?? "",
-                });
-              } else if (event.key === "Enter") {
-                event.preventDefault();
-                event.stopPropagation();
-                resultList.current
-                  ?.querySelectorAll<HTMLButtonElement>("[data-curated-primary]")
-                  [highlighted]?.click();
-              }
-            }}
-          />
+                  if (highlighted >= 0) rows[highlighted]?.activate();
+                }
+              }}
+            />
+            {query.length > 0 && (
+              <button
+                type="button"
+                className="sd-curated-icon-btn"
+                aria-label="Clear search"
+                onClick={() => {
+                  setQuery("");
+                  setHighlight(0);
+                  dispatch({ type: "query_changed" });
+                  focusSearch();
+                }}
+              >
+                <Icon name="X" aria-hidden="true" />
+              </button>
+            )}
+            {presentation === "popover" && close && (
+              <button
+                type="button"
+                className="sd-curated-icon-btn"
+                aria-label="Close"
+                onClick={close}
+              >
+                <Icon name="X" aria-hidden="true" />
+              </button>
+            )}
+          </div>
           {!workspace && (
-            <p className="sd-muted">
+            <p className="sd-curated-banner sd-muted">
               Choose a workspace in the composer or Skill Library to install skills.
             </p>
           )}
           <div id={`${searchId}-results`} ref={resultList} className="sd-curated-results">
+            {loadingInstalled && installedMatches.length === 0 && (
+              <p role="status" className="sd-curated-empty sd-muted">
+                Loading installed skills…
+              </p>
+            )}
             {installedMatches.length > 0 && <h3>Installed</h3>}
-            {installedMatches.map(({ source, disabledReason }, index) => (
-              <ResourceContextMenu
-                key={source.id}
-                label={source.name}
-                items={[
-                  {
-                    label: "Insert in chat",
-                    icon: "MessageSquarePlus",
-                    disabled: pending || disabledReason !== null || !chooseInstalled,
-                    disabledReason: disabledReason ?? undefined,
-                    onSelect: () => chooseInstalled?.(source),
-                  },
-                  {
-                    label: "Copy name",
-                    icon: "Copy",
-                    onSelect: () => void experimental_copyToClipboard({ text: source.name }),
-                  },
-                  ...(source.filePath
-                    ? [
-                        {
-                          label: "Copy path",
-                          icon: "Copy" as const,
-                          onSelect: () =>
-                            void experimental_copyToClipboard({ text: source.filePath }),
-                        },
-                      ]
-                    : []),
-                ]}
-              >
-                <div className="sd-curated-row" data-highlighted={index === highlighted}>
-                  <button
-                    type="button"
-                    data-curated-primary
-                    className="sd-curated-primary"
-                    disabled={pending || disabledReason !== null}
-                    onFocus={() => setHighlight(index)}
-                    aria-label={`Insert ${source.name}`}
-                    onClick={() => chooseInstalled?.(source)}
+            {installedMatches.map(({ source, disabledReason, variantCount }, index) => {
+              const rowDisabled = pending || disabledReason !== null;
+
+              return (
+                <ResourceContextMenu
+                  key={source.id}
+                  label={source.name}
+                  items={[
+                    {
+                      label: "Insert in chat",
+                      icon: "MessageSquarePlus",
+                      disabled: rowDisabled || !chooseInstalled,
+                      disabledReason: disabledReason ?? undefined,
+                      onSelect: () => chooseInstalled?.(source),
+                    },
+                    {
+                      label: "Copy name",
+                      icon: "Copy",
+                      onSelect: () => void experimental_copyToClipboard({ text: source.name }),
+                    },
+                    ...(source.filePath
+                      ? [
+                          {
+                            label: "Copy path",
+                            icon: "Copy" as const,
+                            onSelect: () =>
+                              void experimental_copyToClipboard({ text: source.filePath }),
+                          },
+                        ]
+                      : []),
+                  ]}
+                >
+                  <div
+                    className="sd-curated-row"
+                    data-curated-row-index={index}
+                    data-highlighted={index === highlighted}
+                    onPointerMove={() => {
+                      if (!rowDisabled && highlight !== index) setHighlight(index);
+                    }}
                   >
-                    <strong>{source.name}</strong>
-                    <span>{source.description}</span>
-                    <small>
-                      Installed · {source.provider ?? "Shared"} · {source.scope}
-                    </small>
-                    {disabledReason && <small>{disabledReason}</small>}
-                  </button>
-                </div>
-              </ResourceContextMenu>
-            ))}
+                    <button
+                      type="button"
+                      data-curated-primary
+                      className="sd-curated-primary"
+                      disabled={rowDisabled}
+                      onFocus={() => setHighlight(index)}
+                      aria-label={`Insert ${source.name}`}
+                      onClick={() => chooseInstalled?.(source)}
+                    >
+                      <strong>{source.name}</strong>
+                      {source.description && <span>{source.description}</span>}
+                      <small>
+                        Installed · {source.provider ?? "Shared"} · {formatScope(source.scope)}
+                        {(variantCount ?? 1) > 1 ? ` · ${variantCount} sources` : ""}
+                      </small>
+                      {disabledReason && <small>{disabledReason}</small>}
+                    </button>
+                  </div>
+                </ResourceContextMenu>
+              );
+            })}
             <h3>Curated</h3>
-            {catalogState.kind === "loading" && <p role="status">Loading curated skills…</p>}
+            {catalogState.kind === "loading" && (
+              <p role="status" className="sd-curated-empty sd-muted">
+                Loading curated skills…
+              </p>
+            )}
             {catalogState.kind === "failed" && (
-              <div role="alert">
+              <div role="alert" className="sd-curated-error">
                 <p>{catalogState.error}</p>
                 <button
                   type="button"
@@ -483,90 +667,113 @@ export function CuratedBrowser({
                 </button>
               </div>
             )}
-            {matches.map((entry, index) => (
-              <ResourceContextMenu
-                key={entry.id}
-                label={entry.name}
-                items={[
-                  {
-                    label:
-                      chooseCurated && entry.useOnce ? `Use ${entry.name} once` : "Review install",
-                    icon: "ArrowUpRight",
-                    disabled: pending || ((!entry.useOnce || !chooseCurated) && !workspace),
-                    onSelect: () => void activate(entry, !chooseCurated || !entry.useOnce),
-                  },
-                  ...(chooseCurated
-                    ? [
-                        {
-                          label: "Install…",
-                          icon: "Download" as const,
-                          disabled: !workspace || pending,
-                          onSelect: () => void activate(entry, true),
-                        },
-                      ]
-                    : []),
-                  { kind: "separator" },
-                  {
-                    label: "Copy name",
-                    icon: "Copy",
-                    onSelect: () => void experimental_copyToClipboard({ text: entry.name }),
-                  },
-                ]}
-              >
-                <div
-                  className="sd-curated-row"
-                  data-highlighted={index + installedMatches.length === highlighted}
+            {matches.map((entry, index) => {
+              const rowIndex = index + installedMatches.length;
+              const installOnly = !chooseCurated || !entry.useOnce;
+              const rowDisabled = pending || (installOnly && !workspace);
+
+              return (
+                <ResourceContextMenu
+                  key={entry.id}
+                  label={entry.name}
+                  items={[
+                    {
+                      label:
+                        chooseCurated && entry.useOnce
+                          ? `Use ${entry.name} once`
+                          : "Review install",
+                      icon: "ArrowUpRight",
+                      disabled: rowDisabled,
+                      onSelect: () => void activate(entry, installOnly),
+                    },
+                    ...(chooseCurated
+                      ? [
+                          {
+                            label: "Install…",
+                            icon: "Download" as const,
+                            disabled: !workspace || pending,
+                            onSelect: () => void activate(entry, true),
+                          },
+                        ]
+                      : []),
+                    { kind: "separator" },
+                    {
+                      label: "Copy name",
+                      icon: "Copy",
+                      onSelect: () => void experimental_copyToClipboard({ text: entry.name }),
+                    },
+                  ]}
                 >
-                  <button
-                    type="button"
-                    data-curated-primary
-                    className="sd-curated-primary"
-                    disabled={pending || ((!entry.useOnce || !chooseCurated) && !workspace)}
-                    onFocus={() => setHighlight(index + installedMatches.length)}
-                    aria-label={
-                      chooseCurated && entry.useOnce
-                        ? `Use ${entry.name} once`
-                        : `Review install of ${entry.name}`
-                    }
-                    onClick={() => void activate(entry, !chooseCurated || !entry.useOnce)}
+                  <div
+                    className="sd-curated-row"
+                    data-curated-row-index={rowIndex}
+                    data-highlighted={rowIndex === highlighted}
+                    onPointerMove={() => {
+                      if (!rowDisabled && highlight !== rowIndex) setHighlight(rowIndex);
+                    }}
                   >
-                    <strong>{entry.name}</strong>
-                    <span>{entry.description}</span>
-                    <small>
-                      {entry.publisher} ·{" "}
-                      {chooseCurated && entry.useOnce ? "Use once" : "Requires installation"}
-                      {pendingEntryId === entry.id ? " · Preparing…" : ""}
-                    </small>
-                  </button>
-                  {chooseCurated && (
                     <button
                       type="button"
-                      className="sd-button sd-curated-install"
-                      disabled={!workspace || pending}
-                      aria-label={`Install ${entry.name}`}
-                      title={
-                        workspace ? `Install ${entry.name}` : "Choose a workspace to install skills"
+                      data-curated-primary
+                      className="sd-curated-primary"
+                      disabled={rowDisabled}
+                      onFocus={() => setHighlight(rowIndex)}
+                      aria-label={
+                        chooseCurated && entry.useOnce
+                          ? `Use ${entry.name} once`
+                          : `Review install of ${entry.name}`
                       }
-                      onClick={() => void activate(entry, true)}
+                      onClick={() => void activate(entry, installOnly)}
                     >
-                      Install…
+                      <strong>{entry.name}</strong>
+                      <span>{entry.description}</span>
+                      <small>
+                        {entry.publisher} ·{" "}
+                        {chooseCurated && entry.useOnce ? "Use once" : "Requires installation"}
+                        {pendingEntryId === entry.id ? " · Preparing…" : ""}
+                      </small>
                     </button>
-                  )}
-                </div>
-              </ResourceContextMenu>
-            ))}
-            {catalog && count === 0 && <p>No matching skills.</p>}
+                    {chooseCurated && (
+                      <button
+                        type="button"
+                        className="sd-button sd-curated-install"
+                        disabled={!workspace || pending}
+                        aria-label={`Install ${entry.name}`}
+                        title={
+                          workspace
+                            ? `Install ${entry.name}`
+                            : "Choose a workspace to install skills"
+                        }
+                        onClick={() => void activate(entry, true)}
+                      >
+                        Install…
+                      </button>
+                    )}
+                  </div>
+                </ResourceContextMenu>
+              );
+            })}
+            {catalog && count === 0 && !loadingInstalled && (
+              <p className="sd-curated-empty sd-muted">No matching skills.</p>
+            )}
+          </div>
+          {error && (
+            <p role="alert" className="sd-notice sd-curated-notice">
+              {error}
+            </p>
+          )}
+          <div className="sd-curated-footer">
+            <p id={`${searchId}-status`} role="status" aria-live="polite" className="sd-muted">
+              {status || (catalog ? `${count} ${count === 1 ? "skill" : "skills"} found.` : "")}
+            </p>
+            {presentation === "popover" && (
+              <span className="sd-curated-hints sd-muted" aria-hidden="true">
+                ↑↓ Navigate · ↵ Select · Esc Close
+              </span>
+            )}
           </div>
         </>
       )}
-      {error && (
-        <p role="alert" className="sd-notice">
-          {error}
-        </p>
-      )}
-      <p id={`${searchId}-status`} role="status" aria-live="polite" className="sd-muted">
-        {status || (!review && catalog ? `${count} skills found.` : "")}
-      </p>
     </div>
   );
 }

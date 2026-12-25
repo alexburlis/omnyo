@@ -815,6 +815,7 @@ export function MentionMenu({
   findSkills,
 }: MentionMenuProps) {
   const itemRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const findSkillsMouseDownRef = useRef(false);
   const allCommands = commandSuggestions(state);
   const [page, setPage] = useState({ items: allCommands, count: 40 });
 
@@ -951,17 +952,29 @@ export function MentionMenu({
             </div>
           </MenuStatusRow>
         ) : state.trigger === "command" ? (
-          <CommandResults
-            suggestions={visibleCommands}
-            listboxId={listboxId}
-            optionIdPrefix={optionIdPrefix}
-            commandQuery={commandQuery}
-            selectedIndex={selectedIndex}
-            hasExplicitSelection={hasExplicitSelection}
-            onApply={onApply}
-            itemRefs={itemRefs}
-            onDismiss={onDismiss}
-          />
+          visibleCommands.length === 0 &&
+          findSkills &&
+          state.state.kind === "results" &&
+          !state.state.isUpdating &&
+          !commandErrorMessage ? (
+            <MenuStatusRow className="text-muted-foreground">
+              {commandQuery.trim().length > 0
+                ? `No installed skills matching “${commandQuery.trim()}”`
+                : "No installed commands or skills"}
+            </MenuStatusRow>
+          ) : (
+            <CommandResults
+              suggestions={visibleCommands}
+              listboxId={listboxId}
+              optionIdPrefix={optionIdPrefix}
+              commandQuery={commandQuery}
+              selectedIndex={selectedIndex}
+              hasExplicitSelection={hasExplicitSelection}
+              onApply={onApply}
+              itemRefs={itemRefs}
+              onDismiss={onDismiss}
+            />
+          )
         ) : (
           <MentionResults
             pickingProject={pickingProject}
@@ -979,20 +992,44 @@ export function MentionMenu({
       {findSkills ? (
         <button
           type="button"
+          aria-label="Find skills"
           aria-current={findSkills.selected || undefined}
           className={cn(
-            "flex shrink-0 items-center gap-2 border-t border-border px-2.5 py-2 text-left text-sm hover:bg-muted",
-            findSkills.selected && "bg-muted",
+            "flex shrink-0 items-center gap-1.5 border-t border-border px-2.5 py-1.5 text-left text-xs text-foreground",
+            CONTROL_HOVER_TRANSITION,
+            FOCUS_RING_CLASS,
+            findSkills.selected
+              ? "bg-state-active text-foreground"
+              : "hover:bg-state-hover",
           )}
           onPointerDown={(event) => event.preventDefault()}
-          onClick={findSkills.open}
+          onMouseDown={(event) => {
+            if (event.button !== 0) return;
+            event.preventDefault();
+            findSkillsMouseDownRef.current = true;
+            findSkills.open();
+          }}
+          onClick={() => {
+            if (findSkillsMouseDownRef.current) {
+              findSkillsMouseDownRef.current = false;
+
+              return;
+            }
+
+            findSkills.open();
+          }}
         >
           <Icon
             name="Search"
-            className="size-3.5 shrink-0"
+            className="size-3.5 shrink-0 text-muted-foreground"
             aria-hidden="true"
           />
-          Find skills
+          <span>Find skills</span>
+          {commandQuery.trim().length > 0 ? (
+            <span className="truncate text-subtle-foreground">
+              for “{commandQuery.trim()}”
+            </span>
+          ) : null}
         </button>
       ) : null}
     </div>

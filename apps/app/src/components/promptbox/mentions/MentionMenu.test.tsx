@@ -580,4 +580,58 @@ describe("MentionMenu", () => {
 
     expect(Object.keys(stored)).toEqual(["user:blitz-seo"]);
   });
+
+  it("opens Find skills on mousedown without double-firing on click", () => {
+    const open = vi.fn();
+
+    render(
+      <MentionMenu
+        state={{
+          trigger: "command",
+          state: { kind: "results", suggestions: [] },
+        }}
+        commandQuery="deploy"
+        selectedIndex={-1}
+        findSkills={{ selected: true, open }}
+        onApply={vi.fn()}
+      />,
+    );
+
+    expect(
+      screen.getByText("No installed skills matching “deploy”"),
+    ).toBeTruthy();
+
+    const button = screen.getByRole("button", { name: "Find skills" });
+
+    const mouseDownEvent = new MouseEvent("mousedown", {
+      bubbles: true,
+      cancelable: true,
+      button: 0,
+    });
+
+    const allowed = button.dispatchEvent(mouseDownEvent);
+
+    expect(allowed).toBe(false);
+    expect(open).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(button);
+    expect(open).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows empty command state when Find skills is available with blank query", () => {
+    render(
+      <MentionMenu
+        state={{
+          trigger: "command",
+          state: { kind: "results", suggestions: [] },
+        }}
+        commandQuery=""
+        selectedIndex={-1}
+        findSkills={{ selected: true, open: vi.fn() }}
+        onApply={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText("No installed commands or skills")).toBeTruthy();
+  });
 });

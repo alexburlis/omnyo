@@ -5,7 +5,7 @@ import path from "node:path";
 import { tmpdir } from "node:os";
 import test from "node:test";
 import Database from "better-sqlite3";
-import { searchCurated } from "./curated-contract.ts";
+import { searchCurated, searchInstalled } from "./curated-contract.ts";
 import { createCuratedReferences, curatedReferenceMigration } from "./curated-references.ts";
 import { createPackService } from "./pack-service.ts";
 import { encodeSkillPack } from "./pack-encoding.ts";
@@ -50,6 +50,47 @@ test("exact names rank first and search preserves source identities and stable t
   assert.equal(searchCurated(entries, "code reveiw")[0]?.id, "test/code-review");
   assert.equal(searchCurated(entries, "help me review my code")[0]?.id, "test/code-review");
   assert.deepEqual(searchCurated(entries, "test/missing"), []);
+  assert.deepEqual(searchCurated(entries, "skill"), []);
+});
+
+test("searchInstalled ranks exact and normalized matches and ignores file paths unless queried", () => {
+  const items = [
+    {
+      name: "other-tool",
+      description: "Runs checks",
+      filePath: "/Users/example/.omnyo/skills/other-tool/SKILL.md",
+    },
+    {
+      name: "code-review-notes",
+      description: "Extra review details",
+      filePath: "/Users/example/.omnyo/skills/code-review-notes/SKILL.md",
+    },
+    {
+      name: "code-review",
+      description: "Review diffs carefully",
+      filePath: "/Users/example/.omnyo/skills/code-review/SKILL.md",
+    },
+  ];
+
+  assert.deepEqual(
+    searchInstalled(items, "code review").map((item) => item.name),
+    ["code-review", "code-review-notes"],
+  );
+  assert.deepEqual(
+    searchInstalled(items, "codereview").map((item) => item.name),
+    ["code-review", "code-review-notes"],
+  );
+  assert.deepEqual(searchInstalled(items, "omnyo"), []);
+  assert.deepEqual(searchInstalled(items, "skills"), []);
+  assert.deepEqual(
+    searchInstalled(items, "skills/other-tool").map((item) => item.name),
+    ["other-tool"],
+  );
+  assert.deepEqual(
+    searchInstalled(items, "code reveiw").map((item) => item.name),
+    ["code-review", "code-review-notes"],
+  );
+  assert.equal(searchInstalled(items, "", 2).length, 2);
 });
 
 test("one-time references survive reload and repeated sends without changing exact content", (t) => {

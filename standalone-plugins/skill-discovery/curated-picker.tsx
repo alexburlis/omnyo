@@ -67,12 +67,14 @@ export function CuratedPicker({ initialSkillQuery = "" }: { initialSkillQuery?: 
             const project = await sdk.projects.get({ projectId, signal: abort.signal });
             const source = project.sources.find((candidate) => candidate.isDefault);
             canInstall =
-              !!source &&
-              (environment?.type !== "host" ||
-                ((!environment.hostId || source.hostId === environment.hostId) &&
-                  environment.workspace.type === "unmanaged" &&
-                  (environment.workspace.path === null ||
-                    sameSkillPath(environment.workspace.path, source.path))));
+              project.kind === "personal"
+                ? true
+                : !!source &&
+                  (environment?.type !== "host" ||
+                    ((!environment.hostId || source.hostId === environment.hostId) &&
+                      environment.workspace.type === "unmanaged" &&
+                      (environment.workspace.path === null ||
+                        sameSkillPath(environment.workspace.path, source.path))));
           }
 
           next = {
@@ -90,18 +92,26 @@ export function CuratedPicker({ initialSkillQuery = "" }: { initialSkillQuery?: 
           signal: abort.signal,
         });
 
-        const canInstall = thread.environmentId
-          ? Boolean(
-              (
-                await sdk.environments.get({
-                  environmentId: thread.environmentId,
-                  signal: abort.signal,
-                })
-              ).path,
-            )
-          : (
-              await sdk.projects.get({ projectId: thread.projectId, signal: abort.signal })
-            ).sources.some((source) => source.isDefault);
+        let canInstall = false;
+
+        if (thread.environmentId) {
+          canInstall = Boolean(
+            (
+              await sdk.environments.get({
+                environmentId: thread.environmentId,
+                signal: abort.signal,
+              })
+            ).path,
+          );
+        } else {
+          const project = await sdk.projects.get({
+            projectId: thread.projectId,
+            signal: abort.signal,
+          });
+
+          canInstall =
+            project.kind === "personal" || project.sources.some((source) => source.isDefault);
+        }
 
         next = {
           workspace: { projectId: thread.projectId, environmentId: thread.environmentId },
@@ -119,14 +129,18 @@ export function CuratedPicker({ initialSkillQuery = "" }: { initialSkillQuery?: 
 
         if (abort.signal.aborted) return;
 
-        loadedSources = next.canInstall
-          ? inventory.skills
-          : inventory.skills.filter(
+        const hideProjectSkills =
+          composer.scope.kind === "new-thread" &&
+          composer.selection?.environment?.type === "provider";
+
+        loadedSources = hideProjectSkills
+          ? inventory.skills.filter(
               (source) =>
                 source.scope.endsWith("user") ||
                 source.scope === "omnyo-builtin" ||
                 source.scope === "plugin",
-            );
+            )
+          : inventory.skills;
       }
 
       if (!abort.signal.aborted) {
@@ -162,14 +176,31 @@ export function CuratedPicker({ initialSkillQuery = "" }: { initialSkillQuery?: 
       (source) => source.provider === null || source.provider === context?.providerId,
     );
 
-    return compatible.map((source) => ({
+    const byName = new Map<string, { source: InstalledSource; count: number }>();
+
+    for (const source of compatible) {
+      const existing = byName.get(source.name);
+
+      if (!existing) {
+        byName.set(source.name, { source, count: 1 });
+        continue;
+      }
+
+      const prefersCurrent =
+        existing.source.scope === source.scope &&
+        existing.source.provider !== context?.providerId &&
+        source.provider === context?.providerId;
+
+      byName.set(source.name, {
+        source: prefersCurrent ? source : existing.source,
+        count: existing.count + 1,
+      });
+    }
+
+    return [...byName.values()].map(({ source, count }) => ({
       source,
-      disabledReason:
-        trigger === null
-          ? "This provider does not support skill pills."
-          : compatible.some((other) => other.id !== source.id && other.name === source.name)
-            ? "Choose this exact source in Skill Library."
-            : null,
+      variantCount: count,
+      disabledReason: trigger === null ? "This provider does not support skill pills." : null,
     }));
   }, [sources, context, trigger]);
 
@@ -178,26 +209,10 @@ export function CuratedPicker({ initialSkillQuery = "" }: { initialSkillQuery?: 
     composer.focus();
   }
 
-  function insertInstalled(
-    source: InstalledSource,
-    useOnceReference?: string | null,
-    currentSources: InstalledSource[] = sources,
-  ) {
+  function insertInstalled(source: InstalledSource, useOnceReference?: string | null) {
     if (trigger === null)
       throw new Error(
         "This provider does not support skill pills. Open Skill Library to use the exact source.",
-      );
-
-    if (
-      currentSources.some(
-        (other) =>
-          other.name === source.name &&
-          other.id !== source.id &&
-          (other.provider === null || other.provider === context?.providerId),
-      )
-    )
-      throw new Error(
-        "More than one installed source has this name. Choose the exact source in Skill Library.",
       );
 
     const duplicate = composer.draft.mentions.some(
@@ -225,7 +240,7 @@ export function CuratedPicker({ initialSkillQuery = "" }: { initialSkillQuery?: 
       composer.replace((draft) =>
         replaceSkillMention(draft, replacing, nativeSkillMention(source, trigger)),
       );
-    } else composer.insert(nativeSkillMention(source, trigger));
+    } else composer.insert([nativeSkillMention(source, trigger), " "]);
     finish();
   }
 
@@ -262,7 +277,7 @@ export function CuratedPicker({ initialSkillQuery = "" }: { initialSkillQuery?: 
       return;
     }
 
-    composer.insert({ provider: curatedMentionProviderId, id: reference, label });
+    composer.insert([{ provider: curatedMentionProviderId, id: reference, label }, " "]);
     finish();
   }
 
@@ -276,6 +291,8 @@ export function CuratedPicker({ initialSkillQuery = "" }: { initialSkillQuery?: 
         </p>
       )}
       <CuratedBrowser
+        presentation="popover"
+        loadingInstalled={picker.kind === "loading"}
         initialQuery={initialSkillQuery}
         workspace={context?.canInstall ? context.workspace : null}
         installed={installed}
@@ -312,7 +329,11 @@ export function CuratedPicker({ initialSkillQuery = "" }: { initialSkillQuery?: 
             if (abort.signal.aborted || !unchanged(expected.draft, expected.key)) return;
             dispatch({ type: "sources_updated", sources: inventory.skills });
             const skill = receipt.pack.skills[0];
-            const expectedPath = `${review.workspacePath}/.omnyo/skills/${skill?.id}/SKILL.md`;
+
+            const expectedPath =
+              review.scope === "global"
+                ? `${review.workspacePath}/${skill?.id}/SKILL.md`
+                : `${review.workspacePath}/.omnyo/skills/${skill?.id}/SKILL.md`;
 
             const source = inventory.skills.find((item) =>
               sameSkillPath(item.filePath, expectedPath),
@@ -323,15 +344,7 @@ export function CuratedPicker({ initialSkillQuery = "" }: { initialSkillQuery?: 
                 "The skill was installed. Refresh Skill Library to choose its exact source.",
               );
 
-            if (
-              inventory.skills.filter(
-                (item) =>
-                  item.name === source.name &&
-                  (item.provider === null || item.provider === context?.providerId),
-              ).length !== 1
-            )
-              throw new Error("The skill was installed. Choose its exact source in Skill Library.");
-            insertInstalled(source, review.useOnceReference, inventory.skills);
+            insertInstalled(source, review.useOnceReference);
           } finally {
             if (installAbort.current === abort) installAbort.current = null;
           }
