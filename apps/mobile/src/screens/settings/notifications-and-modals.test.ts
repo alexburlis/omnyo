@@ -196,6 +196,8 @@ vi.mock("../../notifications/expo-push-module", () => ({
   getPushNotificationsModule: () => ({
     addTokenListener: vi.fn(() => () => {}),
     getPermission: vi.fn(async () => mocks.permission),
+    getPresentedNotifications: vi.fn(async () => []),
+    dismissNotification: vi.fn(async () => undefined),
     projectId: "proj_expo",
   }),
 }));

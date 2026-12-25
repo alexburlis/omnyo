@@ -7,6 +7,21 @@ const native = vi.hoisted(() => ({
   channel: vi.fn(async () => undefined),
   permission: vi.fn(async () => ({ granted: true })),
   token: vi.fn(async () => ({ data: "ExponentPushToken[test]" })),
+  presented: vi.fn(async () => [
+    {
+      request: {
+        identifier: "notif-1",
+        content: { data: { threadId: "thr_1", kind: "turn-finished" } },
+      },
+    },
+    {
+      request: {
+        identifier: "notif-2",
+        content: { data: "invalid" },
+      },
+    },
+  ]),
+  dismiss: vi.fn(async () => undefined),
 }));
 
 vi.mock("react-native", () => ({ Platform: native.platform }));
@@ -21,6 +36,8 @@ vi.mock("expo-notifications", () => ({
   setNotificationChannelAsync: native.channel,
   requestPermissionsAsync: native.permission,
   getExpoPushTokenAsync: native.token,
+  getPresentedNotificationsAsync: native.presented,
+  dismissNotificationAsync: native.dismiss,
 }));
 
 import { createExpoPushModule } from "./expo-push-module";
@@ -61,5 +78,18 @@ describe("Android notification permission", () => {
     expect(native.unregister).not.toHaveBeenCalled();
     expect(native.channel).not.toHaveBeenCalled();
     expect(native.permission).toHaveBeenCalledOnce();
+  });
+
+  it("reads and dismisses presented notifications", async () => {
+    const notifications = createExpoPushModule();
+    expect(await notifications.getPresentedNotifications()).toEqual([
+      {
+        identifier: "notif-1",
+        data: { threadId: "thr_1", kind: "turn-finished" },
+      },
+      { identifier: "notif-2", data: {} },
+    ]);
+    await notifications.dismissNotification("notif-1");
+    expect(native.dismiss).toHaveBeenCalledExactlyOnceWith("notif-1");
   });
 });

@@ -2,11 +2,20 @@ import { createNodeOmnyoSdk } from "@omnyo/sdk";
 import { z } from "zod";
 import { createDesktopRealtimeSocketFactory } from "./desktop-realtime-socket.js";
 
+const notificationKindSchema = z.enum([
+  "pending-interaction",
+  "thread-error",
+  "turn-finished",
+]);
+
+export type NotificationKind = z.infer<typeof notificationKindSchema>;
+
 const notificationSchema = z.object({
   id: z.string().min(1).max(200),
   title: z.string(),
   body: z.string(),
   threadId: z.string().nullable(),
+  kind: notificationKindSchema.nullable().optional(),
   sound: z
     .string()
     .regex(/^[a-z0-9-]{1,64}\.wav$/u)
@@ -34,6 +43,35 @@ const notificationSignalSchema = z.object({
   channel: z.enum(["notification", "omnyo-notification-v1"]),
 });
 
+const notificationDismissSignalSchema = z.object({
+  type: z.literal("plugin-signal"),
+  pluginId: z.literal("push-notifications"),
+  channel: z.literal("omnyo-notification-dismiss-v1"),
+  payload: z.object({
+    threadId: z.string().min(1),
+    kinds: z.array(notificationKindSchema).optional(),
+  }),
+});
+
+const staleResponseSchema = z.object({
+  ok: z.literal(true),
+  result: z.object({
+    stale: z.array(
+      z.object({
+        threadId: z.string().min(1),
+        kind: notificationKindSchema.nullable().optional(),
+      }),
+    ),
+  }),
+});
+
+const staleUnsupportedRpcErrorSchema = z.object({
+  ok: z.literal(false),
+  error: z.object({
+    code: z.literal("unknown_method"),
+  }),
+});
+
 const presenceAcknowledgmentSchema = z.object({
   ok: z.literal(true),
   result: z.object({ ok: z.literal(true) }),
@@ -49,9 +87,22 @@ const threadReadSchema = z.object({
   }),
 });
 
+const threadDeletedSchema = z.object({
+  type: z.literal("changed"),
+  entity: z.literal("thread"),
+  id: z.string().min(1),
+  changes: z
+    .array(z.string())
+    .refine((changes) => changes.includes("thread-deleted")),
+});
+
+const CHECK_STALE_BATCH_SIZE = 200;
+
 class DesktopNotificationsUnavailableError extends Error {}
 
 class DesktopPresenceUnsupportedError extends Error {}
+
+class DesktopStaleUnsupportedError extends Error {}
 
 type NotificationMessage = z.infer<typeof notificationSchema>;
 
@@ -69,12 +120,22 @@ interface NativeNotification {
   close(): void;
 }
 
+export interface DeliveredDesktopNotification {
+  id: string;
+  threadId: string;
+  kind: NotificationKind | null;
+}
+
 interface DesktopNotificationOptions {
   isSupported(): boolean;
   foregroundWindowId(): number | null;
   createNotification(message: NotificationMessage): NativeNotification;
   openThread(threadId: string | null): void;
   removeThreadNotifications(threadId: string): void;
+  removeNotificationIds?(ids: readonly string[]): void;
+  listDeliveredNotifications?(): Promise<
+    readonly DeliveredDesktopNotification[]
+  >;
   onError(error: unknown): void;
 }
 
@@ -84,8 +145,47 @@ export function macNotificationAudio(sound: string | null | undefined) {
   return sound === undefined ? {} : { sound };
 }
 
+const DESKTOP_GROUP_ID_PREFIX = "omnyo-thread:";
+
+const DESKTOP_NOTIFICATION_ID_PREFIX = "omnyo-notice:";
+
 export function desktopNotificationGroupId(threadId: string): string {
-  return `omnyo-thread:${threadId}`;
+  return `${DESKTOP_GROUP_ID_PREFIX}${threadId}`;
+}
+
+export function parseDesktopNotificationGroupThreadId(
+  groupId: string | null | undefined,
+): string | null {
+  if (!groupId || !groupId.startsWith(DESKTOP_GROUP_ID_PREFIX)) return null;
+  const threadId = groupId.slice(DESKTOP_GROUP_ID_PREFIX.length);
+
+  return threadId.length > 0 ? threadId : null;
+}
+
+export function desktopNotificationId(
+  id: string,
+  kind: NotificationKind | null | undefined,
+): string {
+  return kind ? `${DESKTOP_NOTIFICATION_ID_PREFIX}${kind}:${id}` : id;
+}
+
+export function parseDesktopNotificationKind(
+  id: string | null | undefined,
+): NotificationKind | null {
+  if (!id || !id.startsWith(DESKTOP_NOTIFICATION_ID_PREFIX)) return null;
+  const rest = id.slice(DESKTOP_NOTIFICATION_ID_PREFIX.length);
+  const separator = rest.indexOf(":");
+
+  if (separator <= 0) return null;
+  const parsed = notificationKindSchema.safeParse(rest.slice(0, separator));
+
+  return parsed.success ? parsed.data : null;
+}
+
+interface ShownDesktopNotification {
+  notification: NativeNotification;
+  id: string;
+  kind: NotificationKind | null;
 }
 
 export function createDesktopNotificationDelivery(
@@ -95,7 +195,7 @@ export function createDesktopNotificationDelivery(
   const accepted = new Set<string>();
   const pending = new Map<string, Promise<boolean>>();
   const active = new Map<NativeNotification, () => void>();
-  const shownByThread = new Map<string, Set<NativeNotification>>();
+  const shownByThread = new Map<string, Set<ShownDesktopNotification>>();
   let stopped = false;
 
   function remember(id: string, owner: "foreground" | "native"): void {
@@ -134,9 +234,17 @@ export function createDesktopNotificationDelivery(
 
     if (threadId === null) return;
     const shown = shownByThread.get(threadId);
-    shown?.delete(notification);
 
-    if (shown?.size === 0) shownByThread.delete(threadId);
+    if (!shown) return;
+
+    for (const entry of shown) {
+      if (entry.notification === notification) {
+        shown.delete(entry);
+        break;
+      }
+    }
+
+    if (shown.size === 0) shownByThread.delete(threadId);
   }
 
   function deliver(
@@ -204,7 +312,11 @@ export function createDesktopNotificationDelivery(
 
         if (message.threadId === null || !active.has(notification)) return;
         const shown = shownByThread.get(message.threadId) ?? new Set();
-        shown.add(notification);
+        shown.add({
+          notification,
+          id: desktopNotificationId(message.id, message.kind),
+          kind: message.kind ?? null,
+        });
         shownByThread.set(message.threadId, shown);
       });
       notification.once("click", () => {
@@ -241,17 +353,80 @@ export function createDesktopNotificationDelivery(
     presentation,
     acceptedIds: () => [...accepted],
     acknowledge: (id: string) => accepted.delete(id),
-    withdrawThread(threadId: string): void {
-      if (stopped) return;
-      const shown = [...(shownByThread.get(threadId) ?? [])];
-      shownByThread.delete(threadId);
+    listShown(): DeliveredDesktopNotification[] {
+      const items: DeliveredDesktopNotification[] = [];
 
-      for (const notification of shown) {
-        notification.close();
-        active.delete(notification);
+      for (const [threadId, entries] of shownByThread) {
+        for (const entry of entries) {
+          items.push({ id: entry.id, threadId, kind: entry.kind });
+        }
       }
 
-      args.removeThreadNotifications(threadId);
+      return items;
+    },
+    withdrawThread(
+      threadId: string,
+      kinds?: readonly NotificationKind[],
+    ): void {
+      if (stopped) return;
+
+      if (kinds === undefined) {
+        const shown = [...(shownByThread.get(threadId) ?? [])];
+        shownByThread.delete(threadId);
+
+        for (const entry of shown) {
+          entry.notification.close();
+          active.delete(entry.notification);
+        }
+
+        args.removeThreadNotifications(threadId);
+
+        return;
+      }
+
+      const shown = shownByThread.get(threadId);
+      const removedIds: string[] = [];
+      const removedSet = new Set<string>();
+
+      if (shown) {
+        for (const entry of [...shown]) {
+          if (entry.kind !== null && !kinds.includes(entry.kind)) continue;
+          entry.notification.close();
+          active.delete(entry.notification);
+          shown.delete(entry);
+          removedIds.push(entry.id);
+          removedSet.add(entry.id);
+        }
+
+        if (shown.size === 0) shownByThread.delete(threadId);
+      }
+
+      if (removedIds.length > 0) {
+        args.removeNotificationIds?.(removedIds);
+      }
+
+      if (args.listDeliveredNotifications && args.removeNotificationIds) {
+        const removeIds = args.removeNotificationIds;
+        void args
+          .listDeliveredNotifications()
+          .then((delivered) => {
+            if (stopped) return;
+
+            const extraIds = delivered
+              .filter(
+                (item) =>
+                  item.threadId === threadId &&
+                  !removedSet.has(item.id) &&
+                  (item.kind === null || kinds.includes(item.kind)),
+              )
+              .map((item) => item.id);
+
+            if (extraIds.length > 0) removeIds(extraIds);
+          })
+          .catch((error: unknown) => {
+            if (!stopped) args.onError(error);
+          });
+      }
     },
     stop(): void {
       stopped = true;
@@ -284,8 +459,12 @@ export function startDesktopNotifications(
   let stopped = false;
   let refreshing: Promise<Set<string>> | null = null;
   let refreshRequested = false;
+  let reconciling: Promise<void> | null = null;
+  let reconcileRequested = false;
   let presenceSupported = true;
   let presenceFailing = false;
+  let staleSupported = true;
+  let staleFailing = false;
 
   async function rpc(method: string, input: object): Promise<unknown> {
     const response = await args.fetchImpl(
@@ -306,6 +485,11 @@ export function startDesktopNotifications(
         "The server does not accept presence reports",
       );
 
+    if (method === "notifications.stale" && response.status === 404)
+      throw new DesktopStaleUnsupportedError(
+        "The server does not support notification staleness checks",
+      );
+
     if (
       method === "notifications.pending" &&
       (response.status === 404 || response.status === 503)
@@ -314,10 +498,25 @@ export function startDesktopNotifications(
         "Desktop notifications are unavailable",
       );
 
-    if (!response.ok)
+    if (!response.ok) {
+      if (method === "notifications.stale") {
+        let body: unknown = null;
+
+        try {
+          body = await response.json();
+        } catch {}
+
+        if (staleUnsupportedRpcErrorSchema.safeParse(body).success) {
+          throw new DesktopStaleUnsupportedError(
+            "The server does not support notification staleness checks",
+          );
+        }
+      }
+
       throw new Error(
         `Desktop notification ${method} failed (${response.status})`,
       );
+    }
 
     return response.json();
   }
@@ -401,6 +600,131 @@ export function startDesktopNotifications(
     });
   }
 
+  function reconcile(): Promise<void> {
+    if (stopped || !staleSupported) return Promise.resolve();
+    reconcileRequested = true;
+
+    if (reconciling) return reconciling;
+    reconciling = (async () => {
+      while (reconcileRequested && !stopped && staleSupported) {
+        reconcileRequested = false;
+
+        const merged = new Map<string, DeliveredDesktopNotification>();
+        const delivered = (await args.listDeliveredNotifications?.()) ?? [];
+
+        for (const item of delivered) merged.set(item.id, item);
+
+        for (const item of delivery.listShown()) merged.set(item.id, item);
+
+        if (merged.size === 0 || stopped) return;
+
+        const uniquePairs = new Map<
+          string,
+          { threadId: string; kind: NotificationKind | null }
+        >();
+
+        const deliveredByThread = new Map<
+          string,
+          DeliveredDesktopNotification[]
+        >();
+
+        for (const item of merged.values()) {
+          const list = deliveredByThread.get(item.threadId) ?? [];
+          list.push(item);
+          deliveredByThread.set(item.threadId, list);
+          uniquePairs.set(`${item.threadId}\0${item.kind ?? ""}`, {
+            threadId: item.threadId,
+            kind: item.kind,
+          });
+        }
+
+        const pairs = [...uniquePairs.values()];
+
+        const staleItems: {
+          threadId: string;
+          kind: NotificationKind | null;
+        }[] = [];
+
+        for (
+          let offset = 0;
+          offset < pairs.length;
+          offset += CHECK_STALE_BATCH_SIZE
+        ) {
+          if (stopped || !staleSupported) return;
+          const chunk = pairs.slice(offset, offset + CHECK_STALE_BATCH_SIZE);
+
+          const { result } = staleResponseSchema.parse(
+            await rpc("notifications.stale", { items: chunk }),
+          );
+
+          for (const item of result.stale) {
+            staleItems.push({
+              threadId: item.threadId,
+              kind: item.kind ?? null,
+            });
+          }
+        }
+
+        staleFailing = false;
+
+        const staleByThread = new Map<string, "all" | Set<NotificationKind>>();
+
+        for (const item of staleItems) {
+          if (item.kind === null) {
+            staleByThread.set(item.threadId, "all");
+            continue;
+          }
+
+          const existing = staleByThread.get(item.threadId);
+
+          if (existing === "all") continue;
+
+          if (existing) existing.add(item.kind);
+          else staleByThread.set(item.threadId, new Set([item.kind]));
+        }
+
+        for (const [threadId, staleKinds] of staleByThread) {
+          if (staleKinds === "all") {
+            delivery.withdrawThread(threadId);
+            continue;
+          }
+
+          const threadDelivered = deliveredByThread.get(threadId) ?? [];
+
+          const coversAll =
+            threadDelivered.length > 0 &&
+            threadDelivered.every(
+              (item) => item.kind !== null && staleKinds.has(item.kind),
+            );
+
+          if (coversAll) delivery.withdrawThread(threadId);
+          else delivery.withdrawThread(threadId, [...staleKinds]);
+        }
+      }
+    })()
+      .catch((error: unknown) => {
+        if (stopped) return;
+
+        if (error instanceof DesktopStaleUnsupportedError) {
+          staleSupported = false;
+
+          return;
+        }
+
+        if (!staleFailing) args.onError(error);
+        staleFailing = true;
+      })
+      .finally(() => {
+        reconciling = null;
+      });
+
+    return reconciling;
+  }
+
+  function requestReconcile(): void {
+    void reconcile();
+  }
+
   socketController = createDesktopRealtimeSocketFactory({
     origin: new URL(args.serverUrl).origin,
     handshakeTimeoutMs: 10_000,
@@ -417,13 +741,28 @@ export function startDesktopNotifications(
 
         const signal = notificationSignalSchema.safeParse(message);
 
+        const dismissSignal =
+          notificationDismissSignalSchema.safeParse(message);
+
         const threadRead = threadReadSchema.safeParse(message);
+
+        const threadDeleted = threadDeletedSchema.safeParse(message);
+
+        if (dismissSignal.success) {
+          delivery.withdrawThread(
+            dismissSignal.data.payload.threadId,
+            dismissSignal.data.payload.kinds,
+          );
+        }
 
         if (
           threadRead.success &&
           threadRead.data.changes.includes("read-state-changed")
         )
           delivery.withdrawThread(threadRead.data.id);
+
+        if (threadDeleted.success)
+          delivery.withdrawThread(threadDeleted.data.id);
 
         if (signal.success) requestRefresh();
       } catch {
@@ -446,7 +785,9 @@ export function startDesktopNotifications(
     callback(event) {
       if (stopped || event.state !== "connected") return;
       presenceSupported = true;
+      staleSupported = true;
       requestRefresh();
+      requestReconcile();
       reportPresence();
       args.onSystemConfigChanged?.();
     },
@@ -477,6 +818,7 @@ export function startDesktopNotifications(
 
   return {
     refresh: requestRefresh,
+    reconcile: requestReconcile,
     presentation: delivery.presentation,
     reportPresence,
     async deliver(id: string, legacyWindowId?: number): Promise<boolean> {

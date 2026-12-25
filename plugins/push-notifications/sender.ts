@@ -18,6 +18,13 @@ import {
   type PushNotificationKind,
 } from "./preferences.js";
 import type { PushSubscriptionStore } from "./subscriptions.js";
+import {
+  isThreadNotificationStale,
+  loadThreadNotificationSnapshot,
+  staleKindsForSnapshot,
+  type AttentionHistoryResult,
+  type ThreadNotificationSnapshot,
+} from "./thread-notification-state.js";
 
 type PushErrorDiagnostic = NonNullable<
   Parameters<
@@ -61,6 +68,10 @@ const QUESTION_FRESH_MS = 60_000;
 
 const DEFAULT_COALESCE_MS = 2_000;
 
+const DEFAULT_DISMISS_COALESCE_MS = 500;
+
+const DELIVERED_MOBILE_TTL_MS = 7 * 24 * 60 * 60 * 1_000;
+
 const DEFAULT_ASSESSMENT_WAIT_MS = 30_000;
 
 const DEFAULT_ASSESSMENT_START_GRACE_MS = 5_000;
@@ -92,6 +103,31 @@ const ERROR_CODE_PATTERN = /^[A-Za-z0-9_.:-]{1,64}$/u;
 const LAST_OUTCOME_KEY = "last-send-outcome";
 
 const HELD_PUSH_KEY_PREFIX = "held-push:";
+
+const DELIVERED_MOBILE_KEY_PREFIX = "delivered-mobile:";
+
+const INVALIDATING_THREAD_CHANGES = new Set([
+  "read-state-changed",
+  "archived-changed",
+  "thread-deleted",
+  "interactions-changed",
+  "status-changed",
+]);
+
+const deliveredMobileSchema = z
+  .object({
+    userId: z.string().min(1),
+    kinds: z
+      .object({
+        "pending-interaction": z.number().int().nonnegative().optional(),
+        "thread-error": z.number().int().nonnegative().optional(),
+        "turn-finished": z.number().int().nonnegative().optional(),
+      })
+      .strict(),
+  })
+  .strict();
+
+type DeliveredMobileRecord = z.infer<typeof deliveredMobileSchema>;
 
 const heldPushSchema = z
   .object({
@@ -184,7 +220,7 @@ interface PushNotificationData {
   routePath?: string;
 }
 
-export interface ExpoPushMessage {
+export interface ExpoAlertPushMessage {
   to: string;
   title: string;
   body: string;
@@ -193,6 +229,29 @@ export interface ExpoPushMessage {
   channelId: "threads";
   priority: "high";
 }
+
+export interface ExpoPushDismissTarget {
+  threadId: string;
+  kinds?: PushNotificationKind[];
+}
+
+export interface ExpoPushDismissData {
+  kind: "dismiss";
+  serverUrl?: string;
+  threadIds: string[];
+  targets: ExpoPushDismissTarget[];
+}
+
+export interface ExpoSilentDismissPushMessage {
+  to: string;
+  contentAvailable: true;
+  priority: "normal";
+  data: ExpoPushDismissData;
+}
+
+export type ExpoPushMessage =
+  | ExpoAlertPushMessage
+  | ExpoSilentDismissPushMessage;
 
 export function isAllowedExpoPushUrl(rawUrl: string): boolean {
   try {
@@ -279,14 +338,26 @@ type ReceiptReadResult =
 
 interface BatchResult {
   sentCount: number;
+  iosSentCount: number;
   failure: string | null;
   receipts: PendingReceipt[];
+}
+
+export interface PushThreadChangedEvent {
+  id?: string;
+  changes: readonly string[];
+  metadata?: {
+    listEntry?: {
+      lastReadAt?: number | null;
+    };
+  };
 }
 
 export interface PushSender {
   getHeldCount(): number;
   getLastOutcome(): LastSendOutcome;
   onAttentionChanged(threadId: string): void;
+  onThreadChanged(event: PushThreadChangedEvent): void;
   onInteractionPending(
     payload: PluginThreadEventPayloads["interaction.pending"],
   ): void;
@@ -311,6 +382,11 @@ export interface CreatePushSenderArgs {
     message: ClientNotification,
     recipientUserId?: string,
   ): Promise<void>;
+  onThreadInvalidated?(
+    threadId: string,
+    kinds: readonly PushNotificationKind[] | undefined,
+    recipientUserId: string,
+  ): void | Promise<void>;
   getExpoPushUrl(): Promise<string>;
   getNotificationLevel(thread: {
     id: string;
@@ -327,6 +403,7 @@ export interface CreatePushSenderArgs {
   restoredHoldMs?: number;
   fetch?: PushSenderFetch;
   coalesceMs?: number;
+  dismissCoalesceMs?: number;
   assessmentWaitMs?: number;
   assessmentStartGraceMs?: number;
   assessmentPollMs?: number;
@@ -574,6 +651,7 @@ export function createPushSender(args: CreatePushSenderArgs): PushSender {
     api,
     subscriptions,
     coalesceMs = DEFAULT_COALESCE_MS,
+    dismissCoalesceMs = DEFAULT_DISMISS_COALESCE_MS,
     assessmentWaitMs = DEFAULT_ASSESSMENT_WAIT_MS,
     assessmentStartGraceMs = DEFAULT_ASSESSMENT_START_GRACE_MS,
     assessmentPollMs = DEFAULT_ASSESSMENT_POLL_MS,
@@ -589,6 +667,17 @@ export function createPushSender(args: CreatePushSenderArgs): PushSender {
   const scanningQuestions = new Set<string>();
   const rescanQuestions = new Set<string>();
   const held = new Map<string, ThreadPush>();
+  const deliveredMobile = new Map<string, DeliveredMobileRecord>();
+  let deliveredMobileReady: Promise<void> = Promise.resolve();
+
+  const pendingDismissesByUser = new Map<
+    string,
+    {
+      timer: ReturnType<typeof setTimeout> | undefined;
+      targets: Map<string, "all" | Set<PushNotificationKind>>;
+    }
+  >();
+
   let heldTimer: ReturnType<typeof setTimeout> | null = null;
   let heldTimerAt: number | null = null;
   let restoredUntil = 0;
@@ -707,24 +796,30 @@ export function createPushSender(args: CreatePushSenderArgs): PushSender {
     entry.timer.unref?.();
   }
 
-  async function scanQuestions(threadId: string): Promise<void> {
+  async function scanQuestions(
+    threadId: string,
+  ): Promise<AttentionHistoryResult | undefined> {
     if (scanningQuestions.has(threadId)) {
       rescanQuestions.add(threadId);
 
-      return;
+      return undefined;
     }
 
     scanningQuestions.add(threadId);
+    let lastHistory: AttentionHistoryResult | undefined;
 
     try {
       do {
         rescanQuestions.delete(threadId);
 
-        const { questions } = await api.sdk.experimental_attention.history({
+        const history = await api.sdk.experimental_attention.history({
           threadId,
         });
 
-        if (!running) return;
+        lastHistory = history;
+        const { questions } = history;
+
+        if (!running) return undefined;
         const seen = openQuestions.get(threadId);
         const open = new Set<string>();
 
@@ -750,6 +845,8 @@ export function createPushSender(args: CreatePushSenderArgs): PushSender {
     } finally {
       scanningQuestions.delete(threadId);
     }
+
+    return lastHistory;
   }
 
   function awaitPrediction(threadId: string, entry: PendingThreadPush): void {
@@ -1298,6 +1395,292 @@ export function createPushSender(args: CreatePushSenderArgs): PushSender {
     return batches;
   }
 
+  async function recordDeliveredMobile(
+    threadId: string,
+    userId: string,
+    kind: PushNotificationKind,
+    sentAt: number,
+  ): Promise<void> {
+    await deliveredMobileReady;
+
+    if (!running) return;
+    const existing = deliveredMobile.get(threadId);
+
+    const record: DeliveredMobileRecord = {
+      userId,
+      kinds: {
+        ...(existing?.userId === userId ? existing.kinds : {}),
+        [kind]: sentAt,
+      },
+    };
+
+    deliveredMobile.set(threadId, record);
+    await api.storage.kv.set(
+      `${DELIVERED_MOBILE_KEY_PREFIX}${threadId}`,
+      record,
+    );
+  }
+
+  async function restoreDeliveredMobile(): Promise<void> {
+    const currentTime = now();
+
+    for (const key of await api.storage.kv.list(DELIVERED_MOBILE_KEY_PREFIX)) {
+      const parsed = deliveredMobileSchema.safeParse(
+        await api.storage.kv.get<unknown>(key),
+      );
+
+      if (!parsed.success) {
+        api.log.warn(`Dropped an unreadable delivered mobile record ${key}`);
+        await api.storage.kv.delete(key);
+        continue;
+      }
+
+      const freshKinds: DeliveredMobileRecord["kinds"] = {};
+      let pruned = false;
+
+      for (const kind of pushNotificationKindSchema.options) {
+        const sentAt = parsed.data.kinds[kind];
+
+        if (sentAt === undefined) continue;
+
+        if (currentTime - sentAt > DELIVERED_MOBILE_TTL_MS) {
+          pruned = true;
+          continue;
+        }
+
+        freshKinds[kind] = sentAt;
+      }
+
+      if (Object.keys(freshKinds).length === 0) {
+        await api.storage.kv.delete(key);
+        continue;
+      }
+
+      const record: DeliveredMobileRecord = {
+        userId: parsed.data.userId,
+        kinds: freshKinds,
+      };
+
+      deliveredMobile.set(
+        key.slice(DELIVERED_MOBILE_KEY_PREFIX.length),
+        record,
+      );
+
+      if (pruned) {
+        await api.storage.kv.set(key, record);
+      }
+    }
+  }
+
+  async function flushSilentDismisses(userId: string): Promise<void> {
+    const queued = pendingDismissesByUser.get(userId);
+    pendingDismissesByUser.delete(userId);
+
+    if (!queued || queued.targets.size === 0 || !running) return;
+
+    const config = await args.getDeliverySettings();
+
+    if (!running || !config.mobileEnabled) return;
+
+    const rows = (await subscriptions.list([userId])).filter(
+      (row) => row.platform === "ios",
+    );
+
+    if (rows.length === 0 || !running) return;
+
+    const serverUrl = api.server.experimental_appUrl;
+    const targets: ExpoPushDismissTarget[] = [];
+    const threadIds: string[] = [];
+
+    for (const [threadId, value] of queued.targets) {
+      threadIds.push(threadId);
+      targets.push(
+        value === "all" ? { threadId } : { threadId, kinds: [...value] },
+      );
+    }
+
+    const deliveries: Delivery[] = rows.map((subscription) => ({
+      subscription,
+      message: {
+        to: subscription.expoPushToken,
+        contentAvailable: true,
+        priority: "normal",
+        data: {
+          kind: "dismiss",
+          ...(serverUrl === null ? {} : { serverUrl }),
+          threadIds,
+          targets,
+        },
+      },
+    }));
+
+    for (const batch of batchesFor(deliveries)) {
+      const result = await sendBatch(batch);
+      scheduleReceiptCheck(result.receipts);
+    }
+  }
+
+  function queueSilentDismiss(
+    userId: string,
+    threadId: string,
+    kinds: "all" | readonly PushNotificationKind[],
+  ): void {
+    if (!running) return;
+
+    let entry = pendingDismissesByUser.get(userId);
+
+    if (!entry) {
+      entry = {
+        timer: undefined,
+        targets: new Map(),
+      };
+      pendingDismissesByUser.set(userId, entry);
+    }
+
+    const existing = entry.targets.get(threadId);
+
+    if (existing === "all" || kinds === "all") {
+      entry.targets.set(threadId, "all");
+    } else if (existing) {
+      for (const kind of kinds) existing.add(kind);
+    } else {
+      entry.targets.set(threadId, new Set(kinds));
+    }
+
+    if (entry.timer === undefined) {
+      entry.timer = setTimeout(() => {
+        if (pendingDismissesByUser.get(userId) !== entry) return;
+        entry.timer = undefined;
+
+        if (!running) return;
+
+        track(
+          flushSilentDismisses(userId),
+          `Silent push dismissal flush failed for user ${userId}`,
+        );
+      }, dismissCoalesceMs);
+
+      entry.timer.unref?.();
+    }
+  }
+
+  async function handleThreadInvalidation(
+    threadId: string,
+    changes: readonly string[],
+    preloadedHistory?: AttentionHistoryResult,
+  ): Promise<void> {
+    const snapshot: ThreadNotificationSnapshot = changes.includes(
+      "thread-deleted",
+    )
+      ? { status: "gone" }
+      : await loadThreadNotificationSnapshot(api, threadId, preloadedHistory);
+
+    if (!running || snapshot.status === "unknown") return;
+
+    const pendingEntry = pending.get(threadId);
+
+    if (pendingEntry) {
+      for (const kind of [...pendingEntry.kinds]) {
+        if (isThreadNotificationStale(snapshot, kind, pendingEntry.eventAt)) {
+          pendingEntry.kinds.delete(kind);
+          pendingEntry.bodies.delete(kind);
+
+          if (kind === "pending-interaction") pendingEntry.questionIds.clear();
+        }
+      }
+
+      if (pendingEntry.kinds.size === 0) cancel(threadId);
+    }
+
+    const heldEntry = held.get(threadId);
+
+    if (heldEntry) {
+      let changedHeld = false;
+
+      for (const kind of [...heldEntry.kinds]) {
+        if (isThreadNotificationStale(snapshot, kind)) {
+          heldEntry.kinds.delete(kind);
+          heldEntry.bodies.delete(kind);
+
+          if (kind === "pending-interaction") heldEntry.questionIds.clear();
+          changedHeld = true;
+        }
+      }
+
+      if (heldEntry.kinds.size === 0) {
+        held.delete(threadId);
+        await api.storage.kv.delete(`${HELD_PUSH_KEY_PREFIX}${threadId}`);
+        scheduleHeldCheck();
+      } else if (changedHeld) {
+        await api.storage.kv.set(`${HELD_PUSH_KEY_PREFIX}${threadId}`, {
+          kinds: [...heldEntry.kinds],
+          bodies: [...heldEntry.bodies],
+          questionIds: [...heldEntry.questionIds],
+        } satisfies z.infer<typeof heldPushSchema>);
+        scheduleHeldCheck();
+      }
+    }
+
+    const staleAll = staleKindsForSnapshot(snapshot);
+    const ownerUserId = resolveThreadOwner(threadId);
+
+    if (staleAll === "all" || staleAll.length > 0) {
+      await args.onThreadInvalidated?.(
+        threadId,
+        staleAll === "all" ? undefined : staleAll,
+        ownerUserId,
+      );
+    }
+
+    await deliveredMobileReady;
+
+    if (!running) return;
+    const delivered = deliveredMobile.get(threadId);
+
+    if (!delivered) return;
+
+    const staleMobileKinds: PushNotificationKind[] = [];
+    const remainingKinds: DeliveredMobileRecord["kinds"] = {};
+    let trackedCount = 0;
+
+    for (const kind of pushNotificationKindSchema.options) {
+      const sentAt = delivered.kinds[kind];
+
+      if (sentAt === undefined) continue;
+      trackedCount += 1;
+
+      if (isThreadNotificationStale(snapshot, kind, sentAt)) {
+        staleMobileKinds.push(kind);
+      } else {
+        remainingKinds[kind] = sentAt;
+      }
+    }
+
+    if (staleMobileKinds.length === 0) return;
+
+    if (Object.keys(remainingKinds).length === 0) {
+      deliveredMobile.delete(threadId);
+      await api.storage.kv.delete(`${DELIVERED_MOBILE_KEY_PREFIX}${threadId}`);
+    } else {
+      const updated: DeliveredMobileRecord = {
+        userId: delivered.userId,
+        kinds: remainingKinds,
+      };
+
+      deliveredMobile.set(threadId, updated);
+      await api.storage.kv.set(
+        `${DELIVERED_MOBILE_KEY_PREFIX}${threadId}`,
+        updated,
+      );
+    }
+
+    queueSilentDismiss(
+      delivered.userId,
+      threadId,
+      staleMobileKinds.length === trackedCount ? "all" : staleMobileKinds,
+    );
+  }
+
   async function sendMobile(
     { body, kind, thread, title, approval }: PreparedPush,
     selectedSound?: string | null,
@@ -1334,15 +1717,22 @@ export function createPushSender(args: CreatePushSenderArgs): PushSender {
       },
     }));
 
+    const sentAt = now();
     let sentCount = 0;
+    let iosSentCount = 0;
     let failure: string | null = null;
     const receipts: PendingReceipt[] = [];
 
     for (const batch of batchesFor(deliveries)) {
       const result = await sendBatch(batch);
       sentCount += result.sentCount;
+      iosSentCount += result.iosSentCount;
       failure ??= result.failure;
       receipts.push(...result.receipts);
+    }
+
+    if (iosSentCount > 0) {
+      await recordDeliveredMobile(thread.id, ownerUserId, kind, sentAt);
     }
 
     await setLastOutcome(
@@ -1608,7 +1998,12 @@ export function createPushSender(args: CreatePushSenderArgs): PushSender {
 
     if (!posted.ok) {
       if (posted.stopped) {
-        return { sentCount: 0, failure: "sender is stopped", receipts: [] };
+        return {
+          sentCount: 0,
+          iosSentCount: 0,
+          failure: "sender is stopped",
+          receipts: [],
+        };
       }
 
       const warningAt = now();
@@ -1622,7 +2017,12 @@ export function createPushSender(args: CreatePushSenderArgs): PushSender {
 
       reportFailure("send", posted.code);
 
-      return { sentCount: 0, failure: "network request failed", receipts: [] };
+      return {
+        sentCount: 0,
+        iosSentCount: 0,
+        failure: "network request failed",
+        receipts: [],
+      };
     }
 
     const { status, responseText } = posted;
@@ -1637,6 +2037,7 @@ export function createPushSender(args: CreatePushSenderArgs): PushSender {
 
       return {
         sentCount: 0,
+        iosSentCount: 0,
         failure: "relay returned an invalid response",
         receipts: [],
       };
@@ -1659,17 +2060,19 @@ export function createPushSender(args: CreatePushSenderArgs): PushSender {
         }
 
         let sentCount = 0;
+        let iosSentCount = 0;
         let failure: string | null = null;
         const receipts: PendingReceipt[] = [];
 
         for (const subBatch of subBatches) {
           const result = await sendBatch(subBatch);
           sentCount += result.sentCount;
+          iosSentCount += result.iosSentCount;
           failure ??= result.failure;
           receipts.push(...result.receipts);
         }
 
-        return { sentCount, failure, receipts };
+        return { sentCount, iosSentCount, failure, receipts };
       }
 
       const codes = parsed.data.errors.map((error) => errorCode(error.code));
@@ -1680,6 +2083,7 @@ export function createPushSender(args: CreatePushSenderArgs): PushSender {
 
       return {
         sentCount: 0,
+        iosSentCount: 0,
         failure: "relay rejected the request",
         receipts: [],
       };
@@ -1693,12 +2097,14 @@ export function createPushSender(args: CreatePushSenderArgs): PushSender {
 
       return {
         sentCount: 0,
+        iosSentCount: 0,
         failure: "relay returned no tickets",
         receipts: [],
       };
     }
 
     let sentCount = 0;
+    let iosSentCount = 0;
     let ticketFailure = false;
     const receipts: PendingReceipt[] = [];
 
@@ -1709,6 +2115,10 @@ export function createPushSender(args: CreatePushSenderArgs): PushSender {
 
       if (ticket.status === "ok") {
         sentCount += 1;
+
+        if (delivery.subscription.platform === "ios") {
+          iosSentCount += 1;
+        }
 
         if (ticket.id !== undefined) {
           receipts.push({
@@ -1739,6 +2149,7 @@ export function createPushSender(args: CreatePushSenderArgs): PushSender {
 
     return {
       sentCount,
+      iosSentCount,
       failure: ticketFailure ? "relay rejected one or more tickets" : null,
       receipts,
     };
@@ -1756,8 +2167,46 @@ export function createPushSender(args: CreatePushSenderArgs): PushSender {
     onAttentionChanged(threadId) {
       if (!running) return;
       track(
-        scanQuestions(threadId),
+        scanQuestions(threadId).then(() => undefined),
         `Question notification scan failed for thread ${threadId}`,
+      );
+    },
+    onThreadChanged(event) {
+      if (!running || !event.id) return;
+      const threadId = event.id;
+
+      const invalidating = event.changes.filter((change) =>
+        INVALIDATING_THREAD_CHANGES.has(change),
+      );
+
+      const shouldInvalidate =
+        invalidating.length > 0 &&
+        !(
+          invalidating.length === 1 &&
+          invalidating[0] === "read-state-changed" &&
+          event.metadata?.listEntry?.lastReadAt === null
+        );
+
+      if (event.changes.includes("interactions-changed")) {
+        track(
+          (async () => {
+            const history = await scanQuestions(threadId);
+
+            if (shouldInvalidate && running) {
+              await handleThreadInvalidation(threadId, invalidating, history);
+            }
+          })(),
+          `Question notification scan failed for thread ${threadId}`,
+        );
+
+        return;
+      }
+
+      if (!shouldInvalidate) return;
+
+      track(
+        handleThreadInvalidation(threadId, invalidating),
+        `Push notification invalidation failed for thread ${threadId}`,
       );
     },
     onInteractionPending(payload) {
@@ -1822,7 +2271,9 @@ export function createPushSender(args: CreatePushSenderArgs): PushSender {
       if (stored.success) lastOutcome = stored.data;
       dispatcher = new EnvHttpProxyAgent();
       running = true;
-      await restoreHeld();
+      const restoreDelivered = restoreDeliveredMobile();
+      deliveredMobileReady = restoreDelivered;
+      await Promise.all([restoreHeld(), restoreDelivered]);
     },
     async stop() {
       if (!running) return;
@@ -1831,6 +2282,14 @@ export function createPushSender(args: CreatePushSenderArgs): PushSender {
       for (const threadId of [...pending.keys()]) cancel(threadId);
       openQuestions.clear();
       activeNotifiedSignatures.clear();
+
+      for (const entry of pendingDismissesByUser.values()) {
+        if (entry.timer !== undefined) clearTimeout(entry.timer);
+      }
+
+      pendingDismissesByUser.clear();
+      deliveredMobile.clear();
+      deliveredMobileReady = Promise.resolve();
 
       clearHeldTimer();
       held.clear();
