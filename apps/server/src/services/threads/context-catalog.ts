@@ -323,7 +323,7 @@ export function compactClosingInstructions(
     }
 
     steps.push(
-      "Batch glance_set (status, phase, headline) and report_chat_outcome (with reply suggestions) in a single tool turn before replying.",
+      "Batch glance_set (status, phase, headline) and report_chat_outcome (with reply suggestions) in one tool turn.",
     );
   } else if (hasGlance) {
     if (strategy === "lookup-activation") {
@@ -378,14 +378,14 @@ function buildCompactOpening(args: {
 
   if (isLazyNoNativeQuestion) {
     const agyLines = [
-      "Work toward the user's requested outcome. Preserve it when setting a goal. Experiments are milestones unless a comparison was requested. Verify every requirement before closing; if blocked, state what remains and how to resume.",
-      `Use ordinary tools directly. Use omnyo_lookup for procedures${skillNames.size > 0 ? ` and installed skills (${skillNames.size})` : ""}; read before use. Availability grants no permission. Protect secrets via protected input. Continue independent work while awaiting decisions.`,
+      "Deliver the user's requested outcome and preserve it in goals. Experiments are milestones unless comparison was requested. Verify requirements before closing; if blocked, state what remains and how to resume.",
+      `Use ordinary tools directly; use omnyo_lookup for procedures${skillNames.size > 0 ? ` and ${skillNames.size} skills` : ""} and read before use. Availability grants no permission. Protect secrets. Continue independent work while awaiting decisions.`,
     ];
 
     const workflowParts = [
       args.interactiveOnly
         ? "This provider needs a direct user message to resume; report external blockers clearly."
-        : "Check existing waits before creating one; verify one live producer and durable return route; resume without replay.",
+        : "Check waits first; verify live producer and return route; resume without replay.",
     ];
 
     if (toolNames.has("ManagedScratch")) {
