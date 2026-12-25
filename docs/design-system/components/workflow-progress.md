@@ -239,7 +239,7 @@ No part grows for a coarse pointer. Agent lines are 24 px (28 px on a phone, whe
 | `--timeline-accent` | through `StatusDot` `active` | Running mark |
 | `--border-seam` | `border-border-seam` | Nested agent rule |
 | `--ring` | `FOCUS_RING_CLASS` | Focus |
-| `--motion-duration-slow`, `--motion-duration-base`, `--motion-ease-smooth` | motion classes | Fill and chevron |
+| `--motion-duration-slow`, `--motion-duration-expand`, `--motion-ease-smooth` | motion classes | Fill and chevron |
 | `--text-xs`, `--text-2xs` | `text-xs`, `text-2xs` | All text |
 
 ## Hand-written versions to replace

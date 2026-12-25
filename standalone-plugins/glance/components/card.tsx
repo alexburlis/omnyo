@@ -1156,7 +1156,7 @@ export function GlanceCard({ threadId, showArchiveAction = true }: GlanceCardPro
         </span>
         <div className="relative h-8 pointer-coarse:h-9">
           {open ? (
-            <div className="absolute inset-x-0 bottom-0 z-20 flex max-h-[48vh] flex-col overflow-hidden rounded-2xl omnyo-glass-popover motion-safe:animate-[glance-text-in_var(--motion-duration-base)_var(--motion-ease-out)] motion-reduce:animate-none">
+            <div className="absolute inset-x-0 bottom-0 z-20 flex max-h-[48vh] flex-col overflow-hidden rounded-2xl omnyo-glass-popover motion-safe:animate-[glance-text-in_var(--motion-duration-expand)_var(--motion-ease-out)] motion-reduce:animate-none">
               <GlanceView
                 threadId={threadId}
                 variant="sheet"

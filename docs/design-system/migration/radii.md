@@ -312,7 +312,7 @@ Variant A: `rounded-[Npx]`. 2/4/8/10 px have a step; 3, 5 and 14 px wait for the
 | [apps/app/src/components/sidebar/SidebarBottomBar.tsx](../../../apps/app/src/components/sidebar/SidebarBottomBar.tsx) | 50, 51, 62 |
 | [apps/app/src/components/sidebar/SidebarHistoryNavigationControls.tsx](../../../apps/app/src/components/sidebar/SidebarHistoryNavigationControls.tsx) | 53 |
 | [apps/app/src/components/sidebar/SidebarListHeader.tsx](../../../apps/app/src/components/sidebar/SidebarListHeader.tsx) | 63, 180, 191, 309, 378 |
-| [apps/app/src/components/thread/timeline/ThreadContextWindowDetails.tsx](../../../apps/app/src/components/thread/timeline/ThreadContextWindowDetails.tsx) | 65, 175 |
+| [apps/app/src/components/thread/timeline/ThreadContextWindowDetails.tsx](../../../apps/app/src/components/thread/timeline/ThreadContextWindowDetails.tsx) | 66, 175 |
 | [apps/app/src/components/ui/sidebar.tsx](../../../apps/app/src/components/ui/sidebar.tsx) | 3091 |
 | [apps/app/src/views/thread-detail/PaneMaximizeButton.tsx](../../../apps/app/src/views/thread-detail/PaneMaximizeButton.tsx) | 78, 82 |
 | [plugins/provider-codex/app.tsx](../../../plugins/provider-codex/app.tsx) | 122 |
@@ -336,7 +336,7 @@ Variant B: bare `rounded` (fixed 0.25rem). → `rounded-sm`. Skips keycaps and t
 | [apps/app/src/components/onboarding/OnboardingStage.tsx](../../../apps/app/src/components/onboarding/OnboardingStage.tsx) | 360, 367 |
 | [apps/app/src/components/plugin/management/InstalledPluginsTab.tsx](../../../apps/app/src/components/plugin/management/InstalledPluginsTab.tsx) | 62, 189 |
 | [apps/app/src/components/plugin/management/plugin-ui.tsx](../../../apps/app/src/components/plugin/management/plugin-ui.tsx) | 237 |
-| [apps/app/src/components/promptbox/banner/QueuedMessagesList.tsx](../../../apps/app/src/components/promptbox/banner/QueuedMessagesList.tsx) | 286 |
+| [apps/app/src/components/promptbox/banner/QueuedMessagesList.tsx](../../../apps/app/src/components/promptbox/banner/QueuedMessagesList.tsx) | 287 |
 | [apps/app/src/components/promptbox/mentions/MentionMenu.tsx](../../../apps/app/src/components/promptbox/mentions/MentionMenu.tsx) | 367 |
 | [apps/app/src/components/secondary-panel/info/info-list.tsx](../../../apps/app/src/components/secondary-panel/info/info-list.tsx) | 53, 58, 61 |
 | [apps/app/src/components/secondary-panel/info/ThreadStorageSection.tsx](../../../apps/app/src/components/secondary-panel/info/ThreadStorageSection.tsx) | 269 |

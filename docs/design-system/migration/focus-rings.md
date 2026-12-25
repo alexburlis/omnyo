@@ -585,7 +585,7 @@ Variants A–E: focus drawn with a `ring-*` box shadow. Replace with `FOCUS_RING
 | [apps/app/src/components/plugin/PluginNotificationDescription.tsx](../../../apps/app/src/components/plugin/PluginNotificationDescription.tsx) | 73 |
 | [apps/app/src/components/plugin/PluginSettings.tsx](../../../apps/app/src/components/plugin/PluginSettings.tsx) | 608 |
 | [apps/app/src/components/promptbox/AttachmentPreview.tsx](../../../apps/app/src/components/promptbox/AttachmentPreview.tsx) | 105, 185, 198, 480, 538 |
-| [apps/app/src/components/promptbox/banner/QueuedMessagesList.tsx](../../../apps/app/src/components/promptbox/banner/QueuedMessagesList.tsx) | 1412 |
+| [apps/app/src/components/promptbox/banner/QueuedMessagesList.tsx](../../../apps/app/src/components/promptbox/banner/QueuedMessagesList.tsx) | 1413 |
 | [apps/app/src/components/promptbox/banner/ThreadBackgroundCommandsCard.tsx](../../../apps/app/src/components/promptbox/banner/ThreadBackgroundCommandsCard.tsx) | 410 |
 | [apps/app/src/components/promptbox/banner/ThreadGoalCard.tsx](../../../apps/app/src/components/promptbox/banner/ThreadGoalCard.tsx) | 267 |
 | [apps/app/src/components/promptbox/banner/ThreadPromptModeCard.tsx](../../../apps/app/src/components/promptbox/banner/ThreadPromptModeCard.tsx) | 45 |
@@ -763,7 +763,7 @@ Variant J: plain CSS outlines. Move to the class in TSX where the plugin renders
 
 | File | Lines |
 | --- | --- |
-| [apps/app/src/components/promptbox/composer-panels.css](../../../apps/app/src/components/promptbox/composer-panels.css) | 70 |
+| [apps/app/src/components/promptbox/composer-panels.css](../../../apps/app/src/components/promptbox/composer-panels.css) | 74 |
 | [apps/app/src/components/sidebar/app-rail.css](../../../apps/app/src/components/sidebar/app-rail.css) | 76 |
 | [apps/app/src/components/ui/glass-toast.css](../../../apps/app/src/components/ui/glass-toast.css) | 23 |
 | [plugins/docs/app.tsx](../../../plugins/docs/app.tsx) | 474 |

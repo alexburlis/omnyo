@@ -279,7 +279,7 @@ A literal backdrop-filter in CSS (the -webkit- twin on the line above is not cou
 | [apps/app/src/app.css](../../../apps/app/src/app.css) | 1186, 2415 |
 | [apps/app/src/components/layout/AppPageHeader.css](../../../apps/app/src/components/layout/AppPageHeader.css) | 16, 115 |
 | [apps/app/src/components/new-chat-launcher/new-chat.css](../../../apps/app/src/components/new-chat-launcher/new-chat.css) | 55, 75, 101 |
-| [apps/app/src/components/promptbox/composer-panels.css](../../../apps/app/src/components/promptbox/composer-panels.css) | 217 |
+| [apps/app/src/components/promptbox/composer-panels.css](../../../apps/app/src/components/promptbox/composer-panels.css) | 221 |
 | [apps/app/src/components/ui/glass-toast.css](../../../apps/app/src/components/ui/glass-toast.css) | 36, 51 |
 | [apps/app/src/components/ui/glass.css](../../../apps/app/src/components/ui/glass.css) | 54, 65, 78, 132 |
 | [standalone-plugins/skill-discovery/app.css](../../../standalone-plugins/skill-discovery/app.css) | 1498 |

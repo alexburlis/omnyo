@@ -133,7 +133,7 @@ Tab reaches this scroll area only when the queue or document is expanded.
 
 | File | Lines |
 | --- | --- |
-| [apps/app/src/components/promptbox/banner/QueuedMessagesList.tsx](../../../apps/app/src/components/promptbox/banner/QueuedMessagesList.tsx) | 2219 |
+| [apps/app/src/components/promptbox/banner/QueuedMessagesList.tsx](../../../apps/app/src/components/promptbox/banner/QueuedMessagesList.tsx) | 2220 |
 | [plugins/inline-vis/app.tsx](../../../plugins/inline-vis/app.tsx) | 317 |
 
 ### `file-alert` — 1 elements in 1 files
@@ -326,7 +326,7 @@ The wrapper prevents a parent click or drag when an inner control is used.
 
 | File | Lines |
 | --- | --- |
-| [apps/app/src/components/promptbox/banner/QueuedMessagesList.tsx](../../../apps/app/src/components/promptbox/banner/QueuedMessagesList.tsx) | 1126 |
+| [apps/app/src/components/promptbox/banner/QueuedMessagesList.tsx](../../../apps/app/src/components/promptbox/banner/QueuedMessagesList.tsx) | 1127 |
 | [apps/app/src/components/secondary-panel/ThreadSecondaryPanel.tsx](../../../apps/app/src/components/secondary-panel/ThreadSecondaryPanel.tsx) | 1339 |
 | [standalone-plugins/workspace-github/components/workbench.tsx](../../../standalone-plugins/workspace-github/components/workbench.tsx) | 1100 |
 

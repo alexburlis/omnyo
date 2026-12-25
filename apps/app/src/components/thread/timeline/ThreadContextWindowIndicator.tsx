@@ -15,6 +15,7 @@ import { cn } from "@omnyo/shared-ui/lib/utils";
 import {
   CONTROL_HOVER_TRANSITION,
   DISCLOSURE_CHEVRON_TRANSITION,
+  getDisclosureDurationClass,
 } from "@omnyo/shared-ui/motion";
 import {
   calculateContextWindowUsagePercent,
@@ -62,10 +63,9 @@ export function ThreadContextWindowCard({
   const titleLabel = usage.estimated ? "Estimated context" : "Context window";
   const costLabel = usage.cost ? formatUsageCost(usage.cost) : null;
 
-  const detailsDurationClass =
-    details && detailsExpanded
-      ? "duration-(--motion-duration-slow)"
-      : "duration-(--motion-duration-base)";
+  const detailsDurationClass = getDisclosureDurationClass(
+    Boolean(details && detailsExpanded),
+  );
 
   return (
     <div

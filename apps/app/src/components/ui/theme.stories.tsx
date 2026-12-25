@@ -2306,8 +2306,11 @@ const DURATION_USES: Record<MotionDurationName, string> = {
   fast: "Hover color, press, dialog exits and reduced-motion fades.",
   drawer: "The compact side panel shelf.",
   sheet: "Bottom sheets and compact dialog drawers.",
-  base: "Dialog entrances, collapse, press release and chevrons.",
-  slow: "Expand, morphs and larger reveals.",
+  expand:
+    "Glance, composer panels, disclosure chevrons and inline panels opening.",
+  collapse: "Composer panels and inline panels closing.",
+  base: "Dialog entrances, press release and arrival fades.",
+  slow: "Spotlight, morphs and larger reveals.",
   "voice-step": "Stagger between neighboring voice activity bars.",
   voice: "One cycle of the voice activity bars.",
 };
@@ -2825,14 +2828,14 @@ export function Motion() {
             <RoleDemo
               name="Chevron"
               owner="DISCLOSURE_CHEVRON_TRANSITION"
-              does="One chevron rotates over base on smooth. Never swap icons."
+              does="One chevron rotates with the panel opening timing and smooth curve."
             >
               <ChevronDemo />
             </RoleDemo>
             <RoleDemo
               name="Expand and collapse"
               owner="getDisclosureRevealClass"
-              does="Opens over slow and closes over base, on smooth."
+              does="The smooth curve uses expand to open and collapse to close."
             >
               <ExpandDemo />
             </RoleDemo>

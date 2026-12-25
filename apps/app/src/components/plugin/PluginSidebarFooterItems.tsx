@@ -13,7 +13,7 @@ import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewpor
 import { Icon } from "@omnyo/shared-ui/icon";
 import {
   getDisclosureRevealClass,
-  MOTION_DURATION_MS,
+  getDisclosureDurationMs,
   TRANSITION_FALLBACK_SLACK_MS,
 } from "@omnyo/shared-ui/motion";
 import {
@@ -173,10 +173,13 @@ function RetainedFooterDisclosure({
       return () => window.cancelAnimationFrame(frame);
     }
 
-    const timer = window.setTimeout(() => {
-      setRetained(null);
-      setEntered(false);
-    }, MOTION_DURATION_MS.base + TRANSITION_FALLBACK_SLACK_MS);
+    const timer = window.setTimeout(
+      () => {
+        setRetained(null);
+        setEntered(false);
+      },
+      getDisclosureDurationMs(false) + TRANSITION_FALLBACK_SLACK_MS,
+    );
 
     return () => window.clearTimeout(timer);
   }, [active]);

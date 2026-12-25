@@ -226,7 +226,7 @@ Use shared disclosure controls for the panel, queue, error count and strip overf
 
 | File | Lines |
 | --- | --- |
-| [apps/app/src/components/promptbox/banner/QueuedMessagesList.tsx](../../../apps/app/src/components/promptbox/banner/QueuedMessagesList.tsx) | 2149 |
+| [apps/app/src/components/promptbox/banner/QueuedMessagesList.tsx](../../../apps/app/src/components/promptbox/banner/QueuedMessagesList.tsx) | 2150 |
 | [apps/app/src/components/promptbox/chrome/ComposerErrorCard.tsx](../../../apps/app/src/components/promptbox/chrome/ComposerErrorCard.tsx) | 51 |
 | [apps/app/src/components/promptbox/chrome/ComposerUnifiedStrip.tsx](../../../apps/app/src/components/promptbox/chrome/ComposerUnifiedStrip.tsx) | 233 |
 | [apps/app/src/components/promptbox/ComposerPanels.tsx](../../../apps/app/src/components/promptbox/ComposerPanels.tsx) | 253 |

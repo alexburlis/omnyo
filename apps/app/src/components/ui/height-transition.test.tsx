@@ -58,7 +58,7 @@ describe("HeightTransition", () => {
 
     expect(wrapper?.style.height).toBe("80px");
     expect(wrapper?.dataset.snap).toBe("");
-    expect(wrapper?.style.transition).toContain("height 350ms");
+    expect(wrapper?.style.transition).toContain("height 130ms");
   });
 
   it("keeps its transition after a snap settles", () => {
@@ -90,6 +90,6 @@ describe("HeightTransition", () => {
     });
 
     expect(wrapper?.dataset.snap).toBeUndefined();
-    expect(wrapper?.style.transition).toContain("height 350ms");
+    expect(wrapper?.style.transition).toContain("height 130ms");
   });
 });

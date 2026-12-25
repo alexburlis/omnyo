@@ -5,6 +5,10 @@
   min-width: 0;
   font-size: var(--text-sm);
 
+  &:empty[data-composer-panels-reserved] {
+    min-height: var(--composer-panels-reserved-height);
+  }
+
   &:empty:not([data-composer-panels-reserved]) {
     display: none;
   }

@@ -148,11 +148,11 @@ Motion:
 
 | What | Duration and easing | Reduced motion |
 | --- | --- | --- |
-| Chevron turn (`DISCLOSURE_CHEVRON_TRANSITION`) | `--motion-duration-base` 250 ms, `--motion-ease-smooth` | none |
-| `CollapsibleSection` opening (`getDisclosureRevealClass(true)`) | grid rows `0fr` to `1fr` and opacity over `--motion-duration-slow` 350 ms, `--motion-ease-smooth` | opacity only, 150 ms |
-| `CollapsibleSection` folding | the same over `--motion-duration-base` 250 ms | opacity only, 150 ms |
-| `CollapsibleContent` opening (`animate-collapsible-down`) | height from 0 and opacity from 0 over 350 ms, `--motion-ease-smooth` | opacity only |
-| `CollapsibleContent` closing (`animate-collapsible-up`) | height to 0 and opacity to 0 over 250 ms | opacity only |
+| Chevron turn (`DISCLOSURE_CHEVRON_TRANSITION`) | `--motion-duration-expand` 130 ms, `--motion-ease-smooth` | none |
+| `CollapsibleSection` opening (`getDisclosureRevealClass(true)`) | grid rows `0fr` to `1fr` and opacity over `--motion-duration-expand` 130 ms, `--motion-ease-smooth` | opacity only |
+| `CollapsibleSection` folding | the same over `--motion-duration-collapse` 100 ms | opacity only |
+| `CollapsibleContent` opening (`animate-collapsible-down`) | height from 0 and opacity from 0 over 130 ms, `--motion-ease-smooth` | opacity only |
+| `CollapsibleContent` closing (`animate-collapsible-up`) | height to 0 and opacity to 0 over 100 ms | opacity only |
 | Toggle hover fill (`LIST_HOVER_TRANSITION`) | no transition | same |
 
 ## States

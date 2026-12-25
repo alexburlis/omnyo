@@ -755,7 +755,7 @@ Use the shared button for the panel toolbar and preserve its focus target.
 
 | File | Lines |
 | --- | --- |
-| [apps/app/src/components/promptbox/ComposerPanels.tsx](../../../apps/app/src/components/promptbox/ComposerPanels.tsx) | 286 |
+| [apps/app/src/components/promptbox/ComposerPanels.tsx](../../../apps/app/src/components/promptbox/ComposerPanels.tsx) | 290 |
 
 ### `composer-mobile-archive` — 1 elements in 1 files
 

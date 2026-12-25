@@ -454,7 +454,7 @@ Neutral fills with an opacity modifier (bg-muted/N, bg-accent/N, bg-state-hover/
 | [apps/app/src/components/plugin/management/AddPluginDialog.tsx](../../../apps/app/src/components/plugin/management/AddPluginDialog.tsx) | 223, 338 |
 | [apps/app/src/components/plugin/management/plugin-ui.tsx](../../../apps/app/src/components/plugin/management/plugin-ui.tsx) | 294, 364 |
 | [apps/app/src/components/plugin/PluginSettings.tsx](../../../apps/app/src/components/plugin/PluginSettings.tsx) | 608 |
-| [apps/app/src/components/plugin/PluginSidebarFooterItems.tsx](../../../apps/app/src/components/plugin/PluginSidebarFooterItems.tsx) | 220 |
+| [apps/app/src/components/plugin/PluginSidebarFooterItems.tsx](../../../apps/app/src/components/plugin/PluginSidebarFooterItems.tsx) | 223 |
 | [apps/app/src/components/promptbox/MicrophonePreferences.tsx](../../../apps/app/src/components/promptbox/MicrophonePreferences.tsx) | 100 |
 | [apps/app/src/components/RouteErrorBoundary.tsx](../../../apps/app/src/components/RouteErrorBoundary.tsx) | 79 |
 | [apps/app/src/components/settings/BrowserSourceIcon.tsx](../../../apps/app/src/components/settings/BrowserSourceIcon.tsx) | 28 |
@@ -520,7 +520,7 @@ A background hand-mixed from --ink or --foreground at 15 % or less. chat-topics 
 | --- | --- |
 | [apps/app/src/app.css](../../../apps/app/src/app.css) | 1334 |
 | [apps/app/src/components/promptbox/banner/LazyQueuedMessagesList.tsx](../../../apps/app/src/components/promptbox/banner/LazyQueuedMessagesList.tsx) | 74 |
-| [apps/app/src/components/promptbox/banner/QueuedMessagesList.tsx](../../../apps/app/src/components/promptbox/banner/QueuedMessagesList.tsx) | 2281 |
+| [apps/app/src/components/promptbox/banner/QueuedMessagesList.tsx](../../../apps/app/src/components/promptbox/banner/QueuedMessagesList.tsx) | 2282 |
 | [apps/app/src/components/promptbox/banner/WaitingToSendCard.tsx](../../../apps/app/src/components/promptbox/banner/WaitingToSendCard.tsx) | 250 |
 | [plugins/tasks/views/work/slip.tsx](../../../plugins/tasks/views/work/slip.tsx) | 34 |
 | [standalone-plugins/chat-topics/components/task-overview.tsx](../../../standalone-plugins/chat-topics/components/task-overview.tsx) | 225 |

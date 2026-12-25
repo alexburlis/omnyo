@@ -2,6 +2,7 @@ import { useId, useState, type ReactNode } from "react";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import {
   DISCLOSURE_CHEVRON_TRANSITION,
+  getDisclosureDurationClass,
   getDisclosureRevealClass,
 } from "@omnyo/shared-ui/motion";
 
@@ -107,9 +108,8 @@ export function ThreadContextWindowSegments({
       aria-hidden="true"
       className={cn(
         "pointer-events-none absolute inset-0 flex transition-opacity motion-reduce:transition-none",
-        visible
-          ? "opacity-100 duration-(--motion-duration-slow)"
-          : "opacity-0 duration-(--motion-duration-base)",
+        getDisclosureDurationClass(visible),
+        visible ? "opacity-100" : "opacity-0",
       )}
     >
       {details.categories

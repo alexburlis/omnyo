@@ -36,6 +36,7 @@ in the [component catalog](../../apps/app/.ladle/catalog/README.md).
    not affect any chat. **Clear** dismisses the samples.
 3. Switch apps in the desktop icon strip, open the app picker from the title,
    search chats, right-click a row, expand **Glance** or hover over the branch.
+   Adjust **Panel open** and **Panel close** under **Motion**, then toggle **Glance** to try both speeds.
    Destinations filter local sample chats. **Replay menu** opens the project
    dropdown. Choose **Phone** to try its sheet and captioned navigation.
 4. **Copy link** captures the device, toast example and edits. Reopen it on a machine

@@ -60,6 +60,8 @@ const numbers = {
   floating: MOTION_DURATION_MS.floating,
   dismiss: MOTION_DURATION_MS.dismiss,
   toggle: MOTION_DURATION_MS.toggle,
+  expand: MOTION_DURATION_MS.expand,
+  collapse: MOTION_DURATION_MS.collapse,
   sheet: MOTION_DURATION_MS.sheet,
 };
 
@@ -121,7 +123,15 @@ function percent(
 }
 
 function timing(
-  key: "preview" | "close" | "floating" | "dismiss" | "toggle" | "sheet",
+  key:
+    | "preview"
+    | "close"
+    | "floating"
+    | "dismiss"
+    | "toggle"
+    | "sheet"
+    | "expand"
+    | "collapse",
   label: string,
 ): Control {
   const delay = key === "preview" || key === "close";
@@ -238,10 +248,12 @@ export const GROUPS: readonly {
   {
     label: "Motion",
     controls: [
+      timing("expand", "Panel open"),
+      timing("collapse", "Panel close"),
       timing("preview", "Hover delay"),
       timing("close", "Close delay"),
-      timing("floating", "Open"),
-      timing("dismiss", "Dismiss"),
+      timing("floating", "Menu open"),
+      timing("dismiss", "Menu dismiss"),
       timing("toggle", "Toggle"),
       timing("sheet", "Sheet"),
     ],

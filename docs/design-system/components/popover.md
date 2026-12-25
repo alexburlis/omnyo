@@ -112,7 +112,7 @@ Type is whatever you put inside; the surface sets no size.
 
 | State | How it looks | Driven by |
 | --- | --- | --- |
-| Opening | Click and keyboard activation open a popover immediately. The panel scales from 0.97 and slides 4 px from the trigger over `--motion-duration-floating` (110 ms) using `FLOATING_POPOVER_MOTION`. The phone sheet slides up over 240 ms on `--motion-ease-sheet`. | `data-state="open"`, `data-side` |
+| Opening | Click and keyboard activation open a popover immediately. The panel scales from 0.97 and slides 4 px from the trigger over `--motion-duration-floating` (110 ms) using `FLOATING_POPOVER_MOTION`. The phone sheet slides up over 160 ms on `--motion-ease-sheet`. | `data-state="open"`, `data-side` |
 | Closing | Fades out over `--motion-duration-dismiss` (80 ms). Reduce Motion removes travel and scaling in both directions. | `data-state="closed"` |
 | Trigger open | A ghost Button trigger shows `bg-state-active` | `data-state="open"` on the trigger |
 | Pinned open | Outside clicks and focus do nothing | `dismissOnOutsideInteraction={false}` |

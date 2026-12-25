@@ -262,7 +262,7 @@ html[data-native-platform="ios"]
   --animate-accordion-down: omnyo-accordion-down
     var(
       --tw-animation-duration,
-      var(--tw-duration, var(--motion-duration-slow))
+      var(--tw-duration, var(--motion-duration-expand))
     )
     var(--tw-ease, var(--motion-ease-smooth)) var(--tw-animation-delay, 0s)
     var(--tw-animation-iteration-count, 1) var(--tw-animation-direction, normal)
@@ -270,7 +270,7 @@ html[data-native-platform="ios"]
   --animate-accordion-up: omnyo-accordion-up
     var(
       --tw-animation-duration,
-      var(--tw-duration, var(--motion-duration-base))
+      var(--tw-duration, var(--motion-duration-collapse))
     )
     var(--tw-ease, var(--motion-ease-smooth)) var(--tw-animation-delay, 0s)
     var(--tw-animation-iteration-count, 1) var(--tw-animation-direction, normal)
@@ -278,7 +278,7 @@ html[data-native-platform="ios"]
   --animate-collapsible-down: omnyo-collapsible-down
     var(
       --tw-animation-duration,
-      var(--tw-duration, var(--motion-duration-slow))
+      var(--tw-duration, var(--motion-duration-expand))
     )
     var(--tw-ease, var(--motion-ease-smooth)) var(--tw-animation-delay, 0s)
     var(--tw-animation-iteration-count, 1) var(--tw-animation-direction, normal)
@@ -286,7 +286,7 @@ html[data-native-platform="ios"]
   --animate-collapsible-up: omnyo-collapsible-up
     var(
       --tw-animation-duration,
-      var(--tw-duration, var(--motion-duration-base))
+      var(--tw-duration, var(--motion-duration-collapse))
     )
     var(--tw-ease, var(--motion-ease-smooth)) var(--tw-animation-delay, 0s)
     var(--tw-animation-iteration-count, 1) var(--tw-animation-direction, normal)
@@ -355,13 +355,15 @@ html[data-native-platform="ios"]
   --motion-duration-floating: 110ms;
   --motion-duration-dismiss: 80ms;
   --motion-duration-toggle: 140ms;
+  --motion-duration-expand: 130ms;
+  --motion-duration-collapse: 100ms;
   --motion-duration-fast: 150ms;
   --motion-duration-base: 250ms;
   --motion-duration-slow: 350ms;
-  --motion-duration-sheet: 240ms;
+  --motion-duration-sheet: 160ms;
   --motion-duration-sidebar: 60ms;
   --motion-duration-panel: 90ms;
-  --motion-duration-drawer: 180ms;
+  --motion-duration-drawer: 120ms;
   --motion-duration-stagger: 30ms;
   --motion-duration-voice: 1000ms;
   --motion-duration-voice-step: 180ms;

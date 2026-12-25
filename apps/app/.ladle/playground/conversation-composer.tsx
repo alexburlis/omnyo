@@ -1,9 +1,5 @@
 import type { ReactNode, RefObject } from "react";
-import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from "@omnyo/shared-ui/collapsible";
+import { ComposerPanel } from "@/components/promptbox/ComposerPanels";
 import { Button } from "@omnyo/shared-ui/button";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { StatusDot, type StatusTone } from "@omnyo/shared-ui/status-dot";
@@ -33,29 +29,22 @@ function SceneGlance({ chat }: { chat: ComposerChat }) {
         : "Done";
 
   return (
-    <Collapsible data-composer-panels="">
-      <CollapsibleContent data-panel-body="" role="region" aria-label="Glance">
-        <div className="flex items-center gap-2 px-3.5 py-1.5 text-xs">
-          <StatusDot tone={chat.tone} />
-          <span className="font-medium">{status}</span>
-          <span className="truncate text-muted-foreground">· {chat.title}</span>
-        </div>
-        <div
-          data-omnyo-glance-scroll=""
-          className="px-3.5 pb-3 text-sm leading-snug font-medium text-pretty"
-        >
-          {chat.reply.split("\n")[0]}
-        </div>
-      </CollapsibleContent>
-      <CollapsibleTrigger data-panel-toggle="Glance" className="group">
-        <Icon name="ListTodo" className="size-4 shrink-0" />
-        <span className="truncate font-medium tracking-tight">Glance</span>
-        <Icon
-          name="ChevronUp"
-          className="ml-auto size-3.5 shrink-0 text-muted-foreground group-data-[state=open]:rotate-180"
-        />
-      </CollapsibleTrigger>
-    </Collapsible>
+    <ComposerPanel
+      title="Glance"
+      icon={<Icon name="ListTodo" className="size-4 shrink-0" />}
+    >
+      <div className="flex items-center gap-2 px-3.5 py-1.5 text-xs">
+        <StatusDot tone={chat.tone} />
+        <span className="font-medium">{status}</span>
+        <span className="truncate text-muted-foreground">· {chat.title}</span>
+      </div>
+      <div
+        data-omnyo-glance-scroll=""
+        className="px-3.5 pb-3 text-sm leading-snug font-medium text-pretty"
+      >
+        {chat.reply.split("\n")[0]}
+      </div>
+    </ComposerPanel>
   );
 }
 

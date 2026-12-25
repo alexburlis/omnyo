@@ -145,7 +145,7 @@ Radix `Dialog.Title` (`h2`) and `Dialog.Description` (`p`) on desktop; a plain `
 | `labelledBy`, `describedBy` | `string` | none | `aria-labelledby` and `aria-describedby` of the sheet. |
 | `contentClassName` | `string` | none | Classes on the sheet panel. |
 | `closeOnBackdropClick` | `boolean` | `true` | `false` keeps it open on a backdrop click. |
-| `motionDurationMs` | `number` | `MOTION_DURATION_MS.sheet` (240) | Slide duration. |
+| `motionDurationMs` | `number` | `MOTION_DURATION_MS.sheet` (160) | Slide duration. |
 | `animateClose` | `boolean` | `true` | `false` hides it without the slide. |
 | `onAfterCloseAutoFocus` | `() => void` | none | After focus returns on close. |
 | `onContentAnimationEnd` | `(open: boolean) => void` | none | After the slide settles. |
@@ -199,8 +199,8 @@ Motion:
 | --- | --- | --- |
 | Desktop backdrop | fades in over `--motion-duration-base` 250 ms, out over `--motion-duration-fast` 150 ms (`MODAL_OVERLAY_MOTION`) | opacity only |
 | Desktop box | fades and grows from 95% in over 250 ms; fades and shrinks to 95% over 150 ms (`MODAL_CONTENT_MOTION`) | opacity only |
-| Sheet | slides up over `--motion-duration-sheet` 240 ms on `--motion-ease-sheet` (`cubic-bezier(0.32, 0.72, 0, 1)`); the backdrop fades with it | opacity over 150 ms |
-| Sheet after a drag | settles from where it was let go on `--motion-ease-sheet`, over 240 ms times the distance left (at least 60 ms) | no settle; it jumps |
+| Sheet | slides up over `--motion-duration-sheet` 160 ms on `--motion-ease-sheet` (`cubic-bezier(0.32, 0.72, 0, 1)`); the backdrop fades with it | opacity over 150 ms |
+| Sheet after a drag | settles from where it was let go on `--motion-ease-sheet`, over 160 ms times the distance left (at least 60 ms) | no settle; it jumps |
 
 ## States
 

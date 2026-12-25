@@ -285,8 +285,32 @@ try {
   await clear();
   await preview.getByRole("button", { name: "Jump to latest" }).click();
   await expect.poll(overlaps).toBe(false);
-  await preview.locator('[data-panel-toggle="Glance"]').click();
+  const glance = preview.locator('[data-panel-toggle="Glance"]');
+  const band = preview.locator("[data-composer-banner-band]");
+
+  const settled = () =>
+    expect.poll(() => band.evaluate((node) => node.style.height)).toBe("");
+
+  await tab("Motion");
+  await edit("expand", "490");
+  await edit("collapse", "390");
+  await expect(root).toHaveCSS("--motion-duration-collapse", "390ms");
+  await glance.click();
+  await expect(band).toHaveCSS("transition-duration", "0.49s");
   await expect(preview.getByRole("region", { name: "Glance" })).toBeVisible();
+  await settled();
+  await glance.press("Escape");
+  await expect(band).toHaveCSS("transition-duration", "0.39s");
+  await settled();
+  await expect(glance).toHaveAttribute("aria-expanded", "false");
+  await edit("expand", "0");
+  await expect(root).toHaveCSS("--motion-duration-expand", "0ms");
+  await glance.click();
+  await expect(preview.getByRole("region", { name: "Glance" })).toBeVisible();
+  await settled();
+  await edit("expand", "130");
+  await edit("collapse", "100");
+  await tab("Glass");
   await button("Error").click();
   await preview.getByRole("button", { name: "Retry", exact: true }).click();
   await expect(titles).toHaveText(["Draft saved"]);

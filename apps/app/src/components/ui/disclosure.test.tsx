@@ -160,7 +160,7 @@ describe("ExpandablePanel deferred body realization", () => {
     expect(screen.getByText("Expanded body")).toBe(body);
 
     act(() => {
-      vi.advanceTimersByTime(MOTION_DURATION_MS.base);
+      vi.advanceTimersByTime(MOTION_DURATION_MS.collapse);
     });
     expect(screen.queryByText("Expanded body")).toBeNull();
   });
@@ -227,7 +227,7 @@ describe("ExpandablePanel deferred body realization", () => {
     expect(region.style.transitionDuration).toBe("");
     expect(store.get(layoutAnimationInFlightCountAtom)).toBe(1);
     act(() => {
-      vi.advanceTimersByTime(MOTION_DURATION_MS.slow);
+      vi.advanceTimersByTime(MOTION_DURATION_MS.expand);
     });
     expect(store.get(layoutAnimationInFlightCountAtom)).toBe(0);
   });
@@ -246,7 +246,7 @@ describe("ExpandablePanel deferred body realization", () => {
     fireEvent.click(header);
     expect(region.getAttribute("aria-hidden")).toBe("true");
     act(() => {
-      vi.advanceTimersByTime(100);
+      vi.advanceTimersByTime(MOTION_DURATION_MS.collapse - 1);
     });
     const body = screen.getByText("Expanded body");
 
@@ -265,7 +265,7 @@ describe("ExpandablePanel deferred body realization", () => {
     expect(screen.getByText("Expanded body")).toBe(body);
 
     act(() => {
-      vi.advanceTimersByTime(MOTION_DURATION_MS.base);
+      vi.advanceTimersByTime(MOTION_DURATION_MS.collapse);
     });
     expect(screen.getByText("Expanded body")).toBe(body);
   });

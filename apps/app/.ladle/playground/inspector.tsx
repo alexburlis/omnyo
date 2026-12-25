@@ -165,7 +165,7 @@ const notes: Record<string, string> = {
   Layout:
     "Open All projects for menu spacing. Right-click a chat to check long labels.",
   Motion:
-    "Replay the menu, hover the branch or toggle activity. Use Phone to try sheet motion.",
+    "Toggle Glance in the composer to try panel timing. Replay the menu or use Phone to try sheets.",
 };
 
 function sampleIcon(key: Exclude<NotificationDemo, "clear">) {

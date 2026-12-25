@@ -15,6 +15,8 @@ import {
 import { createPortal } from "react-dom";
 import { useAtom } from "jotai";
 import { atomWithStorage } from "jotai/utils";
+import { DISCLOSURE_CHEVRON_TRANSITION } from "@omnyo/shared-ui/motion";
+import { cn } from "@omnyo/shared-ui/lib/utils";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { createJsonLocalStorage } from "@/lib/browser-storage";
 import { ComposerControl, useComposerToolbar } from "./ComposerToolbar";
@@ -38,15 +40,10 @@ const PanelContext = createContext<{
   target: HTMLDivElement | null;
 } | null>(null);
 
-function createComposerPanelsHost(reservedHeight = 0): HTMLDivElement | null {
+function createComposerPanelsHost(): HTMLDivElement | null {
   if (typeof document === "undefined") return null;
   const host = document.createElement("div");
   host.dataset.composerPanels = "";
-
-  if (reservedHeight > 0) {
-    host.dataset.composerPanelsReserved = "true";
-    host.style.minHeight = `${reservedHeight}px`;
-  }
 
   return host;
 }
@@ -61,11 +58,11 @@ export function ComposerPanelsProvider({
   reservedHeight?: number;
 }) {
   const [host, setHost] = useState<HTMLDivElement | null>(() =>
-    enabled ? createComposerPanelsHost(reservedHeight) : null,
+    enabled ? createComposerPanelsHost() : null,
   );
 
   if (enabled && host === null && typeof document !== "undefined") {
-    setHost(createComposerPanelsHost(reservedHeight));
+    setHost(createComposerPanelsHost());
   }
 
   const target = enabled ? host : null;
@@ -75,10 +72,13 @@ export function ComposerPanelsProvider({
 
     if (reservedHeight > 0) {
       target.dataset.composerPanelsReserved = "true";
-      target.style.minHeight = `${reservedHeight}px`;
+      target.style.setProperty(
+        "--composer-panels-reserved-height",
+        `${reservedHeight}px`,
+      );
     } else {
       delete target.dataset.composerPanelsReserved;
-      target.style.minHeight = "";
+      target.style.removeProperty("--composer-panels-reserved-height");
     }
   }, [target, reservedHeight]);
 
@@ -264,8 +264,12 @@ export function ComposerPanel({
       <span className="truncate font-medium">{title}</span>
       {status}
       <Icon
-        name={open ? "ChevronDown" : "ChevronUp"}
-        className="ml-auto size-3.5 shrink-0 text-muted-foreground"
+        name="ChevronUp"
+        className={cn(
+          "ml-auto size-3.5 shrink-0 text-muted-foreground",
+          DISCLOSURE_CHEVRON_TRANSITION,
+          open && "rotate-180",
+        )}
         aria-hidden
       />
     </button>
