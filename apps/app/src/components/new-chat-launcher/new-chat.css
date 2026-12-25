@@ -9,6 +9,10 @@
   }
 }
 
+.omnyo-compact-new-chat-dock [aria-label="Projects"] .new-chat-tile {
+  width: min(5.25rem, calc((100% - 0.75rem) / 4));
+}
+
 [data-new-chat-dock] [aria-label="Machines"] .new-chat-tile {
   max-width: 3.75rem;
 }
@@ -96,6 +100,21 @@
     font-weight: 500;
   }
 
+  .omnyo-compact-new-chat-dock
+    :is(.new-chat-tile, .new-chat-machine-chip):is(
+      [aria-pressed="true"],
+      [aria-expanded="true"]
+    ) {
+    background-color: color-mix(in oklab, var(--state-active) 72%, transparent);
+    background-image: linear-gradient(
+      var(--material-glint-medium),
+      transparent
+    );
+    outline: 1px solid color-mix(in oklab, var(--ink) 16%, transparent);
+    outline-offset: -1px;
+    font-weight: 500;
+  }
+
   /* Fade the filtered layer once. Input can change the slow-frame flag mid-fade. */
   .omnyo-new-chat-backdrop {
     backdrop-filter: blur(3px);
@@ -109,7 +128,8 @@
 }
 
 @media (forced-colors: active) {
-  .new-chat-tile[aria-pressed="true"] {
+  .new-chat-tile[aria-pressed="true"],
+  .new-chat-machine-chip[aria-pressed="true"] {
     outline: 2px solid Highlight;
   }
 }

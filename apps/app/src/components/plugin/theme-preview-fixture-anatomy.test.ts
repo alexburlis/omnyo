@@ -186,7 +186,7 @@ const VIEW_FIXTURE_ANCHORS: Record<string, readonly FixtureAnchor[]> = {
       file: "apps/app/src/views/RootComposeView.tsx",
       mustContain: [
         'ROOT_COMPOSE_STAGE_CONTENT_CLASS = "min-h-full"',
-        'selectionLayout: isCompactViewport ? "footer" : "dock"',
+        'selectionLayout: "dock"',
         '<HomeGreeting layout="stage" />',
         "NEW_CHAT_LAUNCHER_WIDTH_CLASS",
         "NEW_CHAT_LAUNCHER_PANEL_CLASS",

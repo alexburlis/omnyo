@@ -28,10 +28,16 @@ vi.mock("@/components/promptbox/dock/NewChatDock", async (importOriginal) => ({
   ...(await importOriginal<
     typeof import("@/components/promptbox/dock/NewChatDock")
   >()),
-  NewChatDock: ({ children }: { children: React.ReactNode }) => (
+  NewChatDock: ({
+    children,
+    placement,
+  }: {
+    children: React.ReactNode;
+    placement?: string;
+  }) => (
     <>
       {children}
-      <div data-testid="launcher-dock" />
+      {placement === "external" ? null : <div data-testid="launcher-dock" />}
     </>
   ),
 }));
@@ -175,6 +181,97 @@ describe("NewThreadPromptBoxUI desktop composer", () => {
     act(() => editor.blur());
     expect(document.activeElement).not.toBe(editor);
     checkLayout();
+  });
+
+  it("keeps the raised glass shell, leading project icon, and no footer when the dock is external", () => {
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <TooltipProvider>
+          <NewThreadPromptBoxUI
+            autoFocus={false}
+            value=""
+            mentionRanges={[]}
+            onChange={vi.fn()}
+            onSubmit={vi.fn()}
+            isSubmitting={false}
+            disabled={false}
+            history={{
+              currentDraft: { text: "", mentions: [], attachments: [] },
+              entries: [],
+              onSelectEntry: vi.fn(),
+            }}
+            typeahead={{
+              mention: {
+                results: EMPTY_ORDERED_MENTION_SUGGESTIONS,
+                isLoading: false,
+                isRefreshing: false,
+                isError: false,
+                onQueryChange: vi.fn(),
+              },
+              command: INERT_TYPEAHEAD_COMMAND_CONFIG,
+            }}
+            attachments={{ items: [], pendingUploads: [], isAttaching: false }}
+            mentionMenuPlacement="top"
+            modeConfig={{
+              environment: {
+                value: "",
+                sources: [],
+                host: null,
+                isLocal: false,
+              },
+              worktree: { value: null, options: [], onChange: vi.fn() },
+              permission: {
+                value: "auto",
+                options: [
+                  { value: "auto", label: "Auto" },
+                  { value: "full", label: "Full" },
+                ],
+                onChange: vi.fn(),
+                supported: true,
+              },
+            }}
+            project={{ projects: [], value: "proj_a", onChange: vi.fn() }}
+            dock={{
+              where: {
+                machine: { kind: "unresolved" },
+                workspace: { kind: "checkout" },
+              },
+              defaultThreadMachineId: null,
+              rankedProjectIds: [],
+              select: vi.fn(),
+            }}
+            dockPlacement="external"
+            execution={{
+              catalog: { providers: [], verified: true, modelOptions: [] },
+              provider: { selectedId: "codex" },
+              model: {
+                selected: "",
+                options: [],
+                moreOptions: [],
+                isLoading: false,
+                loadFailed: false,
+                onChange: vi.fn(),
+              },
+              reasoning: { value: "medium", options: [], onChange: vi.fn() },
+              selection: { onChange: vi.fn() },
+            }}
+          />
+        </TooltipProvider>
+      </QueryClientProvider>,
+    );
+
+    const form = document.querySelector("[data-promptbox]");
+    expect(form?.className).toContain("omnyo-glass-panel");
+    expect(screen.getByTestId("project-icon")).toBeTruthy();
+    expect(screen.queryByTestId("launcher-dock")).toBeNull();
+    expect(document.querySelector("[data-new-thread-footer]")).toBeNull();
+
+    const promptActions = screen.getByRole("button", {
+      name: "Prompt actions",
+    });
+
+    fireEvent.pointerDown(promptActions, { button: 0 });
+    expect(screen.getByText("Approvals")).toBeTruthy();
   });
 });
 

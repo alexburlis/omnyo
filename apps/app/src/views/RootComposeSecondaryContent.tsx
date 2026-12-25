@@ -43,6 +43,7 @@ interface RootComposeSecondaryContentProps {
   children: ReactNode;
   isCompactHomeLayout: boolean;
   compactHomeIntro?: ReactNode;
+  compactHomeDock?: ReactNode;
   contentClassName?: string;
   isSecondaryPanelOpen: boolean;
   onToggleSecondaryPanel: () => void;
@@ -67,6 +68,7 @@ export function RootComposeSecondaryContent({
   children,
   isCompactHomeLayout,
   compactHomeIntro,
+  compactHomeDock,
   contentClassName,
   isSecondaryPanelOpen,
   onToggleSecondaryPanel,
@@ -116,7 +118,10 @@ export function RootComposeSecondaryContent({
           className="@container/page flex min-h-0 flex-1 flex-col"
           style={PAGE_SHELL_CONTENT_STYLE}
         >
-          <RootComposeCompactHome composer={children}>
+          <RootComposeCompactHome
+            composer={children}
+            aboveComposer={compactHomeDock}
+          >
             <PluginHomepageSections projectId={projectId} />
             {compactHomeIntro}
           </RootComposeCompactHome>

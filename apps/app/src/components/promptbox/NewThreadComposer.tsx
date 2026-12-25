@@ -74,9 +74,14 @@ import {
 } from "./composer-execution-controls";
 import { useComposerTypeahead } from "@/components/thread/embedded-chat/useComposerTypeahead";
 import {
+  NewThreadDockPanel,
   NewThreadPromptBox,
   type NewThreadPromptBoxProps,
 } from "@/components/promptbox/NewThreadPromptBox";
+import type {
+  NewChatDockPlacement,
+  NewChatDockVariant,
+} from "@/components/promptbox/dock/NewChatDock";
 import {
   describeWhere,
   type NewChatDockConfig,
@@ -257,7 +262,16 @@ interface NewThreadComposerPromptOptions {
   locks?: NewThreadComposerLocks;
   mentionMenuPlacement: NewThreadPromptBoxProps["mentionMenuPlacement"];
   selectionLayout?: "footer" | "dock";
+  dockPlacement?: NewChatDockPlacement;
   promptBoxRef?: RefObject<PromptBoxHandle | null>;
+}
+
+interface NewThreadComposerDockOptions {
+  allowNoProject?: boolean;
+  createProject?: ProjectSelectorCreateProjectConfig;
+  onRequestMachineSetup?: (host: Host, initialPath?: string) => void;
+  locks?: NewThreadComposerLocks;
+  variant?: NewChatDockVariant;
 }
 
 type ParsedEnvironment = ReturnType<typeof parseEnvironmentValue>;
@@ -292,6 +306,7 @@ export interface NewThreadComposerState {
   setPermissionMode: (value: PermissionMode) => void;
   setServiceTier: (value: ServiceTier | undefined) => void;
   renderPromptBox: (options: NewThreadComposerPromptOptions) => ReactNode;
+  renderDock: (options?: NewThreadComposerDockOptions) => ReactNode;
 }
 
 export interface NewThreadComposerSubmission extends NewThreadRequest {
@@ -2558,13 +2573,16 @@ export function NewThreadComposer({
     [pluginComposerHost],
   );
 
-  const renderPromptBox = useCallback(
-    (options: NewThreadComposerPromptOptions) => {
+  const buildProjectConfig = useCallback(
+    (
+      options: Pick<
+        NewThreadComposerDockOptions,
+        "allowNoProject" | "createProject" | "locks"
+      >,
+    ) => {
       const locks = options.locks ?? {};
-      pickerLocksRef.current = locks;
-      const disabledReason = options.blockedReason ?? submitDisabledReason;
 
-      const project = {
+      return {
         isError: sidebarNavigationQuery.isError && !projects,
         projects: projectOptions,
         value: options.allowNoProject && isProjectless ? null : projectId,
@@ -2576,6 +2594,104 @@ export function NewThreadComposer({
           locks.project || isUploading || isCopyingAttachments || isSubmitting,
         showChevronWhenDisabled: !locks.project,
       };
+    },
+    [
+      handleProjectChange,
+      isCopyingAttachments,
+      isProjectless,
+      isSubmitting,
+      isUploading,
+      projectId,
+      projectOptions,
+      projects,
+      sidebarNavigationQuery.isError,
+      sidebarNavigationSettled,
+    ],
+  );
+
+  const buildEnvironmentConfig = useCallback(
+    (
+      options: Pick<
+        NewThreadComposerDockOptions,
+        "locks" | "onRequestMachineSetup"
+      >,
+    ) => {
+      const locks = options.locks ?? {};
+
+      return {
+        value: effectiveEnvironmentValue,
+        sources: projectSources,
+        disabled: locks.environment,
+        isLoading: environmentProviders === undefined,
+        providers: environmentProviders ?? [],
+        providersByHostId: environmentProvidersByHostId,
+        selectedProviderHostId: providerHostId,
+        inputsControlProviderIds,
+        onSelectProvider: handleSelectProvider,
+        onSelectHost: handleSelectHost,
+        onSelectReuse: handleSelectReuse,
+        ...(!isProjectless && options.onRequestMachineSetup
+          ? { onRequestMachineSetup: options.onRequestMachineSetup }
+          : {}),
+      };
+    },
+    [
+      effectiveEnvironmentValue,
+      environmentProviders,
+      environmentProvidersByHostId,
+      handleSelectHost,
+      handleSelectProvider,
+      handleSelectReuse,
+      inputsControlProviderIds,
+      isProjectless,
+      projectSources,
+      providerHostId,
+    ],
+  );
+
+  const renderDock = useCallback(
+    (options: NewThreadComposerDockOptions = {}) => {
+      const locks = options.locks ?? {};
+
+      return (
+        <NewThreadDockPanel
+          dock={dockConfig}
+          project={buildProjectConfig(options)}
+          environment={buildEnvironmentConfig(options)}
+          worktree={{
+            options: reuseThreadOptions,
+            value: reuseEnvironmentId,
+            onChange: handleWorktreeChange,
+            disabled: locks.environment,
+          }}
+          environmentProviderInputsSlot={
+            locks.environment ? null : environmentProviderInputsSlot
+          }
+          machineProviderInputsSlot={
+            locks.environment ? null : machineProviderInputs.control
+          }
+          variant={options.variant}
+        />
+      );
+    },
+    [
+      buildEnvironmentConfig,
+      buildProjectConfig,
+      dockConfig,
+      environmentProviderInputsSlot,
+      handleWorktreeChange,
+      machineProviderInputs.control,
+      reuseEnvironmentId,
+      reuseThreadOptions,
+    ],
+  );
+
+  const renderPromptBox = useCallback(
+    (options: NewThreadComposerPromptOptions) => {
+      const locks = options.locks ?? {};
+      pickerLocksRef.current = locks;
+      const disabledReason = options.blockedReason ?? submitDisabledReason;
+      const project = buildProjectConfig(options);
 
       return (
         <LiveDraftNewThreadPromptBox
@@ -2620,22 +2736,7 @@ export function NewThreadComposer({
           }}
           promptActions={promptActions}
           modeConfig={{
-            environment: {
-              value: effectiveEnvironmentValue,
-              sources: projectSources,
-              disabled: locks.environment,
-              isLoading: environmentProviders === undefined,
-              providers: environmentProviders ?? [],
-              providersByHostId: environmentProvidersByHostId,
-              selectedProviderHostId: providerHostId,
-              inputsControlProviderIds,
-              onSelectProvider: handleSelectProvider,
-              onSelectHost: handleSelectHost,
-              onSelectReuse: handleSelectReuse,
-              ...(!isProjectless && options.onRequestMachineSetup
-                ? { onRequestMachineSetup: options.onRequestMachineSetup }
-                : {}),
-            },
+            environment: buildEnvironmentConfig(options),
             worktree: {
               options: reuseThreadOptions,
               value: reuseEnvironmentId,
@@ -2725,6 +2826,7 @@ export function NewThreadComposer({
           }}
           project={project}
           dock={options.selectionLayout === "dock" ? dockConfig : undefined}
+          dockPlacement={options.dockPlacement}
           execution={buildExecutionControlsProps({
             disabled: locks.execution,
             providerRouting: executionOptionsRouting,
@@ -2772,28 +2874,22 @@ export function NewThreadComposer({
       applyExecutionTuple,
       attachmentError,
       attachmentTargetHostId,
+      buildEnvironmentConfig,
+      buildProjectConfig,
       catalogModelOptions,
-      effectiveEnvironmentValue,
-      environmentProviders,
-      environmentProvidersByHostId,
       executionOptionsRouting,
       executionProviders,
       handleAttachFiles,
       handleModelChange,
       handlePermissionChange,
-      handleProjectChange,
       handleProviderChange,
       handleReasoningChange,
-      handleSelectProvider,
-      handleSelectHost,
-      handleSelectReuse,
       handleServiceTierChange,
       handleSubmit,
       handleWorktreeChange,
       hasMultipleProviders,
       isCopyingAttachments,
       isLoadingModels,
-      isProjectless,
       isSubmitting,
       isUploading,
       dockConfig,
@@ -2807,8 +2903,6 @@ export function NewThreadComposer({
       permissionMode,
       permissionModeOptions,
       projectId,
-      projectOptions,
-      projectSources,
       promptActions,
       promptBoxFocusRequest,
       promptDraft,
@@ -2826,9 +2920,6 @@ export function NewThreadComposer({
       selectionScope,
       serviceTier,
       sessionOptionSelectionsForProvider,
-      sidebarNavigationSettled,
-      sidebarNavigationQuery.isError,
-      projects,
       supportsPermissionModeSelection,
       supportsServiceTier,
       submitDisabledReason,
@@ -2840,8 +2931,6 @@ export function NewThreadComposer({
       navigate,
       environmentProviderInputsSlot,
       machineProviderInputs.control,
-      inputsControlProviderIds,
-      providerHostId,
       textEffects,
       serviceTierOptions,
       pickerSessionOptionSections,
@@ -2880,6 +2969,7 @@ export function NewThreadComposer({
         setPermissionMode,
         setServiceTier,
         renderPromptBox,
+        renderDock,
       }}
     />
   );

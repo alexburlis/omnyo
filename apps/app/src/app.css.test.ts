@@ -345,6 +345,18 @@ describe("mobile composer dock rounding and queue attachment", () => {
     expect(flatAppCss).toContain(
       '[data-compact-composer-dock-host] [data-overflow-fade="above"]',
     );
+    expect(flatAppCss).toContain(
+      "inset: -0.75rem 0 calc(-1 * var(--omnyo-effective-safe-bottom, 0px));",
+    );
+    expect(flatAppCss).toContain(
+      "[data-compact-composer-dock-host] [data-promptbox] { border-radius: 20px; }",
+    );
+    expect(flatAppCss).toContain(
+      "[data-compact-composer-dock-host] [data-promptbox-editor-scroll] { padding-top: calc(var(--spacing) * 3); padding-bottom: calc(var(--spacing) * 1.5); }",
+    );
+    expect(flatAppCss).toContain(
+      "[data-compact-composer-dock-host] [data-promptbox-action-row]:not([data-promptbox-compact] *) { padding: calc(var(--spacing) * 0.5) calc(var(--spacing) * 2.5) calc(var(--spacing) * 2); }",
+    );
     expect(glassCss).toContain(".omnyo-glass-sheet");
   });
 

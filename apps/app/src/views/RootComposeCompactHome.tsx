@@ -11,15 +11,18 @@ const COMPACT_HOME_COLUMN_CLASS =
 interface RootComposeCompactHomeProps {
   children: ReactNode;
   composer: ReactNode;
+  aboveComposer?: ReactNode;
 }
 
-function useCompactHomeMetrics() {
+function useCompactHomeMetrics(hasAboveComposer: boolean) {
   const regionRef = useRef<HTMLDivElement>(null);
   const composerRef = useRef<HTMLDivElement>(null);
   const scrollViewportRef = useRef<HTMLDivElement>(null);
   const scrollContentRef = useRef<HTMLDivElement>(null);
   const bottomSpacerRef = useRef<HTMLDivElement>(null);
   const composerFadeRef = useRef<HTMLDivElement>(null);
+  const pinnedToBottomRef = useRef(true);
+  const adjustingScrollRef = useRef(false);
 
   useLayoutEffect(() => {
     const region = regionRef.current;
@@ -40,6 +43,20 @@ function useCompactHomeMetrics() {
       return;
     }
 
+    if (hasAboveComposer) {
+      pinnedToBottomRef.current = true;
+    }
+
+    const handleScroll = () => {
+      if (adjustingScrollRef.current) return;
+
+      pinnedToBottomRef.current =
+        scrollViewport.scrollHeight -
+          scrollViewport.clientHeight -
+          scrollViewport.scrollTop <=
+        2;
+    };
+
     const measure = () => {
       const editor = composer.querySelector<HTMLElement>(
         "[data-promptbox-editor-scroll]",
@@ -54,20 +71,45 @@ function useCompactHomeMetrics() {
       }
 
       bottomSpacer.style.height = `${composer.offsetHeight}px`;
+
+      if (hasAboveComposer && pinnedToBottomRef.current) {
+        adjustingScrollRef.current = true;
+        scrollViewport.scrollTop = Math.max(
+          0,
+          scrollViewport.scrollHeight - scrollViewport.clientHeight,
+        );
+        adjustingScrollRef.current = false;
+      }
+
       composerFade.hidden =
         scrollViewport.scrollHeight <= scrollViewport.clientHeight;
     };
 
     measure();
 
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(measure);
-    observer.observe(region);
-    observer.observe(composer);
-    observer.observe(scrollContent);
+    if (hasAboveComposer) {
+      scrollViewport.addEventListener("scroll", handleScroll, {
+        passive: true,
+      });
+    }
 
-    return () => observer.disconnect();
-  }, []);
+    const observer =
+      typeof ResizeObserver === "undefined"
+        ? null
+        : new ResizeObserver(measure);
+
+    observer?.observe(region);
+    observer?.observe(composer);
+    observer?.observe(scrollContent);
+
+    return () => {
+      if (hasAboveComposer) {
+        scrollViewport.removeEventListener("scroll", handleScroll);
+      }
+
+      observer?.disconnect();
+    };
+  }, [hasAboveComposer]);
 
   return {
     regionRef,
@@ -82,6 +124,7 @@ function useCompactHomeMetrics() {
 export function RootComposeCompactHome({
   children,
   composer,
+  aboveComposer,
 }: RootComposeCompactHomeProps) {
   const {
     regionRef,
@@ -90,7 +133,7 @@ export function RootComposeCompactHome({
     scrollContentRef,
     bottomSpacerRef,
     composerFadeRef,
-  } = useCompactHomeMetrics();
+  } = useCompactHomeMetrics(Boolean(aboveComposer));
 
   return (
     <div
@@ -115,6 +158,14 @@ export function RootComposeCompactHome({
               {children}
             </div>
           </div>
+          {aboveComposer ? (
+            <div
+              data-testid="root-compose-compact-above-composer"
+              className={cn(COMPACT_HOME_COLUMN_CLASS, "shrink-0 pb-3.5")}
+            >
+              {aboveComposer}
+            </div>
+          ) : null}
           <div
             ref={bottomSpacerRef}
             aria-hidden
@@ -135,7 +186,7 @@ export function RootComposeCompactHome({
         <div ref={composerFadeRef} data-testid="root-compose-compact-fade">
           <OverflowFade placement="above" tone="background" size="lg" />
         </div>
-        <div className="omnyo-compact-composer-dock pb-(--omnyo-compact-composer-pb,0.5rem)">
+        <div className="omnyo-compact-composer-dock pb-[max(0.75rem,var(--omnyo-compact-composer-pb,0.5rem))]">
           <div className={COMPACT_HOME_COLUMN_CLASS}>{composer}</div>
         </div>
       </div>

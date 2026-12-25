@@ -441,4 +441,29 @@ describe("RootComposeSecondaryContent desktop layout", () => {
       vi.useRealTimers();
     }
   });
+
+  it("forwards compactHomeDock into RootComposeCompactHome above the composer", () => {
+    render(
+      <CompactViewportOverrideProvider isCompactViewport>
+        <RootComposeSecondaryContent
+          isCompactHomeLayout
+          compactHomeDock={<div data-testid="compact-dock" />}
+          isSecondaryPanelOpen={false}
+          onToggleSecondaryPanel={noop}
+          projectId={null}
+          secondaryPanel={createSecondaryPanel(false)}
+        >
+          <div data-testid="root-compose-content" />
+        </RootComposeSecondaryContent>
+      </CompactViewportOverrideProvider>,
+    );
+
+    const above = screen.getByTestId("root-compose-compact-above-composer");
+    expect(above.contains(screen.getByTestId("compact-dock"))).toBe(true);
+    expect(
+      screen
+        .getByTestId("root-compose-compact-composer")
+        .contains(screen.getByTestId("root-compose-content")),
+    ).toBe(true);
+  });
 });
