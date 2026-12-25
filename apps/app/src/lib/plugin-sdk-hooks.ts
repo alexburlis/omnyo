@@ -251,10 +251,11 @@ export async function callPluginRpc(
       ? receivedHeaders
         ? pageLoad?.retryOnBodyTimeout && status >= 200 && status < 300
         : pageLoad?.retryOnHeaderTimeout
-      : pageLoad?.retryOnConnectionError &&
-        status === null &&
-        cause instanceof TypeError &&
-        Reflect.get(cause, "stage") === "transport";
+      : (pageLoad?.retryOnServiceUnavailable && status === 503) ||
+        (pageLoad?.retryOnConnectionError &&
+          status === null &&
+          cause instanceof TypeError &&
+          Reflect.get(cause, "stage") === "transport");
 
     if (pageLoad && retry) {
       return callPluginRpc(fetchImpl, pluginId, method, input, {
