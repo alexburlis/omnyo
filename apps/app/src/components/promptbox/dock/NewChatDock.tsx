@@ -201,7 +201,12 @@ export function NewChatDock({
     },
   );
 
-  if (!dock) return <div onKeyDownCapture={captureProject}>{children}</div>;
+  if (!dock)
+    return (
+      <div onKeyDownCapture={captureProject} className="min-w-0">
+        {children}
+      </div>
+    );
 
   const pickWhere = (pick: WherePick) => {
     const selection = wherePickSelection(

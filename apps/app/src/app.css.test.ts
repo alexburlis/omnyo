@@ -369,4 +369,10 @@ describe("mobile composer dock rounding and queue attachment", () => {
     expect(flatAppCss).toContain("var(--color-status-needs-you)");
     expect(flatAppCss).not.toContain("var(--status-needs-you)");
   });
+
+  it("aligns mobile voice recording bar padding with the docked action row", () => {
+    expect(composerPanelsCss).toContain(
+      "& [data-voice-recording-bar]:not([data-promptbox-compact] *) { padding: 0 calc(var(--spacing) * 2) calc(var(--spacing) * 2); }",
+    );
+  });
 });
