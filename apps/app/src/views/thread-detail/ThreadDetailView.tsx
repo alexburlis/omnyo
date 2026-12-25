@@ -2959,7 +2959,7 @@ function ThreadDetailViewContent(
   const decisionProseAsk = useMemo(() => {
     const needsYou = inboxReasonData.needsYou;
 
-    if (needsYou === null || needsYou.action.kind === "open-chat") {
+    if (needsYou === null) {
       return null;
     }
 

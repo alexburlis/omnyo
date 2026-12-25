@@ -344,11 +344,7 @@ function useDecisionSelection(
       }
     }
 
-    if (
-      includeOptional &&
-      proseAsk !== null &&
-      proseAsk.needsYou.action.kind !== "open-chat"
-    ) {
+    if (includeOptional && proseAsk !== null) {
       return {
         kind: "prose_ask",
         needsYou: proseAsk.needsYou,

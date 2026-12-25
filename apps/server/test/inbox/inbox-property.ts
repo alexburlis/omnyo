@@ -819,6 +819,7 @@ export function checkState(
       });
 
     if (
+      role !== "C" &&
       input.state === "covered" &&
       !obs.receipts.some((receipt) => receipt.id === input.receiptId)
     )

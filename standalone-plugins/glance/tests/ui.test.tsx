@@ -2988,8 +2988,8 @@ describe("finished subtitles", () => {
       };
 
       renderSlot(
-        composerReadiness(),
-        { surface: "card" },
+        { component: GlanceStatusSurfaces },
+        { showComposer: false },
         {
           pluginId: "glance",
           rpc,
@@ -3002,6 +3002,10 @@ describe("finished subtitles", () => {
           experimental_threadWork: { thr_parent: failedWork },
         },
       );
+
+      const toggle = await screen.findByRole("button", { name: "Chat card" });
+
+      if (toggle.getAttribute("aria-expanded") !== "true") fireEvent.click(toggle);
 
       const banner = await screen.findByRole("alert", { name: "Run failed" });
       expect(banner.textContent).toContain("Daybreak Blue hardware key required");
