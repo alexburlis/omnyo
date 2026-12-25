@@ -235,7 +235,7 @@ export function ThreadGoalCard({
         panelKey="goal"
         title={label}
         label={accessibleName}
-        icon={<Icon name="Target" className="size-4 shrink-0" aria-hidden />}
+        icon={<Icon name="Target" className="size-3.5 shrink-0" aria-hidden />}
         status={
           <span className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
             <span
@@ -244,8 +244,17 @@ export function ThreadGoalCard({
                 goal.status === "active" && "text-timeline-accent",
               )}
             />
-            <span className="truncate">{status}</span>
+            <span data-panel-status-text="" className="truncate">
+              {status}
+            </span>
           </span>
+        }
+        summary={
+          current && current !== objective
+            ? current
+            : objective.length > 0
+              ? objective
+              : null
         }
       >
         {details}

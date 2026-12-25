@@ -20,6 +20,10 @@ import {
 } from "@/lib/plugin-slots";
 import { makePluginRegistrationSet } from "@/test/fixtures/plugins";
 import {
+  ComposerPanelSlot,
+  ComposerPanelsProvider,
+} from "@/components/promptbox/ComposerPanels";
+import {
   ThreadCompanionHost,
   ThreadCompanionToolbarSlot,
   ThreadCompanionInlineSlot,
@@ -276,4 +280,77 @@ it("reserves inline companion height only when requested", () => {
   expect(reservedSlot.dataset.threadCompanionInlineReserved).toBe("true");
   expect(reservedSlot.style.minHeight).toBe("52.5px");
   expect(reservedSlot.className).not.toContain("empty:hidden");
+});
+
+it("keeps panel-based companions mounted in unfocused split panes without leaking non-panel companions into the toolbar", () => {
+  function PanelCompanion({
+    threadId,
+    experimental_panel: Panel,
+  }: ExperimentalThreadCompanionProps) {
+    if (!Panel) return null;
+
+    return (
+      <Panel title="Glance" icon={null}>
+        <div>{`Panel ${threadId}`}</div>
+      </Panel>
+    );
+  }
+
+  function ToolbarOnlyCompanion({
+    placement,
+  }: ExperimentalThreadCompanionProps) {
+    if (placement === "toolbar") return null;
+
+    return <div>ToolbarOnly</div>;
+  }
+
+  setPluginSlotRegistrations(
+    "glance-panel",
+    makePluginRegistrationSet({
+      threadCompanions: [
+        {
+          id: "card",
+          title: "Glance",
+          icon: "GridView",
+          component: PanelCompanion,
+        },
+        {
+          id: "other",
+          title: "Other",
+          icon: "Terminal",
+          component: ToolbarOnlyCompanion,
+        },
+      ],
+    }),
+  );
+  givePaneWidth(1200);
+
+  const { container } = render(
+    <JotaiProvider store={createStore()}>
+      <ComposerPanelsProvider>
+        <CompactViewportOverrideProvider isCompactViewport={false}>
+          <ThreadCompanionHost
+            threadId="thr_split"
+            projectId="proj_1"
+            focused={false}
+          >
+            <header>
+              <ThreadCompanionToolbarSlot />
+            </header>
+            <ThreadPaneTopOverlay goal={null} goalShown={false} />
+            <ComposerPanelSlot />
+          </ThreadCompanionHost>
+        </CompactViewportOverrideProvider>
+      </ComposerPanelsProvider>
+    </JotaiProvider>,
+  );
+
+  expect(
+    container.querySelector('[data-panel-toggle="Glance"]'),
+  ).not.toBeNull();
+  expect(
+    container.querySelector("[data-thread-companion-toolbar]")
+      ?.childElementCount,
+  ).toBe(0);
+  expect(screen.queryByText("ToolbarOnly")).toBeNull();
 });

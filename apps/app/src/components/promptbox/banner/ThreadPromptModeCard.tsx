@@ -1,8 +1,15 @@
 import type { ThreadTimelineActivePromptMode } from "@omnyo/domain";
 import { CollapsibleActiveStackCard } from "@/components/promptbox/banner/CollapsibleActiveStackCard";
 import { useRegisterComposerStripItem } from "@/components/promptbox/chrome/composer-chrome-registry";
+import { ComposerStripRow } from "@/components/promptbox/chrome/ComposerStripRow";
 import { Button } from "@omnyo/shared-ui/button";
+import { INSET_FOCUS_RING_CLASS } from "@omnyo/shared-ui/focus-ring";
 import { Icon } from "@omnyo/shared-ui/icon";
+import { cn } from "@omnyo/shared-ui/lib/utils";
+import {
+  CONTROL_HOVER_TRANSITION,
+  DISCLOSURE_CHEVRON_TRANSITION,
+} from "@omnyo/shared-ui/motion";
 
 interface ThreadPromptModeCardProps {
   activePromptMode: ThreadTimelineActivePromptMode | null;
@@ -37,12 +44,16 @@ export function ThreadPromptModeCard({
           tone: "mode",
           version: `${promptText}:${isExitPending}`,
           renderStrip: ({ drawerOpen, toggleDrawer }) => (
-            <div className="flex min-w-0 flex-1 items-center gap-1.5 text-xs">
+            <ComposerStripRow>
               <button
                 type="button"
                 aria-expanded={drawerOpen}
                 onClick={() => toggleDrawer("notices")}
-                className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-md py-0.5 text-left hover:bg-state-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                className={cn(
+                  "flex h-full min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-sm text-left hover:bg-state-hover",
+                  CONTROL_HOVER_TRANSITION,
+                  INSET_FOCUS_RING_CLASS,
+                )}
               >
                 <Icon
                   name="ListTodo"
@@ -55,6 +66,15 @@ export function ThreadPromptModeCard({
                 <span className="min-w-0 truncate text-muted-foreground">
                   · Proposes a plan before changing files
                 </span>
+                <Icon
+                  name="ChevronUp"
+                  className={cn(
+                    "ml-auto size-3.5 shrink-0 text-muted-foreground",
+                    DISCLOSURE_CHEVRON_TRANSITION,
+                    drawerOpen && "rotate-180",
+                  )}
+                  aria-hidden="true"
+                />
               </button>
               {onExitPlanMode ? (
                 <Button
@@ -68,7 +88,7 @@ export function ThreadPromptModeCard({
                   {isExitPending ? "Exiting…" : "Exit"}
                 </Button>
               ) : null}
-            </div>
+            </ComposerStripRow>
           ),
           renderDrawerSection: () => (
             <p className="whitespace-pre-wrap text-xs leading-5 text-foreground">

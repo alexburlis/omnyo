@@ -353,6 +353,16 @@ describe("mobile composer dock rounding and queue attachment", () => {
       "[data-composer-queue-section] + [data-composer-queue-section]",
     );
     expect(flatAppCss).toContain("[data-composer-strip],");
+    expect(flatAppCss).toContain(
+      "~ [data-composer-queue] > [data-composer-queue-section]:first-child",
+    );
+    expect(flatAppCss).toContain('[data-glance-status-surface="composer"]');
+    expect(flatAppCss).toContain(
+      "[data-composer-upper-chrome-content] > [data-composer-banner-stack]:not(",
+    );
+    expect(flatAppCss).toContain(
+      "[data-thread-companion-toolbar]:not( :has([data-omnyo-plugin-root] > :not([hidden])) )",
+    );
     expect(flatAppCss).not.toContain(
       "> :is([data-composer-prompt-visible], [data-composer-mobile-action]) { --composer-leading-radius: 0px; }",
     );
@@ -368,5 +378,24 @@ describe("mobile composer dock rounding and queue attachment", () => {
     expect(flatAppCss).toContain("[data-composer-banner-band-content] > :is(");
     expect(flatAppCss).toContain("var(--color-status-needs-you)");
     expect(flatAppCss).not.toContain("var(--status-needs-you)");
+    expect(composerPanelsCss).toContain(
+      "[data-composer-strip] > [data-composer-panels]:not(:empty) { display: contents; }",
+    );
+    expect(composerPanelsCss).toContain(
+      "[data-composer-strip-idle] > [data-composer-panels]:empty[data-composer-panels-reserved]",
+    );
+    expect(composerPanelsCss).toContain(
+      "[data-composer-strip]:not([data-composer-strip-idle]) > [data-composer-panels]:empty { display: none; }",
+    );
+    expect(composerPanelsCss).toContain(
+      "> [data-panel-toggle] :is([data-panel-title], [data-panel-status-text])",
+    );
+    expect(composerPanelsCss).not.toContain(
+      "> [data-panel-toggle] > :is([data-panel-title], [data-panel-status] [data-panel-status-text])",
+    );
+    expect(composerPanelsCss).toContain(
+      "@container composer-strip (width < 28rem)",
+    );
+    expect(composerPanelsCss).toContain("height: 2.5rem;");
   });
 });

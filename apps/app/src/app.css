@@ -968,6 +968,12 @@
   row-gap: 0;
 }
 
+[data-thread-companion-toolbar]:not(
+  :has([data-omnyo-plugin-root] > :not([hidden]))
+) {
+  display: none;
+}
+
 [data-thread-companion-inline]:not([data-thread-companion-inline-reserved]):not(
     :has([data-omnyo-plugin-root] > :not([hidden]))
   ),
@@ -1018,9 +1024,19 @@
     [data-needs-you-lip],
     .composer-background-activity,
     [data-composer-banner-attached]:has(
-      [data-omnyo-plugin-root] > :not(:empty, [hidden])
+      [data-omnyo-plugin-root]
+        > :not(:empty, [hidden]):not(
+          [data-glance-status-surface="composer"]:not(
+            :has(
+              > :not(
+                [data-glance-status-banner="failed"],
+                [data-glance-status-banner="blocked"]
+              )
+            )
+          )
+        )
     ),
-    [data-composer-queue] > [data-composer-queue-section],
+    [data-composer-queue]:has(> [data-composer-queue-section]),
     [data-composer-queue-section]
   )
   ~ :is(
@@ -1029,12 +1045,78 @@
     [data-needs-you-lip],
     .composer-background-activity,
     [data-composer-banner-attached]:has(
-      [data-omnyo-plugin-root] > :not(:empty, [hidden])
+      [data-omnyo-plugin-root]
+        > :not(:empty, [hidden]):not(
+          [data-glance-status-surface="composer"]:not(
+            :has(
+              > :not(
+                [data-glance-status-banner="failed"],
+                [data-glance-status-banner="blocked"]
+              )
+            )
+          )
+        )
     ),
-    [data-composer-queue] > [data-composer-queue-section],
     [data-composer-queue-section]
-  ) {
+  ),
+[data-composer-banner-band-content]
+  > :is(
+    [data-composer-strip],
+    [data-composer-panels]:not(:empty),
+    [data-needs-you-lip],
+    .composer-background-activity,
+    [data-composer-banner-attached]:has(
+      [data-omnyo-plugin-root]
+        > :not(:empty, [hidden]):not(
+          [data-glance-status-surface="composer"]:not(
+            :has(
+              > :not(
+                [data-glance-status-banner="failed"],
+                [data-glance-status-banner="blocked"]
+              )
+            )
+          )
+        )
+    )
+  )
+  ~ [data-composer-queue]
+  > [data-composer-queue-section]:first-child {
   border-top: var(--hairline) solid var(--border-hairline);
+}
+
+:is(
+    [data-follow-up-composer-anchor][data-composer-prompt-visible],
+    [data-follow-up-composer-anchor][data-composer-mobile-action]
+  )
+  > [data-composer-banner-band]:not(
+    :has(
+      > [data-composer-banner-band-clip]
+        > [data-composer-banner-band-content]
+        > :is(
+          [data-composer-strip],
+          [data-composer-panels]:not(:empty),
+          [data-needs-you-lip],
+          .composer-background-activity,
+          [data-composer-banner-attached]:has(
+            [data-omnyo-plugin-root]
+              > :not(:empty, [hidden]):not(
+                [data-glance-status-surface="composer"]:not(
+                  :has(
+                    > :not(
+                      [data-glance-status-banner="failed"],
+                      [data-glance-status-banner="blocked"]
+                    )
+                  )
+                )
+              )
+          ),
+          [data-composer-queue]:has(> [data-composer-queue-section]),
+          [data-composer-queue-section]
+        )
+    )
+  ) {
+  background: none;
+  box-shadow: none;
 }
 
 [data-composer-card][data-composer-card-tone="error"] {
@@ -1424,6 +1506,16 @@ html[data-window-vibrancy]
   margin-bottom: var(--composer-gap);
 }
 
+[data-composer-upper-chrome-content]
+  > [data-composer-banner-stack]:not(
+    :has(
+      > :not(.contents, :empty, [hidden]),
+      > .contents > :not(:empty, [hidden])
+    )
+  ) {
+  display: none;
+}
+
 [data-composer-upper-chrome-content] > [data-composer-banner-stack]::after {
   content: "";
   display: block;
@@ -1433,7 +1525,14 @@ html[data-window-vibrancy]
 [data-composer-upper-chrome-content]
   > [data-composer-banner-stack]:empty::after,
 [data-composer-upper-chrome-content]
-  > [data-composer-banner-stack]:not(:has(*))::after {
+  > [data-composer-banner-stack]:not(:has(*))::after,
+[data-composer-upper-chrome-content]
+  > [data-composer-banner-stack]:not(
+    :has(
+      > :not(.contents, :empty, [hidden]),
+      > .contents > :not(:empty, [hidden])
+    )
+  )::after {
   content: none;
 }
 

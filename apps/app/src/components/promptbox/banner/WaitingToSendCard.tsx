@@ -124,7 +124,10 @@ export function WaitingToSendCard({
             key={entry.submissionId}
             role={paused ? "alert" : "status"}
             data-waiting-to-send={entry.state.kind}
-            className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 px-2.5 py-1.5 text-xs leading-5"
+            className={cn(
+              "flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 py-1.5 text-xs leading-5",
+              attachedToComposer ? "px-3" : "px-2.5",
+            )}
           >
             <div className="flex min-w-[min(100%,12rem)] flex-1 items-center gap-1.5 @max-[26rem]:flex-wrap">
               <Icon

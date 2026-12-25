@@ -12,6 +12,7 @@ import {
   ThreadWorkflowSummary,
 } from "@/components/promptbox/banner/ThreadWorkflowCard";
 import { useRegisterComposerStripItem } from "@/components/promptbox/chrome/composer-chrome-registry";
+import { ComposerStripButton } from "@/components/promptbox/chrome/ComposerStripRow";
 import {
   PROMPT_STACK_DISCLOSURE_TRIGGER_CLASS,
   PromptStackCollapseRow,
@@ -82,11 +83,9 @@ export function ThreadWorkflowStack({
             )
             .join("|")}:${[...expandedWorkflowIds].sort().join(",")}`,
           renderStrip: ({ drawerOpen, toggleDrawer }) => (
-            <button
-              type="button"
-              aria-expanded={drawerOpen}
+            <ComposerStripButton
+              drawerOpen={drawerOpen}
               onClick={() => toggleDrawer("live")}
-              className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-md py-0.5 text-left text-xs hover:bg-state-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
             >
               <ThreadWorkflowSummary workflow={front} />
               {running.length > 1 ? (
@@ -94,7 +93,7 @@ export function ThreadWorkflowStack({
                   +{running.length - 1}
                 </span>
               ) : null}
-            </button>
+            </ComposerStripButton>
           ),
           renderDrawerSection: () => (
             <div className="flex flex-col gap-2">
