@@ -22,31 +22,25 @@ describe("subchat expansion", () => {
     assert.deepEqual([...expandedThreads(tree, revealedAncestors(tree, "mother"), {})], []);
   });
 
-  it("reveals every ancestor of an open subchat", () => {
-    assert.deepEqual([...expandedThreads(tree, revealedAncestors(tree, "grandchild"), {})].sort(), [
-      "child",
-      "mother",
-    ]);
+  it("hides non-continuation subchats from ancestor expansion", () => {
+    assert.deepEqual([...expandedThreads(tree, revealedAncestors(tree, "grandchild"), {})], []);
   });
 
-  it("lets a stored choice override the revealed default either way", () => {
+  it("ignores stored choices for hidden subchats", () => {
     const revealed = revealedAncestors(tree, "grandchild");
     const stored = toggledChoices(toggledChoices({}, "mother", true), "other", false);
 
-    assert.deepEqual([...expandedThreads(tree, revealed, stored)].sort(), ["child", "other"]);
+    assert.deepEqual([...expandedThreads(tree, revealed, stored)], []);
   });
 
   it("ignores stored choices for chats without subchats", () => {
     assert.deepEqual([...expandedThreads(tree, new Set(), { "other-child": true })], []);
   });
 
-  it("drops only collapsed choices on the path to a newly opened subchat", () => {
+  it("leaves stored choices untouched when no ancestor path is in the tree", () => {
     const stored = { mother: false, child: true, other: false };
 
-    assert.deepEqual(withoutCollapsed(stored, revealedAncestors(tree, "grandchild")), {
-      child: true,
-      other: false,
-    });
+    assert.deepEqual(withoutCollapsed(stored, revealedAncestors(tree, "grandchild")), stored);
     assert.equal(withoutCollapsed(stored, new Set(["child"])), stored);
   });
 

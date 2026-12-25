@@ -172,7 +172,7 @@ function archiveThreadTrees(
 
   if (
     !stopRunning &&
-    threads.some(
+    roots.some(
       (thread) =>
         thread.deletedAt === null &&
         thread.archivedAt === null &&
@@ -181,20 +181,22 @@ function archiveThreadTrees(
           thread.status === "stopping"),
     )
   )
-    throw new ApiError(
-      409,
-      "invalid_request",
-      "This chat or one of its child chats is still running",
-    );
+    throw new ApiError(409, "invalid_request", "This chat is still running");
+
+  const rootIds = new Set(roots.map((root) => root.id));
 
   for (const root of roots) archiveThread(deps.db, deps.hub, root.id);
   const archivedThreadIds: string[] = [];
 
   for (const thread of threads) {
     if (thread.deletedAt !== null) continue;
+    const stopThisThread = stopRunning || !rootIds.has(thread.id);
 
     if (thread.archivedAt !== null) {
-      if (stopRunning && !archiveUndoGraceKeepsTurnRunning(thread, Date.now()))
+      if (
+        stopThisThread &&
+        !archiveUndoGraceKeepsTurnRunning(thread, Date.now())
+      )
         requestThreadStopForCurrentState(
           deps,
           thread,
@@ -207,7 +209,7 @@ function archiveThreadTrees(
 
     const result = archiveThreadWithLifecycleEffects(deps, {
       environment,
-      stopRunning,
+      stopRunning: stopThisThread,
       thread,
     });
 

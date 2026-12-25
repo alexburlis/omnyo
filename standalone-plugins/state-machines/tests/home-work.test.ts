@@ -17,7 +17,6 @@ const signalsEnvelopeSchema = z
       kind: z.literal("signals"),
       signals: z
         .object({
-          handledChildThreadIds: z.array(z.string()).optional(),
           notices: z
             .array(
               z
@@ -95,7 +94,7 @@ function enqueueSignal(
 }
 
 describe("HomeWorkSync", () => {
-  it("lazily backfills failureReason, publishes handledChildThreadIds + notices, and clears notices after dismiss", async () => {
+  it("lazily backfills failureReason, publishes notices, and clears notices after dismiss", async () => {
     const f = createFixture();
     const { service, handlers, adapter, advance } = f;
 
@@ -171,7 +170,6 @@ describe("HomeWorkSync", () => {
 
     const firstSignals = signalsEnvelopeSchema.parse(calls[0]?.[0]).contribution.signals;
 
-    expect(firstSignals.handledChildThreadIds).toEqual([stepThreadId]);
     expect(firstSignals.waits).toHaveLength(1);
     expect(firstSignals.notices).toEqual([
       expect.objectContaining({
@@ -207,11 +205,10 @@ describe("HomeWorkSync", () => {
     expect(updatedCalls).toHaveLength(2);
 
     const afterDismiss = signalsEnvelopeSchema.parse(updatedCalls[1]?.[0]).contribution.signals;
-    expect(afterDismiss.handledChildThreadIds).toEqual([stepThreadId]);
     expect(afterDismiss.notices).toBeUndefined();
   });
 
-  it("falls back to v1 signal payload when an older server rejects handledChildThreadIds/notices with HTTP 400", async () => {
+  it("falls back to v1 signal payload when an older server rejects notices with HTTP 400", async () => {
     const f = createFixture();
     const { service, adapter, advance } = f;
 
@@ -242,10 +239,7 @@ describe("HomeWorkSync", () => {
           experimental_publishWork: (rawInput) => {
             const parsed = signalsEnvelopeSchema.parse(rawInput);
 
-            if (
-              parsed.contribution.signals.handledChildThreadIds !== undefined ||
-              parsed.contribution.signals.notices !== undefined
-            ) {
+            if (parsed.contribution.signals.notices !== undefined) {
               throw Object.assign(new Error("Invalid request"), { status: 400 });
             }
 
@@ -274,8 +268,7 @@ describe("HomeWorkSync", () => {
     const firstSignals = signalsEnvelopeSchema.parse(calls[0]?.[0]).contribution.signals;
     const secondSignals = signalsEnvelopeSchema.parse(calls[1]?.[0]).contribution.signals;
 
-    expect(firstSignals.handledChildThreadIds).toBeDefined();
-    expect(secondSignals.handledChildThreadIds).toBeUndefined();
+    expect(firstSignals.notices).toBeDefined();
     expect(secondSignals.notices).toBeUndefined();
   });
 

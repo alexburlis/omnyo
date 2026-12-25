@@ -18,7 +18,6 @@ import { requireThreadCommandEnvironment } from "./thread-command-environment.js
 import { assertThreadHostAcceptsWork } from "./thread-host-admission.js";
 import { runWithTurnTrace } from "../system/turn-trace.js";
 import type { DbQueryConnection } from "@omnyo/db";
-import { inboxRootOf } from "../inbox/family.js";
 import { dispatchWake, routeMarkerDelivery } from "../inbox/waits.js";
 
 interface AcceptThreadSendRequestArgs {
@@ -173,12 +172,10 @@ async function routeWaitResultDelivery(
   for (const waitId of routed.readyWaitIds)
     await dispatchWake(deps, { waitId, phase: "resume", now });
 
-  const targetThreadId = inboxRootOf(deps.db, thread.id)?.id ?? thread.id;
-
   deps.hub.notifyThread(
-    targetThreadId,
+    thread.id,
     ["work-changed"],
-    audienceForThread(deps.db, targetThreadId),
+    audienceForThread(deps.db, thread.id),
   );
 
   return { ok: true, delivery: "stored", late: routed.lateWaitId !== null };

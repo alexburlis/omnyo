@@ -143,42 +143,30 @@ export function buildInboxFeedItems({
     if (!byThread.has(item.entry.threadId)) byThread.set(item.entry.threadId, item);
   }
 
-  const familyRootOf = new Map<string, ChatNode>();
   const continuationRootOf = new Map<string, ChatNode>();
 
   for (const root of [...tree.roots, ...tree.shelf]) {
     const visitContinuation = (node: ChatNode) => {
-      if (!familyRootOf.has(node.thread.id)) continuationRootOf.set(node.thread.id, root);
+      continuationRootOf.set(node.thread.id, root);
 
       for (const child of node.children) visitContinuation(child);
     };
 
-    const visitFamily = (node: ChatNode) => {
-      familyRootOf.set(node.thread.id, root);
-
-      for (const child of node.children) {
-        if (child.continuation) visitContinuation(child);
-        else visitFamily(child);
-      }
-    };
-
-    visitFamily(root);
+    for (const child of root.children) {
+      if (child.continuation) visitContinuation(child);
+    }
   }
 
   const grouped = new Map<string, FeedItem[]>();
 
   for (const item of byThread.values()) {
     const threadId = item.entry.threadId;
-    const familyRoot = familyRootOf.get(threadId);
     const continuationRoot = continuationRootOf.get(threadId);
 
     const id =
-      familyRoot !== undefined
-        ? familyRoot.thread.id
-        : continuationRoot !== undefined &&
-            !experimental_inboxClassification.needsAttention(item.entry)
-          ? continuationRoot.thread.id
-          : threadId;
+      continuationRoot !== undefined && !experimental_inboxClassification.needsAttention(item.entry)
+        ? continuationRoot.thread.id
+        : threadId;
 
     const group = grouped.get(id);
 

@@ -174,7 +174,6 @@ export const SURFACE_GROUPS: SurfaceGroup[] = [
           "experimental_ThreadStatusGlyph",
           "PluginSidebarThread.experimental_attention",
           "PluginSidebarThread.experimental_work",
-          "ThreadWorkSummary.experimental_ownState",
           "experimental_useThreadWork",
           "experimental_useChatSelection",
           "experimental_setChatSelection",

@@ -4,7 +4,6 @@ import {
   threadOwnerInputs,
   type DbQueryConnection,
 } from "@omnyo/db";
-import { inboxRootOf } from "./family.js";
 
 export function lastOwnerTouchAt(
   db: DbQueryConnection,
@@ -16,12 +15,10 @@ export function lastOwnerTouchAt(
     .where(eq(threadOwnerInputs.threadId, threadId))
     .get();
 
-  const rootId = inboxRootOf(db, threadId)?.id ?? threadId;
-
   const move = db
     .select({ at: threadMoves.createdAt })
     .from(threadMoves)
-    .where(eq(threadMoves.rootThreadId, rootId))
+    .where(eq(threadMoves.rootThreadId, threadId))
     .orderBy(desc(threadMoves.createdAt))
     .limit(1)
     .get();

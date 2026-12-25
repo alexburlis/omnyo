@@ -42,7 +42,6 @@ import {
 import { sliceUtf16Head } from "@omnyo/domain/text-utils";
 import { recordQuietParentChildActivity } from "./quiet-parent.js";
 import { resolveChildOutcomeOwner } from "./thread-parent.js";
-import { inboxRootOf } from "../inbox/family.js";
 import { dispatchWake, storeChildCompletion } from "../inbox/waits.js";
 import {
   getTurnMark,
@@ -751,13 +750,10 @@ async function deliverChildCompletionToWaits(
   for (const waitId of delivered.readyWaitIds)
     await dispatchWake(deps, { waitId, phase: "resume", now });
 
-  const targetThreadId =
-    inboxRootOf(deps.db, args.parentThreadId)?.id ?? args.parentThreadId;
-
   deps.hub.notifyThread(
-    targetThreadId,
+    args.parentThreadId,
     ["work-changed"],
-    audienceForThread(deps.db, targetThreadId),
+    audienceForThread(deps.db, args.parentThreadId),
   );
 
   return true;

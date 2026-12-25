@@ -15,6 +15,7 @@ import {
   inboxEntrySection,
   inboxProposal,
   inboxSnapshotSchema,
+  inboxStateFromWorkLabel,
   isTriageableNeedsYouEntry,
   projectInboxFamily,
   recountInboxSnapshot,
@@ -473,7 +474,7 @@ describe("inbox projection", () => {
     },
   );
 
-  it("surfaces a visible child actionable failure as Failed on an idle parent", () => {
+  it("keeps a visible child actionable failure and legacy child receipt off the parent", () => {
     const projected = projectInboxFamily(
       family({
         chats: [
@@ -496,20 +497,13 @@ describe("inbox projection", () => {
       }),
     );
 
-    expect(projected.state).toBe("failed");
-    expect(projected.view).toBe("inbox");
-    expect(projected.card?.kind).toBe("problem");
-    expect(projected.card?.primary).toEqual({
-      kind: "resume",
-      targetThreadId: "child",
-      targetTitle: "Visible child",
-    });
-    expect(projected.card?.causes.map((cause) => cause.receiptId)).toEqual([
-      "child-failure",
-    ]);
+    expect(projected.state).toBe("finished");
+    expect(projected.card?.kind).not.toBe("problem");
+    expect(projected.card?.causes ?? []).toEqual([]);
+    expect(projected.reason.threadId).toBe("root");
   });
 
-  it("keeps a machine wait visible with an earlier result and preserves live family work", () => {
+  it("keeps a machine wait visible with an earlier result and ignores child activity", () => {
     const reason = "Waiting for Build PC to reconnect.";
     const offline = chat({ hostEpisode: { hostName: "Build PC" } });
 
@@ -532,7 +526,7 @@ describe("inbox projection", () => {
     });
 
     expect(projectInboxFamily(family({ chats: [offline, active] })).state).toBe(
-      "working",
+      "waiting",
     );
     expect(
       projectInboxFamily(
@@ -578,7 +572,7 @@ describe("inbox projection", () => {
     }
   });
 
-  it("only surfaces a visible child held retry in Waiting when it has a concrete return time", () => {
+  it("ignores a visible child held retry when projecting the parent", () => {
     const timed = projectInboxFamily(
       family({
         chats: [
@@ -594,14 +588,9 @@ describe("inbox projection", () => {
       }),
     );
 
-    expect(timed.view).toBe("waiting");
-    expect(timed.state).toBe("waiting");
-    expect(timed.waiting).toMatchObject({
-      kind: "retry",
-      returnAt: 7000,
-      guaranteed: true,
-      retry: { at: 7000, attempt: 2, maxAttempts: null },
-    });
+    expect(timed.view).toBe("inbox");
+    expect(timed.state).toBe("finished");
+    expect(timed.waiting).toBeNull();
 
     const untimed = projectInboxFamily(
       family({
@@ -708,7 +697,7 @@ describe("inbox projection", () => {
     expect(projected.waiting?.checking).toBe(true);
   });
 
-  it("shows Running while a descendant runs even when the root checks", () => {
+  it("keeps Waiting while only a descendant runs and the root checks", () => {
     const projected = projectInboxFamily(
       family({
         chats: [
@@ -719,7 +708,7 @@ describe("inbox projection", () => {
       }),
     );
 
-    expect(projected.view).toBe("running");
+    expect(projected.view).toBe("waiting");
   });
 
   it("keeps working chats in Running until the work stops, then shows their results", () => {
@@ -765,7 +754,12 @@ describe("inbox projection", () => {
       card: null,
       running: { label: "Building the app", progress: { done: 2, total: 5 } },
     });
-    expect(childRuns).toMatchObject({ view: "running", card: null });
+    expect(childRuns.view).toBe("inbox");
+    expect(childRuns.card?.causes.map((cause) => cause.receiptId)).toEqual([
+      "r1",
+      "r2",
+      "r3",
+    ]);
     expect(stopped.view).toBe("inbox");
     expect(stopped.card?.causes.map((cause) => cause.receiptId)).toEqual([
       "r1",
@@ -1298,21 +1292,23 @@ describe("inbox projection", () => {
     );
 
     const older = projectInboxFamily(
-      family({ rootId: "a", receipts: [receipt("ra", 1)] }),
+      family({ rootId: "a", receipts: [receipt("ra", 1, { threadId: "a" })] }),
     );
 
     const newer = projectInboxFamily(
-      family({ rootId: "b", receipts: [receipt("rb", 50)] }),
+      family({ rootId: "b", receipts: [receipt("rb", 50, { threadId: "b" })] }),
     );
 
     const onYou = projectInboxFamily(
       family({
         rootId: "d",
-        waits: [wait({ kind: "report", reminderAt: 99999 })],
+        waits: [wait({ threadId: "d", kind: "report", reminderAt: 99999 })],
       }),
     );
 
-    const back = projectInboxFamily(family({ rootId: "e", waits: [wait()] }));
+    const back = projectInboxFamily(
+      family({ rootId: "e", waits: [wait({ threadId: "e" })] }),
+    );
 
     const snapshot = buildInboxSnapshot({
       entries: [older, back, onYou, newer, question],
@@ -1425,7 +1421,7 @@ describe("server-owned family state", () => {
       text: "",
     },
     {
-      name: "2 required child question overrides running",
+      name: "2 required child question does not override running root",
       facts: family({
         chats: [
           chat({ working: true }),
@@ -1437,9 +1433,9 @@ describe("server-owned family state", () => {
           }),
         ],
       }),
-      state: "needs-you",
-      kind: "question",
-      text: "Child: Pick the build",
+      state: "working",
+      kind: "activity",
+      text: "Working",
     },
     {
       name: "3 actionable failure",
@@ -2176,8 +2172,8 @@ describe("newest-first inbox snapshot ordering", () => {
         rootId: "multi",
         createdAt: 100,
         receipts: [
-          receipt("r1", 1, { createdAt: 200 }),
-          receipt("r2", 2, { createdAt: 950 }),
+          receipt("r1", 1, { threadId: "multi", createdAt: 200 }),
+          receipt("r2", 2, { threadId: "multi", createdAt: 950 }),
         ],
       }),
     );
@@ -2189,7 +2185,7 @@ describe("newest-first inbox snapshot ordering", () => {
       family({
         rootId: "single",
         createdAt: 500,
-        receipts: [receipt("r3", 1, { createdAt: 600 })],
+        receipts: [receipt("r3", 1, { threadId: "single", createdAt: 600 })],
       }),
     );
 
@@ -2198,7 +2194,14 @@ describe("newest-first inbox snapshot ordering", () => {
         rootId: "wait-old",
         createdAt: 100,
         lastActivityAt: 300,
-        waits: [wait({ kind: "event", deadline: null, nextCheckAt: null })],
+        waits: [
+          wait({
+            threadId: "wait-old",
+            kind: "event",
+            deadline: null,
+            nextCheckAt: null,
+          }),
+        ],
       }),
     );
 
@@ -2207,7 +2210,14 @@ describe("newest-first inbox snapshot ordering", () => {
         rootId: "wait-new",
         createdAt: 100,
         lastActivityAt: 700,
-        waits: [wait({ kind: "event", deadline: null, nextCheckAt: null })],
+        waits: [
+          wait({
+            threadId: "wait-new",
+            kind: "event",
+            deadline: null,
+            nextCheckAt: null,
+          }),
+        ],
       }),
     );
 
@@ -2234,7 +2244,7 @@ describe("newest-first inbox snapshot ordering", () => {
         rootId: "run-old",
         automationId: "auto-1",
         createdAt: 100,
-        receipts: [receipt("ra", 1, { createdAt: 100 })],
+        receipts: [receipt("ra", 1, { threadId: "run-old", createdAt: 100 })],
       }),
     );
 
@@ -2243,7 +2253,7 @@ describe("newest-first inbox snapshot ordering", () => {
         rootId: "run-new",
         automationId: "auto-1",
         createdAt: 400,
-        receipts: [receipt("rb", 2, { createdAt: 500 })],
+        receipts: [receipt("rb", 2, { threadId: "run-new", createdAt: 500 })],
       }),
     );
 
@@ -2387,14 +2397,14 @@ describe("canonical inbox classification and counting", () => {
     const finished = projectInboxFamily(
       family({
         rootId: "finished",
-        receipts: [receipt("r1", 1)],
+        receipts: [receipt("r1", 1, { threadId: "finished" })],
       }),
     );
 
     const ready = projectInboxFamily(
       family({
         rootId: "ready",
-        receipts: [receipt("r2", 1)],
+        receipts: [receipt("r2", 1, { threadId: "ready" })],
         assessment: {
           ask: null,
           recap: "Done",
@@ -2409,7 +2419,7 @@ describe("canonical inbox classification and counting", () => {
     );
 
     const waitingEntry = projectInboxFamily(
-      family({ rootId: "waiting", waits: [wait()] }),
+      family({ rootId: "waiting", waits: [wait({ threadId: "waiting" })] }),
     );
 
     const resting = projectInboxFamily(
@@ -2482,5 +2492,195 @@ describe("canonical inbox classification and counting", () => {
     const recounted = recountInboxSnapshot(mutated);
     expect(recounted.counts.needsYou).toBe(2);
     expect(recounted.counts.inbox).toBe(snapshot.inbox.length - 1);
+  });
+
+  it("maps every ThreadWorkLabel onto its canonical InboxState without contradiction", () => {
+    const base: ThreadWorkEvidence = {
+      revision: "r1",
+      basis: "b1",
+      activity: [],
+      requiredInput: [],
+      optionalInput: [],
+      failures: [],
+      waits: [],
+      coverageComplete: true,
+      unknownReason: null,
+      assessment: null,
+      postponement: null,
+      closed: false,
+    };
+
+    const cases: Array<[Partial<ThreadWorkEvidence>, string, string]> = [
+      [{}, "open", "finished"],
+      [{ shelved: true }, "open", "resting"],
+      [
+        { continuation: { threadId: "next", title: "Next" } },
+        "open",
+        "finished",
+      ],
+      [
+        {
+          requiredInput: [{ id: "q1", kind: "question", label: "Choose one" }],
+        },
+        "needs-you",
+        "needs-you",
+      ],
+      [
+        {
+          requiredInput: [
+            { id: "q2", kind: "question", label: "Reply", textOnly: true },
+          ],
+        },
+        "blocked",
+        "blocked",
+      ],
+      [
+        {
+          proposal: { id: "p1", label: "Shelve?" },
+        },
+        "needs-you",
+        "needs-you",
+      ],
+      [
+        {
+          decisionReceipt: {
+            id: "d1",
+            summary: "Deadline reached",
+            needsReply: false,
+          },
+        },
+        "needs-you",
+        "needs-you",
+      ],
+      [
+        {
+          decisionReceipt: {
+            id: "d2",
+            summary: "Wait failed",
+            needsReply: true,
+          },
+        },
+        "blocked",
+        "blocked",
+      ],
+      [
+        {
+          activity: [
+            {
+              id: "t1",
+              kind: "turn",
+              label: "Working",
+              phase: "running",
+              actor: { kind: "agent", id: "root", label: "Agent" },
+            },
+          ],
+        },
+        "working",
+        "working",
+      ],
+      [
+        {
+          failures: [{ code: "run-failed", text: "Boom", sourceId: "root" }],
+        },
+        "failed",
+        "failed",
+      ],
+      [
+        {
+          snoozedRequiredQuestion: { id: "q1", label: "Pick", until: 9000 },
+          activity: [
+            {
+              id: "t1",
+              kind: "turn",
+              label: "Working",
+              phase: "running",
+              actor: { kind: "agent", id: "root", label: "Agent" },
+            },
+          ],
+        },
+        "waiting",
+        "waiting",
+      ],
+      [
+        {
+          checkingWait: {
+            id: "w1",
+            reason: "Checking CI",
+            actor: { kind: "external", id: null, label: "CI" },
+          },
+          activity: [
+            {
+              id: "t1",
+              kind: "turn",
+              label: "Working",
+              phase: "running",
+              actor: { kind: "agent", id: "root", label: "Agent" },
+            },
+          ],
+        },
+        "waiting",
+        "waiting",
+      ],
+      [
+        {
+          owesDelivery: { reason: "Parent is waiting on this chat" },
+        },
+        "waiting",
+        "waiting",
+      ],
+      [
+        {
+          assessment: {
+            basis: "b1",
+            contractVersion: 1,
+            availability: "available",
+            reason: "Waiting on review",
+            sourceSeq: 1,
+            text: null,
+            noSuggestionReason: null,
+            waitingOn: "App review",
+            ask: null,
+            recap: null,
+            archiveReady: false,
+          },
+        },
+        "external",
+        "finished",
+      ],
+      [
+        {
+          assessment: {
+            basis: "b1",
+            contractVersion: 1,
+            availability: "available",
+            reason: "Done",
+            sourceSeq: 1,
+            text: null,
+            noSuggestionReason: null,
+            waitingOn: null,
+            ask: null,
+            recap: "Shipped",
+            archiveReady: true,
+          },
+        },
+        "ready-to-archive",
+        "finished",
+      ],
+    ];
+
+    for (const [overrides, expectedLabel, expectedInboxState] of cases) {
+      const work = projectThreadWork({ ...base, ...overrides });
+      expect(work.primary.label).toBe(expectedLabel);
+      expect(
+        inboxStateFromWorkLabel(work.primary.label, work.primary.reason.code, {
+          archived: overrides.closed,
+          shelved: overrides.shelved,
+        }),
+      ).toBe(expectedInboxState);
+    }
+
+    expect(
+      inboxStateFromWorkLabel("open", "archived", { archived: true }),
+    ).toBe("archive");
   });
 });

@@ -112,7 +112,7 @@ import {
   rootsInProject,
   showsUnread,
   threadActivityAt,
-  hasFamilyActivity,
+  hasOwnActivity,
   type ChatNode,
   type ChatState,
   type ProjectGroup,
@@ -430,7 +430,7 @@ const ChatRow = memo(function ChatRow({
   const asking = !shelved && rootAttention(node).asking;
   const showRunContext = !isRenaming && node.state === "run" && !asking;
   const dot = asking ? "need" : nodeDot(node);
-  const alsoWorking = !scoped && (asking || node.state !== "run") && hasFamilyActivity(node);
+  const alsoWorking = !scoped && (asking || node.state !== "run") && hasOwnActivity(node.thread);
   const unread = !alsoWorking && showsUnread(node);
   const detail = rowLine(node);
   const label = detail.reason ?? "Work summary unavailable";

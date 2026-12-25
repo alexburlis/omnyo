@@ -203,8 +203,8 @@ describe("ThreadInboxReason compact waits", () => {
     expect(mocks.actOnInbox).not.toHaveBeenCalled();
   });
 
-  it("links a family wait once and refreshes the child after an obsolete cancellation", async () => {
-    let generation = 3;
+  it("ignores a wait on a child thread when the root chat is opened", async () => {
+    const generation = 3;
     mocks.waits.mockImplementation(async ({ threadId }: { threadId: string }) =>
       explicit(
         threadId === "child"
@@ -212,10 +212,6 @@ describe("ThreadInboxReason compact waits", () => {
           : null,
       ),
     );
-    mocks.explicitCancel.mockImplementationOnce(async () => {
-      generation = 4;
-      throw new Error("This wait is no longer current.");
-    });
     show(
       entry({
         state: "waiting",
@@ -238,23 +234,20 @@ describe("ThreadInboxReason compact waits", () => {
       }),
     );
 
-    const cancel = await screen.findByRole("button", {
-      name: "Cancel wait: Review the build results",
-    });
-
-    expect(screen.getAllByText(confirmed.nextStep)).toHaveLength(1);
-    expect(screen.getByRole("status").querySelectorAll("time")).toHaveLength(1);
-    fireEvent.click(cancel);
     await waitFor(() =>
-      expect(screen.getByRole("status").textContent).toContain("3 of 3"),
+      expect(mocks.waits).toHaveBeenCalledWith(
+        expect.objectContaining({ threadId: "root" }),
+      ),
     );
-    expect(mocks.explicitCancel).toHaveBeenCalledExactlyOnceWith({
-      threadId: "child",
-      waitId: confirmed.waitId,
-      generation: 3,
-    });
-    expect(screen.getAllByRole("button")).toHaveLength(1);
-    expect(screen.queryByRole("alert")).toBeNull();
+    expect(mocks.waits).not.toHaveBeenCalledWith(
+      expect.objectContaining({ threadId: "child" }),
+    );
+    expect(
+      screen.queryByRole("button", {
+        name: "Cancel wait: Review the build results",
+      }),
+    ).toBeNull();
+    expect(mocks.explicitCancel).not.toHaveBeenCalled();
     expect(mocks.actOnInbox).not.toHaveBeenCalled();
   });
 

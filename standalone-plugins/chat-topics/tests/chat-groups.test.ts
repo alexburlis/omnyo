@@ -93,7 +93,7 @@ describe("chat group folders", () => {
     assert.deepEqual(layout(tree, [foreign]).sections, [["Open", 2, ["unknown", "foreign"]]]);
   });
 
-  it("keeps a sub-chat with its source chat whatever its own group", () => {
+  it("hides a sub-chat instead of pulling it into its source chat or group", () => {
     const tree = buildTree([
       chat("parent", "open", { createdAt: 5 }),
       chat("child", "needs-you", { createdAt: 6, parentThreadId: "parent", groupId: release.id }),
@@ -102,13 +102,11 @@ describe("chat group folders", () => {
 
     const placed = layout(tree, [release]);
     assert.deepEqual(placed.sections, [["Open", 2, ["parent", ["Release", ["member"]]]]]);
-    assert.deepEqual(
-      tree.nodes.get("parent")?.children.map((child) => child.thread.id),
-      ["child"],
-    );
+    assert.deepEqual(tree.nodes.get("parent")?.children, []);
+    assert.equal(tree.nodes.get("child"), undefined);
   });
 
-  it("keeps a grouped chat's sub-chats under it inside the folder", () => {
+  it("hides a grouped chat's sub-chats inside the folder", () => {
     const tree = buildTree([
       chat("member", "open", { createdAt: 4, groupId: release.id }),
       chat("kid", "working", { createdAt: 5, parentThreadId: "member" }),
@@ -118,10 +116,8 @@ describe("chat group folders", () => {
     assert.ok(project);
     const row = placeProject(project, [release]).sections[0]?.rows[0];
     assert.equal(row?.kind, "group");
-    assert.deepEqual(
-      row?.kind === "group" ? row.members[0]?.node.children.map((kid) => kid.thread.id) : null,
-      ["kid"],
-    );
+    assert.deepEqual(row?.kind === "group" ? row.members[0]?.node.children : null, []);
+    assert.equal(tree.nodes.get("kid"), undefined);
   });
 
   it("drops a section emptied by a folder placed earlier", () => {

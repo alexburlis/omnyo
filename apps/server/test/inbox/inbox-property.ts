@@ -361,14 +361,6 @@ function rootOf(world: PropertyWorld, role: Role): Role {
   return role === "C" ? "R" : role;
 }
 
-function familyOf(world: PropertyWorld, role: Role): string[] {
-  const root = rootOf(world, role);
-
-  return root === "R"
-    ? [world.chats.R.id, world.chats.C.id]
-    : [world.chats.S.id];
-}
-
 export async function settle(world: PropertyWorld): Promise<void> {
   for (let round = 0; round < 3; round += 1) {
     await new Promise((resolve) => setImmediate(resolve));
@@ -492,7 +484,7 @@ export function checkState(
     const root = world.chats[role];
     const row = obs.threads.get(root.id);
     const entry = obs.entries.get(root.id) ?? null;
-    const family = familyOf(world, role);
+    const family = [root.id];
 
     if (row === undefined) continue;
 
@@ -1098,7 +1090,12 @@ export function checkTransition(
         message: "a goal iteration was neither held nor surfaced",
       });
 
-    if (!archived && consumed.length > 0 && newReceipts.length === 0)
+    if (
+      !archived &&
+      event.role !== "C" &&
+      consumed.length > 0 &&
+      newReceipts.length === 0
+    )
       violations.push({
         code: "I5",
         role: event.role,

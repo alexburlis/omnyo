@@ -1,10 +1,4 @@
-import {
-  familyWorkSource,
-  rootAttention,
-  type ChatNode,
-  type ChatState,
-  type GroupThread,
-} from "./grouping.ts";
+import { rootAttention, type ChatNode, type ChatState } from "./grouping.ts";
 import { cleanNeedsYouSubtitle } from "./subtitle.ts";
 
 type FeedState = "failed" | "need" | "blk" | "run" | "wait";
@@ -87,48 +81,34 @@ export interface RowLine {
 
 function reconnectReason(node: ChatNode): string | null {
   if (node.state !== "que") return null;
-  const offline = node.family.find((thread) => thread.runtimeStatus === "waiting-for-host");
 
-  if (!offline) return null;
-  const host = offline.host;
+  if (node.thread.runtimeStatus !== "waiting-for-host") return null;
+  const host = node.thread.host;
   const machine = host && host.name !== host.id ? host.name.trim() : null;
 
   return `Waiting for ${machine || "the execution machine"} to reconnect.`;
 }
 
 export function rowLine(node: ChatNode): RowLine {
-  const source = familyWorkSource(node);
-  const work = source.work;
+  const work = node.thread.work;
 
   if (work === null) return { verb: "Open", reason: "Work summary unavailable" };
 
   const optionalDecision =
-    node.state !== "need" &&
-    node.state !== "failed" &&
-    node.family.some((thread) => (thread.work?.optionalInput.length ?? 0) > 0);
+    node.state !== "need" && node.state !== "failed" && work.optionalInput.length > 0;
 
   const label = optionalDecision ? "Open decision" : CARD_LABEL[cardStateOf(node.state)];
 
-  const describe = (thread: GroupThread, detail: string) =>
-    thread.id === node.thread.id ? detail : `Sub-chat ${thread.displayTitle}: ${detail}`;
-
   const detail = [
-    ...node.family.flatMap((thread) =>
-      (thread.work?.optionalInput ?? []).map((input) => describe(thread, input.label)),
-    ),
+    ...work.optionalInput.map((input) => input.label),
     reconnectReason(node) ??
-      describe(
-        source,
-        work.primary.label === "external"
-          ? (work.assessment.waitingOn ?? work.primary.reason.text)
-          : work.primary.reason.text,
-      ),
+      (work.primary.label === "external"
+        ? (work.assessment.waitingOn ?? work.primary.reason.text)
+        : work.primary.reason.text),
     ...(node.state === "need" || optionalDecision
-      ? node.family.flatMap((thread) =>
-          (thread.work?.activity ?? []).map((activity) => describe(thread, activity.label)),
-        )
+      ? work.activity.map((activity) => activity.label)
       : []),
-    ...(node.thread.work?.failures ?? []).map((failure) => failure.text),
+    ...work.failures.map((failure) => failure.text),
   ];
 
   return { verb: label, reason: [...new Set(detail)].join(" · ") };
@@ -139,19 +119,13 @@ export function rowSummary(node: ChatNode, subtitle: string | null): string | nu
 
   if (node.state === "run" && !asking) return null;
   const title = node.thread.displayTitle.trim().toLocaleLowerCase();
+  const work = node.thread.work;
 
-  const describe = (thread: GroupThread, detail: string) =>
-    thread.id === node.thread.id ? detail : `Sub-chat ${thread.displayTitle}: ${detail}`;
-
-  if (asking) {
+  if (asking && work !== null) {
     const optionalQuestions = [
       ...new Set(
-        node.family
-          .flatMap((thread) =>
-            (thread.work?.optionalInput ?? []).map((input) =>
-              cleanNeedsYouSubtitle(describe(thread, input.label), node.thread.displayTitle),
-            ),
-          )
+        work.optionalInput
+          .map((input) => cleanNeedsYouSubtitle(input.label, node.thread.displayTitle))
           .filter((item): item is string => item !== null),
       ),
     ];
@@ -160,12 +134,8 @@ export function rowSummary(node: ChatNode, subtitle: string | null): string | nu
 
     const requiredQuestions = [
       ...new Set(
-        node.family
-          .flatMap((thread) =>
-            (thread.work?.requiredInput ?? []).map((input) =>
-              cleanNeedsYouSubtitle(describe(thread, input.label), node.thread.displayTitle),
-            ),
-          )
+        work.requiredInput
+          .map((input) => cleanNeedsYouSubtitle(input.label, node.thread.displayTitle))
           .filter((item): item is string => item !== null),
       ),
     ];
@@ -174,13 +144,9 @@ export function rowSummary(node: ChatNode, subtitle: string | null): string | nu
   }
 
   if (asking || node.state === "need" || node.state === "blk") {
-    const source = familyWorkSource(node);
-    const text = source.work?.primary.reason.text ?? null;
+    const text = work?.primary.reason.text ?? null;
 
-    return cleanNeedsYouSubtitle(
-      text === null ? null : describe(source, text),
-      node.thread.displayTitle,
-    );
+    return cleanNeedsYouSubtitle(text, node.thread.displayTitle);
   }
 
   const meaningful = (value: string | null) => {

@@ -1683,7 +1683,7 @@ describe("inbox scenarios on the real server", () => {
     });
   });
 
-  it("surfaces an idle parent with a visible failed child in Inbox as Failed with a child resume target", async () => {
+  it("keeps a visible failed child and any legacy child receipt off the parent Inbox entry", async () => {
     await withWorld("visible-failed-child-problem", async (world) => {
       const parent = seedChat(world);
       const child = seedChat(world, { parentThreadId: parent.id });
@@ -1696,22 +1696,31 @@ describe("inbox scenarios on the real server", () => {
 
       await failAndDecide(world, child, "Run failing child step");
 
+      expect(failuresOf(world, child).at(-1)?.state).toBe("actionable");
+      expect(receiptsOf(world, parent)).toEqual([]);
+
+      world.harness.db
+        .insert(threadReceipts)
+        .values({
+          id: "rcpt_legacy_child",
+          seq: 999,
+          rootThreadId: parent.id,
+          threadId: child.id,
+          cause: "problem",
+          summary: "Failed: legacy child error",
+          outcomeRef: null,
+          waitId: null,
+          coveredInputIds: "[]",
+          createdAt: Date.now(),
+          handledAt: null,
+          handledByMoveId: null,
+        })
+        .run();
+
       const current = await snapshot(world);
-      expect(current.waiting.some((item) => item.threadId === parent.id)).toBe(
-        false,
-      );
-      expect(entryOf(current, parent.id)).toMatchObject({
-        view: "inbox",
-        state: "failed",
-        card: {
-          kind: "problem",
-          primary: {
-            kind: "resume",
-            targetThreadId: child.id,
-            targetTitle: "Failing child",
-          },
-        },
-      });
+      expect(entryOf(current, parent.id)?.state).not.toBe("failed");
+      expect(entryOf(current, parent.id)?.card?.kind).not.toBe("problem");
+      expect(entryOf(current, parent.id)?.card?.causes ?? []).toEqual([]);
     });
   });
 

@@ -1,31 +1,10 @@
-import { z } from "zod";
-import { experimental_threadIndicators } from "@omnyo/plugin-sdk/app";
 import type { PluginSidebarThread } from "@omnyo/plugin-sdk/app";
 
 export type ChatState = "need" | "failed" | "blk" | "run" | "que" | "ext" | "done" | "idle";
 
 type SidebarWork = NonNullable<PluginSidebarThread["experimental_work"]>;
 
-const ownStateSchema = z.object({
-  primary: z.object({
-    label: z.enum([
-      "needs-you",
-      "failed",
-      "working",
-      "blocked",
-      "waiting",
-      "open",
-      "external",
-      "ready-to-archive",
-    ]),
-    reason: z.object({ code: z.string(), text: z.string() }),
-  }),
-  hasActivity: z.boolean(),
-});
-
-export type WorkSummary = SidebarWork & {
-  experimental_ownState?: z.infer<typeof ownStateSchema>;
-};
+export type WorkSummary = SidebarWork;
 
 export interface ThreadActivity {
   [key: string]: number;
@@ -63,19 +42,13 @@ export interface GroupThread {
 export function groupThreadOf(thread: PluginSidebarThread): GroupThread {
   const work = thread.experimental_work ?? null;
 
-  const ownState =
-    work !== null && "experimental_ownState" in work
-      ? ownStateSchema.optional().parse(work.experimental_ownState)
-      : undefined;
-
   return {
     ...thread,
     activity: { ...thread.activity },
     shelvedAt: thread.experimental_shelvedAt ?? null,
     shelfSortKey: thread.experimental_shelfSortKey ?? null,
     groupId: thread.experimental_groupId ?? null,
-    work:
-      work === null || ownState === undefined ? work : { ...work, experimental_ownState: ownState },
+    work,
   };
 }
 
@@ -118,12 +91,7 @@ export function continuationLabel(node: Pick<ChatNode, "continuation">): string 
 }
 
 function isWorking(work: WorkSummary | null): boolean {
-  const own = work?.experimental_ownState;
-
-  return (
-    (own?.primary.label ?? work?.primary.label) === "working" ||
-    (own?.hasActivity ?? (work?.activity.length ?? 0) > 0)
-  );
+  return work?.primary.label === "working" || (work?.activity.length ?? 0) > 0;
 }
 
 export function showsUnread(node: ChatNode): boolean {
@@ -138,8 +106,7 @@ const ASKING_LABELS: ReadonlySet<string> = new Set(["working", "needs-you"]);
 
 export function rootAttention(node: ChatNode) {
   const work = node.thread.work;
-  const own = work?.experimental_ownState;
-  const label = own?.primary.label ?? work?.primary.label;
+  const label = work?.primary.label;
 
   const optional = label !== "failed" && label !== "needs-you" ? work?.optionalInput[0] : undefined;
 
@@ -161,7 +128,7 @@ export function rootAttention(node: ChatNode) {
     unread: root && showsUnread(node),
     running,
     asking,
-    reason: optional?.label ?? own?.primary.reason.text ?? work?.primary.reason.text ?? null,
+    reason: optional?.label ?? work?.primary.reason.text ?? null,
   } satisfies {
     state: ChatState;
     unread: boolean;
@@ -171,38 +138,12 @@ export function rootAttention(node: ChatNode) {
   };
 }
 
-export function familyWorkSource(node: ChatNode): GroupThread {
-  const family = node.family.filter(
-    (thread) =>
-      thread.id === node.thread.id ||
-      (thread.work?.primary.label !== "failed" && thread.work?.primary.label !== "blocked"),
-  );
-
-  const required = family.find((thread) => thread.work?.primary.label === "needs-you");
-
-  if (required !== undefined) return required;
-
-  const failed = family.find((thread) => thread.work?.primary.label === "failed");
-
-  if (failed !== undefined) return failed;
-
-  const work = experimental_threadIndicators.strongest(family.map((thread) => thread.work));
-
-  return family.find((thread) => thread.work === work) ?? node.thread;
+export function isStopping(thread: Pick<GroupThread, "status">, state: ChatState): boolean {
+  return state === "run" && thread.status === "stopping";
 }
 
-const RUNNING_STATUSES: ReadonlySet<string> = new Set(["active", "starting"]);
-
-export function familyStopping(node: Pick<ChatNode, "state" | "family">): boolean {
-  return (
-    node.state === "run" &&
-    node.family.some((thread) => thread.status === "stopping") &&
-    !node.family.some((thread) => RUNNING_STATUSES.has(thread.status))
-  );
-}
-
-export function hasFamilyActivity(node: ChatNode): boolean {
-  return node.family.some((thread) => (thread.work?.activity.length ?? 0) > 0);
+export function hasOwnActivity(thread: Pick<GroupThread, "work">): boolean {
+  return (thread.work?.activity.length ?? 0) > 0;
 }
 
 export function threadActivityAt(
@@ -346,6 +287,9 @@ export function buildTree(threads: readonly GroupThread[]): ChatTree {
     const continuation =
       head !== undefined || (parent !== undefined && predecessorsOf(parent.id).has(thread.id));
 
+    if (!continuation && (explicitParentId !== null || thread.lifecycleOwnerThreadId !== null))
+      continue;
+
     nodes.set(thread.id, {
       thread,
       parentId: explicitParentId ?? head ?? null,
@@ -405,11 +349,8 @@ export function buildTree(threads: readonly GroupThread[]): ChatTree {
       node.descendants += 1 + child.descendants;
     }
 
-    node.family = [
-      node.thread,
-      ...node.children.filter((child) => !child.continuation).flatMap((child) => child.family),
-    ];
-    node.state = stateOfWork(familyWorkSource(node).work);
+    node.family = [node.thread];
+    node.state = node.own;
   };
 
   for (const root of roots) settle(root);
