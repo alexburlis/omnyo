@@ -1363,11 +1363,16 @@
 
   /* Fade the existing activity rim in partway while editing. */
   [data-composer-prompt-visible]:focus-within::after {
-    opacity: 0.55;
+    opacity: 0.32;
   }
 }
 
-[data-follow-up-composer-anchor]:has(
+/* A plugin can remain visible without an editor. Only that standalone
+   banner needs its own backdrop. A visible dock owns its rim and blur. */
+[data-follow-up-composer-anchor]:not(
+    [data-composer-prompt-visible],
+    [data-composer-mobile-action]
+  ):has(
     [data-composer-banner-attached]
       > [data-omnyo-plugin-root]
       > :not(:empty, [hidden])
@@ -1382,20 +1387,15 @@
 }
 
 html[data-window-vibrancy]
-  [data-follow-up-composer-anchor]:has(
+  [data-follow-up-composer-anchor]:not(
+    [data-composer-prompt-visible],
+    [data-composer-mobile-action]
+  ):has(
     [data-composer-banner-attached]
       > [data-omnyo-plugin-root]
       > :not(:empty, [hidden])
   )::before {
   backdrop-filter: none;
-}
-
-[data-follow-up-composer-anchor][data-composer-prompt-visible]
-  > [data-follow-up-composer]
-  [data-promptbox] {
-  border-radius: inherit;
-  background: transparent;
-  box-shadow: none;
 }
 
 [data-composer-banner-band-content] > .composer-background-activity {

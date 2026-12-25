@@ -43,7 +43,7 @@ The Onyx composer blurs the scrolling conversation. The [design playground](../R
 
 The composer and toasts share a highlight, a fine rim and an inset bevel. On supported browsers, the shared GlassLens filter bends the backdrop near the edge. The playground’s Edge refraction switch lets you isolate that effect. If frames drop, the app keeps the blur and turns off refraction.
 
-Use `--composer-reflection-strength` for the composer highlight (10%). On Sonner notifications, put the blur and tint on the moving list item. Its filter and opacity transitions can prevent a child from sampling the conversation. The playground test checks the rendered pixels against solid fields and fine lines.
+Use `--composer-reflection-strength` for the composer highlight (5%). The dock owns the entire backdrop and rim. Keep the editor inside it flat. A second blur on the inner form paints a rectangle over the rounded corners. On Sonner notifications, put the blur and tint on the moving list item. Its filter and opacity transitions can prevent a child from sampling the conversation. The playground test checks the rendered pixels against solid fields and fine lines.
 
 The chat title uses `--material-header-tint` over the chat background. Apply `--material-header-filter` and `--material-header-mask` to its backdrop. Keep the blur at full strength behind the title and fade it across the bottom quarter of the header. Use the solid background if the browser lacks backdrop filters or the user requests less transparency, more contrast or forced colours.
 

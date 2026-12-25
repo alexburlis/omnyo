@@ -167,7 +167,7 @@ describe("timeline and overlay materials", () => {
     );
 
     const banner =
-      "[data-follow-up-composer-anchor]:has([data-composer-banner-attached]>[data-omnyo-plugin-root]>:not(:empty,[hidden]))::before";
+      "[data-follow-up-composer-anchor]:not([data-composer-prompt-visible],[data-composer-mobile-action]):has([data-composer-banner-attached]>[data-omnyo-plugin-root]>:not(:empty,[hidden]))::before";
 
     const backdrop =
       '[data-sidebar-mobile-backdrop]:is([data-state="open"],[data-vaul-animate="false"])';

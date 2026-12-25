@@ -516,7 +516,7 @@ JSX text on its own line that starts with an empty-state phrase. The element aro
 | [apps/app/src/components/settings/ProvidersSettingsSection.tsx](../../../apps/app/src/components/settings/ProvidersSettingsSection.tsx) | 396 |
 | [apps/app/src/components/settings/TeamSettingsPage.tsx](../../../apps/app/src/components/settings/TeamSettingsPage.tsx) | 925 |
 | [apps/app/src/components/sharing/SharePopover.tsx](../../../apps/app/src/components/sharing/SharePopover.tsx) | 798, 802, 825 |
-| [apps/app/src/components/thread/ThreadContinueControl.tsx](../../../apps/app/src/components/thread/ThreadContinueControl.tsx) | 609 |
+| [apps/app/src/components/thread/ThreadContinueControl.tsx](../../../apps/app/src/components/thread/ThreadContinueControl.tsx) | 511 |
 | [apps/app/src/components/thread/timeline/ThreadTimelineSurface.tsx](../../../apps/app/src/components/thread/timeline/ThreadTimelineSurface.tsx) | 357 |
 | [apps/app/src/components/thread/timeline/TimelineFileDiffBlock.tsx](../../../apps/app/src/components/thread/timeline/TimelineFileDiffBlock.tsx) | 120 |
 | [apps/app/src/views/ProjectDetailSettingsView.tsx](../../../apps/app/src/views/ProjectDetailSettingsView.tsx) | 454 |

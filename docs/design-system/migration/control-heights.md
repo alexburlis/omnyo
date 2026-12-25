@@ -328,7 +328,7 @@ A touch height written by hand (32, 36, 40 px or a px value). Variants A and B. 
 | [apps/app/src/components/plugin/PluginComposerActions.tsx](../../../apps/app/src/components/plugin/PluginComposerActions.tsx) | 324 |
 | [apps/app/src/components/promptbox/composer-tool-button.ts](../../../apps/app/src/components/promptbox/composer-tool-button.ts) | 2, 5 |
 | [apps/app/src/components/promptbox/ComposerSendMenu.tsx](../../../apps/app/src/components/promptbox/ComposerSendMenu.tsx) | 161 |
-| [apps/app/src/components/promptbox/PromptBoxInternal.tsx](../../../apps/app/src/components/promptbox/PromptBoxInternal.tsx) | 316, 546 |
+| [apps/app/src/components/promptbox/PromptBoxInternal.tsx](../../../apps/app/src/components/promptbox/PromptBoxInternal.tsx) | 320, 550 |
 | [apps/app/src/components/promptbox/VoiceRecordingBar.tsx](../../../apps/app/src/components/promptbox/VoiceRecordingBar.tsx) | 23, 26 |
 | [apps/app/src/components/secondary-panel/BrowserTabContent.tsx](../../../apps/app/src/components/secondary-panel/BrowserTabContent.tsx) | 236 |
 | [apps/app/src/components/secondary-panel/FilePreview.tsx](../../../apps/app/src/components/secondary-panel/FilePreview.tsx) | 917, 928 |

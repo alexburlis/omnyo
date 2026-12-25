@@ -9,13 +9,13 @@ The composer stack is the stack of cards above the composer: running commands, t
 | A. A plugin copy of the row class | 3 | The focus ring, yes. The shared class, after [Build first](#build-first). |
 | B. The app's trailing slot, `PromptStackTrailing` | 4 | No: waits for the first [open question](#open-questions). |
 | C. The app's turning chevron, `PromptStackDisclosureChevron` | 2 | No: the same question. |
-| D. A single composer card that opens a body, drawn by hand | 2 | Yes. |
+| D. Panel, drawer, queue and error disclosures | See inventory | Preserve each disclosure target and its keyboard behavior. |
 
 Neighbouring families:
 
 | Site | Family |
 | --- | --- |
-| The queued messages toggle's `focus-visible:ring-1` (`apps/app/src/components/promptbox/banner/QueuedMessagesList.tsx:2198`) | [Focus rings](focus-rings.md). The toggle itself (`:2190`) is listed here as left alone, not its ring. |
+| Focus rings on queue and drawer buttons | [Focus rings](focus-rings.md) covers the ring. This page covers the triggers. |
 | The two preview cards' frame (`my-2 overflow-hidden rounded-lg border border-border bg-surface-recessed`, `workflows/src/app.tsx:1038`, `browser-automation/app.tsx:319`) | [Cards](cards.md) |
 | The open buttons beside the rows (`border-l border-border/35` in `WORKFLOW_OPEN_BUTTON_CLASS` and `EXPAND_BUTTON_CLASS`) | [Borders](borders.md) and [Icon buttons](icon-buttons.md) |
 | `PromptStackMoreCount`, the app's "+N more" pill (`prompt-stack-header.tsx:51`) | [Count badges](count-badges.md), where it is an open question. It goes when variant B moves. |
@@ -74,35 +74,9 @@ export function PromptStackDisclosureChevron({ isExpanded }: { isExpanded: boole
 | B. `<PromptStackTrailing … />` | `ThreadPromptContextBanner.tsx` 199, 542 (with `moreCount`); `ThreadBackgroundCommandsCard.tsx` 282, 287 (with `moreCount`) |
 | C. `<PromptStackDisclosureChevron … />` | `CollapsibleActiveStackCard.tsx:115`, `ThreadTodoCard.tsx:220` |
 
-### D. A single composer card that opens a body
+### D. Composer disclosures
 
-The suggested reply card (`apps/app/src/components/promptbox/ComposerSuggestionCard.tsx`) folds to one row on a phone. The row opens the card; the open card's title becomes a toggle that folds it again. Both are hand-built: the row has its own 40 px class, an outside `FOCUS_RING_CLASS` and a raw `ChevronDown`, and the two buttons sit in different branches, so opening the card from the keyboard unmounts the focused row and drops focus on the page.
-
-```tsx
-// apps/app/src/components/promptbox/ComposerSuggestionCard.tsx:86, shown while folded on a phone
-<button
-  type="button"
-  aria-label="Show suggested reply"
-  aria-expanded={false}
-  data-composer-suggestion-action=""
-  className={cn(
-    "flex h-10 min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-sm text-left text-sm",
-    FOCUS_RING_CLASS,
-  )}
-  onMouseDown={preventFocusSteal}
-  onClick={() => setExpandedSuggestion(suggestion.text)}
->
-  <Icon name="Sparkles" className="size-3.5 shrink-0 text-subtle-foreground" />
-  <span className="min-w-0 flex-1 truncate text-muted-foreground">{suggestion.text}</span>
-  <Icon name="ChevronDown" className="size-3.5 shrink-0 text-subtle-foreground" />
-</button>
-
-// :145, the open card's title on a phone
-<button type="button" aria-label="Hide suggested reply" aria-expanded={true} … onClick={() => setExpandedSuggestion(null)}>
-  Suggested reply
-  <Icon name="ChevronUp" className="size-3.5" />
-</button>
-```
+The Glance button expands its panel. Live activity, reminders and waits share a drawer above the editor. The queue keeps its first row visible and expands the rest from its count. The error card uses a separate count to reveal additional failures. The inventory identifies each trigger by its attributes or drawer action.
 
 ## Recipe
 
@@ -167,77 +141,9 @@ const WORKFLOW_HEADER_BUTTON_CLASS = cn(PROMPT_STACK_CARD_HEADER_BUTTON_CLASS, "
 
 `cn` is `tailwind-merge`, so `w-auto` replaces the shared `w-full`. `bg-transparent` can go: a `button` with no background class has none.
 
-### D. A hand-built card row → the stack row and the shared parts
+### D. Composer disclosures
 
-The suggestion card is app code, so it imports the row class from `PromptStackCard.tsx` today (from the shared module after [Build first](#build-first)). Call the hook before the component's first `return`:
-
-```tsx
-// After: apps/app/src/components/promptbox/ComposerSuggestionCard.tsx
-import {
-  PROMPT_STACK_DISCLOSURE_TRIGGER_CLASS,
-  PromptStackChevron,
-  useDisclosureFocusHandoff,
-} from "@omnyo/shared-ui/prompt-stack-disclosure";
-import { PROMPT_STACK_CARD_HEADER_BUTTON_CLASS } from "./banner/PromptStackCard";
-
-const isOpen = expandedSuggestion === suggestion.text;
-const focus = useDisclosureFocusHandoff(isOpen, () =>
-  setExpandedSuggestion(isOpen ? null : suggestion.text),
-);
-
-// The folded row (:86); the section's px-3 becomes pr-3
-<button
-  ref={focus.triggerRef}
-  type="button"
-  aria-label="Show suggested reply"
-  aria-expanded={false}
-  data-composer-suggestion-action=""
-  className={cn(
-    PROMPT_STACK_CARD_HEADER_BUTTON_CLASS,
-    PROMPT_STACK_DISCLOSURE_TRIGGER_CLASS,
-    "min-h-10 w-auto flex-1 text-sm",
-  )}
-  onMouseDown={preventFocusSteal}
-  onClick={(event) =>
-    event.currentTarget === document.activeElement
-      ? focus.onTriggerClick()
-      : setExpandedSuggestion(suggestion.text)
-  }
->
-  <Icon name="Sparkles" className="size-3.5 shrink-0 text-subtle-foreground" />
-  <span className="min-w-0 flex-1 truncate text-muted-foreground">{suggestion.text}</span>
-  <PromptStackChevron isExpanded={false} />
-</button>
-
-// The open card's title toggle (:145) keeps its look and takes the collapse ref
-<button
-  ref={focus.collapseRef}
-  type="button"
-  aria-label="Hide suggested reply"
-  aria-expanded={true}
-  data-composer-suggestion-action=""
-  className={cn("flex cursor-pointer items-center gap-1 rounded-sm", FOCUS_RING_CLASS)}
-  onMouseDown={preventFocusSteal}
-  onClick={(event) =>
-    event.currentTarget === document.activeElement
-      ? focus.onCollapseClick()
-      : setExpandedSuggestion(null)
-  }
->
-  Suggested reply
-  <Icon name="ChevronUp" className="size-3.5" />
-</button>
-```
-
-| Piece | Why |
-| --- | --- |
-| `PROMPT_STACK_CARD_HEADER_BUTTON_CLASS` with `PROMPT_STACK_DISCLOSURE_TRIGGER_CLASS` | The stack row's hover, padding and inset ring (`INSET_FOCUS_RING_CLASS`) replace the hand-written class and `FOCUS_RING_CLASS`. |
-| `min-h-10 w-auto flex-1 text-sm` | The row shows only on a phone, where the card keeps its 40 px tap height and 14 px text; `w-auto flex-1` leaves room for the dismiss button on the same line. |
-| `PromptStackChevron isExpanded={false}` | Replaces the raw `ChevronDown`; its 32 px slot sits inside the row's own right padding. |
-| `useDisclosureFocusHandoff`, only when the button had focus | Keyboard users land on the Hide toggle when the card opens and back on the row when it folds. A tap never focuses the button (`preventFocusSteal`), so it toggles directly and the composer keeps focus and the phone keyboard stays up. |
-| The title toggle, not `PromptStackCollapseRow` | The open card already folds from its header; a collapse row would add a row at its foot that the card does not have. |
-
-`ComposerSuggestionCard.test.tsx` finds both buttons by name; the names do not change.
+Keep the shared disclosure controls in the composer frame. Match each trigger to its panel with `aria-expanded` and `aria-controls`. Preserve the panel and drawer keyboard handlers, including focus return on Escape. Keep the queue’s first row actionable while later messages are collapsed. Suggested replies already use the strip and shared buttons.
 
 ### B and C. The app's trailing parts (after the open question)
 
@@ -263,8 +169,6 @@ If the owner picks the turning chevron instead, change `PromptStackChevron` in [
 | The plugin row buttons that take a copied class through its constant (`browser-automation/app.tsx:329`, `workflows/src/app.tsx:830`, `:910`) | Their markup does not change: the constant does (variant A, counted on its own line), so counting the buttons too would count each copy twice. |
 | `PendingInteractionShell.tsx` fold row (`:276`, the phone bar) and title toggle (`:368`) | The one shell every pending interaction above the composer renders through. The phone bar is a 32 to 36 px `rounded-2xl` bar with a status dot, label, status and chevron that opens a `ResponsiveDrawerShell`; the desktop title toggle sits in a header with a badge, progress and actions. Neither is the 32 px stack row and neither copies its class. Their `focus-visible:ring-1` rings are [Focus rings](focus-rings.md) sites. |
 | The chevrons that turn 180° in the two preview cards (`workflows/src/app.tsx:1096`, `browser-automation/app.tsx:371`) | They work like `PromptStackDisclosureChevron`; the first open question decides them too. The workflow card above the composer already uses `PromptStackChevron` (`workflows/src/app.tsx:844`). |
-| The folded queued-messages row (`QueuedMessagesList.tsx:2158`, class at `:2165`) | A 40 px row (`min-h-10`) that hovers to `bg-state-hover`, with its own focus ring. It is not the 32 px stack row; see the third open question. |
-| The queued-messages toggle (`QueuedMessagesList.tsx:2190`) | A trailing `+N` count with a chevron that turns 180°, in `PROMPT_STACK_ROW_ACTION_TAKEOVER_CLASS`: the same kind of trailing part as variants B and C, so it waits for the first open question. Its ring (`:2198`) is a [Focus rings](focus-rings.md) site. |
 
 ## Check your work
 
@@ -298,26 +202,48 @@ The `PromptStackCard` frame does not need to move. It is `CONTEXT_CARD_CLASS` pl
 
 ```inventory
 { "rules": [
+    {"id": "composer-disclosures", "tag": "button", "pattern": "data-(?:panel-toggle|queued-messages-toggle|composer-error-more|composer-strip-overflow)=", "paths": ["apps/app/src/components/promptbox"], "note": "Use shared disclosure controls for the panel, queue, error count and strip overflow. Keep expansion state on the trigger."},
+    {"id": "composer-drawer-actions", "tag": "button", "pattern": "toggleDrawer\\(\"(?:live|notices|waits)\"\\)", "paths": ["apps/app/src/components/promptbox", "apps/app/src/components/thread"], "note": "Use the shared disclosure row for actions that open the live activity, notices or waits drawer."},
     {"id": "editor-role", "pattern": "setAttribute\\(\"role\", \"(?:combobox|textbox)\"\\)", "paths": ["apps/app/src/components/promptbox/PromptBoxInternal.tsx"], "leave": true, "note": "The editor changes its role when typeahead opens and closes. Preserve the active descendant, controls and expanded state on the same DOM node."},
   { "id": "copied-composer-row-class", "pattern": "min-h-8\\b[^\"]*\\bhover:bg-background/80", "paths": ["apps/app/src", "packages", "plugins", "standalone-plugins"], "exclude": ["apps/app/src/components/promptbox/banner/PromptStackCard.tsx", "packages/plugin-registry"], "fileTypes": ["ts", "tsx"], "note": "A copy of the composer stack's row class. Variant A. Add `INSET_FOCUS_RING_CLASS` now; replace the copy with `PROMPT_STACK_CARD_HEADER_BUTTON_CLASS` after Build first." },
   { "id": "copied-row-class-buttons", "tag": "button", "leave": true, "pattern": "className=\\{(?:cn\\(\\s*)?(?:WORKFLOW_HEADER_BUTTON_CLASS|HEADER_BUTTON_CLASS)\\b", "paths": ["plugins/browser-automation", "plugins/workflows"], "note": "Leave: the row buttons that draw a copied row class through its constant: the browser preview card's header toggle (`browser-automation/app.tsx`, `HEADER_BUTTON_CLASS`), the workflow card row and the folded workflow stack (`workflows/src/app.tsx`, `WORKFLOW_HEADER_BUTTON_CLASS`). The button markup stays as it is; their look changes in the constant, which `copied-composer-row-class` counts (Variant A). The folded stack keeps its `\"w-full\"`, which overrides the constant's `w-auto`." },
   { "id": "app-trailing-parts", "pattern": "<PromptStack(?:DisclosureChevron|Trailing)\\b", "paths": ["apps/app/src", "packages", "plugins", "standalone-plugins"], "exclude": ["apps/app/src/components/promptbox/banner/prompt-stack-header.tsx", "packages/plugin-registry"], "fileTypes": ["tsx"], "note": "The app's own trailing slot and turning chevron. Variants B and C; they wait for the first open question." },
   { "id": "app-stack-rows", "tag": "button", "leave": true, "pattern": "PROMPT_STACK_DISCLOSURE_TRIGGER_CLASS|CONTEXT_CARD_TOGGLE_CLASS", "paths": ["apps/app/src/components/promptbox/banner"], "note": "Leave: the app's own stack rows, built from `PROMPT_STACK_CARD_HEADER_BUTTON_CLASS` (directly, through `activityRowClass` or a local alias) with `PROMPT_STACK_DISCLOSURE_TRIGGER_CLASS`, and `ParentThreadSectionToggle`'s button, built from the shared `CONTEXT_CARD_TOGGLE_CLASS`. They copy nothing: `PromptStackCard.tsx:13` owns the row class until Build first moves it, and their imports follow it there." },
-  { "id": "queued-messages-toggles", "tag": "button", "leave": true, "pattern": "aria-label=(?:\\{`Show \\$\\{queuedMessages\\.length\\} queued messages`\\}|\"Toggle queued messages\")", "paths": ["apps/app/src/components/promptbox/banner/QueuedMessagesList.tsx"], "note": "Leave: the folded queued-messages row (a 40 px `min-h-10` row hovering to `bg-state-hover`, the third open question) and the queued-messages toggle (a `+N` count and a turning chevron, which wait for the first open question)." },
   { "id": "pending-interaction-shell-toggles", "tag": "button", "leave": true, "pattern": "aria-expanded=\\{isExpanded\\} aria-label=\\{label\\}", "paths": ["apps/app/src/components/thread/pending-interactions/PendingInteractionShell.tsx"], "note": "Leave: the phone fold bar and the desktop title toggle of `PendingInteractionShell`, the shell of every pending interaction above the composer. A `rounded-2xl` bar that opens a drawer and a title in a header with badge, progress and actions: neither is the 32 px stack row nor a copy of its class." }
 ],
-  "sites": [
-    { "file": "apps/app/src/components/promptbox/ComposerSuggestionCard.tsx", "symbol": "suggested reply phone fold", "lines": [86, 145], "note": "Variant D: the folded row (`Show suggested reply`) becomes the stack row with `PROMPT_STACK_DISCLOSURE_TRIGGER_CLASS` and `PromptStackChevron`; it and the open card's title toggle (`Hide suggested reply`) share `useDisclosureFocusHandoff`." },
-    {"file": "apps/app/src/components/promptbox/ComposerPanels.tsx", "symbol": "Panel disclosure", "lines": [198], "note": "Use the shared composer stack pattern."},
-    {"file": "apps/app/src/components/promptbox/banner/QueuedMessagesList.tsx", "symbol": "Queued messages disclosure", "lines": [2192], "note": "Keep the dedicated queued messages disclosure.", "leave": true}
-  ] }
+  "sites": [] }
 ```
 
 <!-- inventory:start -->
 
 _Generated by `node scripts/design-system-inventory.mjs` from the block above. Do not edit by hand; rerun it after a change._
 
-**8 matching lines in 6 files** (plugins 3 · app 5), plus 2 listed by hand.
+**20 matching lines in 16 files** (app 17 · plugins 3).
+
+### `composer-disclosures` — 4 elements in 4 files
+
+Use shared disclosure controls for the panel, queue, error count and strip overflow. Keep expansion state on the trigger.
+
+| File | Lines |
+| --- | --- |
+| [apps/app/src/components/promptbox/banner/QueuedMessagesList.tsx](../../../apps/app/src/components/promptbox/banner/QueuedMessagesList.tsx) | 2149 |
+| [apps/app/src/components/promptbox/chrome/ComposerErrorCard.tsx](../../../apps/app/src/components/promptbox/chrome/ComposerErrorCard.tsx) | 51 |
+| [apps/app/src/components/promptbox/chrome/ComposerUnifiedStrip.tsx](../../../apps/app/src/components/promptbox/chrome/ComposerUnifiedStrip.tsx) | 233 |
+| [apps/app/src/components/promptbox/ComposerPanels.tsx](../../../apps/app/src/components/promptbox/ComposerPanels.tsx) | 253 |
+
+### `composer-drawer-actions` — 8 elements in 7 files
+
+Use the shared disclosure row for actions that open the live activity, notices or waits drawer.
+
+| File | Lines |
+| --- | --- |
+| [apps/app/src/components/promptbox/banner/ThreadBackgroundCommandsCard.tsx](../../../apps/app/src/components/promptbox/banner/ThreadBackgroundCommandsCard.tsx) | 406 |
+| [apps/app/src/components/promptbox/banner/ThreadPromptModeCard.tsx](../../../apps/app/src/components/promptbox/banner/ThreadPromptModeCard.tsx) | 41 |
+| [apps/app/src/components/promptbox/banner/ThreadWorkflowStack.tsx](../../../apps/app/src/components/promptbox/banner/ThreadWorkflowStack.tsx) | 85 |
+| [apps/app/src/components/promptbox/chrome/ComposerLiveActivityItem.tsx](../../../apps/app/src/components/promptbox/chrome/ComposerLiveActivityItem.tsx) | 117 |
+| [apps/app/src/components/thread/ThreadContinueControl.tsx](../../../apps/app/src/components/thread/ThreadContinueControl.tsx) | 720 |
+| [apps/app/src/components/thread/ThreadInboxReason.tsx](../../../apps/app/src/components/thread/ThreadInboxReason.tsx) | 1139 |
+| [apps/app/src/components/thread/user-questions/NativeThreadAttention.tsx](../../../apps/app/src/components/thread/user-questions/NativeThreadAttention.tsx) | 303, 396 |
 
 ### `copied-composer-row-class` — 3 lines in 2 files
 
@@ -335,20 +261,13 @@ The app's own trailing slot and turning chevron. Variants B and C; they wait for
 | File | Lines |
 | --- | --- |
 | [apps/app/src/components/promptbox/banner/CollapsibleActiveStackCard.tsx](../../../apps/app/src/components/promptbox/banner/CollapsibleActiveStackCard.tsx) | 115 |
-| [apps/app/src/components/promptbox/banner/ThreadBackgroundCommandsCard.tsx](../../../apps/app/src/components/promptbox/banner/ThreadBackgroundCommandsCard.tsx) | 380, 385 |
-| [apps/app/src/components/promptbox/banner/ThreadPromptContextBanner.tsx](../../../apps/app/src/components/promptbox/banner/ThreadPromptContextBanner.tsx) | 147 |
+| [apps/app/src/components/promptbox/banner/ThreadBackgroundCommandsCard.tsx](../../../apps/app/src/components/promptbox/banner/ThreadBackgroundCommandsCard.tsx) | 498, 503 |
+| [apps/app/src/components/promptbox/banner/ThreadPromptContextBanner.tsx](../../../apps/app/src/components/promptbox/banner/ThreadPromptContextBanner.tsx) | 151 |
 | [apps/app/src/components/promptbox/banner/ThreadTodoCard.tsx](../../../apps/app/src/components/promptbox/banner/ThreadTodoCard.tsx) | 220 |
-
-### Listed by hand
-
-| File | Where | Change |
-| --- | --- | --- |
-| [apps/app/src/components/promptbox/ComposerSuggestionCard.tsx](../../../apps/app/src/components/promptbox/ComposerSuggestionCard.tsx) | `suggested reply phone fold`, lines 86, 145 | Variant D: the folded row (`Show suggested reply`) becomes the stack row with `PROMPT_STACK_DISCLOSURE_TRIGGER_CLASS` and `PromptStackChevron`; it and the open card's title toggle (`Hide suggested reply`) share `useDisclosureFocusHandoff`. |
-| [apps/app/src/components/promptbox/ComposerPanels.tsx](../../../apps/app/src/components/promptbox/ComposerPanels.tsx) | `Panel disclosure`, lines 198 | Use the shared composer stack pattern. |
 
 ## Left alone on purpose
 
-13 more sites match this family but stay as they are, for the reason in each rule, plus 1 listed by hand. They are listed so that every raw element in the [census](README.md#census) has an owner.
+13 more sites match this family but stay as they are, for the reason in each rule. They are listed so that every raw element in the [census](README.md#census) has an owner.
 
 ### `editor-role` — 2 lines in 1 files
 
@@ -356,7 +275,7 @@ The editor changes its role when typeahead opens and closes. Preserve the active
 
 | File | Lines |
 | --- | --- |
-| [apps/app/src/components/promptbox/PromptBoxInternal.tsx](../../../apps/app/src/components/promptbox/PromptBoxInternal.tsx) | 4435, 4451 |
+| [apps/app/src/components/promptbox/PromptBoxInternal.tsx](../../../apps/app/src/components/promptbox/PromptBoxInternal.tsx) | 4439, 4455 |
 
 ### `copied-row-class-buttons` — 3 elements in 2 files
 
@@ -374,17 +293,11 @@ Leave: the app's own stack rows, built from `PROMPT_STACK_CARD_HEADER_BUTTON_CLA
 | File | Lines |
 | --- | --- |
 | [apps/app/src/components/promptbox/banner/CollapsibleActiveStackCard.tsx](../../../apps/app/src/components/promptbox/banner/CollapsibleActiveStackCard.tsx) | 80 |
-| [apps/app/src/components/promptbox/banner/ThreadBackgroundCommandsCard.tsx](../../../apps/app/src/components/promptbox/banner/ThreadBackgroundCommandsCard.tsx) | 328 |
-| [apps/app/src/components/promptbox/banner/ThreadPromptContextBanner.tsx](../../../apps/app/src/components/promptbox/banner/ThreadPromptContextBanner.tsx) | 125 |
+| [apps/app/src/components/promptbox/banner/ThreadBackgroundCommandsCard.tsx](../../../apps/app/src/components/promptbox/banner/ThreadBackgroundCommandsCard.tsx) | 446 |
+| [apps/app/src/components/promptbox/banner/ThreadPromptContextBanner.tsx](../../../apps/app/src/components/promptbox/banner/ThreadPromptContextBanner.tsx) | 129 |
 | [apps/app/src/components/promptbox/banner/ThreadTodoCard.tsx](../../../apps/app/src/components/promptbox/banner/ThreadTodoCard.tsx) | 181 |
 | [apps/app/src/components/promptbox/banner/ThreadWorkflowCard.tsx](../../../apps/app/src/components/promptbox/banner/ThreadWorkflowCard.tsx) | 69 |
-| [apps/app/src/components/promptbox/banner/ThreadWorkflowStack.tsx](../../../apps/app/src/components/promptbox/banner/ThreadWorkflowStack.tsx) | 82 |
-
-### `queued-messages-toggles` — 0 elements in 0 files
-
-Leave: the folded queued-messages row (a 40 px `min-h-10` row hovering to `bg-state-hover`, the third open question) and the queued-messages toggle (a `+N` count and a turning chevron, which wait for the first open question).
-
-None.
+| [apps/app/src/components/promptbox/banner/ThreadWorkflowStack.tsx](../../../apps/app/src/components/promptbox/banner/ThreadWorkflowStack.tsx) | 129 |
 
 ### `pending-interaction-shell-toggles` — 2 elements in 1 files
 
@@ -394,16 +307,9 @@ Leave: the phone fold bar and the desktop title toggle of `PendingInteractionShe
 | --- | --- |
 | [apps/app/src/components/thread/pending-interactions/PendingInteractionShell.tsx](../../../apps/app/src/components/thread/pending-interactions/PendingInteractionShell.tsx) | 279, 371 |
 
-### Left alone, listed by hand
-
-| File | Where | Change |
-| --- | --- | --- |
-| [apps/app/src/components/promptbox/banner/QueuedMessagesList.tsx](../../../apps/app/src/components/promptbox/banner/QueuedMessagesList.tsx) | `Queued messages disclosure`, lines 2192 | Keep the dedicated queued messages disclosure. |
-
 <!-- inventory:end -->
 
 ## Open questions
 
 - **Owner:** The app's cards turn their chevron 180° when open (`PromptStackDisclosureChevron`, `prompt-stack-header.tsx:33`), and so do the two plugin preview cards. The shared `PromptStackChevron` removes it and keeps the slot (`prompt-stack-disclosure.tsx:130`). Which should the composer stack do? **Until decided:** leave variants B and C and the preview-card chevrons; move only variant A; use `PromptStackChevron` in new rows, as the catalog does.
 - **Owner:** Stack rows hover to `bg-background/80`, while `CONTEXT_CARD_TOGGLE_CLASS` (`chrome-style-tokens.ts:19`) and `PromptStackCollapseRow` (`prompt-stack-disclosure.tsx:7`) hover to `bg-state-hover`. Should the stack have one hover? **Until decided:** keep `hover:bg-background/80` in the shared row class.
-- The folded queued-messages row (`QueuedMessagesList.tsx:2165`) is 40 px (`min-h-10`) and hovers to `bg-state-hover`, unlike the 32 px stack row. **Until decided:** leave it; the inventory lists it as left alone.

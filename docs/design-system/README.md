@@ -31,7 +31,9 @@ in the [component catalog](../../apps/app/.ladle/catalog/README.md).
    while keeping edits. **Reset all** clears them.
 2. In **Glass**, try **Stack** for three sample notifications. Select
    **Error** to retry or **Success** to undo a sample action. Set the preview
-   duration to 0 to keep a toast open. **Clear** dismisses the samples.
+   duration to 0 to keep a toast open. Try **Needs you** to preview a question
+   alongside a timed notification. The sample waits for your answer and does
+   not affect any chat. **Clear** dismisses the samples.
 3. Switch apps in the desktop icon strip, open the app picker from the title,
    search chats, right-click a row, expand **Glance** or hover over the branch.
    Destinations filter local sample chats. **Replay menu** opens the project
@@ -322,7 +324,7 @@ page's questions before migrating the family that depends on it, then delete
 them from the page. Generated from the pages:
 
 <!-- open-questions:start -->
-361 questions on 120 pages.
+360 questions on 120 pages.
 
 | Page | Open questions |
 | --- | --- |
@@ -379,7 +381,6 @@ them from the page. Generated from the pages:
 | [Motion](foundations/motion.md#open-questions) (`foundations/motion.md`) | 3 |
 | [Status tones](foundations/status-tones.md#open-questions) (`foundations/status-tones.md`) | 3 |
 | [Avatars](migration/avatars.md#open-questions) (`migration/avatars.md`) | 3 |
-| [Composer stack](migration/composer-stack.md#open-questions) (`migration/composer-stack.md`) | 3 |
 | [Control heights](migration/control-heights.md#open-questions) (`migration/control-heights.md`) | 3 |
 | [Copy buttons](migration/copy-buttons.md#open-questions) (`migration/copy-buttons.md`) | 3 |
 | [Dialogs](migration/dialogs.md#open-questions) (`migration/dialogs.md`) | 3 |
@@ -409,6 +410,7 @@ them from the page. Generated from the pages:
 | [Toggle group](components/toggle-group.md#open-questions) (`components/toggle-group.md`) | 2 |
 | [Layers](foundations/layers.md#open-questions) (`foundations/layers.md`) | 2 |
 | [Code blocks](migration/code-blocks.md#open-questions) (`migration/code-blocks.md`) | 2 |
+| [Composer stack](migration/composer-stack.md#open-questions) (`migration/composer-stack.md`) | 2 |
 | [Disabled opacity](migration/disabled-opacity.md#open-questions) (`migration/disabled-opacity.md`) | 2 |
 | [Dividers](migration/dividers.md#open-questions) (`migration/dividers.md`) | 2 |
 | [Icon tiles](migration/icon-tiles.md#open-questions) (`migration/icon-tiles.md`) | 2 |

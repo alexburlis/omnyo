@@ -364,7 +364,7 @@ A compositor layer kept for the element's whole life. Variant H. The commented l
 
 | File | Lines |
 | --- | --- |
-| [apps/app/src/components/promptbox/PromptBoxInternal.tsx](../../../apps/app/src/components/promptbox/PromptBoxInternal.tsx) | 4814 |
+| [apps/app/src/components/promptbox/PromptBoxInternal.tsx](../../../apps/app/src/components/promptbox/PromptBoxInternal.tsx) | 4813 |
 | [apps/app/src/components/ui/sidebar.tsx](../../../apps/app/src/components/ui/sidebar.tsx) | 2528, 2545, 2570, 3030 |
 | [standalone-plugins/canvas/app.css](../../../standalone-plugins/canvas/app.css) | 306, 343, 1131 |
 | [standalone-plugins/canvas/components/world.tsx](../../../standalone-plugins/canvas/components/world.tsx) | 1866 |

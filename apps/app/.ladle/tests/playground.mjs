@@ -173,6 +173,12 @@ try {
   );
   await defaults();
   const composer = preview.locator("[data-follow-up-composer-anchor]");
+  const editor = composer.locator("[data-promptbox]");
+
+  await expect(editor).toHaveCSS("backdrop-filter", "none");
+  await expect(editor).toHaveCSS("background-image", "none");
+  await expect(editor).toHaveCSS("box-shadow", "none");
+  await expect(control("reflection")).toHaveValue("5");
   const glass = page.getByRole("switch", { name: "Glass finish" });
   await expect(glass).toBeChecked();
   const refraction = page.getByRole("switch", { name: "Edge refraction" });
@@ -302,6 +308,23 @@ try {
   await edit("toastDuration", "600");
   await expect(panels).toHaveCount(0);
 
+  await edit("toastDuration", "0");
+  await button("Needs you").click();
+  await expect(titles).toHaveText([
+    "Needs you · Weekend timetable",
+    "Preview ready",
+  ]);
+  assert.equal(new URL(page.url()).searchParams.get("toast"), "needs");
+  await expect(toast.first()).toHaveAttribute("data-x-position", "right");
+  await expect(
+    panels.first().getByRole("button", { name: "Dismiss notification" }),
+  ).toHaveCount(0);
+  await edit("toastDuration", "600");
+  await expect(titles).toHaveText(["Needs you · Weekend timetable"]);
+  await preview.getByRole("button", { name: "Include buses" }).click();
+  await expect(titles).toHaveText(["Preview answer"]);
+  await clear();
+
   await preview.getByRole("button", { name: "Search", exact: true }).click();
   const search = preview.getByLabel("Search chats");
   const rows = preview.locator("[data-sidebar-thread-id]");
@@ -410,6 +433,11 @@ try {
   const mobileToast = await toast.first().boundingBox();
   const mobilePanel = await panels.first().boundingBox();
   assert(Math.abs(mobileToast.width - mobilePanel.width) < 1);
+  await clear();
+  await button("Needs you").click();
+  await expect(panels).toHaveCount(2);
+  await preview.getByRole("button", { name: "Trains only" }).click();
+  await expect(titles).toHaveText(["Preview answer", "Preview ready"]);
   await clear();
   await button("Replay menu").click();
   const sheet = preview.getByRole("dialog", { name: "Projects" });

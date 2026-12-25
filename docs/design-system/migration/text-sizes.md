@@ -518,8 +518,8 @@ Variant E: px and rem sizes in plugin CSS and CSS strings. Use `var(--text-*)`. 
 
 | File | Lines |
 | --- | --- |
-| [apps/app/src/app.css](../../../apps/app/src/app.css) | 2009 |
-| [apps/app/src/components/promptbox/composer-panels.css](../../../apps/app/src/components/promptbox/composer-panels.css) | 51 |
+| [apps/app/src/app.css](../../../apps/app/src/app.css) | 1958 |
+| [apps/app/src/components/promptbox/composer-panels.css](../../../apps/app/src/components/promptbox/composer-panels.css) | 82 |
 | [plugins/ask-user-question/src/sidebar/callback-links-dom.ts](../../../plugins/ask-user-question/src/sidebar/callback-links-dom.ts) | 164, 202, 211, 228 |
 | [plugins/docs/app.tsx](../../../plugins/docs/app.tsx) | 445, 508, 509 |
 | [plugins/storage-retention/src/worktrees/style.css](../../../plugins/storage-retention/src/worktrees/style.css) | 701, 772, 783, 788, 801, 811, 816, 832, 835, 893, 897, 901, 909, 941, 946, 971, 984 |

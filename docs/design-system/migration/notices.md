@@ -440,7 +440,7 @@ Hand-written "couldn't load" copy. Becomes `LoadError`. Files whose load errors 
 | [apps/app/src/components/sidebar/PluginThreadList.tsx](../../../apps/app/src/components/sidebar/PluginThreadList.tsx) | 103 |
 | [apps/app/src/components/thread/timeline/ThreadTimelinePanelContent.tsx](../../../apps/app/src/components/thread/timeline/ThreadTimelinePanelContent.tsx) | 172 |
 | [apps/app/src/components/thread/timeline/ThreadTimelineSurface.tsx](../../../apps/app/src/components/thread/timeline/ThreadTimelineSurface.tsx) | 334 |
-| [apps/app/src/components/thread/user-questions/NativeThreadAttention.tsx](../../../apps/app/src/components/thread/user-questions/NativeThreadAttention.tsx) | 342 |
+| [apps/app/src/components/thread/user-questions/NativeThreadAttention.tsx](../../../apps/app/src/components/thread/user-questions/NativeThreadAttention.tsx) | 469 |
 | [apps/app/src/views/ProjectDetailSettingsView.tsx](../../../apps/app/src/views/ProjectDetailSettingsView.tsx) | 347, 524 |
 | [apps/app/src/views/RootComposeView.tsx](../../../apps/app/src/views/RootComposeView.tsx) | 1207 |
 | [apps/app/src/views/thread-detail/ThreadDetailView.tsx](../../../apps/app/src/views/thread-detail/ThreadDetailView.tsx) | 867 |

@@ -168,6 +168,16 @@ const notes: Record<string, string> = {
     "Replay the menu, hover the branch or toggle activity. Use Phone to try sheet motion.",
 };
 
+function sampleIcon(key: Exclude<NotificationDemo, "clear">) {
+  if (key === "needs") return "CircleQuestion";
+
+  if (key === "stack") return "Layers";
+
+  if (key === "loading") return "Clock";
+
+  return iconForTone(key);
+}
+
 function ToastExamples({
   onToast,
   sample,
@@ -191,24 +201,20 @@ function ToastExamples({
               size="sm"
               variant="outline"
               key={key}
+              className={key === "needs" ? "lab-needs" : undefined}
               aria-pressed={sample === key}
               onClick={() => onToast(key)}
             >
-              <Icon
-                name={
-                  key === "stack"
-                    ? "Layers"
-                    : key === "loading"
-                      ? "Clock"
-                      : iconForTone(key)
-                }
-                aria-hidden
-              />
+              <Icon name={sampleIcon(key)} aria-hidden />
               {TOAST_SAMPLES[key]}
             </Button>
           ))}
       </div>
-      <p className="lab-note">Set duration to 0 to keep a toast open.</p>
+      <p className="lab-note">
+        {sample === "needs"
+          ? "The question stays until you answer. Replies only affect this preview."
+          : "Set duration to 0 to keep a toast open."}
+      </p>
     </section>
   );
 }

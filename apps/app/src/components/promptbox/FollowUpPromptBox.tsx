@@ -13,6 +13,7 @@ import {
 import { Icon, type IconName } from "@omnyo/shared-ui/icon";
 import { Button } from "@omnyo/shared-ui/button";
 import { cn } from "@omnyo/shared-ui/lib/utils";
+import { DOCKED_PROMPT_SURFACE } from "./prompt-box-surface";
 import type { FollowUpSubmitMode, PromptDraftState } from "@omnyo/client-core";
 import {
   memo,
@@ -794,6 +795,7 @@ function FollowUpPromptBoxWithComposer({
         }
       >
         <PromptBoxWithScrollAnchor
+          surface={DOCKED_PROMPT_SURFACE}
           id={id}
           autoFocus={autoFocus}
           promptBoxRef={promptBoxRef}

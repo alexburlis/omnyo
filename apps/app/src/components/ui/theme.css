@@ -900,7 +900,7 @@ html[data-native-platform="ios"]
   --material-onyx-ink: #eaeaed;
   --material-composer-reflection: color-mix(
     in oklab,
-    var(--timeline-accent) var(--composer-reflection-strength, 10%),
+    var(--timeline-accent) var(--composer-reflection-strength, 5%),
     transparent
   );
   --material-composer-glass: color-mix(
@@ -958,15 +958,14 @@ html[data-native-platform="ios"]
      perimeter, so the colour in the centre comes from the actual backdrop. */
   --material-glass-rim: linear-gradient(
     118deg,
-    color-mix(in oklab, var(--material-glint) 62%, transparent),
-    var(--material-glint-medium) 18%,
-    var(--material-glint-soft) 48%,
-    var(--material-glint-strong) 72%,
-    color-mix(in oklab, var(--material-glint) 36%, transparent) 96%,
-    var(--material-glint-medium)
+    color-mix(in oklab, var(--material-glint) 24%, transparent),
+    var(--material-glint-strong) 20%,
+    color-mix(in oklab, var(--material-glint) 9%, transparent) 52%,
+    var(--material-glint-strong) 84%,
+    color-mix(in oklab, var(--material-glint) 18%, transparent)
   );
   --material-glass-sheen:
-    linear-gradient(180deg, var(--material-glint-medium), transparent 1.75rem),
+    linear-gradient(180deg, var(--material-glint-soft), transparent 1.75rem),
     linear-gradient(
       125deg,
       var(--material-glint-soft),

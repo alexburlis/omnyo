@@ -14,6 +14,7 @@ export const TOAST_SAMPLES = {
   warning: "Warning",
   loading: "Loading",
   stack: "Stack",
+  needs: "Needs you",
   clear: "Clear",
 } satisfies Record<NotificationDemo, string>;
 
@@ -39,7 +40,7 @@ const numbers = {
   refraction: 1,
   composerBlur: 24,
   composerOpacity: 56,
-  reflection: 10,
+  reflection: 5,
   headerBlur: 16,
   menuBlur: 20,
   menuOpacity: 76,

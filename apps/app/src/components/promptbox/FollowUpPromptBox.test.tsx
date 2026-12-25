@@ -140,6 +140,7 @@ vi.mock("@/components/promptbox/PromptBoxInternal", async () => {
   return {
     DEFAULT_COMPOSER_SCOPE: { kind: "new-thread", projectId: null },
     PromptBoxInternal: ({
+      surface,
       chatMenu,
       footerStart,
       modeHeader,
@@ -164,6 +165,7 @@ vi.mock("@/components/promptbox/PromptBoxInternal", async () => {
         onActiveChange: (active: boolean) => void;
       };
       typeahead?: { command: { triggers: readonly string[] } };
+      surface?: "flat" | "raised";
       chatMenu?: PromptBoxChatMenu;
       footerStart?: ReactNode;
       modeHeader?: ReactNode;
@@ -207,6 +209,7 @@ vi.mock("@/components/promptbox/PromptBoxInternal", async () => {
         <div
           data-testid="prompt-box"
           data-promptbox=""
+          data-surface={surface}
           data-compact={compact?.isCompact}
           data-placeholder={placeholder}
           data-command-triggers={typeahead?.command.triggers.join("")}
@@ -1729,6 +1732,7 @@ describe("FollowUpPromptBox", () => {
     const upperChrome = container.querySelector("[data-composer-upper-chrome]");
 
     expect(order).toEqual(["needs-you", "changes-tray", "queue", "prompt-box"]);
+    expect(promptBox.getAttribute("data-surface")).toBe("flat");
     expect(frame?.hasAttribute("data-composer-prompt-visible")).toBe(true);
     expect(upperChrome?.nextElementSibling).toBe(frame);
     expect(band?.parentElement).toBe(frame);

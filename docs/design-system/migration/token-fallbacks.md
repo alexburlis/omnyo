@@ -377,7 +377,7 @@ Names the host page never declares (`--brand`, `--surface-success`, `--chart-*`,
 
 | File | Lines |
 | --- | --- |
-| [apps/app/src/app.css](../../../apps/app/src/app.css) | 1046, 1051, 1092 |
+| [apps/app/src/app.css](../../../apps/app/src/app.css) | 1052, 1057, 1098 |
 | [plugins/storage-retention/src/worktrees/style.css](../../../plugins/storage-retention/src/worktrees/style.css) | 89, 127, 217, 436, 475, 539, 621 |
 | [standalone-plugins/canvas/app.css](../../../standalone-plugins/canvas/app.css) | 73, 96, 578 |
 | [standalone-plugins/canvas/editor.css](../../../standalone-plugins/canvas/editor.css) | 482, 487, 494, 500, 505 |

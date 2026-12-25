@@ -7,6 +7,10 @@ import {
 import { Button } from "@omnyo/shared-ui/button";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { StatusDot, type StatusTone } from "@omnyo/shared-ui/status-dot";
+import {
+  DOCKED_PROMPT_SURFACE,
+  promptBoxFrameClass,
+} from "@/components/promptbox/prompt-box-surface";
 import { ComposerAboveDock } from "@/components/promptbox/chrome/ComposerCrownBand";
 import { COMPOSER_SEND_BUTTON_CLASS } from "@/components/promptbox/composer-tool-button";
 import { ThreadTimelineScrollToBottomButton } from "@/views/thread-detail/ThreadTimelineScrollToBottomButton";
@@ -84,7 +88,10 @@ export function SceneComposer({
       anchorContent={
         <>
           <div data-follow-up-composer="" className="relative z-20">
-            <div data-promptbox="" className="relative w-full rounded-2xl">
+            <div
+              data-promptbox=""
+              className={promptBoxFrameClass(DOCKED_PROMPT_SURFACE)}
+            >
               <textarea
                 ref={editor}
                 data-promptbox-editor-scroll=""
