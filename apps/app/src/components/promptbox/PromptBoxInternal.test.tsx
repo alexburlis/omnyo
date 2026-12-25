@@ -908,6 +908,242 @@ describe("PromptBoxInternal composer popups", () => {
     },
   );
 
+  it("opens Find skills from the $ trigger and carries the query", async () => {
+    function FindSkills({ initialSkillQuery }: { initialSkillQuery?: string }) {
+      return (
+        <input aria-label="Search skills" defaultValue={initialSkillQuery} />
+      );
+    }
+
+    setPluginSlotRegistrations(
+      "skill-discovery",
+      pluginRegistrationSet([
+        {
+          id: "curated-skills",
+          experimental_popups: [
+            {
+              id: "find-skills",
+              label: "Find skills",
+              component: FindSkills,
+            },
+          ],
+        },
+      ]),
+    );
+    const promptBoxRef = createRef<PromptBoxHandle>();
+    const baseTypeahead = buildTypeaheadConfig({ commandSuggestions: [] });
+    renderPromptBox("Use ", {
+      props: {
+        promptBoxRef,
+        onSubmit: vi.fn(),
+        typeahead: {
+          ...baseTypeahead,
+          command: {
+            ...baseTypeahead.command,
+            triggers: ["/", "$"],
+          },
+        },
+      },
+    });
+    await focusPromptEnd(promptBoxRef);
+    await act(async () => promptBoxRef.current?.insertTextAtCursor("$lint"));
+
+    const row = await screen.findByRole("button", { name: "Find skills" });
+    fireEvent.mouseDown(row, { button: 0 });
+
+    const search = await screen.findByRole("textbox", {
+      name: "Search skills",
+    });
+
+    expect(search).toHaveProperty("value", "lint");
+  });
+
+  it("remounts Find skills with updated initialSkillQuery on reopen", async () => {
+    function FindSkills({ initialSkillQuery }: { initialSkillQuery?: string }) {
+      return (
+        <input aria-label="Search skills" defaultValue={initialSkillQuery} />
+      );
+    }
+
+    setPluginSlotRegistrations(
+      "skill-discovery",
+      pluginRegistrationSet([
+        {
+          id: "curated-skills",
+          experimental_popups: [
+            {
+              id: "find-skills",
+              label: "Find skills",
+              component: FindSkills,
+            },
+          ],
+        },
+      ]),
+    );
+    const promptBoxRef = createRef<PromptBoxHandle>();
+    renderPromptBox("", {
+      props: {
+        promptBoxRef,
+        onSubmit: vi.fn(),
+        typeahead: buildTypeaheadConfig({
+          commandSuggestions: [],
+        }),
+      },
+    });
+    await focusPromptEnd(promptBoxRef);
+    await act(async () => promptBoxRef.current?.insertTextAtCursor("/alpha"));
+    fireEvent.mouseDown(
+      await screen.findByRole("button", { name: "Find skills" }),
+      { button: 0 },
+    );
+
+    const first = await screen.findByRole("textbox", {
+      name: "Search skills",
+    });
+
+    expect(first).toHaveProperty("value", "alpha");
+    fireEvent.keyDown(first, { key: "Escape" });
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: "Find skills" })).toBeNull(),
+    );
+
+    await focusPromptEnd(promptBoxRef);
+    await act(async () => promptBoxRef.current?.insertTextAtCursor("/beta"));
+    fireEvent.mouseDown(
+      await screen.findByRole("button", { name: "Find skills" }),
+      { button: 0 },
+    );
+
+    const second = await screen.findByRole("textbox", {
+      name: "Search skills",
+    });
+
+    expect(second).toHaveProperty("value", "beta");
+  });
+
+  it("defers Escape to popups opting into custom Escape and ignores portaled context-menu clicks", async () => {
+    const customEscape = vi.fn();
+
+    function CustomPopup() {
+      return (
+        <div
+          data-composer-popup-escape="custom"
+          onKeyDown={(event) => {
+            if (event.key === "Escape") customEscape();
+          }}
+        >
+          <input aria-label="Custom popup input" />
+        </div>
+      );
+    }
+
+    setPluginSlotRegistrations(
+      "skill-discovery",
+      pluginRegistrationSet([
+        {
+          id: "curated-skills",
+          experimental_popups: [
+            {
+              id: "find-skills",
+              label: "Find skills",
+              component: CustomPopup,
+            },
+          ],
+        },
+      ]),
+    );
+    const promptBoxRef = createRef<PromptBoxHandle>();
+    renderPromptBox("", {
+      props: {
+        promptBoxRef,
+        onSubmit: vi.fn(),
+        typeahead: buildTypeaheadConfig({
+          commandSuggestions: [],
+        }),
+      },
+    });
+    await focusPromptEnd(promptBoxRef);
+    await act(async () => promptBoxRef.current?.insertTextAtCursor("/x"));
+    fireEvent.mouseDown(
+      await screen.findByRole("button", { name: "Find skills" }),
+      { button: 0 },
+    );
+
+    const input = await screen.findByRole("textbox", {
+      name: "Custom popup input",
+    });
+
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(customEscape).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("dialog", { name: "Find skills" })).toBeTruthy();
+
+    const menu = document.createElement("div");
+    menu.setAttribute("data-omnyo-context-menu", "");
+    document.body.appendChild(menu);
+
+    try {
+      fireEvent.pointerDown(menu);
+      expect(screen.getByRole("dialog", { name: "Find skills" })).toBeTruthy();
+    } finally {
+      menu.remove();
+    }
+  });
+
+  it("focuses an interactive popup input mounted asynchronously after open", async () => {
+    function AsyncPopup() {
+      const [ready, setReady] = useState(false);
+      useEffect(() => {
+        const timer = setTimeout(() => setReady(true), 20);
+
+        return () => clearTimeout(timer);
+      }, []);
+
+      return ready ? (
+        <input aria-label="Delayed search" />
+      ) : (
+        <div>Loading…</div>
+      );
+    }
+
+    setPluginSlotRegistrations(
+      "skill-discovery",
+      pluginRegistrationSet([
+        {
+          id: "curated-skills",
+          experimental_popups: [
+            {
+              id: "find-skills",
+              label: "Find skills",
+              component: AsyncPopup,
+            },
+          ],
+        },
+      ]),
+    );
+    const promptBoxRef = createRef<PromptBoxHandle>();
+    renderPromptBox("", {
+      props: {
+        promptBoxRef,
+        onSubmit: vi.fn(),
+        typeahead: buildTypeaheadConfig({
+          commandSuggestions: [],
+        }),
+      },
+    });
+    await focusPromptEnd(promptBoxRef);
+    await act(async () => promptBoxRef.current?.insertTextAtCursor("/late"));
+    fireEvent.mouseDown(
+      await screen.findByRole("button", { name: "Find skills" }),
+      { button: 0 },
+    );
+
+    const delayed = await screen.findByRole("textbox", {
+      name: "Delayed search",
+    });
+
+    await waitFor(() => expect(document.activeElement).toBe(delayed));
+  });
+
   function SavedPrompts() {
     const composer = useComposer();
 

@@ -48,7 +48,13 @@ export const FIND_SKILLS_SUGGESTION_KEY = "find-curated-skills";
 
 export type ComposerMenuState =
   | { kind: "suggestions"; trigger: ActiveTrigger; revealOnMatch: boolean }
-  | { kind: "plugin"; key: string; open: boolean; initialSkillQuery?: string }
+  | {
+      kind: "plugin";
+      key: string;
+      open: boolean;
+      openSeq: number;
+      initialSkillQuery?: string;
+    }
   | null;
 
 export interface DismissedTriggerRange {
@@ -472,7 +478,7 @@ export function useComposerTypeaheadMenu({
 
   const canFindSkills =
     activeTrigger?.kind === "command" &&
-    activeTrigger.char === "/" &&
+    (activeTrigger.char === "/" || activeTrigger.char === "$") &&
     skillSearchPopup !== undefined;
 
   const isFindSkillsSelected =

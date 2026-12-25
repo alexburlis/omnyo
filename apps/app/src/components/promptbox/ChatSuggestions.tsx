@@ -35,7 +35,11 @@ export function ChatSuggestions({
   );
 
   const popups = useResolvedComposerPopups(
-    token.startsWith("/") ? (threadId ? "thread" : "new-thread") : null,
+    token.startsWith("/") || token.startsWith("$")
+      ? threadId
+        ? "thread"
+        : "new-thread"
+      : null,
   );
 
   const finder = findSkillSearchPopup(popups);

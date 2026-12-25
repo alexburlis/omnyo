@@ -17,11 +17,19 @@ export function PluginComposerPopup({
     popup.component;
 
   return (
-    <div className="overflow-hidden rounded-md text-popover-foreground">
+    <div className="overflow-hidden rounded-xl text-popover-foreground">
       <PluginSlotMount
         pluginId={pluginId}
         slotKind="composerPopup"
         slotId={popup.id}
+        pendingFallback={
+          <div
+            role="status"
+            className="flex min-h-12 items-center gap-2 px-3 py-2 text-xs text-muted-foreground"
+          >
+            Loading…
+          </div>
+        }
         crashFallback={
           <button type="button" onClick={onClose}>
             Close popup
