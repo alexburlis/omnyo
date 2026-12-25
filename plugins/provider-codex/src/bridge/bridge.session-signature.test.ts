@@ -1145,7 +1145,7 @@ it("keeps V1 provider admission on the existing session rebuild path", async () 
     (
       await sendTurn(
         SAVED_NATIVE_ID,
-        { ...fixture.options, reasoningLevel: "high" },
+        { ...fixture.options, providerOptions: { memoryEnabled: false } },
         "fixture-only turn",
         "creq_finitev222",
       )
@@ -1306,6 +1306,63 @@ it.each(["root", "child"])("changes speed with %s turns", async (mode) => {
   );
   expect(replacedMessages()).toEqual([]);
 });
+
+it("sends reasoning effort on turn/start without rebuilding, rebuilds only when clearing it, and rejects unsupported effort without breaking the session", async () => {
+  const providerThreadId = await startSession({
+    ...FULL_ACCESS_SESSION_OPTIONS,
+  });
+
+  const effortSequence = ["low", "high", "ultra", "low"] as const;
+
+  for (const [index, reasoningLevel] of effortSequence.entries()) {
+    const res = await sendTurn(
+      providerThreadId,
+      { ...FULL_ACCESS_SESSION_OPTIONS, reasoningLevel },
+      "say hello",
+      `creq_effrtx222${index + 2}`,
+    );
+
+    expect(res.error).toBeUndefined();
+    expect(recordedRequests().at(-1)).toMatchObject({
+      method: "turn/start",
+      params: { effort: reasoningLevel },
+    });
+  }
+
+  expect(replacedMessages()).toEqual([]);
+  expect(
+    recordedRequests().filter((r) => r.method === "thread/resume"),
+  ).toHaveLength(0);
+  expect(
+    recordedRequests().filter((r) => r.method === "initialize"),
+  ).toHaveLength(1);
+
+  const unsupported = await sendTurn(
+    providerThreadId,
+    { ...FULL_ACCESS_SESSION_OPTIONS, reasoningLevel: "ultracode" },
+    "should reject",
+    "creq_effrtbad22",
+  );
+
+  expect(unsupported.error?.message).toContain(
+    "Codex does not support the ultracode reasoning level.",
+  );
+  expect(replacedMessages()).toEqual([]);
+
+  const cleared = await sendTurn(
+    providerThreadId,
+    { ...FULL_ACCESS_SESSION_OPTIONS },
+    "back to default",
+    "creq_effrtc2r22",
+  );
+
+  expect(cleared.error).toBeUndefined();
+  expect(replacedMessages()).toHaveLength(1);
+  expect(
+    recordedRequests().filter((r) => r.method === "thread/resume"),
+  ).toHaveLength(1);
+  expect(recordedRequests().at(-1)?.params).not.toHaveProperty("effort");
+}, 30_000);
 
 it.each([
   {

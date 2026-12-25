@@ -32,7 +32,7 @@ const sessionOptions = {
 
 const changedSessionOptions = {
   ...sessionOptions,
-  reasoningLevel: "high",
+  providerOptions: { memoryEnabled: false },
 } as const;
 
 let harness: ReturnType<typeof createBridgeJsonRpcTestHarness>;

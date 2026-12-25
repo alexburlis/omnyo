@@ -27,7 +27,7 @@ const sessionOptions = {
 
 const changedSessionOptions = {
   ...sessionOptions,
-  reasoningLevel: "high",
+  providerOptions: { memoryEnabled: false },
 } as const;
 
 const turnInput = [{ type: "text", text: "hello", mentions: [] }];

@@ -79,6 +79,10 @@ const SUBAGENT_KEEPS_TERMINAL_PROMPT_TEXT = "/subagent-keeps-terminal";
 
 const loadedThreads = new Map();
 
+const closingThreads = new Set();
+
+let closingResumeFailuresLeft = 0;
+
 function firstInputText(input) {
   const first = Array.isArray(input) ? input[0] : undefined;
 
@@ -244,6 +248,8 @@ function scriptPathFromArgs(args) {
 const scriptPath = scriptPathFromArgs(process.argv.slice(2));
 
 const script = scriptPath ? JSON.parse(readFileSync(scriptPath, "utf8")) : null;
+
+closingResumeFailuresLeft = script?.closingResumeFailures ?? 0;
 
 const scriptedTurns = script?.turns ?? null;
 
@@ -778,14 +784,19 @@ async function handleRequest(message) {
     }
 
     case "thread/unsubscribe": {
-      if (!loadedThreads.has(params.threadId)) {
+      if (
+        !loadedThreads.has(params.threadId) ||
+        closingThreads.has(params.threadId)
+      ) {
         respond(id, { status: "notLoaded" });
 
         return;
       }
 
-      respond(id, { status: "unsubscribed" });
-      setTimeout(() => {
+      closingThreads.add(params.threadId);
+
+      const finishClose = () => {
+        closingThreads.delete(params.threadId);
         loadedThreads.delete(params.threadId);
 
         if (requestLogPath !== null) {
@@ -795,14 +806,56 @@ async function handleRequest(message) {
           );
         }
 
+        notify("thread/status/changed", {
+          threadId: params.threadId,
+          status: { type: "notLoaded" },
+        });
         notify("thread/closed", { threadId: params.threadId });
-      }, script?.unloadDelayMs ?? 50);
+      };
+
+      if (script?.emitClosedBeforeUnsubscribeResponse) {
+        finishClose();
+        setTimeout(() => respond(id, { status: "unsubscribed" }), 20);
+
+        return;
+      }
+
+      respond(id, { status: "unsubscribed" });
+
+      if (script?.neverEmitThreadClosed !== true) {
+        setTimeout(finishClose, script?.unloadDelayMs ?? 50);
+      }
 
       return;
     }
 
     case "thread/resume": {
       servesThread = true;
+
+      if (script?.resumeDelayMs) {
+        await new Promise((done) => setTimeout(done, script.resumeDelayMs));
+      }
+
+      if (closingResumeFailuresLeft > 0) {
+        closingResumeFailuresLeft -= 1;
+        respondError(
+          id,
+          -32600,
+          `thread ${params.threadId} is closing; retry thread/resume after the thread is closed`,
+        );
+
+        return;
+      }
+
+      if (closingThreads.has(params.threadId)) {
+        respondError(
+          id,
+          -32600,
+          `thread ${params.threadId} is closing; retry thread/resume after the thread is closed`,
+        );
+
+        return;
+      }
 
       if (!acquireWriterLock()) {
         logProcessStep("writer-conflict");
@@ -1138,6 +1191,18 @@ async function handleRequest(message) {
       }
 
       respond(id, {});
+
+      if (
+        firstInputText(params.input) === "/emit-unsolicited-close" ||
+        script?.closeAfterTurn === true
+      ) {
+        loadedThreads.delete(params.threadId);
+        notify("thread/status/changed", {
+          threadId: params.threadId,
+          status: { type: "notLoaded" },
+        });
+        notify("thread/closed", { threadId: params.threadId });
+      }
 
       return;
     }
