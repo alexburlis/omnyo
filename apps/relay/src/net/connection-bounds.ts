@@ -6,7 +6,7 @@ import type {
 import type { Socket } from "node:net";
 import type { Duplex } from "node:stream";
 import type { TLSSocket } from "node:tls";
-import { clientAddressKey, clientSiteKey } from "./client-ip.js";
+import { clientAddressKeys } from "./client-ip.js";
 
 export interface ConnectionBounds {
   tlsHandshakeTimeoutMs: number;
@@ -247,8 +247,7 @@ export function createClientConnectionLimit(
 
   return {
     admit(socket, clientAddress, idle = () => true) {
-      const key = clientAddressKey(clientAddress);
-      const siteKey = clientSiteKey(clientAddress);
+      const { clientKey: key, siteKey } = clientAddressKeys(clientAddress);
 
       if ((open.get(key) ?? 0) >= maxPerClient) return "client-limit";
 

@@ -100,6 +100,31 @@ function isAbortError(error) {
   return error?.name === "AbortError" || error?.code === "ABORT_ERR";
 }
 
+export function isBuildQueuePreemptionError(error) {
+  if (!error || isAbortError(error)) return false;
+
+  if (
+    error.code === "BUILD_QUEUE_PREEMPTED" ||
+    error.name === "BuildQueueSupersededError"
+  ) {
+    return true;
+  }
+
+  const output = [error.stderr, error.stdout, error.message]
+    .filter((part) => typeof part === "string" && part.length > 0)
+    .join("\n");
+
+  if (
+    /\[omnyo-build-queue\]\s+(?:aborted|cancelled queued)\s+"[^"]+":\s+superseded by\b/u.test(
+      output,
+    )
+  ) {
+    return true;
+  }
+
+  return error.exitSignal === "SIGTERM" || error.exitCode === 143;
+}
+
 function killProcessGroup(pid, signalName) {
   if (!Number.isInteger(pid) || pid <= 0) return;
 
@@ -213,6 +238,10 @@ export function spawnInterruptible({
       }
 
       if (exitSignal || code !== 0) {
+        if (exitSignal) {
+          killProcessGroup(child.pid, "SIGTERM");
+        }
+
         const detail = stderr.trim() || stdout.trim();
 
         const error = new Error(
@@ -222,6 +251,7 @@ export function spawnInterruptible({
         error.stdout = stdout;
         error.stderr = stderr;
         error.exitCode = code;
+        error.exitSignal = exitSignal;
         rejectPromise(error);
 
         return;
@@ -1010,6 +1040,8 @@ export function createAutoReleaseRunner({
   const machineConfig = {
     debounceMs: config.debounceMs,
     maxConsecutiveFailures: config.maxConsecutiveFailures,
+    preemptRetryDelayMs: config.preemptRetryDelayMs,
+    maxPreemptRetries: config.maxPreemptRetries,
   };
 
   async function applyEffects(nextEffects) {
@@ -1123,6 +1155,21 @@ export function createAutoReleaseRunner({
         }
 
         const reason = error instanceof Error ? error.message : String(error);
+
+        if (isBuildQueuePreemptionError(error)) {
+          log(
+            `Prepare preempted for ${sha.slice(0, 10)}; scheduling retry: ${reason}`,
+          );
+          await dispatch({
+            type: "prepare_preempted",
+            sha,
+            reason,
+            nowMs: now(),
+          });
+
+          return;
+        }
+
         log(`Prepare failed for ${sha.slice(0, 10)}: ${reason}`);
         await dispatch({
           type: "prepare_failed",
@@ -1225,7 +1272,13 @@ export function createAutoReleaseRunner({
         reason: persisted.pausedReason ?? "Paused by owner",
         nowMs: now(),
       });
-    } else if (!persisted.pausedByOwner && model.pausedByOwner) {
+    } else if (
+      !persisted.pausedByOwner &&
+      (model.pausedByOwner ||
+        (model.phase.kind === "idle" &&
+          persisted.lastFailedSha === null &&
+          model.lastFailedSha !== null))
+    ) {
       await dispatch({ type: "resume", nowMs: now() });
     }
   }

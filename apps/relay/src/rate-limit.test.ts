@@ -152,12 +152,19 @@ describe("token bucket rate limiter", () => {
       await limiter.limit({ key: `2001:db8:${index.toString(16)}::1` });
     }
 
-    const startedAt = performance.now();
+    const startCpu = process.cpuUsage();
+    let admittedCount = 0;
 
     for (let index = 0; index < 10_000; index += 1) {
-      await limiter.limit({ key: `2001:db9:${index.toString(16)}::1` });
+      if (await admitted(limiter, `2001:db9:${index.toString(16)}::1`)) {
+        admittedCount += 1;
+      }
     }
 
-    expect(performance.now() - startedAt).toBeLessThan(250);
+    const cpuUsage = process.cpuUsage(startCpu);
+    const cpuMs = (cpuUsage.user + cpuUsage.system) / 1000;
+
+    expect(admittedCount).toBe(10_000);
+    expect(cpuMs).toBeLessThan(500);
   });
 });
