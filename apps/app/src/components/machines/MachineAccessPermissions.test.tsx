@@ -24,6 +24,18 @@ import { MemoryRouter } from "react-router-dom";
 import { appToast } from "@/components/ui/app-toast";
 import { MachineAccessNotifications } from "./MachineAccessNotifications";
 import { ThreadMachineAccess } from "./MachineAccessRequestCard";
+import {
+  canRequestConnectSignIn,
+  nativeShellServerSummary,
+  shellRequestConnectSignIn,
+} from "@/lib/native-shell";
+
+vi.mock("@/lib/native-shell", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/native-shell")>()),
+  nativeShellServerSummary: vi.fn(() => null),
+  canRequestConnectSignIn: vi.fn(() => false),
+  shellRequestConnectSignIn: vi.fn(),
+}));
 
 vi.mock("@/lib/ws", () => ({
   wsManager: { subscribe: vi.fn(), unsubscribe: vi.fn() },
@@ -74,6 +86,7 @@ function mount({
   detail = false,
   away = false,
   fail = false,
+  forbidden = () => false,
   ...snapshot
 }: Partial<MachineAccessState> & {
   member?: boolean;
@@ -82,6 +95,7 @@ function mount({
   detail?: boolean;
   away?: boolean;
   fail?: boolean;
+  forbidden?: () => boolean;
 }) {
   const { queryClient, wrapper } = createQueryClientTestHarness();
   const me = { ...DEFAULT_SOLO_TEAM_ME, role: member ? "member" : "owner" };
@@ -105,6 +119,12 @@ function mount({
 
       if (init?.method !== "POST") {
         reads.push(url.pathname + url.search);
+
+        if (forbidden())
+          return Response.json(
+            { code: "forbidden", message: "Owner session required" },
+            { status: 403 },
+          );
 
         return Response.json(state);
       }
@@ -156,6 +176,9 @@ function mount({
 
 afterEach(() => {
   cleanup();
+  vi.mocked(nativeShellServerSummary).mockReset();
+  vi.mocked(canRequestConnectSignIn).mockReset();
+  vi.mocked(shellRequestConnectSignIn).mockReset();
   vi.unstubAllGlobals();
   vi.useRealTimers();
   Reflect.deleteProperty(document, "visibilityState");
@@ -238,6 +261,63 @@ describe("Cross-machine permissions", () => {
     const { reads } = mount({ member: true, requests: [request] });
     expect(reads).toEqual([]);
     expect(screen.queryByRole("button")).toBeNull();
+  });
+
+  it.each([false, true])(
+    "offers account sign-in on a paired phone and refreshes without granting access (settings %s)",
+    async (settings) => {
+      vi.mocked(nativeShellServerSummary).mockReturnValue({
+        mode: "connect",
+        host: "example.test",
+      });
+      vi.mocked(canRequestConnectSignIn).mockReturnValue(true);
+      let signedIn = false;
+      vi.mocked(shellRequestConnectSignIn).mockImplementation(async () => {
+        signedIn = true;
+
+        return { signedIn };
+      });
+
+      const { writes } = mount({
+        settings,
+        requests: [request],
+        forbidden: () => !signedIn,
+      });
+
+      const signIn = await screen.findByRole("button", {
+        name: "Sign in with Omnyo account",
+      });
+
+      expect(screen.queryByText(request.detail)).toBeNull();
+      expect(
+        screen.queryByRole("button", { name: "Allow this chat" }),
+      ).toBeNull();
+      fireEvent.click(signIn);
+      await screen.findByRole("button", { name: "Allow this chat" });
+      expect(shellRequestConnectSignIn).toHaveBeenCalledTimes(1);
+      expect(writes).toEqual([]);
+    },
+  );
+
+  it("removes stale request details when the owner session loses access", async () => {
+    let forbidden = false;
+
+    const { queryClient, writes } = mount({
+      requests: [request],
+      forbidden: () => forbidden,
+    });
+
+    await screen.findByRole("button", { name: "Allow this chat" });
+    forbidden = true;
+    await act(async () => {
+      await queryClient.invalidateQueries({ queryKey: ["machineAccess"] });
+    });
+    await screen.findByRole("alert");
+    expect(document.body.textContent).not.toContain(request.detail);
+    expect(
+      screen.queryByRole("button", { name: "Allow this chat" }),
+    ).toBeNull();
+    expect(writes).toEqual([]);
   });
 
   it("alerts the owner outside the chat without putting commands in notifications", async () => {

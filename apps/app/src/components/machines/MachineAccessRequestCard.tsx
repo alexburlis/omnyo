@@ -1,4 +1,6 @@
 import { useState } from "react";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { OmnyoHttpError } from "@omnyo/sdk/browser";
 import type {
   MachineAccessEvent,
   MachineAccessGrant,
@@ -12,6 +14,12 @@ import {
 } from "@/hooks/cache-owners/machine-access-cache-owner";
 import { useSecondTick } from "@/hooks/useSecondTick";
 import { useTeamMe } from "@/lib/team";
+import { machineAccessQueryKeyPrefix } from "@/hooks/queries/query-keys";
+import {
+  canRequestConnectSignIn,
+  nativeShellServerSummary,
+  shellRequestConnectSignIn,
+} from "@/lib/native-shell";
 
 export const accessKinds = {
   command: {
@@ -214,6 +222,73 @@ export function MachineAccessRequestCard({
   );
 }
 
+function needsOwnerSession(error: unknown) {
+  return (
+    error instanceof OmnyoHttpError &&
+    error.status === 403 &&
+    error.code === "forbidden"
+  );
+}
+
+export function MachineAccessRecovery({
+  query,
+}: {
+  query: ReturnType<typeof useMachineAccess>;
+}) {
+  const client = useQueryClient();
+
+  const signIn = useMutation({
+    mutationFn: () => shellRequestConnectSignIn(),
+    onSuccess: async ({ signedIn }) => {
+      if (signedIn)
+        await client.invalidateQueries({
+          queryKey: machineAccessQueryKeyPrefix(),
+        });
+    },
+    retry: false,
+    meta: { showErrorToast: false },
+  });
+
+  const needsOwner = needsOwnerSession(query.error);
+
+  const canSignIn =
+    needsOwner &&
+    nativeShellServerSummary()?.mode === "connect" &&
+    canRequestConnectSignIn();
+
+  return (
+    <div role="alert" className="flex flex-wrap items-center gap-2 text-xs">
+      <span className="min-w-0 flex-auto">
+        {signIn.isError
+          ? "Couldn’t sign in. Try again."
+          : needsOwner
+            ? "Sign in as the server owner to review machine access."
+            : "Couldn’t load machine access requests."}
+      </span>
+      {canSignIn ? (
+        <Button
+          size="sm"
+          type="button"
+          disabled={signIn.isPending}
+          onClick={() => signIn.mutate()}
+        >
+          {signIn.isPending ? "Signing in…" : "Sign in with Omnyo account"}
+        </Button>
+      ) : (
+        <Button
+          size="sm"
+          type="button"
+          variant="outline"
+          disabled={query.isFetching}
+          onClick={() => void query.refetch()}
+        >
+          Retry
+        </Button>
+      )}
+    </div>
+  );
+}
+
 function PendingMachineAccess({
   threadId,
   ownerId,
@@ -227,20 +302,33 @@ function PendingMachineAccess({
     (entry) => entry.threadId === threadId,
   );
 
+  if (query.isError) {
+    if (
+      !requests?.length &&
+      !(
+        needsOwnerSession(query.error) &&
+        nativeShellServerSummary()?.mode === "connect"
+      )
+    )
+      return null;
+
+    return (
+      <PromptStackCard ariaLabel="Machine access unavailable" className="p-3">
+        <MachineAccessRecovery query={query} />
+      </PromptStackCard>
+    );
+  }
+
   if (!requests?.length) return null;
 
   return (
     <PromptStackCard
       ariaLabel="Machine access requested"
-      className="min-w-0 space-y-3 p-3 md:max-h-[35dvh] md:overflow-y-auto"
+      className="min-w-0 max-h-[35dvh] space-y-3 overflow-y-auto overscroll-contain p-3 max-md:mb-2"
     >
-      {query.isError ? (
-        <p role="alert">Couldn’t refresh machine access requests. Retrying…</p>
-      ) : (
-        requests.map((entry) => (
-          <MachineAccessRequestCard key={entry.id} entry={entry} />
-        ))
-      )}
+      {requests.map((entry) => (
+        <MachineAccessRequestCard key={entry.id} entry={entry} />
+      ))}
     </PromptStackCard>
   );
 }

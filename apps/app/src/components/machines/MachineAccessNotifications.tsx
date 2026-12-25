@@ -4,9 +4,9 @@ import { appToast } from "@/components/ui/app-toast";
 import { useMachineAccess } from "@/hooks/cache-owners/machine-access-cache-owner";
 
 export function MachineAccessNotifications({ ownerId }: { ownerId: string }) {
-  const { data } = useMachineAccess(ownerId, "pending");
+  const query = useMachineAccess(ownerId, "pending");
   const navigate = useNavigate();
-  const count = data?.requests.length ?? 0;
+  const count = query.isSuccess ? query.data.requests.length : 0;
   useEffect(() => {
     if (!count) return;
 

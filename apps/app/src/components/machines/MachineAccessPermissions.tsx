@@ -20,6 +20,7 @@ import {
 } from "@/hooks/cache-owners/machine-access-cache-owner";
 import {
   accessKinds,
+  MachineAccessRecovery,
   MachineAccessRequestCard,
   MachineAccessSummary,
 } from "./MachineAccessRequestCard";
@@ -400,11 +401,7 @@ export function MachineAccessPermissions({
 
   return (
     <AccessContext.Provider value={state}>
-      {ownerId && query.isError && (
-        <p role="alert" className="text-sm">
-          Couldn’t load machine access. Retrying…
-        </p>
-      )}
+      {ownerId && query.isError && <MachineAccessRecovery query={query} />}
       {ownerId && query.isPending && (
         <DelayedLoading>Loading permissions…</DelayedLoading>
       )}
