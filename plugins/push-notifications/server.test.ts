@@ -946,7 +946,9 @@ describe("push sender", () => {
         lastAssistantText: "Waiting for the child.",
       });
       await vi.waitFor(() => expect(host.expo.requests).toHaveLength(1));
-      expect(host.expo.requests[0]?.[0]?.data.threadId).toBe(thread.id);
+      expect(alertMessage(host.expo.requests[0]?.[0]).data.threadId).toBe(
+        thread.id,
+      );
     },
   );
 
@@ -965,7 +967,9 @@ describe("push sender", () => {
       lastAssistantText: "Waiting for the last child.",
     });
     await vi.waitFor(() => expect(host.expo.requests).toHaveLength(1));
-    expect(host.expo.requests[0]?.[0]?.data.threadId).toBe(thread.id);
+    expect(alertMessage(host.expo.requests[0]?.[0]).data.threadId).toBe(
+      thread.id,
+    );
   });
 
   it("ignores work in nested child chats when delivering parent completion", async () => {
@@ -979,7 +983,9 @@ describe("push sender", () => {
       lastAssistantText: "Waiting for the grandchild.",
     });
     await vi.waitFor(() => expect(host.expo.requests).toHaveLength(1));
-    expect(host.expo.requests[0]?.[0]?.data.threadId).toBe(thread.id);
+    expect(alertMessage(host.expo.requests[0]?.[0]).data.threadId).toBe(
+      thread.id,
+    );
   });
 
   it("finds the finishing chat past the first activity page", async () => {
