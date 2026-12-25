@@ -41,6 +41,13 @@ export {
 
 export { ComposerErrorCard } from "./ComposerErrorCard";
 
+export {
+  COMPOSER_STRIP_CELL_CLASS,
+  ComposerStripButton,
+  ComposerStripRow,
+  type ComposerStripButtonProps,
+} from "./ComposerStripRow";
+
 export { ComposerUnifiedStrip } from "./ComposerUnifiedStrip";
 
 export { ComposerLiveActivityRegistrar } from "./ComposerLiveActivityItem";

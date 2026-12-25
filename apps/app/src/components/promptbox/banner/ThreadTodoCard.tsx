@@ -13,6 +13,8 @@ import {
   PromptStackDisclosureChevron,
   useOwnerRevealedIds,
 } from "@/components/promptbox/banner/prompt-stack-header";
+import { useRegisterComposerStripItem } from "@/components/promptbox/chrome/composer-chrome-registry";
+import { ComposerStripButton } from "@/components/promptbox/chrome/ComposerStripRow";
 import {
   activityIconClass,
   activityRowClass,
@@ -166,11 +168,60 @@ export function ThreadTodoCard({
     items.map((item) => item.id),
   );
 
-  if (items.length === 0) {
+  const summary = items.length > 0 ? getTodoSummary(items) : null;
+
+  const registered = useRegisterComposerStripItem(
+    summary === null
+      ? null
+      : {
+          id: "thread-todos",
+          category: "live",
+          priority: 36,
+          drawerGroup: "live",
+          tone: "active",
+          badgeCount: items.length,
+          version: `${summary.completed}/${summary.total}:${items
+            .map((item) => `${item.id}:${item.status}:${item.text}`)
+            .join("|")}`,
+          renderStrip: ({ drawerOpen, toggleDrawer }) => (
+            <ComposerStripButton
+              drawerOpen={drawerOpen}
+              aria-label={`To-do list: ${summary.aria}`}
+              onClick={() => toggleDrawer("live")}
+            >
+              <Icon
+                name="ListTodo"
+                className={activityIconClass("active", "size-3.5 shrink-0")}
+                aria-hidden="true"
+              />
+              <span
+                className={activityTextClass("active", "shrink-0 font-medium")}
+              >
+                To-dos
+              </span>
+              <span className="min-w-0 flex-1 truncate tabular-nums text-muted-foreground">
+                {summary.visible}
+              </span>
+              <Progress
+                aria-hidden="true"
+                className="h-1 w-14 shrink-0"
+                value={
+                  summary.total === 0
+                    ? 0
+                    : Math.round((summary.completed / summary.total) * 100)
+                }
+              />
+            </ComposerStripButton>
+          ),
+          renderDrawerSection: () => (
+            <TodoBody items={items} revealedIds={null} />
+          ),
+        },
+  );
+
+  if (summary === null || registered) {
     return null;
   }
-
-  const summary = getTodoSummary(items);
 
   return (
     <PromptStackCard

@@ -4,6 +4,7 @@ import {
   useRegisterComposerError,
   useRegisterComposerStripItem,
 } from "@/components/promptbox/chrome/composer-chrome-registry";
+import { ComposerStripButton } from "@/components/promptbox/chrome/ComposerStripRow";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { QuestionForm } from "@/components/ui/question-form";
 import type { ThreadCallback, ThreadQuestion } from "@omnyo/domain";
@@ -113,7 +114,7 @@ export function NativeThreadAttention({
   }
 
   return (
-    <div className="contents">
+    <>
       {questions.length > 0 ? (
         <NativeQuestionFlow
           key={threadId}
@@ -127,7 +128,7 @@ export function NativeThreadAttention({
       ) : null}
       {callback ? <NativeCallback callback={callback} /> : null}
       {incoming.length > 0 ? <WaitingChats callbacks={incoming} /> : null}
-    </div>
+    </>
   );
 }
 
@@ -300,11 +301,10 @@ function NativeCallback({ callback }: { callback: ThreadCallback }) {
         : "neutral",
     version: `${callback.id}:${callback.sourceState}:${callback.reason}`,
     renderStrip: ({ drawerOpen, toggleDrawer }) => (
-      <button
-        type="button"
-        aria-expanded={drawerOpen}
+      <ComposerStripButton
+        drawerOpen={drawerOpen}
         onClick={() => toggleDrawer("waits")}
-        className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-md py-0.5 text-left text-xs text-muted-foreground hover:bg-state-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+        className="text-muted-foreground"
       >
         <Icon name="Clock" className="size-3.5 shrink-0" aria-hidden="true" />
         <span className="min-w-0 truncate">
@@ -312,7 +312,7 @@ function NativeCallback({ callback }: { callback: ThreadCallback }) {
           {" · "}
           {callback.sourceTitle}
         </span>
-      </button>
+      </ComposerStripButton>
     ),
     renderDrawerSection: () => (
       <NativeCallbackBody callback={callback} sourceDetail={sourceDetail} />
@@ -393,11 +393,10 @@ function WaitingChats({ callbacks }: { callbacks: ThreadCallback[] }) {
       .map((callback) => `${callback.id}:${callback.reason}`)
       .join("|"),
     renderStrip: ({ drawerOpen, toggleDrawer }) => (
-      <button
-        type="button"
-        aria-expanded={drawerOpen}
+      <ComposerStripButton
+        drawerOpen={drawerOpen}
         onClick={() => toggleDrawer("waits")}
-        className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-md py-0.5 text-left text-xs text-muted-foreground hover:bg-state-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+        className="text-muted-foreground"
       >
         <Icon name="Clock" className="size-3.5 shrink-0" aria-hidden="true" />
         <span className="min-w-0 truncate">
@@ -407,7 +406,7 @@ function WaitingChats({ callbacks }: { callbacks: ThreadCallback[] }) {
               : `${callbacks.length} chats waiting on this chat`}
           </span>
         </span>
-      </button>
+      </ComposerStripButton>
     ),
     renderDrawerSection: () => list,
   });

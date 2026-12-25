@@ -15,6 +15,8 @@ const MIN_VALID_HEIGHT_PX = 1;
 
 const MAX_VALID_HEIGHT_PX = 1200;
 
+const MAX_DEFAULT_PANELS_HEIGHT_PX = 48;
+
 const entrySchema = z.object({
   seen: z.number(),
   height: z.number(),
@@ -98,11 +100,19 @@ function readDefaultHeight(
   const key = `${bucketKey(bucket)}.${kind}`;
   const inMemory = defaultHeights.get(key);
 
-  if (inMemory !== undefined) return inMemory;
+  if (inMemory !== undefined) {
+    return kind === "panels" && inMemory > MAX_DEFAULT_PANELS_HEIGHT_PX
+      ? null
+      : inMemory;
+  }
 
   const stored = defaultCache.read(defaultCache.key(key))?.height ?? null;
 
   if (stored !== null) {
+    if (kind === "panels" && stored > MAX_DEFAULT_PANELS_HEIGHT_PX) {
+      return null;
+    }
+
     defaultHeights.set(key, stored);
   }
 
@@ -186,7 +196,7 @@ export function rememberComposerPanelsHeight(
   });
   scheduleTrim();
 
-  if (rounded > 0) {
+  if (rounded > 0 && rounded <= MAX_DEFAULT_PANELS_HEIGHT_PX) {
     const defaultKey = `${bucketKey(bucket)}.panels`;
 
     if (defaultHeights.get(defaultKey) !== rounded) {

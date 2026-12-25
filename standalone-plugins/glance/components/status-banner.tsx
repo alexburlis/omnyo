@@ -249,7 +249,7 @@ export function StatusBanner({ threadId, work, surface = "card" }: StatusBannerP
           <Notice
             key={entry.key}
             variant={surface === "composer" ? "bare" : "framed"}
-            className={surface === "composer" ? "px-4 py-1.5" : undefined}
+            className={surface === "composer" ? "px-3 py-1.5" : undefined}
             tone={entry.kind === "notice" ? entry.tone : "error"}
             icon={entryIcon(entry)}
             role={entry.kind === "notice" ? "status" : "alert"}

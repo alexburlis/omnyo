@@ -1,13 +1,11 @@
 import { buildReasoningPreviewSnippet } from "@omnyo/thread-view";
-import { Icon } from "@omnyo/shared-ui/icon";
-import { cn } from "@omnyo/shared-ui/lib/utils";
-import { DISCLOSURE_CHEVRON_TRANSITION } from "@omnyo/shared-ui/motion";
 import { LiveDurationText } from "@/components/thread/timeline/LiveDurationText";
 import { TimelineReasoningDetail } from "@/components/thread/timeline/TimelineReasoningDetail";
 import { TimelineWorkingDot } from "@/components/thread/timeline/TimelineStatusIndicator";
 import { WorkingTodoChecklist } from "@/components/thread/timeline/TimelineWorkingIndicator";
 import type { ComposerActivity } from "../composer-activity";
 import { useRegisterComposerStripItem } from "./composer-chrome-registry";
+import { ComposerStripButton, ComposerStripRow } from "./ComposerStripRow";
 
 export function ComposerLiveActivityRegistrar({
   activity,
@@ -59,7 +57,7 @@ export function ComposerLiveActivityRegistrar({
           id: "live-activity",
           category: "live",
           priority: 30,
-          drawerGroup: hasDrawerContent ? "live" : undefined,
+          drawerGroup: "live",
           tone: "active",
           version,
           renderStrip: ({ drawerOpen, toggleDrawer }) => {
@@ -88,74 +86,52 @@ export function ComposerLiveActivityRegistrar({
                     <LiveDurationText startedAt={activity.startedAt} />
                   </span>
                 ) : null}
-                {hasDrawerContent ? (
-                  <Icon
-                    name="ChevronUp"
-                    className={cn(
-                      "size-3 shrink-0 text-muted-foreground",
-                      DISCLOSURE_CHEVRON_TRANSITION,
-                      drawerOpen && "rotate-180",
-                    )}
-                    aria-hidden="true"
-                  />
-                ) : null}
               </>
             );
 
             if (!hasDrawerContent) {
-              return (
-                <span
-                  role="status"
-                  className="flex min-w-0 flex-1 items-center gap-1.5 text-xs"
-                >
-                  {inner}
-                </span>
-              );
+              return <ComposerStripRow role="status">{inner}</ComposerStripRow>;
             }
 
             return (
-              <button
-                type="button"
+              <ComposerStripButton
                 role="status"
-                aria-expanded={drawerOpen}
+                drawerOpen={drawerOpen}
                 onClick={() => toggleDrawer("live")}
-                className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-md py-0.5 text-left text-xs hover:bg-state-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
               >
                 {inner}
-              </button>
+              </ComposerStripButton>
             );
           },
-          renderDrawerSection: hasDrawerContent
-            ? () => (
-                <div className="space-y-2 text-xs">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-medium text-foreground">
-                      {hasTodos
-                        ? `${completedCount}/${todoItems.length} steps`
-                        : activity.label}
-                    </span>
-                    {showWorkingTime && activity.startedAt !== null ? (
-                      <span className="tabular-nums text-muted-foreground">
-                        <LiveDurationText startedAt={activity.startedAt} />
-                      </span>
-                    ) : null}
-                  </div>
-                  {activity.detail &&
-                  activity.detail !== activity.label &&
-                  !hasTodos ? (
-                    <p className="wrap-anywhere text-muted-foreground">
-                      {activity.detail}
-                    </p>
-                  ) : null}
-                  {activity.thinkingDetails ? (
-                    <TimelineReasoningDetail text={activity.thinkingDetails} />
-                  ) : null}
-                  {hasTodos ? (
-                    <WorkingTodoChecklist items={todoItems} className="mt-0" />
-                  ) : null}
-                </div>
-              )
-            : undefined,
+          renderDrawerSection: () => (
+            <div className="space-y-2 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-medium text-foreground">
+                  {hasTodos
+                    ? `${completedCount}/${todoItems.length} steps`
+                    : activity.label}
+                </span>
+                {showWorkingTime && activity.startedAt !== null ? (
+                  <span className="tabular-nums text-muted-foreground">
+                    <LiveDurationText startedAt={activity.startedAt} />
+                  </span>
+                ) : null}
+              </div>
+              {activity.detail &&
+              activity.detail !== activity.label &&
+              !hasTodos ? (
+                <p className="wrap-anywhere text-muted-foreground">
+                  {activity.detail}
+                </p>
+              ) : null}
+              {activity.thinkingDetails ? (
+                <TimelineReasoningDetail text={activity.thinkingDetails} />
+              ) : null}
+              {hasTodos ? (
+                <WorkingTodoChecklist items={todoItems} className="mt-0" />
+              ) : null}
+            </div>
+          ),
         },
   );
 

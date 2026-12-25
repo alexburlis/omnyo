@@ -1,5 +1,5 @@
 import { FLOATING_PLACEMENT } from "@omnyo/shared-ui/surface-styles";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Popover, PopoverContent, PopoverTrigger } from "@omnyo/shared-ui/popover";
 import { Button } from "@omnyo/shared-ui/button";
 import { StatusDot } from "@omnyo/shared-ui/status-dot";
@@ -62,7 +62,7 @@ export function ArchiveRow({
     <div
       role="group"
       aria-label={readyLabel}
-      className="flex min-h-9 min-w-0 flex-wrap items-center gap-x-2 gap-y-1 py-1 pl-4 pr-2 text-xs"
+      className="flex min-h-9 min-w-0 flex-wrap items-center gap-x-2 gap-y-1 px-3 py-1 text-xs"
     >
       {hasOverview ? (
         <span
@@ -395,12 +395,54 @@ function InlineCard({
   Panel: NonNullable<ExperimentalThreadCompanionProps["experimental_panel"]>;
 }) {
   const { card, source } = useChatCard(threadId);
+  const loop = useChatLoop(threadId);
 
   if (card.kind === "hidden") return null;
 
+  let panelStatus: ReactNode = null;
+  let panelSummary: ReactNode = null;
+
+  if (card.kind === "failed") {
+    panelStatus = <StatusDot tone="error" />;
+    panelSummary = <span className="text-destructive-text">Card unavailable</span>;
+  } else {
+    const readyToArchive = card.kind === "card" ? card.archive !== null : card.ready;
+    const display = resolveGlanceDisplay(card, readyToArchive);
+    const presentationStatus = card.presentation.status;
+    const changed = card.kind === "card" && card.changed;
+
+    panelStatus = (
+      <>
+        <StatusDot tone={card.updating ? "active" : statusTones[presentationStatus]} />
+        {changed ? (
+          <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-timeline-accent" />
+        ) : null}
+        {loop.loop !== null ? <LoopBadge loop={loop.loop} now={loop.now} /> : null}
+      </>
+    );
+
+    const detail =
+      display.line && display.line !== display.statusWord && display.line !== display.heading
+        ? display.line
+        : null;
+
+    panelSummary = (
+      <span className="flex min-w-0 items-center gap-1.5">
+        <span className="shrink-0 font-medium text-foreground">{display.statusWord}</span>
+        {detail ? <span className="min-w-0 truncate text-muted-foreground">· {detail}</span> : null}
+        <StaleStatus stale={card.stale} />
+      </span>
+    );
+  }
+
   return (
-    <Panel title="Glance" icon={<CompanionIcon className="size-4 shrink-0" />}>
-      <OpenCard threadId={threadId} card={card} source={source} />
+    <Panel
+      title="Glance"
+      icon={<CompanionIcon className="size-3.5 shrink-0" />}
+      status={panelStatus}
+      summary={panelSummary}
+    >
+      <OpenCard threadId={threadId} card={card} source={source} loop={loop} />
     </Panel>
   );
 }
@@ -409,12 +451,13 @@ function OpenCard({
   threadId,
   card,
   source,
+  loop,
 }: {
   threadId: string;
   card: VisibleCard;
   source: ReturnType<typeof useChatCard>["source"];
+  loop: LoopSource;
 }) {
-  const loop = useChatLoop(threadId);
   const seenError = useMarkSeen(threadId, source, card.kind === "card");
 
   return (

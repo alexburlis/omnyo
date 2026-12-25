@@ -62,6 +62,13 @@ describe("composer-footer-height-memory", () => {
     expect(recallComposerPanelsHeight("thr_q", DESKTOP_ROOMY)).toBe(36);
   });
 
+  it("does not promote expanded panel heights into the cross-thread default bucket", () => {
+    expect(recallComposerPanelsHeight("thr_other", DESKTOP_ROOMY)).toBeNull();
+    rememberComposerPanelsHeight("thr_expanded", DESKTOP_ROOMY, 240);
+    expect(recallComposerPanelsHeight("thr_expanded", DESKTOP_ROOMY)).toBe(240);
+    expect(recallComposerPanelsHeight("thr_other", DESKTOP_ROOMY)).toBeNull();
+  });
+
   it("keeps inline companion heights strictly per thread without a bucket fallback", () => {
     expect(recallInlineCompanionHeight("thr_a", MOBILE_COARSE)).toBeNull();
     rememberInlineCompanionHeight("thr_a", MOBILE_COARSE, 52.5);

@@ -27,6 +27,10 @@ details[open] > [data-glance-summary] > svg:first-child {
   [data-glance-status-surface="composer"]
   > :is([data-glance-status-banner="failed"], [data-glance-status-banner="blocked"]),
 [data-app-composer][data-composer-host-work-errors]
+  [data-glance-status-surface="composer"]:not(
+    :has(> :not([data-glance-status-banner="failed"], [data-glance-status-banner="blocked"]))
+  ),
+[data-app-composer][data-composer-host-work-errors]
   [data-glance-status-surface="card"]
   > [data-glance-status-shared]:is(
     [data-glance-status-banner="failed"],

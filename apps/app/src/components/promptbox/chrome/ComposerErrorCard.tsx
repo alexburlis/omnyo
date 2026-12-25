@@ -43,7 +43,7 @@ export function ComposerErrorCard({
     >
       <div
         data-composer-error-card=""
-        className="flex min-w-0 flex-col gap-1.5"
+        className="@container/thread-recovery flex min-w-0 flex-col gap-1.5"
       >
         <div className="flex min-w-0 items-start gap-2">
           <div className="min-w-0 flex-1">{primary.renderPrimary()}</div>
