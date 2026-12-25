@@ -13,7 +13,8 @@ change a title.
 Choose **Chats by state** in Settings → Interface → Sidebar. Each project then
 lists its chats in sections:
 
-- **Needs you** first: questions, then failed chats, each with its reason
+- **Needs you** first: questions and blocked items, each with its reason
+- **Failed** with the failure reason and retry actions
 - **Working**
 - **Pinned**
 - **Open**
@@ -39,9 +40,9 @@ to rename or ungroup it.
 Inbox cards show each chat's Question, Result, Returned, Problem, Runs or
 Chain. Waiting lists show what returns on its own.
 
-**Needs you** lists every waiting chat and why it waits. Hover a row for
-**Answer**, **Reply** or **Retry**. Expanded sections show all their chats.
-Working rows show the current step and todo progress. Click a card to open its chat.
+**Needs you** lists waiting chats and why they wait. **Failed** lists errors
+with retry actions. Hover a row for **Answer**, **Reply** or **Retry**.
+Working rows show the current step and progress. Click a card to open it.
 
 | Key          | Action                                                 |
 | ------------ | ------------------------------------------------------ |
@@ -53,12 +54,11 @@ Working rows show the current step and todo progress. Click a card to open its c
 | 1–9          | Pick from the open menu, or answer a question's choice |
 | Z            | Undo the last move                                     |
 
-The Inbox groups chats into Needs you, Working, Open, Waiting and Shelf.
-Waiting starts folded. Click a row to open the chat or the arrow to see wait details. Omnyo
-hides empty sections by default and remembers which you fold. Drag
-headings to reorder them. Right-click a heading or use **Inbox sections** in
-Settings to choose which sections appear. If refresh fails, Omnyo shows the
-last snapshot and a notice.
+The Inbox groups chats into Needs you, Failed, Working, Open, Waiting and
+Shelf. Waiting starts folded. Empty groups stay hidden by default and fold
+state persists. Drag headings to reorder, or right-click / open Settings →
+**Inbox sections** to configure visibility. Refresh failures keep the last
+snapshot with a notice.
 
 ## Tags for the type of work
 

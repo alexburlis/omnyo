@@ -13,9 +13,10 @@ import { INBOX_SECTION_KEYS, normalizeOrder } from "../lib/inbox-order.ts";
 const keys = (groups: ReturnType<typeof inboxGroups>) => groups.map((group) => group.key);
 
 describe("inbox groups", () => {
-  it("reads the default order as what needs you, what is moving, what is open, what is waiting, what is put away", () => {
+  it("reads the default order as what needs you, what failed, what is moving, what is open, what is waiting, what is put away", () => {
     assert.deepEqual(inboxGroups(INBOX_SECTION_KEYS), [
-      { key: "need", members: ["need", "failed"] },
+      { key: "need", members: ["need"] },
+      { key: "failed", members: ["failed"] },
       { key: "run", members: ["run"] },
       { key: "open", members: ["finished", "ready"] },
       { key: "waiting", members: ["waiting"] },
@@ -26,7 +27,7 @@ describe("inbox groups", () => {
   it("keeps an owner's saved order inside and between groups", () => {
     const groups = inboxGroups(normalizeOrder(["shelf", "waiting", "ready", "run", "need"]));
 
-    assert.deepEqual(keys(groups), ["shelf", "waiting", "open", "run", "need"]);
+    assert.deepEqual(keys(groups), ["shelf", "waiting", "open", "run", "need", "failed"]);
     assert.deepEqual(groups[2].members, ["ready", "finished"]);
   });
 
@@ -75,7 +76,14 @@ describe("inbox groups", () => {
   it("moves a whole group without losing a section", () => {
     const moved = moveInboxGroupOrder(INBOX_SECTION_KEYS, "open", "need", "before");
 
-    assert.deepEqual(keys(inboxGroups(moved)), ["open", "need", "run", "waiting", "shelf"]);
+    assert.deepEqual(keys(inboxGroups(moved)), [
+      "open",
+      "need",
+      "failed",
+      "run",
+      "waiting",
+      "shelf",
+    ]);
     assert.deepEqual([...moved].sort(), [...INBOX_SECTION_KEYS].sort());
   });
 
@@ -84,13 +92,14 @@ describe("inbox groups", () => {
 
     assert.deepEqual(keys(inboxGroups(stepInboxGroupOrder(order, "shelf", -1))), [
       "need",
+      "failed",
       "run",
       "open",
       "shelf",
       "waiting",
     ]);
     assert.deepEqual(stepInboxGroupOrder(order, "need", -1), order);
-    assert.deepEqual(inboxGroups(stepInboxMemberOrder(order, "ready", -1))[2].members, [
+    assert.deepEqual(inboxGroups(stepInboxMemberOrder(order, "ready", -1))[3].members, [
       "ready",
       "finished",
     ]);

@@ -7,12 +7,13 @@ import {
   type InboxSectionKey,
 } from "./inbox-order.ts";
 
-export const INBOX_GROUP_KEYS = ["need", "run", "open", "waiting", "shelf"] as const;
+export const INBOX_GROUP_KEYS = ["need", "failed", "run", "open", "waiting", "shelf"] as const;
 
 export type InboxGroupKey = (typeof INBOX_GROUP_KEYS)[number];
 
 export const INBOX_GROUP_LABEL: Readonly<Record<InboxGroupKey, string>> = {
   need: "Needs you",
+  failed: "Failed",
   run: "Working",
   open: "Open",
   waiting: "Waiting",
@@ -21,7 +22,7 @@ export const INBOX_GROUP_LABEL: Readonly<Record<InboxGroupKey, string>> = {
 
 const GROUP_OF: Readonly<Record<InboxSectionKey, InboxGroupKey>> = {
   need: "need",
-  failed: "need",
+  failed: "failed",
   run: "run",
   finished: "open",
   ready: "open",
