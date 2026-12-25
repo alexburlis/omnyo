@@ -313,6 +313,56 @@ describe("MacosPermissionsSection", () => {
     expect(await screen.findByText("Queued for idle")).toBeTruthy();
   });
 
+  it("keeps checking through a slow restart and explains an unconfirmed restart", async () => {
+    vi.useFakeTimers();
+
+    try {
+      const onRecheck = vi.fn();
+
+      const repairMacosLaunchAgent = vi
+        .fn()
+        .mockResolvedValue({ status: "restarting" });
+
+      render(
+        <MacosPermissionsSection
+          hostId="host_mac"
+          hostName="Test Mac"
+          isThisMachine
+          hostsApi={{ repairMacosLaunchAgent }}
+          onRecheck={onRecheck}
+          permissions={makePermissions({
+            launchAgentAttribution: {
+              ...makePermissions().launchAgentAttribution,
+              plistUpdatedPendingRestart: true,
+              canRepairInApp: true,
+            },
+            launchAgentRepair: { pendingWhenIdle: true, activeThreadCount: 1 },
+          })}
+        />,
+      );
+      await act(async () =>
+        fireEvent.click(screen.getByRole("button", { name: "Restart now" })),
+      );
+      act(() => vi.advanceTimersByTime(36_000));
+      expect(screen.queryByRole("button", { name: "Restart now" })).toBeNull();
+      act(() => vi.advanceTimersByTime(40_000));
+      expect(screen.getByRole("alert").textContent).toMatch(
+        /couldn’t confirm the restart/i,
+      );
+      onRecheck.mockClear();
+      act(() => vi.advanceTimersByTime(5_000));
+      expect(onRecheck).not.toHaveBeenCalled();
+      expect(repairMacosLaunchAgent).toHaveBeenCalledTimes(1);
+      expect(
+        screen
+          .getByRole("button", { name: "Restart now" })
+          .hasAttribute("disabled"),
+      ).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("reports a refused settings request instead of implying it opened", async () => {
     render(
       <MacosPermissionsSection

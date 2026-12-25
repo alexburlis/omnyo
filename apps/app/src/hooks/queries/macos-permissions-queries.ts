@@ -2,6 +2,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useEffectEvent,
   useMemo,
   useRef,
   useState,
@@ -41,7 +42,7 @@ export const MACOS_PERMISSIONS_STALE_TIME_MS = 60_000;
 
 const LAUNCH_AGENT_REPAIR_POLL_INTERVAL_MS = 1_500;
 
-const LAUNCH_AGENT_REPAIR_MAX_POLLS = 15;
+const LAUNCH_AGENT_REPAIR_TIMEOUT_MS = 65_000;
 
 export const SETTINGS_RECOVERY_POLL_INTERVAL_MS = 1_000;
 
@@ -316,8 +317,9 @@ export function useMacosPermissionsActions({
   const api = hostsApi ?? sdk?.hosts;
   const requestSettings = useMacosSettingsRequest(hostId);
 
-  const [repairPhase, setRepairPhase] =
-    useState<MacosLaunchAgentRepairPhase>("idle");
+  const [repairPhase, setRepairPhase] = useState<
+    MacosLaunchAgentRepairPhase | "confirmed" | "unconfirmed"
+  >("idle");
 
   const store = useStore();
   const dismissed = useMacosIssueDismissed();
@@ -326,20 +328,12 @@ export function useMacosPermissionsActions({
     dismissed(hostId, issue);
 
   const [actionError, setActionError] = useState<string | null>(null);
-  const pollTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   const settingsPollTimerRef = useRef<ReturnType<typeof setInterval> | null>(
     null,
   );
 
   const settingsPollPermissionRef = useRef<MacosPermissionKind | null>(null);
-
-  const stopPolling = useCallback(() => {
-    if (pollTimerRef.current !== null) {
-      clearInterval(pollTimerRef.current);
-      pollTimerRef.current = null;
-    }
-  }, []);
 
   const stopSettingsPolling = useCallback(() => {
     if (settingsPollTimerRef.current !== null) {
@@ -350,20 +344,7 @@ export function useMacosPermissionsActions({
     settingsPollPermissionRef.current = null;
   }, []);
 
-  useEffect(() => {
-    return () => {
-      stopPolling();
-      stopSettingsPolling();
-    };
-  }, [hostId, stopPolling, stopSettingsPolling]);
-
-  useEffect(() => {
-    if (serviceCurrent) {
-      stopPolling();
-      setRepairPhase("idle");
-      setActionError(null);
-    }
-  }, [serviceCurrent, stopPolling]);
+  useEffect(() => stopSettingsPolling, [hostId, stopSettingsPolling]);
 
   useEffect(() => {
     const polledPermission = settingsPollPermissionRef.current;
@@ -386,9 +367,9 @@ export function useMacosPermissionsActions({
 
   const effectiveRepairPhase: MacosLaunchAgentRepairPhase = serviceCurrent
     ? "idle"
-    : repairPhase !== "idle"
+    : repairPhase === "submitting" || repairPhase === "restarting"
       ? repairPhase
-      : pendingWhenIdle
+      : pendingWhenIdle || repairPhase === "scheduled_when_idle"
         ? "scheduled_when_idle"
         : "idle";
 
@@ -401,6 +382,46 @@ export function useMacosPermissionsActions({
       });
     }
   }, [hostId, onRecheck, queryClient]);
+
+  const checkRestart = useEffectEvent(refreshHostPermissions);
+
+  useEffect(() => {
+    if (serviceCurrent) {
+      if (repairPhase === "restarting" || repairPhase === "unconfirmed") {
+        setRepairPhase("confirmed");
+      } else if (repairPhase === "scheduled_when_idle") {
+        setRepairPhase("idle");
+      }
+
+      return;
+    }
+
+    if (
+      (repairPhase === "scheduled_when_idle" && pendingWhenIdle) ||
+      repairPhase === "confirmed"
+    ) {
+      setRepairPhase("idle");
+    }
+  }, [pendingWhenIdle, repairPhase, serviceCurrent]);
+
+  useEffect(() => {
+    if (repairPhase !== "restarting" || serviceCurrent) return;
+
+    const poll = setInterval(
+      checkRestart,
+      LAUNCH_AGENT_REPAIR_POLL_INTERVAL_MS,
+    );
+
+    const timeout = setTimeout(
+      () => setRepairPhase("unconfirmed"),
+      LAUNCH_AGENT_REPAIR_TIMEOUT_MS,
+    );
+
+    return () => {
+      clearInterval(poll);
+      clearTimeout(timeout);
+    };
+  }, [hostId, repairPhase, serviceCurrent]);
 
   const canOpenSettingsForPermission = useCallback(
     (permission: MacosPermissionKind): boolean => {
@@ -556,41 +577,18 @@ export function useMacosPermissionsActions({
         return;
       }
 
-      stopPolling();
       setActionError(null);
       setRepairPhase("submitting");
 
       try {
         const result = await api.repairMacosLaunchAgent({ hostId, mode });
 
-        if (result.status === "scheduled_when_idle") {
-          setRepairPhase("scheduled_when_idle");
-          refreshHostPermissions();
-
-          return;
-        }
-
-        if (result.status === "already_configured") {
-          setRepairPhase("idle");
-          refreshHostPermissions();
-
-          return;
-        }
-
-        setRepairPhase("restarting");
+        setRepairPhase(
+          result.status === "scheduled_when_idle"
+            ? "scheduled_when_idle"
+            : "restarting",
+        );
         refreshHostPermissions();
-
-        let attempts = 0;
-
-        pollTimerRef.current = setInterval(() => {
-          attempts += 1;
-          refreshHostPermissions();
-
-          if (attempts >= LAUNCH_AGENT_REPAIR_MAX_POLLS) {
-            stopPolling();
-            setRepairPhase("idle");
-          }
-        }, LAUNCH_AGENT_REPAIR_POLL_INTERVAL_MS);
       } catch (error) {
         setRepairPhase("idle");
         setActionError(
@@ -600,7 +598,7 @@ export function useMacosPermissionsActions({
         );
       }
     },
-    [api, hostId, refreshHostPermissions, stopPolling],
+    [api, hostId, refreshHostPermissions],
   );
 
   const canDismissCaughtIssue =
@@ -685,7 +683,12 @@ export function useMacosPermissionsActions({
   );
 
   return {
-    actionError,
+    actionError:
+      actionError ??
+      (repairPhase === "unconfirmed" && !serviceCurrent
+        ? "Omnyo couldn’t confirm the restart. Check the connection and try again."
+        : null),
+    repairConfirmed: serviceCurrent && repairPhase === "confirmed",
     serviceCurrent,
     replacedApp,
     missingApp,

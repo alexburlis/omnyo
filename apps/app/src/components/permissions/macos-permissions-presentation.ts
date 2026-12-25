@@ -1,11 +1,9 @@
 import type { HostMacosPermissionsResponse } from "@omnyo/server-contract";
 import type { StatusTone } from "@omnyo/shared-ui/status-row";
 
-export type LaunchAgentRepairPhase =
-  | "idle"
-  | "submitting"
-  | "restarting"
-  | "scheduled_when_idle";
+import type { MacosLaunchAgentRepairPhase as LaunchAgentRepairPhase } from "@/hooks/queries/macos-permissions-queries";
+
+export type { LaunchAgentRepairPhase };
 
 type LaunchAgentAttribution =
   HostMacosPermissionsResponse["launchAgentAttribution"];

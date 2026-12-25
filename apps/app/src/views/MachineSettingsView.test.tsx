@@ -30,6 +30,7 @@ import {
 } from "@omnyo/domain";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { sdk } from "@/lib/sdk";
+import { hostsQueryKey } from "@/hooks/queries/query-keys";
 import { DEFAULT_SOLO_TEAM_ME } from "@/lib/team";
 import { createQueryClientTestHarness } from "@/test/queryClientTestHarness";
 import { makeSystemConfig } from "@/test/fixtures/system-config";
@@ -137,9 +138,7 @@ function providerCliStatusResponse(): ProviderCliStatusResponse {
   };
 }
 
-function renderView(hash = "") {
-  const { wrapper } = createQueryClientTestHarness();
-
+function renderView(hash = "", { wrapper } = createQueryClientTestHarness()) {
   return render(
     <TooltipProvider>
       <MemoryRouter initialEntries={[`/settings/machines/${HOST_ID}${hash}`]}>
@@ -851,6 +850,84 @@ describe("MachineSettingsView", () => {
     ).toBeDefined();
     expect(screen.queryByText(/Couldn’t check permissions/)).toBeNull();
   });
+
+  it.each(["failed permissions check", "disconnect"])(
+    "confirms Restart now after a %s without another click",
+    async (failure) => {
+      vi.mocked(sdk.system.config).mockResolvedValue(systemConfig());
+      vi.mocked(sdk.hosts.list).mockResolvedValue([host()]);
+      stubSupportingFetches();
+
+      const app = {
+        ...macosPermissionsFixture().launchAgentAttribution,
+        status: "appBundle" as const,
+        appBundleInstalled: true,
+      };
+
+      const pending = macosPermissionsFixture({
+        platform: "darwin",
+        launchAgentAttribution: {
+          ...app,
+          plistUpdatedPendingRestart: true,
+          canRepairInApp: true,
+        },
+        launchAgentRepair: { pendingWhenIdle: true, activeThreadCount: 1 },
+      });
+
+      const check = vi
+        .mocked(sdk.hosts.macosPermissions)
+        .mockResolvedValueOnce(pending);
+
+      if (failure === "disconnect") check.mockResolvedValueOnce(pending);
+      else check.mockRejectedValueOnce(new Error("reconnecting"));
+      check.mockResolvedValue(
+        macosPermissionsFixture({
+          platform: "darwin",
+          launchAgentAttribution: app,
+        }),
+      );
+      vi.mocked(sdk.hosts.repairMacosLaunchAgent).mockResolvedValueOnce({
+        status: "restarting",
+        activeThreadCount: 1,
+        plistPath: "/agent.plist",
+        label: "omnyo",
+        appBundlePath: "/Omnyo.app",
+      });
+
+      const harness = createQueryClientTestHarness();
+      renderView(failure === "disconnect" ? "" : "#macos-permissions", harness);
+      fireEvent.click(
+        await screen.findByRole("button", { name: "Restart now" }),
+      );
+
+      if (failure === "disconnect") {
+        await waitFor(() => expect(check).toHaveBeenCalledTimes(2));
+        harness.queryClient.setQueryData(hostsQueryKey(), [
+          host({ status: "disconnected" }),
+        ]);
+      }
+
+      expect(
+        await screen.findByText(/Waiting for dev-vm to reconnect/),
+      ).toBeDefined();
+      expect(screen.queryByText("Signed app")).toBeNull();
+      expect(screen.queryByRole("button", { name: "Restart now" })).toBeNull();
+
+      if (failure === "disconnect")
+        harness.queryClient.setQueryData(hostsQueryKey(), [host()]);
+      expect(
+        await screen.findByText("Signed app", {}, { timeout: 4_000 }),
+      ).toBeDefined();
+      expect(
+        screen.getByText("The background service is using the installed app."),
+      ).toBeDefined();
+      expect(sdk.hosts.repairMacosLaunchAgent).toHaveBeenCalledTimes(1);
+      expect(sdk.hosts.repairMacosLaunchAgent).toHaveBeenCalledWith({
+        hostId: HOST_ID,
+        mode: "now",
+      });
+    },
+  );
 
   it("renders macOS permissions section only on darwin hosts", async () => {
     vi.mocked(sdk.system.config).mockResolvedValue(systemConfig());
