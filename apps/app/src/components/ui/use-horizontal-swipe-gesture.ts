@@ -1,5 +1,6 @@
 import * as React from "react";
 import { useLatestRef } from "@/hooks/useLatestRef";
+import { getNativeShell } from "@/lib/native-shell/native-shell";
 import {
   findTouchById,
   hasTextSelectionWithin,
@@ -20,6 +21,42 @@ const TERMINAL_JITTER_MAX_MS = 10;
 const TERMINAL_JITTER_MAX_PX = 6;
 
 export const HORIZONTAL_SWIPE_BROWSER_EDGE_GUARD_PX = 24;
+
+export const HORIZONTAL_SWIPE_BOTTOM_SYSTEM_GUARD_MIN_PX = 44;
+
+const HORIZONTAL_SWIPE_BOTTOM_SAFE_AREA_BUFFER_PX = 20;
+
+export function getBottomSystemGestureGuardPx(view: Window | null): number {
+  const nativeBottom = getNativeShell()?.safeArea().bottom ?? 0;
+
+  const inlineBottomRaw =
+    view?.document.documentElement.style.getPropertyValue(
+      "--omnyo-safe-area-bottom",
+    ) ?? "";
+
+  const inlineBottom = Number.parseFloat(inlineBottomRaw);
+
+  const safeBottom = Math.max(
+    Number.isFinite(nativeBottom) ? nativeBottom : 0,
+    Number.isFinite(inlineBottom) ? inlineBottom : 0,
+  );
+
+  return Math.max(
+    HORIZONTAL_SWIPE_BOTTOM_SYSTEM_GUARD_MIN_PX,
+    safeBottom + HORIZONTAL_SWIPE_BOTTOM_SAFE_AREA_BUFFER_PX,
+  );
+}
+
+export function isBottomSystemGestureStart(
+  clientY: number,
+  view: Window | null,
+): boolean {
+  return (
+    view !== null &&
+    view.innerHeight > 0 &&
+    clientY >= view.innerHeight - getBottomSystemGestureGuardPx(view)
+  );
+}
 
 export type SwipeInput = "pointer" | "touch";
 
@@ -363,11 +400,8 @@ export function useHorizontalSwipeGesture(
     [applyMove, clearSession, optionsRef, suppressNextClick],
   );
 
-  const cancel = React.useCallback(
-    (event: Event) => {
-      const session = sessionRef.current;
-
-      if (session === null || trackedPoint(event, session) === null) return;
+  const cancelSession = React.useCallback(
+    (session: HorizontalSwipeSession, event: Event) => {
       clearSession();
 
       if (session.dragging) {
@@ -379,6 +413,16 @@ export function useHorizontalSwipeGesture(
       optionsRef.current.onAbortedBeforeDrag?.();
     },
     [clearSession, optionsRef],
+  );
+
+  const cancel = React.useCallback(
+    (event: Event) => {
+      const session = sessionRef.current;
+
+      if (session === null || trackedPoint(event, session) === null) return;
+      cancelSession(session, event);
+    },
+    [cancelSession],
   );
 
   const startSession = React.useCallback(
@@ -395,6 +439,8 @@ export function useHorizontalSwipeGesture(
       selectionRoot = null,
       canPreventDefault = true,
     }: StartSwipeSessionArgs) => {
+      clearSession();
+
       const targetElement = target instanceof Element ? target : null;
 
       const session: HorizontalSwipeSession = {
@@ -417,6 +463,34 @@ export function useHorizontalSwipeGesture(
 
       sessionRef.current = session;
 
+      const handleWindowBlur = (event: FocusEvent) => {
+        if (
+          event.bubbles ||
+          event.target instanceof Node ||
+          sessionRef.current === null
+        ) {
+          return;
+        }
+
+        cancelSession(sessionRef.current, event);
+      };
+
+      const handlePageHide = (event: PageTransitionEvent) => {
+        if (sessionRef.current === null) return;
+        cancelSession(sessionRef.current, event);
+      };
+
+      const handleVisibilityChange = (event: Event) => {
+        if (
+          (!document.hidden && document.visibilityState !== "hidden") ||
+          sessionRef.current === null
+        ) {
+          return;
+        }
+
+        cancelSession(sessionRef.current, event);
+      };
+
       const removers =
         input === "pointer"
           ? [
@@ -434,13 +508,23 @@ export function useHorizontalSwipeGesture(
               listenToGesture(targetElement, "touchcancel", cancel),
             ];
 
+      window.addEventListener("blur", handleWindowBlur);
+      window.addEventListener("pagehide", handlePageHide);
+      document.addEventListener("visibilitychange", handleVisibilityChange);
+
       removeListenersRef.current = () => {
         for (const remove of removers) remove();
+        window.removeEventListener("blur", handleWindowBlur);
+        window.removeEventListener("pagehide", handlePageHide);
+        document.removeEventListener(
+          "visibilitychange",
+          handleVisibilityChange,
+        );
       };
 
       return session;
     },
-    [cancel, finish, move],
+    [cancel, cancelSession, clearSession, finish, move],
   );
 
   React.useEffect(

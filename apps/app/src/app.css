@@ -2444,6 +2444,10 @@ html[data-window-vibrancy]
   > [data-sidebar="panel"]
   :is(.omnyo-spinner, .animate-spin, .animate-pulse),
 [data-sidebar="panel"][data-vaul-drawer-direction][data-state="closed"]
+  :is(.omnyo-spinner, .animate-spin, .animate-pulse),
+[data-testid="secondary-panel-shelf"][data-state="closed"]:not(
+    [data-secondary-panel-dragging]
+  )
   :is(.omnyo-spinner, .animate-spin, .animate-pulse) {
   animation-play-state: paused;
 }
@@ -2520,7 +2524,9 @@ html[data-window-vibrancy]
       [data-sidebar="panel"][data-vaul-drawer-direction][data-state="closed"]:not(
           [data-sidebar-mobile-dragging]
         ),
-      [data-testid="secondary-panel-shelf"][data-state="closed"]
+      [data-testid="secondary-panel-shelf"][data-state="closed"]:not(
+          [data-secondary-panel-dragging]
+        )
     ) {
     height: var(--omnyo-keyboard-baseline-height, var(--omnyo-shell-height));
     --omnyo-effective-safe-bottom: var(

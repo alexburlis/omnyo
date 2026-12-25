@@ -54,6 +54,7 @@ interface SecondaryPanelLayoutProps {
   open: boolean;
   onToggle: () => void;
   onClose: () => void;
+  onPreloadPanel?: () => void;
   panelGroupKey?: Key;
   resetKey: Key;
   drawerLabel: string;
@@ -74,6 +75,7 @@ export function SecondaryPanelLayout({
   open,
   onToggle,
   onClose,
+  onPreloadPanel,
   panelGroupKey,
   resetKey,
   drawerLabel,
@@ -365,7 +367,7 @@ export function SecondaryPanelLayout({
           canSwipeOpen={!open && (paneContext?.isFocused ?? true)}
           open={open}
           onClose={onClose}
-          onDragOpenStart={() => setDrawerMounted(true)}
+          onDragOpenStart={onPreloadPanel}
           onOpen={() => {
             if (!open) onToggleRef.current();
           }}

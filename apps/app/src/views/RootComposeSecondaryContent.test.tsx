@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import type { ComponentProps, ReactNode } from "react";
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CompactViewportOverrideProvider } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import {
@@ -414,32 +414,18 @@ describe("RootComposeSecondaryContent desktop layout", () => {
   });
 
   it("shows the root fallback before realizing compact drawer content", async () => {
-    vi.useFakeTimers();
+    const view = renderRootCompose({
+      isCompactViewport: true,
+      isSecondaryPanelOpen: false,
+    });
 
-    try {
-      renderRootCompose({
-        isCompactViewport: true,
-        isSecondaryPanelOpen: true,
-      });
+    expect(panelGroupState.setLayout).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("drawer-secondary-panel")).toBeNull();
+    expect(screen.getByTestId("drawer-panel-loading-skeleton")).not.toBeNull();
 
-      expect(panelGroupState.setLayout).not.toHaveBeenCalled();
-      expect(screen.queryByTestId("drawer-secondary-panel")).toBeNull();
-      expect(
-        screen.getByTestId("drawer-panel-loading-skeleton"),
-      ).not.toBeNull();
+    view.rerenderWith({ isSecondaryPanelOpen: true });
 
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(120);
-      });
-      vi.useRealTimers();
-
-      expect(
-        await screen.findByTestId("drawer-secondary-panel"),
-      ).not.toBeNull();
-    } finally {
-      cleanup();
-      vi.useRealTimers();
-    }
+    expect(await screen.findByTestId("drawer-secondary-panel")).not.toBeNull();
   });
 
   it("forwards compactHomeDock into RootComposeCompactHome above the composer", () => {
