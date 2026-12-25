@@ -321,9 +321,9 @@ function PluginComposerActionGroupMount({
           key={`${key}/${scopeKey}`}
           data-plugin-composer-action=""
           className={cn(
-            "flex h-8 max-h-8 min-w-0 max-w-full shrink-0 items-center overflow-hidden max-md:pointer-coarse:h-10 max-md:pointer-coarse:max-h-10",
+            "flex h-8 max-h-8 min-w-0 max-w-full shrink-0 items-center overflow-hidden has-[>[data-omnyo-plugin-root]:empty]:hidden has-[>[data-omnyo-plugin-root]>[data-composer-control]:empty]:hidden max-md:h-9 max-md:max-h-9 max-md:pointer-coarse:h-10 max-md:pointer-coarse:max-h-10",
             placement === "inline" &&
-              "[&>[data-omnyo-plugin-root]>button]:rounded-md [&>[data-omnyo-plugin-root]>button]:border-transparent",
+              "[&>[data-omnyo-plugin-root]>button]:rounded-md [&>[data-omnyo-plugin-root]>button]:border-transparent [&>[data-omnyo-plugin-root]>[data-composer-control]>button]:rounded-md [&>[data-omnyo-plugin-root]>[data-composer-control]>button]:border-transparent",
           )}
         >
           <PluginSlotMount

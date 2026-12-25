@@ -10,7 +10,6 @@ import {
 import { toast } from "sonner";
 import { Button } from "@omnyo/shared-ui/button";
 import { COARSE_POINTER_PROMPT_ICON_ACTION_BUTTON_CLASS } from "@omnyo/shared-ui/coarse-pointer-sizing";
-import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import { Icon } from "@omnyo/shared-ui/icon";
 import {
   Tooltip,
@@ -408,10 +407,7 @@ function ThreadPrediction({
     }
   }, [composer, suggestion]);
 
-  const compactViewport = useIsCompactViewport();
-
-  const suggesting =
-    suggestion !== null && (suggestion.status === "ready" || compactViewport);
+  const suggesting = suggestion !== null && suggestion.status === "ready";
 
   useEffect(() => {
     setSuggesting(threadId, suggesting);

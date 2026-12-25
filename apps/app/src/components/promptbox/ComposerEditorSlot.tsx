@@ -284,7 +284,7 @@ export function ComposerEditorSlot({
           <div
             data-promptbox-suggestion=""
             className={cn(
-              "pointer-events-none flex min-w-0 items-start leading-[1.7] [grid-area:1/1]",
+              "pointer-events-none relative z-10 flex min-w-0 items-start leading-[1.7] [grid-area:1/1]",
               animateSuggestion &&
                 "animate-in fade-in-0 duration-(--motion-duration-fast)",
             )}
