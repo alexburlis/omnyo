@@ -17,6 +17,7 @@ import {
   extractShellCommandFromString,
   parseShellCommandIntents,
 } from "./tool-call-parsing.js";
+import { isBenignNonZeroCommandExit } from "./command-phase.js";
 
 interface DelegationMetadata {
   subagentType?: string;
@@ -184,15 +185,25 @@ export function parseExecLifecycleEvent(
 
     const kind = decoded.type === "item/started" ? "begin" : "end";
     const exitCode = decoded.item.exitCode;
+    const command = extractShellCommandFromString(decoded.item.command);
 
-    const status =
-      exitCode !== undefined && exitCode !== 0
+    const benignExit =
+      decoded.item.status !== "interrupted" &&
+      decoded.item.approvalStatus !== "denied" &&
+      isBenignNonZeroCommandExit(
+        command,
+        exitCode,
+        decoded.item.aggregatedOutput,
+      );
+
+    const status = benignExit
+      ? "completed"
+      : exitCode !== undefined && exitCode !== 0
         ? "error"
         : itemStatusToExecStatus(decoded.item.status);
 
     const completedAt = kind === "end" ? meta.createdAt : null;
 
-    const command = extractShellCommandFromString(decoded.item.command);
     const presentation = decoded.item.presentation;
 
     return {

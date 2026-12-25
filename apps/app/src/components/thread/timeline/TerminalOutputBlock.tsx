@@ -10,6 +10,7 @@ import {
 import { Icon } from "@omnyo/shared-ui/icon";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import { CONTROL_HOVER_TRANSITION } from "@omnyo/shared-ui/motion";
+import { isBenignNonZeroCommandExit } from "@omnyo/thread-view";
 import { copyToClipboardWithToast } from "@/lib/clipboard";
 import {
   TimelineCodeBlock,
@@ -146,6 +147,11 @@ export function TerminalOutputBlock({
 
   const cleanCommand = commandLine.replace(/^\$ /u, "");
 
+  const benignExit =
+    exitCode !== null &&
+    exitCode !== 0 &&
+    isBenignNonZeroCommandExit(cleanCommand, exitCode, output);
+
   return (
     <ContextMenu>
       <ContextMenuTrigger
@@ -184,11 +190,15 @@ export function TerminalOutputBlock({
             </div>
           ) : null}
           <TimelineDetailHeader label="Output" copyText={output}>
-            {commandLine === "" && streaming ? <TimelineRunningIndicator /> : null}
+            {commandLine === "" && streaming ? (
+              <TimelineRunningIndicator />
+            ) : null}
             {exitCode !== null ? (
               <span
                 className={
-                  exitCode === 0 ? "text-muted-foreground" : "text-destructive-text"
+                  exitCode === 0 || benignExit
+                    ? "text-muted-foreground"
+                    : "text-destructive-text"
                 }
               >
                 exit code {exitCode}

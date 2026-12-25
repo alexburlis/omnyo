@@ -172,6 +172,30 @@ function hasImageContent(content: unknown): boolean {
   return parsed.success && parsed.data.some((block) => block.type === "image");
 }
 
+function parseCommandExitCode(
+  outputText: string | undefined,
+  isError: boolean,
+): number {
+  if (!isError) return 0;
+
+  if (outputText !== undefined) {
+    const match =
+      /(?:^|\n)(?:Error:\s*)?(?:Exit code|Command exited with(?: non-zero status)? code)\s+(\d+)\b/i.exec(
+        outputText,
+      );
+
+    if (match !== null) {
+      const parsed = Number.parseInt(match[1]!, 10);
+
+      if (Number.isSafeInteger(parsed) && parsed >= 1 && parsed <= 255) {
+        return parsed;
+      }
+    }
+  }
+
+  return 1;
+}
+
 function terminalCloseFields(
   shape: DeltaItemShape,
   outputText: string | undefined,
@@ -183,7 +207,7 @@ function terminalCloseFields(
   switch (shape.type) {
     case "command":
       return {
-        exitCode: isError ? 1 : 0,
+        exitCode: parseCommandExitCode(outputText, isError),
         ...(outputText === undefined ? {} : { aggregatedOutput: outputText }),
       };
     case "fileRead":

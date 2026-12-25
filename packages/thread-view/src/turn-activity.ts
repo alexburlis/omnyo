@@ -1,12 +1,86 @@
 import type { TimelineTurnActivity } from "@omnyo/server-contract";
 import { assertNever } from "@omnyo/domain/core-ui";
+import { isBenignNonZeroCommandExit } from "./command-phase.js";
 import type { EventProjectionMessage } from "./event-projection-types.js";
+import {
+  analyzeWorkFailureRecovery,
+  type WorkFailureStep,
+} from "./work-failure-recovery.js";
 import { relativizeWorkspacePath } from "./workspace-path.js";
 
-function hasFailedStatus(message: EventProjectionMessage): boolean {
-  if (message.kind === "error") return true;
+function toWorkFailureStep(
+  message: EventProjectionMessage,
+): WorkFailureStep | null {
+  switch (message.kind) {
+    case "error":
+      return {
+        category: "error",
+        failed: true,
+        interrupted: false,
+        succeeded: false,
+      };
+    case "command": {
+      const benign =
+        message.status !== "interrupted" &&
+        message.approvalStatus !== "denied" &&
+        isBenignNonZeroCommandExit(
+          message.command,
+          message.exitCode,
+          message.output,
+        );
 
-  return "status" in message && message.status === "error";
+      const failed = !benign && message.status === "error";
+
+      return {
+        category: "command",
+        failed,
+        interrupted: message.status === "interrupted",
+        succeeded: !failed && (message.status === "completed" || benign),
+        command: message.command,
+      };
+    }
+
+    case "file-read":
+    case "search":
+    case "image-view":
+    case "web-search":
+    case "web-fetch":
+      return {
+        category: "exploration",
+        failed: message.status === "error",
+        interrupted: message.status === "interrupted",
+        succeeded: message.status === "completed",
+      };
+    case "file-edit":
+      return {
+        category: "file-change",
+        failed: message.status === "error",
+        interrupted: message.status === "interrupted",
+        succeeded: message.status === "completed",
+      };
+    case "tool-call":
+    case "extension":
+    case "delegation":
+    case "workflow":
+    case "image-generation":
+      return {
+        category: "tool",
+        failed: message.status === "error",
+        interrupted: message.status === "interrupted",
+        succeeded: message.status === "completed",
+        toolName: "toolName" in message ? message.toolName : undefined,
+      };
+    case "user":
+    case "assistant-text":
+    case "plan-steps":
+    case "operation":
+    case "permission-grant-lifecycle":
+    case "user-question-lifecycle":
+    case "plugin-form-lifecycle":
+      return null;
+    default:
+      return assertNever(message);
+  }
 }
 
 export function summarizeTurnActivity(
@@ -14,6 +88,7 @@ export function summarizeTurnActivity(
   workspaceRoot: string | null,
 ): TimelineTurnActivity {
   const files = new Set<string>();
+  const failureSteps: WorkFailureStep[] = [];
 
   const addFile = (path: string) => {
     files.add(
@@ -31,7 +106,9 @@ export function summarizeTurnActivity(
   };
 
   for (const message of messages) {
-    if (hasFailedStatus(message)) activity.failures += 1;
+    const failureStep = toWorkFailureStep(message);
+
+    if (failureStep !== null) failureSteps.push(failureStep);
 
     switch (message.kind) {
       case "command": {
@@ -94,6 +171,7 @@ export function summarizeTurnActivity(
   }
 
   activity.files = files.size;
+  activity.failures = analyzeWorkFailureRecovery(failureSteps).unrecoveredCount;
 
   return activity;
 }

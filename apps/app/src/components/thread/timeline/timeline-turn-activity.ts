@@ -1,8 +1,10 @@
 import {
   APP_UPDATE_INTERRUPTION_TITLE,
+  analyzeWorkFailureRecovery,
   type ThreadTimelineViewRow,
   type TimelineViewTurnRow,
 } from "@omnyo/thread-view";
+import { timelineRowToWorkFailureSteps } from "./timeline-work-summary-note";
 
 type TimelineViewSourceSystemRow = Extract<
   ThreadTimelineViewRow,
@@ -141,7 +143,12 @@ export function buildTurnActivityLine(
       workedMs === null || memberMs === null ? null : workedMs + memberMs;
     warningCount +=
       (member.activity?.warnings ?? 0) + (member.absorbedRows?.length ?? 0);
-    failureCount += member.activity?.failures ?? 0;
+    failureCount +=
+      member.children !== null && member.children.length > 0
+        ? analyzeWorkFailureRecovery(
+            timelineRowToWorkFailureSteps(member.children),
+          ).unrecoveredCount
+        : (member.activity?.failures ?? 0);
 
     if (member !== last && member.status === "error") failureCount += 1;
   }

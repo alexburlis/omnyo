@@ -842,6 +842,53 @@ describe("claude tool-result translation (delta path)", () => {
           cwd: "/repo",
           aggregatedOutput:
             "Error: Exit code 2\ngrep: parentheses not balanced",
+          exitCode: 2,
+          status: "failed",
+        }),
+      }),
+    );
+  });
+
+  it("parses explicit exit codes from Claude Bash failures and defaults to 1", () => {
+    const h = createClaudeDeltaHarness();
+    h.translate(
+      toolUse("tool-127", "Bash", { command: "missing-bin", cwd: "/repo" }),
+    );
+    expect(
+      h.translate(
+        toolResult("tool-127", "Error: Exit code 127\ncommand not found", {
+          tool_name: "Bash",
+          is_error: true,
+        }),
+      ),
+    ).toContainEqual(
+      expect.objectContaining({
+        type: "item/completed",
+        item: expect.objectContaining({
+          type: "commandExecution",
+          id: h.itemId("tool-127"),
+          exitCode: 127,
+          status: "failed",
+        }),
+      }),
+    );
+
+    h.translate(
+      toolUse("tool-1", "Bash", { command: "rg needle src/", cwd: "/repo" }),
+    );
+    expect(
+      h.translate(
+        toolResult("tool-1", "no output", {
+          tool_name: "Bash",
+          is_error: true,
+        }),
+      ),
+    ).toContainEqual(
+      expect.objectContaining({
+        type: "item/completed",
+        item: expect.objectContaining({
+          type: "commandExecution",
+          id: h.itemId("tool-1"),
           exitCode: 1,
           status: "failed",
         }),

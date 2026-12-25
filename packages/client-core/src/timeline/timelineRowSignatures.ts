@@ -395,6 +395,14 @@ function computeTimelineRowRenderSignature(row: ThreadTimelineViewRow): string {
         row.detail,
       ]);
     case "bundle-summary":
+      return joinSignatureParts([
+        baseSignature,
+        row.status,
+        row.liveRole ?? null,
+        row.liveStep?.id ?? null,
+        row.liveStep?.status ?? null,
+        timelineRowsSignature(row.children),
+      ]);
     case "step-summary":
       return joinSignatureParts([
         baseSignature,

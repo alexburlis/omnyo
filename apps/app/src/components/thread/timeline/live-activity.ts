@@ -146,6 +146,7 @@ function liveWorkSummary(
 
 export interface LiveActivitySummary {
   hasPendingWork: boolean;
+  isStreamingReply: boolean;
   label: string | undefined;
   detail: string | undefined;
   startedAt: number | undefined;
@@ -187,6 +188,7 @@ export function summarizeLiveActivity({
 
   return {
     hasPendingWork: pendingWork !== null,
+    isStreamingReply: streamingReply !== null,
     label: resolvedLabel,
     detail: workLabel?.detail ?? resolvedLabel,
     startedAt:

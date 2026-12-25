@@ -83,6 +83,7 @@ export interface TimelineBundleSummaryRow extends TimelineRowBase {
   status: TimelineRowStatus;
   children: TimelineWorkSummaryChild[];
   liveStep?: TimelineWorkSummaryChild;
+  liveRole?: "active" | "settled";
 }
 
 export type TimelineWorkSummaryRow =
@@ -718,12 +719,12 @@ function mergeTimelineStatus(
   left: TimelineRowStatus,
   right: TimelineRowStatus,
 ): TimelineRowStatus {
-  if (left === "error" || right === "error") {
-    return "error";
-  }
-
   if (left === "pending" || right === "pending") {
     return "pending";
+  }
+
+  if (left === "error" || right === "error") {
+    return "error";
   }
 
   if (left === "interrupted" || right === "interrupted") {
@@ -796,7 +797,7 @@ function isSummarizableActivityRow(
   );
 }
 
-/** Keep messages and decisions in place while the active turn shares one disclosure. */
+/** Keep messages and decisions in place while the active turn separates settled milestones from live steps. */
 export function foldLiveTimelineActivity(
   rows: readonly ThreadTimelineViewRow[],
 ): readonly ThreadTimelineViewRow[] {
@@ -818,10 +819,11 @@ export function foldLiveTimelineActivity(
     start--;
   }
 
-  const children: TimelineWorkSummaryChild[] = [];
+  const settled: TimelineWorkSummaryChild[] = [];
+  const active: TimelineWorkSummaryChild[] = [];
   const visible: ThreadTimelineViewRow[] = [];
-  let insertAt = 0;
-  let pending: TimelineWorkSummaryChild | undefined;
+  let settledInsertAt = 0;
+  let activeInsertAt = 0;
 
   for (const row of rows.slice(start)) {
     const steps =
@@ -838,35 +840,73 @@ export function foldLiveTimelineActivity(
           step.approvalStatus === "waiting_for_approval"
         )
       ) {
-        if (step.status === "pending") pending = step;
-        children.push(step);
-        insertAt = visible.length;
+        if (step.status === "pending") {
+          active.push(step);
+          activeInsertAt = visible.length;
+        } else {
+          settled.push(step);
+          settledInsertAt = visible.length;
+        }
       } else {
         visible.push(step);
       }
     }
   }
 
-  if (children.length === 0) {
+  if (settled.length === 0 && active.length === 0) {
     return visible.length === rows.length - start
       ? rows
       : [...rows.slice(0, start), ...visible];
   }
 
-  const last = children[children.length - 1]!;
+  const makeSettledBundle = (): TimelineBundleSummaryRow => {
+    const range = summarizeRange(settled);
 
-  if (children.length === 1) {
-    visible.splice(insertAt, 0, last);
-  } else {
-    const range = summarizeRange(children);
-    visible.splice(insertAt, 0, {
+    return {
       ...range,
-      id: range.id + ":live",
+      id: range.id + ":live-settled",
       kind: "bundle-summary",
-      status: pending ? "pending" : range.status,
-      liveStep: pending ?? last,
-      children,
-    });
+      status: range.status,
+      liveRole: "settled",
+      liveStep: settled[settled.length - 1]!,
+      children: settled,
+    };
+  };
+
+  const makeActiveRow = (): ThreadTimelineViewRow => {
+    if (active.length === 1) return active[0]!;
+    const range = summarizeRange(active);
+
+    return {
+      ...range,
+      id: range.id + ":live-active",
+      kind: "bundle-summary",
+      status: "pending",
+      liveRole: "active",
+      liveStep: active[active.length - 1]!,
+      children: active,
+    };
+  };
+
+  if (settled.length > 0 && active.length > 0) {
+    const settledRow = makeSettledBundle();
+    const activeRow = makeActiveRow();
+
+    if (activeInsertAt >= settledInsertAt) {
+      visible.splice(settledInsertAt, 0, settledRow);
+      visible.splice(activeInsertAt + 1, 0, activeRow);
+    } else {
+      visible.splice(activeInsertAt, 0, activeRow);
+      visible.splice(settledInsertAt + 1, 0, settledRow);
+    }
+  } else if (active.length > 0) {
+    visible.splice(activeInsertAt, 0, makeActiveRow());
+  } else {
+    visible.splice(
+      settledInsertAt,
+      0,
+      settled.length === 1 ? settled[0]! : makeSettledBundle(),
+    );
   }
 
   return [...rows.slice(0, start), ...visible];

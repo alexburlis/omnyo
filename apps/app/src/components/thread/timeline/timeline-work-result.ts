@@ -1,4 +1,9 @@
-import type { ThreadTimelineViewRow, TimelineTitle } from "@omnyo/thread-view";
+import {
+  isBenignNonZeroCommandExit,
+  isSearchNoMatchCommand,
+  type ThreadTimelineViewRow,
+  type TimelineTitle,
+} from "@omnyo/thread-view";
 
 export function timelineTitleLeadWords(title: TimelineTitle): string {
   const lead = title.segments[0];
@@ -10,7 +15,7 @@ export function timelineTitleLeadWords(title: TimelineTitle): string {
 
 export interface TimelineWorkResult {
   label: string;
-  tone: "positive" | "negative" | "warning";
+  tone: "positive" | "negative" | "warning" | "muted";
 }
 
 function testSummary(output: string): TimelineWorkResult | null {
@@ -89,6 +94,21 @@ export function timelineWorkResult(
     return { label: "interrupted", tone: "warning" };
 
   if (row.workKind === "command") {
+    const benign =
+      row.status !== "error" &&
+      row.exitCode !== null &&
+      row.exitCode !== 0 &&
+      isBenignNonZeroCommandExit(row.command, row.exitCode, row.output);
+
+    if (benign) {
+      return {
+        label: isSearchNoMatchCommand(row.command, row.exitCode, row.output)
+          ? "no matches"
+          : `exit ${row.exitCode}`,
+        tone: "muted",
+      };
+    }
+
     const failed =
       row.status === "error" || (row.exitCode !== null && row.exitCode !== 0);
 

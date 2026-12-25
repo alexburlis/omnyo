@@ -77,15 +77,27 @@ function finishedTurn(
       seq: 10,
       sourceSeqStart: 10,
       sourceSeqEnd: 20,
-      children: [
-        commandRow({
-          id: "inner-command",
-          command: "echo inner",
-          status: "completed",
-          createdAt: 1_001,
-          startedAt: 1_001,
-        }),
-      ],
+      children:
+        activity !== null && activity.failures > 0
+          ? Array.from({ length: activity.failures }, (_, index) =>
+              commandRow({
+                id: `inner-command-${index + 1}`,
+                command: index === 0 ? "pnpm build" : "git push",
+                status: "error",
+                exitCode: 2,
+                createdAt: 1_001 + index,
+                startedAt: 1_001 + index,
+              }),
+            )
+          : [
+              commandRow({
+                id: "inner-command",
+                command: "echo inner",
+                status: "completed",
+                createdAt: 1_001,
+                startedAt: 1_001,
+              }),
+            ],
       ...overrides,
     }),
     ...(activity === null ? {} : { activity }),

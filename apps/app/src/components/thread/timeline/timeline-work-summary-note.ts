@@ -1,8 +1,10 @@
-import type {
-  ThreadTimelineViewRow,
-  TimelineWorkSummaryChild,
+import {
+  analyzeWorkFailureRecovery,
+  isBenignNonZeroCommandExit,
+  type ThreadTimelineViewRow,
+  type TimelineWorkSummaryChild,
+  type WorkFailureStep,
 } from "@omnyo/thread-view";
-import { classifyShellCommandPhase } from "./timeline-work-lane";
 
 export interface TimelineWorkSummaryNote {
   text: string;
@@ -14,57 +16,156 @@ export function isFailedTimelineWork(
 ): boolean {
   if (row.kind !== "work") return false;
 
-  if (row.status === "error") return true;
+  if (row.workKind === "command") {
+    const benign =
+      row.status !== "interrupted" &&
+      row.approvalStatus !== "denied" &&
+      isBenignNonZeroCommandExit(row.command, row.exitCode, row.output);
 
-  return (
-    row.workKind === "command" &&
-    row.status === "completed" &&
-    row.exitCode !== null &&
-    row.exitCode !== 0
-  );
+    if (benign) return false;
+
+    return (
+      row.status === "error" ||
+      (row.status === "completed" &&
+        row.exitCode !== null &&
+        row.exitCode !== 0)
+    );
+  }
+
+  return row.status === "error";
 }
 
-function isPassingTestCommand(child: TimelineWorkSummaryChild): boolean {
-  return (
-    child.kind === "work" &&
-    child.workKind === "command" &&
-    child.status === "completed" &&
-    child.exitCode === 0 &&
-    classifyShellCommandPhase(child.command) === "test"
-  );
+export function timelineRowToWorkFailureSteps(
+  rows: readonly (ThreadTimelineViewRow | TimelineWorkSummaryChild)[],
+): WorkFailureStep[] {
+  const steps: WorkFailureStep[] = [];
+
+  for (const row of rows) {
+    if (row.kind === "bundle-summary" || row.kind === "step-summary") {
+      steps.push(...timelineRowToWorkFailureSteps(row.children));
+      continue;
+    }
+
+    if (row.kind === "turn") {
+      if (row.children !== null && row.children.length > 0) {
+        steps.push(...timelineRowToWorkFailureSteps(row.children));
+      } else if (row.status === "error") {
+        steps.push({
+          category: "error",
+          failed: true,
+          interrupted: false,
+          succeeded: false,
+        });
+      }
+
+      continue;
+    }
+
+    if (row.kind === "system") {
+      if (row.systemKind === "error") {
+        steps.push({
+          category: "error",
+          failed: true,
+          interrupted: false,
+          succeeded: false,
+        });
+      }
+
+      continue;
+    }
+
+    if (row.kind !== "work") continue;
+
+    if (row.workKind === "command") {
+      const benign =
+        row.status !== "interrupted" &&
+        row.approvalStatus !== "denied" &&
+        isBenignNonZeroCommandExit(row.command, row.exitCode, row.output);
+
+      const failed = isFailedTimelineWork(row);
+
+      steps.push({
+        category: "command",
+        failed,
+        interrupted: row.status === "interrupted",
+        succeeded: !failed && (row.status === "completed" || benign),
+        command: row.command,
+      });
+      continue;
+    }
+
+    switch (row.workKind) {
+      case "file-read":
+      case "search":
+      case "image-view":
+      case "web-search":
+      case "web-fetch":
+        steps.push({
+          category: "exploration",
+          failed: row.status === "error",
+          interrupted: row.status === "interrupted",
+          succeeded: row.status === "completed",
+        });
+        break;
+      case "file-change":
+        steps.push({
+          category: "file-change",
+          failed: row.status === "error",
+          interrupted: row.status === "interrupted",
+          succeeded: row.status === "completed",
+        });
+        break;
+      case "tool":
+      case "extension":
+      case "delegation":
+      case "workflow":
+      case "image-generation":
+        steps.push({
+          category: "tool",
+          failed: row.status === "error",
+          interrupted: row.status === "interrupted",
+          succeeded: row.status === "completed",
+          toolName: "toolName" in row ? row.toolName : undefined,
+        });
+        break;
+      case "plan-steps":
+      case "approval":
+      case "question":
+      case "form":
+        break;
+    }
+  }
+
+  return steps;
 }
 
 export function timelineWorkSummaryNote(
   children: readonly TimelineWorkSummaryChild[],
 ): TimelineWorkSummaryNote | null {
-  let failedCount = 0;
-  let interruptedCount = 0;
-  let lastFailureIndex = -1;
+  const { unrecoveredCount, recoveredWorkCount, interruptedCount } =
+    analyzeWorkFailureRecovery(timelineRowToWorkFailureSteps(children));
 
-  children.forEach((child, index) => {
-    if (isFailedTimelineWork(child)) {
-      failedCount += 1;
-      lastFailureIndex = index;
-    } else if (child.status === "interrupted") {
-      interruptedCount += 1;
-    }
-  });
+  if (unrecoveredCount > 0) {
+    const parts = [
+      `${unrecoveredCount} failed`,
+      interruptedCount > 0 ? `${interruptedCount} interrupted` : null,
+    ].filter((part): part is string => part !== null);
 
-  const recovered =
-    failedCount > 0 &&
-    children.slice(lastFailureIndex + 1).some(isPassingTestCommand);
+    return { text: parts.join(", "), tone: "negative" };
+  }
 
-  const parts = [
-    failedCount > 0
-      ? `${failedCount} failed${recovered ? ", then passed" : ""}`
-      : null,
-    interruptedCount > 0 ? `${interruptedCount} interrupted` : null,
-  ].filter((part) => part !== null);
+  if (recoveredWorkCount > 0) {
+    const parts = [
+      `${recoveredWorkCount} failed, then passed`,
+      interruptedCount > 0 ? `${interruptedCount} interrupted` : null,
+    ].filter((part): part is string => part !== null);
 
-  if (parts.length === 0) return null;
+    return { text: parts.join(", "), tone: "meta" };
+  }
 
-  return {
-    text: parts.join(", "),
-    tone: failedCount > 0 && !recovered ? "negative" : "meta",
-  };
+  if (interruptedCount > 0) {
+    return { text: `${interruptedCount} interrupted`, tone: "meta" };
+  }
+
+  return null;
 }
