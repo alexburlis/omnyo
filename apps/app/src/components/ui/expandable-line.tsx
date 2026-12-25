@@ -37,7 +37,7 @@ export function ExpandableLine({
       type="button"
       onClick={handleToggle}
       className={[
-        "block w-full cursor-pointer select-text text-left leading-tight",
+        "block w-full cursor-pointer pointer-fine:select-text text-left leading-tight",
         isExpanded ? EXPANDED_CLASS_NAME : collapsedClassName,
       ]
         .filter(Boolean)

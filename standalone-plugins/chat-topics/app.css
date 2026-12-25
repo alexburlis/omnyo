@@ -1317,7 +1317,7 @@
   isolation: isolate;
   cursor: pointer;
   border-radius: 10px;
-  touch-action: manipulation;
+  touch-action: pan-x pan-y;
 }
 .ctf-row-surface:hover,
 .ctf-row[data-menu-open="true"] > .ctf-row-surface,
@@ -1354,7 +1354,7 @@
   border-radius: inherit;
   color: var(--foreground);
   text-decoration: none;
-  touch-action: manipulation;
+  touch-action: pan-x pan-y;
 }
 .ctf-row-project {
   position: relative;
@@ -2893,7 +2893,7 @@
     margin-block: calc(var(--spacing) * -0.75);
     background: none;
     color: var(--muted-foreground);
-    touch-action: manipulation;
+    touch-action: pan-x pan-y;
   }
   .ct-need-act-label {
     display: none;

@@ -85,4 +85,28 @@ describe("app chrome opts out of text selection", () => {
 
     expect(rule?.[1]).toContain("user-select: text;");
   });
+
+  it("defaults app shell touch-action and coarse-pointer text selection while preserving editables and explicit opt-ins", () => {
+    const css = readFileSync(
+      join(dirname(fileURLToPath(import.meta.url)), "../../app.css"),
+      "utf8",
+    );
+
+    expect(css).toMatch(
+      /:where\(html\.omnyo-app-shell-root, html\.omnyo-app-shell-root \*\) \{\s*touch-action: pan-x pan-y;/,
+    );
+
+    const coarseBlock = css.match(
+      /@media \(pointer: coarse\) \{\s*html\.omnyo-app-shell-root,\s*body\.omnyo-app-shell \{([^}]*)\}([\s\S]*?)\n  \}/,
+    );
+
+    expect(coarseBlock?.[1]).toContain("-webkit-user-select: none;");
+    expect(coarseBlock?.[1]).toContain("user-select: none;");
+    expect(coarseBlock?.[1]).toContain("-webkit-touch-callout: none;");
+    expect(coarseBlock?.[2]).toContain("user-select: text;");
+    expect(coarseBlock?.[2]).toContain(
+      ':where(.select-text, .select-all, [data-message-selecting-text="true"])',
+    );
+    expect(coarseBlock?.[2]).toContain("-webkit-touch-callout: default;");
+  });
 });

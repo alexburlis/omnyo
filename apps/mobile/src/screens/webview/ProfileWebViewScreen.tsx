@@ -39,6 +39,7 @@ import { describeError } from "@/lib/describe-error";
 import { nativeCookieManager, nativeSessionCache } from "@/lib/native";
 import { isSupportedRelayServer } from "@/lib/profiles/supported-relay";
 import {
+  buildDisableZoomScript,
   buildNativeTabBarScript,
   buildShellUrl,
   clearWebsiteData,
@@ -531,6 +532,7 @@ export function ProfileWebViewScreen({ tab }: ProfileWebViewScreenProps) {
         ? undefined
         : joinInjectedScripts([
             buildBridgeInjectionScript(handshake),
+            buildDisableZoomScript(),
             tab === null ? null : buildNativeTabBarScript(tab.id),
           ]),
     [handshake, tab],

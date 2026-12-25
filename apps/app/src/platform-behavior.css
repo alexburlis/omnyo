@@ -32,7 +32,7 @@ html[data-desktop-platform] a[href][aria-disabled="true"] {
   cursor: default;
 }
 
-html[data-desktop-platform]
+:is(html[data-desktop-platform], html[data-native-platform])
   :is(
     button,
     [role="button"],
@@ -51,7 +51,7 @@ html[data-desktop-platform]
   user-select: none;
 }
 
-html[data-desktop-platform]
+:is(html[data-desktop-platform], html[data-native-platform])
   :is(
     button,
     [role="button"],
@@ -67,6 +67,7 @@ html[data-desktop-platform]
     [data-sidebar="sidebar"]
   )
   :where(input, textarea, [contenteditable]:not([contenteditable="false"])) {
+  -webkit-user-select: text;
   user-select: text;
 }
 

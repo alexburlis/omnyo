@@ -2617,7 +2617,7 @@ const SidebarTrigger = React.forwardRef<
           size="icon"
           className={cn(
             COARSE_POINTER_HEADER_ICON_BUTTON_CLASS,
-            "touch-manipulation select-none",
+            "touch-pan-x touch-pan-y select-none",
             className,
           )}
           aria-expanded={ariaExpanded ?? isExpanded}

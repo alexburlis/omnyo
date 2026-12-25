@@ -1,6 +1,7 @@
 import { assertBrowserStorageMigrationV1 } from "./lib/legacy-browser-storage-v1";
 import { importLegacyBrowserPreferences } from "./lib/legacy-browser-preferences";
 import { installSlowOperationDiagnostics } from "./lib/slow-operation-diagnostics";
+import { installViewportZoomGuard } from "./lib/viewport-zoom-guard";
 
 function showStartupError(headingText: string, detailText: string): void {
   const root = document.getElementById("root");
@@ -42,5 +43,7 @@ async function startApp(): Promise<void> {
 }
 
 installSlowOperationDiagnostics();
+
+installViewportZoomGuard();
 
 void startApp();
