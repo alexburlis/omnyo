@@ -7,6 +7,7 @@ import {
   type PublicApiSchema,
 } from "@omnyo/server-contract";
 import type { Hono } from "hono";
+import { requireReadyEnvironment } from "../services/lib/entity-lookup.js";
 import { ApiError } from "../errors.js";
 import { browserRequestProblem } from "../browser-request-guard.js";
 import {
@@ -125,46 +126,55 @@ export function registerTerminalRoutes(app: Hono, deps: AppDeps): void {
       }
     }
 
-    const targetHostId =
-      payload.target.kind === "host_path"
-        ? payload.target.hostId
-        : payload.target.kind === "environment"
-          ? (getEnvironment(deps.db, payload.target.environmentId)?.hostId ??
-            null)
-          : resolveHostIdForThread(payload.target.threadId);
-
+    const ownerUserId = getRequestPrincipal(context).userId;
     const { target, start } = payload;
-    let legacyThreadId: string | null = null;
+
+    const workspace =
+      target.kind === "environment"
+        ? requireReadyEnvironment(deps.db, target.environmentId, ownerUserId)
+        : undefined;
+
+    const targetHostId =
+      target.kind === "host_path"
+        ? target.hostId
+        : target.kind === "thread"
+          ? resolveHostIdForThread(target.threadId)
+          : workspace?.hostId;
+
+    const singleCommand =
+      target.kind !== "thread" &&
+      (start?.mode === "command" || start?.mode === "argv");
+
+    const legacyThreadId =
+      singleCommand && target.kind === "host_path"
+        ? remoteCommandThreadId(context, deps, target.hostId)
+        : null;
+
     let approved = null;
 
-    if (
-      target.kind === "host_path" &&
-      (start?.mode === "command" || start?.mode === "argv")
-    ) {
-      legacyThreadId = remoteCommandThreadId(context, deps, target.hostId);
+    if (singleCommand && targetHostId && !legacyThreadId) {
+      const command =
+        start.mode === "argv" ? JSON.stringify(start.argv) : start.command;
 
-      if (!legacyThreadId) {
-        const command =
-          start.mode === "argv" ? JSON.stringify(start.argv) : start.command;
-
-        approved = await requestMachineAccess(
-          context,
-          deps,
-          target.hostId,
-          "command",
-          `Working directory: ${target.cwd ? JSON.stringify(target.cwd) : "default"}\n${command}`,
-        );
-      }
+      const cwd = target.kind === "host_path" ? target.cwd : workspace?.path;
+      approved = await requestMachineAccess(
+        context,
+        deps,
+        targetHostId,
+        "command",
+        `Working directory: ${cwd ? JSON.stringify(cwd) : "default"}\n${command}`,
+        workspace,
+      );
     }
 
     const commandThreadId = legacyThreadId ?? approved?.threadId ?? null;
 
-    if (targetHostId !== null && commandThreadId === null) {
+    if (targetHostId != null && commandThreadId === null) {
       assertHostAllowedForCaller(context, targetHostId, "create terminals");
     }
 
     const session = await deps.terminalSessions.createTerminal({
-      ownerUserId: getRequestPrincipal(context).userId,
+      ownerUserId,
       payload,
       remoteCommandThreadId: commandThreadId,
     });

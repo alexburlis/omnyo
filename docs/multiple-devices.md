@@ -307,6 +307,19 @@ The switch does not authorize unattended jobs, machine credentials, sandboxed
 workers or child chat launches. Use **Saved rules**, **Automation access** and
 **Recent decisions** to review those separate controls and the change history.
 
+### Run a project command on another machine
+
+From a project chat, run a short command in the project's checkout.
+
+```sh
+omnyo run --machine laptop -- git branch -vv
+```
+
+Use the exact machine name or ID. If several checkouts are ready, choose
+one with `--environment <id>` before `--`. Omnyo prints the output and returns
+the command's exit code. After 30 seconds it stops waiting and reports the
+terminal ID. Check that terminal before starting another command.
+
 ### Approve access from a chat
 
 When a chat on the coordinator uses the Omnyo CLI to reach another machine
@@ -320,6 +333,10 @@ up to two minutes. Denial, timeout or a lost request does not queue a replay.
 - **Allow this chat** saves that type of access until revocation or archive.
 - **Allow project** extends it to other eligible owner chats in that project
   from the same source machine. Confirm the project before granting access.
+
+Single commands in a checkout of the same project use the same review as
+commands addressed to the machine. Only the requesting chat can use that
+approval to read the result, wait for exit or close the command.
 
 Saved permissions cover the whole destination machine. Read access includes
 directory listings. Write access includes creating directories, moving files
