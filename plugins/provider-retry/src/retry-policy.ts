@@ -38,6 +38,7 @@ export type RetryDecision =
         | "Provider overloaded"
         | "Compacting image history"
         | "Reconnecting to Antigravity"
+        | "Waiting for Codex session to close"
         | "Provider connection interrupted"
         | "Provider temporarily unavailable";
     };
@@ -233,6 +234,12 @@ export function decideRetry(input: RetryPolicyInput): RetryDecision {
   if (antigravityNotFound && failure.attemptNumber !== 1)
     return { kind: "decline", reason: "attempts-exhausted" };
 
+  const codexThreadClosing =
+    input.providerId === "codex" &&
+    !failure.inputAccepted &&
+    failure.turnId === null &&
+    failure.errorInfo?.providerCode === "codex_thread_closing";
+
   const connectionFailure =
     (category === "stream-disconnected" || category === "connection-failed") &&
     (status == null || status === 408 || status === 499 || status >= 500);
@@ -240,7 +247,12 @@ export function decideRetry(input: RetryPolicyInput): RetryDecision {
   const serverFailure =
     category === "internal" && status != null && status >= 500;
 
-  if (connectionFailure || serverFailure || antigravityNotFound)
+  if (
+    connectionFailure ||
+    serverFailure ||
+    antigravityNotFound ||
+    codexThreadClosing
+  )
     return {
       kind: "retry",
       sendAt: overloadedSendAtMs({
@@ -248,11 +260,13 @@ export function decideRetry(input: RetryPolicyInput): RetryDecision {
         now: input.now,
         random: input.random,
       }),
-      reason: antigravityNotFound
-        ? "Reconnecting to Antigravity"
-        : connectionFailure
-          ? "Provider connection interrupted"
-          : "Provider temporarily unavailable",
+      reason: codexThreadClosing
+        ? "Waiting for Codex session to close"
+        : antigravityNotFound
+          ? "Reconnecting to Antigravity"
+          : connectionFailure
+            ? "Provider connection interrupted"
+            : "Provider temporarily unavailable",
     };
 
   if (!isRateLimitFailure(failure)) {

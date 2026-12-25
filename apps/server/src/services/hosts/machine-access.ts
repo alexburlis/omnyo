@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { and, desc, eq, inArray, isNotNull, isNull } from "drizzle-orm";
 import {
   audienceForUser,
+  getEnvironment,
   getHost,
   getProject,
   getThread,
@@ -732,7 +733,9 @@ function waitForDecision(
           reject(
             new ApiError(
               403,
-              "machine_access_denied",
+              reason === "deny"
+                ? "machine_access_denied"
+                : "machine_access_expired",
               reason === "deny"
                 ? "The owner denied machine access."
                 : "The machine access request expired.",
@@ -808,18 +811,35 @@ export async function requestMachineAccess(
   targetHostId: string,
   capability: MachineAccessGrant["capability"],
   detail: string,
+  workspace?: { id: string; projectId: string; path: string },
 ): Promise<Access | null> {
   const scope = getCallerHostScope(context);
 
   if (!scope || scope.allowedHostIds.has(targetHostId)) return null;
   const subject = resolveSubject(context, deps, targetHostId, capability);
 
-  if (!subject) return null;
+  if (
+    !subject ||
+    (workspace !== undefined &&
+      (subject.projectId !== workspace.projectId ||
+        subject.kind !== "interactive"))
+  )
+    return null;
   let row = findGrant(deps, subject);
 
   if (!row) {
     if (context.req.header(MACHINE_ACCESS_REQUEST_HEADER) !== "1") return null;
-    row = await waitForDecision(context, deps, subject, detail);
+    row = await waitForDecision(context, deps, subject, detail, () => {
+      if (!workspace) return true;
+      const current = getEnvironment(deps.db, workspace.id);
+
+      return (
+        current?.projectId === workspace.projectId &&
+        current.hostId === targetHostId &&
+        current.path === workspace.path &&
+        current.status === "ready"
+      );
+    });
   }
 
   return {

@@ -88,6 +88,7 @@ import {
   resolveCodexInstructionOverrides,
   toCodexDynamicTools,
   toCodexPermissionSettings,
+  toCodexReasoningEffort,
   toCodexServiceTier,
   toCodexUserInput,
   type OmnyoThreadForkParams,
@@ -120,6 +121,10 @@ import {
   getCodexProviderInstallationStatus,
   getCodexProviderUsage,
 } from "./provider-maintenance.js";
+import {
+  SharedThreadLifecycleRegistry,
+  THREAD_UNSUBSCRIBE_TIMEOUT_MS,
+} from "./shared-thread-lifecycle.js";
 import {
   SUBAGENT_UNLOAD_DELAY_SECS,
   SubAgentUnloader,
@@ -204,8 +209,6 @@ const CODEX_IDLE_RECYCLE_BYTES_ENV = "OMNYO_CODEX_IDLE_RECYCLE_BYTES";
 const DEFAULT_CODEX_IDLE_RECYCLE_BYTES = 512 * 1024 * 1024;
 
 const CODEX_IDLE_RECYCLE_CHECK_INTERVAL_MS = 30_000;
-
-const THREAD_UNSUBSCRIBE_TIMEOUT_MS = 3_000;
 
 const OMNYO_CONTEXT_ENV_NAMES = new Set([
   "OMNYO_PROJECT_ID",
@@ -439,6 +442,14 @@ const CODEX_ACTIVE_WRITER_ERROR_PATTERN =
 
 const CODEX_ACTIVE_WRITER_RETRY_DELAYS_MS = [100, 400, 1_000] as const;
 
+const CODEX_THREAD_CLOSING_ERROR_PATTERN = /\bthread\s+\S+\s+is closing\b/i;
+
+const CODEX_THREAD_CLOSING_RETRY_DELAYS_MS = [
+  100, 300, 600, 1_000, 2_000,
+] as const;
+
+const CODEX_THREAD_CLOSING_PROVIDER_CODE = "codex_thread_closing";
+
 const CODEX_ALREADY_ARCHIVED_ERROR_PATTERN =
   /\bno rollout found for thread id\b/i;
 
@@ -496,6 +507,27 @@ function archivedSessionHint(message: string): ProviderRecoveryHint | null {
 async function delay(ms: number): Promise<void> {
   await new Promise<void>((resolve) => {
     setTimeout(resolve, ms);
+  });
+}
+
+function delayWithSignal(ms: number, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) {
+    return Promise.resolve();
+  }
+
+  return new Promise<void>((resolve) => {
+    const onAbort = (): void => {
+      clearTimeout(timer);
+      resolve();
+    };
+
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+
+    timer.unref?.();
+    signal.addEventListener("abort", onAbort, { once: true });
   });
 }
 
@@ -656,7 +688,7 @@ interface SharedCodexAppServer {
   connection: CodexAppServerConnection;
   initPromise: Promise<InitializedChild>;
   attachedSessions: Set<CodexBridgeSession>;
-  sessionsByCodexThreadId: Map<string, CodexBridgeSession>;
+  threadLifecycle: SharedThreadLifecycleRegistry<CodexBridgeSession>;
   subagentToRootCodexThreadId: Map<string, string>;
   activeStartingSession: CodexBridgeSession | null;
   startMutex: Promise<void>;
@@ -664,6 +696,11 @@ interface SharedCodexAppServer {
   footprintCheckInFlight: boolean;
   closing: boolean;
   killPromise: Promise<void> | null;
+}
+
+interface PendingSessionRebuild {
+  reason: string;
+  forceFreshProcess: boolean;
 }
 
 interface CodexBridgeSession {
@@ -680,6 +717,7 @@ interface CodexBridgeSession {
   construction: CodexSessionConstruction;
   catalogRevision: string | undefined;
   constructionSignature: string;
+  hasExplicitReasoningEffort: boolean;
   configuredInstructions: InstructionSectionDigests;
   instructionsInContext: InstructionSectionDigests | null;
   environmentHash: string;
@@ -698,11 +736,13 @@ interface CodexBridgeSession {
   turnRateLimits: ProviderRateLimitState | null;
   quotaRecoveryAttempted: boolean;
   quotaRecoveryAllowed: boolean;
-  rebuildBeforeNextTurnReason: string | null;
+  rebuildBeforeNextTurn: PendingSessionRebuild | null;
   daybreakEnabled: boolean | null;
   modelCatalog: Promise<CodexModelCatalog | null> | null;
   publishedSessionOptions: string | null;
   closing: boolean;
+  abortController: AbortController;
+  constructionSettled: Promise<void> | null;
   previousChildExit: Promise<void> | null;
   releasePromise: Promise<void> | null;
   subAgentUnloader: SubAgentUnloader;
@@ -882,7 +922,7 @@ function resolveSharedSession(
   shared: SharedCodexAppServer,
   threadId: string,
 ): CodexBridgeSession | undefined {
-  const direct = shared.sessionsByCodexThreadId.get(threadId);
+  const direct = shared.threadLifecycle.getOwner(threadId);
 
   if (direct && !direct.closing) {
     return direct;
@@ -899,7 +939,7 @@ function resolveSharedSession(
       break;
     }
 
-    const owner = shared.sessionsByCodexThreadId.get(parent);
+    const owner = shared.threadLifecycle.getOwner(parent);
 
     if (owner && !owner.closing) {
       return owner;
@@ -909,6 +949,24 @@ function resolveSharedSession(
   }
 
   return undefined;
+}
+
+function clearSubagentLinksForRoot(
+  shared: SharedCodexAppServer,
+  rootCodexThreadIds: ReadonlySet<string>,
+): void {
+  if (rootCodexThreadIds.size === 0) {
+    return;
+  }
+
+  for (const [subagentId, parentId] of shared.subagentToRootCodexThreadId) {
+    if (
+      rootCodexThreadIds.has(subagentId) ||
+      rootCodexThreadIds.has(parentId)
+    ) {
+      shared.subagentToRootCodexThreadId.delete(subagentId);
+    }
+  }
 }
 
 function recordSharedSubagentLinks(
@@ -1091,6 +1149,36 @@ function handleSharedNotification(
   method: string,
   params: unknown,
 ): void {
+  if (method === "thread/closed") {
+    const closedThreadId = extractNotificationThreadId(params);
+
+    if (typeof closedThreadId === "string") {
+      const observation = shared.threadLifecycle.onThreadClosed(closedThreadId);
+
+      switch (observation.kind) {
+        case "confirmed-close":
+          clearSubagentLinksForRoot(shared, new Set([closedThreadId]));
+
+          return;
+        case "unsolicited-close":
+          clearSubagentLinksForRoot(shared, new Set([closedThreadId]));
+
+          if (!observation.owner.closing) {
+            observation.owner.rebuildBeforeNextTurn ??= {
+              reason:
+                "codex closed the thread; the session was restored from its rollout.",
+              forceFreshProcess: false,
+            };
+            dispatchSessionNotification(observation.owner, method, params);
+          }
+
+          return;
+        case "untracked":
+          break;
+      }
+    }
+  }
+
   recordSharedSubagentLinks(shared, method, params);
 
   if (method === "thread/started") {
@@ -1113,10 +1201,16 @@ function handleSharedNotification(
       return;
     }
 
-    const existing = shared.sessionsByCodexThreadId.get(threadId);
+    if (shared.threadLifecycle.isClosing(threadId)) {
+      return;
+    }
+
+    const existing = shared.threadLifecycle.getOwner(threadId);
 
     if (existing) {
-      dispatchSessionNotification(existing, method, params);
+      if (!existing.closing) {
+        dispatchSessionNotification(existing, method, params);
+      }
 
       return;
     }
@@ -1124,7 +1218,7 @@ function handleSharedNotification(
     const starting = shared.activeStartingSession;
 
     if (starting && !starting.closing) {
-      shared.sessionsByCodexThreadId.set(threadId, starting);
+      shared.threadLifecycle.beginOpening(threadId, starting);
       dispatchSessionNotification(starting, method, params);
     }
 
@@ -1148,6 +1242,10 @@ function handleSharedNotification(
     return;
   }
 
+  if (shared.threadLifecycle.isClosing(threadId)) {
+    return;
+  }
+
   const target = resolveSharedSession(shared, threadId);
 
   if (target) {
@@ -1161,9 +1259,10 @@ function handleSharedNotification(
   if (
     starting !== null &&
     !starting.closing &&
-    !shared.sessionsByCodexThreadId.has(threadId)
+    !shared.threadLifecycle.has(threadId) &&
+    !shared.subagentToRootCodexThreadId.has(threadId)
   ) {
-    shared.sessionsByCodexThreadId.set(threadId, starting);
+    shared.threadLifecycle.beginOpening(threadId, starting);
     dispatchSessionNotification(starting, method, params);
   }
 }
@@ -1196,52 +1295,6 @@ function isSessionIdle(session: CodexBridgeSession): boolean {
   );
 }
 
-async function unsubscribeCodexThread(
-  connection: CodexAppServerConnection,
-  codexThreadId: string,
-): Promise<void> {
-  if (connection.exited) {
-    return;
-  }
-
-  await connection
-    .request({
-      method: "thread/unsubscribe",
-      params: { threadId: codexThreadId },
-      resultSchema: ignoredChildResultSchema,
-      timeoutMs: THREAD_UNSUBSCRIBE_TIMEOUT_MS,
-    })
-    .catch(() => undefined);
-}
-
-function detachSessionMappings(
-  shared: SharedCodexAppServer,
-  session: CodexBridgeSession,
-): void {
-  shared.attachedSessions.delete(session);
-
-  if (shared.activeStartingSession === session) {
-    shared.activeStartingSession = null;
-  }
-
-  const removedCodexIds = new Set<string>();
-
-  for (const [codexId, owner] of shared.sessionsByCodexThreadId) {
-    if (owner === session) {
-      shared.sessionsByCodexThreadId.delete(codexId);
-      removedCodexIds.add(codexId);
-    }
-  }
-
-  if (removedCodexIds.size > 0) {
-    for (const [subagentId, parentId] of shared.subagentToRootCodexThreadId) {
-      if (removedCodexIds.has(subagentId) || removedCodexIds.has(parentId)) {
-        shared.subagentToRootCodexThreadId.delete(subagentId);
-      }
-    }
-  }
-}
-
 function detachSessionFromShared(
   session: CodexBridgeSession,
   options: { keepConnectionAlive: boolean },
@@ -1252,10 +1305,18 @@ function detachSessionFromShared(
     return Promise.resolve();
   }
 
-  const codexThreadId = session.codexThreadId;
+  const ownedIds = shared.threadLifecycle.ownedCodexThreadIds(session);
   session.sharedConnection = null;
   session.connection = null;
-  detachSessionMappings(shared, session);
+  shared.attachedSessions.delete(session);
+
+  if (shared.activeStartingSession === session) {
+    shared.activeStartingSession = null;
+  }
+
+  if (ownedIds.length > 0) {
+    clearSubagentLinksForRoot(shared, new Set(ownedIds));
+  }
 
   if (shared.closing || shared.connection.exited) {
     return shared.killPromise ?? Promise.resolve();
@@ -1265,18 +1326,26 @@ function detachSessionFromShared(
     return killSharedConnection(shared);
   }
 
-  const unsubscribePromise =
-    codexThreadId !== null
-      ? unsubscribeCodexThread(shared.connection, codexThreadId)
+  const closePromise =
+    ownedIds.length > 0
+      ? Promise.all(
+          ownedIds.map((codexId) =>
+            shared.threadLifecycle.beginClose(
+              codexId,
+              session,
+              shared.connection,
+            ),
+          ),
+        ).then(() => undefined)
       : Promise.resolve();
 
   if (shared.attachedSessions.size > 0) {
-    return unsubscribePromise.then(() => {
+    return closePromise.then(() => {
       void maybeRecycleIdleSharedConnection(shared);
     });
   }
 
-  return unsubscribePromise;
+  return closePromise;
 }
 
 async function maybeRecycleIdleSharedConnection(
@@ -1347,26 +1416,42 @@ async function maybeRecycleIdleSharedConnection(
 
     const sessions = [...shared.attachedSessions];
 
-    await Promise.allSettled(
-      sessions
-        .filter((session) => session.codexThreadId !== null)
-        .map((session) =>
-          unsubscribeCodexThread(shared.connection, session.codexThreadId!),
+    const recycleExitPromise = (async () => {
+      await Promise.allSettled(
+        sessions.flatMap((session) =>
+          shared.threadLifecycle
+            .ownedCodexThreadIds(session)
+            .map((codexId) =>
+              shared.threadLifecycle.beginClose(
+                codexId,
+                session,
+                shared.connection,
+              ),
+            ),
         ),
-    );
+      );
+
+      await killSharedConnection(shared);
+    })();
 
     for (const session of sessions) {
       if (session.sharedConnection === shared) {
+        const existingExit = session.previousChildExit;
+        session.previousChildExit =
+          existingExit === null
+            ? recycleExitPromise
+            : Promise.all([existingExit, recycleExitPromise]).then(
+                () => undefined,
+              );
         session.sharedConnection = null;
         session.connection = null;
       }
     }
 
     shared.attachedSessions.clear();
-    shared.sessionsByCodexThreadId.clear();
     shared.subagentToRootCodexThreadId.clear();
 
-    await killSharedConnection(shared);
+    await recycleExitPromise;
   } finally {
     shared.footprintCheckInFlight = false;
   }
@@ -1418,7 +1503,7 @@ function acquireSharedConnection(
 
       const sessions = [...shared.attachedSessions];
       shared.attachedSessions.clear();
-      shared.sessionsByCodexThreadId.clear();
+      shared.threadLifecycle.onConnectionExited();
       shared.subagentToRootCodexThreadId.clear();
       shared.activeStartingSession = null;
 
@@ -1448,7 +1533,7 @@ function acquireSharedConnection(
     connection,
     initPromise,
     attachedSessions: new Set(),
-    sessionsByCodexThreadId: new Map(),
+    threadLifecycle: new SharedThreadLifecycleRegistry(),
     subagentToRootCodexThreadId: new Map(),
     activeStartingSession: null,
     startMutex: Promise.resolve(),
@@ -1485,6 +1570,7 @@ function releaseSession(
   }
 
   session.closing = true;
+  session.abortController.abort();
   clearReconnectWatchdog(session);
   session.urlElicitations.clearAll();
 
@@ -1495,14 +1581,50 @@ function releaseSession(
   const previousChildExit = session.previousChildExit;
   session.previousChildExit = null;
 
-  const currentChildExit =
-    session.sharedConnection !== null
-      ? detachSessionFromShared(session, {
-          keepConnectionAlive: options?.keepSharedConnectionAlive === true,
-        })
-      : (session.connection?.kill() ?? Promise.resolve());
+  let currentChildExit: Promise<void>;
 
-  session.connection = null;
+  if (session.constructionSettled !== null) {
+    const constructionSettled = session.constructionSettled;
+
+    if (session.sharedConnection !== null) {
+      const shared = session.sharedConnection;
+      shared.attachedSessions.delete(session);
+
+      if (shared.activeStartingSession === session) {
+        shared.activeStartingSession = null;
+      }
+
+      if (
+        shared.attachedSessions.size === 0 &&
+        options?.keepSharedConnectionAlive !== true
+      ) {
+        currentChildExit = Promise.all([
+          killSharedConnection(shared),
+          constructionSettled,
+        ]).then(() => undefined);
+      } else {
+        currentChildExit = Promise.race([
+          constructionSettled,
+          delay(THREAD_UNSUBSCRIBE_TIMEOUT_MS),
+        ]);
+      }
+    } else {
+      const killPromise = session.connection?.kill() ?? Promise.resolve();
+      session.connection = null;
+      currentChildExit = Promise.all([killPromise, constructionSettled]).then(
+        () => undefined,
+      );
+    }
+  } else {
+    currentChildExit =
+      session.sharedConnection !== null
+        ? detachSessionFromShared(session, {
+            keepConnectionAlive: options?.keepSharedConnectionAlive === true,
+          })
+        : (session.connection?.kill() ?? Promise.resolve());
+
+    session.connection = null;
+  }
 
   const releasePromise =
     previousChildExit === null
@@ -1578,7 +1700,6 @@ function constructionSignature(
 ): string {
   return JSON.stringify({
     cwd,
-    reasoningLevel: sessionOptions.reasoningLevel ?? null,
     memoryEnabled: sessionOptions.memoryEnabled ?? null,
     providerSubagentsEnabled: sessionOptions.providerSubagentsEnabled ?? null,
     envHash,
@@ -1685,9 +1806,12 @@ function failStalledReconnectTurn(appThreadId: string, serial: number): void {
     );
   }
 
-  if (session.rebuildBeforeNextTurnReason === null) {
-    session.rebuildBeforeNextTurnReason =
-      "codex session restarted after a stalled reconnect so a fresh connection can take effect.";
+  if (session.rebuildBeforeNextTurn === null) {
+    session.rebuildBeforeNextTurn = {
+      reason:
+        "codex session restarted after a stalled reconnect so a fresh connection can take effect.",
+      forceFreshProcess: true,
+    };
   }
 }
 
@@ -1886,6 +2010,23 @@ async function handleChildNotification(
     }
   }
 
+  if (method === "thread/closed" && session.sharedConnection === null) {
+    const closedThreadId = extractNotificationThreadId(params);
+
+    if (
+      closedThreadId !== null &&
+      closedThreadId !== undefined &&
+      closedThreadId === session.codexThreadId &&
+      session.rebuildBeforeNextTurn === null
+    ) {
+      session.rebuildBeforeNextTurn = {
+        reason:
+          "codex closed the thread; the session was restored from its rollout.",
+        forceFreshProcess: false,
+      };
+    }
+  }
+
   if (method === "thread/status/changed") {
     settleCompactionDispatchesWhenCodexIsNotRunning(session, params);
   }
@@ -2014,10 +2155,13 @@ function emitTerminalAccountErrorHint(
   }
 
   const message = delta.detail ?? delta.message;
-  session.rebuildBeforeNextTurnReason =
-    kind === "authRequired"
-      ? "codex session restarted after an authentication failure so a new login can take effect."
-      : "codex session restarted after a rate limit so a refreshed account state can take effect.";
+  session.rebuildBeforeNextTurn = {
+    reason:
+      kind === "authRequired"
+        ? "codex session restarted after an authentication failure so a new login can take effect."
+        : "codex session restarted after a rate limit so a refreshed account state can take effect.",
+    forceFreshProcess: true,
+  };
   sendNotification(BRIDGE_NOTIFICATION_METHODS.providerRecovery, {
     threadId: session.appThreadId,
     kind,
@@ -2619,13 +2763,18 @@ async function resolveTurnCyberAccessProgram(
   );
 }
 
-async function requestThreadConstructionWithWriterRetry(
+async function requestThreadConstructionWithRetry(
   connection: CodexAppServerConnection,
   method: string,
   params:
     | OmnyoThreadStartParams
     | OmnyoThreadResumeParams
     | OmnyoThreadForkParams,
+  context: {
+    signal: AbortSignal;
+    shared: SharedCodexAppServer | null;
+    codexThreadId: string | null;
+  },
 ): Promise<z.infer<typeof codexThreadIdentityResultSchema>> {
   const sendOnce = (): Promise<
     z.infer<typeof codexThreadIdentityResultSchema>
@@ -2637,27 +2786,67 @@ async function requestThreadConstructionWithWriterRetry(
       timeoutMs: CHILD_REQUEST_TIMEOUT_MS,
     });
 
-  for (const [
-    retryIndex,
-    retryDelayMs,
-  ] of CODEX_ACTIVE_WRITER_RETRY_DELAYS_MS.entries()) {
+  let writerRetryIndex = 0;
+  let closingRetryIndex = 0;
+
+  for (;;) {
+    if (context.signal.aborted) {
+      throw new CodexSessionReleasedError(
+        new Error("codex session was released during thread construction"),
+      );
+    }
+
     try {
       return await sendOnce();
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
 
-      if (!CODEX_ACTIVE_WRITER_ERROR_PATTERN.test(message)) {
+      if (CODEX_ACTIVE_WRITER_ERROR_PATTERN.test(message)) {
+        const retryDelayMs =
+          CODEX_ACTIVE_WRITER_RETRY_DELAYS_MS[writerRetryIndex];
+
+        if (retryDelayMs === undefined) {
+          throw error;
+        }
+
+        writerRetryIndex += 1;
+        process.stderr.write(
+          `codex ${method} found an active rollout writer; retrying in ${retryDelayMs}ms (${writerRetryIndex}/${CODEX_ACTIVE_WRITER_RETRY_DELAYS_MS.length}).\n`,
+        );
+        await delayWithSignal(retryDelayMs, context.signal);
+      } else if (CODEX_THREAD_CLOSING_ERROR_PATTERN.test(message)) {
+        const retryDelayMs =
+          CODEX_THREAD_CLOSING_RETRY_DELAYS_MS[closingRetryIndex];
+
+        if (retryDelayMs === undefined) {
+          throw error;
+        }
+
+        closingRetryIndex += 1;
+        process.stderr.write(
+          `codex ${method} found a closing thread; waiting up to ${retryDelayMs}ms before retrying (${closingRetryIndex}/${CODEX_THREAD_CLOSING_RETRY_DELAYS_MS.length}).\n`,
+        );
+
+        if (context.shared !== null && context.codexThreadId !== null) {
+          await context.shared.threadLifecycle.waitForCloseSignal(
+            context.codexThreadId,
+            retryDelayMs,
+            context.signal,
+          );
+        } else {
+          await delayWithSignal(retryDelayMs, context.signal);
+        }
+      } else {
         throw error;
       }
 
-      process.stderr.write(
-        `codex ${method} found an active rollout writer; retrying in ${retryDelayMs}ms (${retryIndex + 1}/${CODEX_ACTIVE_WRITER_RETRY_DELAYS_MS.length}).\n`,
-      );
-      await delay(retryDelayMs);
+      if (context.signal.aborted) {
+        throw new CodexSessionReleasedError(
+          new Error("codex session was released during thread construction"),
+        );
+      }
     }
   }
-
-  return await sendOnce();
 }
 
 const savedPoolThreadSchema = z.object({
@@ -2808,6 +2997,7 @@ interface ConstructThreadSessionArgs {
   instructionMode: "append" | "replace";
   dynamicTools?: DynamicTool[];
   catalogRevision?: string;
+  forceFreshProcess?: boolean;
   request: CodexSessionConstructionRequest;
 }
 
@@ -2867,6 +3057,8 @@ async function constructThreadSession(
       decoded.sessionOptions,
       envHash,
     ),
+    hasExplicitReasoningEffort:
+      decoded.sessionOptions.reasoningLevel !== undefined,
     configuredInstructions: digestInstructionSections(
       decoded.sessionOptions.instructions,
     ),
@@ -2893,11 +3085,13 @@ async function constructThreadSession(
     quotaRecoveryAllowed: !(
       launchEnv[CODEX_POOL_BASE_URL_ENV] && launchEnv[CODEX_POOL_AUTH_TOKEN_ENV]
     ),
-    rebuildBeforeNextTurnReason: null,
+    rebuildBeforeNextTurn: null,
     daybreakEnabled: null,
     modelCatalog: null,
     publishedSessionOptions: existing?.publishedSessionOptions ?? null,
     closing: false,
+    abortController: new AbortController(),
+    constructionSettled: null,
     previousChildExit: null,
     releasePromise: null,
     subAgentUnloader: createSubAgentUnloader(() => session),
@@ -2907,155 +3101,140 @@ async function constructThreadSession(
     urlElicitationTurnEpoch: 0,
   };
 
+  let resolveConstructionSettled!: () => void;
+
+  session.constructionSettled = new Promise<void>((resolve) => {
+    resolveConstructionSettled = resolve;
+  });
+
   sessionsByOmnyoThreadId.set(args.threadId, session);
 
-  if (existing) {
-    const existingShared = existing.sharedConnection;
-
-    const keepSharedConnectionAlive =
-      poolKey !== null &&
-      existingShared !== null &&
-      existingShared.key === poolKey &&
-      !existingShared.closing &&
-      !existingShared.connection.exited;
-
-    const previousChildExit = releaseSession(existing, {
-      keepSharedConnectionAlive,
-    });
-
-    session.previousChildExit = previousChildExit;
-    await previousChildExit;
-
-    if (session.previousChildExit === previousChildExit) {
-      session.previousChildExit = null;
-    }
-
-    if (session.closing) {
-      if (
-        existingShared !== null &&
-        existingShared.attachedSessions.size === 0
-      ) {
-        await killSharedConnection(existingShared);
-      }
-
-      throw new CodexSessionReleasedError(
-        new Error(
-          "codex session was released while waiting for the previous app-server to exit",
-        ),
-      );
-    }
-  }
-
-  if (args.request.kind === "resume") {
-    announceSessionIdentity(session, args.request.providerThreadId);
-  }
-
-  sendThreadDeltas(session, [{ kind: "session.reset" }]);
-
-  const createDedicatedConnection = (
-    legacyAdmission: LegacyPoolProviderAdmissionV1 | null,
-  ) =>
-    spawnChildConnection({
-      ...(legacyAdmission === null
-        ? {}
-        : { legacyPoolProviderAdmissionV1: legacyAdmission }),
-      envVars: decoded.sessionOptions.envVars,
-      recordThreadId: args.threadId,
-      onNotification: (method, params) => {
-        dispatchSessionNotification(session, method, params);
-      },
-      onRequest: (method, params, responder) => {
-        if (session.readingSavedProvider) {
-          responder.error(
-            BRIDGE_JSON_RPC_ERRORS.METHOD_NOT_FOUND,
-            "Native metadata admission does not serve requests.",
-          );
-
-          return;
-        }
-
-        dispatchSessionRequest(session, method, params, responder);
-      },
-      onExit: (info) => {
-        if (session.readingSavedProvider) return;
-
-        void session.notifications.then(() =>
-          handleChildExit(args.threadId, serial, info),
-        );
-      },
-    });
-
-  const spawnAt = performance.now();
-  let shared: SharedCodexAppServer | null = null;
-  let connection: CodexAppServerConnection;
-  let preboundResumeKey: string | null = null;
-  let previousResumeOwner: CodexBridgeSession | undefined;
-
-  if (poolKey !== null) {
-    shared = acquireSharedConnection(poolKey, decoded.sessionOptions.envVars);
-    shared.attachedSessions.add(session);
-    session.sharedConnection = shared;
-    connection = shared.connection;
-  } else {
-    connection = createDedicatedConnection(null);
-  }
-
-  session.connection = connection;
-
   try {
-    const spawnedAt = performance.now();
+    const existingShared = existing?.sharedConnection ?? null;
 
-    const initialized =
-      shared !== null
-        ? await shared.initPromise
-        : await initializeChild(connection);
+    if (existing) {
+      const keepSharedConnectionAlive =
+        args.forceFreshProcess !== true &&
+        poolKey !== null &&
+        existingShared !== null &&
+        existingShared.key === poolKey &&
+        !existingShared.closing &&
+        !existingShared.connection.exited;
 
-    const readyAt = performance.now();
-
-    let { clientVersion, supportsAgentsEnabled, supportsDeferredNamespace } =
-      initialized;
-
-    if (session.readingSavedProvider && args.request.kind !== "start") {
-      const nativeThreadId =
-        args.request.kind === "resume"
-          ? args.request.providerThreadId
-          : args.request.sourceProviderThreadId;
-
-      const metadata = await connection.request({
-        method: "thread/read",
-        params: { threadId: nativeThreadId, includeTurns: false },
-        resultSchema: savedPoolThreadSchema,
-        timeoutMs: CHILD_REQUEST_TIMEOUT_MS,
+      const previousChildExit = releaseSession(existing, {
+        keepSharedConnectionAlive,
       });
 
-      if (metadata.thread.id !== nativeThreadId) {
-        throw new Error(
-          "The saved session returned a different native identity.",
+      session.previousChildExit = previousChildExit;
+      await previousChildExit;
+
+      if (session.previousChildExit === previousChildExit) {
+        session.previousChildExit = null;
+      }
+
+      if (session.closing) {
+        if (
+          existingShared !== null &&
+          existingShared.attachedSessions.size === 0
+        ) {
+          await killSharedConnection(existingShared);
+        }
+
+        throw new CodexSessionReleasedError(
+          new Error(
+            "codex session was released while waiting for the previous app-server to exit",
+          ),
+        );
+      }
+    }
+
+    if (args.request.kind === "resume") {
+      announceSessionIdentity(session, args.request.providerThreadId);
+    }
+
+    sendThreadDeltas(session, [{ kind: "session.reset" }]);
+
+    const createDedicatedConnection = (
+      legacyAdmission: LegacyPoolProviderAdmissionV1 | null,
+    ) =>
+      spawnChildConnection({
+        ...(legacyAdmission === null
+          ? {}
+          : { legacyPoolProviderAdmissionV1: legacyAdmission }),
+        envVars: decoded.sessionOptions.envVars,
+        recordThreadId: args.threadId,
+        onNotification: (method, params) => {
+          dispatchSessionNotification(session, method, params);
+        },
+        onRequest: (method, params, responder) => {
+          if (session.readingSavedProvider) {
+            responder.error(
+              BRIDGE_JSON_RPC_ERRORS.METHOD_NOT_FOUND,
+              "Native metadata admission does not serve requests.",
+            );
+
+            return;
+          }
+
+          dispatchSessionRequest(session, method, params, responder);
+        },
+        onExit: (info) => {
+          if (session.readingSavedProvider) return;
+
+          void session.notifications.then(() =>
+            handleChildExit(args.threadId, serial, info),
+          );
+        },
+      });
+
+    const spawnAt = performance.now();
+    let shared: SharedCodexAppServer | null = null;
+    let connection: CodexAppServerConnection;
+    let preboundResumeKey: string | null = null;
+    let previousResumeOwner: CodexBridgeSession | null = null;
+
+    if (poolKey !== null) {
+      shared = acquireSharedConnection(poolKey, decoded.sessionOptions.envVars);
+      shared.attachedSessions.add(session);
+      session.sharedConnection = shared;
+      connection = shared.connection;
+    } else {
+      connection = createDedicatedConnection(null);
+    }
+
+    session.connection = connection;
+
+    try {
+      const spawnedAt = performance.now();
+
+      const initialized =
+        shared !== null
+          ? await shared.initPromise
+          : await initializeChild(connection);
+
+      if (session.closing) {
+        throw new CodexSessionReleasedError(
+          new Error("codex session was released during initialization"),
         );
       }
 
-      if (metadata.thread.modelProvider === LEGACY_POOL_MODEL_PROVIDER_V1) {
-        if (args.request.kind === "fork") {
-          throw new Error(
-            "This saved session cannot be forked with the current provider. Resume it to continue.",
-          );
-        }
+      const readyAt = performance.now();
 
-        if (shared !== null) {
-          await detachSessionFromShared(session, {
-            keepConnectionAlive: false,
-          });
-          shared = null;
-        } else {
-          await connection.kill();
-          session.connection = null;
-        }
+      let { clientVersion, supportsAgentsEnabled, supportsDeferredNamespace } =
+        initialized;
 
-        const admission = await admitLegacyPoolProviderV1(
-          metadata.thread,
-          nativeThreadId,
-          buildAppServerEnv(decoded.sessionOptions.envVars),
-        );
+      if (session.readingSavedProvider && args.request.kind !== "start") {
+        const nativeThreadId =
+          args.request.kind === "resume"
+            ? args.request.providerThreadId
+            : args.request.sourceProviderThreadId;
+
+        const metadata = await connection.request({
+          method: "thread/read",
+          params: { threadId: nativeThreadId, includeTurns: false },
+          resultSchema: savedPoolThreadSchema,
+          timeoutMs: CHILD_REQUEST_TIMEOUT_MS,
+        });
 
         if (session.closing) {
           throw new CodexSessionReleasedError(
@@ -3065,302 +3244,457 @@ async function constructThreadSession(
           );
         }
 
-        session.legacyPoolProviderAdmissionV1 = admission;
-        connection = createDedicatedConnection(admission);
-        session.connection = connection;
-        ({ clientVersion, supportsAgentsEnabled, supportsDeferredNamespace } =
-          await initializeChild(connection));
-      } else if (
-        metadata.thread.modelProvider !== CODEX_POOL_MODEL_PROVIDER &&
-        !(
-          args.request.kind === "fork" &&
-          metadata.thread.modelProvider === CODEX_DEFAULT_MODEL_PROVIDER
-        )
-      ) {
-        throw new Error(
-          "The saved session provider does not match the configured Account Pool route.",
+        if (metadata.thread.id !== nativeThreadId) {
+          throw new Error(
+            "The saved session returned a different native identity.",
+          );
+        }
+
+        if (metadata.thread.modelProvider === LEGACY_POOL_MODEL_PROVIDER_V1) {
+          if (args.request.kind === "fork") {
+            throw new Error(
+              "This saved session cannot be forked with the current provider. Resume it to continue.",
+            );
+          }
+
+          if (shared !== null) {
+            await detachSessionFromShared(session, {
+              keepConnectionAlive: false,
+            });
+            shared = null;
+          } else {
+            await connection.kill();
+            session.connection = null;
+          }
+
+          const admission = await admitLegacyPoolProviderV1(
+            metadata.thread,
+            nativeThreadId,
+            buildAppServerEnv(decoded.sessionOptions.envVars),
+          );
+
+          if (session.closing) {
+            throw new CodexSessionReleasedError(
+              new Error(
+                "The saved session was released during native metadata admission.",
+              ),
+            );
+          }
+
+          session.legacyPoolProviderAdmissionV1 = admission;
+          connection = createDedicatedConnection(admission);
+          session.connection = connection;
+          ({ clientVersion, supportsAgentsEnabled, supportsDeferredNamespace } =
+            await initializeChild(connection));
+        } else if (
+          metadata.thread.modelProvider !== CODEX_POOL_MODEL_PROVIDER &&
+          !(
+            args.request.kind === "fork" &&
+            metadata.thread.modelProvider === CODEX_DEFAULT_MODEL_PROVIDER
+          )
+        ) {
+          throw new Error(
+            "The saved session provider does not match the configured Account Pool route.",
+          );
+        }
+
+        session.readingSavedProvider = false;
+      }
+
+      if (session.closing) {
+        throw new CodexSessionReleasedError(
+          new Error(
+            "The saved session was released during native metadata admission.",
+          ),
         );
       }
 
-      session.readingSavedProvider = false;
-    }
-
-    if (session.closing) {
-      throw new CodexSessionReleasedError(
-        new Error(
-          "The saved session was released during native metadata admission.",
-        ),
-      );
-    }
-
-    const sandboxInspection = await readCodexSandboxControl(
-      connection,
-      args.cwd,
-    );
-
-    session.sandboxControl = sandboxInspection.sandboxControl;
-    const sandboxReadyAt = performance.now();
-
-    const preparedGitRoots = translator.prepareWorkspaceWriteGitRoots({
-      supportsAgentsEnabled,
-      sandboxControl: session.sandboxControl,
-      command: {
-        threadId: args.threadId,
-        cwd: args.cwd,
-        options: decoded.sessionOptions,
-      },
-    });
-
-    const dynamicTools = toCodexDynamicTools(args.dynamicTools, {
-      supportsDeferredNamespace:
-        supportsDeferredNamespace && sandboxInspection.toolSearchEnabled,
-    });
-
-    const instructionOverrides = resolveCodexInstructionOverrides({
-      instructionMode: args.instructionMode,
-      options: decoded.sessionOptions,
-    });
-
-    const poolProvider =
-      session.legacyPoolProviderAdmissionV1?.provider ??
-      codexPoolProvider(
-        appServerLaunchEnv(decoded.sessionOptions.envVars ?? {}),
-      );
-
-    const sharedConstructionParams = {
-      ...preparedGitRoots.permissionSettings,
-      cwd: args.cwd,
-      ...instructionOverrides,
-      model: decoded.sessionOptions.model ?? undefined,
-      serviceTier: toCodexServiceTier(decoded.sessionOptions.serviceTier),
-      ...(poolProvider === null ? {} : { modelProvider: poolProvider }),
-      config:
-        poolProvider === null
-          ? (preparedGitRoots.config ?? undefined)
-          : {
-              ...(preparedGitRoots.config ?? {}),
-              model_provider: poolProvider,
-            },
-      ...(dynamicTools && dynamicTools.length > 0 ? { dynamicTools } : {}),
-    };
-
-    let method: string;
-
-    let params:
-      | OmnyoThreadStartParams
-      | OmnyoThreadResumeParams
-      | OmnyoThreadForkParams;
-
-    switch (args.request.kind) {
-      case "start": {
-        method = "thread/start";
-
-        const startParams: OmnyoThreadStartParams = {
-          ...sharedConstructionParams,
-          ephemeral: false,
-          experimentalRawEvents: true,
-          ...(decoded.daybreak === null
-            ? {}
-            : { daybreakEnabled: decoded.daybreak }),
-        };
-
-        params = startParams;
-        break;
-      }
-
-      case "resume": {
-        method = "thread/resume";
-
-        const resumeParams: OmnyoThreadResumeParams = {
-          threadId: args.request.providerThreadId,
-          excludeTurns: true,
-          ...sharedConstructionParams,
-        };
-
-        params = resumeParams;
-        break;
-      }
-
-      case "fork": {
-        method = "thread/fork";
-
-        const forkParams: OmnyoThreadForkParams = {
-          threadId: args.request.sourceProviderThreadId,
-          ...(args.request.sourceProviderCheckpointId !== undefined
-            ? {
-                lastTurnId: stripLegacyBridgeIdPrefix(
-                  args.request.sourceProviderCheckpointId,
-                ),
-              }
-            : {}),
-          ...sharedConstructionParams,
-        };
-
-        params = forkParams;
-        break;
-      }
-    }
-
-    const requestAt = performance.now();
-
-    let result: z.infer<typeof codexThreadIdentityResultSchema>;
-
-    if (shared !== null && args.request.kind !== "resume") {
-      const targetShared = shared;
-
-      result = await withSharedStartMutex(targetShared, async () => {
-        if (session.closing) {
-          throw new CodexSessionReleasedError(
-            new Error("codex session was released before thread construction"),
-          );
-        }
-
-        targetShared.activeStartingSession = session;
-
-        try {
-          const started = await requestThreadConstructionWithWriterRetry(
-            connection,
-            method,
-            params,
-          );
-
-          targetShared.sessionsByCodexThreadId.set(started.thread.id, session);
-          session.codexThreadId = started.thread.id;
-
-          return started;
-        } finally {
-          if (targetShared.activeStartingSession === session) {
-            targetShared.activeStartingSession = null;
-          }
-        }
-      });
-    } else {
-      if (shared !== null && args.request.kind === "resume") {
-        preboundResumeKey = args.request.providerThreadId;
-        previousResumeOwner =
-          shared.sessionsByCodexThreadId.get(preboundResumeKey);
-        shared.sessionsByCodexThreadId.set(preboundResumeKey, session);
-      }
-
-      result = await requestThreadConstructionWithWriterRetry(
+      const sandboxInspection = await readCodexSandboxControl(
         connection,
-        method,
-        params,
+        args.cwd,
       );
+
+      if (session.closing) {
+        throw new CodexSessionReleasedError(
+          new Error("codex session was released during sandbox inspection"),
+        );
+      }
+
+      session.sandboxControl = sandboxInspection.sandboxControl;
+      const sandboxReadyAt = performance.now();
+
+      const preparedGitRoots = translator.prepareWorkspaceWriteGitRoots({
+        supportsAgentsEnabled,
+        sandboxControl: session.sandboxControl,
+        command: {
+          threadId: args.threadId,
+          cwd: args.cwd,
+          options: decoded.sessionOptions,
+        },
+      });
+
+      const dynamicTools = toCodexDynamicTools(args.dynamicTools, {
+        supportsDeferredNamespace:
+          supportsDeferredNamespace && sandboxInspection.toolSearchEnabled,
+      });
+
+      const instructionOverrides = resolveCodexInstructionOverrides({
+        instructionMode: args.instructionMode,
+        options: decoded.sessionOptions,
+      });
+
+      const poolProvider =
+        session.legacyPoolProviderAdmissionV1?.provider ??
+        codexPoolProvider(
+          appServerLaunchEnv(decoded.sessionOptions.envVars ?? {}),
+        );
+
+      const sharedConstructionParams = {
+        ...preparedGitRoots.permissionSettings,
+        cwd: args.cwd,
+        ...instructionOverrides,
+        model: decoded.sessionOptions.model ?? undefined,
+        serviceTier: toCodexServiceTier(decoded.sessionOptions.serviceTier),
+        ...(poolProvider === null ? {} : { modelProvider: poolProvider }),
+        config:
+          poolProvider === null
+            ? (preparedGitRoots.config ?? undefined)
+            : {
+                ...(preparedGitRoots.config ?? {}),
+                model_provider: poolProvider,
+              },
+        ...(dynamicTools && dynamicTools.length > 0 ? { dynamicTools } : {}),
+      };
+
+      let method: string;
+
+      let params:
+        | OmnyoThreadStartParams
+        | OmnyoThreadResumeParams
+        | OmnyoThreadForkParams;
+
+      switch (args.request.kind) {
+        case "start": {
+          method = "thread/start";
+
+          const startParams: OmnyoThreadStartParams = {
+            ...sharedConstructionParams,
+            ephemeral: false,
+            experimentalRawEvents: true,
+            ...(decoded.daybreak === null
+              ? {}
+              : { daybreakEnabled: decoded.daybreak }),
+          };
+
+          params = startParams;
+          break;
+        }
+
+        case "resume": {
+          method = "thread/resume";
+
+          const resumeParams: OmnyoThreadResumeParams = {
+            threadId: args.request.providerThreadId,
+            excludeTurns: true,
+            ...sharedConstructionParams,
+          };
+
+          params = resumeParams;
+          break;
+        }
+
+        case "fork": {
+          method = "thread/fork";
+
+          const forkParams: OmnyoThreadForkParams = {
+            threadId: args.request.sourceProviderThreadId,
+            ...(args.request.sourceProviderCheckpointId !== undefined
+              ? {
+                  lastTurnId: stripLegacyBridgeIdPrefix(
+                    args.request.sourceProviderCheckpointId,
+                  ),
+                }
+              : {}),
+            ...sharedConstructionParams,
+          };
+
+          params = forkParams;
+          break;
+        }
+      }
+
+      const requestAt = performance.now();
+
+      let result: z.infer<typeof codexThreadIdentityResultSchema>;
+
+      if (shared !== null && args.request.kind !== "resume") {
+        const targetShared = shared;
+
+        result = await withSharedStartMutex(targetShared, async () => {
+          if (session.closing) {
+            throw new CodexSessionReleasedError(
+              new Error(
+                "codex session was released before thread construction",
+              ),
+            );
+          }
+
+          targetShared.activeStartingSession = session;
+
+          try {
+            const started = await requestThreadConstructionWithRetry(
+              connection,
+              method,
+              params,
+              {
+                signal: session.abortController.signal,
+                shared: targetShared,
+                codexThreadId: null,
+              },
+            );
+
+            if (session.closing) {
+              if (
+                targetShared.threadLifecycle.getOwner(started.thread.id) ===
+                session
+              ) {
+                await targetShared.threadLifecycle.beginClose(
+                  started.thread.id,
+                  session,
+                  connection,
+                );
+              } else {
+                await targetShared.threadLifecycle.beginCloseLoadedUnregistered(
+                  started.thread.id,
+                  connection,
+                );
+              }
+
+              throw new CodexSessionReleasedError(
+                new Error(
+                  "codex session was released during thread construction",
+                ),
+              );
+            }
+
+            targetShared.threadLifecycle.markReady(started.thread.id, session);
+            session.codexThreadId = started.thread.id;
+
+            return started;
+          } finally {
+            if (targetShared.activeStartingSession === session) {
+              targetShared.activeStartingSession = null;
+            }
+          }
+        });
+      } else {
+        if (shared !== null && args.request.kind === "resume") {
+          await shared.threadLifecycle.waitUntilUnloaded(
+            args.request.providerThreadId,
+            session.abortController.signal,
+          );
+
+          if (session.closing) {
+            throw new CodexSessionReleasedError(
+              new Error(
+                "codex session was released while waiting for the thread to close",
+              ),
+            );
+          }
+
+          preboundResumeKey = args.request.providerThreadId;
+          ({ previousOwner: previousResumeOwner } =
+            shared.threadLifecycle.beginOpening(preboundResumeKey, session));
+        }
+
+        result = await requestThreadConstructionWithRetry(
+          connection,
+          method,
+          params,
+          {
+            signal: session.abortController.signal,
+            shared,
+            codexThreadId:
+              args.request.kind === "resume"
+                ? args.request.providerThreadId
+                : null,
+          },
+        );
+
+        if (session.closing) {
+          if (shared !== null) {
+            await shared.threadLifecycle.beginClose(
+              result.thread.id,
+              session,
+              connection,
+            );
+          }
+
+          throw new CodexSessionReleasedError(
+            new Error("codex session was released during thread construction"),
+          );
+        }
+
+        if (shared !== null) {
+          shared.threadLifecycle.markReady(result.thread.id, session);
+        }
+      }
+
+      if (session.closing) {
+        if (shared !== null) {
+          await shared.threadLifecycle.beginClose(
+            result.thread.id,
+            session,
+            connection,
+          );
+        }
+
+        throw new CodexSessionReleasedError(
+          new Error("codex session was released during thread construction"),
+        );
+      }
+
+      const repliedAt = performance.now();
+
+      const codexThreadId = result.thread.id;
+      session.codexThreadId = codexThreadId;
+
+      if (args.dynamicTools?.some((tool) => tool.name === YIELD_UNTIL)) {
+        session.yieldExchange = new CodexYieldExchange(codexThreadId);
+      }
+
+      if (args.request.kind === "start") {
+        await recordInstructionContext(session, session.configuredInstructions);
+      } else if (args.request.kind === "resume") {
+        session.instructionsInContext =
+          existing?.codexThreadId === codexThreadId &&
+          existing.instructionsInContext !== null
+            ? existing.instructionsInContext
+            : await readInstructionContext(codexThreadId);
+      }
+
+      if (session.closing) {
+        if (shared !== null) {
+          await shared.threadLifecycle.beginClose(
+            codexThreadId,
+            session,
+            connection,
+          );
+        }
+
+        throw new CodexSessionReleasedError(
+          new Error("codex session was released during thread construction"),
+        );
+      }
+
+      translator.activateThreadGitWritableRoots({
+        providerThreadId: codexThreadId,
+        threadId: args.threadId,
+      });
+      session.turnPermissionSettings = toCodexPermissionSettings({
+        additionalWorkspaceWriteRoots: decoded.additionalWorkspaceWriteRoots,
+        gitWritableRoots: translator.getThreadGitWritableRoots(args.threadId),
+        options: decoded.sessionOptions,
+        sandboxControl: session.sandboxControl,
+      });
+      announceSessionIdentity(session, codexThreadId);
+      session.daybreakEnabled = result.thread.daybreakEnabled ?? null;
+
+      if (args.request.kind === "start" && decoded.daybreak !== null) {
+        session.daybreakEnabled = decoded.daybreak;
+      } else if (
+        decoded.daybreak !== null &&
+        decoded.daybreak !== session.daybreakEnabled
+      ) {
+        await saveDaybreakChoice(
+          session,
+          connection,
+          codexThreadId,
+          decoded.daybreak,
+        );
+      }
+
+      if (session.closing) {
+        if (shared !== null) {
+          await shared.threadLifecycle.beginClose(
+            codexThreadId,
+            session,
+            connection,
+          );
+        }
+
+        throw new CodexSessionReleasedError(
+          new Error("codex session was released during thread construction"),
+        );
+      }
+
+      session.modelCatalog = loadModelCatalog(
+        connection,
+        launchEnv,
+        clientVersion,
+        SESSION_MODEL_CATALOG_TIMEOUT_MS,
+      ).catch(() => null);
+      clearLegacyDaybreakState(session);
+
+      if (args.request.kind !== "start") return { session, codexThreadId };
+
+      return {
+        session,
+        codexThreadId,
+        providerStartupMs: {
+          prepareSession: Math.round(spawnAt - startedAt),
+          spawn: Math.round(spawnedAt - spawnAt),
+          initialize: Math.round(initialized.initializedAt - spawnedAt),
+          ...(initialized.configuredRoots && {
+            skillRoots: Math.round(readyAt - initialized.initializedAt),
+          }),
+          sandbox: Math.round(sandboxReadyAt - readyAt),
+          prepareThread: Math.round(requestAt - sandboxReadyAt),
+          threadRequest: Math.round(repliedAt - requestAt),
+          ...(session.threadStartedAt !== undefined &&
+            session.threadStartedAt >= requestAt && {
+              threadStartedAfterRequest: Math.round(
+                session.threadStartedAt - requestAt,
+              ),
+            }),
+          finalize: Math.round(performance.now() - repliedAt),
+        },
+      };
+    } catch (error) {
+      const released = session.closing;
+
+      if (sessionsByOmnyoThreadId.get(args.threadId) === session) {
+        sessionsByOmnyoThreadId.delete(args.threadId);
+      }
+
+      session.closing = true;
 
       if (shared !== null) {
-        shared.sessionsByCodexThreadId.set(result.thread.id, session);
-      }
-    }
-
-    const repliedAt = performance.now();
-
-    const codexThreadId = result.thread.id;
-    session.codexThreadId = codexThreadId;
-
-    if (args.dynamicTools?.some((tool) => tool.name === YIELD_UNTIL)) {
-      session.yieldExchange = new CodexYieldExchange(codexThreadId);
-    }
-
-    if (args.request.kind === "start") {
-      await recordInstructionContext(session, session.configuredInstructions);
-    } else if (args.request.kind === "resume") {
-      session.instructionsInContext =
-        existing?.codexThreadId === codexThreadId &&
-        existing.instructionsInContext !== null
-          ? existing.instructionsInContext
-          : await readInstructionContext(codexThreadId);
-    }
-
-    translator.activateThreadGitWritableRoots({
-      providerThreadId: codexThreadId,
-      threadId: args.threadId,
-    });
-    session.turnPermissionSettings = toCodexPermissionSettings({
-      additionalWorkspaceWriteRoots: decoded.additionalWorkspaceWriteRoots,
-      gitWritableRoots: translator.getThreadGitWritableRoots(args.threadId),
-      options: decoded.sessionOptions,
-      sandboxControl: session.sandboxControl,
-    });
-    announceSessionIdentity(session, codexThreadId);
-    session.daybreakEnabled = result.thread.daybreakEnabled ?? null;
-
-    if (args.request.kind === "start" && decoded.daybreak !== null) {
-      session.daybreakEnabled = decoded.daybreak;
-    } else if (
-      decoded.daybreak !== null &&
-      decoded.daybreak !== session.daybreakEnabled
-    ) {
-      await saveDaybreakChoice(
-        session,
-        connection,
-        codexThreadId,
-        decoded.daybreak,
-      );
-    }
-
-    session.modelCatalog = loadModelCatalog(
-      connection,
-      launchEnv,
-      clientVersion,
-      SESSION_MODEL_CATALOG_TIMEOUT_MS,
-    ).catch(() => null);
-    clearLegacyDaybreakState(session);
-
-    if (args.request.kind !== "start") return { session, codexThreadId };
-
-    return {
-      session,
-      codexThreadId,
-      providerStartupMs: {
-        prepareSession: Math.round(spawnAt - startedAt),
-        spawn: Math.round(spawnedAt - spawnAt),
-        initialize: Math.round(initialized.initializedAt - spawnedAt),
-        ...(initialized.configuredRoots && {
-          skillRoots: Math.round(readyAt - initialized.initializedAt),
-        }),
-        sandbox: Math.round(sandboxReadyAt - readyAt),
-        prepareThread: Math.round(requestAt - sandboxReadyAt),
-        threadRequest: Math.round(repliedAt - requestAt),
-        ...(session.threadStartedAt !== undefined &&
-          session.threadStartedAt >= requestAt && {
-            threadStartedAfterRequest: Math.round(
-              session.threadStartedAt - requestAt,
-            ),
-          }),
-        finalize: Math.round(performance.now() - repliedAt),
-      },
-    };
-  } catch (error) {
-    const released = session.closing;
-
-    if (sessionsByOmnyoThreadId.get(args.threadId) === session) {
-      sessionsByOmnyoThreadId.delete(args.threadId);
-    }
-
-    session.closing = true;
-
-    if (shared !== null) {
-      if (
-        preboundResumeKey !== null &&
-        shared.sessionsByCodexThreadId.get(preboundResumeKey) === session
-      ) {
-        if (previousResumeOwner !== undefined && !previousResumeOwner.closing) {
-          shared.sessionsByCodexThreadId.set(
+        if (
+          preboundResumeKey !== null &&
+          ((previousResumeOwner !== null && !previousResumeOwner.closing) ||
+            error instanceof CodexAppServerRpcError ||
+            error instanceof CodexAppServerExitedError ||
+            error instanceof CodexSessionReleasedError)
+        ) {
+          shared.threadLifecycle.rollbackOpening(
             preboundResumeKey,
+            session,
             previousResumeOwner,
+            (owner) => !owner.closing,
           );
-        } else {
-          shared.sessionsByCodexThreadId.delete(preboundResumeKey);
         }
+
+        await detachSessionFromShared(session, { keepConnectionAlive: false });
+      } else {
+        await connection.kill();
       }
 
-      await detachSessionFromShared(session, { keepConnectionAlive: false });
-    } else {
-      await connection.kill();
+      throw released ? new CodexSessionReleasedError(error) : error;
     }
-
-    throw released ? new CodexSessionReleasedError(error) : error;
+  } finally {
+    session.constructionSettled = null;
+    resolveConstructionSettled();
   }
 }
 
@@ -3395,6 +3729,7 @@ function registerResumableSession(session: CodexBridgeSession): void {
     construction: session.construction,
     catalogRevision: session.catalogRevision,
     constructionSignature: session.constructionSignature,
+    hasExplicitReasoningEffort: session.hasExplicitReasoningEffort,
     configuredInstructions: session.configuredInstructions,
     instructionsInContext: session.instructionsInContext,
     environmentHash: session.environmentHash,
@@ -3412,11 +3747,13 @@ function registerResumableSession(session: CodexBridgeSession): void {
     turnRateLimits: null,
     quotaRecoveryAttempted: false,
     quotaRecoveryAllowed: session.quotaRecoveryAllowed,
-    rebuildBeforeNextTurnReason: null,
+    rebuildBeforeNextTurn: null,
     daybreakEnabled: session.daybreakEnabled,
     modelCatalog: null,
     publishedSessionOptions: session.publishedSessionOptions,
     closing: false,
+    abortController: new AbortController(),
+    constructionSettled: null,
     previousChildExit: null,
     releasePromise: null,
     subAgentUnloader: createSubAgentUnloader(() => replacement),
@@ -3433,6 +3770,7 @@ async function rebuildThreadSession(
   session: CodexBridgeSession,
   options: BridgeExecutionOptions,
   reason: string,
+  rebuildOptions?: { forceFreshProcess?: boolean },
 ): Promise<CodexBridgeSession> {
   const codexThreadId = session.codexThreadId;
 
@@ -3455,6 +3793,9 @@ async function rebuildThreadSession(
         : {}),
       ...(session.catalogRevision !== undefined
         ? { catalogRevision: session.catalogRevision }
+        : {}),
+      ...(rebuildOptions?.forceFreshProcess === true
+        ? { forceFreshProcess: true }
         : {}),
       request: { kind: "resume", providerThreadId: codexThreadId },
     });
@@ -3701,6 +4042,42 @@ async function handleModelList(
   }
 }
 
+function codexErrorDetails(
+  error: unknown,
+  message: string,
+): {
+  errorInfo?: Extract<ThreadDelta, { kind: "provider.error" }>["errorInfo"];
+  rateLimits?: ProviderRateLimitState;
+} {
+  const details: {
+    errorInfo?: Extract<ThreadDelta, { kind: "provider.error" }>["errorInfo"];
+    rateLimits?: ProviderRateLimitState;
+  } =
+    error instanceof CodexAppServerRpcError
+      ? {
+          ...(error.errorInfo === undefined
+            ? {}
+            : { errorInfo: error.errorInfo }),
+          ...(error.rateLimits === undefined
+            ? {}
+            : { rateLimits: error.rateLimits }),
+        }
+      : {};
+
+  if (
+    details.errorInfo === undefined &&
+    CODEX_THREAD_CLOSING_ERROR_PATTERN.test(message)
+  ) {
+    details.errorInfo = {
+      category: "unknown",
+      providerCode: CODEX_THREAD_CLOSING_PROVIDER_CODE,
+      httpStatusCode: null,
+    };
+  }
+
+  return details;
+}
+
 function sendConstructionError(
   id: string | number,
   error: unknown,
@@ -3708,13 +4085,18 @@ function sendConstructionError(
 ): void {
   const message = describeCodexLaunchError(error);
   const recovery = archivedSessionHint(message);
+  const details = recovery === null ? codexErrorDetails(error, message) : {};
   sendError(
     id,
     resumable && recovery !== null
       ? BRIDGE_JSON_RPC_ERRORS.SESSION_NOT_RESTORABLE
       : BRIDGE_JSON_RPC_ERRORS.BRIDGE_ERROR,
     message,
-    recovery === null ? undefined : { recovery },
+    recovery !== null
+      ? { recovery }
+      : Object.keys(details).length === 0
+        ? undefined
+        : details,
   );
 }
 
@@ -3780,13 +4162,21 @@ async function requireLiveSessionForTurn(
       params.options,
       "codex app-server exited; the session was restored from its rollout.",
     );
-  } else if (session.rebuildBeforeNextTurnReason !== null) {
+  } else if (session.rebuildBeforeNextTurn !== null) {
+    const { reason, forceFreshProcess } = session.rebuildBeforeNextTurn;
+    session = await rebuildThreadSession(session, params.options, reason, {
+      forceFreshProcess,
+    });
+  } else if (signature !== session.constructionSignature) {
     session = await rebuildThreadSession(
       session,
       params.options,
-      session.rebuildBeforeNextTurnReason,
+      "Execution settings changed; the codex session was rebuilt to apply them.",
     );
-  } else if (signature !== session.constructionSignature) {
+  } else if (
+    session.hasExplicitReasoningEffort &&
+    decoded.sessionOptions.reasoningLevel === undefined
+  ) {
     session = await rebuildThreadSession(
       session,
       params.options,
@@ -4283,8 +4673,22 @@ async function handleTurnStart(
             decoded,
           );
 
+          const effort =
+            decoded.sessionOptions.reasoningLevel === undefined
+              ? undefined
+              : toCodexReasoningEffort(decoded.sessionOptions.reasoningLevel);
+
           const previousPermissions = session.turnPermissionSettings;
+
+          const previousHasExplicitReasoningEffort =
+            session.hasExplicitReasoningEffort;
+
           session.turnPermissionSettings = permissionSettings;
+
+          if (effort !== undefined) {
+            session.hasExplicitReasoningEffort = true;
+          }
+
           result = await connection
             .request({
               method: "turn/start",
@@ -4296,6 +4700,7 @@ async function handleTurnStart(
                 serviceTier: toCodexServiceTier(
                   decoded.sessionOptions.serviceTier,
                 ),
+                ...(effort === undefined ? {} : { effort }),
                 ...(cyberAccessProgram === null ? {} : { cyberAccessProgram }),
               },
               resultSchema: ignoredChildResultSchema,
@@ -4303,6 +4708,11 @@ async function handleTurnStart(
             .catch((error: unknown) => {
               if (session.turnPermissionSettings === permissionSettings) {
                 session.turnPermissionSettings = previousPermissions;
+              }
+
+              if (effort !== undefined) {
+                session.hasExplicitReasoningEffort =
+                  previousHasExplicitReasoningEffort;
               }
 
               throw error;
@@ -4829,17 +5239,7 @@ function rejectWithCodexError(id: string | number, error: unknown): void {
     return;
   }
 
-  const details =
-    error instanceof CodexAppServerRpcError
-      ? {
-          ...(error.errorInfo === undefined
-            ? {}
-            : { errorInfo: error.errorInfo }),
-          ...(error.rateLimits === undefined
-            ? {}
-            : { rateLimits: error.rateLimits }),
-        }
-      : {};
+  const details = codexErrorDetails(error, message);
 
   sendError(
     id,

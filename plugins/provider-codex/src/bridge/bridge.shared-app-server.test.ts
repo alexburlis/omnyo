@@ -20,6 +20,21 @@ let requestLogPath: string;
 
 let launchLogPath: string;
 
+let scriptPath: string;
+
+async function writeScript(patch: Record<string, unknown> = {}): Promise<void> {
+  await writeFile(
+    scriptPath,
+    JSON.stringify({
+      processLogPath,
+      requestLogPath,
+      launchLogPath,
+      turns: [],
+      ...patch,
+    }),
+  );
+}
+
 const POOLED_TOKEN = `run1.${Buffer.from(
   JSON.stringify({
     actorUserId: "local-owner",
@@ -53,16 +68,8 @@ beforeEach(async () => {
   processLogPath = join(workDir, "processes.log");
   requestLogPath = join(workDir, "requests.jsonl");
   launchLogPath = join(workDir, "launches.jsonl");
-  const scriptPath = join(workDir, "script.json");
-  await writeFile(
-    scriptPath,
-    JSON.stringify({
-      processLogPath,
-      requestLogPath,
-      launchLogPath,
-      turns: [],
-    }),
-  );
+  scriptPath = join(workDir, "script.json");
+  await writeScript();
   stubFakeCodexAppServer(scriptPath);
   harness = createBridgeJsonRpcTestHarness(handleLine);
 });
@@ -237,4 +244,445 @@ it("recycles an idle shared app-server over the footprint limit and transparentl
   expect((await harness.waitForResponse(4)).error).toBeUndefined();
   expect(await spawnCount()).toBe(2);
   expect(await recordedMethods("thread/resume")).toBe(1);
+}, 30_000);
+
+async function recordedEntries(): Promise<
+  Array<{ method: string; params: Record<string, unknown> }>
+> {
+  return (await readLogLines(requestLogPath)).map((line) =>
+    z
+      .object({
+        method: z.string(),
+        params: z.record(z.string(), z.unknown()),
+      })
+      .parse(JSON.parse(line)),
+  );
+}
+
+async function resumeThread(
+  id: number,
+  threadId: string,
+  providerThreadId: string,
+  options: Record<string, unknown> = {},
+) {
+  harness.sendRequest(id, "thread/resume", {
+    threadId,
+    providerThreadId,
+    cwd: workDir,
+    instructionMode: "append",
+    options: { ...FULL_ACCESS_SESSION_OPTIONS, ...options },
+  });
+
+  return harness.waitForResponse(id);
+}
+
+async function sendSharedTurn(
+  id: number,
+  threadId: string,
+  providerThreadId: string,
+  clientRequestId: string,
+  options: Record<string, unknown> = {},
+  text = "hello",
+) {
+  harness.sendRequest(id, "turn/start", {
+    threadId,
+    providerThreadId,
+    clientRequestId,
+    input: [{ type: "text", text, mentions: [] }],
+    options: { ...FULL_ACCESS_SESSION_OPTIONS, ...options },
+  });
+
+  return harness.waitForResponse(id);
+}
+
+async function startThreadWithOptions(
+  id: number,
+  threadId: string,
+  options: Record<string, unknown> = {},
+): Promise<string> {
+  harness.sendRequest(id, "thread/start", {
+    threadId,
+    cwd: workDir,
+    instructionMode: "append",
+    options: { ...FULL_ACCESS_SESSION_OPTIONS, ...options },
+  });
+  const response = await harness.waitForResponse(id);
+  expect(response.error).toBeUndefined();
+
+  return z.object({ providerThreadId: z.string() }).parse(response.result)
+    .providerThreadId;
+}
+
+it("changes reasoning effort on shared app-server without unsubscribe, resume, or replacement", async () => {
+  const providerThreadId = await startThreadWithOptions(
+    1,
+    "thr_effort_shared",
+    {
+      reasoningLevel: "high",
+    },
+  );
+
+  expect(
+    (
+      await sendSharedTurn(
+        2,
+        "thr_effort_shared",
+        providerThreadId,
+        "creq_effsh22222",
+        {
+          reasoningLevel: "ultra",
+        },
+      )
+    ).error,
+  ).toBeUndefined();
+  expect(
+    (
+      await sendSharedTurn(
+        3,
+        "thr_effort_shared",
+        providerThreadId,
+        "creq_effsh22223",
+        {
+          reasoningLevel: "low",
+        },
+      )
+    ).error,
+  ).toBeUndefined();
+
+  expect(await recordedMethods("thread/unsubscribe")).toBe(0);
+  expect(await recordedMethods("thread/resume")).toBe(0);
+  expect(
+    harness.messages.filter((m) => m.method === "session/replaced"),
+  ).toHaveLength(0);
+
+  const turns = (await recordedEntries()).filter(
+    (entry) => entry.method === "turn/start",
+  );
+
+  expect(turns.map((t) => t.params.effort)).toEqual(["ultra", "low"]);
+}, 30_000);
+
+it("waits for thread/closed before resuming during a settings rebuild on shared app-server", async () => {
+  await writeScript({ unloadDelayMs: 250 });
+
+  const providerA = await startThreadWithOptions(1, "thr_rebuild_a", {
+    providerOptions: { memoryEnabled: true },
+  });
+
+  expect(
+    (
+      await sendSharedTurn(2, "thr_rebuild_a", providerA, "creq_rb2d222222", {
+        providerOptions: { memoryEnabled: false },
+      })
+    ).error,
+  ).toBeUndefined();
+
+  const entries = await recordedEntries();
+
+  const unsubIdx = entries.findIndex(
+    (e) => e.method === "thread/unsubscribe" && e.params.threadId === providerA,
+  );
+
+  const closedIdx = entries.findIndex(
+    (e) =>
+      e.method === "emitted:thread/closed" && e.params.threadId === providerA,
+  );
+
+  const resumeIdx = entries.findIndex(
+    (e) => e.method === "thread/resume" && e.params.threadId === providerA,
+  );
+
+  expect(unsubIdx).toBeGreaterThan(-1);
+  expect(closedIdx).toBeGreaterThan(unsubIdx);
+  expect(resumeIdx).toBeGreaterThan(closedIdx);
+  expect(
+    entries.filter(
+      (e) => e.method === "thread/resume" && e.params.threadId === providerA,
+    ),
+  ).toHaveLength(1);
+}, 30_000);
+
+it("waits for thread/closed after release with a sibling alive before resuming", async () => {
+  await writeScript({ unloadDelayMs: 250 });
+  const providerA = await startThreadWithOptions(1, "thr_rel_a");
+  await startThreadWithOptions(2, "thr_rel_b");
+
+  harness.sendRequest(3, "thread/stop", {
+    threadId: "thr_rel_a",
+    providerThreadId: providerA,
+    intent: "release",
+    activeTurnId: null,
+  });
+  expect((await harness.waitForResponse(3)).error).toBeUndefined();
+
+  expect((await resumeThread(4, "thr_rel_a", providerA)).error).toBeUndefined();
+  expect(await spawnCount()).toBe(1);
+
+  const entries = await recordedEntries();
+
+  const closedIdx = entries.findIndex(
+    (e) =>
+      e.method === "emitted:thread/closed" && e.params.threadId === providerA,
+  );
+
+  const resumeIdx = entries.findIndex(
+    (e) => e.method === "thread/resume" && e.params.threadId === providerA,
+  );
+
+  expect(closedIdx).toBeGreaterThan(-1);
+  expect(resumeIdx).toBeGreaterThan(closedIdx);
+}, 30_000);
+
+it("does not misbind closing thread notifications into a concurrently starting sibling thread", async () => {
+  await writeScript({ unloadDelayMs: 200, threadStartDelayMs: 250 });
+  const providerA = await startThreadWithOptions(1, "thr_leak_a");
+  await startThreadWithOptions(2, "thr_leak_keep");
+
+  harness.sendRequest(3, "thread/stop", {
+    threadId: "thr_leak_a",
+    providerThreadId: providerA,
+    intent: "release",
+    activeTurnId: null,
+  });
+  harness.sendRequest(4, "thread/start", {
+    threadId: "thr_leak_b",
+    cwd: workDir,
+    instructionMode: "append",
+    options: { ...FULL_ACCESS_SESSION_OPTIONS },
+  });
+
+  const [stopRes, startRes] = await Promise.all([
+    harness.waitForResponse(3),
+    harness.waitForResponse(4),
+  ]);
+
+  expect(stopRes.error).toBeUndefined();
+  expect(startRes.error).toBeUndefined();
+
+  const providerB = z
+    .object({ providerThreadId: z.string() })
+    .parse(startRes.result).providerThreadId;
+
+  expect(providerB).not.toBe(providerA);
+
+  const leakedIdentities = harness.messages.filter(
+    (m) =>
+      m.method === "thread/identity" &&
+      (m.params as { threadId?: string; providerThreadId?: string })
+        ?.threadId === "thr_leak_b" &&
+      (m.params as { providerThreadId?: string })?.providerThreadId ===
+        providerA,
+  );
+
+  expect(leakedIdentities).toEqual([]);
+}, 30_000);
+
+it("does not hang when thread/closed arrives before the thread/unsubscribe response", async () => {
+  await writeScript({ emitClosedBeforeUnsubscribeResponse: true });
+  const providerA = await startThreadWithOptions(1, "thr_ooo_a");
+  await startThreadWithOptions(2, "thr_ooo_b");
+
+  harness.sendRequest(3, "thread/stop", {
+    threadId: "thr_ooo_a",
+    providerThreadId: providerA,
+    intent: "release",
+    activeTurnId: null,
+  });
+  expect((await harness.waitForResponse(3)).error).toBeUndefined();
+  expect((await resumeThread(4, "thr_ooo_a", providerA)).error).toBeUndefined();
+  expect(await spawnCount()).toBe(1);
+}, 30_000);
+
+it("closes a cancelled in-flight resume without leaking or clobbering on shared app-server", async () => {
+  await writeScript({ resumeDelayMs: 250 });
+  await startThreadWithOptions(1, "thr_cancel_keep");
+
+  harness.sendRequest(2, "thread/resume", {
+    threadId: "thr_cancel_a",
+    providerThreadId: "codex-cancel-a",
+    cwd: workDir,
+    instructionMode: "append",
+    options: { ...FULL_ACCESS_SESSION_OPTIONS },
+  });
+
+  await waitFor(async () => (await recordedMethods("thread/resume")) === 1);
+
+  harness.sendRequest(3, "thread/stop", {
+    threadId: "thr_cancel_a",
+    providerThreadId: "codex-cancel-a",
+    intent: "release",
+    activeTurnId: null,
+  });
+
+  const [resumeRes, stopRes] = await Promise.all([
+    harness.waitForResponse(2),
+    harness.waitForResponse(3),
+  ]);
+
+  expect(stopRes.error).toBeUndefined();
+  expect(resumeRes.error).toBeDefined();
+
+  await waitFor(
+    async () => (await recordedMethods("emitted:thread/closed")) === 1,
+  );
+
+  expect(
+    (await resumeThread(4, "thr_cancel_a", "codex-cancel-a")).error,
+  ).toBeUndefined();
+  expect(await spawnCount()).toBe(1);
+}, 30_000);
+
+it("retries transient thread-closing errors inside the bridge", async () => {
+  await writeScript({ closingResumeFailures: 2 });
+  const res = await resumeThread(1, "thr_closing_retry", "codex-closing-1");
+  expect(res.error).toBeUndefined();
+  expect(await recordedMethods("thread/resume")).toBe(3);
+}, 30_000);
+
+it("reports codex_thread_closing errorInfo when closing retries are exhausted", async () => {
+  await writeScript({ closingResumeFailures: 10 });
+  const res = await resumeThread(1, "thr_closing_fail", "codex-closing-2");
+  expect(res.error?.message).toContain("is closing");
+  expect(res.error?.data).toEqual({
+    errorInfo: {
+      category: "unknown",
+      providerCode: "codex_thread_closing",
+      httpStatusCode: null,
+    },
+  });
+}, 30_000);
+
+it("recovers on the next turn after an unsolicited thread/closed notification", async () => {
+  const providerA = await startThreadWithOptions(1, "thr_unsol_a");
+
+  expect(
+    (
+      await sendSharedTurn(
+        2,
+        "thr_unsol_a",
+        providerA,
+        "creq_uns2222222",
+        {},
+        "/emit-unsolicited-close",
+      )
+    ).error,
+  ).toBeUndefined();
+
+  await waitFor(async () =>
+    harness.messages.some(
+      (m) =>
+        m.method === "thread/delta" &&
+        JSON.stringify(m.params).includes("turn.boundary"),
+    ),
+  );
+
+  await new Promise((resolve) => setTimeout(resolve, 50));
+
+  expect(
+    (await sendSharedTurn(3, "thr_unsol_a", providerA, "creq_uns2222223"))
+      .error,
+  ).toBeUndefined();
+  expect(await recordedMethods("thread/resume")).toBe(1);
+  expect(
+    harness.messages.filter((m) => m.method === "session/replaced"),
+  ).toHaveLength(1);
+}, 30_000);
+
+it("waits for a recycled shared app-server to exit before resuming on an incoming turn", async () => {
+  const writerLockPath = join(workDir, "recycle-writer.lock");
+  await writeScript({ stdinCloseDelayMs: 300, writerLockPath });
+  vi.stubEnv("OMNYO_CODEX_IDLE_RECYCLE_BYTES", "1");
+
+  expect(
+    (await resumeThread(1, "thr_rec_wl_a", "codex-rec-wl-a")).error,
+  ).toBeUndefined();
+  const providerB = await startThreadWithOptions(2, "thr_rec_wl_b");
+  expect(await spawnCount()).toBe(1);
+
+  harness.sendRequest(3, "thread/stop", {
+    threadId: "thr_rec_wl_b",
+    providerThreadId: providerB,
+    intent: "release",
+    activeTurnId: null,
+  });
+  expect((await harness.waitForResponse(3)).error).toBeUndefined();
+
+  await waitFor(async () =>
+    (await readLogLines(processLogPath)).some((line) =>
+      line.startsWith("stdin-close:"),
+    ),
+  );
+
+  expect(
+    (
+      await sendSharedTurn(
+        4,
+        "thr_rec_wl_a",
+        "codex-rec-wl-a",
+        "creq_recw222222",
+      )
+    ).error,
+  ).toBeUndefined();
+
+  const processLines = await readLogLines(processLogPath);
+  expect(
+    processLines.filter((line) => line.startsWith("writer-conflict:")),
+  ).toEqual([]);
+  expect(await spawnCount()).toBe(2);
+}, 30_000);
+
+it("aborts active-writer retries on release while keeping sibling threads alive", async () => {
+  const writerLockPath = join(workDir, "shared-writer.lock");
+  await writeScript({ writerLockPath });
+  await writeFile(writerLockPath, String(process.pid));
+
+  const siblingProvider = await startThreadWithOptions(1, "thr_wl_sibling");
+
+  harness.sendRequest(2, "thread/resume", {
+    threadId: "thr_wl_target",
+    providerThreadId: "codex-wl-target",
+    cwd: workDir,
+    instructionMode: "append",
+    options: { ...FULL_ACCESS_SESSION_OPTIONS },
+  });
+
+  await waitFor(async () =>
+    (await readLogLines(processLogPath)).some((line) =>
+      line.startsWith("writer-conflict:"),
+    ),
+  );
+
+  harness.sendRequest(3, "thread/stop", {
+    threadId: "thr_wl_target",
+    providerThreadId: "codex-wl-target",
+    intent: "release",
+    activeTurnId: null,
+  });
+
+  const [stopRes, resumeRes] = await Promise.all([
+    harness.waitForResponse(3),
+    harness.waitForResponse(2),
+  ]);
+
+  expect(stopRes.error).toBeUndefined();
+  expect(resumeRes.error).toBeDefined();
+
+  await new Promise((resolve) => setTimeout(resolve, 250));
+  expect(
+    (await readLogLines(processLogPath)).filter((line) =>
+      line.startsWith("writer-conflict:"),
+    ),
+  ).toHaveLength(1);
+
+  expect(
+    (
+      await sendSharedTurn(
+        4,
+        "thr_wl_sibling",
+        siblingProvider,
+        "creq_w2sib22222",
+      )
+    ).error,
+  ).toBeUndefined();
+  expect(await spawnCount()).toBe(1);
 }, 30_000);

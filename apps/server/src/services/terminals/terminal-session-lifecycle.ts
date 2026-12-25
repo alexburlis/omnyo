@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import {
   createTerminalSession,
   getHost,
+  getThread,
   getSessionById,
   getTerminalSession,
   countTerminalSessions,
@@ -519,8 +520,15 @@ function isRunningBrowserTerminalSession(
   return row.status === "running" && row.daemonSessionId !== null;
 }
 
-function terminalRestartTarget(row: TerminalSessionRow): TerminalCreateTarget {
-  if (row.threadId !== null && row.environmentId !== null) {
+function terminalRestartTarget(
+  db: AppDeps["db"],
+  row: TerminalSessionRow,
+): TerminalCreateTarget {
+  if (
+    row.threadId !== null &&
+    row.environmentId !== null &&
+    getThread(db, row.threadId)?.environmentId === row.environmentId
+  ) {
     return { kind: "thread", threadId: row.threadId };
   }
 
@@ -1199,7 +1207,7 @@ export class TerminalSessionLifecycle {
         cols: current.cols,
         rows: current.rows,
         start: { mode: "shell" },
-        target: terminalRestartTarget(current),
+        target: terminalRestartTarget(this.options.db, current),
         title: current.title,
       },
     });
