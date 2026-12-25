@@ -755,15 +755,18 @@ describe("composer predictions", () => {
     it.each([
       ["a reason for omitting a reply", omitted],
       ["a failed prediction", failed],
-    ])("leaves %s to the suggestion card on a compact viewport", (_, state) => {
-      stubCompactViewport(true);
-      const slot = mountWithRequest(state, () => state);
+    ])(
+      "keeps the request on a compact viewport beside %s, which may collapse into the strip drawer",
+      (_, state) => {
+        stubCompactViewport(true);
+        const slot = mountWithRequest(state, () => state);
 
-      expect(shown(slot)).not.toBeNull();
-      expect(
-        slot.queryByRole("button", { name: "Suggest a reply" }),
-      ).toBeNull();
-    });
+        expect(shown(slot)).not.toBeNull();
+        expect(
+          slot.getByRole("button", { name: "Suggest a reply" }),
+        ).not.toBeNull();
+      },
+    );
 
     it("leaves the request out when predictions are disabled", () => {
       const disabled = { ...dismissed, status: "disabled" as const };

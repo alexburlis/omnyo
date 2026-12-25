@@ -87,7 +87,7 @@ export function ComposerSuggestion({
           >
             {suggestion.text}
           </p>
-          <div className="sticky top-0 flex shrink-0 items-center gap-0.5">
+          <div className="sticky top-0 z-10 flex shrink-0 items-center gap-0.5">
             {actions}
           </div>
         </div>

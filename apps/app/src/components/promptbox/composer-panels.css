@@ -459,7 +459,11 @@
       [data-promptbox-submit-action],
       [data-promptbox-expanded-only],
       [aria-label="More composer controls"]
-    ) {
+    ),
+  [data-follow-up-composer]
+    [data-promptbox-standard-actions]
+    [data-plugin-composer-action]
+    button {
     width: 34px;
     min-width: 34px;
     height: 36px;

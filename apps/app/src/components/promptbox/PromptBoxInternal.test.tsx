@@ -3214,6 +3214,50 @@ describe("PromptBoxInternal plugin composer actions", () => {
     ).not.toBe(0);
   });
 
+  it.each([false, true])(
+    "keeps plugin composer actions inline outside the collapsing rail (compactViewport=%s)",
+    (compactViewport) => {
+      setPluginSlotRegistrations(
+        "composer-predictions",
+        pluginRegistrationSet([
+          {
+            id: "predictions",
+            scopes: ["thread"],
+            actions: [
+              {
+                id: "suggest-reply",
+                component: () => <button type="button">Suggest a reply</button>,
+              },
+            ],
+          },
+        ]),
+      );
+
+      const host = createComposerHostMock(
+        { kind: "thread", threadId: "thread-1" },
+        { textEffectKey: "promptbox-suggest-inline" },
+      );
+
+      render(
+        <CompactViewportOverrideProvider isCompactViewport={compactViewport}>
+          <PluginComposerHostProvider value={host}>
+            <PromptBoxInternal
+              {...createPromptBoxProps({
+                footerStart: <button type="button">Model</button>,
+                attachments: { items: [], onAttachFiles: vi.fn() },
+              })}
+            />
+          </PluginComposerHostProvider>
+        </CompactViewportOverrideProvider>,
+        { router: true },
+      );
+
+      const action = screen.getByRole("button", { name: "Suggest a reply" });
+      expect(action.closest("[data-promptbox-action-row]")).not.toBeNull();
+      expect(action.closest("[data-composer-rail-extras]")).toBeNull();
+    },
+  );
+
   it("releases composer visual state acquired by an action that crashes before passive effects", async () => {
     const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
     const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
