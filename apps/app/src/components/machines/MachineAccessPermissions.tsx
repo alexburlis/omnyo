@@ -1,6 +1,8 @@
 import { MachineRowSwitch } from "./MachineRowControls";
 import { Switch } from "@omnyo/shared-ui/switch";
 import { createContext, useContext, useState, type ReactNode } from "react";
+import { Link } from "react-router-dom";
+import type { useTeamMe } from "@/lib/team";
 import type { Host } from "@omnyo/domain";
 import type {
   MachineAccessEvent,
@@ -381,16 +383,21 @@ function RecentDecisions({ state }: { state: MachineAccessState }) {
 }
 
 export function MachineAccessPermissions({
-  ownerId,
+  profile,
   hosts,
   children,
   targetId,
 }: {
-  ownerId: string | null;
+  profile: ReturnType<typeof useTeamMe>;
   hosts: readonly Host[];
   children?: ReactNode;
   targetId?: string;
 }) {
+  const ownerId =
+    profile.isSuccess && profile.data.role === "owner"
+      ? profile.data.userId
+      : null;
+
   const query = useMachineAccess(ownerId, "settings");
   const state = ownerId && query.isSuccess ? query.data : null;
 
@@ -401,12 +408,27 @@ export function MachineAccessPermissions({
 
   return (
     <AccessContext.Provider value={state}>
+      {profile.isError && (
+        <div role="alert" className="flex flex-wrap items-center gap-2 text-sm">
+          Couldn’t load your profile to check machine access.
+          <Button
+            size="sm"
+            type="button"
+            variant="outline"
+            disabled={profile.isFetching}
+            onClick={() => void profile.refetch()}
+          >
+            Retry
+          </Button>
+        </div>
+      )}
       {ownerId && query.isError && <MachineAccessRecovery query={query} />}
       {ownerId && query.isPending && (
         <DelayedLoading>Loading permissions…</DelayedLoading>
       )}
       {requests.length > 0 && (
         <section
+          id="pending-machine-requests"
           aria-label="Pending requests"
           className="space-y-3 rounded-xl border border-border bg-card p-3.5"
         >
@@ -419,6 +441,14 @@ export function MachineAccessPermissions({
       {children}
       {state && !targetId && (
         <div className="divide-y divide-border rounded-xl border border-border bg-card px-3.5">
+          {requests.length > 0 && (
+            <Link
+              className="block py-3 text-sm font-medium underline underline-offset-4"
+              to="#pending-machine-requests"
+            >
+              Review pending requests
+            </Link>
+          )}
           <details className="py-3 text-sm open:space-y-3">
             <summary className="cursor-pointer font-medium">
               Saved rules ({state.grants.length})

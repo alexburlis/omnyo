@@ -1,10 +1,11 @@
 import { useEffect } from "react";
-import { useNavigate } from "react-router-dom";
+import { useMatch, useNavigate } from "react-router-dom";
 import { appToast } from "@/components/ui/app-toast";
 import { useMachineAccess } from "@/hooks/cache-owners/machine-access-cache-owner";
 
 export function MachineAccessNotifications({ ownerId }: { ownerId: string }) {
-  const query = useMachineAccess(ownerId, "pending");
+  const machines = useMatch("/settings/machines/*");
+  const query = useMachineAccess(ownerId, machines ? "settings" : "pending");
   const navigate = useNavigate();
   const count = query.isSuccess ? query.data.requests.length : 0;
   useEffect(() => {
@@ -19,7 +20,8 @@ export function MachineAccessNotifications({ ownerId }: { ownerId: string }) {
           : count + " requests need your review.",
       action: {
         label: "Review",
-        onClick: () => void navigate("/settings/machines"),
+        onClick: () =>
+          void navigate("/settings/machines#pending-machine-requests"),
       },
     });
 

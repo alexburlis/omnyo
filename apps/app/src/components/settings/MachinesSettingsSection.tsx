@@ -1106,7 +1106,7 @@ export function MachinesSettingsSection() {
           </Button>
         }
       >
-        <MachineAccessPermissions ownerId={ownerId} hosts={hosts ?? []}>
+        <MachineAccessPermissions profile={teamMeQuery} hosts={hosts ?? []}>
           <MachineHealthMonitor
             enabled={ownerId !== null && Boolean(hosts?.length)}
           >

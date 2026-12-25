@@ -14,13 +14,13 @@ import type {
 } from "@omnyo/server-contract";
 import { makeHost } from "@omnyo/test-helpers/domain-fixtures";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { DEFAULT_SOLO_TEAM_ME, teamMeQueryKey } from "@/lib/team";
+import { DEFAULT_SOLO_TEAM_ME, teamMeQueryKey, useTeamMe } from "@/lib/team";
 import { createQueryClientTestHarness } from "@/test/queryClientTestHarness";
 import {
   MachineAccessPermissions,
   MachineAutomaticAccess,
 } from "./MachineAccessPermissions";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, useLocation } from "react-router-dom";
 import { appToast } from "@/components/ui/app-toast";
 import { MachineAccessNotifications } from "./MachineAccessNotifications";
 import { ThreadMachineAccess } from "./MachineAccessRequestCard";
@@ -79,6 +79,22 @@ const hosts = [
   makeHost({ id: subject.targetHostId, name: subject.targetName }),
 ];
 
+function TestSettings({ children }: { children: React.ReactNode }) {
+  const profile = useTeamMe();
+
+  return (
+    <MachineAccessPermissions profile={profile} hosts={hosts}>
+      {children}
+    </MachineAccessPermissions>
+  );
+}
+
+function LocationProbe() {
+  const { pathname, hash } = useLocation();
+
+  return <output data-testid="route">{pathname + hash}</output>;
+}
+
 function mount({
   member = false,
   settings = false,
@@ -86,6 +102,7 @@ function mount({
   detail = false,
   away = false,
   fail = false,
+  profileFails = () => false,
   forbidden = () => false,
   ...snapshot
 }: Partial<MachineAccessState> & {
@@ -95,6 +112,7 @@ function mount({
   detail?: boolean;
   away?: boolean;
   fail?: boolean;
+  profileFails?: () => boolean;
   forbidden?: () => boolean;
 }) {
   const { queryClient, wrapper } = createQueryClientTestHarness();
@@ -116,6 +134,11 @@ function mount({
     "fetch",
     async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = new URL(String(input), window.location.origin);
+
+      if (url.pathname === "/api/v1/team/me")
+        return profileFails()
+          ? Response.json({}, { status: 503 })
+          : Response.json(me);
 
       if (init?.method !== "POST") {
         reads.push(url.pathname + url.search);
@@ -152,22 +175,26 @@ function mount({
   );
 
   render(
-    notify ? (
-      <MemoryRouter>
-        <MachineAccessNotifications ownerId={me.userId} />
-      </MemoryRouter>
-    ) : settings ? (
-      <MachineAccessPermissions ownerId={me.userId} hosts={hosts}>
-        {detail && (
-          <MachineAutomaticAccess
-            host={away ? { ...hosts[1]!, availability: "away" } : hosts[1]!}
-            detail
-          />
-        )}
-      </MachineAccessPermissions>
-    ) : (
-      <ThreadMachineAccess threadId={subject.threadId} />
-    ),
+    <MemoryRouter initialEntries={[settings ? "/settings/machines" : "/"]}>
+      {notify && (
+        <>
+          <LocationProbe />
+          <MachineAccessNotifications ownerId={me.userId} />
+        </>
+      )}
+      {settings ? (
+        <TestSettings>
+          {detail && (
+            <MachineAutomaticAccess
+              host={away ? { ...hosts[1]!, availability: "away" } : hosts[1]!}
+              detail
+            />
+          )}
+        </TestSettings>
+      ) : (
+        !notify && <ThreadMachineAccess threadId={subject.threadId} />
+      )}
+    </MemoryRouter>,
     { wrapper },
   );
 
@@ -345,6 +372,58 @@ describe("Cross-machine permissions", () => {
     await waitFor(() =>
       expect(appToast.dismiss).toHaveBeenCalledWith("notice"),
     );
+  });
+
+  it("targets the pending section from Review and Saved rules without a second request feed", async () => {
+    const { reads, writes } = mount({
+      settings: true,
+      notify: true,
+      requests: [request],
+    });
+
+    const section = await screen.findByRole("region", {
+      name: "Pending requests",
+    });
+
+    await waitFor(() => expect(appToast.message).toHaveBeenCalled());
+    const action = vi.mocked(appToast.message).mock.calls.at(-1)?.[1]?.action;
+    expect(action?.label).toBe("Review");
+    const trigger = render(<button onClick={action?.onClick}>Review</button>);
+    fireEvent.click(trigger.getByText("Review"));
+    expect(screen.getByTestId("route").textContent).toBe(
+      "/settings/machines#pending-machine-requests",
+    );
+    expect(section.id).toBe("pending-machine-requests");
+    expect(
+      screen
+        .getByRole("link", { name: "Review pending requests" })
+        .getAttribute("href"),
+    ).toBe(screen.getByTestId("route").textContent);
+    expect(reads).toEqual(["/api/v1/machine-access"]);
+    expect(writes).toEqual([]);
+  });
+
+  it("explains a failed profile refresh and retries without showing cached commands", async () => {
+    let fail = false;
+
+    const { queryClient, writes } = mount({
+      settings: true,
+      requests: [request],
+      profileFails: () => fail,
+    });
+
+    await screen.findByRole("button", { name: "Allow this chat" });
+    fail = true;
+    await act(async () => {
+      await queryClient.invalidateQueries({ queryKey: teamMeQueryKey() });
+    });
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("profile");
+    expect(document.body.textContent).not.toContain(request.detail);
+    fail = false;
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await screen.findByRole("button", { name: "Allow this chat" });
+    expect(writes).toEqual([]);
   });
 
   it("finds a new request in an open chat, expires it and stops polling while hidden", async () => {
