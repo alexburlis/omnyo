@@ -41,7 +41,7 @@ import { NeedsYouAction, NeedsYouFoot } from "./needs-you.tsx";
 import { rowLine, runningRows, upcomingLabel } from "../lib/feed.ts";
 import { useGlanceCards } from "../lib/glance.ts";
 import { openIntentFromClick } from "../lib/list-memory.ts";
-import { needsYouTone, type NeedsYouTone } from "../lib/needs-you.ts";
+import { type NeedsYouTone } from "../lib/needs-you.ts";
 import {
   INBOX_GROUP_LABEL,
   inboxGroupOf,
@@ -216,13 +216,14 @@ const INSTANT_TOAST_CLASS = "omnyo-instant-toast";
 
 const EMPTY_GROUP: Readonly<Record<InboxGroupKey, string>> = {
   need: "Nothing needs you right now",
+  failed: "No failed chats",
   run: "Nothing is running",
   open: "No open chats",
   waiting: "Nothing is waiting",
   shelf: "The Shelf is empty",
 };
 
-const ACTIVE_INBOX_GROUPS: ReadonlySet<InboxGroupKey> = new Set(["need", "run", "open"]);
+const ACTIVE_INBOX_GROUPS: ReadonlySet<InboxGroupKey> = new Set(["need", "failed", "run", "open"]);
 
 const FEED_SECTION: Readonly<Record<InboxSectionKey, string>> = {
   need: "inbox",
@@ -381,6 +382,10 @@ function itemGroup(item: Item): InboxSectionKey | "on-you" {
 
 function needsYou(item: Item): boolean {
   return !item.nested && inboxGroupOf(feedItemSection(item)) === "need";
+}
+
+function isFailedFeedItem(item: Item): boolean {
+  return !item.nested && feedItemSection(item) === "failed";
 }
 
 function needsYouLine(item: Item): string | null {
@@ -1246,8 +1251,9 @@ function FeedCard(props: FeedMemberProps) {
   const kind = entry.state === "blocked" ? "Blocked" : cardKind(card);
 
   const waitsOnYou = needsYou(item);
+  const failedRow = isFailedFeedItem(item);
   const inNeedSection = inboxSection(entry) === "need";
-  const line = waitsOnYou ? needsYouLine(item) : needsYouSubtitle(entry);
+  const line = waitsOnYou || failedRow ? needsYouLine(item) : needsYouSubtitle(entry);
   const summary = inNeedSection ? line : cardSummary(card, context.now);
   const proposal = proposalOf(entry);
   const answer = inNeedSection && card.kind === "question" ? context.answerOf(item) : null;
@@ -1506,6 +1512,7 @@ function FeedRow({
     card === null ? reportEventMenuItems(item, context) : inboxMenuItems(item, card, context);
 
   const waitsOnYou = needsYou(item);
+  const failedRow = isFailedFeedItem(item);
   const showRunContext = card === null && thread && item.section === "running" && !waitsOnYou;
   const waitHappenedId = isPeekWait ? happenedWaitId(entry) : null;
   const waitCancelId = isPeekWait && waitHappenedId === null ? cancelWaitId(entry) : null;
@@ -1540,6 +1547,7 @@ function FeedRow({
         data-wait-peek-open={peekOpen ? "" : undefined}
         data-working={mark === "run" || undefined}
         data-needs-you={waitsOnYou ? "" : undefined}
+        data-failed-row={failedRow ? "" : undefined}
         data-state={dot}
         data-chat-motion-key={item.key}
         data-cursor={context.cursorKey === item.key}
@@ -1619,9 +1627,11 @@ function FeedRow({
               onRename={rename}
               extra={menuItems}
               meta={card === null && item.family === null ? newReplies(entry) : null}
-              lead={waitsOnYou ? needsYouRowButton(item, title, unfolded, context) : null}
+              lead={
+                waitsOnYou || failedRow ? needsYouRowButton(item, title, unfolded, context) : null
+              }
               action={
-                !waitsOnYou && failed
+                !waitsOnYou && !failedRow && failed
                   ? retryRowButton(item, entry.card?.failure?.threadId ?? threadId, title, context)
                   : null
               }
@@ -1718,7 +1728,7 @@ function FeedMember(props: FeedMemberProps) {
               : VIEW_LABEL[item.section === "shelf" ? "resting" : item.section]
       }
       detail={
-        needsYou(item)
+        needsYou(item) || isFailedFeedItem(item)
           ? needsYouLine(item)
           : presented || item.section === "shelf"
             ? null
@@ -3237,9 +3247,15 @@ export function InboxFeed({
   const members = (list: readonly Item[]) =>
     list.map((item) => <FeedMember key={item.key} item={item} context={context} />);
 
-  const needsList = (failedCount: number): ReactNode => (
+  const needsList = (): ReactNode => (
     <div className="ctf-section" data-open data-arrive={arrive("need")}>
       {members(needItems)}
+    </div>
+  );
+
+  const failedList = (failedCount: number): ReactNode => (
+    <div className="ctf-section" data-open data-arrive={arrive("failed")}>
+      {members(rowsOf("failed"))}
       <NeedsYouFoot failed={failedCount} onRetryAll={() => void retryAll()} />
     </div>
   );
@@ -3339,8 +3355,7 @@ export function InboxFeed({
   const groupBlocks = groupLayout.flatMap(({ key, count, open, sections: filled }) => {
     if (count === 0 && !showEmpty) return [];
 
-    const failedCount =
-      key === "need" && filled.some(({ section }) => section === "failed") ? counts.failed : 0;
+    const failedCount = key === "failed" ? count : 0;
 
     const retryLabel = `Retry ${failedCount} failed`;
     const isWaitGroup = key === "waiting";
@@ -3352,7 +3367,13 @@ export function InboxFeed({
         className={isWaitGroup ? "ctf-cluster ctf-wait-cluster" : "ctf-cluster"}
         data-feed-group={key}
         data-feed-section={
-          key === "need" ? FEED_SECTION.need : isWaitGroup ? FEED_SECTION.waiting : undefined
+          key === "need"
+            ? FEED_SECTION.need
+            : key === "failed"
+              ? FEED_SECTION.failed
+              : isWaitGroup
+                ? FEED_SECTION.waiting
+                : undefined
         }
         data-open={open}
         aria-label={`${INBOX_GROUP_LABEL[key]}, ${count}`}
@@ -3364,7 +3385,17 @@ export function InboxFeed({
           lead={isWaitGroup && count > 0 ? <WaitingIndicator checking={whisper.checking} /> : null}
           whisper={isWaitGroup && count > 0 ? whisper.text : null}
           count={count}
-          tone={key === "need" ? needsYouTone(count, failedCount) : null}
+          tone={
+            key === "need"
+              ? count > 0
+                ? "attention"
+                : null
+              : key === "failed"
+                ? count > 0
+                  ? "failed"
+                  : null
+                : null
+          }
           open={open}
           drag={groupDrag.heading(key, INBOX_GROUP_LABEL[key])}
           actions={
@@ -3385,7 +3416,9 @@ export function InboxFeed({
         {!open ? null : count === 0 ? (
           <p className="ctf-section-empty">{EMPTY_GROUP[key]}</p>
         ) : key === "need" ? (
-          needsList(failedCount)
+          needsList()
+        ) : key === "failed" ? (
+          failedList(failedCount)
         ) : isWaitGroup ? (
           <div className="ctf-wait-tray">{memberBody.waiting()}</div>
         ) : (
