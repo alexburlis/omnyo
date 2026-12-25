@@ -61,6 +61,7 @@ type LiveBottomAnchorActions = BottomAnchorActionsContextValue & {
 interface BottomAnchoredScrollBodyProps {
   children: ReactNode;
   footer: ReactNode;
+  topOverlay?: ReactNode;
   scrollOverlay?: ReactNode;
   takeover?: ReactNode;
   scrollAreaClassName?: string;
@@ -278,6 +279,7 @@ export function BottomAnchoredScrollBody({
   contentClassName,
   maxWidthClassName,
   footer,
+  topOverlay,
   scrollOverlay,
   takeover,
   children,
@@ -1393,6 +1395,7 @@ export function BottomAnchoredScrollBody({
               ) : null}
             </div>
           </div>
+          {topOverlay}
           {scrollOverlay ? (
             <div
               data-scroll-overlay=""

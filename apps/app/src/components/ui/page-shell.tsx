@@ -10,6 +10,7 @@ type PageShellScrollBehavior = "bottom-anchor" | "static";
 interface PageShellBaseProps {
   children: ReactNode;
   footer?: ReactNode;
+  topOverlay?: ReactNode;
   scrollOverlay?: ReactNode;
   takeover?: ReactNode;
   shellClassName?: string;
@@ -91,6 +92,7 @@ export function PageShellFooter({
 export function PageShell({
   children,
   footer,
+  topOverlay,
   scrollOverlay,
   takeover,
   shellClassName,
@@ -119,6 +121,7 @@ export function PageShell({
           contentClassName={contentClassName}
           maxWidthClassName={maxWidthClassName}
           footer={staticFooter}
+          topOverlay={topOverlay}
           scrollOverlay={scrollOverlay}
           takeover={takeover}
           animateFollowLatest={animateFollowLatest}

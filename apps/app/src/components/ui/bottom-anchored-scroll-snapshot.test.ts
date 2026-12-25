@@ -6,6 +6,7 @@ import {
   isTimelineScrollSnapshot,
   resolveAnchorElement,
   scrollTopForSnapshotOffset,
+  timelineViewportTop,
 } from "./bottom-anchored-scroll-snapshot";
 
 describe("timeline scroll snapshots", () => {
@@ -97,5 +98,25 @@ describe("timeline scroll snapshots", () => {
     expect(resolveAnchorElement(scrollArea, "row_2", 5)).toBe(row);
     expect(resolveAnchorElement(scrollArea, "row_2", 5, "none")).toBeNull();
     expect(resolveAnchorElement(scrollArea, "row_9", 0)).toBeNull();
+  });
+
+  it("reads viewport top padding or falls back to the first child's paddingTop", () => {
+    const viewport = document.createElement("div");
+    const content = document.createElement("div");
+    viewport.append(content);
+    document.body.append(viewport);
+    viewport.getBoundingClientRect = () => new DOMRect(0, 12, 400, 600);
+
+    try {
+      viewport.style.paddingTop = "48px";
+      content.style.paddingTop = "20px";
+      expect(timelineViewportTop(viewport)).toBe(60);
+
+      viewport.style.paddingTop = "0px";
+      content.style.paddingTop = "40px";
+      expect(timelineViewportTop(viewport)).toBe(52);
+    } finally {
+      viewport.remove();
+    }
   });
 });

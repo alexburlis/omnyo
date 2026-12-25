@@ -15,6 +15,12 @@
   width: max-content;
 }
 
+@media (max-width: 600px) {
+  [data-sonner-toaster][data-x-position="center"] {
+    width: auto;
+  }
+}
+
 .omnyo-app-toast > .lg-toast-root {
   border-radius: inherit;
 }
@@ -91,7 +97,7 @@
       --muted-foreground: var(--material-glass-label);
     }
 
-    @supports (mask-composite: exclude) {
+    @supports (mask-composite: exclude) or (-webkit-mask-composite: xor) {
       .lg-toast-root::after,
       [data-sonner-toaster]
         [data-sonner-toast][data-styled="true"]
@@ -104,6 +110,10 @@
         border-radius: calc(var(--radius) + 10px);
         pointer-events: none;
         background: var(--material-glass-rim);
+        -webkit-mask:
+          linear-gradient(#000 0 0) content-box,
+          linear-gradient(#000 0 0);
+        -webkit-mask-composite: xor;
         mask:
           linear-gradient(#000 0 0) content-box,
           linear-gradient(#000 0 0);

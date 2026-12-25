@@ -289,9 +289,13 @@ import { usePluginFrontendsSettledOnce } from "@/lib/plugin-frontend-boot-state"
 import { INITIAL_TIMELINE_ROWS } from "@/components/thread/timeline/useInitialTimelineWindow";
 import { timelineTailHasUnmeasuredMermaid } from "@/components/thread/timeline/unmeasured-tail-mermaid";
 import { Icon } from "@omnyo/shared-ui/icon";
+import { ProjectIcon } from "@/components/sidebar/ProjectFace";
+import { ThreadTitle } from "@/components/thread/ThreadTitleMentions";
+import { CompactScrollTitle } from "@/components/thread/CompactScrollTitle";
 import {
   getOmnyoDesktopInfo,
   isDesktopBrowserAvailable,
+  shouldUseMacosDesktopChrome,
 } from "@/lib/omnyo-desktop";
 import { onDesktopCloseWindowRequest } from "@/lib/desktop-close-window-request";
 import { UrlOpenRoutingProvider } from "@/lib/url-open-routing";
@@ -3821,6 +3825,23 @@ function ThreadDetailViewContent(
                 compactHeaderActions,
               }}
               timeline={{
+                topOverlay:
+                  hasComposer &&
+                  renderSecondaryPanelAsDrawer &&
+                  !shouldUseMacosDesktopChrome(getOmnyoDesktopInfo()) ? (
+                    <CompactScrollTitle
+                      enabled
+                      resetKey={thread.id}
+                      accessibleTitle={threadTitle}
+                      leading={
+                        <ProjectIcon
+                          projectId={thread.projectId}
+                          className="size-3.5 shrink-0 opacity-80"
+                        />
+                      }
+                      title={<ThreadTitle title={threadTitle} />}
+                    />
+                  ) : null,
                 displayedPendingInteractions:
                   threadEnvironmentGoneStatus === null &&
                   thread.archivedAt === null

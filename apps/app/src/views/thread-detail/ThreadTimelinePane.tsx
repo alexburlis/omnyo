@@ -9,6 +9,7 @@ import { useTimelineScrollViewState } from "@/components/thread/timeline/useTime
 interface ThreadTimelinePaneProps extends ThreadTimelineSurfaceProps {
   canSpawnChild: boolean;
   footer: ReactNode;
+  topOverlay?: ReactNode;
   hasOlderTimelineRows: boolean;
   isLoadingOlderTimelineRows: boolean;
   isStopping: boolean;
@@ -21,6 +22,7 @@ interface ThreadTimelinePaneProps extends ThreadTimelineSurfaceProps {
 
 export function ThreadTimelinePane({
   footer,
+  topOverlay,
   takeover,
   ...surface
 }: ThreadTimelinePaneProps) {
@@ -30,6 +32,7 @@ export function ThreadTimelinePane({
     <EmbeddedThreadChat
       variant="hosted-footer"
       footer={footer}
+      topOverlay={topOverlay}
       takeover={takeover}
       scrollOverlay={
         <ThreadTableOfContents

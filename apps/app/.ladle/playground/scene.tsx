@@ -1,11 +1,13 @@
 import {
   useEffect,
   useEffectEvent,
+  useMemo,
   useRef,
   type ReactNode,
   type RefObject,
   useState,
 } from "react";
+import type { ThreadTimelineViewRow } from "@omnyo/thread-view";
 import { Button } from "@omnyo/shared-ui/button";
 import {
   Collapsible,
@@ -58,10 +60,14 @@ import {
   SidebarInset,
   SidebarProvider,
   SidebarTrigger,
+  useIsMobileSidebarOpen,
   useIsSidebarCompactViewport,
   useIsSidebarShowing,
   useSidebarActions,
 } from "@/components/ui/sidebar";
+import { AppPageHeader } from "@/components/layout/AppPageHeader";
+import { CompactScrollTitle } from "@/components/thread/CompactScrollTitle";
+import { StickyUserMessage } from "@/components/thread/timeline/StickyUserMessage";
 import { CHROME_SUBTLE_ICON_BUTTON_FOREGROUND_CLASS } from "@omnyo/shared-ui/chrome-style-tokens";
 import { COARSE_POINTER_HEADER_ICON_BUTTON_CLASS } from "@omnyo/shared-ui/coarse-pointer-sizing";
 import { UserMessageBubble } from "@/components/thread/timeline/UserMessageBubble";
@@ -70,14 +76,18 @@ import {
   PageShell,
   THREAD_TIMELINE_SHELL_PROPS,
 } from "@/components/ui/page-shell";
-import { CHROME_ROW_CLASS } from "@/lib/omnyo-desktop";
 import "@/components/layout/AppPageHeader.css";
 import { SceneComposer } from "./conversation-composer";
 import type { Settings } from "./settings";
 import atlasMap from "./atlas-map.svg?inline";
 import "./scene.css";
 
-type SceneProps = { settings: Settings; replay: number };
+type SceneProps = {
+  settings: Settings;
+  replay: number;
+  glanceToggle: number;
+  sidebarToggle: number;
+};
 
 const all = "All projects";
 
@@ -197,9 +207,15 @@ export function Scene(props: SceneProps) {
   );
 }
 
-function Workspace({ settings, replay }: SceneProps) {
+function Workspace({
+  settings,
+  replay,
+  glanceToggle,
+  sidebarToggle,
+}: SceneProps) {
   const compact = useIsSidebarCompactViewport();
   const showing = useIsSidebarShowing();
+  const openMobile = useIsMobileSidebarOpen();
 
   const { setOpen, openMobileSidebar, closeMobileSidebar } =
     useSidebarActions();
@@ -212,6 +228,25 @@ function Workspace({ settings, replay }: SceneProps) {
   const [activity, setActivity] = useState(true);
   const active = threads.find((chat) => chat.id === selected);
   const editor = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    const root = document.documentElement;
+
+    if (!compact) {
+      root.style.removeProperty("--omnyo-safe-area-top");
+      root.style.removeProperty("--omnyo-effective-safe-bottom");
+
+      return;
+    }
+
+    root.style.setProperty("--omnyo-safe-area-top", "44px");
+    root.style.setProperty("--omnyo-effective-safe-bottom", "20px");
+
+    return () => {
+      root.style.removeProperty("--omnyo-safe-area-top");
+      root.style.removeProperty("--omnyo-effective-safe-bottom");
+    };
+  }, [compact]);
 
   const revealMenu = useEffectEvent(() => {
     if (compact) openMobileSidebar();
@@ -229,6 +264,31 @@ function Workspace({ settings, replay }: SceneProps) {
 
     return () => window.clearTimeout(timer);
   }, [replay]);
+
+  const toggleGlance = useEffectEvent(() => {
+    const trigger = document.querySelector<HTMLButtonElement>(
+      '[data-panel-toggle="Glance"]',
+    );
+
+    trigger?.click();
+  });
+
+  useEffect(() => {
+    if (glanceToggle === 0) return;
+    toggleGlance();
+  }, [glanceToggle]);
+
+  const toggleMobileSidebar = useEffectEvent(() => {
+    if (!compact) return;
+
+    if (openMobile) closeMobileSidebar();
+    else openMobileSidebar();
+  });
+
+  useEffect(() => {
+    if (sidebarToggle === 0) return;
+    toggleMobileSidebar();
+  }, [sidebarToggle]);
 
   if (!active) throw new Error("Missing sample chat");
 
@@ -672,26 +732,98 @@ function Workspace({ settings, replay }: SceneProps) {
         </div>
       </Sidebar>
       <SidebarInset>
-        <Conversation
-          key={active.id}
-          chat={active}
-          activity={activity}
-          settings={settings}
-          editor={editor}
-          update={(patch) => update(active, patch)}
-        />
+        <div
+          data-app-content-shell=""
+          data-compact-chat-chromeless={compact ? "" : undefined}
+          className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col"
+        >
+          <Conversation
+            key={active.id}
+            chat={active}
+            activity={activity}
+            settings={settings}
+            editor={editor}
+            update={(patch) => update(active, patch)}
+          />
+          {compact && (
+            <div
+              aria-hidden="true"
+              data-scene-iphone-chrome=""
+              className="pointer-events-none fixed inset-0 z-40"
+            >
+              <div className="flex h-[44px] items-center justify-between px-6 text-[11px] font-semibold tracking-tight text-foreground/85">
+                <span>9:41</span>
+                <span className="absolute top-[10px] left-1/2 h-[26px] w-[104px] -translate-x-1/2 rounded-full bg-background/95 ring-1 ring-border-hairline" />
+                <span className="flex items-center gap-1 text-[10px] text-foreground/75">
+                  <Icon name="Wifi" className="size-3.5" aria-hidden />
+                </span>
+              </div>
+              <span className="absolute bottom-[6px] left-1/2 h-[4px] w-[124px] -translate-x-1/2 rounded-full bg-foreground/25" />
+            </div>
+          )}
+        </div>
       </SidebarInset>
     </>
   );
 }
 
+function sceneUserRow(id: string, text: string): ThreadTimelineViewRow {
+  return {
+    kind: "conversation",
+    id,
+    threadId: "playground",
+    turnId: id,
+    sourceSeqStart: 1,
+    sourceSeqEnd: 1,
+    startedAt: 0,
+    createdAt: 0,
+    messageSeq: 1,
+    role: "user",
+    text,
+    attachments: null,
+    initiator: "user",
+    senderThreadId: null,
+    systemMessageKind: "unlabeled",
+    systemMessageSubject: null,
+    turnRequest: {
+      clientRequestId: null,
+      isGrouped: false,
+      kind: "message",
+      status: "accepted",
+    },
+    mentions: [],
+  };
+}
+
+function sceneAssistantRow(id: string, text: string): ThreadTimelineViewRow {
+  return {
+    kind: "conversation",
+    id,
+    threadId: "playground",
+    turnId: id,
+    sourceSeqStart: 2,
+    sourceSeqEnd: 2,
+    startedAt: 0,
+    createdAt: 0,
+    messageSeq: 2,
+    role: "assistant",
+    text,
+    attachments: null,
+    status: "completed",
+    turnRequest: null,
+    turnGit: null,
+  };
+}
+
 function SceneTranscript({
   term,
   sent,
+  rows,
   children,
 }: {
   term: string;
   sent: number;
+  rows: readonly ThreadTimelineViewRow[];
   children: ReactNode;
 }) {
   const anchor = useBottomAnchoredScrollActions();
@@ -724,12 +856,16 @@ function SceneTranscript({
   }, [anchor, term, sent]);
 
   return (
-    <div
-      ref={transcript}
-      className="flex min-w-0 flex-1 flex-col gap-4 text-prose wrap-anywhere"
-    >
-      {children}
-    </div>
+    <>
+      <StickyUserMessage rows={rows} />
+      <div
+        ref={transcript}
+        data-timeline-row-list="top-level"
+        className="flex min-w-0 flex-1 flex-col gap-4 text-prose wrap-anywhere"
+      >
+        {children}
+      </div>
+    </>
   );
 }
 
@@ -784,133 +920,176 @@ function Conversation({
     editor.current?.focus();
   }
 
+  const timelineRows = useMemo<ThreadTimelineViewRow[]>(() => {
+    const items: ThreadTimelineViewRow[] = [];
+
+    if (chat.id === 0) {
+      items.push(
+        sceneUserRow("u0", "How does station search work today?"),
+        sceneAssistantRow(
+          "a0",
+          "It lives in the route planner and covers the map.",
+        ),
+        sceneUserRow(
+          "u1",
+          "What is the cleanest fix so search stays fast without losing map context?",
+        ),
+        sceneAssistantRow(
+          "a1",
+          "Keep the map visible and layer a lightweight search field over it.",
+        ),
+      );
+    }
+
+    if (chat.prompt) {
+      items.push(sceneUserRow("u-main", chat.prompt));
+    }
+
+    if (chat.reply) {
+      items.push(sceneAssistantRow("a-main", chat.reply));
+    }
+
+    chat.sent.forEach((text, index) => {
+      items.push(sceneUserRow(`u-sent-${index}`, text));
+    });
+
+    return items;
+  }, [chat.id, chat.prompt, chat.reply, chat.sent]);
+
   const headerButton = cn(
     COARSE_POINTER_HEADER_ICON_BUTTON_CLASS,
     CHROME_SUBTLE_ICON_BUTTON_FOREGROUND_CLASS,
   );
 
-  const title = (
-    <header
-      data-app-page-header=""
-      data-type-scale="chrome"
-      data-dense-row={compact ? undefined : ""}
-      data-compact-bottom-bar={compact ? "" : undefined}
-      className={cn(
-        CHROME_ROW_CLASS,
-        "@container/page-header shrink-0 gap-1 px-4 select-none md:gap-2",
-        compact ? "bg-background" : "chat-page-header",
-      )}
-    >
-      {(compact || !showing) && <SidebarTrigger />}
-      {find !== null ? (
-        <>
-          <SearchField
-            aria-label="Find in chat"
-            placeholder="Find in chat"
-            value={find}
-            onValueChange={setFind}
-            autoFocus
-            onKeyDown={(e) => {
-              if (e.key === "Escape") setFind(null);
-            }}
-          />
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            aria-label="Close Find"
-            onClick={() => setFind(null)}
-          >
-            <Icon name="X" />
-          </Button>
-        </>
-      ) : (
-        <>
-          <span className="inline-flex min-w-0 max-w-[36%] items-center gap-1.5 text-xs text-muted-foreground">
-            <Icon name="Folder" className="size-4 shrink-0" />
-            {!compact && (
-              <>
-                <span className="truncate">{chat.project}</span>
-                <span aria-hidden="true">/</span>
-              </>
-            )}
-          </span>
-          <h1 className="mr-auto min-w-0 truncate text-sm font-medium md:text-[13.5px] md:font-semibold">
-            {chat.title}
-          </h1>
+  const headerCenter =
+    find !== null ? (
+      <>
+        <SearchField
+          aria-label="Find in chat"
+          placeholder="Find in chat"
+          value={find}
+          onValueChange={setFind}
+          autoFocus
+          onKeyDown={(e) => {
+            if (e.key === "Escape") setFind(null);
+          }}
+        />
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          aria-label="Close Find"
+          onClick={() => setFind(null)}
+        >
+          <Icon name="X" />
+        </Button>
+      </>
+    ) : (
+      <>
+        {!showing && <SidebarTrigger />}
+        <span className="inline-flex min-w-0 max-w-[36%] items-center gap-1.5 text-xs text-muted-foreground">
+          <Icon name="Folder" className="size-4 shrink-0" />
+          <span className="truncate">{chat.project}</span>
+          <span aria-hidden="true">/</span>
+        </span>
+        <h1 className="mr-auto min-w-0 truncate text-[13.5px] font-semibold">
+          {chat.title}
+        </h1>
+      </>
+    );
+
+  const headerActions =
+    find !== null ? null : (
+      <>
+        <Button
+          variant="ghost"
+          size="icon"
+          className={headerButton}
+          aria-label="Find in chat"
+          onClick={() => setFind("")}
+        >
+          <Icon name="Search" />
+        </Button>
+        <div
+          data-thread-header-pane-actions=""
+          className="flex shrink-0 items-center gap-0.5"
+        >
           <Button
             variant="ghost"
             size="icon"
             className={headerButton}
-            aria-label="Find in chat"
-            onClick={() => setFind("")}
+            aria-label={
+              chat.archived ? "Restore current chat" : "Archive current chat"
+            }
+            onClick={() => update({ archived: !chat.archived })}
           >
-            <Icon name="Search" />
+            <Icon name={chat.archived ? "ArchiveRestore" : "Archive"} />
           </Button>
-          <div
-            data-thread-header-pane-actions=""
-            className="flex shrink-0 items-center gap-0.5"
-          >
-            {!compact && (
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
               <Button
                 variant="ghost"
                 size="icon"
                 className={headerButton}
-                aria-label={
-                  chat.archived
-                    ? "Restore current chat"
-                    : "Archive current chat"
-                }
-                onClick={() => update({ archived: !chat.archived })}
+                aria-label="More chat actions"
+              >
+                <Icon name="MoreHorizontal" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent
+              size="wide"
+              align="end"
+              mobileTitle="Chat actions"
+              {...placement(settings)}
+            >
+              <DropdownMenuItem
+                onSelect={() => update({ pinned: !chat.pinned })}
+              >
+                <Icon name={chat.pinned ? "PinOff" : "Pin"} />
+                {chat.pinned ? "Unpin" : "Pin"} chat
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                onSelect={() => update({ archived: !chat.archived })}
               >
                 <Icon name={chat.archived ? "ArchiveRestore" : "Archive"} />
-              </Button>
-            )}
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  className={headerButton}
-                  aria-label="More chat actions"
-                >
-                  <Icon name="MoreHorizontal" />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent
-                size="wide"
-                align="end"
-                mobileTitle="Chat actions"
-                {...placement(settings)}
-              >
-                <DropdownMenuItem
-                  onSelect={() => update({ pinned: !chat.pinned })}
-                >
-                  <Icon name={chat.pinned ? "PinOff" : "Pin"} />
-                  {chat.pinned ? "Unpin" : "Pin"} chat
-                </DropdownMenuItem>
-                <DropdownMenuItem
-                  onSelect={() => update({ archived: !chat.archived })}
-                >
-                  <Icon name={chat.archived ? "ArchiveRestore" : "Archive"} />
-                  {chat.archived ? "Restore" : "Archive"} chat
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          </div>
-        </>
-      )}
-    </header>
-  );
+                {chat.archived ? "Restore" : "Archive"} chat
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
+      </>
+    );
 
   return (
     <div
       data-chat-scroll-under={compact ? undefined : ""}
-      className="flex min-h-0 flex-1 flex-col md:[--omnyo-app-chrome-row-height:var(--omnyo-dense-row-height)]"
+      className="flex min-h-0 flex-1 flex-col"
     >
-      {!compact && title}
+      {!compact && (
+        <div data-chat-header="" className="contents">
+          <AppPageHeader
+            surface="chat"
+            dense
+            ownsWindowTopLeft={false}
+            isWindowDragRegion={false}
+            center={headerCenter}
+            actions={headerActions}
+          />
+        </div>
+      )}
       <PageShell
         {...THREAD_TIMELINE_SHELL_PROPS}
         scrollBehavior="bottom-anchor"
+        topOverlay={
+          compact ? (
+            <CompactScrollTitle
+              enabled
+              resetKey={chat.id}
+              accessibleTitle={chat.title}
+              leading={<ProjectBadge project={chat.project} />}
+              title={chat.title}
+            />
+          ) : null
+        }
         scrollAreaClassName={cn(
           THREAD_TIMELINE_SHELL_PROPS.scrollAreaClassName,
           "op-transcript",
@@ -983,93 +1162,138 @@ function Conversation({
           </SceneComposer>
         }
       >
-        <SceneTranscript term={term} sent={chat.sent.length}>
+        <SceneTranscript
+          term={term}
+          sent={chat.sent.length}
+          rows={timelineRows}
+        >
           {chat.id === 0 && (
             <>
-              {bubble("How does station search work today?")}
-              <p>
-                {highlight(
-                  "It lives in the route planner. Opening the planner covers the map, so you lose the street names you were using to get your bearings.",
+              <div data-timeline-row-id="u0">
+                {bubble("How does station search work today?")}
+              </div>
+              <div data-timeline-row-id="a0" className="space-y-3">
+                <p>
+                  {highlight(
+                    "It lives in the route planner. Opening the planner covers the map, so you lose the street names you were using to get your bearings.",
+                  )}
+                </p>
+                <p>
+                  {highlight(
+                    "I’d keep the map visible and put a small search field over it. That also leaves room for a keyboard shortcut.",
+                  )}
+                </p>
+              </div>
+              <div data-timeline-row-id="u1">
+                {bubble(
+                  "What is the cleanest fix so search stays fast without losing map context?",
                 )}
-              </p>
-              <p>
-                {highlight(
-                  "I’d keep the map visible and put a small search field over it. That also leaves room for a keyboard shortcut.",
-                )}
-              </p>
+              </div>
+              <div data-timeline-row-id="a1" className="space-y-3">
+                <h2 className="text-base font-semibold tracking-tight">
+                  1. Layer the field directly over the map
+                </h2>
+                <p>
+                  {highlight(
+                    "Keep the map canvas mounted so street labels, pan offset, and zoom stay intact when search opens or closes.",
+                  )}
+                </p>
+                <ul className="list-disc space-y-1.5 pl-5 text-foreground/90">
+                  <li>
+                    {highlight(
+                      "Mount the shortcut overlay above the map with zero layout shift.",
+                    )}
+                  </li>
+                  <li>
+                    {highlight(
+                      "Preload the three most recent stations for instant keyboard selection.",
+                    )}
+                  </li>
+                  <li>
+                    {highlight(
+                      "Restore the previous camera bounds on Escape if the user cancels.",
+                    )}
+                  </li>
+                </ul>
+              </div>
             </>
           )}
-          {chat.prompt && bubble(chat.prompt)}
-          {activity && chat.id === 0 && (
-            <Collapsible>
-              <CollapsibleTrigger asChild>
-                <Button
-                  className="group -ml-2 text-muted-foreground"
-                  size="sm"
-                  variant="ghost"
-                >
-                  Worked for 1m 24s
-                  <Icon
-                    name="ChevronRight"
-                    className="size-3 transition-transform group-data-[state=open]:rotate-90"
-                  />
-                </Button>
-              </CollapsibleTrigger>
-              <CollapsibleContent>
-                <div className="grid gap-1 border-l border-border pl-3 text-sm text-muted-foreground">
-                  <span>Read MapView.tsx</span>
-                  <span>Edited StationSearch.tsx</span>
-                  <span>Ran keyboard navigation tests</span>
-                </div>
-              </CollapsibleContent>
-            </Collapsible>
+          {chat.prompt && (
+            <div data-timeline-row-id="u-main">{bubble(chat.prompt)}</div>
           )}
-          {chat.reply && (
-            <p className="whitespace-pre-line">
-              {chat.id === 0 && !term
-                ? chat.reply.split(/(Enter|Escape|\/)/).map((text, index) =>
-                    index % 2 ? (
-                      <kbd
-                        className="rounded border border-border bg-secondary px-1 py-0.5 font-mono text-xs"
-                        key={text}
-                      >
-                        {text}
-                      </kbd>
-                    ) : (
-                      text
-                    ),
-                  )
-                : highlight(chat.reply)}
-            </p>
-          )}
-          {chat.id === 0 && (
-            <div
-              data-atlas-map=""
-              className="relative min-h-80 flex-1 overflow-hidden rounded-xl border border-border"
-            >
-              <img
-                src={atlasMap}
-                alt="Atlas transit map with Central station selected"
-                className="absolute inset-0 size-full object-cover"
-              />
-            </div>
-          )}
-          {chat.id === 0 && (
-            <div className="flex items-center gap-2 text-xs text-muted-foreground">
-              <StatusDot tone="result" /> Keyboard checks passed
-            </div>
-          )}
+          <div data-timeline-row-id="a-main" className="flex flex-col gap-4">
+            {activity && chat.id === 0 && (
+              <Collapsible>
+                <CollapsibleTrigger asChild>
+                  <Button
+                    className="group -ml-2 text-muted-foreground"
+                    size="sm"
+                    variant="ghost"
+                  >
+                    Worked for 1m 24s
+                    <Icon
+                      name="ChevronRight"
+                      className="size-3 transition-transform group-data-[state=open]:rotate-90"
+                    />
+                  </Button>
+                </CollapsibleTrigger>
+                <CollapsibleContent>
+                  <div className="grid gap-1 border-l border-border pl-3 text-sm text-muted-foreground">
+                    <span>Read MapView.tsx</span>
+                    <span>Edited StationSearch.tsx</span>
+                    <span>Ran keyboard navigation tests</span>
+                  </div>
+                </CollapsibleContent>
+              </Collapsible>
+            )}
+            {chat.reply && (
+              <p className="whitespace-pre-line">
+                {chat.id === 0 && !term
+                  ? chat.reply.split(/(Enter|Escape|\/)/).map((text, index) =>
+                      index % 2 ? (
+                        <kbd
+                          className="rounded border border-border bg-secondary px-1 py-0.5 font-mono text-xs"
+                          key={text}
+                        >
+                          {text}
+                        </kbd>
+                      ) : (
+                        text
+                      ),
+                    )
+                  : highlight(chat.reply)}
+              </p>
+            )}
+            {chat.id === 0 && (
+              <div
+                data-atlas-map=""
+                className="relative min-h-80 flex-1 overflow-hidden rounded-xl border border-border"
+              >
+                <img
+                  src={atlasMap}
+                  alt="Atlas transit map with Central station selected"
+                  className="absolute inset-0 size-full object-cover"
+                />
+              </div>
+            )}
+            {chat.id === 0 && (
+              <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                <StatusDot tone="result" /> Keyboard checks passed
+              </div>
+            )}
+          </div>
           {!chat.prompt && !chat.sent.length && (
             <h2 className="m-auto text-lead font-semibold">
               What would you like to work on?
             </h2>
           )}
           {chat.sent.map((text, index) => (
-            <div key={index}>{bubble(text)}</div>
+            <div key={index} data-timeline-row-id={`u-sent-${index}`}>
+              {bubble(text)}
+            </div>
           ))}
         </SceneTranscript>
       </PageShell>
-      {compact && title}
     </div>
   );
 }

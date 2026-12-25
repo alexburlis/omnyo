@@ -220,7 +220,7 @@ export const overlayRegistry = [
       "apps/app/.ladle/playground/scene.tsx#Workspace DropdownMenuContent",
       "apps/app/.ladle/playground/scene.tsx#Workspace ContextMenuContent",
       "apps/app/.ladle/playground/scene.tsx#Workspace PopoverContent",
-      "apps/app/.ladle/playground/scene.tsx#Conversation.title DropdownMenuContent",
+      "apps/app/.ladle/playground/scene.tsx#Conversation.headerActions DropdownMenuContent",
       "apps/app/.ladle/playground/scene.tsx#Conversation DropdownMenuContent",
       "apps/app/.ladle/playground/scene.tsx#Conversation HoverCardContent",
     ],

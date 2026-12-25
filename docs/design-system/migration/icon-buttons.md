@@ -570,7 +570,7 @@ A raw button (or a class constant for one) with a square size, centring and a ho
 | [plugins/plugin-api-docs/src/used-by.tsx](../../../plugins/plugin-api-docs/src/used-by.tsx) | 55, 174, 191 |
 | [plugins/prompt-library/app.tsx](../../../plugins/prompt-library/app.tsx) | 815 |
 | [plugins/provider-usage/app.tsx](../../../plugins/provider-usage/app.tsx) | 935, 953 |
-| [plugins/push-notifications/chat-notices.tsx](../../../plugins/push-notifications/chat-notices.tsx) | 125 |
+| [plugins/push-notifications/chat-notices.tsx](../../../plugins/push-notifications/chat-notices.tsx) | 129 |
 | [plugins/tasks/views/list/property-menus.tsx](../../../plugins/tasks/views/list/property-menus.tsx) | 140 |
 | [plugins/tasks/views/manage/new-task-dialog.tsx](../../../plugins/tasks/views/manage/new-task-dialog.tsx) | 748 |
 | [plugins/team-chat/app.tsx](../../../plugins/team-chat/app.tsx) | 509, 684 |

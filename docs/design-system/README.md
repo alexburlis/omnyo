@@ -60,7 +60,8 @@ The command updates theme durations, plugin registry items and the mobile theme.
 | Placement and margins | `FLOATING_PLACEMENT` controls anchor and edge distances. `SPACE` sets named gaps, insets and top margins for `Stack` and `Inline`. |
 | Popovers, sheets and dialogs | `surface-styles.ts` controls panel layout. `menu-styles.ts` controls menu widths, rows and separators. |
 | Buttons, toggles, fields | `control-styles.ts` uses the sizes in `coarse-pointer-sizing.ts` and shared focus and motion styles. |
-| Onyx palette, type, radii, spacing unit and easing | Edit [theme.css](../../apps/app/src/components/ui/theme.css). Use semantic roles in components. |
+| Onyx palette anchors, glass defaults, layout defaults | `design-tokens.ts` defines `ONYX_PALETTE`, `GLASS_DEFAULTS` and `LAYOUT_DEFAULTS`; `pnpm design:sync` writes them into [theme.css](../../apps/app/src/components/ui/theme.css). |
+| Type, remaining Onyx tokens and easing | Edit [theme.css](../../apps/app/src/components/ui/theme.css). Use semantic roles in components. |
 
 ## Scope
 

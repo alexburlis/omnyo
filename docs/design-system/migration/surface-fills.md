@@ -483,7 +483,7 @@ Neutral fills with an opacity modifier (bg-muted/N, bg-accent/N, bg-state-hover/
 | [plugins/connect/app.tsx](../../../plugins/connect/app.tsx) | 615, 1290 |
 | [plugins/docs/app.tsx](../../../plugins/docs/app.tsx) | 1301 |
 | [plugins/inline-vis/reply-views.tsx](../../../plugins/inline-vis/reply-views.tsx) | 141 |
-| [plugins/push-notifications/chat-notices.tsx](../../../plugins/push-notifications/chat-notices.tsx) | 403 |
+| [plugins/push-notifications/chat-notices.tsx](../../../plugins/push-notifications/chat-notices.tsx) | 411 |
 | [plugins/storage-retention/app.tsx](../../../plugins/storage-retention/app.tsx) | 1013, 2101, 2111, 2858 |
 | [plugins/storage-retention/managed-panel.tsx](../../../plugins/storage-retention/managed-panel.tsx) | 821 |
 | [plugins/team-chat/app/ChannelTimeline.tsx](../../../plugins/team-chat/app/ChannelTimeline.tsx) | 405 |

@@ -17,7 +17,13 @@ describe("placeChatNotices", () => {
         cardWidth: 312,
         compact: false,
       }),
-    ).toEqual({ mode: "docked", left: 280, top: 60, width: 312 });
+    ).toEqual({
+      mode: "docked",
+      left: 280,
+      top: 60,
+      width: 312,
+      compact: false,
+    });
   });
 
   it("needs the card width plus a 20 px gutter on each side to dock", () => {
@@ -43,7 +49,13 @@ describe("placeChatNotices", () => {
         cardWidth: 312,
         compact: false,
       }),
-    ).toEqual({ mode: "overlay", left: 276, top: 60, width: 312 });
+    ).toEqual({
+      mode: "overlay",
+      left: 276,
+      top: 60,
+      width: 312,
+      compact: false,
+    });
   });
 
   it("overlays one card below the top of the content shell when no column is on screen", () => {
@@ -55,7 +67,13 @@ describe("placeChatNotices", () => {
         cardWidth: 312,
         compact: false,
       }),
-    ).toEqual({ mode: "overlay", left: 276, top: 12, width: 312 });
+    ).toEqual({
+      mode: "overlay",
+      left: 276,
+      top: 12,
+      width: 312,
+      compact: false,
+    });
   });
 
   it("centres one overlay card on compact screens even when the column leaves room", () => {
@@ -67,7 +85,7 @@ describe("placeChatNotices", () => {
         cardWidth: 312,
         compact: true,
       }),
-    ).toEqual({ mode: "overlay", left: 39, top: 68, width: 312 });
+    ).toEqual({ mode: "overlay", left: 39, top: 0, width: 312, compact: true });
   });
 
   it("narrows a compact card to the screen less its insets", () => {
@@ -79,6 +97,6 @@ describe("placeChatNotices", () => {
         cardWidth: 312,
         compact: true,
       }),
-    ).toEqual({ mode: "overlay", left: 12, top: 68, width: 276 });
+    ).toEqual({ mode: "overlay", left: 12, top: 0, width: 276, compact: true });
   });
 });

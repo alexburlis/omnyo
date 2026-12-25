@@ -315,7 +315,7 @@ Variants A–D: a line, divider or ring colour with an opacity modifier, or mixe
 | [plugins/git/GitChangesTray.tsx](../../../plugins/git/GitChangesTray.tsx) | 138, 176 |
 | [plugins/keep-awake/app.tsx](../../../plugins/keep-awake/app.tsx) | 268, 290 |
 | [plugins/memory/app.tsx](../../../plugins/memory/app.tsx) | 208 |
-| [plugins/push-notifications/chat-notices.tsx](../../../plugins/push-notifications/chat-notices.tsx) | 134 |
+| [plugins/push-notifications/chat-notices.tsx](../../../plugins/push-notifications/chat-notices.tsx) | 138 |
 | [plugins/secrets/app.tsx](../../../plugins/secrets/app.tsx) | 198 |
 | [plugins/team-chat/app/ChannelTimeline.tsx](../../../plugins/team-chat/app/ChannelTimeline.tsx) | 749 |
 | [plugins/team-chat/app/MessageComposer.tsx](../../../plugins/team-chat/app/MessageComposer.tsx) | 957, 980 |
@@ -344,7 +344,7 @@ Variant F: a 0.5 px line. Use the `--hairline` width (`border-b-(length:--hairli
 
 | File | Lines |
 | --- | --- |
-| [apps/app/src/components/layout/AppPageHeader.css](../../../apps/app/src/components/layout/AppPageHeader.css) | 112 |
+| [apps/app/src/components/layout/AppPageHeader.css](../../../apps/app/src/components/layout/AppPageHeader.css) | 162 |
 | [apps/app/src/components/layout/AppPageHeader.tsx](../../../apps/app/src/components/layout/AppPageHeader.tsx) | 153 |
 | [apps/app/src/components/notifications/NotificationCenter.tsx](../../../apps/app/src/components/notifications/NotificationCenter.tsx) | 324, 346, 370 |
 | [apps/app/src/components/ui/sidebar.tsx](../../../apps/app/src/components/ui/sidebar.tsx) | 1992 |

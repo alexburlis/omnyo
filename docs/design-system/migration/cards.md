@@ -645,7 +645,7 @@ These match card-like classes but are not cards. The rules skip them; the reason
     {
       "file": "plugins/push-notifications/chat-notices.tsx",
       "symbol": "open chat overlay (button)",
-      "lines": [398],
+      "lines": [406],
       "leave": true,
       "note": "Already the recipe's stretched open button: an empty absolute inset-0 button under pointer-events-none content, in a notice that holds its own buttons (Dismiss, Open chat, Later, answers). Its inset ring is Focus rings' and its hover fill Surface fills'."
     },
@@ -902,7 +902,7 @@ One bordered, rounded, muted frame around a project's chats, drawn in `::after` 
 | --- | --- | --- |
 | [apps/app/src/components/showcase-hero/ShowcaseHeroCarousel.tsx](../../../apps/app/src/components/showcase-hero/ShowcaseHeroCarousel.tsx) | `orbit chip (button.omnyo-hero-chip)`, lines 290 | Decorative chip in the showcase hero drawing: aria-hidden, tabIndex -1, placed by ORBIT_POSITIONS with a drift animation and accent inline styles. |
 | [plugins/docs/app.tsx](../../../plugins/docs/app.tsx) | `Open in tab overlay (button)`, lines 1347 | Already the recipe's stretched open button: an empty absolute inset-0 button over the clipped document preview in the section card (:1158). Its ring is Focus rings' and its h-20 fade App parts to share's (:1322). |
-| [plugins/push-notifications/chat-notices.tsx](../../../plugins/push-notifications/chat-notices.tsx) | `open chat overlay (button)`, lines 398 | Already the recipe's stretched open button: an empty absolute inset-0 button under pointer-events-none content, in a notice that holds its own buttons (Dismiss, Open chat, Later, answers). Its inset ring is Focus rings' and its hover fill Surface fills'. |
+| [plugins/push-notifications/chat-notices.tsx](../../../plugins/push-notifications/chat-notices.tsx) | `open chat overlay (button)`, lines 406 | Already the recipe's stretched open button: an empty absolute inset-0 button under pointer-events-none content, in a notice that holds its own buttons (Dismiss, Open chat, Later, answers). Its inset ring is Focus rings' and its hover fill Surface fills'. |
 
 <!-- inventory:end -->
 

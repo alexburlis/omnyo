@@ -60,7 +60,10 @@ const bindings: Partial<Record<SettingKey, string>> = {
 
 export function Preview({ standalone = false }: { standalone?: boolean }) {
   const snapshot = useSyncExternalStore(subscribe, readFrame);
-  const [encoded, replay, toast, toastReplay] = snapshot.split(":");
+
+  const [encoded, replay, toast, toastReplay, glanceToggle, sidebarToggle] =
+    snapshot.split(":");
+
   const settings = decodeSettings(encoded);
 
   useLayoutEffect(() => {
@@ -113,7 +116,12 @@ export function Preview({ standalone = false }: { standalone?: boolean }) {
     <SheetDurationContext.Provider value={settings.sheet}>
       {settings.refraction === 1 && <GlassLens />}
       <ComposerTimingContext.Provider value={settings}>
-        <Scene settings={settings} replay={Number(replay) || 0} />
+        <Scene
+          settings={settings}
+          replay={Number(replay) || 0}
+          glanceToggle={Number(glanceToggle) || 0}
+          sidebarToggle={Number(sidebarToggle) || 0}
+        />
       </ComposerTimingContext.Provider>
       {snapshot && (
         <Notifications

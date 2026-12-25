@@ -209,9 +209,9 @@ export function AppToastContent({
     <GlassToast
       data-app-toast-surface=""
       className={cn(
-        "max-w-[calc(100vw-32px)] shrink-0 py-2.5 pr-1.5 pl-2.5",
+        "max-w-[calc(100vw-24px)] shrink-0 py-2.5 pr-1.5 pl-2.5",
         narrowViewport
-          ? "w-[calc(100vw-32px-env(safe-area-inset-left)-env(safe-area-inset-right))]"
+          ? "w-[calc(100vw-24px-env(safe-area-inset-left)-env(safe-area-inset-right))]"
           : "w-[var(--width,320px)]",
       )}
     >

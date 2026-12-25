@@ -38,9 +38,19 @@
 [data-chat-scroll-under] {
   --chat-scroll-inset: var(--omnyo-app-chrome-row-height);
 
-  &:has(> div > [data-chat-header] > [data-dense-row]) {
+  &:has(
+    > [data-dense-row],
+    > [data-chat-header] > [data-dense-row],
+    > div > [data-chat-header] > [data-dense-row]
+  ) {
     --chat-scroll-inset: var(--omnyo-dense-row-height);
   }
+}
+
+[data-chat-scroll-under]:has([data-sticky-user-message][data-state="open"])
+  .chat-page-header::before {
+  -webkit-mask-image: none;
+  mask-image: none;
 }
 
 /* Extend the split group's clip to the title. Its padding keeps the inspector
@@ -64,8 +74,11 @@
   margin-top: calc(-1 * var(--chat-scroll-inset));
 
   & > [data-bottom-anchored-scroll] > [data-page-scroll-viewport] {
-    padding-top: var(--chat-scroll-inset);
     scroll-padding-top: calc(var(--chat-scroll-inset) + 1rem);
+
+    & > div {
+      padding-top: var(--chat-scroll-inset);
+    }
 
     & [data-sticky-user-message] {
       top: var(--chat-scroll-inset);
@@ -74,6 +87,43 @@
 
   & > [data-bottom-anchored-scroll] > [data-scroll-overlay] {
     margin-top: var(--chat-scroll-inset);
+  }
+}
+
+@media (forced-colors: none) and (prefers-contrast: no-preference) and (not (prefers-reduced-transparency: reduce)) {
+  @supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
+    [data-chat-scroll-under]
+      [data-sticky-user-message]
+      > [data-sticky-user-strip] {
+      background: transparent;
+
+      &::before {
+        content: "";
+        position: absolute;
+        inset: 0 0 -1rem 0;
+        z-index: -1;
+        pointer-events: none;
+        background: var(--material-header-tint);
+        -webkit-backdrop-filter: var(--material-header-filter);
+        backdrop-filter: var(--material-header-filter);
+        -webkit-mask-image: linear-gradient(
+          to bottom,
+          black 0%,
+          black 64%,
+          transparent 100%
+        );
+        mask-image: linear-gradient(
+          to bottom,
+          black 0%,
+          black 64%,
+          transparent 100%
+        );
+      }
+
+      & > [data-overflow-fade="below"] {
+        display: none;
+      }
+    }
   }
 }
 
@@ -147,4 +197,103 @@
       background: var(--canvas);
     }
   }
+}
+
+/* Mobile flick-scroll-up chat title: overlay-only, pure fade-to-blur backdrop. */
+[data-compact-scroll-title] {
+  opacity: 0;
+  transform: translate3d(0, -6px, 0);
+  transition:
+    opacity var(--motion-duration-fast) var(--motion-ease-out),
+    transform var(--motion-duration-fast) var(--motion-ease-out);
+
+  &[data-state="open"] {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+    transition:
+      opacity var(--motion-duration-expand) var(--motion-ease-smooth),
+      transform var(--motion-duration-expand) var(--motion-ease-smooth);
+  }
+
+  &::before {
+    content: "";
+    position: absolute;
+    inset: 0 0 -1.25rem 0;
+    z-index: -1;
+    pointer-events: none;
+    background: linear-gradient(
+      to bottom,
+      var(--canvas) 0%,
+      color-mix(in oklab, var(--canvas) 82%, transparent) 55%,
+      transparent 100%
+    );
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-compact-scroll-title],
+  [data-compact-scroll-title][data-state="open"] {
+    transform: none;
+    transition: opacity var(--motion-duration-fast) var(--motion-ease-out);
+  }
+}
+
+@media (forced-colors: none) and (prefers-contrast: no-preference) and (not (prefers-reduced-transparency: reduce)) {
+  @supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
+    [data-compact-scroll-title]::before {
+      background: linear-gradient(
+        to bottom,
+        color-mix(in oklab, var(--canvas) 54%, transparent) 0%,
+        color-mix(in oklab, var(--canvas) 24%, transparent) 58%,
+        transparent 100%
+      );
+      -webkit-backdrop-filter: var(--material-header-filter);
+      backdrop-filter: var(--material-header-filter);
+      -webkit-mask-image: linear-gradient(
+        to bottom,
+        black 0%,
+        black 52%,
+        rgb(0 0 0 / 55%) 76%,
+        transparent 100%
+      );
+      mask-image: linear-gradient(
+        to bottom,
+        black 0%,
+        black 52%,
+        rgb(0 0 0 / 55%) 76%,
+        transparent 100%
+      );
+    }
+  }
+}
+
+/* Suppress the static top fade while the scroll title owns the top blur. */
+@media (width < 48rem) {
+  [data-app-content-shell][data-compact-chat-chromeless]
+    [data-bottom-anchored-scroll]:has(
+      [data-compact-scroll-title][data-state="open"]
+    )::before {
+    opacity: 0;
+  }
+}
+
+/* Yield cleanly to software keyboard, notifications, notices, and drawer. */
+body[data-software-keyboard="composer"] [data-compact-scroll-title],
+body:has([data-sonner-toast][data-visible="true"]) [data-compact-scroll-title],
+body:has([data-chat-notices]) [data-compact-scroll-title],
+body:has([data-sidebar-mobile-backdrop][data-state="open"])
+  [data-compact-scroll-title] {
+  opacity: 0;
+  pointer-events: none;
+}
+
+body[data-software-keyboard="composer"] [data-compact-scroll-title] button,
+body:has([data-sonner-toast][data-visible="true"])
+  [data-compact-scroll-title]
+  button,
+body:has([data-chat-notices]) [data-compact-scroll-title] button,
+body:has([data-sidebar-mobile-backdrop][data-state="open"])
+  [data-compact-scroll-title]
+  button {
+  pointer-events: none;
 }

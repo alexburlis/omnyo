@@ -18,7 +18,7 @@ Import these modules from `@omnyo/shared-ui/<module>` in the app and
 `@/components/ui/<module>` in a plugin with the matching registry items.
 Start with a component. Edit a shared style when the change should apply to every instance.
 
-- `design-tokens` defines the `Space` scale in `SPACE`, placement in `FLOATING_PLACEMENT` and timing in `MOTION_DURATION_MS` and `HOVER_DELAY_MS`. A menu opens on activation. A hover preview, tooltip, hint and immediate touch point have separate delay roles.
+- `design-tokens` defines `ONYX_PALETTE`, `GLASS_DEFAULTS`, and `LAYOUT_DEFAULTS` (synced into `theme.css` via `pnpm design:sync`), the `Space` scale in `SPACE`, placement in `FLOATING_PLACEMENT` and timing in `MOTION_DURATION_MS` and `HOVER_DELAY_MS`. A menu opens on activation. A hover preview, tooltip, hint and immediate touch point have separate delay roles.
 - `surface-styles` provides `FLOATING_PANEL_CLASS` and `COMPACT_PANEL_CLASS` for anchored and compact surfaces. Dialogs and sheets share `MODAL_OVERLAY_CLASS`, `PANEL_CLASS`, `CENTERED_PANEL_CLASS`, `PANEL_CLOSE_CLASS`, `PANEL_HEADER_CLASS` and `PANEL_FOOTER_CLASS`.
 - `menu-styles` builds root and submenu classes with `menuContentClass`. `MENU_WIDTH_CLASS` caps desktop menus, `MENU_COMPACT_CONTENT_CLASS` wraps phone content and `MENU_INSET_CLASS` aligns indicator rows.
 - `control-styles` maps `CONTROL_SIZE` to buttons and toggles using `BUTTON_SIZE_CLASS`, `TOGGLE_SIZE_CLASS`, `CONTROL_GROUP_GAP`, `ACTION_BASE_CLASS`, `ACTION_HOVER_CLASS` and `CONTROL_LABEL_CLASS`. Segments share `SEGMENTED_SIZE`, `SEGMENTED_TRACK_CLASS`, `SEGMENTED_SEGMENT_BASE_CLASS` and `SEGMENTED_INDICATOR_CLASS`.

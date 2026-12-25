@@ -219,14 +219,75 @@ function ToastExamples({
   );
 }
 
+function GlanceCompare({
+  settings,
+  update,
+  onToggleGlance,
+}: EditorProps & { onToggleGlance: () => void }) {
+  const isNew =
+    settings.expand === DEFAULTS.expand &&
+    settings.collapse === DEFAULTS.collapse;
+
+  const isPrevious = settings.expand === 250 && settings.collapse === 250;
+
+  return (
+    <section
+      className="lab-glance-compare"
+      aria-label="Glance motion comparison"
+    >
+      <div className="lab-heading">
+        <h3>Glance speed</h3>
+        <Button size="sm" variant="outline" onClick={onToggleGlance}>
+          <Icon name="ListTodo" aria-hidden />
+          Toggle Glance
+        </Button>
+      </div>
+      <div className="lab-compare-presets">
+        <Button
+          size="sm"
+          variant="outline"
+          aria-pressed={isNew}
+          onClick={() => {
+            update({
+              ...settings,
+              expand: DEFAULTS.expand,
+              collapse: DEFAULTS.collapse,
+            });
+            onToggleGlance();
+          }}
+        >
+          {`New (${DEFAULTS.expand} / ${DEFAULTS.collapse} ms)`}
+        </Button>
+        <Button
+          size="sm"
+          variant="outline"
+          aria-pressed={isPrevious}
+          onClick={() => {
+            update({ ...settings, expand: 250, collapse: 250 });
+            onToggleGlance();
+          }}
+        >
+          Previous (250 / 250 ms)
+        </Button>
+      </div>
+      <p className="lab-note">
+        48% faster opening and 60% faster closing. Clicking either preset
+        applies its timing and toggles Glance immediately.
+      </p>
+    </section>
+  );
+}
+
 export function Inspector({
   settings,
   update,
   sample,
   onToast,
+  onToggleGlance,
 }: EditorProps & {
   sample: NotificationDemo;
   onToast: (demo: NotificationDemo) => void;
+  onToggleGlance: () => void;
 }) {
   const [section, setSection] = useState("Glass");
   const count = changedKeys(settings).length;
@@ -263,6 +324,13 @@ export function Inspector({
         {group ? (
           <>
             <p className="lab-note">{notes[section]}</p>
+            {section === "Motion" && (
+              <GlanceCompare
+                settings={settings}
+                update={update}
+                onToggleGlance={onToggleGlance}
+              />
+            )}
             {group.controls.map((control) => (
               <div key={control.key}>
                 {control.key === "toastDuration" && (

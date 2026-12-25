@@ -42,12 +42,16 @@ function Viewport({
   settings,
   replay,
   toast,
+  glanceToggle,
+  sidebarToggle,
 }: {
   standalone: boolean;
   device: Device;
   settings: Settings;
   replay: number;
   toast: ToastPreview;
+  glanceToggle: number;
+  sidebarToggle: number;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const [bounds, resize] = useState({ width: 0, height: 0 });
@@ -101,6 +105,8 @@ function Viewport({
               replay,
               toast.demo,
               toast.replay,
+              glanceToggle,
+              sidebarToggle,
             ].join(":")}
             style={{ width, height, transform: "scale(" + scale + ")" }}
           />
@@ -137,6 +143,8 @@ export function Playground({ standalone = false }: { standalone?: boolean }) {
 
   const [original, compare] = useState(false);
   const [replay, play] = useState(0);
+  const [glanceToggle, setGlanceToggle] = useState(0);
+  const [sidebarToggle, setSidebarToggle] = useState(0);
   const [status, notify] = useState<CopyStatus>({ kind: "idle" });
   const edited = changedKeys(settings).length > 0;
 
@@ -269,6 +277,26 @@ export function Playground({ standalone = false }: { standalone?: boolean }) {
               >
                 {original ? "Showing original" : "Original"}
               </Button>
+              {device === "phone" && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  aria-label="Sidebar"
+                  onClick={() => setSidebarToggle((v) => v + 1)}
+                >
+                  <Icon name="PanelLeft" aria-hidden />
+                  Sidebar
+                </Button>
+              )}
+              <Button
+                size="sm"
+                variant="outline"
+                aria-label="Toggle Glance"
+                onClick={() => setGlanceToggle((v) => v + 1)}
+              >
+                <Icon name="ListTodo" aria-hidden />
+                Toggle Glance
+              </Button>
               <Button
                 size="sm"
                 variant="outline"
@@ -286,12 +314,15 @@ export function Playground({ standalone = false }: { standalone?: boolean }) {
             settings={original ? DEFAULTS : settings}
             replay={replay}
             toast={toast}
+            glanceToggle={glanceToggle}
+            sidebarToggle={sidebarToggle}
           />
         </div>
         <Inspector
           settings={settings}
           update={update}
           sample={toast.demo}
+          onToggleGlance={() => setGlanceToggle((v) => v + 1)}
           onToast={(demo) => {
             showToast((previous) => ({ demo, replay: previous.replay + 1 }));
             notify({ kind: "idle" });

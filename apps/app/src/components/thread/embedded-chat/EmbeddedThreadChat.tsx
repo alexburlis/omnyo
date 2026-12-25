@@ -163,6 +163,7 @@ interface EmbeddedThreadChatComposerModeProps extends EmbeddedThreadChatSharedPr
 interface EmbeddedThreadChatHostedFooterProps {
   variant: "hosted-footer";
   footer: ReactNode;
+  topOverlay?: ReactNode;
   scrollOverlay?: ReactNode;
   takeover?: ReactNode;
   surface: ThreadTimelineSurfaceProps;
@@ -184,6 +185,7 @@ export function EmbeddedThreadChat(props: EmbeddedThreadChatProps) {
 
 function EmbeddedThreadChatHostedFooter({
   footer,
+  topOverlay,
   scrollOverlay,
   takeover,
   surface,
@@ -210,6 +212,7 @@ function EmbeddedThreadChatHostedFooter({
           {...THREAD_TIMELINE_SHELL_PROPS}
           maxWidthClassName={chatWidthClassName}
           footer={footer}
+          topOverlay={topOverlay}
           scrollOverlay={scrollOverlay}
           takeover={takeover}
           viewState={viewState}

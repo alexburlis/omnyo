@@ -291,7 +291,7 @@ Variant A: `shadow-[…]`. Replace by role: raised material, a seam border, or t
 | [apps/app/src/components/commands/AppCommandShortcutOverlay.tsx](../../../apps/app/src/components/commands/AppCommandShortcutOverlay.tsx) | 227 |
 | [apps/app/src/components/git-diff/GitDiffCardHeader.tsx](../../../apps/app/src/components/git-diff/GitDiffCardHeader.tsx) | 325 |
 | [apps/app/src/components/pickers/ProjectSelector.tsx](../../../apps/app/src/components/pickers/ProjectSelector.tsx) | 59, 62, 80 |
-| [apps/app/src/components/thread/timeline/StickyUserMessage.tsx](../../../apps/app/src/components/thread/timeline/StickyUserMessage.tsx) | 363 |
+| [apps/app/src/components/thread/timeline/StickyUserMessage.tsx](../../../apps/app/src/components/thread/timeline/StickyUserMessage.tsx) | 364 |
 
 ### `tw-scale-shadow` — 13 lines in 11 files
 

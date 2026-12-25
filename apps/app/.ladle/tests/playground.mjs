@@ -137,6 +137,11 @@ try {
   const preview = page.frameLocator('iframe[title="Omnyo preview"]');
   const root = preview.locator("html");
   const button = (name) => page.getByRole("button", { name, exact: true });
+
+  const toolbarToggleGlance = page
+    .locator(".lab-bar")
+    .getByRole("button", { name: "Toggle Glance", exact: true });
+
   const tab = (name) => page.getByRole("radio", { name, exact: true }).click();
   const control = (key) => page.locator("#control-" + key);
 
@@ -283,6 +288,39 @@ try {
     "right",
   );
   await clear();
+
+  await preview.locator("[data-page-scroll-viewport]").evaluate((vp) => {
+    const row = vp.querySelector('[data-timeline-row-id="a1"]');
+
+    if (row) {
+      vp.scrollTop +=
+        row.getBoundingClientRect().top - vp.getBoundingClientRect().top - 48;
+      vp.dispatchEvent(new Event("scroll"));
+    }
+  });
+  await expect(
+    preview.locator(
+      '[data-sticky-user-message][data-state="open"] [data-sticky-user-strip]',
+    ),
+  ).toBeVisible();
+
+  const desktopStickyGeometry = await preview.locator("html").evaluate(() => {
+    const header = document.querySelector("header[data-app-page-header]");
+    const strip = document.querySelector("[data-sticky-user-strip]");
+
+    return {
+      headerHeight: header?.getBoundingClientRect().height ?? 0,
+      headerBottom: header?.getBoundingClientRect().bottom ?? 0,
+      stripTop: strip?.getBoundingClientRect().top ?? 0,
+    };
+  });
+
+  assert(
+    Math.abs(
+      desktopStickyGeometry.stripTop - desktopStickyGeometry.headerBottom,
+    ) <= 2,
+    `StickyUserMessage detached from header: ${JSON.stringify(desktopStickyGeometry)}`,
+  );
   await preview.getByRole("button", { name: "Jump to latest" }).click();
   await expect.poll(overlaps).toBe(false);
   const glance = preview.locator('[data-panel-toggle="Glance"]');
@@ -291,7 +329,34 @@ try {
   const settled = () =>
     expect.poll(() => band.evaluate((node) => node.style.height)).toBe("");
 
+  await toolbarToggleGlance.click();
+  await expect(preview.getByRole("region", { name: "Glance" })).toBeVisible();
+  await settled();
+  await toolbarToggleGlance.click();
+  await expect(glance).toHaveAttribute("aria-expanded", "false");
+  await settled();
+
   await tab("Motion");
+  await button("Previous (250 / 250 ms)").click();
+  await expect(root).toHaveCSS("--motion-duration-expand", "250ms");
+  await expect(band).toHaveCSS("transition-duration", "0.25s");
+  await expect(preview.getByRole("region", { name: "Glance" })).toBeVisible();
+  await settled();
+  await button("New (130 / 100 ms)").click();
+  await expect
+    .poll(() =>
+      root.evaluate((el) => {
+        const duration = getComputedStyle(el).getPropertyValue(
+          "--motion-duration-expand",
+        );
+
+        return CSSNumericValue.parse(duration).to("ms").value;
+      }),
+    )
+    .toBe(130);
+  await expect(band).toHaveCSS("transition-duration", "0.1s");
+  await expect(glance).toHaveAttribute("aria-expanded", "false");
+  await settled();
   await edit("expand", "490");
   await edit("collapse", "390");
   await expect(root).toHaveCSS("--motion-duration-collapse", "390ms");
@@ -307,6 +372,8 @@ try {
   await expect(root).toHaveCSS("--motion-duration-expand", "0ms");
   await glance.click();
   await expect(preview.getByRole("region", { name: "Glance" })).toBeVisible();
+  await settled();
+  await glance.press("Escape");
   await settled();
   await edit("expand", "130");
   await edit("collapse", "100");
@@ -444,6 +511,47 @@ try {
   await button("Phone").click();
   await expect.poll(width).toBeLessThan(500);
   await expect(preview.getByLabel("Message", { exact: true })).toBeVisible();
+  await expect(
+    preview.locator("[data-app-content-shell][data-compact-chat-chromeless]"),
+  ).toHaveCount(1);
+
+  await toolbarToggleGlance.click();
+  await expect(preview.getByRole("region", { name: "Glance" })).toBeVisible();
+  await settled();
+  await toolbarToggleGlance.click();
+  await expect(glance).toHaveAttribute("aria-expanded", "false");
+  await settled();
+
+  await preview.locator("[data-page-scroll-viewport]").evaluate(async (vp) => {
+    vp.scrollTop = Math.max(0, vp.scrollHeight - vp.clientHeight - 40);
+    vp.dispatchEvent(new Event("scroll"));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    vp.dispatchEvent(new WheelEvent("wheel", { deltaY: -120, bubbles: true }));
+    vp.scrollTop = Math.max(0, vp.scrollTop - 160);
+    vp.dispatchEvent(new Event("scroll"));
+  });
+  const scrollTitle = preview.locator("[data-compact-scroll-title]");
+  await expect(scrollTitle).toHaveAttribute("data-state", "open");
+
+  const scrollTitleStyle = await scrollTitle.evaluate((el) => {
+    const pseudo = getComputedStyle(el, "::before");
+    const btn = el.querySelector("button");
+
+    return {
+      backdropFilter: pseudo.backdropFilter || pseudo.webkitBackdropFilter,
+      backgroundColor: pseudo.backgroundColor,
+      buttonHeight: btn?.getBoundingClientRect().height ?? 0,
+    };
+  });
+
+  assert(
+    /blur\(/.test(scrollTitleStyle.backdropFilter),
+    `CompactScrollTitle missing blur backdrop: ${JSON.stringify(scrollTitleStyle)}`,
+  );
+  assert(
+    scrollTitleStyle.buttonHeight <= 36,
+    `CompactScrollTitle not vertically compact: ${scrollTitleStyle.buttonHeight}`,
+  );
   await tab("Glass");
   await edit("toastDuration", "0");
   await button("Stack").click();
@@ -454,15 +562,51 @@ try {
   await expect(
     preview.locator('[data-sonner-toast][data-visible="true"]'),
   ).toHaveCount(2);
-  const mobileToast = await toast.first().boundingBox();
-  const mobilePanel = await panels.first().boundingBox();
-  assert(Math.abs(mobileToast.width - mobilePanel.width) < 1);
+  await expect(scrollTitle).toHaveCSS("opacity", "0");
+
+  const mobileToastBox = await preview.locator("html").evaluate(() => {
+    const toaster = document.querySelector("[data-sonner-toaster]");
+    const firstToast = document.querySelector("[data-sonner-toast]");
+    const firstPanel = document.querySelector("[data-app-toast-surface]");
+
+    return {
+      innerWidth: window.innerWidth,
+      toasterRight: toaster?.getBoundingClientRect().right ?? 0,
+      toastTop: firstToast?.getBoundingClientRect().top ?? 0,
+      toastWidth: firstToast?.getBoundingClientRect().width ?? 0,
+      panelWidth: firstPanel?.getBoundingClientRect().width ?? 0,
+    };
+  });
+
+  assert(
+    mobileToastBox.toasterRight <= mobileToastBox.innerWidth + 1,
+    `Mobile toaster overflows viewport: ${JSON.stringify(mobileToastBox)}`,
+  );
+  assert(
+    Math.abs(mobileToastBox.toastTop - 52) <= 2,
+    `Mobile toast top should be ~52px (44px safe-area + 8px), got ${mobileToastBox.toastTop}`,
+  );
+  assert(Math.abs(mobileToastBox.toastWidth - mobileToastBox.panelWidth) < 1);
   await clear();
+
+  await preview.locator("[data-page-scroll-viewport]").evaluate((vp) => {
+    vp.dispatchEvent(new WheelEvent("wheel", { deltaY: 120, bubbles: true }));
+    vp.scrollTop += 40;
+    vp.dispatchEvent(new Event("scroll"));
+  });
+  await expect(scrollTitle).toHaveAttribute("data-state", "closed");
   await button("Needs you").click();
   await expect(panels).toHaveCount(2);
   await preview.getByRole("button", { name: "Trains only" }).click();
   await expect(titles).toHaveText(["Preview answer", "Preview ready"]);
   await clear();
+  await button("Sidebar").click();
+  await expect(
+    preview
+      .getByRole("dialog", { name: "Projects" })
+      .or(preview.getByRole("button", { name: "Hide sidebar" })),
+  ).toBeVisible();
+  await preview.getByRole("button", { name: "Hide sidebar" }).click();
   await button("Replay menu").click();
   const sheet = preview.getByRole("dialog", { name: "Projects" });
   await expect(sheet).toBeVisible();

@@ -27,7 +27,7 @@ describe("AppToastContent", () => {
     const desktop = "w-[var(--width,320px)]";
 
     const narrow =
-      "w-[calc(100vw-32px-env(safe-area-inset-left)-env(safe-area-inset-right))]";
+      "w-[calc(100vw-24px-env(safe-area-inset-left)-env(safe-area-inset-right))]";
 
     expect(matchMedia).toHaveBeenCalledWith("(width < 600px)");
     expect(surface?.classList.contains(desktop)).toBe(true);

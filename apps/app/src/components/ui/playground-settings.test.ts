@@ -88,10 +88,14 @@ describe("Onyx playground", () => {
     );
 
     expect(DEFAULTS.glass).toBe(1);
-    expect(css).toContain(`--glass-composer-blur, ${DEFAULTS.composerBlur}px`);
+    expect(css).toContain(`--glass-composer-blur: ${DEFAULTS.composerBlur}px;`);
     expect(css).toContain(
-      `--glass-composer-opacity, ${DEFAULTS.composerOpacity}%`,
+      `--glass-composer-opacity: ${DEFAULTS.composerOpacity}%;`,
     );
+    expect(css).toContain(`--glass-popover-blur: ${DEFAULTS.menuBlur}px;`);
+    expect(css).toContain(`--glass-popover-opacity: ${DEFAULTS.menuOpacity}%;`);
+    expect(css).toContain(`--glass-toast-blur: ${DEFAULTS.toastBlur}px;`);
+    expect(css).toContain(`--glass-toast-opacity: ${DEFAULTS.toastOpacity}%;`);
     expect(changedKeys(sample)).toEqual([
       "glass",
       "toastDuration",
@@ -102,10 +106,10 @@ describe("Onyx playground", () => {
     expect(handoff(sample)).toContain("4000ms → 0ms (hold until dismissed)");
     expect(css).toContain('[data-material-finish="glass"]');
     expect(css).toContain(
-      `--composer-reflection-strength, ${DEFAULTS.reflection}%`,
+      `--composer-reflection-strength: ${DEFAULTS.reflection}%;`,
     );
     expect(css).toContain(
-      `--material-header-filter: blur(${DEFAULTS.headerBlur}px)`,
+      `--material-header-filter: blur(${DEFAULTS.headerBlur}px);`,
     );
   });
 

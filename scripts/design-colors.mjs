@@ -79,6 +79,12 @@ function colorSites(file, source) {
         blank,
       );
 
+  if (file === "packages/shared-ui/src/components/ui/design-tokens.ts")
+    text = text.replace(
+      /export const ONYX_PALETTE = \{[\s\S]*?^\} as const;/mu,
+      blank,
+    );
+
   const sites = [];
 
   for (const pattern of [HEX, COLOR_FUNCTION, UTILITY, NAMED]) {
