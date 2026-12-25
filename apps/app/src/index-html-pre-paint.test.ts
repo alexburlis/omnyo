@@ -77,6 +77,17 @@ describe("index.html pre-paint script", async () => {
     expect(extractInlineScripts(indexHtml)).toHaveLength(4);
   });
 
+  it("locks the viewport meta tag against accidental zoom", () => {
+    const content =
+      document
+        .querySelector<HTMLMetaElement>('meta[name="viewport"]')
+        ?.getAttribute("content") ?? "";
+
+    expect(content).toContain("minimum-scale=1.0");
+    expect(content).toContain("maximum-scale=1.0");
+    expect(content).toContain("user-scalable=no");
+  });
+
   it("applies pre-paint preferences without navigator.locks on non-secure origins", async () => {
     vi.stubGlobal("navigator", {});
     localStorage.setItem(THEME_STORAGE_KEY, "dark");

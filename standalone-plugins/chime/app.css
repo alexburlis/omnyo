@@ -28,6 +28,10 @@
 .chime-savebar { border-top: 1px solid var(--color-border, var(--border)); padding-top: 1rem; }
 .chime-muted { color: var(--color-muted-foreground, var(--muted-foreground)); font-size: 0.8rem; }
 
+@media (pointer: coarse) {
+  .chime-select select { font-size: max(1rem, var(--text-base, 1rem)); }
+}
+
 @media (max-width: 640px) {
   .chime-actions { align-items: flex-start; flex-direction: column; }
   .chime-theme-row { grid-template-columns: 1fr; align-items: stretch; }

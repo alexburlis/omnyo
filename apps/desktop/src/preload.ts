@@ -900,6 +900,8 @@ onParsed(
   },
 );
 
+webFrame.setVisualZoomLevelLimits?.(1, 1);
+
 if (typeof window !== "undefined" && typeof document !== "undefined") {
   applyDesktopPlatformAttribute(document, omnyoDesktopApi.platform);
   window.addEventListener("resize", notifyZoomChangeIfChanged);

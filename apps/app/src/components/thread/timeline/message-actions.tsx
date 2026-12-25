@@ -394,9 +394,12 @@ function MessageActionSheet({
           ref={targetRef}
           className={cn(
             LINK_NATIVE_CALLOUT_CLASS,
-            !selectingText && "select-none",
+            selectingText
+              ? "select-text [-webkit-touch-callout:default]"
+              : "select-none",
           )}
           data-message-actions-target=""
+          data-message-selecting-text={selectingText ? "true" : undefined}
         >
           {children}
         </Slot>
