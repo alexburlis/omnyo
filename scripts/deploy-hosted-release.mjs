@@ -28,7 +28,59 @@ const remote = "https://github.com/" + RELEASES_REPOSITORY + ".git";
 
 const relay = "https://omnyo.link/healthz";
 
-async function until(io, minutes, description, read) {
+const TRANSIENT_HEALTHZ_CODES = new Set([
+  "ECONNRESET",
+  "ECONNREFUSED",
+  "ETIMEDOUT",
+  "EPIPE",
+  "EAI_AGAIN",
+  "ENOTFOUND",
+  "EHOSTUNREACH",
+  "ENETUNREACH",
+  "UND_ERR_CONNECT_TIMEOUT",
+  "UND_ERR_HEADERS_TIMEOUT",
+  "UND_ERR_BODY_TIMEOUT",
+  "UND_ERR_SOCKET",
+  "UND_ERR_CLOSED",
+  "UND_ERR_ABORTED",
+  "ERR_SSL_UNEXPECTED_EOF_WHILE_READING",
+]);
+
+const MAX_TRANSIENT_HEALTHZ_RETRIES = 6;
+
+export function isTransientHealthzError(error) {
+  if (!error || typeof error !== "object") return false;
+
+  const name = typeof error.name === "string" ? error.name : "";
+
+  if (name === "TimeoutError" || name === "AbortError") return true;
+
+  const message = typeof error.message === "string" ? error.message : "";
+
+  const causeMessage =
+    typeof error.cause?.message === "string" ? error.cause.message : "";
+
+  if (/\bredirect\b/iu.test(message) || /\bredirect\b/iu.test(causeMessage))
+    return false;
+
+  if (/^Hosted read failed \(HTTP (?:429|502|503|504)\)$/u.test(message))
+    return true;
+
+  const code = typeof error.code === "string" ? error.code : "";
+
+  const causeCode =
+    typeof error.cause?.code === "string" ? error.cause.code : "";
+
+  if (
+    TRANSIENT_HEALTHZ_CODES.has(code) ||
+    TRANSIENT_HEALTHZ_CODES.has(causeCode)
+  )
+    return true;
+
+  return /\bfetch failed\b/iu.test(message);
+}
+
+async function until(io, minutes, description, read, detail) {
   const end = io.now() + minutes * 60000;
 
   do {
@@ -36,7 +88,8 @@ async function until(io, minutes, description, read) {
     await io.sleep(10000);
   } while (io.now() < end);
 
-  throw new Error(description + " timed out");
+  const suffix = detail?.();
+  throw new Error(description + " timed out" + (suffix ? ": " + suffix : ""));
 }
 
 async function liveMacVersion(io) {
@@ -334,30 +387,66 @@ async function planRelay(io, { commit, deploy }) {
         deployment = row.deployment_uuid;
       }
 
-      await until(io, deploy ? 16 : 1, "Relay health", async () => {
-        const state = await readRelay(io);
-        const row = state.latest;
-        requireValue(state.app.git_commit_sha === commit, "Relay pin changed");
+      let transientHealthzErrors = 0;
+      let lastHealthzError;
 
-        if (needsDeploy && row.deployment_uuid === latest.deployment_uuid)
-          return false;
-        requireValue(
-          row.deployment_uuid === deployment,
-          "Relay deployment superseded",
-        );
+      await until(
+        io,
+        deploy ? 16 : 1,
+        "Relay health",
+        async () => {
+          const state = await readRelay(io);
+          const row = state.latest;
+          requireValue(
+            state.app.git_commit_sha === commit,
+            "Relay pin changed",
+          );
 
-        if (["queued", "in_progress", "pending"].includes(row.status))
-          return false;
-        requireValue(
-          row.status === "finished" && row.commit === commit,
-          "Relay deployment failed or wrong commit",
-        );
+          if (needsDeploy && row.deployment_uuid === latest.deployment_uuid)
+            return false;
+          requireValue(
+            row.deployment_uuid === deployment,
+            "Relay deployment superseded",
+          );
 
-        if (state.app.status === "running:starting") return false;
-        requireValue(state.app.status === "running:healthy", "Relay unhealthy");
+          if (["queued", "in_progress", "pending"].includes(row.status))
+            return false;
+          requireValue(
+            row.status === "finished" && row.commit === commit,
+            "Relay deployment failed or wrong commit",
+          );
 
-        return (await io.request(relay)).trim() === "live";
-      });
+          if (state.app.status === "running:starting") return false;
+          requireValue(
+            state.app.status === "running:healthy",
+            "Relay unhealthy",
+          );
+
+          let body;
+
+          try {
+            body = await io.request(relay);
+          } catch (error) {
+            if (
+              !isTransientHealthzError(error) ||
+              transientHealthzErrors >= MAX_TRANSIENT_HEALTHZ_RETRIES
+            )
+              throw error;
+
+            transientHealthzErrors += 1;
+            lastHealthzError =
+              error instanceof Error ? error.message : String(error);
+
+            return false;
+          }
+
+          transientHealthzErrors = 0;
+          lastHealthzError = undefined;
+
+          return body.trim() === "live";
+        },
+        () => lastHealthzError,
+      );
 
       if (windowId) {
         await kuma("close", windowId);
