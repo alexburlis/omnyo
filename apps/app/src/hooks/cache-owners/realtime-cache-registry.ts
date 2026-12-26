@@ -3,7 +3,11 @@ import {
   inboxChatWaitsKey,
   markInboxSnapshotDirty,
 } from "./inbox-snapshot-cache-owner";
-import type { QueryClient, QueryKey } from "@tanstack/react-query";
+import {
+  matchQuery,
+  type QueryClient,
+  type QueryKey,
+} from "@tanstack/react-query";
 import type {
   EnvironmentChangeKind,
   HostChangeKind,
@@ -279,8 +283,11 @@ function scheduleTrailingActiveRefetch(
   }
 
   const waitingSince = Date.now();
+  const filters = { exact, queryKey };
 
-  const unsubscribe = queryClient.getQueryCache().subscribe(() => {
+  const unsubscribe = queryClient.getQueryCache().subscribe((event) => {
+    if (!matchQuery(filters, event.query)) return;
+
     if (hasFetchingQueries(queryClient, queryKey, exact, includeInactive)) {
       return;
     }

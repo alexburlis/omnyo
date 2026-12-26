@@ -779,6 +779,7 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
       user: ExperimentalPluginRpcCallerUser;
       membershipGeneration: number | null;
       invokingThreadId?: string | undefined;
+      launchingThreadId: string | null;
     }
   >();
 
@@ -810,9 +811,17 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
 
     if (result.ok && user) resolvedDelegations.set(result.caller, user);
 
-    return result.ok && delegation?.invokingThreadId
-      ? { ...result, invokingThreadId: delegation.invokingThreadId }
-      : result;
+    if (!result.ok || !delegation) return result;
+
+    return {
+      ...result,
+      ...(delegation.invokingThreadId
+        ? { invokingThreadId: delegation.invokingThreadId }
+        : {}),
+      ...(delegation.launchingThreadId
+        ? { launchingThreadId: delegation.launchingThreadId }
+        : {}),
+    };
   }
 
   function resolveRpcCallerUser(
@@ -3103,11 +3112,12 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
       getLoopbackBaseUrl: () => boundLoopbackBaseUrl,
       getLocalAuthToken: () => boundLocalAuthToken,
       rpcCaller: rpcCallers.issue(row.id),
-      issueSdkCaller: (user, membershipGeneration) => {
+      issueSdkCaller: (user, membershipGeneration, launchingThreadId) => {
         const credential = rpcCallers.issue(row.id);
         delegatedCallers.set(credential.token, {
           user,
           membershipGeneration,
+          launchingThreadId,
           invokingThreadId: registration.verifiedBuild()
             ? nativeQuestionOrigin(row.id)
             : undefined,

@@ -962,13 +962,31 @@ async function handleRequest(message) {
             turn: { id: turnId, status: "inProgress" },
           });
 
-          if (script.interruptQueueMode === "child") {
+          if (
+            ["child", "child-request", "early-child"].includes(
+              script.interruptQueueMode,
+            )
+          ) {
             const childThreadId = `${params.threadId}-child`;
             loadedThreads.set(childThreadId, {
               parentThreadId: params.threadId,
               status: "active",
             });
             openTurnIdsByThreadId.set(childThreadId, "turn-child-fx");
+
+            const startChild = () =>
+              notify("turn/started", {
+                threadId: childThreadId,
+                turn: { id: "turn-child-fx", status: "inProgress" },
+              });
+
+            if (script.interruptQueueMode === "early-child") {
+              notify("thread/started", {
+                thread: { id: childThreadId, parentThreadId: params.threadId },
+              });
+              startChild();
+            }
+
             notify("item/completed", {
               threadId: params.threadId,
               turnId,
@@ -980,10 +998,8 @@ async function handleRequest(message) {
                 agentPath: "reviewer",
               },
             });
-            notify("turn/started", {
-              threadId: childThreadId,
-              turn: { id: "turn-child-fx", status: "inProgress" },
-            });
+
+            if (script.interruptQueueMode !== "early-child") startChild();
           }
         } else {
           const queued =

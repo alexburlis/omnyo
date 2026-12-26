@@ -1304,7 +1304,7 @@ describe("shared thread work API", () => {
 });
 
 describe("work of chats a chat launched or parents", () => {
-  it("records the calling chat as the launcher of a chat it creates", async () => {
+  it("parents a CLI launch to the caller and leaves a person's launch independent", async () => {
     await withTestHarness(async (harness) => {
       const {
         project,
@@ -1312,8 +1312,8 @@ describe("work of chats a chat launched or parents", () => {
         thread: launcher,
       } = seedThreadFixture(harness);
 
-      const create = async (headers: Record<string, string>) => {
-        const response = await harness.app.request("/api/v1/threads", {
+      const create = (headers: Record<string, string>) =>
+        harness.app.request("/api/v1/threads", {
           method: "POST",
           headers: { "content-type": "application/json", ...headers },
           body: JSON.stringify({
@@ -1321,24 +1321,135 @@ describe("work of chats a chat launched or parents", () => {
             projectId: project.id,
             providerId: "codex",
             model: "gpt-5",
-            input: [{ type: "text", text: "Execute the plan" }],
+            visibility: "visible",
+            input: textInput("Execute the plan"),
             environment: { type: "reuse", environmentId: environment.id },
           }),
         });
 
-        expect(response.status).toBe(201);
-        const { id } = threadSchema.parse(await response.json());
+      const child = await create({ [INBOX_CALLER_THREAD_HEADER]: launcher.id });
+      expect(child.status).toBe(201);
+      const created = threadSchema.parse(await child.json());
+      expect(created.parentThreadId).toBe(launcher.id);
+      expect(getThread(harness.db, created.id)).toMatchObject({
+        launchedByThreadId: launcher.id,
+        parentThreadId: launcher.id,
+        sourceThreadId: null,
+      });
 
-        return getThread(harness.db, id)?.launchedByThreadId;
-      };
+      const missing = await create({
+        [INBOX_CALLER_THREAD_HEADER]: "thr_unknown000",
+      });
 
-      expect(await create({ [INBOX_CALLER_THREAD_HEADER]: launcher.id })).toBe(
-        launcher.id,
-      );
+      expect(missing.status).toBe(400);
+      expect(await missing.json()).toMatchObject({
+        code: "parent_thread_invalid",
+      });
+
+      const standalone = await create({});
+
+      expect(standalone.status).toBe(201);
       expect(
-        await create({ [INBOX_CALLER_THREAD_HEADER]: "thr_unknown000" }),
+        threadSchema.parse(await standalone.json()).parentThreadId,
       ).toBeNull();
-      expect(await create({})).toBeNull();
+      expect(harness.db.select().from(threads).all()).toHaveLength(3);
+    });
+  });
+
+  it("permits only the caller's own handoff and blocks unrelated parents and idle roots", async () => {
+    await withTestHarness(async (harness) => {
+      const {
+        project,
+        environment,
+        thread: launcher,
+      } = seedThreadFixture(harness);
+
+      const other = seedThread(harness.deps, { projectId: project.id });
+
+      const create = (args: Record<string, unknown>) =>
+        harness.app.request("/api/v1/threads", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            [INBOX_CALLER_THREAD_HEADER]: launcher.id,
+          },
+          body: JSON.stringify({
+            origin: "sdk",
+            projectId: project.id,
+            providerId: "codex",
+            model: "gpt-5",
+            input: textInput("Continue this task"),
+            environment: { type: "reuse", environmentId: environment.id },
+            ...args,
+          }),
+        });
+
+      for (const invalid of [
+        { parentThreadId: other.id, visibility: "hidden" },
+        {
+          originKind: "handoff",
+          sourceThreadId: other.id,
+          parentThreadId: launcher.id,
+        },
+        { originKind: "handoff", parentThreadId: other.id },
+        { idle: true, input: [] },
+      ]) {
+        const response = await create(invalid);
+        expect(response.status).toBe(403);
+        expect(await response.json()).toMatchObject({ code: "forbidden" });
+      }
+
+      expect(harness.db.select().from(threads).all()).toHaveLength(2);
+      expect(getThread(harness.db, other.id)?.parentThreadId).toBeNull();
+
+      const handoff = await create({
+        originKind: "handoff",
+        sourceThreadId: launcher.id,
+      });
+
+      expect(handoff.status).toBe(201);
+
+      const successor = threadSchema.parse(await handoff.json());
+
+      expect(successor).toMatchObject({
+        parentThreadId: null,
+        sourceThreadId: launcher.id,
+        originKind: "handoff",
+      });
+      expect(getThread(harness.db, launcher.id)?.parentThreadId).toBe(
+        successor.id,
+      );
+    });
+  });
+
+  it("reserves detaching and moving a child for a human", async () => {
+    await withTestHarness(async (harness) => {
+      const { project, thread: launcher } = seedThreadFixture(harness);
+      const other = seedThread(harness.deps, { projectId: project.id });
+
+      const child = seedThread(harness.deps, {
+        projectId: project.id,
+        parentThreadId: launcher.id,
+        launchedByThreadId: launcher.id,
+      });
+
+      const changeParent = (parentThreadId: string | null, caller?: string) =>
+        harness.app.request(`/api/v1/threads/${child.id}`, {
+          method: "PATCH",
+          headers: {
+            "content-type": "application/json",
+            ...(caller && { [INBOX_CALLER_THREAD_HEADER]: caller }),
+          },
+          body: JSON.stringify({ parentThreadId }),
+        });
+
+      expect((await changeParent(null, launcher.id)).status).toBe(403);
+      expect((await changeParent(other.id, child.id)).status).toBe(403);
+      expect(getThread(harness.db, child.id)?.parentThreadId).toBe(launcher.id);
+      expect((await changeParent(other.id)).status).toBe(200);
+      expect(getThread(harness.db, child.id)?.parentThreadId).toBe(other.id);
+      expect((await changeParent(null)).status).toBe(200);
+      expect(getThread(harness.db, child.id)?.parentThreadId).toBeNull();
     });
   });
 

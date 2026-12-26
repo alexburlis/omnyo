@@ -1,9 +1,15 @@
 import { execFile } from "node:child_process";
-import { readFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import ts from "typescript";
+import {
+  atomicWriteFile,
+  mapLimit,
+  resolveGitCommonCacheDir,
+  sha256Hex,
+} from "./build-cache.mjs";
 import { analyzeOverlays } from "./overlay-layers.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
@@ -31,7 +37,79 @@ export function sourceSites(source, file, onSite) {
   return { layers, sites: keys };
 }
 
-export async function collectOverlays() {
+const cacheDir = resolveGitCommonCacheDir(root, "overlays");
+
+const maxCacheBytes = 4 * 1024 * 1024;
+
+async function analyzerKey() {
+  const sources = await Promise.all(
+    [
+      import.meta.url,
+      new URL("./overlay-layers.mjs", import.meta.url),
+      import.meta.resolve("typescript"),
+    ].map(async (url) => sha256Hex(await readFile(new URL(url)))),
+  );
+
+  return sha256Hex(JSON.stringify([process.version, ts.version, ...sources]));
+}
+
+async function readInventory(path, key) {
+  try {
+    if ((await stat(path)).size > maxCacheBytes) return null;
+    const { checksum, entries } = JSON.parse(await readFile(path, "utf8"));
+
+    if (checksum === sha256Hex(key + JSON.stringify(entries))) return entries;
+  } catch (error) {
+    if (error.code !== "ENOENT")
+      console.warn("Discarding unreadable overlay inventory:", error.message);
+  }
+
+  return null;
+}
+
+export async function scanOverlayFiles(
+  files,
+  { directory, cacheFile, key, analyze = sourceSites },
+) {
+  const prior = cacheFile ? await readInventory(cacheFile, key) : null;
+
+  const results = await mapLimit(files, 48, async (file) => {
+    const source = await readFile(join(directory, file), "utf8");
+    const digest = sha256Hex(source);
+    const cached = prior?.[file];
+    const analysis = cached?.digest === digest ? cached : analyze(source, file);
+
+    return [file, { digest, layers: analysis.layers, sites: analysis.sites }];
+  });
+
+  if (cacheFile) {
+    const entries = Object.fromEntries(results);
+    const checksum = sha256Hex(key + JSON.stringify(entries));
+    const data = JSON.stringify({ checksum, entries });
+
+    if (Buffer.byteLength(data) <= maxCacheBytes) {
+      try {
+        await atomicWriteFile(cacheFile, data);
+      } catch (error) {
+        console.warn("Unable to save overlay inventory:", error.message);
+      }
+    }
+  }
+
+  const layers = {};
+  const sites = [];
+
+  for (const [file, result] of results) {
+    if (result.layers) layers[file] = result.layers;
+    sites.push(...result.sites);
+  }
+
+  return { layers, sites: sites.sort() };
+}
+
+export async function collectOverlays({
+  cacheFile = cacheDir && join(cacheDir, "inventory.json"),
+} = {}) {
   const { stdout } = await promisify(execFile)(
     "git",
     [
@@ -61,24 +139,11 @@ export async function collectOverlays() {
     )
     .sort();
 
-  const layers = {};
-  const sites = [];
-
-  for (let i = 0; i < files.length; i += 48) {
-    await Promise.all(
-      files.slice(i, i + 48).map(async (file) => {
-        const result = sourceSites(
-          await readFile(join(root, file), "utf8"),
-          file,
-        );
-
-        if (result.layers) layers[file] = result.layers;
-        sites.push(...result.sites);
-      }),
-    );
-  }
-
-  return { layers, sites: sites.sort() };
+  return scanOverlayFiles(files, {
+    directory: root,
+    cacheFile,
+    key: cacheFile ? await analyzerKey() : null,
+  });
 }
 
 /** Only named functions with a body can serve as fixtures. */

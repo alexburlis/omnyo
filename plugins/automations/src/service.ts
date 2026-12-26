@@ -33,6 +33,11 @@ import {
   providerRoutingForEnvironment,
   resolvePermissionMode,
 } from "./provider-permissions.js";
+import {
+  changeTarget,
+  syncTargetWait,
+  type TargetWaitApi,
+} from "./target-wait.js";
 import { publishAutomationChange } from "./realtime.js";
 import { isPrintableWorkingDirectoryPath } from "./limits.js";
 import {
@@ -79,22 +84,19 @@ import {
   projectPathForHost,
 } from "./working-directory.js";
 
-type ServiceApi = Pick<PluginApi, "realtime" | "log"> & {
-  server: Pick<PluginApi["server"], "loopbackBaseUrl">;
-  sdk: {
-    system: { config(): Promise<{ primaryHostId: string | null }> };
-    projects: Pick<PluginApi["sdk"]["projects"], "get" | "list">;
-    providers: Pick<PluginApi["sdk"]["providers"], "list">;
-    threads: Pick<
-      PluginApi["sdk"]["threads"],
-      "get" | "send" | "spawn" | "events" | "retry"
-    >;
-    experimental_inbox: Pick<
-      PluginApi["sdk"]["experimental_inbox"],
-      "waits" | "cancelWait" | "registerWait"
-    >;
+type ServiceApi = TargetWaitApi &
+  Pick<PluginApi, "realtime"> & {
+    server: Pick<PluginApi["server"], "loopbackBaseUrl">;
+    sdk: {
+      system: { config(): Promise<{ primaryHostId: string | null }> };
+      projects: Pick<PluginApi["sdk"]["projects"], "get" | "list">;
+      providers: Pick<PluginApi["sdk"]["providers"], "list">;
+      threads: Pick<
+        PluginApi["sdk"]["threads"],
+        "get" | "send" | "spawn" | "events" | "retry"
+      >;
+    };
   };
-};
 
 export interface AutomationService {
   overview(): Promise<AutomationsOverviewResponse>;
@@ -112,11 +114,14 @@ export interface AutomationService {
     projectId: string;
     automationId: string;
   }): Promise<{ ok: true }>;
-  pause(input: { projectId: string; automationId: string }): AutomationResponse;
+  pause(input: {
+    projectId: string;
+    automationId: string;
+  }): Promise<AutomationResponse>;
   resume(input: {
     projectId: string;
     automationId: string;
-  }): AutomationResponse;
+  }): Promise<AutomationResponse>;
   run(input: RunAutomationInput): Promise<AutomationRunRpcResponse>;
   runs(input: ResolvedAutomationRunsInput): AutomationRunListResponse;
 }
@@ -763,6 +768,9 @@ export function createAutomationService(args: {
 
     threadSchedules({ threadId }) {
       return listAutomationsForThread(db, threadId).flatMap((row) => {
+        if (row.targetThreadId !== null && row.targetThreadId !== threadId)
+          return [];
+
         const automation = toStoredAutomationReadResult(
           api,
           pluginDataDir,
@@ -864,6 +872,8 @@ export function createAutomationService(args: {
         throw error;
       }
 
+      if (created.targetThreadId && created.enabled)
+        await syncTargetWait(api, db, created.id);
       publishAutomationChange(api, payload.projectId, "automations-changed");
 
       return withResolvedWorkingDirectory({
@@ -1030,11 +1040,22 @@ export function createAutomationService(args: {
 
       try {
         await env.write(current.id, { ...previousEnv, ...nextEnv });
-        updated = updateAutomation(db, env, {
-          projectId: input.projectId,
-          automationId: input.automationId,
-          patch,
-        });
+
+        const commit = () =>
+          updateAutomation(db, env, {
+            projectId: input.projectId,
+            automationId: input.automationId,
+            patch,
+          });
+
+        const nextTarget =
+          patch.execution === undefined
+            ? undefined
+            : patch.execution.mode === "agent"
+              ? (patch.execution.targetThreadId ?? null)
+              : null;
+
+        updated = await changeTarget(api, db, current.id, commit, nextTarget);
       } catch (error) {
         await discardUncommittedScript({
           api,
@@ -1083,7 +1104,14 @@ export function createAutomationService(args: {
 
     async delete(input) {
       const automation = requireProjectAutomation(db, input);
-      deleteAutomation(db, input);
+      requireStandalone(db, automation.id);
+      await changeTarget(
+        api,
+        db,
+        automation.id,
+        () => deleteAutomation(db, input),
+        null,
+      );
       await env.write(automation.id, undefined);
       await deleteAutomationScriptDir({
         dataDir: pluginDataDir,
@@ -1097,16 +1125,18 @@ export function createAutomationService(args: {
       return { ok: true };
     },
 
-    pause(input) {
+    async pause(input) {
       const current = requireProjectAutomation(db, input);
       requireCanonicalAutomationForWrite(pluginDataDir, env, current, "pause");
 
-      const updated = setAutomationEnabled(db, {
-        projectId: input.projectId,
-        automationId: current.id,
-        enabled: false,
-        nextRunAt: null,
-      });
+      const updated = await changeTarget(api, db, current.id, () =>
+        setAutomationEnabled(db, {
+          projectId: input.projectId,
+          automationId: current.id,
+          enabled: false,
+          nextRunAt: null,
+        }),
+      );
 
       if (!updated) throw new Error("Automation not found");
       publishAutomationChange(api, input.projectId, "automations-changed");
@@ -1114,7 +1144,7 @@ export function createAutomationService(args: {
       return toStoredAutomationResponse(pluginDataDir, env, updated);
     },
 
-    resume(input) {
+    async resume(input) {
       const current = requireProjectAutomation(db, input);
 
       const canonical = requireCanonicalAutomationForWrite(
@@ -1131,14 +1161,16 @@ export function createAutomationService(args: {
       const now = Date.now();
       validateTrigger(trigger, now);
 
-      const updated = setAutomationEnabled(db, {
-        projectId: input.projectId,
-        automationId: current.id,
-        enabled: true,
-        nextRunAt: computeNextRunAt(trigger, now),
-        lastError: null,
-        resetConsecutiveFailures: true,
-      });
+      const updated = await changeTarget(api, db, current.id, () =>
+        setAutomationEnabled(db, {
+          projectId: input.projectId,
+          automationId: current.id,
+          enabled: true,
+          nextRunAt: computeNextRunAt(trigger, now),
+          lastError: null,
+          resetConsecutiveFailures: true,
+        }),
+      );
 
       if (!updated) throw new Error("Automation not found");
       publishAutomationChange(api, input.projectId, "automations-changed");

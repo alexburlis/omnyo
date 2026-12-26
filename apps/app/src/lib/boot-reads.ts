@@ -117,7 +117,10 @@ export function abortable<T>(
   });
 }
 
-export function createBootReads(deps: {
+export function createBootReads({
+  page: initialPage,
+  ...deps
+}: {
   origin: string;
   page: PageBoot | null;
   requestBoot: (parts: readonly BootPartName[]) => Promise<BootOutcome>;
@@ -126,9 +129,30 @@ export function createBootReads(deps: {
 }): BootReads {
   const now = deps.now ?? Date.now;
   const parts = partsByCanonicalRead(deps.origin);
-  let pageAccepting = deps.page !== null;
+
+  const initialRealtimeSeq =
+    initialPage?.outcome.then((outcome) =>
+      outcome.kind === "ok" ? (outcome.response.realtimeSeq ?? null) : null,
+    ) ?? Promise.resolve(null);
+
+  let page = initialPage;
+  let expiry: ReturnType<typeof setTimeout> | null = null;
   let servedPlugins = false;
   let refreshWindow: PendingRead[] | null = null;
+
+  const releasePage = () => {
+    page = null;
+
+    if (expiry !== null) clearTimeout(expiry);
+    expiry = null;
+  };
+
+  if (page !== null) {
+    const remaining = page.startedAt + PAGE_BOOT_ACCEPT_MS - now();
+
+    if (remaining < 0) releasePage();
+    else expiry = setTimeout(releasePage, remaining + 1);
+  }
 
   const matchPart = (
     input: Parameters<typeof fetch>[0],
@@ -213,17 +237,15 @@ export function createBootReads(deps: {
         );
       }
 
-      if (
-        !pageAccepting ||
-        deps.page === null ||
-        now() - deps.page.startedAt > PAGE_BOOT_ACCEPT_MS
-      ) {
-        pageAccepting = false;
+      if (page === null) return null;
+
+      if (now() - page.startedAt > PAGE_BOOT_ACCEPT_MS) {
+        releasePage();
 
         return null;
       }
 
-      if (deps.page.requestedParts && !deps.page.requestedParts.has(part)) {
+      if (page.requestedParts && !page.requestedParts.has(part)) {
         return null;
       }
 
@@ -233,10 +255,10 @@ export function createBootReads(deps: {
         servedPlugins = true;
       }
 
-      return respond(deps.page.outcome, part, signal, network);
+      return respond(page.outcome, part, signal, network);
     },
     openRefreshWindow() {
-      pageAccepting = false;
+      releasePage();
 
       if (refreshWindow !== null) return;
       const pending: PendingRead[] = [];
@@ -247,11 +269,7 @@ export function createBootReads(deps: {
       }, BOOT_REFRESH_WINDOW_MS);
     },
     getInitialRealtimeSeq() {
-      if (deps.page === null) return Promise.resolve(null);
-
-      return deps.page.outcome.then((settled) =>
-        settled.kind === "ok" ? (settled.response.realtimeSeq ?? null) : null,
-      );
+      return initialRealtimeSeq;
     },
   };
 }

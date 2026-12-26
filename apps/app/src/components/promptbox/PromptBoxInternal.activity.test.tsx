@@ -80,10 +80,8 @@ function ScopedKeptChat({
     <MemoryRouter>
       <TooltipProvider>
         {mounted ? (
-          <KeptThreadLifecycleScope>
-            <Activity mode={visible ? "visible" : "hidden"}>
-              <StoredPromptBox />
-            </Activity>
+          <KeptThreadLifecycleScope visible={visible}>
+            <StoredPromptBox />
           </KeptThreadLifecycleScope>
         ) : null}
       </TooltipProvider>

@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { NavAction } from "@omnyo/shared-ui/nav-strip";
 import { useAppCommandShortcut } from "@/components/commands/AppCommandProvider";
+import { useAccountNavigation } from "@/components/layout/useAccountNavigation";
 import { AccountContextMenu } from "@/components/layout/AccountContextMenu";
 import { FooterStatusLine } from "@/components/plugin/FooterStatusLine";
 import { PluginSidebarFooterCards } from "@/components/plugin/PluginSidebarFooterCards";
@@ -76,7 +77,8 @@ function SettingsButton({
   isSettingsActive: boolean;
   settingsToggleRoutePath: string;
 }) {
-  const navigate = useNavigate();
+  const navigate = useAccountNavigation();
+  const label = isSettingsActive ? "Close Settings" : "Settings";
   const settingsShortcut = useAppCommandShortcut("settings.open");
 
   return (
@@ -89,16 +91,14 @@ function SettingsButton({
           icon={<Icon name="Settings" aria-hidden="true" />}
           tooltipSide="top"
           label={
-            settingsShortcut
-              ? `Settings (${settingsShortcut.label})`
-              : "Settings"
+            settingsShortcut ? `${label} (${settingsShortcut.label})` : label
           }
           active={isSettingsActive}
           aria-pressed={isSettingsActive}
           {...appCommandTarget("settings.open")}
           aria-keyshortcuts={settingsShortcut?.ariaKeyshortcuts}
           {...getSettingsRouteIntent(settingsToggleRoutePath)}
-          onClick={() => void navigate(settingsToggleRoutePath)}
+          onClick={() => navigate(settingsToggleRoutePath)}
         />
       </span>
     </AccountContextMenu>

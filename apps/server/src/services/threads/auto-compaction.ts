@@ -419,37 +419,6 @@ function findAutoCompactionBlocker(
   return null;
 }
 
-function latestUsageSequence(
-  db: DbQueryConnection,
-  args: { threadId: string; sequenceStart: number },
-): number | null {
-  return (
-    db.get<{ sequence: number }>(sql`
-      SELECT usage.sequence AS sequence
-      FROM events AS usage INDEXED BY events_thread_type_sequence_idx
-      WHERE usage.thread_id = ${args.threadId}
-        AND usage.type = 'thread/tokenUsage/updated'
-        AND usage.sequence >= ${args.sequenceStart}
-        AND (
-          COALESCE(json_extract(usage.data, '$.tokenUsage.last.inputTokens'), 0)
-          + COALESCE(json_extract(usage.data, '$.tokenUsage.last.cachedInputTokens'), 0)
-          + COALESCE(json_extract(usage.data, '$.tokenUsage.last.cacheReadInputTokens'), 0)
-          + COALESCE(json_extract(usage.data, '$.tokenUsage.last.cacheWriteInputTokens'), 0)
-        ) > 0
-        AND NOT EXISTS (
-          SELECT 1
-          FROM events AS nested_turn_started
-          WHERE nested_turn_started.thread_id = usage.thread_id
-            AND nested_turn_started.turn_id = usage.turn_id
-            AND nested_turn_started.type = 'turn/started'
-            AND nested_turn_started.parent_tool_call_id IS NOT NULL
-        )
-      ORDER BY usage.sequence DESC
-      LIMIT 1
-    `)?.sequence ?? null
-  );
-}
-
 function assertAutoCompactionCurrent(
   tx: DbQueryConnection,
   args: {
@@ -477,11 +446,18 @@ function assertAutoCompactionCurrent(
   )
     throw new AutoCompactionSupersededError("new-request");
 
+  const sequenceStart =
+    getLatestCompletedThreadContextClearSequence(tx, { threadId: thread.id }) ??
+    0;
+
+  if (sequenceStart !== plan.timing.sequenceStart)
+    throw new AutoCompactionSupersededError("context-changed");
+
   if (
-    latestUsageSequence(tx, {
+    getLatestRequestTokenUsageRow(tx, {
       threadId: thread.id,
-      sequenceStart: plan.timing.sequenceStart,
-    }) !== plan.timing.usageSequence
+      sequenceStart,
+    })?.sequence !== plan.timing.usageSequence
   )
     throw new AutoCompactionSupersededError("new-usage");
 
@@ -552,10 +528,6 @@ export function createAutoCompactionSweep(): AutoCompactionSweep {
         if (!candidates.has(threadId)) watched.delete(threadId);
 
       for (const threadId of candidateIds) {
-        const thread = getThread(deps.db, threadId);
-
-        if (thread === null) continue;
-
         const timing = readAutoCompactionTiming(deps.db, {
           threadId,
           sequenceStart:
@@ -576,35 +548,24 @@ export function createAutoCompactionSweep(): AutoCompactionSweep {
         const watch = watched.get(threadId);
         const watching = watch?.usageSequence === timing.usageSequence;
 
-        if (clock() >= timing.lapseAt) {
+        const lapsed = clock() >= timing.lapseAt;
+
+        if (lapsed) {
           if (!watching) continue;
           watched.delete(threadId);
-          const plan = planAutoCompactionFromStoredUsage(deps, thread);
+        } else {
+          if (!watching)
+            watched.set(threadId, {
+              usageSequence: timing.usageSequence,
+              blocker: null,
+            });
 
-          if (
-            plan.kind === "planned" &&
-            plan.timing.usageSequence === timing.usageSequence
-          ) {
-            deps.logger.info(
-              {
-                threadId,
-                usageSequence: timing.usageSequence,
-                reason: watch.blocker ?? "lapsed",
-              },
-              "Automatic compaction lapsed before the prompt cache expired",
-            );
-          }
-
-          continue;
+          if (clock() < timing.dueAt) continue;
         }
 
-        if (!watching)
-          watched.set(threadId, {
-            usageSequence: timing.usageSequence,
-            blocker: null,
-          });
+        const thread = getThread(deps.db, threadId);
 
-        if (clock() < timing.dueAt) continue;
+        if (thread === null) continue;
         const plan = planAutoCompactionFromStoredUsage(deps, thread);
 
         if (
@@ -612,6 +573,19 @@ export function createAutoCompactionSweep(): AutoCompactionSweep {
           plan.timing.usageSequence !== timing.usageSequence
         ) {
           watched.delete(threadId);
+
+          continue;
+        }
+
+        if (lapsed) {
+          deps.logger.info(
+            {
+              threadId,
+              usageSequence: timing.usageSequence,
+              reason: watch?.blocker ?? "lapsed",
+            },
+            "Automatic compaction lapsed before the prompt cache expired",
+          );
 
           continue;
         }

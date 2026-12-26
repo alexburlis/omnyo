@@ -242,6 +242,21 @@ describe("route path helpers", () => {
     ).toBeNull();
   });
 
+  it.each([
+    "https://user@omnyo.local/threads/thr_one",
+    "https://omnyo.local@foreign.invalid/threads/thr_one",
+    "https://omnyo.local.invalid/threads/thr_one",
+    "https://omnyo.local//threads/thr_one",
+    "https:///omnyo.local/threads/thr_one",
+    "//omnyo.local/threads/thr_one",
+    "/\\omnyo.local/threads/thr_one",
+    "omnyo://threads/thr_one",
+  ])("rejects ambiguous or untrusted app links such as %s", (href) => {
+    expect(
+      resolveRouteHref({ currentOrigin: "https://omnyo.local", href }),
+    ).toBeNull();
+  });
+
   it("rejects fragment-only and query-only hrefs", () => {
     expect(
       resolveRouteHref({

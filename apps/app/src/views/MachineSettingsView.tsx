@@ -14,7 +14,6 @@ import {
   MachineAutomaticAccess,
 } from "@/components/machines/MachineAccessPermissions";
 import { Button } from "@omnyo/shared-ui/button";
-import { Icon } from "@omnyo/shared-ui/icon";
 import { DelayedLoading } from "@omnyo/shared-ui/delayed-loading";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import { CONTROL_HOVER_TRANSITION } from "@omnyo/shared-ui/motion";
@@ -78,6 +77,7 @@ import { MacosSpotlightSection } from "@/components/settings/MacosSpotlightSecti
 import { useSystemMachineProviders } from "@/hooks/queries/machine-provider-queries";
 import { useServerMoveStatus } from "@/hooks/queries/server-move-queries";
 import { useTeamMe, useTeamMembers } from "@/lib/team";
+import { SettingsBackLink } from "@/components/settings/SettingsBackLink";
 import { usePageBackgroundRefresh } from "@/lib/page-refresh-activity";
 import { useSidebarNavigation } from "@/hooks/queries/sidebar-navigation-query";
 import {
@@ -200,16 +200,13 @@ function PermissionLimitCards({
 
 function BackToMachinesLink() {
   return (
-    <Link
-      to={getSettingsRoutePath("machines")}
+    <SettingsBackLink
+      placement="inline"
       className={cn(
         "-ml-1 inline-flex items-center gap-1 rounded-sm px-1 text-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring",
         CONTROL_HOVER_TRANSITION,
       )}
-    >
-      <Icon name="ChevronLeft" className="size-3.5" />
-      Machines
-    </Link>
+    />
   );
 }
 

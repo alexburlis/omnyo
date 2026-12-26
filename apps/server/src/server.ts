@@ -175,6 +175,7 @@ import {
   getTrustedRemoteAddress,
   getTunnelProofHeader,
   getVerifiedCallerThreadId,
+  setPluginLauncher,
   guardAnonymousGateRequests,
   hasAnyGateHeader,
   isAutomationCallerHeaderStripped,
@@ -1461,6 +1462,9 @@ export function createApp(
           "Invalid plugin caller credential",
         );
       setAuthenticatedCallerSurface(context, "plugin");
+
+      if (caller.launchingThreadId)
+        setPluginLauncher(context, caller.launchingThreadId);
 
       if (callerHostScope?.source === "thread") {
         callerHostScope = undefined;

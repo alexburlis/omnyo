@@ -607,7 +607,10 @@ async function runServerWithDataDirLock(
     notifyChanged: () =>
       hub.notifySystem(["app-update-changed"], OWNER_AUDIENCE),
     stopRunningThreads: (stopArgs) =>
-      stopRunningWorkForAppUpdate(workSessionDeps, stopArgs),
+      stopRunningWorkForAppUpdate(workSessionDeps, {
+        ...stopArgs,
+        forceForUpdate: true,
+      }),
     setDraining: (draining) => {
       setServerUpdateDraining(db, draining, "app-update");
 

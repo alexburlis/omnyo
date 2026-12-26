@@ -1,4 +1,8 @@
-import { useCallback, useMemo, type MouseEvent as ReactMouseEvent } from "react";
+import {
+  useCallback,
+  useMemo,
+  type MouseEvent as ReactMouseEvent,
+} from "react";
 import {
   useQuery,
   useQueryClient,
@@ -12,7 +16,7 @@ import {
 import type { UrlLinkProps } from "@omnyo/plugin-sdk";
 import { RouteAnchor } from "@/components/ui/app-route-anchor";
 import { useAppNavigationHost } from "@/lib/app-navigation-host";
-import { resolveRouteHref } from "@/lib/route-paths";
+import { useAppRouteHref } from "@/lib/app-route-href";
 import { useHostDaemon } from "@/hooks/useHostDaemon";
 import { apiClient } from "@/lib/api-server";
 import {
@@ -38,13 +42,6 @@ function shouldHandleUrlClick(
   }
 
   return true;
-}
-
-function isCurrentAppRoute(href: string): boolean {
-  return (
-    typeof window !== "undefined" &&
-    resolveRouteHref({ currentOrigin: window.location.origin, href }) !== null
-  );
 }
 
 export function PluginUrlLink(props: UrlLinkProps) {
@@ -106,8 +103,7 @@ function PluginManagedPreviewUrlLink({
   const binding = useQuery({
     ...managedPreviewBindingQueryOptions(preview.previewId),
     enabled: localDaemonHostId !== null,
-    initialData: () =>
-      findCachedPreviewBinding(queryClient, preview.previewId),
+    initialData: () => findCachedPreviewBinding(queryClient, preview.previewId),
   });
 
   const href = resolveManagedPreviewHref({
@@ -170,12 +166,13 @@ function PluginUrlAnchor({
   ...anchorProps
 }: UrlLinkProps & { resolveHrefBeforeOpen?: () => Promise<string> }) {
   const navigation = useAppNavigationHost();
+  const route = useAppRouteHref(href);
 
   const handleClick = useCallback(
     (event: ReactMouseEvent<HTMLAnchorElement>) => {
       onClick?.(event);
 
-      if (!shouldHandleUrlClick(event) || isCurrentAppRoute(href)) {
+      if (!shouldHandleUrlClick(event) || route !== null) {
         return;
       }
 
@@ -201,7 +198,7 @@ function PluginUrlAnchor({
 
       event.preventDefault();
     },
-    [href, navigation, onClick, resolveHrefBeforeOpen, target],
+    [href, navigation, onClick, resolveHrefBeforeOpen, route, target],
   );
 
   const normalizedTarget = target?.toLowerCase();
@@ -230,7 +227,8 @@ function PluginUrlAnchor({
     return (
       <a
         {...anchorProps}
-        href={href}
+        href={route?.canonicalAlias ? route.path : href}
+        data-canonical-app-link={route?.canonicalAlias}
         target={target}
         rel={resolvedRel}
         onClick={handleClick}

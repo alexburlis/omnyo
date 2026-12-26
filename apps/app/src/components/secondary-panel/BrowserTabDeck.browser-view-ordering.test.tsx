@@ -698,6 +698,78 @@ describe("BrowserTabDeck native browser first-show ordering", () => {
     expect(restoredShowIndex).toBeGreaterThan(restoredBoundsIndex);
   });
 
+  it("keeps the page live below visible notifications and restores its bounds on dismissal", async () => {
+    const { api, bounds, calls } = createRecordingBrowserApi();
+    installDesktopBrowser(api);
+    renderBrowserDeck({ canShowNativeBrowserView: true });
+    await waitFor(() =>
+      expect(bounds.at(-1)?.bounds).toEqual({
+        x: 12,
+        y: 24,
+        width: 420,
+        height: 260,
+      }),
+    );
+    calls.length = 0;
+
+    const stack = document.body.appendChild(document.createElement("ol"));
+
+    function toast(rect: DOMRect, visible = true) {
+      const item = stack.appendChild(document.createElement("li"));
+      item.dataset.sonnerToast = "";
+      item.dataset.yPosition = "top";
+      item.dataset.visible = String(visible);
+      item.dataset.mounted = "true";
+      Object.defineProperty(item, "getBoundingClientRect", {
+        value: () => rect,
+      });
+
+      return item;
+    }
+
+    try {
+      toast(new DOMRect(440, 0, 320, 220));
+      toast(new DOMRect(200, 0, 320, 39.5));
+      const second = toast(new DOMRect(200, 48, 320, 64));
+      const queued = toast(new DOMRect(200, 120, 320, 60), false);
+      await waitFor(() =>
+        expect(bounds.at(-1)?.bounds).toEqual({
+          x: 12,
+          y: 112,
+          width: 420,
+          height: 172,
+        }),
+      );
+      second.dataset.removed = "true";
+      await waitFor(() => expect(bounds.at(-1)?.bounds.y).toBe(40));
+      queued.dataset.visible = "true";
+      await waitFor(() => expect(bounds.at(-1)?.bounds.y).toBe(180));
+
+      const bottom = toast(new DOMRect(200, 239.5, 320, 70));
+      bottom.dataset.yPosition = "bottom";
+      await waitFor(() =>
+        expect(bounds.at(-1)?.bounds).toEqual({
+          x: 12,
+          y: 180,
+          width: 420,
+          height: 59,
+        }),
+      );
+    } finally {
+      stack.remove();
+    }
+
+    await waitFor(() =>
+      expect(bounds.at(-1)?.bounds).toEqual({
+        x: 12,
+        y: 24,
+        width: 420,
+        height: 260,
+      }),
+    );
+    expect(calls.every((call) => call.type === "setBounds")).toBe(true);
+  });
+
   it("keeps an unfocused split view hidden on a legacy desktop focus bridge", async () => {
     const { api, attachments, visibility } = createRecordingBrowserApi();
     const { focus: _focus, onFocus: _onFocus, ...legacyApi } = api;

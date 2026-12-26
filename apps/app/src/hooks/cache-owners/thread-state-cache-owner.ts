@@ -1,4 +1,8 @@
-import type { QueryClient, QueryKey } from "@tanstack/react-query";
+import type {
+  QueryClient,
+  QueryFilters,
+  QueryKey,
+} from "@tanstack/react-query";
 import type {
   Environment,
   ThreadListEntry,
@@ -10,6 +14,7 @@ import type {
   ThreadStartMachinesResponse,
 } from "@omnyo/server-contract";
 import {
+  allThreadQueryKeyPrefix,
   environmentQueryKey,
   shelvedThreadsListQueryKey,
   sidebarNavigationQueryKey,
@@ -726,6 +731,22 @@ export function beginThreadMetadataTransaction({
   return beginHeldThreadPatchTransaction(queryClient, threadId, patch);
 }
 
+function threadDetailFilters(
+  threadIds: readonly string[],
+  ids: ReadonlySet<string> = new Set(threadIds),
+): QueryFilters[] {
+  if (threadIds.length < 2 || ids.size !== threadIds.length)
+    return threadIds.map((id) => ({ queryKey: threadQueryKey(id) }));
+
+  return [
+    {
+      queryKey: allThreadQueryKeyPrefix(),
+      predicate: ({ queryKey }) =>
+        typeof queryKey[1] === "string" && ids.has(queryKey[1]),
+    },
+  ];
+}
+
 export function beginThreadMetadataBatchTransaction({
   queryClient,
   updates,
@@ -738,12 +759,11 @@ function runThreadMetadataBatchTransaction(
   updates: BeginThreadMetadataBatchTransactionArgs["updates"],
   afterPatches?: () => void,
 ): ThreadMetadataBatchTransaction {
-  const threadIds = [...new Set(updates.map((update) => update.threadId))];
+  const ids = new Set(updates.map((update) => update.threadId));
+  const threadIds = [...ids];
 
-  for (const threadId of threadIds) {
-    void queryClient.cancelQueries({ queryKey: threadQueryKey(threadId) });
-  }
-
+  for (const filter of threadDetailFilters(threadIds, ids))
+    void queryClient.cancelQueries(filter);
   void queryClient.cancelQueries({ queryKey: threadsQueryKey() });
   void queryClient.cancelQueries({ queryKey: sidebarNavigationQueryKey() });
 
@@ -841,9 +861,8 @@ export function invalidateThreadMetadataBatch({
   queryClient: QueryClient;
   threadIds: readonly string[];
 }): void {
-  for (const threadId of threadIds) {
-    void queryClient.invalidateQueries({ queryKey: threadQueryKey(threadId) });
-  }
+  for (const filter of threadDetailFilters(threadIds))
+    void queryClient.invalidateQueries(filter);
 
   invalidateThreadListQueries({ queryClient });
 }
@@ -1034,9 +1053,8 @@ function beginArchiveMatchingThreadsTransaction({
   const archivedThreadIds = liveEntries.map((entry) => entry.id);
   const archivedIds = new Set(archivedThreadIds);
 
-  for (const threadId of archivedThreadIds) {
-    void queryClient.cancelQueries({ queryKey: threadQueryKey(threadId) });
-  }
+  for (const filter of threadDetailFilters(archivedThreadIds, archivedIds))
+    void queryClient.cancelQueries(filter);
 
   const previousThreadLists = getCachedThreadLists(queryClient, {
     queryKey: threadsQueryKey(),
@@ -1392,23 +1410,21 @@ export async function settleArchiveThreadsTransaction({
   response,
   transaction,
 }: SettleArchiveThreadsTransactionArgs): Promise<void> {
-  const queryKeys = [
-    threadsQueryKey(),
-    sidebarNavigationQueryKey(),
-    threadSearchQueryKeyPrefix(),
-    ...(
-      response?.archivedThreadIds ??
-      transaction?.archivedThreadIds ??
-      []
-    ).map(threadQueryKey),
+  const filters: QueryFilters[] = [
+    { queryKey: threadsQueryKey() },
+    { queryKey: sidebarNavigationQueryKey() },
+    { queryKey: threadSearchQueryKeyPrefix() },
+    ...threadDetailFilters(
+      response?.archivedThreadIds ?? transaction?.archivedThreadIds ?? [],
+    ),
   ];
 
   try {
     await Promise.all(
-      queryKeys.map((queryKey) => queryClient.cancelQueries({ queryKey })),
+      filters.map((filter) => queryClient.cancelQueries(filter)),
     );
     await Promise.all(
-      queryKeys.map((queryKey) => queryClient.invalidateQueries({ queryKey })),
+      filters.map((filter) => queryClient.invalidateQueries(filter)),
     );
   } finally {
     transaction?.releasePendingArchives();

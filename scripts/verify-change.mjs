@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { BuildQueueSupersededError, withBuildQueue } from "./build-queue.mjs";
 import { sourceSnapshot } from "./lib/verification-inputs.mjs";
+import { verificationWorkers } from "./lib/verification-workers.mjs";
 import {
   prepareTemplates,
   templateCommand,
@@ -38,14 +39,21 @@ function select(root, file) {
   return local;
 }
 
-function vitestPackage(root, file) {
+function vitestPackage(root, file, owners) {
   if (/\.[cm]?js$/u.test(file)) return null;
+
+  const visited = [];
+  let owner;
 
   for (
     let dir = dirname(resolve(root, file));
     dir !== root;
     dir = dirname(dir)
   ) {
+    owner = owners.get(dir);
+
+    if (owner) break;
+    visited.push(dir);
     const path = resolve(dir, "package.json");
 
     if (!existsSync(path)) continue;
@@ -59,11 +67,16 @@ function vitestPackage(root, file) {
       typeof name === "string" &&
       /^(?:@[\w.-]+\/)?[\w.-]+$/u.test(name)
     )
-      return name;
+      owner = name;
     break;
   }
 
-  throw new Error("Select a test in a Vitest workspace package: " + file);
+  if (!owner)
+    throw new Error("Select a test in a Vitest workspace package: " + file);
+
+  for (const dir of visited) owners.set(dir, owner);
+
+  return owner;
 }
 
 /** A submission has exactly one checkout, input snapshot and set of flags.
@@ -104,9 +117,10 @@ export function prepareVerification(args, cwd = defaultRoot) {
     });
 
   const groups = new Map();
+  const owners = new Map();
 
   for (const file of files) {
-    const pkg = vitestPackage(root, file);
+    const pkg = vitestPackage(root, file, owners);
 
     if (pkg) {
       if (!groups.has(pkg)) groups.set(pkg, []);
@@ -115,12 +129,7 @@ export function prepareVerification(args, cwd = defaultRoot) {
       steps.push({
         id: file,
         needs: values.templates ? [templateTask] : [],
-        command: [
-          process.execPath,
-          "--test",
-          "--test-reporter=tap",
-          resolve(root, file),
-        ],
+        nodeFile: resolve(root, file),
       });
     }
   }
@@ -165,7 +174,43 @@ export function prepareVerification(args, cwd = defaultRoot) {
   return { root, snapshot, files, steps };
 }
 
-export async function executeVerification(plan, ticket, results) {
+const reporter = new URL("./lib/node-test-reporter.mjs", import.meta.url);
+
+function recordNodeResults({ code, signal, stdout }, batch, rows) {
+  const output = stdout.trimEnd();
+  const end = output.lastIndexOf("\n") + 1;
+  process.stdout.write(output.slice(0, end));
+
+  if (!output) throw new Error("Missing Node test report.");
+  const summaries = JSON.parse(output.slice(end));
+
+  for (const [index, { nodeFile }] of batch.entries()) {
+    const matches = summaries.filter((summary) => summary.file === nodeFile);
+    const summary = matches.length === 1 ? matches[0] : null;
+    const passed = summary?.counts?.passed;
+    const row = rows[index];
+
+    if (Number.isSafeInteger(passed) && passed >= 0) row.passed = passed;
+
+    if (Number.isFinite(summary?.duration_ms))
+      row.elapsedMs = summary.duration_ms;
+
+    if (summary?.success === false || summary?.counts?.failed > 0)
+      row.reason = "Node tests failed.";
+    else if (
+      summary?.success !== true ||
+      summary.counts?.failed !== 0 ||
+      !row.passed
+    )
+      row.reason = "Missing required passing test result.";
+    else row.status = "passed";
+  }
+
+  if ((code !== 0 || signal) && rows.every((row) => row.status === "passed"))
+    throw new Error(`Node test runner failed (${signal ?? code}).`);
+}
+
+export async function executeVerification(plan, ticket, results, host) {
   const { root, snapshot, files, steps } = plan;
 
   const validate = () => {
@@ -181,58 +226,90 @@ export async function executeVerification(plan, ticket, results) {
 
   let templates;
 
-  async function run([program, ...args], timeoutMs = 60_000, capture = true) {
-    const { code, signal, stdout } = await ticket.runCommand(program, args, {
+  function invoke([program, ...args], timeoutMs, capture) {
+    return ticket.runCommand(program, args, {
       cwd: root,
       timeoutMs,
       env: { ...process.env, TURBO_TELEMETRY_DISABLED: "1" },
       stdio: capture ? ["ignore", "pipe", "inherit"] : "inherit",
     });
+  }
+
+  async function run(command, timeoutMs = 60_000, capture = true) {
+    const { code, signal, stdout } = await invoke(command, timeoutMs, capture);
 
     if (code !== 0 || signal) {
       if (stdout) process.stdout.write(stdout);
       throw new Error(
-        `${program} failed (${signal ?? code ?? "missing exit status"}).`,
+        `${command[0]} failed (${signal ?? code ?? "missing exit status"}).`,
       );
     }
 
     return stdout;
   }
 
-  for (const step of steps) {
-    if (
-      step.needs.some(
-        (id) => !results.some((r) => r.id === id && r.status === "passed"),
-      )
-    ) {
+  const ready = (step) =>
+    step.needs.every((id) =>
+      results.some((r) => r.id === id && r.status === "passed"),
+    );
+
+  while (results.length < steps.length) {
+    const step = steps[results.length];
+
+    if (!ready(step)) {
       results.push({ id: step.id, status: "blocked" });
       continue;
     }
 
+    const batch = [step];
+
+    if (step.nodeFile) {
+      // INVARIANT: A fail-fast successor is never ready in the same wave.
+      const limit = verificationWorkers(4, host);
+
+      while (batch.length < limit) {
+        const next = steps[results.length + batch.length];
+
+        if (!next?.nodeFile || !ready(next)) break;
+        batch.push(next);
+      }
+    }
+
     const start = performance.now();
-    const result = { id: step.id, status: "failed" };
+    const rows = batch.map(({ id }) => ({ id, status: "failed" }));
 
     try {
       if (step.id === templateTask) {
         templates = await prepareTemplates(root, run);
-        result.reuse = templates.reuse;
+        rows[0].reuse = templates.reuse;
+        rows[0].status = "passed";
       } else {
-        const test = files.includes(step.id);
         templates?.validate();
-        const output = await run(step.command, 300_000, test);
 
-        if (test) {
-          process.stdout.write(output);
-          result.passed = Number(/^# pass (\d+)$/mu.exec(output)?.[1] ?? 0);
+        if (step.nodeFile) {
+          const output = await invoke(
+            [
+              process.execPath,
+              "--test",
+              `--test-reporter=${reporter.href}`,
+              `--test-concurrency=${batch.length}`,
+              ...batch.map((item) => item.nodeFile),
+            ],
+            300_000,
+            true,
+          );
 
-          if (!result.passed || !/^# fail 0$/mu.test(output))
-            throw new Error("Missing required passing test result.");
+          recordNodeResults(output, batch, rows);
+        } else {
+          await run(step.command, 300_000, false);
+          rows[0].status = "passed";
         }
       }
-
-      result.status = "passed";
     } catch (error) {
-      result.reason = error.message;
+      for (const row of rows) {
+        row.status = "failed";
+        row.reason = error.message;
+      }
 
       if (
         error.timedOut ||
@@ -241,8 +318,9 @@ export async function executeVerification(plan, ticket, results) {
       )
         throw error;
     } finally {
-      result.elapsedMs = performance.now() - start;
-      results.push(result);
+      const elapsedMs = performance.now() - start;
+
+      for (const row of rows) results.push({ elapsedMs, ...row });
     }
 
     validate();

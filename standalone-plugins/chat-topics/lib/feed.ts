@@ -92,12 +92,12 @@ function reconnectReason(node: ChatNode): string | null {
 export function rowLine(node: ChatNode): RowLine {
   const work = node.thread.work;
 
-  if (work === null) return { verb: "Open", reason: "Work summary unavailable" };
+  const verb = CARD_LABEL[cardStateOf(node.state)];
+
+  if (work === null) return { verb, reason: "Work summary unavailable" };
 
   const optionalDecision =
     node.state !== "need" && node.state !== "failed" && work.optionalInput.length > 0;
-
-  const label = optionalDecision ? "Open decision" : CARD_LABEL[cardStateOf(node.state)];
 
   const detail = [
     ...work.optionalInput.map((input) => input.label),
@@ -111,7 +111,10 @@ export function rowLine(node: ChatNode): RowLine {
     ...work.failures.map((failure) => failure.text),
   ];
 
-  return { verb: label, reason: [...new Set(detail)].join(" · ") };
+  return {
+    verb: optionalDecision ? "Open decision" : verb,
+    reason: [...new Set(detail)].join(" · "),
+  };
 }
 
 export function rowSummary(node: ChatNode, subtitle: string | null): string | null {
@@ -258,15 +261,4 @@ export function age(now: number, at: number): string {
   if (minutes < 24 * 60) return `${Math.floor(minutes / 60)}h`;
 
   return `${Math.floor(minutes / (24 * 60))}d`;
-}
-
-export function runningRows<T extends { entry: { sortAt: number; threadId?: string } }>(
-  items: readonly T[],
-  sortAtOf: (item: T) => number = (item) => item.entry.sortAt,
-) {
-  return [...items].sort(
-    (left, right) =>
-      sortAtOf(right) - sortAtOf(left) ||
-      (left.entry.threadId ?? "").localeCompare(right.entry.threadId ?? ""),
-  );
 }

@@ -38,7 +38,7 @@ import { StatusDot } from "@omnyo/shared-ui/status-dot";
 import { useChatSelected } from "./chat-selection.tsx";
 import { AnswerCard, AnswerSent } from "./answer-card.tsx";
 import { NeedsYouAction, NeedsYouFoot } from "./needs-you.tsx";
-import { rowLine, runningRows, upcomingLabel } from "../lib/feed.ts";
+import { rowLine, upcomingLabel } from "../lib/feed.ts";
 import { useGlanceCards } from "../lib/glance.ts";
 import { openIntentFromClick } from "../lib/list-memory.ts";
 import { type NeedsYouTone } from "../lib/needs-you.ts";
@@ -142,6 +142,9 @@ import {
   countFeedSections,
   feedItemKey,
   feedItemSection,
+  feedStatusRow,
+  itemActivityAt,
+  itemThreadId,
   isHiddenByCoworker,
   type FeedItem as Item,
   type FeedSection as Section,
@@ -344,41 +347,6 @@ interface FeedContext {
 }
 
 const keyOf = feedItemKey;
-
-function itemThreadId(item: Item): string {
-  return item.family?.thread.id ?? item.entry.threadId;
-}
-
-function itemActivityAt(
-  item: Item,
-  byId: ReadonlyMap<string, PluginSidebarThread>,
-  tree: ChatTree,
-): number {
-  const id = itemThreadId(item);
-  const node = tree.nodes.get(id);
-  const thread = byId.get(id);
-
-  const latestCause =
-    item.entry.card?.causes.reduce((max, cause) => Math.max(max, cause.at), 0) ?? 0;
-
-  let best = Math.max(item.entry.sortAt, latestCause);
-
-  if (thread !== undefined) best = Math.max(best, threadActivityAt(thread));
-
-  if (node !== undefined) {
-    for (const member of node.family) best = Math.max(best, threadActivityAt(member));
-  }
-
-  return best;
-}
-
-function itemGroup(item: Item): InboxSectionKey | "on-you" {
-  const section = feedItemSection(item);
-
-  if (section === "waiting" && item.entry.waiting?.group === "on-you") return "on-you";
-
-  return section;
-}
 
 function needsYou(item: Item): boolean {
   return !item.nested && inboxGroupOf(feedItemSection(item)) === "need";
@@ -2144,16 +2112,7 @@ export function InboxFeed({
   );
 
   const statusRows = useMemo(
-    () =>
-      rootItems.map((item) => ({
-        id: item.key,
-        group: itemGroup(item),
-        at:
-          item.section === "shelf"
-            ? (byId.get(itemThreadId(item))?.experimental_shelvedAt ??
-              itemActivityAt(item, byId, tree))
-            : itemActivityAt(item, byId, tree),
-      })),
+    () => rootItems.map((item) => feedStatusRow(item, byId, tree)),
     [rootItems, byId, tree],
   );
 
@@ -2174,15 +2133,6 @@ export function InboxFeed({
   const groupLayout = useMemo(
     () => inboxGroupLayout(groups, counts, isSectionFolded, runningExpanded),
     [groups, counts, isSectionFolded, runningExpanded],
-  );
-
-  const running = useMemo(
-    () =>
-      runningRows(
-        rootItems.filter((item) => !item.nested && feedItemSection(item) === "run"),
-        (item) => itemActivityAt(item, byId, tree),
-      ),
-    [rootItems, byId, tree],
   );
 
   const items = useMemo(() => {
@@ -2219,9 +2169,7 @@ export function InboxFeed({
         ? inShelfOrder(rows, tree.shelf, itemThreadId)
         : section === "waiting"
           ? waitingOrder(rows, now, (row) => itemActivityAt(row, byId, tree))
-          : section === "run"
-            ? running
-            : rows) {
+          : rows) {
         visible.push(item);
         const node = tree.nodes.get(itemThreadId(item));
 
@@ -2230,7 +2178,7 @@ export function InboxFeed({
     }
 
     return visible;
-  }, [rootItems, memberItems, nextStatusOrder, groupLayout, running, tree, byId, expanded, now]);
+  }, [rootItems, memberItems, nextStatusOrder, groupLayout, tree, byId, expanded, now]);
 
   const allWaitingEntries = useMemo(() => {
     const entries: InboxEntry[] = [];

@@ -47,6 +47,7 @@ export const overlayRegistry = [
     kind: "native",
     viewports: [[1280, 800, 1]],
     sites: [
+      components + "/AppToasterView.tsx#AppToasterView Toaster",
       components +
         "/thread/decision-view/ThreadDecisionViewLayer.tsx#ExpandedDecisionView data-omnyo-portaled-overlay",
     ],
@@ -99,6 +100,7 @@ export const overlayRegistry = [
     id: "ComposerStop",
     kind: "surface",
     sites: [
+      shared + "/tooltip.tsx#Tooltip Tooltip",
       components +
         "/promptbox/PromptStopButton.tsx#PromptStopButton TooltipContent",
     ],

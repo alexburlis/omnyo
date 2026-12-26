@@ -128,17 +128,31 @@ export function restoreRemovedThreadEntries(
   threadIds: ReadonlySet<string>,
 ): ThreadListEntry[] {
   const restored = [...current];
+  const firstSelected = previous.findIndex(({ id }) => threadIds.has(id));
+
+  if (firstSelected < 0) return restored;
+
+  const present = new Set(current.map(({ id }) => id));
+  let successorId: string | undefined;
   let insertionIndex = restored.length;
 
-  for (let index = previous.length - 1; index >= 0; index--) {
+  for (let index = previous.length - 1; index >= firstSelected; index--) {
     const thread = previous[index]!;
-    const currentIndex = restored.findIndex((entry) => entry.id === thread.id);
 
-    if (currentIndex >= 0) {
-      insertionIndex = currentIndex;
-    } else if (threadIds.has(thread.id)) {
-      restored.splice(insertionIndex, 0, thread);
+    if (present.has(thread.id)) {
+      successorId = thread.id;
+      continue;
     }
+
+    if (!threadIds.has(thread.id)) continue;
+
+    if (successorId !== undefined) {
+      insertionIndex = restored.findIndex((entry) => entry.id === successorId);
+      successorId = undefined;
+    }
+
+    restored.splice(insertionIndex, 0, thread);
+    present.add(thread.id);
   }
 
   return restored;

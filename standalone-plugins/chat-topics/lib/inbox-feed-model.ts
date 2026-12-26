@@ -1,5 +1,5 @@
 import { experimental_inboxClassification } from "@omnyo/plugin-sdk";
-import type { ChatNode, ChatTree } from "./grouping.ts";
+import { threadActivityAt, type ChatNode, type ChatTree, type GroupThread } from "./grouping.ts";
 import {
   asksWhileWorking,
   readyToArchive,
@@ -62,6 +62,54 @@ export function feedItemSection(item: Pick<FeedItem, "section" | "entry">): Inbo
   if (item.section === "running") return "run";
 
   return experimental_inboxClassification.section(item.entry);
+}
+
+type FeedThreads = ReadonlyMap<
+  string,
+  Pick<GroupThread, "createdAt" | "lastMessageAt" | "latestAttentionAt"> & {
+    experimental_shelvedAt?: number | null;
+  }
+>;
+
+export function itemThreadId(item: FeedItem): string {
+  return item.family?.thread.id ?? item.entry.threadId;
+}
+
+export function itemActivityAt(item: FeedItem, byId: FeedThreads, tree: ChatTree): number {
+  const id = itemThreadId(item);
+  const node = tree.nodes.get(id);
+  const thread = byId.get(id);
+
+  const latestCause =
+    item.entry.card?.causes.reduce((max, cause) => Math.max(max, cause.at), 0) ?? 0;
+
+  let best = Math.max(item.entry.sortAt, latestCause);
+
+  if (thread !== undefined) best = Math.max(best, threadActivityAt(thread));
+
+  if (node !== undefined) {
+    for (const member of node.family) best = Math.max(best, threadActivityAt(member));
+  }
+
+  return best;
+}
+
+export function feedStatusRow(item: FeedItem, byId: FeedThreads, tree: ChatTree) {
+  const section = feedItemSection(item);
+
+  if (section === "run") {
+    const thread = item.family?.thread ?? byId.get(item.entry.threadId);
+
+    return { id: item.key, group: section, at: thread?.createdAt ?? 0 };
+  }
+
+  const group =
+    section === "waiting" && item.entry.waiting?.group === "on-you" ? "on-you" : section;
+
+  const shelvedAt =
+    section === "shelf" ? byId.get(itemThreadId(item))?.experimental_shelvedAt : null;
+
+  return { id: item.key, group, at: shelvedAt ?? itemActivityAt(item, byId, tree) };
 }
 
 export function countFeedSections(

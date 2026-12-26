@@ -1,18 +1,28 @@
 import { useContext } from "react";
+import {
+  TransientOverlayContext,
+  usePortalRetentionProps,
+} from "@omnyo/shared-ui/lib/portal-scope";
 import { PluginContext } from "@/components/plugin/plugin-context";
 
-export function usePortalScopeProps(): {
-  "data-omnyo-portaled-overlay": "";
-  "data-omnyo-plugin-root"?: "";
-  "data-omnyo-plugin"?: string;
-} {
-  const pluginId = useContext(PluginContext);
+export {
+  useDismissOnOwnerHide,
+  useTransientOpenState,
+} from "@omnyo/shared-ui/lib/portal-scope";
 
-  return pluginId === null
-    ? { "data-omnyo-portaled-overlay": "" }
-    : {
-        "data-omnyo-portaled-overlay": "",
-        "data-omnyo-plugin-root": "",
-        "data-omnyo-plugin": pluginId,
-      };
+export function usePortalScopeProps() {
+  const pluginId = useContext(PluginContext);
+  const owner = useContext(TransientOverlayContext);
+  const retention = usePortalRetentionProps();
+
+  return {
+    ...(owner ? retention : {}),
+    "data-omnyo-portaled-overlay": "" as const,
+    ...(pluginId === null
+      ? {}
+      : {
+          "data-omnyo-plugin-root": "" as const,
+          "data-omnyo-plugin": pluginId,
+        }),
+  };
 }

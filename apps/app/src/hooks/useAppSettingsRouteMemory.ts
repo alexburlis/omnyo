@@ -1,17 +1,29 @@
-import { useEffect, useRef } from "react";
-import { matchPath, useLocation } from "react-router-dom";
+import { useLayoutEffect, useRef } from "react";
+import { atom, useStore } from "jotai";
+import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
+import {
+  matchPath,
+  parsePath,
+  useLocation,
+  useNavigate,
+} from "react-router-dom";
 import {
   getRootComposeRoutePath,
   getSettingsRoutePath,
   isSettingsRedirectPath,
   isToolsRoutePath,
   SETTINGS_ROUTE_PATH,
+  APP_ROOT_ROUTE_PATH,
+  THREAD_DETAIL_ROUTE_PATH,
+  PROJECTLESS_THREAD_DETAIL_ROUTE_PATH,
+  LEGACY_PROJECT_COMPOSE_ROUTE_PATH,
 } from "@/lib/route-paths";
 import {
   TEAM_CHAT_PLUGIN_ID,
   TEAM_CHAT_ROUTE_PATH,
   useTeamMe,
 } from "@/lib/team";
+import { findRouteReturn } from "@/lib/app-route-history";
 import { usePluginList } from "@/hooks/queries/plugin-settings-queries";
 
 interface AppSettingsRouteMemory {
@@ -28,14 +40,60 @@ function getLocationRoutePath(location: {
   return `${location.pathname}${location.search}${location.hash}`;
 }
 
-function isSettingsRoutePath(pathname: string): boolean {
+export function isSettingsRoutePath(path: string): boolean {
+  const { pathname = "" } = parsePath(path);
+
   return (
     matchPath(`${SETTINGS_ROUTE_PATH}/*`, pathname) !== null ||
     isSettingsRedirectPath(pathname)
   );
 }
 
+const pendingSettingsExit = atom<{ key: string; path: string } | null>(null);
+
+export function useSettingsNavigate() {
+  const store = useStore();
+  const location = useLocation();
+  const navigate = useNavigate();
+
+  return (path: string, intent: "open" | "back" = "open") => {
+    if (getLocationRoutePath(location) === path) return;
+
+    const returning =
+      isSettingsRoutePath(location.pathname) &&
+      (intent === "back" || !isSettingsRoutePath(path));
+
+    if (returning) {
+      const target = findRouteReturn(
+        location.key,
+        intent === "back" && !parsePath(path).search
+          ? (url) => matchPath(path, parsePath(url).pathname ?? "") !== null
+          : (url) => url === path,
+        isSettingsRoutePath,
+      );
+
+      if (target?.kind === "match") {
+        void navigate(target.delta);
+
+        return;
+      }
+
+      if (target?.kind === "first" && intent !== "back") {
+        store.set(pendingSettingsExit, { key: target.key, path });
+        void navigate(target.delta);
+
+        return;
+      }
+    }
+
+    void navigate(path, { replace: returning });
+  };
+}
+
 export function useAppSettingsRouteMemory(): AppSettingsRouteMemory {
+  const store = useStore();
+  const navigate = useNavigate();
+  const compact = useIsCompactViewport();
   const location = useLocation();
   const teamMe = useTeamMe().data;
   const pluginListQuery = usePluginList({ enabled: true });
@@ -62,60 +120,75 @@ export function useAppSettingsRouteMemory(): AppSettingsRouteMemory {
     ? getSettingsRoutePath("team")
     : SETTINGS_ROUTE_PATH;
 
-  const hasSeenAppRouteRef = useRef(!isSettingsRoute);
+  const lastApp = useRef<string | null>(null);
+  const lastCoreApp = useRef<string | null>(null);
+  const lastSettings = useRef<string | null>(null);
 
-  const hasSeenCoreAppRouteRef = useRef(
-    !isSettingsRoute && !isCurrentToolsRoute,
-  );
+  useLayoutEffect(() => {
+    const pending = store.get(pendingSettingsExit);
 
-  const hasSeenSettingsRouteRef = useRef(isSettingsRoute);
+    if (pending) {
+      store.set(pendingSettingsExit, null);
 
-  const lastAppRoutePathRef = useRef(
-    isSettingsRoute ? defaultAppPath : currentRoutePath,
-  );
+      if (location.key === pending.key && isSettingsRoute) {
+        void navigate(pending.path, { replace: true });
 
-  const lastCoreAppRoutePathRef = useRef(
-    isSettingsRoute || isCurrentToolsRoute ? defaultAppPath : currentRoutePath,
-  );
+        return;
+      }
+    }
 
-  const lastSettingsRoutePathRef = useRef(
-    isSettingsRoute ? currentRoutePath : defaultSettingsPath,
-  );
-
-  useEffect(() => {
     if (isSettingsRoute) {
-      hasSeenSettingsRouteRef.current = true;
-      lastSettingsRoutePathRef.current = currentRoutePath;
+      lastSettings.current = currentRoutePath;
 
       return;
     }
 
-    hasSeenAppRouteRef.current = true;
-    lastAppRoutePathRef.current = currentRoutePath;
+    lastApp.current = currentRoutePath;
 
-    if (isCurrentToolsRoute) {
-      return;
-    }
+    if (!isCurrentToolsRoute) lastCoreApp.current = currentRoutePath;
+  }, [
+    currentRoutePath,
+    isCurrentToolsRoute,
+    isSettingsRoute,
+    location.key,
+    navigate,
+    store,
+  ]);
 
-    hasSeenCoreAppRouteRef.current = true;
-    lastCoreAppRoutePathRef.current = currentRoutePath;
-  }, [currentRoutePath, isCurrentToolsRoute, isSettingsRoute]);
+  function appDestination(previous: string | null) {
+    if (!previous) return defaultAppPath;
+
+    if (!isChatOnlyMember) return previous;
+
+    const { pathname = "" } = parsePath(previous);
+
+    if (
+      [
+        APP_ROOT_ROUTE_PATH,
+        THREAD_DETAIL_ROUTE_PATH,
+        PROJECTLESS_THREAD_DETAIL_ROUTE_PATH,
+        LEGACY_PROJECT_COMPOSE_ROUTE_PATH,
+      ].some((pattern) => matchPath(pattern, pathname))
+    )
+      return defaultAppPath;
+
+    if (teamChatDisabled && pathname === TEAM_CHAT_ROUTE_PATH)
+      return defaultAppPath;
+
+    return previous;
+  }
 
   return {
     appRoutePath: isSettingsRoute
-      ? hasSeenAppRouteRef.current
-        ? lastAppRoutePathRef.current
-        : defaultAppPath
+      ? appDestination(lastApp.current)
       : currentRoutePath,
     settingsRoutePath: isSettingsRoute
       ? currentRoutePath
-      : hasSeenSettingsRouteRef.current
-        ? lastSettingsRoutePathRef.current
-        : defaultSettingsPath,
+      : compact
+        ? SETTINGS_ROUTE_PATH
+        : (lastSettings.current ?? defaultSettingsPath),
     toolsBackRoutePath: isCurrentToolsRoute
-      ? hasSeenCoreAppRouteRef.current
-        ? lastCoreAppRoutePathRef.current
-        : defaultAppPath
+      ? appDestination(lastCoreApp.current)
       : currentRoutePath,
   };
 }
