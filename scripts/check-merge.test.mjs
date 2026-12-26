@@ -53,7 +53,9 @@ function fixture({
     }
 
     if (args[0] === "diff") {
-      return changedFiles.join("\0");
+      assert.ok(args.includes("--name-status"));
+
+      return changedFiles.map((file) => "M\0" + file + "\0").join("");
     }
 
     if (args[0] === "show") {
@@ -270,5 +272,55 @@ test("only accepts a pull request number", async () => {
     const f = fixture();
     await assert.rejects(f.verify(args), /Usage/u);
     assert.deepEqual(f.commands, []);
+  }
+});
+
+test("settles mandatory and unrelated paths without fetching any blobs", async () => {
+  const sources = Array.from(
+    { length: 25 },
+    (_, n) => "apps/server/src/" + n + ".ts",
+  );
+
+  for (const [changedFiles, expected] of [
+    [[sources[0], "apps/desktop/package.json", "apps/app/src/Page.tsx"], true],
+    [sources, true],
+    [["scripts/tasks.mjs", "README.md"], false],
+  ]) {
+    const f = fixture({ changedFiles });
+    assert.equal((await f.verify()).nativeOverlayChecked, expected);
+    assert.deepEqual(
+      f.commands.filter(([, op]) => op === "show"),
+      [],
+    );
+  }
+});
+
+test("inspects both revisions, stops at a site and keeps native coverage on read failure", async () => {
+  const file = "apps/server/src/window.ts";
+  const plain = "export const value = 0;";
+  const site = "new BrowserWindow({ alwaysOnTop: true });";
+
+  for (const [before, after] of [
+    [site, plain],
+    [plain, site],
+    [undefined, plain],
+  ]) {
+    const blobs = { [head + ":" + file]: after };
+
+    if (before) blobs[base + ":" + file] = before;
+
+    const f = fixture({
+      changedFiles: [file, "apps/server/src/other.ts"],
+      blobs,
+    });
+
+    assert.equal((await f.verify()).nativeOverlayChecked, true);
+    assert.deepEqual(
+      f.commands
+        .filter(([, op]) => op === "show")
+        .map(([, , ref]) => ref)
+        .sort(),
+      [head + ":" + file, base + ":" + file].sort(),
+    );
   }
 });
