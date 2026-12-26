@@ -1289,6 +1289,50 @@ describe("BottomAnchoredScrollBody", () => {
     expect(timeline.viewport.scrollTop).toBe(830);
   });
 
+  it("keeps the static rim local to the moving timeline until scrolling settles", () => {
+    vi.useFakeTimers();
+
+    try {
+      const ids = rowIds("row", 10);
+
+      const pane = () =>
+        renderTimeline({
+          ids,
+          heights: uniformHeights(ids),
+          footer: <div data-follow-up-composer-anchor="" />,
+        });
+
+      const first = pane();
+      const second = pane();
+      const footer = first.viewport.querySelector("[data-scroll-footer]")!;
+
+      const scrolling = "[data-timeline-scrolling]";
+
+      fireEvent.scroll(footer.firstElementChild!);
+      expect(footer.matches(scrolling)).toBe(false);
+
+      first.userScrollTo(300);
+      expect(footer.matches(scrolling)).toBe(true);
+      expect(second.viewport.querySelector(scrolling)).toBeNull();
+
+      vi.advanceTimersByTime(100);
+      first.viewport.scrollTop = 320;
+      first.deliverScrollEvent();
+      fireEvent(first.viewport, new Event("scrollend"));
+      vi.advanceTimersByTime(100);
+      expect(footer.matches(scrolling)).toBe(true);
+      vi.advanceTimersByTime(50);
+      expect(footer.matches(scrolling)).toBe(false);
+
+      first.userScrollTo(260);
+      expect(footer.matches(scrolling)).toBe(true);
+      first.unmount();
+      expect(footer.matches(scrolling)).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("stays detached across long momentum scrolling beyond 350ms", () => {
     vi.useFakeTimers();
 

@@ -101,7 +101,9 @@ describe("timeline and overlay materials", () => {
         "utf8",
       );
 
-      const [base, enhanced] = css.split("@media ");
+      const [base, enhanced] = css.split(
+        /@media (?=[^{]*prefers-reduced-transparency)/u,
+      );
 
       expect(base).toContain(selector);
       expect(base).toMatch(/background(?:-color)?: var\(--popover\)/u);
