@@ -36,7 +36,7 @@ function failedOutcome(): BootOutcome {
   return { kind: "failed" };
 }
 
-export function readInlinePageBoot(source: unknown): PageBoot | null {
+export function takeInlinePageBoot(source: unknown): PageBoot | null {
   if (typeof source !== "object" || source === null) return null;
   const version: unknown = Reflect.get(source, "version");
   const startedAt: unknown = Reflect.get(source, "startedAt");
@@ -49,6 +49,9 @@ export function readInlinePageBoot(source: unknown): PageBoot | null {
     !(promise instanceof Promise)
   )
     return null;
+
+  // INVARIANT: Route preload callbacks retain the inline object for the page lifetime.
+  Reflect.deleteProperty(source, "promise");
 
   const outcome = promise.then((raw: unknown): BootOutcome => {
     const parsed = inlineBootResultSchema.safeParse(raw);
@@ -109,7 +112,7 @@ export async function startAppBootCache(
   const cache = await startBootCache({
     queryClient,
     origin: window.location.origin,
-    page: readInlinePageBoot(Reflect.get(window, PAGE_BOOT_GLOBAL)),
+    page: takeInlinePageBoot(Reflect.get(window, PAGE_BOOT_GLOBAL)),
     store: indexedDbBootSnapshotStore,
     requestBoot,
     clearLastKnownCaches: () => {
