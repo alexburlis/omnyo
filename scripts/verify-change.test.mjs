@@ -830,6 +830,15 @@ test(
       );
     const input = [...names, names[0]];
 
+    const trace = join(f.root, "node_modules/trace.cjs");
+    f.write(
+      "node_modules/trace.cjs",
+      `if (process.argv[3] === "${templateTask}")
+      require("node:fs").appendFileSync(${JSON.stringify(join(f.root, ".turbo/launches"))}, "x");
+    `,
+    );
+    environment(t, "NODE_OPTIONS", `--require="${trace}"`);
+
     for (const i of [1, 2, 3]) {
       if (i === 3) f.write(generated, "corruption");
       const { results } = await f.batch(input);
@@ -837,6 +846,7 @@ test(
       assert.equal(results.length, 1);
       assert.equal(results[0].status, "passed");
       assert.equal(f.count(), i === 3 ? 2 : 1);
+      assert.equal(f.read(".turbo/launches").length, i === 3 ? 2 : 1);
       assert.equal(f.read(pkg + "/.handled").length, i * 2);
     }
 
