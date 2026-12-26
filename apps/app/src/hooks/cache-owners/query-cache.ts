@@ -833,19 +833,25 @@ export function updateCachedThreadStatusState(
   );
 }
 
-export function captureThreadListRead(
+function indexThreadsById(threads: readonly ThreadListEntry[]) {
+  const byId = new Map<string, ThreadListEntry>();
+
+  for (const thread of threads) byId.set(thread.id, thread);
+
+  return byId;
+}
+
+function captureThreadListRead(
   queryClient: QueryClient,
   previous: readonly ThreadListEntry[],
 ) {
-  const baseline = new Map(previous.map((thread) => [thread.id, thread]));
+  const baseline = indexThreadsById(previous);
   const generation = getComposerStateGeneration(queryClient);
 
   return (
     incoming: ThreadListEntry[],
-    current: readonly ThreadListEntry[],
+    byId: ReadonlyMap<string, ThreadListEntry>,
   ): ThreadListEntry[] => {
-    const byId = new Map(current.map((thread) => [thread.id, thread]));
-
     return incoming.map((thread) => {
       const cached = byId.get(thread.id);
       const before = baseline.get(thread.id);
@@ -872,23 +878,22 @@ export async function readSidebarNavigation(
   queryClient: QueryClient,
   load: () => Promise<SidebarBootstrapResponse>,
 ): Promise<SidebarBootstrapResponse> {
-  const key = sidebarNavigationQueryKey();
-  const previous = queryClient.getQueryData<SidebarBootstrapResponse>(key);
-
   const reconcile = captureThreadListRead(
     queryClient,
-    previous ? listSidebarNavigationThreads(previous) : [],
+    getCachedSidebarNavigationThreads(queryClient),
   );
 
   const response = await load();
-  const current = queryClient.getQueryData<SidebarBootstrapResponse>(key);
-  const currentThreads = current ? listSidebarNavigationThreads(current) : [];
+
+  const currentById = indexThreadsById(
+    getCachedSidebarNavigationThreads(queryClient),
+  );
 
   const project = (
     entry: SidebarNavigationProject,
   ): SidebarNavigationProject => ({
     ...entry,
-    threads: reconcile(entry.threads, currentThreads),
+    threads: reconcile(entry.threads, currentById),
   });
 
   return {
@@ -907,10 +912,9 @@ export async function readThreadList(
   const reconcile = captureThreadListRead(queryClient, previous);
   const response = await load();
 
-  return reconcile(
-    response,
-    queryClient.getQueryData<ThreadListEntry[]>(key) ?? [],
-  );
+  const current = queryClient.getQueryData<ThreadListEntry[]>(key) ?? [];
+
+  return reconcile(response, indexThreadsById(current));
 }
 
 export async function readThreadState<
