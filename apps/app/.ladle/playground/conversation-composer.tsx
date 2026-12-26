@@ -1,5 +1,8 @@
 import type { ReactNode, RefObject } from "react";
-import { ComposerPanel } from "@/components/promptbox/ComposerPanels";
+import {
+  ComposerPanel,
+  ComposerPanelsProvider,
+} from "@/components/promptbox/ComposerPanels";
 import { Button } from "@omnyo/shared-ui/button";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { StatusDot, type StatusTone } from "@omnyo/shared-ui/status-dot";
@@ -10,6 +13,17 @@ import {
 import { ComposerAboveDock } from "@/components/promptbox/chrome/ComposerCrownBand";
 import { COMPOSER_SEND_BUTTON_CLASS } from "@/components/promptbox/composer-tool-button";
 import { ThreadTimelineScrollToBottomButton } from "@/views/thread-detail/ThreadTimelineScrollToBottomButton";
+import { ComposerChromeProvider } from "@/components/promptbox/chrome/composer-chrome-registry";
+import { ComposerErrorCard } from "@/components/promptbox/chrome/ComposerErrorCard";
+import { ComposerUnifiedStrip } from "@/components/promptbox/chrome/ComposerUnifiedStrip";
+import { MobileTwoTapArchiveButton } from "@/components/promptbox/chrome/MobileTwoTapArchiveButton";
+import {
+  SampleActivity,
+  SampleQueue,
+  SampleRecovery,
+} from "./composer-samples";
+import type { ComposerSample } from "./settings";
+import "./composer-preview.css";
 
 type ComposerChat = {
   draft: string;
@@ -20,7 +34,13 @@ type ComposerChat = {
   tone: StatusTone;
 };
 
-function SceneGlance({ chat }: { chat: ComposerChat }) {
+function SceneGlance({
+  chat,
+  summary,
+}: {
+  chat: ComposerChat;
+  summary: boolean;
+}) {
   const status =
     chat.tone === "active"
       ? "Working"
@@ -33,6 +53,17 @@ function SceneGlance({ chat }: { chat: ComposerChat }) {
   return (
     <ComposerPanel
       title="Glance"
+      status={summary && <StatusDot tone={chat.tone} />}
+      summary={
+        summary && (
+          <span className="flex min-w-0 items-center gap-1.5">
+            <span className="shrink-0 font-medium text-foreground">
+              {status}
+            </span>
+            <span className="truncate">· {headline}</span>
+          </span>
+        )
+      }
       icon={<Icon name="ListTodo" className="size-4 shrink-0" />}
     >
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
@@ -115,6 +146,9 @@ function SceneGlance({ chat }: { chat: ComposerChat }) {
 }
 
 export function SceneComposer({
+  sample,
+  compactLayout,
+  onArchive,
   chat,
   activity,
   editor,
@@ -122,6 +156,9 @@ export function SceneComposer({
   onSend,
   children,
 }: {
+  sample: ComposerSample;
+  compactLayout: boolean;
+  onArchive?: () => void;
   chat: ComposerChat;
   activity: boolean;
   editor: RefObject<HTMLTextAreaElement | null>;
@@ -129,82 +166,141 @@ export function SceneComposer({
   onSend: () => void;
   children: ReactNode;
 }) {
+  const show =
+    sample === "chat" ? activity && Boolean(chat.reply) : sample !== "empty";
+
+  const queued = sample === "queued" || sample === "recovery";
+  const working = sample === "working" || queued;
+  const tone = sample === "chat" ? chat.tone : working ? "active" : "success";
+  const comparing = sample !== "chat";
+
   return (
-    <ComposerAboveDock
-      scrollToBottom={
-        <ThreadTimelineScrollToBottomButton active={chat.tone === "active"} />
-      }
-      isPrimaryComposer
-      showsPrompt
-      hasDockSurface
-      hasMobileActionRow={false}
-      upperChrome={null}
-      crown={activity && chat.reply ? <SceneGlance chat={chat} /> : null}
-      anchorContent={
-        <>
-          <div data-follow-up-composer="" className="relative z-20">
-            <div
-              data-promptbox=""
-              className={promptBoxFrameClass(DOCKED_PROMPT_SURFACE)}
-            >
-              <textarea
-                ref={editor}
-                data-promptbox-editor-scroll=""
-                aria-label="Message"
-                value={chat.draft}
-                placeholder={
-                  chat.prompt || chat.sent.length
-                    ? "Ask a follow-up"
-                    : "Ask anything"
+    <ComposerChromeProvider>
+      <ComposerPanelsProvider>
+        {show && (
+          <>
+            <SceneGlance chat={{ ...chat, tone }} summary={comparing} />
+            {comparing && (
+              <ComposerPanel
+                panelKey="goal"
+                title="Goal"
+                icon={<Icon name="Target" className="size-3.5 shrink-0" />}
+                status={
+                  <span className="flex items-center gap-1.5">
+                    <StatusDot tone={tone} />
+                    <span data-panel-status-text="">
+                      {working ? "Active" : "Done"}
+                    </span>
+                  </span>
                 }
-                rows={1}
-                className="block max-h-[20dvh] w-full resize-none field-sizing-content overflow-y-auto bg-transparent px-4 py-2.5 text-base leading-relaxed outline-none placeholder:text-muted-foreground"
-                onChange={(event) => onDraft(event.target.value)}
-                onKeyDown={(event) => {
-                  if (
-                    event.key === "Enter" &&
-                    !event.shiftKey &&
-                    !event.nativeEvent.isComposing
-                  ) {
-                    event.preventDefault();
-                    onSend();
-                  }
-                }}
+                summary={chat.prompt}
+              >
+                <p className="px-3.5 py-3 text-sm wrap-anywhere">
+                  {chat.prompt}
+                </p>
+              </ComposerPanel>
+            )}
+            {working && <SampleActivity />}
+            {sample === "recovery" && <SampleRecovery />}
+          </>
+        )}
+        <ComposerAboveDock
+          scrollToBottom={
+            <ThreadTimelineScrollToBottomButton active={tone === "active"} />
+          }
+          isPrimaryComposer
+          showsPrompt
+          hasDockSurface
+          hasMobileActionRow={false}
+          upperChrome={<ComposerErrorCard resetKey={sample} />}
+          crown={
+            <>
+              <ComposerUnifiedStrip
+                showPanelsSlot
+                resetKey={sample}
+                trailingAction={
+                  comparing && onArchive ? (
+                    <MobileTwoTapArchiveButton onArchive={onArchive} />
+                  ) : null
+                }
               />
+              {show && queued && <SampleQueue />}
+            </>
+          }
+          anchorContent={
+            <>
               <div
-                data-promptbox-action-row=""
-                className="relative flex min-h-11.5 min-w-0 items-center gap-1 pt-1.5 pr-3.25 pb-2 pl-3.5 select-none max-md:min-h-9"
+                data-follow-up-composer=""
+                data-preview-layout={compactLayout ? "compact" : "original"}
+                className="relative z-20"
               >
                 <div
-                  data-promptbox-standard-actions=""
-                  className="flex min-w-0 flex-1 items-center gap-1"
+                  data-promptbox=""
+                  className={promptBoxFrameClass(DOCKED_PROMPT_SURFACE)}
                 >
-                  {children}
-                </div>
-                <div data-promptbox-submit-group="" className="flex shrink-0">
-                  <Button
-                    data-promptbox-submit-action=""
-                    className={COMPOSER_SEND_BUTTON_CLASS}
-                    aria-label="Send message"
-                    size="sm"
-                    disabled={!chat.draft.trim()}
-                    onClick={onSend}
+                  <textarea
+                    ref={editor}
+                    data-promptbox-editor-scroll=""
+                    aria-label="Message"
+                    value={chat.draft}
+                    placeholder={
+                      chat.prompt || chat.sent.length
+                        ? "Ask a follow-up"
+                        : "Ask anything"
+                    }
+                    rows={1}
+                    className="block max-h-[20dvh] w-full resize-none field-sizing-content overflow-y-auto bg-transparent px-4 py-2.5 text-base leading-relaxed outline-none placeholder:text-muted-foreground"
+                    onChange={(event) => onDraft(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (
+                        event.key === "Enter" &&
+                        !event.shiftKey &&
+                        !event.nativeEvent.isComposing
+                      ) {
+                        event.preventDefault();
+                        onSend();
+                      }
+                    }}
+                  />
+                  <div
+                    data-promptbox-action-row=""
+                    className="relative flex min-h-11.5 min-w-0 items-center gap-1 pt-1.5 pr-3.25 pb-2 pl-3.5 select-none max-md:min-h-9"
                   >
-                    <Icon name="ArrowRight" className="size-4" />
-                  </Button>
+                    <div
+                      data-promptbox-standard-actions=""
+                      className="flex min-w-0 flex-1 items-center gap-1"
+                    >
+                      {children}
+                    </div>
+                    <div
+                      data-promptbox-submit-group=""
+                      className="flex shrink-0"
+                    >
+                      <Button
+                        data-promptbox-submit-action=""
+                        className={COMPOSER_SEND_BUTTON_CLASS}
+                        aria-label="Send message"
+                        size="sm"
+                        disabled={!chat.draft.trim()}
+                        onClick={onSend}
+                      >
+                        <Icon name="ArrowRight" className="size-4" />
+                      </Button>
+                    </div>
+                  </div>
                 </div>
               </div>
-            </div>
-          </div>
-          {activity && chat.tone === "active" && (
-            <span
-              aria-hidden="true"
-              data-composer-working=""
-              className="omnyo-swell-colors"
-            />
-          )}
-        </>
-      }
-    />
+              {show && tone === "active" && (
+                <span
+                  aria-hidden="true"
+                  data-composer-working=""
+                  className="omnyo-swell-colors"
+                />
+              )}
+            </>
+          }
+        />
+      </ComposerPanelsProvider>
+    </ComposerChromeProvider>
   );
 }

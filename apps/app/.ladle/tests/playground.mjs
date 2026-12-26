@@ -269,13 +269,17 @@ try {
   await expect(toast.first()).toHaveCSS("backdrop-filter", /blur\(20px\)/);
   await expect(toast.first()).toHaveCSS("backdrop-filter", /omnyo-glass-edge/);
   await expect(toast.last()).toHaveCSS("opacity", "1");
-  await toast.evaluateAll(async (items) => {
-    await Promise.all(
-      items.flatMap((el) =>
-        el.getAnimations().map((animation) => animation.finished),
-      ),
-    );
-  });
+
+  const settleToasts = () =>
+    toast.evaluateAll(async (items) => {
+      await Promise.all(
+        items.flatMap((el) =>
+          el.getAnimations().map((animation) => animation.finished),
+        ),
+      );
+    });
+
+  await settleToasts();
   await assertGlass(page, preview, [
     ...(await toast.all()),
     composer,
@@ -564,6 +568,9 @@ try {
   ).toHaveCount(2);
   await expect(scrollTitle).toHaveCSS("opacity", "0");
 
+  await expect(toast.first()).toHaveAttribute("data-mounted", "true");
+  await settleToasts();
+
   const mobileToastBox = await preview.locator("html").evaluate(() => {
     const toaster = document.querySelector("[data-sonner-toaster]");
     const firstToast = document.querySelector("[data-sonner-toast]");
@@ -622,9 +629,122 @@ try {
   assert(
     await page.evaluate(() => document.documentElement.scrollWidth <= 390),
   );
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto(new URL("?composer=queued", url).href);
+  const strip = preview.locator("[data-composer-strip]");
+  const queue = preview.getByRole("region", { name: "Queued messages" });
+  const draft = preview.getByLabel("Message", { exact: true });
+  const archive = strip.locator("[data-mobile-archive-button]");
+  const editorHeight = () => editor.evaluate((el) => el.offsetHeight);
+
+  async function checkStrip() {
+    await expect(strip).toBeVisible();
+    await expect
+      .poll(() =>
+        strip.evaluate((el) => {
+          const row = el.getBoundingClientRect();
+
+          const frame = el
+            .closest("[data-follow-up-composer-anchor]")
+            .getBoundingClientRect();
+
+          if (row.width < frame.width - 1 || row.height > 41) return false;
+
+          return [...el.querySelectorAll("button")].every((control) => {
+            const { left, top, width, height } =
+              control.getBoundingClientRect();
+
+            const hit = document.elementFromPoint(
+              left + width / 2,
+              top + height / 2,
+            );
+
+            return (
+              left >= row.left - 1 &&
+              left + width <= row.right + 1 &&
+              control.contains(hit)
+            );
+          });
+        }),
+      )
+      .toBe(true);
+  }
+
+  for (const viewport of [1440, 390, 320]) {
+    await page.setViewportSize({ width: viewport, height: 844 });
+    await button(viewport === 1440 ? "Desktop" : "Phone").click();
+    await button("Queue").click();
+    await expect(queue.getByRole("listitem")).toHaveCount(1);
+    await checkStrip();
+    const compactHeight = await editorHeight();
+
+    await original.click();
+    await expect(
+      preview.locator('[data-preview-layout="original"]'),
+    ).toBeVisible();
+    assert((await editorHeight()) > compactHeight);
+    await original.click();
+    await queue.getByRole("button", { name: "Expand queue" }).click();
+    await expect(queue.getByRole("listitem")).toHaveCount(3);
+    await button("Working").click();
+    await expect(queue).toHaveCount(0);
+    await checkStrip();
+    await strip.locator("[data-composer-strip-overflow]").click();
+    await expect(strip.getByRole("region", { name: "Waiting" })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await checkStrip();
+
+    if (viewport < 768) {
+      await archive.click();
+      await expect(archive).toHaveAttribute("aria-pressed", "true");
+      await checkStrip();
+      await page.keyboard.press("Escape");
+      await expect(archive).toHaveAttribute("aria-pressed", "false");
+    }
+
+    await button("Idle").click();
+    await checkStrip();
+    await glance.click();
+    const panel = preview.getByRole("region", { name: "Glance" });
+
+    await expect(panel).toBeVisible();
+    assert(
+      Math.abs(
+        (await panel.boundingBox()).width - (await strip.boundingBox()).width,
+      ) < 2,
+    );
+    await strip.locator('[data-panel-toggle="goal"]').click();
+    await expect(panel).toHaveCount(0);
+    await expect(strip.getByRole("region", { name: "Goal" })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await button("Empty").click();
+    await expect(strip).toHaveCount(0);
+    await expect.poll(() => band.evaluate((el) => el.offsetHeight)).toBe(0);
+    await draft.fill("Check the station list.\nKeep the map visible.");
+    await expect.poll(editorHeight).toBeGreaterThan(compactHeight);
+    await button("Recovery").click();
+    await preview.getByRole("button", { name: "Retry" }).click();
+    await expect(preview.getByRole("alert")).toHaveCount(0);
+    await expect(draft).toHaveValue(
+      "Check the station list.\nKeep the map visible.",
+    );
+    await draft.fill("W".repeat(90));
+    const textBox = await draft.boundingBox();
+
+    const sendBox = await preview
+      .getByRole("button", { name: "Send message", exact: true })
+      .boundingBox();
+
+    assert(textBox.y + textBox.height <= sendBox.y + 1);
+    await draft.clear();
+    await expect.poll(editorHeight).toBe(compactHeight);
+    await button("Reset all").click();
+    await expect(button("Default")).toHaveAttribute("aria-pressed", "true");
+  }
+
   assert.deepEqual(errors, []);
   console.log(
-    "PASS: fixed icon rail, picker, glass, Glance, actionable toasts, live controls, menu, switch, sharing, reset and phone",
+    "PASS: fixed icon rail, picker, glass, Glance, actionable toasts, live controls, menu, switch, sharing, reset, phone and compact composer states",
   );
 } finally {
   await browser.close();

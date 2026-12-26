@@ -78,11 +78,13 @@ import {
 } from "@/components/ui/page-shell";
 import "@/components/layout/AppPageHeader.css";
 import { SceneComposer } from "./conversation-composer";
-import type { Settings } from "./settings";
+import type { ComposerSample, Settings } from "./settings";
 import atlasMap from "./atlas-map.svg?inline";
 import "./scene.css";
 
 type SceneProps = {
+  composer: ComposerSample;
+  compactLayout: boolean;
   settings: Settings;
   replay: number;
   glanceToggle: number;
@@ -208,6 +210,8 @@ export function Scene(props: SceneProps) {
 }
 
 function Workspace({
+  composer,
+  compactLayout,
   settings,
   replay,
   glanceToggle,
@@ -739,6 +743,8 @@ function Workspace({
         >
           <Conversation
             key={active.id}
+            composer={composer}
+            compactLayout={compactLayout}
             chat={active}
             activity={activity}
             settings={settings}
@@ -870,12 +876,16 @@ function SceneTranscript({
 }
 
 function Conversation({
+  composer,
+  compactLayout,
   chat,
   activity,
   settings,
   editor,
   update,
 }: {
+  composer: ComposerSample;
+  compactLayout: boolean;
   chat: Chat;
   activity: boolean;
   settings: Settings;
@@ -1097,6 +1107,13 @@ function Conversation({
         maxWidthClassName="max-w-[var(--omnyo-chat-max-width,836px)]"
         footer={
           <SceneComposer
+            sample={composer}
+            compactLayout={compactLayout}
+            onArchive={
+              compact && !chat.archived
+                ? () => update({ archived: true })
+                : undefined
+            }
             chat={chat}
             activity={activity}
             editor={editor}
@@ -1107,12 +1124,13 @@ function Conversation({
               <DropdownMenuTrigger asChild>
                 <Button
                   data-scene-model=""
+                  aria-label={`Model, ${model}`}
                   size="sm"
                   variant="ghost"
                   className="h-7 min-w-0 gap-1.5 rounded-full bg-foreground/5 px-2.5 text-xs text-foreground/90 inset-ring inset-ring-foreground/5 hover:bg-foreground/10"
                 >
                   <Icon name="Bot" />
-                  {model}
+                  <span>{model}</span>
                   <Icon name="ChevronDown" className="size-3" />
                 </Button>
               </DropdownMenuTrigger>
@@ -1138,6 +1156,7 @@ function Conversation({
                 <span
                   tabIndex={0}
                   data-scene-branch=""
+                  aria-label="Branch, main"
                   className="flex min-w-0 items-center gap-1.5 rounded-full px-2 py-1 text-xs text-foreground/75 hover:bg-foreground/5"
                 >
                   <Icon name="GitBranch" className="size-4 shrink-0" />

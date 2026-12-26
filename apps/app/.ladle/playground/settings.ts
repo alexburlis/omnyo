@@ -10,6 +10,25 @@ import {
 import { DEFAULT_TOAST_DURATION } from "@/components/ui/app-toast";
 import type { NotificationDemo } from "./notifications";
 
+export const COMPOSER_SAMPLES = {
+  chat: "Default",
+  empty: "Empty",
+  idle: "Idle",
+  working: "Working",
+  queued: "Queue",
+  recovery: "Recovery",
+} as const;
+
+export type ComposerSample = keyof typeof COMPOSER_SAMPLES;
+
+export function composerSample(
+  value: string | null | undefined,
+): ComposerSample {
+  return value && Object.hasOwn(COMPOSER_SAMPLES, value)
+    ? (value as ComposerSample)
+    : "chat";
+}
+
 export const TOAST_SAMPLES = {
   message: "Message",
   success: "Success",
