@@ -917,28 +917,42 @@ describe("useThreadDetailBootstrap", () => {
     });
   });
 
-  it("starts execution options, timeline and plugin data in parallel with detail", async () => {
+  it("starts plugin data, execution options and the timeline before thread detail settles", async () => {
     const { queryClient } = createQueryClientTestHarness();
     const detail = createDeferredPromise<ThreadWithIncludesResponse>();
-    vi.mocked(sdk.threads.get).mockReturnValueOnce(detail.promise);
+
+    vi.mocked(sdk.threads.get).mockImplementation(({ include }) =>
+      include === "environment,host"
+        ? detail.promise
+        : Promise.resolve(THREAD_WITH_INCLUDES),
+    );
 
     const opened = prefetchThreadOpen(queryClient, "thread-1");
-    expect(sdk.threads.timeline).toHaveBeenCalledOnce();
-    expect(sdk.threads.defaultExecutionOptions).toHaveBeenCalledWith(
-      expect.objectContaining({ threadId: "thread-1" }),
-    );
-    expect(sdk.threads.get).toHaveBeenCalledTimes(2);
-    expect(sdk.threads.get).toHaveBeenCalledWith(
-      expect.objectContaining({ include: "environment,host" }),
-    );
-    expect(sdk.threads.get).toHaveBeenCalledWith(
-      expect.objectContaining({ include: "experimental_pluginData" }),
-    );
 
-    detail.resolve(THREAD_WITH_INCLUDES);
-    await opened;
+    try {
+      expect(sdk.threads.timeline).toHaveBeenCalledOnce();
+      expect(sdk.threads.defaultExecutionOptions).toHaveBeenCalledWith(
+        expect.objectContaining({ threadId: "thread-1" }),
+      );
+      expect(sdk.threads.get).toHaveBeenCalledTimes(2);
+      expect(sdk.threads.get).toHaveBeenCalledWith(
+        expect.objectContaining({
+          threadId: "thread-1",
+          include: "environment,host",
+        }),
+      );
+      expect(sdk.threads.get).toHaveBeenCalledWith(
+        expect.objectContaining({
+          threadId: "thread-1",
+          include: "experimental_pluginData",
+        }),
+      );
+    } finally {
+      detail.resolve(THREAD_WITH_INCLUDES);
+      await opened.finally(() => queryClient.clear());
+    }
+
     expect(sdk.threads.get).toHaveBeenCalledTimes(2);
-    queryClient.clear();
   });
 
   it("uses the cached timeline sequence and merges a prefetched delta", async () => {
