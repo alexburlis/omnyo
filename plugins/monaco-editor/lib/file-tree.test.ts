@@ -26,6 +26,30 @@ describe("buildTree", () => {
     expect(tree[0]!.children[0]!.children[0]!.path).toBe("a/b/c.ts");
   });
 
+  it("keeps the platform locale order and stable ties in nested folders", () => {
+    const names = [
+      "Zebra.ts",
+      "résumé.ts",
+      "Resume.ts",
+      "Ångström.ts",
+      "résumé.TS",
+    ];
+
+    const expected = [...names].sort((a, b) =>
+      a.localeCompare(b, undefined, { sensitivity: "base" }),
+    );
+
+    const tree = buildTree([
+      ...names.map((name) => ({ path: `src/${name}`, kind: "file" as const })),
+      { path: "src/zzz", kind: "directory" },
+    ]);
+
+    expect(tree[0]!.children.map((node) => node.name)).toEqual([
+      "zzz",
+      ...expected,
+    ]);
+  });
+
   it("sorts case-insensitively", () => {
     const tree = buildTree([
       { path: "beta.ts", kind: "file" },
