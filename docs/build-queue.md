@@ -87,6 +87,28 @@ The sample count is the smallest eligible set across jobs ahead. Fewer than
 five samples, an unknown class or uncertain ownership leave the estimate
 unavailable. The estimate has no effect on admission.
 
+## Checks without an install
+
+A fresh worktree can run the queue and Node-only tests with Git and Node.
+For example, to check queue behavior from the repository root, run
+
+```sh
+node scripts/build-queue.mjs --status
+timeout -k 30 7600 node scripts/verify-change.mjs -- scripts/build-queue.test.mjs
+```
+
+The status command runs the same script as `pnpm run queue:status`.
+If the same check is already running on the same inputs, follow that job.
+The verifier submits its own ticket, checks the source snapshot and requires
+a passing result for each selected file. Pass related Node tests together.
+
+Check imports and subprocesses before using this route for another suite.
+A JavaScript extension alone says nothing about dependencies. For example,
+`scripts/verify-change.test.mjs` imports TypeScript. If a check needs packages,
+generated files or native modules, prepare them through the build queue and
+run the affected checks. A missing dependency leaves the check incomplete.
+Lint, merge and release requirements still apply.
+
 ## Measuring model round trips
 
 Use existing local Codex JSONL rollouts. Select inclusive, one-based turn
