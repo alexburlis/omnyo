@@ -39,12 +39,17 @@ type Reporter = (
   diagnostic: ErrorDiagnosticContext,
 ) => void;
 
+const PRIVATE_STATUS_REPORT_INTERVAL_MS = 5 * 60_000;
+
 let reporter: Reporter | undefined;
+
+let lastPrivateStatusReportAt = -Infinity;
 
 const identified = new WeakSet<Error>();
 
 export function setPluginErrorReporter(next: Reporter | undefined) {
   reporter = next;
+  lastPrivateStatusReportAt = -Infinity;
 }
 
 type Stage = PluginRequestError["stage"];
@@ -111,7 +116,7 @@ export function identifyPluginError(
   operation: string,
   cause: unknown,
   fallbackStage: Stage,
-  options?: { readonly handlesConnectionFailure: true },
+  reporting?: "handled-disconnect" | "private-bot-status",
 ): PluginRequestError {
   const original =
     cause instanceof Error
@@ -170,14 +175,29 @@ export function identifyPluginError(
   const category = failureClass(stage, status, code);
 
   if (
-    options?.handlesConnectionFailure &&
+    reporting === "handled-disconnect" &&
     original instanceof TypeError &&
     category === "connection" &&
     status === null
   )
     return failure;
 
-  reporter?.(failure, {
+  if (!reporter) return failure;
+
+  if (
+    reporting === "private-bot-status" &&
+    stage === "http" &&
+    status === 500 &&
+    code === "handler_error"
+  ) {
+    const now = performance.now();
+
+    if (now - lastPrivateStatusReportAt < PRIVATE_STATUS_REPORT_INTERVAL_MS)
+      return failure;
+    lastPrivateStatusReportAt = now;
+  }
+
+  reporter(failure, {
     operation: "plugin",
     dependency: "plugin",
     outcome: "terminal",
