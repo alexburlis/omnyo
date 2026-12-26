@@ -480,22 +480,30 @@ it("always exposes a childless Canvas row for an empty project without creating 
 
 it("orders views and sections, preserves native indicators, and claims only visible spawned chats", async () => {
   const value = canvas();
-  value.chats = ["running", "needs", "archived", "deleted", "origin", "joined", "resolved"].map(
-    (threadId) => ({
-      threadId,
-      projectId,
-      regionId: "sec_a",
-      anchorKind: "section",
-      anchorId: "sec_a",
-      x: 0,
-      y: 0,
-      role: threadId === "origin" ? "origin" : threadId === "joined" ? "joined" : "spawned",
-      state: threadId === "resolved" ? "resolved" : "open",
-      createdAt: 1,
-    }),
-  );
+  value.chats = [
+    "running",
+    "needs",
+    "archived",
+    "hidden",
+    "deleted",
+    "origin",
+    "joined",
+    "resolved",
+  ].map((threadId) => ({
+    threadId,
+    projectId,
+    regionId: "sec_a",
+    anchorKind: "section",
+    anchorId: "sec_a",
+    x: 0,
+    y: 0,
+    role: threadId === "origin" ? "origin" : threadId === "joined" ? "joined" : "spawned",
+    state: threadId === "resolved" ? "resolved" : "open",
+    createdAt: 1,
+  }));
 
   const test = setup(value, [
+    thread("running", { projectId: "other" }),
     thread("running", {
       status: "active",
       runtimeStatus: "active",
@@ -503,7 +511,12 @@ it("orders views and sections, preserves native indicators, and claims only visi
       isUnread: true,
     }),
     thread("needs", { hasPendingInteraction: true, indicator: "waiting-for-input" }),
+    thread("running"),
+    thread("hidden", { isHidden: true }),
+    thread("hidden"),
     thread("archived", { isArchived: true }),
+    thread("archived"),
+    thread("deleted", { projectId: "other" }),
     thread("origin"),
     thread("joined"),
     thread("resolved"),
@@ -658,6 +671,12 @@ it("moves a spawned chat between sections and rejects unrelated drops", async ()
   });
   await act(async () => {
     await expect(required(test.rows(), "section:sec_b").onDrop?.("chat:ordinary")).rejects.toThrow(
+      "no longer available",
+    );
+  });
+  test.setProject({ ...value, revision: 9, chats: [] });
+  await act(async () => {
+    await expect(required(test.rows(), "section:sec_b").onDrop?.("chat:moving")).rejects.toThrow(
       "no longer available",
     );
   });
