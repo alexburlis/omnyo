@@ -12,6 +12,7 @@ import {
   threads,
 } from "@omnyo/db";
 import {
+  THREAD_CONTEXT_CLEAR_OPERATION,
   createStandaloneBuiltinCompactCommandInput,
   encodeClientTurnRequestIdNumber,
   threadScope,
@@ -903,6 +904,50 @@ describe("automatic compaction before the prompt cache expires", () => {
       expect(maintenanceRequests(harness, chat.id)).toHaveLength(1);
     });
   });
+
+  it.each([
+    { status: "completed", requests: 0 },
+    { status: "failed", requests: 1 },
+  ] as const)(
+    "rechecks a $status context clear before dispatch",
+    async ({ status, requests }) => {
+      await withTestHarness(async (harness) => {
+        enableExperiment(harness);
+        const world = seedWorld(harness, "host-auto-compaction-context-clear");
+        const now = Date.now();
+        const chat = seedChat(world, { anchorAt: now - 50 * MINUTE });
+        const debug = vi.spyOn(harness.deps.logger, "debug");
+        const pending = createAutoCompactionSweep().run(harness.deps, now);
+
+        seedStoredEvent(harness.deps, {
+          threadId: chat.id,
+          environmentId: world.environmentId,
+          scope: threadScope(),
+          sequence:
+            getLatestThreadSequence(harness.db, { threadId: chat.id }) + 1,
+          type: "system/operation",
+          data: {
+            operation: THREAD_CONTEXT_CLEAR_OPERATION,
+            operationId: randomUUID(),
+            status,
+            message: `Context clear ${status}`,
+          },
+          createdAt: now,
+        });
+
+        await pending;
+        expect(maintenanceRequests(harness, chat.id)).toHaveLength(requests);
+
+        if (status === "completed") {
+          expect(requireThread(harness, chat.id).status).toBe("idle");
+          expect(debug).toHaveBeenCalledWith(
+            { threadId: chat.id, reason: "context-changed" },
+            "Automatic compaction was superseded before it started",
+          );
+        }
+      });
+    },
+  );
 
   it("rechecks usage during dispatch and reads later chats after each await", async () => {
     await withTestHarness(async (harness) => {

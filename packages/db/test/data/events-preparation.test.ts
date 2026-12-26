@@ -201,14 +201,14 @@ it("reuses request usage and clear queries across threads, sequence bounds and t
         data: { tokenUsage: { last: { cacheReadInputTokens: inputTokens } } },
       });
 
+    const clearEvent = (sequence: number, status: "completed" | "failed") =>
+      makeEventInput(thread.id, sequence, "system/operation", {
+        data: { operation: THREAD_CONTEXT_CLEAR_OPERATION, status },
+      });
+
     insertThreadEvents(db, [
       usage(1, "root", 10),
-      makeEventInput(thread.id, 2, "system/operation", {
-        data: {
-          operation: THREAD_CONTEXT_CLEAR_OPERATION,
-          status: "completed",
-        },
-      }),
+      clearEvent(2, "completed"),
       makeEventInput(thread.id, 3, "turn/started", {
         turnId: "child",
         parentToolCallId: "nested",
@@ -250,6 +250,36 @@ it("reuses request usage and clear queries across threads, sequence bounds and t
     } finally {
       prepare.mockRestore();
     }
+
+    expect(() =>
+      db.transaction((tx) => {
+        const threadId = thread.id;
+        insertThreadEvents(db, [
+          usage(6, "root", 30),
+          clearEvent(7, "completed"),
+          clearEvent(8, "failed"),
+        ]);
+
+        expect(
+          getLatestCompletedThreadContextClearSequence(tx, { threadId }),
+        ).toBe(7);
+        expect(
+          getLatestCompletedThreadContextClearSequence(tx, {
+            threadId,
+            atOrBeforeSequence: 6,
+          }),
+        ).toBe(2);
+        expect(
+          getLatestRequestTokenUsageRow(tx, { threadId, sequenceStart: 1 })
+            ?.sequence,
+        ).toBe(6);
+        expect(
+          getLatestRequestTokenUsageRow(tx, { threadId, sequenceStart: 7 }),
+        ).toBeNull();
+        throw new Error("roll back");
+      }),
+    ).toThrow("roll back");
+    check(db);
   } finally {
     db.$client.close();
   }

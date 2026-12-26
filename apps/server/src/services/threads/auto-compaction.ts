@@ -446,10 +446,17 @@ function assertAutoCompactionCurrent(
   )
     throw new AutoCompactionSupersededError("new-request");
 
+  const sequenceStart =
+    getLatestCompletedThreadContextClearSequence(tx, { threadId: thread.id }) ??
+    0;
+
+  if (sequenceStart !== plan.timing.sequenceStart)
+    throw new AutoCompactionSupersededError("context-changed");
+
   if (
     getLatestRequestTokenUsageRow(tx, {
       threadId: thread.id,
-      sequenceStart: plan.timing.sequenceStart,
+      sequenceStart,
     })?.sequence !== plan.timing.usageSequence
   )
     throw new AutoCompactionSupersededError("new-usage");
