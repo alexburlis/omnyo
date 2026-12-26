@@ -940,6 +940,7 @@ html[data-native-platform="ios"]
     var(--popover) 60%,
     transparent
   );
+  --material-composer-frost: blur(var(--glass-composer-blur)) saturate(180%);
   --material-composer-filter: blur(var(--glass-composer-blur))
     var(--glass-edge-filter,) saturate(180%);
   --material-composer-face:
@@ -1766,6 +1767,7 @@ html[data-native-platform="ios"]
 
 /* The live Onyx composer is glass. Only an explicit comparison disables it. */
 :root:where(.dark:not([data-app-palette])[data-material-finish="matte"]) {
+  --material-composer-frost: none;
   --material-composer-filter: none;
   --composer-rim: none;
   --material-composer-glass: var(--material-composer);
