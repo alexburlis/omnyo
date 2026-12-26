@@ -16,6 +16,7 @@ import {
 import { CopyButton } from "../../ui/copy-button.js";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { usePointerCoarse } from "@omnyo/shared-ui/hooks/use-pointer-coarse";
+import { formatLocalTimestamp } from "@/lib/local-time";
 import { useMinuteNow } from "@omnyo/shared-ui/hooks/use-minute-now";
 import {
   DropdownMenu,
@@ -208,11 +209,10 @@ function formatMessageDay(date: Date, now: Date): string {
     return "Today";
   }
 
-  return date.toLocaleDateString(undefined, {
-    month: "short",
-    day: "numeric",
-    ...(date.getFullYear() !== now.getFullYear() ? { year: "numeric" } : {}),
-  });
+  return formatLocalTimestamp(
+    date,
+    date.getFullYear() !== now.getFullYear() ? "yearMonthDay" : "monthDay",
+  );
 }
 
 export function formatShortMessageTime(timestamp: number, now: Date): string {
@@ -233,10 +233,7 @@ export function formatShortMessageTime(timestamp: number, now: Date): string {
       ? "Yesterday"
       : formatMessageDay(date, now);
 
-  const time = date.toLocaleTimeString(undefined, {
-    hour: "numeric",
-    minute: "2-digit",
-  });
+  const time = formatLocalTimestamp(date, "clock");
 
   return `${day} - ${time}`;
 }
@@ -356,10 +353,7 @@ export function MessageTimestamp({
     });
   }, [label, onMeasure]);
 
-  const exactTime = date.toLocaleString(undefined, {
-    dateStyle: "full",
-    timeStyle: "long",
-  });
+  const exactTime = formatLocalTimestamp(date, "fullLong");
 
   return (
     <Popover presentation="responsive-on-open">

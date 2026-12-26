@@ -1,3 +1,5 @@
+import { formatLocalTimestamp } from "./local-time";
+
 interface FormatRelativeTimeArgs {
   timestamp: number;
   now: number;
@@ -43,10 +45,7 @@ export function formatRelativeTime({
     return `${Math.floor(diffMs / WEEK_MS)}w ago`;
   }
 
-  return new Date(timestamp).toLocaleDateString(undefined, {
-    month: "short",
-    day: "numeric",
-  });
+  return formatLocalTimestamp(new Date(timestamp), "monthDay");
 }
 
 export function formatCompactRelativeTime({
@@ -75,10 +74,7 @@ export function formatCompactRelativeTime({
     return `${Math.floor(diffMs / WEEK_MS)}w`;
   }
 
-  return new Date(timestamp).toLocaleDateString(undefined, {
-    month: "short",
-    day: "numeric",
-  });
+  return formatLocalTimestamp(new Date(timestamp), "monthDay");
 }
 
 interface FormatScheduledTimeArgs {
@@ -92,10 +88,7 @@ export function formatScheduledTime({
 }: FormatScheduledTimeArgs): string {
   const target = new Date(timestamp);
 
-  const clock = target.toLocaleTimeString(undefined, {
-    hour: "numeric",
-    minute: "2-digit",
-  });
+  const clock = formatLocalTimestamp(target, "clock");
 
   const startOfToday = new Date(now);
   startOfToday.setHours(0, 0, 0, 0);
@@ -114,10 +107,7 @@ export function formatScheduledTime({
     return `Tomorrow ${clock}`;
   }
 
-  const date = target.toLocaleDateString(undefined, {
-    month: "short",
-    day: "numeric",
-  });
+  const date = formatLocalTimestamp(target, "monthDay");
 
   return `${date} ${clock}`;
 }
