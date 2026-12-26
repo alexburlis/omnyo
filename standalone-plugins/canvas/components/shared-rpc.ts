@@ -41,7 +41,7 @@ function readFromCache<Value>(
 
 export function readCachedWorkspace(rpc: Rpc, threadId: string): Promise<NodeWorkspace> {
   return readFromCache(workspaceCaches, rpc, threadId, () =>
-    rpc.call("workspace.get", { threadId }, { pageLoad: true }),
+    rpc.call("workspace.get", { threadId }, { pageLoad: true, timeoutMs: 10_000 }),
   );
 }
 
