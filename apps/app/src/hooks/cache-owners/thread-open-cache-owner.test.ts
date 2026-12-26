@@ -461,6 +461,56 @@ describe("persisted display writes for opened chats", () => {
     );
   });
 
+  it("does not revisit unfinished output at idle and keeps the latest usable snapshot", () => {
+    const client = warmThread();
+    const completed = row("thread", "accepted");
+
+    const running = Proxy.revocable(
+      commandRow({
+        threadId: "thread",
+        turnId: "turn",
+        seq: 2,
+        command: "work",
+        output: "x".repeat(THREAD_TIMELINE_DISPLAY_CACHE_MAX_TOTAL_BYTES),
+        status: "pending",
+      }),
+      {},
+    );
+
+    for (const [index, rows] of [
+      [row("thread", "older")],
+      [completed, running.proxy],
+      [running.proxy],
+    ].entries()) {
+      schedulePersistedThreadTimelineDisplay({
+        origin,
+        runtimeId: "runtime",
+        threadId: "thread",
+        surfaceKey: "thread",
+        queryClient: client,
+        response: {
+          ...makeThreadTimelineResponse({ runtimeId: "runtime" }),
+          rows,
+          timelinePage: {
+            ...makeThreadTimelineResponse().timelinePage,
+            historySnapshot: `snapshot-${index}`,
+          },
+        },
+      });
+    }
+
+    running.revoke();
+
+    for (const write of idleWrites.splice(0)) write();
+
+    expect(
+      peekPersistedThreadTimelineDisplay({ origin, threadId: "thread" }),
+    ).toMatchObject({
+      historySnapshot: "snapshot-1",
+      rows: [completed],
+    });
+  });
+
   it("coalesces intermediate streaming display writes while keeping the oldest small fallback and newest response", () => {
     const client = new QueryClient();
     clients.push(client);

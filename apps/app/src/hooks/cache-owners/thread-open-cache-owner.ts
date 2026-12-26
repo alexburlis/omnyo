@@ -436,10 +436,7 @@ function timelineRowTextLength(row: TimelineRow): number {
   return total;
 }
 
-const estimatedTimelineRowBytesCache = new WeakMap<
-  TimelineRow,
-  Map<number, number>
->();
+const estimatedTimelineBytesByDepth: WeakMap<TimelineRow, number>[] = [];
 
 function exceedsTextBudget(
   rows: readonly TimelineRow[],
@@ -455,8 +452,14 @@ function exceedsTextBudget(
 }
 
 function estimateTimelineRowBytes(row: TimelineRow, depth = 0): number {
-  const cachedByDepth = estimatedTimelineRowBytesCache.get(row);
-  const cached = cachedByDepth?.get(depth);
+  let estimates = estimatedTimelineBytesByDepth[depth];
+
+  if (!estimates) {
+    estimates = new WeakMap();
+    estimatedTimelineBytesByDepth[depth] = estimates;
+  }
+
+  const cached = estimates.get(row);
 
   if (cached !== undefined) return cached;
 
@@ -487,14 +490,7 @@ function estimateTimelineRowBytes(row: TimelineRow, depth = 0): number {
     }
   }
 
-  let target = cachedByDepth;
-
-  if (target === undefined) {
-    target = new Map();
-    estimatedTimelineRowBytesCache.set(row, target);
-  }
-
-  target.set(depth, total);
+  estimates.set(row, total);
 
   return total;
 }
@@ -619,9 +615,12 @@ interface PendingDisplayWrite {
   cancel: () => void;
   origin: string;
   threadId: string;
+  responseIds: WeakMap<ThreadTimelineResponse, symbol>;
   candidates: Map<
-    ThreadTimelineResponse,
+    symbol,
     {
+      rows: TimelineRow[];
+      contextBoundarySeq: number | null;
       queryClient?: QueryClient;
       targetCount: number;
       surfaceKey: string;
@@ -1235,34 +1234,48 @@ export function schedulePersistedThreadTimelineDisplay({
     ? (threadOpenPreloadTargetsByClient.get(queryClient)?.size ?? 1)
     : 1;
 
-  const candidate = { queryClient, targetCount, surfaceKey, historySnapshot };
+  const { rows, contextBoundarySeq } = response;
   const scope = persistedDisplayScope(origin, runtimeId, threadId);
   const previous = pendingDisplayWrites.get(scope);
 
   const candidates: PendingDisplayWrite["candidates"] =
     previous?.candidates ?? new Map();
 
-  candidates.delete(response);
+  const responseIds =
+    previous?.responseIds ?? new WeakMap<ThreadTimelineResponse, symbol>();
 
-  const last = response.rows.at(-1);
+  const responseId = responseIds.get(response) ?? Symbol();
+  responseIds.set(response, responseId);
+  candidates.delete(responseId);
+
+  let end = rows.length;
+
+  while (end > 0) {
+    const row = rows[end - 1];
+
+    if (row && isCompletedDisplayRow(row)) break;
+    end -= 1;
+  }
+
+  const last = rows.at(-1);
 
   if (
     last &&
-    (timelineRowTextLength(last) <=
-      THREAD_TIMELINE_DISPLAY_CACHE_MAX_THREAD_BYTES ||
-      !isCompletedDisplayRow(last))
+    (end < rows.length ||
+      timelineRowTextLength(last) <=
+        THREAD_TIMELINE_DISPLAY_CACHE_MAX_THREAD_BYTES)
   ) {
-    const matching: ThreadTimelineResponse[] = [];
+    const matching: symbol[] = [];
 
-    for (const [existingResponse, existingCandidate] of candidates) {
+    for (const [id, existing] of candidates) {
       if (
-        existingCandidate.queryClient === candidate.queryClient &&
-        existingCandidate.targetCount === candidate.targetCount &&
-        existingCandidate.surfaceKey === candidate.surfaceKey &&
-        existingCandidate.historySnapshot === candidate.historySnapshot &&
-        existingResponse.contextBoundarySeq === response.contextBoundarySeq
+        existing.queryClient === queryClient &&
+        existing.targetCount === targetCount &&
+        existing.surfaceKey === surfaceKey &&
+        existing.historySnapshot === historySnapshot &&
+        existing.contextBoundarySeq === contextBoundarySeq
       ) {
-        matching.push(existingResponse);
+        matching.push(id);
       }
     }
 
@@ -1275,7 +1288,14 @@ export function schedulePersistedThreadTimelineDisplay({
       }
     }
 
-    candidates.set(response, candidate);
+    candidates.set(responseId, {
+      rows: end === rows.length ? rows : rows.slice(0, end),
+      contextBoundarySeq,
+      queryClient,
+      targetCount,
+      surfaceKey,
+      historySnapshot,
+    });
   }
 
   if (previous) return;
@@ -1312,7 +1332,7 @@ export function schedulePersistedThreadTimelineDisplay({
     const persistedRuntime = readDisplayCache().runtimeId;
     const now = Date.now();
 
-    for (const [timeline, options] of Array.from(job.candidates).reverse()) {
+    for (const options of Array.from(job.candidates.values()).reverse()) {
       if (
         persistedRuntime !== runtimeId &&
         (!options.queryClient ||
@@ -1326,12 +1346,12 @@ export function schedulePersistedThreadTimelineDisplay({
         threadId,
         historySnapshot: options.historySnapshot,
         surfaceKey: options.surfaceKey,
-        contextBoundarySeq: timeline.contextBoundarySeq,
+        contextBoundarySeq: options.contextBoundarySeq,
         now,
       });
 
       const rows = selectPersistedDisplayRows(
-        timeline.rows,
+        options.rows,
         computePersistedDisplayMaxBytes(
           emptyRecord,
           runtimeId,
@@ -1365,6 +1385,7 @@ export function schedulePersistedThreadTimelineDisplay({
     },
     origin,
     threadId,
+    responseIds,
     candidates,
   };
 

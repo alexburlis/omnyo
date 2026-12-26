@@ -160,6 +160,25 @@ describe("stored event decode cache", () => {
     }
   });
 
+  it("reuses both generations when a large timeline is read again", () => {
+    const data = agentMessageData("x".repeat(950_000));
+
+    const rows = Array.from({ length: 8 }, (_, index) => ({
+      ...message,
+      data,
+      id: `evt_scan_${index}`,
+    }));
+
+    const events = rows.map((row) => decodeStoredEventRowCached(db, row));
+
+    const reused = rows.filter(
+      (row, i) => decodeStoredEventRowCached(db, { ...row }) === events[i],
+    );
+
+    expect(reused.length).toBe(rows.length);
+    expect(readStoredEventDecodeCacheSize(db).entryCount).toBe(rows.length);
+  });
+
   it("keeps entries and data characters under the caps while recent rows still hit", () => {
     const rowChars = 20_000;
 

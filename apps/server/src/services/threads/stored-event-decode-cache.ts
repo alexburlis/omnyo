@@ -75,18 +75,19 @@ function deepFreeze(value: unknown): void {
   }
 }
 
-function entryMatchesRow(
-  entry: StoredEventDecodeEntry,
+function matchingEntry(
+  entry: StoredEventDecodeEntry | undefined,
   row: StoredEventRow,
-): boolean {
-  return (
+): StoredEventDecodeEntry | undefined {
+  return entry !== undefined &&
     entry.type === row.type &&
     entry.threadId === row.threadId &&
     entry.providerThreadId === row.providerThreadId &&
     entry.scopeKind === row.scopeKind &&
     entry.turnId === row.turnId &&
     entry.data === row.data
-  );
+    ? entry
+    : undefined;
 }
 
 function getDecodeCache(db: DbConnection): StoredEventDecodeCache {
@@ -131,27 +132,18 @@ export function decodeStoredEventRowCached(
   row: StoredEventRow,
 ): ThreadEvent {
   const cache = getDecodeCache(db);
-  const byRow = cache.byRow.get(row);
+  const byRow = matchingEntry(cache.byRow.get(row), row);
 
-  if (byRow !== undefined && entryMatchesRow(byRow, row)) {
-    return byRow.event;
-  }
+  if (byRow !== undefined) return byRow.event;
 
-  const current = cache.current.get(row.id);
+  const byId =
+    matchingEntry(cache.current.get(row.id), row) ??
+    matchingEntry(cache.previous.get(row.id), row);
 
-  if (current !== undefined && entryMatchesRow(current, row)) {
-    cache.byRow.set(row, current);
+  if (byId !== undefined) {
+    cache.byRow.set(row, byId);
 
-    return current.event;
-  }
-
-  const previous = cache.previous.get(row.id);
-
-  if (previous !== undefined && entryMatchesRow(previous, row)) {
-    rememberEntry(cache, row.id, previous);
-    cache.byRow.set(row, previous);
-
-    return previous.event;
+    return byId.event;
   }
 
   const event = parseStoredEvent(row);

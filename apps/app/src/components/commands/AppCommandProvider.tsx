@@ -345,9 +345,10 @@ export function AppCommandProvider({ children }: { children: ReactNode }) {
         target instanceof HTMLElement &&
         target.closest("[data-right-panel]") !== null;
       next.webSurface = !isDesktop;
-      next.macPlatform = keyboardPlatform(browserPlatform()) === "mac";
-      next.windowsPlatform = keyboardPlatform(browserPlatform()) === "windows";
-      next.linuxPlatform = keyboardPlatform(browserPlatform()) === "linux";
+      const platform = keyboardPlatform(browserPlatform());
+      next.macPlatform = platform === "mac";
+      next.windowsPlatform = platform === "windows";
+      next.linuxPlatform = platform === "linux";
 
       for (const key of activeContextsRef.current.keys()) {
         next[key] = true;
@@ -363,6 +364,7 @@ export function AppCommandProvider({ children }: { children: ReactNode }) {
       command: KeyboardCommandId,
       target: EventTarget | null,
       allowEditableFocus = false,
+      snapshot?: AppCommandContext,
     ): boolean => {
       const registrations = handlersRef.current.get(command);
 
@@ -385,15 +387,15 @@ export function AppCommandProvider({ children }: { children: ReactNode }) {
       );
 
       if (applicable.length === 0) return false;
-      const context = currentContext(target);
+      const context = snapshot ?? currentContext(target);
 
-      if (allowEditableFocus) context.editableFocus = false;
+      const active = (key: AppCommandContextKey) =>
+        !(allowEditableFocus && key === "editableFocus") && context[key];
 
       return applicable.some(
         (binding) =>
-          binding.when.all.every((key) => context[key]) &&
-          (!allowEditableFocus ||
-            binding.when.none.every((key) => !context[key])),
+          binding.when.all.every(active) &&
+          (!allowEditableFocus || !binding.when.none.some(active)),
       );
     },
     [currentContext, defaultKeybindings, isDesktop],
@@ -577,6 +579,11 @@ export function AppCommandProvider({ children }: { children: ReactNode }) {
         "button[data-rail-scope-target]",
       );
 
+      const target = document.activeElement;
+
+      const context =
+        shortcutSuspensionsRef.current === 0 ? currentContext(target) : null;
+
       for (const command of APP_MENU_COMMAND_IDS) {
         const railIndex = command.startsWith("rail.jump.")
           ? Number(command.split(".").at(-1)) - 1
@@ -591,8 +598,8 @@ export function AppCommandProvider({ children }: { children: ReactNode }) {
 
         commands[command] = {
           enabled:
-            shortcutSuspensionsRef.current === 0 &&
-            isCommandAvailable(command, document.activeElement, true),
+            context !== null &&
+            isCommandAvailable(command, target, true, context),
           ...(title ? { title } : {}),
         };
       }
@@ -626,7 +633,7 @@ export function AppCommandProvider({ children }: { children: ReactNode }) {
 
       for (const event of events) window.removeEventListener(event, schedule);
     };
-  }, [isCommandAvailable, keybindings]);
+  }, [currentContext, isCommandAvailable, keybindings]);
 
   const suspendShortcuts = useCallback(() => {
     shortcutSuspensionsRef.current += 1;

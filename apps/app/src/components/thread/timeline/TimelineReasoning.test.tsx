@@ -91,7 +91,55 @@ function Fixture({
 afterEach(() => {
   cleanup();
   client.clear();
+  vi.unstubAllGlobals();
   vi.useRealTimers();
+});
+
+it("pauses clipped activity and catches up without remounting its live region", () => {
+  vi.useFakeTimers({
+    now: 100_000,
+    toFake: ["Date", "setInterval", "clearInterval"],
+  });
+  const disconnect = vi.fn();
+  const observe = vi.fn();
+  let notify!: (events: { isIntersecting: boolean }[]) => void;
+
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      constructor(callback: typeof notify) {
+        notify = callback;
+      }
+      observe = observe;
+      disconnect = disconnect;
+    },
+  );
+
+  const view = render(
+    <TimelineWorkingIndicator label="Running command" startedAt={97_000} />,
+  );
+
+  const region = screen.getByRole("status");
+  const row = view.container.firstElementChild!;
+
+  expect(observe).toHaveBeenCalledWith(row);
+  expect(row.hasAttribute("data-progress-paused")).toBe(false);
+  expect(screen.getByText("Running command · 3s")).toBeTruthy();
+
+  act(() => notify([{ isIntersecting: true }, { isIntersecting: false }]));
+  expect(row.hasAttribute("data-progress-paused")).toBe(true);
+  act(() => {
+    vi.advanceTimersByTime(8_000);
+  });
+  expect(screen.getByText("Running command · 3s")).toBeTruthy();
+  expect(screen.getByRole("status")).toBe(region);
+
+  act(() => notify([{ isIntersecting: true }]));
+  expect(row.hasAttribute("data-progress-paused")).toBe(false);
+  expect(screen.getByText("Running command · 11s")).toBeTruthy();
+  expect(screen.getByRole("status")).toBe(region);
+  view.unmount();
+  expect(disconnect).toHaveBeenCalledOnce();
 });
 
 it("updates elapsed activity from the known start time", () => {

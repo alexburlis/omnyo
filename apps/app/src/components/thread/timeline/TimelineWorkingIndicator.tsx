@@ -11,7 +11,7 @@ import {
   TimelineWorkingDot,
   TimelineWorkingStatus,
 } from "./TimelineStatusIndicator.js";
-import { useSecondTick } from "@/hooks/useSecondTick";
+import { LiveProgress, useProgressTick } from "./LiveProgress.js";
 import {
   buildReasoningPreviewSnippet,
   type TimelineTitle,
@@ -109,7 +109,7 @@ function formatElapsedFromStart(now: number, startedAt: number): string {
 }
 
 function LiveElapsedText({ startedAt }: { startedAt: number }) {
-  const now = useSecondTick();
+  const now = useProgressTick();
 
   return <>{formatElapsedFromStart(now, startedAt)}</>;
 }
@@ -121,7 +121,7 @@ function LiveWorkingTitleRow({
   resolvedLabel: string;
   startedAt: number;
 }) {
-  const now = useSecondTick();
+  const now = useProgressTick();
   const displayLabel = `${resolvedLabel} · ${formatElapsedFromStart(now, startedAt)}`;
 
   const title: TimelineTitle = {
@@ -149,7 +149,7 @@ function LiveTimelineWorkingStatus({
   resolvedLabel: string;
   startedAt: number;
 }) {
-  const now = useSecondTick();
+  const now = useProgressTick();
 
   return (
     <TimelineWorkingStatus
@@ -221,7 +221,7 @@ export function TimelineWorkingIndicator({
     const checklist = <WorkingTodoChecklist items={todoItems} />;
 
     return (
-      <div className={cardClassName}>
+      <LiveProgress className={cardClassName}>
         <span role="status" aria-live="polite" className="sr-only">
           {`${completedCount} of ${todoItems.length} steps completed: ${activeStepText ?? resolvedLabel}`}
         </span>
@@ -249,7 +249,7 @@ export function TimelineWorkingIndicator({
           </div>
         )}
         {minimalistLiveActivity ? null : checklist}
-      </div>
+      </LiveProgress>
     );
   }
 
@@ -265,7 +265,7 @@ export function TimelineWorkingIndicator({
     };
 
     return (
-      <div className={cardClassName}>
+      <LiveProgress className={cardClassName}>
         <span role="status" aria-live="polite" className="sr-only">
           {`Status: ${resolvedLabel}`}
         </span>
@@ -291,12 +291,12 @@ export function TimelineWorkingIndicator({
           }
           renderBody={() => <TimelineReasoningDetail text={details ?? ""} />}
         />
-      </div>
+      </LiveProgress>
     );
   }
 
   return (
-    <div className={cardClassName}>
+    <LiveProgress className={cardClassName}>
       <span role="status" aria-live="polite" className="sr-only">
         {`Status: ${resolvedLabel}`}
       </span>
@@ -308,6 +308,6 @@ export function TimelineWorkingIndicator({
           startedAt={startedAt}
         />
       )}
-    </div>
+    </LiveProgress>
   );
 }

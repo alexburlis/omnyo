@@ -2446,6 +2446,7 @@ html[data-window-vibrancy]
     [data-testid="secondary-panel-shelf"][data-state="closed"]:not(
         [data-secondary-panel-dragging]
       ),
+    [data-progress-paused],
     [data-queued-message-row][inert],
     [data-composer-status-tray]:not([data-shown]),
     .invisible[aria-hidden="true"]

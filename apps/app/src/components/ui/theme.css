@@ -2404,6 +2404,8 @@ body.sidebar-resizing [data-sidebar="panel"] {
    * The rightmost compound is a class, so toggling `inert` or
    * `aria-hidden` on the host invalidates only these elements.
    */
+  [data-progress-paused] .animate-shine,
+  [data-progress-paused] .animate-shine-icon,
   [inert] .animate-shine,
   [inert] .animate-shine-icon,
   [aria-hidden="true"] .animate-shine,

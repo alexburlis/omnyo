@@ -277,6 +277,45 @@ it("publishes named app history then yields Undo to native text editing", async 
   );
 });
 
+it("reads modal state once per desktop menu refresh across chat commands", async () => {
+  function ChatCommands({ modal }: { modal: boolean }) {
+    useAppCommandHandler("thread.archive", () => true);
+    useAppCommandHandler("thread.shelve", () => true);
+
+    return modal ? <div aria-modal="true" /> : null;
+  }
+
+  const tree = (modal: boolean) => (
+    <AppCommandProvider>
+      <ChatCommands modal={modal} />
+    </AppCommandProvider>
+  );
+
+  const queries = vi.spyOn(document, "querySelector");
+
+  const modalReads = () =>
+    queries.mock.calls.filter(([selector]) => selector.includes("aria-modal"));
+
+  const expectCommands = (enabled: boolean) =>
+    waitFor(() => {
+      const commands = mocks.publish.mock.lastCall?.[0].commands;
+      expect(commands?.["thread.archive"].enabled).toBe(enabled);
+      expect(commands?.["thread.shelve"].enabled).toBe(enabled);
+    });
+
+  try {
+    const { rerender } = render(tree(false));
+    await expectCommands(true);
+    expect(modalReads()).toHaveLength(1);
+    rerender(tree(true));
+    fireEvent.input(window);
+    await expectCommands(false);
+    expect(modalReads()).toHaveLength(2);
+  } finally {
+    queries.mockRestore();
+  }
+});
+
 it("publishes disabled modal commands and rejects stale native menu dispatch", async () => {
   const { rerender } = render(<Tree />);
   await waitFor(() =>

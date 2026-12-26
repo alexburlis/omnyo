@@ -4,7 +4,7 @@ import {
   buildReasoningPreviewSnippet,
   type TimelineTitle,
 } from "@omnyo/thread-view";
-import { useSecondTick } from "@/hooks/useSecondTick";
+import { LiveProgress, useProgressTick } from "./LiveProgress.js";
 import { minimalistLiveActivityAtom } from "@/lib/interface-detail";
 import { ExpandableTimelineRow } from "./ExpandableTimelineRow.js";
 import { TimelineReasoningDetail } from "./TimelineReasoningDetail.js";
@@ -27,7 +27,7 @@ export interface TimelineLiveProgressRowProps {
 }
 
 function LiveElapsedCompact({ startedAt }: { startedAt: number }) {
-  const now = useSecondTick();
+  const now = useProgressTick();
   const elapsed = Math.max(0, Math.floor((now - startedAt) / 1000));
 
   return (
@@ -90,7 +90,7 @@ export function TimelineLiveProgressRow({
     };
 
     return (
-      <div data-testid="timeline-live-progress" className="mt-0.5">
+      <LiveProgress data-testid="timeline-live-progress" className="mt-0.5">
         <span role="status" aria-live="polite" className="sr-only">
           {`${completedCount} of ${todoItems.length} steps completed: ${detailText}`}
         </span>
@@ -112,7 +112,7 @@ export function TimelineLiveProgressRow({
             </>
           )}
         />
-      </div>
+      </LiveProgress>
     );
   }
 
@@ -146,7 +146,7 @@ export function TimelineLiveProgressRow({
 
     if (!hasDetails) {
       return (
-        <div data-testid="timeline-live-progress" className="mt-0.5">
+        <LiveProgress data-testid="timeline-live-progress" className="mt-0.5">
           <span role="status" aria-live="polite" className="sr-only">
             {`Status: ${resolvedLabel}`}
           </span>
@@ -156,12 +156,12 @@ export function TimelineLiveProgressRow({
           >
             <span className="animate-shine">{resolvedLabel}</span>
           </TimelineLedgerStaticRow>
-        </div>
+        </LiveProgress>
       );
     }
 
     return (
-      <div data-testid="timeline-live-progress" className="mt-0.5">
+      <LiveProgress data-testid="timeline-live-progress" className="mt-0.5">
         <span role="status" aria-live="polite" className="sr-only">
           {`Status: ${resolvedLabel}`}
         </span>
@@ -176,12 +176,12 @@ export function TimelineLiveProgressRow({
           }}
           renderBody={() => <TimelineReasoningDetail text={details ?? ""} />}
         />
-      </div>
+      </LiveProgress>
     );
   }
 
   return (
-    <div data-testid="timeline-live-progress" className="mt-0.5">
+    <LiveProgress data-testid="timeline-live-progress" className="mt-0.5">
       <span role="status" aria-live="polite" className="sr-only">
         {`Status: ${resolvedLabel}`}
       </span>
@@ -191,6 +191,6 @@ export function TimelineLiveProgressRow({
       >
         <span className="animate-shine">{resolvedLabel}</span>
       </TimelineLedgerStaticRow>
-    </div>
+    </LiveProgress>
   );
 }
