@@ -476,7 +476,6 @@ async function main() {
                 root,
                 (command) =>
                   runTestCommand(ticket, command, true, true, 60_000),
-                undefined,
                 template,
               );
               result.prerequisites.templates = templates.reuse;
