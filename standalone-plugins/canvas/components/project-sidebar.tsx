@@ -8,14 +8,60 @@ import {
   useRpc,
   type ExperimentalProjectSidebarItem,
   type ExperimentalProjectSidebarItemsRegistration,
+  type PluginSidebarThread,
 } from "@omnyo/plugin-sdk/app";
 import type { CanvasRpcContract } from "../contract";
-import { type ProjectCanvas, type ProjectSection, type ProjectView } from "../project-contract";
+import {
+  type ProjectCanvas,
+  type ProjectChat,
+  type ProjectSection,
+  type ProjectView,
+} from "../project-contract";
 import { activeRegion, projectHomeViewId, projectOverviewId, sectionOwnView } from "./project-home";
 import { projectPath, projectHref } from "./project-route";
 import { useProjectSidebarData } from "./project-data";
 
 import { useProjectHistory } from "./project-history";
+
+function isOpenChat(chat: ProjectChat) {
+  return chat.role === "spawned" && chat.state === "open";
+}
+
+function indexThreads(
+  entries: ReturnType<typeof useProjectSidebarData>["entry"]["value"],
+  threads: readonly PluginSidebarThread[],
+) {
+  const projects = new Map<string, Map<string, PluginSidebarThread | null>>();
+
+  let remaining = 0;
+
+  for (const { projectId, project } of entries) {
+    if (!project?.chats.length) continue;
+    const byId = new Map<string, PluginSidebarThread | null>();
+
+    for (const chat of project.chats) {
+      if (isOpenChat(chat)) byId.set(chat.threadId, null);
+    }
+
+    if (byId.size === 0) continue;
+    projects.set(projectId, byId);
+    remaining += byId.size;
+  }
+
+  if (remaining < 2) return;
+
+  for (const thread of threads) {
+    const byId = projects.get(thread.projectId);
+
+    if (byId?.get(thread.id) !== null) continue;
+    byId.set(thread.id, thread);
+    remaining--;
+
+    if (remaining === 0) break;
+  }
+
+  return projects;
+}
 
 function ordered<T extends { order: number; id: string }>(items: readonly T[]): T[] {
   return [...items].sort(
@@ -54,6 +100,8 @@ function useItems({
   const remember = useProjectHistory(acceptProject);
 
   if (!owner) return [];
+
+  const threadIndex = indexThreads(entry.value ?? [], threads);
 
   return projects.map(({ id: projectId }) => {
     const data = entry.value?.find((row) => row.projectId === projectId);
@@ -137,27 +185,33 @@ function useItems({
       ],
     });
 
-    const openChatsOf = (value: ProjectCanvas) =>
-      value.chats.flatMap((chat) => {
-        const thread = threads.find(
-          (item) => item.id === chat.threadId && item.projectId === projectId,
-        );
+    const byId = threadIndex?.get(projectId);
 
-        return chat.role === "spawned" &&
-          chat.state === "open" &&
-          thread &&
-          !thread.isArchived &&
-          !thread.isHidden
-          ? [{ chat, thread }]
-          : [];
-      });
+    const openThread = (chat: ProjectChat) => {
+      if (!isOpenChat(chat)) return;
 
-    const openChats = project ? openChatsOf(project) : [];
+      const indexed = byId?.get(chat.threadId);
+
+      const thread =
+        indexed === undefined
+          ? threads.find((item) => item.id === chat.threadId && item.projectId === projectId)
+          : indexed;
+
+      return thread && !thread.isArchived && !thread.isHidden ? thread : undefined;
+    };
+
+    const openChats =
+      project?.chats.flatMap((chat) => {
+        const thread = openThread(chat);
+
+        return thread ? [{ chat, thread }] : [];
+      }) ?? [];
+
     const overviewId = projectOverviewId(projectId);
 
     const hasContent = (value: ProjectCanvas) =>
       value.sections.some((section) => section.archivedAt === null) ||
-      openChatsOf(value).length > 0 ||
+      value.chats.some(openThread) ||
       value.views.some((view) => view.id !== overviewId && activeRegion(value, view.regionId));
 
     const listedViews = (value: ProjectCanvas, regionId: string | null) => {
