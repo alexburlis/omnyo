@@ -3,6 +3,7 @@ import {
   USER_ACTIVITY_HEADER,
   usageRequestEligible,
 } from "@omnyo/domain/usage-telemetry";
+import { observeRelayLimit } from "./relay-limit";
 import { readClientUsageConsent } from "./usage-consent";
 import {
   APP_SURFACE_DESKTOP,
@@ -121,6 +122,14 @@ export async function fetchWithAppSurface(
   const response = await (routeRead
     ? abortable(routeRead, init?.signal ?? null)
     : (serveBootRead(input, init, network) ?? network()));
+
+  if (
+    target &&
+    target.origin === pageOrigin &&
+    target.pathname.startsWith("/api/v1/")
+  ) {
+    observeRelayLimit(response);
+  }
 
   const surface = getAppSurface();
 
