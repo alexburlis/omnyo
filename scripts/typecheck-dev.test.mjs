@@ -9,7 +9,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import {
@@ -65,23 +65,34 @@ function fixture(t) {
     );
   }
 
-  function run(program, args, { capture, allowed = [0] } = {}) {
+  function run(program, args, { capture, allowed = [0], env } = {}) {
     calls.push([program, ...args]);
 
     if (program === "pnpm") {
       if (args[0] === "--version") return "10.34.5\n";
 
-      if (args[0] === "run") return "";
-      assert.deepEqual(args.slice(0, 2), ["exec", "turbo"]);
-      program = process.execPath;
-      args = [turbo, ...args.slice(2)];
+      assert.equal(args[0], "run");
+
+      return "";
+    }
+
+    if (program === process.execPath) {
+      const checkout = realpathSync(root);
+      assert.equal(args[0], join(checkout, "node_modules/turbo/bin/turbo"));
+      assert.equal(args[1], "run");
+      assert.deepEqual(env.PATH.split(delimiter), [
+        join(checkout, "node_modules/.bin"),
+        ...(process.env.PATH ? process.env.PATH.split(delimiter) : []),
+      ]);
+
+      args = [turbo, ...args.slice(1)];
     }
 
     try {
       const result = execFileSync(program, args, {
         cwd: root,
         encoding: "utf8",
-        env: { ...process.env, TURBO_TELEMETRY_DISABLED: "1" },
+        env: { ...process.env, ...env, TURBO_TELEMETRY_DISABLED: "1" },
         stdio: "pipe",
       });
 
@@ -98,7 +109,7 @@ function fixture(t) {
   const check = (args = []) =>
     typecheckDev(["--base", "HEAD", ...args], root, run);
 
-  const lastTypecheck = () => calls.findLast((call) => call[4] === "typecheck");
+  const lastTypecheck = () => calls.findLast((call) => call[3] === "typecheck");
 
   write("package.json", { name: "fixture", packageManager: "pnpm@10.34.5" });
   write(".gitignore", ".turbo/\ngenerated.txt\n");
@@ -193,6 +204,10 @@ test("scoped typecheck runs dependents fresh and restores matching generated out
   assert.match(f.output.join("\n"), /checked library/u);
   assert.doesNotMatch(f.output.join("\n"), /checked unrelated/u);
   assert.ok(f.lastTypecheck().includes("--only"));
+  assert.equal(
+    f.calls.filter(([program]) => program === process.execPath).length,
+    3,
+  );
   const cache = f.calls.flat().find((arg) => arg.startsWith("--cache-dir="));
   assert.ok(cache?.includes(join(".git", "omnyo-cache", "dev-typecheck")));
 
@@ -221,13 +236,16 @@ test("scoped typecheck runs dependents fresh and restores matching generated out
   assert.match(f.output.join("\n"), /@fixture\/library:generate: cache miss/u);
   assert.throws(
     () =>
-      f.run("pnpm", [
-        "exec",
-        "turbo",
-        "run",
-        "typecheck",
-        "--cache=local:,remote:",
-      ]),
+      execFileSync(
+        process.execPath,
+        [turbo, "run", "typecheck", "--cache=local:,remote:"],
+        {
+          cwd: f.root,
+          encoding: "utf8",
+          env: { ...process.env, TURBO_TELEMETRY_DISABLED: "1" },
+          stdio: "pipe",
+        },
+      ),
     (error) => {
       assert.match(
         error.stdout + error.stderr,
