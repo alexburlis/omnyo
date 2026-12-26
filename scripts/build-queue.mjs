@@ -660,11 +660,12 @@ function watchQueue(queueDir, cancelDir, ticketId) {
           clearTimeout(timer);
           signal?.removeEventListener("abort", finish);
           wake = undefined;
+          const notified = pending || !handles.length;
           pending = false;
 
           if (signal?.aborted)
             rejectWait(new Error("Build queue wait aborted."));
-          else resolveWait();
+          else resolveWait(notified);
         }
 
         wake = finish;
@@ -1110,6 +1111,10 @@ async function runTicket(opts, task) {
 
   let announced = false;
   let noticeKey;
+
+  const readQueueRevision = async (owner) =>
+    owner?.ticketId + ":" + (await stat(ticketsDir)).mtimeMs;
+
   let queueRevision;
   let state = { phase: "waiting" };
   let outcome = "failed";
@@ -1243,8 +1248,7 @@ async function runTicket(opts, task) {
 
       await checkWaiting();
 
-      const revision =
-        lockState.owner?.ticketId + ":" + (await stat(ticketsDir)).mtimeMs;
+      const revision = await readQueueRevision(lockState.owner);
 
       if (revision !== queueRevision) {
         queueRevision = revision;
@@ -1298,13 +1302,43 @@ async function runTicket(opts, task) {
         }
       }
 
-      const remaining = waitLimit - (Date.now() - waitStart);
+      const blocker = lockState.locked
+        ? lockState.owner
+        : firstTicket?.record.memoryPressure
+          ? firstTicket.record
+          : null;
 
-      const blocked = lockState.locked || firstTicket?.record.memoryPressure;
-      await changes.wait(
-        Math.min(blocked ? pollMs : 150, remaining),
-        opts.signal,
-      );
+      const delay = lockState.locked || blocker ? pollMs : 150;
+
+      // INVARIANT: Reuse an observation only to keep waiting, never for admission.
+
+      const refreshAt = performance.now() + 15_000;
+
+      for (;;) {
+        const remaining = waitLimit - (Date.now() - waitStart);
+
+        const notified = await changes.wait(
+          Math.min(delay, remaining),
+          opts.signal,
+        );
+
+        if (notified || !blocker || performance.now() >= refreshAt) break;
+        await checkWaiting();
+
+        if (!isPidRunning(blocker.pid)) break;
+        const path = lockState.locked ? ownerPath : firstTicket.path;
+        const current = await readJsonOrNull(path);
+
+        if (
+          current?.ticketId !== blocker.ticketId ||
+          current?.pid !== blocker.pid ||
+          current?.processStart !== blocker.processStart ||
+          current?.memoryPressure !== blocker.memoryPressure ||
+          existsSync(lockDir) !== lockState.locked ||
+          (await readQueueRevision(lockState.owner)) !== queueRevision
+        )
+          break;
+      }
     }
   } catch (error) {
     if (opts.signal?.aborted || error instanceof BuildQueueSupersededError)
@@ -1780,6 +1814,11 @@ const isEntrypoint =
     ));
 
 if (isEntrypoint) {
+  if (process.argv[2] === "--status")
+    process.stdout.on("error", (error) => {
+      if (error.code !== "EPIPE") throw error;
+    });
+
   runBuildQueueCli(process.argv.slice(2)).catch((error) => {
     process.stderr.write(`omnyo-build-queue: ${error.message}\n`);
     process.exitCode = 1;
