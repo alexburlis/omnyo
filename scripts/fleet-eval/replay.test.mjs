@@ -57,6 +57,16 @@ test("replays the original failure reason and accepts the corrected action", () 
     assert.ok(row.correction, row.id);
   }
 
+  assert.deepEqual(
+    results.rows
+      .filter((row) => row.holdout)
+      .map((row) => row.id)
+      .sort(),
+    cases
+      .filter((item) => item.holdout)
+      .map((item) => item.id)
+      .sort(),
+  );
   assert.equal(results.schemaDetected, results.schemaEligible);
   assert.equal(results.rows.length, cases.filter((c) => !c.capacity).length);
 });

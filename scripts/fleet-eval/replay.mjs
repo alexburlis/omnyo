@@ -66,6 +66,7 @@ export function replay(contexts) {
     rows.push({
       id: item.id,
       synthetic: true,
+      holdout: item.holdout ?? false,
       reproduced: run(item.badSteps).reproduced,
       correction: run(item.goodSteps).pass,
       schemaDetects: null,
