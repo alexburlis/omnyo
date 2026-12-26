@@ -51,6 +51,7 @@ const providerIntentSchema = z.object({
   machine: environmentMachineSelectionSchema,
   inputs: jsonValueSchema.nullable(),
   selectionResolved: z.boolean().default(true),
+  automaticOrigin: z.string().min(1).optional(),
 });
 
 export const threadProvisionEnvironmentIntentSchema = z.discriminatedUnion(

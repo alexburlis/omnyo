@@ -64,6 +64,8 @@ export interface PluginEnvironmentProviderCreateContext<
   suggestedBranchName: string;
   attempt: number;
   pathKey: string;
+  /** Recheck a coordinator-authorized temporary copy before sending project data. Throws if permission changed. */
+  experimental_assertCopyAllowed?(): void;
   experimental_claimPath(path: string): Promise<boolean>;
   report: PluginEnvironmentProviderProgress;
   signal: AbortSignal;

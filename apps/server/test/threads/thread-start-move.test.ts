@@ -1,4 +1,12 @@
-import { getThread, hosts, listEvents } from "@omnyo/db";
+import { verifyCopySource } from "../../src/services/threads/automatic-overflow.js";
+import {
+  getThread,
+  hosts,
+  queuedThreadMessages,
+  listEvents,
+  setPluginKvValue,
+  LOCAL_OWNER_USER_ID,
+} from "@omnyo/db";
 import { PERSONAL_PROJECT_ID } from "@omnyo/domain";
 import type { PluginHookName } from "@omnyo/plugin-sdk";
 import { eq } from "drizzle-orm";
@@ -22,7 +30,11 @@ import {
 import { readThreadProvisionContext } from "../../src/services/threads/thread-startup-store.js";
 import { installFakePersonalWorkspaceProvider } from "../helpers/environment-provider.js";
 import { textInput } from "../helpers/prompt-input.js";
-import { seedHost, seedHostSession } from "../helpers/seed.js";
+import {
+  seedHost,
+  seedHostSession,
+  seedProjectWithSource,
+} from "../helpers/seed.js";
 import { withTestHarness, type TestAppHarness } from "../helpers/test-app.js";
 
 const ORIGIN = "host-origin";
@@ -102,6 +114,226 @@ async function waitingChat(
   return thread;
 }
 
+function configureOverflow(harness: TestAppHarness, enabled = true) {
+  setPluginKvValue(
+    harness.db,
+    PLUGIN.pluginId,
+    "configuration",
+    JSON.stringify({
+      overflow: {
+        enabled,
+        hosts: [],
+        origins: [
+          {
+            hostId: ORIGIN,
+            enabled: true,
+            destinationHostIds: [TARGET],
+            includeLocalEdits: true,
+          },
+        ],
+      },
+    }),
+  );
+}
+
+const idle = {
+  cpuPercent: 1,
+  gpuPercent: null,
+  vramUsedBytes: null,
+  vramTotalBytes: null,
+  memoryUsedBytes: 1,
+  memoryTotalBytes: 100,
+  memoryPressurePercent: null,
+  swapUsedBytes: null,
+  swapTotalBytes: null,
+  diskBusyPercent: null,
+  diskLatencyMs: null,
+  diskFreeBytes: null,
+  diskTotalBytes: null,
+};
+
+describe("automatic placement", () => {
+  it("does not reserve a remote slot before the chat is due", async () => {
+    await withTestHarness(async (harness) => {
+      const thread = await waitingChat(harness);
+      harness.db
+        .update(queuedThreadMessages)
+        .set({ sendAt: Date.now() + 60_000 })
+        .where(eq(queuedThreadMessages.threadId, thread.id))
+        .run();
+      const probe = { ...readyProbe, agentReady: vi.fn(async () => true) };
+      expect(
+        await moveWaitingThreadStart(
+          harness.deps,
+          {
+            threadId: thread.id,
+            hostId: TARGET,
+            expectedHostId: ORIGIN,
+            initiator: PLUGIN,
+          },
+          probe,
+        ),
+      ).toMatchObject({ kind: "refused", code: "not_waiting" });
+      expect(probe.agentReady).not.toHaveBeenCalled();
+    });
+  });
+  it("rejects direct copy selection before probing the target machine", async () => {
+    await withTestHarness(async (harness) => {
+      seedMachines(harness);
+
+      const { project, source } = seedProjectWithSource(harness.deps, {
+        hostId: ORIGIN,
+      });
+
+      await expect(
+        createThreadFromRequest(harness.deps, {
+          environment: {
+            type: "provider",
+            environmentProviderId: "temporary-copy",
+            machine: { type: "existing", hostId: TARGET },
+            inputs: {
+              sourceHostId: ORIGIN,
+              sourcePath: source.path,
+              includeLocalEdits: true,
+            },
+          },
+          input: textInput("Review"),
+          origin: "app",
+          projectId: project.id,
+          providerId: "codex",
+          startedOnBehalfOf: null,
+        }),
+      ).rejects.toThrow(/Temporary copies require/);
+    });
+  });
+  it("defers sustained load only for a movable start with an enabled origin and live hook", async () => {
+    await withTestHarness(async (harness) => {
+      seedMachines(harness);
+      installFakePersonalWorkspaceProvider();
+      configureOverflow(harness);
+      const now = Date.now();
+
+      for (const delta of [10000, 5000, 0])
+        harness.hub.machineHealth.ping(
+          ORIGIN,
+          { ...idle, cpuPercent: 100 },
+          now - delta,
+        );
+      await expect(
+        createPersonalChat(harness, "default"),
+      ).rejects.toMatchObject({ status: 503 });
+      holdStartsOn(ORIGIN, TARGET);
+      await expect(
+        createPersonalChat(harness, "explicit"),
+      ).rejects.toMatchObject({ status: 503 });
+      const thread = await createPersonalChat(harness, "default");
+
+      const move = {
+        threadId: thread.id,
+        hostId: TARGET,
+        expectedHostId: ORIGIN,
+        initiator: PLUGIN,
+      };
+
+      const probe = { ...readyProbe, agentReady: vi.fn(async () => true) };
+      expect(
+        await moveWaitingThreadStart(harness.deps, move, probe),
+      ).toMatchObject({ kind: "refused", code: "target_unavailable" });
+      expect(probe.agentReady).not.toHaveBeenCalled();
+      harness.hub.machineHealth.ping(TARGET, idle);
+      expect(
+        await moveWaitingThreadStart(harness.deps, move, probe),
+      ).toMatchObject({ kind: "moved" });
+      expect(
+        readPendingThreadStartContext(harness.deps, thread.id)
+          ?.environmentIntent,
+      ).toMatchObject({ automaticOrigin: ORIGIN, machine: { hostId: TARGET } });
+      expect(
+        await moveWaitingThreadStart(
+          harness.deps,
+          { ...move, hostId: ORIGIN, expectedHostId: TARGET },
+          probe,
+        ),
+      ).toMatchObject({ kind: "refused", code: "pinned" });
+    });
+  });
+  it("rechecks a revoked grant after probes and refuses disabled execution before probing", async () => {
+    await withTestHarness(async (harness) => {
+      const thread = await waitingChat(harness);
+      configureOverflow(harness);
+      harness.hub.machineHealth.ping(TARGET, idle);
+
+      const args = {
+        threadId: thread.id,
+        hostId: TARGET,
+        expectedHostId: ORIGIN,
+        initiator: PLUGIN,
+      };
+
+      const probe = {
+        ...readyProbe,
+        agentReady: vi.fn(async () => {
+          configureOverflow(harness, false);
+
+          return true;
+        }),
+      };
+
+      expect(
+        await moveWaitingThreadStart(harness.deps, args, probe),
+      ).toMatchObject({ kind: "refused", code: "target_unavailable" });
+      expect(probe.agentReady).toHaveBeenCalledTimes(1);
+      configureOverflow(harness);
+      harness.db
+        .update(hosts)
+        .set({ executionEnabled: 0 })
+        .where(eq(hosts.id, TARGET))
+        .run();
+      expect(
+        await moveWaitingThreadStart(harness.deps, args, probe),
+      ).toMatchObject({ kind: "refused", code: "target_unavailable" });
+      expect(probe.agentReady).toHaveBeenCalledTimes(1);
+    });
+  });
+  it("requires a coordinator move, registered source and current grant at transfer", async () => {
+    await withTestHarness(async (harness) => {
+      seedMachines(harness);
+
+      const { project, source } = seedProjectWithSource(harness.deps, {
+        hostId: ORIGIN,
+      });
+
+      holdStartsOn(ORIGIN);
+      configureOverflow(harness);
+
+      const inputs = {
+        sourceHostId: ORIGIN,
+        sourcePath: source.path,
+        includeLocalEdits: true,
+      };
+
+      const args = {
+        projectId: project.id,
+        ownerUserId: LOCAL_OWNER_USER_ID,
+        hostId: TARGET,
+        inputs,
+      };
+
+      expect(() => verifyCopySource(harness.deps, args)).toThrow();
+      const moved = { ...args, automaticOrigin: ORIGIN };
+      expect(() => verifyCopySource(harness.deps, moved)).not.toThrow();
+      expect(() =>
+        verifyCopySource(harness.deps, {
+          ...moved,
+          inputs: { ...inputs, sourcePath: "/other" },
+        }),
+      ).toThrow();
+      configureOverflow(harness, false);
+      expect(() => verifyCopySource(harness.deps, moved)).toThrow();
+    });
+  });
+});
+
 describe("moveWaitingThreadStart", () => {
   it("starts a waiting chat on a free machine without waiting out the requeue pacing", async () => {
     await withTestHarness(async (harness) => {
@@ -153,6 +385,21 @@ describe("moveWaitingThreadStart", () => {
           ),
         ),
       ).toContain("Started on Target because Origin was full.");
+
+      const operations = listEvents(harness.db, { threadId: thread.id })
+        .filter(
+          (event) =>
+            event.type === "system/operation" && event.scopeKind === "thread",
+        )
+        .map((event) => JSON.parse(event.data) as unknown);
+
+      expect(operations).toContainEqual(
+        expect.objectContaining({
+          operation: "machine_placement",
+          status: "completed",
+          message: "Started on Target because Origin was full.",
+        }),
+      );
     });
   });
 
@@ -375,6 +622,33 @@ describe("routeWaitingStartMove", () => {
     targetHasCheckout: false,
     temporaryCopyAvailable: false,
   };
+
+  it.each(["git-worktree", "project-checkout"])(
+    "uses a single copy-back route for %s on a warm receiver",
+    (provider) => {
+      const inputs = provider === "git-worktree" ? base.inputs : {};
+      expect(
+        routeWaitingStartMove(provider, {
+          ...base,
+          inputs,
+          targetHasCheckout: true,
+          temporaryCopyAvailable: true,
+          includeLocalEdits: true,
+        }),
+      ).toMatchObject({
+        environmentProviderId: "temporary-copy",
+        inputs: {
+          sourceHostId: ORIGIN,
+          sourcePath: base.originSourcePath,
+          includeLocalEdits: true,
+          worktree:
+            provider === "git-worktree"
+              ? base.inputs
+              : { branch: { kind: "named", name: "HEAD" } },
+        },
+      });
+    },
+  );
 
   it.each([
     {

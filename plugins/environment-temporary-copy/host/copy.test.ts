@@ -36,6 +36,7 @@ import {
   resolveBaseCommit,
   sideRefName,
   sweepRelay,
+  verifySnapshot,
   writeCopyBackPack,
   writeOriginPack,
   writeSnapshotPack,
@@ -180,6 +181,218 @@ async function copyBack(source: string, copyPath: string, baseCommit: string) {
 }
 
 describe("temporary copy", () => {
+  const branch = { kind: "named", name: "HEAD" } as const;
+  const packFile = () => join(root, "origin-relay", "snapshot.pack");
+
+  it("preserves staged and working versions, deletions and safe untracked files without changing the source", async () => {
+    const sourcePath = await origin();
+    run(sourcePath, "checkout", "-qb", "feature");
+    await writeFile(join(sourcePath, ".gitignore"), "ignored/\n.env\n");
+    await writeFile(join(sourcePath, ".omnyo-env-setup.sh"), "exit 0\n");
+    run(sourcePath, "add", "-A");
+    run(sourcePath, "commit", "-qm", "project setup");
+    const commit = await resolveBaseCommit(sourcePath, branch);
+    expect(commit).toBe(run(sourcePath, "rev-parse", "HEAD"));
+    await writeFile(join(sourcePath, "a.txt"), "staged\n");
+    await writeFile(join(sourcePath, "staged.txt"), "index only\n");
+    run(sourcePath, "add", "a.txt", "staged.txt");
+    await writeFile(join(sourcePath, "a.txt"), "in progress\n");
+    await rm(join(sourcePath, "staged.txt"));
+    await rm(join(sourcePath, "b.txt"));
+    await writeFile(join(sourcePath, "scratch file.txt"), "new\n");
+    await mkdir(join(sourcePath, "ignored"));
+    await writeFile(join(sourcePath, "ignored", "a.txt"), "ignored\n");
+    await writeFile(join(sourcePath, ".env"), "ignored\n");
+    const index = await readFile(join(sourcePath, ".git", "index"));
+    const refs = run(sourcePath, "show-ref");
+    const objects = run(sourcePath, "count-objects", "-v");
+
+    const args = {
+      sourcePath,
+      commit,
+      includeLocalEdits: true,
+      packFile: packFile(),
+    };
+
+    const digest = await writeSnapshotPack(args);
+    const { workspace } = digest;
+
+    if (!workspace) throw new Error("Missing Git trees");
+    expect(workspace.setup).toBe(true);
+    expect(workspace.indexTree).not.toBe(workspace.workTree);
+    const received = join(root, "relay-target", "edits.pack");
+    await relay(args.packFile, received);
+    const copyPath = join(copiesRoot(join(root, "target")), "edited");
+    await materializeCopy({
+      copyPath,
+      packFile: received,
+      digest,
+      branch: BRANCH,
+      baseRef: BASE_REF,
+      baseCommit: commit,
+      workspace,
+    });
+
+    const verify = {
+      ...args,
+      workspace,
+      branch,
+      isolateIn: join(root, "verify"),
+    };
+
+    await verifySnapshot(verify);
+    expect(await readFile(join(sourcePath, ".git", "index"))).toEqual(index);
+    expect(run(sourcePath, "show-ref")).toBe(refs);
+    expect(run(sourcePath, "count-objects", "-v")).toBe(objects);
+    expect(run(copyPath, "rev-parse", "HEAD")).toBe(commit);
+    expect(run(copyPath, "show", ":a.txt")).toBe("staged");
+    expect(run(copyPath, "show", ":staged.txt")).toBe("index only");
+    expect(await readFile(join(copyPath, "a.txt"), "utf8")).toBe(
+      "in progress\n",
+    );
+    expect(await readFile(join(copyPath, "scratch file.txt"), "utf8")).toBe(
+      "new\n",
+    );
+
+    for (const file of ["b.txt", "staged.txt", "ignored", ".env"])
+      await expect(stat(join(copyPath, file))).rejects.toMatchObject({
+        code: "ENOENT",
+      });
+    expect(run(copyPath, "status", "--porcelain")).toEqual(
+      run(sourcePath, "status", "--porcelain"),
+    );
+    await writeFile(join(sourcePath, "a.txt"), "concurrent edit\n");
+    await expect(verifySnapshot(verify)).rejects.toThrow(/changed/u);
+    const unsaved = await recordUnsavedWork(copyPath);
+    await copyBack(sourcePath, copyPath, commit);
+    expect(
+      run(
+        sourcePath,
+        "show",
+        sideRefName(THREAD, "refs/omnyo/unsaved") + "^2:a.txt",
+      ),
+    ).toBe("staged");
+    expect(
+      run(
+        sourcePath,
+        "show",
+        sideRefName(THREAD, "refs/omnyo/unsaved") + ":a.txt",
+      ),
+    ).toBe("in progress");
+    expect(await readFile(join(sourcePath, "a.txt"), "utf8")).toBe(
+      "concurrent edit\n",
+    );
+
+    const step = await prepareOriginCheckout({
+      dataDir: join(root, "origin-data"),
+      sourcePath,
+      threadId: THREAD,
+      head: commit,
+      unsaved,
+    });
+
+    expect(run(step.path, "status", "--porcelain")).toEqual(
+      run(copyPath, "status", "--porcelain"),
+    );
+    expect(run(step.path, "show", ":a.txt")).toBe("staged");
+  });
+
+  it("refuses edits on another base and respects a committed-files-only request", async () => {
+    const sourcePath = await origin();
+    const commit = run(sourcePath, "rev-parse", "HEAD~1");
+    await writeFile(join(sourcePath, "a.txt"), "local\n");
+    const args = { sourcePath, commit, packFile: packFile() };
+    await expect(
+      writeSnapshotPack({ ...args, includeLocalEdits: true }),
+    ).rejects.toThrow(/different commit/u);
+
+    const { workspace } = await writeSnapshotPack({
+      ...args,
+      includeLocalEdits: false,
+    });
+
+    const base = run(sourcePath, "rev-parse", commit + "^{tree}");
+    expect(workspace).toMatchObject({ indexTree: base, workTree: base });
+  });
+
+  it.each([".env", ".git-credentials"])(
+    "rejects committed %s even after a staged removal",
+    async (path) => {
+      const sourcePath = await origin();
+      await writeFile(join(sourcePath, path), "example");
+      run(sourcePath, "add", "-f", path);
+      run(sourcePath, "commit", "-qm", "fixture");
+      const commit = run(sourcePath, "rev-parse", "HEAD");
+      run(sourcePath, "rm", "-q", path);
+
+      for (const includeLocalEdits of [false, true])
+        await expect(
+          writeSnapshotPack({
+            sourcePath,
+            commit,
+            includeLocalEdits,
+            packFile: packFile(),
+          }),
+        ).rejects.toThrow(/credential/);
+    },
+  );
+
+  it.each([
+    ".env.local",
+    "id_ed25519",
+    ".omnyo-env-setup.sh",
+    ".bb-env-teardown.sh",
+    "staged-credential",
+    "symlink",
+    "nested",
+    "intent",
+  ])("does not export unsafe %s", async (file) => {
+    const sourcePath = await origin();
+
+    if (file === "symlink")
+      await symlink(join(root, "external"), join(sourcePath, file));
+    else if (file === "nested") run(sourcePath, "init", "-q", file);
+    else if (file === "staged-credential") {
+      await writeFile(join(sourcePath, "a.txt"), "password=" + "x".repeat(12));
+      run(sourcePath, "add", "a.txt");
+      await writeFile(join(sourcePath, "a.txt"), "safe\n");
+    } else {
+      await writeFile(join(sourcePath, file), "sample\n");
+
+      if (file === "intent") run(sourcePath, "add", "-N", file);
+    }
+
+    const commit = run(sourcePath, "rev-parse", "HEAD");
+    await expect(
+      writeSnapshotPack({
+        sourcePath,
+        commit,
+        includeLocalEdits: true,
+        packFile: packFile(),
+      }),
+    ).rejects.toThrow(
+      /sensitive|credential|lifecycle|symlink|nested|intent-to-add/iu,
+    );
+    await expect(stat(packFile())).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  it("keeps a copy when staged changes arrive after remote confirmation", async () => {
+    const sourcePath = await origin();
+    const { copyPath, baseCommit } = await copyOf(sourcePath);
+    const { refs } = await copyBack(sourcePath, copyPath, baseCommit);
+    await writeFile(join(copyPath, "a.txt"), "late\n");
+    run(copyPath, "add", "a.txt");
+    await writeFile(join(copyPath, "a.txt"), "one\n");
+    await expect(
+      removeCopy({
+        dataDir: join(root, "target"),
+        path: copyPath,
+        confirmed: { baseRef: BASE_REF, baseCommit, refs, unsaved: null },
+      }),
+    ).rejects.toThrow(/changed/u);
+    expect(run(copyPath, "show", ":a.txt")).toBe("late");
+  });
+
   it("recreates the exact base commit on the target as a shallow copy", async () => {
     const source = await origin();
     const { baseCommit, copyPath } = await copyOf(source);
@@ -572,7 +785,7 @@ describe("original-machine checkout", () => {
     expect(run(source, "status", "--porcelain")).toBe("");
   });
 
-  it("resets a reused checkout to the copy's latest state", async () => {
+  it("refuses to reset a dirty checkout until the earlier step's files are recovered", async () => {
     const { source, copyPath, baseCommit, head, unsaved } = await syncedCopy();
     const dataDir = ORIGIN_DATA();
 
@@ -585,6 +798,19 @@ describe("original-machine checkout", () => {
     });
 
     await writeFile(join(path, "stray.txt"), "left by a command\n");
+    await expect(
+      prepareOriginCheckout({
+        dataDir,
+        sourcePath: source,
+        threadId: THREAD,
+        head,
+        unsaved,
+      }),
+    ).rejects.toThrow(/uncommitted/u);
+    expect(await readFile(join(path, "stray.txt"), "utf8")).toBe(
+      "left by a command\n",
+    );
+    await rm(join(path, "stray.txt"));
     run(copyPath, "checkout", "-q", "--", "a.txt");
     await rm(join(copyPath, "untracked.txt"));
     await writeFile(join(copyPath, "d.txt"), "four\n");
@@ -921,7 +1147,7 @@ describe("original-machine checkout", () => {
     );
   });
 
-  it("clears a rebase a step left stopped, so the chat branch moves again", async () => {
+  it("retains a stopped rebase and leaves its chat branch in place", async () => {
     const { source, copyPath, baseCommit, head } = await syncedCopy();
 
     const args = {
@@ -941,14 +1167,14 @@ describe("original-machine checkout", () => {
     run(path, "checkout", "-q", BRANCH);
     expect(() => run(path, "rebase", "-q", onto)).toThrow();
 
-    await prepareOriginCheckout(args);
+    await expect(prepareOriginCheckout(args)).rejects.toThrow(/conflicts/u);
     await writeFile(join(copyPath, "d.txt"), "four\n");
     run(copyPath, "add", "d.txt");
     run(copyPath, "commit", "-qm", "fourth");
     const { result } = await copyBack(source, copyPath, baseCommit);
 
-    expect(result.branchUpdated).toBe(true);
-    expect(run(path, "status")).not.toContain("rebase in progress");
+    expect(result.branchUpdated).toBe(false);
+    expect(run(path, "status")).toContain("rebase in progress");
   });
 
   it("locks its checkout so storage cleanup leaves it alone", async () => {
@@ -1085,6 +1311,13 @@ describe("original-machine checkout", () => {
         threadId: "../escape",
       }),
     ).rejects.toThrow(/Invalid temporary-copy ref owner/u);
+    await expect(
+      removeOriginCheckout({ dataDir, sourcePath: source, threadId: THREAD }),
+    ).rejects.toThrow(/uncommitted/u);
+    expect(await readFile(join(path, "stray.txt"), "utf8")).toBe(
+      "left by a command\n",
+    );
+    await rm(join(path, "stray.txt"));
     await removeOriginCheckout({
       dataDir,
       sourcePath: source,
@@ -1099,6 +1332,52 @@ describe("original-machine checkout", () => {
 });
 
 describe("original-machine checkout recovery", () => {
+  it("never executes an ignored setup hook left in a reused checkout", async () => {
+    const sourcePath = await origin();
+    await writeFile(join(sourcePath, ".gitignore"), ".omnyo-env-setup.sh\n");
+    run(sourcePath, "add", ".gitignore");
+    run(sourcePath, "commit", "-qm", "ignore local hook");
+
+    const args = {
+      dataDir: join(root, "origin-data"),
+      sourcePath,
+      threadId: THREAD,
+      head: run(sourcePath, "rev-parse", "HEAD"),
+      unsaved: null,
+    };
+
+    const { path } = await prepareOriginCheckout(args);
+    await writeFile(join(path, ".omnyo-env-setup.sh"), "exit 1\n");
+    await expect(prepareOriginCheckout(args)).rejects.toThrow(
+      /untrusted setup/u,
+    );
+    await expect(removeOriginCheckout(args)).rejects.toThrow(
+      /untrusted setup/u,
+    );
+    expect(await readFile(join(path, ".omnyo-env-setup.sh"), "utf8")).toBe(
+      "exit 1\n",
+    );
+  });
+
+  it("finds the linked workspace in a copy-on-write layout and preserves its dirty index", async () => {
+    const sourcePath = await origin();
+    const base = run(sourcePath, "rev-parse", "HEAD");
+    const dataDir = join(root, "origin-data");
+    const args = { dataDir, sourcePath, threadId: THREAD, base };
+    const path = join(dataDir, "origin-checkouts", THREAD, "workspace");
+    await mkdir(join(dataDir, "origin-checkouts", THREAD), { recursive: true });
+    run(sourcePath, "worktree", "add", "--detach", "-q", path, base);
+    run(path, "update-ref", "refs/worktree/omnyo-sent", base);
+    await writeFile(join(path, "a.txt"), "staged only\n");
+    run(path, "add", "a.txt");
+    await writeFile(join(path, "a.txt"), "one\n");
+    await expect(readOriginCheckout(args)).resolves.toMatchObject({
+      changes: ["a.txt"],
+    });
+    await expect(removeOriginCheckout(args)).rejects.toThrow(/uncommitted/u);
+    expect(run(path, "show", ":a.txt")).toBe("staged only");
+  });
+
   it("re-creates a checkout whose folder was deleted while git still lists it", async () => {
     const source = await origin();
     const { baseCommit, copyPath } = await copyOf(source);

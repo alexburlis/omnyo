@@ -5562,6 +5562,14 @@ The chat Continue control, sidebar Continue all, SDK and CLI share server-owned 
 
 A waiting new chat can start on another machine before its first turn. `omnyo thread start-on` and plugins call one server service, `moveWaitingThreadStart` in `apps/server/src/services/threads/thread-start-move.ts`, which re-places the chat with a compare-and-set on its saved machine choice and wakes its start row without the requeue pacing. `experimental_listStartMachines` returns the origin machine and, for every other machine, whether it can take the chat and why not. Plugin calls carry the plugin as initiator through the plugin SDK wrapper; a plugin cannot move a chat a person pinned, while a person's move pins the chat. A move never changes the chat's model or mode; it refuses a machine that cannot serve them. Stabilize after the concurrency-limit overflow policy and the temporary-copy provider have run on real machines, and after deciding whether admission should choose among allowed machines itself. Core callers: the thread CLI and the waiting-row Start on control in `QueuedMessagesList`, both through the same SDK methods and route.
 
+## `PluginEnvironmentProviderCreateContext.experimental_assertCopyAllowed`
+
+The coordinator supplies this check only when creating a temporary copy. It verifies the current chat, project, checkout, execution rights and any explicit overflow rule. The provider checks before snapshot creation, each outbound chunk and materialization. Explicit routes require this capability. Test revocation during a transfer and mixed worker versions before stabilization.
+
+## `MessageDispatchHookContext.experimental_startPlacement`
+
+On a first turn the coordinator reports whether placement is `pinned`, `movable` or already `moved` by an explicit overflow rule. The field is absent on older servers and ordinary turns. It confers no file access. The coordinator checks the owner's saved route again before moving or copying. Before stabilization, test mixed versions, a change in permissions during placement, and recovery after a move.
+
 ## `PluginBackground.service().experimental_stopTimeoutMs`
 
 `api.background.service(name, { start, experimental_stopTimeoutMs? })` accepts an integer shutdown allowance from 1 to 300000 milliseconds. Omission uses the host default. The runtime waits for the aborted service to settle within that allowance during disposal and after an uncaught exception. A timeout remains visible as a degraded plugin; the host never starts a second instance while the old service is still settling. If a reload was requested, the host completes it after the final old service settles, unless a newer disable, removal, shutdown, suspension, server move, or safe-mode action cancelled it.

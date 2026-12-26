@@ -735,7 +735,14 @@ export function parseOperationMessage(
     }
 
     const threadOperation = createThreadOperationMetadata(decoded);
-    const title = threadOperationTitle(threadOperation, threadName);
+    const message = decoded.message.trim();
+
+    const title =
+      decoded.operation === "machine_placement" &&
+      decoded.status === "completed" &&
+      message.length > 0
+        ? message
+        : threadOperationTitle(threadOperation, threadName);
 
     const branch =
       typeof decoded.metadata?.branch === "string"
@@ -749,7 +756,7 @@ export function parseOperationMessage(
         : decoded.operation === THREAD_CONTEXT_CLEAR_OPERATION &&
             decoded.status === "completed"
           ? THREAD_CONTEXT_CLEARED_DETAIL
-          : decoded.message.trim();
+          : message;
 
     const detailParts = [
       messageDetail.length > 0 && messageDetail !== title

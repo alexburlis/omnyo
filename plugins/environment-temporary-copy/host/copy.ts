@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { createReadStream, createWriteStream } from "node:fs";
 import {
   copyFile,
+  lstat,
   mkdir,
   open,
   readdir,
@@ -38,6 +39,13 @@ import {
   CowWorkspaceEngine,
   readInstanceMountMetadataForWorktree,
 } from "omnyo-environment-provider-host/cow-workspace";
+import type { WorkspaceSnapshot } from "../contract.js";
+import {
+  assertStableGitState,
+  requireMatchingTrees,
+  snapshotObjects,
+  withWorkspace,
+} from "./workspace.js";
 
 export type CopyBranchSelection =
   | { kind: "default" }
@@ -59,11 +67,11 @@ const FROM_ORIGIN_REF = "refs/omnyo/from-origin";
 
 const SENT_REF = "refs/worktree/omnyo-sent";
 
+const SENT_INDEX_REF = "refs/worktree/omnyo-sent-index";
+
 const COMPARE_INDEX = "omnyo-compare-index";
 
 const MAX_LISTED_CHANGES = 50;
-
-const SEQUENCER_OPERATIONS = ["rebase", "merge", "cherry-pick", "revert", "am"];
 
 const INCOMPLETE_HISTORY =
   "The step's commits build on history this copy does not have, so they cannot come back here.";
@@ -96,7 +104,8 @@ async function git(
 ): Promise<string> {
   const result = await runGit(args, {
     cwd,
-    ...(env === undefined ? {} : { env: { ...process.env, ...env } }),
+    timeoutMs: 120_000,
+    env,
   });
 
   return result.stdout.trim();
@@ -130,6 +139,7 @@ async function gitPipe(
         },
         stdio: ["pipe", "pipe", "pipe"],
         windowsHide: true,
+        timeout: 5 * 60_000,
       });
 
       let stdout = "";
@@ -202,7 +212,8 @@ function isOwnedRef(
   scope: RefIdentityScope,
   oid?: string,
 ): boolean {
-  if (scope.kind === "origin-checkout") return name === SENT_REF;
+  if (scope.kind === "origin-checkout")
+    return name === SENT_REF || name === SENT_INDEX_REF;
 
   if (scope.kind === "source") {
     assertRefOwner(scope.threadId);
@@ -419,7 +430,34 @@ export async function writeSnapshotPack(args: {
   sourcePath: string;
   commit: string;
   packFile: string;
-}): Promise<FileDigest> {
+  includeLocalEdits?: boolean;
+}): Promise<FileDigest & { workspace?: WorkspaceSnapshot }> {
+  if (args.includeLocalEdits !== undefined) {
+    return withWorkspace(
+      {
+        ...args,
+        includeLocalEdits: args.includeLocalEdits,
+        isolateIn: dirname(args.packFile),
+      },
+      async (trees, env) => {
+        const { objects, workspace } = await snapshotObjects(
+          args.sourcePath,
+          args.commit,
+          trees,
+          env,
+        );
+
+        await gitPipe(args.sourcePath, ["pack-objects", "--stdout", "-q"], {
+          stdinText: [...objects].join("\n") + "\n",
+          stdoutFile: args.packFile,
+          env,
+        });
+
+        return { ...(await digestFile(args.packFile)), workspace };
+      },
+    );
+  }
+
   const tree = await git(args.sourcePath, [
     "rev-parse",
     `${args.commit}^{tree}`,
@@ -447,6 +485,23 @@ export async function writeSnapshotPack(args: {
   });
 
   return digestFile(args.packFile);
+}
+
+export async function verifySnapshot(args: {
+  sourcePath: string;
+  branch: CopyBranchSelection;
+  commit: string;
+  includeLocalEdits: boolean;
+  workspace: WorkspaceSnapshot;
+  isolateIn: string;
+}) {
+  if ((await resolveBaseCommit(args.sourcePath, args.branch)) !== args.commit) {
+    throw new Error("The selected source commit changed during the transfer.");
+  }
+
+  await withWorkspace(args, async (trees) =>
+    requireMatchingTrees(trees, args.workspace),
+  );
 }
 
 export async function readChunk(
@@ -497,6 +552,7 @@ export async function materializeCopy(args: {
   branch: string;
   baseRef: string;
   baseCommit: string;
+  workspace?: WorkspaceSnapshot;
 }): Promise<void> {
   await requireDigest(args.packFile, args.digest);
   await mkdir(dirname(args.copyPath), { recursive: true });
@@ -531,7 +587,37 @@ export async function materializeCopy(args: {
     }
 
     const safeBranch = assertSafeGitRefArgument(args.branch, "branch name");
-    await git(args.copyPath, ["checkout", "-q", safeBranch, "--"]);
+    await git(args.copyPath, [
+      ...WITHOUT_HOOKS,
+      "checkout",
+      "-q",
+      safeBranch,
+      "--",
+    ]);
+
+    if (args.workspace !== undefined) {
+      const workspace = args.workspace;
+      await git(args.copyPath, [
+        ...WITHOUT_HOOKS,
+        "read-tree",
+        "--reset",
+        "-u",
+        workspace.workTree,
+      ]);
+      await git(args.copyPath, [
+        ...WITHOUT_HOOKS,
+        "read-tree",
+        workspace.indexTree,
+      ]);
+      await withWorkspace(
+        {
+          sourcePath: args.copyPath,
+          commit: args.baseCommit,
+          includeLocalEdits: true,
+        },
+        async (trees) => requireMatchingTrees(trees, workspace),
+      );
+    }
   } catch (error) {
     await rm(args.copyPath, { recursive: true, force: true });
     throw error;
@@ -541,66 +627,57 @@ export async function materializeCopy(args: {
 export async function recordUnsavedWork(
   copyPath: string,
 ): Promise<string | null> {
-  const entries = (
-    await gitPipe(
-      copyPath,
-      [
-        "--no-optional-locks",
-        "status",
-        "--porcelain=v1",
-        "-z",
-        "--untracked-files=all",
-      ],
-      {},
-    )
-  )
-    .split("\0")
-    .filter((entry) => entry !== "");
+  const head = await git(copyPath, ["rev-parse", "HEAD"]);
 
-  if (entries.length === 0) return null;
+  return withWorkspace(
+    { sourcePath: copyPath, commit: head, includeLocalEdits: true },
+    async (trees, env) => {
+      const base = await git(copyPath, ["rev-parse", head + "^{tree}"]);
 
-  const nested = entries
-    .filter((entry) => entry.startsWith("?? ") && entry.endsWith("/"))
-    .map((entry) => entry.slice(3, -1));
+      if (trees.indexTree === base && trees.workTree === base) return null;
+      await snapshotObjects(copyPath, head, trees, env);
 
-  if (nested.length > 0) {
-    throw new Error(
-      `Kept the temporary copy because it contains nested repositories it cannot preserve: ${nested.join(", ")}. Commit or move their work, then retry.`,
-    );
-  }
+      const save = (tree: string, message: string, index?: string) =>
+        git(
+          copyPath,
+          [
+            ...WITHOUT_HOOKS,
+            "-c",
+            "commit.gpgsign=false",
+            "commit-tree",
+            tree,
+            "-p",
+            head,
+            ...(index === undefined ? [] : ["-p", index]),
+            "-m",
+            message,
+          ],
+          { ...env, ...SYNTHETIC_IDENTITY },
+        );
 
-  const indexFile = join(copyPath, ".git", "omnyo-unsaved-index");
-  const env = { GIT_INDEX_FILE: indexFile, ...SYNTHETIC_IDENTITY };
+      const index =
+        trees.indexTree === base
+          ? undefined
+          : await save(trees.indexTree, "Temporary copy index");
 
-  await rm(`${indexFile}.lock`, { force: true });
-  await rm(indexFile, { force: true });
-
-  try {
-    await git(copyPath, ["read-tree", "HEAD"], env);
-    await git(copyPath, ["add", "-A"], env);
-    const tree = await git(copyPath, ["write-tree"], env);
-
-    const commit = await git(
-      copyPath,
-      [
-        "-c",
-        "commit.gpgsign=false",
-        "commit-tree",
-        tree,
-        "-p",
-        "HEAD",
-        "-m",
+      const commit = await save(
+        trees.workTree,
         "Unsaved work from a temporary copy",
-      ],
-      env,
-    );
+        index,
+      );
 
-    await git(copyPath, ["update-ref", UNSAVED_REF, commit]);
+      await validatedRefStates(copyPath, { kind: "copy" });
+      await git(copyPath, [
+        ...WITHOUT_HOOKS,
+        "update-ref",
+        "--no-deref",
+        UNSAVED_REF,
+        commit,
+      ]);
 
-    return commit;
-  } finally {
-    await rm(indexFile, { force: true });
-  }
+      return commit;
+    },
+  );
 }
 
 export async function listCopyRefs(
@@ -935,8 +1012,36 @@ export async function copyExists(args: {
   }
 }
 
-export async function removeCopy(args: { dataDir: string; path: string }) {
+export async function removeCopy(args: {
+  dataDir: string;
+  path: string;
+  confirmed?: {
+    baseRef: string;
+    baseCommit: string;
+    refs: readonly CopyRef[];
+    unsaved: string | null;
+  };
+}) {
   requireCopyPath(args.dataDir, args.path);
+
+  if (args.confirmed !== undefined) {
+    const { baseRef, baseCommit, refs, unsaved } = args.confirmed;
+    const current = await recordUnsavedWork(args.path);
+    const actual = await listCopyRefs(args.path, baseRef, baseCommit);
+
+    if (
+      current !== unsaved ||
+      actual.length !== refs.length ||
+      actual.some(
+        (ref, i) => ref.name !== refs[i]?.name || ref.sha !== refs[i]?.sha,
+      )
+    ) {
+      throw new Error(
+        "The temporary copy changed after confirmation. Kept it for recovery.",
+      );
+    }
+  }
+
   await rm(args.path, { recursive: true, force: true });
 }
 
@@ -1009,6 +1114,67 @@ async function findLinkedWorktree(
   return null;
 }
 
+async function locateOriginCheckout(args: {
+  dataDir: string;
+  sourcePath: string;
+  threadId: string;
+}) {
+  assertRefOwner(args.threadId);
+  const flatPath = originCheckoutPath(args.dataDir, args.threadId);
+  const cowTargetPath = join(flatPath, "workspace");
+
+  const [flat, cow] = await Promise.all([
+    findLinkedWorktree(args.sourcePath, flatPath),
+    findLinkedWorktree(args.sourcePath, cowTargetPath),
+  ]);
+
+  if (flat && cow)
+    throw new Error("Ambiguous origin checkouts. Kept both for recovery.");
+  const path = cow ? cowTargetPath : flatPath;
+  const linked = cow ?? flat;
+
+  if (
+    (await exists(flatPath)) &&
+    (!linked || !(await exists(join(path, ".git"))))
+  ) {
+    throw new Error(
+      "The origin checkout is no longer registered or is incomplete. Kept it for recovery.",
+    );
+  }
+
+  return { flatPath, cowTargetPath, path, linked, cow };
+}
+
+async function requireTrustedSetup(path: string) {
+  for (const hook of [".omnyo-env-setup.sh", ".bb-env-setup.sh"]) {
+    const file = await lstat(join(path, hook)).catch((error: unknown) => {
+      if (isMissing(error)) return null;
+      throw error;
+    });
+
+    if (
+      file !== null &&
+      (!file.isFile() ||
+        !(await gitSucceeds(path, ["ls-files", "--error-unmatch", "--", hook])))
+    ) {
+      throw new Error(
+        "Kept the origin checkout because it contains an untrusted setup hook.",
+      );
+    }
+  }
+}
+
+async function requireReusableCheckout(path: string) {
+  if (!(await exists(path))) return;
+  await Promise.all([assertStableGitState(path), requireTrustedSetup(path)]);
+
+  if ((await leftoverChanges(path)).length > 0) {
+    throw new Error(
+      `The earlier step left uncommitted changes in ${path}. Commit or recover them before continuing.`,
+    );
+  }
+}
+
 async function keepStepCommits(
   sourcePath: string,
   threadId: string,
@@ -1048,18 +1214,32 @@ export async function prepareOriginCheckout(args: {
   threadId: string;
   head: string;
   unsaved: string | null;
+  baseCommit?: string;
 }): Promise<{ path: string; kept: string | null }> {
-  assertRefOwner(args.threadId);
-  const flatPath = originCheckoutPath(args.dataDir, args.threadId);
-  const cowTargetPath = join(flatPath, "workspace");
+  const location = await locateOriginCheckout(args);
+  const { flatPath, cowTargetPath, linked } = location;
+  let { path } = location;
 
-  const [flatLinked, cowLinked] = await Promise.all([
-    findLinkedWorktree(args.sourcePath, flatPath),
-    findLinkedWorktree(args.sourcePath, cowTargetPath),
-  ]);
+  if (linked) await requireReusableCheckout(path);
 
-  let path = cowLinked !== null ? cowTargetPath : flatPath;
-  const linked = cowLinked ?? flatLinked;
+  if (
+    args.baseCommit !== undefined &&
+    !(await gitSucceeds(args.sourcePath, [
+      "diff",
+      "--quiet",
+      args.baseCommit,
+      args.unsaved ?? args.head,
+      "--",
+      ".omnyo-env-setup.sh",
+      ".bb-env-setup.sh",
+      ".omnyo-env-teardown.sh",
+      ".bb-env-teardown.sh",
+    ]))
+  ) {
+    throw new Error(
+      "The lifecycle hooks changed in this copy. Recover the changes before running an origin step.",
+    );
+  }
 
   const kept = await keepBeforeDiscarding(
     args.sourcePath,
@@ -1068,10 +1248,6 @@ export async function prepareOriginCheckout(args: {
   );
 
   if (linked !== null && (await exists(join(path, ".git")))) {
-    for (const operation of SEQUENCER_OPERATIONS) {
-      await gitSucceeds(path, [...WITHOUT_HOOKS, operation, "--quit"]);
-    }
-
     if (!linked.locked) {
       await git(args.sourcePath, [
         "worktree",
@@ -1095,7 +1271,6 @@ export async function prepareOriginCheckout(args: {
       .catch(() => null);
 
     if (compatibleBase) {
-      await rm(flatPath, { recursive: true, force: true });
       await mkdir(originCheckoutsRoot(args.dataDir), { recursive: true });
       path = cowTargetPath;
       await cowEngine.forkWorkspace({
@@ -1116,7 +1291,6 @@ export async function prepareOriginCheckout(args: {
         cowTargetPath,
       ]);
     } else {
-      await rm(flatPath, { recursive: true, force: true });
       await mkdir(originCheckoutsRoot(args.dataDir), { recursive: true });
       path = flatPath;
       await git(args.sourcePath, [
@@ -1146,6 +1320,9 @@ export async function prepareOriginCheckout(args: {
     args.unsaved ?? args.head,
   ]);
 
+  const index =
+    args.unsaved === null ? null : await readRef(path, args.unsaved + "^2");
+
   if (args.unsaved !== null) {
     await git(path, [
       ...WITHOUT_HOOKS,
@@ -1154,14 +1331,26 @@ export async function prepareOriginCheckout(args: {
       "--quiet",
       args.head,
     ]);
+
+    if (index !== null) await git(path, [...WITHOUT_HOOKS, "read-tree", index]);
   }
 
   await git(path, [
     ...WITHOUT_HOOKS,
     "update-ref",
+    "--no-deref",
+    SENT_INDEX_REF,
+    index ?? args.head,
+  ]);
+  await git(path, [
+    ...WITHOUT_HOOKS,
+    "update-ref",
+    "--no-deref",
     SENT_REF,
     args.unsaved ?? args.head,
   ]);
+
+  await requireTrustedSetup(path);
 
   return { path, kept };
 }
@@ -1231,9 +1420,9 @@ async function leftoverChanges(path: string): Promise<string[]> {
     ),
   );
 
-  const sent = (
-    await validatedRefStates(path, { kind: "origin-checkout" })
-  ).find((row) => row.name === SENT_REF)?.sha;
+  const states = await validatedRefStates(path, { kind: "origin-checkout" });
+  const sent = states.find((row) => row.name === SENT_REF)?.sha;
+  const sentIndex = states.find((row) => row.name === SENT_INDEX_REF)?.sha;
 
   if (uncommitted.length === 0 || sent === undefined) {
     return uncommitted.slice(0, MAX_LISTED_CHANGES);
@@ -1241,6 +1430,21 @@ async function leftoverChanges(path: string): Promise<string[]> {
 
   const differing = await pathsDifferingFrom(path, sent);
   const differingFiles = new Set(differing);
+
+  if (
+    sentIndex === undefined ||
+    !(await gitSucceeds(path, ["diff-index", "--cached", "--quiet", sentIndex]))
+  ) {
+    for (const file of (
+      await gitPipe(
+        path,
+        ["diff-index", "--cached", "--name-only", "-z", "HEAD"],
+        {},
+      )
+    ).split("\0")) {
+      if (file !== "") differingFiles.add(file);
+    }
+  }
 
   return uncommitted
     .filter((entry) =>
@@ -1262,12 +1466,9 @@ export async function readOriginCheckout(args: {
   newCommits: boolean;
   keptAt: string | null;
 } | null> {
-  const path = originCheckoutPath(args.dataDir, args.threadId);
-  const linked = await findLinkedWorktree(args.sourcePath, path);
+  const { path, linked } = await locateOriginCheckout(args);
 
   if (linked === null || linked.head === null) return null;
-
-  assertRefOwner(args.threadId);
 
   const head = linked.head;
   const newCommits = !(await isAncestor(args.sourcePath, head, args.base));
@@ -1379,17 +1580,19 @@ export async function removeOriginCheckout(args: {
   sourcePath: string;
   threadId: string;
 }): Promise<{ kept: string | null }> {
-  assertRefOwner(args.threadId);
-  const flatPath = originCheckoutPath(args.dataDir, args.threadId);
-  const cowTargetPath = join(flatPath, "workspace");
+  const {
+    flatPath,
+    cowTargetPath,
+    linked,
+    cow: cowLinked,
+    path,
+  } = await locateOriginCheckout(args);
 
-  const [flatLinked, cowLinked, cowMeta] = await Promise.all([
-    findLinkedWorktree(args.sourcePath, flatPath),
-    findLinkedWorktree(args.sourcePath, cowTargetPath),
-    readInstanceMountMetadataForWorktree(cowTargetPath),
-  ]);
+  if (linked) await requireReusableCheckout(path);
 
-  const linked = cowLinked ?? flatLinked;
+  const cowMeta = cowLinked
+    ? await readInstanceMountMetadataForWorktree(cowTargetPath)
+    : null;
 
   const kept = await keepBeforeDiscarding(
     args.sourcePath,

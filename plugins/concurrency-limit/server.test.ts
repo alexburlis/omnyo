@@ -45,7 +45,7 @@ function hostRecord(
   status: "connected" | "disconnected" = "connected",
   name = id,
 ): HostResponse {
-  return makeHostResponse({ id, name, status });
+  return makeHostResponse({ id, name, status, executionEnabled: true });
 }
 
 function running(overrides: Partial<RunningThread> = {}): RunningThread {
@@ -91,7 +91,7 @@ type MoveStartResult = Awaited<
 interface DetectedFacts {
   os: "macos" | "windows" | "linux";
   arch: string;
-  tools: { xcode: boolean; nvidiaGpu: string | null };
+  tools: { xcode: boolean; nvidiaGpu: string | null; iosSimulator?: boolean };
 }
 
 interface SetupOptions {
@@ -105,6 +105,7 @@ interface SetupOptions {
   running?: RunningThread[];
   detectedParallelism?: number;
   detectedFacts?: DetectedFacts | null;
+  detectedByHost?: Record<string, DetectedFacts>;
   projects?: Array<{
     id: string;
     name: string;
@@ -113,7 +114,12 @@ interface SetupOptions {
   hostsHealth?: () => Promise<{
     hosts: Array<{
       hostId: string;
+      status?: "healthy" | "busy" | "unknown" | "degraded" | "unreachable";
+      lastPingAt?: number | null;
+      lastWorkerAt?: number | null;
+      reason?: string | null;
       samples: Array<{
+        cpuPercent?: number | null;
         at: number;
         memoryUsedBytes: number | null;
         memoryTotalBytes: number | null;
@@ -126,8 +132,10 @@ interface SetupOptions {
     hostId: string;
     paths: string[];
   }) => Promise<{ existence: Record<string, boolean> }>;
-  startMachines?: (threadId: string) => StartMachines;
-  moveStart?: (args: MoveStartArgs) => MoveStartResult;
+  startMachines?: (threadId: string) => StartMachines | Promise<StartMachines>;
+  moveStart?: (
+    args: MoveStartArgs,
+  ) => MoveStartResult | Promise<MoveStartResult>;
   subscribe?: PluginApi["sdk"]["subscribe"];
   beforeLoad?: (api: PluginApi) => void;
 }
@@ -190,7 +198,9 @@ async function setup(options: SetupOptions = {}) {
 
         return {
           availableParallelism: options.detectedParallelism ?? 8,
-          ...(options.detectedFacts ?? MAC_FACTS),
+          ...(options.detectedByHost?.[call.hostId] ??
+            options.detectedFacts ??
+            MAC_FACTS),
         };
       }
 
@@ -221,7 +231,7 @@ async function setup(options: SetupOptions = {}) {
 
 function hostChanges(): {
   emitHostChanges(
-    hostId: string,
+    hostId: string | undefined,
     changes: Parameters<HostChangedSubscription["callback"]>[0]["changes"],
   ): void;
   subscribe: PluginApi["sdk"]["subscribe"];
@@ -233,7 +243,7 @@ function hostChanges(): {
       callback?.({
         type: "changed",
         entity: "host",
-        id: hostId,
+        ...(hostId === undefined ? {} : { id: hostId }),
         changes,
       });
     },
@@ -272,12 +282,15 @@ describe("configuration", () => {
       {
         globalLimit: null,
         hostOverrides: [],
-        overflow: { enabled: false, hosts: [], projectNeeds: [] },
+        overflow: { enabled: false, origins: [], hosts: [], projectNeeds: [] },
         hosts: [
           {
             id: "host-a",
             name: "Laptop",
             status: "connected",
+            availability: "available",
+            executionEnabled: true,
+            overflowUnavailableReason: "Waiting for recent machine health",
             availableParallelism: 8,
             automaticLimit: 8,
             effectiveLimit: 8,
@@ -290,6 +303,9 @@ describe("configuration", () => {
             id: "host-b",
             name: "Studio",
             status: "disconnected",
+            availability: "available",
+            executionEnabled: true,
+            overflowUnavailableReason: "Waiting for recent machine health",
             availableParallelism: 16,
             automaticLimit: 16,
             effectiveLimit: 16,
@@ -337,7 +353,7 @@ describe("configuration", () => {
     await expect(api.storage.kv.get("configuration")).resolves.toEqual({
       globalLimit: 3,
       hostOverrides: [{ hostId: "host-a", limit: 0 }],
-      overflow: { enabled: false, hosts: [], projectNeeds: [] },
+      overflow: { enabled: false, origins: [], hosts: [], projectNeeds: [] },
     });
     expect(harness.recheckCount).toBe(1);
     expect(harness.realtimeSignals).toContainEqual({
@@ -377,30 +393,33 @@ describe("configuration", () => {
     await service.done;
   });
 
-  it("detects a host when it connects after startup", async () => {
-    const changes = hostChanges();
-    let status: HostResponse["status"] = "disconnected";
+  it.each(["host-a", undefined])(
+    "refreshes connected machines after a notification for %s",
+    async (hostId) => {
+      const changes = hostChanges();
+      let status: HostResponse["status"] = "disconnected";
 
-    const { harness } = await setup({
-      hosts: () => [hostRecord("host-a", status)],
-      subscribe: changes.subscribe,
-    });
+      const { harness } = await setup({
+        hosts: () => [hostRecord("host-a", status)],
+        subscribe: changes.subscribe,
+      });
 
-    const service = harness.behavior.runService("capacity-detector");
-    await vi.waitFor(() => {
-      expect(harness.inspection.sdk.callsTo("hosts.list")).toHaveLength(1);
-    });
-    expect(harness.experimental_hostRpcCalls).toHaveLength(0);
+      const service = harness.behavior.runService("capacity-detector");
+      await vi.waitFor(() => {
+        expect(harness.inspection.sdk.callsTo("hosts.list")).toHaveLength(1);
+      });
+      expect(harness.experimental_hostRpcCalls).toHaveLength(0);
 
-    status = "connected";
-    changes.emitHostChanges("host-a", ["host-connected"]);
-    await vi.waitFor(() => {
-      expect(harness.experimental_hostRpcCalls).toHaveLength(1);
-    });
+      status = "connected";
+      changes.emitHostChanges(hostId, ["host-connected"]);
+      await vi.waitFor(() => {
+        expect(harness.experimental_hostRpcCalls).toHaveLength(1);
+      });
 
-    service.controller.abort();
-    await service.done;
-  });
+      service.controller.abort();
+      await service.done;
+    },
+  );
 
   it("ignores host messages that only report a provider model catalog change", async () => {
     const changes = hostChanges();
@@ -602,6 +621,34 @@ describe("message.dispatch", () => {
       lastAssistantText: null,
     });
     await expect(attempt("next")).resolves.toMatchObject({ action: "proceed" });
+  });
+
+  it("counts concurrent single-user starts once through admission and active readback", async () => {
+    const active: RunningThread[] = [];
+
+    const { hook, harness } = await setup({
+      configuration: {
+        globalLimit: 2,
+        hostOverrides: [{ hostId: "host-a", limit: 1 }],
+      },
+      running: active,
+    });
+
+    const first = dispatchContext({ thread: { id: "first" } });
+    const second = dispatchContext({ thread: { id: "second" } });
+    const results = await Promise.all([hook(first), hook(second)]);
+    expect(results.map((result) => result.action)).toEqual(["proceed", "wait"]);
+    await expect(hook(first)).resolves.toEqual({ action: "proceed" });
+    active.push(running({ id: "first" }));
+    await expect(
+      hook(dispatchContext({ thread: { id: "third" }, hostId: "host-b" })),
+    ).resolves.toEqual({ action: "proceed" });
+    active.splice(0);
+    await harness.behavior.emitThreadEvent("thread.idle", {
+      thread: makeThreadResponse({ id: "first" }),
+      lastAssistantText: null,
+    });
+    await expect(hook(second)).resolves.toEqual({ action: "proceed" });
   });
 
   it("uses a conservative limit of one until a host is detected", async () => {
@@ -1061,10 +1108,13 @@ describe("overflow", () => {
 
   async function queueWaitingChat(
     harness: Awaited<ReturnType<typeof setup>>["harness"],
+    threadId = "thr_1",
+    text = "Refactor the app",
   ): Promise<void> {
     await harness.behavior.emitThreadEvent("message.queued", {
       entry: makeQueueEntry({
-        threadId: "thr_1",
+        threadId,
+        content: [{ type: "text", text, mentions: [] }],
         waitingOn: {
           kind: "plugin",
           pluginId: PLUGIN_ID,
@@ -1077,6 +1127,409 @@ describe("overflow", () => {
   async function settle(): Promise<void> {
     await new Promise((resolve) => setTimeout(resolve, 20));
   }
+
+  const grant = {
+    hostId: "host-a",
+    enabled: true,
+    destinationHostIds: ["host-b"],
+  };
+
+  const explicit = {
+    enabled: true,
+    hosts: [],
+    projectNeeds: [],
+    origins: [grant],
+  };
+
+  function health(hostId: string, busy = false, age = 0) {
+    const at = Date.now() - age;
+
+    return {
+      hostId,
+      status: busy ? ("busy" as const) : ("healthy" as const),
+      lastWorkerAt: at,
+      lastPingAt: at,
+      reason: busy ? "Sustained CPU saturation" : null,
+      samples: [
+        {
+          at,
+          cpuPercent: busy ? 99 : 25,
+          memoryTotalBytes: 100,
+          memoryUsedBytes: 30,
+          memoryPressurePercent: 30,
+        },
+      ],
+    };
+  }
+
+  function pending(
+    text: string,
+    threadId = "thr_1",
+    placement: "movable" | "pinned" | "moved" = "movable",
+  ) {
+    return makeMessageDispatchHookContext({
+      thread: { id: threadId, status: "pending" },
+      project: { id: "proj-a" },
+      host: placement === "moved" ? air : laptop,
+      input: { text },
+      experimental_startPlacement: placement,
+    });
+  }
+
+  async function nativeSetup(options: SetupOptions = {}) {
+    const recorder = recordMoves();
+
+    const fake = await setup({
+      configuration: overflowConfiguration({ overflow: explicit }),
+      hosts: [laptop, air, studio],
+      capacities,
+      facts: macFacts,
+      startMachines: listing(
+        { hostId: "host-b", name: "Air" },
+        { hostId: "host-c", name: "Studio" },
+      ),
+      moveStart: recorder.moveStart,
+      hostsHealth: async () => ({
+        hosts: [health("host-a", true), health("host-b"), health("host-c")],
+      }),
+      ...options,
+    });
+
+    const detector = fake.harness.behavior.runService("capacity-detector");
+
+    const stop = async () => {
+      detector.controller.abort();
+      await detector.done;
+    };
+
+    return { ...fake, ...recorder, stop };
+  }
+
+  it("keeps origin choices when toggled, rejects invalid grants and preserves legacy settings", async () => {
+    const { harness, api } = await setup({
+      hosts: [laptop, air],
+      configuration: overflowConfiguration(),
+    });
+
+    const cli = harness.behavior.runCli;
+    await expect(cli(["overflow", "off"])).resolves.toMatchObject({
+      exitCode: 0,
+    });
+    expect(await api.storage.kv.get("configuration")).toEqual(
+      overflowConfiguration({
+        overflow: { enabled: false, hosts: [], projectNeeds: [] },
+      }),
+    );
+    await expect(
+      cli([
+        "origin",
+        "host-a",
+        "on",
+        "--destinations",
+        "host-b",
+        "--local-edits",
+        "on",
+      ]),
+    ).resolves.toMatchObject({ exitCode: 0 });
+    await expect(cli(["origin", "host-a", "off"])).resolves.toMatchObject({
+      exitCode: 0,
+    });
+    await expect(cli(["origin", "host-a", "on"])).resolves.toMatchObject({
+      exitCode: 0,
+    });
+    await expect(cli(["overflow", "on"])).resolves.toMatchObject({
+      exitCode: 0,
+    });
+    const expected = { ...grant, includeLocalEdits: true };
+    expect(await api.storage.kv.get("configuration")).toEqual(
+      overflowConfiguration({ overflow: { ...explicit, origins: [expected] } }),
+    );
+    await expect(
+      cli(["origin", "host-a", "--destinations", "host-a"]),
+    ).resolves.toMatchObject({ exitCode: 1 });
+    await expect(
+      cli(["origin", "host-a", "--destinations", "unknown"]),
+    ).resolves.toMatchObject({ exitCode: 1 });
+    await expect(
+      harness.behavior.callRpc(
+        "setConfiguration",
+        overflowConfiguration({
+          overflow: { ...explicit, origins: [grant, grant] },
+        }),
+      ),
+    ).rejects.toThrow();
+    await expect(
+      harness.behavior.callRpc("setConfiguration", overflowConfiguration()),
+    ).resolves.toMatchObject({ overflow: { origins: [expected] } });
+    await expect(
+      cli(["origin", "host-a", "--destinations", ""]),
+    ).resolves.toMatchObject({ exitCode: 0 });
+    expect(await api.storage.kv.get("configuration")).toMatchObject({
+      overflow: { origins: [{ ...expected, destinationHostIds: [] }] },
+    });
+  });
+
+  it("holds a busy origin with free slots and moves only once to the approved receiver", async () => {
+    const { hook, harness, moves, stop } = await nativeSetup();
+
+    try {
+      const text = "Refactor the iOS app";
+      await expect(hook(pending(text))).resolves.toMatchObject({
+        action: "wait",
+        reason: expect.stringContaining("CPU"),
+      });
+      await queueWaitingChat(harness, "thr_1", text);
+      await vi.waitFor(() => expect(moves).toHaveLength(1));
+      expect(moves[0]).toMatchObject({
+        hostId: "host-b",
+        note: expect.stringContaining("CPU"),
+      });
+      await queueWaitingChat(harness);
+      await expect(hook(pending(text, "thr_1", "moved"))).resolves.toEqual({
+        action: "proceed",
+      });
+      expect(moves).toHaveLength(1);
+      expect(harness.inspection.sdk.callsTo("hosts.pathsExist")).toHaveLength(
+        0,
+      );
+    } finally {
+      await stop();
+    }
+  });
+
+  it("holds explicit Windows execution even when the origin has room and no load", async () => {
+    const { hook, harness, moves, stop } = await nativeSetup({
+      detectedByHost: {
+        "host-b": { ...MAC_FACTS, os: "windows", arch: "x64" },
+      },
+      hostsHealth: async () => ({
+        hosts: [health("host-a"), health("host-b")],
+      }),
+    });
+
+    try {
+      const text = "Run these tests on Windows";
+      await expect(hook(pending(text))).resolves.toMatchObject({
+        action: "wait",
+        reason: expect.stringContaining("windows"),
+      });
+      await queueWaitingChat(harness, "thr_1", text);
+      await vi.waitFor(() => expect(moves[0]?.hostId).toBe("host-b"));
+      await expect(hook(pending(text, "thr_1", "moved"))).resolves.toEqual({
+        action: "proceed",
+      });
+      await expect(
+        hook(pending("Refactor the iOS app", "local")),
+      ).resolves.toEqual({ action: "proceed" });
+    } finally {
+      await stop();
+    }
+  });
+
+  it("honors pins and explicit local hardware requests under load", async () => {
+    const { hook, harness, moves, stop } = await nativeSetup({
+      running: [running()],
+    });
+
+    try {
+      await expect(
+        hook(pending("Run on Windows", "pin", "pinned")),
+      ).resolves.toMatchObject({
+        action: "wait",
+        reason: "1 of 1 running on host Laptop",
+      });
+      await queueWaitingChat(harness, "pin");
+      await expect(
+        hook(pending("Install on my iPhone", "phone")),
+      ).resolves.toMatchObject({ action: "wait" });
+      await queueWaitingChat(harness, "phone", "Install on my iPhone");
+      expect(
+        harness.inspection.sdk.callsTo(
+          "threads.experimental_listStartMachines",
+        ),
+      ).toHaveLength(0);
+      expect(moves).toHaveLength(0);
+    } finally {
+      await stop();
+    }
+  });
+
+  it.each([
+    "stale",
+    "missing worker",
+    "offline",
+    "away",
+    "disabled",
+    "degraded",
+    "unconfirmed capabilities",
+    "missing CPU",
+    "missing memory",
+  ] as const)("rejects a receiver with %s evidence", async (problem) => {
+    const target = health("host-b", false, problem === "stale" ? 15_000 : 0);
+
+    const { hook, harness, moves, stop } = await nativeSetup({
+      detectedFacts: problem === "unconfirmed capabilities" ? null : MAC_FACTS,
+      hosts: [
+        laptop,
+        {
+          ...air,
+          status: problem === "offline" ? "disconnected" : "connected",
+          availability: problem === "away" ? "away" : "available",
+          executionEnabled: problem !== "disabled",
+        },
+      ],
+      hostsHealth: async () => ({
+        hosts: [
+          health("host-a", true),
+          {
+            ...target,
+            status: problem === "degraded" ? "degraded" : "healthy",
+            lastWorkerAt: problem === "missing worker" ? null : Date.now(),
+            samples: target.samples.map((sample) => ({
+              ...sample,
+              cpuPercent: problem === "missing CPU" ? null : 25,
+              ...(problem === "missing memory"
+                ? {
+                    memoryUsedBytes: null,
+                    memoryTotalBytes: null,
+                    memoryPressurePercent: null,
+                  }
+                : {}),
+            })),
+          },
+        ],
+      }),
+    });
+
+    try {
+      await expect(hook(pending("Refactor source"))).resolves.toMatchObject({
+        action: "wait",
+      });
+      await queueWaitingChat(harness);
+      await vi.waitFor(() =>
+        expect(
+          harness.logEntries.some((entry) =>
+            entry.message.startsWith("No machine"),
+          ),
+        ).toBe(true),
+      );
+      expect(moves).toHaveLength(0);
+    } finally {
+      await stop();
+    }
+  });
+
+  it("reserves the last free slot across simultaneous moves and local dispatch", async () => {
+    let release!: () => void;
+
+    const acquired = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+
+    const recorder = recordMoves();
+
+    const { harness, hook, stop } = await nativeSetup({
+      configuration: overflowConfiguration({
+        overflow: explicit,
+        hostOverrides: [{ hostId: "host-b", limit: 1 }],
+      }),
+      moveStart: async (args) => {
+        const result = recorder.moveStart(args);
+        await acquired;
+
+        return result;
+      },
+    });
+
+    try {
+      await Promise.all([
+        queueWaitingChat(harness, "left"),
+        queueWaitingChat(harness, "right"),
+      ]);
+      await vi.waitFor(() => expect(recorder.moves).toHaveLength(1));
+      await expect(
+        hook(dispatchContext({ hostId: "host-b", thread: { id: "third" } })),
+      ).resolves.toMatchObject({ action: "wait" });
+      expect(recorder.moves).toHaveLength(1);
+    } finally {
+      release();
+      await stop();
+    }
+  });
+
+  it.each(["cancel", "disable", "revoke"] as const)(
+    "rechecks before committing an in-flight selection after %s",
+    async (action) => {
+      let complete!: (result: StartMachines) => void;
+
+      const probe = new Promise<StartMachines>((resolve) => {
+        complete = resolve;
+      });
+
+      const { harness, moves, stop } = await nativeSetup({
+        startMachines: () => probe,
+      });
+
+      try {
+        await queueWaitingChat(harness);
+        expect(
+          harness.inspection.sdk.callsTo(
+            "threads.experimental_listStartMachines",
+          ),
+        ).toHaveLength(1);
+
+        if (action === "cancel")
+          await harness.behavior.emitThreadEvent("message.cancelled", {
+            entry: makeQueueEntry({ threadId: "thr_1" }),
+          });
+        else
+          await harness.behavior.callRpc(
+            "setConfiguration",
+            overflowConfiguration({
+              overflow: {
+                ...explicit,
+                enabled: action !== "disable",
+                origins: action === "revoke" ? [] : [grant],
+              },
+            }),
+          );
+        complete(listing({ hostId: "host-b", name: "Air" })());
+        await settle();
+        expect(moves).toHaveLength(0);
+      } finally {
+        await stop();
+      }
+    },
+  );
+
+  it("resumes a restored queue within one health cycle without another message.queued", async () => {
+    vi.useFakeTimers();
+    let recovered = false;
+
+    const { hook, harness, moves, stop } = await nativeSetup({
+      hostsHealth: async () => ({
+        hosts: [health("host-a", true), health("host-b", !recovered)],
+      }),
+    });
+
+    try {
+      const context = pending("Refactor the app");
+      context.queuedMessages = [
+        makeQueueEntry({ threadId: context.thread.id }),
+      ];
+      await expect(hook(context)).resolves.toMatchObject({ action: "wait" });
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(moves).toHaveLength(0);
+      const count = harness.recheckCount;
+      recovered = true;
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(moves).toHaveLength(1);
+      expect(harness.recheckCount).toBeGreaterThan(count);
+    } finally {
+      await stop();
+      vi.useRealTimers();
+    }
+  });
 
   it("moves a waiting chat from a full machine to the free machine with the most slots", async () => {
     const recorder = recordMoves();
@@ -1452,10 +1905,10 @@ describe("overflow", () => {
       stdout: "App: any machine",
     });
     await expect(
-      harness.behavior.runCli(["needs", "proj-a", "same-os"]),
+      harness.behavior.runCli(["needs", "proj-a", "auto"]),
     ).resolves.toMatchObject({
       exitCode: 0,
-      stdout: "App: same OS as its machine",
+      stdout: "App: automatic",
     });
     await expect(
       harness.behavior.runCli(["needs", "proj-a", "quantum"]),

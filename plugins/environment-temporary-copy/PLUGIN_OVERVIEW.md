@@ -1,19 +1,26 @@
-Run a waiting chat on a free machine that has no checkout of its project. Omnyo copies the original machine's exact base commit there for that chat, copies the chat's commits back to the original checkout, and deletes the copy once its work is safe.
+Run a new chat on another machine without changing either machine's existing checkout. Omnyo builds a temporary Git repository for the chat and sends its commits back to the original repository.
 
-## What you get
+## What gets copied
 
-- A temporary copy of the project's base commit on the free machine, about 50 MiB for omnyo, built from the same branch rule as a worktree.
-- The chat's commits back on its branch in the original checkout after every turn, and on demand with `omnyo temporary-copy sync <thread-id>`.
-- Every branch, tag, stash entry, HEAD and uncommitted file preserved under `refs/omnyo/temporary-copy/<thread-id>/` before the copy is deleted.
-- Steps that need the original machine, such as Xcode builds, simulators, `git push` or releases, run there from the same chat with `omnyo temporary-copy run`. Omnyo tells each chat in a copy how.
+With [per-machine overflow](../concurrency-limit/PLUGIN_OVERVIEW.md), Omnyo uses a fresh copy even when the destination already has the project. Legacy overflow uses this provider when the destination lacks the project.
 
-## How it works
+The original machine sends the selected base commit. **Include local edits** also sends staged and unstaged changes, deletions and eligible untracked files from the original checkout. It preserves staged and working versions separately. Ignored untracked files stay behind. The option applies to every destination selected for that origin.
 
-The concurrency-limit plugin's overflow uses this provider when it moves a waiting chat to a machine without the project. The original machine packs the base commit; Omnyo relays the pack in checked chunks; the free machine builds a shallow repository from it and runs the project's setup script. Copy-back sends only objects the original checkout lacks and never touches its working trees. If a branch was rewritten, is checked out or is being rebased in an original worktree, the side refs hold the work instead.
+Automatic copies stop if local edits belong to a different base, if the snapshot changes in transit or if Omnyo detects unsafe content such as a nested repository or a possible credential in local changes. Keep secrets out of the repository and trust each destination with the full project.
 
-Archiving deletes the copy only after the original machine confirms every ref. If that machine is offline, or the copy contains a nested repository it cannot preserve, the copy stays and Omnyo retries; after about 15 minutes it shows Needs recovery with the copy intact until `omnyo environment cleanup`.
+Omnyo relays checked chunks, verifies the copy and runs the project's setup script when available. Without one, the agent prepares missing dependencies within its permissions.
 
-A step run on the original machine uses a checkout of the chat's branch in this plugin's data folder there, reset to the copy's commits and uncommitted changes before each run. The checkout is a locked git worktree, so storage cleanup leaves it alone. Commits the step makes come back to the copy; uncommitted files it leaves are listed, not copied. `run` and `pull` refuse while an earlier step still runs or its machine is reconnecting. Archiving deletes that checkout and stops any step still running in it.
+## Getting work back
+
+Omnyo sends commits back after each turn and on demand with `omnyo temporary-copy sync <thread-id>`. Copy-back leaves the original working trees alone. If a branch was rewritten, is checked out or is being rebased, Git refs under `refs/omnyo/temporary-copy/<thread-id>/` hold the work instead.
+
+Archiving deletes the copy only after the original machine confirms every ref. If that machine is offline, or the copy contains a nested repository it cannot preserve, Omnyo keeps the copy and retries. If you see Needs recovery, resolve the issue before retrying with `omnyo environment cleanup`.
+
+## Steps on the original machine
+
+For a later task that needs the original machine, use `omnyo temporary-copy run` with an authorized command. Check that the original machine has the required tools and device. Stop if it can't perform the step.
+
+Omnyo prepares a separate checkout on that machine with the chat's current commits and edits. The command's commits come back to the copy. Recover any uncommitted changes left in that checkout before running another step or cleaning up. If a step is still running or reconnecting, follow its existing terminal and use `pull` when it finishes.
 
 Commits a step made that cannot come back stay in the original repository at `refs/omnyo/temporary-copy/<thread-id>/origin-HEAD`, unless another ref already holds them. This covers commits that build on history the shallow copy lacks, such as a merge or rebase onto newer `main`, and commits nobody pulled before the next run or archive.
 
@@ -21,8 +28,8 @@ The preserved refs stay in the original repository. Remove a chat's refs once it
 
 ## For agents and scripts
 
-- `omnyo temporary-copy run <thread-id> -- <command>` runs a command on the original machine in a checkout of the chat's branch and prints its output; add `--detach` for long jobs.
+- `omnyo temporary-copy run <thread-id> -- <command>` runs a command on the original machine and prints its output. Add `--detach` before `--` for long jobs.
 - `omnyo temporary-copy pull <thread-id>` brings back commits a detached run made.
 - `omnyo temporary-copy sync <thread-id>` copies the commits back without running anything.
 
-Pushes and deliveries happen on the original machine; the copy has no push remote.
+The copy has no push remote. Use the original machine for authorized pushes and deliveries.

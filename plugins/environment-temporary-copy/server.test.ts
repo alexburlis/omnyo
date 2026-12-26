@@ -44,6 +44,16 @@ const TIP = "b".repeat(40);
 
 const SHA = "c".repeat(64);
 
+const WORKSPACE = { indexTree: COMMIT, workTree: TIP, setup: false };
+
+const CAPABILITIES = {
+  version: 2,
+  platform: "darwin",
+  setupShell: "bash",
+  xcode: true,
+  iosSimulator: true,
+};
+
 const ORIGIN_TIP = "d".repeat(40);
 
 const ORIGIN_CHECKOUT = "/data/origin-checkouts/thr_1";
@@ -65,6 +75,8 @@ type Responder = (call: HostRpcCall) => unknown;
 
 function hostResponder(overrides: Record<string, Responder> = {}): Responder {
   const defaults: Record<string, Responder> = {
+    capabilities: () => CAPABILITIES,
+    verifySnapshot: () => ({ ok: true }),
     createSnapshot: () => ({ commit: COMMIT, size: 10, sha256: SHA }),
     readRelay: () => ({ dataBase64: "AAAA", sha256: SHA }),
     appendRelay: () => ({ ok: true }),
@@ -225,6 +237,7 @@ async function setup(
     attempt: 1,
     pathKey: THREAD_ID,
     experimental_claimPath: async () => true,
+    experimental_assertCopyAllowed: () => undefined,
     report: { step: () => undefined, log: () => undefined },
     signal: new AbortController().signal,
   };
@@ -256,6 +269,169 @@ function prepareInput(harness: FakePluginHarness) {
 }
 
 describe("temporary copy provider", () => {
+  it("checks workspace support before selecting a destination", async () => {
+    const { provider, createContext, harness } = await setup(
+      hostResponder({
+        capabilities: ({ hostId }) => {
+          if (hostId === TARGET) throw new Error("old receiver");
+
+          return CAPABILITIES;
+        },
+      }),
+    );
+
+    if (!provider.validate) throw new Error("missing provider validation");
+    await expect(provider.validate(createContext)).resolves.toEqual({
+      action: "accept",
+    });
+    expect(calls(harness)).toEqual([]);
+    await expect(
+      provider.validate({
+        ...createContext,
+        inputs: { ...createContext.inputs, includeLocalEdits: false },
+      }),
+    ).resolves.toMatchObject({ action: "refuse" });
+    expect(calls(harness)).not.toContain("createSnapshot@" + ORIGIN);
+  });
+  it("stops a revoked copy before sending the first chunk", async () => {
+    let allowed = true;
+
+    const { provider, createContext, harness } = await setup(
+      hostResponder({
+        createSnapshot: () => {
+          allowed = false;
+
+          return {
+            commit: COMMIT,
+            workspace: WORKSPACE,
+            size: 10,
+            sha256: SHA,
+          };
+        },
+      }),
+    );
+
+    const result = await provider.create({
+      ...createContext,
+      inputs: { ...createContext.inputs, includeLocalEdits: true },
+      experimental_assertCopyAllowed() {
+        if (!allowed) throw new Error("permission revoked");
+      },
+    });
+
+    expect(result).toMatchObject({
+      status: "failed",
+      message: expect.stringContaining("permission revoked"),
+    });
+    expect(calls(harness)).not.toContain("appendRelay@" + TARGET);
+  });
+  it.each([true, false])(
+    "verifies both workspace trees and the source when includeLocalEdits is %s",
+    async (includeLocalEdits) => {
+      const { provider, createContext, harness } = await setup(
+        hostResponder({
+          createSnapshot: () => ({
+            commit: COMMIT,
+            workspace: WORKSPACE,
+            size: 10,
+            sha256: SHA,
+          }),
+          materialize: () => ({ path: COPY_PATH, verified: true }),
+        }),
+      );
+
+      await expect(
+        provider.create({
+          ...createContext,
+          inputs: { ...createContext.inputs, includeLocalEdits },
+        }),
+      ).resolves.toMatchObject({ status: "created" });
+      expect(harness.experimental_hostRpcCalls).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            method: "createSnapshot",
+            hostId: ORIGIN,
+            input: expect.objectContaining({ includeLocalEdits }),
+          }),
+          expect.objectContaining({
+            method: "materialize",
+            hostId: TARGET,
+            input: expect.objectContaining({ workspace: WORKSPACE }),
+          }),
+          expect.objectContaining({
+            method: "verifySnapshot",
+            hostId: ORIGIN,
+            input: expect.objectContaining({
+              workspace: WORKSPACE,
+              includeLocalEdits,
+            }),
+          }),
+        ]),
+      );
+    },
+  );
+
+  it.each([
+    "old target",
+    "old source",
+    "missing trees",
+    "unverified destination",
+    "source race",
+    "missing Windows Bash",
+  ])("refuses a transfer with %s", async (reason) => {
+    const { provider, createContext, harness, api } = await setup(
+      hostResponder({
+        capabilities: ({ hostId }) => {
+          if (
+            (reason === "old source" && hostId === ORIGIN) ||
+            (reason === "old target" && hostId === TARGET)
+          )
+            throw new Error("unsupported");
+
+          return reason === "missing Windows Bash" && hostId === TARGET
+            ? { ...CAPABILITIES, platform: "win32", setupShell: null }
+            : CAPABILITIES;
+        },
+        createSnapshot: () => ({
+          commit: COMMIT,
+          size: 10,
+          sha256: SHA,
+          ...(reason === "missing trees"
+            ? {}
+            : { workspace: { ...WORKSPACE, setup: true } }),
+        }),
+        materialize: () =>
+          reason === "unverified destination"
+            ? { path: COPY_PATH }
+            : { path: COPY_PATH, verified: true },
+        verifySnapshot: () => {
+          throw new Error("source changed");
+        },
+      }),
+    );
+
+    const result = await provider.create({
+      ...createContext,
+      inputs: { ...createContext.inputs, includeLocalEdits: true },
+    });
+
+    expect(result).toMatchObject({ status: "failed" });
+
+    if (reason === "missing Windows Bash")
+      expect(result).toMatchObject({
+        message: expect.stringContaining("Git for Windows"),
+      });
+
+    if (reason.startsWith("old "))
+      expect(calls(harness)).not.toContain(`createSnapshot@${ORIGIN}`);
+
+    if (reason !== "unverified destination" && reason !== "source race")
+      expect(calls(harness)).not.toContain(`appendRelay@${TARGET}`);
+    await expect(
+      api.storage.kv.get(`copy:${THREAD_ID}`),
+    ).resolves.toBeUndefined();
+  });
+
   it("snapshots on the original machine and builds the copy on the free one", async () => {
     const { api, harness, provider, createContext } = await setup();
 
@@ -325,6 +501,8 @@ describe("temporary copy provider", () => {
     });
     expect(calls(harness)).toEqual([
       `inspectCopy@${TARGET}`,
+      `capabilities@${ORIGIN}`,
+      `capabilities@${TARGET}`,
       `listSideRefs@${ORIGIN}`,
       `prepareCopyBack@${TARGET}`,
       `readRelay@${TARGET}`,
@@ -366,6 +544,9 @@ describe("temporary copy provider", () => {
       'omnyo temporary-copy run "$OMNYO_THREAD_ID" -- <command>',
     );
     expect(text?.length).toBeLessThanOrEqual(4096);
+    expect(text).toContain("no setup hook");
+    expect(text).toContain("Verify readiness");
+    expect(text).toContain("exact device");
     expect(instructions({ threadId: "thr_other", projectId: "proj-a" })).toBe(
       null,
     );
@@ -414,6 +595,7 @@ describe("temporary copy provider", () => {
     });
     expect(calls(harness)).toEqual([
       `inspectCopy@${TARGET}`,
+      `capabilities@${ORIGIN}`,
       `removeOriginCheckout@${ORIGIN}`,
     ]);
     await expect(
@@ -421,7 +603,7 @@ describe("temporary copy provider", () => {
     ).resolves.toBeUndefined();
   });
 
-  it("resumes an interrupted deletion without copying back again", async () => {
+  it("rechecks the copy and original refs after an interrupted deletion", async () => {
     let removals = 0;
 
     const { api, harness, provider, removeContext } = await setup(
@@ -440,12 +622,11 @@ describe("temporary copy provider", () => {
 
     await expect(provider.remove(removeContext)).resolves.toEqual({
       status: "failed",
-      message:
-        "This chat's work is safe on its original machine, but deleting the temporary copy failed: connection reset",
+      message: expect.stringContaining("connection reset"),
     });
-    await expect(api.storage.kv.get(`copy:${THREAD_ID}`)).resolves.toEqual({
+    await api.storage.kv.set(`copy:${THREAD_ID}`, {
       ...RECORD,
-      removalConfirmedAt: expect.any(Number),
+      removalConfirmedAt: 1,
     });
 
     const firstAttempt = calls(harness).length;
@@ -453,11 +634,17 @@ describe("temporary copy provider", () => {
     await expect(provider.remove(removeContext)).resolves.toEqual({
       status: "removed",
     });
-    expect(calls(harness).slice(firstAttempt)).toEqual([
-      `inspectCopy@${TARGET}`,
-      `removeOriginCheckout@${ORIGIN}`,
-      `removeCopy@${TARGET}`,
-    ]);
+    expect(calls(harness).slice(firstAttempt)).toContain(
+      `confirmCopyBack@${ORIGIN}`,
+    );
+    expect(harness.experimental_hostRpcCalls.at(-1)).toMatchObject({
+      method: "removeCopy",
+      input: {
+        confirmed: {
+          refs: expect.arrayContaining([{ name: "HEAD", sha: TIP }]),
+        },
+      },
+    });
     await expect(
       api.storage.kv.get(`copy:${THREAD_ID}`),
     ).resolves.toBeUndefined();
@@ -634,6 +821,12 @@ describe("running a step on the original machine", () => {
   });
 
   it("returns at once with the terminal id when detached, and pulls later", async () => {
+    const script: TerminalScript = {
+      output: "",
+      exitCode: null,
+      status: "running",
+    };
+
     const { api, harness } = await setup(
       hostResponder({
         readOriginCheckout: () => ({
@@ -643,7 +836,7 @@ describe("running a step on the original machine", () => {
           keptAt: KEPT_REF,
         }),
       }),
-      { output: "", exitCode: null, status: "running" },
+      script,
     );
 
     await api.storage.kv.set(`copy:${THREAD_ID}`, RECORD);
@@ -660,6 +853,7 @@ describe("running a step on the original machine", () => {
     expect(started.stdout).toContain("as terminal term_1");
     expect(harness.sdk.callsTo("terminals.output")).toEqual([]);
 
+    script.status = "exited";
     const pulled = await harness.behavior.runCli(["pull", THREAD_ID]);
 
     expect(pulled).toMatchObject({ exitCode: 0 });
@@ -777,7 +971,7 @@ describe("running a step on the original machine", () => {
         output: "",
         exitCode: 0,
         status: "exited",
-        listed: [{ id: "term_old", status: "running" }],
+        listed: [{ id: "term_old", status: "exited" }],
       },
     );
 
@@ -873,7 +1067,7 @@ describe("keeping original-machine steps safe", () => {
     expect(calls(harness)).not.toContain(`prepareOriginCheckout@${ORIGIN}`);
   });
 
-  it("still runs a new step when an earlier step's commits cannot come back, and says where they are kept", async () => {
+  it("keeps the previous checkout when its commits cannot come back", async () => {
     const { api, harness } = await setup(cannotComeBack, {
       output: "ok\n",
       exitCode: 0,
@@ -890,11 +1084,12 @@ describe("keeping original-machine steps safe", () => {
       "true",
     ]);
 
-    expect(result.exitCode).toBe(0);
-    expect(result.stdout).toContain(
-      `Before running: Could not bring back the commits the earlier step made: ${INCOMPLETE} They are kept at ${KEPT_REF} in ${SOURCE_PATH} on Pro.`,
+    expect(result.exitCode).not.toBe(0);
+    expect(result.stderr).toContain(
+      `${INCOMPLETE} They are kept at ${KEPT_REF} in ${SOURCE_PATH} on Pro.`,
     );
-    expect(harness.sdk.callsTo("terminals.create")).toHaveLength(1);
+    expect(harness.sdk.callsTo("terminals.create")).toHaveLength(0);
+    expect(calls(harness)).not.toContain(`prepareOriginCheckout@${ORIGIN}`);
   });
 
   it("keeps the command's exit code and says where its commits are kept when they cannot come back", async () => {
@@ -920,7 +1115,7 @@ describe("keeping original-machine steps safe", () => {
   });
 
   it("lists uncommitted changes an earlier step left even when no commits came back", async () => {
-    const { api, harness } = await setup(
+    const { api, harness, provider, removeContext } = await setup(
       hostResponder({
         readOriginCheckout: () => ({
           head: TIP,
@@ -946,9 +1141,8 @@ describe("keeping original-machine steps safe", () => {
       "true",
     ]);
 
-    expect(text.stdout).toContain(
-      "Before running: The earlier step's uncommitted changes on Pro were discarded: left.txt.",
-    );
+    expect(text.exitCode).not.toBe(0);
+    expect(text.stderr).toContain("left.txt");
 
     const json = await harness.behavior.runCli([
       "run",
@@ -958,9 +1152,62 @@ describe("keeping original-machine steps safe", () => {
       "true",
     ]);
 
-    expect(JSON.parse(json.stdout)).toMatchObject({
-      earlier: { pull: { changes: ["left.txt"] }, error: null, kept: null },
+    expect(json.exitCode).not.toBe(0);
+    await expect(provider.remove(removeContext)).resolves.toMatchObject({
+      status: "failed",
     });
+    expect(harness.sdk.callsTo("terminals.create")).toHaveLength(0);
+    expect(calls(harness)).not.toContain(`removeOriginCheckout@${ORIGIN}`);
+    expect(calls(harness)).not.toContain(`removeCopy@${TARGET}`);
+  });
+
+  it("blocks an unavailable simulator before transferring files or starting a step", async () => {
+    const { api, harness } = await setup(
+      hostResponder({
+        capabilities: () => ({ ...CAPABILITIES, iosSimulator: false }),
+      }),
+    );
+
+    await api.storage.kv.set(`copy:${THREAD_ID}`, RECORD);
+
+    const result = await harness.behavior.runCli([
+      "run",
+      THREAD_ID,
+      "--",
+      "xcrun simctl boot booted",
+    ]);
+
+    expect(result.exitCode).not.toBe(0);
+    expect(result.stderr).toContain("iOS Simulator");
+    expect(prepareInput(harness)).toBeUndefined();
+    expect(harness.sdk.callsTo("terminals.create")).toHaveLength(0);
+  });
+
+  it("tracks a timed out step even when the terminal list is stale", async () => {
+    const { api, harness, provider, removeContext } = await setup(
+      hostResponder(),
+      { output: "", exitCode: null, status: "running" },
+    );
+
+    await api.storage.kv.set(`copy:${THREAD_ID}`, RECORD);
+    vi.useFakeTimers();
+
+    try {
+      const step = harness.behavior.runCli(["run", THREAD_ID, "--", "build"]);
+      await vi.advanceTimersByTimeAsync(3_605_000);
+      expect((await step).stdout).toContain("term_1");
+    } finally {
+      vi.useRealTimers();
+    }
+
+    await expect(
+      api.storage.kv.get(`copy:${THREAD_ID}`),
+    ).resolves.toMatchObject({ originTerminalId: "term_1" });
+    await expect(provider.remove(removeContext)).resolves.toMatchObject({
+      status: "failed",
+    });
+    expect(harness.sdk.callsTo("terminals.close")).toHaveLength(0);
+    expect(calls(harness)).not.toContain(`removeCopy@${TARGET}`);
   });
 
   it("refuses a pull while a step still runs", async () => {

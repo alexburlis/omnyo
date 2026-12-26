@@ -14,6 +14,7 @@ export const machineFactsSchema = z
     tools: z
       .object({
         xcode: z.boolean(),
+        iosSimulator: z.boolean().optional(),
         nvidiaGpu: z.string().min(1).nullable(),
       })
       .strict(),

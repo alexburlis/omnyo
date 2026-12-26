@@ -3,6 +3,7 @@ import {
   PluginCliError,
   cliCommand,
   defineCli,
+  type MessageDispatchHookContext,
   type PluginApi,
   type PluginThreadEventName,
 } from "@omnyo/plugin-sdk";
@@ -22,19 +23,25 @@ import {
   type MemoryPressureTier,
 } from "./limits.js";
 import {
+  activeOrigin,
   chooseOverflowTarget,
   DEFAULT_OVERFLOW,
   declaredNeeds,
+  executionIntent,
   formatNeed,
   homeMachineWord,
   hostSetting,
   NEED_TOKENS,
   needSchema,
+  originSetting,
   OS_LOCKING_SOURCE_MARKERS,
   overflowConfigurationSchema,
   parseNeedToken,
+  satisfiesNeed,
   tagSchema,
+  type ExecutionIntent,
   type Need,
+  type OverflowOrigin,
   type OverflowConfiguration,
 } from "./overflow.js";
 
@@ -131,6 +138,9 @@ const hostConfigurationSchema = z
           id: z.string().min(1),
           name: z.string(),
           status: z.enum(["connected", "disconnected"]),
+          availability: z.enum(["available", "away"]).optional(),
+          executionEnabled: z.boolean().optional(),
+          overflowUnavailableReason: z.string().nullable().optional(),
           availableParallelism: z.number().int().positive().nullable(),
           automaticLimit: limitSchema,
           effectiveLimit: limitSchema,
@@ -228,6 +238,16 @@ function normalizeOverflow(
 ): OverflowConfiguration {
   return {
     enabled: overflow.enabled,
+    ...(overflow.origins === undefined
+      ? {}
+      : {
+          origins: overflow.origins
+            .map((route) => ({
+              ...route,
+              destinationHostIds: [...route.destinationHostIds].sort(),
+            }))
+            .sort((a, b) => a.hostId.localeCompare(b.hostId)),
+        }),
     hosts: [...overflow.hosts].sort((left, right) =>
       left.hostId.localeCompare(right.hostId),
     ),
@@ -248,8 +268,10 @@ function normalizeConfiguration(configuration: Configuration): Configuration {
 }
 
 function waitDecision(limit: number, scopeLabel: string): DispatchReadiness {
-  const reason = `${limit} of ${limit} running on ${scopeLabel}`;
+  return waitReason(`${limit} of ${limit} running on ${scopeLabel}`);
+}
 
+function waitReason(reason: string): DispatchReadiness {
   return {
     action: "wait",
     reason:
@@ -308,7 +330,14 @@ function parseTags(raw: string): string[] {
   return [...new Set(tags)];
 }
 
-function parseNeeds(tokens: readonly string[]): Need[] | null {
+function parseNeeds(tokens: readonly string[], legacy: boolean): Need[] | null {
+  if (tokens.length === 1 && tokens[0] === "auto") return null;
+
+  if (!legacy && tokens.includes("same-os"))
+    throw new PluginCliError("Use auto or name a required operating system.", {
+      code: "invalid_need",
+    });
+
   if (tokens.length === 1 && tokens[0] === "same-os") return null;
 
   if (
@@ -326,7 +355,7 @@ function parseNeeds(tokens: readonly string[]): Need[] | null {
 
     if (need === null) {
       throw new PluginCliError(
-        `Unknown need "${token}". Use ${NEED_TOKENS}, any-os, or same-os.`,
+        `Unknown need "${token}". Use ${NEED_TOKENS}, any-os, or auto.`,
         { code: "invalid_need" },
       );
     }
@@ -399,6 +428,8 @@ function describeFacts(facts: MachineFacts | null): string {
 
   if (facts.tools.xcode) parts.push("Xcode");
 
+  if (facts.tools.iosSimulator) parts.push("iOS Simulator");
+
   if (facts.tools.nvidiaGpu !== null) parts.push(facts.tools.nvidiaGpu);
 
   return parts.join(", ");
@@ -430,9 +461,15 @@ function formatHostLine(host: {
   return `${host.name}: ${source} (${processors}, ${host.status}; ${describeFacts(host.facts)}; ${overflow}${tags})`;
 }
 
-function formatNeeds(needs: readonly Need[] | null): string {
+function formatOrigin(route: OverflowOrigin): string {
+  return `Origin ${route.hostId} ${route.enabled ? "on" : "off"} · destinations ${route.destinationHostIds.join(", ") || "none"} · local edits ${route.includeLocalEdits ? "on" : "off"}`;
+}
+
+function formatNeeds(needs: readonly Need[] | null, legacy = false): string {
   return needs === null
-    ? "same OS as its machine"
+    ? legacy
+      ? "same OS as its machine"
+      : "automatic"
     : needs.map(formatNeed).join(", ") || "any machine";
 }
 
@@ -473,7 +510,44 @@ export default async function concurrencyLimitPlugin(
     ]),
   );
 
+  type Health = Awaited<
+    ReturnType<typeof api.sdk.hosts.health>
+  >["hosts"][number];
+
   const hostPressureByHostId = new Map<string, MemoryPressureTier>();
+  const healthByHostId = new Map<string, Health>();
+  const confirmedFacts = new Set<string>();
+
+  function fresh(at: number | null | undefined, now: number): boolean {
+    return at != null && at <= now && now - at < MACHINE_STALE_MS;
+  }
+
+  function receiverProblem(hostId: string, now = Date.now()): string | null {
+    const health = healthByHostId.get(hostId);
+    const last = health?.samples.at(-1);
+
+    if (
+      !health ||
+      !last ||
+      !fresh(last.at, now) ||
+      !fresh(health.lastWorkerAt, now) ||
+      !fresh(health.lastPingAt, now)
+    )
+      return "Waiting for recent machine health";
+
+    if (health.status !== "healthy")
+      return health.reason ?? "Machine unavailable";
+    const pressure = hostPressureByHostId.get(hostId);
+
+    if (last.cpuPercent == null || !pressure)
+      return "Missing CPU or memory data";
+
+    if (pressure !== "normal") return "High memory pressure";
+
+    if (!confirmedFacts.has(hostId)) return "Waiting for machine capabilities";
+
+    return null;
+  }
 
   function classifyHealthSample(
     entry: {
@@ -531,33 +605,38 @@ export default async function concurrencyLimitPlugin(
 
     return {
       ...configuration,
-      hosts: availableHosts.map(({ id, name, status }) => {
-        const availableParallelism = capacities.get(id) ?? null;
+      hosts: availableHosts.map(
+        ({ id, name, status, availability, executionEnabled }) => {
+          const availableParallelism = capacities.get(id) ?? null;
 
-        const resolved = resolveHostLimit(
-          configuration,
-          id,
-          availableParallelism,
-        );
+          const resolved = resolveHostLimit(
+            configuration,
+            id,
+            availableParallelism,
+          );
 
-        const setting = hostSetting(configuration.overflow, id);
+          const setting = hostSetting(configuration.overflow, id);
 
-        return {
-          id,
-          name,
-          status,
-          availableParallelism,
-          automaticLimit: automaticHostLimit(availableParallelism),
-          effectiveLimit: resolveEffectiveHostLimit(
-            resolved.limit,
-            hostPressureByHostId.get(id) ?? null,
-          ),
-          override: resolved.mode === "override" ? resolved.limit : null,
-          facts: facts.get(id) ?? null,
-          takesOverflow: setting.takesOverflow,
-          tags: setting.tags,
-        };
-      }),
+          return {
+            id,
+            name,
+            status,
+            availability,
+            executionEnabled: executionEnabled === true,
+            overflowUnavailableReason: receiverProblem(id),
+            availableParallelism,
+            automaticLimit: automaticHostLimit(availableParallelism),
+            effectiveLimit: resolveEffectiveHostLimit(
+              resolved.limit,
+              hostPressureByHostId.get(id) ?? null,
+            ),
+            override: resolved.mode === "override" ? resolved.limit : null,
+            facts: facts.get(id) ?? null,
+            takesOverflow: setting.takesOverflow,
+            tags: setting.tags,
+          };
+        },
+      ),
       projects: projects.map((project) => ({
         id: project.id,
         name: project.name,
@@ -567,7 +646,21 @@ export default async function concurrencyLimitPlugin(
   }
 
   async function saveConfiguration(next: Configuration): Promise<void> {
-    const normalized = normalizeConfiguration(next);
+    const normalized = normalizeConfiguration(
+      configurationSchema.parse(
+        configuration.overflow.origins !== undefined &&
+          next.overflow.origins === undefined
+          ? {
+              ...next,
+              overflow: {
+                ...next.overflow,
+                origins: configuration.overflow.origins,
+              },
+            }
+          : next,
+      ),
+    );
+
     await api.storage.kv.set(CONFIGURATION_KEY, normalized);
     configuration = normalized;
     api.realtime.publish(CONFIGURATION_CHANGED_CHANNEL, {});
@@ -635,6 +728,9 @@ export default async function concurrencyLimitPlugin(
                     `Overall: ${view.globalLimit === null ? "unlimited" : view.globalLimit}`,
                     "Automatic host limit: one thread per available processor",
                     `Overflow: ${view.overflow.enabled ? "on" : "off"}`,
+                    ...(view.overflow.origins?.map(formatOrigin) ?? [
+                      "Legacy routing",
+                    ]),
                     ...view.hosts.map(formatHostLine),
                     ...view.projects
                       .filter((project) => project.needs !== null)
@@ -788,6 +884,120 @@ export default async function concurrencyLimitPlugin(
             };
           },
         }),
+        origin: cliCommand({
+          summary:
+            "Show or set trusted destinations for new chats on one machine",
+          description:
+            "The first change replaces legacy routing with per-machine rules. Other origins stay off until configured. The global switch and receiver settings still apply.",
+          positionals: [
+            {
+              name: "host-id",
+              description: "Origin machine ID",
+              required: true,
+            },
+            {
+              name: "state",
+              description: "on or off. Omit to keep the current setting.",
+            },
+          ],
+          options: {
+            json: JSON_OPTION,
+            destinations: {
+              type: "string",
+              description:
+                "Comma-separated destination IDs. An empty value clears all.",
+            },
+            "local-edits": {
+              type: "string",
+              description:
+                "on or off. Allow copying eligible local changes to these trusted machines.",
+            },
+          },
+          async run(input) {
+            const id = input.positionals["host-id"];
+            const { hosts } = await readConfiguration();
+            const known = new Set(hosts.map((host) => host.id));
+
+            if (!known.has(id)) throw unknownHost(id);
+
+            const current = originSetting(configuration.overflow, id) ?? {
+              hostId: id,
+              enabled: false,
+              destinationHostIds: [],
+              includeLocalEdits: false,
+            };
+
+            const { state } = input.positionals;
+            const { destinations, "local-edits": localEdits } = input.options;
+
+            if (
+              state !== undefined ||
+              destinations !== undefined ||
+              localEdits !== undefined
+            ) {
+              const ids =
+                destinations === undefined
+                  ? current.destinationHostIds
+                  : [
+                      ...new Set(
+                        destinations
+                          .split(",")
+                          .map((value) => value.trim())
+                          .filter(Boolean),
+                      ),
+                    ];
+
+              if (destinations !== undefined) {
+                for (const target of ids) {
+                  if (!known.has(target)) throw unknownHost(target);
+
+                  if (target === id)
+                    throw new PluginCliError(
+                      "Choose a destination other than the origin.",
+                      { code: "invalid_destination" },
+                    );
+                }
+              }
+
+              const origins = (configuration.overflow.origins ?? []).filter(
+                (entry) => entry.hostId !== id,
+              );
+
+              origins.push({
+                ...current,
+                enabled:
+                  state === undefined
+                    ? current.enabled
+                    : parseOnOff(state, "Origin"),
+                destinationHostIds: ids,
+                ...(localEdits === undefined
+                  ? {}
+                  : {
+                      includeLocalEdits: parseOnOff(
+                        localEdits,
+                        "--local-edits",
+                      ),
+                    }),
+              });
+              await saveConfiguration({
+                ...configuration,
+                overflow: { ...configuration.overflow, origins },
+              });
+            }
+
+            const result = originSetting(configuration.overflow, id) ?? current;
+            const legacy = configuration.overflow.origins === undefined;
+
+            return {
+              exitCode: 0,
+              stdout: input.options.json
+                ? JSON.stringify(legacy ? { legacy: true } : result)
+                : legacy
+                  ? "Legacy routing"
+                  : formatOrigin(result),
+            };
+          },
+        }),
         needs: cliCommand({
           summary: "Show or set what a project's chats need from a machine",
           positionals: [
@@ -798,7 +1008,7 @@ export default async function concurrencyLimitPlugin(
             },
             {
               name: "needs",
-              description: `${NEED_TOKENS}, comma-separated; same-os restores the default; omit it to print the current needs`,
+              description: `${NEED_TOKENS}, comma-separated; auto restores the default; omit it to print the current needs`,
             },
           ],
           options: { json: JSON_OPTION },
@@ -824,7 +1034,10 @@ export default async function concurrencyLimitPlugin(
                 setProjectNeeds(
                   configuration,
                   projectId,
-                  parseNeeds([requested]),
+                  parseNeeds(
+                    [requested],
+                    configuration.overflow.origins === undefined,
+                  ),
                 ),
               );
             }
@@ -835,7 +1048,7 @@ export default async function concurrencyLimitPlugin(
               exitCode: 0,
               stdout: input.options.json
                 ? JSON.stringify({ projectId, needs })
-                : `${project.name}: ${formatNeeds(needs)}`,
+                : `${project.name}: ${formatNeeds(needs, configuration.overflow.origins === undefined)}`,
             };
           },
         }),
@@ -895,6 +1108,7 @@ export default async function concurrencyLimitPlugin(
           if (!availableHostIds.has(hostId)) {
             capacities.delete(hostId);
             facts.delete(hostId);
+            confirmedFacts.delete(hostId);
             changed = true;
           }
         }
@@ -905,6 +1119,8 @@ export default async function concurrencyLimitPlugin(
       const targets = availableHosts.filter(
         (availableHost) =>
           availableHost.status === "connected" &&
+          availableHost.executionEnabled !== false &&
+          availableHost.availability === "available" &&
           (refreshAll || hostIds.has(availableHost.id)),
       );
 
@@ -912,6 +1128,16 @@ export default async function concurrencyLimitPlugin(
         targets.map(async (availableHost) => {
           try {
             const result = await detectHost(availableHost.id, signal);
+
+            if (
+              signal.aborted ||
+              refreshAllRequested ||
+              requestedHostIds.has(availableHost.id)
+            )
+              return;
+
+            if (result.facts) confirmedFacts.add(availableHost.id);
+            else confirmedFacts.delete(availableHost.id);
 
             if (capacities.get(availableHost.id) !== result.parallelism) {
               capacities.set(availableHost.id, result.parallelism);
@@ -927,6 +1153,7 @@ export default async function concurrencyLimitPlugin(
             }
           } catch (error) {
             if (signal.aborted) return;
+            confirmedFacts.delete(availableHost.id);
             retry = true;
             api.log.warn(
               `Could not detect capacity for host ${availableHost.id}: ${errorMessage(error)}`,
@@ -942,6 +1169,8 @@ export default async function concurrencyLimitPlugin(
         api.realtime.publish(DISPATCH_READINESS_CHANGED_CHANNEL, {});
         await api.experimental_hooks.recheck("message.dispatch");
       }
+
+      if (waiting.size > 0) attemptAllOverflow();
 
       return retry ? "retry" : "settled";
     } catch (error) {
@@ -991,43 +1220,73 @@ export default async function concurrencyLimitPlugin(
     });
   }
 
-  async function pollHostHealth(signal: AbortSignal): Promise<void> {
-    if (typeof api.sdk.hosts.health !== "function") return;
+  let healthCycle = 0;
 
-    try {
-      const response = await api.sdk.hosts.health({ signal });
-      const now = Date.now();
-      const seen = new Set<string>();
-      let changed = false;
+  async function pollHostHealth(
+    signal: AbortSignal,
+    wake = false,
+  ): Promise<void> {
+    const cycle = ++healthCycle;
+    let entries: Health[] = [];
 
-      for (const entry of response.hosts) {
-        seen.add(entry.hostId);
-        const next = classifyHealthSample(entry, now);
-        const previous = hostPressureByHostId.get(entry.hostId) ?? null;
-
-        if (next === null) {
-          if (hostPressureByHostId.delete(entry.hostId)) changed = true;
-        } else if (previous !== next) {
-          hostPressureByHostId.set(entry.hostId, next);
-          changed = true;
-        }
+    if (typeof api.sdk.hosts.health === "function") {
+      try {
+        entries = (await api.sdk.hosts.health({ signal })).hosts;
+      } catch (error) {
+        if (!signal.aborted)
+          api.log.warn(`Machine health unavailable: ${errorMessage(error)}`);
       }
+    }
 
-      for (const hostId of [...hostPressureByHostId.keys()]) {
-        if (!seen.has(hostId)) {
-          hostPressureByHostId.delete(hostId);
-          changed = true;
-        }
-      }
+    if (signal.aborted || cycle !== healthCycle) return;
+    const now = Date.now();
+    const previous = new Map(healthByHostId);
+    healthByHostId.clear();
+    let changed = false;
 
-      if (changed) {
-        api.realtime.publish(CONFIGURATION_CHANGED_CHANNEL, {});
-        api.realtime.publish(DISPATCH_READINESS_CHANGED_CHANNEL, {});
+    for (const entry of entries) {
+      healthByHostId.set(entry.hostId, entry);
+      const next = classifyHealthSample(entry, now);
+      const prior = previous.get(entry.hostId);
+
+      if (
+        prior?.status !== entry.status ||
+        (hostPressureByHostId.get(entry.hostId) ?? null) !== next ||
+        fresh(prior?.samples.at(-1)?.at, now) !==
+          fresh(entry.samples.at(-1)?.at, now)
+      )
+        changed = true;
+
+      if (next === null) hostPressureByHostId.delete(entry.hostId);
+      else hostPressureByHostId.set(entry.hostId, next);
+      previous.delete(entry.hostId);
+    }
+
+    for (const id of previous.keys()) {
+      hostPressureByHostId.delete(id);
+      changed = true;
+    }
+
+    if (changed) {
+      api.realtime.publish(CONFIGURATION_CHANGED_CHANNEL, {});
+      api.realtime.publish(DISPATCH_READINESS_CHANGED_CHANNEL, {});
+    }
+
+    if (
+      changed ||
+      (wake && configuration.overflow.enabled) ||
+      waiting.size > 0
+    ) {
+      try {
         await api.experimental_hooks.recheck("message.dispatch");
-
-        if (configuration.overflow.enabled) attemptAllOverflow();
+        attemptAllOverflow();
+      } catch (error) {
+        if (!signal.aborted)
+          api.log.warn(
+            `Could not recheck waiting starts: ${errorMessage(error)}`,
+          );
       }
-    } catch {}
+    }
   }
 
   api.background.service("capacity-detector", {
@@ -1052,16 +1311,28 @@ export default async function concurrencyLimitPlugin(
       const unsubscribeHost = api.sdk.subscribe({
         event: "host:changed",
         callback: (event) => {
-          if (
-            event.changes.some(
-              (change) =>
-                change === "host-connected" || change === "host-disconnected",
-            )
-          )
-            api.realtime.publish(CONFIGURATION_CHANGED_CHANNEL, {});
+          const connected = event.changes.includes("host-connected");
 
-          if (event.changes.includes("host-connected"))
-            requestRefresh(event.id);
+          if (!connected && !event.changes.includes("host-disconnected"))
+            return;
+          const hostId = event.id;
+
+          if (hostId === undefined) {
+            confirmedFacts.clear();
+            healthByHostId.clear();
+            hostPressureByHostId.clear();
+          } else {
+            confirmedFacts.delete(hostId);
+            healthByHostId.delete(hostId);
+            hostPressureByHostId.delete(hostId);
+          }
+
+          api.realtime.publish(CONFIGURATION_CHANGED_CHANNEL, {});
+
+          if (connected || hostId === undefined) {
+            requestRefresh(hostId);
+            void pollHostHealth(signal, true);
+          }
         },
       });
 
@@ -1074,7 +1345,7 @@ export default async function concurrencyLimitPlugin(
       });
 
       let retryMs = RETRY_MIN_MS;
-      void pollHostHealth(signal);
+      void pollHostHealth(signal, true);
 
       const healthTimer = setInterval(() => {
         void pollHostHealth(signal);
@@ -1117,7 +1388,13 @@ export default async function concurrencyLimitPlugin(
     },
   });
 
-  const waitingThreadIds = new Set<string>();
+  type PendingRoute =
+    | { kind: "legacy" }
+    | { kind: "movable"; intent: ExecutionIntent; hostId: string | null }
+    | { kind: "moved" }
+    | { kind: "pinned" };
+
+  const waiting = new Map<string, PendingRoute>();
   const reservations = new Map<string, { hostId: string; expiresAt: number }>();
   const cooldownUntil = new Map<string, number>();
   const moveAttempts = new Map<string, number>();
@@ -1134,7 +1411,7 @@ export default async function concurrencyLimitPlugin(
   const starts = new Map<
     string,
     {
-      userId: string;
+      userId: string | null;
       hostId: string | null;
       timer: ReturnType<typeof setTimeout>;
     }
@@ -1155,7 +1432,7 @@ export default async function concurrencyLimitPlugin(
   function forgetThread(threadId: string): void {
     fairWaiters.delete(threadId);
     releaseStart(threadId);
-    waitingThreadIds.delete(threadId);
+    waiting.delete(threadId);
     reservations.delete(threadId);
     cooldownUntil.delete(threadId);
     moveAttempts.delete(threadId);
@@ -1176,15 +1453,43 @@ export default async function concurrencyLimitPlugin(
     attemptAllOverflow();
   }
 
-  function reservedOn(hostId: string, now: number): number {
-    let count = 0;
+  function occupiedSlots(running: RunningThreads, threadId: string) {
+    const rows = new Map<
+      string,
+      { hostId: string | null; userId: string | null }
+    >();
 
-    for (const [threadId, reservation] of reservations) {
-      if (reservation.expiresAt <= now) reservations.delete(threadId);
-      else if (reservation.hostId === hostId) count += 1;
+    const team =
+      (api.experimental_team?.listMembers().length ?? 0) > 1
+        ? api.experimental_team
+        : undefined;
+
+    const now = Date.now();
+
+    for (const [id, reservation] of reservations) {
+      if (reservation.expiresAt <= now && !movesInFlight.has(id))
+        reservations.delete(id);
+      else
+        rows.set(id, {
+          hostId: reservation.hostId,
+          userId: team?.getThreadOwnerUserId(id) ?? null,
+        });
     }
 
-    return count;
+    for (const [id, start] of starts) rows.set(id, start);
+
+    for (const thread of running) {
+      releaseStart(thread.id);
+      reservations.delete(thread.id);
+      rows.set(thread.id, {
+        hostId: thread.hostId,
+        userId: team?.getThreadOwnerUserId(thread.id) ?? null,
+      });
+    }
+
+    rows.delete(threadId);
+
+    return [...rows.values()];
   }
 
   function limitFor(hostId: string): number {
@@ -1202,20 +1507,47 @@ export default async function concurrencyLimitPlugin(
     );
   }
 
-  function overflowCandidateFreeSlots(
+  function placementProblem(
     hostId: string,
-    running: RunningThreads,
-    now: number,
-  ): number {
-    const pressure = hostPressureByHostId.get(hostId) ?? null;
+    projectId: string,
+    intent: ExecutionIntent,
+    moved: boolean,
+  ): string | null {
+    const health = healthByHostId.get(hostId);
 
-    if (pressure === "warning" || pressure === "critical") return 0;
+    if (moved) {
+      const problem = receiverProblem(hostId);
 
-    return (
-      effectiveLimitFor(hostId) -
-      runningOn(running, hostId) -
-      reservedOn(hostId, now)
+      if (problem) return problem;
+    }
+
+    const requirements = [
+      ...(declaredNeeds(configuration.overflow, projectId) ?? []),
+      ...intent.needs,
+    ];
+
+    const machine = facts.get(hostId);
+    const tags = hostSetting(configuration.overflow, hostId).tags;
+
+    const missing = requirements.find((need) =>
+      need.kind === "tag"
+        ? !tags.includes(need.tag)
+        : !machine || !satisfiesNeed(need, machine, tags),
     );
+
+    if (missing) return `requires ${formatNeed(missing)}`;
+
+    if (
+      (health?.status === "busy" || health?.status === "degraded") &&
+      fresh(health.samples.at(-1)?.at, Date.now())
+    )
+      return health.reason ?? "high utilization";
+    const pressure = hostPressureByHostId.get(hostId);
+
+    if (pressure === "warning" || pressure === "critical")
+      return "high memory pressure";
+
+    return null;
   }
 
   async function detectProjectAnyOs(
@@ -1266,69 +1598,132 @@ export default async function concurrencyLimitPlugin(
     }
   }
 
-  function runningOn(running: RunningThreads, hostId: string): number {
-    return running.filter((thread) => thread.hostId === hostId).length;
-  }
-
   async function attemptOverflow(threadId: string): Promise<void> {
-    if (!configuration.overflow.enabled || movesInFlight.has(threadId)) return;
-    const now = Date.now();
+    const route = waiting.get(threadId);
+    const policy = configuration;
+    const { overflow } = policy;
 
-    if ((cooldownUntil.get(threadId) ?? 0) > now) return;
+    if (
+      !route ||
+      route.kind === "moved" ||
+      route.kind === "pinned" ||
+      !overflow.enabled ||
+      starts.has(threadId) ||
+      movesInFlight.has(threadId)
+    )
+      return;
 
-    if ((moveAttempts.get(threadId) ?? 0) >= MAX_MOVES_PER_CHAT) return;
+    if (route.kind === "legacy") {
+      if (
+        overflow.origins !== undefined ||
+        (moveAttempts.get(threadId) ?? 0) >= MAX_MOVES_PER_CHAT
+      )
+        return;
+    } else if (
+      route.intent.keepLocal ||
+      (route.hostId && !activeOrigin(overflow, route.hostId))
+    )
+      return;
+
+    if ((cooldownUntil.get(threadId) ?? 0) > Date.now()) return;
+
+    const current = () =>
+      waiting.get(threadId) === route &&
+      configuration === policy &&
+      !starts.has(threadId);
+
     movesInFlight.add(threadId);
 
     try {
-      const [running, availableHosts] = await Promise.all([
-        listCountedRunning(),
-        api.sdk.hosts.list(),
+      const [listing, thread] = await Promise.all([
+        api.sdk.threads.experimental_listStartMachines({ threadId }),
+        api.sdk.threads.get({ threadId }),
       ]);
 
-      if (
-        configuration.globalLimit !== null &&
-        running.length >= configuration.globalLimit
-      ) {
-        return;
-      }
-
-      const anyMachineHasRoom = availableHosts.some(
-        (host) =>
-          host.status === "connected" &&
-          hostSetting(configuration.overflow, host.id).takesOverflow &&
-          overflowCandidateFreeSlots(host.id, running, now) > 0,
-      );
-
-      if (!anyMachineHasRoom) return;
-
-      const listing = await api.sdk.threads.experimental_listStartMachines({
-        threadId,
-      });
-
+      if (!current()) return;
       const origin = listing.originHostId;
 
       if (origin === null) {
-        forgetThread(threadId);
+        waiting.delete(threadId);
 
         return;
       }
 
-      if (runningOn(running, origin) < effectiveLimitFor(origin)) return;
+      if (
+        route.kind === "movable" &&
+        ((route.hostId !== null && route.hostId !== origin) ||
+          !activeOrigin(overflow, origin))
+      )
+        return;
 
-      const thread = await api.sdk.threads.get({ threadId });
+      const [running, availableHosts, detectedAnyOs] = await Promise.all([
+        listCountedRunning(),
+        api.sdk.hosts.list(),
+        route.kind === "legacy" &&
+        declaredNeeds(overflow, thread.projectId) === null
+          ? detectProjectAnyOs(thread.projectId, origin)
+          : false,
+      ]);
 
-      const detectedAnyOs =
-        declaredNeeds(configuration.overflow, thread.projectId) === null
-          ? await detectProjectAnyOs(thread.projectId, origin)
-          : false;
+      if (!current() || running.some((entry) => entry.id === threadId)) return;
+      const now = Date.now();
+      const occupied = occupiedSlots(running, threadId);
+
+      if (policy.globalLimit !== null && occupied.length >= policy.globalLimit)
+        return;
+
+      const hosts = new Map(availableHosts.map((host) => [host.id, host]));
+      const originName = hosts.get(origin)?.name ?? origin;
+      const intent = route.kind === "movable" ? route.intent : undefined;
+
+      const problem = intent
+        ? placementProblem(origin, thread.projectId, intent, false)
+        : null;
+
+      const free = (id: string) =>
+        effectiveLimitFor(id) -
+        occupied.filter((row) => row.hostId === id).length;
+
+      if (!problem && free(origin) > 0) return;
 
       const target = chooseOverflowTarget({
         originHostId: origin,
         projectId: thread.projectId,
         candidates: listing.machines.filter((machine) => machine.eligible),
         facts,
-        overflow: configuration.overflow,
-        freeSlots: (hostId) => overflowCandidateFreeSlots(hostId, running, now),
+        overflow,
+        freeSlots: (hostId) => {
+          const host = hosts.get(hostId);
+
+          if (
+            !host ||
+            host.status !== "connected" ||
+            host.availability !== "available" ||
+            host.executionEnabled === false
+          )
+            return 0;
+
+          if (
+            intent &&
+            (host.executionEnabled !== true || receiverProblem(hostId, now))
+          )
+            return 0;
+          const pressure = hostPressureByHostId.get(hostId);
+
+          if (pressure === "warning" || pressure === "critical") return 0;
+
+          return admission(threadId, host, occupied, false).action === "proceed"
+            ? free(hostId)
+            : 0;
+        },
+        ...(intent
+          ? {
+              intent,
+              spareCpu: (id: string) =>
+                100 -
+                (healthByHostId.get(id)?.samples.at(-1)?.cpuPercent ?? 100),
+            }
+          : {}),
         detectedAnyOs,
       });
 
@@ -1344,7 +1739,7 @@ export default async function concurrencyLimitPlugin(
             .join("; ");
 
           api.log.info(
-            `No machine can take waiting thread ${threadId} yet. ${reasons === "" ? "No other machines." : reasons}`,
+            `No machine can take waiting thread ${threadId} yet. ${reasons || "No other machines."}`,
           );
         }
 
@@ -1355,19 +1750,23 @@ export default async function concurrencyLimitPlugin(
         hostId: target.hostId,
         expiresAt: now + RESERVATION_MS,
       });
-      moveAttempts.set(threadId, (moveAttempts.get(threadId) ?? 0) + 1);
 
-      const originName =
-        availableHosts.find((host) => host.id === origin)?.name ?? origin;
+      if (route.kind === "legacy")
+        moveAttempts.set(threadId, (moveAttempts.get(threadId) ?? 0) + 1);
+
+      const note = problem
+        ? `Started on ${target.name} because ${originName} could not run this chat (${problem}).`
+        : `Started on ${target.name} because ${originName} was full.`;
 
       const result = await api.sdk.threads.experimental_moveStart({
         threadId,
         hostId: target.hostId,
         expectedHostId: origin,
-        note: `Started on ${target.name} because ${originName} was full.`,
+        note: note.slice(0, MAX_REASON_LENGTH),
       });
 
       if (result.kind === "moved") {
+        if (waiting.has(threadId)) waiting.set(threadId, { kind: "moved" });
         api.log.info(
           `Moved waiting thread ${threadId} from ${originName} to ${target.name}`,
         );
@@ -1377,17 +1776,27 @@ export default async function concurrencyLimitPlugin(
       }
 
       reservations.delete(threadId);
-      cooldownUntil.set(threadId, now + MOVE_COOLDOWN_MS);
+
+      if (current())
+        cooldownUntil.set(
+          threadId,
+          Date.now() + (intent ? HEALTH_POLL_MS : MOVE_COOLDOWN_MS),
+        );
       api.log.info(
         `Could not move waiting thread ${threadId} to ${target.name}: ${result.message}`,
       );
 
-      if (result.code === "machine_changed" || result.code === "not_waiting") {
+      if (result.code === "machine_changed" || result.code === "not_waiting")
         await api.experimental_hooks.recheck("message.dispatch");
-      }
     } catch (error) {
       reservations.delete(threadId);
-      cooldownUntil.set(threadId, Date.now() + MOVE_COOLDOWN_MS);
+
+      if (current())
+        cooldownUntil.set(
+          threadId,
+          Date.now() +
+            (route.kind === "legacy" ? MOVE_COOLDOWN_MS : HEALTH_POLL_MS),
+        );
       api.log.warn(
         `Overflow check failed for thread ${threadId}: ${errorMessage(error)}`,
       );
@@ -1397,15 +1806,56 @@ export default async function concurrencyLimitPlugin(
   }
 
   function attemptAllOverflow(): void {
-    for (const threadId of waitingThreadIds) void attemptOverflow(threadId);
+    for (const id of waiting.keys()) void attemptOverflow(id);
+  }
+
+  function rememberWaiting(
+    threadId: string,
+    text: string,
+    hostId: string | null,
+  ) {
+    const prior = waiting.get(threadId);
+
+    if (prior?.kind === "moved" || prior?.kind === "pinned") return;
+
+    if (configuration.overflow.origins !== undefined) {
+      if (hostId === null && prior?.kind === "movable") return;
+      const intent = executionIntent(text);
+
+      if (
+        prior?.kind !== "movable" ||
+        prior.hostId !== hostId ||
+        JSON.stringify(prior.intent) !== JSON.stringify(intent)
+      )
+        waiting.set(threadId, { kind: "movable", hostId, intent });
+
+      return;
+    }
+
+    if (prior?.kind === "legacy" || heldHome.has(threadId)) return;
+    const word = homeMachineWord(text);
+
+    if (word !== null) {
+      heldHome.set(threadId, word);
+      api.log.info(
+        `Keeping waiting thread ${threadId} on its machine: its first message mentions "${word}".`,
+      );
+
+      return;
+    }
+
+    waiting.set(threadId, { kind: "legacy" });
   }
 
   api.events.on("message.queued", async ({ entry }) => {
     if (
+      (entry.sendAt ?? 0) > Date.now() ||
       entry.waitingOn?.kind !== "plugin" ||
       entry.waitingOn.pluginId !== api.pluginId
     ) {
       const wasWaiting = fairWaiters.delete(entry.threadId);
+      waiting.delete(entry.threadId);
+      reservations.delete(entry.threadId);
 
       if (releaseStart(entry.threadId) || wasWaiting)
         await api.experimental_hooks.recheck("message.dispatch");
@@ -1413,26 +1863,16 @@ export default async function concurrencyLimitPlugin(
       return;
     }
 
-    if (heldHome.has(entry.threadId)) return;
+    releaseStart(entry.threadId);
 
-    if (!waitingThreadIds.has(entry.threadId)) {
-      const word = homeMachineWord(
-        entry.content
-          .flatMap((input) => (input.type === "text" ? [input.text] : []))
-          .join("\n"),
-      );
-
-      if (word !== null) {
-        heldHome.set(entry.threadId, word);
-        api.log.info(
-          `Keeping waiting thread ${entry.threadId} on its machine: its first message mentions "${word}".`,
-        );
-
-        return;
-      }
-    }
-
-    waitingThreadIds.add(entry.threadId);
+    if (!configuration.overflow.enabled) return;
+    rememberWaiting(
+      entry.threadId,
+      entry.content
+        .flatMap((block) => (block.type === "text" ? [block.text] : []))
+        .join("\n"),
+      null,
+    );
     void attemptOverflow(entry.threadId);
   });
 
@@ -1442,7 +1882,7 @@ export default async function concurrencyLimitPlugin(
 
   api.events.on("message.dispatched", ({ entry }) => {
     fairWaiters.delete(entry.threadId);
-    waitingThreadIds.delete(entry.threadId);
+    waiting.delete(entry.threadId);
   });
 
   api.events.on("thread.active", ({ thread }) => {
@@ -1482,7 +1922,7 @@ export default async function concurrencyLimitPlugin(
 
   async function readDispatchReadiness(
     context: z.infer<typeof dispatchReadinessInputSchema>,
-    dispatch: boolean,
+    dispatch: MessageDispatchHookContext | false,
   ): Promise<DispatchReadiness> {
     if (
       context.thread.status === "active" ||
@@ -1498,9 +1938,42 @@ export default async function concurrencyLimitPlugin(
     }
 
     const running = await listCountedRunning();
+    const threadId = context.thread.id;
+    const occupied = occupiedSlots(running, threadId);
+
+    if (dispatch && context.thread.status === "pending" && host) {
+      const moved = dispatch.experimental_startPlacement === "moved";
+
+      const movable =
+        dispatch.experimental_startPlacement === "movable" &&
+        activeOrigin(configuration.overflow, host.id);
+
+      if (moved || movable) {
+        const problem = placementProblem(
+          host.id,
+          dispatch.project.id,
+          executionIntent(dispatch.input.text),
+          moved,
+        );
+
+        if (problem)
+          return waitReason(
+            `Waiting for a compatible machine. ${host.name || host.id} (${problem})`,
+          );
+      }
+    }
+
+    return admission(threadId, host, occupied, dispatch !== false);
+  }
+
+  function admission(
+    threadId: string,
+    host: { id: string; name: string } | null,
+    occupied: ReturnType<typeof occupiedSlots>,
+    dispatch: boolean,
+  ): DispatchReadiness {
     const team = api.experimental_team;
     const members = team?.listMembers() ?? [];
-    const threadId = context.thread.id;
     const hostId = host?.id ?? null;
 
     const userId =
@@ -1513,21 +1986,6 @@ export default async function concurrencyLimitPlugin(
       !members.some((member) => member.userId === userId)
     )
       return { action: "wait", reason: "Thread owner unavailable" };
-
-    for (const entry of running) releaseStart(entry.id);
-
-    const occupied: Array<{ hostId: string | null; userId: string | null }> =
-      running.map((thread) => ({
-        hostId: thread.hostId,
-        userId:
-          userId === null
-            ? null
-            : (team?.getThreadOwnerUserId(thread.id) ?? null),
-      }));
-
-    for (const [id, start] of starts) {
-      if (id !== threadId) occupied.push(start);
-    }
 
     function waiting(decision: DispatchReadiness): DispatchReadiness {
       if (dispatch && userId !== null)
@@ -1607,27 +2065,30 @@ export default async function concurrencyLimitPlugin(
           });
         }
       }
+    }
 
-      if (dispatch) {
-        fairWaiters.delete(threadId);
+    if (dispatch) {
+      fairWaiters.delete(threadId);
+      reservations.delete(threadId);
 
-        if (!starts.has(threadId)) {
-          lastAdmission.set(userId, ++admissionOrder);
+      if (starts.get(threadId)?.hostId !== hostId) {
+        releaseStart(threadId);
 
-          const timer = setTimeout(() => {
-            releaseStart(threadId);
-            void api.experimental_hooks
-              .recheck("message.dispatch")
-              .catch((error: unknown) =>
-                api.log.warn(
-                  `Unable to recheck dispatch after a start reservation expired: ${errorMessage(error)}`,
-                ),
-              );
-          }, RESERVATION_MS);
+        if (userId !== null) lastAdmission.set(userId, ++admissionOrder);
 
-          timer.unref();
-          starts.set(threadId, { userId, hostId, timer });
-        }
+        const timer = setTimeout(() => {
+          releaseStart(threadId);
+          void api.experimental_hooks
+            .recheck("message.dispatch")
+            .catch((error: unknown) =>
+              api.log.warn(
+                `Unable to recheck dispatch after a start reservation expired: ${errorMessage(error)}`,
+              ),
+            );
+        }, RESERVATION_MS);
+
+        timer.unref();
+        starts.set(threadId, { userId, hostId, timer });
       }
     }
 
@@ -1643,6 +2104,24 @@ export default async function concurrencyLimitPlugin(
       return { action: "proceed" };
     }
 
-    return readDispatchReadiness(context, true);
+    const decision = await readDispatchReadiness(context, context);
+    const id = context.thread.id;
+
+    if (decision.action === "proceed") waiting.delete(id);
+    else if (context.thread.status === "pending") {
+      if (context.experimental_startPlacement === "moved")
+        waiting.set(id, { kind: "moved" });
+      else if (
+        context.experimental_startPlacement === "pinned" ||
+        (configuration.overflow.origins !== undefined &&
+          context.experimental_startPlacement !== "movable")
+      )
+        waiting.set(id, { kind: "pinned" });
+      else if (configuration.overflow.enabled) {
+        rememberWaiting(id, context.input.text, context.host?.id ?? null);
+      }
+    }
+
+    return decision;
   });
 }

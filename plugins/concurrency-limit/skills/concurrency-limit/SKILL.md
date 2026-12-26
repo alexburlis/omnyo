@@ -9,28 +9,42 @@ Use `omnyo concurrency-limit status --json` to inspect current limits, each
 machine's detected system and tools, and overflow.
 
 ```sh
+omnyo concurrency-limit status [--json]
 omnyo concurrency-limit global [unlimited|<limit>] [--json]
 omnyo concurrency-limit host <host-id> [auto|<limit>] [--overflow on|off] [--tags a,b] [--json]
 omnyo concurrency-limit overflow [on|off] [--json]
-omnyo concurrency-limit needs <project-id> [<needs>|same-os] [--json]
+omnyo concurrency-limit origin <host-id> [on|off] [--destinations host-b,host-c] [--local-edits on|off] [--json]
+omnyo concurrency-limit needs <project-id> [<needs>|auto|any-os] [--json]
 ```
 
 Automatic host limits allow one thread per available processor. Standalone
 compaction in an existing chat can start at capacity. A thread that
 Omnyo is compacting automatically before its prompt cache expires does not count
 against a limit. Resolve the host with `omnyo machine list` before changing a
-host limit. Omit the value to inspect it;
-change limits only for the requested scope and verify the resulting status.
+host limit. Omit the value to inspect it.
+Change limits only for the requested scope and verify the resulting status.
 
-With overflow on, a waiting new chat whose machine is full starts on the
-eligible machine with the most free slots. Needs are comma-separated from
-`macos`, `windows`, `linux`, `arm64`, `x64`, `xcode`, `nvidia-gpu` and
-`tag:<name>`; a project without needs keeps its machine's operating system.
-Pinned chats, forks, child chats and chats in a machine's own checkout never
-move. A chat whose first message mentions Xcode, iOS, iPhone, iPad, a
-simulator, TestFlight, the App Store, releasing, shipping, deploying or
-notarizing also stays home, and the plugin log names the word. To move one
-waiting chat by hand, use `omnyo thread start-on <thread-id> --machine <machine>`;
-without `--machine` it lists each machine and why it can or cannot take the
-chat. A chat that moved and later needs the original machine runs those steps
-there with `omnyo temporary-copy run`.
+Before changing overflow, inspect the saved origins. When absent, legacy
+rules apply. The first origin change disables all implicit routes. Configure
+only requested origins and destinations. `--destinations` replaces the entire
+list and `--destinations ""` clears it. An enabled origin sends new chats only
+to selected, eligible hosts. Global overflow must be on and the destination
+must accept incoming chats. Disable an origin or global overflow to pause
+without losing selections.
+
+Git starts use a temporary copy of the base commit. Enable `--local-edits on`
+only with permission to send staged and unstaged changes, deletions and
+eligible untracked files to every selected destination. This also applies
+when adding a destination to an existing rule.
+
+Per-machine routing prefers the original machine until it fills up or comes
+under sustained load. Omnyo checks available capacity and required tools and
+prefers the same system and architecture. Needs are comma-separated from
+`macos`, `windows`, `linux`, `arm64`, `x64`, `xcode`, `ios-simulator`,
+`nvidia-gpu` and `tag:<name>`. Use `auto` to clear explicit requirements.
+Legacy routing still applies source and first-message filters.
+
+Pinned chats, forks, child chats and chats in a machine's own checkout stay
+on their machine. Use `omnyo thread start-on <thread-id>` to inspect targets
+and reasons. Add `--machine <machine>` for a requested manual move. Use
+`omnyo temporary-copy run` for authorized steps on the original machine.

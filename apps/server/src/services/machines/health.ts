@@ -101,6 +101,11 @@ function classify(
   if (
     (last.cpuPercent ?? 0) >= 90 ||
     (last.gpuPercent ?? 0) >= 95 ||
+    (last.vramTotalBytes !== null &&
+      last.vramTotalBytes > 0 &&
+      last.vramUsedBytes !== null &&
+      last.vramUsedBytes >= last.vramTotalBytes * 0.95) ||
+    (last.diskFreeBytes !== null && last.diskFreeBytes < 1024 ** 3) ||
     (last.diskBusyPercent ?? 0) >= 90 ||
     (last.memoryPressurePercent ?? 0) >= 90
   )

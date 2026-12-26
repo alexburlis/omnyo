@@ -6,6 +6,8 @@ import {
   useRpc,
   type StandardSchemaV1InferOutput,
 } from "@omnyo/plugin-sdk/app";
+import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { MAX_LIMIT_VALUE, parseLimitValue } from "./limits.js";
@@ -13,6 +15,8 @@ import {
   formatNeed,
   hostSetting,
   NEED_TOKENS,
+  originSetting,
+  type OverflowOrigin,
   parseNeedToken,
   type Need,
 } from "./overflow.js";
@@ -78,6 +82,7 @@ function parseDraft(
 
 function parseNeedsDraft(
   raw: string,
+  legacy: boolean,
 ): { ok: true; value: Need[] | null } | { ok: false } {
   const tokens = raw
     .split(",")
@@ -89,7 +94,9 @@ function parseNeedsDraft(
   if (tokens.length === 1) {
     const single = tokens[0]?.toLowerCase();
 
-    if (single === "same-os") return { ok: true, value: null };
+    if (single === "auto" || (legacy && single === "same-os")) {
+      return { ok: true, value: null };
+    }
 
     if (single === "any-os" || single === "any") return { ok: true, value: [] };
   }
@@ -118,6 +125,8 @@ function describeHost(host: HostView): string {
 
     if (host.facts.tools.xcode) parts.push("Xcode");
 
+    if (host.facts.tools.iosSimulator) parts.push("iOS Simulator");
+
     if (host.facts.tools.nvidiaGpu !== null) {
       parts.push(host.facts.tools.nvidiaGpu);
     }
@@ -126,6 +135,120 @@ function describeHost(host: HostView): string {
   if (host.status === "disconnected") parts.push("Offline");
 
   return parts.length === 0 ? "Detecting processors…" : parts.join(" · ");
+}
+
+function destinationStatus(host: HostView | undefined): string | null {
+  if (!host) return "Unknown machine";
+
+  if (!host.takesOverflow) return "Receiving off";
+
+  if (host.status === "disconnected") return "Offline";
+
+  if (host.executionEnabled === false) return "Execution disabled";
+
+  if (host.availability === "away") return "Away";
+
+  if (host.effectiveLimit === 0) return "Paused";
+
+  return host.overflowUnavailableReason ?? null;
+}
+
+function OriginSettings({
+  origin,
+  name,
+  hosts,
+  disabled,
+  onChange,
+}: {
+  origin: OverflowOrigin;
+  name: string;
+  hosts: Map<string, HostView>;
+  disabled: boolean;
+  onChange: (origin: OverflowOrigin) => void;
+}) {
+  const selected = origin.destinationHostIds;
+  const destinations = new Set([...hosts.keys(), ...selected]);
+  destinations.delete(origin.hostId);
+
+  return (
+    <div className="px-2 py-2">
+      <div className="flex items-center justify-between gap-3">
+        <span className="min-w-0 text-sm font-medium wrap-anywhere">
+          Send new chats from {name}
+        </span>
+        <Switch
+          checked={origin.enabled}
+          size="default"
+          aria-label={`Send new chats from ${name}`}
+          disabled={disabled}
+          onCheckedChange={(enabled) => onChange({ ...origin, enabled })}
+        />
+      </div>
+      {origin.enabled || selected.length > 0 || origin.includeLocalEdits ? (
+        <div className="mt-2 space-y-1">
+          {destinations.size === 0 || selected.length === 0 ? (
+            <p className="text-xs text-muted-foreground">
+              {destinations.size === 0
+                ? "No other machines available."
+                : "Choose a destination to send chats."}
+            </p>
+          ) : null}
+          {[...destinations].map((id) => {
+            const host = hosts.get(id);
+            const label = host?.name ?? id;
+            const checked = selected.includes(id);
+            const reason = destinationStatus(host);
+
+            return (
+              <label
+                key={id}
+                className="flex min-h-9 items-center gap-3 text-sm"
+              >
+                <Checkbox
+                  aria-label={`Trust ${label} for ${name}`}
+                  checked={checked}
+                  disabled={disabled || (!checked && !host?.takesOverflow)}
+                  onCheckedChange={(next) =>
+                    onChange({
+                      ...origin,
+                      destinationHostIds:
+                        next === true
+                          ? [...selected, id]
+                          : selected.filter((item) => item !== id),
+                    })
+                  }
+                />
+                <span className="min-w-0 flex-1 wrap-anywhere">{label}</span>
+                {reason ? (
+                  <span className="max-w-1/2 text-xs text-muted-foreground wrap-anywhere">
+                    {reason}
+                  </span>
+                ) : null}
+              </label>
+            );
+          })}
+          <label className="flex items-start gap-3 py-2 text-sm">
+            <Checkbox
+              className="mt-0.5"
+              aria-label={`Include local edits from ${name}`}
+              checked={origin.includeLocalEdits === true}
+              disabled={disabled}
+              onCheckedChange={(checked) =>
+                onChange({ ...origin, includeLocalEdits: checked === true })
+              }
+            />
+            <span className="min-w-0">
+              Include local edits
+              <span className="block text-xs leading-relaxed text-muted-foreground">
+                Allow all selected destinations to receive deletions and staged,
+                unstaged, and eligible untracked files.
+              </span>
+            </span>
+          </label>
+        </div>
+      ) : null}
+    </div>
+  );
 }
 
 function ConcurrencyLimitSettings() {
@@ -145,7 +268,7 @@ function ConcurrencyLimitSettings() {
 
   const configResource = usePluginResource({
     key: ["concurrency-limit-configuration"],
-    staleTime: 60_000,
+    staleTime: 0,
     load: () => rpc.call("getConfiguration"),
   });
 
@@ -269,6 +392,13 @@ function ConcurrencyLimitSettings() {
     void save({ ...base, overflow: { ...base.overflow, enabled } });
   }
 
+  function saveOrigins(origins: OverflowOrigin[]): void {
+    const base = current();
+
+    if (base === null) return;
+    void save({ ...base, overflow: { ...base.overflow, origins } });
+  }
+
   function setTakesOverflow(hostId: string, takesOverflow: boolean): void {
     const base = current();
 
@@ -289,7 +419,11 @@ function ConcurrencyLimitSettings() {
 
     if (base === null) return;
     const field = `${NEEDS_FIELD_PREFIX}${projectId}`;
-    const parsed = parseNeedsDraft(drafts[field] ?? "");
+
+    const parsed = parseNeedsDraft(
+      drafts[field] ?? "",
+      base.overflow.origins === undefined,
+    );
 
     if (!parsed.ok) {
       setInvalidField(field);
@@ -329,7 +463,25 @@ function ConcurrencyLimitSettings() {
     );
   }
 
-  const disabled = saveState === "saving";
+  const disabled =
+    saveState === "saving" ||
+    configResource.isRefreshing ||
+    configResource.status === "error";
+
+  const nameCounts = new Map<string, number>();
+
+  for (const host of view.hosts) {
+    nameCounts.set(host.name, (nameCounts.get(host.name) ?? 0) + 1);
+  }
+
+  const visibleHosts = view.hosts.map((host) =>
+    nameCounts.get(host.name) === 1 && host.name
+      ? host
+      : { ...host, name: `${host.name} (${host.id})` },
+  );
+
+  const hosts = new Map(visibleHosts.map((host) => [host.id, host]));
+  const origins = view.overflow.origins;
   const overflowOn = view.overflow.enabled;
 
   const validationMessage =
@@ -372,7 +524,9 @@ function ConcurrencyLimitSettings() {
             Start waiting chats on a free machine
           </h3>
           <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-            Only new chats move, to a machine that meets the project's needs.
+            {overflowOn
+              ? "Only new chats can move. Picking a machine keeps the chat there."
+              : "Overflow is off for all machines. Your rules stay saved."}
           </p>
         </div>
         <Switch
@@ -385,9 +539,73 @@ function ConcurrencyLimitSettings() {
       </div>
 
       <div className="border-t border-border/60 pt-4">
+        <h3 className="text-sm font-medium text-foreground">
+          Trusted destinations
+        </h3>
+        {origins === undefined ? (
+          <>
+            <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+              Legacy rules allow any eligible receiver. Switching turns off all
+              routes until you choose destinations for each machine.
+            </p>
+            <Button
+              className="mt-2"
+              variant="outline"
+              size="sm"
+              disabled={disabled}
+              onClick={() => saveOrigins([])}
+            >
+              Use per-machine rules
+            </Button>
+          </>
+        ) : (
+          <>
+            <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+              When a machine is busy, only selected destinations can receive a
+              project copy and run its setup.
+            </p>
+            <div className="ml-2 mt-2 space-y-1 border-l border-border/60 pl-2">
+              {visibleHosts.map((host) => {
+                const existing = originSetting(view.overflow, host.id);
+
+                return (
+                  <OriginSettings
+                    key={host.id}
+                    name={host.name}
+                    hosts={hosts}
+                    disabled={disabled}
+                    origin={
+                      existing ?? {
+                        hostId: host.id,
+                        enabled: false,
+                        destinationHostIds: [],
+                      }
+                    }
+                    onChange={(next) =>
+                      saveOrigins(
+                        existing
+                          ? origins.map((entry) =>
+                              entry === existing ? next : entry,
+                            )
+                          : [...origins, next],
+                      )
+                    }
+                  />
+                );
+              })}
+            </div>
+          </>
+        )}
+      </div>
+
+      <div className="border-t border-border/60 pt-4">
         <h3 className="text-sm font-medium text-foreground">Host limits</h3>
         <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
           Auto allows one thread per available processor.
+        </p>
+
+        <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+          Turn off a host's switch to block incoming chats from every machine.
         </p>
 
         <div className="ml-2 mt-2 border-l border-border/60 pl-2">
@@ -397,7 +615,7 @@ function ConcurrencyLimitSettings() {
             </p>
           ) : (
             <div className="space-y-1">
-              {view.hosts.map((host) => (
+              {visibleHosts.map((host) => (
                 <div
                   key={host.id}
                   className="flex min-h-14 items-center gap-3 rounded-md px-2 py-2"
@@ -430,17 +648,15 @@ function ConcurrencyLimitSettings() {
                       if (event.key === "Enter") event.currentTarget.blur();
                     }}
                   />
-                  {overflowOn ? (
-                    <Switch
-                      checked={host.takesOverflow}
-                      size="default"
-                      aria-label={`${host.name} takes waiting chats from full machines`}
-                      disabled={disabled}
-                      onCheckedChange={(takesOverflow) =>
-                        setTakesOverflow(host.id, takesOverflow)
-                      }
-                    />
-                  ) : null}
+                  <Switch
+                    checked={host.takesOverflow}
+                    size="default"
+                    aria-label={`${host.name} takes waiting chats from full machines`}
+                    disabled={disabled}
+                    onCheckedChange={(takesOverflow) =>
+                      setTakesOverflow(host.id, takesOverflow)
+                    }
+                  />
                 </div>
               ))}
             </div>
@@ -452,7 +668,9 @@ function ConcurrencyLimitSettings() {
         <div className="border-t border-border/60 pt-4">
           <h3 className="text-sm font-medium text-foreground">Project needs</h3>
           <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-            Blank keeps chats on machines with the same system.
+            {origins === undefined
+              ? "Leave blank to detect project requirements."
+              : "Leave blank to allow any compatible system. Enter requirements such as macos, xcode to restrict destinations."}
           </p>
 
           <div className="ml-2 mt-2 space-y-1 border-l border-border/60 pl-2">
@@ -472,7 +690,7 @@ function ConcurrencyLimitSettings() {
                     aria-invalid={invalidField === field}
                     className="w-56 shrink-0"
                     disabled={disabled}
-                    placeholder="Same system"
+                    placeholder="Auto"
                     value={drafts[field] ?? ""}
                     onBlur={() => commitNeeds(project.id)}
                     onChange={(event) => changeDraft(field, event.target.value)}

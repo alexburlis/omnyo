@@ -17,7 +17,10 @@ export const needSchema = z.discriminatedUnion("kind", [
     .object({ kind: z.literal("arch"), arch: z.enum(["arm64", "x64"]) })
     .strict(),
   z
-    .object({ kind: z.literal("tool"), tool: z.enum(["xcode", "nvidia-gpu"]) })
+    .object({
+      kind: z.literal("tool"),
+      tool: z.enum(["xcode", "ios-simulator", "nvidia-gpu"]),
+    })
     .strict(),
   z.object({ kind: z.literal("tag"), tag: tagSchema }).strict(),
 ]);
@@ -41,10 +44,43 @@ export const projectNeedsSchema = z
   })
   .strict();
 
+const originSchema = z
+  .strictObject({
+    hostId: z.string().min(1).max(256),
+    enabled: z.boolean(),
+    destinationHostIds: z.array(z.string().min(1).max(256)).max(256),
+    includeLocalEdits: z.boolean().optional(),
+  })
+  .refine(
+    (route) =>
+      !route.destinationHostIds.includes(route.hostId) &&
+      new Set(route.destinationHostIds).size ===
+        route.destinationHostIds.length,
+    "Choose distinct destinations other than the origin",
+  );
+
+export type OverflowOrigin = z.infer<typeof originSchema>;
+
 export const overflowConfigurationSchema = z
   .object({
     enabled: z.boolean(),
-    hosts: z.array(overflowHostSchema).max(256),
+    hosts: z
+      .array(overflowHostSchema)
+      .max(256)
+      .refine(
+        (hosts) =>
+          new Set(hosts.map((host) => host.hostId)).size === hosts.length,
+        "Duplicate receiver",
+      ),
+    origins: z
+      .array(originSchema)
+      .max(256)
+      .refine(
+        (routes) =>
+          new Set(routes.map((route) => route.hostId)).size === routes.length,
+        "Duplicate origin",
+      )
+      .optional(),
     projectNeeds: z.array(projectNeedsSchema).max(512),
   })
   .strict();
@@ -53,12 +89,13 @@ export type OverflowConfiguration = z.infer<typeof overflowConfigurationSchema>;
 
 export const DEFAULT_OVERFLOW: OverflowConfiguration = {
   enabled: false,
+  origins: [],
   hosts: [],
   projectNeeds: [],
 };
 
 export const NEED_TOKENS =
-  "macos, windows, linux, arm64, x64, xcode, nvidia-gpu or tag:<name>";
+  "macos, windows, linux, arm64, x64, xcode, ios-simulator, nvidia-gpu or tag:<name>";
 
 export function parseNeedToken(raw: string): Need | null {
   const token = raw.trim().toLowerCase();
@@ -70,7 +107,11 @@ export function parseNeedToken(raw: string): Need | null {
   if (token === "arm64" || token === "x64")
     return { kind: "arch", arch: token };
 
-  if (token === "xcode" || token === "nvidia-gpu") {
+  if (
+    token === "xcode" ||
+    token === "ios-simulator" ||
+    token === "nvidia-gpu"
+  ) {
     return { kind: "tool", tool: token };
   }
 
@@ -134,6 +175,13 @@ export function satisfiesNeed(
     case "arch":
       return facts.arch === need.arch;
     case "tool":
+      if (need.tool === "ios-simulator")
+        return (
+          facts.os === "macos" &&
+          facts.tools.xcode &&
+          facts.tools.iosSimulator === true
+        );
+
       return need.tool === "xcode"
         ? facts.tools.xcode
         : facts.tools.nvidiaGpu !== null;
@@ -172,6 +220,93 @@ export function homeMachineWord(text: string): string | null {
   return HOME_MACHINE_WORDS.exec(text)?.[0] ?? null;
 }
 
+export interface ExecutionIntent {
+  keepLocal: boolean;
+  needs: Need[];
+}
+
+export function executionIntent(text: string): ExecutionIntent {
+  const needs: Need[] = [];
+  let keepLocal = false;
+
+  for (const clause of text.split(/[.!?;\n]|\b(?:then|but)\b/iu)) {
+    const action =
+      /\b(?:runs?|running|execute|test|verify|build|launch|boot|install|deploy|debug|open|use|drive|reproduce|access|connect|requires?|needs?)\b/iu.exec(
+        clause,
+      );
+
+    if (
+      !action ||
+      /\b(?:don't|do not|never|avoid|without)\s*$/iu.test(
+        clause.slice(0, action.index),
+      )
+    )
+      continue;
+    const request = clause.slice(action.index);
+
+    if (
+      /\b(?:on|using|from|to|with)\s+(?:this|my|the local|the original|the origin)\s+(?:machine|computer|mac|macbook|pc|laptop|desktop|host)\b|\blocally\b/iu.test(
+        request,
+      )
+    )
+      keepLocal = true;
+
+    if (
+      /\b(?:(?:in|on|using|with|via|to|runs?|running|boot|launch|open|use|drive|requires?|needs?)\s+(?:an? |the )?(?:(?:iOS|iPhone|iPad)(?: \d+(?: Pro(?: Max)?)?)? )?simulators?|simctl)\b/iu.test(
+        request,
+      )
+    ) {
+      needs.push({ kind: "tool", tool: "ios-simulator" });
+    }
+
+    if (
+      /\b(?:my|this|physical|actual|real|connected|attached|local|paired|named|[\w-]+['’]s)\s+(?:[\w-]+\s+){0,2}(?:iphone|ipad|phone|device|apple watch|android|pixel)\b|\b(?:on|to|using)\s+(?:the )?(?:iphone|ipad|pixel)\s+\d+\b(?!\s+(?:Pro(?: Max)?\s+)?simulators?\b)/iu.test(
+        request,
+      )
+    ) {
+      keepLocal = true;
+    } else if (
+      /\b(?:in|with|using|via|run|use)\s+(?:the )?xcode(?:build)?\b/iu.test(
+        request,
+      )
+    ) {
+      needs.push({ kind: "tool", tool: "xcode" });
+    }
+
+    const os =
+      /\b(?:on|in|under|using|via|requires?|needs?)\s+(?:(?:the|a|an|native|real)\s+)?(windows|linux|macos)\b/iu
+        .exec(request)?.[1]
+        ?.toLowerCase();
+
+    if (os === "windows" || os === "linux" || os === "macos")
+      needs.push({ kind: "os", os });
+  }
+
+  return { keepLocal, needs };
+}
+
+export function originSetting(
+  overflow: OverflowConfiguration,
+  hostId: string,
+): OverflowOrigin | undefined {
+  return overflow.origins?.find((route) => route.hostId === hostId);
+}
+
+export function activeOrigin(
+  overflow: OverflowConfiguration,
+  hostId: string,
+): boolean {
+  const route = originSetting(overflow, hostId);
+
+  return (
+    overflow.enabled &&
+    route?.enabled === true &&
+    route.destinationHostIds.some(
+      (id) => hostSetting(overflow, id).takesOverflow,
+    )
+  );
+}
+
 export interface OverflowCandidate {
   hostId: string;
   name: string;
@@ -185,6 +320,8 @@ export interface ChooseOverflowTargetInput {
   overflow: OverflowConfiguration;
   freeSlots: (hostId: string) => number;
   detectedAnyOs?: boolean;
+  intent?: ExecutionIntent;
+  spareCpu?: (hostId: string) => number;
 }
 
 export function chooseOverflowTarget(
@@ -193,17 +330,27 @@ export function chooseOverflowTarget(
   if (!input.overflow.enabled) return null;
   const originFacts = input.facts.get(input.originHostId);
 
-  const needs = resolveEffectiveProjectNeeds(
-    declaredNeeds(input.overflow, input.projectId),
-    originFacts?.os,
-    input.detectedAnyOs === true,
-  );
+  const explicit = input.overflow.origins !== undefined;
+  const route = originSetting(input.overflow, input.originHostId);
+
+  if (explicit && (!route?.enabled || input.intent?.keepLocal)) return null;
+  const declared = declaredNeeds(input.overflow, input.projectId);
+
+  const needs = explicit
+    ? [...(declared ?? []), ...(input.intent?.needs ?? [])]
+    : resolveEffectiveProjectNeeds(
+        declared,
+        originFacts?.os,
+        input.detectedAnyOs === true,
+      );
 
   if (needs === null) return null;
 
   const ranked = input.candidates
     .filter((candidate) => candidate.hostId !== input.originHostId)
     .flatMap((candidate) => {
+      if (route && !route.destinationHostIds.includes(candidate.hostId))
+        return [];
       const facts = input.facts.get(candidate.hostId);
       const setting = hostSetting(input.overflow, candidate.hostId);
 
@@ -215,12 +362,24 @@ export function chooseOverflowTarget(
 
       const free = input.freeSlots(candidate.hostId);
 
-      return free > 0 ? [{ candidate, free }] : [];
+      const affinity =
+        !explicit || facts.os !== originFacts?.os
+          ? 0
+          : facts.arch === originFacts.arch
+            ? 2
+            : 1;
+
+      const cpu = input.spareCpu?.(candidate.hostId) ?? 0;
+
+      return free > 0 ? [{ candidate, free, affinity, cpu }] : [];
     })
     .sort(
       (left, right) =>
+        right.affinity - left.affinity ||
         right.free - left.free ||
-        left.candidate.name.localeCompare(right.candidate.name),
+        right.cpu - left.cpu ||
+        left.candidate.name.localeCompare(right.candidate.name) ||
+        left.candidate.hostId.localeCompare(right.candidate.hostId),
     );
 
   return ranked[0]?.candidate ?? null;
