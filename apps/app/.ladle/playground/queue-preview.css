@@ -1,0 +1,133 @@
+/* Compact preview only. Keep the queue controls outside the scrolling rows. */
+[data-preview-queue] {
+  /* Onyx's default hover colour is opaque. Tint the existing glass instead. */
+  --state-hover: color-mix(in oklab, var(--ink) 10%, transparent);
+  --queue-tools-height: 2rem;
+  --queue-limit: 149px;
+  min-width: 0;
+  border-top: var(--hairline) solid var(--border-hairline);
+  background: color-mix(in oklab, var(--ink) 2%, transparent);
+
+  & [data-preview-queue-list] {
+    min-width: 0;
+    flex: 1;
+  }
+
+  & [data-composer-queue-section] {
+    background: transparent;
+  }
+
+  & [data-preview-queue-tools] {
+    min-height: var(--queue-tools-height);
+    padding-inline: var(--spacing);
+    font-size: var(--text-xs);
+
+    & button {
+      height: calc(var(--queue-tools-height) - 0.25rem);
+      font-size: inherit;
+    }
+  }
+
+  &[data-preview-queue="closed"] {
+    display: flex;
+    align-items: center;
+
+    & [data-preview-queue-tools] {
+      padding-right: 0;
+    }
+    & [data-queued-message-row] > div > button:first-child {
+      display: none;
+    }
+  }
+
+  &[data-preview-queue="open"] {
+    & [data-preview-queue-tools] {
+      border-bottom: var(--hairline) solid var(--border-hairline);
+    }
+
+    & [data-composer-queue-section] {
+      max-height: calc(var(--queue-limit) - var(--queue-tools-height));
+    }
+  }
+
+  & [data-queued-message-row][inert] {
+    visibility: hidden;
+  }
+
+  & [data-queued-messages-toggle] {
+    display: none;
+  }
+
+  /* Reserve the same trailing column in every row. The glass itself is
+     the backdrop, including under the touch overflow button. */
+  & [data-queued-message-actions],
+  & [data-queued-message-actions] + button {
+    position: static;
+    translate: none;
+    background: transparent;
+    &::before {
+      content: none;
+    }
+  }
+
+  & [data-queued-message-row]:is(:hover, :has(:focus-visible)) {
+    background-color: color-mix(in oklab, var(--ink) 5%, transparent);
+  }
+
+  @media (width >= 48rem) and (hover: hover) {
+    &
+      [data-queued-message-row]:not(:hover):not(:has(:focus-visible))
+      [data-queued-message-actions],
+    &:has([data-queued-message-row] :focus-visible)
+      [data-queued-message-row]:not(:has(:focus-visible))
+      [data-queued-message-actions] {
+      opacity: 0;
+      pointer-events: none;
+    }
+  }
+
+  @media (width < 48rem) {
+    & [data-queued-message-actions] + button {
+      opacity: 1;
+      pointer-events: auto;
+    }
+  }
+
+  @media (width >= 48rem) and (hover: none) {
+    & [data-queued-message-actions] {
+      opacity: 1;
+      pointer-events: auto;
+    }
+    & [data-queued-message-actions] + button {
+      display: none;
+    }
+  }
+
+  /* The lead group is a contiguous prefix. Its drag target belongs in the
+     number gutter, clear of message text and the row actions. */
+  &[data-grouped]
+    [data-queued-message-row]:has(
+      ~ [data-queued-message-group-divider]
+    )::before {
+    content: "";
+    position: absolute;
+    inset-block: 0;
+    left: 0;
+    width: 2px;
+    background-color: var(--timeline-accent);
+  }
+
+  & [data-queued-message-group-divider] > div {
+    left: 0.8rem;
+  }
+
+  & [data-queued-message-group-divider] button {
+    background-color: var(--state-active);
+  }
+
+  &
+    [data-queued-message-group-divider]
+    button:not(:hover, :focus-visible, :active, [aria-pressed="true"]) {
+    opacity: 0;
+  }
+}
