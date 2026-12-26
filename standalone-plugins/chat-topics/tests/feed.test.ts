@@ -102,11 +102,18 @@ describe("shared work presentation", () => {
     assert.doesNotMatch(rowLine(root).reason ?? "", /Sub-chat/u);
   });
 
-  it("shows why a summary is unavailable without inventing work from runtime fields", () => {
-    const item = node("open");
-    item.thread.work = null;
-    item.thread.status = "active";
-    assert.deepEqual(rowLine(item), { verb: "Open", reason: "Work summary unavailable" });
+  it("uses the row state and discloses a missing summary", () => {
+    for (const [status, verb] of [
+      ["active", "Working"],
+      ["idle", "Open"],
+    ] as const) {
+      const [item] = buildTree([
+        chat("one", "open", { status, runtimeStatus: status, work: null }),
+      ]).roots;
+
+      assert.ok(item);
+      assert.deepEqual(rowLine(item), { verb, reason: "Work summary unavailable" });
+    }
   });
 
   it("preserves activity when a required answer takes primary priority", () => {

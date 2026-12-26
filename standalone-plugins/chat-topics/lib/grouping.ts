@@ -68,10 +68,10 @@ const STATE_OF_WORK: Readonly<Record<WorkSummary["primary"]["label"], ChatState>
   "ready-to-archive": "done",
 };
 
-export function stateOfWork(work: WorkSummary | null, label = work?.primary.label): ChatState {
-  if (label === undefined) return "idle";
+function stateOfThread(thread: GroupThread): ChatState {
+  if (thread.work !== null) return STATE_OF_WORK[thread.work.primary.label];
 
-  return STATE_OF_WORK[label];
+  return thread.status === "active" && thread.runtimeStatus !== "waiting-for-host" ? "run" : "idle";
 }
 
 export interface ChatNode {
@@ -90,12 +90,12 @@ export function continuationLabel(node: Pick<ChatNode, "continuation">): string 
   return node.continuation ? "Earlier chat" : null;
 }
 
-function isWorking(work: WorkSummary | null): boolean {
-  return work?.primary.label === "working" || (work?.activity.length ?? 0) > 0;
+function isWorking(node: ChatNode): boolean {
+  return node.state === "run" || hasOwnActivity(node.thread);
 }
 
 export function showsUnread(node: ChatNode): boolean {
-  return node.thread.isUnread && node.state !== "run" && !isWorking(node.thread.work);
+  return node.thread.isUnread && !isWorking(node);
 }
 
 export function isProjectRoot(node: ChatNode): boolean {
@@ -112,7 +112,7 @@ export function rootAttention(node: ChatNode) {
 
   const root = isProjectRoot(node);
 
-  const running = root && isWorking(work);
+  const running = root && isWorking(node);
 
   const asking =
     running &&
@@ -124,7 +124,7 @@ export function rootAttention(node: ChatNode) {
     );
 
   return {
-    state: !root ? "idle" : asking ? "need" : stateOfWork(work, label),
+    state: !root ? "idle" : asking ? "need" : node.state,
     unread: root && showsUnread(node),
     running,
     asking,
@@ -278,7 +278,7 @@ export function buildTree(threads: readonly GroupThread[]): ChatTree {
   for (const thread of threads) {
     if (thread.isHidden || thread.isArchived) continue;
 
-    const own = stateOfWork(thread.work);
+    const own = stateOfThread(thread);
 
     const explicitParentId = explicitParentOf(thread);
     const head = explicitParentId === null ? heads.get(thread.id) : undefined;

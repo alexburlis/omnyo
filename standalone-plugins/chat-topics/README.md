@@ -112,9 +112,11 @@ everything else, with chats that are ready to archive at its end. Waiting holds
 waiting and external chats in a folded section that shows the next check.
 Click a row to open the chat. The arrow beside it shows the wait details and
 the available action, `It happened` or `Stop waiting`. External chats have only an outside
-event left that nobody in the chat can speed up, such as App Store review; the
-row reads "Awaiting" and names that event. Every view reads the same server-owned work
-summary. The row shows its recorded reason. A running chat in Projects shows
+event left that nobody in the chat can speed up, such as App Store review. The
+row reads "Awaiting" and names that event. Every view uses the server’s work
+summary when available. While the summary is missing, the project sidebar keeps
+an active chat in Working unless it is waiting for its machine to reconnect.
+The row shows the recorded reason when available. A running chat in Projects shows
 its title and any enabled run context. A required answer can coexist with
 independent work. Optional input does not force Needs you.
 Family badges use the same shared priority and identify the sub-chat supplying
