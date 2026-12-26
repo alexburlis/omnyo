@@ -2,7 +2,11 @@ import { PERSONAL_PROJECT_ID, type ThreadListEntry } from "@omnyo/domain";
 import type { ThreadSearchResponse } from "@omnyo/server-contract";
 import { describe, expect, it } from "vitest";
 import { formatRelativeTime } from "@/lib/relative-time";
-import { buildPaletteThreadSearchRows } from "./palette-thread-search";
+import {
+  preparePaletteThreadSearch,
+  type PaletteThreadSearchInput,
+  type PaletteThreadSearchUpdate,
+} from "./palette-thread-search";
 
 const NOW = 1_000_000;
 
@@ -63,27 +67,26 @@ function makeThread(
   };
 }
 
-function build(
-  overrides: Partial<Parameters<typeof buildPaletteThreadSearchRows>[0]> = {},
-) {
-  return buildPaletteThreadSearchRows({
+function build({
+  searchResponse,
+  searchResultsAreCurrent = true,
+  ...overrides
+}: Partial<PaletteThreadSearchInput & PaletteThreadSearchUpdate> = {}) {
+  const buildRows = preparePaletteThreadSearch({
     lifecycles: ["active"],
     now: NOW,
     projectNamesById: new Map([["project-1", "Palette project"]]),
     query: "match",
     recentThreads: [],
-    searchResponse: {
-      active: { results: [], total: 0 },
-      archived: { results: [], total: 0 },
-    },
-    searchResultsAreCurrent: true,
     sort: "relevance",
     sortDirection: "descending",
     ...overrides,
   });
+
+  return buildRows({ searchResponse, searchResultsAreCurrent });
 }
 
-describe("buildPaletteThreadSearchRows", () => {
+describe("preparePaletteThreadSearch", () => {
   it("orders archived recents by archive time instead of last update", () => {
     const result = build({
       query: "",
