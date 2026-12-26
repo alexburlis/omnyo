@@ -265,6 +265,8 @@ export type SteerTurnResult =
 
 export interface StopThreadArgs {
   threadId: string;
+  /** Allows terminating the shared bridge after the host has arranged continuations. */
+  forceForUpdate?: true;
 }
 
 export interface StopThreadResult {

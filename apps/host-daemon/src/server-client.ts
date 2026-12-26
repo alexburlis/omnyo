@@ -457,6 +457,7 @@ const OPTIONAL_SESSION_OPEN_FIELDS = [
   "openThreadWork",
   "contentSearchVersion",
   "supportsCatalogRevision",
+  "supportsForcedUpdateStop",
 ] as const;
 
 type OptionalSessionOpenField = (typeof OPTIONAL_SESSION_OPEN_FIELDS)[number];
@@ -568,6 +569,7 @@ export function createServerClient(
         activeThreads: await args.activeThreads,
         contentSearchVersion: 1,
         supportsCatalogRevision: true,
+        supportsForcedUpdateStop: true,
         openThreadWork: args.openThreadWork,
         undeliveredEventThreadIds: args.undeliveredEventThreadIds,
         loadedEnvironments: await args.loadedEnvironments,

@@ -114,9 +114,15 @@ async function stopThreadRuntime(
 ): Promise<HostDaemonCommandResult<"thread.stop">> {
   const deferred = command.type === "thread.storage.delete";
 
+  const update: { forceForUpdate?: true } =
+    command.type === "thread.stop" && command.forceForUpdate
+      ? { forceForUpdate: command.forceForUpdate }
+      : {};
+
   const released =
     await options.runtimeManager.releaseThreadFromOtherEnvironments({
       activeTurn: deferred ? "keep" : "interrupt",
+      ...update,
       environmentId: command.environmentId,
       threadId: command.threadId,
     });
@@ -164,6 +170,7 @@ async function stopThreadRuntime(
 
     const result = await entry.runtime.stopThread({
       threadId: command.threadId,
+      ...update,
     });
 
     providerCheckpointId = result.providerCheckpointId ?? providerCheckpointId;
