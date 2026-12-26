@@ -38,14 +38,21 @@ function select(root, file) {
   return local;
 }
 
-function vitestPackage(root, file) {
+function vitestPackage(root, file, owners) {
   if (/\.[cm]?js$/u.test(file)) return null;
+
+  const visited = [];
+  let owner;
 
   for (
     let dir = dirname(resolve(root, file));
     dir !== root;
     dir = dirname(dir)
   ) {
+    owner = owners.get(dir);
+
+    if (owner) break;
+    visited.push(dir);
     const path = resolve(dir, "package.json");
 
     if (!existsSync(path)) continue;
@@ -59,11 +66,16 @@ function vitestPackage(root, file) {
       typeof name === "string" &&
       /^(?:@[\w.-]+\/)?[\w.-]+$/u.test(name)
     )
-      return name;
+      owner = name;
     break;
   }
 
-  throw new Error("Select a test in a Vitest workspace package: " + file);
+  if (!owner)
+    throw new Error("Select a test in a Vitest workspace package: " + file);
+
+  for (const dir of visited) owners.set(dir, owner);
+
+  return owner;
 }
 
 /** A submission has exactly one checkout, input snapshot and set of flags.
@@ -104,9 +116,10 @@ export function prepareVerification(args, cwd = defaultRoot) {
     });
 
   const groups = new Map();
+  const owners = new Map();
 
   for (const file of files) {
-    const pkg = vitestPackage(root, file);
+    const pkg = vitestPackage(root, file, owners);
 
     if (pkg) {
       if (!groups.has(pkg)) groups.set(pkg, []);
