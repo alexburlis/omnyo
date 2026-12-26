@@ -31,6 +31,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { assertBuildStorageAdmission } from "../packages/process-utils/src/storage-admission.mjs";
 import {
+  mapLimit,
   resolveGitCommonCacheDir,
   resolveGitDirsSync,
 } from "./lib/build-cache.mjs";
@@ -157,28 +158,53 @@ export function resolveAutoSupersedeScope(
   return `${worktreeIdentity}:${label || "build-task"}`;
 }
 
-async function readProcessStart(pid) {
-  if (!Number.isInteger(pid) || pid <= 0) {
-    return null;
-  }
-
+async function processListing(args) {
   try {
-    const { stdout } = await execFileAsync(
-      "/bin/ps",
-      ["-p", String(pid), "-o", "lstart="],
-      {
-        env: { ...process.env, LC_ALL: "C" },
-        encoding: "utf8",
-        timeout: 5000,
-      },
-    );
+    const { stdout } = await execFileAsync("/bin/ps", args, {
+      env: { ...process.env, LC_ALL: "C" },
+      encoding: "utf8",
+      timeout: 5000,
+    });
 
-    const trimmed = stdout.trim();
-
-    return trimmed.length > 0 ? trimmed : null;
+    return stdout.trim();
   } catch {
-    return null;
+    return "";
   }
+}
+
+async function readProcessStart(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return null;
+
+  return (await processListing(["-p", String(pid), "-o", "lstart="])) || null;
+}
+
+async function ticketStarts(tickets) {
+  const starts = new Map();
+  const pids = new Set();
+
+  for (const { record } of tickets) {
+    if (Number.isInteger(record.pid) && record.pid > 0 && record.processStart)
+      pids.add(record.pid);
+  }
+
+  if (pids.size < 2) return starts;
+
+  const listing = await processListing([
+    "-p",
+    [...pids].join(","),
+    "-o",
+    "pid=",
+    "-o",
+    "lstart=",
+  ]);
+
+  for (const row of listing.split("\n")) {
+    const match = /^(\d+)\s+(.+)$/u.exec(row.trim());
+
+    if (match) starts.set(Number(match[1]), match[2]);
+  }
+
+  return starts;
 }
 
 function isPidRunning(pid) {
@@ -195,7 +221,7 @@ function isPidRunning(pid) {
   }
 }
 
-async function isRecordAlive(record) {
+async function isRecordAlive(record, starts) {
   if (
     record === null ||
     typeof record !== "object" ||
@@ -213,6 +239,7 @@ async function isRecordAlive(record) {
     typeof record.processStart === "string" &&
     record.processStart.length > 0
   ) {
+    if (starts?.get(record.pid) === record.processStart) return true;
     const observedStart = await readProcessStart(record.pid);
 
     if (observedStart === null) {
@@ -416,30 +443,41 @@ async function reapStaleTickets(ticketsDir, { firstOnly = false } = {}) {
     throw error;
   }
 
-  const liveTickets = [];
-
-  for (const name of names) {
+  async function readTicket(name) {
     const filePath = join(ticketsDir, name);
     const record = await readJsonOrNull(filePath);
 
-    if (!record) {
-      const info = await stat(filePath).catch(() => null);
+    if (record) return { name, path: filePath, record };
 
-      if (info && Date.now() - info.mtimeMs >= STALE_OWNER_GRACE_MS) {
-        await rm(filePath, { force: true }).catch(() => undefined);
+    const info = await stat(filePath).catch(() => null);
+
+    if (info && Date.now() - info.mtimeMs >= STALE_OWNER_GRACE_MS) {
+      await rm(filePath, { force: true }).catch(() => undefined);
+    }
+
+    return null;
+  }
+
+  const liveTickets = [];
+  const batchSize = firstOnly ? 1 : 64;
+
+  for (let i = 0; i < names.length; i += batchSize) {
+    const tickets = (
+      await mapLimit(names.slice(i, i + batchSize), 8, readTicket)
+    ).filter(Boolean);
+
+    const starts = await ticketStarts(tickets);
+
+    for (const ticket of tickets) {
+      if (!(await isRecordAlive(ticket.record, starts))) {
+        await rm(ticket.path, { force: true }).catch(() => undefined);
+        continue;
       }
 
-      continue;
+      liveTickets.push(ticket);
+
+      if (firstOnly) return liveTickets;
     }
-
-    if (!(await isRecordAlive(record))) {
-      await rm(filePath, { force: true }).catch(() => undefined);
-      continue;
-    }
-
-    liveTickets.push({ name, path: filePath, record });
-
-    if (firstOnly) break;
   }
 
   return liveTickets;
