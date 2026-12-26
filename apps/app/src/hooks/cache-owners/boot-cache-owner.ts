@@ -363,12 +363,14 @@ export async function startBootCache({
 
   const confirmIdentity = async (identity: string) => {
     const previous = displayed ?? (await stored);
-    serverIdentity = identity;
 
-    if (previous !== null && previous.serverIdentity !== serverIdentity)
+    if (disposed) return;
+
+    if (previous !== null && previous.serverIdentity !== identity)
       await forget();
 
     if (disposed) return;
+    serverIdentity = identity;
     writeTimer = setTimeout(() => {
       writeTimer = null;
       void persist();

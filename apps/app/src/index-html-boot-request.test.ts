@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { searchPluginCatalog } from "./hooks/queries/plugin-catalog-queries";
-import { createBootReads } from "./lib/boot-reads";
+import { createBootReads, PAGE_BOOT_ACCEPT_MS } from "./lib/boot-reads";
 import { takeInlinePageBoot } from "./lib/app-boot";
 
 const indexHtml = readFileSync(
@@ -82,10 +82,37 @@ describe("index.html startup read", () => {
 
     const inline = Reflect.get(window, "__omnyoBootV1");
     await inline.promise;
-    vi.spyOn(Date, "now").mockReturnValue(inline.startedAt + 20_001);
+    vi.spyOn(Date, "now").mockReturnValue(
+      inline.startedAt + PAGE_BOOT_ACCEPT_MS + 1,
+    );
     const page = takeInlinePageBoot(inline);
     expect(page?.settled).toBe(true);
     expect(await page?.outcome).toEqual({ kind: "signed-out" });
+    expect(takeInlinePageBoot(inline)).toBeNull();
+    expect(inline).not.toHaveProperty("result");
+  });
+
+  it("keeps the identity and sequence of a late handoff without serving expired data", async () => {
+    const response = { ...bootResponse(), realtimeSeq: 0 };
+    vi.stubGlobal("fetch", async () => Response.json(response));
+    new Function(bootScript())();
+
+    const inline = Reflect.get(window, "__omnyoBootV1");
+    await inline.promise;
+    vi.spyOn(Date, "now").mockReturnValue(
+      inline.startedAt + PAGE_BOOT_ACCEPT_MS + 1,
+    );
+    const page = takeInlinePageBoot(inline);
+
+    const reads = createBootReads({
+      origin: location.origin,
+      page,
+      requestBoot: vi.fn(),
+    });
+
+    expect(await page?.outcome).toMatchObject({ kind: "ok", response });
+    expect(await reads.getInitialRealtimeSeq()).toBe(0);
+    expect(reads.serve("/api/v1/system/version", {}, vi.fn())).toBeNull();
     expect(takeInlinePageBoot(inline)).toBeNull();
     expect(inline).not.toHaveProperty("result");
   });
@@ -146,6 +173,8 @@ describe("index.html startup read", () => {
         ),
       ]);
       expect(fetchSpy.mock.calls[1]?.[0]).not.toContain("sidebarBootstrap");
+      const page = takeInlinePageBoot(Reflect.get(window, "__omnyoBootV1"));
+      expect(page?.requestedParts?.has("sidebarBootstrap")).toBe(false);
       const url = new URL("/api/v1/team/me", location.origin);
       expect((await window.__omnyoTakeRouteRead?.(url))?.ok).toBe(true);
       expect(window.__omnyoTakeRouteRead?.(url)).toBeNull();
