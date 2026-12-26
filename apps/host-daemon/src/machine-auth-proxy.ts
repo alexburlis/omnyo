@@ -5,19 +5,29 @@ import http, {
   type ServerResponse,
 } from "node:http";
 import https from "node:https";
-import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import {
+  createHash,
+  createHmac,
+  randomBytes,
+  timingSafeEqual,
+} from "node:crypto";
 import type { Socket } from "node:net";
 import type { Duplex } from "node:stream";
 
-import { SHARED_PROVIDER_BASE_PATH } from "@omnyo/host-daemon-contract";
+import type { MachineRoutes } from "./machine-routes.js";
+import {
+  isSharedRunProviderRequest,
+  SHARED_PROVIDER_BASE_PATH,
+} from "@omnyo/host-daemon-contract";
 import {
   eligibleHistorySize,
   encodeHistory,
   packHistory,
   packImageHistory,
-  HISTORY_IMAGES,
-  HISTORY_IMAGES_PACKED,
-  HISTORY_PACKED,
+  HISTORY_CHUNKS_HEADER,
+  MODELS_DIGEST_HEADER,
+  HISTORY_CHUNKS,
+  historyMarker,
   type HistoryPatch,
   HistoryCache,
   historyAck,
@@ -27,7 +37,6 @@ import {
   HISTORY_ENCODING_HEADER,
   HISTORY_HEADER,
   HISTORY_MISS,
-  HISTORY_OFFER,
   HISTORY_ROUTE,
   RESPONSES_ROUTE,
   type HistoryEntry,
@@ -60,6 +69,7 @@ interface RunAuthorization {
 }
 
 interface StartMachineAuthProxyOptions {
+  routes?: MachineRoutes;
   onImageTiming?: (timing: ImageTiming) => void;
   onRelayTiming?: (timing: {
     mode: "full" | "history" | "images" | "fallback";
@@ -205,6 +215,13 @@ function rejectedProxyStatus(
 const RUN_BODY_LIMIT = 1024 * 1024;
 
 interface ProxyHistory {
+  catalog?: {
+    scope: string;
+    body: Buffer;
+    digest: string;
+    type: string;
+    expires: number;
+  };
   images: PendingImageIndex;
   onRelayTiming?: StartMachineAuthProxyOptions["onRelayTiming"];
   cache: HistoryCache;
@@ -309,7 +326,11 @@ async function prepareHistory(
 
   const offers = pooledToken ? [] : state.images.take(token, Date.now());
 
-  if (!offers.length && !state.cache.get(scope))
+  if (
+    !offers.length &&
+    !state.cache.get(scope) &&
+    !state.cache.chunks.has(scope)
+  )
     return { history: { kind: "seed", scope, length } };
 
   const body = await bufferedRequestBody(request, length);
@@ -339,14 +360,22 @@ async function prepareHistory(
     ? await packImageHistory(entry, patch, offers, body.length)
     : null;
 
+  const chunks = state.cache.chunks.encode(
+    scope,
+    entry,
+    images?.body.length ?? patch?.length ?? body.length,
+  );
+
   return {
     body,
     history: {
       kind: "buffered",
       scope,
       entry,
-      patch: images ?? (patch ? await packHistory(patch) : null),
-      ...(baseDigest === undefined ? {} : { baseDigest }),
+      patch: chunks
+        ? { ...(await packHistory(chunks)), kind: "chunks" }
+        : (images ?? (patch ? await packHistory(patch) : null)),
+      ...(chunks || baseDigest === undefined ? {} : { baseDigest }),
     },
   };
 }
@@ -431,6 +460,7 @@ function openUpstreamRequest(
   serverHeaders: Record<string, string>,
   run?: RunAuthorization,
   history?: { patch: HistoryPatch | null },
+  catalogValidator?: string,
 ): http.ClientRequest {
   const requestFn = target.protocol === "https:" ? https.request : http.request;
 
@@ -439,9 +469,15 @@ function openUpstreamRequest(
       ? { ...request.headers }
       : allowedRunRequestHeaders(request.headers, request.url);
 
+  delete headers["x-omnyo-connect-machine"];
+  delete headers["x-omnyo-connect-session"];
   delete headers[OMNYO_RUN_TOKEN_HEADER];
   delete headers[HISTORY_HEADER];
   delete headers[HISTORY_ENCODING_HEADER];
+  delete headers[HISTORY_CHUNKS_HEADER];
+  delete headers[MODELS_DIGEST_HEADER];
+
+  if (catalogValidator) headers[MODELS_DIGEST_HEADER] = catalogValidator;
 
   for (const name of Object.keys(headers))
     if (name.startsWith("x-omnyo-run-")) delete headers[name];
@@ -452,14 +488,10 @@ function openUpstreamRequest(
 
   const patch = history?.patch;
 
-  if (history !== undefined)
-    headers[HISTORY_HEADER] = patch?.images
-      ? patch.compressed
-        ? HISTORY_IMAGES_PACKED
-        : HISTORY_IMAGES
-      : patch?.compressed
-        ? HISTORY_PACKED
-        : HISTORY_OFFER;
+  if (history !== undefined) {
+    headers[HISTORY_HEADER] = historyMarker(history.patch);
+    headers[HISTORY_CHUNKS_HEADER] = HISTORY_CHUNKS;
+  }
 
   if (patch) {
     const encoding = headers["content-encoding"];
@@ -518,6 +550,7 @@ function shouldRetryUpstream(error: Error, attempt: number): boolean {
 }
 
 async function proxyRequest(args: {
+  routes?: MachineRoutes;
   boundPort: number | null;
   serverHeaders: Record<string, string>;
   request: IncomingMessage;
@@ -579,6 +612,27 @@ async function proxyRequest(args: {
     }
   }
 
+  const token = args.request.headers["x-omnyo-account-pool-token"];
+  const path = args.request.url;
+
+  const catalogScope =
+    args.history &&
+    args.request.method === "GET" &&
+    path &&
+    path.split("?")[0] === `${SHARED_PROVIDER_BASE_PATH}/v1/models` &&
+    typeof token === "string" &&
+    token &&
+    !args.request.headers["if-none-match"]
+      ? historyScope(token, path)
+      : null;
+
+  const catalog = args.history?.catalog;
+
+  const cached =
+    catalog && catalog.scope === catalogScope && catalog.expires > Date.now()
+      ? catalog
+      : undefined;
+
   let upstream: http.ClientRequest | null = null;
 
   args.response.once("close", () => {
@@ -603,12 +657,26 @@ async function proxyRequest(args: {
       return;
     }
 
+    // SAFETY: Replacing Authorization requires an independently authenticated pool request.
+    const direct =
+      (args.run || args.request.headers["x-omnyo-account-pool-token"]) &&
+      isSharedRunProviderRequest(
+        args.request.method ?? "",
+        args.request.url ?? "",
+      )
+        ? args.routes?.direct
+        : undefined;
+
+    const target = direct?.target ?? args.target;
+    let startedWrite = false;
+
     const current = openUpstreamRequest(
       args.request,
-      args.target,
-      args.serverHeaders,
+      target,
+      direct?.serverHeaders ?? args.serverHeaders,
       args.run,
       history === undefined ? undefined : { patch },
+      catalogScope ? (cached?.digest ?? "offer") : undefined,
     );
 
     upstream = current;
@@ -618,6 +686,9 @@ async function proxyRequest(args: {
       const marker = headers[HISTORY_HEADER];
       delete headers[HISTORY_HEADER];
       delete headers[HISTORY_ENCODING_HEADER];
+      delete headers[HISTORY_CHUNKS_HEADER];
+      const digest = headers[MODELS_DIGEST_HEADER];
+      delete headers[MODELS_DIGEST_HEADER];
       upstreamResponse.on("error", () => {
         if (upstream === current) args.response.destroy();
       });
@@ -628,12 +699,54 @@ async function proxyRequest(args: {
         return;
       }
 
+      if (catalogScope && args.history && typeof digest === "string") {
+        if (status === 204 && cached && digest === cached.digest) {
+          upstreamResponse.resume();
+          delete headers["transfer-encoding"];
+          headers["content-type"] = cached.type;
+          headers["content-length"] = String(cached.body.length);
+          args.response.writeHead(200, headers).end(cached.body);
+
+          return;
+        }
+
+        if (
+          status === 200 &&
+          !headers["content-encoding"] &&
+          /^[a-f0-9]{64}$/u.test(digest)
+        ) {
+          const state = args.history;
+          const parts: Buffer[] = [];
+          let length = 0;
+          const limit = 4 * 1024 * 1024;
+
+          upstreamResponse.on("data", (part: Buffer) => {
+            length += part.length;
+
+            if (length <= limit) parts.push(part);
+          });
+          upstreamResponse.once("end", () => {
+            if (!upstreamResponse.complete || length > limit) return;
+            const body = Buffer.concat(parts, length);
+
+            if (createHash("sha256").update(body).digest("hex") === digest)
+              state.catalog = {
+                scope: catalogScope,
+                body,
+                digest,
+                type: headers["content-type"] ?? "application/json",
+                expires: Date.now() + 300_000,
+              };
+          });
+        }
+      }
+
       if (history !== undefined && cache !== undefined) {
         args.history?.onRelayTiming?.({
           mode:
             phase === "fallback"
               ? phase
-              : patch?.images
+              : patch?.kind === "images"
                 ? "images"
                 : patch
                   ? "history"
@@ -656,9 +769,17 @@ async function proxyRequest(args: {
           return;
         }
 
-        if (entry && marker === historyAck(entry))
-          cache.set(history.scope, entry);
-        else if (patch !== null && status === 409 && marker === HISTORY_MISS) {
+        const chunks = !!entry && marker === historyAck(entry, true);
+
+        if (entry && (chunks || marker === historyAck(entry))) {
+          cache.set(history.scope, entry, chunks);
+        } else if (
+          patch !== null &&
+          status === 409 &&
+          marker === HISTORY_MISS
+        ) {
+          if (patch.kind === "chunks") cache.chunks.clear(history.scope);
+
           if (history.kind === "buffered" && history.baseDigest !== undefined) {
             cache.delete(history.scope, history.baseDigest);
           }
@@ -684,6 +805,16 @@ async function proxyRequest(args: {
     current.on("error", (error) => {
       if (args.response.destroyed || upstream !== current) return;
 
+      if (direct) {
+        direct.failed();
+
+        if (!startedWrite) {
+          forward(1, phase);
+
+          return;
+        }
+      }
+
       if (phase === "full" && shouldRetryUpstream(error, attempt)) {
         forward(attempt + 1, "full");
 
@@ -702,8 +833,10 @@ async function proxyRequest(args: {
         .writeHead(error instanceof UpstreamNotReadyError ? 504 : 502)
         .end();
     });
-    whenUpstreamReady(current, args.target, () => {
-      if (args.response.destroyed || upstream !== current) return;
+    whenUpstreamReady(current, target, () => {
+      if (args.response.destroyed || upstream !== current || current.destroyed)
+        return;
+      startedWrite = true;
 
       if (
         args.run !== undefined &&
@@ -876,6 +1009,7 @@ export async function startMachineAuthProxy(
   const server = http.createServer(
     (request, response) =>
       void proxyRequest({
+        routes: options.routes,
         boundPort,
         serverHeaders: options.serverHeaders,
         request,

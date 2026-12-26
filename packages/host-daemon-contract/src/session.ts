@@ -43,6 +43,24 @@ import { hostDaemonIsolationReportSchema } from "./execution-isolation.js";
 
 const HOST_DAEMON_WEBSOCKET_PROTOCOL = "omnyo-host-daemon.v1";
 
+export const MACHINE_ROUTE_PROBE = "x-omnyo-route-probe";
+
+export const MACHINE_ROUTE_RECEIPT = "x-omnyo-route-receipt";
+
+export const MACHINE_DIRECT_ORIGIN = "x-omnyo-direct-origin";
+
+export function directMachineOrigin(value: string | null): URL | null {
+  if (!value || !URL.canParse(value)) return null;
+  const url = new URL(value);
+
+  return url.protocol === "https:" &&
+    !url.username &&
+    !url.password &&
+    url.href === url.origin + "/"
+    ? url
+    : null;
+}
+
 export const hostDaemonActiveThreadSchema = z.object({
   threadId: z.string().min(1),
 });

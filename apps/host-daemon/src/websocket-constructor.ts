@@ -5,12 +5,12 @@ interface NodeWebSocketConstructor {
 }
 
 export function createNodeWebSocketConstructor(
-  headers: Record<string, string> | undefined,
+  headers: (address: string | URL) => Record<string, string> | undefined,
   onCreated: (socket: NodeWebSocket) => void,
 ): NodeWebSocketConstructor {
   return class HeaderAwareWebSocket extends NodeWebSocket {
     constructor(address: string | URL, protocols?: string | string[]) {
-      super(address, protocols, { headers });
+      super(address, protocols, { headers: headers(address) });
       onCreated(this);
     }
   };

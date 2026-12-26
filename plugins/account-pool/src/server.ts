@@ -8,6 +8,7 @@ import {
 import {
   PoolTelemetry,
   TELEMETRY_MIGRATION,
+  TRAFFIC_MIGRATION,
   telemetryRpcContract,
 } from "./telemetry.js";
 import {
@@ -175,7 +176,11 @@ export function createAccountPoolPlugin(
         : null;
 
     const db = api.storage.database();
-    api.storage.migrate(db, [...QUOTA_MIGRATIONS, TELEMETRY_MIGRATION]);
+    api.storage.migrate(db, [
+      ...QUOTA_MIGRATIONS,
+      TELEMETRY_MIGRATION,
+      TRAFFIC_MIGRATION,
+    ]);
     const telemetry = new PoolTelemetry(db, now);
     const quotas = new QuotaStore(db, (quota) => telemetry.observeQuota(quota));
     api.rpc.register(telemetryRpcContract, {
@@ -918,6 +923,7 @@ export function createAccountPoolPlugin(
             route === HISTORY_ROUTE
               ? context.get("omnyoSubmittedImage")
               : undefined,
+            context.get("omnyoPoolTraffic"),
           ),
         { auth: "none" },
       );
