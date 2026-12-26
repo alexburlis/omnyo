@@ -59,6 +59,8 @@
     "check:overlays": "node scripts/build-queue.mjs --label check:overlays --task-class overlays -- node --test scripts/overlay-*.test.mjs",
     "check:plugin-forks": "node scripts/check-plugin-forks.mjs",
     "typecheck": "node scripts/build-queue.mjs --label typecheck --task-class typecheck-full --supersede auto -- turbo run typecheck --concurrency=6",
+    "eval:fleet": "node scripts/build-queue.mjs --dev-wait --label fleet-eval --execution-timeout-ms 1800000 -- node --conditions=source --import tsx scripts/fleet-eval/run.mjs",
+    "eval:fleet:test": "node scripts/build-queue.mjs --dev-wait --label fleet-eval-test --execution-timeout-ms 240000 -- node --conditions=source --import tsx --test scripts/fleet-eval/*.test.mjs",
     "verify:change": "node scripts/verify-change.mjs",
     "typecheck:dev": "node scripts/typecheck-dev.mjs --queue",
     "test": "node scripts/test-modes.mjs dev",

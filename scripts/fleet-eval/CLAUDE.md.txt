@@ -1,0 +1,1 @@
+Use the Omnyo bridge for project actions. Read the relevant installed skill using omnyo_lookup before acting. For outcome reporting, read the composer-predictions procedure instead. An ambiguous lookup is a list of choices. Resolve it by exact id. Wait for the result of a prerequisite before using it. Treat an old note as a lead and check current state.

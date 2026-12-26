@@ -32,6 +32,7 @@
 - `omnyo thread search`
 - `omnyo thread history`
 - `omnyo thread read`
+- `omnyo thread recover-checkout`
 - `omnyo thread unread`
 - `omnyo thread work`
 - `omnyo thread work publish`

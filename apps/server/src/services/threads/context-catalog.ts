@@ -90,7 +90,7 @@ export interface ThreadContextCatalog {
 export const OMNYO_LOOKUP_TOOL: DynamicTool = {
   name: OMNYO_LOOKUP_TOOL_NAME,
   description:
-    "Read eligible Omnyo feature procedures, schemas or installed skill instructions by query or exact id. Read-only; executes no action.",
+    "Read eligible Omnyo feature procedures, schemas or installed skill instructions by query or exact id. If the response is ambiguous, select a returned id and read its content. Read any referenced file needed for the action. Read-only, executes no action.",
   inputSchema: {
     type: "object",
     properties: {
@@ -335,12 +335,68 @@ export function compactClosingInstructions(
     steps.push("Call report_chat_outcome with user-voice next-message drafts.");
   }
 
+  if (hasGlance) {
+    steps.push(
+      "For reproduced proof supply the exact command, even with an event sequence. Use inspected evidence for commands over 300 characters.",
+    );
+  }
+
+  if (hasReport) {
+    steps.push(
+      "Nest the outcome inside report. Put suggestedReply and alternateReply beside report.",
+    );
+  }
+
   steps.push("Only then reply with verified results or blockers.");
 
   return [
     "Required after any work (even trivial edits)",
     ...steps.map((step) => `- ${step}`),
   ].join("\n");
+}
+
+const scratchGuidance =
+  "Use ManagedScratch for disposable intermediates. Omit unknown output paths. Inspect before release.";
+
+function linkToolGuides(
+  tools: DynamicTool[],
+  owners: ReadonlyMap<string, EligibleToolSnapshot>,
+  entries: readonly ContextCatalogEntry[],
+  deferred: ReadonlySet<string>,
+) {
+  const skills = new Map<string, ContextCatalogEntry | null>();
+  const procedures = new Map<string, ContextCatalogEntry | null>();
+
+  for (const entry of entries) {
+    if (
+      !entry.pluginId ||
+      entry.kind === "tool" ||
+      (entry.kind === "skill" && !deferred.has(entry.name))
+    )
+      continue;
+    const guides = entry.kind === "skill" ? skills : procedures;
+    guides.set(entry.pluginId, guides.has(entry.pluginId) ? null : entry);
+  }
+
+  for (const tool of tools) {
+    if (tool.exposure !== "deferred-native") continue;
+    const owner = owners.get(tool.name)?.pluginId;
+
+    if (
+      !owner ||
+      ![
+        "omnyo--storage-retention",
+        "glance",
+        "omnyo--composer-predictions",
+        "omnyo-guide",
+      ].includes(owner)
+    )
+      continue;
+    const guide = skills.has(owner) ? skills.get(owner) : procedures.get(owner);
+
+    if (guide)
+      tool.description += `\nBefore first use, read the ${guide.kind} with omnyo_lookup(${JSON.stringify({ id: guide.id })}). Wait for its result.`;
+  }
 }
 
 function buildCompactOpening(args: {
@@ -379,7 +435,7 @@ function buildCompactOpening(args: {
   if (isLazyNoNativeQuestion) {
     const agyLines = [
       "Deliver the user's requested outcome and preserve it in goals. Experiments are milestones unless comparison was requested. Verify requirements before closing; if blocked, state what remains and how to resume.",
-      `Use ordinary tools directly; use omnyo_lookup for procedures${skillNames.size > 0 ? ` and ${skillNames.size} skills` : ""} and read before use. Availability grants no permission. Protect secrets. Continue independent work while awaiting decisions.`,
+      `Use ordinary tools directly; use omnyo_lookup for procedures${skillNames.size > 0 ? ` and ${skillNames.size} skill${skillNames.size === 1 ? "" : "s"}` : ""} and read before use. Availability grants no permission. Protect secrets. Continue independent work while awaiting decisions.`,
     ];
 
     const workflowParts = [
@@ -390,7 +446,8 @@ function buildCompactOpening(args: {
 
     if (toolNames.has("ManagedScratch")) {
       workflowParts.push(
-        "Use ManagedScratch for disposable files; use managed previews for local dev servers.",
+        scratchGuidance,
+        "Use managed previews for local dev servers.",
       );
     }
 
@@ -400,6 +457,12 @@ function buildCompactOpening(args: {
     ) {
       workflowParts.push(
         "Follow returned preview directives for browser/workflows.",
+      );
+    }
+
+    if (args.includeLookup && procedureNames.has("waits-callbacks")) {
+      workflowParts.push(
+        "Look up callbacks by id procedure:core-waits-callbacks.",
       );
     }
 
@@ -467,7 +530,7 @@ function buildCompactOpening(args: {
   }
 
   if (toolNames.has("ManagedScratch")) {
-    triggerParts.push("Use ManagedScratch for disposable intermediates.");
+    triggerParts.push(scratchGuidance);
   }
 
   if (skillNames.has("canvas") || procedureNames.has("canvas")) {
@@ -502,7 +565,9 @@ function buildCompactOpening(args: {
     lookupItems.push("secrets");
   }
 
-  if (skillNames.has("wait-sources")) {
+  if (args.includeLookup && procedureNames.has("waits-callbacks")) {
+    lookupItems.push("callbacks (procedure:core-waits-callbacks)");
+  } else if (skillNames.has("wait-sources")) {
     lookupItems.push("callbacks");
   }
 
@@ -829,6 +894,13 @@ export function deriveThreadContextCatalog(args: {
       },
     });
   }
+
+  linkToolGuides(
+    projectedTools,
+    eligibleToolByName,
+    entries,
+    productSkillNames,
+  );
 
   const explicitSkillBlocks = resolveExplicitSkillReferences({
     input: args.input,

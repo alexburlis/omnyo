@@ -28,10 +28,7 @@ const physicalPath = z
   .string()
   .min(1)
   .max(4096)
-  .refine(
-    (value) => value.startsWith("/") || /^[A-Za-z]:[\\/]/.test(value),
-    "Use an absolute path.",
-  );
+  .regex(/^(?:\/|[A-Za-z]:[\\/])/, "Use an absolute path.");
 
 export const managedStorageSchema = z
   .object({
@@ -50,13 +47,22 @@ export const managedStorageSchema = z
       .nonnegative()
       .max(Number.MAX_SAFE_INTEGER),
     consumerThreadIds: z.array(managedThreadIdSchema).max(100).optional(),
-    expectedOutputs: z.array(physicalPath).max(100).optional(),
+    expectedOutputs: z
+      .array(physicalPath)
+      .max(100)
+      .optional()
+      .describe(
+        "Only known absolute output paths. Omit this field for files relative to the new allocation.",
+      ),
     restoreInputs: z
       .array(
         z
           .object({
             reference: z.string().trim().min(1).max(4096),
-            sha256: z.string().regex(/^[0-9a-f]{64}$/),
+            sha256: z
+              .string()
+              .regex(/^[0-9a-f]{64}$/)
+              .describe("Full lowercase SHA-256 of this input, 64 hex digits."),
           })
           .strict(),
       )
@@ -211,7 +217,10 @@ const exactFields = {
   snapshotDigest: z
     .string()
     .regex(/^[0-9a-f]{64}$/)
-    .nullable(),
+    .nullable()
+    .describe(
+      "Copy the current snapshot.digest from inspect. Send null when snapshot is null.",
+    ),
 };
 
 const clientExactFields = {

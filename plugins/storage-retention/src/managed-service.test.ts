@@ -1407,6 +1407,33 @@ it("rejects stale snapshots and cancellation before mutation, and exposes offlin
   expect(state.allocations).toEqual([]);
 });
 
+it("rejects stale closeout and accepts only a freshly inspected decision", async () => {
+  const f = await fixture();
+  const item = await f.allocate();
+  const current = await f.inspect(item);
+  const stale = { ...exact(current), revision: current.revision + 1 };
+
+  const request = {
+    action: "release",
+    ...stale,
+    reason: "Verification finished",
+    closeout: { outcome: "success", retainedOutputs: [] },
+  };
+
+  await expect(f.service.owner({ request }, f.context())).rejects.toThrow(
+    "Use the new revision",
+  );
+  expect(f.calls).not.toContain("managedOwnerDecision");
+  const fresh = await f.inspect(item);
+
+  const released = await f.service.owner(
+    { request: { ...request, ...exact(fresh) } },
+    f.context(),
+  );
+
+  expect(released.allocations[0]?.phase).toBe("proposed");
+});
+
 it("keeps owner operations scoped when the machine inventory is too large", async () => {
   const f = await fixture();
   const item = await f.allocate();
@@ -1440,8 +1467,9 @@ it("distinguishes an unavailable machine from a confirmed ownership mismatch", a
   const item = await f.allocate();
   await f.peer(false);
   await expect(f.inspect(item, OTHER)).rejects.toThrow(
-    "does not own or consume",
+    /does not own or consume.*leave it untouched/,
   );
+  expect(f.calls).not.toContain("managedInspect");
   f.offline();
   await expect(f.inspect(item)).rejects.toThrow("inventory is unavailable");
 });

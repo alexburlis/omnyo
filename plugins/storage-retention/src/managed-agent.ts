@@ -6,7 +6,7 @@ export function registerManagedAgent(api: PluginApi, service: ManagedService) {
   api.agents.registerTool({
     name: "ManagedScratch",
     description:
-      "Allocate fresh managed scratch or record the native owner's keep/release decision. Release records a proposal; it removes nothing. Administrative review and policy changes are separate account actions.",
+      "Allocate fresh managed scratch or record the native owner's keep/release decision. Omit expectedOutputs until absolute paths are known. Inspect before release and copy the current revision and snapshotDigest. Release records a proposal and removes nothing. Administrative review and policy changes are separate account actions.",
     parameters: managedOwnerRequestSchema,
     async execute(input, ctx) {
       try {
