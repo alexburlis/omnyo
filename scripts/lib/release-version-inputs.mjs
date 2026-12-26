@@ -9,11 +9,8 @@ const RELEASE_VERSION_MANIFESTS = new Set([
   "packages/omnyo-app/package.json",
 ]);
 
-export function isPureReleaseVersionBump(file, readFileAtCommit, base, head) {
-  return (
-    RELEASE_VERSION_MANIFESTS.has(file) &&
-    isReleaseNeutralManifestChange(file, readFileAtCommit, base, head)
-  );
+export function isReleaseVersionManifest(file) {
+  return RELEASE_VERSION_MANIFESTS.has(file);
 }
 
 export function isReleaseNeutralManifestChange(

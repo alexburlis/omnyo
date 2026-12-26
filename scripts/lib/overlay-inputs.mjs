@@ -1,4 +1,7 @@
-import { isPureReleaseVersionBump } from "./release-version-inputs.mjs";
+import {
+  isReleaseVersionManifest,
+  isReleaseNeutralManifestChange,
+} from "./release-version-inputs.mjs";
 import { readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { sourceSites } from "./overlay-coverage.mjs";
@@ -51,54 +54,73 @@ export function needsOverlayChecks(
   });
 }
 
-/** Decide whether PR changes between `base` and `head` need the live Electron `check:overlays:native` smoke check. */
-export function needsNativeOverlayForMerge({
-  files,
-  base,
-  head,
-  readFileAtCommit,
-}) {
-  if (!Array.isArray(files)) return true;
+/** Inspect committed content only if paths alone leave native coverage undecided. */
+export async function needsNativeOverlayForMerge(git, base, head) {
+  const raw = await git([
+    "diff",
+    "--no-ext-diff",
+    "--no-renames",
+    "--name-status",
+    "-z",
+    base,
+    head,
+    "--",
+  ]);
 
-  const meaningfulFiles = files.filter(
-    (file) => !isPureReleaseVersionBump(file, readFileAtCommit, base, head),
-  );
+  if (!raw) return false;
+  const records = raw.split("\0");
 
-  if (meaningfulFiles.length === 0) return false;
+  if (records.pop() !== "" || records.length % 2 !== 0) return true;
 
-  if (
-    meaningfulFiles.some(
-      (file) => OVERLAY_INPUTS.test(file) || MERGE_INFRA_INPUTS.test(file),
-    )
-  ) {
-    return true;
+  const candidates = [];
+  let scripts = 0;
+
+  for (let i = 0; i < records.length; i += 2) {
+    const status = records[i];
+    const file = records[i + 1];
+
+    if (!file || !/^[AMDT]$/u.test(status)) return true;
+
+    const manifest = isReleaseVersionManifest(file);
+
+    if (!manifest) {
+      if (OVERLAY_INPUTS.test(file) || MERGE_INFRA_INPUTS.test(file))
+        return true;
+
+      if (!SCRIPT_SOURCE_INPUTS.test(file)) continue;
+
+      if (++scripts > 24) return true;
+    }
+
+    candidates.push({ file, status, manifest });
   }
 
-  const scripts = meaningfulFiles.filter((file) =>
-    SCRIPT_SOURCE_INPUTS.test(file),
-  );
-
-  if (scripts.length > 24) return true;
-
-  return scripts.some((file) => {
+  for (const { file, status, manifest } of candidates) {
     try {
-      const afterSource = readFileAtCommit(head, file);
+      const [before, after] = await Promise.all([
+        status === "A" ? null : git(["show", base + ":" + file]),
+        status === "D" ? null : git(["show", head + ":" + file]),
+      ]);
 
-      if (
-        typeof afterSource === "string" &&
-        hasOverlaySiteOrLayer(afterSource, file)
-      ) {
+      if (manifest) {
+        if (
+          !isReleaseNeutralManifestChange(
+            file,
+            (revision) => (revision === base ? before : after),
+            base,
+            head,
+          )
+        )
+          return true;
+      } else if (
+        (before !== null && hasOverlaySiteOrLayer(before, file)) ||
+        (after !== null && hasOverlaySiteOrLayer(after, file))
+      )
         return true;
-      }
-
-      const beforeSource = readFileAtCommit(base, file);
-
-      return (
-        typeof beforeSource === "string" &&
-        hasOverlaySiteOrLayer(beforeSource, file)
-      );
     } catch {
       return true;
     }
-  });
+  }
+
+  return false;
 }
