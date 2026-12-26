@@ -31,15 +31,17 @@ import { threadTimelineGoalStatusSchema } from "./thread-timeline-goal.js";
 import { threadEventItemPresentationSchema } from "./item-presentation.js";
 import { extensionKindSchema } from "./provider-extension-kind.js";
 import { yieldOriginSchema } from "./provider-types.js";
-
-export const threadEventItemStatusSchema = z.enum([
-  "pending",
-  "completed",
-  "failed",
-  "interrupted",
-]);
-
-export type ThreadEventItemStatus = z.infer<typeof threadEventItemStatusSchema>;
+import {
+  promptCacheTtlMsSchema,
+  providerRawEventSchema,
+  threadEventItemStatusSchema,
+  threadEventPlanStepSchema,
+  threadEventSearchModeSchema,
+  threadEventTokenUsageBreakdownSchema,
+  threadEventTurnStatusSchema,
+  threadEventWarningCategorySchema,
+  threadUsageCostSchema,
+} from "./provider-event-fields.js";
 
 const threadEventItemApprovalStatusSchema = z
   .enum(["waiting_for_approval", "denied"])
@@ -48,27 +50,6 @@ const threadEventItemApprovalStatusSchema = z
 export type ThreadEventItemApprovalStatus = z.infer<
   typeof threadEventItemApprovalStatusSchema
 >;
-
-export const threadEventTurnStatusSchema = z.enum([
-  "completed",
-  "failed",
-  "interrupted",
-]);
-
-export type ThreadEventTurnStatus = z.infer<typeof threadEventTurnStatusSchema>;
-
-export {
-  providerErrorCategorySchema,
-  type ProviderErrorCategory,
-  providerErrorInfoSchema,
-  type ProviderErrorInfo,
-  type ProviderRateLimitStatus,
-  type ProviderRateLimitWindow,
-  providerRateLimitStateSchema,
-  type ProviderRateLimitState,
-  providerFailureMetadataSchema,
-  type ProviderFailureMetadata,
-} from "./provider-failure.js";
 
 import {
   providerErrorInfoSchema,
@@ -85,20 +66,6 @@ const threadEventFileChangeSchema = z.object({
 });
 
 export type ThreadEventFileChange = z.infer<typeof threadEventFileChangeSchema>;
-
-const threadEventPlanStepStatusSchema = z.enum([
-  "pending",
-  "active",
-  "completed",
-  "failed",
-]);
-
-export const threadEventPlanStepSchema = z.object({
-  step: z.string(),
-  status: threadEventPlanStepStatusSchema.optional(),
-});
-
-export type ThreadEventPlanStep = z.infer<typeof threadEventPlanStepSchema>;
 
 const itemPresentationField = {
   presentation: threadEventItemPresentationSchema.optional(),
@@ -153,10 +120,6 @@ export const threadEventFileReadItemSchema = z.object({
 export type ThreadEventFileReadItem = z.infer<
   typeof threadEventFileReadItemSchema
 >;
-
-export const threadEventSearchModeSchema = z.enum(["content", "path", "list"]);
-
-export type ThreadEventSearchMode = z.infer<typeof threadEventSearchModeSchema>;
 
 export const threadEventSearchItemSchema = z.object({
   type: z.literal("search"),
@@ -254,27 +217,6 @@ export type ThreadEventUserContent = z.infer<
   typeof threadEventUserContentSchema
 >;
 
-export const threadEventTokenUsageBreakdownSchema = z.object({
-  totalTokens: z.number(),
-  inputTokens: z.number(),
-  cachedInputTokens: z.number(),
-  cacheReadInputTokens: z.number().nonnegative().optional(),
-  cacheWriteInputTokens: z.number().nonnegative().optional(),
-  outputTokens: z.number(),
-  reasoningOutputTokens: z.number(),
-});
-
-export type ThreadEventTokenUsageBreakdown = z.infer<
-  typeof threadEventTokenUsageBreakdownSchema
->;
-
-export const threadUsageCostSchema = z.object({
-  amount: z.number().nonnegative(),
-  currency: z.string().min(1),
-});
-
-export type ThreadUsageCost = z.infer<typeof threadUsageCostSchema>;
-
 const threadEventContextWindowUsageSchema = z.object({
   snapshot: contextSnapshotSchema.optional(),
   usedTokens: z.number().nullable(),
@@ -287,34 +229,12 @@ export type ThreadEventContextWindowUsage = z.infer<
   typeof threadEventContextWindowUsageSchema
 >;
 
-export const promptCacheTtlMsSchema = z.number().int().positive();
-
 const threadEventTokenUsageSchema = z.object({
   total: threadEventTokenUsageBreakdownSchema,
   last: threadEventTokenUsageBreakdownSchema,
   modelContextWindow: z.number().nullable(),
   promptCacheTtlMs: promptCacheTtlMsSchema.optional(),
 });
-
-export const threadEventWarningCategorySchema = z.enum([
-  "deprecation",
-  "config",
-  "general",
-  "compaction-skipped",
-]);
-
-export type ThreadEventWarningCategory = z.infer<
-  typeof threadEventWarningCategorySchema
->;
-
-export const providerRawEventSchema = z.object({
-  jsonrpc: z.literal("2.0"),
-  id: z.union([z.string(), z.number()]).optional(),
-  method: z.string(),
-  params: jsonValueSchema.optional(),
-});
-
-export type ProviderRawEvent = z.infer<typeof providerRawEventSchema>;
 
 const providerUnhandledEventSchema = z.object({
   type: z.literal("provider/unhandled"),

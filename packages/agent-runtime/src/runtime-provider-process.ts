@@ -186,6 +186,7 @@ class ProviderProcessExitedError extends Error {
 }
 
 function withBridgeHeapLimitArgs(
+  providerId: string,
   command: string,
   args: readonly string[],
   env: NodeJS.ProcessEnv,
@@ -196,13 +197,23 @@ function withBridgeHeapLimitArgs(
 
   if (
     !isNodeCommand ||
-    /--max-old-space-size(?:=|\s)/u.test(env.NODE_OPTIONS ?? "") ||
-    args.some((arg) => arg.startsWith("--max-old-space-size"))
+    /--max[-_]old[-_]space[-_]size(?:=|\s)/u.test(env.NODE_OPTIONS ?? "") ||
+    args.some((arg) => /^--max[-_]old[-_]space[-_]size/u.test(arg))
   ) {
     return [...args];
   }
 
-  return [`--max-old-space-size=${BRIDGE_WORKER_MAX_OLD_SPACE_MB}`, ...args];
+  const limits = [`--max-old-space-size=${BRIDGE_WORKER_MAX_OLD_SPACE_MB}`];
+
+  if (
+    providerId === "codex" &&
+    !/--max[-_]semi[-_]space[-_]size(?:=|\s)/u.test(env.NODE_OPTIONS ?? "") &&
+    !args.some((arg) => /^--max[-_]semi[-_]space[-_]size(?:=|$)/u.test(arg))
+  ) {
+    limits.push("--max-semi-space-size=4");
+  }
+
+  return [...limits, ...args];
 }
 
 function spawnProviderProcess(args: SpawnProviderArgs): RuntimeProviderProcess {
@@ -223,6 +234,7 @@ function spawnProviderProcess(args: SpawnProviderArgs): RuntimeProviderProcess {
   const managed = spawnManagedProcess({
     command: processConfig.command,
     args: withBridgeHeapLimitArgs(
+      args.providerId,
       processConfig.command,
       processConfig.args,
       env,

@@ -139,7 +139,9 @@ function connect(viewport: HTMLDivElement, list: HTMLElement, shell: HTMLElement
     if (
       scrolling ||
       !motion.matches ||
-      list.closest("[inert],[data-vaul-drawer-direction],[data-sidebar-state='collapsed']") ||
+      list.closest(
+        "[inert],[data-vaul-drawer-direction],[data-sidebar-state='collapsed'],[data-collapsible='offcanvas']",
+      ) ||
       doc.hidden
     )
       return clear();
@@ -294,6 +296,10 @@ function connect(viewport: HTMLDivElement, list: HTMLElement, shell: HTMLElement
     attributeFilter: ["class", "style", "data-window-focused"],
   });
   const panel = list.closest("[data-sidebar=panel]");
+  const sidebar = panel?.closest("[data-collapsible]");
+
+  if (sidebar)
+    mutation.observe(sidebar, { attributes: true, attributeFilter: ["data-collapsible"] });
 
   if (panel)
     mutation.observe(panel, {

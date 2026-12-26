@@ -674,11 +674,13 @@ function buildQueuedMessagePreviewText(
 function QueuedMessageFallbackTitle({
   compact,
   queuedMessage,
+  tuckedAway,
 }: {
   compact: boolean;
   queuedMessage: ThreadQueuedMessage;
+  tuckedAway: boolean;
 }) {
-  const now = useSecondTick();
+  const now = useSecondTick(!tuckedAway);
 
   const title = queuedMessageFallbackTitle({
     createdAt: queuedMessage.createdAt,
@@ -697,10 +699,12 @@ function QueuedMessagePreview({
   compact,
   queuedMessage,
   resolveMentionLink,
+  tuckedAway,
 }: {
   compact: boolean;
   queuedMessage: ThreadQueuedMessage;
   resolveMentionLink?: PromptMentionLinkResolver;
+  tuckedAway: boolean;
 }) {
   const preview = useMemo(
     () =>
@@ -721,6 +725,7 @@ function QueuedMessagePreview({
         <QueuedMessageFallbackTitle
           compact={compact}
           queuedMessage={queuedMessage}
+          tuckedAway={tuckedAway}
         />
       </div>
     );
@@ -762,11 +767,20 @@ function QueuedMessagePreview({
 function QueuedMessageWaitLine({
   pluginDisplayName,
   queuedMessage,
+  tuckedAway,
 }: {
   pluginDisplayName: string;
   queuedMessage: ThreadQueuedMessage;
+  tuckedAway: boolean;
 }) {
-  const now = useSecondTick();
+  const countdownInstant = queuedMessageCountdownInstant(queuedMessage);
+
+  const scheduledRetry =
+    queuedMessage.payload.kind === "retry" && queuedMessage.sendAt !== null;
+
+  const now = useSecondTick(
+    !tuckedAway && (countdownInstant !== null || scheduledRetry),
+  );
 
   const label = describeQueuedMessageWait({
     failureReason: queuedMessage.failureReason,
@@ -780,7 +794,6 @@ function QueuedMessageWaitLine({
   if (label === null) return null;
   const failed = queuedMessage.failureReason !== null;
   const icon = queuedMessageWaitIcon(queuedMessage);
-  const countdownInstant = queuedMessageCountdownInstant(queuedMessage);
 
   const countdown =
     countdownInstant === null
@@ -1076,6 +1089,7 @@ const QueuedMessageRow = memo(function QueuedMessageRow({
                     compact={compact}
                     queuedMessage={queuedMessage}
                     resolveMentionLink={resolveMentionLink}
+                    tuckedAway={tuckedAway}
                   />
                 )}
                 {!pendingVoice && attachmentCount > 0 ? (
@@ -1149,6 +1163,7 @@ const QueuedMessageRow = memo(function QueuedMessageRow({
                     <QueuedMessageWaitLine
                       pluginDisplayName={pluginDisplayName}
                       queuedMessage={queuedMessage}
+                      tuckedAway={tuckedAway}
                     />
                   ) : null}
                 </div>

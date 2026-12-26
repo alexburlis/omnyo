@@ -15,6 +15,20 @@ describe("app.css chrome geometry", () => {
 });
 
 describe("chat style invalidation", () => {
+  it("pauses looping indicators inside hidden surfaces without stopping their transitions", () => {
+    const rule = css.match(
+      /:is\([^{}]*\.omnyo-spinner[^{}]*\{\s*animation-play-state: paused;\s*\}/,
+    )?.[0];
+
+    expect(rule).toContain("[data-queued-message-row][inert]");
+    expect(rule).toContain("[data-composer-status-tray]:not([data-shown])");
+    expect(rule).toContain('.invisible[aria-hidden="true"]');
+    expect(rule).toContain("[data-secondary-panel-dragging]");
+    expect(rule).toContain(".animate-indeterminate-progress");
+    expect(rule).toContain(".omnyo-voice-eq-bar");
+    expect(rule).not.toContain(".animate-out");
+  });
+
   it("limits the footer sibling queries to rendered Glance elements", () => {
     const targets = css.match(
       /\[data-omnyo-plugin-slot-id="glance-ready\/ready"\]\s*>\s*\*/g,

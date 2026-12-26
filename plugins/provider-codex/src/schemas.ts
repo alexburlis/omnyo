@@ -4,7 +4,6 @@ import {
   pendingInteractionMacOsPermissionsSchema,
   pendingInteractionNetworkPermissionsSchema,
   type PendingInteractionCommandAction,
-  jsonRpcEnvelopeSchema,
 } from "@omnyo/plugin-sdk/provider-bridge";
 import { z } from "zod";
 import {
@@ -44,48 +43,33 @@ type ZodObjectSchema = z.ZodObject<z.ZodRawShape>;
 
 const codexStringArraySchema = z.array(z.string());
 
-const codexUserInputSchema = z.discriminatedUnion("type", [
-  z
-    .object({
+const codexUserInputSchema = z.lazy(() =>
+  z.discriminatedUnion("type", [
+    z.looseObject({
       type: z.literal("text"),
       text: z.string(),
       text_elements: z.array(z.unknown()).optional(),
-    })
-    .passthrough(),
-  z
-    .object({
+    }),
+    z.looseObject({
       type: z.literal("image"),
       url: z.string(),
-    })
-    .passthrough(),
-  z
-    .object({
+    }),
+    z.looseObject({
       type: z.literal("localImage"),
       path: z.string(),
-    })
-    .passthrough(),
-  z
-    .object({
+    }),
+    z.looseObject({
       type: z.literal("skill"),
       name: z.string(),
       path: z.string(),
-    })
-    .passthrough(),
-  z
-    .object({
+    }),
+    z.looseObject({
       type: z.literal("mention"),
       name: z.string(),
       path: z.string(),
-    })
-    .passthrough(),
-]);
-
-const codexToolReferenceStatusSchema = z.enum([
-  "inProgress",
-  "completed",
-  "failed",
-  "declined",
-]);
+    }),
+  ]),
+);
 
 const codexFileChangeKindSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("add") }).passthrough(),
@@ -106,52 +90,44 @@ const codexFileChangeSchema = z
   })
   .passthrough();
 
-const codexDynamicToolCallContentItemSchema = z.discriminatedUnion("type", [
-  z
-    .object({
+const codexDynamicToolCallContentItemSchema = z.lazy(() =>
+  z.discriminatedUnion("type", [
+    z.looseObject({
       type: z.literal("inputText"),
       text: z.string(),
-    })
-    .passthrough(),
-  z
-    .object({
+    }),
+    z.looseObject({
       type: z.literal("inputImage"),
       imageUrl: z.string(),
-    })
-    .passthrough(),
-]);
+    }),
+  ]),
+);
 
 export type CodexDynamicToolCallContentItem = z.infer<
   typeof codexDynamicToolCallContentItemSchema
 >;
 
-const codexWebSearchActionSchema = z.discriminatedUnion("type", [
-  z
-    .object({
+const codexWebSearchActionSchema = z.lazy(() =>
+  z.discriminatedUnion("type", [
+    z.looseObject({
       type: z.literal("search"),
       query: z.string().nullable(),
       queries: z.array(z.string()).nullable(),
-    })
-    .passthrough(),
-  z
-    .object({
+    }),
+    z.looseObject({
       type: z.literal("openPage"),
       url: z.string().nullable(),
-    })
-    .passthrough(),
-  z
-    .object({
+    }),
+    z.looseObject({
       type: z.literal("findInPage"),
       url: z.string().nullable(),
       pattern: z.string().nullable(),
-    })
-    .passthrough(),
-  z
-    .object({
+    }),
+    z.looseObject({
       type: z.literal("other"),
-    })
-    .passthrough(),
-]);
+    }),
+  ]),
+);
 
 const codexSimpleCommandApprovalDecisionSchema = z.enum([
   "accept",
@@ -374,107 +350,88 @@ export const codexAsyncQuestionItemSchema = z.object({
   questions: z.array(codexAsyncQuestionSchema).min(1),
 });
 
-export const codexHandledThreadItemSchema = z.discriminatedUnion("type", [
-  z
-    .object({
+export const codexHandledThreadItemSchema = z.lazy(() =>
+  z.discriminatedUnion("type", [
+    z.looseObject({
       type: z.literal("agentMessage"),
       id: z.string(),
       text: z.string(),
-    })
-    .passthrough(),
-  z
-    .object({
+    }),
+    z.looseObject({
       type: z.literal("userMessage"),
       id: z.string(),
       content: z.array(codexUserInputSchema),
-    })
-    .passthrough(),
-  z
-    .object({
+    }),
+    z.looseObject({
       type: z.literal("commandExecution"),
       id: z.string(),
       command: z.string(),
       cwd: z.string(),
-      status: codexToolReferenceStatusSchema,
+      status: codexItemStatusSchema,
       aggregatedOutput: z.string().nullable(),
       exitCode: z.number().nullable(),
       durationMs: z.number().nullable(),
-    })
-    .passthrough(),
-  z
-    .object({
+    }),
+    z.looseObject({
       type: z.literal("fileChange"),
       id: z.string(),
       changes: z.array(codexFileChangeSchema),
-      status: codexToolReferenceStatusSchema,
-    })
-    .passthrough(),
-  z
-    .object({
+      status: codexItemStatusSchema,
+    }),
+    z.looseObject({
       type: z.literal("mcpToolCall"),
       id: z.string(),
       server: z.string(),
       tool: z.string(),
-      status: codexToolReferenceStatusSchema,
+      status: codexItemStatusSchema,
       arguments: z.unknown(),
       error: z
-        .object({
+        .looseObject({
           message: z.string().optional(),
         })
-        .passthrough()
         .nullable()
         .optional(),
       durationMs: z.number().nullable(),
-    })
-    .passthrough(),
-  z
-    .object({
+    }),
+    z.looseObject({
       type: z.literal("dynamicToolCall"),
       id: z.string(),
       tool: z.string(),
       arguments: z.unknown(),
-      status: codexToolReferenceStatusSchema,
+      status: codexItemStatusSchema,
       contentItems: z.array(codexDynamicToolCallContentItemSchema).nullable(),
       success: z.boolean().nullable(),
       durationMs: z.number().nullable(),
-    })
-    .passthrough(),
-  z
-    .object({
+    }),
+    z.looseObject({
       type: z.literal("collabAgentToolCall"),
       id: z.string(),
       tool: z.string(),
-      status: codexToolReferenceStatusSchema,
+      status: codexItemStatusSchema,
       senderThreadId: z.string(),
       receiverThreadIds: z.array(z.string()),
       prompt: z.string().nullable(),
       model: z.string().nullable(),
       reasoningEffort: z.string().nullable(),
       agentsStates: z.record(z.string(), z.unknown()),
-    })
-    .passthrough(),
-  codexSubAgentActivityItemSchema,
-  z
-    .object({
+    }),
+    codexSubAgentActivityItemSchema,
+    z.looseObject({
       type: z.literal("webSearch"),
       id: z.string(),
       query: z.string(),
       action: codexWebSearchActionSchema.nullable(),
-    })
-    .passthrough(),
-  z
-    .object({
+    }),
+    z.looseObject({
       type: z.literal("imageView"),
       id: z.string(),
       path: z.string(),
-    })
-    .passthrough(),
-  z
-    .object({
+    }),
+    z.looseObject({
       type: z.literal("imageGeneration"),
       id: z.string(),
       status: z.union([
-        codexToolReferenceStatusSchema,
+        codexItemStatusSchema,
         z.literal("in_progress").transform(() => "inProgress" as const),
       ]),
       revisedPrompt: z.string().nullable(),
@@ -488,30 +445,24 @@ export const codexHandledThreadItemSchema = z.discriminatedUnion("type", [
         })
         .nullable(),
       savedPath: z.string().optional(),
-    })
-    .passthrough(),
-  z
-    .object({
+    }),
+    z.looseObject({
       type: z.literal("reasoning"),
       id: z.string(),
       summary: codexStringArraySchema,
       content: codexStringArraySchema,
-    })
-    .passthrough(),
-  z
-    .object({
+    }),
+    z.looseObject({
       type: z.literal("plan"),
       id: z.string(),
       text: z.string(),
-    })
-    .passthrough(),
-  z
-    .object({
+    }),
+    z.looseObject({
       type: z.literal("contextCompaction"),
       id: z.string(),
-    })
-    .passthrough(),
-]);
+    }),
+  ]),
+);
 
 export type CodexHandledThreadItem = z.infer<
   typeof codexHandledThreadItemSchema
@@ -530,36 +481,38 @@ const codexErrorHttpStatusSchema = z
   })
   .strip();
 
-export const codexKnownErrorInfoSchema = z.union([
-  z.literal("contextWindowExceeded"),
-  z.literal("sessionBudgetExceeded"),
-  z.literal("usageLimitExceeded"),
-  z.literal("rateLimitExceeded"),
-  z.literal("flexUnavailable"),
-  z.literal("serverOverloaded"),
-  z.literal("modelNotFound"),
-  z.literal("policyCapacityUnavailable"),
-  z.literal("cyberPolicy"),
-  z.literal("misalignmentPolicyViolation"),
-  z.literal("tooManyDenials"),
-  z.object({ httpConnectionFailed: codexErrorHttpStatusSchema }),
-  z.object({ responseStreamConnectionFailed: codexErrorHttpStatusSchema }),
-  z.literal("internalServerError"),
-  z.literal("unauthorized"),
-  z.literal("badRequest"),
-  z.literal("threadRollbackFailed"),
-  z.literal("sandboxError"),
-  z.object({ responseStreamDisconnected: codexErrorHttpStatusSchema }),
-  z.object({ responseTooManyFailedAttempts: codexErrorHttpStatusSchema }),
-  z.object({
-    activeTurnNotSteerable: z
-      .object({
-        turnKind: z.enum(["review", "compact"]),
-      })
-      .strip(),
-  }),
-  z.literal("other"),
-]);
+export const codexKnownErrorInfoSchema = z.lazy(() =>
+  z.union([
+    z.literal("contextWindowExceeded"),
+    z.literal("sessionBudgetExceeded"),
+    z.literal("usageLimitExceeded"),
+    z.literal("rateLimitExceeded"),
+    z.literal("flexUnavailable"),
+    z.literal("serverOverloaded"),
+    z.literal("modelNotFound"),
+    z.literal("policyCapacityUnavailable"),
+    z.literal("cyberPolicy"),
+    z.literal("misalignmentPolicyViolation"),
+    z.literal("tooManyDenials"),
+    z.object({ httpConnectionFailed: codexErrorHttpStatusSchema }),
+    z.object({ responseStreamConnectionFailed: codexErrorHttpStatusSchema }),
+    z.literal("internalServerError"),
+    z.literal("unauthorized"),
+    z.literal("badRequest"),
+    z.literal("threadRollbackFailed"),
+    z.literal("sandboxError"),
+    z.object({ responseStreamDisconnected: codexErrorHttpStatusSchema }),
+    z.object({ responseTooManyFailedAttempts: codexErrorHttpStatusSchema }),
+    z.object({
+      activeTurnNotSteerable: z
+        .object({
+          turnKind: z.enum(["review", "compact"]),
+        })
+        .strip(),
+    }),
+    z.literal("other"),
+  ]),
+);
 
 export type CodexKnownErrorInfo = z.infer<typeof codexKnownErrorInfoSchema>;
 
@@ -663,148 +616,60 @@ const codexWarningParamsSchema = z
   })
   .passthrough();
 
-const codexFunctionCallOutputContentItemSchema = z.discriminatedUnion("type", [
-  z
-    .object({
-      type: z.literal("input_text"),
-      text: z.string(),
-    })
-    .passthrough(),
-  z
-    .object({
-      type: z.literal("input_image"),
-      image_url: z.string(),
-    })
-    .passthrough(),
-]);
+const codexRawResponseItemSchema = z.lazy(() => {
+  const output = z.union([
+    z.string(),
+    z.array(
+      z.discriminatedUnion("type", [
+        z.looseObject({ type: z.literal("input_text"), text: z.string() }),
+        z.looseObject({
+          type: z.literal("input_image"),
+          image_url: z.string(),
+        }),
+      ]),
+    ),
+  ]);
 
-const codexFunctionCallOutputBodySchema = z.union([
-  z.string(),
-  z.array(codexFunctionCallOutputContentItemSchema),
-]);
+  const call = { call_id: z.string(), name: z.string() };
+  const result = { call_id: z.string(), output };
 
-const codexRawMessageResponseItemSchema = z
-  .object({
-    type: z.literal("message"),
-  })
-  .passthrough();
-
-const codexRawReasoningResponseItemSchema = z
-  .object({
-    type: z.literal("reasoning"),
-  })
-  .passthrough();
-
-const codexRawLocalShellCallResponseItemSchema = z
-  .object({
-    type: z.literal("local_shell_call"),
-    call_id: z.string().nullable(),
-    status: z.enum(["completed", "in_progress", "incomplete"]),
-    action: z
-      .object({
+  return z.discriminatedUnion("type", [
+    z.looseObject({ type: z.literal("message") }),
+    z.looseObject({ type: z.literal("reasoning") }),
+    z.looseObject({
+      type: z.literal("local_shell_call"),
+      call_id: z.string().nullable(),
+      status: z.enum(["completed", "in_progress", "incomplete"]),
+      action: z.looseObject({
         type: z.literal("exec"),
-        command: z.array(z.string()),
+        command: codexStringArraySchema,
         timeout_ms: z.number().int().nullable(),
         working_directory: z.string().nullable(),
         env: z.record(z.string(), z.string()).nullable(),
         user: z.string().nullable(),
-      })
-      .passthrough(),
-  })
-  .passthrough();
-
-const codexRawFunctionCallResponseItemSchema = z
-  .object({
-    type: z.literal("function_call"),
-    name: z.string(),
-    arguments: z.string(),
-    call_id: z.string(),
-  })
-  .passthrough();
-
-const codexRawFunctionCallOutputResponseItemSchema = z
-  .object({
-    type: z.literal("function_call_output"),
-    call_id: z.string(),
-    output: codexFunctionCallOutputBodySchema,
-  })
-  .passthrough();
-
-const codexRawCustomToolCallResponseItemSchema = z
-  .object({
-    type: z.literal("custom_tool_call"),
-    call_id: z.string(),
-    name: z.string(),
-    input: z.string(),
-  })
-  .passthrough();
-
-const codexRawCustomToolCallOutputResponseItemSchema = z
-  .object({
-    type: z.literal("custom_tool_call_output"),
-    call_id: z.string(),
-    output: codexFunctionCallOutputBodySchema,
-  })
-  .passthrough();
-
-const codexRawToolSearchCallResponseItemSchema = z
-  .object({
-    type: z.literal("tool_search_call"),
-  })
-  .passthrough();
-
-const codexRawToolSearchOutputResponseItemSchema = z
-  .object({
-    type: z.literal("tool_search_output"),
-  })
-  .passthrough();
-
-const codexRawWebSearchCallResponseItemSchema = z
-  .object({
-    type: z.literal("web_search_call"),
-  })
-  .passthrough();
-
-const codexRawImageGenerationCallResponseItemSchema = z
-  .object({
-    type: z.literal("image_generation_call"),
-  })
-  .passthrough();
-
-const codexRawGhostSnapshotResponseItemSchema = z
-  .object({
-    type: z.literal("ghost_snapshot"),
-  })
-  .passthrough();
-
-const codexRawCompactionResponseItemSchema = z
-  .object({
-    type: z.literal("compaction"),
-  })
-  .passthrough();
-
-const codexRawOtherResponseItemSchema = z
-  .object({
-    type: z.literal("other"),
-  })
-  .passthrough();
-
-const codexRawResponseItemSchema = z.discriminatedUnion("type", [
-  codexRawMessageResponseItemSchema,
-  codexRawReasoningResponseItemSchema,
-  codexRawLocalShellCallResponseItemSchema,
-  codexRawFunctionCallResponseItemSchema,
-  codexRawFunctionCallOutputResponseItemSchema,
-  codexRawToolSearchCallResponseItemSchema,
-  codexRawCustomToolCallResponseItemSchema,
-  codexRawCustomToolCallOutputResponseItemSchema,
-  codexRawToolSearchOutputResponseItemSchema,
-  codexRawWebSearchCallResponseItemSchema,
-  codexRawImageGenerationCallResponseItemSchema,
-  codexRawGhostSnapshotResponseItemSchema,
-  codexRawCompactionResponseItemSchema,
-  codexRawOtherResponseItemSchema,
-]);
+      }),
+    }),
+    z.looseObject({
+      type: z.literal("function_call"),
+      ...call,
+      arguments: z.string(),
+    }),
+    z.looseObject({ type: z.literal("function_call_output"), ...result }),
+    z.looseObject({ type: z.literal("tool_search_call") }),
+    z.looseObject({
+      type: z.literal("custom_tool_call"),
+      ...call,
+      input: z.string(),
+    }),
+    z.looseObject({ type: z.literal("custom_tool_call_output"), ...result }),
+    z.looseObject({ type: z.literal("tool_search_output") }),
+    z.looseObject({ type: z.literal("web_search_call") }),
+    z.looseObject({ type: z.literal("image_generation_call") }),
+    z.looseObject({ type: z.literal("ghost_snapshot") }),
+    z.looseObject({ type: z.literal("compaction") }),
+    z.looseObject({ type: z.literal("other") }),
+  ]);
+});
 
 export const codexRawResponseItemCompletedParamsSchema = z
   .object({
@@ -820,15 +685,12 @@ export const codexThreadClosedParamsSchema = z
   })
   .passthrough();
 
-export const codexBridgeEnvelopeSchema = z.union([
-  jsonRpcEnvelopeSchema,
-  z
-    .object({
-      method: z.string(),
-      params: z.record(z.string(), z.unknown()).optional(),
-    })
-    .passthrough(),
-]);
+export const codexBridgeEnvelopeSchema = z.object({
+  method: z.string(),
+  params: z.record(z.string(), z.unknown()).optional(),
+});
+
+export type CodexBridgeEnvelope = z.output<typeof codexBridgeEnvelopeSchema>;
 
 function createCodexEventSchema<
   TMethod extends string,
@@ -919,150 +781,57 @@ export const codexRateLimitReadResponseSchema = z
     rateLimitsByLimitId: response.rateLimitsByLimitId ?? null,
   }));
 
+const turnLifecycleParamsSchema = z.looseObject({
+  threadId: z.string(),
+  turn: codexTurnSchema,
+});
+
+const threadItemParamsSchema = codexThreadTurnParamsSchema.extend({
+  item: codexThreadItemEnvelopeSchema,
+});
+
+const itemDeltaParamsSchema = codexThreadTurnParamsSchema.extend({
+  itemId: z.string(),
+  delta: z.string(),
+});
+
 export const codexHandledEventSchema = z.discriminatedUnion("method", [
   createCodexEventSchema(
     "account/rateLimits/updated",
-    z.object({ rateLimits: codexRateLimitSnapshotUpdateSchema }).passthrough(),
+    z.looseObject({ rateLimits: codexRateLimitSnapshotUpdateSchema }),
   ),
-  createCodexEventSchema(
-    "turn/started",
-    z
-      .object({
-        threadId: z.string(),
-        turn: codexTurnSchema,
-      })
-      .passthrough(),
-  ),
-  createCodexEventSchema(
-    "turn/completed",
-    z
-      .object({
-        threadId: z.string(),
-        turn: codexTurnSchema,
-      })
-      .passthrough(),
-  ),
+  createCodexEventSchema("turn/started", turnLifecycleParamsSchema),
+  createCodexEventSchema("turn/completed", turnLifecycleParamsSchema),
   createCodexEventSchema(
     "thread/started",
-    z
-      .object({
-        thread: codexThreadSchema,
-      })
-      .passthrough(),
+    z.looseObject({ thread: codexThreadSchema }),
   ),
-  createCodexEventSchema(
-    "thread/archived",
-    z
-      .object({
-        threadId: z.string(),
-      })
-      .passthrough(),
-  ),
-  createCodexEventSchema(
-    "thread/unarchived",
-    z
-      .object({
-        threadId: z.string(),
-      })
-      .passthrough(),
-  ),
+  createCodexEventSchema("thread/archived", codexThreadClosedParamsSchema),
+  createCodexEventSchema("thread/unarchived", codexThreadClosedParamsSchema),
   createCodexEventSchema(
     "thread/name/updated",
-    z
-      .object({
-        threadId: z.string(),
-        threadName: z.string().optional(),
-      })
-      .passthrough(),
+    codexThreadClosedParamsSchema.extend({ threadName: z.string().optional() }),
   ),
-  createCodexEventSchema(
-    "thread/compacted",
-    z
-      .object({
-        threadId: z.string(),
-        turnId: z.string(),
-      })
-      .passthrough(),
-  ),
+  createCodexEventSchema("thread/compacted", codexThreadTurnParamsSchema),
   createCodexEventSchema(
     "thread/goal/updated",
-    z
-      .object({
-        threadId: z.string(),
-        goal: codexThreadGoalSchema,
-      })
-      .passthrough(),
+    codexThreadClosedParamsSchema.extend({ goal: codexThreadGoalSchema }),
   ),
-  createCodexEventSchema(
-    "thread/goal/cleared",
-    z
-      .object({
-        threadId: z.string(),
-      })
-      .passthrough(),
-  ),
-  createCodexEventSchema(
-    "item/started",
-    z
-      .object({
-        threadId: z.string(),
-        turnId: z.string(),
-        item: codexThreadItemEnvelopeSchema,
-      })
-      .passthrough(),
-  ),
-  createCodexEventSchema(
-    "item/completed",
-    z
-      .object({
-        threadId: z.string(),
-        turnId: z.string(),
-        item: codexThreadItemEnvelopeSchema,
-      })
-      .passthrough(),
-  ),
-  createCodexEventSchema(
-    "item/agentMessage/delta",
-    codexThreadTurnParamsSchema.extend({
-      itemId: z.string(),
-      delta: z.string(),
-    }),
-  ),
+  createCodexEventSchema("thread/goal/cleared", codexThreadClosedParamsSchema),
+  createCodexEventSchema("item/started", threadItemParamsSchema),
+  createCodexEventSchema("item/completed", threadItemParamsSchema),
+  createCodexEventSchema("item/agentMessage/delta", itemDeltaParamsSchema),
   createCodexEventSchema(
     "item/commandExecution/outputDelta",
-    codexThreadTurnParamsSchema.extend({
-      itemId: z.string(),
-      delta: z.string(),
-    }),
+    itemDeltaParamsSchema,
   ),
-  createCodexEventSchema(
-    "item/fileChange/outputDelta",
-    codexThreadTurnParamsSchema.extend({
-      itemId: z.string(),
-      delta: z.string(),
-    }),
-  ),
+  createCodexEventSchema("item/fileChange/outputDelta", itemDeltaParamsSchema),
   createCodexEventSchema(
     "item/reasoning/summaryTextDelta",
-    codexThreadTurnParamsSchema.extend({
-      itemId: z.string(),
-      delta: z.string(),
-    }),
+    itemDeltaParamsSchema,
   ),
-  createCodexEventSchema(
-    "item/reasoning/textDelta",
-    codexThreadTurnParamsSchema.extend({
-      itemId: z.string(),
-      delta: z.string(),
-    }),
-  ),
-  createCodexEventSchema(
-    "item/plan/delta",
-    codexThreadTurnParamsSchema.extend({
-      itemId: z.string(),
-      delta: z.string(),
-    }),
-  ),
+  createCodexEventSchema("item/reasoning/textDelta", itemDeltaParamsSchema),
+  createCodexEventSchema("item/plan/delta", itemDeltaParamsSchema),
   createCodexEventSchema(
     "item/mcpToolCall/progress",
     codexThreadTurnParamsSchema.extend({
