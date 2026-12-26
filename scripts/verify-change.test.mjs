@@ -393,7 +393,7 @@ test("one ticket owns a single command and drains it before release", async (t) 
 });
 
 test(
-  "a real queue rejects a changed input before its first worker starts",
+  "a real queue rejects stale inputs behind a live holder and at admission",
   { timeout: 20_000 },
   async (t) => {
     const f = fixture(t);
@@ -419,23 +419,39 @@ test(
       String(await Promise.race([once(holder.stdout, "data"), closed])),
       "ready",
     );
-    await assert.rejects(
+
+    const submit = (onTicketCreated) =>
       verifyChange(files, {
         ...f.options,
         queue: (opts, task) =>
           withBuildQueue(
             {
               ...opts,
-              timeoutMs: 8_000,
-              onTicketCreated: () => {
-                f.write(source, "changed while queued");
-                holder.stdin.end();
-              },
+              timeoutMs: 60_000,
+              signal: AbortSignal.timeout(8_000),
+              onTicketCreated,
             },
             task,
           ),
+      });
+
+    t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+    await assert.rejects(
+      submit(() => {
+        f.write(source, "changed behind a live holder");
+        t.mock.timers.tick(15_000);
       }),
-      /changed|stale/u,
+      /Source changed while queued/u,
+    );
+    assert.equal(JSON.parse(f.read(".git/queue/owner.json")).pid, holder.pid);
+    assert.equal(f.reports.at(-2).counts.executed, 0);
+
+    await assert.rejects(
+      submit(() => {
+        f.write(source, "changed just before admission");
+        holder.stdin.end();
+      }),
+      /Source changed while queued/u,
     );
     assert.equal((await closed)[0], 0);
     assert.throws(() => f.read(".handled"), { code: "ENOENT" });
