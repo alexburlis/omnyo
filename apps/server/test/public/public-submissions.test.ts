@@ -15,7 +15,10 @@ import {
   submissionReceipts,
   threads,
 } from "@omnyo/db";
-import type { ThreadMessageSource } from "@omnyo/domain";
+import {
+  INBOX_CALLER_THREAD_HEADER,
+  type ThreadMessageSource,
+} from "@omnyo/domain";
 import {
   submissionContractSchema,
   submissionReceiptSchema,
@@ -38,6 +41,7 @@ import {
   seedHostSession,
   seedProjectWithSource,
   seedThread,
+  seedThreadFixture,
   seedThreadRuntimeState,
   seedTurnStarted,
 } from "../helpers/seed.js";
@@ -111,10 +115,11 @@ async function readStoreId(harness: TestAppHarness): Promise<string> {
 async function submit(
   harness: TestAppHarness,
   body: Record<string, unknown>,
+  headers: Record<string, string> = {},
 ): Promise<SubmitOutcome> {
   const response = await harness.app.request("/api/v1/submissions", {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", ...headers },
     body: JSON.stringify(body),
   });
 
@@ -781,6 +786,60 @@ describe("submission receipts", () => {
           status: 200,
         },
       });
+    }));
+
+  it("attaches submitted launches to their caller once and rejects mismatched parents before acceptance", () =>
+    withTestHarness(async (harness) => {
+      const {
+        project,
+        environment,
+        thread: caller,
+      } = seedThreadFixture(harness);
+
+      const other = seedThread(harness.deps, { projectId: project.id });
+      const storeId = await readStoreId(harness);
+
+      const launch = (parentThreadId?: string) =>
+        submit(
+          harness,
+          {
+            version: 1,
+            storeId,
+            submissionId: SUBMISSION_A,
+            action: {
+              kind: "new-thread",
+              thread: {
+                origin: "cli",
+                parentThreadId,
+                projectId: project.id,
+                providerId: "codex",
+                model: "gpt-5",
+                input: text("Work on this"),
+                environment: { type: "reuse", environmentId: environment.id },
+              },
+            },
+            attachments: [],
+          },
+          { [INBOX_CALLER_THREAD_HEADER]: caller.id },
+        );
+
+      expect(await launch(other.id)).toMatchObject({
+        status: 403,
+        code: "forbidden",
+      });
+      expect(receiptCount(harness)).toBe(0);
+      const { receipt } = await launch();
+      expect(receipt?.replayed).toBe(false);
+      expect(getThread(harness.db, receipt!.threadId)).toMatchObject({
+        parentThreadId: caller.id,
+        launchedByThreadId: caller.id,
+      });
+      expect((await launch()).receipt).toMatchObject({
+        replayed: true,
+        threadId: receipt!.threadId,
+      });
+      expect(receiptCount(harness)).toBe(1);
+      expect(harness.db.select().from(threads).all()).toHaveLength(3);
     }));
 
   it("creates one chat for overlapping first prompts that share a submission ID and starts it through the queue", () =>

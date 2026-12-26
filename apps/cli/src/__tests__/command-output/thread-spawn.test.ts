@@ -279,6 +279,7 @@ describe("omnyo thread spawn command output", () => {
 
   it("omnyo thread spawn links a handoff to its source thread", async () => {
     const { post, errors } = await spawnCase({
+      env: { OMNYO_THREAD_ID: "thread-source" },
       thread: defaultThread("thread-handoff"),
       args: [
         "--prompt",
@@ -296,6 +297,9 @@ describe("omnyo thread spawn command output", () => {
         originKind: "handoff",
         sourceThreadId: "thread-source",
       }),
+    });
+    expect(post).not.toHaveBeenCalledWith({
+      json: expect.objectContaining({ parentThreadId: expect.anything() }),
     });
   });
 
@@ -721,7 +725,7 @@ describe("omnyo thread spawn command output", () => {
     });
   });
 
-  it("omnyo thread spawn does not default parent thread id from OMNYO_THREAD_ID", async () => {
+  it("omnyo thread spawn defaults the parent thread id from OMNYO_THREAD_ID", async () => {
     const { post, errors } = await spawnCase({
       env: {
         OMNYO_PROJECT_ID: "proj-1",
@@ -739,6 +743,7 @@ describe("omnyo thread spawn command output", () => {
         origin: "cli",
         startedOnBehalfOf: null,
         originKind: null,
+        parentThreadId: "thread-context-parent",
         projectId: "proj-1",
         providerId: "codex",
         model: "gpt-5",

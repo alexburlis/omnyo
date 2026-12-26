@@ -12,6 +12,7 @@ import {
   setQueuedThreadMessageGroupBoundary,
 } from "@omnyo/db";
 import {
+  INBOX_CALLER_THREAD_HEADER,
   PERSONAL_PROJECT_ID,
   encodeClientTurnRequestIdNumber,
   threadScope,
@@ -221,6 +222,43 @@ async function createIdleSeededFork(
 }
 
 describe("public thread fork route", () => {
+  it("keeps a chat-launched fork under its caller even when it copies another chat", async () => {
+    await withTestHarness(async (harness) => {
+      const { environment, project, sourceThread } = seedForkSource(harness);
+
+      const caller = seedThread(harness.deps, {
+        projectId: project.id,
+        environmentId: environment.id,
+      });
+
+      const response = await harness.app.request("/api/v1/threads/fork", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          [INBOX_CALLER_THREAD_HEADER]: caller.id,
+        },
+        body: JSON.stringify({
+          origin: "cli",
+          sourceThreadId: sourceThread.id,
+        }),
+      });
+
+      expect(response.status).toBe(201);
+      const fork = threadResponseSchema.parse(await readJson(response));
+      expect(fork).toMatchObject({
+        parentThreadId: caller.id,
+        originKind: "fork",
+        sourceThreadId: sourceThread.id,
+      });
+      expect(getThread(harness.db, fork.id)).toMatchObject({
+        launchedByThreadId: caller.id,
+        parentThreadId: caller.id,
+        sourceThreadId: sourceThread.id,
+      });
+      expect(getThread(harness.db, sourceThread.id)?.parentThreadId).toBeNull();
+    });
+  });
+
   it.each(["delete", "archive"])(
     "rejects a fork when its source is %s during asynchronous setup",
     async (action) => {
