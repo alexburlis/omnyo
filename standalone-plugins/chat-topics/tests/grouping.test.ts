@@ -11,7 +11,6 @@ import {
   rootsInProject,
   sectionProject,
   showsUnread,
-  stateOfWork,
 } from "../lib/grouping.ts";
 import { rowLine } from "../lib/feed.ts";
 import { chat, work } from "./work-fixtures.ts";
@@ -118,11 +117,43 @@ describe("shared work grouping", () => {
     assert.equal(isStopping(idle.thread, idle.state), false);
   });
 
-  it("shows Open when the shared summary is unavailable", () => {
-    assert.equal(stateOfWork(null), "idle");
-    assert.equal(
-      buildTree([chat("one", "working", { work: null, status: "active" })]).nodes.get("one")?.own,
-      "idle",
+  it("keeps an active chat in Working while its summary is missing", () => {
+    for (const count of [0, 3]) {
+      const thread = chat("one", "working", {
+        status: "active",
+        runtimeStatus: "active",
+        activity: { experimental_subagents: count },
+        isUnread: true,
+        work: null,
+      });
+
+      const { roots } = buildTree([thread]);
+      const [root] = roots;
+      assert.ok(root);
+      assert.equal(sectionProject(roots)[0]?.key, "run");
+      assert.equal(root.state, "run");
+      assert.equal(rootAttention(root).running, true);
+      assert.equal(showsUnread(root), false);
+    }
+  });
+
+  it("does not promote idle chats, disconnected hosts or chats with a server label", () => {
+    const { roots } = buildTree([
+      chat("idle", "open", { work: null, activity: { experimental_subagents: 3 } }),
+      chat("offline", "open", { work: null, status: "active", runtimeStatus: "waiting-for-host" }),
+      chat("question", "needs-you", { status: "active", runtimeStatus: "active" }),
+      chat("open", "open", { status: "active", runtimeStatus: "active" }),
+    ]);
+
+    assert.deepEqual(
+      sectionProject(roots).map(({ key, entries }) => [
+        key,
+        entries.map(({ node }) => node.thread.id),
+      ]),
+      [
+        ["need", ["question"]],
+        ["open", ["idle", "offline", "open"]],
+      ],
     );
   });
 
@@ -414,7 +445,8 @@ it("keeps an optional question on a failed chat out of Needs you", () => {
     optionalInput: [{ id: "q", kind: "question", label: "Optional choice" }],
   });
 
-  assert.equal(stateOfWork(summary), "failed");
+  const { roots } = buildTree([chat("one", "failed", { work: summary })]);
+  assert.equal(sectionProject(roots)[0]?.key, "failed");
 });
 
 it("keeps questions in Needs you and failures in Failed", () => {

@@ -92,12 +92,12 @@ function reconnectReason(node: ChatNode): string | null {
 export function rowLine(node: ChatNode): RowLine {
   const work = node.thread.work;
 
-  if (work === null) return { verb: "Open", reason: "Work summary unavailable" };
+  const verb = CARD_LABEL[cardStateOf(node.state)];
+
+  if (work === null) return { verb, reason: "Work summary unavailable" };
 
   const optionalDecision =
     node.state !== "need" && node.state !== "failed" && work.optionalInput.length > 0;
-
-  const label = optionalDecision ? "Open decision" : CARD_LABEL[cardStateOf(node.state)];
 
   const detail = [
     ...work.optionalInput.map((input) => input.label),
@@ -111,7 +111,10 @@ export function rowLine(node: ChatNode): RowLine {
     ...work.failures.map((failure) => failure.text),
   ];
 
-  return { verb: label, reason: [...new Set(detail)].join(" · ") };
+  return {
+    verb: optionalDecision ? "Open decision" : verb,
+    reason: [...new Set(detail)].join(" · "),
+  };
 }
 
 export function rowSummary(node: ChatNode, subtitle: string | null): string | null {
