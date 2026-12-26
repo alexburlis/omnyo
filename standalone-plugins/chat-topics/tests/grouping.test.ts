@@ -337,6 +337,45 @@ describe("shared work grouping", () => {
     assert.equal(tree.nodes.get("lifecycle-owned"), undefined);
   });
 
+  it("orders projects by activity including shelves and keeps every node in input shelf order", () => {
+    const tree = buildTree([
+      chat("active", "open", { projectId: "b", createdAt: 1 }),
+      chat("other", "open", { projectId: "c", createdAt: 2 }),
+      chat("later", "open", { projectId: "b", createdAt: 1, shelvedAt: 2, lastMessageAt: 3 }),
+      chat("only", "open", { projectId: "a", createdAt: 3, shelvedAt: 3 }),
+      chat("earlier", "open", { projectId: "b", createdAt: 1, shelvedAt: 1 }),
+    ]);
+
+    const active = tree.nodes.get("active");
+    const earlier = tree.nodes.get("earlier");
+    const later = tree.nodes.get("later");
+    assert.ok(active && earlier && later);
+
+    const groups = groupProjects({
+      ...tree,
+      roots: [...tree.roots, active],
+      shelf: [earlier, ...tree.shelf],
+    });
+
+    assert.deepEqual(
+      groups.map((group) => group.projectId),
+      ["a", "b", "c"],
+    );
+    assert.deepEqual(groups[0].sections, []);
+    assert.equal(groups[0].shelf?.entries[0].node, tree.nodes.get("only"));
+    assert.equal(groups[2].shelf, null);
+
+    const entries = groups[1].sections[0].entries;
+    const shelf = groups[1].shelf?.entries;
+    assert.equal(entries.length, 2);
+    assert.equal(entries[0].node, active);
+    assert.equal(entries[1].node, active);
+    assert.equal(shelf?.length, 3);
+    assert.equal(shelf?.[0].node, earlier);
+    assert.equal(shelf?.[1].node, later);
+    assert.equal(shelf?.[2].node, earlier);
+  });
+
   it("retains project grouping and pinning while hiding cross-project children", () => {
     const tree = buildTree([
       chat("root", "working", { projectId: "a" }),
