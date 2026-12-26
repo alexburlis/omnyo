@@ -547,6 +547,38 @@ it("fails a compaction when the app-server exits before its turn starts", async 
   ]);
 }, 30_000);
 
+it("keeps a child start that precedes delegation out of the active root slot", async () => {
+  configureScript({ interruptQueueMode: "early-child" });
+  const providerThreadId = await startSession();
+  await startTurn(providerThreadId, "/queued-interruptible", "creq_pausethr23");
+  await waitForEvents(
+    (events) => eventsOf(events, "turn/started").length === 2,
+  );
+
+  const starts = threadEvents().filter(
+    (event) => event.type === "turn/started",
+  );
+
+  expect(starts[0]?.parentToolCallId).toBeUndefined();
+  expect(starts[1]?.parentToolCallId).toBeTruthy();
+});
+
+it("stops the owned root when the runtime reports its child as active", async () => {
+  const log = configureScript({ interruptQueueMode: "child-request" });
+  const providerThreadId = await startSession();
+  await startTurn(providerThreadId, "/queued-interruptible", "creq_pausethr23");
+  await waitForEvents(
+    (events) => eventsOf(events, "turn/started").length === 2,
+  );
+
+  const stopped = await interruptTurn(providerThreadId, "turn-child-fx");
+
+  expect(stopped.error).toBeUndefined();
+  expect(interruptRequests(log)).toEqual([
+    { threadId: providerThreadId, turnId: "turn-fx-1" },
+  ]);
+});
+
 it.each([
   {
     mode: "ordered",

@@ -466,6 +466,17 @@ export function createCodexEventTranslator(
     string
   >();
 
+  const childrenAwaitingDelegation = new Map<string, ThreadDelta[]>();
+
+  function observeChildThread(threadId: string): void {
+    if (
+      !trackedSubAgentCallIdsByAgentThreadId.has(threadId) &&
+      !childrenAwaitingDelegation.has(threadId)
+    ) {
+      childrenAwaitingDelegation.set(threadId, []);
+    }
+  }
+
   const delegationParentToolCallIdsByTurnId = new Map<string, string>();
 
   const pendingDelegationTurnLinksByProviderThreadId = new Map<
@@ -678,6 +689,7 @@ export function createCodexEventTranslator(
   function clearCodexDelegationParentState(
     providerThreadId: string,
   ): ThreadDelta[] {
+    childrenAwaitingDelegation.delete(providerThreadId);
     interactionKindsByProviderThreadId.delete(providerThreadId);
     unclassifiedInteractionsByProviderThreadId.delete(providerThreadId);
     delegationParentToolCallIdsByProviderThreadId.delete(providerThreadId);
@@ -1286,6 +1298,18 @@ export function createCodexEventTranslator(
       providerThreadId: tracked.parentProviderThreadId,
     });
 
+    const earlyTurns = childrenAwaitingDelegation.get(tracked.agentThreadId);
+    childrenAwaitingDelegation.delete(tracked.agentThreadId);
+
+    if (openDelta && earlyTurns?.length) {
+      return [
+        openDelta,
+        ...completeFinishedCodexSubAgentTurns(
+          attachCodexDelegationParentLinks(earlyTurns, tracked.agentThreadId),
+        ),
+      ];
+    }
+
     return openDelta ? [openDelta] : [];
   }
 
@@ -1483,6 +1507,17 @@ export function createCodexEventTranslator(
         if (activity) {
           materialized.push(...materializeCodexFollowup(activity));
         }
+      }
+
+      const earlyTurns = childrenAwaitingDelegation.get(providerThreadId);
+
+      if (
+        earlyTurns &&
+        (delta.kind === "turn.open" || delta.kind === "turn.boundary") &&
+        !delegationParentToolCallIdsByProviderThreadId.has(providerThreadId)
+      ) {
+        earlyTurns.push(delta);
+        continue;
       }
 
       materialized.push(
@@ -2030,6 +2065,7 @@ export function createCodexEventTranslator(
     configureInjectedTools,
     getThreadGitWritableRoots,
     isSubAgentOpen,
+    observeChildThread,
     openTurnFromStartResponse,
     prepareTurnStart: queueNativeTurnStartClientRequestId,
     prepareWorkspaceWriteGitRoots,

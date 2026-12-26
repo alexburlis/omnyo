@@ -1,4 +1,5 @@
 import {
+  createQueuedThreadMessage,
   getThread,
   getLatestThreadSequence,
   isThreadQueueAutoSendPaused,
@@ -41,11 +42,14 @@ import { withTestHarness, type TestAppHarness } from "../helpers/test-app.js";
 function seedRunningThread(
   harness: TestAppHarness,
   status: "active" | "idle" = "active",
+  supportsForcedUpdateStop = true,
 ) {
   const fixture = seedThreadFixture(harness, {
     thread: { status },
   });
 
+  if (supportsForcedUpdateStop)
+    harness.hub.recordForcedUpdateStopSupport(fixture.session.id);
   seedThreadRuntimeState(harness.deps, {
     threadId: fixture.thread.id,
     environmentId: fixture.environment.id,
@@ -66,8 +70,13 @@ function seedRunningThread(
   return fixture;
 }
 
-async function stopAllForUpdate(harness: TestAppHarness, threadId: string) {
+async function stopAllForUpdate(
+  harness: TestAppHarness,
+  threadId: string,
+  options?: { forceForUpdate: true },
+) {
   const stopping = stopRunningWorkForAppUpdate(harness.deps, {
+    ...options,
     pollMs: 10,
     shouldContinue: () => true,
     timeoutMs: 5_000,
@@ -79,10 +88,13 @@ async function stopAllForUpdate(harness: TestAppHarness, threadId: string) {
       command.type === "thread.stop" && command.threadId === threadId,
   );
 
+  const queuedBeforeStop = listQueuedThreadMessages(harness.db, threadId);
   await reportQueuedCommandSuccess(harness, stop, {
     providerCheckpointId: null,
   });
   await stopping;
+
+  return { command: stop.command, queuedBeforeStop };
 }
 
 function turnRequests(harness: TestAppHarness, threadId: string) {
@@ -352,6 +364,7 @@ describe("stopping running chats for an Omnyo update", () => {
 
         if (outcome === "failed") {
           const stopping = stopRunningWorkForAppUpdate(harness.deps, {
+            forceForUpdate: true,
             pollMs: 10,
             shouldContinue: () => true,
             timeoutMs: 5_000,
@@ -390,7 +403,14 @@ describe("stopping running chats for an Omnyo update", () => {
           return;
         }
 
-        await stopAllForUpdate(harness, thread.id);
+        const { command } = await stopAllForUpdate(harness, thread.id, {
+          forceForUpdate: true,
+        });
+
+        expect(command).toMatchObject({
+          intent: "release",
+          forceForUpdate: true,
+        });
         expect(listThreadsWithUpdateActivity(harness.db).length).toBe(0);
         expect(listQueuedThreadMessages(harness.db, thread.id)).toHaveLength(
           outcome === "paused" ? 0 : 1,
@@ -420,7 +440,17 @@ describe("stopping running chats for an Omnyo update", () => {
       const { thread } = seedRunningThread(harness);
       setServerUpdateDraining(harness.db, true);
 
-      await stopAllForUpdate(harness, thread.id);
+      const { command, queuedBeforeStop } = await stopAllForUpdate(
+        harness,
+        thread.id,
+        { forceForUpdate: true },
+      );
+
+      expect(command).toMatchObject({
+        intent: "interrupt",
+        forceForUpdate: true,
+      });
+      expect(queuedBeforeStop).toMatchObject([{ payloadKind: "continuation" }]);
 
       expect(getThread(harness.db, thread.id)?.status).toBe("idle");
       expect(isThreadQueueAutoSendPaused(harness.db, thread.id)).toBe(false);
@@ -455,6 +485,89 @@ describe("stopping running chats for an Omnyo update", () => {
     });
   });
 
+  it("keeps the existing stop command for a worker without forced update support", async () => {
+    await withTestHarness(async (harness) => {
+      const { thread } = seedRunningThread(harness, "active", false);
+      setServerUpdateDraining(harness.db, true);
+
+      const { command } = await stopAllForUpdate(harness, thread.id, {
+        forceForUpdate: true,
+      });
+
+      expect(command).not.toHaveProperty("forceForUpdate");
+    });
+  });
+
+  it("does not treat an unanswered forced interrupt as a confirmed stop", async () => {
+    await withTestHarness(async (harness) => {
+      const { thread } = seedRunningThread(harness);
+      setServerUpdateDraining(harness.db, true);
+
+      const stopping = stopRunningWorkForAppUpdate(harness.deps, {
+        forceForUpdate: true,
+        pollMs: 10,
+        shouldContinue: () => true,
+        timeoutMs: 5_000,
+      });
+
+      const failed = expect(stopping).rejects.toMatchObject({
+        body: { code: "command_timeout" },
+      });
+
+      const stop = await waitForQueuedCommand(
+        harness,
+        ({ command }) =>
+          command.type === "thread.stop" && command.threadId === thread.id,
+      );
+
+      await reportQueuedCommandError(harness, stop, {
+        errorCode: "command_timeout",
+        errorMessage: "No acknowledgement",
+      });
+      await failed;
+      expect(getThread(harness.db, thread.id)?.status).toBe("stopping");
+      expect(listQueuedThreadMessages(harness.db, thread.id)).toMatchObject([
+        { payloadKind: "continuation" },
+      ]);
+    });
+  });
+
+  it("preserves a scheduled retry without adding an immediate resume", async () => {
+    await withTestHarness(async (harness) => {
+      const { thread } = seedRunningThread(harness);
+
+      const retry = createQueuedThreadMessage(harness.db, harness.hub, {
+        threadId: thread.id,
+        content: [{ type: "text", text: "Try again", mentions: [] }],
+        model: "gpt-5",
+        permissionMode: "auto",
+        reasoningLevel: "high",
+        serviceTier: "default",
+        waitingOn: { kind: "time" },
+        sendAt: Date.now() + 60_000,
+        payload: {
+          kind: "retry",
+          retryOfTurnRequestId: turnRequests(harness, thread.id)[0]!.requestId,
+          attempt: 2,
+          reason: "Rate limited",
+        },
+        systemNotice: null,
+      });
+
+      setServerUpdateDraining(harness.db, true);
+      await stopAllForUpdate(harness, thread.id, { forceForUpdate: true });
+      setServerUpdateDraining(harness.db, false);
+      await runQueuedMessageDispatch(harness.deps, {
+        kind: "idle-recovery",
+        now: Date.now(),
+      });
+      expect(turnRequests(harness, thread.id)).toHaveLength(1);
+      expect(listQueuedThreadMessages(harness.db, thread.id)).toMatchObject([
+        { id: retry.id, sendAt: retry.sendAt },
+      ]);
+    });
+  });
+
   it("lets a message the user already queued drive the resume instead of adding a continuation", async () => {
     await withTestHarness(async (harness) => {
       const { thread } = seedRunningThread(harness);
@@ -466,7 +579,8 @@ describe("stopping running chats for an Omnyo update", () => {
 
       setServerUpdateDraining(harness.db, true);
 
-      await stopAllForUpdate(harness, thread.id);
+      const { command } = await stopAllForUpdate(harness, thread.id);
+      expect(command).not.toHaveProperty("forceForUpdate");
 
       expect(
         listQueuedThreadMessages(harness.db, thread.id).map(

@@ -1244,6 +1244,24 @@ it("requires host launch proof for Antigravity and keeps unrelated Gemini stores
 });
 
 const INTENTIONAL_OPTIONAL_HOST_DAEMON_FIELDS: Record<string, string> = {
+  "hostDaemonCommandSchema.forceForUpdate":
+    "Only confirmed server updates can escalate a failed stop on workers that advertise support.",
+  "hostDaemonCommandSchema.catalogRevision":
+    "A worker can reuse an advertised tool catalog revision when it supports that protocol.",
+  "hostDaemonCommandSchema.resumeContext.catalogRevision":
+    "Resumed turns can reuse the catalog revision on workers that support it.",
+  "hostDaemonCommandSchema.dynamicTools.exposure":
+    "A tool may specify how the provider discovers it.",
+  "hostDaemonCommandSchema.resumeContext.dynamicTools.exposure":
+    "A resumed tool keeps its discovery setting if one was specified.",
+  "hostDaemonCommandSchema.dynamicTools.searchHint":
+    "Only tools with additional search terms need a hint.",
+  "hostDaemonCommandSchema.resumeContext.dynamicTools.searchHint":
+    "Resume carries search terms only for tools that supply them.",
+  "hostDaemonCommandSchema.injectedSkillSources.visibility":
+    "Skills can request eager or deferred loading.",
+  "hostDaemonCommandSchema.resumeContext.injectedSkillSources.visibility":
+    "Resume preserves an explicit skill loading preference.",
   "hostDaemonCommandSchema.processPolicy":
     "Deferred cleanup requires an idle thread. Older requests lack the policy.",
   "hostDaemonOnlineRpcCommandSchema.joinOperationId":
@@ -1902,6 +1920,12 @@ describe("host-daemon command schemas", () => {
     };
 
     expect(threadStopCommandSchema.safeParse(base).success).toBe(false);
+    const forced = { ...base, intent: "interrupt", forceForUpdate: true };
+    expect(hostDaemonCommandSchema.parse(forced)).toEqual(forced);
+    expect(
+      threadStopCommandSchema.safeParse({ ...forced, forceForUpdate: "yes" })
+        .success,
+    ).toBe(false);
     expect(
       threadStopCommandSchema.safeParse({ ...base, intent: "release" }).success,
     ).toBe(true);

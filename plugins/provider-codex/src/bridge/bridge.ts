@@ -2097,7 +2097,19 @@ async function handleChildNotification(
     const parsed = codexThreadStartedNotificationSchema.safeParse(params);
 
     if (parsed.success) {
-      announceSessionIdentity(session, parsed.data.thread.id);
+      const thread = parsed.data.thread;
+
+      if (
+        thread.parentThreadId &&
+        session.codexThreadId !== null &&
+        thread.id !== session.codexThreadId
+      ) {
+        session.translator.observeChildThread(thread.id);
+
+        return;
+      }
+
+      announceSessionIdentity(session, thread.id);
     }
   }
 
@@ -5021,17 +5033,31 @@ async function handleThreadStop(
     return;
   }
 
+  const ownedRootTurns = new Set(
+    [...session.openCodexTurnIds].filter(
+      (turnId) =>
+        session.codexThreadIdsByTurnId.get(turnId) === session.codexThreadId,
+    ),
+  );
+
+  const owner = session.codexThreadIdsByTurnId.get(params.activeTurnId);
+
+  const targetTurnId =
+    owner !== undefined && owner !== session.codexThreadId
+      ? (ownedRootTurns.values().next().value ?? params.activeTurnId)
+      : params.activeTurnId;
+
   const interruptFailure = await stopCodexRootTurns(
     session,
     session.codexThreadId,
-    params.activeTurnId,
+    targetTurnId,
+    ownedRootTurns,
   );
 
   const nativeStartTimedOut =
     interruptFailure !== null &&
     isCodexNoActiveTurnRejection(interruptFailure) &&
-    session.responseOpenedTurns.get(params.activeTurnId)?.nativeStarted ===
-      false;
+    session.responseOpenedTurns.get(targetTurnId)?.nativeStarted === false;
 
   if (interruptFailure !== null && !nativeStartTimedOut) {
     sendError(
@@ -5044,7 +5070,7 @@ async function handleThreadStop(
   }
 
   if (nativeStartTimedOut) {
-    closeTurnCodexNoLongerRuns(session, params.activeTurnId);
+    closeTurnCodexNoLongerRuns(session, targetTurnId);
   }
 
   sendThreadDeltas(
@@ -5061,13 +5087,8 @@ async function stopCodexRootTurns(
   session: CodexBridgeSession,
   codexThreadId: string,
   requestedTurnId: string,
+  ownedRootTurns: Set<string>,
 ): Promise<Error | null> {
-  const ownedRootTurns = new Set(
-    [...session.openCodexTurnIds].filter(
-      (turnId) => session.codexThreadIdsByTurnId.get(turnId) === codexThreadId,
-    ),
-  );
-
   const requestedTurnOwned = ownedRootTurns.has(requestedTurnId);
 
   const pending = requestedTurnOwned
