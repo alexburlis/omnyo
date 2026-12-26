@@ -790,36 +790,45 @@ export default async function plugin(api: PluginApi) {
     };
   }
 
-  async function readQueue(): Promise<Queue> {
+  async function readQueue(details: boolean, project?: string): Promise<Queue> {
     await readCurrent();
 
-    const names = await projectNames();
-    const cache = new Map<string, Caveat[]>();
-    const entries: Entry[] = [];
-
-    for (const id of readyIds.slice(0, MAX_ENTRIES)) {
+    const matches = readyIds.flatMap((id) => {
       const thread = candidates.get(id);
 
-      if (thread !== undefined)
-        entries.push(entry(thread, names, await environmentCaveats(thread.environmentId, cache)));
+      return thread && (project === undefined || thread.projectId === project) ? [thread] : [];
+    });
+
+    const omitted = Math.max(0, matches.length - MAX_ENTRIES);
+    const error = problem;
+    const entries: Entry[] = [];
+    const names = details && matches.length ? await projectNames() : new Map<string, string>();
+    const cache = new Map<string, Caveat[]>();
+
+    for (const thread of matches.slice(0, MAX_ENTRIES)) {
+      const notes = details ? await environmentCaveats(thread.environmentId, cache) : [];
+      entries.push(entry(thread, names, notes));
     }
 
-    return { entries, omitted: Math.max(0, readyIds.length - MAX_ENTRIES), error: problem };
+    return { entries, omitted, error };
   }
 
-  async function readEntry(threadId: string): Promise<Entry | null> {
+  async function readEntry(threadId: string, details: boolean): Promise<Entry | null> {
     await readCurrent();
 
     if (!readyIds.includes(threadId)) return null;
     const thread = candidates.get(threadId);
 
-    return thread === undefined
-      ? null
-      : entry(
-          thread,
-          await projectNames(),
-          await environmentCaveats(thread.environmentId, new Map()),
-        );
+    if (!thread) return null;
+
+    if (!details) return entry(thread, new Map(), []);
+
+    const [names, notes] = await Promise.all([
+      projectNames(),
+      environmentCaveats(thread.environmentId, new Map()),
+    ]);
+
+    return entry(thread, names, notes);
   }
 
   async function archiveChats(
@@ -920,7 +929,7 @@ export default async function plugin(api: PluginApi) {
   }
 
   api.rpc.register(rpcContract, {
-    queue_get: readQueue,
+    queue_get: () => readQueue(true),
     ready_count: async () => {
       await readCurrent();
 
@@ -931,7 +940,7 @@ export default async function plugin(api: PluginApi) {
 
       return { threadIds: readyIds, waiting, revision: readRevision(), stale };
     },
-    entry_get: async ({ threadId }) => ({ entry: await readEntry(threadId) }),
+    entry_get: async ({ threadId }) => ({ entry: await readEntry(threadId, true) }),
     dismiss: async ({ threadId }) => ({ threadId, dismissed: await dismiss(threadId) }),
     archive: ({ threadIds }) =>
       archiveChats([...new Set(threadIds)].map((threadId) => ({ threadId }))),
@@ -1034,12 +1043,8 @@ export default async function plugin(api: PluginApi) {
           return { exitCode: 0, stdout: usage };
 
         if (command === "list") {
-          const queue = await readQueue();
-
-          const entries =
-            project === undefined
-              ? queue.entries
-              : queue.entries.filter((item) => item.projectId === project);
+          const queue = await readQueue(json, project);
+          const { entries } = queue;
 
           const lines =
             entries.length === 0
@@ -1058,7 +1063,7 @@ export default async function plugin(api: PluginApi) {
 
           if (queue.error !== null) lines.push(queue.error);
 
-          return reply({ ...queue, entries }, lines.join("\n"));
+          return reply(queue, lines.join("\n"));
         }
 
         if (command === "propose") {
@@ -1113,7 +1118,7 @@ export default async function plugin(api: PluginApi) {
         }
 
         if (command === "show") {
-          const found = await readEntry(threadId);
+          const found = await readEntry(threadId, json);
           const why = found === null ? null : distinctOverviewReason(found.summary, found.reason);
 
           return reply(
