@@ -13,6 +13,7 @@ import * as PopoverPrimitive from "@radix-ui/react-popover";
 import { Icon, type IconName } from "@omnyo/shared-ui/icon";
 import { FLOATING_POPOVER_MOTION } from "@omnyo/shared-ui/motion";
 import { preventOverlayTriggerSelection } from "@omnyo/shared-ui/overlay-trigger";
+import { useLatestRef } from "@/hooks/useLatestRef";
 import { usePortalScopeProps } from "@/lib/portal-scope";
 import { PluginItemIcon, pluginIconName } from "@/components/plugin/PluginIcon";
 import type { MessageProseSelection } from "./SelectableMessageProse.js";
@@ -130,6 +131,27 @@ export function TimelineSelectionMenu({
   const lastSelectionRef = useRef(selection);
   const menuRef = useRef<HTMLDivElement>(null);
   const [boundary, setBoundary] = useState<Element>();
+  const dismissOnHide = useLatestRef(open ? onDismiss : null);
+
+  const attachMenu = useCallback(
+    (menu: HTMLDivElement | null) => {
+      if (!menu) return;
+      menuRef.current = menu;
+      menu.hidden = false;
+
+      return () => {
+        // INVARIANT: A hidden Activity detaches refs but leaves the body portal visible.
+        menu.hidden = true;
+        menuRef.current = null;
+
+        // INVARIANT: After commit, unmounted portals are gone and Strict Mode has reattached refs.
+        queueMicrotask(() => {
+          if (menu.isConnected && menu.hidden) dismissOnHide.current?.();
+        });
+      };
+    },
+    [dismissOnHide],
+  );
 
   const anchorOwnerRef = useCallback((node: HTMLSpanElement | null) => {
     if (node) {
@@ -245,7 +267,7 @@ export function TimelineSelectionMenu({
       <PopoverPrimitive.Portal>
         <PopoverPrimitive.Content
           {...portalScopeProps}
-          ref={menuRef}
+          ref={attachMenu}
           role="group"
           aria-label="Selection actions"
           side={anchorSide}
