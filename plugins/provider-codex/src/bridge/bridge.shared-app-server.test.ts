@@ -314,6 +314,32 @@ async function startThreadWithOptions(
     .providerThreadId;
 }
 
+it("reports only the current startup wait when reusing an initialized child", async () => {
+  await startThreadWithOptions(1, "thr_startup_a");
+  harness.sendRequest(2, "thread/start", {
+    threadId: "thr_startup_b",
+    cwd: workDir,
+    instructionMode: "append",
+    options: { ...FULL_ACCESS_SESSION_OPTIONS },
+  });
+  const result = await harness.waitForResponse(2);
+  expect(result.error).toBeUndefined();
+
+  const { providerStartupMs } = z
+    .object({
+      providerStartupMs: z.object({
+        initialize: z.number(),
+        skillRoots: z.number().optional(),
+      }),
+    })
+    .parse(result.result);
+
+  expect(providerStartupMs.initialize).toBeGreaterThanOrEqual(0);
+  expect(providerStartupMs.skillRoots).toBeUndefined();
+  expect(await spawnCount()).toBe(1);
+  expect(await recordedMethods("model/list")).toBe(0);
+}, 30_000);
+
 it("publishes quota changes once per session and sends the current value again on resume", async () => {
   const quota = (usedPercent: number, resetsAt = 2_000_000_000) => ({
     method: "account/rateLimits/updated",
