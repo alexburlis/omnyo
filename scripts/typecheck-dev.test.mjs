@@ -17,6 +17,30 @@ const turbo = fileURLToPath(
   new URL("../node_modules/turbo/bin/turbo", import.meta.url),
 );
 
+test("planning the queue entry leaves TypeScript to the admitted process", () => {
+  const script = new URL("typecheck-dev.mjs", import.meta.url);
+  execFileSync(
+    process.execPath,
+    [
+      "--input-type=module",
+      "-e",
+      `
+    import assert from "node:assert/strict";
+    import { createRequire } from "node:module";
+    import { typecheckQueueArgs } from "${script.href}";
+    const require = createRequire("${script.href}");
+    const args = typecheckQueueArgs(["--dry-run"]);
+    assert.ok(args.includes("--dry-run"));
+    const { needsOverlayChecks } = require("./lib/overlay-inputs.mjs");
+    assert.equal(needsOverlayChecks({files:["apps/app/src/Test.tsx"]}), true);
+    assert.equal(needsOverlayChecks({files:["README.md"]}), false);
+    assert.ok(!require.cache[require.resolve("typescript")]);
+  `,
+    ],
+    { timeout: 10000 },
+  );
+});
+
 function fixture(t) {
   const root = mkdtempSync(join(tmpdir(), "omnyo-typecheck-dev-"));
   t.after(() => rmSync(root, { force: true, recursive: true }));
