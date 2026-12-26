@@ -31,6 +31,7 @@ export const temporaryCopyInputsSchema = z
   .object({
     sourceHostId: z.string().min(1),
     sourcePath: z.string().min(1),
+    includeLocalEdits: z.boolean().optional(),
     worktree: z
       .object({ branch: branchSelectionSchema.default({ kind: "default" }) })
       .strict()
@@ -50,6 +51,7 @@ const copyRecordSchema = z.object({
   removalConfirmedAt: z.number().int().nonnegative().optional(),
   originCheckout: z.string().min(1).optional(),
   originBase: z.string().min(1).optional(),
+  originTerminalId: z.string().min(1).optional(),
 });
 
 type CopyRecord = z.infer<typeof copyRecordSchema>;
@@ -77,7 +79,6 @@ const NOTHING_PULLED: PullResult = {
 
 interface EarlierStep {
   pull: PullResult | null;
-  error: string | null;
   kept: string | null;
 }
 
@@ -127,25 +128,11 @@ function describeEarlier(
 ): string | null {
   const lines: string[] = [];
 
-  if (earlier.error !== null) {
-    lines.push(
-      `Could not bring back the commits the earlier step made: ${earlier.error}`,
-    );
-  }
-
   if (earlier.pull?.pulled === true) {
     lines.push(
       earlier.pull.fastForwarded
         ? `Brought back the commits the earlier step made; this copy is now at ${(earlier.pull.tip ?? "").slice(0, 12)}.`
         : `${sentenceStart(originName)} has commits from the earlier step that this copy could not fast-forward to; they are at refs/omnyo/from-origin in the copy.`,
-    );
-  }
-
-  const discarded = earlier.pull?.changes ?? [];
-
-  if (discarded.length > 0) {
-    lines.push(
-      `The earlier step's uncommitted changes on ${originName} were discarded: ${discarded.join(", ")}.`,
     );
   }
 
@@ -173,7 +160,7 @@ function originCommand(threadId: string, command: string): string {
   const legacySetupV1 = ".bb-env-setup.sh";
   const setup = `if [ -e ${canonicalSetup} ] || [ -L ${canonicalSetup} ]; then if [ -e ${legacySetupV1} ] || [ -L ${legacySetupV1} ]; then printf '%s\\n' 'Both setup hook files are present; keep one before running the command.' >&2; exit 1; fi; env bash ${canonicalSetup} || exit "$?"; elif [ -e ${legacySetupV1} ] || [ -L ${legacySetupV1} ]; then env bash ${legacySetupV1} || exit "$?"; fi`;
 
-  return `export OMNYO_THREAD_ID=${threadId}; ${setup}; ${command}`;
+  return `export OMNYO_THREAD_ID=${threadId}; if [ -L ${canonicalSetup} ] || [ -L ${legacySetupV1} ]; then echo 'Refusing a symlinked setup hook.' >&2; exit 1; fi; ${setup}; ${command}`;
 }
 
 function errorMessage(error: unknown): string {
@@ -193,6 +180,8 @@ function copyInstructions(target: string, origin: string): string {
     `This chat runs in a temporary copy on ${target}; its original checkout is on ${origin}.`,
     `${sentenceStart(target)} may lack tools ${origin} has, such as Xcode, simulators or release access, and the copy has no git remote.`,
     `Commit here as usual; commits return to ${origin} after each turn.`,
+    `If the project has no setup hook, prepare missing ordinary dependencies here using the project's documented commands within your permissions and spending limits. Verify readiness before using them. Report blocked setup precisely.`,
+    `Before a machine-specific step, verify the required tools, runtime and exact device on the intended machine. Stop and report the missing capability or permission if unavailable. Keep project launch guards and approval requirements in force.`,
     `To run anything that needs ${origin}, such as an Xcode build, a simulator, \`git push\` or a release, run \`omnyo temporary-copy run "$OMNYO_THREAD_ID" -- <command>\`.`,
     `It sends your commits and uncommitted changes, runs the command on ${origin} in a checkout of this chat's branch, prints the output and brings back commits the command made.`,
     `For a job longer than about ten minutes add \`--detach\`, follow it with \`omnyo terminal output <terminal-id>\`, then run \`omnyo temporary-copy pull "$OMNYO_THREAD_ID"\`.`,
@@ -209,6 +198,55 @@ export default async function temporaryCopyPlugin(
   const chains = new Map<string, Promise<void>>();
   const records = new Map<string, CopyRecord>();
   const hostNames = new Map<string, string>();
+
+  async function capabilities(
+    hostId: string,
+    command = "",
+    signal?: AbortSignal,
+  ) {
+    const simulator = /\b(?:simctl|iphonesimulator|iOS Simulator)\b/iu.test(
+      command,
+    );
+
+    const xcode = simulator || /\b(?:xcodebuild|devicectl)\b/iu.test(command);
+    let response;
+
+    try {
+      response = await host.call(
+        "capabilities",
+        { simulator, xcode },
+        {
+          hostId,
+          timeoutMs: 15_000,
+          ...(signal ? { signal } : {}),
+        },
+      );
+    } catch (error) {
+      throw new Error(
+        `Could not verify temporary copy support on ${hostNames.get(hostId) ?? hostId}. Check the connection and update Omnyo on that machine. ${errorMessage(error)}`,
+        { cause: error },
+      );
+    }
+
+    if (xcode && (response.platform !== "darwin" || !response.xcode)) {
+      throw new Error("This step requires Xcode on the original Mac.");
+    }
+
+    if (simulator && !response.iosSimulator) {
+      throw new Error(
+        "The original Mac has no verified iOS Simulator runtime.",
+      );
+    }
+
+    if (
+      /\b(?:msbuild\.exe|powershell\.exe|cmd\.exe|winget)\b/iu.test(command) &&
+      response.platform !== "win32"
+    ) {
+      throw new Error("This step needs a Windows origin.");
+    }
+
+    return response;
+  }
 
   async function refreshHostNames(): Promise<void> {
     try {
@@ -251,6 +289,7 @@ export default async function temporaryCopyPlugin(
     snapshotId: string;
     size: number;
     signal?: AbortSignal;
+    assertCopyAllowed?: () => void;
   }): Promise<void> {
     const signal = args.signal === undefined ? {} : { signal: args.signal };
 
@@ -265,6 +304,7 @@ export default async function temporaryCopyPlugin(
             { hostId: args.fromHostId, timeoutMs: CHUNK_TIMEOUT_MS, ...signal },
           );
 
+          args.assertCopyAllowed?.();
           await host.call(
             "appendRelay",
             { snapshotId: args.snapshotId, offset, ...chunk },
@@ -448,12 +488,41 @@ export default async function temporaryCopyPlugin(
       scope: { kind: "host_path", hostId: record.sourceHostId, cwd: path },
     });
 
+    const tracked = record.originTerminalId;
+
+    if (
+      tracked !== undefined &&
+      !sessions.some((session) => session.id === tracked)
+    ) {
+      const last = await api.sdk.terminals.output({
+        terminalId: tracked,
+        sinceSeq: 0,
+      });
+
+      if (last.status !== "exited") {
+        throw new PluginCliError(
+          `The earlier step in terminal ${tracked} has no confirmed exit. The checkout stays until it finishes.`,
+          { code: "step_running" },
+        );
+      }
+    }
+
+    refuseBusyStep(record, sessions);
+
     return sessions;
   }
 
   async function closeTerminals(
+    record: CopyRecord,
     sessions: ReadonlyArray<{ id: string }>,
   ): Promise<void> {
+    if (record.originTerminalId !== undefined) {
+      await saveRecord({
+        ...(await requireRecord(record.threadId)),
+        originTerminalId: undefined,
+      });
+    }
+
     await Promise.all(
       sessions.map((session) =>
         api.sdk.terminals.close({ terminalId: session.id, mode: "force" }),
@@ -497,22 +566,6 @@ export default async function temporaryCopyPlugin(
   ): Promise<void> {
     const origin = machineName(record.sourceHostId);
 
-    if (record.originCheckout !== undefined) {
-      const sessions = await stepTerminals(record, record.originCheckout);
-
-      const reconnecting = sessions.find(
-        (session) => session.status === "disconnected",
-      );
-
-      if (reconnecting !== undefined) {
-        throw new Error(
-          `a step on ${origin} lost its connection as terminal ${reconnecting.id}, so its checkout stays until the step can be stopped`,
-        );
-      }
-
-      await closeTerminals(sessions);
-    }
-
     const { kept } = await host.call(
       "removeOriginCheckout",
       { sourcePath: record.sourcePath, threadId: record.threadId },
@@ -543,6 +596,19 @@ export default async function temporaryCopyPlugin(
     return record;
   }
 
+  async function recoverPreviousStep(record: CopyRecord) {
+    const pull = await pullNow(record);
+
+    if (pull.changes.length !== 0) {
+      throw new PluginCliError(
+        `Kept the earlier step's uncommitted changes in ${record.originCheckout} on ${machineName(record.sourceHostId)}. Commit or recover these files before retrying: ${pull.changes.join(", ")}.`,
+        { code: "origin_dirty" },
+      );
+    }
+
+    return pull;
+  }
+
   async function prepareRun(current: CopyRecord): Promise<{
     record: CopyRecord;
     path: string;
@@ -550,18 +616,11 @@ export default async function temporaryCopyPlugin(
   }> {
     let record = current;
     let pull: PullResult | null = null;
-    let error: string | null = null;
 
     if (record.originCheckout !== undefined) {
       const sessions = await stepTerminals(record, record.originCheckout);
-      refuseBusyStep(record, sessions);
-      await closeTerminals(sessions);
-
-      try {
-        pull = await pullNow(record);
-      } catch (caught) {
-        error = errorMessage(caught);
-      }
+      pull = await recoverPreviousStep(record);
+      await closeTerminals(record, sessions);
 
       record = (await readRecord(record.threadId)) ?? record;
     }
@@ -583,23 +642,26 @@ export default async function temporaryCopyPlugin(
         threadId: record.threadId,
         head,
         unsaved: synced.unsaved,
+        baseCommit: record.baseCommit,
       },
       { hostId: record.sourceHostId, timeoutMs: SNAPSHOT_TIMEOUT_MS },
     );
 
-    const prepared = { ...record, originCheckout: path, originBase: head };
+    const prepared = {
+      ...record,
+      originCheckout: path,
+      originBase: head,
+      originTerminalId: undefined,
+    };
+
     await saveRecord(prepared);
 
-    const reportable =
-      error !== null ||
-      kept !== null ||
-      pull?.pulled === true ||
-      (pull?.changes.length ?? 0) > 0;
+    const reportable = kept !== null || pull?.pulled === true;
 
     return {
       record: prepared,
       path,
-      earlier: reportable ? { pull, error, kept } : null,
+      earlier: reportable ? { pull, kept } : null,
     };
   }
 
@@ -708,18 +770,62 @@ export default async function temporaryCopyPlugin(
     requires: {},
     inputs: temporaryCopyInputsSchema,
     policy: { pathKeys: "per-attempt" },
+    async validate(context) {
+      if (context.inputs.includeLocalEdits !== undefined) {
+        try {
+          await Promise.all([
+            capabilities(context.host.id),
+            capabilities(context.inputs.sourceHostId),
+          ]);
+        } catch (error) {
+          return { action: "refuse", message: errorMessage(error) };
+        }
+      }
+
+      return { action: "accept" };
+    },
     async create(context) {
-      const { sourceHostId, sourcePath, worktree } = context.inputs;
+      const { sourceHostId, sourcePath, worktree, includeLocalEdits } =
+        context.inputs;
+
       const snapshotId = `${context.pathKey}-${context.attempt}`;
       const baseRef = `omnyo-base/${context.thread.id}`;
       let builtPath: string | null = null;
+      let relayStarted = false;
 
       try {
-        context.report.step("Copying the project to this machine…");
+        context.report.step(
+          includeLocalEdits === false
+            ? "Copying committed files only. Local edits stay on the original machine."
+            : "Copying the project to this machine…",
+        );
+
+        const assertCopyAllowed = context.experimental_assertCopyAllowed;
+
+        if (includeLocalEdits !== undefined && !assertCopyAllowed)
+          throw new Error(
+            "Update the coordinator to authorize this temporary copy.",
+          );
+
+        const [destination] =
+          includeLocalEdits === undefined
+            ? []
+            : await Promise.all([
+                capabilities(context.host.id, "", context.signal),
+                capabilities(sourceHostId, "", context.signal),
+              ]);
+
+        assertCopyAllowed?.();
+        relayStarted = true;
 
         const snapshot = await host.call(
           "createSnapshot",
-          { snapshotId, sourcePath, branch: worktree.branch },
+          {
+            snapshotId,
+            sourcePath,
+            branch: worktree.branch,
+            ...(includeLocalEdits === undefined ? {} : { includeLocalEdits }),
+          },
           {
             hostId: sourceHostId,
             signal: context.signal,
@@ -727,15 +833,31 @@ export default async function temporaryCopyPlugin(
           },
         );
 
+        if (includeLocalEdits !== undefined && !snapshot.workspace) {
+          throw new Error(
+            "The origin did not confirm the requested workspace snapshot. Update Omnyo there.",
+          );
+        }
+
+        if (snapshot.workspace?.setup && !destination?.setupShell) {
+          throw new Error(
+            destination?.platform === "win32"
+              ? "This project's setup hook needs Git Bash from Git for Windows on the destination."
+              : "This project's setup hook needs Bash on the destination.",
+          );
+        }
+
         await relay({
           fromHostId: sourceHostId,
           toHostId: context.host.id,
           snapshotId,
           size: snapshot.size,
           signal: context.signal,
+          ...(assertCopyAllowed ? { assertCopyAllowed } : {}),
         });
+        assertCopyAllowed?.();
 
-        const { path } = await host.call(
+        const { path, verified } = await host.call(
           "materialize",
           {
             snapshotId,
@@ -743,6 +865,7 @@ export default async function temporaryCopyPlugin(
             branch: context.suggestedBranchName,
             baseRef,
             baseCommit: snapshot.commit,
+            ...(snapshot.workspace ? { workspace: snapshot.workspace } : {}),
             size: snapshot.size,
             sha256: snapshot.sha256,
           },
@@ -754,6 +877,28 @@ export default async function temporaryCopyPlugin(
         );
 
         builtPath = path;
+
+        if (includeLocalEdits !== undefined && snapshot.workspace) {
+          if (!verified)
+            throw new Error(
+              "The destination did not verify both Git trees. Update Omnyo there.",
+            );
+          await host.call(
+            "verifySnapshot",
+            {
+              sourcePath,
+              branch: worktree.branch,
+              commit: snapshot.commit,
+              includeLocalEdits,
+              workspace: snapshot.workspace,
+            },
+            {
+              hostId: sourceHostId,
+              signal: context.signal,
+              timeoutMs: SNAPSHOT_TIMEOUT_MS,
+            },
+          );
+        }
 
         const record: CopyRecord = {
           threadId: context.thread.id,
@@ -792,7 +937,8 @@ export default async function temporaryCopyPlugin(
           message: `Could not copy the project: ${errorMessage(error)}`,
         };
       } finally {
-        await deleteRelays([sourceHostId, context.host.id], snapshotId);
+        if (relayStarted)
+          await deleteRelays([sourceHostId, context.host.id], snapshotId);
       }
     },
     async remove(context) {
@@ -807,19 +953,13 @@ export default async function temporaryCopyPlugin(
       }
 
       if (!parsed.success) {
-        if (context.hostId !== null && context.path !== null) {
-          await host.call(
-            "removeCopy",
-            { path: context.path },
-            {
-              hostId: context.hostId,
-              signal: context.signal,
-              timeoutMs: REMOVE_TIMEOUT_MS,
-            },
-          );
-        }
-
-        return { status: "removed" };
+        return context.path === null
+          ? { status: "removed" }
+          : {
+              status: "failed",
+              message:
+                "Kept the temporary copy because its owner and copy-back status could not be verified.",
+            };
       }
 
       const resource = parsed.data;
@@ -835,7 +975,19 @@ export default async function temporaryCopyPlugin(
     signal: AbortSignal,
   ): Promise<PluginEnvironmentProviderRemoveResult> {
     const record = (await readRecord(resource.threadId)) ?? resource;
-    let workSafe = record.removalConfirmedAt !== undefined;
+
+    if (
+      record.path !== resource.path ||
+      record.targetHostId !== resource.targetHostId ||
+      record.sourceHostId !== resource.sourceHostId ||
+      record.sourcePath !== resource.sourcePath
+    ) {
+      return {
+        status: "failed",
+        message:
+          "The active copy no longer matches this cleanup request. Kept both for recovery.",
+      };
+    }
 
     try {
       const { exists } = await host.call(
@@ -844,7 +996,22 @@ export default async function temporaryCopyPlugin(
         { hostId: record.targetHostId, signal },
       );
 
-      if (exists && !workSafe) {
+      await Promise.all([
+        capabilities(record.sourceHostId, "", signal),
+        ...(exists ? [capabilities(record.targetHostId, "", signal)] : []),
+      ]);
+
+      if (record.originCheckout !== undefined) {
+        const sessions = await stepTerminals(record, record.originCheckout);
+
+        if (exists) await recoverPreviousStep(record);
+
+        await closeTerminals(record, sessions);
+      }
+
+      let confirmation: CopyBackResult | undefined;
+
+      if (exists) {
         const result = await copyBackNow(record, { recordUnsaved: true });
 
         const { confirmed } = await host.call(
@@ -870,23 +1037,30 @@ export default async function temporaryCopyPlugin(
           };
         }
 
-        await saveRecord({ ...record, removalConfirmedAt: Date.now() });
-        workSafe = true;
+        confirmation = result;
       }
 
       await removeOriginCheckout(record, signal);
 
-      if (exists) {
+      if (confirmation !== undefined) {
         await host.call(
           "removeCopy",
-          { path: record.path },
+          {
+            path: record.path,
+            confirmed: {
+              baseRef: record.baseRef,
+              baseCommit: record.baseCommit,
+              refs: confirmation.refs,
+              unsaved: confirmation.unsaved,
+            },
+          },
           {
             hostId: record.targetHostId,
             signal,
             timeoutMs: REMOVE_TIMEOUT_MS,
           },
         );
-      } else if (!workSafe) {
+      } else if (record.removalConfirmedAt === undefined) {
         api.log.warn(
           `The temporary copy of ${record.threadId} was already gone; its last synced work is under refs/omnyo/temporary-copy/${record.threadId}/ in ${record.sourcePath}.`,
         );
@@ -900,9 +1074,7 @@ export default async function temporaryCopyPlugin(
 
       return {
         status: "failed",
-        message: workSafe
-          ? `This chat's work is safe on its original machine, but deleting the temporary copy failed: ${errorMessage(error)}`
-          : `Kept the temporary copy until its work is safe: ${errorMessage(error)}`,
+        message: `Kept the temporary copy until its work is safe: ${errorMessage(error)}`,
       };
     }
   }
@@ -1027,6 +1199,15 @@ export default async function temporaryCopyPlugin(
             return serialized(threadId, async () => {
               const record = await requireRecord(threadId);
               refuseDuringRemoval(record);
+              const origin = await capabilities(record.sourceHostId, command);
+              await capabilities(record.targetHostId);
+
+              if (!origin.setupShell) {
+                throw new Error(
+                  "The original machine needs Bash to run this step. On Windows, install Git for Windows.",
+                );
+              }
+
               const prepared = await prepareRun(record);
               const originName = machineName(prepared.record.sourceHostId);
 
@@ -1034,6 +1215,8 @@ export default async function temporaryCopyPlugin(
                 prepared.earlier === null
                   ? null
                   : describeEarlier(prepared.earlier, originName);
+
+              const step = originCommand(threadId, command);
 
               const terminal = await api.sdk.terminals.create({
                 cols: 160,
@@ -1044,10 +1227,21 @@ export default async function temporaryCopyPlugin(
                   hostId: prepared.record.sourceHostId,
                   cwd: prepared.path,
                 },
-                start: {
-                  mode: "command",
-                  command: originCommand(threadId, command),
-                },
+                start:
+                  origin.platform === "win32"
+                    ? {
+                        mode: "argv",
+                        argv: [origin.setupShell, "-c", step],
+                      }
+                    : {
+                        mode: "command",
+                        command: step,
+                      },
+              });
+
+              await saveRecord({
+                ...prepared.record,
+                originTerminalId: terminal.id,
               });
 
               const lines = (parts: ReadonlyArray<string | null>) =>
@@ -1095,6 +1289,8 @@ export default async function temporaryCopyPlugin(
 
               let pulled = NOTHING_PULLED;
               let pullError: string | null = null;
+
+              await saveRecord(prepared.record);
 
               try {
                 pulled = await pullNow(prepared.record);
@@ -1151,10 +1347,8 @@ export default async function temporaryCopyPlugin(
               refuseDuringRemoval(current);
 
               if (current.originCheckout !== undefined) {
-                refuseBusyStep(
-                  current,
-                  await stepTerminals(current, current.originCheckout),
-                );
+                await capabilities(current.sourceHostId);
+                await stepTerminals(current, current.originCheckout);
               }
 
               try {

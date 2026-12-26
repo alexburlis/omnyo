@@ -620,16 +620,37 @@ omnyo keep-awake hosts all
 omnyo keep-awake hosts <host-id>...
 ```
 
-The builtin Concurrency limit plugin has an autosaving page under Plugins →
-Installed plugins. Its overall limit is unlimited by default. Each host defaults to
-Auto: one thread per available processor. A blank host field restores
-Auto, and 0 pauses new work for that scope. Configure it from an agent or
-terminal with:
+Open **Plugins → Installed plugins → Concurrency Limit** to set limits.
+Changes save automatically. The overall limit starts at unlimited. Each host
+defaults to one thread per available processor. Clear its limit to restore
+Auto, or enter 0 to pause new work in that scope.
+
+Under **Trusted destinations**, turn on sending from a machine and choose
+the machines you trust to receive its projects and run setup. Turn on
+**Start waiting chats on a free machine** to apply those rules. Turn it off
+to pause overflow everywhere and keep your selections. The switch beside a
+host limit blocks or allows incoming chats from all origins. A new machine
+needs an explicit selection before it can receive chats under these rules.
+
+By default, Git copies start at the project’s base commit. Enable **Include
+local edits** for an origin only if every selected destination can receive
+its staged and unstaged changes, deletions and eligible untracked files.
+The choice applies to future selections too. Read about
+[temporary copies and recovery](../plugins/environment-temporary-copy/PLUGIN_OVERVIEW.md).
+
+Existing configurations without per-machine rules keep their legacy behavior.
+**Use per-machine rules** clears the implicit routes. Sending stays off for
+each origin until you enable it and choose a destination. To require a
+particular operating system or tool, set [project needs](../plugins/concurrency-limit/PLUGIN_OVERVIEW.md)
+such as `windows` or `ios-simulator`.
 
 ```sh
 omnyo concurrency-limit status [--json]
 omnyo concurrency-limit global [unlimited|<limit>] [--json]
-omnyo concurrency-limit host <host-id> [auto|<limit>] [--json]
+omnyo concurrency-limit host <host-id> [auto|<limit>] [--overflow on|off] [--tags a,b] [--json]
+omnyo concurrency-limit overflow [on|off] [--json]
+omnyo concurrency-limit origin <host-id> [on|off] [--destinations host-b,host-c] [--local-edits on|off] [--json]
+omnyo concurrency-limit needs <project-id> [<needs>|auto|any-os] [--json]
 ```
 
 The "Show diagnostic events" toggle in Settings → General → Privacy & diagnostics shows provider

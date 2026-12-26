@@ -28,6 +28,7 @@ import { and, eq, inArray } from "drizzle-orm";
 import {
   areQueuedThreadMessageClaimsActive,
   deleteClaimedQueuedThreadMessageBatchInTransaction,
+  createEventId,
   getEnvironment,
   getLastStoredTurnRequestEvent,
   getHost,
@@ -42,6 +43,7 @@ import {
 } from "@omnyo/db";
 import {
   createStandaloneBuiltinCompactCommandInput,
+  threadScope,
   promptInputSchema,
   type PromptInput,
   type QueuedMessagePayload,
@@ -104,6 +106,7 @@ import {
 import { applyLoggedThreadLifecycleEventInTransaction } from "./lifecycle-outcome.js";
 import { buildExecutionOptions } from "./thread-commands.js";
 import {
+  appendThreadEventInTransaction,
   getActiveTurnId,
   isActiveTurnMainRunIdle,
   isManualCompactionActive,
@@ -160,6 +163,16 @@ import {
 import { readAutoCompactionMetadata } from "./maintenance-run.js";
 import { markTurnTraceSpan } from "../system/turn-trace.js";
 
+import {
+  canRouteStart,
+  overflowRoute,
+  overflowHealth,
+  overflowHookActive,
+  referencesMachineFile,
+  OVERFLOW_PLUGIN_ID,
+} from "./automatic-overflow.js";
+import { assertHostAllowsExecutionForUser } from "./thread-host-admission.js";
+
 export const pendingThreadStartContextSchema = z.object({
   environmentIntent: threadProvisionEnvironmentIntentSchema,
   fork: threadForkDescriptorSchema.nullable(),
@@ -168,6 +181,7 @@ export const pendingThreadStartContextSchema = z.object({
   startedOnBehalfOf: startedOnBehalfOfSchema.nullable(),
   titleProvided: z.boolean(),
   machinePinned: z.boolean().default(true),
+  unprofiled: z.literal(true).optional(),
   moveNote: z.string().min(1).max(200).nullable().default(null),
 });
 
@@ -652,6 +666,37 @@ async function runDispatchAttempt(
           moveNote: null,
         };
 
+  const pendingStart = firstDispatch
+    ? (args.startContext ??
+      retryStartContext ??
+      readPendingThreadStartContext(deps, thread.id))
+    : null;
+
+  const startIntent = pendingStart?.environmentIntent;
+
+  const automaticOrigin =
+    startIntent?.type === "provider" ? startIntent.automaticOrigin : undefined;
+
+  const startHost = startIntent
+    ? hostIdForEnvironmentIntent(deps, startIntent)
+    : null;
+
+  const startPlacement = !pendingStart
+    ? undefined
+    : automaticOrigin
+      ? "moved"
+      : pendingStart.machinePinned ||
+          pendingStart.fork !== null ||
+          pendingStart.providerInput !== undefined ||
+          !canRouteStart(
+            deps.db,
+            thread.projectId,
+            pendingStart.environmentIntent,
+          ) ||
+          payload.input.some(referencesMachineFile)
+        ? "pinned"
+        : "movable";
+
   const author = resolveDispatchAuthor({
     retrying:
       args.retryOf !== undefined || args.queuePayload.kind === "continuation",
@@ -980,6 +1025,63 @@ async function runDispatchAttempt(
     }
 
     if (firstDispatch) {
+      if (startHost !== null) {
+        if (automaticOrigin !== undefined) {
+          const ownerUserId = getThread(deps.db, thread.id)?.ownerUserId;
+
+          if (
+            !ownerUserId ||
+            !overflowHookActive() ||
+            overflowRoute(deps.db, automaticOrigin, startHost).kind !==
+              "explicit"
+          ) {
+            throw new ApiError(
+              409,
+              "placement_refused",
+              "Overflow permission changed. Choose a machine for this chat.",
+            );
+          }
+
+          for (const hostId of [automaticOrigin, startHost])
+            assertHostAllowsExecutionForUser(deps, {
+              hostId,
+              ownerUserId,
+              ownerOnly: true,
+            });
+        }
+
+        if (!sendNow) {
+          const routing =
+            automaticOrigin !== undefined ||
+            (startPlacement === "movable" &&
+              overflowHookActive() &&
+              overflowRoute(deps.db, startHost).kind === "explicit");
+
+          if (routing) {
+            const health = overflowHealth(deps, startHost);
+
+            if (
+              health.status === "busy" ||
+              health.status === "degraded" ||
+              (automaticOrigin !== undefined && health.status !== "healthy")
+            ) {
+              continued.outcome = waitOn(
+                {
+                  kind: "plugin",
+                  pluginId: OVERFLOW_PLUGIN_ID,
+                  reason: "Waiting for a machine with free capacity",
+                },
+                Date.now() + 10_000,
+              );
+
+              return;
+            }
+          }
+
+          deps.hub.machineHealth.assertCanStart(startHost);
+        }
+      }
+
       admitted.value = await admitPendingThread(deps, {
         author,
         claimed,
@@ -1011,6 +1113,7 @@ async function runDispatchAttempt(
 
   if (!sendNow && hasMessageDispatchHooks()) {
     const outcome = await runMessageDispatchHookPass(deps, {
+      ...(startPlacement ? { startPlacement } : {}),
       thread,
       threadResponse: toThreadResponseFromThread(deps, { thread }),
       project: requirePublicProject(deps.db, thread.projectId),
@@ -1472,6 +1575,21 @@ async function admitPendingThread(
 
         if (admittedContext === null) throw new PendingThreadAdmissionLost();
         admittedMoveNote = admittedContext.moveNote;
+
+        if (admittedMoveNote) {
+          appendThreadEventInTransaction(tx, {
+            threadId: args.thread.id,
+            environmentId: null,
+            type: "system/operation",
+            scope: threadScope(),
+            data: {
+              operation: "machine_placement",
+              operationId: createEventId(),
+              status: "completed",
+              message: admittedMoveNote,
+            },
+          });
+        }
 
         if (args.claimed !== null && args.claimed.length > 0) {
           consumeClaimedRows({

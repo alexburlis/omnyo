@@ -1,7 +1,7 @@
 import { arch, availableParallelism } from "node:os";
 import { experimental_createHostEntryHarness } from "@omnyo/plugin-sdk/testing/host";
 import { describe, expect, it } from "vitest";
-import hostEntry from "./host.js";
+import hostEntry, { hasIosRuntime } from "./host.js";
 
 describe("Concurrency limit host entry", () => {
   it("reports the host's available parallelism", async () => {
@@ -30,5 +30,25 @@ describe("Concurrency limit host entry", () => {
     });
     expect(typeof facts.tools.xcode).toBe("boolean");
     await harness.experimental_dispose();
+  });
+});
+
+describe("iOS runtime availability", () => {
+  it("rejects older, unavailable, malformed and non-iOS runtime evidence", () => {
+    for (const raw of [
+      null,
+      "bad",
+      "{}",
+      '{"runtimes":[{"identifier":"com.apple.CoreSimulator.SimRuntime.iOS-18-0","isAvailable":false}]}',
+      '{"runtimes":[{"identifier":"com.apple.CoreSimulator.SimRuntime.tvOS-18-0","isAvailable":true}]}',
+    ]) {
+      expect(hasIosRuntime(raw)).toBe(false);
+    }
+
+    expect(
+      hasIosRuntime(
+        '{"runtimes":[{"identifier":"com.apple.CoreSimulator.SimRuntime.iOS-18-0","isAvailable":true}]}',
+      ),
+    ).toBe(true);
   });
 });

@@ -1,5 +1,8 @@
+import { execFile } from "node:child_process";
 import { rm } from "node:fs/promises";
-import { join } from "node:path";
+import { join, win32 } from "node:path";
+import { promisify } from "node:util";
+import { z } from "zod";
 import { experimental_defineHostEntry } from "@omnyo/plugin-sdk/host";
 import { temporaryCopyHostContract } from "./contract.js";
 import {
@@ -22,12 +25,65 @@ import {
   requireCopyPath,
   resolveBaseCommit,
   sweepRelay,
+  verifySnapshot,
   writeCopyBackPack,
   writeOriginPack,
   writeSnapshotPack,
 } from "./host/copy.js";
 
 const STALE_RELAY_MS = 24 * 60 * 60 * 1000;
+
+const execute = promisify(execFile);
+
+async function probe(command: string, args: string[]) {
+  try {
+    const result = await execute(command, args, {
+      timeout: 5000,
+      windowsHide: true,
+    });
+
+    return result.stdout.trim() || null;
+  } catch {
+    return null;
+  }
+}
+
+async function setupShell() {
+  if (process.platform !== "win32")
+    return (await probe("bash", ["--version"])) ? "bash" : null;
+  const shell = await probe("git", ["var", "GIT_SHELL_PATH"]);
+
+  if (shell === null || !win32.isAbsolute(shell)) return null;
+  const bash = win32.join(win32.dirname(shell), "bash.exe");
+
+  return (await probe(bash, ["--version"])) ? bash : null;
+}
+
+async function hasIosRuntime() {
+  const result = await probe("xcrun", ["simctl", "list", "runtimes", "--json"]);
+
+  if (result === null) return false;
+
+  try {
+    const parsed = z
+      .object({
+        runtimes: z.array(
+          z.object({ identifier: z.string(), isAvailable: z.boolean() }),
+        ),
+      })
+      .parse(JSON.parse(result));
+
+    return parsed.runtimes.some(
+      (runtime) =>
+        runtime.isAvailable &&
+        runtime.identifier.startsWith(
+          "com.apple.CoreSimulator.SimRuntime.iOS-",
+        ),
+    );
+  } catch {
+    return false;
+  }
+}
 
 function relayFile(dataDir: string, snapshotId: string): string {
   return join(relayRoot(dataDir), `${snapshotId}.pack`);
@@ -36,6 +92,23 @@ function relayFile(dataDir: string, snapshotId: string): string {
 export default experimental_defineHostEntry({
   contract: temporaryCopyHostContract,
   handlers: {
+    async capabilities(input) {
+      const apple = process.platform === "darwin";
+
+      const [shell, developer, iosSimulator] = await Promise.all([
+        setupShell(),
+        apple && input.xcode ? probe("xcode-select", ["-p"]) : null,
+        apple && input.simulator ? hasIosRuntime() : false,
+      ]);
+
+      return {
+        version: 2 as const,
+        platform: process.platform,
+        setupShell: shell,
+        xcode: developer !== null && !developer.includes("CommandLineTools"),
+        iosSimulator,
+      };
+    },
     async createSnapshot(input, context) {
       const dataDir = context.experimental_paths.dataDir;
       await sweepRelay(dataDir, STALE_RELAY_MS, Date.now());
@@ -44,10 +117,19 @@ export default experimental_defineHostEntry({
       const digest = await writeSnapshotPack({
         sourcePath: input.sourcePath,
         commit,
+        includeLocalEdits: input.includeLocalEdits,
         packFile: relayFile(dataDir, input.snapshotId),
       });
 
       return { commit, ...digest };
+    },
+    async verifySnapshot(input, context) {
+      await verifySnapshot({
+        ...input,
+        isolateIn: relayRoot(context.experimental_paths.dataDir),
+      });
+
+      return { ok: true as const };
     },
     readRelay(input, context) {
       return readChunk(
@@ -89,9 +171,12 @@ export default experimental_defineHostEntry({
         branch: input.branch,
         baseRef: input.baseRef,
         baseCommit: input.baseCommit,
+        workspace: input.workspace,
       });
 
-      return { path };
+      return input.workspace === undefined
+        ? { path }
+        : { path, verified: true as const };
     },
     async prepareCopyBack(input, context) {
       const dataDir = context.experimental_paths.dataDir;
@@ -125,6 +210,7 @@ export default experimental_defineHostEntry({
         threadId: input.threadId,
         head: input.head,
         unsaved: input.unsaved,
+        baseCommit: input.baseCommit,
       });
     },
     readOriginCheckout(input, context) {
@@ -209,6 +295,7 @@ export default experimental_defineHostEntry({
       await removeCopy({
         dataDir: context.experimental_paths.dataDir,
         path: input.path,
+        confirmed: input.confirmed,
       });
 
       return { ok: true as const };

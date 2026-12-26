@@ -27,9 +27,7 @@ async function probe(command: string, args: string[]): Promise<string | null> {
       windowsHide: true,
     });
 
-    const firstLine = stdout.split(/\r?\n/u)[0]?.trim() ?? "";
-
-    return firstLine === "" ? null : firstLine;
+    return stdout.trim() || null;
   } catch {
     return null;
   }
@@ -45,12 +43,44 @@ async function hasFullXcode(os: MachineOs): Promise<boolean> {
   );
 }
 
+export function hasIosRuntime(output: string | null): boolean {
+  if (!output) return false;
+
+  try {
+    const data: unknown = JSON.parse(output);
+
+    return (
+      typeof data === "object" &&
+      data !== null &&
+      "runtimes" in data &&
+      Array.isArray(data.runtimes) &&
+      data.runtimes.some(
+        (runtime: unknown) =>
+          typeof runtime === "object" &&
+          runtime !== null &&
+          "isAvailable" in runtime &&
+          runtime.isAvailable === true &&
+          "identifier" in runtime &&
+          typeof runtime.identifier === "string" &&
+          runtime.identifier.startsWith(
+            "com.apple.CoreSimulator.SimRuntime.iOS-",
+          ),
+      )
+    );
+  } catch {
+    return false;
+  }
+}
+
 export async function readMachineFacts(): Promise<MachineFacts> {
   const os = machineOs(process.platform);
 
-  const [xcode, nvidiaGpu] = await Promise.all([
+  const [xcode, gpuNames, runtimes] = await Promise.all([
     hasFullXcode(os),
     probe("nvidia-smi", ["--query-gpu=name", "--format=csv,noheader"]),
+    os === "macos"
+      ? probe("xcrun", ["simctl", "list", "runtimes", "--json"])
+      : null,
   ]);
 
   return {
@@ -58,7 +88,11 @@ export async function readMachineFacts(): Promise<MachineFacts> {
     totalMemoryBytes: totalmem(),
     os,
     arch: arch(),
-    tools: { xcode, nvidiaGpu },
+    tools: {
+      xcode,
+      nvidiaGpu: gpuNames?.split(/\r?\n/u)[0]?.trim() || null,
+      iosSimulator: xcode && hasIosRuntime(runtimes),
+    },
   };
 }
 

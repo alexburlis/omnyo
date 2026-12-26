@@ -2084,6 +2084,25 @@ describe("buildThreadTimelineFromEvents", () => {
     ]);
   });
 
+  it("shows the destination and reason above a collapsed turn with diagnostics off", () => {
+    const message = "Started on Studio because Laptop was busy.";
+
+    const rows = buildTimelineRows([
+      systemOperationEvent({ seq: 1, operation: "machine_placement", message }),
+      turnStartedEvent({ seq: 2 }),
+      turnCompletedEvent({ seq: 3 }),
+    ]);
+
+    expect(rows[0]).toMatchObject({
+      kind: "system",
+      systemKind: "operation",
+      operationKind: "generic",
+      status: "completed",
+      title: message,
+      detail: null,
+    });
+  });
+
   it("renders provider turn watchdog diagnostics as an error operation row", () => {
     const rows = buildTimelineRows([
       systemProviderTurnWatchdogEvent({ seq: 1 }),

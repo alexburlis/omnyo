@@ -41,16 +41,57 @@ const digestShape = {
 
 const ok = z.object({ ok: z.literal(true) }).strict();
 
+const workspaceSchema = z
+  .object({
+    indexTree: shaSchema,
+    workTree: shaSchema,
+    setup: z.boolean(),
+  })
+  .strict();
+
+export type WorkspaceSnapshot = z.infer<typeof workspaceSchema>;
+
 export const temporaryCopyHostContract = defineRpcContract({
+  capabilities: {
+    input: z.object({ simulator: z.boolean(), xcode: z.boolean() }).strict(),
+    output: z
+      .object({
+        version: z.literal(2),
+        platform: z.string().min(1),
+        setupShell: z.string().min(1).nullable(),
+        xcode: z.boolean(),
+        iosSimulator: z.boolean(),
+      })
+      .strict(),
+  },
   createSnapshot: {
     input: z
       .object({
         snapshotId: fileKeySchema,
         sourcePath: z.string().min(1),
         branch: branchSelectionSchema,
+        includeLocalEdits: z.boolean().optional(),
       })
       .strict(),
-    output: z.object({ commit: shaSchema, ...digestShape }).strict(),
+    output: z
+      .object({
+        commit: shaSchema,
+        workspace: workspaceSchema.optional(),
+        ...digestShape,
+      })
+      .strict(),
+  },
+  verifySnapshot: {
+    input: z
+      .object({
+        sourcePath: z.string().min(1),
+        branch: branchSelectionSchema,
+        commit: shaSchema,
+        includeLocalEdits: z.boolean(),
+        workspace: workspaceSchema,
+      })
+      .strict(),
+    output: ok,
   },
   readRelay: {
     input: z
@@ -87,10 +128,13 @@ export const temporaryCopyHostContract = defineRpcContract({
         branch: safeGitRefSchema,
         baseRef: safeGitRefSchema,
         baseCommit: shaSchema,
+        workspace: workspaceSchema.optional(),
         ...digestShape,
       })
       .strict(),
-    output: z.object({ path: z.string().min(1) }).strict(),
+    output: z
+      .object({ path: z.string().min(1), verified: z.literal(true).optional() })
+      .strict(),
   },
   prepareCopyBack: {
     input: z
@@ -118,6 +162,7 @@ export const temporaryCopyHostContract = defineRpcContract({
         threadId: fileKeySchema,
         head: shaSchema,
         unsaved: shaSchema.nullable(),
+        baseCommit: shaSchema.optional(),
       })
       .strict(),
     output: z
@@ -209,7 +254,20 @@ export const temporaryCopyHostContract = defineRpcContract({
     output: z.object({ exists: z.boolean() }).strict(),
   },
   removeCopy: {
-    input: z.object({ path: z.string().min(1) }).strict(),
+    input: z
+      .object({
+        path: z.string().min(1),
+        confirmed: z
+          .object({
+            baseRef: safeGitRefSchema,
+            baseCommit: shaSchema,
+            refs: z.array(copyRefSchema),
+            unsaved: shaSchema.nullable(),
+          })
+          .strict()
+          .optional(),
+      })
+      .strict(),
     output: ok,
   },
 });

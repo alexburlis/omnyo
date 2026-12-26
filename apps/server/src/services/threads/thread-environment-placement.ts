@@ -48,6 +48,7 @@ import { COMMAND_TIMEOUT_MS } from "../../constants.js";
 import { callHostRetryableOnlineRpc } from "../hosts/online-rpc.js";
 import { getProjectSourceByHost, type EnvironmentRow } from "@omnyo/db";
 import { z } from "zod";
+import { TEMPORARY_COPY_ENVIRONMENT_PROVIDER_ID } from "./automatic-overflow.js";
 import { DEFAULT_ENVIRONMENT_PROVIDER_ID } from "../environments/environment-provider-ids.js";
 import {
   canonicalizeHostPath,
@@ -545,6 +546,13 @@ export async function resolveThreadEnvironmentPlacement(
 
     const environmentProviderId =
       composition?.environmentProviderId ?? requested.environmentProviderId;
+
+    if (environmentProviderId === TEMPORARY_COPY_ENVIRONMENT_PROVIDER_ID) {
+      refuseProviderSelection(
+        environmentProviderId,
+        "can only be created by moving a waiting start",
+      );
+    }
 
     if (
       composition &&

@@ -63,6 +63,7 @@ export type MessageDispatchHookPassOutcome =
     };
 
 export interface MessageDispatchHookPassRequest {
+  startPlacement?: MessageDispatchHookContext["experimental_startPlacement"];
   thread: Thread;
 
   threadResponse: ThreadResponse;
@@ -249,6 +250,9 @@ function buildHookContext(
 
   return {
     ...droppedFromContractStillEmitted,
+    ...(request.startPlacement
+      ? { experimental_startPlacement: request.startPlacement }
+      : {}),
     ...summarizeDispatchProvenance(request),
     thread: request.threadResponse,
     attempt: request.attempt,

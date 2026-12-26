@@ -140,6 +140,11 @@ import { errorMessage } from "../lib/error-log-fields.js";
 import { perDbRegistry } from "../lib/per-db-registry.js";
 import { isHostUnavailableApiError } from "../hosts/online-rpc.js";
 
+import {
+  TEMPORARY_COPY_ENVIRONMENT_PROVIDER_ID,
+  verifyCopySource,
+} from "../threads/automatic-overflow.js";
+
 type Deps = ThreadProvisioningDeps;
 
 export interface ProviderOperationContext {
@@ -489,7 +494,46 @@ async function runCreate(
         ? null
         : getEnvironment(deps.db, context.environment.id);
 
+    function assertCopyAllowed() {
+      signal.throwIfAborted();
+      const thread = getThread(deps.db, context.thread.id);
+
+      const intent = getThreadProvisionContext(deps.db, context.thread.id)
+        ?.request.environmentIntent;
+
+      if (
+        !thread ||
+        thread.projectId !== context.project.id ||
+        record.pluginId !== "environment-temporary-copy" ||
+        intent?.type !== "provider" ||
+        intent.environmentProviderId !== record.provider.id ||
+        intent.machine.type !== "existing" ||
+        intent.machine.hostId !== context.host.id
+      ) {
+        throw new Error(
+          "The temporary copy no longer matches this chat's placement.",
+        );
+      }
+
+      verifyCopySource(deps, {
+        projectId: thread.projectId,
+        ownerUserId: thread.ownerUserId,
+        hostId: context.host.id,
+        inputs: context.inputs,
+        ...(intent.automaticOrigin
+          ? { automaticOrigin: intent.automaticOrigin }
+          : {}),
+      });
+    }
+
+    const isCopy =
+      record.provider.id === TEMPORARY_COPY_ENVIRONMENT_PROVIDER_ID &&
+      !provisioning.providerOwnsPath;
+
+    if (isCopy) assertCopyAllowed();
+
     const operation = {
+      ...(isCopy ? { experimental_assertCopyAllowed: assertCopyAllowed } : {}),
       thread: context.thread,
       project: context.project,
       host: context.host,

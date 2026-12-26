@@ -1,3 +1,10 @@
+import {
+  TEMPORARY_COPY_ENVIRONMENT_PROVIDER_ID,
+  canRouteStart,
+  overflowRoute,
+  overflowHookActive,
+  referencesMachineFile,
+} from "./automatic-overflow.js";
 import { isPrivateBotThread } from "@omnyo/db";
 import { beginInboxAdmission, endInboxAdmission } from "../inbox/admission.js";
 import { requestThreadStorageDeletion } from "./thread-lifecycle.js";
@@ -567,6 +574,9 @@ function preparePendingThreadStart(
     titleProvided:
       Boolean(args.request.title) || args.request.originKind === "handoff",
     machinePinned: args.request.machinePinned,
+    ...(args.request.claudeProfile?.kind === "unprofiled"
+      ? { unprofiled: true }
+      : {}),
     moveNote: null,
   };
 
@@ -1168,16 +1178,30 @@ export async function createThreadFromRequest(
     );
   }
 
-  if (
-    requestedEnvironment.type === "provider" &&
-    getEnvironmentProvider(requestedEnvironment.environmentProviderId) ===
-      undefined &&
-    !listEnvironmentCompositions().some(
-      (record) =>
-        record.composition.id === requestedEnvironment.environmentProviderId,
-    )
-  ) {
-    throw new ApiError(400, "invalid_request", "unknown environment provider");
+  if (requestedEnvironment.type === "provider") {
+    const id = requestedEnvironment.environmentProviderId;
+
+    const composition = listEnvironmentCompositions().find(
+      (record) => record.composition.id === id,
+    );
+
+    if (
+      (composition?.composition.environmentProviderId ?? id) ===
+      TEMPORARY_COPY_ENVIRONMENT_PROVIDER_ID
+    ) {
+      throw new ApiError(
+        400,
+        "invalid_request",
+        "Temporary copies require a waiting chat and a machine move.",
+      );
+    }
+
+    if (!composition && getEnvironmentProvider(id) === undefined)
+      throw new ApiError(
+        400,
+        "invalid_request",
+        "unknown environment provider",
+      );
   }
 
   const request: ThreadCreateServiceRequest = {
@@ -1196,6 +1220,8 @@ export async function createThreadFromRequest(
     environment: requestedEnvironment,
     machinePinned:
       forkSourceThread !== null ||
+      requestInput.claudeProfile?.kind === "profile" ||
+      getActiveCallerHostScope()?.source === "machine" ||
       hierarchyParentThreadId !== undefined ||
       !machineCameFromDefault(requestInput.environment),
     providerId,
@@ -1288,8 +1314,18 @@ export async function createThreadFromRequest(
     );
   }
 
+  const deferPressure =
+    childHostId !== null &&
+    !request.machinePinned &&
+    !request.idle &&
+    !sharedHost &&
+    options.providerInput === undefined &&
+    !request.input.some(referencesMachineFile) &&
+    overflowHookActive() &&
+    overflowRoute(deps.db, childHostId).kind === "explicit";
+
   if (childHostId !== null) {
-    deps.hub.machineHealth.assertCanStart(childHostId);
+    if (!deferPressure) deps.hub.machineHealth.assertCanStart(childHostId);
     await ensureHostSessionReadyForWork(deps, { hostId: childHostId });
   }
 
@@ -1419,6 +1455,14 @@ export async function createThreadFromRequest(
       });
 
   const placedHostId = hostIdForEnvironmentIntent(deps, environmentIntent);
+
+  if (
+    deferPressure &&
+    (!canRouteStart(deps.db, request.projectId, environmentIntent) ||
+      childHostId !== placedHostId)
+  ) {
+    deps.hub.machineHealth.assertCanStart(childHostId);
+  }
 
   const resolvedModel =
     requestedModel ?? resolvedExecutionDefaults?.model ?? null;

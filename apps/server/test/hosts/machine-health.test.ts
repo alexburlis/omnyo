@@ -59,6 +59,21 @@ it("keeps machine contact, worker activity and command outcomes independent", ()
 });
 
 it.each([
+  { gpuPercent: 100 },
+  { vramUsedBytes: 95, vramTotalBytes: 100 },
+  { diskFreeBytes: 512 * 1024 ** 2 },
+  { memoryPressureLevel: "critical" as const },
+])(
+  "keeps loaded receivers out of automatic overflow without changing manual admission %o",
+  (load) => {
+    const store = new MachineHealthStore();
+    store.ping("pc", { ...idle, ...load }, 0);
+    expect(store.read("pc", 0, 0).status).toBe("busy");
+    expect(() => store.assertCanStart("pc", 0)).not.toThrow();
+  },
+);
+
+it.each([
   { cpuPercent: 99 },
   { memoryPressurePercent: 96 },
   { diskBusyPercent: 100, diskLatencyMs: 100 },

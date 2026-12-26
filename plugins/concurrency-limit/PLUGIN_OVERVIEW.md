@@ -1,33 +1,43 @@
-Keep Omnyo from starting more agent threads than your machines can handle. When a limit is reached, new turns wait in line and start as soon as a running thread goes idle. With overflow on, a waiting new chat starts on another machine that has room instead.
+Limit how many chats can run at once. When a machine is busy, Omnyo can start a new chat on another machine you trust.
 
-## What you get
+## Set limits
 
-- An automatic limit for each host: one running thread per available processor.
-- A per-host override. Set a fixed number, or set it back to `auto`.
-- An overall limit across all hosts, or `unlimited`.
-- Overflow: a new chat that waits for a full machine starts on a free machine that meets its project's needs.
-- A Settings section that lists every host with its capacity, detected system and tools, its limits, and whether it takes overflow.
+Open **Plugins → Installed plugins → Concurrency Limit**. Auto allows one thread per available processor on each host. Set a fixed limit or clear the field to restore Auto. The overall limit starts at unlimited. A limit of 0 pauses ordinary starts in that scope.
 
-## How it works
+New turns wait when a limit is reached. Active turns continue. Standalone and automatic compaction can run at capacity.
 
-Before Omnyo sends a message to an idle thread, the plugin counts the threads that are running. If the count meets the limit for that host, or the overall limit, the message waits. The thread shows why it waits. A message to a thread that is already running is not held. Standalone compaction in an existing chat can start at capacity. Automatic compaction before the prompt cache expires also runs outside the running count. When a thread goes idle, fails, is archived, or finishes that compaction, the plugin rechecks the line.
+## Choose trusted destinations
 
-With overflow on, a waiting new chat moves before its first turn when its machine is full and the overall limit still has room. The plugin picks the eligible machine with the most free slots. A machine is eligible when Omnyo can start the chat there, the machine takes overflow, and it meets the project's needs. A project without declared needs stays on machines with the same operating system as the machine it was started for. Each machine reports its system, architecture, full Xcode and NVIDIA GPU, and can carry tags such as `dia` for things Omnyo cannot detect.
+1. Under **Trusted destinations**, enable sending from the machine where you normally start chats. Select each machine you trust to receive the project and run setup. New machines start unselected.
+2. Leave **Include local edits** off for a copy of the Git base commit. Turn it on only if all selected destinations, including ones you add later, can receive staged and unstaged changes, deletions and eligible untracked files from this origin.
+3. Turn on **Start waiting chats on a free machine**. Turn it off to pause all overflow and keep your choices. To block incoming chats on one machine, turn off its switch under **Host limits**.
 
-Only new chats move. A chat started on a machine you picked stays there, and so do forks, child chats and chats working in a machine's own checkout. A chat whose first message mentions Xcode, iOS, a simulator, TestFlight or releasing also stays on its machine, because those steps usually need it. A chat that moved and later needs its original machine runs those steps there from the same chat with `omnyo temporary-copy run`. A moved chat's transcript starts with "Started on Mac Air because Mac Pro was full." A chat never changes its model or permission mode by moving; a machine that cannot serve them is skipped.
+Legacy settings keep the old filters and copy committed files only. **Use per-machine rules** clears implicit routes. Choose destinations for each origin.
+
+## Where a chat starts
+
+A new chat can move once before its first turn if the original machine is full, overloaded or incompatible. The overall limit applies. Omnyo checks resources, requirements, model and permissions. It prefers a matching system and architecture, then the same system, then spare capacity. If none qualifies, Omnyo waits and checks again.
+
+Under **Project needs**, leave the field blank for automatic matching or enter comma-separated requirements. Use `macos`, `windows`, `linux`, `arm64`, `x64`, `xcode`, `ios-simulator`, `nvidia-gpu` or `tag:<name>`. With per-machine rules, a project can run across systems by default. Asking to run an iOS simulator requires a Mac with a usable runtime. Mentioning iOS alone doesn't restrict the destination.
+
+Pick a machine explicitly to keep the chat there. Forks, child chats and chats tied to a machine’s checkout stay put. A moved Git chat gets a [temporary copy](../environment-temporary-copy/PLUGIN_OVERVIEW.md) even on a machine that already has the project. Later steps that need the original machine can run there with `omnyo temporary-copy run`.
 
 ## For agents and scripts
 
-Use the `omnyo concurrency-limit` command:
+Use `omnyo machine list` to find the host IDs. Omit a value to inspect the setting.
 
-- `omnyo concurrency-limit status` shows the effective limits, machine facts and overflow.
-- `omnyo concurrency-limit global unlimited|<limit>` sets the overall limit.
-- `omnyo concurrency-limit host <host-id> auto|<limit>` sets one host.
-- `omnyo concurrency-limit host <host-id> --overflow on|off --tags a,b` sets whether a host takes overflow and its tags.
-- `omnyo concurrency-limit overflow on|off` switches overflow.
-- `omnyo concurrency-limit needs <project-id> <needs>|same-os` sets what a project's chats need, from `macos`, `windows`, `linux`, `arm64`, `x64`, `xcode`, `nvidia-gpu` or `tag:<name>`.
+```sh
+omnyo concurrency-limit status [--json]
+omnyo concurrency-limit global [unlimited|<limit>] [--json]
+omnyo concurrency-limit host <host-id> [auto|<limit>] [--overflow on|off] [--tags a,b] [--json]
+omnyo concurrency-limit overflow [on|off] [--json]
+omnyo concurrency-limit origin <host-id> [on|off] [--destinations host-b,host-c] [--local-edits on|off] [--json]
+omnyo concurrency-limit needs <project-id> [<needs>|auto|any-os] [--json]
+```
 
-Add `--json` for machine-readable output. Limits go from 0 to 10000. A limit of 0 holds ordinary turns in that scope. Standalone compaction in existing chats can still start. To move one waiting chat by hand, use `omnyo thread start-on <thread-id> --machine <machine>`.
+Changing an origin replaces legacy routing. `--destinations` replaces its list. Pass `--destinations ""` to clear it. A host can refuse all incoming chats with `--overflow off`.
+
+Limits range from 0 to 10000. Use `omnyo thread start-on <thread-id>` to inspect available destinations for a waiting chat and add `--machine <machine>` to move it manually.
 
 ## Credits
 

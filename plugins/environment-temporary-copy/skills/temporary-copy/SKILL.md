@@ -1,51 +1,48 @@
 ---
 name: temporary-copy
-description: "Use when a chat runs in a temporary copy on another machine because its own was full: run Xcode builds, simulators, git push or releases on the original machine, and sync commits back."
+description: "Use a temporary Git copy on another machine, sync commits back and run authorized steps on the original machine."
 ---
 
 # Temporary copies
 
-A chat whose transcript starts with "Started on <machine> because <machine> was
-full." and whose workspace is under
-`plugins/environment-temporary-copy/host-data/copies/` runs in a temporary copy.
-Omnyo also adds a note to such a chat's instructions naming both machines. Commit
-there as usual. Omnyo copies the commits back to the original checkout after each
-turn and before the copy is deleted.
+Check the chat's instructions for the original machine and copy location.
+Keep work in the temporary copy. Check Git status before editing. The copy
+may include the user's staged, unstaged and untracked files. Preserve them.
+Commit only your own changes. Omnyo sends commits back after each turn.
 
-The copy's machine may lack tools the original machine has, such as Xcode,
-simulators or release access, and the copy has no git remote. Run those steps
-on the original machine:
+If project setup left dependencies missing, prepare and verify them within
+your permissions. For a step that needs the original machine, verify that
+the required tools or device are available there and that the step is
+authorized. Stop and report the gap if either check fails.
 
 ```sh
 omnyo temporary-copy run "$OMNYO_THREAD_ID" -- xcodebuild -version
-omnyo temporary-copy run "$OMNYO_THREAD_ID" -- 'git push origin HEAD:main'
 ```
 
-`run` sends your commits and uncommitted changes, runs the command on the
-original machine in a checkout of this chat's branch, prints the output, exits
-with the command's exit code and brings back commits the command made. One
-quoted argument is run as a shell command; several arguments are quoted for you.
-`OMNYO_THREAD_ID` is set for the command, so release tooling reports back to this
-chat.
+`run` sends the chat's commits and uncommitted changes, runs the command in
+a separate checkout on the original machine, prints the output and brings
+back commits the command made. One quoted argument runs as a shell command.
+Multiple arguments are quoted for you. The command inherits `OMNYO_THREAD_ID`.
 
 For a job longer than about ten minutes, start it detached, follow it, then
 bring back its commits:
 
 ```sh
-omnyo temporary-copy run "$OMNYO_THREAD_ID" --detach -- pnpm private:ship --version X.Y.Z
+omnyo temporary-copy run "$OMNYO_THREAD_ID" --detach -- <command>
 omnyo terminal output <terminal-id>
 omnyo temporary-copy pull "$OMNYO_THREAD_ID"
 ```
 
-When a pull reports that the copy could not fast-forward, the commits are at
-`refs/omnyo/from-origin` in the copy; merge them yourself. Uncommitted files a
-command leaves on the original machine are listed, not copied back.
+When a pull cannot fast-forward, preserve the commits at
+`refs/omnyo/from-origin` and inspect the divergence before integrating.
+Recover any uncommitted files left on the original machine before another
+run or cleanup. Follow an existing terminal through a timeout or reconnect
+instead of starting the command again.
 
 Commits that build on history this copy lacks, for example after a step
 merged or rebased onto newer `main`, cannot come back. The output names the
-ref that keeps them on the original machine; push or merge them there with
-another `run`. `run` and `pull` refuse while a step still runs or its
-machine is reconnecting; follow the terminal they name, then retry.
+ref that keeps them on the original machine. Preserve it until the work is
+safely integrated.
 
 To copy commits back without running anything, use
 `omnyo temporary-copy sync "$OMNYO_THREAD_ID" --json`. It names the original machine,

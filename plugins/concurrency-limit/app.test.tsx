@@ -79,7 +79,219 @@ function configurationInput(input: unknown): ConfigurationInput {
   };
 }
 
+function renderOverflow(overflow: unknown, availableHosts = hosts) {
+  return renderSlot(
+    app.settingsSections[0]!,
+    {},
+    {
+      rpc: {
+        getConfiguration: () => ({
+          globalLimit: 5,
+          hostOverrides: [],
+          overflow,
+          hosts: availableHosts,
+          projects: [{ id: "proj-a", name: "App", needs: null }],
+        }),
+        setConfiguration: (input) => ({
+          ...configurationInput(input),
+          hosts: availableHosts,
+          projects: [{ id: "proj-a", name: "App", needs: null }],
+        }),
+      },
+    },
+  );
+}
+
 describe("Concurrency limit settings", () => {
+  it("keeps legacy routing until the owner switches to an empty trust list", async () => {
+    const overflow = { ...overflowOff, enabled: true };
+    const slot = renderOverflow(overflow);
+
+    const migrate = await slot.findByRole("button", {
+      name: "Use per-machine rules",
+    });
+
+    expect(slot.queryByRole("checkbox")).toBeNull();
+    expect(
+      slot.rpcCalls.some((call) => call.method === "setConfiguration"),
+    ).toBe(false);
+    fireEvent.click(migrate);
+    await slot.findByRole("switch", { name: "Send new chats from Laptop" });
+    expect(slot.rpcCalls.at(-1)).toEqual({
+      method: "setConfiguration",
+      input: {
+        globalLimit: 5,
+        hostOverrides: [],
+        overflow: { ...overflow, origins: [] },
+      },
+    });
+  });
+
+  it("trusts only selected destinations and saves local edits separately while globally paused", async () => {
+    const slot = renderOverflow({ ...overflowOff, origins: [] });
+
+    const send = await slot.findByRole("switch", {
+      name: "Send new chats from Laptop",
+    });
+
+    const global = slot.getByRole("switch", {
+      name: "Start waiting chats on a free machine",
+    });
+
+    expect(global.getAttribute("aria-checked")).toBe("false");
+    fireEvent.click(send);
+
+    const studio = await slot.findByRole("checkbox", {
+      name: "Trust Studio for Laptop",
+    });
+
+    expect(studio.getAttribute("aria-checked")).toBe("false");
+    expect(
+      slot.queryByRole("checkbox", { name: "Trust Laptop for Laptop" }),
+    ).toBeNull();
+    expect(slot.getByText("Choose a destination to send chats.")).toBeTruthy();
+    fireEvent.click(studio);
+    await waitFor(() =>
+      expect(studio.getAttribute("aria-checked")).toBe("true"),
+    );
+
+    const edits = slot.getByRole("checkbox", {
+      name: "Include local edits from Laptop",
+    });
+
+    expect(edits.getAttribute("aria-checked")).toBe("false");
+    expect(
+      slot.getByText(/staged, unstaged, and eligible untracked files/),
+    ).toBeTruthy();
+    fireEvent.click(edits);
+    await waitFor(() =>
+      expect(edits.getAttribute("aria-checked")).toBe("true"),
+    );
+
+    const origins = [
+      {
+        hostId: "host-a",
+        enabled: true,
+        destinationHostIds: ["host-b"],
+        includeLocalEdits: true,
+      },
+    ];
+
+    expect(slot.rpcCalls.at(-1)?.input).toEqual({
+      globalLimit: 5,
+      hostOverrides: [],
+      overflow: { ...overflowOff, origins },
+    });
+    fireEvent.click(global);
+    await waitFor(() =>
+      expect(global.getAttribute("aria-checked")).toBe("true"),
+    );
+    fireEvent.click(send);
+    await waitFor(() =>
+      expect(send.getAttribute("aria-checked")).toBe("false"),
+    );
+    expect(slot.rpcCalls.at(-1)?.input).toEqual({
+      globalLimit: 5,
+      hostOverrides: [],
+      overflow: {
+        ...overflowOff,
+        enabled: true,
+        origins: [{ ...origins[0], enabled: false }],
+      },
+    });
+  });
+
+  it("distinguishes namesakes and shows why a trusted destination cannot start a chat", async () => {
+    const unavailable = {
+      ...hosts[0]!,
+      id: "host-c",
+      name: "Studio",
+      overflowUnavailableReason: "High memory pressure",
+    };
+
+    const slot = renderOverflow(
+      {
+        ...overflowOff,
+        enabled: true,
+        origins: [
+          { hostId: "host-a", enabled: true, destinationHostIds: ["host-b"] },
+        ],
+      },
+      [...hosts, unavailable],
+    );
+
+    expect(
+      (
+        await slot.findByRole("checkbox", {
+          name: "Trust Studio (host-b) for Laptop",
+        })
+      ).getAttribute("aria-checked"),
+    ).toBe("true");
+    expect(
+      slot
+        .getByRole("checkbox", { name: "Trust Studio (host-c) for Laptop" })
+        .getAttribute("aria-checked"),
+    ).toBe("false");
+    expect(slot.getByText("High memory pressure")).toBeTruthy();
+    expect(slot.getAllByText("Offline")).toHaveLength(2);
+  });
+
+  it("allows revocation through a receiver veto and leaves other origins and newly connected hosts alone", async () => {
+    const laptop = {
+      hostId: "host-a",
+      enabled: true,
+      destinationHostIds: ["host-b"],
+    };
+
+    const studio = {
+      hostId: "host-b",
+      enabled: true,
+      destinationHostIds: ["host-a"],
+    };
+
+    const overflow = {
+      ...overflowOff,
+      enabled: true,
+      origins: [laptop, studio],
+      hosts: [{ hostId: "host-b", takesOverflow: false, tags: ["fast"] }],
+    };
+
+    const slot = renderOverflow(overflow, [
+      hosts[0]!,
+      { ...hosts[1]!, takesOverflow: false },
+      { ...hosts[0]!, id: "host-c", name: "Desktop" },
+    ]);
+
+    const vetoed = await slot.findByRole("checkbox", {
+      name: "Trust Studio for Laptop",
+    });
+
+    expect(slot.getByText("Receiving off")).toBeTruthy();
+    expect(
+      slot
+        .getByRole("checkbox", { name: "Trust Desktop for Laptop" })
+        .getAttribute("aria-checked"),
+    ).toBe("false");
+    expect(
+      slot
+        .getByRole("switch", { name: "Send new chats from Desktop" })
+        .getAttribute("aria-checked"),
+    ).toBe("false");
+    fireEvent.click(vetoed);
+    await waitFor(() =>
+      expect(vetoed.getAttribute("aria-checked")).toBe("false"),
+    );
+    expect(vetoed.hasAttribute("disabled")).toBe(true);
+    expect(slot.rpcCalls.at(-1)?.input).toEqual({
+      globalLimit: 5,
+      hostOverrides: [],
+      overflow: {
+        ...overflow,
+        origins: [{ ...laptop, destinationHostIds: [] }, studio],
+      },
+    });
+  });
+
   it("shows compact automatic per-host defaults", async () => {
     const slot = renderSlot(
       app.settingsSections[0]!,

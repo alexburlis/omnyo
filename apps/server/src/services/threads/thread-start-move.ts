@@ -6,14 +6,15 @@ import {
   getThreadStartupContext,
   listPublicHosts,
   listQueuedThreadMessages,
-  LOCAL_OWNER_USER_ID,
   queuedThreadMessages,
   threads,
   type QueuedThreadMessageRow,
 } from "@omnyo/db";
 import {
   clampPermissionModeToCeiling,
-  pathLooksRuntimeReadable,
+  modelSessionOptionConflict,
+  type ClaudeProfileBinding,
+  type SessionOptionSelections,
   type JsonValue,
   type PermissionMode,
   type Thread,
@@ -42,7 +43,21 @@ import { requestQueuedMessageDispatch } from "./queued-message-dispatch.js";
 import { validateProviderSelection } from "./thread-environment-placement.js";
 import type { ThreadProvisionEnvironmentIntent } from "./thread-startup-store.js";
 
-export const TEMPORARY_COPY_ENVIRONMENT_PROVIDER_ID = "temporary-copy";
+import { assertHostAllowsExecutionForUser } from "./thread-host-admission.js";
+import { resolvePendingThreadSessionOptions } from "./thread-session-options.js";
+import { resolveNewThreadClaudeProfile } from "../providers/claude-profiles.js";
+import {
+  isAdoptFormWorktreeInputs,
+  isDefaultCheckout,
+  referencesMachineFile,
+  TEMPORARY_COPY_ENVIRONMENT_PROVIDER_ID,
+  OVERFLOW_PLUGIN_ID,
+  overflowRoute,
+  overflowHookActive,
+  overflowHealth,
+} from "./automatic-overflow.js";
+
+export { TEMPORARY_COPY_ENVIRONMENT_PROVIDER_ID };
 
 export type WaitingStartMoveRefusal = Extract<
   ThreadStartMachineResponse,
@@ -68,6 +83,7 @@ export interface MoveRouteContext {
   originSourcePath: string | null;
   targetHasCheckout: boolean;
   temporaryCopyAvailable: boolean;
+  includeLocalEdits?: boolean;
 }
 
 export interface MoveRoute {
@@ -87,6 +103,8 @@ interface PreparedMove {
   context: PendingThreadStartContext;
   intent: ProviderIntent;
   targetIntent: ProviderIntent;
+  binding: ClaudeProfileBinding | null;
+  selections: SessionOptionSelections;
 }
 
 function refuse(
@@ -96,13 +114,28 @@ function refuse(
   return { kind: "refused", code, message };
 }
 
-function isAdoptFormWorktreeInputs(inputs: JsonValue | null): boolean {
-  return (
-    typeof inputs === "object" &&
-    inputs !== null &&
-    !Array.isArray(inputs) &&
-    inputs.kind === "existing"
-  );
+function temporaryCopy(
+  context: MoveRouteContext,
+  worktree: JsonValue | null,
+): MoveRoute | WaitingStartMoveRefusal {
+  if (!context.temporaryCopyAvailable || context.originSourcePath === null) {
+    return refuse(
+      "no_checkout",
+      "Omnyo cannot prepare a temporary copy from the original checkout.",
+    );
+  }
+
+  return {
+    environmentProviderId: TEMPORARY_COPY_ENVIRONMENT_PROVIDER_ID,
+    inputs: {
+      sourceHostId: context.originHostId,
+      sourcePath: context.originSourcePath,
+      worktree,
+      ...(context.includeLocalEdits === undefined
+        ? {}
+        : { includeLocalEdits: context.includeLocalEdits }),
+    },
+  };
 }
 
 const moveRules: ReadonlyMap<string, MoveRule> = new Map<string, MoveRule>([
@@ -114,6 +147,17 @@ const moveRules: ReadonlyMap<string, MoveRule> = new Map<string, MoveRule>([
     }),
   ],
   [
+    DEFAULT_ENVIRONMENT_PROVIDER_ID.projectCheckout,
+    (context) =>
+      context.includeLocalEdits !== undefined &&
+      isDefaultCheckout(context.inputs, context.originSourcePath)
+        ? temporaryCopy(context, { branch: { kind: "named", name: "HEAD" } })
+        : refuse(
+            "not_movable",
+            "This chat works in its machine's own checkout.",
+          ),
+  ],
+  [
     DEFAULT_ENVIRONMENT_PROVIDER_ID.gitWorktree,
     (context) => {
       if (isAdoptFormWorktreeInputs(context.inputs)) {
@@ -123,31 +167,17 @@ const moveRules: ReadonlyMap<string, MoveRule> = new Map<string, MoveRule>([
         );
       }
 
-      if (context.targetHasCheckout) {
+      if (
+        context.targetHasCheckout &&
+        context.includeLocalEdits === undefined
+      ) {
         return {
           environmentProviderId: DEFAULT_ENVIRONMENT_PROVIDER_ID.gitWorktree,
           inputs: context.inputs,
         };
       }
 
-      if (
-        !context.temporaryCopyAvailable ||
-        context.originSourcePath === null
-      ) {
-        return refuse(
-          "no_checkout",
-          "The target machine has no checkout of this project.",
-        );
-      }
-
-      return {
-        environmentProviderId: TEMPORARY_COPY_ENVIRONMENT_PROVIDER_ID,
-        inputs: {
-          sourceHostId: context.originHostId,
-          sourcePath: context.originSourcePath,
-          worktree: context.inputs,
-        },
-      };
+      return temporaryCopy(context, context.inputs);
     },
   ],
 ]);
@@ -169,17 +199,6 @@ function storedPromptItems(content: string): unknown[] {
   if (Array.isArray(parsed)) return parsed.flat();
 
   return [];
-}
-
-function referencesMachineFile(item: unknown): boolean {
-  if (typeof item !== "object" || item === null) return false;
-  const reference = item as { type?: unknown; path?: unknown };
-
-  return (
-    (reference.type === "localFile" || reference.type === "localImage") &&
-    typeof reference.path === "string" &&
-    pathLooksRuntimeReadable(reference.path)
-  );
 }
 
 function permitsMode(ceiling: PermissionMode, mode: PermissionMode): boolean {
@@ -211,7 +230,9 @@ function readPendingContext(
 function checkMovableThread(
   deps: Pick<AppDeps, "db">,
   args: MoveWaitingThreadStartArgs,
-): WaitingStartMoveRefusal | Omit<PreparedMove, "targetIntent"> {
+):
+  | WaitingStartMoveRefusal
+  | Omit<PreparedMove, "targetIntent" | "binding" | "selections"> {
   const thread = getThread(deps.db, args.threadId);
 
   if (thread === null) {
@@ -256,7 +277,12 @@ function checkMovableThread(
     return refuse("not_movable", "A forked chat stays with its source.");
   }
 
-  if (args.initiator.kind === "plugin" && pending.context.machinePinned) {
+  if (
+    args.initiator.kind === "plugin" &&
+    (pending.context.machinePinned ||
+      intent.automaticOrigin !== undefined ||
+      intent.machine.clonePath !== undefined)
+  ) {
     return refuse("pinned", "This chat is pinned to its machine.");
   }
 
@@ -267,6 +293,10 @@ function checkMovableThread(
       "no_waiting_start",
       "This chat has no waiting first message.",
     );
+  }
+
+  if (args.initiator.kind === "plugin" && (startRow.sendAt ?? 0) > Date.now()) {
+    return refuse("not_waiting", "This chat is scheduled to start later.");
   }
 
   if (startRow.claimedAt !== null) {
@@ -306,6 +336,8 @@ export interface StartMoveTargetProbe {
     hostId: string;
     providerId: string;
     model: string;
+    selections: SessionOptionSelections;
+    claudeProfileId?: string;
     ownerUserId?: string;
   }): Promise<boolean>;
 }
@@ -320,28 +352,77 @@ export function hostRpcTargetProbe(deps: AppDeps): StartMoveTargetProbe {
           ?.status === "ready"
       );
     },
-    async modelOffered({ hostId, providerId, model, ownerUserId }) {
+    async modelOffered({
+      hostId,
+      providerId,
+      model,
+      ownerUserId,
+      claudeProfileId,
+      selections,
+    }) {
       const catalog = await resolveSystemProviderModels(deps, {
         hostId,
         providerId,
+        ...(claudeProfileId === undefined ? {} : { claudeProfileId }),
         ...(ownerUserId === undefined ? {} : { ownerUserId }),
       });
 
       return (
         catalog.modelLoadError === null &&
         [...catalog.models, ...catalog.selectedOnlyModels].some(
-          (entry) => entry.id === model || entry.model === model,
+          (entry) =>
+            (entry.id === model || entry.model === model) &&
+            modelSessionOptionConflict(entry, selections) === null,
         )
       );
     },
   };
 }
 
-async function checkTarget(
+function checkTarget(
   deps: AppDeps,
-  probe: StartMoveTargetProbe,
-  args: { thread: Thread; startRow: QueuedThreadMessageRow; hostId: string },
-): Promise<WaitingStartMoveRefusal | null> {
+  args: MoveWaitingThreadStartArgs,
+  startRow: QueuedThreadMessageRow,
+) {
+  const ownerUserId = getThread(deps.db, args.threadId)?.ownerUserId;
+
+  if (!ownerUserId)
+    return refuse("thread_not_found", "This chat no longer exists.");
+
+  try {
+    for (const hostId of [args.expectedHostId, args.hostId])
+      assertHostAllowsExecutionForUser(deps, {
+        hostId,
+        ownerUserId,
+        ownerOnly: true,
+      });
+  } catch (error) {
+    if (error instanceof ApiError)
+      return refuse(
+        "target_unavailable",
+        "The chat owner needs execution access to both machines.",
+      );
+    throw error;
+  }
+
+  const route =
+    args.initiator.kind === "plugin" &&
+    args.initiator.pluginId === OVERFLOW_PLUGIN_ID
+      ? overflowRoute(deps.db, args.expectedHostId, args.hostId)
+      : { kind: "legacy" as const };
+
+  if (
+    route.kind === "disabled" ||
+    (route.kind === "explicit" &&
+      (!overflowHookActive() ||
+        overflowHealth(deps, args.hostId).status !== "healthy"))
+  ) {
+    return refuse(
+      "target_unavailable",
+      "That machine needs permission and recent healthy readings to take this chat.",
+    );
+  }
+
   const host = getHost(deps.db, args.hostId);
   const withStatus = getNonDestroyedHostWithStatus(deps, args.hostId);
 
@@ -359,44 +440,14 @@ async function checkTarget(
     );
   }
 
-  if (!permitsMode(host.maxPermissionMode, args.startRow.permissionMode)) {
+  if (!permitsMode(host.maxPermissionMode, startRow.permissionMode)) {
     return refuse(
       "permission_ceiling",
       `That machine allows up to ${host.maxPermissionMode} mode.`,
     );
   }
 
-  const ownerUserId =
-    getThread(deps.db, args.thread.id)?.ownerUserId ?? LOCAL_OWNER_USER_ID;
-
-  const agentReady = await probe.agentReady({
-    hostId: args.hostId,
-    providerId: args.thread.providerId,
-    ownerUserId,
-  });
-
-  if (!agentReady) {
-    return refuse(
-      "agent_not_ready",
-      "This chat's agent isn't ready on that machine.",
-    );
-  }
-
-  const modelOffered = await probe.modelOffered({
-    hostId: args.hostId,
-    providerId: args.thread.providerId,
-    model: args.startRow.model,
-    ownerUserId,
-  });
-
-  if (!modelOffered) {
-    return refuse(
-      "model_unavailable",
-      "That machine doesn't offer this chat's model.",
-    );
-  }
-
-  return null;
+  return { kind: "allowed" as const, ownerUserId, route };
 }
 
 async function prepareMove(
@@ -415,16 +466,68 @@ async function prepareMove(
     );
   }
 
-  const targetIssue = await checkTarget(deps, probe, {
-    thread: movable.thread,
-    startRow: movable.startRow,
-    hostId: args.hostId,
-  });
+  const target = checkTarget(deps, args, movable.startRow);
 
-  if (targetIssue !== null) return targetIssue;
+  if (target.kind === "refused") return target;
+  const { ownerUserId } = target;
+  const { providerId, projectId } = movable.thread;
+  const { hostId } = args;
+  const selections = resolvePendingThreadSessionOptions(deps.db, args.threadId);
+  let binding: ClaudeProfileBinding | null;
+
+  try {
+    const [agentReady, resolved] = await Promise.all([
+      probe.agentReady({ hostId, providerId, ownerUserId }),
+      resolveNewThreadClaudeProfile(deps, {
+        hostId,
+        providerId,
+        projectId,
+        callerUserId: ownerUserId,
+        selection: movable.context.unprofiled
+          ? { kind: "unprofiled" }
+          : undefined,
+      }),
+    ]);
+
+    if (!agentReady)
+      return refuse(
+        "agent_not_ready",
+        "This chat's agent isn't ready on that machine.",
+      );
+    binding = resolved;
+
+    if (movable.thread.claudeProfileBinding && !binding)
+      return refuse(
+        "agent_not_ready",
+        "That machine needs an available Claude profile.",
+      );
+
+    if (
+      !(await probe.modelOffered({
+        hostId,
+        providerId,
+        ownerUserId,
+        model: movable.startRow.model,
+        selections,
+        ...(binding ? { claudeProfileId: binding.profileId } : {}),
+      }))
+    ) {
+      return refuse(
+        "model_unavailable",
+        "That machine doesn't offer this chat's model and settings.",
+      );
+    }
+  } catch (error) {
+    if (error instanceof ApiError)
+      return refuse("agent_not_ready", error.message);
+    throw error;
+  }
 
   const route = routeWaitingStartMove(movable.intent.environmentProviderId, {
     inputs: movable.intent.inputs,
+    ...(target.route.kind === "explicit"
+      ? { includeLocalEdits: target.route.includeLocalEdits }
+      : {}),
     originHostId: args.expectedHostId,
     originSourcePath:
       getProjectSourceByHost(
@@ -464,7 +567,12 @@ async function prepareMove(
 
   return {
     ...movable,
+    binding,
+    selections,
     targetIntent: {
+      ...(target.route.kind === "explicit"
+        ? { automaticOrigin: args.expectedHostId }
+        : {}),
       type: "provider",
       environmentProviderId: route.environmentProviderId,
       machine: { type: "existing", hostId: args.hostId },
@@ -475,10 +583,35 @@ async function prepareMove(
 }
 
 function commitMove(
-  deps: Pick<AppDeps, "db">,
+  deps: AppDeps,
   prepared: PreparedMove,
   args: MoveWaitingThreadStartArgs,
 ): WaitingStartMoveRefusal | null {
+  const current = checkMovableThread(deps, args);
+
+  if (current.kind === "refused") return current;
+  const target = checkTarget(deps, args, current.startRow);
+
+  if (target.kind === "refused") return target;
+  const inputs = prepared.targetIntent.inputs;
+
+  if (
+    (target.route.kind === "explicit") !==
+      (prepared.targetIntent.automaticOrigin !== undefined) ||
+    (target.route.kind === "explicit" &&
+      prepared.targetIntent.environmentProviderId ===
+        TEMPORARY_COPY_ENVIRONMENT_PROVIDER_ID &&
+      (!inputs ||
+        typeof inputs !== "object" ||
+        Array.isArray(inputs) ||
+        inputs.includeLocalEdits !== target.route.includeLocalEdits)) ||
+    JSON.stringify(
+      resolvePendingThreadSessionOptions(deps.db, args.threadId),
+    ) !== JSON.stringify(prepared.selections)
+  ) {
+    return refuse("machine_changed", "The chat settings changed while moving.");
+  }
+
   return deps.db.transaction(
     (tx) => {
       const claimed = tx
@@ -499,7 +632,12 @@ function commitMove(
 
       const startRow = getQueuedThreadStartMessage(tx, prepared.thread.id);
 
-      if (startRow?.id !== prepared.startRow.id) {
+      if (
+        startRow?.id !== prepared.startRow.id ||
+        startRow.model !== prepared.startRow.model ||
+        startRow.content !== prepared.startRow.content ||
+        startRow.permissionMode !== prepared.startRow.permissionMode
+      ) {
         return refuse("machine_changed", "This chat changed while moving.");
       }
 
@@ -516,6 +654,7 @@ function commitMove(
       const changes = tx
         .update(threads)
         .set({
+          claudeProfileBinding: prepared.binding,
           startupContext: JSON.stringify({ kind: "pending", ...nextContext }),
         })
         .where(
@@ -586,7 +725,8 @@ export async function listWaitingStartMachines(
       ? intent.machine.hostId
       : null;
 
-  const hosts = listPublicHosts(deps.db);
+  const ownerUserId = getThread(deps.db, args.threadId)?.ownerUserId;
+  const hosts = ownerUserId ? listPublicHosts(deps.db, { ownerUserId }) : [];
 
   const machines = await Promise.all(
     hosts
