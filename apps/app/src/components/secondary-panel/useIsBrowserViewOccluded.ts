@@ -2,7 +2,9 @@ import { type RefObject, useEffect, useState } from "react";
 import { BROWSER_VIEW_BOUNDS_SYNC_EVENT } from "@/lib/browser-view-bounds-sync";
 
 const selector =
-  '[data-omnyo-portaled-overlay], [aria-modal="true"], dialog[open], [popover]';
+  '[data-omnyo-portaled-overlay], [aria-modal="true"], dialog[open], [popover], [data-sonner-toast]';
+
+type SetToastLimits = (top: number, bottom: number) => void;
 
 /** More than one native child can overlap the same passive hint. */
 const hiddenByViews = new WeakMap<HTMLElement, number>();
@@ -32,6 +34,7 @@ export function observeNativeViewOcclusion(
   bounds: () => DOMRect | undefined,
   publish: (occluded: boolean) => void,
   content?: HTMLElement | null,
+  setToastLimits?: SetToastLimits,
 ) {
   let frame: number | undefined;
   let previous: boolean | undefined;
@@ -42,6 +45,10 @@ export function observeNativeViewOcclusion(
 
   const OVERLAY_ATTR_FILTER = [
     "data-omnyo-native-occlusion",
+    "data-visible",
+    "data-mounted",
+    "data-removed",
+    "data-y-position",
     "data-omnyo-retention-hidden",
     "hidden",
     "inert",
@@ -162,6 +169,8 @@ export function observeNativeViewOcclusion(
     const hints = new Set<HTMLElement>();
     let covered = false;
     let moving = false;
+    let top = 0;
+    let bottom = Infinity;
 
     for (const element of overlays) {
       // INVARIANT: The hosting shelf cannot occlude its own native child.
@@ -169,6 +178,16 @@ export function observeNativeViewOcclusion(
         (content && element.contains(content)) ||
         element.dataset.state === "closed" ||
         element.closest("[hidden], [inert], [data-omnyo-retention-hidden]")
+      )
+        continue;
+
+      const toast = element.hasAttribute("data-sonner-toast");
+
+      if (
+        toast &&
+        (element.dataset.visible !== "true" ||
+          element.dataset.mounted !== "true" ||
+          element.dataset.removed === "true")
       )
         continue;
 
@@ -188,6 +207,18 @@ export function observeNativeViewOcclusion(
       if (!rect || box.width <= 0 || box.height <= 0) continue;
 
       const intersects = rectsIntersect(rect, box);
+
+      // INVARIANT: Hiding a browser pauses media, even for an indefinite notification.
+      if (toast && setToastLimits) {
+        if (intersects && getComputedStyle(element).visibility === "visible") {
+          if (element.dataset.yPosition === "bottom")
+            bottom = Math.min(bottom, Math.floor(box.top));
+          else top = Math.max(top, Math.ceil(box.bottom));
+        }
+
+        continue;
+      }
+
       const mode = element.dataset.omnyoNativeOcclusion;
 
       // INVARIANT: A passive hint must not hide a browser or interrupt media.
@@ -216,6 +247,8 @@ export function observeNativeViewOcclusion(
 
     for (const hint of hiddenHints) if (!hints.has(hint)) markHint(hint, false);
     hiddenHints = hints;
+
+    setToastLimits?.(top, bottom);
 
     if (previous !== covered) {
       previous = covered;
@@ -365,12 +398,14 @@ export function observeNativeViewOcclusion(
 export function useIsBrowserViewOccluded(
   contentRef: RefObject<HTMLElement | null>,
   enabled: boolean,
+  setToastLimits?: SetToastLimits,
 ): boolean {
   const [occluded, setOccluded] = useState(false);
 
   useEffect(() => {
     if (!enabled) {
       setOccluded(false);
+      setToastLimits?.(0, Infinity);
 
       return;
     }
@@ -379,8 +414,9 @@ export function useIsBrowserViewOccluded(
       () => contentRef.current?.getBoundingClientRect(),
       setOccluded,
       contentRef.current,
+      setToastLimits,
     );
-  }, [contentRef, enabled]);
+  }, [contentRef, enabled, setToastLimits]);
 
   return enabled && occluded;
 }
