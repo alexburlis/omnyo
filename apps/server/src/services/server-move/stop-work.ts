@@ -23,6 +23,7 @@ export interface StopRunningServerWorkArgs {
 }
 
 export interface StopRunningWorkForAppUpdateArgs {
+  forceForUpdate?: true;
   hostId?: string;
   pollMs?: number;
   shouldContinue: () => boolean;
@@ -114,7 +115,19 @@ export async function stopRunningWorkForAppUpdate(
   await stopAllRunningThreads(
     deps,
     args,
-    (thread, environment) => stopThreadForAppUpdate(deps, thread, environment),
+    (thread, environment) => {
+      const force =
+        args.forceForUpdate &&
+        environment !== null &&
+        deps.hub.supportsForcedUpdateStop(environment.hostId);
+
+      return stopThreadForAppUpdate(
+        deps,
+        thread,
+        environment,
+        force ? { forceForUpdate: true } : {},
+      );
+    },
     () => listRunningWorkForHost(deps, args.hostId),
   );
 }

@@ -140,6 +140,7 @@ function stubSidebarBootstrapFetch(role = "owner"): void {
       if (url.includes("/api/v1/machine-access")) {
         return Response.json({
           requests: [],
+          globalAutomatic: { grantId: null, audit: [] },
           automatic: [],
           grants: [],
           audit: [],
@@ -344,6 +345,11 @@ describe("MachinesSettingsSection", () => {
 
     expect(await screen.findByText("No saved permissions.")).toBeDefined();
     expect(
+      screen
+        .getByRole("switch", { name: "Auto access for all machines" })
+        .getAttribute("aria-checked"),
+    ).toBe("false");
+    expect(
       within(monitor).getAllByRole("button", { name: /Resource usage on/ }),
     ).toHaveLength(2);
 
@@ -406,7 +412,9 @@ describe("MachinesSettingsSection", () => {
     expect(screen.queryByText(/Saved rules/u)).toBeNull();
     expect(sdk.hosts.health).not.toHaveBeenCalled();
     expect(
-      screen.queryByRole("switch", { name: /Automatic access/ }),
+      screen.queryByRole("switch", {
+        name: /Automatic access|Auto access for all machines/,
+      }),
     ).toBeNull();
   });
 

@@ -22,7 +22,9 @@ import {
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import { Input } from "@omnyo/shared-ui/input";
 import { Textarea } from "@omnyo/shared-ui/textarea";
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
+import { SettingsBackLink } from "@/components/settings/SettingsBackLink";
+import { resolveSettingsRoute } from "@/components/settings/settings-route";
 import { usePageBackgroundRefresh } from "@/lib/page-refresh-activity";
 import { SettingsWithControl } from "@/components/ui/settings-section.js";
 import { getPluginDetailRoutePath } from "@/lib/route-paths";
@@ -841,15 +843,34 @@ function PluginSettingsDetailsLink({
   pluginId: string;
   onBackToDetails?: () => void;
 }) {
+  const location = useLocation();
+  const route = resolveSettingsRoute(location);
+
   const content = (
     <>
-      <Icon name="ChevronLeft" className="size-3.5" aria-hidden />
+      {onBackToDetails ? (
+        <Icon name="ChevronLeft" className="size-3.5" aria-hidden />
+      ) : null}
       Plugin details
     </>
   );
 
   const className =
     "-ml-2 mb-3 h-7 gap-1 px-2 text-xs font-normal text-muted-foreground hover:text-foreground";
+
+  if (
+    onBackToDetails &&
+    route?.kind === "installed-detail" &&
+    route.pluginId === pluginId &&
+    route.detailsParent
+  ) {
+    return (
+      <SettingsBackLink
+        placement="inline"
+        className={cn("inline-flex items-center", className)}
+      />
+    );
+  }
 
   return onBackToDetails ? (
     <Button

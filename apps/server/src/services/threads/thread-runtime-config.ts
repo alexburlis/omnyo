@@ -34,7 +34,6 @@ import type { LoggedWorkSessionDeps } from "../../types.js";
 import { throwEnvironmentNotReady } from "../lib/lifecycle-api-errors.js";
 import { requireLiveThreadStoragePath } from "./thread-storage.js";
 import {
-  findPluginAgentTool,
   listPluginAgentTools,
   listPluginInstructionContributions,
   getPluginSkillRootContributions,
@@ -734,6 +733,17 @@ export async function resolveThreadRuntimeCommandConfig(
         : COMPLETION_ROUTE_INSTRUCTIONS,
     ].join(" ");
 
+    const registeredSchemas = dynamicToolContributions.some(
+      ({ pluginId }) => pluginId !== null,
+    )
+      ? new Map(
+          listPluginAgentTools().map(({ tool }) => [
+            tool.name,
+            tool.inputSchema,
+          ]),
+        )
+      : undefined;
+
     const catalog = deriveThreadContextCatalog({
       sessionId: daemonSessionId,
       threadId: args.thread.id,
@@ -755,8 +765,8 @@ export async function resolveThreadRuntimeCommandConfig(
         registeredInputSchema:
           contribution.pluginId === null
             ? contribution.tool.inputSchema
-            : (findPluginAgentTool(contribution.tool.name)?.record
-                .inputSchema ?? contribution.tool.inputSchema),
+            : (registeredSchemas?.get(contribution.tool.name) ??
+              contribution.tool.inputSchema),
       })),
       staticInstructions,
       dynamicInstructions: conditionalConfiguration.dynamicInstructions,

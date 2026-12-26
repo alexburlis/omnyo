@@ -144,6 +144,7 @@ export {
   requireThreadLifecycleEventApplied,
   listThreadAncestors,
   listThreadDescendants,
+  upsertThreadSearchSegments,
   findThreadSearchMatches,
   findThreadSearchCandidateIds,
   hydrateThreadSearchMatches,
@@ -164,6 +165,7 @@ export type {
   ThreadWithPendingInteractionState,
   ThreadExecutionOverride,
   UpdateThreadInput,
+  UpsertThreadSearchSegmentInput,
 } from "./threads.js";
 
 export {

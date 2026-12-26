@@ -68,10 +68,10 @@ const STATE_OF_WORK: Readonly<Record<WorkSummary["primary"]["label"], ChatState>
   "ready-to-archive": "done",
 };
 
-export function stateOfWork(work: WorkSummary | null, label = work?.primary.label): ChatState {
-  if (label === undefined) return "idle";
+function stateOfThread(thread: GroupThread): ChatState {
+  if (thread.work !== null) return STATE_OF_WORK[thread.work.primary.label];
 
-  return STATE_OF_WORK[label];
+  return thread.status === "active" && thread.runtimeStatus !== "waiting-for-host" ? "run" : "idle";
 }
 
 export interface ChatNode {
@@ -90,12 +90,12 @@ export function continuationLabel(node: Pick<ChatNode, "continuation">): string 
   return node.continuation ? "Earlier chat" : null;
 }
 
-function isWorking(work: WorkSummary | null): boolean {
-  return work?.primary.label === "working" || (work?.activity.length ?? 0) > 0;
+function isWorking(node: ChatNode): boolean {
+  return node.state === "run" || hasOwnActivity(node.thread);
 }
 
 export function showsUnread(node: ChatNode): boolean {
-  return node.thread.isUnread && node.state !== "run" && !isWorking(node.thread.work);
+  return node.thread.isUnread && !isWorking(node);
 }
 
 export function isProjectRoot(node: ChatNode): boolean {
@@ -112,7 +112,7 @@ export function rootAttention(node: ChatNode) {
 
   const root = isProjectRoot(node);
 
-  const running = root && isWorking(work);
+  const running = root && isWorking(node);
 
   const asking =
     running &&
@@ -124,7 +124,7 @@ export function rootAttention(node: ChatNode) {
     );
 
   return {
-    state: !root ? "idle" : asking ? "need" : stateOfWork(work, label),
+    state: !root ? "idle" : asking ? "need" : node.state,
     unread: root && showsUnread(node),
     running,
     asking,
@@ -152,12 +152,12 @@ export function threadActivityAt(
   return Math.max(thread.createdAt, thread.lastMessageAt ?? 0, thread.latestAttentionAt);
 }
 
+function newestCreatedFirst(a: ChatNode, b: ChatNode): number {
+  return b.thread.createdAt - a.thread.createdAt || a.thread.id.localeCompare(b.thread.id);
+}
+
 export function newestFirst(a: ChatNode, b: ChatNode): number {
-  return (
-    threadActivityAt(b.thread) - threadActivityAt(a.thread) ||
-    b.thread.createdAt - a.thread.createdAt ||
-    a.thread.id.localeCompare(b.thread.id)
-  );
+  return threadActivityAt(b.thread) - threadActivityAt(a.thread) || newestCreatedFirst(a, b);
 }
 
 /**
@@ -278,7 +278,7 @@ export function buildTree(threads: readonly GroupThread[]): ChatTree {
   for (const thread of threads) {
     if (thread.isHidden || thread.isArchived) continue;
 
-    const own = stateOfWork(thread.work);
+    const own = stateOfThread(thread);
 
     const explicitParentId = explicitParentOf(thread);
     const head = explicitParentId === null ? heads.get(thread.id) : undefined;
@@ -434,6 +434,8 @@ const STATE_RANK: Readonly<Record<ChatState, number>> = {
 };
 
 function bySectionOrder(key: ProjectSectionKey) {
+  if (key === "run") return (a: RootEntry, b: RootEntry) => newestCreatedFirst(a.node, b.node);
+
   return (a: RootEntry, b: RootEntry) =>
     (key === "pinned"
       ? 0
@@ -491,22 +493,26 @@ export function projectGroup(
 }
 
 export function groupProjects(tree: ChatTree): ProjectGroup[] {
-  const newest = new Map<string, number>();
+  const projects = new Map<string, { newest: number; roots: ChatNode[]; shelf: ChatNode[] }>();
 
-  for (const root of [...tree.roots, ...tree.shelf]) {
-    const { projectId } = root.thread;
-    const at = threadActivityAt(root.thread);
+  for (const list of ["roots", "shelf"] as const) {
+    for (const root of tree[list]) {
+      const { projectId } = root.thread;
+      const at = threadActivityAt(root.thread);
+      let project = projects.get(projectId);
 
-    newest.set(projectId, Math.max(newest.get(projectId) ?? at, at));
+      if (project === undefined) {
+        project = { newest: at, roots: [], shelf: [] };
+        projects.set(projectId, project);
+      } else project.newest = Math.max(project.newest, at);
+
+      project[list].push(root);
+    }
   }
 
-  return [...newest]
-    .sort(([a, aNewest], [b, bNewest]) => bNewest - aNewest || a.localeCompare(b))
-    .map(([projectId]) => {
-      const inProject = (root: ChatNode) => root.thread.projectId === projectId;
-
-      return projectGroup(projectId, tree.roots.filter(inProject), tree.shelf.filter(inProject));
-    });
+  return [...projects]
+    .sort(([a, left], [b, right]) => right.newest - left.newest || a.localeCompare(b))
+    .map(([projectId, { roots, shelf }]) => projectGroup(projectId, roots, shelf));
 }
 
 export function rootsInProject(families: readonly ChatNode[], projectId: string): ChatNode[] {
@@ -571,7 +577,7 @@ export function inboxSections(tree: ChatTree): InboxSection[] {
   return INBOX_SECTIONS.flatMap((section) => {
     const roots = inboxRoots(tree)
       .filter((root) => rootAttention(root).state === section.id)
-      .sort(newestFirst);
+      .sort(section.id === "run" ? newestCreatedFirst : newestFirst);
 
     return roots.length === 0 ? [] : [{ ...section, roots }];
   });

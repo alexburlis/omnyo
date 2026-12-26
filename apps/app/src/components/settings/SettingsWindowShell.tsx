@@ -1,7 +1,8 @@
 import { Suspense, useEffect, useRef } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { SidebarProvider } from "@/components/ui/sidebar";
-import { SettingsSidebar } from "./SettingsSidebar";
+import { CompactViewportOverrideProvider } from "@omnyo/shared-ui/hooks/use-compact-viewport";
+import { SettingsSidebarContent } from "./SettingsSidebar";
 import { SettingsRoute } from "@/views/settings-view-split";
 import { getOmnyoDesktopInfo } from "@/lib/omnyo-desktop";
 import { useSettingsNavState } from "./settings-nav";
@@ -15,6 +16,14 @@ const LAST_PANE = "omnyo.settings.lastPane";
  * window; desktop 1.0.340 and earlier still open this from the native menu bar.
  */
 export function SettingsWindowShell() {
+  return (
+    <CompactViewportOverrideProvider isCompactViewport={false}>
+      <SettingsWindowContent />
+    </CompactViewportOverrideProvider>
+  );
+}
+
+function SettingsWindowContent() {
   const location = useLocation();
   const navigate = useNavigate();
   const initial = useRef(true);
@@ -90,7 +99,11 @@ export function SettingsWindowShell() {
         className="flex w-48 shrink-0 border-r border-border"
         aria-label="Settings panes"
       >
-        <SettingsSidebar isResizing={false} onResizeMouseDown={() => {}} />
+        <SettingsSidebarContent
+          navigation={navigation}
+          isResizing={false}
+          onResizeMouseDown={() => {}}
+        />
       </aside>
       <PageRefreshActivityProvider>
         <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">

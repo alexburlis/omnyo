@@ -32,7 +32,7 @@ export function useSettingsNavSections(
   const role = useTeamMe().data?.role;
 
   return useMemo(() => {
-    if (role !== undefined && role !== "owner") {
+    if (role !== "owner") {
       return SETTINGS_NAV_SECTIONS.filter((section) =>
         isMemberAllowedSettingsSection(section.id, role),
       );
@@ -58,8 +58,8 @@ export function useSettingsNavState(): SettingsNavState {
   }, []);
   const { fileOpeners, settingsSections } = usePluginSlots();
   const sections = useSettingsNavSections(fileOpeners);
-  const role = useTeamMe().data?.role;
-  const pluginListQuery = usePluginList({ enabled: role === "owner" });
+  const canConfigurePlugins = sections.some(({ id }) => id === "plugins");
+  const pluginListQuery = usePluginList({ enabled: canConfigurePlugins });
 
   const route = resolveSettingsRoute(location, useIsCompactViewport());
   const activePluginId = route?.kind === "plugin" ? route.pluginId : null;
@@ -90,13 +90,13 @@ export function useSettingsNavState(): SettingsNavState {
 
   const pluginEntries = useMemo(
     () =>
-      role !== undefined && role !== "owner"
+      !canConfigurePlugins
         ? []
         : buildPluginSettingsEntries({
             installedPlugins: installedPlugins ?? [],
             settingsSections,
           }),
-    [installedPlugins, settingsSections, role],
+    [installedPlugins, settingsSections, canConfigurePlugins],
   );
 
   return {

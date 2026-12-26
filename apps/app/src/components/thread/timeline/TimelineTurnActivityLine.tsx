@@ -1,6 +1,7 @@
 import { useInterfaceOption } from "@/lib/interface-detail";
 import { Fragment } from "react";
 import { Icon, type IconName } from "@omnyo/shared-ui/icon";
+import { formatLocalTimestamp } from "@/lib/local-time";
 import { useMinuteNow } from "@omnyo/shared-ui/hooks/use-minute-now";
 import { assertNever, type TimelineViewTurnRow } from "@omnyo/thread-view";
 import { DiffStatsTally } from "@/components/ui/diff-stats-tally.js";
@@ -30,10 +31,7 @@ function ReceiptTime({ completedAt }: { completedAt: number }) {
     >
       <time
         dateTime={date.toISOString()}
-        title={date.toLocaleString(undefined, {
-          dateStyle: "full",
-          timeStyle: "short",
-        })}
+        title={formatLocalTimestamp(date, "fullShort")}
       >
         {receiptTimeLabel(completedAt, now)}
       </time>

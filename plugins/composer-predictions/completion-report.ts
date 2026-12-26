@@ -164,21 +164,22 @@ export function registerCompletionReports(
   ): Promise<void> {
     const { report, suggestedReply, alternateReply } = payload;
 
-    const [started, completed, [accepted], request] = await Promise.all([
+    const recent = (
+      type: "turn/started" | "turn/completed",
+      before?: ThreadEvent,
+    ) =>
       api.sdk.threads.events.list({
         threadId,
-        types: ["turn/started"],
+        types: [type],
         order: "desc",
-        limit: "20",
+        limit: before ? "19" : "1",
+        ...(before ? { beforeSeq: String(before.seq) } : {}),
         signal,
-      }),
-      api.sdk.threads.events.list({
-        threadId,
-        types: ["turn/completed"],
-        order: "desc",
-        limit: "20",
-        signal,
-      }),
+      });
+
+    const [[start], [finish], [accepted], request] = await Promise.all([
+      recent("turn/started"),
+      recent("turn/completed"),
       api.sdk.threads.events.list({
         threadId,
         types: ["turn/input/accepted"],
@@ -189,14 +190,21 @@ export function registerCompletionReports(
       latestRequest(threadId, signal),
     ]);
 
-    const current = started.find(
-      (event) => event.type === "turn/started" && !event.data.parentToolCallId,
-    );
+    const current =
+      start?.type === "turn/started" && start.data.parentToolCallId
+        ? (await recent("turn/started", start)).find(
+            (event) =>
+              event.type === "turn/started" && !event.data.parentToolCallId,
+          )
+        : start;
 
     const turn = current?.scope.kind === "turn" ? current.scope.turnId : null;
 
+    const closed = (event: ThreadEvent) =>
+      event.scope.kind === "turn" && event.scope.turnId === turn;
+
     if (
-      current === undefined ||
+      current?.type !== "turn/started" ||
       turn === null ||
       request === null ||
       request.data.maintenance !== undefined ||
@@ -205,12 +213,12 @@ export function registerCompletionReports(
       accepted.scope.turnId !== turn ||
       accepted.seq <= request.seq ||
       accepted.data.clientRequestId !== request.data.requestId ||
-      completed.some(
-        (event) =>
-          event.seq > current.seq &&
-          event.scope.kind === "turn" &&
-          event.scope.turnId === turn,
-      )
+      (finish &&
+        finish.seq > current.seq &&
+        (closed(finish) ||
+          (await recent("turn/completed", finish)).some(
+            (event) => event.seq > current.seq && closed(event),
+          )))
     )
       throw new Error("No active chat turn for this report");
     signal.throwIfAborted();

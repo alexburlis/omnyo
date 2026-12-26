@@ -1,5 +1,4 @@
 apps/app/.ladle/story-dialog-stage.tsx#DialogStage Dialog
-apps/app/src/components/AppToasterView.tsx#AppToasterView Toaster
 apps/app/src/components/app-update/AppUpdateHost.tsx#AppUpdateRestartingOverlay BlockingOverlay
 apps/app/src/components/app-update/AppUpdateHost.tsx#AppUpdateResultDialog DialogContent
 apps/app/src/components/app-update/DesktopUpdatePromptHost.tsx#DesktopInstallOverlay BlockingOverlay

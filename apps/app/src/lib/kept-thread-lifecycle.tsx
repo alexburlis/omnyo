@@ -1,11 +1,22 @@
 import {
+  Activity,
   createContext,
   useContext,
   useEffect,
+  useId,
+  useLayoutEffect,
   useMemo,
   useRef,
+  useState,
   type ReactNode,
 } from "react";
+
+import {
+  TransientOverlayContext,
+  PluginPortalRetentionContext,
+  pluginPortalVisibility,
+} from "@omnyo/shared-ui/lib/portal-scope";
+import { setPortalScopeVisibility } from "./plugin-portal-retention";
 
 export interface KeptThreadLifecycle {
   registerCleanup: (cleanup: () => void) => () => void;
@@ -20,10 +31,16 @@ export function useKeptThreadLifecycle(): KeptThreadLifecycle | null {
 }
 
 export function KeptThreadLifecycleScope({
+  visible,
   children,
 }: {
+  visible: boolean;
   children: ReactNode;
 }) {
+  const id = useId();
+  const parents = useContext(PluginPortalRetentionContext);
+  const scopes = useMemo(() => [...parents, id], [parents, id]);
+  const [dismissals] = useState(() => new Set<() => void>());
   const cleanupsRef = useRef(new Set<() => void>());
 
   const scope = useMemo<KeptThreadLifecycle>(
@@ -39,6 +56,17 @@ export function KeptThreadLifecycleScope({
     [],
   );
 
+  // INVARIANT: Close transient controls before Activity disconnects their passive subscriptions.
+  useLayoutEffect(() => {
+    setPortalScopeVisibility(id, visible);
+
+    if (visible) return;
+
+    for (const dismiss of dismissals) dismiss();
+  }, [dismissals, id, visible]);
+
+  useEffect(() => () => pluginPortalVisibility.forget(id), [id]);
+
   useEffect(
     () => () => {
       const cleanups = [...cleanupsRef.current];
@@ -53,7 +81,11 @@ export function KeptThreadLifecycleScope({
 
   return (
     <KeptThreadLifecycleContext.Provider value={scope}>
-      {children}
+      <TransientOverlayContext.Provider value={dismissals}>
+        <PluginPortalRetentionContext.Provider value={scopes}>
+          <Activity mode={visible ? "visible" : "hidden"}>{children}</Activity>
+        </PluginPortalRetentionContext.Provider>
+      </TransientOverlayContext.Provider>
     </KeptThreadLifecycleContext.Provider>
   );
 }

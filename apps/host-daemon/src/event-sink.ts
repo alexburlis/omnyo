@@ -293,7 +293,8 @@ export function createEventSink(options: CreateEventSinkOptions): EventSink {
   );
 
   let state: SinkDeliveryState = { kind: "idle" };
-  const inFlightEntries = new Set<PendingDeliveryEvent>();
+
+  let sealedThrough = lastEventIndex;
   let backedUpSinceMs: number | null = deliverableCount === 0 ? null : now();
   let backpressureLogged = false;
   let retryDelayMs = INITIAL_RETRY_DELAY_MS;
@@ -597,19 +598,11 @@ export function createEventSink(options: CreateEventSinkOptions): EventSink {
         batch.push(entry);
       }
 
-      for (const entry of batch) {
-        inFlightEntries.add(entry);
+      if (first.instanceId === options.instanceId) {
+        sealedThrough = Math.max(sealedThrough, first.index + batch.length - 1);
       }
 
-      let processed: number;
-
-      try {
-        processed = await deliverBatch(batch, abort.signal);
-      } finally {
-        for (const entry of batch) {
-          inFlightEntries.delete(entry);
-        }
-      }
+      const processed = await deliverBatch(batch, abort.signal);
 
       clearQueuePressureAndBackoffIfCaughtUp();
 
@@ -677,6 +670,45 @@ export function createEventSink(options: CreateEventSinkOptions): EventSink {
     await promise;
   }
 
+  function orderTurnStart(start: PendingDeliveryEvent): void {
+    const { threadId, event } = start.envelope;
+
+    if (event.type !== "turn/started" || event.scope.kind !== "turn") return;
+
+    const slots = [start];
+    const limit = Math.max(0, queue.length - MAX_EVENTS_PER_POST);
+
+    for (let i = queue.length - 2; i >= limit; i--) {
+      const entry = queue[i]!;
+
+      if (
+        entry.instanceId !== options.instanceId ||
+        entry.index <= sealedThrough
+      )
+        break;
+
+      if (entry.envelope.threadId !== threadId) continue;
+
+      const prior = entry.envelope.event;
+
+      if (!sameScope(prior.scope, event.scope)) break;
+
+      if (prior.type === "turn/started") return;
+
+      if (prior.type !== "item/started" && !isCoalescibleTextDelta(prior))
+        break;
+
+      if (prior.providerThreadId !== event.providerThreadId) break;
+      slots.push(entry);
+    }
+
+    for (let i = 1; i < slots.length; i++) {
+      slots[i - 1]!.envelope = slots[i]!.envelope;
+    }
+
+    slots[slots.length - 1]!.envelope = { threadId, event };
+  }
+
   return {
     emit(input): void {
       if (state.kind === "disposed") {
@@ -692,7 +724,7 @@ export function createEventSink(options: CreateEventSinkOptions): EventSink {
 
         if (
           tail !== undefined &&
-          !inFlightEntries.has(tail) &&
+          tail.index > sealedThrough &&
           tail.blockedReason === null &&
           tail.instanceId === options.instanceId &&
           tail.envelope.threadId === input.threadId
@@ -719,6 +751,8 @@ export function createEventSink(options: CreateEventSinkOptions): EventSink {
 
       enqueuedAt.set(pending, now());
       queue.push(pending);
+
+      if (input.event.type === "turn/started") orderTurnStart(pending);
       deliverableCount += 1;
       maybeLogQueuePressure();
       scheduleFlush(
@@ -729,6 +763,8 @@ export function createEventSink(options: CreateEventSinkOptions): EventSink {
     },
     flush,
     markThrough(): number {
+      sealedThrough = lastEventIndex;
+
       if (state.kind !== "disposed" && deliverableCount > 0) {
         void flush().catch((error) => {
           options.logger.error(
@@ -741,6 +777,8 @@ export function createEventSink(options: CreateEventSinkOptions): EventSink {
       return lastEventIndex;
     },
     pendingEvents(): PendingDeliveryEvent[] {
+      sealedThrough = lastEventIndex;
+
       return queue.map((entry) => ({
         ...entry,
         envelope: { ...entry.envelope },

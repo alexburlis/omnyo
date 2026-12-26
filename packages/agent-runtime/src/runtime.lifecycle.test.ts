@@ -649,6 +649,103 @@ describe("createAgentRuntime lifecycle", () => {
       });
     });
 
+    it("finishes concurrent update stops when a shared provider refuses interruption", async () => {
+      const onProcessExit =
+        vi.fn<NonNullable<AgentRuntimeOptions["onProcessExit"]>>();
+
+      const { events, record, runtime } = setup(
+        { onProcessExit },
+        { failStopForThreadIds: ["t1", "t2"] },
+      );
+
+      const { providerThreadId } = await startDefaultThread(runtime);
+      await startDefaultThread(runtime, { threadId: "t2" });
+      await runPromptTurn(runtime, "delay:30000");
+
+      const { turnId } = await waitForThreadTurnStarted({
+        events,
+        providerId: "fake",
+        runtime,
+        threadId: "t1",
+      });
+
+      await expect(
+        Promise.all(
+          ["t1", "t2"].map((threadId) =>
+            runtime.stopThread({ threadId, forceForUpdate: true }),
+          ),
+        ),
+      ).resolves.toEqual([
+        { providerCheckpointId: null },
+        { providerCheckpointId: null },
+      ]);
+      expect(record.read()).toContainEqual(
+        expect.objectContaining({
+          method: "thread/stop",
+          params: expect.objectContaining({
+            threadId: "t1",
+            intent: "interrupt",
+            activeTurnId: "turn-1",
+          }),
+        }),
+      );
+      expect(onProcessExit).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          expected: true,
+          threads: expect.arrayContaining([
+            expect.objectContaining({ threadId: "t1", activeTurnId: turnId }),
+            expect.objectContaining({ threadId: "t2" }),
+          ]),
+        }),
+      );
+      expect(runtime.listRunningProviders()).toEqual([]);
+      expect(runtime.getLiveThreadIds()).toEqual([]);
+      expect(runtime.getActiveTurnId("t1")).toBeNull();
+
+      await resumeDefaultThread(runtime, providerThreadId);
+      expect(runtime.hasThread("t1")).toBe(true);
+    });
+
+    it("force stops when the update deadline passes before a bridge reply", async () => {
+      const onProcessExit =
+        vi.fn<NonNullable<AgentRuntimeOptions["onProcessExit"]>>();
+
+      const { runtime, stderr } = setup({ onProcessExit });
+      await startDefaultThread(runtime);
+
+      vi.useFakeTimers();
+      const stop = runtime.stopThread({ threadId: "t1", forceForUpdate: true });
+
+      vi.advanceTimersByTime(10_000);
+      vi.useRealTimers();
+
+      await expect(stop).resolves.toEqual({ providerCheckpointId: null });
+      expect(stderr).toContainEqual(expect.stringContaining("timed out"));
+      expect(onProcessExit).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          expected: true,
+          threads: [expect.objectContaining({ threadId: "t1" })],
+        }),
+      );
+      expect(runtime.hasThread("t1")).toBe(false);
+      expect(runtime.listRunningProviders()).toEqual([]);
+    });
+
+    it("treats a bridge exit during an update stop as expected", async () => {
+      const onProcessExit =
+        vi.fn<NonNullable<AgentRuntimeOptions["onProcessExit"]>>();
+
+      const { runtime } = setup({ onProcessExit }, { crashOn: "thread/stop" });
+      await startDefaultThread(runtime);
+      await runtime.stopThread({ threadId: "t1", forceForUpdate: true });
+      expect(onProcessExit).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          expected: true,
+        }),
+      );
+      expect(runtime.hasThread("t1")).toBe(false);
+    });
+
     it("retires the provider after thread stop and starts it for resume", async () => {
       const { events, runtime } = setup();
       const startResult = await startDefaultThread(runtime);

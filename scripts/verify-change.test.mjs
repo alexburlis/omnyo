@@ -216,7 +216,7 @@ test("related requests share one admitted prerequisite and keep both fresh resul
     ],
   );
   assert.equal(f.count(), 1);
-  assert.equal(f.read(".handled"), files.join("\n") + "\n");
+  assert.deepEqual(f.read(".handled").trim().split("\n").sort(), files);
   t.diagnostic(
     JSON.stringify({
       kind: "batched",
@@ -246,6 +246,121 @@ test("related requests share one admitted prerequisite and keep both fresh resul
   );
 });
 
+test("ready Node files overlap under one command and each needs its own pass", async (t) => {
+  const f = fixture(t);
+
+  for (const [index, file] of files.entries()) {
+    f.write(
+      file,
+      `
+      import { existsSync, writeFileSync } from "node:fs";
+      import { setTimeout } from "node:timers/promises";
+      import test from "node:test";
+      test("shares the wave", async () => {
+        writeFileSync(".git/${file}", "started");
+        for (let i = 0; i < 200; i++) {
+          if (existsSync(".git/${files[1 - index]}")) return;
+          await setTimeout(20);
+        }
+        throw new Error("sibling did not start");
+      });
+    `,
+    );
+  }
+
+  f.write("empty.test.mjs", "export {};");
+  f.write(
+    "skipped.test.mjs",
+    'import test from "node:test"; test.skip("skip", () => {});',
+  );
+  f.write(
+    "failed.test.mjs",
+    'import test from "node:test"; test("fails", () => { throw Error("failed"); });',
+  );
+  f.write(
+    "last.test.mjs",
+    'import test from "node:test"; test("one", () => {}); test("two", () => {});',
+  );
+
+  const plan = prepareVerification(
+    [
+      ...files,
+      files[0],
+      "empty.test.mjs",
+      "skipped.test.mjs",
+      "failed.test.mjs",
+      "last.test.mjs",
+    ],
+    f.root,
+  );
+
+  const results = [];
+  let commands = 0;
+
+  await f.options.queue({ cwd: f.root }, (ticket) =>
+    executeVerification(
+      plan,
+      {
+        ...ticket,
+        runCommand(...args) {
+          commands++;
+
+          return ticket.runCommand(...args);
+        },
+      },
+      results,
+      { cores: 2, load: 0, available: 8 * 1024 ** 3 },
+    ),
+  );
+
+  assert.equal(f.admissions.length, 1);
+  assert.equal(commands, 3);
+  assert.deepEqual(
+    results.map(({ id, status }) => [id, status]),
+    [
+      [files[0], "passed"],
+      [files[1], "passed"],
+      ["empty.test.mjs", "failed"],
+      ["skipped.test.mjs", "failed"],
+      ["failed.test.mjs", "failed"],
+      ["last.test.mjs", "passed"],
+    ],
+  );
+  assert.equal(results.at(-1).passed, 2);
+});
+
+test("a changed snapshot stops the next Node wave", async (t) => {
+  const f = fixture(t);
+  f.write(
+    files[0],
+    'import test from "node:test"; import { writeFileSync } from "node:fs"; test("changes source", () => writeFileSync("helper.mjs", "changed"));',
+  );
+  f.write(files[1], 'import test from "node:test"; test("passed", () => {});');
+  f.write(
+    "next.test.mjs",
+    'import { writeFileSync } from "node:fs"; writeFileSync(".handled", "ran");',
+  );
+
+  const plan = prepareVerification([...files, "next.test.mjs"], f.root);
+  const results = [];
+
+  await assert.rejects(
+    f.options.queue({ cwd: f.root }, (ticket) =>
+      executeVerification(plan, ticket, results, {
+        cores: 2,
+        load: 0,
+        available: 8 * 1024 ** 3,
+      }),
+    ),
+    /Verification inputs changed/u,
+  );
+  assert.deepEqual(
+    results.map((row) => row.id),
+    files,
+  );
+  assert.throws(() => f.read(".handled"), { code: "ENOENT" });
+});
+
 test("fail-fast blocks the remaining checks on a failing or empty result, preserving evidence", async (t) => {
   const f = fixture(t);
 
@@ -269,7 +384,16 @@ test("fail-fast blocks the remaining checks on a failing or empty result, preser
 
             return {
               code: fail ? 1 : 0,
-              stdout: failure === "empty" ? "" : "# pass 1\n# fail 0\n",
+              stdout:
+                failure === "empty"
+                  ? ""
+                  : JSON.stringify([
+                      {
+                        file: args.at(-1),
+                        success: !fail,
+                        counts: { passed: fail ? 0 : 1, failed: fail ? 1 : 0 },
+                      },
+                    ]),
             };
           },
         });
@@ -299,6 +423,49 @@ test("fail-fast blocks the remaining checks on a failing or empty result, preser
     );
     assert.equal(report.status, failure ? "failed" : "passed");
   }
+});
+
+test("a plan parses each nearest Vitest manifest once and rechecks it on resubmission", (t) => {
+  const f = fixture(t);
+  const manifest = "packages/example/package.json";
+  const scripts = { test: "vitest run" };
+  const initial = JSON.stringify({ name: "@fixture/example", scripts });
+  f.write(manifest, initial);
+
+  const names = Array.from(
+    { length: 20 },
+    (_, i) => "packages/example/src/" + (i % 2) + "/" + i + ".test.ts",
+  );
+
+  for (const file of names) f.write(file, "export {};");
+
+  const parse = t.mock.method(JSON, "parse");
+  const { steps } = prepareVerification(names, f.root);
+  parse.mock.restore();
+  assert.equal(
+    parse.mock.calls.filter((call) => call.arguments[0] === initial).length,
+    1,
+  );
+  assert.equal(steps.length, 1);
+  assert.equal(steps[0].id, "@fixture/example#test");
+  assert.deepEqual(
+    steps[0].command.slice(-names.length),
+    names.map((name) => join(f.root, name)),
+  );
+
+  f.write(manifest, { name: "@fixture/changed", scripts });
+  assert.equal(
+    prepareVerification(names, f.root).steps[0].id,
+    "@fixture/changed#test",
+  );
+  f.write("packages/example/src/1/package.json", {
+    name: "@fixture/nested",
+    scripts: { test: "node --test" },
+  });
+  assert.throws(
+    () => prepareVerification(names, f.root),
+    /Select a test in a Vitest workspace package/u,
+  );
 });
 
 test("incompatible checkout, flags and missing results cannot be joined or silently pass", async (t) => {
@@ -393,7 +560,7 @@ test("one ticket owns a single command and drains it before release", async (t) 
 });
 
 test(
-  "a real queue rejects a changed input before its first worker starts",
+  "a real queue rejects stale inputs behind a live holder and at admission",
   { timeout: 20_000 },
   async (t) => {
     const f = fixture(t);
@@ -419,23 +586,39 @@ test(
       String(await Promise.race([once(holder.stdout, "data"), closed])),
       "ready",
     );
-    await assert.rejects(
+
+    const submit = (onTicketCreated) =>
       verifyChange(files, {
         ...f.options,
         queue: (opts, task) =>
           withBuildQueue(
             {
               ...opts,
-              timeoutMs: 8_000,
-              onTicketCreated: () => {
-                f.write(source, "changed while queued");
-                holder.stdin.end();
-              },
+              timeoutMs: 60_000,
+              signal: AbortSignal.timeout(8_000),
+              onTicketCreated,
             },
             task,
           ),
+      });
+
+    t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+    await assert.rejects(
+      submit(() => {
+        f.write(source, "changed behind a live holder");
+        t.mock.timers.tick(15_000);
       }),
-      /changed|stale/u,
+      /Source changed while queued/u,
+    );
+    assert.equal(JSON.parse(f.read(".git/queue/owner.json")).pid, holder.pid);
+    assert.equal(f.reports.at(-2).counts.executed, 0);
+
+    await assert.rejects(
+      submit(() => {
+        f.write(source, "changed just before admission");
+        holder.stdin.end();
+      }),
+      /Source changed while queued/u,
     );
     assert.equal((await closed)[0], 0);
     assert.throws(() => f.read(".handled"), { code: "ENOENT" });
@@ -728,7 +911,12 @@ test(
         outputs,
         files.map((id) => ({ id, status: "passed", passed: 1 })),
       );
-      assert.equal(f.read(".handled"), before + files.join("\n") + "\n");
+      const handled = f.read(".handled");
+      assert.ok(handled.startsWith(before));
+      assert.deepEqual(
+        handled.slice(before.length).trim().split("\n").sort(),
+        files,
+      );
       assert.equal(f.count(), 1);
       assert.equal(sha256Hex(f.read(generated)), expected);
       observations.push({

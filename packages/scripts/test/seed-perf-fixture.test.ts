@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createConnection, migrate } from "@omnyo/db";
+import { createConnection, findThreadSearchMatches, migrate } from "@omnyo/db";
 import { parseStoredThreadEvent } from "@omnyo/domain";
 import { seedPerfFixture } from "../src/lib/seed-perf-fixture.js";
 
@@ -89,14 +89,28 @@ describe("seedPerfFixture", () => {
 
     expect(Object.fromEntries(parseFailuresByType)).toEqual({});
 
-    const ftsRow = db.$client
-      .prepare(
-        `SELECT COUNT(*) AS indexed FROM thread_search_segments_fts
-         WHERE thread_search_segments_fts MATCH 'test'`,
+    const expected = db.$client
+      .prepare<[], { threadId: string }>(
+        `SELECT DISTINCT s.thread_id AS threadId
+         FROM thread_search_segments_fts f
+         JOIN thread_search_segments s ON s.rowid = f.rowid
+         JOIN threads t ON t.id = s.thread_id
+         WHERE thread_search_segments_fts MATCH '"test"*' AND t.visibility = 'visible'
+         ORDER BY s.thread_id`,
       )
-      .get();
+      .all();
 
-    expect(ftsRow).toBeDefined();
+    const matches = findThreadSearchMatches(db, {
+      query: "test",
+      limitPerGroup: result.threadIds.length,
+    });
+
+    expect(expected.length).toBeGreaterThan(0);
+    expect(
+      [...matches.active.threads, ...matches.archived.threads]
+        .map((match) => match.threadId)
+        .sort(),
+    ).toEqual(expected.map((row) => row.threadId));
 
     const secondDb = createConnection(":memory:");
     migrate(secondDb);

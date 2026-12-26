@@ -81,6 +81,7 @@ import {
   hydrateRetainedEventOutputRows,
   hydrateRetainedEventOutputRowsWithinDataByteLimit,
   getEnvironment,
+  getThreadHistoryState,
   getLatestCompletedThreadContextClearSequence,
   listContextWindowUsageRows,
   isTimelineCursorSequencePresent,
@@ -2963,26 +2964,109 @@ export function sharedThreadAttachmentPaths(
   );
 }
 
+const CONTINUATION_IDLE_MS = 5_000;
+
+const MAX_CONTINUATION_ROWS = 4096;
+
+const MAX_CONTINUATION_TEXT_CHARS = 1_000_000;
+
+type ConversationPageRow = Pick<
+  TimelineConversationRow,
+  "messageSeq" | "role" | "text"
+>;
+
+const conversationContinuations = new WeakMap<
+  DbConnection,
+  {
+    key: string;
+    offset: number;
+    rows: ConversationPageRow[];
+    expiry: NodeJS.Timeout;
+  }
+>();
+
+export function threadConversationPageIdentity(
+  db: DbConnection,
+  thread: Thread & { ownerUserId: string },
+  options: BuildThreadConversationOutlineOptions,
+): string {
+  return JSON.stringify([
+    thread.id,
+    thread.ownerUserId,
+    thread.environmentId,
+    resolveThreadWorkspaceRoot(db, thread),
+    getThreadHistoryState(db, thread.id),
+    buildThreadConversationOutlineProjectionKey(
+      thread,
+      options.maxSeq,
+      options,
+    ),
+  ]);
+}
+
 export function buildThreadConversationPage(
   db: DbConnection,
-  thread: Thread,
+  thread: Thread & { ownerUserId: string },
   options: BuildThreadConversationOutlineOptions & {
     afterSeq: number;
     limit: number;
   },
 ): ThreadConversationResponse {
-  const rows = buildThreadConversationRows(db, thread, {
-    ...options,
-    includeNestedRows: true,
-  })
-    .filter(
-      (row) =>
-        row.messageSeq > options.afterSeq && row.messageSeq <= options.maxSeq,
-    )
-    .sort((left, right) => left.messageSeq - right.messageSeq);
+  const key =
+    db.$client.readonly && db.$client.inTransaction
+      ? threadConversationPageIdentity(db, thread, options)
+      : null;
 
-  const selected = rows.slice(0, options.limit);
-  const hasMore = rows.length > selected.length;
+  const previous = conversationContinuations.get(db);
+
+  if (previous) {
+    clearTimeout(previous.expiry);
+    conversationContinuations.delete(db);
+  }
+
+  const resumed =
+    previous?.key === key &&
+    previous.rows[previous.offset - 1]?.messageSeq === options.afterSeq &&
+    previous.rows[previous.offset]!.messageSeq > options.afterSeq
+      ? previous
+      : undefined;
+
+  const rows =
+    resumed?.rows ??
+    buildThreadConversationRows(db, thread, {
+      ...options,
+      includeNestedRows: true,
+    })
+      .filter(
+        (row) =>
+          row.messageSeq > options.afterSeq && row.messageSeq <= options.maxSeq,
+      )
+      .sort((left, right) => left.messageSeq - right.messageSeq);
+
+  const start = resumed?.offset ?? 0;
+  const offset = start + options.limit;
+  const selected = rows.slice(start, offset);
+  const hasMore = offset < rows.length;
+
+  if (hasMore && key !== null) {
+    const compact =
+      resumed?.rows ??
+      (rows.length <= MAX_CONTINUATION_ROWS &&
+      rows.reduce((size, row) => size + row.text.length, key.length) <=
+        MAX_CONTINUATION_TEXT_CHARS
+        ? rows.map(({ messageSeq, role, text }) => ({ messageSeq, role, text }))
+        : null);
+
+    if (compact !== null) {
+      const expiry = setTimeout(
+        () => conversationContinuations.delete(db),
+        CONTINUATION_IDLE_MS,
+      );
+
+      expiry.unref();
+      conversationContinuations.set(db, { key, offset, rows: compact, expiry });
+    }
+  }
 
   return {
     rows: selected.map((row) => ({
@@ -2991,9 +3075,7 @@ export function buildThreadConversationPage(
       text: row.text,
     })),
     hasMore,
-    nextAfterSeq: hasMore
-      ? (selected[selected.length - 1]?.messageSeq ?? null)
-      : null,
+    nextAfterSeq: hasMore ? (selected.at(-1)?.messageSeq ?? null) : null,
     maxSeq: options.maxSeq,
   };
 }

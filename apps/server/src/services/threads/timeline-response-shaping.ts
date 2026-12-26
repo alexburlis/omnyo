@@ -113,7 +113,7 @@ export function shapeConversationOutlineResponse(
 
 export function shapeThreadConversationPageResponse(
   db: DbConnection,
-  thread: Thread,
+  thread: Thread & { ownerUserId: string },
   options: ConversationBuildOptions,
 ): ThreadConversationResponse {
   return redactThreadHistory(

@@ -15,10 +15,10 @@ import {
 import ReactMarkdown from "react-markdown";
 import { matchPath } from "react-router-dom";
 import { RouteAnchor } from "@/components/ui/app-route-anchor";
+import { useAppRouteHref } from "@/lib/app-route-href";
 import {
   PROJECTLESS_THREAD_DETAIL_ROUTE_PATH,
   THREAD_DETAIL_ROUTE_PATH,
-  resolveRouteHref,
 } from "@/lib/route-paths";
 import { QueryClientContext } from "@tanstack/react-query";
 import { queuedMessageRenderKey } from "@/hooks/cache-owners/queued-message-render-keys";
@@ -255,14 +255,8 @@ function compactInline(children: ReactNode): ReactElement {
 }
 
 const QUEUED_MARKDOWN_COMPONENTS: Components = {
-  a: ({ children, href }) => {
-    const route =
-      href === undefined
-        ? null
-        : resolveRouteHref({
-            currentOrigin: window.location.origin,
-            href,
-          });
+  a: function QueuedMessageLink({ children, href }) {
+    const route = useAppRouteHref(href);
 
     const pathname = route?.path.split(/[?#]/u, 1)[0];
 

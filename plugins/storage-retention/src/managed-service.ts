@@ -676,13 +676,18 @@ export function createManagedService(
       await api.storage.kv.set(HOSTS_KEY, [...previous, hostId]);
   }
 
-  async function rememberParticipant(threadId: string) {
+  async function rememberParticipants(...threadIds: string[]) {
     const previous = z
       .array(z.string())
       .parse((await api.storage.kv.get(PARTICIPANTS_KEY)) ?? []);
 
-    if (!previous.includes(threadId))
-      await api.storage.kv.set(PARTICIPANTS_KEY, [...previous, threadId]);
+    const participants = new Set(previous);
+    const count = participants.size;
+
+    for (const id of threadIds) participants.add(id);
+
+    if (participants.size !== count)
+      await api.storage.kv.set(PARTICIPANTS_KEY, [...participants]);
   }
 
   async function threadFacts(threadId: string, signal?: AbortSignal) {
@@ -1861,26 +1866,13 @@ export function createManagedService(
         throw new Error("The native owner context does not match the chat.");
       await observeOwner(thread, workHold(thread, thread.work) === null);
 
-      const state =
-        "id" in parsed
-          ? await collect(signal, false, { id: parsed.id })
-          : await collect(signal);
-
-      const participates = (item: ManagedAllocation) =>
-        item.ownerThreadId === ctx.threadId ||
-        item.consumers.some((consumer) => consumer.threadId === ctx.threadId);
-
-      if (parsed.action === "list")
-        return {
-          ...state,
-          allocations: state.allocations.filter(participates),
-        };
-
       if (parsed.action === "allocate") {
         if (!("host" in thread) || thread.host == null)
           throw new Error(
             "The owner's resolved host is unavailable. No allocation was created.",
           );
+
+        const current = await policy();
         const hostId = thread.host.id;
         const consumers = parsed.storage.consumerThreadIds ?? [];
         await Promise.all(
@@ -1914,13 +1906,31 @@ export function createManagedService(
           { hostId, signal },
         );
 
-        await rememberParticipant(ctx.threadId);
-
-        for (const consumer of consumers) await rememberParticipant(consumer);
+        await rememberParticipants(ctx.threadId, ...consumers);
         api.realtime.publish("managed-changed", null);
 
-        return { ...state, allocations: [item] };
+        return {
+          policy: current,
+          allocations: [item],
+          failures: [],
+          preview: null,
+        };
       }
+
+      const state =
+        "id" in parsed
+          ? await collect(signal, false, { id: parsed.id })
+          : await collect(signal);
+
+      const participates = (item: ManagedAllocation) =>
+        item.ownerThreadId === ctx.threadId ||
+        item.consumers.some((consumer) => consumer.threadId === ctx.threadId);
+
+      if (parsed.action === "list")
+        return {
+          ...state,
+          allocations: state.allocations.filter(participates),
+        };
 
       const [found] = state.allocations;
 
@@ -2058,7 +2068,7 @@ export function createManagedService(
       }
 
       if (parsed.action === "consumer-register")
-        await rememberParticipant(parsed.consumerThreadId);
+        await rememberParticipants(parsed.consumerThreadId);
 
       if (parsed.action === "release" && !updated.grant?.producer) {
         wakeOnIdle.add(updated.ownerThreadId);

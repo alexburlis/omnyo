@@ -9,6 +9,7 @@ import type {
   SidebarBootstrapResponse,
   SystemVersionResponse,
 } from "@omnyo/server-contract";
+import { createDeferredPromise } from "@omnyo/test-helpers";
 import { makeHost } from "@omnyo/test-helpers/domain-fixtures";
 import { createQueryClientTestHarness } from "@/test/queryClientTestHarness";
 import { makeSidebarBootstrapResponse } from "@/test/fixtures/projects";
@@ -79,11 +80,8 @@ function deferredPage(): {
   page: PageBoot;
   settle: (outcome: BootOutcome) => void;
 } {
-  let settle: (outcome: BootOutcome) => void = () => {};
-
-  const outcome = new Promise<BootOutcome>((resolve) => {
-    settle = resolve;
-  });
+  const { promise: outcome, resolve: settle } =
+    createDeferredPromise<BootOutcome>();
 
   return { page: { startedAt: Date.now(), settled: false, outcome }, settle };
 }
@@ -494,6 +492,58 @@ describe("boot cache", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("ignores an old identity read that resolves after disposal", async () => {
+    const { queryClient } = harness();
+    const { page, settle } = deferredPage();
+    const { store } = memoryStore(null);
+    const read = createDeferredPromise<BootSnapshotRecord>();
+    vi.mocked(store.read).mockReturnValue(read.promise);
+    const clearLastKnownCaches = vi.fn();
+
+    settle(ok({}));
+
+    const cache = await start({
+      queryClient,
+      page,
+      store,
+      clearLastKnownCaches,
+    });
+
+    cache.dispose();
+    read.resolve(storedRecord({}, OTHER_IDENTITY));
+    await cache.settled;
+
+    expect(clearLastKnownCaches).not.toHaveBeenCalled();
+    expect(store.clear).not.toHaveBeenCalled();
+    expect(store.write).not.toHaveBeenCalled();
+  });
+
+  it("keeps persistence closed until the previous identity is cleared", async () => {
+    const { queryClient } = harness();
+    const { page, settle } = deferredPage();
+    const { store } = memoryStore(storedRecord({}, OTHER_IDENTITY));
+    const clearing = createDeferredPromise<void>();
+    vi.mocked(store.clear).mockReturnValue(clearing.promise);
+    const cache = await start({ queryClient, page, store });
+    queryClient.setQueryData(pluginSafeModeQueryKey(), true);
+
+    settle(ok({}));
+    await page.outcome;
+    expect(store.clear).toHaveBeenCalledOnce();
+    await cache.persist();
+    expect(store.write).not.toHaveBeenCalled();
+
+    clearing.resolve();
+    await cache.settled;
+    await cache.persist();
+    expect(store.write).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        serverIdentity: IDENTITY,
+        parts: { pluginSafeMode: true },
+      }),
+    );
   });
 
   it("forgets the saved copy and other saved server data when the server identity changes", async () => {

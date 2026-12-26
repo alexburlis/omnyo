@@ -1,11 +1,16 @@
-import { QueryClient, QueryObserver } from "@tanstack/react-query";
+import {
+  isCancelledError,
+  QueryClient,
+  QueryObserver,
+} from "@tanstack/react-query";
 import type { ThreadListEntry, ThreadWithRuntime } from "@omnyo/domain";
 import type { SidebarBootstrapResponse } from "@omnyo/server-contract";
 import {
   makeThreadListEntry,
   makeThreadWithRuntime,
 } from "@omnyo/test-helpers/domain-fixtures";
-import { describe, expect, it } from "vitest";
+import { createDeferredPromise } from "@omnyo/test-helpers";
+import { describe, expect, it, vi } from "vitest";
 import {
   makeProjectWithThreadsResponse,
   makeSidebarBootstrapResponse,
@@ -16,6 +21,7 @@ import {
   sidebarNavigationQueryKey,
   threadListQueryKey,
   threadQueryKey,
+  threadTimelineQueryKey,
 } from "../queries/query-keys";
 import { holdPendingThreadArchives } from "./pending-thread-membership";
 import { readSidebarNavigation } from "./query-cache";
@@ -129,6 +135,157 @@ describe("pending thread archives", () => {
     releaseB();
     queryClient.clear();
   });
+
+  it("uses the same cache scans for a large family as for a single thread", async () => {
+    async function archive(size: number) {
+      const queryClient = new QueryClient();
+
+      const entries = Array.from({ length: size }, (_, i) =>
+        makeThreadListEntry({
+          id: "thread-" + i,
+          parentThreadId: i === 0 ? null : "thread-0",
+        }),
+      );
+
+      queryClient.setQueryData(
+        threadListQueryKey({ archived: false }),
+        entries,
+      );
+
+      for (const { id } of entries)
+        queryClient.setQueryData(
+          threadQueryKey(id),
+          makeThreadWithRuntime({ id }),
+        );
+
+      const scans = vi.spyOn(queryClient.getQueryCache(), "findAll");
+
+      const transaction = beginArchiveThreadAndChildrenTransaction({
+        queryClient,
+        threadId: "thread-0",
+      });
+
+      const begin = scans.mock.calls.length;
+      await settleArchiveThreadsTransaction({
+        queryClient,
+        transaction,
+        response: undefined,
+      });
+      const settle = scans.mock.calls.length - begin;
+      expect(transaction.archivedThreadIds).toHaveLength(size);
+
+      for (const { id } of entries)
+        expect(
+          queryClient.getQueryState(threadQueryKey(id))?.isInvalidated,
+        ).toBe(true);
+      queryClient.clear();
+
+      return { begin, settle };
+    }
+
+    expect(await archive(40)).toEqual(await archive(1));
+  });
+
+  it.each(["success", "disconnect"])(
+    "keeps the archive hold until selected detail prefixes settle after %s",
+    async (outcome) => {
+      const queryClient = new QueryClient({
+        defaultOptions: { queries: { retry: false, gcTime: Infinity } },
+      });
+
+      const listKey = threadListQueryKey({ archived: false });
+
+      const entries = [
+        makeThreadListEntry({ id: "root" }),
+        makeThreadListEntry({ id: "child", parentThreadId: "root" }),
+      ];
+
+      queryClient.setQueryData(listKey, entries);
+      const child = [...threadQueryKey("child"), "nested"];
+      const outside = threadQueryKey("child-other");
+      const root = threadQueryKey("root");
+      const serverOnly = threadQueryKey("server-only");
+      const timeline = threadTimelineQueryKey("child");
+
+      for (const queryKey of [root, serverOnly, outside, timeline])
+        queryClient.setQueryData(queryKey, makeThreadWithRuntime());
+
+      const stale = createDeferredPromise<string>();
+
+      const reading = (queryKey: readonly string[]) =>
+        queryClient
+          .fetchQuery({ queryKey, queryFn: () => stale.promise })
+          .then((result) => result, isCancelledError);
+
+      const loading = reading(child);
+      const unrelated = reading(outside);
+
+      const transaction = beginArchiveThreadAndChildrenTransaction({
+        queryClient,
+        threadId: "root",
+      });
+
+      expect(await loading).toBe(true);
+
+      const refresh = createDeferredPromise<string>();
+      const started = createDeferredPromise<void>();
+
+      const read = vi
+        .fn(() => {
+          started.resolve();
+
+          return refresh.promise;
+        })
+        .mockReturnValueOnce(stale.promise);
+
+      const stop = new QueryObserver(queryClient, {
+        queryKey: child,
+        queryFn: read,
+      }).subscribe(() => {});
+
+      const release = vi.spyOn(transaction, "releasePendingArchives");
+
+      const settled = settleArchiveThreadsTransaction({
+        queryClient,
+        transaction,
+        response: { ok: true, archivedThreadIds: ["child", "server-only"] },
+      });
+
+      try {
+        await started.promise;
+        expect(release).not.toHaveBeenCalled();
+        expect(read).toHaveBeenCalledTimes(2);
+        expect(queryClient.getQueryState(outside)?.fetchStatus).toBe(
+          "fetching",
+        );
+        expect(queryClient.getQueryState(serverOnly)?.isInvalidated).toBe(true);
+
+        for (const key of [root, outside, timeline])
+          expect(queryClient.getQueryState(key)?.isInvalidated).toBe(false);
+        await queryClient.fetchQuery({
+          queryKey: listKey,
+          queryFn: async () => entries,
+        });
+        expect(queryClient.getQueryData(listKey)).toEqual([]);
+
+        if (outcome === "disconnect") refresh.reject(new Error("offline"));
+        else refresh.resolve("fresh");
+        await settled;
+        expect(release).toHaveBeenCalledOnce();
+        stale.resolve("stale");
+        expect(await unrelated).toBe("stale");
+        expect(queryClient.getQueryState(child)?.status).toBe(
+          outcome === "disconnect" ? "error" : "success",
+        );
+      } finally {
+        stale.resolve("stale");
+        refresh.resolve("fresh");
+        await Promise.all([settled, unrelated]);
+        stop();
+        queryClient.clear();
+      }
+    },
+  );
 
   it("holds archive membership until the settlement refetch finishes", async () => {
     const queryClient = new QueryClient();

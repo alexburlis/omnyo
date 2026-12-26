@@ -100,8 +100,9 @@ async function setup(
     replies: [
       reply("The requested work was delivered and checked."),
     ] as unknown[],
+    reportReads: [] as string[],
     reportEvents: null as {
-      started: unknown[];
+      started: { seq: number; type: string; scope: unknown; data: unknown }[];
       requests: unknown[];
       accepted: unknown[];
     } | null,
@@ -311,11 +312,30 @@ async function setup(
               input.hasParent === (thread.parentThreadId !== null),
           ),
         events: {
-          list: (input: { types?: readonly string[] }) => {
+          list: (input: {
+            types?: readonly string[];
+            limit?: string;
+            beforeSeq?: string;
+          }) => {
             if (source.reportEvents) {
+              const page = (events: { seq: number }[]) => {
+                source.reportReads.push(
+                  [input.types?.[0], input.limit, input.beforeSeq].join("/"),
+                );
+
+                return events
+                  .filter(
+                    (event) =>
+                      !input.beforeSeq || event.seq < Number(input.beforeSeq),
+                  )
+                  .slice(0, Number(input.limit));
+              };
+
               switch (input.types?.[0]) {
                 case "turn/started":
-                  return source.reportEvents.started;
+                  return page(source.reportEvents.started);
+                case "turn/completed":
+                  return page(source.events);
                 case "client/turn/requested":
                   return source.reportEvents.requests;
                 case "turn/input/accepted":
@@ -1740,6 +1760,72 @@ describe("prediction server public boundaries", () => {
       });
       expect(test.source.thread.work?.archive.recommended).toBe(false);
     });
+  });
+
+  it("uses single-row lookups until a child hides a root start or completion", async () => {
+    const test = await setup({});
+    const [completed] = test.source.events.splice(0);
+
+    const child = {
+      ...completed,
+      seq: 44,
+      scope: { ...completed.scope, turnId: "child" },
+    };
+
+    test.source.reportEvents = {
+      started: [
+        { seq: 11, type: "turn/started", scope: completed.scope, data: {} },
+      ],
+      accepted: [
+        {
+          seq: 12,
+          type: "turn/input/accepted",
+          scope: completed.scope,
+          data: { clientRequestId: "request" },
+        },
+      ],
+      requests: [
+        {
+          seq: 10,
+          type: "client/turn/requested",
+          data: { requestId: "request" },
+        },
+      ],
+    };
+
+    const submit = () =>
+      test.harness.callAgentTool(
+        "report_chat_outcome",
+        {
+          report: {
+            status: "complete",
+            kind: "action",
+            outcome: "Updated the settings.",
+            evidence: "Configuration tests passed.",
+          },
+          suggestedReply: "Show me the changes.",
+          alternateReply: "Which settings changed?",
+        },
+        { threadId: "thr_one" },
+      );
+
+    await expect(submit()).resolves.toBe('{"ok":true}');
+    expect(test.source.reportReads.sort()).toEqual([
+      "turn/completed/1/",
+      "turn/started/1/",
+    ]);
+    test.source.reportEvents.started.unshift({
+      seq: 13,
+      type: "turn/started",
+      scope: child.scope,
+      data: { parentToolCallId: "tool" },
+    });
+    test.source.events.push(child);
+    await expect(submit()).resolves.toBe('{"ok":true}');
+    expect(test.source.reportReads).toContain("turn/started/19/13");
+    expect(test.source.reportReads).toContain("turn/completed/19/44");
+    test.source.events.push(completed);
+    await expect(submit()).rejects.toThrow(/No active chat turn/u);
   });
 
   it.each([

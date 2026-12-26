@@ -416,6 +416,36 @@ export async function DecisionBrowser({ browser, host, wc, evaluate, until }) {
     );
     await webContents.executeJavaScript("window.pageState = 'preserved'");
 
+    const original = view.getBounds();
+    const toast = await step();
+    const zoom = wc.getZoomFactor();
+    assert.ok(
+      toast.right * zoom > original.x &&
+        toast.left * zoom < original.x + original.width &&
+        toast.bottom * zoom > original.y &&
+        toast.top * zoom < original.y + original.height,
+      "The update must overlap the original native page",
+    );
+    await until(() => {
+      const bounds = view.getBounds();
+
+      return (
+        view.getVisible() &&
+        bounds.height > 0 &&
+        bounds.y >= Math.round(toast.bottom * zoom) &&
+        bounds.y + bounds.height === original.y + original.height
+      );
+    }, "live page below the update notification");
+    assert.equal(await step(), "dismissed");
+    await until(
+      () => view.getVisible() && view.getBounds().y === original.y,
+      "browser after Later",
+    );
+    assert.deepEqual(view.getBounds(), original);
+    console.log(
+      "Update controls cleared the live browser and Later restored its bounds",
+    );
+
     assert.equal(await step(), "question");
     await until(() => !view.getVisible(), "Needs you covering the native page");
     assert.equal(await step(), "escape");

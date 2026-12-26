@@ -13,6 +13,7 @@ import {
   threadOwnerInputs,
   threadReceipts,
 } from "@omnyo/db";
+import { INBOX_CALLER_THREAD_HEADER } from "@omnyo/domain";
 import {
   importNativeThreadResponseSchema,
   nativeSessionClaimsResponseSchema,
@@ -201,6 +202,43 @@ async function sendText(
 }
 
 describe("POST /threads/import", () => {
+  it("does not allow a chat to import a standalone thread", async () => {
+    await withTestHarness(async (harness) => {
+      const path = "/tmp/native-agent-import";
+      const { host, project } = seedImportTarget(harness, path);
+
+      const caller = seedIdentityOwner(harness, {
+        hostId: host.id,
+        projectId: project.id,
+        path,
+        source: "caller",
+      });
+
+      const body = importRequest({
+        cwd: path,
+        hostId: host.id,
+        projectId: project.id,
+        sourceProviderThreadId: "unclaimed-source",
+      });
+
+      const response = await harness.app.request("/api/v1/threads/import", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          [INBOX_CALLER_THREAD_HEADER]: caller.id,
+        },
+        body: JSON.stringify(body),
+      });
+
+      expect(response.status).toBe(403);
+      expect(await readJson(response)).toMatchObject({ code: "forbidden" });
+      expect(harness.db.select().from(threads).all()).toHaveLength(1);
+      expect(harness.db.select().from(nativeThreadImports).all()).toHaveLength(
+        0,
+      );
+    });
+  });
+
   it.each([
     { via: "identity", marker: "hidden" },
     { via: "import", marker: "hidden" },

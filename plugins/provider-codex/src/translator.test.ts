@@ -710,6 +710,26 @@ describe("codex subagent activity correlation", () => {
     },
   });
 
+  it("links a child that already finished before the delegation arrived", () => {
+    const h = createHarness();
+    h.translator.observeChildThread("agent-thread-1");
+    expect(h.translate(turnStarted("early", "agent-thread-1"))).toEqual([]);
+    expect(h.translate(turnCompleted("early", "agent-thread-1"))).toEqual([]);
+
+    const events = h.translate(
+      subAgentActivity({ id: "spawn-1", kind: "started" }),
+    );
+
+    expect(events.map((event) => event.type)).toEqual([
+      "item/started",
+      "turn/started",
+      "turn/completed",
+      "item/completed",
+    ]);
+    expect(events[1]).toMatchObject({ parentToolCallId: h.itemId("spawn-1") });
+    expect(h.translator.isSubAgentOpen("agent-thread-1")).toBe(false);
+  });
+
   it("consumes completion activity notifications without duplicating the finished agent", () => {
     const h = createHarness();
     h.translate(subAgentActivity({ id: "spawn-1", kind: "started" }));

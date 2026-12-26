@@ -18,6 +18,7 @@ import {
   type PluginListItem,
 } from "@/hooks/queries/plugin-settings-queries";
 import { createQueryClientTestHarness } from "@/test/queryClientTestHarness";
+import { SettingsBackLink } from "@/components/settings/SettingsBackLink";
 import { renderWithProviders } from "@/test/renderWithProviders";
 import {
   resetPluginSlotStoreForTest,
@@ -2439,6 +2440,33 @@ describe("plugin detail source and settings", () => {
     expect(await screen.findByRole("menuitem", { name: "Edit" })).toBeTruthy();
     expect(screen.queryByRole("menuitem", { name: "Open source" })).toBeNull();
   });
+
+  it.each([true, false])(
+    "shows a single parent link for installed plugin settings (compact %s)",
+    async (compactViewport) => {
+      stubConfigurablePlugin("running");
+      const detail = "/settings/plugins/github?view=installed";
+      renderWithProviders(
+        <>
+          <SettingsBackLink placement="header" className="back" />
+          <RoutedPluginsView />
+        </>,
+        { router: { initialEntries: [detail] }, compactViewport },
+      );
+      fireEvent.click(
+        await screen.findByRole("button", { name: "GitHub settings" }),
+      );
+      await screen.findByLabelText("Repository");
+      expect(
+        screen.queryByRole("button", { name: "Plugin details" }),
+      ).toBeNull();
+      fireEvent.click(screen.getByRole("link", { name: /Plugin details/ }));
+      expect(routeUrl()).toBe(detail);
+      expect(
+        await screen.findByRole("heading", { name: "Details" }),
+      ).toBeTruthy();
+    },
+  );
 
   it("opens settings in place from the detail gear and returns to details", async () => {
     stubConfigurablePlugin("running");

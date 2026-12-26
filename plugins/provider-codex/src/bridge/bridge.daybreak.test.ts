@@ -207,9 +207,11 @@ it("preserves old Daybreak choices but uses the selected model for the program",
   const providerThreadId = await startThread();
   await vi.waitFor(() => expect(publishedDaybreakValues()).toHaveLength(1));
   await startTurn(providerThreadId, "gpt-6-sol");
+  expect(childRequests("model/list")).toHaveLength(0);
   await startTurn(providerThreadId, "gpt-6-sol", { daybreak: true });
   await startTurn(providerThreadId, "gpt-6-sol", { daybreak: false });
 
+  expect(childRequests("model/list")).toHaveLength(1);
   expect(childRequests("thread/start")[0]).not.toHaveProperty(
     "daybreakEnabled",
   );

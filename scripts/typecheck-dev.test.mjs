@@ -4,14 +4,19 @@ import {
   mkdtempSync,
   mkdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { typecheckDev, typecheckQueueArgs } from "./typecheck-dev.mjs";
+import {
+  selectedPackages,
+  typecheckDev,
+  typecheckQueueArgs,
+} from "./typecheck-dev.mjs";
 
 const turbo = fileURLToPath(
   new URL("../node_modules/turbo/bin/turbo", import.meta.url),
@@ -42,7 +47,10 @@ test("planning the queue entry leaves TypeScript to the admitted process", () =>
 });
 
 function fixture(t) {
-  const root = mkdtempSync(join(tmpdir(), "omnyo-typecheck-dev-"));
+  const root = realpathSync(
+    mkdtempSync(join(tmpdir(), "omnyo-typecheck-dev-")),
+  );
+
   t.after(() => rmSync(root, { force: true, recursive: true }));
 
   const calls = [];
@@ -57,23 +65,34 @@ function fixture(t) {
     );
   }
 
-  function run(program, args, { capture, allowed = [0] } = {}) {
+  function run(program, args, { capture, allowed = [0], env } = {}) {
     calls.push([program, ...args]);
 
     if (program === "pnpm") {
       if (args[0] === "--version") return "10.34.5\n";
 
-      if (args[0] === "run") return "";
-      assert.deepEqual(args.slice(0, 2), ["exec", "turbo"]);
-      program = process.execPath;
-      args = [turbo, ...args.slice(2)];
+      assert.equal(args[0], "run");
+
+      return "";
+    }
+
+    if (program === process.execPath) {
+      const checkout = realpathSync(root);
+      assert.equal(args[0], join(checkout, "node_modules/turbo/bin/turbo"));
+      assert.equal(args[1], "run");
+      assert.deepEqual(env.PATH.split(delimiter), [
+        join(checkout, "node_modules/.bin"),
+        ...(process.env.PATH ? process.env.PATH.split(delimiter) : []),
+      ]);
+
+      args = [turbo, ...args.slice(1)];
     }
 
     try {
       const result = execFileSync(program, args, {
         cwd: root,
         encoding: "utf8",
-        env: { ...process.env, TURBO_TELEMETRY_DISABLED: "1" },
+        env: { ...process.env, ...env, TURBO_TELEMETRY_DISABLED: "1" },
         stdio: "pipe",
       });
 
@@ -90,7 +109,7 @@ function fixture(t) {
   const check = (args = []) =>
     typecheckDev(["--base", "HEAD", ...args], root, run);
 
-  const lastTypecheck = () => calls.findLast((call) => call[4] === "typecheck");
+  const lastTypecheck = () => calls.findLast((call) => call[3] === "typecheck");
 
   write("package.json", { name: "fixture", packageManager: "pnpm@10.34.5" });
   write(".gitignore", ".turbo/\ngenerated.txt\n");
@@ -185,6 +204,13 @@ test("scoped typecheck runs dependents fresh and restores matching generated out
   assert.match(f.output.join("\n"), /checked library/u);
   assert.doesNotMatch(f.output.join("\n"), /checked unrelated/u);
   assert.ok(f.lastTypecheck().includes("--only"));
+  assert.equal(
+    f.calls.filter(([program]) => program === process.execPath).length,
+    3,
+  );
+  assert.ok(
+    f.lastTypecheck().some((arg) => /^--concurrency=[1-6]$/u.test(arg)),
+  );
   const cache = f.calls.flat().find((arg) => arg.startsWith("--cache-dir="));
   assert.ok(cache?.includes(join(".git", "omnyo-cache", "dev-typecheck")));
 
@@ -213,13 +239,16 @@ test("scoped typecheck runs dependents fresh and restores matching generated out
   assert.match(f.output.join("\n"), /@fixture\/library:generate: cache miss/u);
   assert.throws(
     () =>
-      f.run("pnpm", [
-        "exec",
-        "turbo",
-        "run",
-        "typecheck",
-        "--cache=local:,remote:",
-      ]),
+      execFileSync(
+        process.execPath,
+        [turbo, "run", "typecheck", "--cache=local:,remote:"],
+        {
+          cwd: f.root,
+          encoding: "utf8",
+          env: { ...process.env, TURBO_TELEMETRY_DISABLED: "1" },
+          stdio: "pipe",
+        },
+      ),
     (error) => {
       assert.match(
         error.stdout + error.stderr,
@@ -415,4 +444,76 @@ test("typecheck supersession separates base filters, checkout and changed inputs
   assert.notEqual(initial, scope(first.root, "HEAD~0"));
   first.write("packages/library/src/index.ts", "export const value = 99;");
   assert.notEqual(initial, scope(first.root));
+});
+
+test("workspace test edits check their owner and dependents without unrelated packages", (t) => {
+  const f = fixture(t);
+  f.write("packages/library/test/nested/module.test.ts", "export {};");
+  f.write("packages/library/tests/view.spec.tsx", "export {};");
+  f.check();
+  assert.ok(f.lastTypecheck().includes("--only"));
+  assert.match(f.output.join("\n"), /checked library/u);
+  assert.match(f.output.join("\n"), /checked consumer/u);
+  assert.doesNotMatch(f.output.join("\n"), /checked unrelated/u);
+  assert.deepEqual(
+    f.calls.filter((call) => call[1] === "run").map((call) => call[2]),
+    ["check:overlays", "check:overlays:native"],
+  );
+  f.write("packages/library/test/setup.ts", "export {};");
+  assert.equal(
+    selectedPackages(["packages/library/test/setup.ts"], f.root, f.run),
+    null,
+  );
+});
+
+test("a JavaScript import of another package's test keeps that consumer", (t) => {
+  const f = fixture(t);
+  f.write(
+    "packages/unrelated/check.mjs",
+    'import "../../packages/library/test/helper.test.js";',
+  );
+  f.commit("Test import");
+  f.write("packages/library/test/helper.test.ts", "export {};");
+  f.check(["--dry-run"]);
+  assert.ok(f.lastTypecheck().includes("--filter=...{./packages/unrelated}"));
+});
+
+test("plugin app entrypoints are scoped but unrelated root scripts stay broad", (t) => {
+  const f = fixture(t);
+
+  f.write(
+    "pnpm-workspace.yaml",
+    'packages: ["packages/*", "plugins/*", "standalone-plugins/*"]\n',
+  );
+  const directories = ["plugins/panel", "standalone-plugins/notes"];
+
+  for (const dir of directories) {
+    f.write(dir + "/package.json", {
+      name: "@fixture/" + dir.split("/")[1],
+      scripts: { typecheck: "node check.mjs" },
+    });
+    f.write(dir + "/check.mjs", 'console.log("checked plugin");');
+    f.write(dir + "/app.tsx", "export {};");
+    f.write(dir + "/app.test.tsx", "export {};");
+  }
+
+  f.commit("Plugin workspaces");
+
+  for (const dir of directories) {
+    const files = [dir + "/app.tsx", dir + "/app.test.tsx"];
+
+    for (const file of files) {
+      f.write(file, "export const changed = true;");
+      assert.deepEqual(selectedPackages([file], f.root, f.run), [dir], file);
+    }
+
+    assert.deepEqual(selectedPackages(files, f.root, f.run), [dir]);
+    f.write(dir + "/server.ts", "export {};");
+    assert.equal(selectedPackages([dir + "/server.ts"], f.root, f.run), null);
+  }
+
+  assert.equal(
+    selectedPackages(["packages/library/test/missing.test.ts"], f.root, f.run),
+    null,
+  );
 });

@@ -18,6 +18,7 @@ export const RESERVED_CORE_CLI_COMMANDS: readonly string[] = [
   "prompt-history",
   "provider",
   "question",
+  "run",
   "server",
   "settings",
   "skill",

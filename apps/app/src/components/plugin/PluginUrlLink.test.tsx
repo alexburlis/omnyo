@@ -3,6 +3,8 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { systemConfigQueryKey } from "@/hooks/queries/query-keys";
 import { RouteNavigationProvider } from "@/components/ui/app-route-anchor";
 import { AppNavigationHostProvider } from "@/lib/app-navigation-host";
 import { PluginUrlLink } from "./PluginUrlLink";
@@ -125,6 +127,30 @@ describe("PluginUrlLink", () => {
     fireEvent.click(screen.getByRole("link", { name: "Settings" }));
     expect(screen.getByText("Settings route")).toBeTruthy();
     expect(openUrl).not.toHaveBeenCalled();
+  });
+
+  it("uses a local destination even when the plugin requests a native new tab", () => {
+    const client = new QueryClient();
+    const origin = "https://owner.omnyo.link";
+    client.setQueryData(systemConfigQueryKey(), { serverUrl: origin });
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <RouteNavigationProvider>
+            <PluginUrlLink
+              href={origin + "/settings?tab=tools#pane"}
+              target="_blank"
+            >
+              New tab
+            </PluginUrlLink>
+          </RouteNavigationProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    const link = screen.getByRole("link", { name: "New tab" });
+    expect(link.getAttribute("target")).toBe("_blank");
+    expect(link.getAttribute("href")).toBe("/settings?tab=tools#pane");
   });
 
   it("keeps an explicit target on an internal route native", () => {

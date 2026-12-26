@@ -42,17 +42,17 @@ test("shouldSkipNativeOverlaySmoke avoids git show on missing added/deleted revi
       if (args[0] === "log") return base + "\n";
 
       if (args[0] === "diff") {
-        return "A\0scripts/new-file.mjs\0D\0scripts/old-file.mjs\0M\0scripts/mod.mjs\0";
+        return "A\0apps/server/src/new-file.mjs\0D\0apps/server/src/old-file.mjs\0M\0apps/server/src/mod.mjs\0";
       }
 
       if (args[0] === "show") {
         const ref = args[1];
 
-        if (ref === `${base}:scripts/new-file.mjs`) {
+        if (ref === `${base}:apps/server/src/new-file.mjs`) {
           throw new Error("should not show added file at base");
         }
 
-        if (ref === `${head}:scripts/old-file.mjs`) {
+        if (ref === `${head}:apps/server/src/old-file.mjs`) {
           throw new Error("should not show deleted file at head");
         }
 
@@ -67,10 +67,22 @@ test("shouldSkipNativeOverlaySmoke avoids git show on missing added/deleted revi
     await shouldSkipNativeOverlaySmoke("/repo", effects, head),
     true,
   );
-  assert.equal(calls.includes(`show ${base}:scripts/new-file.mjs`), false);
-  assert.equal(calls.includes(`show ${head}:scripts/old-file.mjs`), false);
-  assert.equal(calls.includes(`show ${head}:scripts/new-file.mjs`), true);
-  assert.equal(calls.includes(`show ${base}:scripts/old-file.mjs`), true);
+  assert.equal(
+    calls.includes(`show ${base}:apps/server/src/new-file.mjs`),
+    false,
+  );
+  assert.equal(
+    calls.includes(`show ${head}:apps/server/src/old-file.mjs`),
+    false,
+  );
+  assert.equal(
+    calls.includes(`show ${head}:apps/server/src/new-file.mjs`),
+    true,
+  );
+  assert.equal(
+    calls.includes(`show ${base}:apps/server/src/old-file.mjs`),
+    true,
+  );
 
   const desktopCalls = [];
 
@@ -99,13 +111,17 @@ test("shouldSkipNativeOverlaySmoke avoids git show on missing added/deleted revi
     false,
   );
   assert.equal(
-    desktopCalls.includes(`show ${base}:apps/desktop/src/new.ts`),
+    desktopCalls.some((call) => call.startsWith("show ")),
     false,
   );
 });
 
 test("an incomplete diff or unreadable tracked source keeps native smoke enabled", async () => {
-  for (const raw of ["M\0", "M\0scripts/change.mjs\0"]) {
+  for (const raw of [
+    "M\0",
+    "M\0README.md",
+    "M\0apps/server/src/change.mjs\0",
+  ]) {
     const effects = {
       async git([action]) {
         if (action === "log") return "1".repeat(40);

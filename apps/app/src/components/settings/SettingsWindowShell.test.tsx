@@ -14,6 +14,10 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from "@omnyo/shared-ui/tooltip";
+import {
+  CompactViewportOverrideProvider,
+  useIsCompactViewport,
+} from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import { SettingsWindowShell } from "./SettingsWindowShell";
 
 const mocks = vi.hoisted(() => ({ openApplicationRoute: vi.fn() }));
@@ -49,6 +53,8 @@ vi.mock("@/views/settings-view-split", () => ({
   SettingsRoute: () => {
     const navigate = useNavigate();
 
+    if (useIsCompactViewport()) return <div>Compact index</div>;
+
     return (
       <Tooltip>
         <TooltipTrigger asChild>
@@ -72,11 +78,17 @@ it("renders Settings and its tooltip outside AppLayout under the app root provid
   render(
     <MemoryRouter initialEntries={["/settings?window=settings"]}>
       <TooltipProvider>
-        <SettingsWindowShell />
+        <CompactViewportOverrideProvider isCompactViewport>
+          <SettingsWindowShell />
+        </CompactViewportOverrideProvider>
       </TooltipProvider>
     </MemoryRouter>,
   );
   expect(screen.getByTestId("settings-window-shell")).toBeTruthy();
+  expect(screen.queryByText("Compact index")).toBeNull();
+  expect(
+    screen.getByRole("link", { name: "General" }).getAttribute("aria-current"),
+  ).toBe("page");
   expect(screen.getByRole("button", { name: "Open chat" })).toBeTruthy();
   expect(document.title).toBe("General — Settings");
 });

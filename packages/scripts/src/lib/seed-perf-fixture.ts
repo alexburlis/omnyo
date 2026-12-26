@@ -5,9 +5,10 @@ import {
   projectSources,
   projects,
   promptHistoryEntries,
-  threadSearchSegments,
   threads,
+  upsertThreadSearchSegments,
   type DbConnection,
+  type UpsertThreadSearchSegmentInput,
 } from "@omnyo/db";
 
 export interface SeedPerfFixtureOptions {
@@ -37,7 +38,9 @@ type ThreadInsert = typeof threads.$inferInsert;
 
 type EventInsert = typeof events.$inferInsert;
 
-type SearchSegmentInsert = typeof threadSearchSegments.$inferInsert;
+type SearchSegmentInsert = UpsertThreadSearchSegmentInput & {
+  updatedAt: number;
+};
 
 type PromptHistoryInsert = typeof promptHistoryEntries.$inferInsert;
 
@@ -394,23 +397,19 @@ function buildThreadEvents(args: ThreadEventBuildArgs): void {
   emit({ type: "thread/identity", data: { providerThreadId } });
 
   args.searchSegments.push({
-    id: `${threadId}:title:title`,
     threadId,
     sourceKind: "title",
     sourceKey: "title",
     sourceSeq: null,
     text: args.title,
-    createdAt: state.at,
     updatedAt: state.at,
   });
   args.searchSegments.push({
-    id: `${threadId}:title_fallback:title_fallback`,
     threadId,
     sourceKind: "title_fallback",
     sourceKey: "title_fallback",
     sourceSeq: null,
     text: userText.slice(0, 100),
-    createdAt: state.at,
     updatedAt: state.at,
   });
 
@@ -446,13 +445,11 @@ function buildThreadEvents(args: ThreadEventBuildArgs): void {
       });
 
       args.searchSegments.push({
-        id: `${threadId}:user_message:event:${requestedAtSequence}`,
         threadId,
         sourceKind: "user_message",
         sourceKey: `event:${requestedAtSequence}`,
         sourceSeq: requestedAtSequence,
         text: turnUserText,
-        createdAt: state.at,
         updatedAt: state.at,
       });
     }
@@ -606,13 +603,11 @@ function buildThreadEvents(args: ThreadEventBuildArgs): void {
         if (assistantSegmentCount < 30) {
           assistantSegmentCount += 1;
           args.searchSegments.push({
-            id: `${threadId}:assistant_message:event:${completedSequence}`,
             threadId,
             sourceKind: "assistant_message",
             sourceKey: `event:${completedSequence}`,
             sourceSeq: completedSequence,
             text: text.slice(0, 2000),
-            createdAt: state.at,
             updatedAt: state.at,
           });
         }
@@ -1112,16 +1107,11 @@ export function seedPerfFixture(
   progress(`inserted ${eventRowCount} event rows`);
 
   db.transaction((tx) => {
-    for (
-      let offset = 0;
-      offset < searchSegmentRows.length;
-      offset += EVENT_INSERT_CHUNK_SIZE
-    ) {
-      tx.insert(threadSearchSegments)
-        .values(
-          searchSegmentRows.slice(offset, offset + EVENT_INSERT_CHUNK_SIZE),
-        )
-        .run();
+    for (const segment of searchSegmentRows) {
+      upsertThreadSearchSegments(tx, {
+        segments: [segment],
+        updatedAt: segment.updatedAt,
+      });
     }
 
     for (

@@ -19,7 +19,6 @@ import { flushSync } from "react-dom";
 import { atom, useAtom, useAtomValue, useStore } from "jotai";
 import { atomWithStorage } from "jotai/utils";
 import {
-  Link,
   matchPath,
   Navigate,
   useLocation,
@@ -114,7 +113,6 @@ import {
   isPluginsRoutePath,
   PLUGIN_PANEL_ROUTE_PATH,
   SETTINGS_ROUTE_PATH,
-  SETTINGS_SECTION_ROUTE_PATH,
 } from "@/lib/route-paths";
 import { useQuickCreateProjectController } from "@/hooks/useQuickCreateProject";
 import { IframeDragGuardOverlay } from "@/lib/iframe-drag-guard";
@@ -162,7 +160,13 @@ import {
   openNewChatLauncher,
   resolveNewChatEntry,
 } from "@/components/new-chat-launcher/new-chat-launcher";
-import { useAppSettingsRouteMemory } from "@/hooks/useAppSettingsRouteMemory";
+import { resolveSettingsRoute } from "@/components/settings/settings-route";
+import { SettingsBackLink } from "@/components/settings/SettingsBackLink";
+import {
+  isSettingsRoutePath,
+  useAppSettingsRouteMemory,
+  useSettingsNavigate,
+} from "@/hooks/useAppSettingsRouteMemory";
 import { useSetRootComposeProjectId } from "@/lib/root-compose-selection";
 import { useIsChatOnlyMember } from "@/lib/team";
 import {
@@ -170,6 +174,7 @@ import {
   useSetSidebarScope,
   useSidebarScope,
 } from "@/components/sidebar/sidebarScope";
+import { useAccountNavigation } from "./useAccountNavigation";
 import { BackToAppCommandHandler } from "./BackToAppCommandHandler";
 import { HistoryCommandHandlers } from "./HistoryCommandHandlers";
 import { HistoryMouseButtonHandler } from "./HistoryMouseButtonHandler";
@@ -254,12 +259,21 @@ type SidebarOpenChangeHandler = (open: boolean) => void;
 function SidebarStateBridge({ framed, children }: SidebarStateBridgeProps) {
   const [appOpen, setAppOpen] = useAtom(sidebarOpenAtom);
 
-  const { open, setOpen } = usePluginPageSidebarState(appOpen, setAppOpen);
+  const appSidebar = usePluginPageSidebarState(appOpen, setAppOpen);
 
   const sidebarWidth = useAtomValue(sidebarWidthAtom);
   const sidebarLiveWidth = useAtomValue(sidebarLiveWidthAtom);
   const isCompactViewport = useIsCompactViewport();
   const { pathname, search, hash } = useLocation();
+  const settings = isSettingsRoutePath(pathname);
+  const [settingsOpen, setSettingsOpen] = useState(true);
+
+  if (!settings && !settingsOpen) setSettingsOpen(true);
+
+  const { open, setOpen } = settings
+    ? { open: settingsOpen, setOpen: setSettingsOpen }
+    : appSidebar;
+
   const setSidebarScope = useSetSidebarScope();
 
   const [launchesIntoInbox] = useState(
@@ -298,7 +312,19 @@ function SidebarStateBridge({ framed, children }: SidebarStateBridgeProps) {
 }
 
 function SidebarToggleCommand() {
-  const { toggleSidebar } = useSidebarActions();
+  const { toggleSidebar, closeMobileSidebar } = useSidebarActions();
+  const { pathname, key } = useLocation();
+  const compact = useIsCompactViewport();
+  const settingsKey = isSettingsRoutePath(pathname) ? key : null;
+  const previousSettingsKey = useRef(settingsKey);
+
+  useLayoutEffect(() => {
+    if (settingsKey !== null || previousSettingsKey.current !== null) {
+      closeMobileSidebar();
+    }
+
+    previousSettingsKey.current = settingsKey;
+  }, [closeMobileSidebar, compact, settingsKey]);
   const showing = useIsSidebarShowing();
 
   useDesktopMenuTitle(
@@ -307,6 +333,26 @@ function SidebarToggleCommand() {
   );
   useAppCommandHandler("sidebar.toggle", () => {
     toggleSidebar();
+
+    return true;
+  });
+
+  return null;
+}
+
+function SettingsCommands({ togglePath }: { togglePath: string }) {
+  const navigate = useAccountNavigation();
+  useDesktopMenuTitle(
+    "settings.open",
+    isSettingsRoutePath(togglePath) ? "Open Settings" : "Close Settings",
+  );
+  useAppCommandHandler("settings.open", () => {
+    navigate(togglePath);
+
+    return true;
+  });
+  useAppCommandHandler("settings.openServers", () => {
+    navigate(getSettingsRoutePath("machines"));
 
     return true;
   });
@@ -335,6 +381,10 @@ function SidebarTriggerOverlay({
   const { canGoBack, goBack } = useRouteStateHistoryNavigation();
   const tab = document.documentElement.dataset.nativeTabBar;
   const tabRoot = matchPath("/native/*", pathname) !== null;
+
+  const showsBackButton =
+    tab !== undefined && canGoBack && !isSettingsRoutePath(pathname);
+
   const isFramed = !isCompactViewport;
   useWindowVibrancyAttribute(isFramed);
 
@@ -360,8 +410,7 @@ function SidebarTriggerOverlay({
     !openMobile &&
     !hideCompactSidebarTrigger &&
     !(tab !== undefined && tabRoot) &&
-    tab !== undefined &&
-    canGoBack;
+    showsBackButton;
 
   useLayoutEffect(() => {
     if (!showsNativeTabLeadingPair) {
@@ -412,8 +461,6 @@ function SidebarTriggerOverlay({
 
   if (!isCompactViewport || openMobile || (tab !== undefined && tabRoot))
     return null;
-
-  const showsBackButton = tab !== undefined && canGoBack;
 
   if (hideCompactSidebarTrigger && !showsBackButton) return null;
 
@@ -474,11 +521,22 @@ const routeTitles: Record<string, { title: string }> = {
 };
 
 function resolveRouteTitle(
-  pathname: string,
+  location: { pathname: string; search: string },
   isCompactViewport = false,
 ): { title: string } | undefined {
+  const { pathname } = location;
+
   if (matchPath(`${SETTINGS_ROUTE_PATH}/*`, pathname)) {
     if (!isCompactViewport) return routeTitles[SETTINGS_ROUTE_PATH];
+
+    const route = resolveSettingsRoute(location, true);
+
+    if (route?.kind === "plugin") return { title: "Plugin settings" };
+
+    if (route?.kind === "installed-detail")
+      return {
+        title: route.detailsParent ? "Plugin settings" : "Plugin details",
+      };
 
     const sectionId = pathname
       .slice(`${SETTINGS_ROUTE_PATH}/`.length)
@@ -497,6 +555,7 @@ function resolveRouteTitle(
 }
 
 interface AppHeaderProps {
+  closeSettingsPath: string | null;
   usesDesktopChrome: boolean;
   meta: {
     title: string;
@@ -504,13 +563,13 @@ interface AppHeaderProps {
   };
 }
 
-function AppHeader({ usesDesktopChrome, meta }: AppHeaderProps) {
-  const isCompactViewport = useIsCompactViewport();
-  const location = useLocation();
-
-  const isSettingsSection =
-    isCompactViewport &&
-    matchPath(`${SETTINGS_SECTION_ROUTE_PATH}/*`, location.pathname) !== null;
+function AppHeader({
+  usesDesktopChrome,
+  meta,
+  closeSettingsPath,
+}: AppHeaderProps) {
+  const navigate = useSettingsNavigate();
+  const settings = isSettingsRoutePath(useLocation().pathname);
 
   const headerBreadcrumbs = meta.breadcrumbs;
 
@@ -536,25 +595,35 @@ function AppHeader({ usesDesktopChrome, meta }: AppHeaderProps) {
   return (
     <AppPageHeader
       center={
-        isSettingsSection ? (
+        settings ? (
           <>
-            <Link
-              to={SETTINGS_ROUTE_PATH}
-              aria-label="Back to Settings"
+            <SettingsBackLink
+              placement="header"
               className={cn(
                 HEADER_ICON_BUTTON_CLASS,
                 "inline-flex shrink-0 items-center justify-center",
               )}
-            >
-              <Icon name="ChevronLeft" />
-            </Link>
+            />
             {center}
           </>
         ) : (
           center
         )
       }
-      actions={null}
+      actions={
+        closeSettingsPath === null ? null : (
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            className={HEADER_ICON_BUTTON_CLASS}
+            aria-label="Close Settings"
+            onClick={() => navigate(closeSettingsPath)}
+          >
+            <Icon name="X" aria-hidden="true" />
+          </Button>
+        )
+      }
     />
   );
 }
@@ -683,16 +752,18 @@ export function AppLayout({ children }: AppLayoutProps) {
 
     return true;
   });
-  useAppCommandHandler("settings.open", () => {
-    void navigate(settingsRoutePath);
+  const isGlobalSettingsView = isSettingsRoutePath(location.pathname);
 
-    return true;
-  });
-  useAppCommandHandler("settings.openServers", () => {
-    void navigate(getSettingsRoutePath("machines"));
+  const closeSettingsPath =
+    isGlobalSettingsView && !isSettingsRoutePath(appRoutePath)
+      ? appRoutePath
+      : null;
 
-    return true;
-  });
+  const settingsToggleRoutePath = isGlobalSettingsView
+    ? (closeSettingsPath ??
+      (isCompactViewport ? SETTINGS_ROUTE_PATH : appRoutePath))
+    : settingsRoutePath;
+
   useServerDaemonLogsCommand();
   useDataDirectoryCommand();
   useWindowReloadCommand();
@@ -707,9 +778,6 @@ export function AppLayout({ children }: AppLayoutProps) {
 
   const navPanelChrome = usePluginNavPanelChrome();
 
-  const isGlobalSettingsView =
-    matchPath(`${SETTINGS_ROUTE_PATH}/*`, location.pathname) !== null;
-
   const splitLayout = useAtomValue(splitLayoutAtom);
 
   const isPluginsWorkspace =
@@ -717,7 +785,7 @@ export function AppLayout({ children }: AppLayoutProps) {
     !holdsPluginDetailRoute(splitLayout, location.pathname);
 
   const backToAppRoutePath = isGlobalSettingsView
-    ? appRoutePath
+    ? closeSettingsPath
     : isPluginsWorkspace
       ? toolsBackRoutePath
       : null;
@@ -996,7 +1064,7 @@ export function AppLayout({ children }: AppLayoutProps) {
             ? {
                 title: projectLabel ?? projectId,
               }
-            : (resolveRouteTitle(location.pathname, isCompactViewport) ?? {
+            : (resolveRouteTitle(location, isCompactViewport) ?? {
                 title: "",
               });
 
@@ -1024,10 +1092,7 @@ export function AppLayout({ children }: AppLayoutProps) {
       return projectLabel ?? projectId;
     }
 
-    const routeTitle = resolveRouteTitle(
-      location.pathname,
-      isCompactViewport,
-    )?.title;
+    const routeTitle = resolveRouteTitle(location, isCompactViewport)?.title;
 
     return routeTitle && routeTitle.length > 0 ? routeTitle : "Omnyo";
   })();
@@ -1236,6 +1301,7 @@ export function AppLayout({ children }: AppLayoutProps) {
                   {backToAppRoutePath !== null && !isSidebarResizing ? (
                     <BackToAppCommandHandler routePath={backToAppRoutePath} />
                   ) : null}
+                  <SettingsCommands togglePath={settingsToggleRoutePath} />
                   <HistoryCommandHandlers />
                   <HistoryMouseButtonHandler />
                   <ActionHistoryCommandHandlers />
@@ -1254,9 +1320,7 @@ export function AppLayout({ children }: AppLayoutProps) {
                         store.set(sidebarWidthAtom, SIDEBAR_DEFAULT_WIDTH)
                       }
                       isResizing={isSidebarResizing}
-                      settingsToggleRoutePath={
-                        isGlobalSettingsView ? appRoutePath : settingsRoutePath
-                      }
+                      settingsToggleRoutePath={settingsToggleRoutePath}
                     >
                       <ToolbarScrollEdgeContext.Provider
                         value={toolbarScrolled}
@@ -1287,6 +1351,7 @@ export function AppLayout({ children }: AppLayoutProps) {
                             )}
                             {showHeader ? (
                               <AppHeader
+                                closeSettingsPath={closeSettingsPath}
                                 usesDesktopChrome={usesDesktopChrome}
                                 meta={meta}
                               />
@@ -1305,8 +1370,7 @@ export function AppLayout({ children }: AppLayoutProps) {
                   </SidebarResizeProvider>
                   <SidebarTriggerOverlay
                     hideCompactSidebarTrigger={
-                      isThreadView &&
-                      (thread === undefined || thread.archivedAt === null)
+                      isThreadView && thread?.archivedAt === null
                     }
                     reserveMacosTrafficLights={reserveMacosTrafficLights}
                     usesDesktopChrome={usesDesktopChrome}

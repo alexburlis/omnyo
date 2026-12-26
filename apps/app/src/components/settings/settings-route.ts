@@ -1,4 +1,5 @@
 import { matchRoutes } from "react-router-dom";
+import { pluginDetailKeyFromRoute } from "@/components/plugin/plugin-detail-key";
 import {
   SETTINGS_MACHINE_ROUTE_PATH,
   SETTINGS_PLUGIN_ROUTE_PATH,
@@ -31,7 +32,7 @@ export type CoreSettingsSectionId =
 type SettingsRoute =
   | { kind: "core"; section: CoreSettingsSectionId }
   | { kind: "installed" }
-  | { kind: "installed-detail"; pluginId: string }
+  | { kind: "installed-detail"; pluginId: string; detailsParent: string | null }
   | { kind: "plugin"; pluginId: string }
   | { kind: "machine" }
   | { kind: "project" }
@@ -62,9 +63,22 @@ export function resolveSettingsRoute(
 
       if (pluginId === undefined) return { kind: "unknown" };
 
-      return new URLSearchParams(search).get("view") === "installed"
-        ? { kind: "installed-detail", pluginId }
-        : { kind: "plugin", pluginId };
+      const params = new URLSearchParams(search);
+
+      if (params.get("view") !== "installed")
+        return { kind: "plugin", pluginId };
+
+      const configuring =
+        params.get("configure") === pluginId &&
+        pluginDetailKeyFromRoute(pluginId, search ?? "") === pluginId;
+
+      params.delete("configure");
+
+      return {
+        kind: "installed-detail",
+        pluginId,
+        detailsParent: configuring ? `${pathname}?${params}` : null,
+      };
     }
 
     case "machine":

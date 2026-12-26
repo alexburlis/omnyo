@@ -34,6 +34,7 @@ import {
   type ExperimentalDesktopRendererProfile,
 } from "../api/desktop-browsers.js";
 import {
+  crossProjectCommandsSchema,
   machineAccessAutomaticSchema,
   machineAccessQuerySchema,
   machineAccessDecisionSchema,
@@ -191,6 +192,11 @@ export const machineAccessRoutes = {
     "/machine-access",
     optionalQueryRequest(machineAccessQuerySchema),
     jsonResponse<MachineAccessState>(),
+  ),
+  crossProject: postRoute(
+    "/machine-access/cross-project",
+    jsonRequest(crossProjectCommandsSchema),
+    jsonResponse<{ ok: true }>(),
   ),
   decide: postRoute(
     "/machine-access/decide",

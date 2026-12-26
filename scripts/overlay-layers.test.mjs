@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 
 import { APP_OVERLAY_LAYER } from "../apps/app/src/components/ui/app-overlay-layers.ts";
@@ -8,6 +10,8 @@ import { overlayRegistry } from "../apps/app/tests/overlay-registry.mjs";
 import {
   checkCoverage,
   collectOverlays,
+  scanOverlayFiles,
+  sourceSites,
   fixtureExports,
 } from "./lib/overlay-coverage.mjs";
 import { layerClaims } from "./lib/overlay-layers.mjs";
@@ -24,7 +28,7 @@ test("legacy exemptions are frozen at registry adoption", async () => {
     createHash("sha256")
       .update(snapshot.replaceAll("\r\n", "\n"))
       .digest("hex"),
-    "eb032766cfa76eee788b24939b3c8a2f6ff5dd3fe682c03b8d4e918b7566e200",
+    "4fdf3cc5abd18e100b9881fe42571e7f6c6a4e5ad0462d16033e32ce6a16609e",
     "Never add legacy exemptions. Review deletions before updating the checksum in this test.",
   );
 });
@@ -163,7 +167,7 @@ test("global overlay layers require explicit review under DESIGN.md", async () =
     "apps/app/src/components/promptbox/ComposerToolbar.tsx":
       "ComposerControl createPortal@toolbar.target",
     "apps/app/src/components/promptbox/ComposerPopupHost.tsx":
-      "AnchoredComposerPopup Portal@body, AnchoredComposerPopup z=APP_OVERLAY_LAYER.sharedPortaledOverlay",
+      "AnchoredComposerPopup Portal@placementTarget.portalContainer, AnchoredComposerPopup z=APP_OVERLAY_LAYER.sharedPortaledOverlay",
     "apps/app/src/components/secondary-panel/CompactSecondaryPanelShelf.tsx":
       'setShelfLayerElevation z=String(elevated?APP_OVERLAY_LAYER.secondaryPanelFullPage:APP_OVERLAY_LAYER.secondaryPanel,), CompactSecondaryPanelShelf createPortal@portalTarget, CompactSecondaryPanelShelf z=state==="full"?APP_OVERLAY_LAYER.secondaryPanelFullPage:APP_OVERLAY_LAYER.secondaryPanel',
     "apps/app/src/components/secondary-panel/SecondaryPanelTabStrip.tsx":
@@ -282,4 +286,53 @@ test("global overlay layers require explicit review under DESIGN.md", async () =
     existing,
     "Prefer a shared overlay. Review new global layers and remove retired claims under DESIGN.md.",
   );
+});
+
+test("inventory reuses exact analyses and rechecks edits, membership, parser changes and corruption", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "overlay-analysis-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const cacheFile = join(directory, "inventory.json");
+  const calls = [];
+
+  const scan = (files, key = "rules") =>
+    scanOverlayFiles(files, {
+      directory,
+      cacheFile,
+      key,
+      analyze(source, file) {
+        calls.push(file);
+
+        return sourceSites(source, file);
+      },
+    });
+
+  const a = "sheet.tsx";
+  const b = "panel.css";
+  const files = [a, b];
+  await writeFile(join(directory, a), "const a = <dialog/>;");
+  await writeFile(join(directory, b), ".modal { position:fixed; z-index:90; }");
+  const cold = await scan(files);
+  assert.equal(cold.sites.length, 2);
+  assert.ok(cold.layers[b]);
+  assert.deepEqual(await scan(files), cold);
+  assert.deepEqual(calls.sort(), files.slice().sort());
+  calls.length = 0;
+  await writeFile(join(directory, a), "const a = <button/>;");
+  const edited = await scan(files);
+  assert.deepEqual(calls, [a]);
+  assert.deepEqual(edited, await scanOverlayFiles(files, { directory }));
+  assert.deepEqual(await scan([a]), { layers: {}, sites: [] });
+  calls.length = 0;
+  assert.deepEqual(await scan(files), edited);
+  assert.deepEqual(calls, [b]);
+  calls.length = 0;
+  assert.deepEqual(await scan(files, "new rules"), edited);
+  assert.equal(calls.length, 2);
+  const tampered = JSON.parse(await readFile(cacheFile, "utf8"));
+  tampered.entries[b].sites = [];
+  await writeFile(cacheFile, JSON.stringify(tampered));
+  calls.length = 0;
+  assert.deepEqual(await scan(files, "new rules"), edited);
+  assert.equal(calls.length, 2);
+  await assert.rejects(scan(["missing.ts"]), { code: "ENOENT" });
 });

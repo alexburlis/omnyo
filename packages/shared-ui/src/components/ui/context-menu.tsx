@@ -9,7 +9,10 @@ import {
   ownsContextMenuEvent,
 } from "./context-menu-events.js";
 import { cn } from "../../lib/utils";
-import { usePortalScopeProps } from "../../lib/portal-scope";
+import {
+  usePortalScopeProps,
+  useTransientOpenState,
+} from "../../lib/portal-scope";
 import { COARSE_POINTER_CHECK_SLOT_CLASS } from "./coarse-pointer-sizing.js";
 import {
   MENU_CHECKBOX_ITEM_BASE_CLASS,
@@ -127,6 +130,7 @@ type ContextMenuProps = React.ComponentProps<
 
 function ContextMenu({ nativeMenu = true, ...props }: ContextMenuProps) {
   const bridge = React.useContext(NativeMenuBridgeContext);
+  const transient = useTransientOpenState(props);
 
   if (nativeMenu && bridge) {
     return <NativeContextMenuRoot bridge={bridge} {...props} />;
@@ -134,7 +138,7 @@ function ContextMenu({ nativeMenu = true, ...props }: ContextMenuProps) {
 
   return (
     <NativeMenuRootContext.Provider value={null}>
-      <ContextMenuPrimitive.Root {...props} />
+      <ContextMenuPrimitive.Root {...props} {...transient} />
     </NativeMenuRootContext.Provider>
   );
 }

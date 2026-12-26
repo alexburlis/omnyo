@@ -23,6 +23,11 @@ import { prefetchThreadOpen } from "@/hooks/queries/thread-queries";
 import { useStore } from "jotai";
 import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import { isRoutePath, resolveRouteHref } from "@/lib/route-paths";
+import {
+  AppRouteOriginProvider,
+  CanonicalRouteOriginContext,
+  useAppRouteHref,
+} from "@/lib/app-route-href";
 import { getDesktopBrowserApi } from "@/lib/omnyo-desktop";
 import { openPaneContentInSplit } from "@/lib/split-layout/openPaneContentInSplit";
 import { paneContentForPathname } from "@/views/thread-detail/splitThreadNavigation";
@@ -340,7 +345,11 @@ export function RouteNavigationProvider({
     <RouteNavigationContext.Provider value={value}>
       <OptimisticPathnameContext.Provider value={optimisticPathname}>
         <RouteNavigationPendingContext.Provider value={isNavigationPending}>
-          {children}
+          {queryClient ? (
+            <AppRouteOriginProvider>{children}</AppRouteOriginProvider>
+          ) : (
+            children
+          )}
         </RouteNavigationPendingContext.Provider>
       </OptimisticPathnameContext.Provider>
     </RouteNavigationContext.Provider>
@@ -382,6 +391,7 @@ export function useRouteAnchorDelegate(): (
 ) => void {
   const navigation = useContext(RouteNavigationContext);
   const openPluginDetail = useContext(PluginDetailRouteNavigationContext);
+  const canonicalOrigin = useContext(CanonicalRouteOriginContext);
 
   return useCallback(
     (event) => {
@@ -409,6 +419,7 @@ export function useRouteAnchorDelegate(): (
 
       const route = resolveRouteHref({
         currentOrigin: origin,
+        canonicalOrigin,
         href: anchor.getAttribute("href") ?? "",
       });
 
@@ -437,7 +448,7 @@ export function useRouteAnchorDelegate(): (
       event.preventDefault();
       navigation.activate(route.path);
     },
-    [navigation, openPluginDetail],
+    [canonicalOrigin, navigation, openPluginDetail],
   );
 }
 
@@ -450,13 +461,7 @@ export function RouteAnchor({
 }: RouteAnchorProps) {
   const navigation = useContext(RouteNavigationContext);
 
-  const route = useMemo(() => {
-    const origin = currentOrigin();
-
-    return origin === null || href === undefined
-      ? null
-      : resolveRouteHref({ currentOrigin: origin, href });
-  }, [href]);
+  const route = useAppRouteHref(href);
 
   const handleClick = useCallback(
     (event: ReactMouseEvent<HTMLAnchorElement>): void => {
@@ -485,7 +490,8 @@ export function RouteAnchor({
   return (
     <a
       {...anchorProps}
-      href={href}
+      href={route?.canonicalAlias ? route.path : href}
+      data-canonical-app-link={route?.canonicalAlias}
       rel={route === null ? rel : undefined}
       target={route === null ? target : undefined}
       onClick={handleClick}

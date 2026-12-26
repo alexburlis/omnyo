@@ -1635,6 +1635,20 @@ export class RuntimeProviderProcessManager {
     return [...running];
   }
 
+  async terminateForUpdate(
+    providerProcess: RuntimeProviderProcess,
+  ): Promise<void> {
+    await this.terminateProviderProcess({ providerProcess });
+
+    if (!hasChildProcessExited(providerProcess.child)) {
+      throw new Error(
+        `Provider "${providerProcess.providerId}" did not exit for update`,
+      );
+    }
+
+    await providerProcess.exitFinalized;
+  }
+
   async shutdownProvider(args: ShutdownRuntimeProviderArgs): Promise<void> {
     const poolKey = this.pooledKeysByProcessKey.get(args.processKey);
 

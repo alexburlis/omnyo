@@ -165,6 +165,7 @@ export const hostDaemonSessionOpenRequestSchema = z
     activeThreads: z.array(hostDaemonActiveThreadSchema),
     contentSearchVersion: z.literal(1).optional(),
     supportsCatalogRevision: z.boolean().optional(),
+    supportsForcedUpdateStop: z.literal(true).optional(),
     openThreadWork: z.array(hostDaemonOpenThreadWorkSchema).optional(),
     undeliveredEventThreadIds: z.array(z.string().min(1)).default([]),
     loadedEnvironments: z.array(hostDaemonLoadedEnvironmentSchema).default([]),
