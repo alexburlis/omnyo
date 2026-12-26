@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 import { mkdir, open, readFile, realpath, rm, stat } from "node:fs/promises";
-import { availableParallelism } from "node:os";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { withBuildQueue } from "./build-queue.mjs";
+import { verificationWorkers } from "./lib/verification-workers.mjs";
 import { prepareTemplates, templateTask } from "./lib/verify-templates.mjs";
 import { fingerprint, sourceSnapshot } from "./lib/verification-inputs.mjs";
 
@@ -298,8 +298,6 @@ async function main() {
         const pkgRoot = await realpath(pkg.path);
         selectedPackage = pkg;
 
-        const cpus = availableParallelism();
-
         const files = [
           ...new Set(
             await Promise.all(
@@ -308,10 +306,7 @@ async function main() {
           ),
         ];
 
-        const maxWorkers = Math.min(
-          Math.max(2, files.length),
-          Math.min(6, cpus),
-        );
+        const maxWorkers = Math.min(files.length, verificationWorkers(6));
 
         selection = {
           package: pkg.name,
@@ -333,14 +328,11 @@ async function main() {
         if (values.testNamePattern)
           command.push("--testNamePattern", values.testNamePattern);
       } else {
-        const cpus = availableParallelism();
+        const slots = verificationWorkers(6 * 4);
 
-        const concurrency = Math.min(6, Math.max(2, Math.floor(cpus / 2)));
+        const concurrency = Math.min(6, Math.max(1, Math.floor(slots / 2)));
 
-        const workers = Math.max(
-          1,
-          Math.min(4, Math.floor(cpus / concurrency)),
-        );
+        const workers = Math.min(4, Math.floor(slots / concurrency));
 
         selection = {
           packages: testPackages.map((pkg) => pkg.name).sort(),
@@ -431,7 +423,7 @@ async function main() {
             )
               throw new Error("Invalid Turbo prerequisite graph.");
 
-            const prereqConcurrency = Math.min(8, availableParallelism());
+            const prereqConcurrency = verificationWorkers(8);
 
             const template = graph.tasks.find(
               (entry) => entry.taskId === templateTask,

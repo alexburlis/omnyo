@@ -12,8 +12,13 @@ import {
   knownTaskClass,
   recordOccupancy,
 } from "./lib/queue-estimate.mjs";
+import {
+  recordQueueSample,
+  readQueueMetrics,
+  formatQueueMetrics,
+} from "./lib/queue-metrics.mjs";
 import { sourceSnapshot } from "./lib/verification-inputs.mjs";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, watch } from "node:fs";
 import {
   mkdir,
@@ -51,10 +56,33 @@ async function checkBuildSpace(cwd) {
   );
 }
 
-const PRIORITY_RANK = {
-  release: 0,
-  normal: 1,
-};
+const releaseEntries = new Set(
+  [
+    "public-mac-release",
+    "prepared-release",
+    "release-lane",
+    "preprepare-release",
+    "auto-release",
+  ].map((name) =>
+    fileURLToPath(new URL("./" + name + ".mjs", import.meta.url)),
+  ),
+);
+
+function checkPriority(
+  priority,
+  official = releaseEntries.has(process.argv[1]),
+) {
+  if (priority === "normal") return;
+
+  if (priority !== "release")
+    throw new Error("Invalid build queue priority: " + priority);
+
+  if (!official) {
+    throw new Error(
+      "Release priority is reserved for official release scripts. Omit --priority for a normal check.",
+    );
+  }
+}
 
 const STALE_OWNER_GRACE_MS = 5000;
 
@@ -69,9 +97,9 @@ export function resolveWaitTimeoutMs({ timeoutMs, waitPolicy } = {}) {
   return ms;
 }
 
-const usage = `Usage: node scripts/build-queue.mjs [--build] [--label NAME] [--priority release|normal] [--supersede SCOPE|auto] [--no-supersede] [--no-preempt] [--dev-wait] [--task-class NAME] [--timeout-ms N] [--execution-timeout-ms N] [--deadline-ms EPOCH_MS] [--poll-ms N] [--status] [--json] [--] <command> [args...]
+const usage = `Usage: node scripts/build-queue.mjs [--build] [--label NAME] [--supersede SCOPE|auto] [--no-supersede] [--no-preempt] [--dev-wait] [--task-class NAME] [--timeout-ms N] [--execution-timeout-ms N] [--deadline-ms EPOCH_MS] [--poll-ms N] [--status] [--json] [--] <command> [args...]
 
-Serializes heavy Omnyo builds, installs, typechecks, and test runs into a single FIFO queue per repository.
+Serializes heavy Omnyo builds, installs, typechecks, and test runs into one queue per repository, rotating between chats.
 --dev-wait allows 120 minutes in line for development. Other callers wait 30 minutes.
 --timeout-ms overrides either wait. --execution-timeout-ms starts after admission.
 --deadline-ms sets an absolute overall deadline, including the wait.
@@ -428,7 +456,7 @@ async function inspectLockOwner(queueDir) {
   return { locked: false, owner: null };
 }
 
-async function reapStaleTickets(ticketsDir, { firstOnly = false } = {}) {
+async function reapStaleTickets(ticketsDir) {
   let names;
 
   try {
@@ -459,7 +487,7 @@ async function reapStaleTickets(ticketsDir, { firstOnly = false } = {}) {
   }
 
   const liveTickets = [];
-  const batchSize = firstOnly ? 1 : 64;
+  const batchSize = 64;
 
   for (let i = 0; i < names.length; i += batchSize) {
     const tickets = (
@@ -475,12 +503,82 @@ async function reapStaleTickets(ticketsDir, { firstOnly = false } = {}) {
       }
 
       liveTickets.push(ticket);
-
-      if (firstOnly) return liveTickets;
     }
   }
 
   return liveTickets;
+}
+
+function turnKey(record) {
+  return createHash("sha256")
+    .update(record.threadId || record.cwd)
+    .digest("hex");
+}
+
+export function scheduleTickets(tickets, cursor) {
+  const ready = tickets.filter((t) => !t.diskWait);
+
+  if (ready.some((t) => t.replaceable === undefined))
+    return { ordered: tickets, next: null };
+
+  const queues = new Map();
+
+  for (const ticket of ready) {
+    const key = turnKey(ticket);
+
+    if (!queues.has(key)) queues.set(key, []);
+    queues.get(key).push(ticket);
+  }
+
+  const pending = Array.isArray(cursor?.pending) ? cursor.pending : [];
+
+  const ring = [...new Set([...pending, ...queues.keys()])].filter(
+    (key) => queues.has(key) && key !== cursor?.last,
+  );
+
+  if (queues.has(cursor?.last)) ring.push(cursor.last);
+
+  const ordered = [];
+  let previousRelease = cursor?.release;
+  let next = null;
+
+  while (ring.length) {
+    const preferred = previousRelease ? "normal" : "release";
+
+    const index = ring.findIndex(
+      (key) => queues.get(key)[0].priority === preferred,
+    );
+
+    const [key] = ring.splice(Math.max(0, index), 1);
+    const jobs = queues.get(key);
+    const head = jobs.shift();
+    ordered.push(head);
+    previousRelease = head.priority === "release";
+    next ??= { pending: [...ring], last: key, release: previousRelease };
+
+    if (jobs.length) ring.push(key);
+  }
+
+  return { ordered: ordered.concat(tickets.filter((t) => t.diskWait)), next };
+}
+
+async function schedule(queueDir, owner) {
+  const [entries, cursor] = await Promise.all([
+    reapStaleTickets(join(queueDir, "tickets")),
+    readJsonOrNull(join(queueDir, "rotation.json")),
+  ]);
+
+  const waiting = entries
+    .map((e) => e.record)
+    .filter((t) => t.ticketId !== owner?.ticketId);
+
+  const { ordered, next } = scheduleTickets(waiting, cursor);
+
+  const memoryWaiter = ordered[0]?.memoryPressure
+    ? entries.find(({ record }) => record === ordered[0])
+    : undefined;
+
+  return { ordered, next, memoryWaiter };
 }
 
 async function reapStaleCancelFiles(cancelDir) {
@@ -549,27 +647,12 @@ async function requestCancel(
   return true;
 }
 
-function shouldPreemptOwner(incoming, owner) {
-  if (!owner || owner.ticketId === incoming.ticketId) {
-    return false;
-  }
-
-  if (owner.preemptible === false) {
-    return false;
-  }
-
-  if (incoming.priority === "release" && owner.priority === "normal") {
-    return true;
-  }
-
-  return isOlderSameScopeTicket(owner, incoming);
-}
-
 function isOlderSameScopeTicket(entryRecord, incomingRecord) {
   if (
     !incomingRecord.scope ||
+    entryRecord.cwd !== incomingRecord.cwd ||
     entryRecord.ticketId === incomingRecord.ticketId ||
-    entryRecord.preemptible === false ||
+    entryRecord.replaceable !== true ||
     entryRecord.scope !== incomingRecord.scope
   ) {
     return false;
@@ -600,11 +683,7 @@ export async function readBuildQueueStatus(options = {}) {
   }
 
   const lockState = await inspectLockOwner(queueDir);
-  const tickets = await reapStaleTickets(join(queueDir, "tickets"));
-
-  const waiting = tickets
-    .filter((entry) => entry.record.ticketId !== lockState.owner?.ticketId)
-    .map((entry) => entry.record);
+  const { ordered: waiting } = await schedule(queueDir, lockState.owner);
 
   return {
     queueDir,
@@ -677,7 +756,7 @@ function watchQueue(queueDir, cancelDir, ticketId) {
   };
 }
 
-function resolveScopeOption(opts, priority, cwd, label) {
+function resolveScopeOption(opts, cwd, label) {
   if (opts.supersedeScope === null) {
     return null;
   }
@@ -690,11 +769,11 @@ function resolveScopeOption(opts, priority, cwd, label) {
     return opts.supersedeScope.trim();
   }
 
-  return priority === "release" ? "release" : null;
+  return null;
 }
 
 /**
- * Execute an asynchronous callback serialized behind the Omnyo build queue with scoped supersession and release preemption.
+ * Execute an asynchronous callback serialized behind the Omnyo build queue with opt-in replacement of obsolete work.
  */
 export async function withBuildQueue(options, fn) {
   const opts = typeof options === "function" ? {} : (options ?? {});
@@ -732,6 +811,8 @@ function pressureStatus(ticket) {
 }
 
 async function runTicket(opts, task) {
+  const priority = opts.priority ?? "normal";
+  checkPriority(priority);
   const claimId = randomUUID();
 
   const build = Boolean(opts.build);
@@ -787,6 +868,9 @@ async function runTicket(opts, task) {
         throw new Error(
           "Source changed while queued. Resubmit with current inputs.",
         );
+
+      if (!ticket.reentrant && state.next)
+        await atomicWriteJson(join(queueDir, "rotation.json"), state.next);
 
       async function register(pid) {
         if (claim && process.platform !== "win32") {
@@ -889,14 +973,10 @@ async function runTicket(opts, task) {
     : resolveBuildQueueDir(cwd);
 
   const label = opts.label || "build-task";
-  const priority = opts.priority ?? "normal";
 
-  if (!(priority in PRIORITY_RANK)) {
-    throw new Error(`Invalid build queue priority: ${priority}`);
-  }
+  const scope =
+    priority === "normal" ? resolveScopeOption(opts, cwd, label) : null;
 
-  const scope = resolveScopeOption(opts, priority, cwd, label);
-  const preemptible = opts.preemptible !== false;
   const taskClass = knownTaskClass(opts.taskClass);
   const pollMs = opts.pollMs ?? 1500;
 
@@ -944,11 +1024,10 @@ async function runTicket(opts, task) {
   ]);
   await reapStaleCancelFiles(cancelDir);
 
-  const rank = PRIORITY_RANK[priority];
   const createdMs = Date.now();
-  const ticketId = `${rank}-${String(createdMs).padStart(15, "0")}-${String(process.pid).padStart(7, "0")}-${randomUUID()}`;
+  const ticketId = `1-${String(createdMs).padStart(15, "0")}-${String(process.pid).padStart(7, "0")}-${randomUUID()}`;
   const ticketPath = join(ticketsDir, `${ticketId}.json`);
-  // INVARIANT: Disk waiters sort after both priority ranks, even in older worktrees.
+
   const diskPath = join(ticketsDir, `disk-${ticketId}.json`);
   const cancelPath = join(cancelDir, `${ticketId}.json`);
   const processStart = await readProcessStart(process.pid);
@@ -971,7 +1050,9 @@ async function runTicket(opts, task) {
     label,
     priority,
     scope,
-    preemptible,
+
+    preemptible: false,
+    replaceable: Boolean(scope) && opts.preemptible !== false,
     cwd,
     threadId: opts.threadId ?? process.env.OMNYO_THREAD_ID ?? null,
     command: opts.command ?? null,
@@ -986,7 +1067,7 @@ async function runTicket(opts, task) {
   await atomicWriteJson(ticketPath, record);
 
   const signaledTickets = new Set();
-  let releasePreemption;
+  let replacementReservation;
 
   async function checkWaiting() {
     const cancel = await readCancelRequest(queueDir, ticketId);
@@ -1082,7 +1163,7 @@ async function runTicket(opts, task) {
   }
 
   async function checkAdmission({ reserve = false } = {}) {
-    if (releasePreemption) return checkWaiting();
+    if (replacementReservation) return checkWaiting();
 
     for (;;) {
       await checkWaiting();
@@ -1091,10 +1172,15 @@ async function runTicket(opts, task) {
         if (build) await checkBuildSpace(cwd);
 
         if (reserve)
-          releasePreemption = await reserveBuild(cwd, opts.vmInstall, claimId, {
-            build,
-            releasePromotion,
-          });
+          replacementReservation = await reserveBuild(
+            cwd,
+            opts.vmInstall,
+            claimId,
+            {
+              build,
+              releasePromotion,
+            },
+          );
         await checkWaiting();
 
         if (record.memoryPressure) {
@@ -1150,7 +1236,7 @@ async function runTicket(opts, task) {
         lockState.locked &&
         lockState.owner &&
         !signaledTickets.has(lockState.owner.ticketId) &&
-        shouldPreemptOwner(record, lockState.owner)
+        isOlderSameScopeTicket(lockState.owner, record)
       ) {
         await checkAdmission({ reserve: true });
 
@@ -1162,14 +1248,12 @@ async function runTicket(opts, task) {
           signaledTickets.add(lockState.owner.ticketId);
       }
 
-      const liveTickets =
+      const turn =
         lockState.locked && announced
-          ? []
-          : await reapStaleTickets(ticketsDir, { firstOnly: announced });
+          ? null
+          : await schedule(queueDir, lockState.owner);
 
-      const firstTicket = liveTickets[0];
-
-      if (!lockState.locked && firstTicket?.record?.ticketId === ticketId) {
+      if (!lockState.locked && turn.ordered[0]?.ticketId === ticketId) {
         await checkWaiting();
         let createdLock = false;
 
@@ -1203,7 +1287,13 @@ async function runTicket(opts, task) {
                 waitedMs: acquiredAtMs - waitStart,
               });
               await checkWaiting();
-              state = { phase: "admitted", claim, acquiredAtMs, admittedAt };
+              state = {
+                phase: "admitted",
+                claim,
+                acquiredAtMs,
+                admittedAt,
+                next: turn.next,
+              };
             } finally {
               if (state.phase === "waiting") await claim.release();
             }
@@ -1239,8 +1329,8 @@ async function runTicket(opts, task) {
           if (state.phase !== "admitted") throw error;
           await retireLock(queueDir, lockDir, state.claim, ticketId);
           state = { phase: "waiting" };
-          await releasePreemption?.();
-          releasePreemption = undefined;
+          await replacementReservation?.();
+          replacementReservation = undefined;
           await waitForPressure(error);
           continue;
         }
@@ -1253,15 +1343,10 @@ async function runTicket(opts, task) {
       if (revision !== queueRevision) {
         queueRevision = revision;
 
-        const entries = announced
-          ? await reapStaleTickets(ticketsDir)
-          : liveTickets;
+        const { ordered: waiting } =
+          turn ?? (await schedule(queueDir, lockState.owner));
 
         announced = true;
-
-        const waiting = entries
-          .map((e) => e.record)
-          .filter((r) => r.ticketId !== lockState.owner?.ticketId);
 
         const index = waiting.findIndex((entry) => entry.ticketId === ticketId);
 
@@ -1304,9 +1389,7 @@ async function runTicket(opts, task) {
 
       const blocker = lockState.locked
         ? lockState.owner
-        : firstTicket?.record.memoryPressure
-          ? firstTicket.record
-          : null;
+        : turn.memoryWaiter?.record;
 
       const delay = lockState.locked || blocker ? pollMs : 150;
 
@@ -1326,7 +1409,7 @@ async function runTicket(opts, task) {
         await checkWaiting();
 
         if (!isPidRunning(blocker.pid)) break;
-        const path = lockState.locked ? ownerPath : firstTicket.path;
+        const path = lockState.locked ? ownerPath : turn.memoryWaiter.path;
         const current = await readJsonOrNull(path);
 
         if (
@@ -1365,7 +1448,7 @@ async function runTicket(opts, task) {
     );
 
     try {
-      await releasePreemption?.();
+      await replacementReservation?.();
 
       if (outcome === "completed" && state.acquiredAtMs)
         await recordOccupancy(queueDir, taskClass, state.acquiredAtMs);
@@ -1383,6 +1466,8 @@ async function runTicket(opts, task) {
       memoryRetries,
       diskRetries,
     };
+
+    await recordQueueSample(queueDir, state, finishedAt);
 
     if (
       taskClass ||
@@ -1590,11 +1675,7 @@ function parseCliArgs(argv) {
         ? arg.slice("--priority=".length)
         : argv[++i];
 
-      if (!(priority in PRIORITY_RANK)) {
-        throw new Error(
-          `--priority must be "release" or "normal", got ${priority}`,
-        );
-      }
+      checkPriority(priority, false);
     } else if (arg === "--supersede" || arg.startsWith("--supersede=")) {
       const raw = arg.includes("=")
         ? arg.slice("--supersede=".length)
@@ -1664,8 +1745,12 @@ export async function runBuildQueueCli(argv) {
   if (parsed.status) {
     const state = await readBuildQueueStatus({ cwd: process.cwd() });
 
+    const metrics = await readQueueMetrics(state.queueDir);
+
     if (parsed.json) {
-      process.stdout.write(`${JSON.stringify(state, null, 2)}\n`);
+      process.stdout.write(
+        `${JSON.stringify({ ...state, metrics }, null, 2)}\n`,
+      );
     } else {
       process.stdout.write(`Queue directory: ${state.queueDir}\n`);
 
@@ -1688,6 +1773,8 @@ export async function runBuildQueueCli(argv) {
           );
         }
       }
+
+      process.stdout.write(formatQueueMetrics(metrics) + "\n");
     }
 
     return;
