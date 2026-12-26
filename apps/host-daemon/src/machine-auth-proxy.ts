@@ -15,9 +15,9 @@ import {
   encodeHistory,
   packHistory,
   packImageHistory,
-  HISTORY_IMAGES,
-  HISTORY_IMAGES_PACKED,
-  HISTORY_PACKED,
+  HISTORY_CHUNKS_HEADER,
+  HISTORY_CHUNKS,
+  historyMarker,
   type HistoryPatch,
   HistoryCache,
   historyAck,
@@ -27,7 +27,6 @@ import {
   HISTORY_ENCODING_HEADER,
   HISTORY_HEADER,
   HISTORY_MISS,
-  HISTORY_OFFER,
   HISTORY_ROUTE,
   RESPONSES_ROUTE,
   type HistoryEntry,
@@ -309,7 +308,11 @@ async function prepareHistory(
 
   const offers = pooledToken ? [] : state.images.take(token, Date.now());
 
-  if (!offers.length && !state.cache.get(scope))
+  if (
+    !offers.length &&
+    !state.cache.get(scope) &&
+    !state.cache.chunks.has(scope)
+  )
     return { history: { kind: "seed", scope, length } };
 
   const body = await bufferedRequestBody(request, length);
@@ -339,14 +342,22 @@ async function prepareHistory(
     ? await packImageHistory(entry, patch, offers, body.length)
     : null;
 
+  const chunks = state.cache.chunks.encode(
+    scope,
+    entry,
+    images?.body.length ?? patch?.length ?? body.length,
+  );
+
   return {
     body,
     history: {
       kind: "buffered",
       scope,
       entry,
-      patch: images ?? (patch ? await packHistory(patch) : null),
-      ...(baseDigest === undefined ? {} : { baseDigest }),
+      patch: chunks
+        ? { ...(await packHistory(chunks)), kind: "chunks" }
+        : (images ?? (patch ? await packHistory(patch) : null)),
+      ...(chunks || baseDigest === undefined ? {} : { baseDigest }),
     },
   };
 }
@@ -442,6 +453,7 @@ function openUpstreamRequest(
   delete headers[OMNYO_RUN_TOKEN_HEADER];
   delete headers[HISTORY_HEADER];
   delete headers[HISTORY_ENCODING_HEADER];
+  delete headers[HISTORY_CHUNKS_HEADER];
 
   for (const name of Object.keys(headers))
     if (name.startsWith("x-omnyo-run-")) delete headers[name];
@@ -452,14 +464,10 @@ function openUpstreamRequest(
 
   const patch = history?.patch;
 
-  if (history !== undefined)
-    headers[HISTORY_HEADER] = patch?.images
-      ? patch.compressed
-        ? HISTORY_IMAGES_PACKED
-        : HISTORY_IMAGES
-      : patch?.compressed
-        ? HISTORY_PACKED
-        : HISTORY_OFFER;
+  if (history !== undefined) {
+    headers[HISTORY_HEADER] = historyMarker(history.patch);
+    headers[HISTORY_CHUNKS_HEADER] = HISTORY_CHUNKS;
+  }
 
   if (patch) {
     const encoding = headers["content-encoding"];
@@ -618,6 +626,7 @@ async function proxyRequest(args: {
       const marker = headers[HISTORY_HEADER];
       delete headers[HISTORY_HEADER];
       delete headers[HISTORY_ENCODING_HEADER];
+      delete headers[HISTORY_CHUNKS_HEADER];
       upstreamResponse.on("error", () => {
         if (upstream === current) args.response.destroy();
       });
@@ -633,7 +642,7 @@ async function proxyRequest(args: {
           mode:
             phase === "fallback"
               ? phase
-              : patch?.images
+              : patch?.kind === "images"
                 ? "images"
                 : patch
                   ? "history"
@@ -656,9 +665,17 @@ async function proxyRequest(args: {
           return;
         }
 
-        if (entry && marker === historyAck(entry))
-          cache.set(history.scope, entry);
-        else if (patch !== null && status === 409 && marker === HISTORY_MISS) {
+        const chunks = !!entry && marker === historyAck(entry, true);
+
+        if (entry && (chunks || marker === historyAck(entry))) {
+          cache.set(history.scope, entry, chunks);
+        } else if (
+          patch !== null &&
+          status === 409 &&
+          marker === HISTORY_MISS
+        ) {
+          if (patch.kind === "chunks") cache.chunks.clear(history.scope);
+
           if (history.kind === "buffered" && history.baseDigest !== undefined) {
             cache.delete(history.scope, history.baseDigest);
           }

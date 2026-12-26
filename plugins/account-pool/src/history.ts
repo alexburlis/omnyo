@@ -22,6 +22,12 @@ export const HISTORY_IMAGES = "images-v1";
 
 export const HISTORY_IMAGES_PACKED = "images-zstd-v1";
 
+export const HISTORY_CHUNKS_HEADER = "x-omnyo-history-chunks";
+
+export const HISTORY_CHUNKS = "chunks-v1";
+
+export const HISTORY_CHUNKS_PACKED = "chunks-zstd-v1";
+
 export const HISTORY_MISS = "miss-v1";
 
 export const MAX_HISTORY_BYTES = 64 * 1024 * 1024;
@@ -129,8 +135,8 @@ export async function historyToWire(
   }
 }
 
-export function historyAck(entry: HistoryEntry): string {
-  return "ack-v2=" + entry.digest;
+export function historyAck(entry: HistoryEntry, chunks = false): string {
+  return (chunks ? "ack-chunks-v1=" : "ack-v2=") + entry.digest;
 }
 
 export interface HistoryCacheOptions {
@@ -144,7 +150,16 @@ export type HistoryBaseLookup =
   | undefined
   | ((digest: string) => HistoryEntry | undefined);
 
+function cacheKey(scope: string, digest: string): string {
+  return `${scope}\0${digest}`;
+}
+
+function historyLifetime(side: "sender" | "receiver"): number {
+  return side === "sender" ? CACHE_TTL_MS - 20_000 : CACHE_TTL_MS;
+}
+
 export class HistoryCache {
+  readonly chunks: HistoryChunks;
   private readonly maxBytes: number;
   private readonly maxEntries: number;
   private readonly maxScopeEntries: number;
@@ -159,13 +174,10 @@ export class HistoryCache {
     private readonly side: "sender" | "receiver" = "receiver",
     options?: HistoryCacheOptions,
   ) {
+    this.chunks = new HistoryChunks(side);
     this.maxBytes = options?.maxBytes ?? CACHE_BYTES;
     this.maxEntries = options?.maxEntries ?? CACHE_ENTRIES;
     this.maxScopeEntries = options?.maxScopeEntries ?? MAX_SCOPE_ENTRIES;
-  }
-
-  private cacheKey(scope: string, digest: string): string {
-    return `${scope}\0${digest}`;
   }
 
   private deleteKey(key: string): void {
@@ -206,7 +218,7 @@ export class HistoryCache {
   }
 
   getByDigest(scope: string, digest: string): HistoryEntry | undefined {
-    return this.entries.get(this.cacheKey(scope, digest))?.entry;
+    return this.entries.get(cacheKey(scope, digest))?.entry;
   }
 
   list(scope: string): HistoryEntry[] {
@@ -221,9 +233,13 @@ export class HistoryCache {
     return matches;
   }
 
-  set(scope: string, entry: HistoryEntry): void {
+  set(scope: string, entry: HistoryEntry, chunks = false): void {
+    if (!eligibleHistorySize(entry.bytes.byteLength)) return;
+
+    if (chunks) this.chunks.remember(scope, entry);
+    else if (this.side === "sender") this.chunks.clear(scope);
+
     if (
-      !eligibleHistorySize(entry.bytes.byteLength) ||
       entry.bytes.byteLength > this.maxBytes ||
       this.maxEntries <= 0 ||
       this.maxScopeEntries <= 0
@@ -231,7 +247,7 @@ export class HistoryCache {
       return;
     }
 
-    const key = this.cacheKey(scope, entry.digest);
+    const key = cacheKey(scope, entry.digest);
     this.deleteKey(key);
 
     while (this.scopeCount(scope) >= this.maxScopeEntries) {
@@ -251,21 +267,23 @@ export class HistoryCache {
       this.deleteKey(oldest.value);
     }
 
-    const lifetime =
-      this.side === "sender" ? CACHE_TTL_MS - 20_000 : CACHE_TTL_MS;
+    const timer = setTimeout(
+      () => this.deleteKey(key),
+      historyLifetime(this.side),
+    ).unref();
 
-    const timer = setTimeout(() => this.deleteKey(key), lifetime).unref();
     this.entries.set(key, { scope, entry, timer });
     this.size += entry.bytes.byteLength;
   }
 
   delete(scope: string, digest?: string): void {
     if (digest !== undefined) {
-      this.deleteKey(this.cacheKey(scope, digest));
+      this.deleteKey(cacheKey(scope, digest));
 
       return;
     }
 
+    this.chunks.clear(scope);
     const keys: string[] = [];
 
     for (const [key, item] of this.entries) {
@@ -276,6 +294,8 @@ export class HistoryCache {
   }
 
   clear(): void {
+    this.chunks.clear();
+
     for (const key of [...this.entries.keys()]) this.deleteKey(key);
   }
 }
@@ -406,7 +426,17 @@ export function decodeHistory(
 export interface HistoryPatch {
   body: Buffer;
   compressed: boolean;
-  images?: boolean;
+  kind?: "images" | "chunks";
+}
+
+export function historyMarker(patch: HistoryPatch | null): string {
+  if (patch?.kind === "chunks")
+    return patch.compressed ? HISTORY_CHUNKS_PACKED : HISTORY_CHUNKS;
+
+  if (patch?.kind === "images")
+    return patch.compressed ? HISTORY_IMAGES_PACKED : HISTORY_IMAGES;
+
+  return patch?.compressed ? HISTORY_PACKED : HISTORY_OFFER;
 }
 
 /** Decoded patch literals include base64 even on a Zstd request. */
@@ -554,7 +584,9 @@ export async function packImageHistory(
     Buffer.concat([header, ...records, ...chunks, source.subarray(cursor)]),
   );
 
-  return encoded.body.length < wireLength ? { ...encoded, images: true } : null;
+  return encoded.body.length < wireLength
+    ? { ...encoded, kind: "images" }
+    : null;
 }
 
 export type ResolveImage = (
@@ -645,4 +677,226 @@ export async function unpackImageHistory(
   return result?.digest === data.toString("hex", 2, IMAGE_HEADER)
     ? result
     : null;
+}
+
+/** Count and request digest, then one original offset and digest per cached chunk. */
+const CHUNK_HEADER = 2 + 32;
+
+const CHUNK_RECORD = 4 + 32;
+
+const MIN_CHUNK = 32 * 1024;
+
+const MAX_CHUNK = 128 * 1024;
+
+interface ChunkRef {
+  offset: number;
+  end: number;
+  digest: string;
+}
+
+const chunkIndex = new WeakMap<HistoryEntry, ChunkRef[]>();
+
+/** Anchors at JSON quotes or a common base64 pair resynchronize after insertions. */
+function indexChunks(entry: HistoryEntry): ChunkRef[] {
+  const cached = chunkIndex.get(entry);
+
+  if (cached) return cached;
+  const source = asBuffer(entry.bytes);
+  const refs: ChunkRef[] = [];
+
+  let offset = 0;
+
+  while (source.length - offset >= MIN_CHUNK) {
+    const start = offset + MIN_CHUNK;
+    const window = source.subarray(start, offset + MAX_CHUNK);
+    const quote = window.indexOf(34);
+    const pair = quote < 0 ? window.indexOf("AA") : -1;
+
+    const end =
+      start + (quote >= 0 ? quote + 1 : pair >= 0 ? pair + 2 : window.length);
+
+    const digest = historyEntry(source.subarray(offset, end)).digest;
+    refs.push({ offset, end, digest });
+    offset = end;
+  }
+
+  chunkIndex.set(entry, refs);
+
+  return refs;
+}
+
+interface CachedChunk {
+  scope: string;
+  size: number;
+  bytes: Buffer | undefined;
+  expiresAt: number;
+}
+
+/** One bounded pool per hub or proxy. The sender retains digests only. */
+export class HistoryChunks {
+  private readonly entries = new Map<string, CachedChunk>();
+  private timer: NodeJS.Timeout | undefined;
+  private size = 0;
+
+  constructor(
+    private readonly side: "sender" | "receiver",
+    private readonly maxBytes = MAX_HISTORY_BYTES,
+  ) {}
+
+  has(scope: string): boolean {
+    for (const chunk of this.entries.values()) {
+      if (chunk.scope === scope) return true;
+    }
+
+    return false;
+  }
+
+  private remove(key: string): void {
+    const chunk = this.entries.get(key);
+
+    if (!chunk) return;
+    this.entries.delete(key);
+    this.size -= chunk.size;
+  }
+
+  private expire(): void {
+    clearTimeout(this.timer);
+    this.timer = undefined;
+    const now = performance.now();
+
+    for (const [key, chunk] of this.entries) {
+      const remaining = chunk.expiresAt - now;
+
+      if (remaining > 0) {
+        this.timer = setTimeout(
+          () => this.expire(),
+          Math.ceil(remaining),
+        ).unref();
+        break;
+      }
+
+      this.remove(key);
+    }
+  }
+
+  clear(scope?: string): void {
+    for (const [key, chunk] of this.entries) {
+      if (scope === undefined || chunk.scope === scope) this.remove(key);
+    }
+
+    this.expire();
+  }
+
+  remember(scope: string, entry: HistoryEntry): void {
+    const expiresAt = performance.now() + historyLifetime(this.side);
+
+    for (const { offset, end, digest } of indexChunks(entry)) {
+      const size = end - offset;
+
+      if (size > this.maxBytes) continue;
+      const key = cacheKey(scope, digest);
+      const previous = this.entries.get(key);
+
+      if (previous) this.remove(key);
+
+      while (this.size + size > this.maxBytes) {
+        const oldest = this.entries.keys().next();
+
+        if (oldest.done) break;
+        this.remove(oldest.value);
+      }
+
+      const bytes =
+        this.side === "receiver"
+          ? (previous?.bytes ?? Buffer.from(entry.bytes.subarray(offset, end)))
+          : undefined;
+
+      this.entries.set(key, { scope, size, bytes, expiresAt });
+      this.size += size;
+    }
+
+    this.expire();
+  }
+
+  encode(scope: string, entry: HistoryEntry, wireLimit: number): Buffer | null {
+    if (wireLimit <= MIN_CHUNK || !this.has(scope)) return null;
+
+    const matches = indexChunks(entry).filter(({ digest }) =>
+      this.entries.has(cacheKey(scope, digest)),
+    );
+
+    if (!matches.length) return null;
+    const headerSize = CHUNK_HEADER + matches.length * CHUNK_RECORD;
+    const reused = matches.reduce((n, ref) => n + ref.end - ref.offset, 0);
+    const size = headerSize + entry.bytes.length - reused;
+
+    if (size >= wireLimit || size > MAX_HISTORY_PATCH_BYTES) return null;
+
+    const patch = Buffer.alloc(size);
+    patch.writeUInt16LE(matches.length);
+    patch.write(entry.digest, 2, "hex");
+    const source = asBuffer(entry.bytes);
+    let read = 0;
+    let write = headerSize;
+
+    for (const [i, ref] of matches.entries()) {
+      const at = CHUNK_HEADER + i * CHUNK_RECORD;
+      patch.writeUInt32LE(ref.offset, at);
+      patch.write(ref.digest, at + 4, "hex");
+      write += source.copy(patch, write, read, ref.offset);
+      read = ref.end;
+    }
+
+    source.copy(patch, write, read);
+
+    return patch;
+  }
+
+  async unpack(
+    scope: string,
+    body: Uint8Array,
+    compressed: boolean,
+  ): Promise<HistoryEntry | null> {
+    const data = await unpack(body, compressed);
+
+    if (!data || data.length < CHUNK_HEADER) return null;
+    const count = data.readUInt16LE();
+    const headerSize = CHUNK_HEADER + count * CHUNK_RECORD;
+
+    if (
+      !count ||
+      count > MAX_HISTORY_BYTES / MIN_CHUNK ||
+      headerSize > data.length
+    )
+      return null;
+
+    const parts: Buffer[] = [];
+    let read = headerSize;
+    let written = 0;
+
+    for (let i = 0; i < count; ++i) {
+      const at = CHUNK_HEADER + i * CHUNK_RECORD;
+      const offset = data.readUInt32LE(at);
+      const digest = data.toString("hex", at + 4, at + CHUNK_RECORD);
+      const bytes = this.entries.get(cacheKey(scope, digest))?.bytes;
+      const gap = offset - written;
+
+      if (!bytes || gap < 0 || read + gap > data.length) return null;
+      written = offset + bytes.length;
+
+      if (written > MAX_HISTORY_BYTES) return null;
+      parts.push(data.subarray(read, read + gap), bytes);
+      read += gap;
+    }
+
+    const size = written + data.length - read;
+
+    if (!eligibleHistorySize(size)) return null;
+    parts.push(data.subarray(read));
+    const entry = historyEntry(Buffer.concat(parts, size));
+
+    return entry.digest === data.toString("hex", 2, CHUNK_HEADER)
+      ? entry
+      : null;
+  }
 }

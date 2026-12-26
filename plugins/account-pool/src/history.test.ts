@@ -13,6 +13,7 @@ import {
   unpackHistory,
   MAX_HISTORY_PATCH_BYTES,
   HistoryCache,
+  HistoryChunks,
   historyEntry,
   historyFromWire,
   historyToWire,
@@ -58,7 +59,7 @@ test.each([false, true])(
       current.bytes.length,
     );
 
-    expect(packed?.images).toBe(true);
+    expect(packed?.kind).toBe("images");
 
     const decode = (read: () => Promise<Buffer | null>) =>
       unpackImageHistory(
@@ -375,6 +376,30 @@ test("patches bodies larger than 32 MiB cleanly", async () => {
   expect(packed.body.length).toBeLessThan(1024);
   const restored = await unpackHistory(base, packed.body, packed.compressed);
   expect(restored?.digest).toBe(current.digest);
+
+  const sender = new HistoryCache("sender");
+  const receiver = new HistoryCache();
+
+  try {
+    for (const cache of [sender, receiver]) {
+      cache.set("large", base, true);
+      expect(cache.get("large")).toBeUndefined();
+    }
+
+    const chunkPatch = sender.chunks.encode(
+      "large",
+      current,
+      current.bytes.length,
+    )!;
+
+    expect(chunkPatch.length).toBeLessThan(256 * 1024);
+    const decoded = await receiver.chunks.unpack("large", chunkPatch, false);
+    expect(Buffer.from(decoded!.bytes).equals(current.bytes)).toBe(true);
+    expect(await sender.chunks.unpack("large", chunkPatch, false)).toBeNull();
+  } finally {
+    sender.clear();
+    receiver.clear();
+  }
 });
 
 test("packs new base64 and text losslessly and refuses oversized or invalid compressed patches", async () => {
@@ -421,6 +446,88 @@ test("retires the sender's history before a receiver expires it", () => {
     vi.advanceTimersByTime(285_000);
     expect(receiver.get("key")).toBe(entry);
     expect(sender.get("key")).toBeUndefined();
+  } finally {
+    sender.clear();
+    receiver.clear();
+    vi.useRealTimers();
+  }
+});
+
+test("reuses disjoint chunks across multiple requests and rejects missing, malformed or mis-scoped content", async () => {
+  const turn = (label: string, ...images: string[]) =>
+    historyEntry(Buffer.from(JSON.stringify({ label, images })));
+
+  const one = randomBytes(256 * 1024).toString("base64");
+  const two = randomBytes(256 * 1024).toString("base64");
+  const third = randomBytes(256 * 1024).toString("base64");
+  const sender = new HistoryChunks("sender");
+  const receiver = new HistoryChunks("receiver");
+  const scope = historyScope("credential", "identity", "thread");
+
+  try {
+    for (const cache of [sender, receiver]) {
+      cache.remember(scope, turn("one", one, two));
+      cache.remember(scope, turn("two", third));
+    }
+
+    const current = turn("shifted metadata", third, two, one, third);
+    const raw = sender.encode(scope, current, current.bytes.length)!;
+    expect(raw.length).toBeLessThan(current.bytes.length / 3);
+    expect(sender.encode(scope, current, raw.length)).toBeNull();
+    expect(sender.encode("other", current, current.bytes.length)).toBeNull();
+    const packed = await packHistory(raw);
+    const read = (bytes: Buffer) => receiver.unpack(scope, bytes, false);
+    const result = await receiver.unpack(scope, packed.body, packed.compressed);
+    expect(Buffer.from(result!.bytes).equals(current.bytes)).toBe(true);
+
+    for (const other of [
+      historyScope("other", "identity", "thread"),
+      historyScope("credential", "zstd", "thread"),
+      historyScope("credential", "identity", "other"),
+    ])
+      expect(await receiver.unpack(other, raw, false)).toBeNull();
+
+    for (const position of [0, 2, 34, 38, 70, raw.length - 4]) {
+      const bad = Buffer.from(raw);
+      bad.writeUInt32LE(0xffffffff, position);
+      expect(await read(bad)).toBeNull();
+    }
+
+    expect(await read(raw.subarray(0, 35))).toBeNull();
+    expect(await read(Buffer.alloc(MAX_HISTORY_PATCH_BYTES + 1))).toBeNull();
+    receiver.clear(scope);
+    expect(await read(raw)).toBeNull();
+  } finally {
+    receiver.clear();
+    sender.clear();
+  }
+});
+
+test("bounds chunks by bytes across scopes, frees stale bytes and expires sender references first", async () => {
+  vi.useFakeTimers();
+  const budget = 256 * 1024;
+  const sender = new HistoryChunks("sender", budget);
+  const receiver = new HistoryChunks("receiver", budget);
+  const first = historyEntry(randomBytes(budget));
+  const second = historyEntry(randomBytes(budget));
+
+  try {
+    for (const cache of [sender, receiver]) {
+      cache.remember("a", first);
+      cache.remember("b", second);
+      expect(cache.has("a")).toBe(false);
+      expect(cache.has("b")).toBe(true);
+    }
+
+    const patch = sender.encode("b", second, budget)!;
+    vi.advanceTimersByTime(281_000);
+    expect(sender.encode("b", second, budget)).toBeNull();
+    expect((await receiver.unpack("b", patch, false))?.digest).toBe(
+      second.digest,
+    );
+    vi.advanceTimersByTime(19_000);
+    expect(await receiver.unpack("b", patch, false)).toBeNull();
+    expect(vi.getTimerCount()).toBe(0);
   } finally {
     sender.clear();
     receiver.clear();

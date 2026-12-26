@@ -1,5 +1,8 @@
 import {
   unpackHistory,
+  HISTORY_CHUNKS,
+  HISTORY_CHUNKS_HEADER,
+  HISTORY_CHUNKS_PACKED,
   unpackImageHistory,
   HISTORY_IMAGES,
   HISTORY_IMAGES_PACKED,
@@ -229,6 +232,7 @@ const CATALOG_TOO_LARGE =
   "The Codex model list exceeded the Account Pooler's size limit.";
 
 const DROPPED_RESPONSE_HEADERS = new Set([
+  HISTORY_CHUNKS_HEADER,
   HISTORY_ENCODING_HEADER,
   HISTORY_HEADER,
   "content-encoding",
@@ -711,7 +715,16 @@ export class AccountPoolHub {
       const lookupBase = (digest: string) =>
         this.history.getByDigest(scope, digest);
 
-      if (marker === HISTORY_IMAGES || marker === HISTORY_IMAGES_PACKED) {
+      if (marker === HISTORY_CHUNKS || marker === HISTORY_CHUNKS_PACKED) {
+        entry = await this.history.chunks.unpack(
+          scope,
+          patch,
+          marker === HISTORY_CHUNKS_PACKED,
+        );
+      } else if (
+        marker === HISTORY_IMAGES ||
+        marker === HISTORY_IMAGES_PACKED
+      ) {
         if (!resolveImage) return historyMiss();
         entry = await unpackImageHistory(
           lookupBase,
@@ -733,6 +746,7 @@ export class AccountPoolHub {
       const headers = new Headers(request.headers);
       headers.delete(HISTORY_HEADER);
       headers.delete(HISTORY_ENCODING_HEADER);
+      headers.delete(HISTORY_CHUNKS_HEADER);
       headers.delete("content-length");
 
       if (encoding === null) headers.delete("content-encoding");
@@ -796,8 +810,11 @@ export class AccountPoolHub {
     );
 
     if (scope !== null && response.ok && !stopped.aborted && entry !== null) {
-      this.history.set(scope, entry);
-      response.headers.set(HISTORY_HEADER, historyAck(entry));
+      const chunks =
+        request.headers.get(HISTORY_CHUNKS_HEADER) === HISTORY_CHUNKS;
+
+      this.history.set(scope, entry, chunks);
+      response.headers.set(HISTORY_HEADER, historyAck(entry, chunks));
     }
 
     return response;
@@ -4966,9 +4983,13 @@ function codexHistoryScope(request: Request, routePath: string): string | null {
     (request.headers.get(HISTORY_HEADER) !== HISTORY_OFFER &&
       !(
         routePath === HISTORY_ROUTE &&
-        [HISTORY_PACKED, HISTORY_IMAGES, HISTORY_IMAGES_PACKED].includes(
-          request.headers.get(HISTORY_HEADER) ?? "",
-        )
+        [
+          HISTORY_PACKED,
+          HISTORY_IMAGES,
+          HISTORY_IMAGES_PACKED,
+          HISTORY_CHUNKS,
+          HISTORY_CHUNKS_PACKED,
+        ].includes(request.headers.get(HISTORY_HEADER) ?? "")
       )) ||
     request.headers
       .get("content-type")

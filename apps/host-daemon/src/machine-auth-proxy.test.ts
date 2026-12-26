@@ -1,7 +1,7 @@
 import http from "node:http";
 import https from "node:https";
 import { once } from "node:events";
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -12,6 +12,10 @@ import { SHARED_PROVIDER_BASE_PATH } from "@omnyo/host-daemon-contract";
 import { spawnPortableOutputProcess } from "@omnyo/process-utils";
 import {
   decodeHistory,
+  HistoryChunks,
+  HISTORY_CHUNKS,
+  HISTORY_CHUNKS_HEADER,
+  HISTORY_CHUNKS_PACKED,
   HISTORY_IMAGES,
   HISTORY_IMAGES_PACKED,
   HISTORY_PACKED,
@@ -1100,6 +1104,88 @@ describe("startMachineAuthProxy", () => {
     expect(delta?.body.length).toBeLessThan(256);
     expect(retry?.headers["content-encoding"]).toBe("identity");
     expect(retry?.body).toEqual(Buffer.from(third.bytes));
+  });
+
+  it("negotiates chunk reuse, sends one original on a cold miss, and respects a hub downgrade", async () => {
+    const receiver = new HistoryChunks("receiver");
+    onTestFinished(() => receiver.clear());
+
+    const images = Array.from(
+      { length: 4 },
+      () =>
+        "data:image/jpeg;base64," + randomBytes(128 * 1024).toString("base64"),
+    );
+
+    const turn = (label: string) =>
+      historyEntry(
+        Buffer.from(
+          JSON.stringify({
+            input: images.map((image_url) => ({ label, image_url })),
+          }),
+        ),
+      );
+
+    const accepted: string[] = [];
+    let last: HistoryEntry | undefined;
+
+    const fixture = await historyProxyFixture(async (upload, response) => {
+      const marker = upload.headers[HISTORY_HEADER];
+
+      const entry =
+        upload.path === responsesPath
+          ? historyEntry(upload.body)
+          : marker === HISTORY_CHUNKS || marker === HISTORY_CHUNKS_PACKED
+            ? await receiver.unpack(
+                "thread",
+                upload.body,
+                marker === HISTORY_CHUNKS_PACKED,
+              )
+            : await unpackHistory(last, upload.body, marker === HISTORY_PACKED);
+
+      if (!entry) {
+        response.writeHead(409, { [HISTORY_HEADER]: HISTORY_MISS }).end();
+
+        return;
+      }
+
+      accepted.push(entry.digest);
+      last = entry;
+      const supported = accepted.length <= 2;
+
+      if (supported) receiver.remember("thread", entry);
+      response
+        .writeHead(200, {
+          [HISTORY_HEADER]: historyAck(entry, supported),
+        })
+        .end();
+    });
+
+    const turns = ["a", "metadata changed", "after restart", "old hub"].map(
+      turn,
+    );
+
+    for (const [i, entry] of turns.entries()) {
+      if (i === 2) receiver.clear();
+      expect((await fixture.send(entry)).status).toBe(200);
+    }
+
+    expect(accepted).toEqual(turns.map((entry) => entry.digest));
+    expect(fixture.uploads).toHaveLength(5);
+    const [seed, delta, miss, fallback, downgraded] = fixture.uploads;
+    expect(seed?.headers[HISTORY_CHUNKS_HEADER]).toBe(HISTORY_CHUNKS);
+
+    for (const upload of [delta, miss]) {
+      expect(upload?.path).toBe(historyPath);
+      expect([HISTORY_CHUNKS, HISTORY_CHUNKS_PACKED]).toContain(
+        upload?.headers[HISTORY_HEADER],
+      );
+      expect(upload?.body.length).toBeLessThan(turns[0]!.bytes.length / 2);
+    }
+
+    expect(fallback?.body.equals(turns[2]!.bytes)).toBe(true);
+    expect([HISTORY_CHUNKS, HISTORY_CHUNKS_PACKED]).not.toContain(
+      downgraded?.headers[HISTORY_HEADER],
+    );
   });
 
   it("keeps negotiating delta patches across interleaved requests and evicts only the missed base", async () => {
