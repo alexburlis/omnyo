@@ -208,6 +208,9 @@ test("scoped typecheck runs dependents fresh and restores matching generated out
     f.calls.filter(([program]) => program === process.execPath).length,
     3,
   );
+  assert.ok(
+    f.lastTypecheck().some((arg) => /^--concurrency=[1-6]$/u.test(arg)),
+  );
   const cache = f.calls.flat().find((arg) => arg.startsWith("--cache-dir="));
   assert.ok(cache?.includes(join(".git", "omnyo-cache", "dev-typecheck")));
 

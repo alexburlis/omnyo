@@ -486,9 +486,11 @@ for (const mode of ["timeout", "preempt", "protected"]) {
       const opts =
         mode === "timeout"
           ? ["--execution-timeout-ms", "6000"]
-          : mode === "protected"
-            ? ["--no-preempt"]
-            : [];
+          : [
+              "--supersede",
+              "same-rebuild",
+              ...(mode === "protected" ? ["--no-preempt"] : []),
+            ];
 
       const owner = launch(
         [
@@ -548,8 +550,7 @@ for (const mode of ["timeout", "preempt", "protected"]) {
         queue,
         "--label",
         "next",
-        "--priority",
-        mode === "timeout" ? "normal" : "release",
+        ...(mode === "timeout" ? [] : ["--supersede", "same-rebuild"]),
         "--poll-ms",
         "25",
         "--",
@@ -955,7 +956,7 @@ test(
 
     const release = await submit("--priority", "release").result;
     assert.equal(release.code, 1, release.log);
-    assert.match(release.log, /Storage pressure/);
+    assert.match(release.log, /reserved for official release scripts/);
     assert.doesNotMatch(release.log, /disk retry|child-start/);
 
     const cancelled = submit();
@@ -1037,11 +1038,7 @@ test(
     assert.equal(result.log.match(/child-start/g)?.length, 1);
     assert.equal(result.log.match(/probe=/g)?.length, 2);
 
-    for (const params of [
-      ["x1"],
-      ["41", "--timeout-ms", "600"],
-      ["21", "--priority", "release"],
-    ]) {
+    for (const params of [["x1"], ["41", "--timeout-ms", "600"]]) {
       const failed = await submit(...params).result;
       assert.notEqual(failed.code, 0, failed.log);
       assert.doesNotMatch(failed.log, /child-start/);

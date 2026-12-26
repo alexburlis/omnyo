@@ -884,6 +884,8 @@ export function createAutoReleaseRunner({
               join(config.laneDir, "scripts", "build-queue.mjs"),
               "--label",
               "auto-release-relay-test",
+              "--execution-timeout-ms",
+              String(15 * 60_000),
               "--",
               "pnpm",
               "--filter",
@@ -893,7 +895,8 @@ export function createAutoReleaseRunner({
             cwd: config.laneDir,
             env: childEnv(),
             signal,
-            timeoutMs: 15 * 60_000,
+
+            timeoutMs: 46 * 60_000,
           });
 
           prepared.push({

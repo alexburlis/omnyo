@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
+import { verificationWorkers } from "./lib/verification-workers.mjs";
 import { testQueueOptions } from "./test-modes.mjs";
 
 const source = dirname(fileURLToPath(import.meta.url));
@@ -25,10 +26,14 @@ async function fixture(t, outcome = "passed") {
 
   for (const file of [
     "scripts/test-modes.mjs",
+    "scripts/verify-change.mjs",
+    "scripts/lib/node-test-reporter.mjs",
     "scripts/build-queue.mjs",
     "scripts/lib/build-cache.mjs",
     "scripts/lib/queue-command.mjs",
     "scripts/lib/queue-estimate.mjs",
+    "scripts/lib/queue-metrics.mjs",
+    "scripts/lib/verification-workers.mjs",
     "scripts/lib/verification-inputs.mjs",
     "scripts/lib/verify-templates.mjs",
     "packages/process-utils/src/storage-admission.mjs",
@@ -87,9 +92,9 @@ if (args.includes("@fixture/example#generate")) { if(outcome === "prerequisite-f
 if(args.includes("--only") && !fs.existsSync(path.join(root,"prerequisites-complete"))) process.exit(2);
 fs.appendFileSync(path.join(root,"executions.jsonl"), JSON.stringify({report:args.find(a=>a.startsWith("--outputFile.json="))})+"\\n");
 if (outcome === "termination-denied") {
+  process.once("SIGTERM", () => setTimeout(() => process.exit(0), 3000));
   fs.writeFileSync(path.join(root,"test-child.pid"), String(process.pid));
-  process.on("SIGTERM", () => {});
-  setTimeout(() => process.exit(0), 1500);
+  setTimeout(() => process.exit(1), 25000);
 } else {
 const status = outcome === "failed" ? "failed" : "passed";
 const report = {success: status === "passed",numPassedTests:["passed","discovery-unavailable"].includes(outcome) ? 2 : 0,numFailedTests:status === "failed" ? 1 : 0,testResults:[{name:path.join(root,"packages/example/test/contract.test.mjs"),status,assertionResults:outcome === "empty" ? [] : Array.from({length:outcome === "passed"?2:1},(_,index)=>({fullName:"public behavior "+index,status,failureMessages:status === "failed" ? ["real failure"] : []}))}]};
@@ -164,6 +169,23 @@ process.exit(status === "failed" ? 1 : 0);
   };
 }
 
+test("verification limits use the admitted host's CPU, load and memory", () => {
+  const host = { cores: 12, load: 2, available: 32 * 1024 ** 3 };
+  assert.equal(verificationWorkers(6, host), 6);
+  assert.equal(verificationWorkers(8, host), 8);
+  assert.equal(verificationWorkers(24, host), 12);
+  assert.equal(verificationWorkers(6, { ...host, cores: 4 }), 4);
+  assert.equal(verificationWorkers(6, { ...host, load: 12 }), 3);
+  assert.equal(verificationWorkers(6, { ...host, cores: 24, load: 17 }), 3);
+  assert.equal(
+    verificationWorkers(6, { ...host, available: 4 * 1024 ** 3 }),
+    2,
+  );
+
+  for (const input of [{ cores: 1 }, { load: NaN }, { available: 0 }])
+    assert.equal(verificationWorkers(6, { ...host, ...input }), 1);
+});
+
 test("development keeps its test deadline after prerequisites finish", async (t) => {
   const f = await fixture(t);
   const preload = join(f.root, "preparation-clock.mjs");
@@ -196,10 +218,8 @@ test("a termination error preserves the failed execution receipt", async (t) => 
   const preload = join(f.root, "termination-error.mjs");
   await writeFile(
     preload,
-    `import { existsSync } from "node:fs";
-const schedule = globalThis.setTimeout;
-globalThis.setTimeout = (callback, delay, ...args) => schedule(callback, delay > 1000 && existsSync(${JSON.stringify(join(f.root, "prerequisites-complete"))}) ? 500 : delay, ...args);
-const kill = process.kill.bind(process);
+
+    `const kill = process.kill.bind(process);
 process.kill = (pid, signal) => {
   if (pid < 0 && signal === "SIGKILL") throw Object.assign(new Error("fixture termination denied"), { code: "EPERM" });
   return kill(pid, signal);
@@ -212,7 +232,7 @@ process.kill = (pid, signal) => {
     preload,
   ]);
 
-  assert.equal(run.code, 1);
+  assert.equal(run.code, 1, run.output);
   const pid = Number(await readFile(join(f.root, "test-child.pid"), "utf8"));
   const deadline = Date.now() + 3000;
 
@@ -240,7 +260,16 @@ for (const outcome of ["passed", "failed", "empty"]) {
     const f = await fixture(t, outcome);
     const run = await f.run(["--report-file", f.report]);
     assert.equal(run.code, outcome === "passed" ? 0 : 1, run.output);
-    const report = JSON.parse(await readFile(f.report, "utf8"));
+
+    const report = JSON.parse(
+      await readFile(f.report, "utf8").catch((error) => {
+        throw new Error(
+          "Missing execution receipt. " + run.output.slice(-1500),
+          { cause: error },
+        );
+      }),
+    );
+
     assert.equal(report.status, outcome === "passed" ? "passed" : "failed");
     assert.equal(
       report.executedTests,
@@ -366,6 +395,7 @@ test("selective force retains the original bounded runner and Turbo prerequisite
     (args) => args.includes("--only"),
   );
 
+  assert.ok(command.includes("--maxWorkers=1"));
   assert.ok(command.includes("--force"));
   assert.ok(command.includes("--filter=@fixture/example"));
   assert.ok(command.includes("--only"));
@@ -425,7 +455,14 @@ test("different receipts retain stable checked prerequisites and execute both se
   );
 
   assert.equal(prerequisites.length, 2);
-  assert.deepEqual(prerequisites[0], prerequisites[1]);
+
+  const stable = (args) =>
+    args.filter((arg) => !arg.startsWith("--concurrency="));
+
+  assert.deepEqual(stable(prerequisites[0]), stable(prerequisites[1]));
+
+  for (const args of prerequisites)
+    assert.ok(args.some((arg) => /^--concurrency=[1-8]$/u.test(arg)));
   assert.ok(!prerequisites[0].includes("--force"));
 
   const executions = await readJsonLines(join(f.root, "executions.jsonl"));

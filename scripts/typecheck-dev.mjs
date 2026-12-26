@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { readFileSync, realpathSync } from "node:fs";
 import { basename, delimiter, join, posix } from "node:path";
 import { createRequire } from "node:module";
+import { verificationWorkers } from "./lib/verification-workers.mjs";
 import { needsOverlayChecks } from "./lib/overlay-inputs.mjs";
 import { fingerprint, sourceSnapshot } from "./lib/verification-inputs.mjs";
 import { runBuildQueueCli } from "./build-queue.mjs";
@@ -451,7 +452,7 @@ export function typecheckDev(args, root = defaultRoot, run = makeRunner(root)) {
     });
 
   const flags = [
-    "--concurrency=6",
+    `--concurrency=${verificationWorkers(6)}`,
     "--no-update-notifier",
     "--env-mode=strict",
   ];
