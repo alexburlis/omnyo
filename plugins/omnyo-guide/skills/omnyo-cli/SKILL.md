@@ -23,6 +23,27 @@ area. Use omnyo <group> --help for current flags and defaults, or
 `omnyo guide commands <group>` for every command in a group with its options on
 one page.
 
+## Diagnose a failed command
+
+- For a missing file, confirm the machine, checkout and working directory.
+  List the relevant outputs and verify the requested target before opening it.
+- For a missing executable, check installed tools and the project’s own scripts
+  before proposing an installation. For an unknown option, use help on the
+  machine running the command.
+- For an explicit access denial, preserve the checkpoint and name the missing
+  access. Wait for a verified change before retrying that step.
+- A client timeout can leave the original command running or already finished.
+  Inspect its terminal and saved output first. Respect occupied build lanes.
+
+## Recover a running command
+
+Read `omnyo wait list --self --json` and verify the terminal before starting
+work again. Reuse an existing exit wait. When a legacy command started but
+its wait registration failed, attach the missing event with
+`omnyo wait --self --event terminal-exit:<terminal-id> --for <reason> --resume <next-step>`.
+For a source chat, read `omnyo callback waiting --self --json` and reuse its
+recorded marker. Explicit-wait chats use handles and `yieldUntil`.
+
 ## Errors and JSON
 
 - Read the whole error before you run `--help`. A failed invocation prints the

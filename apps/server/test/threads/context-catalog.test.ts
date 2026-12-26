@@ -326,6 +326,8 @@ describe("context catalog derivation, lookup, and dispatch validation", () => {
 
     setThreadContextCatalog(catalog);
 
+    expect(catalog.instructions).toContain("procedure:core-waits-callbacks");
+
     const unique = handleOmnyoLookupToolCall({
       threadId: "thr-2",
       catalogRevision: catalog.revision,

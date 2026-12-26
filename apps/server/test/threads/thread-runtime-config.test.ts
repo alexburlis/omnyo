@@ -1478,6 +1478,10 @@ describe("thread runtime config", () => {
           "A wait does not start work or schedule a reply",
         );
         expect(start.instructions).toContain("omnyo callback wait --self");
+        expect(start.instructions).toContain("terminal-exit:<terminal-id>");
+        expect(start.instructions).toContain(
+          "Never relaunch to recover a wait",
+        );
 
         expect(start.instructions).not.toContain(
           "The following user instructions come from",

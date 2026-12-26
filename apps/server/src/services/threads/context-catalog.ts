@@ -90,7 +90,7 @@ export interface ThreadContextCatalog {
 export const OMNYO_LOOKUP_TOOL: DynamicTool = {
   name: OMNYO_LOOKUP_TOOL_NAME,
   description:
-    "Read eligible Omnyo feature procedures, schemas or installed skill instructions by query or exact id. Read-only; executes no action.",
+    "Read eligible Omnyo feature procedures, schemas or installed skill instructions by query or exact id. If the response is ambiguous, select a returned id and read its content. Read any referenced file needed for the action. Read-only, executes no action.",
   inputSchema: {
     type: "object",
     properties: {
@@ -335,6 +335,18 @@ export function compactClosingInstructions(
     steps.push("Call report_chat_outcome with user-voice next-message drafts.");
   }
 
+  if (hasGlance) {
+    steps.push(
+      "For reproduced proof supply the exact command, even with an event sequence. Use inspected evidence for commands over 300 characters.",
+    );
+  }
+
+  if (hasReport) {
+    steps.push(
+      "Nest the outcome inside report. Put suggestedReply and alternateReply beside report.",
+    );
+  }
+
   steps.push("Only then reply with verified results or blockers.");
 
   return [
@@ -467,7 +479,9 @@ function buildCompactOpening(args: {
   }
 
   if (toolNames.has("ManagedScratch")) {
-    triggerParts.push("Use ManagedScratch for disposable intermediates.");
+    triggerParts.push(
+      "Use ManagedScratch for disposable intermediates. Omit unknown output paths. Inspect before release.",
+    );
   }
 
   if (skillNames.has("canvas") || procedureNames.has("canvas")) {
@@ -502,7 +516,9 @@ function buildCompactOpening(args: {
     lookupItems.push("secrets");
   }
 
-  if (skillNames.has("wait-sources")) {
+  if (args.includeLookup && procedureNames.has("waits-callbacks")) {
+    lookupItems.push("callbacks (procedure:core-waits-callbacks)");
+  } else if (skillNames.has("wait-sources")) {
     lookupItems.push("callbacks");
   }
 

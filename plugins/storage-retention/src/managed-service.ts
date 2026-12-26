@@ -475,6 +475,9 @@ function inventoryHold(
   );
 }
 
+const participationError =
+  "This chat does not own or consume the allocation, or the ID is unavailable. Check this chat's list once and verify the allocation ID. If it is absent, leave it untouched.";
+
 export function createManagedService(
   api: PluginApi,
   now: () => number = Date.now,
@@ -1933,12 +1936,11 @@ export function createManagedService(
         );
 
       if (found === undefined || !participates(found))
-        throw new Error("This chat does not own or consume the allocation.");
+        throw new Error(participationError);
 
       const item = await read(found.hostId, found.id, signal);
 
-      if (!participates(item))
-        throw new Error("This chat does not own or consume the allocation.");
+      if (!participates(item)) throw new Error(participationError);
 
       if (parsed.action === "inspect") return { ...state, allocations: [item] };
 
@@ -1955,7 +1957,7 @@ export function createManagedService(
         (item.snapshot?.digest ?? null) !== parsed.snapshotDigest
       )
         throw new Error(
-          "The allocation changed. Inspect it before recording a decision.",
+          "The allocation changed. Inspect it before recording a decision. Recheck the owner, consumers and outputs. Use the new revision and snapshot.digest, or null when snapshot is null.",
         );
 
       if (parsed.action === "consumer-register") {
