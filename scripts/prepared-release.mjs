@@ -208,52 +208,11 @@ export async function shouldSkipNativeOverlaySmoke(root, effects, headCommit) {
 
     if (!base) return false;
 
-    const diffRaw = await effects.git([
-      "diff",
-      "--no-ext-diff",
-      "--no-renames",
-      "--name-status",
-      "-z",
+    return !(await needsNativeOverlayForMerge(
+      (args) => effects.git(args),
       base,
       headCommit,
-      "--",
-    ]);
-
-    const records = diffRaw ? diffRaw.split("\0").filter(Boolean) : [];
-
-    if (records.length % 2 !== 0) return false;
-    const changes = [];
-
-    for (let index = 0; index < records.length; index += 2) {
-      changes.push({ status: records[index][0], file: records[index + 1] });
-    }
-
-    const files = changes.map(({ file }) => file);
-    const blobs = new Map();
-
-    for (const { status, file } of changes) {
-      if (
-        !/^(?:apps\/desktop|packages\/omnyo-app)\/package\.json$/u.test(file) &&
-        !/\.[cm]?[jt]s$/u.test(file)
-      ) {
-        continue;
-      }
-
-      for (const [revision, missing] of [
-        [base, status === "A"],
-        [headCommit, status === "D"],
-      ]) {
-        const ref = `${revision}:${file}`;
-        blobs.set(ref, missing ? null : await effects.git(["show", ref]));
-      }
-    }
-
-    return !needsNativeOverlayForMerge({
-      files,
-      base,
-      head: headCommit,
-      readFileAtCommit: (revision, file) => blobs.get(`${revision}:${file}`),
-    });
+    ));
   } catch {
     return false;
   }
