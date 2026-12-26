@@ -312,35 +312,37 @@ export function compactClosingInstructions(
   toolNames: ReadonlySet<string>,
   strategy: ProviderDiscoveryStrategy,
 ): string {
-  const steps = ["Check Tidy obligations."];
+  const steps = [
+    "Batch authorized independent reads when supported.",
+    "Check Tidy obligations even for trivial edits.",
+  ];
 
-  const hasGlance = toolNames.has("glance_set");
-  const hasReport = toolNames.has("report_chat_outcome");
+  const reports: string[] = [];
 
-  if (hasGlance && hasReport) {
+  if (toolNames.has("glance_set")) {
+    reports.push("glance_set (status, phase, headline)");
+  }
+
+  if (toolNames.has("report_chat_outcome")) {
+    reports.push(
+      "report_chat_outcome (two distinct user-voice next-message drafts)",
+    );
+  }
+
+  if (reports.length > 0) {
     if (strategy === "lookup-activation") {
-      steps.push("Activate the card tool via omnyo_lookup if needed.");
+      steps.push("Activate missing reporting tools via omnyo_lookup.");
     }
 
     steps.push(
-      "Batch glance_set (status, phase, headline) and report_chat_outcome (with user-voice next-message drafts) in one tool turn.",
+      `After checks, ${reports.length > 1 ? "batch" : "call"} ${reports.join(" and ")} with unrelated final reads.`,
+      "Verify results. Retry failures if safe.",
     );
-  } else if (hasGlance) {
-    if (strategy === "lookup-activation") {
-      steps.push("Activate the card tool via omnyo_lookup if needed.");
-    }
-
-    steps.push("Call glance_set (status, phase, headline).");
-  } else if (hasReport) {
-    steps.push("Call report_chat_outcome with user-voice next-message drafts.");
   }
 
-  steps.push("Only then reply with verified results or blockers.");
+  steps.push("Then reply with results or blockers.");
 
-  return [
-    "Required after any work (even trivial edits)",
-    ...steps.map((step) => `- ${step}`),
-  ].join("\n");
+  return steps.join("\n");
 }
 
 function buildCompactOpening(args: {
