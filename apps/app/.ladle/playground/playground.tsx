@@ -346,6 +346,9 @@ export function Playground({ standalone = false }: { standalone?: boolean }) {
           update={update}
           composer={composer}
           onComposer={(next) => {
+            play(0);
+            setGlanceToggle(0);
+            setSidebarToggle(0);
             setComposer(next);
             compare(false);
             notify({ kind: "idle" });

@@ -23,6 +23,8 @@ import {
   SampleRecovery,
 } from "./composer-samples";
 import type { ComposerSample } from "./settings";
+import { SampleQuestion } from "./pending-question";
+import { scenario } from "./scenarios";
 import "./composer-preview.css";
 
 type ComposerChat = {
@@ -37,9 +39,11 @@ type ComposerChat = {
 function SceneGlance({
   chat,
   summary,
+  detailed,
 }: {
   chat: ComposerChat;
   summary: boolean;
+  detailed: boolean;
 }) {
   const status =
     chat.tone === "active"
@@ -49,6 +53,23 @@ function SceneGlance({
         : "Done";
 
   const headline = chat.reply.split("\n")[0];
+
+  const files = detailed
+    ? [
+        ["RegionalTimetableReconnectController.tsx", "Retry logic"],
+        [
+          "Strasbourg-Central-Kehl-border-crossing-platform-accessibility.json",
+          "Station data",
+        ],
+        ["international-station-aliases.spec.ts", "Search tests"],
+        ["screen-reader-focus-after-reconnect.webm", "Phone recording"],
+        ["overnight-service-integration-results.md", "3 routes"],
+        ["station-search-desktop-before-and-after.png", "Desktop"],
+      ]
+    : [
+        ["StationSearch.tsx", "Shortcut overlay"],
+        ["MapView.tsx", "Focus restoration"],
+      ];
 
   return (
     <ComposerPanel
@@ -87,32 +108,27 @@ function SceneGlance({
             aria-label="Deliverables"
             className="min-w-0 space-y-1 border-t border-border-hairline pt-2"
           >
-            <div className="flex items-center gap-2 rounded-lg py-0.5 text-xs">
-              <Icon
-                name="FileCode"
-                className="size-4 shrink-0 text-muted-foreground"
-                aria-hidden
-              />
-              <span className="min-w-0 flex-1 truncate font-medium text-timeline-accent">
-                StationSearch.tsx
-              </span>
-              <span className="shrink-0 text-caption text-muted-foreground">
-                Shortcut overlay
-              </span>
-            </div>
-            <div className="flex items-center gap-2 rounded-lg py-0.5 text-xs">
-              <Icon
-                name="FileCode"
-                className="size-4 shrink-0 text-muted-foreground"
-                aria-hidden
-              />
-              <span className="min-w-0 flex-1 truncate font-medium text-timeline-accent">
-                MapView.tsx
-              </span>
-              <span className="shrink-0 text-caption text-muted-foreground">
-                Focus restoration
-              </span>
-            </div>
+            {files.map(([file, description]) => (
+              <div
+                key={file}
+                className="flex items-center gap-2 rounded-lg py-0.5 text-xs"
+              >
+                <Icon
+                  name="FileCode"
+                  className="size-4 shrink-0 text-muted-foreground"
+                  aria-hidden
+                />
+                <span
+                  className="min-w-0 flex-1 truncate font-medium text-timeline-accent"
+                  title={file}
+                >
+                  {file}
+                </span>
+                <span className="shrink-0 text-caption text-muted-foreground">
+                  {description}
+                </span>
+              </div>
+            ))}
           </section>
           <dl
             aria-label="Facts"
@@ -154,6 +170,8 @@ export function SceneComposer({
   editor,
   onDraft,
   onSend,
+  onQueuedSend,
+  onResolve,
   children,
 }: {
   sample: ComposerSample;
@@ -164,14 +182,25 @@ export function SceneComposer({
   editor: RefObject<HTMLTextAreaElement | null>;
   onDraft: (draft: string) => void;
   onSend: () => void;
+  onQueuedSend: (text: string) => void;
+  onResolve: (text: string | null) => void;
   children: ReactNode;
 }) {
   const show =
     sample === "chat" ? activity && Boolean(chat.reply) : sample !== "empty";
 
-  const queued = sample === "queued" || sample === "recovery";
-  const working = sample === "working" || queued;
-  const tone = sample === "chat" ? chat.tone : working ? "active" : "success";
+  const { queued, question, labels } = scenario(sample);
+  const pending = question && chat.tone === "warning";
+  const working = sample === "working" || sample === "sidebar" || queued;
+
+  const tone = pending
+    ? "warning"
+    : sample === "chat"
+      ? chat.tone
+      : working
+        ? "active"
+        : "success";
+
   const comparing = sample !== "chat";
 
   return (
@@ -179,7 +208,11 @@ export function SceneComposer({
       <ComposerPanelsProvider>
         {show && (
           <>
-            <SceneGlance chat={{ ...chat, tone }} summary={comparing} />
+            <SceneGlance
+              chat={{ ...chat, tone }}
+              summary={comparing}
+              detailed={labels}
+            />
             {comparing && (
               <ComposerPanel
                 panelKey="goal"
@@ -189,7 +222,7 @@ export function SceneComposer({
                   <span className="flex items-center gap-1.5">
                     <StatusDot tone={tone} />
                     <span data-panel-status-text="">
-                      {working ? "Active" : "Done"}
+                      {pending ? "Needs you" : working ? "Active" : "Done"}
                     </span>
                   </span>
                 }
@@ -200,6 +233,7 @@ export function SceneComposer({
                 </p>
               </ComposerPanel>
             )}
+            {pending && <SampleQuestion onResolve={onResolve} />}
             {working && <SampleActivity />}
             {sample === "recovery" && <SampleRecovery />}
           </>
@@ -224,7 +258,9 @@ export function SceneComposer({
                   ) : null
                 }
               />
-              {show && queued && <SampleQueue />}
+              {show && queued && (
+                <SampleQueue long={question} onSend={onQueuedSend} />
+              )}
             </>
           }
           anchorContent={

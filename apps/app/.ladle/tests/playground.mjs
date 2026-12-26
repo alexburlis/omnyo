@@ -340,13 +340,39 @@ try {
   await expect(glance).toHaveAttribute("aria-expanded", "false");
   await settled();
 
+  async function checkGlide(action, duration) {
+    const capture = await band.evaluateHandle((node) => {
+      const durations = [];
+
+      const observer = new MutationObserver(() => {
+        const style = getComputedStyle(node);
+
+        if (style.transitionProperty === "height" && node.style.height)
+          durations.push(style.transitionDuration);
+      });
+
+      observer.observe(node, { attributes: true, attributeFilter: ["style"] });
+
+      return { observer, durations };
+    });
+
+    try {
+      await action();
+      await expect
+        .poll(() => capture.evaluate(({ durations }) => durations))
+        .toContain(duration);
+    } finally {
+      await capture.evaluate(({ observer }) => observer.disconnect());
+      await capture.dispose();
+    }
+  }
+
   await tab("Motion");
-  await button("Previous (250 / 250 ms)").click();
+  await checkGlide(() => button("Previous (250 / 250 ms)").click(), "0.25s");
   await expect(root).toHaveCSS("--motion-duration-expand", "250ms");
-  await expect(band).toHaveCSS("transition-duration", "0.25s");
   await expect(preview.getByRole("region", { name: "Glance" })).toBeVisible();
   await settled();
-  await button("New (130 / 100 ms)").click();
+  await checkGlide(() => button("New (130 / 100 ms)").click(), "0.1s");
   await expect
     .poll(() =>
       root.evaluate((el) => {
@@ -358,18 +384,15 @@ try {
       }),
     )
     .toBe(130);
-  await expect(band).toHaveCSS("transition-duration", "0.1s");
   await expect(glance).toHaveAttribute("aria-expanded", "false");
   await settled();
   await edit("expand", "490");
   await edit("collapse", "390");
   await expect(root).toHaveCSS("--motion-duration-collapse", "390ms");
-  await glance.click();
-  await expect(band).toHaveCSS("transition-duration", "0.49s");
+  await checkGlide(() => glance.click(), "0.49s");
   await expect(preview.getByRole("region", { name: "Glance" })).toBeVisible();
   await settled();
-  await glance.press("Escape");
-  await expect(band).toHaveCSS("transition-duration", "0.39s");
+  await checkGlide(() => glance.press("Escape"), "0.39s");
   await settled();
   await expect(glance).toHaveAttribute("aria-expanded", "false");
   await edit("expand", "0");
@@ -440,6 +463,15 @@ try {
   await expect(search).toHaveValue("offline");
   await search.clear();
 
+  const footer = preview.getByTestId("sidebar-footer-bar");
+  await expect(footer.locator("[data-usage-ring]")).toHaveCount(2);
+  await expect(footer.getByRole("switch")).toHaveCount(0);
+
+  for (const name of ["Profile", "Machines", "Customize Omnyo", "Settings"]) {
+    await expect(footer.getByRole("button", { name })).toBeVisible();
+  }
+
+  await footer.getByRole("button", { name: "Settings" }).click();
   const activity = preview.getByRole("switch", { name: "Show activity" });
   const details = preview.getByRole("button", { name: /Worked for/ });
   await expect(details).toBeVisible();
@@ -449,6 +481,8 @@ try {
   );
   await activity.click();
   await expect(activity).not.toBeChecked();
+  await page.keyboard.press("Escape");
+  await expect(activity).toHaveCount(0);
   await expect(details).toBeHidden();
 
   const menu = preview.getByRole("menu");
@@ -674,7 +708,9 @@ try {
     await page.setViewportSize({ width: viewport, height: 844 });
     await button(viewport === 1440 ? "Desktop" : "Phone").click();
     await button("Queue").click();
-    await expect(queue.getByRole("listitem")).toHaveCount(1);
+    const toggle = queue.locator("[data-queued-messages-toggle]");
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await expect(toggle).toHaveAccessibleName("Show 2 more queued messages");
     await checkStrip();
     const compactHeight = await editorHeight();
 
@@ -684,8 +720,9 @@ try {
     ).toBeVisible();
     assert((await editorHeight()) > compactHeight);
     await original.click();
-    await queue.getByRole("button", { name: "Expand queue" }).click();
-    await expect(queue.getByRole("listitem")).toHaveCount(3);
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-expanded", "true");
+    await expect(queue.locator("[data-queued-message-row]")).toHaveCount(3);
     await button("Working").click();
     await expect(queue).toHaveCount(0);
     await checkStrip();
@@ -742,6 +779,185 @@ try {
     await expect(button("Default")).toHaveAttribute("aria-pressed", "true");
   }
 
+  const ask = strip
+    .locator("[data-composer-strip-main] button")
+    .filter({ hasText: "Needs you" });
+
+  const drawer = strip.locator('[data-composer-strip-drawer="notices"]');
+  const note = drawer.getByLabel("Station ranking answer");
+  const queueRows = queue.locator("[data-queued-message-row]");
+  const queueToggle = queue.locator("[data-queued-messages-toggle]");
+
+  for (const viewport of [1440, 390, 320]) {
+    const device = viewport === 1440 ? "desktop" : "phone";
+    await page.setViewportSize({
+      width: viewport,
+      height: viewport === 320 ? 568 : 844,
+    });
+    await page.goto(new URL("?composer=question&device=" + device, url).href);
+    await expect(button("Queue + ask")).toHaveAttribute("aria-pressed", "true");
+    await expect(ask).toBeVisible();
+    await checkStrip();
+    await expect(queueRows).toHaveCount(18);
+    await expect(queueToggle).toHaveAttribute("aria-expanded", "true");
+    assert((await queue.boundingBox()).height <= 150);
+    await queueRows.last().scrollIntoViewIfNeeded();
+    assert(
+      await queueRows.last().evaluate((row) => {
+        const area = row
+          .closest("[data-queued-messages-scroll]")
+          .getBoundingClientRect();
+
+        const last = row.getBoundingClientRect();
+
+        return last.top >= area.top - 1 && last.bottom <= area.bottom + 1;
+      }),
+    );
+    await queueToggle.click();
+    await expect(queueToggle).toHaveAccessibleName(
+      "Show 17 more queued messages",
+    );
+    await queueToggle.click();
+    await ask.click();
+    await expect(drawer.getByRole("radio")).toHaveCount(3);
+    await note.fill("Give priority to step-free stations near the river.");
+    await note.press("Escape");
+    await expect(drawer).toHaveCount(0);
+    await ask.click();
+    await expect(note).toHaveValue(
+      "Give priority to step-free stations near the river.",
+    );
+    await drawer.getByRole("button", { name: "Submit answer" }).click();
+    await expect(ask).toHaveCount(0);
+    await expect(
+      preview
+        .locator('[data-timeline-row-id="u-sent-0"]')
+        .getByText("Give priority to step-free stations near the river.", {
+          exact: true,
+        }),
+    ).toBeVisible();
+    await expect(queueRows).toHaveCount(18);
+    await checkStrip();
+
+    if (device === "desktop") {
+      const row = queueRows.nth(2);
+      await row.hover();
+      await row.getByRole("button", { name: "Edit queued message 3" }).click();
+
+      const edit = queue.getByRole("textbox", {
+        name: "Queued message",
+        exact: true,
+      });
+
+      await edit.fill("Check rotation with a saved itinerary.");
+      await queue.getByRole("button", { name: "Save", exact: true }).click();
+      await expect(row).toContainText("Check rotation with a saved itinerary.");
+      await row.hover();
+      await row
+        .getByRole("button", { name: "Delete queued message 3" })
+        .click();
+      await expect(queueRows).toHaveCount(17);
+      await queueRows.first().hover();
+      await queueRows
+        .first()
+        .getByRole("button", { name: "Send queued message 1 now" })
+        .click();
+      await expect(queueRows).toHaveCount(15);
+      await expect(
+        preview.locator('[data-timeline-row-id="u-sent-1"]'),
+      ).toContainText("recent destination");
+    }
+
+    await button("All at once").click();
+    await expect(ask).toBeVisible();
+    await expect(draft).toHaveValue(/platform-accessibility[.]json/);
+    await ask.click();
+    await expect(drawer).toBeVisible();
+    assert(
+      await root.evaluate(() => {
+        const inside = (selector) => {
+          const rect = document.querySelector(selector).getBoundingClientRect();
+
+          return (
+            rect.left >= -1 &&
+            rect.right <= innerWidth + 1 &&
+            rect.top >= -1 &&
+            rect.bottom <= innerHeight + 1
+          );
+        };
+
+        const queue = document.querySelector("[data-composer-queue-section]");
+        const first = queue.querySelector("[data-queued-message-row]");
+
+        if (queue.clientHeight < first.offsetHeight) return false;
+
+        return [
+          "[data-composer-strip-drawer]",
+          "[data-composer-queue-section]",
+          "[data-promptbox]",
+          "[data-promptbox-submit-action]",
+        ].every(inside);
+      }),
+      "Combined scene exceeds the frame at " + viewport,
+    );
+    await drawer.getByRole("button", { name: "Skip" }).click();
+    await expect(ask).toHaveCount(0);
+    await expect(draft).toHaveValue(/platform-accessibility[.]json/);
+    await button("Long chat").click();
+    await expect(preview.locator("[data-timeline-row-id]")).toHaveCount(28);
+    await expect(draft).toHaveValue("");
+    await button("Long draft").click();
+    await expect(draft).toHaveValue(/platform-accessibility[.]json/);
+    await button("Long labels").click();
+    await expect(preview.locator("[data-scene-branch]")).toHaveAccessibleName(
+      /regional-timetable/,
+    );
+    await expect(preview.locator("[data-scene-model]")).toHaveAccessibleName(
+      /Extended thinking/,
+    );
+
+    if (device === "desktop") {
+      const empty = await draft.boundingBox();
+
+      const actions = await preview
+        .locator("[data-promptbox-action-row]")
+        .boundingBox();
+
+      assert(
+        empty.width > 100 &&
+          empty.y < actions.y + actions.height &&
+          actions.y < empty.y + empty.height,
+      );
+    }
+
+    await button("Reset all").click();
+    await expect(draft).toHaveValue("");
+    await expect(queue).toHaveCount(0);
+  }
+
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await button("Desktop").click();
+  await button("Busy sidebar").click();
+  await expect(
+    footer.getByRole("button", { name: "View updates" }),
+  ).toBeVisible();
+  await expect(
+    footer.getByRole("button", { name: /Codex · 12%/ }),
+  ).toBeVisible();
+  await preview.getByRole("button", { name: /Show 68 subchats/ }).click();
+  await expect(preview.locator(".ctf-kid-row")).toHaveCount(68);
+  await preview.locator(".ctf-kid-row button").last().click();
+  await expect(preview.locator(".ctf-kid-row button").last()).toHaveAttribute(
+    "aria-current",
+    "page",
+  );
+  await expect(footer).toBeInViewport();
+  await button("Long alerts").click();
+  await expect(
+    preview.getByRole("button", { name: "Retry download" }),
+  ).toBeVisible();
+  await clear();
+  await button("Reset all").click();
   assert.deepEqual(errors, []);
   console.log(
     "PASS: fixed icon rail, picker, glass, Glance, actionable toasts, live controls, menu, switch, sharing, reset, phone and compact composer states",

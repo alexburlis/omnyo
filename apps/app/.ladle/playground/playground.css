@@ -346,7 +346,9 @@
 @media (max-width: 860px) {
   .lab-body {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: minmax(0, 1.35fr) minmax(0, 1fr);
+    /* Give the phone its own usable viewport even with the inspector below it. */
+    grid-template-rows: minmax(640px, 1.35fr) minmax(360px, 1fr);
+    overflow-y: auto;
   }
   .lab-workspace {
     padding: 0 calc(var(--spacing)*3) calc(var(--spacing)*3);
@@ -413,13 +415,5 @@
   .lab-actions button,
   .lab-devices button {
     padding-inline: calc(var(--spacing)*1.5);
-  }
-}
-@media (max-height: 610px) and (max-width: 860px) {
-  .lab-body {
-    grid-template-rows: 330px 360px;
-  }
-  .lab {
-    height: auto;
   }
 }

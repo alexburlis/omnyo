@@ -10,7 +10,16 @@ import {
 import { DEFAULT_TOAST_DURATION } from "@/components/ui/app-toast";
 import type { NotificationDemo } from "./notifications";
 
-export const COMPOSER_SAMPLES = {
+export const STRESS_SAMPLES = {
+  question: "Queue + ask",
+  sidebar: "Busy sidebar",
+  history: "Long chat",
+  draft: "Long draft",
+  labels: "Long labels",
+  pressure: "All at once",
+} as const;
+
+export const BASIC_SAMPLES = {
   chat: "Default",
   empty: "Empty",
   idle: "Idle",
@@ -18,6 +27,21 @@ export const COMPOSER_SAMPLES = {
   queued: "Queue",
   recovery: "Recovery",
 } as const;
+
+export const COMPOSER_SAMPLES = { ...BASIC_SAMPLES, ...STRESS_SAMPLES };
+
+export const SCENARIO_NOTES: Record<keyof typeof STRESS_SAMPLES, string> = {
+  question:
+    "18 queued messages. Open Needs you to answer without leaving the chat.",
+  sidebar:
+    "120 chats in 16 projects. Expand the first chat to see 68 children.",
+  history: "28 messages, including a multi-route report. Try Find in chat.",
+  draft: "A multiline draft with a checklist and a long file path.",
+  labels:
+    "Long project, chat, model and branch names. Open each menu to see the full text.",
+  pressure:
+    "A question, 18 queued messages, a long draft and chat, and a busy sidebar.",
+};
 
 export type ComposerSample = keyof typeof COMPOSER_SAMPLES;
 
@@ -36,6 +60,7 @@ export const TOAST_SAMPLES = {
   warning: "Warning",
   loading: "Loading",
   stack: "Stack",
+  burst: "Long alerts",
   needs: "Needs you",
   clear: "Clear",
 } satisfies Record<NotificationDemo, string>;

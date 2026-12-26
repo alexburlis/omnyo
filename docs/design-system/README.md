@@ -43,7 +43,17 @@ in the [component catalog](../../apps/app/.ladle/catalog/README.md).
    or **Recovery** to try the compact layout. Select **Original** to compare
    the same sample with the two-row editor. **Default** returns to the sample
    chat. The messages, activity and recovery actions are local examples.
-5. **Copy link** captures the device, composer and toast examples, and edits. Reopen it on a machine
+5. In **Glass → Scenarios**, try **Queue + ask** for an optional question
+   over 18 queued messages. Open **Needs you**, close it with Escape, then
+   return to your draft. Scroll, reorder, edit or remove a queued message.
+   **Busy sidebar** has 48 top-level chats and 72 subchats in 16 projects.
+   Expand the layers button to browse the largest group. Select **Long chat**
+   for 28 messages, **Long draft** for a checklist and file path, or **Long
+   labels** for the header, project menu, model and branch. **All at once**
+   combines them. Try **Long alerts** with any scenario. The desktop footer
+   uses sample usage and machine status. **Show activity** is under Settings
+   on desktop and Profile on the phone.
+6. **Copy link** captures the device, composer and toast examples, and edits. Reopen it on a machine
    serving the same playground. **Changes** shows the affected tokens.
    **Copy for agent** copies their names and before/after values. Paste that
    list into a chat to request source edits.

@@ -1,8 +1,16 @@
-import { useId, useState } from "react";
+import { useState } from "react";
 import { Button } from "@omnyo/shared-ui/button";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { StatusDot } from "@omnyo/shared-ui/status-dot";
-import { QueuedMessagesCountPill } from "@/components/promptbox/banner/QueuedMessagesCountPill";
+import { QueuedMessagesList } from "@/components/promptbox/banner/QueuedMessagesList";
+import { makeThreadQueuedMessage } from "@omnyo/test-helpers/domain-fixtures";
+import type { ThreadQueuedMessage } from "@omnyo/domain";
+import {
+  applyQueuedMessageReorder,
+  collectLeadQueuedMessageGroupIds,
+  preserveLeadQueuedMessageGroupAfterReorder,
+} from "@/lib/queued-message-reorder";
+import { followUps, longQueue } from "./scenarios";
 import { ComposerStripButton } from "@/components/promptbox/chrome/ComposerStripRow";
 import {
   useRegisterComposerError,
@@ -102,75 +110,161 @@ export function SampleRecovery() {
   return null;
 }
 
-const messages = [
-  "Check the search field with a screen reader",
-  "Try a station with a long name",
-  "Test Escape with the sidebar open",
-];
+function makeQueue(long: boolean) {
+  return (long ? longQueue : followUps).map((text, index) =>
+    makeThreadQueuedMessage({
+      id: "qmsg_scene_" + index,
+      threadId: "thr_scene",
+      content: [{ type: "text", text, mentions: [] }],
+      waitingOn: { kind: "thread-busy" },
+      groupWithNext: long && index === 0,
+    }),
+  );
+}
 
-export function SampleQueue() {
-  const [queue, setQueue] = useState(messages);
-  const [expanded, setExpanded] = useState(false);
-  const id = useId();
+function groupThrough(messages: ThreadQueuedMessage[], id: string) {
+  const end = messages.findIndex((message) => message.id === id);
 
-  if (!queue.length) return null;
+  return messages.map((message, index) => ({
+    ...message,
+    groupWithNext: index < end,
+  }));
+}
+
+export function SampleQueue({
+  long,
+  onSend,
+}: {
+  long: boolean;
+  onSend: (text: string) => void;
+}) {
+  const [queue, setQueue] = useState(() => makeQueue(long));
+  const [expanded, setExpanded] = useState(long);
+  const [edit, setEdit] = useState<{ id: string; text: string } | null>(null);
+
+  function textOf(item: ThreadQueuedMessage) {
+    const first = item.content[0];
+
+    return first?.type === "text" ? first.text : "";
+  }
+
+  function remove(ids: string[]) {
+    setQueue((current) => {
+      const remaining = current.filter((item) => !ids.includes(item.id));
+
+      const group = collectLeadQueuedMessageGroupIds(current).filter(
+        (id) => !ids.includes(id),
+      );
+
+      return groupThrough(remaining, group.at(-1) ?? "");
+    });
+  }
 
   return (
-    <section
-      data-composer-queue-section=""
-      aria-label="Queued messages"
-      className="text-xs"
-    >
-      <ul id={id} className="divide-y divide-border-hairline">
-        {(expanded ? queue : queue.slice(0, 1)).map((message, index) => (
-          <li
-            key={message}
-            className="flex min-h-8 items-center gap-2 pr-1.5 pl-3 max-md:min-h-10"
-          >
-            <Icon
-              name="ListEnd"
-              className="size-4 shrink-0 text-muted-foreground"
-            />
-            <span
-              className={
-                expanded
-                  ? "min-w-0 flex-1 py-2 wrap-anywhere"
-                  : "min-w-0 flex-1 truncate"
-              }
-              title={message}
-            >
-              {message}
-            </span>
-            {index === 0 && queue.length > 1 && (
-              <Button
-                variant="ghost"
-                size="sm"
-                aria-expanded={expanded}
-                aria-controls={id}
-                aria-label={expanded ? "Collapse queue" : "Expand queue"}
-                onClick={() => setExpanded(!expanded)}
-              >
-                <span data-preview-count="">{queue.length} queued</span>
-                <QueuedMessagesCountPill
-                  count={queue.length - 1}
-                  prefix="+"
-                  arrivals={0}
-                />
-                <Icon name={expanded ? "ChevronUp" : "ChevronDown"} />
-              </Button>
-            )}
-            <Button
-              size="icon-xs"
-              className="max-md:size-9"
-              variant="ghost"
-              aria-label={"Remove from queue: " + message}
-              onClick={() => setQueue(queue.filter((item) => item !== message))}
-            >
-              <Icon name="X" />
-            </Button>
-          </li>
-        ))}
-      </ul>
-    </section>
+    <QueuedMessagesList
+      attachedToComposer
+      queuedMessages={queue}
+      sendAction="send-now"
+      sendDisabled={false}
+      actionDisabled={false}
+      processingMessageId={null}
+      processingAction={null}
+      onSend={(id) => {
+        const ids =
+          id === queue[0]?.id ? collectLeadQueuedMessageGroupIds(queue) : [id];
+
+        onSend(
+          queue
+            .filter((item) => ids.includes(item.id))
+            .map(textOf)
+            .join("\n\n"),
+        );
+        remove(ids);
+      }}
+      onReorder={(request) =>
+        setQueue((current) => {
+          const next = applyQueuedMessageReorder({
+            queuedMessages: current,
+            request,
+          });
+
+          return request.groupBoundaryQueuedMessageId !== undefined
+            ? groupThrough(next, request.groupBoundaryQueuedMessageId)
+            : preserveLeadQueuedMessageGroupAfterReorder({
+                queuedMessages: next,
+                originalLeadGroupIds: collectLeadQueuedMessageGroupIds(current),
+              });
+        })
+      }
+      onSetGroupBoundary={({ groupBoundaryQueuedMessageId }) =>
+        setQueue((current) =>
+          groupThrough(current, groupBoundaryQueuedMessageId),
+        )
+      }
+      onEdit={({ queuedMessageId, queuedMessageIndex }) => {
+        const item = queue[queuedMessageIndex];
+
+        if (item) setEdit({ id: queuedMessageId, text: textOf(item) });
+      }}
+      inlineEditor={
+        edit
+          ? {
+              queuedMessageId: edit.id,
+              queuedMessageIndex: queue.findIndex(
+                (item) => item.id === edit.id,
+              ),
+              onDismiss: () => setEdit(null),
+              content: (
+                <div className="space-y-1 px-3 py-2">
+                  <textarea
+                    aria-label="Queued message"
+                    autoFocus
+                    className="block h-16 w-full resize-none overflow-y-auto text-sm"
+                    value={edit.text}
+                    onChange={(e) => setEdit({ ...edit, text: e.target.value })}
+                  />
+                  <div className="flex justify-end gap-1">
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => setEdit(null)}
+                    >
+                      Cancel
+                    </Button>
+                    <Button
+                      size="sm"
+                      disabled={!edit.text.trim()}
+                      onClick={() => {
+                        setQueue((current) =>
+                          current.map((item) =>
+                            item.id === edit.id
+                              ? {
+                                  ...item,
+                                  content: [
+                                    {
+                                      type: "text",
+                                      text: edit.text.trim(),
+                                      mentions: [],
+                                    },
+                                  ],
+                                }
+                              : item,
+                          ),
+                        );
+                        setEdit(null);
+                      }}
+                    >
+                      Save
+                    </Button>
+                  </div>
+                </div>
+              ),
+            }
+          : undefined
+      }
+      onDelete={(id) => remove([id])}
+      expanded={expanded}
+      onExpandedChange={setExpanded}
+    />
   );
 }

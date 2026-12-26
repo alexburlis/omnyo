@@ -7,6 +7,9 @@ import { Switch } from "@omnyo/shared-ui/switch";
 import { iconForTone } from "@/components/ui/app-toast";
 import type { NotificationDemo } from "./notifications";
 import {
+  BASIC_SAMPLES,
+  STRESS_SAMPLES,
+  SCENARIO_NOTES,
   COMPOSER_SAMPLES,
   type ComposerSample,
   DEFAULTS,
@@ -173,7 +176,7 @@ const notes: Record<string, string> = {
 function sampleIcon(key: Exclude<NotificationDemo, "clear">) {
   if (key === "needs") return "CircleQuestion";
 
-  if (key === "stack") return "Layers";
+  if (key === "stack" || key === "burst") return "Layers";
 
   if (key === "loading") return "Clock";
 
@@ -203,7 +206,9 @@ function ToastExamples({
               size="sm"
               variant="outline"
               key={key}
-              className={key === "needs" ? "lab-needs" : undefined}
+              className={
+                key === "needs" || key === "burst" ? "lab-needs" : undefined
+              }
               aria-pressed={sample === key}
               onClick={() => onToast(key)}
             >
@@ -340,26 +345,37 @@ export function Inspector({
           <>
             {section === "Glass" && (
               <section className="lab-toasts" aria-label="Composer preview">
-                <h3>Composer</h3>
-                <div className="lab-samples">
-                  {(Object.keys(COMPOSER_SAMPLES) as ComposerSample[]).map(
-                    (key) => (
-                      <Button
-                        key={key}
-                        size="sm"
-                        variant="outline"
-                        aria-pressed={composer === key}
-                        onClick={() => onComposer(key)}
-                      >
-                        {COMPOSER_SAMPLES[key]}
-                      </Button>
-                    ),
-                  )}
-                </div>
-                {composer !== "chat" && (
+                {[
+                  { title: "Scenarios", samples: STRESS_SAMPLES },
+                  { title: "Composer", samples: BASIC_SAMPLES },
+                ].map(({ title, samples }) => (
+                  <div key={title}>
+                    <h3>{title}</h3>
+                    <div className="lab-samples">
+                      {(Object.keys(samples) as ComposerSample[]).map((key) => (
+                        <Button
+                          key={key}
+                          size="sm"
+                          variant="outline"
+                          aria-pressed={composer === key}
+                          onClick={() => onComposer(key)}
+                        >
+                          {COMPOSER_SAMPLES[key]}
+                        </Button>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+                {Object.hasOwn(SCENARIO_NOTES, composer) ? (
                   <p className="lab-note">
-                    Select Original to compare the same example.
+                    {SCENARIO_NOTES[composer as keyof typeof SCENARIO_NOTES]}
                   </p>
+                ) : (
+                  composer !== "chat" && (
+                    <p className="lab-note">
+                      Select Original to compare the same example.
+                    </p>
+                  )
                 )}
               </section>
             )}

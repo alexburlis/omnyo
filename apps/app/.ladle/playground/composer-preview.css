@@ -1,5 +1,4 @@
-.op-scene [data-preview-short],
-.op-scene [data-preview-count] {
+.op-scene [data-preview-short] {
   display: none;
 }
 
@@ -9,6 +8,31 @@
 }
 
 [data-app-composer]:has([data-preview-layout="compact"]) {
+  /* Keep the answer controls, the queue and the editor within one phone screen. */
+  &
+    [data-composer-banner-band-content]:has([data-panel-body]):has(
+      [data-composer-queue-section]
+    ) {
+    /* The shared mobile cap would shrink the queue below one row.
+       Both regions already scroll independently. */
+    max-height: none;
+  }
+
+  &:has([data-panel-body]) [data-composer-queue-section] {
+    flex-shrink: 0;
+    max-height: clamp(68px, 100dvh - 540px, 149px);
+  }
+
+  @container promptbox-shell (width < 32rem) {
+    & [data-composer-strip-drawer="notices"] {
+      max-height: min(27rem, 49dvh);
+    }
+  }
+
+  &:has([data-panel-body]) [data-promptbox-editor-scroll] {
+    max-height: min(20dvh, max(2.5rem, 100dvh - 550px));
+  }
+
   & [data-promptbox] {
     display: flex;
     flex-wrap: wrap;
@@ -36,8 +60,17 @@
     padding: 0;
     min-height: 2rem;
     flex-shrink: 0;
+    max-width: 100%;
     margin-inline-start: auto;
     gap: calc(var(--spacing) * 1.5);
+  }
+
+  @container promptbox-shell (width >= 32rem) {
+    &
+      [data-promptbox-editor-scroll]:placeholder-shown
+      + [data-promptbox-action-row] {
+      max-width: calc(100% - 9rem);
+    }
   }
 
   & [data-panel-toggle] {
@@ -81,16 +114,6 @@
     margin-left: 0;
   }
 
-  & [data-preview-count] {
-    display: inline;
-    color: var(--muted-foreground);
-    font-size: var(--text-xs);
-  }
-
-  & [data-queued-messages-count] {
-    display: none;
-  }
-
   & [data-composer-strip-overflow-wrap] {
     padding: 0;
   }
@@ -108,17 +131,6 @@
     & [data-promptbox-action-row]:not([data-promptbox-compact] *) {
       min-height: 2.5rem;
       gap: var(--spacing);
-    }
-
-    & [data-preview-count] {
-      display: none;
-    }
-    & [data-queued-messages-count] {
-      display: inline-flex;
-    }
-    & [data-composer-queue-section] button {
-      min-height: 2.25rem;
-      min-width: 2.25rem;
     }
 
     & [data-preview-short] {
