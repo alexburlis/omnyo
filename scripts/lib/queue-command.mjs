@@ -207,6 +207,9 @@ export async function runQueueCommand(
       }
     }
 
+    // INVARIANT: Abort reasons belong to the caller. AbortError.code is read-only.
+    if (signal?.aborted && failure === signal.reason) throw failure;
+
     if (failure) {
       throw Object.assign(failure, {
         stdout,
