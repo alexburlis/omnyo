@@ -10,6 +10,11 @@ import {
 } from "@testing-library/react";
 import { useMemo } from "react";
 import { useLocation } from "react-router-dom";
+import { createDeferredPromise } from "@omnyo/test-helpers";
+import * as threadQueries from "@/hooks/queries/thread-queries";
+import { threadSearchQueryKeyPrefix } from "@/hooks/queries/query-keys";
+import { sdk } from "@/lib/sdk";
+
 import {
   makeThreadListEntry,
   makeThreadWorkSummary,
@@ -1572,6 +1577,62 @@ describe("CommandPalette", () => {
         { state: undefined },
       ),
     );
+  });
+
+  it("keeps the previous search out of a pending query and its failed retry", async () => {
+    const actual = await vi.importActual<typeof threadQueries>(
+      "@/hooks/queries/thread-queries",
+    );
+
+    const useSearch = vi
+      .spyOn(threadQueries, "useThreadSearch")
+      .mockImplementation(actual.useThreadSearch);
+
+    const pending = createDeferredPromise<ThreadSearchResponse>();
+
+    const search = vi
+      .spyOn(sdk.threads, "search")
+      .mockResolvedValueOnce({
+        active: {
+          total: 1,
+          results: [{ thread: makeThread("old"), matches: [] }],
+        },
+        archived: emptySearch,
+      })
+      .mockReturnValueOnce(pending.promise)
+      .mockRejectedValue(new Error("Retry failed"));
+
+    try {
+      const { store, queryClient } = renderPalette();
+
+      queryClient.setQueryDefaults(threadSearchQueryKeyPrefix(), {
+        retry: 1,
+        retryDelay: 0,
+      });
+      openThreadSearch();
+      await threadSearchInput();
+      typeQuery("old");
+      await waitFor(() => expect(optionTitles()[0]).toContain("Title old"));
+
+      typeQuery("next");
+      await waitFor(() => expect(search).toHaveBeenCalledTimes(2));
+      expect(screen.queryByRole("option")).toBeNull();
+      expect(screen.getByText("Searching threads")).toBeTruthy();
+      act(() => store.set(paletteThreadLifecyclesAtom, ["active", "archived"]));
+      expect(screen.queryByRole("option")).toBeNull();
+
+      pending.reject(new Error("Search failed"));
+      await screen.findByText("Couldn’t load threads");
+      expect(search.mock.calls.map(([input]) => input.query)).toEqual([
+        "old",
+        "next",
+        "next",
+      ]);
+      expect(screen.queryByRole("option")).toBeNull();
+    } finally {
+      search.mockRestore();
+      useSearch.mockRestore();
+    }
   });
 
   it("keeps loaded matches when the server search fails", async () => {

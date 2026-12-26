@@ -181,7 +181,9 @@ export function ThreadSearchPaletteMode({
   });
 
   const searchResultsAreCurrent =
-    !searchable || threadSearch.debouncedQuery === trimmedQuery;
+    !searchable ||
+    (threadSearch.debouncedQuery === trimmedQuery &&
+      !threadSearch.isPlaceholderData);
 
   const projectNamesById = useMemo(() => {
     const entries = [
