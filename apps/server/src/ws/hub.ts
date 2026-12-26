@@ -985,6 +985,17 @@ export class NotificationHub implements DbNotifier {
   private readonly seatbeltSessions = new Set<string>();
 
   private readonly catalogRevisionSessions = new Set<string>();
+  private readonly forcedUpdateStopSessions = new Set<string>();
+
+  recordForcedUpdateStopSupport(sessionId: string): void {
+    this.forcedUpdateStopSessions.add(sessionId);
+  }
+
+  supportsForcedUpdateStop(hostId: string): boolean {
+    const sessionId = this.getDaemonSessionIdForHost(hostId);
+
+    return sessionId !== null && this.forcedUpdateStopSessions.has(sessionId);
+  }
 
   recordDaemonSeatbeltVerification(sessionId: string): void {
     this.seatbeltSessions.add(sessionId);
@@ -1091,6 +1102,8 @@ export class NotificationHub implements DbNotifier {
   unregisterDaemon(sessionId: string): void {
     this.contentSearchSessions.delete(sessionId);
     this.seatbeltSessions.delete(sessionId);
+    this.catalogRevisionSessions.delete(sessionId);
+    this.forcedUpdateStopSessions.delete(sessionId);
     this.daemonSessionLocalApiPortsBySessionId.delete(sessionId);
     this.daemonSessionPlatformsBySessionId.delete(sessionId);
     this.daemonSessionRuntimeUpdatesBySessionId.delete(sessionId);

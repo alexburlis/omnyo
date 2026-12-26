@@ -120,6 +120,13 @@ describe("createServerClient", () => {
 
   it.each([
     {
+      server: "predates forced update stops",
+      olderServerRequestSchema: hostDaemonSessionOpenRequestSchema.omit({
+        supportsForcedUpdateStop: true,
+      }),
+      unsupportedFields: ["supportsForcedUpdateStop"],
+    },
+    {
       server: "predates content search",
       olderServerRequestSchema: hostDaemonSessionOpenRequestSchema.omit({
         contentSearchVersion: true,
@@ -204,10 +211,15 @@ describe("createServerClient", () => {
       expect(bodies).toHaveLength(2);
       expect(bodies[0]).toMatchObject({
         contentSearchVersion: 1,
+        supportsForcedUpdateStop: true,
         openThreadWork: [{ threadId: "thr_123" }],
       });
 
-      for (const field of ["openThreadWork", "contentSearchVersion"]) {
+      for (const field of [
+        "openThreadWork",
+        "contentSearchVersion",
+        "supportsForcedUpdateStop",
+      ]) {
         if (unsupportedFields.includes(field)) {
           expect(bodies[1]).not.toHaveProperty(field);
         } else {

@@ -21,7 +21,6 @@ import {
 } from "@omnyo/domain";
 import {
   type HostDaemonCommand,
-  type ThreadStopIntent,
   type TurnSubmitTarget,
 } from "@omnyo/host-daemon-contract";
 import type { AppDeps, LoggedWorkSessionDeps } from "../../types.js";
@@ -59,11 +58,10 @@ import {
 
 type ExecutionOptionsRequest = ExistingThreadExecutionInputRequest;
 
-export interface ThreadStopCommandArgs {
-  environmentId: string;
+type ThreadStopCommand = Extract<HostDaemonCommand, { type: "thread.stop" }>;
+
+export interface ThreadStopCommandArgs extends Omit<ThreadStopCommand, "type"> {
   hostId: string;
-  intent: ThreadStopIntent;
-  threadId: string;
 }
 
 interface ThreadHostCommandEnvironment {
@@ -679,10 +677,11 @@ export function dispatchThreadUnarchiveCommand(
 
 export function buildThreadStopCommand(
   args: ThreadStopCommandArgs,
-): Extract<HostDaemonCommand, { type: "thread.stop" }> {
+): ThreadStopCommand {
   return {
     type: "thread.stop",
     environmentId: args.environmentId,
+    ...(args.forceForUpdate ? { forceForUpdate: true } : {}),
     intent: args.intent,
     threadId: args.threadId,
   };

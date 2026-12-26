@@ -601,6 +601,32 @@ describe("dispatchCommand", () => {
     expect(runtime.steerTurn).not.toHaveBeenCalled();
   });
 
+  it.each(["env-1", "env-moved"])(
+    "forwards a forced update to the runtime owning the chat from %s",
+    async (environmentId) => {
+      const { manager, runtime } = makeManager();
+      await manager.ensureEnvironment({
+        environmentId: "env-1",
+        workspacePath: WORKSPACE_PATH,
+      });
+      runtime.setActiveTurn("thread-1", "turn-1");
+      await dispatchCommand(
+        {
+          type: "thread.stop",
+          intent: "interrupt",
+          forceForUpdate: true,
+          environmentId,
+          threadId: "thread-1",
+        },
+        dispatchOpts(manager),
+      );
+      expect(runtime.stopThread).toHaveBeenCalledExactlyOnceWith({
+        threadId: "thread-1",
+        forceForUpdate: true,
+      });
+    },
+  );
+
   it("flushes buffered events before reporting thread.stop success", async () => {
     const { manager, runtime } = makeManager();
 
