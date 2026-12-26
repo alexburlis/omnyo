@@ -1,3 +1,4 @@
+import { streamGitRecords } from "./git-records.js";
 import { execFile } from "node:child_process";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { promisify } from "node:util";
@@ -51,13 +52,7 @@ export function withCleanupPriority<T>(run: () => T): T {
   return cleanupPriority.run(true, run);
 }
 
-export async function git(
-  cwd: string,
-  args: string[],
-  maxBuffer = 4 * 1024 * 1024,
-  gitEnvironment: NodeJS.ProcessEnv = {},
-  stdin?: string,
-) {
+async function withGitSlot<T>(run: () => Promise<T>): Promise<T> {
   hostSignal.getStore()?.throwIfAborted();
 
   if (activeGit >= 8)
@@ -71,22 +66,60 @@ export async function git(
   try {
     hostSignal.getStore()?.throwIfAborted();
 
-    const processResult = execute(
-      "git",
+    return await run();
+  } finally {
+    const next = cleanupGitWaiters.shift() ?? gitWaiters.shift();
+
+    if (next) next();
+    else activeGit--;
+  }
+}
+
+function gitOptions(maxBuffer: number, gitEnvironment: NodeJS.ProcessEnv = {}) {
+  return {
+    timeout: 15000,
+    maxBuffer,
+    signal: hostSignal.getStore(),
+    env: {
+      ...process.env,
+      GIT_TERMINAL_PROMPT: "0",
+      GIT_LITERAL_PATHSPECS: "1",
+      ...gitEnvironment,
+    },
+  };
+}
+
+function listFiles(
+  cwd: string,
+  args: string[],
+  visit: (record: string) => void,
+  maxBytes = 32 * 1024 * 1024,
+) {
+  return withGitSlot(() =>
+    streamGitRecords(
       ["--no-optional-locks", "-C", cwd, ...args],
-      {
-        encoding: "utf8",
-        timeout: 15000,
-        maxBuffer,
-        signal: hostSignal.getStore(),
-        env: {
-          ...process.env,
-          GIT_TERMINAL_PROMPT: "0",
-          GIT_LITERAL_PATHSPECS: "1",
-          ...gitEnvironment,
-        },
-      },
-    );
+      gitOptions(maxBytes),
+      visit,
+      args.includes("-v"),
+    ),
+  );
+}
+
+export async function git(
+  cwd: string,
+  args: string[],
+  maxBuffer = 4 * 1024 * 1024,
+  gitEnvironment: NodeJS.ProcessEnv = {},
+  stdin?: string,
+) {
+  return withGitSlot(async () => {
+    const command = ["--no-optional-locks", "-C", cwd, ...args];
+    const options = gitOptions(maxBuffer, gitEnvironment);
+
+    const processResult = execute("git", command, {
+      ...options,
+      encoding: "utf8",
+    });
 
     if (stdin !== undefined) {
       const input = processResult.child.stdin;
@@ -97,12 +130,7 @@ export async function git(
     }
 
     return (await processResult).stdout;
-  } finally {
-    const next = cleanupGitWaiters.shift() ?? gitWaiters.shift();
-
-    if (next) next();
-    else activeGit--;
-  }
+  });
 }
 
 async function revision(repo: string, ref: string) {
@@ -519,41 +547,37 @@ export async function discover(
 
         recognized = true;
 
-        const paths = (
-          await git(
-            canonical,
-            [
-              "ls-files",
-              "--cached",
-              "--others",
-              "--exclude-standard",
-              "--directory",
-              "-z",
-            ],
-            32 * 1024 * 1024,
-          )
-        )
-          .split("\0")
-          .filter(Boolean);
-
         const directories = new Set<string>();
         const untrackedDirectories = new Set<string>();
+        await listFiles(
+          canonical,
+          [
+            "ls-files",
+            "--cached",
+            "--others",
+            "--exclude-standard",
+            "--directory",
+            "-z",
+          ],
+          (path) => {
+            if (!path || path.split("/").some((part) => skip.has(part))) return;
 
-        for (const path of paths) {
-          if (path.split("/").some((part) => skip.has(part))) continue;
+            if (path.endsWith("/"))
+              untrackedDirectories.add(join(canonical, path));
 
-          if (path.endsWith("/"))
-            untrackedDirectories.add(join(canonical, path));
+            let directory = path.endsWith("/")
+              ? path.slice(0, -1)
+              : dirname(path);
 
-          let directory = path.endsWith("/")
-            ? path.slice(0, -1)
-            : dirname(path);
+            while (directory !== "." && directory !== "") {
+              const absolute = join(canonical, directory);
 
-          while (directory !== "." && directory !== "") {
-            directories.add(join(canonical, directory));
-            directory = dirname(directory);
-          }
-        }
+              if (directories.has(absolute)) break;
+              directories.add(absolute);
+              directory = dirname(directory);
+            }
+          },
+        );
 
         const candidates = [...directories];
 
@@ -579,15 +603,13 @@ export async function discover(
         for (const directory of untrackedDirectories)
           enqueue(directory, budget);
 
-        const submodules = (
-          await git(canonical, ["ls-files", "--stage", "-z"], 32 * 1024 * 1024)
-        ).split("\0");
-
-        for (const entry of submodules)
-          if (entry.startsWith("160000 ")) {
-            const path = join(canonical, entry.slice(entry.indexOf("\t") + 1));
-            enqueue(path, budget);
-          }
+        await listFiles(canonical, ["ls-files", "--stage", "-z"], (entry) => {
+          if (entry.startsWith("160000 "))
+            enqueue(
+              join(canonical, entry.slice(entry.indexOf("\t") + 1)),
+              budget,
+            );
+        });
 
         return;
       } catch (error) {
@@ -1510,6 +1532,13 @@ async function inspectTargets(
                 w.path,
                 (args) => git(w.path, args, WORKTREE_INDEX_LISTING_MAX_BYTES),
                 () => hostSignal.getStore()?.throwIfAborted(),
+                (args, visit) =>
+                  listFiles(
+                    w.path,
+                    args,
+                    visit,
+                    WORKTREE_INDEX_LISTING_MAX_BYTES,
+                  ),
               ),
               git(w.path, [
                 "for-each-ref",
