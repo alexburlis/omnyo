@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { Activity, createElement } from "react";
+import { createElement } from "react";
 import { act, cleanup, render, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { KeptThreadLifecycleScope } from "@/lib/kept-thread-lifecycle";
@@ -242,10 +242,8 @@ describe("warmPluginCss", () => {
     }) {
       return mounted
         ? createElement(KeptThreadLifecycleScope, {
-            children: createElement(Activity, {
-              mode: visible ? "visible" : "hidden",
-              children: createElement(Probe, { pluginId: "demo" }),
-            }),
+            visible,
+            children: createElement(Probe, { pluginId: "demo" }),
           })
         : null;
     }
