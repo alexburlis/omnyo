@@ -45,7 +45,9 @@ in the [component catalog](../../apps/app/.ladle/catalog/README.md).
    chat. The messages, activity and recovery actions are local examples.
 5. In **Glass → Scenarios**, try **Queue + ask** for an optional question
    over 18 queued messages. Open **Needs you**, close it with Escape, then
-   return to your draft. Scroll, reorder, edit or remove a queued message.
+   return to your draft. Select the queue count to expand or collapse the list.
+   **Next send** sets how many messages from the top go together. Drag a row
+   to reorder it. The count stays in view while the messages scroll.
    **Busy sidebar** has 48 top-level chats and 72 subchats in 16 projects.
    Expand the layers button to browse the largest group. Select **Long chat**
    for 28 messages, **Long draft** for a checklist and file path, or **Long
@@ -57,6 +59,8 @@ in the [component catalog](../../apps/app/.ladle/catalog/README.md).
    recap** show the completed run. Open Glance to inspect the full result
    and checks. Compare **Original** before trying **Not ready** or **Archive**.
    The archive actions affect only the selected sample chat.
+   **Recap + long draft** opens Glance above a full editor. Select **1280 × 720**
+   to check any scenario at a fixed laptop size, scaled to fit the playground.
 6. **Copy link** captures the device, composer and toast examples, and edits. Reopen it on a machine
    serving the same playground. **Changes** shows the affected tokens.
    **Copy for agent** copies their names and before/after values. Paste that

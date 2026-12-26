@@ -105,10 +105,12 @@ function SceneGlance({
   summary,
   detailed,
   example,
+  panelKey,
   ready,
   compact,
 }: {
   example: ReturnType<typeof glanceExample>;
+  panelKey: string;
   ready: boolean;
   compact: boolean;
   chat: ComposerChat;
@@ -139,6 +141,7 @@ function SceneGlance({
   return (
     <ComposerPanel
       title="Glance"
+      panelKey={panelKey}
       status={summary && <LiveMark tone={chat.tone} />}
       summary={
         summary && (
@@ -333,6 +336,7 @@ export function SceneComposer({
           <>
             <SceneGlance
               chat={{ ...chat, tone: chat.archived ? "success" : tone }}
+              panelKey={sample === "review" ? "Glance-review" : "Glance"}
               summary={comparing || tone === "active"}
               detailed={labels}
               example={
@@ -403,7 +407,11 @@ export function SceneComposer({
                 </div>
               )}
               {show && queued && (
-                <SampleQueue long={question} onSend={onQueuedSend} />
+                <SampleQueue
+                  long={question}
+                  compact={compactLayout}
+                  onSend={onQueuedSend}
+                />
               )}
             </>
           }

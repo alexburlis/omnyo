@@ -18,9 +18,9 @@
     max-height: none;
   }
 
-  &:has([data-panel-body]) [data-composer-queue-section] {
+  &:has([data-panel-body]) [data-preview-queue] {
     flex-shrink: 0;
-    max-height: clamp(68px, 100dvh - 540px, 149px);
+    --queue-limit: clamp(68px, 100dvh - 540px, 149px);
   }
 
   @container promptbox-shell (width < 32rem) {
@@ -93,14 +93,14 @@
 
   &
     [data-composer-strip-idle]
-    [data-panel-toggle="Glance"]
+    [data-panel-toggle][aria-label="Glance"]
     [data-panel-status] {
     display: flex;
   }
 
   /* One disclosure owns the whole summary. The actions keep their own hit targets. */
   & [data-composer-strip-idle][data-composer-strip-panel-count="1"] {
-    & [data-panel-toggle="Glance"] {
+    & [data-panel-toggle][aria-label="Glance"] {
       justify-content: flex-start;
       color: var(--muted-foreground);
       &:hover,
@@ -109,7 +109,7 @@
       }
     }
 
-    & [data-panel-toggle="Glance"] [data-panel-status] {
+    & [data-panel-toggle][aria-label="Glance"] [data-panel-status] {
       display: flex;
       margin-left: var(--spacing);
       padding-left: calc(var(--spacing) * 3);
@@ -137,7 +137,7 @@
       & [data-panel-title] {
         display: none;
       }
-      & [data-panel-toggle="Glance"] [data-panel-status] {
+      & [data-panel-toggle][aria-label="Glance"] [data-panel-status] {
         padding-left: 0;
         border: none;
       }
@@ -205,7 +205,7 @@
       display: none;
     }
 
-    & [data-composer-strip-idle] [data-panel-toggle="Glance"] {
+    & [data-composer-strip-idle] [data-panel-toggle][aria-label="Glance"] {
       padding-inline: calc(var(--spacing) * 3);
     }
 
@@ -236,7 +236,7 @@
     & [data-preview-short],
     &
       [data-composer-strip-idle]
-      [data-panel-toggle="Glance"]
+      [data-panel-toggle][aria-label="Glance"]
       [data-panel-status],
     & [data-composer-strip-idle] [data-panel-summary] span > :last-child {
       display: none;

@@ -16,7 +16,13 @@ import {
 } from "./settings";
 import "./playground.css";
 
-type Device = "desktop" | "phone";
+const devices = [
+  { id: "desktop", label: "Desktop", icon: "AppWindow" },
+  { id: "laptop", label: "1280 × 720", icon: "Laptop" },
+  { id: "phone", label: "Phone", icon: "Smartphone" },
+] as const;
+
+type Device = (typeof devices)[number]["id"];
 
 type CopyAction = "agent" | "link";
 
@@ -44,6 +50,32 @@ function designURL(
   else url.searchParams.delete("device");
 
   return url.href;
+}
+
+function previewSize(
+  device: Device,
+  bounds: { width: number; height: number },
+) {
+  switch (device) {
+    case "laptop":
+      return {
+        width: 1280,
+        height: 720,
+        scale: Math.min(1, bounds.width / 1280, bounds.height / 720),
+      };
+    case "phone":
+      return {
+        width: Math.min(390, bounds.width),
+        height: Math.min(bounds.height, 844),
+        scale: 1,
+      };
+    case "desktop": {
+      const width = Math.max(960, bounds.width);
+      const scale = Math.min(bounds.width / width, bounds.height / 580);
+
+      return { width, height: Math.floor(bounds.height / (scale || 1)), scale };
+    }
+  }
 }
 
 function Viewport({
@@ -87,17 +119,7 @@ function Viewport({
     return () => observer.disconnect();
   }, []);
 
-  const phone = device === "phone";
-
-  const width = phone
-    ? Math.min(390, bounds.width)
-    : Math.max(960, bounds.width);
-
-  const scale = phone ? 1 : Math.min(bounds.width / width, bounds.height / 580);
-
-  const height = phone
-    ? Math.min(bounds.height, 844)
-    : Math.floor(bounds.height / (scale || 1));
+  const { width, height, scale } = previewSize(device, bounds);
 
   return (
     <div className="lab-area" ref={ref}>
@@ -150,11 +172,10 @@ export function Playground({ standalone = false }: { standalone?: boolean }) {
   const [device, setDevice] = useState<Device>(() => {
     const saved = new URLSearchParams(location.search).get("device");
 
-    return saved === "desktop" || saved === "phone"
-      ? saved
-      : window.innerWidth < 680
-        ? "phone"
-        : "desktop";
+    return (
+      devices.find(({ id }) => id === saved)?.id ??
+      (window.innerWidth < 680 ? "phone" : "desktop")
+    );
   });
 
   const [composer, setComposer] = useState(() =>
@@ -266,23 +287,20 @@ export function Playground({ standalone = false }: { standalone?: boolean }) {
               role="group"
               aria-label="Preview device"
             >
-              {(["desktop", "phone"] as const).map((item) => (
+              {devices.map(({ id: item, label, icon }) => (
                 <Button
                   variant="ghost"
                   size="sm"
                   key={item}
-                  aria-label={item === "phone" ? "Phone" : "Desktop"}
+                  aria-label={label}
                   onClick={() => {
                     setDevice(item);
                     notify({ kind: "idle" });
                   }}
                   aria-pressed={device === item}
                 >
-                  <Icon
-                    name={item === "phone" ? "Smartphone" : "Laptop"}
-                    aria-hidden
-                  />
-                  <span>{item === "phone" ? "Phone" : "Desktop"}</span>
+                  <Icon name={icon} aria-hidden />
+                  <span>{label}</span>
                 </Button>
               ))}
             </div>

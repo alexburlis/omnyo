@@ -243,7 +243,10 @@ function scenarioChats(key: ComposerSample): Chat[] {
     primary.title = "Station search after reconnecting";
     primary.prompt =
       "Check that the map keeps the selected station when the timetable reconnects. Try it on all three routes.";
-    primary.reply = example.outcome + "\n\n" + example.evidence;
+    primary.reply =
+      key === "review"
+        ? "All three routes kept the selected station and zoom after reconnecting. The remaining check is a switch from Wi-Fi to cellular on a phone."
+        : example.outcome + "\n\n" + example.evidence;
 
     if (key === "glance") primary.tone = "active";
   } else if (profile.history) {
@@ -383,18 +386,28 @@ function Workspace({
     return () => window.clearTimeout(timer);
   }, [replay]);
 
-  const toggleGlance = useEffectEvent(() => {
+  const toggleGlance = useEffectEvent((openOnly: boolean) => {
     const trigger = document.querySelector<HTMLButtonElement>(
-      '[data-panel-toggle="Glance"]',
+      '[data-panel-toggle][aria-label="Glance"]',
     );
 
-    trigger?.click();
+    if (!trigger || (openOnly && trigger.ariaExpanded === "true")) return;
+    trigger.click();
   });
 
   useEffect(() => {
-    if (glanceToggle === 0) return;
-    toggleGlance();
-  }, [glanceToggle]);
+    if (glanceToggle !== 0) {
+      toggleGlance(false);
+
+      return;
+    }
+
+    if (composer !== "review") return;
+
+    const frame = requestAnimationFrame(() => toggleGlance(true));
+
+    return () => cancelAnimationFrame(frame);
+  }, [composer, glanceToggle]);
 
   const toggleMobileSidebar = useEffectEvent(() => {
     if (!compact) return;

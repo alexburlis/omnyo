@@ -236,6 +236,7 @@ export function glanceExample(key: ComposerSample) {
         evidence:
           "All three routes passed the offline, keyboard and platform checks.",
       };
+    case "review":
     case "recap":
       return {
         headline:
@@ -262,7 +263,7 @@ export function scenario(key: ComposerSample) {
     labels,
     busy: full || key === "sidebar",
     history: full || key === "history" || Boolean(glanceExample(key)),
-    draft: full || key === "draft",
+    draft: full || key === "draft" || key === "review",
     queued: question || key === "queued" || key === "recovery",
   };
 }

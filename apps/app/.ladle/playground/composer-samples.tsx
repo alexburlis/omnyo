@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useId, useState } from "react";
+import "./queue-preview.css";
 import { Button } from "@omnyo/shared-ui/button";
 import { Icon } from "@omnyo/shared-ui/icon";
 import { TimelineWorkingDot } from "@/components/thread/timeline/TimelineStatusIndicator";
@@ -133,12 +134,15 @@ function groupThrough(messages: ThreadQueuedMessage[], id: string) {
 }
 
 export function SampleQueue({
+  compact,
   long,
   onSend,
 }: {
+  compact: boolean;
   long: boolean;
   onSend: (text: string) => void;
 }) {
+  const listId = useId();
   const [queue, setQueue] = useState(() => makeQueue(long));
   const [expanded, setExpanded] = useState(long);
   const [edit, setEdit] = useState<{ id: string; text: string } | null>(null);
@@ -161,7 +165,11 @@ export function SampleQueue({
     });
   }
 
-  return (
+  function setGroupEnd(id: string) {
+    setQueue((current) => groupThrough(current, id));
+  }
+
+  const list = (
     <QueuedMessagesList
       attachedToComposer
       queuedMessages={queue}
@@ -198,9 +206,7 @@ export function SampleQueue({
         })
       }
       onSetGroupBoundary={({ groupBoundaryQueuedMessageId }) =>
-        setQueue((current) =>
-          groupThrough(current, groupBoundaryQueuedMessageId),
-        )
+        setGroupEnd(groupBoundaryQueuedMessageId)
       }
       onEdit={({ queuedMessageId, queuedMessageIndex }) => {
         const item = queue[queuedMessageIndex];
@@ -267,5 +273,90 @@ export function SampleQueue({
       expanded={expanded}
       onExpandedChange={setExpanded}
     />
+  );
+
+  if (!compact || queue.length === 0) return list;
+
+  const canToggle = !edit && queue.length > 1;
+  const grouped = collectLeadQueuedMessageGroupIds(queue).length;
+
+  const mode = edit
+    ? "editing"
+    : !canToggle
+      ? "single"
+      : expanded
+        ? "open"
+        : "closed";
+
+  return (
+    <div
+      data-composer-queue=""
+      data-preview-queue={mode}
+      data-grouped={grouped > 1 && mode === "open" ? "" : undefined}
+    >
+      {canToggle && (
+        <div
+          data-preview-queue-tools=""
+          className="flex items-center justify-between"
+        >
+          <Button
+            data-preview-queue-toggle=""
+            variant="ghost"
+            size="sm"
+            aria-label={
+              (expanded ? "Collapse " : "Show all ") +
+              queue.length +
+              " queued messages"
+            }
+            aria-expanded={expanded}
+            aria-controls={listId}
+            onClick={() => setExpanded(!expanded)}
+          >
+            {queue.length} queued
+            <Icon
+              name={expanded ? "ChevronUp" : "ChevronDown"}
+              className="size-3.5"
+              aria-hidden
+            />
+          </Button>
+          {expanded && (
+            <div
+              role="group"
+              aria-label="Messages to send together"
+              className="flex items-center gap-1 pr-1 text-xs text-muted-foreground"
+            >
+              <span>Next send</span>
+              <Button
+                size="icon-sm"
+                variant="ghost"
+                aria-label="Remove last message from next send"
+                disabled={grouped <= 1}
+                onClick={() => setGroupEnd(queue[grouped - 2]!.id)}
+              >
+                <Icon name="Minus" className="size-3.5" aria-hidden />
+              </Button>
+              <output
+                className="min-w-4 text-center font-medium text-foreground tabular-nums"
+                aria-label="Messages in next send"
+              >
+                {grouped}
+              </output>
+              <Button
+                size="icon-sm"
+                variant="ghost"
+                aria-label="Include one more message in next send"
+                disabled={grouped === queue.length}
+                onClick={() => setGroupEnd(queue[grouped]!.id)}
+              >
+                <Icon name="Plus" className="size-3.5" aria-hidden />
+              </Button>
+            </div>
+          )}
+        </div>
+      )}
+      <div id={listId} data-preview-queue-list="">
+        {list}
+      </div>
+    </div>
   );
 }

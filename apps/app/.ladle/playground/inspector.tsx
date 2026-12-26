@@ -357,6 +357,9 @@ export function Inspector({
                           key={key}
                           size="sm"
                           variant="outline"
+                          className={
+                            key === "review" ? "col-span-full" : undefined
+                          }
                           aria-pressed={composer === key}
                           onClick={() => onComposer(key)}
                         >

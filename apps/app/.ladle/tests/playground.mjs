@@ -722,9 +722,9 @@ try {
     await page.setViewportSize({ width: viewport, height: 844 });
     await button(viewport === 1440 ? "Desktop" : "Phone").click();
     await button("Queue").click();
-    const toggle = queue.locator("[data-queued-messages-toggle]");
+    const toggle = preview.locator("[data-preview-queue-toggle]");
     await expect(toggle).toHaveAttribute("aria-expanded", "false");
-    await expect(toggle).toHaveAccessibleName("Show 2 more queued messages");
+    await expect(toggle).toHaveAccessibleName("Show all 3 queued messages");
     await checkStrip();
     const compactHeight = await editorHeight();
 
@@ -736,7 +736,85 @@ try {
     await original.click();
     await toggle.click();
     await expect(toggle).toHaveAttribute("aria-expanded", "true");
-    await expect(queue.locator("[data-queued-message-row]")).toHaveCount(3);
+    const items = queue.locator("[data-queued-message-row]");
+    await expect(items).toHaveCount(3);
+    await expect(toggle).toHaveText("3 queued");
+    const count = preview.getByLabel("Messages in next send");
+    await expect(count).toHaveText("1");
+    await preview
+      .getByRole("button", { name: "Include one more message in next send" })
+      .click();
+    await expect(count).toHaveText("2");
+    await expect(items.nth(1)).toHaveAttribute(
+      "data-queued-message-group-boundary-row",
+      "",
+    );
+    await preview
+      .getByRole("button", { name: "Remove last message from next send" })
+      .click();
+    await expect(count).toHaveText("1");
+
+    if (viewport === 1440) {
+      const rail = (i) => items.nth(i).locator("[data-queued-message-actions]");
+      await items
+        .first()
+        .getByRole("button", { name: "Reorder queued message 1" })
+        .press("Tab");
+      await expect(rail(0)).toHaveCSS("opacity", "1");
+      await toggle.focus();
+      await items.first().hover();
+      const bounds = await rail(0).boundingBox();
+      await items.nth(1).hover();
+      await expect(rail(0)).toHaveCSS("opacity", "0");
+      await expect(rail(1)).toHaveCSS("opacity", "1");
+      assert(Math.abs(bounds.x - (await rail(1).boundingBox()).x) < 1);
+      await expect(rail(1)).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+      assert.equal(
+        await rail(1).evaluate(
+          (el) => getComputedStyle(el, "::before").content,
+        ),
+        "none",
+      );
+
+      for (const action of await rail(1).getByRole("button").all()) {
+        await action.hover();
+        await expect(action).toBeInViewport();
+        assert(
+          await action.evaluate((el) => {
+            const { x, y, width, height } = el.getBoundingClientRect();
+
+            return el.contains(
+              document.elementFromPoint(x + width / 2, y + height / 2),
+            );
+          }),
+        );
+      }
+
+      const removeFirst = async () => {
+        await items.first().hover();
+        await items
+          .first()
+          .getByRole("button", { name: "Delete queued message 1" })
+          .click();
+      };
+
+      await removeFirst();
+      await expect(toggle).toHaveText("2 queued");
+      await removeFirst();
+      await expect(toggle).toHaveCount(0);
+      await expect(items).toHaveCount(1);
+      await removeFirst();
+      await expect(queue).toHaveCount(0);
+    } else {
+      await items
+        .nth(1)
+        .getByRole("button", { name: "Queued message 2 actions" })
+        .click();
+      await expect(
+        items.nth(1).getByRole("button", { name: "Edit queued message 2" }),
+      ).toBeInViewport();
+    }
+
     await button("Working").click();
     await checkRotation(
       strip.locator('[data-composer-strip-main] svg[data-tone="active"]'),
@@ -803,7 +881,7 @@ try {
   const drawer = strip.locator('[data-composer-strip-drawer="notices"]');
   const note = drawer.getByLabel("Station ranking answer");
   const queueRows = queue.locator("[data-queued-message-row]");
-  const queueToggle = queue.locator("[data-queued-messages-toggle]");
+  const queueToggle = preview.locator("[data-preview-queue-toggle]");
 
   for (const viewport of [1440, 390, 320]) {
     const device = viewport === 1440 ? "desktop" : "phone";
@@ -830,11 +908,17 @@ try {
         return last.top >= area.top - 1 && last.bottom <= area.bottom + 1;
       }),
     );
+
+    await expect(queueToggle).toBeInViewport({ ratio: 1 });
+    await expect(queueToggle).toHaveText("18 queued");
     await queueToggle.click();
     await expect(queueToggle).toHaveAccessibleName(
-      "Show 17 more queued messages",
+      "Show all 18 queued messages",
     );
+    await expect(queueRows.first()).toBeInViewport();
     await queueToggle.click();
+    await expect(queueRows.first()).toBeInViewport();
+    await expect(queueRows.first()).toContainText("München Hauptbahnhof");
     await ask.click();
     await expect(drawer.getByRole("radio")).toHaveCount(3);
     await note.fill("Give priority to step-free stations near the river.");
@@ -1055,6 +1139,45 @@ try {
     await expect(dismiss).toHaveCount(0);
     await checkRotation(workingMark);
   }
+
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.goto(new URL("?device=laptop&composer=review", url).href);
+  await expect(button("1280 × 720")).toHaveAttribute("aria-pressed", "true");
+  await expect(result).toBeVisible();
+  await expect(draft).toHaveValue(/platform-accessibility[.]json/);
+  assert.deepEqual(
+    await root.evaluate(() => [innerWidth, innerHeight]),
+    [1280, 720],
+  );
+  await settled();
+
+  for (const control of [
+    result,
+    draft,
+    preview.locator("[data-promptbox-submit-action]"),
+  ]) {
+    assert(
+      await control.evaluate((el) => {
+        const r = el.getBoundingClientRect();
+
+        return (
+          r.top >= 0 &&
+          r.bottom <= innerHeight &&
+          r.left >= 0 &&
+          r.right <= innerWidth
+        );
+      }),
+    );
+  }
+
+  assert(await draft.evaluate((el) => el.scrollHeight > el.clientHeight));
+  await toolbarToggleGlance.click();
+  await expect(result).toBeHidden();
+  await expect(draft).toHaveValue(/platform-accessibility[.]json/);
+  await toolbarToggleGlance.click();
+  await expect(result).toBeVisible();
+  await button("Queue").click();
+  await expect(result).toBeHidden();
 
   assert.deepEqual(errors, []);
   console.log(
