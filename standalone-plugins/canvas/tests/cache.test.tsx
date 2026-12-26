@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { renderSlot } from "@omnyo/plugin-sdk/testing/app";
 import { realtimeChannel, type Board, type CanvasMode } from "../contract";
 import { useBoard, useCanvasMode } from "../components/thread-data";
@@ -80,6 +80,38 @@ it("shows the previous board immediately while a reopened panel revalidates", as
   expect(screen.getByText("Revision 1")).toBeTruthy();
   await act(async () => refreshed.resolve({ board: board(threadId, 2) }));
   expect(await screen.findByText("Revision 2")).toBeTruthy();
+});
+
+it("opts the shared mode read into one retry for header and body timeouts", async () => {
+  const threadId = "cache-mode-timeout";
+  let call: ReturnType<typeof vi.spyOn> | undefined;
+
+  function Probe() {
+    const rpc = useRpc<CanvasRpcContract>();
+    useEffect(() => {
+      const spy = vi.spyOn(rpc, "call");
+      call = spy;
+
+      return () => spy.mockRestore();
+    }, [rpc]);
+
+    const { mode } = useCanvasMode(threadId);
+
+    return <p>{mode?.canvas ? "Canvas on" : "Loading mode"}</p>;
+  }
+
+  renderSlot({ component: Probe }, {}, { pluginId: "canvas", rpc: { "mode.get": () => on } });
+  await screen.findByText("Canvas on");
+  expect(call).toHaveBeenCalledExactlyOnceWith(
+    "mode.get",
+    { threadId },
+    {
+      pageLoad: true,
+      timeoutMs: 10_000,
+      retryOnHeaderTimeout: true,
+      retryOnBodyTimeout: true,
+    },
+  );
 });
 
 it("shares one mode request between the header and panel", async () => {
