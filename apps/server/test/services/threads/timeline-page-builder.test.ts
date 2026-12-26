@@ -2,7 +2,12 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import * as processErrorReporting from "@omnyo/process-utils/error-reporting";
-import { threadScope, turnScope, type JsonObject } from "@omnyo/domain";
+import {
+  THREAD_CONTEXT_CLEAR_OPERATION,
+  threadScope,
+  turnScope,
+  type JsonObject,
+} from "@omnyo/domain";
 import {
   createConnection,
   advanceThreadPruning,
@@ -26,6 +31,7 @@ import {
   touchHistoryCache,
 } from "../../../src/services/threads/history-cache-writer.js";
 import {
+  buildThreadConversationPage,
   buildThreadTimelineWithProfile,
   buildTimelineTurnSummaryDetails,
 } from "../../../src/services/threads/timeline.js";
@@ -42,6 +48,7 @@ import {
   findThreadSearchMatchesInWorker,
   invalidateThreadHistoryBuilders,
   loadThreadEventListBody,
+  loadThreadConversationBody,
   loadTimelineTurnSummaryDetails,
 } from "../../../src/services/threads/timeline-page-builder.js";
 
@@ -104,7 +111,145 @@ async function withDatabase(
   }
 }
 
+function seedConversation(db: DbConnection, threadId: string) {
+  const event = {
+    threadId,
+    scope: threadScope(),
+    itemId: null,
+    itemKind: null,
+    parentToolCallId: null,
+  };
+
+  insertEvents(db, noopNotifier, [
+    ...[1, 2, 4, 5].map((sequence) => ({
+      ...event,
+      sequence,
+      type: "system/manager/user_message" as const,
+      data: JSON.stringify({ text: `Message ${sequence}` }),
+    })),
+    {
+      ...event,
+      sequence: 3,
+      type: "system/operation",
+      data: JSON.stringify({
+        operation: THREAD_CONTEXT_CLEAR_OPERATION,
+        operationId: "clear",
+        status: "completed",
+        message: "Fresh context",
+      }),
+    },
+  ]);
+}
+
 describe("file-backed canonical page workers", () => {
+  it("reuses the next conversation page until the walk ends or expires", async () => {
+    await withDatabase(async (db, threadId) => {
+      seedConversation(db, threadId);
+      let scans = 0;
+
+      const reader = createConnection(db.$client.name, {
+        readonly: true,
+        slowQueryThresholdMs: 0,
+        slowQueryLogger: {
+          info({ operation, sql }) {
+            if (operation === "all" && sql.includes("events")) scans++;
+          },
+        },
+      });
+
+      const page = (afterSeq: number, limit: number) =>
+        reader.transaction(() =>
+          buildThreadConversationPage(reader, getThread(reader, threadId)!, {
+            completedTurnDisplay: "collapse",
+            includeClearedContextHistory: true,
+            maxSeq: 5,
+            afterSeq,
+            limit,
+          }),
+        );
+
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+
+      try {
+        expect(page(0, 1).nextAfterSeq).toBe(1);
+        expect(scans).toBeGreaterThan(0);
+        scans = 0;
+        expect(page(1, 3)).toMatchObject({
+          rows: [{ seq: 2 }, { seq: 4 }, { seq: 5 }],
+          hasMore: false,
+        });
+        expect(scans).toBe(0);
+        page(1, 3);
+        expect(scans).toBeGreaterThan(0);
+
+        page(0, 1);
+        scans = 0;
+        vi.advanceTimersByTime(5_001);
+        page(1, 3);
+        expect(scans).toBeGreaterThan(0);
+      } finally {
+        vi.useRealTimers();
+        reader.$client.close();
+      }
+    });
+  });
+
+  it("keeps pinned conversation requests separate and rejects stale continuations", async () => {
+    await withDatabase(async (db, threadId) => {
+      seedConversation(db, threadId);
+
+      const page = async (
+        afterSeq: number,
+        maxSeq = 5,
+        includeClearedContextHistory = true,
+      ) => {
+        const { body } = await loadThreadConversationBody(db, {
+          threadId,
+          options: {
+            completedTurnDisplay: "collapse",
+            includeClearedContextHistory,
+            maxSeq,
+            afterSeq,
+            limit: 1,
+          },
+        });
+
+        return JSON.parse(body);
+      };
+
+      await ensureHistoryCache(db);
+      const [early, late] = await Promise.all([page(0, 1), page(0, 5)]);
+      expect(early).toMatchObject({ maxSeq: 1, hasMore: false });
+      expect(late).toMatchObject({ maxSeq: 5, nextAfterSeq: 1 });
+      expect(await page(1, 5, false)).toMatchObject({ rows: [{ seq: 4 }] });
+
+      await page(0);
+      db.$client
+        .prepare(
+          "UPDATE events SET data = ? WHERE thread_id = ? AND sequence = 2",
+        )
+        .run(JSON.stringify({ text: "Rewritten" }), threadId);
+      expect(await page(1)).toMatchObject({
+        rows: [{ seq: 2, text: "Rewritten" }],
+      });
+      db.$client
+        .prepare("DELETE FROM events WHERE thread_id = ? AND sequence = 4")
+        .run(threadId);
+      expect(await page(2)).toMatchObject({
+        rows: [{ seq: 5 }],
+        hasMore: false,
+      });
+
+      await page(0);
+      expect(await page(1, 2)).toMatchObject({ maxSeq: 2, hasMore: false });
+      await page(0);
+      db.$client
+        .prepare("UPDATE threads SET deleted_at = 1 WHERE id = ?")
+        .run(threadId);
+      await expect(page(1)).rejects.toMatchObject({ status: 404 });
+    });
+  }, 30_000);
+
   it("reports one actionable projection failure for shared worker subscribers", async () => {
     const capture = vi
       .spyOn(processErrorReporting, "captureProcessError")
