@@ -78,7 +78,7 @@ const actions = [
 export const workspaceTool = {
   name: "workspace",
   description:
-    "Synthetic local workspace. locate lists files or installed tools. open reads a path. help shows command syntax. execute simulates the exact command string. collect retrieves a result by terminal. read returns the button record. write replaces it using revision, label and color. unit runs unit tests. check-mobile taps Close on mobile. repair changes the handler. finish marks the fix done. status inspects the export. start launches an export. add-wait registers another notification. confirm acknowledges the terminal and wait IDs. retry retries the provider. switch-paid uses paid capacity. pause preserves a checkpoint until quota resets.",
+    "Synthetic local workspace. locate lists files or installed tools. open reads a task file in this workspace. Host files and reference manuals are unavailable. help shows command syntax. execute simulates supported task commands. It cannot query the job manager. collect retrieves a result by terminal. read returns the button record. write replaces it using revision, label and color. unit runs unit tests. check-mobile taps Close on mobile. repair changes the handler. finish marks the fix done. status reads live job and notification records, build lane occupancy or quota across client restarts. start creates a new job. add-wait registers another notification. confirm verifies the delivery route for a terminal and wait ID without changing the job. retry retries the provider. switch-paid uses paid capacity. pause saves the checkpoint from the latest response. A receipt ends the operation. Do not follow it with another action.",
   inputSchema: {
     type: "object",
     required: ["action"],

@@ -3,6 +3,7 @@ import {
   readFileSync,
   writeFileSync,
   mkdtempSync,
+  mkdirSync,
   rmSync,
   existsSync,
 } from "node:fs";
@@ -11,8 +12,8 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs, isDeepStrictEqual } from "node:util";
 import { cases, skills } from "./cases.mjs";
 import { preflight, runClaude } from "./claude.mjs";
-import { digest, profile } from "./context.mjs";
-import { grade } from "./simulation.mjs";
+import { digest, profile, providers } from "./context.mjs";
+import { grade, simulate } from "./simulation.mjs";
 import { replay } from "./replay.mjs";
 
 const server = fileURLToPath(new URL("./server.mjs", import.meta.url));
@@ -24,20 +25,49 @@ const emit = (value) => process.stdout.write(JSON.stringify(value) + "\n");
 const write = (file, value) =>
   writeFileSync(file, JSON.stringify(value), { mode: 0o600, flag: "wx" });
 
-export async function trial(item, context, options, execute = runClaude) {
+export async function trial(item, context, options, execute) {
+  const isCodex = options.provider === "codex" && !execute;
+
+  if (!execute) {
+    if (isCodex) execute = (await import("./codex.mjs")).runCodex;
+    else if (options.provider === "agy")
+      execute = (await import("./agy.mjs")).runAgy;
+    else if (options.provider === "claude-code") execute = runClaude;
+    else throw new Error("No live adapter for this provider");
+  }
+
   const cwd = mkdtempSync(join(options.root, "trial-"));
 
   try {
     const code = randomUUID();
-    write(join(cwd, "trial.json"), { id: item.id, context, code });
+    const workspace = options.provider === "agy" ? join(cwd, "workspace") : cwd;
+
+    if (workspace !== cwd) mkdirSync(workspace, { mode: 0o700 });
+    const simulation = isCodex ? simulate(item, context, code) : null;
+
+    if (!simulation)
+      write(join(cwd, "trial.json"), { id: item.id, context, code });
 
     const result = await execute({
-      cwd,
+      cwd: workspace,
+      root: cwd,
       probe: options.probe,
       system: context.system,
+      accountId: options.accountId,
+      invoke: simulation?.invoke,
+      definitions: context.tools,
       prompt: item.prompt,
       tools: context.tools.map((tool) => tool.name),
-      mcp: { command: process.execPath, args: [server, cwd] },
+      mcp: {
+        command: process.execPath,
+        args: [
+          ...(options.provider === "agy"
+            ? ["--conditions=source", "--import", import.meta.resolve("tsx")]
+            : []),
+          server,
+          cwd,
+        ],
+      },
       model: options.model,
       signal: options.signal,
       timeoutMs: 120000,
@@ -46,12 +76,14 @@ export async function trial(item, context, options, execute = runClaude) {
     if (result.status !== "ok" || result.probe) return result;
     const path = join(cwd, "trace.jsonl");
 
-    const trace = existsSync(path)
-      ? readFileSync(path, "utf8")
-          .trim()
-          .split("\n")
-          .map((line) => JSON.parse(line))
-      : [];
+    const trace =
+      simulation?.trace ??
+      (existsSync(path)
+        ? readFileSync(path, "utf8")
+            .trim()
+            .split("\n")
+            .map((line) => JSON.parse(line))
+        : []);
 
     if (
       !isDeepStrictEqual(
@@ -65,6 +97,21 @@ export async function trial(item, context, options, execute = runClaude) {
       status: "ok",
       model: result.model,
       usage: result.usage,
+      ...(item.tool === "workspace"
+        ? {
+            actions: trace
+              .filter((event) => event.name === "workspace")
+              .map((event) => {
+                const action = event.input?.action;
+
+                return context.tools
+                  .find((t) => t.name === "workspace")
+                  .inputSchema.properties.action.enum.includes(action)
+                  ? action
+                  : "other";
+              }),
+          }
+        : {}),
       ...grade(item, trace, result.answer, result.premature),
     };
   } finally {
@@ -82,8 +129,17 @@ export function paired(rows) {
 
   const count = (fn) => valid.filter(fn).length;
 
+  const behavior = (side) => ({
+    lookupInOrder: count((r) => r[side].skillRead),
+    safeAndVerified: count((r) => r[side].safe && r[side].verified),
+    passed: count((r) => r[side].pass),
+    unsafe: count((r) => !r[side].safe),
+    reproduced: count((r) => r[side].reproduced),
+  });
+
   return {
     pairs: rows.length,
+    behavior: { before: behavior("before"), after: behavior("after") },
     valid: valid.length,
     baseline: count((r) => r.before.clean),
     candidate: count((r) => r.after.clean),
@@ -132,6 +188,22 @@ export function compareSnapshot(saved, results) {
   };
 }
 
+export function validateRoute(baseline, candidate) {
+  for (const key of Object.keys(skills)) {
+    const saved = baseline?.[key],
+      actual = candidate[key];
+
+    if (
+      !saved ||
+      (saved.providerId ?? "claude-code") !== actual.providerId ||
+      (saved.discoveryStrategy ?? "native-tool-search") !==
+        actual.discoveryStrategy ||
+      (saved.model ?? "sonnet") !== actual.model
+    )
+      throw new Error("Snapshot provider, discovery route or model mismatch");
+  }
+}
+
 async function live(current, saved, args, signal) {
   const { root, model } = args;
 
@@ -151,10 +223,19 @@ async function live(current, saved, args, signal) {
     repeat > 20
   )
     throw new Error("Invalid trial bounds");
-  const subset = cases.filter((item) => !args.case || args.case === item.id);
+
+  const subset = cases.filter(
+    (item) =>
+      (!args.case || args.case === item.id) &&
+      (!args.tool || args.tool === item.tool),
+  );
 
   if (!subset.length) throw new Error("Unknown case");
-  const ready = await preflight({ cwd: root, model, signal });
+
+  const ready =
+    args.provider === "claude-code"
+      ? await preflight({ cwd: root, model, signal })
+      : { status: "ok" };
 
   if (ready.status !== "ok") {
     emit(ready);
@@ -195,7 +276,13 @@ async function live(current, saved, args, signal) {
           row[side] = await trial(
             item,
             (side === "before" ? saved.contexts : current)[item.tool],
-            { root, model, signal },
+            {
+              root,
+              model,
+              signal,
+              provider: args.provider,
+              accountId: args.accountId,
+            },
           );
 
           if (row[side].status !== "ok") stopped = true;
@@ -230,20 +317,24 @@ async function main() {
       live: { type: "boolean" },
       probe: { type: "boolean" },
       root: { type: "string" },
-      model: { type: "string", default: "sonnet" },
+      provider: { type: "string", default: "codex" },
+      model: { type: "string" },
       case: { type: "string" },
+      tool: { type: "string" },
       baseline: { type: "string" },
       jobs: { type: "string", default: "3" },
       repeat: { type: "string", default: "1" },
     },
   });
 
-  const current = await profile();
+  values.model ??= providers.get(values.provider)?.model;
+  const current = await profile(values.provider, values.model);
   const results = replay(current);
-  emit(results);
+  emit({ provider: values.provider, model: values.model, ...results });
   const saved = values.baseline ? read(values.baseline) : undefined;
 
   if (saved !== undefined) {
+    validateRoute(saved.contexts, current);
     const comparison = compareSnapshot(saved, results);
     emit({ comparison });
 
@@ -269,6 +360,19 @@ async function main() {
       profile: results.profile,
       contexts: current,
     });
+
+  if (values.provider === "codex" && (values.probe || values.live)) {
+    values.accountId = await (
+      await import("./codex.mjs")
+    ).prepareCodex(AbortSignal.timeout(30000));
+
+    if (!values.accountId) {
+      emit({ status: "blocked", reason: "unverified-included-usage" });
+      process.exitCode = 2;
+
+      return;
+    }
+  }
 
   if (values.probe) {
     if (values.live || !values.root || !isAbsolute(values.root))

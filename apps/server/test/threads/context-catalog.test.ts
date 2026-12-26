@@ -803,7 +803,13 @@ describe("context catalog derivation, lookup, and dispatch validation", () => {
     setThreadContextCatalog(catalog);
 
     expect(catalog.instructions).toContain(
-      "Use ManagedScratch for disposable files; use managed previews for local dev servers.",
+      "Omit unknown output paths. Inspect before release.",
+    );
+    expect(catalog.instructions).toContain(
+      "Use managed previews for local dev servers.",
+    );
+    expect(catalog.instructions).not.toContain(
+      "procedure:core-waits-callbacks",
     );
     expect(catalog.instructions).toContain("Canvas for dashboards");
 

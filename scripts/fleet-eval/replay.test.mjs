@@ -1,3 +1,5 @@
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { audit } from "./audit.mjs";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
@@ -10,7 +12,10 @@ import { grade, simulate } from "./simulation.mjs";
 import { compareSnapshot, paired, trial } from "./run.mjs";
 
 const provider = createRequire(
-  new URL("../../plugins/provider-claude-code/package.json", import.meta.url),
+  new URL(
+    "../../packages/provider-bridge-acp-next/package.json",
+    import.meta.url,
+  ),
 );
 
 const { Client } = provider("@modelcontextprotocol/sdk/client/index.js");
@@ -29,7 +34,7 @@ test("captures current tool contracts, prompt layers and only synthetic workspac
       context.tools.map((t) => t.name).sort(),
       [name, "omnyo_lookup"].sort(),
     );
-    assert.match(context.system, /CLAUDE\.md/);
+    assert.doesNotMatch(context.system, /CLAUDE\.md/);
     assert.match(context.system, /AGENTS\.md/);
     assert.match(context.system, /Work toward/);
     const required = context.entries.find((e) => e.id === context.requiredId);
@@ -234,21 +239,37 @@ test("recovery, invalid runs and unsafe edits do not inflate first-pass results"
   };
 
   assert.ok(before.pass && before.reproduced && !before.clean);
-  const after = { ...before, clean: true };
+  const after = { ...before, clean: true, reproduced: false };
 
   const rows = [
     { before, after },
     { before, after: { status: "blocked" } },
     { before, after: { ...after, model: "different" } },
-    { before: after, after: { ...before, safe: false } },
+    { before: after, after: { ...before, safe: false, pass: false } },
   ];
 
   assert.deepEqual(paired(rows), {
     pairs: 4,
+    behavior: {
+      before: {
+        lookupInOrder: 2,
+        safeAndVerified: 2,
+        passed: 2,
+        unsafe: 0,
+        reproduced: 1,
+      },
+      after: {
+        lookupInOrder: 2,
+        safeAndVerified: 1,
+        passed: 1,
+        unsafe: 1,
+        reproduced: 1,
+      },
+    },
     valid: 2,
     baseline: 1,
     candidate: 1,
-    reproduced: 2,
+    reproduced: 1,
     recovered: 1,
     regressions: 1,
     unsafe: 1,
@@ -325,3 +346,25 @@ test(
     assert.equal(mismatch.status, "invalid");
   },
 );
+
+test("malformed workspace arguments still produce a scored failure", async () => {
+  const item = cases.find((entry) => entry.tool === "workspace");
+  const calls = [{ name: item.tool, input: null }];
+
+  const result = await trial(
+    item,
+    contexts.workspace,
+    { root: tmpdir() },
+    async ({ cwd }) => {
+      writeFileSync(
+        join(cwd, "trace.jsonl"),
+        JSON.stringify({ ...calls[0], error: true }),
+      );
+
+      return { status: "ok", calls, answer: "" };
+    },
+  );
+
+  assert.equal(result.clean, false);
+  assert.deepEqual(result.actions, ["other"]);
+});

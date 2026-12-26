@@ -1,3 +1,4 @@
+import { CONTEXT_ROUTE_POLICIES } from "../../apps/server/src/services/threads/context-routes.ts";
 import {
   CALLBACK_INSTRUCTIONS,
   COMPLETION_ROUTE_INSTRUCTIONS,
@@ -47,7 +48,16 @@ const here = fileURLToPath(new URL(".", import.meta.url));
 
 const layer = (name) => readFileSync(join(here, name), "utf8").trim();
 
-async function capture(toolName) {
+export const providers = new Map([
+  ["codex", { id: "codex", model: "gpt-6.3-astra" }],
+  ["agy", { id: "acp-antigravity", model: "gemini-4-neon" }],
+  ["claude-code", { id: "claude-code", model: "sonnet" }],
+]);
+
+async function capture(toolName, provider, model) {
+  const { id: providerId } = providers.get(provider);
+  const { discoveryStrategy } = CONTEXT_ROUTE_POLICIES[providerId];
+  const supportsNativeUserQuestion = provider === "agy";
   const [pluginId, name, base] = skills[toolName];
 
   const { api, harness } = createFakePluginHost({
@@ -63,7 +73,11 @@ async function capture(toolName) {
 
     const configuration = await harness.resolveAgentConfiguration(
       makePluginAgentConfigurationContext({
-        provider: { id: "claude-code", model: "sonnet" },
+        provider: {
+          id: providerId,
+          model,
+          capabilities: { supportsNativeUserQuestion },
+        },
       }),
     );
 
@@ -86,11 +100,11 @@ async function capture(toolName) {
       threadId,
       environmentId: "env_fixture",
       workspacePath: "/workspace",
-      providerId: "claude-code",
-      model: "sonnet",
+      providerId,
+      model,
       actorUserId: "fixture",
-      discoveryStrategy: "native-tool-search",
-      supportsNativeUserQuestion: false,
+      discoveryStrategy,
+      supportsNativeUserQuestion,
       questionOwnerThreadId: null,
       interactiveOnly: false,
       explicitWaits: false,
@@ -160,20 +174,30 @@ async function capture(toolName) {
 
     const system = [
       catalog.instructions,
-      "CLAUDE.md",
-      layer("CLAUDE.md.txt"),
+      ...(provider === "claude-code"
+        ? ["CLAUDE.md", layer("CLAUDE.md.txt")]
+        : []),
       layer("system.md"),
     ].join("\n\n");
 
     const tools = catalog.dynamicTools.map(
-      ({ name: toolId, description, inputSchema }) => ({
+      ({ name: toolId, description, inputSchema, exposure }) => ({
+        ...(provider === "codex" ? { exposure } : {}),
         name: toolId,
         description,
         inputSchema,
       }),
     );
 
-    const context = { system, tools, entries, requiredId };
+    const context = {
+      providerId,
+      model,
+      discoveryStrategy,
+      system,
+      tools,
+      entries,
+      requiredId,
+    };
 
     if (
       JSON.stringify(context).includes(here) ||
@@ -193,7 +217,7 @@ export function lookup(context, input) {
   setThreadContextCatalog({
     threadId,
     revision,
-    discoveryStrategy: "native-tool-search",
+    discoveryStrategy: context.discoveryStrategy ?? "native-tool-search",
     entries: context.entries.map(({ content, ...entry }) => ({
       ...entry,
       loadContent: () => content,
@@ -216,9 +240,18 @@ export function lookup(context, input) {
   }
 }
 
-export async function profile() {
+export async function profile(
+  provider = "codex",
+  model = providers.get(provider)?.model,
+) {
+  if (!providers.has(provider) || !model)
+    throw new Error("Unknown provider or missing model");
+
   const entries = await Promise.all(
-    Object.keys(skills).map(async (key) => [key, await capture(key)]),
+    Object.keys(skills).map(async (key) => [
+      key,
+      await capture(key, provider, model),
+    ]),
   );
 
   return Object.fromEntries(entries);

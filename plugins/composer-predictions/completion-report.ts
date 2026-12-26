@@ -246,7 +246,7 @@ export function registerCompletionReports(
       tools: active ? [toolName] : [],
       ...(active
         ? {
-            instructions: `When reporting this turn's outcome with report_chat_outcome, include suggestedReply and a distinct alternateReply, even when work is complete. Draft two specific next messages the user would type and send to you next in the user's voice — never your own assistant reply, answer, summary, or TL;DR. For finished work, suggest a useful check or clarification grounded in the result. Do not invent consent, repeat the request, or restart paused work. Keep it within the agreed scope and leave out credentials and private details. These are drafts only.`,
+            instructions: `For report_chat_outcome, put status and supporting fields in report. Limit outcome, evidence and next to 140 characters each and blocker to 160. Put suggestedReply and a distinct alternateReply beside report, even when work is complete. Draft two specific next messages the user would type and send to you next in the user's voice — never your own assistant reply, answer, summary, or TL;DR. For finished work, suggest a useful check or clarification grounded in the result. Do not invent consent, repeat the request, or restart paused work. Keep it within the agreed scope and leave out credentials and private details. These are drafts only.`,
           }
         : {}),
     };

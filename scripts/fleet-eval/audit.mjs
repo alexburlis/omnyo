@@ -1,5 +1,6 @@
 import { DatabaseSync } from "node:sqlite";
 import { readFileSync } from "node:fs";
+import { isDeepStrictEqual } from "node:util";
 import { pathToFileURL } from "node:url";
 import { digest, profile, validators } from "./context.mjs";
 import { compileSchemas } from "./replay.mjs";
@@ -29,10 +30,11 @@ function rejectedFields(validate, input) {
   });
 }
 
-export function audit(rows, before, after) {
-  const left = compileSchemas(before);
-  const right = compileSchemas(after);
+const providers = new Set(["codex", "acp-antigravity", "claude-code"]);
+
+function counters() {
   const successes = { total: 0, currentValid: 0, newRejections: 0 };
+  const acpSummary = { present: 0, validWithoutSummary: 0, newRejections: 0 };
 
   const failures = {
     total: 0,
@@ -43,16 +45,32 @@ export function audit(rows, before, after) {
     regressed: 0,
   };
 
-  const categories = {};
-  let malformed = 0;
+  return { successes, failures, categories: {}, malformed: 0, acpSummary };
+}
 
-  for (const { data } of rows) {
+function accumulate(target, counts) {
+  for (const [key, value] of Object.entries(counts)) {
+    if (typeof value === "number") target[key] = (target[key] ?? 0) + value;
+    else accumulate((target[key] ??= {}), value);
+  }
+}
+
+export function audit(rows, before, after) {
+  const left = compileSchemas(before);
+  const right = compileSchemas(after);
+  const byProvider = {};
+
+  for (const { data, providers: provider } of rows) {
+    const group = providers.has(provider) ? provider : "unknown";
+    const bucket = (byProvider[group] ??= counters());
+    const { successes, failures, categories } = bucket;
+
     let item;
 
     try {
       item = JSON.parse(data)?.item;
     } catch {
-      malformed++;
+      bucket.malformed++;
       continue;
     }
 
@@ -64,6 +82,21 @@ export function audit(rows, before, after) {
 
     if (item.status === "completed") {
       successes.total++;
+
+      if (
+        group === "acp-antigravity" &&
+        typeof input?.toolSummary === "string"
+      ) {
+        const { toolSummary: _summary, ...payload } = input;
+        bucket.acpSummary.present++;
+
+        if (validators[tool].safeParse(payload).success) {
+          bucket.acpSummary.validWithoutSummary++;
+
+          if (left.get(tool)(payload) && !right.get(tool)(payload))
+            bucket.acpSummary.newRejections++;
+        }
+      }
 
       if (!runtime.success) continue;
       successes.currentValid++;
@@ -146,7 +179,27 @@ export function audit(rows, before, after) {
     if (regressed) failures.regressed++;
   }
 
-  return { successes, failures, categories, malformed };
+  const pooled = counters();
+
+  for (const bucket of Object.values(byProvider)) accumulate(pooled, bucket);
+
+  return { ...pooled, byProvider };
+}
+
+class SchemaMismatch extends Error {}
+
+export function assertSharedSchemas(reference, candidate) {
+  for (const name of Object.keys(validators)) {
+    const schema = (contexts) =>
+      contexts[name].tools.find((tool) => tool.name === name)?.inputSchema;
+
+    const expected = schema(reference);
+
+    if (!expected || !isDeepStrictEqual(expected, schema(candidate)))
+      throw new SchemaMismatch(
+        "Cannot pool different provider schemas for " + name,
+      );
+  }
 }
 
 async function main() {
@@ -163,7 +216,10 @@ async function main() {
 
   if (snapshot.profile !== digest(snapshot.contexts))
     throw new Error("Invalid profile");
-  const current = await profile();
+  const current = await profile("codex");
+
+  for (const id of ["agy", "claude-code"])
+    assertSharedSchemas(current, await profile(id));
   const db = new DatabaseSync(file, { readOnly: true });
 
   try {
@@ -176,6 +232,7 @@ async function main() {
     process.stdout.write(
       JSON.stringify({
         cutoffMs: Number(cutoff),
+        providerSource: "threads.provider_id",
         before: snapshot.profile,
         after: digest(current),
         ...result,
@@ -185,6 +242,7 @@ async function main() {
     if (
       result.malformed ||
       result.successes.newRejections ||
+      result.acpSummary.newRejections ||
       result.failures.regressed ||
       !result.failures.reproduced
     )
@@ -200,9 +258,11 @@ if (
 ) {
   try {
     await main();
-  } catch {
+  } catch (error) {
     process.stderr.write(
-      "Unable to audit the supplied database and profile. Check the three arguments and schema.\n",
+      error instanceof SchemaMismatch
+        ? error.message + "\n"
+        : "Unable to audit the supplied database and profile. Check the three arguments and schema.\n",
     );
     process.exitCode = 2;
   }

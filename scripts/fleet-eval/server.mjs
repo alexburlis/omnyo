@@ -1,11 +1,14 @@
-import { readFileSync, appendFileSync } from "node:fs";
+import { readFileSync, appendFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createRequire } from "node:module";
 import { cases } from "./cases.mjs";
 import { simulate } from "./simulation.mjs";
 
 const provider = createRequire(
-  new URL("../../plugins/provider-claude-code/package.json", import.meta.url),
+  new URL(
+    "../../packages/provider-bridge-acp-next/package.json",
+    import.meta.url,
+  ),
 );
 
 const { Server } = provider("@modelcontextprotocol/sdk/server/index.js");
@@ -33,9 +36,16 @@ const server = new Server(
   { capabilities: { tools: {} } },
 );
 
-server.setRequestHandler(ListToolsRequestSchema, () => ({
-  tools: context.tools,
-}));
+server.setRequestHandler(ListToolsRequestSchema, () => {
+  if (context.providerId === "acp-antigravity")
+    writeFileSync(
+      join(root, "inventory.json"),
+      JSON.stringify(context.tools.map((t) => t.name)),
+      { mode: 0o600 },
+    );
+
+  return { tools: context.tools };
+});
 
 server.setRequestHandler(CallToolRequestSchema, ({ params }) => {
   const result = simulation.invoke(params.name, params.arguments ?? {});
