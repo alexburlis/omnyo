@@ -782,6 +782,7 @@ export function registerSpawnCommand(
         }
 
         if (
+          originKind === null &&
           thread.parentThreadId &&
           thread.parentThreadId === resolveContextThreadId()
         ) {
