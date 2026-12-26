@@ -191,6 +191,14 @@ const revoked =
   "Context changed. Start a fresh question without the unavailable source.";
 
 export function privateOwner(caller: Caller) {
+  const user = currentPrivateOwner(caller);
+
+  if (!user) throw new Error(unavailable);
+
+  return user;
+}
+
+function currentPrivateOwner(caller: Caller) {
   const user = caller.experimental_callerUser;
   const action = caller.experimental_humanActionContext;
 
@@ -206,7 +214,7 @@ export function privateOwner(caller: Caller) {
     !(action.expiresAt > Date.now()) ||
     caller.experimental_signal.aborted
   )
-    throw new Error(unavailable);
+    return null;
 
   return {
     userId: user.userId,
@@ -634,7 +642,12 @@ export function createBotHomes(db: Db, ports: HomePorts | null) {
   > = {
     async bot_home_targets({ threadId, statusOnly }, caller) {
       if (!ports) throw new Error(unavailable);
-      const user = owner(caller);
+      const user = currentPrivateOwner(caller);
+
+      if (!user) {
+        if (statusOnly) return [];
+        throw new Error(unavailable);
+      }
 
       if (
         statusOnly &&
@@ -646,15 +659,18 @@ export function createBotHomes(db: Db, ports: HomePorts | null) {
       )
         return [];
       const projectId = await ports.sourceProject(user.userId, threadId);
-      const currentOwner = owner(caller);
+      const currentOwner = currentPrivateOwner(caller);
 
       if (
         !projectId ||
+        !currentOwner ||
         currentOwner.userId !== user.userId ||
         currentOwner.workspaceId !== user.workspaceId ||
         currentOwner.sessionId !== user.sessionId
-      )
+      ) {
+        if (statusOnly) return [];
         throw new Error(unavailable);
+      }
 
       return ports
         .targets(user.userId, projectId, user.workspaceId)

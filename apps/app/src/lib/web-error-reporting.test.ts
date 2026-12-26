@@ -325,6 +325,48 @@ describe("web error scrubbing", () => {
 });
 
 describe("applyWebErrorReporting", () => {
+  it("limits repeated private status handler failures without hiding explicit requests or other failures", async () => {
+    const { envelopes, transport } = recordingTransport();
+    applyWebErrorReporting(TARGET, transport);
+    const clock = vi.spyOn(performance, "now").mockReturnValue(0);
+
+    const fail = async (statusOnly: boolean, status = 500) => {
+      await expect(
+        callPluginRpc(
+          async () => ({
+            ok: false,
+            status,
+            json: async () => ({
+              ok: false,
+              error: { code: "handler_error", message: "private detail" },
+            }),
+          }),
+          "automations",
+          "bot_home_targets",
+          { threadId: "private source", statusOnly },
+        ),
+      ).rejects.toMatchObject({ status, code: "handler_error" });
+      await getClient()?.flush(1_000);
+    };
+
+    await fail(true);
+    clock.mockReturnValue(299_999);
+    await fail(true);
+    expect(sentEvents(envelopes)).toHaveLength(1);
+    await fail(false);
+    await fail(true, 503);
+    expect(sentEvents(envelopes)).toHaveLength(3);
+    clock.mockReturnValue(300_000);
+    await fail(true);
+    expect(sentEvents(envelopes)).toHaveLength(4);
+    applyWebErrorReporting(null);
+    applyWebErrorReporting(TARGET, transport);
+    await fail(true);
+    expect(sentEvents(envelopes)).toHaveLength(5);
+    expect(JSON.stringify(envelopes)).not.toContain("private detail");
+    expect(JSON.stringify(envelopes)).not.toContain("private source");
+  });
+
   it("keeps handled read receipt disconnects local and reports terminal RPC failures", async () => {
     const { envelopes, transport } = recordingTransport();
     applyWebErrorReporting(TARGET, transport);

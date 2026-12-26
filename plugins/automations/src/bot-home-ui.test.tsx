@@ -74,7 +74,11 @@ it("offers only a private status link in the source chat and clears it after an 
     .mockResolvedValueOnce([
       { target, name: "Reviewer", project: "Web", hasConversation: true },
     ])
-    .mockRejectedValueOnce(new Error("Revoked"));
+    .mockResolvedValueOnce([])
+    .mockResolvedValueOnce([
+      { target, name: "Reviewer", project: "Web", hasConversation: true },
+    ])
+    .mockRejectedValueOnce(new Error("Read failed"));
   render(<PrivateStatusBanner />);
 
   const button = await screen.findByRole("button", {
@@ -89,6 +93,10 @@ it("offers only a private status link in the source chat and clears it after an 
   expect(navigate).toHaveBeenCalledWith("automations", {
     subPath: "home/web/a/1",
   });
+  fireEvent(window, new Event("focus"));
+  await waitFor(() => expect(screen.queryByText(/Reviewer/)).toBeNull());
+  fireEvent(window, new Event("focus"));
+  await screen.findByRole("button", { name: "Private status with @Reviewer" });
   fireEvent(window, new Event("focus"));
   await waitFor(() => expect(screen.queryByText(/Reviewer/)).toBeNull());
 });

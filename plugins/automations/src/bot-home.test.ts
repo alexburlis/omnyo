@@ -2,7 +2,7 @@ import Database from "better-sqlite3";
 import { createHash, randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { createTempDirTracker } from "@omnyo/plugin-sdk/testing";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import type { ExperimentalPluginRpcHandlerContext } from "@omnyo/plugin-sdk";
 import {
   botHomeMigration,
@@ -315,6 +315,80 @@ it("browses 20 assignments without homes or turns and denies stale or nonhuman c
   expect(sent).toHaveLength(0);
 });
 
+it("keeps unavailable private status empty without looking up conversations or relaxing the picker", async () => {
+  const { handlers, db, ports } = setup();
+  const status = { threadId: "shared", statusOnly: true };
+  const lookup = vi.spyOn(ports, "sourceProject");
+  const read = vi.spyOn(db, "prepare");
+
+  for (const other of [
+    { experimental_humanActionContext: null },
+    {
+      experimental_humanActionContext: {
+        ...caller.experimental_humanActionContext,
+        expiresAt: 0,
+      },
+    },
+    { callerSurface: "cli" as const },
+    { experimental_callerUser: null },
+    { experimental_signal: AbortSignal.abort() },
+  ]) {
+    const ctx = { ...caller, ...other };
+    expect(await handlers.bot_home_targets(status, ctx)).toEqual([]);
+    await expect(
+      handlers.bot_home_targets({ threadId: "shared" }, ctx),
+    ).rejects.toThrow("unavailable");
+  }
+
+  expect(read).not.toHaveBeenCalled();
+  expect(lookup).not.toHaveBeenCalled();
+});
+
+it("rechecks private status after reading the source and still surfaces unexpected failures", async () => {
+  const { handlers, ports } = setup();
+  await handlers.bot_home_ask(
+    { ...question("From chat"), sourceThreadId: "shared" },
+    caller,
+  );
+  const status = { threadId: "shared", statusOnly: true };
+  const targets = vi.spyOn(ports, "targets");
+  const original = caller.experimental_humanActionContext;
+  let action: typeof original | null = original;
+
+  const ctx = {
+    ...caller,
+    get experimental_humanActionContext() {
+      return action;
+    },
+  };
+
+  for (const next of [
+    null,
+    { ...original, sessionId: "new" },
+    { ...original, ownerKey: "other" },
+  ]) {
+    action = original;
+    ports.sourceProject = async () => {
+      action = next;
+
+      return target.projectId;
+    };
+
+    expect(await handlers.bot_home_targets(status, ctx)).toEqual([]);
+    expect(action).toBe(next);
+  }
+
+  expect(targets).not.toHaveBeenCalled();
+
+  ports.sourceProject = async () => {
+    throw new Error("storage failed");
+  };
+
+  await expect(handlers.bot_home_targets(status, caller)).rejects.toThrow(
+    "storage failed",
+  );
+});
+
 it("does not return targets or submit selected text across a workspace switch", async () => {
   const { handlers, ports, db, sent } = setup();
   const original = caller.experimental_humanActionContext;
@@ -454,7 +528,10 @@ it("links only the verified source even after removing a selection", async () =>
   ]);
   expect(sent).toHaveLength(1);
   ports.sourceProject = async () => null;
-  await expect(links()).rejects.toThrow("unavailable");
+  expect(await links()).toEqual([]);
+  await expect(
+    handlers.bot_home_targets({ threadId: "shared" }, caller),
+  ).rejects.toThrow("unavailable");
 });
 
 it("closes only after settlement, transfers only selected queued work and never revives a cancellation", async () => {

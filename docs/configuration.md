@@ -2907,6 +2907,14 @@ A failed plugin page request shows the operation, the reason and a unique error 
 With crash reporting active, the same ID identifies the Sentry event. The report
 includes the failure stage, category, HTTP status when known and reviewed
 built-in operation names. Request data and the server's raw message stay local.
+
+The private bot status banner shows no links when it cannot verify access.
+Each refresh checks access again. For a background `bot_home_targets` request
+that returns HTTP 500 with `handler_error`, each tab reports the first failure
+and limits repeats to one report every five minutes. Reloading the tab or
+restarting crash reporting resets the limit. Explicit picker requests and other
+failure types keep their usual reporting.
+
 Voice diagnostics go to the same-origin coordinator's logs and work without
 a Sentry recipient. They include the recording reference, attempt, failure
 stage, and capture metadata. They exclude audio, transcript, and prompt content.

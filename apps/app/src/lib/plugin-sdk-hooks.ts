@@ -296,14 +296,26 @@ export async function callPluginRpc(
     )
       throw cause;
 
+    const privateStatus =
+      pluginId === AUTOMATIONS_PLUGIN_ID &&
+      method === "bot_home_targets" &&
+      typeof input === "object" &&
+      input !== null &&
+      Object.getOwnPropertyDescriptor(input, "statusOnly")?.value === true;
+
     throw identifyPluginError(
       pluginId,
       method,
       cause,
       "input",
-      options && !options.pageLoad && "handlesConnectionFailure" in options
-        ? options
-        : undefined,
+      privateStatus
+        ? "private-bot-status"
+        : options &&
+            !options.pageLoad &&
+            "handlesConnectionFailure" in options &&
+            options.handlesConnectionFailure
+          ? "handled-disconnect"
+          : undefined,
     );
   } finally {
     clearTimeout(deadline);
