@@ -225,6 +225,17 @@ export async function callPluginRpc(
   input?: unknown,
   options?: PluginRpcCallOptions,
 ): Promise<unknown> {
+  return callPluginRpcAttempt(fetchImpl, pluginId, method, input, options, 1);
+}
+
+async function callPluginRpcAttempt(
+  fetchImpl: FetchLike,
+  pluginId: string,
+  method: string,
+  input: unknown,
+  options: PluginRpcCallOptions | undefined,
+  attempt: number,
+): Promise<unknown> {
   const pageLoad = options?.pageLoad ? options : undefined;
   const controller = pageLoad ? new AbortController() : undefined;
 
@@ -257,11 +268,20 @@ export async function callPluginRpc(
           cause instanceof TypeError &&
           Reflect.get(cause, "stage") === "transport");
 
-    if (pageLoad && retry) {
-      return callPluginRpc(fetchImpl, pluginId, method, input, {
-        pageLoad: true,
-        timeoutMs: pageLoad.timeoutMs,
-      });
+    const stillStarting =
+      status === 503 &&
+      cause instanceof Error &&
+      Reflect.get(cause, "code") === "plugin_starting";
+
+    if (pageLoad && retry && attempt < (stillStarting ? 4 : 2)) {
+      return callPluginRpcAttempt(
+        fetchImpl,
+        pluginId,
+        method,
+        input,
+        pageLoad,
+        attempt + 1,
+      );
     }
 
     if (timedOut) {
