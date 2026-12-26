@@ -1261,8 +1261,10 @@ async function runTicket(opts, task) {
       }
 
       const remaining = waitLimit - (Date.now() - waitStart);
+
+      const blocked = lockState.locked || firstTicket?.record.memoryPressure;
       await changes.wait(
-        Math.min(lockState.locked ? pollMs : 150, remaining),
+        Math.min(blocked ? pollMs : 150, remaining),
         opts.signal,
       );
     }
