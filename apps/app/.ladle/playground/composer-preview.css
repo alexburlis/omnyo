@@ -1,0 +1,260 @@
+.op-scene [data-preview-short] {
+  display: none;
+}
+
+/* Give the mobile grid a full track even when its only child uses inline-size containment. */
+.op-scene [data-app-composer] [data-composer-banner-band] {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+[data-app-composer]:has([data-preview-layout="compact"]) {
+  /* Keep the answer controls, the queue and the editor within one phone screen. */
+  &
+    [data-composer-banner-band-content]:has([data-panel-body]):has(
+      [data-composer-queue-section]
+    ) {
+    /* The shared mobile cap would shrink the queue below one row.
+       Both regions already scroll independently. */
+    max-height: none;
+  }
+
+  &:has([data-panel-body]) [data-preview-queue] {
+    flex-shrink: 0;
+    --queue-limit: clamp(68px, 100dvh - 540px, 149px);
+  }
+
+  @container promptbox-shell (width < 32rem) {
+    & [data-composer-strip-drawer="notices"] {
+      max-height: min(27rem, 49dvh);
+    }
+  }
+
+  &:has([data-panel-body]) [data-promptbox-editor-scroll] {
+    max-height: min(20dvh, max(2.5rem, 100dvh - 550px));
+  }
+
+  & [data-promptbox] {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: var(--spacing);
+    padding: calc(var(--spacing) * 2);
+    padding-left: calc(var(--spacing) * 3.5);
+  }
+
+  & [data-promptbox-editor-scroll] {
+    flex: 1;
+    min-width: 0;
+    min-height: 2rem;
+    padding: 5px 0;
+    line-height: 22px;
+
+    /* Only move the controls below the draft when the text needs their width. */
+    &:not(:placeholder-shown) {
+      flex-basis: content;
+      max-width: 100%;
+    }
+  }
+
+  & [data-promptbox-action-row]:not([data-promptbox-compact] *) {
+    padding: 0;
+    min-height: 2rem;
+    flex-shrink: 0;
+    max-width: 100%;
+    margin-inline-start: auto;
+    gap: calc(var(--spacing) * 1.5);
+  }
+
+  @container promptbox-shell (width >= 32rem) {
+    &
+      [data-promptbox-editor-scroll]:placeholder-shown
+      + [data-promptbox-action-row] {
+      max-width: calc(100% - 9rem);
+    }
+  }
+
+  & [data-panel-toggle] {
+    padding-inline: calc(var(--spacing) * 3);
+    color: var(--foreground);
+  }
+
+  & [data-panel-toggle] [data-panel-status],
+  & [data-panel-toggle="goal"] [data-panel-summary] {
+    display: none;
+  }
+
+  & [data-composer-strip-idle][data-composer-strip-panel-count="2"] {
+    grid-template-columns: minmax(0, 1fr) max-content;
+
+    &[data-has-trailing] {
+      grid-template-columns: minmax(0, 1fr) max-content auto;
+    }
+  }
+
+  &
+    [data-composer-strip-idle]
+    [data-panel-toggle][aria-label="Glance"]
+    [data-panel-status] {
+    display: flex;
+  }
+
+  /* One disclosure owns the whole summary. The actions keep their own hit targets. */
+  & [data-composer-strip-idle][data-composer-strip-panel-count="1"] {
+    & [data-panel-toggle][aria-label="Glance"] {
+      justify-content: flex-start;
+      color: var(--muted-foreground);
+      &:hover,
+      &[aria-expanded="true"] {
+        color: var(--foreground);
+      }
+    }
+
+    & [data-panel-toggle][aria-label="Glance"] [data-panel-status] {
+      display: flex;
+      margin-left: var(--spacing);
+      padding-left: calc(var(--spacing) * 3);
+      border-left: var(--hairline) solid var(--border);
+    }
+
+    &
+      [data-panel-toggle][aria-expanded="true"]
+      [data-panel-summary]
+      span
+      > :last-child {
+      display: none;
+    }
+
+    & [data-panel-summary] > span {
+      gap: calc(var(--spacing) * 2.5);
+    }
+
+    & [data-composer-strip-trailing] {
+      padding-inline: var(--spacing) calc(var(--spacing) * 2);
+      border: none;
+    }
+
+    @container promptbox-shell (width < 32rem) {
+      & [data-panel-title] {
+        display: none;
+      }
+      & [data-panel-toggle][aria-label="Glance"] [data-panel-status] {
+        padding-left: 0;
+        border: none;
+      }
+    }
+
+    @container promptbox-shell (width < 24rem) {
+      &[data-has-trailing] [data-panel-summary] span > :last-child {
+        display: none;
+      }
+    }
+  }
+
+  & [data-composer-panels-compact] [data-panel-toggle] > :last-child {
+    display: none;
+  }
+
+  & [data-panel-toggle][aria-expanded="true"] {
+    background: var(--state-active);
+  }
+
+  & [data-preview-progress] {
+    margin-left: auto;
+  }
+
+  & [data-composer-strip-main] button > :last-child {
+    margin-left: 0;
+  }
+
+  & [data-composer-strip-overflow-wrap] {
+    padding: 0;
+  }
+
+  & [data-composer-strip-overflow] {
+    height: 100%;
+    padding-inline: calc(var(--spacing) * 2.5);
+  }
+
+  @container promptbox-shell (width < 32rem) {
+    & [data-promptbox] {
+      padding-block: var(--spacing);
+    }
+
+    & [data-promptbox-action-row]:not([data-promptbox-compact] *) {
+      min-height: 2.5rem;
+      gap: var(--spacing);
+    }
+
+    & [data-preview-short] {
+      display: block;
+    }
+    & [data-preview-step] {
+      display: none;
+    }
+
+    & [data-panel-toggle] {
+      justify-content: center;
+      padding-inline: 0;
+      min-width: 2.5rem;
+    }
+
+    & [data-composer-panels-compact] [data-panel-toggle] > :not(:first-child),
+    & [data-panel-toggle="goal"] > :not(:first-child),
+    & [data-scene-branch] > .truncate,
+    & [data-scene-model] > span:not([data-icon-root]) {
+      display: none;
+    }
+
+    & [data-composer-strip-idle] [data-panel-toggle][aria-label="Glance"] {
+      padding-inline: calc(var(--spacing) * 3);
+    }
+
+    & [data-composer-strip-main] button {
+      padding-inline: calc(var(--spacing) * 2);
+    }
+    & [data-composer-strip-main] button > :last-child {
+      display: none;
+    }
+    & [data-composer-strip-overflow] {
+      justify-content: center;
+      min-width: 2.5rem;
+      padding-inline: var(--spacing);
+    }
+    & [data-scene-branch],
+    & [data-scene-model] {
+      justify-content: center;
+      min-height: 2.25rem;
+      min-width: 2.25rem;
+      padding-inline: var(--spacing);
+    }
+    & [data-promptbox-editor-scroll] {
+      padding-block: 9px;
+    }
+  }
+
+  @container promptbox-shell (width < 20rem) {
+    & [data-preview-short],
+    &
+      [data-composer-strip-idle]
+      [data-panel-toggle][aria-label="Glance"]
+      [data-panel-status],
+    & [data-composer-strip-idle] [data-panel-summary] span > :last-child {
+      display: none;
+    }
+    & [data-preview-progress] {
+      margin-inline: auto;
+    }
+  }
+
+  @container promptbox-shell (width < 23rem) {
+    &
+      [data-composer-strip-main]
+      button
+      > :first-child:not(:has([data-tone="active"])),
+    & [data-composer-strip-overflow] > :last-child,
+    & [data-composer-strip-idle] [data-panel-title],
+    & [data-scene-model] > :last-child {
+      display: none;
+    }
+  }
+}

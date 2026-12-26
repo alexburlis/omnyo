@@ -78,11 +78,32 @@ import {
 } from "@/components/ui/page-shell";
 import "@/components/layout/AppPageHeader.css";
 import { SceneComposer } from "./conversation-composer";
-import type { Settings } from "./settings";
+import { STRESS_SAMPLES, type ComposerSample, type Settings } from "./settings";
+import { SceneAccount, SceneFooter, UsageDetails } from "./sidebar-footer";
+import {
+  additionalChats,
+  branchName,
+  childChats,
+  draftText,
+  glanceExample,
+  history as transcriptHistory,
+  longTitle,
+  modelName,
+  moreProjects,
+  projectName,
+  scenario,
+} from "./scenarios";
+import {
+  ChatSpinner,
+  ProjectOrbit,
+} from "../../../../standalone-plugins/chat-topics/components/chat-spinner";
+import { subchatAriaLabel } from "../../../../standalone-plugins/chat-topics/lib/subchat-label";
 import atlasMap from "./atlas-map.svg?inline";
 import "./scene.css";
 
 type SceneProps = {
+  composer: ComposerSample;
+  compactLayout: boolean;
   settings: Settings;
   replay: number;
   glanceToggle: number;
@@ -91,7 +112,17 @@ type SceneProps = {
 
 const all = "All projects";
 
-const projects = ["Atlas", "Notebook", "Studio"];
+function SidebarMark({ tone }: { tone: StatusTone }) {
+  if (tone !== "active") return <StatusDot tone={tone} />;
+
+  return (
+    <span className="ct-dot" data-dot="run">
+      <ChatSpinner />
+    </span>
+  );
+}
+
+const defaultProjects = ["Atlas", "Notebook", "Studio"];
 
 type Chat = {
   id: number;
@@ -101,8 +132,10 @@ type Chat = {
   tone: StatusTone;
   prompt: string;
   reply: string;
+  parent?: number;
   pinned?: boolean;
   archived?: boolean;
+  archiveDismissed?: boolean;
   sent: string[];
   draft: string;
 };
@@ -195,6 +228,68 @@ const chats: Chat[] = [
   },
 ].map((chat, id) => ({ ...chat, id }));
 
+function scenarioChats(key: ComposerSample): Chat[] {
+  const profile = scenario(key);
+  const primary = { ...chats[0]! };
+
+  if (profile.labels) {
+    primary.project = projectName;
+    primary.title = longTitle;
+  }
+
+  const example = glanceExample(key);
+
+  if (example) {
+    primary.title = "Station search after reconnecting";
+    primary.prompt =
+      "Check that the map keeps the selected station when the timetable reconnects. Try it on all three routes.";
+    primary.reply =
+      key === "review"
+        ? "All three routes kept the selected station and zoom after reconnecting. The remaining check is a switch from Wi-Fi to cellular on a phone."
+        : example.outcome + "\n\n" + example.evidence;
+
+    if (key === "glance") primary.tone = "active";
+  } else if (profile.history) {
+    primary.prompt =
+      "Give me the final status for the overnight routes. Can we restore search after a connection drop without losing the selected station or changing the platform?";
+    primary.reply =
+      "Search now recovers on all three routes. On the first attempt, the old response replaced the new selection after a network change. The client now checks which query is active before updating the map.\n\nThe remaining decision is how to rank stations that share a name.";
+  }
+
+  if (profile.draft) primary.draft = draftText;
+
+  if (profile.question) primary.tone = "warning";
+  else if (profile.busy) primary.tone = "active";
+
+  const rows = [primary, ...chats.slice(1)];
+
+  if (profile.busy) {
+    additionalChats.forEach(({ project, title, prompt, reply }, index) => {
+      rows.push({
+        ...sample(
+          project,
+          title,
+          index + 2 + "h",
+          prompt,
+          reply,
+          index < 2 ? "active" : "success",
+        ),
+        id: rows.length,
+      });
+    });
+
+    for (const { title, parent, prompt, reply } of childChats) {
+      rows.push({
+        ...sample(rows[parent]!.project, title, "1h", prompt, reply),
+        parent,
+        id: rows.length,
+      });
+    }
+  }
+
+  return rows;
+}
+
 function placement(settings: Settings) {
   return { sideOffset: settings.gap, collisionPadding: settings.edge };
 }
@@ -202,12 +297,21 @@ function placement(settings: Settings) {
 export function Scene(props: SceneProps) {
   return (
     <SidebarProvider framed width="320px" className="h-dvh">
-      <Workspace {...props} />
+      <Workspace
+        key={
+          Object.hasOwn(STRESS_SAMPLES, props.composer)
+            ? props.composer
+            : "basic"
+        }
+        {...props}
+      />
     </SidebarProvider>
   );
 }
 
 function Workspace({
+  composer,
+  compactLayout,
   settings,
   replay,
   glanceToggle,
@@ -221,7 +325,24 @@ function Workspace({
     useSidebarActions();
 
   const [menu, setMenu] = useState(false);
-  const [threads, setThreads] = useState(chats);
+  const profile = scenario(composer);
+  const [threads, setThreads] = useState(() => scenarioChats(composer));
+
+  const projects = profile.busy
+    ? [...defaultProjects, ...moreProjects]
+    : profile.labels
+      ? [...defaultProjects, projectName]
+      : defaultProjects;
+
+  const [expanded, setExpanded] = useState<number[]>([]);
+  const [footerItem, setFooterItem] = useState<string | null>(null);
+
+  const account = (
+    <PopoverTrigger asChild>
+      <SceneAccount />
+    </PopoverTrigger>
+  );
+
   const navigation = useSceneNavigation(all);
   const { app, scope, selected, browsing, navigate } = navigation;
   const [query, search] = useState<string | null>(null);
@@ -265,18 +386,28 @@ function Workspace({
     return () => window.clearTimeout(timer);
   }, [replay]);
 
-  const toggleGlance = useEffectEvent(() => {
+  const toggleGlance = useEffectEvent((openOnly: boolean) => {
     const trigger = document.querySelector<HTMLButtonElement>(
-      '[data-panel-toggle="Glance"]',
+      '[data-panel-toggle][aria-label="Glance"]',
     );
 
-    trigger?.click();
+    if (!trigger || (openOnly && trigger.ariaExpanded === "true")) return;
+    trigger.click();
   });
 
   useEffect(() => {
-    if (glanceToggle === 0) return;
-    toggleGlance();
-  }, [glanceToggle]);
+    if (glanceToggle !== 0) {
+      toggleGlance(false);
+
+      return;
+    }
+
+    if (composer !== "review") return;
+
+    const frame = requestAnimationFrame(() => toggleGlance(true));
+
+    return () => cancelAnimationFrame(frame);
+  }, [composer, glanceToggle]);
 
   const toggleMobileSidebar = useEffectEvent(() => {
     if (!compact) return;
@@ -329,8 +460,19 @@ function Workspace({
     requestAnimationFrame(() => editor.current?.focus());
   }
 
+  const searching = Boolean(query?.trim());
+  const childrenById = new Map<number, Chat[]>();
+
+  for (const row of threads) {
+    if (row.parent === undefined || row.archived) continue;
+    const siblings = childrenById.get(row.parent) ?? [];
+    siblings.push(row);
+    childrenById.set(row.parent, siblings);
+  }
+
   const matching = threads.filter(
     (chat) =>
+      (searching || chat.archived || chat.parent === undefined) &&
       (scope === all || scope === chat.project) &&
       chat.title.toLowerCase().includes(query?.trim().toLowerCase() ?? ""),
   );
@@ -435,276 +577,367 @@ function Workspace({
             !compact && "omnyo-lit-sidebar",
           )}
         >
-          {!compact && rail}
-          {browsing && <AppPicker navigation={navigation} />}
-          <div
-            hidden={browsing}
-            className={cn(
-              "min-h-0 flex-1",
-              compact
-                ? "grid grid-cols-[minmax(0,1fr)_auto] grid-rows-[auto_minmax(0,1fr)]"
-                : "flex flex-col",
-            )}
+          <Popover
+            open={showing && footerItem !== null}
+            onOpenChange={(open) => setFooterItem(open ? "Profile" : null)}
           >
+            {!compact && rail}
+            {browsing && <AppPicker navigation={navigation} />}
             <div
+              hidden={browsing}
               className={cn(
-                "flex shrink-0 items-center gap-0.5 pl-2.5",
-                compact ? "h-[52px]" : "h-9 pr-2.5 pb-0.5 pointer-coarse:h-11",
-              )}
-            >
-              <DropdownMenu open={showing && menu} onOpenChange={setMenu}>
-                <DropdownMenuTrigger asChild>
-                  <button
-                    type="button"
-                    data-scene-projects=""
-                    aria-label={"Switch project, " + scope}
-                    className={cn(
-                      "mr-auto flex min-w-0 items-center rounded-[8px] px-1.5 text-left font-[650] text-sidebar-foreground hover:bg-state-hover focus-visible:ring-2 focus-visible:ring-sidebar-ring",
-                      compact
-                        ? "h-11 gap-2 text-[21px] tracking-[-0.015em]"
-                        : "h-[30px] gap-1.5 text-sm pointer-coarse:h-9",
-                    )}
-                  >
-                    {scope !== all && <ProjectBadge project={scope} />}
-                    <span className="truncate">{scope}</span>
-                    <Icon
-                      name="ChevronDown"
-                      className="size-3.5 text-muted-foreground"
-                    />
-                  </button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent
-                  size="picker"
-                  align="start"
-                  mobileTitle="Projects"
-                  aria-label="Projects"
-                  {...placement(settings)}
-                >
-                  <DropdownMenuItem onSelect={() => filter(all)}>
-                    <Icon name="Home" />
-                    <span className="flex-1">{all}</span>
-                    {scope === all && <Icon name="Check" />}
-                  </DropdownMenuItem>
-                  <DropdownMenuSeparator />
-                  {projects.map((project) => (
-                    <DropdownMenuItem
-                      key={project}
-                      onSelect={() => filter(project)}
-                    >
-                      <ProjectBadge project={project} />
-                      <span className="flex-1">{project}</span>
-                      {scope === project && <Icon name="Check" />}
-                    </DropdownMenuItem>
-                  ))}
-                </DropdownMenuContent>
-              </DropdownMenu>
-              {compact ? (
-                <SidebarTrigger aria-label="Hide sidebar" />
-              ) : (
-                <>
-                  {searchButton}
-                  {newButton}
-                </>
-              )}
-            </div>
-            <div
-              className={cn(
-                "flex min-h-0 flex-1 flex-col",
-                compact && "col-span-2 row-start-2",
-              )}
-            >
-              {query !== null && (
-                <div className="px-2.5 py-1">
-                  <SearchField
-                    surface="recessed"
-                    aria-label="Search chats"
-                    placeholder="Search chats"
-                    value={query}
-                    autoFocus
-                    onValueChange={search}
-                    clearOnEscape
-                    onKeyDown={(event) => {
-                      if (event.key === "Escape" && !query) {
-                        event.stopPropagation();
-                        search(null);
-                      }
-                    }}
-                  />
-                </div>
-              )}
-              <SidebarContent className="gap-0 px-1.5">
-                <div className="ctf">
-                  {sections.map(
-                    ({ label, rows }) =>
-                      rows.length > 0 && (
-                        <Collapsible
-                          key={label}
-                          defaultOpen={label !== "Archive"}
-                        >
-                          <h3 className="ctf-heading">
-                            <CollapsibleTrigger className="ctf-shelf-toggle">
-                              <span className="ctf-heading-label">{label}</span>
-                              <Icon
-                                name="ChevronRight"
-                                aria-hidden
-                                className="ctf-shelf-chevron"
-                              />
-                              <span className="ctf-heading-count">
-                                {rows.length}
-                              </span>
-                            </CollapsibleTrigger>
-                          </h3>
-                          <CollapsibleContent>
-                            {rows.map((chat) => (
-                              <ContextMenu key={chat.id}>
-                                <ContextMenuTrigger asChild>
-                                  <button
-                                    type="button"
-                                    data-sidebar-thread-id={chat.id}
-                                    aria-label={chat.title}
-                                    aria-current={
-                                      chat === active ? "page" : undefined
-                                    }
-                                    className={cn(
-                                      SIDEBAR_ROW_BASE_CLASS,
-                                      chat === active
-                                        ? SIDEBAR_ROW_SELECTED_STATE_CLASS
-                                        : SIDEBAR_ROW_INTERACTIVE_STATE_CLASS,
-                                      "min-h-[30px] py-1.5 pr-2 pl-2.5 text-left max-md:min-h-10",
-                                    )}
-                                    onClick={() => visit(chat.id)}
-                                  >
-                                    {scope === all && (
-                                      <span className="ctf-row-project">
-                                        <ProjectBadge project={chat.project} />
-                                        {activity && chat.tone === "active" && (
-                                          <span
-                                            aria-hidden
-                                            className="ctf-orbit"
-                                          />
-                                        )}
-                                      </span>
-                                    )}
-                                    {activity && scope !== all && (
-                                      <StatusDot
-                                        tone={chat.tone}
-                                        className="mx-0.5"
-                                      />
-                                    )}
-                                    <span className="ctf-title">
-                                      {chat.title}
-                                    </span>
-                                    {chat.pinned && (
-                                      <Icon
-                                        name="Pin"
-                                        className="size-3 text-muted-foreground"
-                                      />
-                                    )}
-                                    <span
-                                      data-sidebar-thread-trailing-indicator=""
-                                      className="text-caption text-subtle-foreground"
-                                    >
-                                      {chat.time}
-                                    </span>
-                                  </button>
-                                </ContextMenuTrigger>
-                                <ContextMenuContent
-                                  aria-label="Chat actions"
-                                  collisionPadding={settings.edge}
-                                >
-                                  <ContextMenuItem
-                                    onSelect={() => visit(chat.id)}
-                                  >
-                                    <Icon name="MessageSquare" />
-                                    Open chat
-                                  </ContextMenuItem>
-                                  <ContextMenuItem
-                                    onSelect={() =>
-                                      update(chat, { pinned: !chat.pinned })
-                                    }
-                                  >
-                                    <Icon
-                                      name={chat.pinned ? "PinOff" : "Pin"}
-                                    />
-                                    {chat.pinned ? "Unpin" : "Pin"} chat
-                                  </ContextMenuItem>
-                                  <ContextMenuItem
-                                    onSelect={() => {
-                                      navigate({
-                                        app: "Chats",
-                                        scope: chat.project,
-                                      });
-                                      search(null);
-                                    }}
-                                  >
-                                    <Icon name="Folder" />
-                                    Show all chats in {chat.project}
-                                  </ContextMenuItem>
-                                  <ContextMenuItem
-                                    onSelect={() => newChat(chat)}
-                                  >
-                                    <Icon name="MessageSquarePlus" />
-                                    Start a new chat in {chat.project} about “
-                                    {chat.title}”
-                                  </ContextMenuItem>
-                                  <ContextMenuSeparator />
-                                  <ContextMenuItem
-                                    onSelect={() =>
-                                      update(chat, { archived: !chat.archived })
-                                    }
-                                  >
-                                    <Icon
-                                      name={
-                                        chat.archived
-                                          ? "ArchiveRestore"
-                                          : "Archive"
-                                      }
-                                    />
-                                    {chat.archived ? "Restore" : "Archive"} chat
-                                  </ContextMenuItem>
-                                </ContextMenuContent>
-                              </ContextMenu>
-                            ))}
-                          </CollapsibleContent>
-                        </Collapsible>
-                      ),
-                  )}
-                  {sections.every(({ rows }) => !rows.length) && (
-                    <p className="p-3 text-center text-sm text-muted-foreground">
-                      No chats found
-                    </p>
-                  )}
-                </div>
-              </SidebarContent>
-            </div>
-            <div
-              className={
+                "min-h-0 flex-1",
                 compact
-                  ? "col-start-2 row-start-1 flex items-center pr-2"
-                  : "sidebar-tray flex shrink-0 items-center gap-0.5"
-              }
+                  ? "grid grid-cols-[minmax(0,1fr)_auto] grid-rows-[auto_minmax(0,1fr)]"
+                  : "flex flex-col",
+              )}
             >
-              <Popover>
-                <PopoverTrigger asChild>
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    aria-label="Profile"
-                    className="size-9 rounded-full"
+              <div
+                className={cn(
+                  "flex shrink-0 items-center gap-0.5 pl-2.5",
+                  compact
+                    ? "h-[52px]"
+                    : "h-9 pr-2.5 pb-0.5 pointer-coarse:h-11",
+                )}
+              >
+                <DropdownMenu open={showing && menu} onOpenChange={setMenu}>
+                  <DropdownMenuTrigger asChild>
+                    <button
+                      type="button"
+                      data-scene-projects=""
+                      aria-label={"Switch project, " + scope}
+                      className={cn(
+                        "mr-auto flex min-w-0 items-center rounded-[8px] px-1.5 text-left font-[650] text-sidebar-foreground hover:bg-state-hover focus-visible:ring-2 focus-visible:ring-sidebar-ring",
+                        compact
+                          ? "h-11 gap-2 text-[21px] tracking-[-0.015em]"
+                          : "h-[30px] gap-1.5 text-sm pointer-coarse:h-9",
+                      )}
+                    >
+                      {scope !== all && <ProjectBadge project={scope} />}
+                      <span className="truncate">{scope}</span>
+                      <Icon
+                        name="ChevronDown"
+                        className="size-3.5 text-muted-foreground"
+                      />
+                    </button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent
+                    size="picker"
+                    align="start"
+                    mobileTitle="Projects"
+                    aria-label="Projects"
+                    {...placement(settings)}
                   >
-                    <span className="rail-avatar grid size-[30px] place-items-center rounded-full border border-border-seam text-[9.5px] font-[650]">
-                      JD
-                    </span>
-                  </Button>
-                </PopoverTrigger>
-                <PopoverContent
-                  className="op-panel-padding w-64 text-sm"
-                  align="start"
-                  side="top"
-                  mobileTitle="Profile"
-                  aria-label="Profile"
-                  {...placement(settings)}
-                >
+                    <DropdownMenuItem onSelect={() => filter(all)}>
+                      <Icon name="Home" />
+                      <span className="flex-1">{all}</span>
+                      {scope === all && <Icon name="Check" />}
+                    </DropdownMenuItem>
+                    <DropdownMenuSeparator />
+                    {projects.map((project) => (
+                      <DropdownMenuItem
+                        key={project}
+                        onSelect={() => filter(project)}
+                      >
+                        <ProjectBadge project={project} />
+                        <span
+                          className="min-w-0 flex-1 truncate"
+                          title={project}
+                        >
+                          {project}
+                        </span>
+                        {scope === project && <Icon name="Check" />}
+                      </DropdownMenuItem>
+                    ))}
+                  </DropdownMenuContent>
+                </DropdownMenu>
+                {compact ? (
+                  <SidebarTrigger aria-label="Hide sidebar" />
+                ) : (
+                  <>
+                    {searchButton}
+                    {newButton}
+                  </>
+                )}
+              </div>
+              <div
+                className={cn(
+                  "flex min-h-0 flex-1 flex-col",
+                  compact && "col-span-2 row-start-2",
+                )}
+              >
+                {query !== null && (
+                  <div className="px-2.5 py-1">
+                    <SearchField
+                      surface="recessed"
+                      aria-label="Search chats"
+                      placeholder="Search chats"
+                      value={query}
+                      autoFocus
+                      onValueChange={search}
+                      clearOnEscape
+                      onKeyDown={(event) => {
+                        if (event.key === "Escape" && !query) {
+                          event.stopPropagation();
+                          search(null);
+                        }
+                      }}
+                    />
+                  </div>
+                )}
+                <SidebarContent className="gap-0 px-1.5">
+                  <div className="ctf">
+                    {sections.map(
+                      ({ label, rows }) =>
+                        rows.length > 0 && (
+                          <Collapsible
+                            key={label}
+                            defaultOpen={label !== "Archive"}
+                          >
+                            <h3 className="ctf-heading">
+                              <CollapsibleTrigger className="ctf-shelf-toggle">
+                                <span className="ctf-heading-label">
+                                  {label}
+                                </span>
+                                <Icon
+                                  name="ChevronRight"
+                                  aria-hidden
+                                  className="ctf-shelf-chevron"
+                                />
+                                <span className="ctf-heading-count">
+                                  {rows.length}
+                                </span>
+                              </CollapsibleTrigger>
+                            </h3>
+                            <CollapsibleContent>
+                              {rows.map((chat) => {
+                                const kids = searching
+                                  ? []
+                                  : (childrenById.get(chat.id) ?? []);
+
+                                const openKids = expanded.includes(chat.id);
+
+                                return (
+                                  <div key={chat.id}>
+                                    <div className="flex min-w-0 items-center">
+                                      <ContextMenu>
+                                        <ContextMenuTrigger asChild>
+                                          <button
+                                            type="button"
+                                            data-sidebar-thread-id={chat.id}
+                                            aria-label={chat.title}
+                                            aria-current={
+                                              chat === active
+                                                ? "page"
+                                                : undefined
+                                            }
+                                            className={cn(
+                                              SIDEBAR_ROW_BASE_CLASS,
+                                              chat === active
+                                                ? SIDEBAR_ROW_SELECTED_STATE_CLASS
+                                                : SIDEBAR_ROW_INTERACTIVE_STATE_CLASS,
+                                              "min-h-[30px] min-w-0 flex-1 py-1.5 pr-2 pl-2.5 text-left max-md:min-h-10",
+                                            )}
+                                            onClick={() => visit(chat.id)}
+                                          >
+                                            {scope === all && (
+                                              <span className="ctf-row-project">
+                                                <ProjectBadge
+                                                  project={chat.project}
+                                                />
+                                                {activity &&
+                                                  chat.tone === "active" && (
+                                                    <ProjectOrbit />
+                                                  )}
+                                              </span>
+                                            )}
+                                            {activity && scope !== all && (
+                                              <span className="mx-0.5 inline-flex">
+                                                <SidebarMark tone={chat.tone} />
+                                              </span>
+                                            )}
+                                            <span className="ctf-title">
+                                              {chat.title}
+                                            </span>
+                                            {chat.pinned && (
+                                              <Icon
+                                                name="Pin"
+                                                className="size-3 text-muted-foreground"
+                                              />
+                                            )}
+                                            <span
+                                              data-sidebar-thread-trailing-indicator=""
+                                              className="text-caption text-subtle-foreground"
+                                            >
+                                              {chat.time}
+                                            </span>
+                                          </button>
+                                        </ContextMenuTrigger>
+                                        <ContextMenuContent
+                                          aria-label="Chat actions"
+                                          collisionPadding={settings.edge}
+                                        >
+                                          <ContextMenuItem
+                                            onSelect={() => visit(chat.id)}
+                                          >
+                                            <Icon name="MessageSquare" />
+                                            Open chat
+                                          </ContextMenuItem>
+                                          <ContextMenuItem
+                                            onSelect={() =>
+                                              update(chat, {
+                                                pinned: !chat.pinned,
+                                              })
+                                            }
+                                          >
+                                            <Icon
+                                              name={
+                                                chat.pinned ? "PinOff" : "Pin"
+                                              }
+                                            />
+                                            {chat.pinned ? "Unpin" : "Pin"} chat
+                                          </ContextMenuItem>
+                                          <ContextMenuItem
+                                            onSelect={() => {
+                                              navigate({
+                                                app: "Chats",
+                                                scope: chat.project,
+                                              });
+                                              search(null);
+                                            }}
+                                          >
+                                            <Icon name="Folder" />
+                                            Show all chats in {chat.project}
+                                          </ContextMenuItem>
+                                          <ContextMenuItem
+                                            onSelect={() => newChat(chat)}
+                                          >
+                                            <Icon name="MessageSquarePlus" />
+                                            Start a new chat in {
+                                              chat.project
+                                            }{" "}
+                                            about “{chat.title}”
+                                          </ContextMenuItem>
+                                          <ContextMenuSeparator />
+                                          <ContextMenuItem
+                                            onSelect={() =>
+                                              update(chat, {
+                                                archived: !chat.archived,
+                                              })
+                                            }
+                                          >
+                                            <Icon
+                                              name={
+                                                chat.archived
+                                                  ? "ArchiveRestore"
+                                                  : "Archive"
+                                              }
+                                            />
+                                            {chat.archived
+                                              ? "Restore"
+                                              : "Archive"}{" "}
+                                            chat
+                                          </ContextMenuItem>
+                                        </ContextMenuContent>
+                                      </ContextMenu>
+                                      {kids.length > 0 && (
+                                        <button
+                                          type="button"
+                                          className="ct-kids ct-meta shrink-0"
+                                          aria-label={subchatAriaLabel(
+                                            kids.length,
+                                            openKids,
+                                            chat.title,
+                                          )}
+                                          aria-expanded={openKids}
+                                          onClick={() =>
+                                            setExpanded(
+                                              openKids
+                                                ? expanded.filter(
+                                                    (id) => id !== chat.id,
+                                                  )
+                                                : [...expanded, chat.id],
+                                            )
+                                          }
+                                        >
+                                          <Icon
+                                            name="Layers"
+                                            className="size-3 shrink-0"
+                                            aria-hidden
+                                          />
+                                          <span className="ct-kids-count">
+                                            {kids.length}
+                                          </span>
+                                        </button>
+                                      )}
+                                    </div>
+                                    {openKids &&
+                                      kids.map((kid) => (
+                                        <div
+                                          key={kid.id}
+                                          className="ctf-kid-row ml-5"
+                                        >
+                                          <button
+                                            type="button"
+                                            className="ctf-kid text-left"
+                                            data-sidebar-thread-id={kid.id}
+                                            aria-current={
+                                              kid === active
+                                                ? "page"
+                                                : undefined
+                                            }
+                                            onClick={() => visit(kid.id)}
+                                          >
+                                            <SidebarMark tone={kid.tone} />
+                                            <span className="ctf-kid-text">
+                                              <span className="ctf-kid-title">
+                                                {kid.title}
+                                              </span>
+                                            </span>
+                                            <span className="text-caption text-subtle-foreground">
+                                              {kid.time}
+                                            </span>
+                                          </button>
+                                        </div>
+                                      ))}
+                                  </div>
+                                );
+                              })}
+                            </CollapsibleContent>
+                          </Collapsible>
+                        ),
+                    )}
+                    {sections.every(({ rows }) => !rows.length) && (
+                      <p className="p-3 text-center text-sm text-muted-foreground">
+                        No chats found
+                      </p>
+                    )}
+                  </div>
+                </SidebarContent>
+              </div>
+              {compact && (
+                <div className="col-start-2 row-start-1 flex items-center pr-2">
+                  {account}
+                </div>
+              )}
+            </div>
+            {!compact && (
+              <SceneFooter
+                account={account}
+                onOpen={setFooterItem}
+                busy={profile.busy || profile.question}
+              />
+            )}
+            <PopoverContent
+              className="op-panel-padding w-64 text-sm"
+              align="start"
+              side="top"
+              mobileTitle={footerItem ?? "Profile"}
+              aria-label={footerItem ?? "Profile"}
+              {...placement(settings)}
+            >
+              {footerItem === "Profile" ? (
+                <>
                   <strong>Jamie Davis</strong>
                   <p className="mt-1 text-muted-foreground">
                     Personal workspace
@@ -713,11 +946,38 @@ function Workspace({
                     <Icon name="Laptop" /> MacBook Pro
                   </p>
                   {compact && <div className="mt-3">{activitySwitch}</div>}
-                </PopoverContent>
-              </Popover>
-              {!compact && activitySwitch}
-            </div>
-          </div>
+                </>
+              ) : (
+                <>
+                  <strong>{footerItem}</strong>
+                  <div className="mt-2 space-y-2 text-xs text-muted-foreground">
+                    {footerItem === "Settings" && activitySwitch}
+                    {footerItem === "Machines" && (
+                      <>
+                        <p>MacBook Pro · Online</p>
+                        <p>Atlas build server · Offline</p>
+                      </>
+                    )}
+                    {footerItem === "Account usage" && (
+                      <UsageDetails busy={profile.busy || profile.question} />
+                    )}
+                    {footerItem === "Customize Omnyo" && (
+                      <label className="block">
+                        Feedback
+                        <textarea
+                          className="mt-2 block w-full rounded-md border p-2"
+                          placeholder="What would you change?"
+                        />
+                      </label>
+                    )}
+                    {footerItem === "View updates" && (
+                      <p>One update available for the desktop app.</p>
+                    )}
+                  </div>
+                </>
+              )}
+            </PopoverContent>
+          </Popover>
           {compact && (
             <div className="shrink-0 border-t border-border-seam bg-surface-recessed">
               {!browsing && (
@@ -739,6 +999,8 @@ function Workspace({
         >
           <Conversation
             key={active.id}
+            composer={active.id === 0 ? composer : "chat"}
+            compactLayout={compactLayout}
             chat={active}
             activity={activity}
             settings={settings}
@@ -870,12 +1132,16 @@ function SceneTranscript({
 }
 
 function Conversation({
+  composer,
+  compactLayout,
   chat,
   activity,
   settings,
   editor,
   update,
 }: {
+  composer: ComposerSample;
+  compactLayout: boolean;
   chat: Chat;
   activity: boolean;
   settings: Settings;
@@ -885,7 +1151,9 @@ function Conversation({
   const compact = useIsSidebarCompactViewport();
   const showing = useIsSidebarShowing();
   const [find, setFind] = useState<string | null>(null);
-  const [model, setModel] = useState("Codex");
+  const profile = scenario(composer);
+  const branch = profile.labels ? branchName : "main";
+  const [model, setModel] = useState(profile.labels ? modelName : "Codex");
   const term = find?.trim() ?? "";
 
   function highlight(text: string) {
@@ -911,6 +1179,7 @@ function Conversation({
     if (!message) return;
     update({
       draft: "",
+      ...(glanceExample(composer) && { tone: "active", archived: false }),
       sent: [...chat.sent, message],
       title:
         chat.prompt || chat.sent.length ? chat.title : message.slice(0, 45),
@@ -923,7 +1192,14 @@ function Conversation({
   const timelineRows = useMemo<ThreadTimelineViewRow[]>(() => {
     const items: ThreadTimelineViewRow[] = [];
 
-    if (chat.id === 0) {
+    if (profile.history) {
+      transcriptHistory.forEach(({ prompt, reply }, index) => {
+        items.push(
+          sceneUserRow("u" + index, prompt),
+          sceneAssistantRow("a" + index, reply),
+        );
+      });
+    } else if (chat.id === 0) {
       items.push(
         sceneUserRow("u0", "How does station search work today?"),
         sceneAssistantRow(
@@ -954,7 +1230,7 @@ function Conversation({
     });
 
     return items;
-  }, [chat.id, chat.prompt, chat.reply, chat.sent]);
+  }, [chat.id, chat.prompt, chat.reply, chat.sent, profile.history]);
 
   const headerButton = cn(
     COARSE_POINTER_HEADER_ICON_BUTTON_CLASS,
@@ -1097,22 +1373,37 @@ function Conversation({
         maxWidthClassName="max-w-[var(--omnyo-chat-max-width,836px)]"
         footer={
           <SceneComposer
+            sample={composer}
+            compactLayout={compactLayout}
+            mobile={compact}
+            onArchive={(archived) => update({ archived })}
+            onNotReady={() => update({ archiveDismissed: true })}
             chat={chat}
             activity={activity}
             editor={editor}
             onDraft={(draft) => update({ draft })}
             onSend={send}
+            onQueuedSend={(text) =>
+              update({ sent: [...chat.sent, text], time: "now" })
+            }
+            onResolve={(answer) =>
+              update({
+                tone: "active",
+                sent: answer ? [...chat.sent, answer] : chat.sent,
+              })
+            }
           >
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button
                   data-scene-model=""
+                  aria-label={`Model, ${model}`}
                   size="sm"
                   variant="ghost"
                   className="h-7 min-w-0 gap-1.5 rounded-full bg-foreground/5 px-2.5 text-xs text-foreground/90 inset-ring inset-ring-foreground/5 hover:bg-foreground/10"
                 >
                   <Icon name="Bot" />
-                  {model}
+                  <span className="truncate">{model}</span>
                   <Icon name="ChevronDown" className="size-3" />
                 </Button>
               </DropdownMenuTrigger>
@@ -1123,7 +1414,10 @@ function Conversation({
                 mobileTitle="Model"
                 {...placement(settings)}
               >
-                {["Codex", "Claude", "Gemini"].map((name) => (
+                {(profile.labels
+                  ? [modelName, "Codex", "Claude", "Gemini"]
+                  : ["Codex", "Claude", "Gemini"]
+                ).map((name) => (
                   <DropdownMenuItem key={name} onSelect={() => setModel(name)}>
                     {name}
                     {name === model && (
@@ -1138,10 +1432,11 @@ function Conversation({
                 <span
                   tabIndex={0}
                   data-scene-branch=""
+                  aria-label={"Branch, " + branch}
                   className="flex min-w-0 items-center gap-1.5 rounded-full px-2 py-1 text-xs text-foreground/75 hover:bg-foreground/5"
                 >
                   <Icon name="GitBranch" className="size-4 shrink-0" />
-                  <span className="truncate">main</span>
+                  <span className="truncate">{branch}</span>
                 </span>
               </HoverCardTrigger>
               <HoverCardContent
@@ -1150,12 +1445,14 @@ function Conversation({
                 className="op-panel-padding text-sm"
                 {...placement(settings)}
               >
-                <strong>{chat.project} / main</strong>
+                <strong className="wrap-anywhere">
+                  {chat.project} / {branch}
+                </strong>
                 <p className="mt-1 text-muted-foreground">
                   Local checkout on MacBook Pro
                 </p>
-                <p className="mt-3 flex items-center gap-2">
-                  <Icon name="GitCommit" /> Up to date with origin/main
+                <p className="mt-3 flex items-center gap-2 wrap-anywhere">
+                  <Icon name="GitCommit" /> Up to date with origin/{branch}
                 </p>
               </HoverCardContent>
             </HoverCard>
@@ -1167,57 +1464,69 @@ function Conversation({
           sent={chat.sent.length}
           rows={timelineRows}
         >
-          {chat.id === 0 && (
-            <>
-              <div data-timeline-row-id="u0">
-                {bubble("How does station search work today?")}
-              </div>
-              <div data-timeline-row-id="a0" className="space-y-3">
-                <p>
-                  {highlight(
-                    "It lives in the route planner. Opening the planner covers the map, so you lose the street names you were using to get your bearings.",
-                  )}
-                </p>
-                <p>
-                  {highlight(
-                    "I’d keep the map visible and put a small search field over it. That also leaves room for a keyboard shortcut.",
-                  )}
-                </p>
-              </div>
-              <div data-timeline-row-id="u1">
-                {bubble(
-                  "What is the cleanest fix so search stays fast without losing map context?",
-                )}
-              </div>
-              <div data-timeline-row-id="a1" className="space-y-3">
-                <h2 className="text-base font-semibold tracking-tight">
-                  1. Layer the field directly over the map
-                </h2>
-                <p>
-                  {highlight(
-                    "Keep the map canvas mounted so street labels, pan offset, and zoom stay intact when search opens or closes.",
-                  )}
-                </p>
-                <ul className="list-disc space-y-1.5 pl-5 text-foreground/90">
-                  <li>
-                    {highlight(
-                      "Mount the shortcut overlay above the map with zero layout shift.",
+          {profile.history
+            ? transcriptHistory.map(({ prompt, reply }, index) => (
+                <div key={prompt} className="contents">
+                  <div data-timeline-row-id={"u" + index}>{bubble(prompt)}</div>
+                  <div
+                    data-timeline-row-id={"a" + index}
+                    className="whitespace-pre-line"
+                  >
+                    {highlight(reply)}
+                  </div>
+                </div>
+              ))
+            : chat.id === 0 && (
+                <>
+                  <div data-timeline-row-id="u0">
+                    {bubble("How does station search work today?")}
+                  </div>
+                  <div data-timeline-row-id="a0" className="space-y-3">
+                    <p>
+                      {highlight(
+                        "It lives in the route planner. Opening the planner covers the map, so you lose the street names you were using to get your bearings.",
+                      )}
+                    </p>
+                    <p>
+                      {highlight(
+                        "I’d keep the map visible and put a small search field over it. That also leaves room for a keyboard shortcut.",
+                      )}
+                    </p>
+                  </div>
+                  <div data-timeline-row-id="u1">
+                    {bubble(
+                      "What is the cleanest fix so search stays fast without losing map context?",
                     )}
-                  </li>
-                  <li>
-                    {highlight(
-                      "Preload the three most recent stations for instant keyboard selection.",
-                    )}
-                  </li>
-                  <li>
-                    {highlight(
-                      "Restore the previous camera bounds on Escape if the user cancels.",
-                    )}
-                  </li>
-                </ul>
-              </div>
-            </>
-          )}
+                  </div>
+                  <div data-timeline-row-id="a1" className="space-y-3">
+                    <h2 className="text-base font-semibold tracking-tight">
+                      1. Layer the field directly over the map
+                    </h2>
+                    <p>
+                      {highlight(
+                        "Keep the map canvas mounted so street labels, pan offset, and zoom stay intact when search opens or closes.",
+                      )}
+                    </p>
+                    <ul className="list-disc space-y-1.5 pl-5 text-foreground/90">
+                      <li>
+                        {highlight(
+                          "Mount the shortcut overlay above the map with zero layout shift.",
+                        )}
+                      </li>
+                      <li>
+                        {highlight(
+                          "Preload the three most recent stations for instant keyboard selection.",
+                        )}
+                      </li>
+                      <li>
+                        {highlight(
+                          "Restore the previous camera bounds on Escape if the user cancels.",
+                        )}
+                      </li>
+                    </ul>
+                  </div>
+                </>
+              )}
           {chat.prompt && (
             <div data-timeline-row-id="u-main">{bubble(chat.prompt)}</div>
           )}
@@ -1230,7 +1539,7 @@ function Conversation({
                     size="sm"
                     variant="ghost"
                   >
-                    Worked for 1m 24s
+                    {chat.tone === "active" ? "Working" : "Worked for 1m 24s"}
                     <Icon
                       name="ChevronRight"
                       className="size-3 transition-transform group-data-[state=open]:rotate-90"
@@ -1242,6 +1551,12 @@ function Conversation({
                     <span>Read MapView.tsx</span>
                     <span>Edited StationSearch.tsx</span>
                     <span>Ran keyboard navigation tests</span>
+                    {profile.history &&
+                      transcriptHistory.map(({ prompt }, index) => (
+                        <span key={prompt} className="truncate" title={prompt}>
+                          Check {index + 1} · {prompt.split(".")[0]}
+                        </span>
+                      ))}
                   </div>
                 </CollapsibleContent>
               </Collapsible>
@@ -1264,7 +1579,7 @@ function Conversation({
                   : highlight(chat.reply)}
               </p>
             )}
-            {chat.id === 0 && (
+            {chat.id === 0 && !profile.history && (
               <div
                 data-atlas-map=""
                 className="relative min-h-80 flex-1 overflow-hidden rounded-xl border border-border"
@@ -1276,9 +1591,12 @@ function Conversation({
                 />
               </div>
             )}
-            {chat.id === 0 && (
+            {chat.id === 0 && !glanceExample(composer) && (
               <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                <StatusDot tone="result" /> Keyboard checks passed
+                <StatusDot tone="result" />{" "}
+                {profile.history
+                  ? "3 routes checked"
+                  : "Keyboard checks passed"}
               </div>
             )}
           </div>
