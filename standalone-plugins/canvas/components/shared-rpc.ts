@@ -53,6 +53,19 @@ export function readProjectCanvas(rpc: Rpc, projectId: string) {
   );
 }
 
+export function readProjectUnseen(rpc: Rpc, projectId: string) {
+  return rpc.call(
+    "project.unseen",
+    { projectId },
+    {
+      pageLoad: true,
+      timeoutMs: 10_000,
+      retryOnHeaderTimeout: true,
+      retryOnBodyTimeout: true,
+    },
+  );
+}
+
 export function readCachedProjectInfo(
   rpc: Rpc,
   projectId: string,
