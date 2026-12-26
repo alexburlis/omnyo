@@ -15,6 +15,7 @@ import type {
   SystemMessageSubject,
 } from "@omnyo/domain";
 import type { TimelineTitle, TimelineTitleSegment } from "@omnyo/thread-view";
+import { formatLocalTimestamp } from "@/lib/local-time";
 import { useMinuteNow } from "@omnyo/shared-ui/hooks/use-minute-now";
 import { type IconName } from "@omnyo/shared-ui/icon";
 import { MarkdownPreview } from "@/components/ui/markdown-preview.js";
@@ -474,10 +475,7 @@ function GeneratedAutomationTitle({
         <time
           className="shrink-0 text-subtle-foreground"
           dateTime={sentAt.toISOString()}
-          title={sentAt.toLocaleString(undefined, {
-            dateStyle: "full",
-            timeStyle: "long",
-          })}
+          title={formatLocalTimestamp(sentAt, "fullLong")}
         >
           {formatShortMessageTime(timestamp, new Date(now))}
         </time>
@@ -834,10 +832,7 @@ export const GeneratedConversationMessage = memo(
                     className="shrink-0 text-2xs text-subtle-foreground tabular-nums"
                     data-message-time=""
                     dateTime={sentAt.toISOString()}
-                    title={sentAt.toLocaleString(undefined, {
-                      dateStyle: "full",
-                      timeStyle: "short",
-                    })}
+                    title={formatLocalTimestamp(sentAt, "fullShort")}
                   >
                     {formatShortMessageTime(timestamp, new Date(now))}
                   </time>
