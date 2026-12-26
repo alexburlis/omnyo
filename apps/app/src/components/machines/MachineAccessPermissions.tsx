@@ -1,3 +1,4 @@
+import { CrossProjectCommands } from "./CrossProjectCommands";
 import { MachineRowSwitch } from "./MachineRowControls";
 import { Switch } from "@omnyo/shared-ui/switch";
 import { createContext, useContext, useState, type ReactNode } from "react";
@@ -448,6 +449,9 @@ export function MachineAccessPermissions({
             >
               Review pending requests
             </Link>
+          )}
+          {state.crossProject && (
+            <CrossProjectCommands policy={state.crossProject} hosts={hosts} />
           )}
           <details className="py-3 text-sm open:space-y-3">
             <summary className="cursor-pointer font-medium">
