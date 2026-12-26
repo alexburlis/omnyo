@@ -218,6 +218,40 @@ export const childChats = stations.flatMap((station, i) =>
   })),
 );
 
+export function glanceExample(key: ComposerSample) {
+  switch (key) {
+    case "glance":
+      return {
+        headline: "Checking station search after a network change",
+        outcome:
+          "I’m testing what happens when the timetable reconnects while you’re choosing a station.",
+        evidence:
+          "Two routes passed. The last check switches from Wi-Fi to cellular during a search.",
+      };
+    case "archive":
+      return {
+        headline: "Station search keeps your place on the map",
+        outcome:
+          "Reconnecting now preserves the selected station and zoom level.",
+        evidence:
+          "All three routes passed the offline, keyboard and platform checks.",
+      };
+    case "recap":
+      return {
+        headline:
+          "Station search keeps your place on the map when the overnight timetable reconnects, even if an earlier search finishes last",
+        outcome:
+          "I fixed a race between the cached and live timetables. Switching networks during a search now keeps the selected station, zoom level and keyboard focus, even when a late response arrives from the previous route.",
+        evidence:
+          "The reconnect checks passed on " +
+          routes.join(", ") +
+          ". I also checked keyboard navigation, platform changes and step-free transfers using " +
+          file +
+          ".",
+      };
+  }
+}
+
 export function scenario(key: ComposerSample) {
   const full = key === "pressure";
   const question = full || key === "question";
@@ -227,7 +261,7 @@ export function scenario(key: ComposerSample) {
     question,
     labels,
     busy: full || key === "sidebar",
-    history: full || key === "history",
+    history: full || key === "history" || Boolean(glanceExample(key)),
     draft: full || key === "draft",
     queued: question || key === "queued" || key === "recovery",
   };

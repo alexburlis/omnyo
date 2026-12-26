@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Button } from "@omnyo/shared-ui/button";
 import { Icon } from "@omnyo/shared-ui/icon";
+import { TimelineWorkingDot } from "@/components/thread/timeline/TimelineStatusIndicator";
 import { StatusDot } from "@omnyo/shared-ui/status-dot";
 import { QueuedMessagesList } from "@/components/promptbox/banner/QueuedMessagesList";
 import { makeThreadQueuedMessage } from "@omnyo/test-helpers/domain-fixtures";
@@ -32,7 +33,7 @@ export function SampleActivity() {
         drawerOpen={drawerOpen}
         onClick={() => toggleDrawer()}
       >
-        <StatusDot tone="active" />
+        <TimelineWorkingDot />
         <span data-preview-step="" className="truncate">
           {step}
         </span>
@@ -51,7 +52,7 @@ export function SampleActivity() {
       <ol className="space-y-2">
         {["Index stations", "Add search shortcuts", step].map((task, index) => (
           <li key={task} className="flex items-center gap-2">
-            <StatusDot tone={index < 2 ? "success" : "active"} />
+            {index < 2 ? <StatusDot tone="success" /> : <TimelineWorkingDot />}
             {task}
           </li>
         ))}

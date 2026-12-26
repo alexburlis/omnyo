@@ -671,6 +671,20 @@ try {
   const archive = strip.locator("[data-mobile-archive-button]");
   const editorHeight = () => editor.evaluate((el) => el.offsetHeight);
 
+  async function checkRotation(mark) {
+    await expect(mark).toBeVisible();
+
+    const angle = () =>
+      mark.evaluate((el) => {
+        const { transform, rotate } = getComputedStyle(el);
+
+        return [transform, rotate];
+      });
+
+    const first = await angle();
+    await expect.poll(angle).not.toEqual(first);
+  }
+
   async function checkStrip() {
     await expect(strip).toBeVisible();
     await expect
@@ -724,6 +738,9 @@ try {
     await expect(toggle).toHaveAttribute("aria-expanded", "true");
     await expect(queue.locator("[data-queued-message-row]")).toHaveCount(3);
     await button("Working").click();
+    await checkRotation(
+      strip.locator('[data-composer-strip-main] svg[data-tone="active"]'),
+    );
     await expect(queue).toHaveCount(0);
     await checkStrip();
     await strip.locator("[data-composer-strip-overflow]").click();
@@ -958,6 +975,87 @@ try {
   ).toBeVisible();
   await clear();
   await button("Reset all").click();
+  const result = preview.getByRole("region", { name: "Glance" });
+  const dismiss = strip.getByRole("button", { name: "Not ready" });
+  const workingMark = glance.locator('svg[data-tone="active"]');
+
+  for (const viewport of [1440, 390, 320]) {
+    const phone = viewport < 768;
+    await page.setViewportSize({ width: viewport, height: 844 });
+    await page.goto(
+      new URL("?composer=glance&device=" + (phone ? "phone" : "desktop"), url)
+        .href,
+    );
+    await expect(glance).toContainText("Working");
+    await checkStrip();
+    await checkRotation(workingMark);
+
+    if (!phone) {
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      await checkRotation(workingMark);
+      await page.emulateMedia({ reducedMotion: "no-preference" });
+      await preview.locator("[data-scene-projects]").click();
+      await preview
+        .getByRole("menuitem", { name: "Atlas", exact: true })
+        .click();
+      await checkRotation(
+        preview.locator('[data-sidebar-thread-id="0"] .omnyo-spinner'),
+      );
+    }
+
+    await button("Long recap").click();
+    await expect(dismiss).toBeVisible();
+    await checkStrip();
+    await expect(workingMark).toHaveCount(0);
+    assert(
+      await glance
+        .locator("svg[data-tone]")
+        .evaluate((el) => !el.getAnimations().length),
+    );
+    await glance.click();
+    await expect(result).toContainText("previous route.");
+    await expect(result).toContainText("platform-accessibility.json");
+    await expect(result).toBeVisible();
+    assert(await result.evaluate((el) => el.scrollWidth <= el.clientWidth));
+    await glance.press("Escape");
+    await checkStrip();
+    await draft.fill("Keep the map open.");
+
+    if (phone) {
+      await archive.click();
+      await expect(archive).toHaveAttribute("aria-pressed", "true");
+      await checkStrip();
+      await archive.click();
+    } else {
+      await original.click();
+      await expect(preview.locator("[data-preview-archive-row]")).toBeVisible();
+      const originalHeight = (await band.boundingBox()).height;
+      await expect(dismiss).toHaveCount(0);
+      await original.click();
+      await expect(preview.locator("[data-preview-archive-row]")).toHaveCount(
+        0,
+      );
+      await expect
+        .poll(async () => (await band.boundingBox()).height)
+        .toBeLessThan(originalHeight);
+      await strip.getByRole("button", { name: "Archive", exact: true }).click();
+    }
+
+    await expect(glance).toContainText("Archived");
+    await strip.getByRole("button", { name: "Undo archive" }).click();
+    await expect(draft).toHaveValue("Keep the map open.");
+    await dismiss.click();
+    await expect(glance).toContainText("Done");
+    await expect(dismiss).toHaveCount(0);
+    await button("Archive").click();
+    await checkStrip();
+    await expect(dismiss).toBeVisible();
+    await draft.fill("Check a fourth route.");
+    await draft.press("Enter");
+    await expect(dismiss).toHaveCount(0);
+    await checkRotation(workingMark);
+  }
+
   assert.deepEqual(errors, []);
   console.log(
     "PASS: fixed icon rail, picker, glass, Glance, actionable toasts, live controls, menu, switch, sharing, reset, phone and compact composer states",

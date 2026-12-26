@@ -85,6 +85,7 @@ import {
   branchName,
   childChats,
   draftText,
+  glanceExample,
   history as transcriptHistory,
   longTitle,
   modelName,
@@ -92,6 +93,10 @@ import {
   projectName,
   scenario,
 } from "./scenarios";
+import {
+  ChatSpinner,
+  ProjectOrbit,
+} from "../../../../standalone-plugins/chat-topics/components/chat-spinner";
 import { subchatAriaLabel } from "../../../../standalone-plugins/chat-topics/lib/subchat-label";
 import atlasMap from "./atlas-map.svg?inline";
 import "./scene.css";
@@ -107,6 +112,16 @@ type SceneProps = {
 
 const all = "All projects";
 
+function SidebarMark({ tone }: { tone: StatusTone }) {
+  if (tone !== "active") return <StatusDot tone={tone} />;
+
+  return (
+    <span className="ct-dot" data-dot="run">
+      <ChatSpinner />
+    </span>
+  );
+}
+
 const defaultProjects = ["Atlas", "Notebook", "Studio"];
 
 type Chat = {
@@ -120,6 +135,7 @@ type Chat = {
   parent?: number;
   pinned?: boolean;
   archived?: boolean;
+  archiveDismissed?: boolean;
   sent: string[];
   draft: string;
 };
@@ -221,7 +237,16 @@ function scenarioChats(key: ComposerSample): Chat[] {
     primary.title = longTitle;
   }
 
-  if (profile.history) {
+  const example = glanceExample(key);
+
+  if (example) {
+    primary.title = "Station search after reconnecting";
+    primary.prompt =
+      "Check that the map keeps the selected station when the timetable reconnects. Try it on all three routes.";
+    primary.reply = example.outcome + "\n\n" + example.evidence;
+
+    if (key === "glance") primary.tone = "active";
+  } else if (profile.history) {
     primary.prompt =
       "Give me the final status for the overnight routes. Can we restore search after a connection drop without losing the selected station or changing the platform?";
     primary.reply =
@@ -709,18 +734,14 @@ function Workspace({
                                                 />
                                                 {activity &&
                                                   chat.tone === "active" && (
-                                                    <span
-                                                      aria-hidden
-                                                      className="ctf-orbit"
-                                                    />
+                                                    <ProjectOrbit />
                                                   )}
                                               </span>
                                             )}
                                             {activity && scope !== all && (
-                                              <StatusDot
-                                                tone={chat.tone}
-                                                className="mx-0.5"
-                                              />
+                                              <span className="mx-0.5 inline-flex">
+                                                <SidebarMark tone={chat.tone} />
+                                              </span>
                                             )}
                                             <span className="ctf-title">
                                               {chat.title}
@@ -854,7 +875,7 @@ function Workspace({
                                             }
                                             onClick={() => visit(kid.id)}
                                           >
-                                            <StatusDot tone={kid.tone} />
+                                            <SidebarMark tone={kid.tone} />
                                             <span className="ctf-kid-text">
                                               <span className="ctf-kid-title">
                                                 {kid.title}
@@ -1145,6 +1166,7 @@ function Conversation({
     if (!message) return;
     update({
       draft: "",
+      ...(glanceExample(composer) && { tone: "active", archived: false }),
       sent: [...chat.sent, message],
       title:
         chat.prompt || chat.sent.length ? chat.title : message.slice(0, 45),
@@ -1340,11 +1362,9 @@ function Conversation({
           <SceneComposer
             sample={composer}
             compactLayout={compactLayout}
-            onArchive={
-              compact && !chat.archived
-                ? () => update({ archived: true })
-                : undefined
-            }
+            mobile={compact}
+            onArchive={(archived) => update({ archived })}
+            onNotReady={() => update({ archiveDismissed: true })}
             chat={chat}
             activity={activity}
             editor={editor}
@@ -1506,7 +1526,7 @@ function Conversation({
                     size="sm"
                     variant="ghost"
                   >
-                    Worked for 1m 24s
+                    {chat.tone === "active" ? "Working" : "Worked for 1m 24s"}
                     <Icon
                       name="ChevronRight"
                       className="size-3 transition-transform group-data-[state=open]:rotate-90"
@@ -1558,7 +1578,7 @@ function Conversation({
                 />
               </div>
             )}
-            {chat.id === 0 && (
+            {chat.id === 0 && !glanceExample(composer) && (
               <div className="flex items-center gap-2 text-xs text-muted-foreground">
                 <StatusDot tone="result" />{" "}
                 {profile.history

@@ -53,6 +53,10 @@ in the [component catalog](../../apps/app/.ladle/catalog/README.md).
    combines them. Try **Long alerts** with any scenario. The desktop footer
    uses sample usage and machine status. **Show activity** is under Settings
    on desktop and Profile on the phone.
+   **Live status** shows Glance during a route check. **Archive** and **Long
+   recap** show the completed run. Open Glance to inspect the full result
+   and checks. Compare **Original** before trying **Not ready** or **Archive**.
+   The archive actions affect only the selected sample chat.
 6. **Copy link** captures the device, composer and toast examples, and edits. Reopen it on a machine
    serving the same playground. **Changes** shows the affected tokens.
    **Copy for agent** copies their names and before/after values. Paste that

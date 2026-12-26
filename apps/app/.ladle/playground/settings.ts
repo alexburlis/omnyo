@@ -17,6 +17,9 @@ export const STRESS_SAMPLES = {
   draft: "Long draft",
   labels: "Long labels",
   pressure: "All at once",
+  glance: "Live status",
+  archive: "Archive",
+  recap: "Long recap",
 } as const;
 
 export const BASIC_SAMPLES = {
@@ -31,6 +34,10 @@ export const BASIC_SAMPLES = {
 export const COMPOSER_SAMPLES = { ...BASIC_SAMPLES, ...STRESS_SAMPLES };
 
 export const SCENARIO_NOTES: Record<keyof typeof STRESS_SAMPLES, string> = {
+  glance: "Open Glance while the route checks are running.",
+  archive:
+    "Compare the archive actions with Original. Try Not ready or Archive.",
+  recap: "A long result and test report. Open Glance to read both.",
   question:
     "18 queued messages. Open Needs you to answer without leaving the chat.",
   sidebar:

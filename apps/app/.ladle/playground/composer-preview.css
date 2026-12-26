@@ -83,7 +83,7 @@
     display: none;
   }
 
-  & [data-composer-strip-idle] {
+  & [data-composer-strip-idle][data-composer-strip-panel-count="2"] {
     grid-template-columns: minmax(0, 1fr) max-content;
 
     &[data-has-trailing] {
@@ -96,6 +96,58 @@
     [data-panel-toggle="Glance"]
     [data-panel-status] {
     display: flex;
+  }
+
+  /* One disclosure owns the whole summary. The actions keep their own hit targets. */
+  & [data-composer-strip-idle][data-composer-strip-panel-count="1"] {
+    & [data-panel-toggle="Glance"] {
+      justify-content: flex-start;
+      color: var(--muted-foreground);
+      &:hover,
+      &[aria-expanded="true"] {
+        color: var(--foreground);
+      }
+    }
+
+    & [data-panel-toggle="Glance"] [data-panel-status] {
+      display: flex;
+      margin-left: var(--spacing);
+      padding-left: calc(var(--spacing) * 3);
+      border-left: var(--hairline) solid var(--border);
+    }
+
+    &
+      [data-panel-toggle][aria-expanded="true"]
+      [data-panel-summary]
+      span
+      > :last-child {
+      display: none;
+    }
+
+    & [data-panel-summary] > span {
+      gap: calc(var(--spacing) * 2.5);
+    }
+
+    & [data-composer-strip-trailing] {
+      padding-inline: var(--spacing) calc(var(--spacing) * 2);
+      border: none;
+    }
+
+    @container promptbox-shell (width < 32rem) {
+      & [data-panel-title] {
+        display: none;
+      }
+      & [data-panel-toggle="Glance"] [data-panel-status] {
+        padding-left: 0;
+        border: none;
+      }
+    }
+
+    @container promptbox-shell (width < 24rem) {
+      &[data-has-trailing] [data-panel-summary] span > :last-child {
+        display: none;
+      }
+    }
   }
 
   & [data-composer-panels-compact] [data-panel-toggle] > :last-child {
@@ -195,7 +247,10 @@
   }
 
   @container promptbox-shell (width < 23rem) {
-    & [data-composer-strip-main] button > :first-child,
+    &
+      [data-composer-strip-main]
+      button
+      > :first-child:not(:has([data-tone="active"])),
     & [data-composer-strip-overflow] > :last-child,
     & [data-composer-strip-idle] [data-panel-title],
     & [data-scene-model] > :last-child {
