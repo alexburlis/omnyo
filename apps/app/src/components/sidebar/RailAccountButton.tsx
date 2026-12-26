@@ -150,6 +150,7 @@ export function RailAccountButton({
           }}
         >
           <AccountCard
+            isSettingsActive={isSettingsActive}
             onClose={() => {
               suppressCloseFocusRef.current = true;
               setOpen(false);

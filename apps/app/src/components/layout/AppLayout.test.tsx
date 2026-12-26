@@ -39,7 +39,9 @@ import {
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
 } from "react";
-import { Link, MemoryRouter, useLocation } from "react-router-dom";
+import { pluginListQueryKey } from "@/hooks/queries/query-keys";
+import { resetAppRouteHistoryForTest } from "@/lib/app-route-history";
+import { Link, MemoryRouter, useLocation, useNavigate } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   AppCommandProvider,
@@ -53,7 +55,6 @@ import {
   preloadSettingsRoute,
   SettingsRoute,
 } from "@/views/settings-view-split";
-import { SettingsSidebar } from "@/components/settings/SettingsSidebar";
 import { DEFAULT_SOLO_TEAM_ME, teamMeQueryKey } from "@/lib/team";
 import { AppLayout } from "./AppLayout";
 import { createQueryClientTestHarness } from "@/test/queryClientTestHarness";
@@ -65,15 +66,22 @@ import {
 import { setCompactSecondaryPanelPresentation } from "@/components/ui/secondary-panel-shelf-visibility";
 import { beginSplitDrag } from "@/lib/split-drag";
 
-function render(ui: ReactNode, role?: "owner" | "member" | "admin") {
+function render(
+  ui: ReactNode,
+  role?: "owner" | "member" | "admin",
+  hasExecutionHost = true,
+) {
   const { queryClient, wrapper: QueryWrapper } = createQueryClientTestHarness();
 
   if (role) {
     queryClient.setQueryData(teamMeQueryKey(), {
       ...DEFAULT_SOLO_TEAM_ME,
       role,
+      hasExecutionHost,
     });
   }
+
+  if (!hasExecutionHost) queryClient.setQueryData(pluginListQueryKey(true), []);
 
   const Wrapper = ({ children }: { children: ReactNode }) => (
     <QueryWrapper>
@@ -357,6 +365,7 @@ function renderLayout(initialPath = "/", children: ReactNode = null) {
 }
 
 beforeEach(() => {
+  resetAppRouteHistoryForTest();
   window.localStorage.clear();
   window.sessionStorage.clear();
   useThreadDetailBootstrapMock.mockReset();
@@ -1158,6 +1167,133 @@ describe("AppLayout plugin overlay contexts", () => {
   );
 });
 
+function SettingsControls() {
+  const commands = useAppCommandRunner();
+  const navigate = useNavigate();
+
+  return (
+    <>
+      <SidebarCommandProbe />
+      <button onClick={() => commands.dispatch("settings.open", null)}>
+        Toggle settings
+      </button>
+      <button onClick={() => commands.dispatch("settings.openServers", null)}>
+        Open machines
+      </button>
+      <button onClick={() => commands.dispatch("app.back", null)}>
+        Back command
+      </button>
+      <button onClick={() => void navigate(-1)}>Browser back</button>
+      <Link to="/settings/appearance">Appearance page</Link>
+      <Link to="/settings/general">General page</Link>
+    </>
+  );
+}
+
+describe("Settings entry and exit", () => {
+  const currentPath = () => screen.getByTestId("location").textContent;
+  const click = (name: string) => fireEvent.click(screen.getByText(name));
+
+  const tree = (compact: boolean, initial = APP_ROUTE) => (
+    <CompactViewportOverrideProvider isCompactViewport={compact}>
+      {layoutTree(initial, <SettingsControls />)}
+    </CompactViewportOverrideProvider>
+  );
+
+  it("opens the index for members, dismisses the drawer first and resets on re-entry", () => {
+    const view = render(tree(true), "member");
+    const toggle = screen.getByText("Toggle with command");
+    fireEvent.click(toggle);
+    click("Toggle settings");
+    expect(currentPath()).toBe("/settings");
+    expect(toggle.dataset.mobile).toBe("false");
+    click("Appearance page");
+    fireEvent.click(toggle);
+    click("Back command");
+    expect(toggle.dataset.mobile).toBe("false");
+    expect(currentPath()).toBe("/settings/appearance");
+    click("Back command");
+    expect(currentPath()).toBe(APP_ROUTE);
+    click("Toggle settings");
+    expect(currentPath()).toBe("/settings");
+    fireEvent.click(toggle);
+    view.rerender(tree(false));
+    view.rerender(tree(true));
+    expect(toggle.dataset.mobile).toBe("false");
+  });
+
+  it("does not offer a circular Close when the member has neither a host nor Team Chat", () => {
+    render(tree(true), "member", false);
+    click("Open machines");
+    expect(currentPath()).toBe("/settings/machines");
+    expect(screen.queryByRole("button", { name: "Close Settings" })).toBeNull();
+    click("Toggle settings");
+    expect(currentPath()).toBe("/settings");
+  });
+
+  it("dismisses the drawer even for a command targeting the current page", () => {
+    render(tree(true, "/settings/machines"), "owner");
+    click("Toggle with command");
+    click("Open machines");
+    expect(screen.getByText("Toggle with command").dataset.mobile).toBe(
+      "false",
+    );
+    expect(currentPath()).toBe("/settings/machines");
+  });
+
+  it("reveals desktop Settings, retains explicit General on resize and restores the collapsed app", () => {
+    const view = render(tree(false), "owner");
+    const toggle = screen.getByText("Toggle with command");
+    fireEvent.click(toggle);
+    expect(toggle.dataset.desktop).toBe("false");
+    click("Toggle settings");
+    expect(toggle.dataset.desktop).toBe("true");
+    click("General page");
+    view.rerender(tree(true));
+    expect(currentPath()).toBe("/settings/general");
+    view.rerender(tree(false));
+    click("Appearance page");
+    fireEvent.click(screen.getByRole("button", { name: "Close Settings" }));
+    expect(toggle.dataset.desktop).toBe("false");
+    expect(currentPath()).toBe(APP_ROUTE);
+    click("Browser back");
+    expect(currentPath()).toBe(APP_ROUTE);
+    click("Toggle settings");
+    expect(currentPath()).toBe("/settings/appearance");
+    click("Toggle settings");
+    expect(currentPath()).toBe(APP_ROUTE);
+  });
+
+  it("closes a visit launched directly in Settings without leaving Settings behind it", () => {
+    render(tree(true, "/settings"), "owner");
+    click("Appearance page");
+    fireEvent.click(screen.getByRole("button", { name: "Close Settings" }));
+    expect(currentPath()).toBe("/");
+    click("Browser back");
+    expect(currentPath()).toBe("/");
+  });
+
+  it("uses one native-tab Back link and restores the existing parent including its URL state", () => {
+    const initial = "/settings/?q=user#section";
+    const { dataset } = document.documentElement;
+    const previous = dataset.nativeTabBar;
+    dataset.nativeTabBar = "true";
+
+    try {
+      render(tree(true, initial), "owner");
+      click("General page");
+      expect(screen.queryByRole("button", { name: "Go back" })).toBeNull();
+      fireEvent.click(screen.getByRole("link", { name: "Back to Settings" }));
+      expect(currentPath()).toBe(initial);
+      click("Browser back");
+      expect(currentPath()).toBe(initial);
+    } finally {
+      if (previous === undefined) delete dataset.nativeTabBar;
+      else dataset.nativeTabBar = previous;
+    }
+  });
+});
+
 describe("compact Settings stack", () => {
   const memberSections = ["appearance", "machines", "mobile", "team"];
 
@@ -1220,44 +1356,56 @@ describe("compact Settings stack", () => {
     },
   );
 
-  it("pushes General from the drawer and returns to the unselected Settings index", async () => {
+  it("opens General from the compact index and returns to a single list", async () => {
     render(
       <CompactViewportOverrideProvider isCompactViewport>
-        {layoutTree(
-          "/settings/appearance",
-          <>
-            <SettingsSidebar onResizeMouseDown={() => {}} isResizing={false} />
-            <SettingsRoute />
-          </>,
-        )}
+        {layoutTree("/settings", <SettingsRoute />)}
       </CompactViewportOverrideProvider>,
       "owner",
     );
-    const general = screen.getByRole("link", { name: "General" });
-    fireEvent.click(general);
+    fireEvent.click(await screen.findByRole("link", { name: "General" }));
     await screen.findByText("General settings content");
     expect(screen.getByTestId("location").textContent).toBe(
       "/settings/general",
     );
-    expect(general.getAttribute("aria-current")).toBe("page");
     expect(screen.getByTestId("settings-header-proof").textContent).toContain(
       "General",
     );
-    expect(
-      screen.getByRole("heading", { name: "General settings content" }),
-    ).toBeDefined();
     fireEvent.click(screen.getByRole("link", { name: "Back to Settings" }));
     expect(screen.getByTestId("location").textContent).toBe("/settings");
-    expect(document.querySelector("[data-settings-root-list]")).not.toBeNull();
-    expect(general.hasAttribute("aria-current")).toBe(false);
-    expect(
-      screen.queryByRole("heading", { name: "General settings content" }),
-    ).toBeNull();
+    expect(screen.getByRole("link", { name: "General" })).toBeDefined();
+    expect(screen.queryByText("General settings content")).toBeNull();
     expect(screen.queryByRole("link", { name: "Back to Settings" })).toBeNull();
     expect(screen.getByTestId("settings-header-proof").textContent).toBe(
       "Settings",
     );
   });
+
+  it.each([
+    ["/settings/machines/h1", "Machines", "/settings/machines"],
+    ["/settings/projects/p1", "Projects", "/settings/projects"],
+    [
+      "/settings/plugins/foo?view=installed",
+      "Installed plugins",
+      "/settings/plugins",
+    ],
+    ["/settings/plugins/foo", "Settings", "/settings"],
+    [
+      "/settings/plugins/foo?view=installed&configure=foo&tab=more",
+      "Plugin details",
+      "/settings/plugins/foo?view=installed&tab=more",
+    ],
+  ])("returns %s to its parent", (path, label, parent) => {
+    render(
+      <CompactViewportOverrideProvider isCompactViewport>
+        {layoutTree(path, null)}
+      </CompactViewportOverrideProvider>,
+      "owner",
+    );
+    fireEvent.click(screen.getByRole("link", { name: `Back to ${label}` }));
+    expect(screen.getByTestId("location").textContent).toBe(parent);
+  });
+
   it("keeps desktop Settings on General with the existing header title", async () => {
     render(
       <CompactViewportOverrideProvider isCompactViewport={false}>

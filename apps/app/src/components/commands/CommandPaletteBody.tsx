@@ -193,12 +193,13 @@ export function CommandPaletteBody({
   const settingsActions = useMemo(
     () =>
       buildSettingsPaletteActions({
-        isCompactViewport,
         navigate: (path) => void navigate(path),
-        pluginEntries: pluginSettingsEntries,
+        pluginEntries: settingsSections.some(({ id }) => id === "plugins")
+          ? pluginSettingsEntries
+          : [],
         sections: settingsSections,
       }),
-    [isCompactViewport, navigate, pluginSettingsEntries, settingsSections],
+    [navigate, pluginSettingsEntries, settingsSections],
   );
 
   const pluginPageActions = useMemo(

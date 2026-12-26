@@ -67,6 +67,7 @@ import { selectHosts, useHosts } from "@/hooks/queries/host-queries";
 import { useProjectDefaultExecutionOptions } from "@/hooks/queries/project-default-execution-options-query";
 import { useSidebarNavigation } from "@/hooks/queries/sidebar-navigation-query";
 import { useSystemConfig } from "@/hooks/queries/system-queries";
+import { SettingsBackLink } from "@/components/settings/SettingsBackLink";
 import { usePageBackgroundRefresh } from "@/lib/page-refresh-activity";
 import {
   useLocalPathPicker,
@@ -212,13 +213,10 @@ function LoadingShell({ children }: { children: ReactNode }) {
   return (
     <PageShell contentClassName="pt-4 md:pt-5">
       <div className="mx-auto w-full max-w-3xl space-y-3">
-        <Link
-          to={getSettingsRoutePath("projects")}
+        <SettingsBackLink
+          placement="inline"
           className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
-        >
-          <Icon name="ChevronLeft" className="size-3.5" />
-          Projects
-        </Link>
+        />
         {children}
       </div>
     </PageShell>
@@ -409,13 +407,10 @@ export function ProjectDetailSettingsView() {
     <PageShell contentClassName="pt-4 md:pt-5">
       <div className="mx-auto w-full max-w-3xl space-y-6 pb-10">
         <div className="space-y-3">
-          <Link
-            to={getSettingsRoutePath("projects")}
+          <SettingsBackLink
+            placement="inline"
             className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
-          >
-            <Icon name="ChevronLeft" className="size-3.5" />
-            Projects
-          </Link>
+          />
           <ResourceContextMenu label={label} items={items}>
             <div className="flex min-w-0 items-start justify-between gap-3">
               <div className="min-w-0">

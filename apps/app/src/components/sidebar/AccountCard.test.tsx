@@ -134,7 +134,12 @@ describe("AccountCard", () => {
           action: "Server update available",
           to: "/settings/updates",
         },
-        { from, togglePath, action: "Settings", to: togglePath },
+        {
+          from,
+          togglePath,
+          action: from.startsWith("/settings") ? "Close Settings" : "Settings",
+          to: togglePath,
+        },
         { from, togglePath, action: "Mobile app", to: "/settings/mobile" },
       ];
     }),
@@ -147,7 +152,10 @@ describe("AccountCard", () => {
       renderWithProviders(
         <SidebarProvider defaultOpenMobile>
           <Sidebar>
-            <RailAccountButton settingsToggleRoutePath={togglePath} />
+            <RailAccountButton
+              isSettingsActive={from.startsWith("/settings")}
+              settingsToggleRoutePath={togglePath}
+            />
           </Sidebar>
           <LocationReadout />
         </SidebarProvider>,

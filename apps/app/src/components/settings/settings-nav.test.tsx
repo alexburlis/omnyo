@@ -15,6 +15,7 @@ import {
   getSettingsSectionRoutePath,
   SETTINGS_NAV_SECTIONS,
 } from "./settings-sections";
+import { DEFAULT_SOLO_TEAM_ME, teamMeQueryKey } from "@/lib/team";
 import { makeInstalledPlugin } from "@/test/fixtures/plugins";
 
 const mocks = vi.hoisted(() => ({
@@ -28,6 +29,7 @@ vi.mock("@/hooks/useHostDaemon", () => ({
 
 function wrapperFor(path: string, plugins: readonly InstalledPlugin[] = []) {
   const { queryClient, wrapper: QueryWrapper } = createQueryClientTestHarness();
+  queryClient.setQueryData(teamMeQueryKey(), DEFAULT_SOLO_TEAM_ME);
   queryClient.setQueryData(pluginListQueryKey(true), plugins);
 
   return function Wrapper({ children }: { children: ReactNode }) {
@@ -59,28 +61,20 @@ afterEach(() => {
 });
 
 describe("settings routes", () => {
-  it.each([false, true])(
-    "opens every palette section directly (compact %s)",
-    (isCompactViewport) => {
-      const navigate = vi.fn();
+  it("uses explicit palette routes so General survives resizing", () => {
+    const navigate = vi.fn();
 
-      const actions = buildSettingsPaletteActions({
-        isCompactViewport,
-        navigate,
-        sections: SETTINGS_NAV_SECTIONS,
-        pluginEntries: [],
-      });
+    const actions = buildSettingsPaletteActions({
+      navigate,
+      sections: SETTINGS_NAV_SECTIONS,
+      pluginEntries: [],
+    });
 
-      for (const action of actions) action.run();
-      expect(navigate.mock.calls).toEqual(
-        SETTINGS_NAV_SECTIONS.map(({ id }) => [
-          id === "general" && !isCompactViewport
-            ? "/settings"
-            : `/settings/${id}`,
-        ]),
-      );
-    },
-  );
+    for (const action of actions) action.run();
+    expect(navigate.mock.calls).toEqual(
+      SETTINGS_NAV_SECTIONS.map(({ id }) => [`/settings/${id}`]),
+    );
+  });
 
   it.each(SETTINGS_NAV_SECTIONS)("resolves the $label link", ({ id }) => {
     expect(
@@ -95,7 +89,25 @@ describe("settings routes", () => {
     [
       "/settings/plugins/example%20plugin",
       "?view=installed",
-      { kind: "installed-detail", pluginId: "example plugin" },
+      {
+        kind: "installed-detail",
+        pluginId: "example plugin",
+        detailsParent: null,
+      },
+    ],
+    [
+      "/settings/plugins/name",
+      "?view=installed&configure=name",
+      {
+        kind: "installed-detail",
+        pluginId: "name",
+        detailsParent: "/settings/plugins/name?view=installed",
+      },
+    ],
+    [
+      "/settings/plugins/name",
+      "?view=installed&configure=other",
+      { kind: "installed-detail", pluginId: "name", detailsParent: null },
     ],
     ["/settings/projects/example", "", { kind: "project" }],
     ["/settings/machines/example", "", { kind: "machine" }],
