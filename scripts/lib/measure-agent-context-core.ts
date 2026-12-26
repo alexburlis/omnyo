@@ -55,7 +55,10 @@ import { createNoopTelemetryService } from "../../apps/server/src/services/syste
 import { TerminalSessionLifecycle } from "../../apps/server/src/services/terminals/terminal-session-lifecycle.js";
 import { ProjectCommandCatalogs } from "../../apps/server/src/services/threads/project-command-catalogs.js";
 import { countRunningThreadsForAppUpdate } from "../../apps/server/src/services/threads/thread-runtime-display.js";
-import { compactClosingInstructions } from "../../apps/server/src/services/threads/context-catalog.js";
+import {
+  compactClosingInstructions,
+  compactLazyMcpOpening,
+} from "../../apps/server/src/services/threads/context-catalog.js";
 import {
   clearThreadPluginInstructionSnapshots,
   resolveThreadRuntimeCommandConfig,
@@ -1039,10 +1042,7 @@ function buildCompactOpeningForFixture(args: {
   const skills = new Set(args.productSkillNames);
 
   if (args.provider === "acp-antigravity") {
-    const agyLines = [
-      "Deliver the user's requested outcome and preserve it in goals. Experiments are milestones unless comparison was requested. Verify requirements before closing; if blocked, state what remains and how to resume.",
-      `Use ordinary tools directly; use omnyo_lookup for procedures${skills.size > 0 ? ` and ${skills.size} skills` : ""} and read before use. Availability grants no permission. Protect secrets. Continue independent work while awaiting decisions.`,
-    ];
+    const agyLines = compactLazyMcpOpening(skills.size);
 
     const workflowParts = [
       "Check waits first; verify live producer and return route; resume without replay.",

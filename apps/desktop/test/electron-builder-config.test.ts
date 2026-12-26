@@ -514,10 +514,11 @@ describe("electron-builder signing config", () => {
     expect(config.npmRebuild).toBe(false);
   });
 
-  it("excludes source maps from packaged app files", async () => {
+  it("excludes source maps and local Turbo logs from packaged app files", async () => {
     const config = await readStaticConfig();
 
     expect(config.files).toContain("!**/*.map");
+    expect(config.files).toContain("!**/.turbo/**");
   });
 
   it("copies the app scaffold template as a dedicated file set", async () => {
