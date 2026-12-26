@@ -3,8 +3,7 @@ import {
   resolveContextProjectId,
   resolveContextThreadId,
 } from "./context-env.js";
-import { Agent, EnvHttpProxyAgent, type Dispatcher } from "undici";
-import { cliFetch, proxyEnvironmentConfigured } from "./client.js";
+import { cliFetch, getHumanWaitDispatcher } from "./client.js";
 
 export interface PluginCliContributionEntry {
   pluginId: string;
@@ -424,18 +423,6 @@ async function writePluginCliOutput(
   });
 }
 
-export const PLUGIN_CLI_HEADERS_TIMEOUT_MS = 65 * 60 * 1000;
-
-let pluginCliDispatcher: Dispatcher | undefined;
-
-function getPluginCliDispatcher(): Dispatcher {
-  pluginCliDispatcher ??= proxyEnvironmentConfigured()
-    ? new EnvHttpProxyAgent({ headersTimeout: PLUGIN_CLI_HEADERS_TIMEOUT_MS })
-    : new Agent({ headersTimeout: PLUGIN_CLI_HEADERS_TIMEOUT_MS });
-
-  return pluginCliDispatcher;
-}
-
 export async function runPluginCliCommand(
   baseUrl: string,
   pluginId: string,
@@ -473,7 +460,7 @@ export async function runPluginCliCommand(
         ...(threadId ? { threadId } : {}),
         ...(projectId ? { projectId } : {}),
       }),
-      dispatcher: getPluginCliDispatcher(),
+      dispatcher: getHumanWaitDispatcher(),
     },
   );
 

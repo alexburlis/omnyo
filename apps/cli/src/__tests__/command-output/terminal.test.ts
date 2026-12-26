@@ -105,6 +105,103 @@ describe("omnyo run", () => {
     expect(write).toHaveBeenCalledWith(Buffer.from("main"));
   });
 
+  const selectedArgs = (id: string) => [
+    "run",
+    "--machine",
+    "laptop",
+    "--environment",
+    id,
+    "--",
+    "git",
+    "branch",
+    "-vv",
+  ];
+
+  const otherCheckout = {
+    ...env,
+    id: "env-2",
+    projectId: "proj-2",
+    path: "/other",
+  };
+
+  const chat = { OMNYO_PROJECT_ID: "proj-1", OMNYO_THREAD_ID: "thr-1" };
+
+  const selectedApi = {
+    ...api,
+    "v1.projects.:id.$get": ({ param }: { param: { id: string } }) => ({
+      id: param.id,
+      sources:
+        param.id === "proj-2" ? [{ hostId: "host-1", path: "/other" }] : [],
+    }),
+    "v1.environments.:id.$get": otherCheckout,
+    "v1.terminals.$post": makeTerminalSession({ environmentId: "env-2" }),
+  };
+
+  it("uses the selected project's source when the current project has none on that machine", async () => {
+    vi.spyOn(process.stdout, "write").mockReturnValue(true);
+
+    const { spies } = await runCliCase({
+      args: selectedArgs("env-2"),
+      register,
+      env: chat,
+      api: selectedApi,
+    });
+
+    expect(spies["v1.environments.$get"]).not.toHaveBeenCalled();
+    expect(spies["v1.environments.:id.$get"]).toHaveBeenCalledWith({
+      param: { id: "env-2" },
+    });
+    expect(spies["v1.terminals.$post"]).toHaveBeenCalledWith({
+      json: expect.objectContaining({
+        target: { kind: "environment", environmentId: "env-2" },
+        start: { mode: "argv", argv: ["git", "branch", "-vv"] },
+      }),
+    });
+  });
+
+  it.each([
+    {
+      problem: "implicit selection",
+      command: args,
+      routes: { ...api, "v1.environments.$get": [otherCheckout] },
+    },
+    { problem: "no project context", context: { OMNYO_THREAD_ID: "thr-1" } },
+    { problem: "no chat context", context: { OMNYO_PROJECT_ID: "proj-1" } },
+    {
+      problem: "no target source",
+      routes: {
+        "v1.projects.:id.$get": ({ param }: { param: { id: string } }) => ({
+          id: param.id,
+          sources:
+            param.id === "proj-1" ? api["v1.projects.:id.$get"].sources : [],
+        }),
+      },
+    },
+    { problem: "different environment", checkout: { id: "env-3" } },
+    { problem: "different machine", checkout: { hostId: "host-2" } },
+    { problem: "missing path", checkout: { path: null } },
+    { problem: "not ready", checkout: { status: "creating" } },
+  ])(
+    "rejects cross-project execution with $problem",
+    async ({ command, context, routes, checkout }) => {
+      const create = vi.fn();
+      await expect(
+        runCliCase({
+          args: command ?? selectedArgs("env-2"),
+          register,
+          env: context ?? chat,
+          api: {
+            ...selectedApi,
+            ...routes,
+            "v1.environments.:id.$get": { ...otherCheckout, ...checkout },
+            "v1.terminals.$post": create,
+          },
+        }),
+      ).rejects.toThrow("process.exit:1");
+      expect(create).not.toHaveBeenCalled();
+    },
+  );
+
   it("streams each chunk once and preserves the command exit code", async () => {
     vi.stubEnv("OMNYO_PROJECT_ID", "proj-1");
     const write = vi.spyOn(process.stdout, "write").mockReturnValue(true);
@@ -119,16 +216,7 @@ describe("omnyo run", () => {
 
     try {
       await runCliCase({
-        args: [
-          "run",
-          "--machine",
-          "laptop",
-          "--environment",
-          "env-1",
-          "--",
-          "git",
-          "branch",
-        ],
+        args: selectedArgs("env-1"),
         register,
         api: {
           ...api,

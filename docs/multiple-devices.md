@@ -294,18 +294,40 @@ Hover over an agent logo for its version or open the shield menu to change
 the permission limit. Open the resource charts to inspect the last 15 minutes.
 A dash means no reading. Stale charts show the last sample.
 
-Owners can enable **Auto access** on an individual destination in the list
-or under **Availability** on its detail page. It starts off. Turning it on
-allows your visible interactive chats across projects to inspect tools, manage
-files and run arbitrary commands as that machine’s account. This includes
-eligible requests still waiting for review. Expired requests stay expired.
+Owners can turn on **Auto access for all machines** at the top of **Settings →
+Machines**. It starts off. When enabled, your visible interactive chats in any
+project can inspect tools, manage files and run any command as the destination
+account. This covers your current and future eligible machines and approves
+matching requests still waiting for review. Expired requests stay expired.
 
-**Off** removes only that machine-wide approval. Existing chat and project
-permissions continue to apply. Revoking access never stops a running command.
-Both machines must still allow execution, be available and permit Full Access.
-The switch does not authorize unattended jobs, machine credentials, sandboxed
-workers or child chat launches. Use **Saved rules**, **Automation access** and
-**Recent decisions** to review those separate controls and the change history.
+For a single destination, use **Auto access** in its row or under **Availability**
+on its detail page. Turning off global access keeps individual machine settings
+and saved rules. Revoking any permission leaves running commands alone.
+
+Both machines must be available, allow execution and permit Full Access.
+Automatic access excludes unattended jobs, machine credentials, sandboxed
+workers and child chat launches. Review permissions and history under **Saved
+rules**, **Automation access** and **Recent decisions**.
+
+### Cross-project commands
+
+In **Settings → Machines**, the signed-in owner can turn on **Allow cross-project
+commands by default** for current and future persistent machines. It starts off.
+Under **Machine exceptions**, choose **Allow**, **Block** or **Default** for each
+destination. An exception survives a change to the default.
+Selecting another project’s checkout with `omnyo run` requires this permission
+even when **Auto access for all machines** is on.
+
+From a visible interactive chat on the coordinator, select a ready checkout
+in another project you own with `omnyo run --machine laptop --environment
+<id> -- git status --short`. Without an environment ID, the command stays in
+the current project. Both machines must be available and allow full execution.
+
+A command runs as the destination account and can read or change files outside
+the checkout. Only the requesting chat can read its result. Blocking the
+destination withdraws that access and leaves running commands alone. This
+setting grants no interactive shell, file API, unattended job or child chat
+access. Other machine permissions remain independent.
 
 ### Run a project command on another machine
 
@@ -334,13 +356,15 @@ When a chat on the coordinator uses the Omnyo CLI to reach another machine
 you own, the app notifies you. Review the request in the chat or in **Settings →
 Machines → Pending requests**. Review the source and destination, the
 operation, and the working directory or file path. The original request waits
-up to two minutes. Denial, timeout or a lost request does not queue a replay.
+up to 60 minutes while the caller stays connected. Denial, timeout or a
+lost connection ends the request without replaying it.
 
 - **Allow once** continues the waiting operation. For commands, the chat can
   still read the resulting terminal, wait for its exit and close it.
 - **Allow this chat** saves that type of access until revocation or archive.
-- **Allow project** extends it to other eligible owner chats in that project
-  from the same source machine. Confirm the project before granting access.
+- **Always allow** saves that type of access for all your chats in the
+  displayed project from the same source to the same destination. It takes
+  effect in one click. Revoke it under **Saved rules**.
 
 Single commands in a checkout of the same project use the same review as
 commands addressed to the machine. Only the requesting chat can use that
@@ -378,7 +402,7 @@ in the app. **Allow once** starts only the requested child. It runs with the
 destination's permissions and may change files there. The parent receives
 no file or terminal access. Each new launch requires its own approval.
 
-The two-minute review ends if the request disconnects. A denied or expired
+The 60-minute review ends if the request disconnects. A denied or expired
 launch is never replayed automatically. For a retry after a lost response,
 use the original `--submission-id` and identical arguments to retrieve an
 accepted receipt. Hidden chats, scheduled prompts, automations, forks,
