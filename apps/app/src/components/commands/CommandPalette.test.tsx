@@ -8,6 +8,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import { useMemo } from "react";
 import { useLocation } from "react-router-dom";
 import {
   makeThreadListEntry,
@@ -98,6 +99,7 @@ const modeState = vi.hoisted(() => ({
   archivedRecents: [] as ThreadListEntry[],
   threadDraftIds: new Set<string>(),
   searchResponse: undefined as ThreadSearchResponse | undefined,
+  debouncedQuery: undefined as string | undefined,
   searchListeners: new Set<() => void>(),
   recentLoading: false,
   recentError: false,
@@ -188,20 +190,31 @@ vi.mock("@/hooks/usePromptDraftStorage", () => ({
 }));
 
 vi.mock("@/hooks/queries/sidebar-navigation-query", () => ({
-  useSidebarNavigation: () => ({
-    data: {
-      projects: [
-        {
-          id: "project-1",
-          name: "Palette project",
-          threads: modeState.activeRecents,
-        },
-      ],
-      personalProject: { id: "proj_personal", name: "Personal", threads: [] },
-    },
-    isLoading: modeState.recentLoading,
-    isError: modeState.recentError,
-  }),
+  useSidebarNavigation: () => {
+    const threads = modeState.activeRecents;
+
+    return {
+      data: useMemo(
+        () => ({
+          projects: [
+            {
+              id: "project-1",
+              name: "Palette project",
+              threads,
+            },
+          ],
+          personalProject: {
+            id: "proj_personal",
+            name: "Personal",
+            threads: [],
+          },
+        }),
+        [threads],
+      ),
+      isLoading: modeState.recentLoading,
+      isError: modeState.recentError,
+    };
+  },
 }));
 
 vi.mock("@/hooks/queries/palette-thread-queries", () => ({
@@ -230,7 +243,7 @@ vi.mock("@/hooks/queries/thread-queries", async (importOriginal) => {
     ...actual,
     useThreadSearch: ({ query }: { query: string }) => ({
       data: useSyncExternalStore(subscribe, () => modeState.searchResponse),
-      debouncedQuery: query.trim(),
+      debouncedQuery: modeState.debouncedQuery ?? query.trim(),
       hasSearchableQuery: query.trim().length >= 2,
       isDebouncing: false,
       isError: modeState.searchError,
@@ -346,7 +359,7 @@ function renderPalette({
   return { ...result, store };
 }
 
-function deliverSearchResponse(response: ThreadSearchResponse) {
+function deliverSearchResponse(response: ThreadSearchResponse | undefined) {
   act(() => {
     modeState.searchResponse = response;
 
@@ -416,6 +429,7 @@ afterEach(() => {
   modeState.archivedRecents = [];
   modeState.threadDraftIds.clear();
   modeState.searchResponse = undefined;
+  modeState.debouncedQuery = undefined;
   modeState.recentLoading = false;
   modeState.recentError = false;
   modeState.searchLoading = false;
@@ -1363,6 +1377,59 @@ describe("CommandPalette", () => {
         { state: undefined },
       ),
     );
+  });
+
+  it("ranks local titles once while results settle and refreshes on query and catalog changes", async () => {
+    const readTitle = vi.fn(() => "Unrelated");
+
+    const probe = {
+      ...makeThread("probe"),
+      get title() {
+        return readTitle();
+      },
+    };
+
+    const local = makeThread("local", { title: "Fix sidebar" });
+    modeState.activeRecents = [probe, local];
+    modeState.debouncedQuery = "";
+    renderPalette({ lifecycles: ["active", "archived"] });
+    openThreadSearch();
+    await threadSearchInput();
+
+    readTitle.mockClear();
+    typeQuery("fix");
+    expect(optionTitles()).toEqual([expect.stringContaining("Fix sidebar")]);
+    expect(readTitle).toHaveBeenCalled();
+    readTitle.mockClear();
+
+    const response = {
+      active: {
+        total: 1,
+        results: [
+          { thread: local, matches: [makeMatch("please fix it", "fix", 7)] },
+        ],
+      },
+      archived: emptySearch,
+    };
+
+    deliverSearchResponse(response);
+    expect(optionTitles()[0]).not.toContain("please fix it");
+    modeState.debouncedQuery = "fix";
+    deliverSearchResponse(undefined);
+    expect(optionTitles()[0]).toContain("Fix sidebar");
+    deliverSearchResponse(response);
+    expect(optionTitles()[0]).toContain("please fix it");
+    deliverSearchResponse(undefined);
+    expect(optionTitles()[0]).not.toContain("please fix it");
+    expect(readTitle).not.toHaveBeenCalled();
+
+    typeQuery("side");
+    expect(readTitle).toHaveBeenCalled();
+    readTitle.mockClear();
+    modeState.activeRecents = [probe, { ...local, title: "Side panel" }];
+    deliverSearchResponse(response);
+    expect(optionTitles()).toEqual([expect.stringContaining("Side panel")]);
+    expect(readTitle).toHaveBeenCalled();
   });
 
   it("keeps a highlighted row in view when server rows push it down", async () => {
