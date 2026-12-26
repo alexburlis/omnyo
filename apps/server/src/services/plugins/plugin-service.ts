@@ -160,6 +160,7 @@ import {
   type PluginRpcHandler,
   type PluginWebSocketRouteRecord,
 } from "./plugin-api.js";
+import { getLaunchingThreadId } from "../../request-context.js";
 import { maintenanceCaller } from "./maintenance-caller.js";
 import type { PluginRpcCallerResolution } from "./plugin-rpc-caller.js";
 import {
@@ -435,6 +436,7 @@ export interface PluginService {
     owner: LoadedPlugin,
     route: PluginWebSocketRouteRecord,
     context: ExperimentalPluginWebSocketContext,
+    launchingThreadId?: string | null,
   ): Promise<
     | { ok: true; handlers: ExperimentalPluginWebSocketHandlers }
     | { ok: false; error: string }
@@ -455,6 +457,7 @@ export interface PluginService {
     callerUser?: ExperimentalPluginRpcCallerUser | null,
     callerSurface?: ExperimentalPluginCallerSurface,
     humanAction?: () => ExperimentalHumanActionContext | null,
+    launchingThreadId?: string | null,
   ): Promise<
     { ok: true; result: JsonValue } | { ok: false; error: PluginRpcError }
   >;
@@ -467,6 +470,7 @@ export interface PluginService {
     id: string,
     argv: string[],
     ctx: PluginCliContext,
+    launchingThreadId?: string | null,
   ): Promise<PluginCliExecutionResult>;
   listSkillRootContributions(): PluginSkillRootContribution[];
   listLoadedPluginVersions(): ReadonlyMap<string, string>;
@@ -660,8 +664,10 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
     user: ExperimentalPluginRpcCallerUser | null,
     surface: ExperimentalPluginCallerSurface,
     signal?: AbortSignal,
+    launchingThreadId: string | null = null,
   ) {
     return {
+      launchingThreadId,
       user: user === null ? null : { userId: user.userId, role: user.role },
       surface,
       signal,
@@ -685,6 +691,8 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
           ? { userId: "local-owner", role: "owner" }
           : null),
       "agent",
+      undefined,
+      threadId,
     );
   }
 
@@ -2574,6 +2582,7 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
               experimental_getHttpCallerUser(context),
               experimental_getHttpCallerSurface(context),
               context.req.raw.signal,
+              getLaunchingThreadId(context),
             ),
             () => route.handler(context),
           );
@@ -2591,10 +2600,12 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
       );
     },
 
-    async invokeWebSocketRoute(owner, route, context) {
+    async invokeWebSocketRoute(owner, route, context, launchingThreadId) {
       const sdkCaller = callerContext(
         context.experimental_callerUser,
         context.callerSurface,
+        undefined,
+        launchingThreadId,
       );
 
       const outcome = await invokeWrapped(
@@ -2673,6 +2684,7 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
       callerUser = null,
       callerSurface = "cli",
       humanAction,
+      launchingThreadId,
     ) {
       const resolvedUser = resolveRpcCallerUser(caller, callerUser);
 
@@ -2691,7 +2703,7 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
 
       const sdkCaller = unattendedOwnerPlugin
         ? null
-        : callerContext(user, surface);
+        : callerContext(user, surface, undefined, launchingThreadId);
 
       const passiveWait =
         owner.pluginId === "omnyo-account" &&
@@ -2789,7 +2801,7 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
       return cliContributions();
     },
 
-    async runCliCommand(id, argv, ctx) {
+    async runCliCommand(id, argv, ctx, launchingThreadId) {
       const fail = (stderr: string) =>
         enforcePluginCliOutputLimit(
           { exitCode: 1, stdout: "", stderr },
@@ -2824,6 +2836,7 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
               ctx.experimental_callerUser ?? null,
               ctx.callerSurface ?? "cli",
               signal,
+              launchingThreadId,
             ),
             () => registration.run(argv, { ...ctx, signal }),
           );

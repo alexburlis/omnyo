@@ -183,6 +183,7 @@ import type { PluginSecretStore } from "./plugin-secrets.js";
 export interface PluginSdkCallerContext {
   readonly user: ExperimentalPluginRpcCallerUser | null;
   readonly surface: ExperimentalPluginCallerSurface;
+  readonly launchingThreadId?: string | null;
   readonly membershipGeneration: number | null;
   readonly signal?: AbortSignal;
 }
@@ -208,6 +209,7 @@ export function runWithPluginSdkCaller(
             role: context.user.role,
           }),
     surface: context.surface,
+    launchingThreadId: context.launchingThreadId ?? null,
     membershipGeneration: context.membershipGeneration,
     signal: context.signal,
   });
@@ -470,6 +472,7 @@ function createPluginIdentifiedSdk(args: {
   issueSdkCaller(
     user: ExperimentalPluginRpcCallerUser,
     membershipGeneration: number | null,
+    launchingThreadId: string | null,
   ): PluginRpcCallerCredential;
 }): OmnyoSdk {
   const timeoutFetch = diagnosticRunningReadFetch(
@@ -552,6 +555,7 @@ function createPluginIdentifiedSdk(args: {
         const credential = args.issueSdkCaller(
           caller.user,
           caller.membershipGeneration,
+          caller.launchingThreadId ?? null,
         );
 
         headers.set(PLUGIN_RPC_CALLER_HEADER, credential.token);
@@ -840,6 +844,7 @@ export function createPluginApi(options: {
   issueSdkCaller(
     user: ExperimentalPluginRpcCallerUser,
     membershipGeneration: number | null,
+    launchingThreadId: string | null,
   ): PluginRpcCallerCredential;
   publishSignal: (
     channel: string,
@@ -931,8 +936,13 @@ export function createPluginApi(options: {
   function issueSdkCaller(
     user: ExperimentalPluginRpcCallerUser,
     membershipGeneration: number | null,
+    launchingThreadId: string | null,
   ): PluginRpcCallerCredential {
-    const credential = options.issueSdkCaller(user, membershipGeneration);
+    const credential = options.issueSdkCaller(
+      user,
+      membershipGeneration,
+      launchingThreadId,
+    );
 
     const tracked = {
       token: credential.token,

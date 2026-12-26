@@ -2,6 +2,7 @@ import type { QueryClient } from "@tanstack/react-query";
 import type { SystemConfigResponse } from "@omnyo/server-contract";
 import { systemConfigQueryKey } from "@/hooks/queries/query-keys";
 import { appQueryClient } from "./app-query-client";
+import { parseCanonicalAppOrigin } from "./route-paths";
 
 export function canonicalAppOrigin(
   queryClient: QueryClient = appQueryClient,
@@ -11,9 +12,7 @@ export function canonicalAppOrigin(
     systemConfigQueryKey(),
   );
 
-  return config === undefined
-    ? currentOrigin
-    : new URL(config.serverUrl).origin;
+  return parseCanonicalAppOrigin(config?.serverUrl) ?? currentOrigin;
 }
 
 export function appLinkOrigins(

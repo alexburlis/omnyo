@@ -53,6 +53,8 @@ export const OMNYO_STRIP_THREAD_CALLER_CONTEXT_KEY =
 export const OMNYO_STRIP_AUTOMATION_CALLER_CONTEXT_KEY =
   "omnyoStripAutomationCallerHeader";
 
+const PLUGIN_LAUNCHER_KEY = "omnyoPluginLauncher";
+
 export const OMNYO_CALLER_HOST_SCOPE_CONTEXT_KEY = "omnyoCallerHostScope";
 
 const GATE_AUTH_HEADER_NAME = "x-omnyo-gate-auth";
@@ -96,6 +98,7 @@ declare module "hono" {
     [OMNYO_STRIP_THREAD_CALLER_CONTEXT_KEY]: boolean | undefined;
     [OMNYO_STRIP_AUTOMATION_CALLER_CONTEXT_KEY]: boolean | undefined;
     [OMNYO_CALLER_HOST_SCOPE_CONTEXT_KEY]: CallerHostScope | undefined;
+    [PLUGIN_LAUNCHER_KEY]: string | undefined;
   }
 }
 
@@ -379,6 +382,19 @@ export function getVerifiedCallerThreadId(
   }
 
   return context.req.header(INBOX_CALLER_THREAD_HEADER);
+}
+
+export function setPluginLauncher(context: Context, threadId: string): void {
+  context.set(PLUGIN_LAUNCHER_KEY, threadId);
+}
+
+export function getLaunchingThreadId(
+  context: Pick<Context<{}>, "get" | "req">,
+): string | null {
+  return (
+    context.get(PLUGIN_LAUNCHER_KEY) ??
+    (getVerifiedCallerThreadId(context)?.trim() || null)
+  );
 }
 
 const MEMBER_UI_PREF_PATH = /^\/api\/v1\/preferences\/ui(?:\/[^/]+)?$/u;
@@ -738,7 +754,7 @@ export function assertNotThreadCaller(
 ): void {
   const threadId = context.req.header(INBOX_CALLER_THREAD_HEADER)?.trim();
 
-  if (threadId) {
+  if (threadId || context.get?.(PLUGIN_LAUNCHER_KEY)) {
     throw new ApiError(403, "forbidden", `Thread callers cannot ${action}`);
   }
 }
