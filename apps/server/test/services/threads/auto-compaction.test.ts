@@ -141,6 +141,16 @@ function requestData(args: {
   };
 }
 
+function requestUsage(totalTokens = 250_000) {
+  return {
+    totalTokens,
+    inputTokens: 10,
+    cachedInputTokens: 249_990,
+    outputTokens: 0,
+    reasoningOutputTokens: 0,
+  };
+}
+
 function seedChat(world: World, args: ChatArgs): Thread {
   const { harness } = world;
   const environmentId = args.environmentId ?? world.environmentId;
@@ -233,13 +243,7 @@ function seedChat(world: World, args: ChatArgs): Thread {
     args.anchorAt,
   );
 
-  const usage = {
-    totalTokens: args.contextTokens ?? 250_000,
-    inputTokens: 10,
-    cachedInputTokens: 249_990,
-    outputTokens: 0,
-    reasoningOutputTokens: 0,
-  };
+  const usage = requestUsage(args.contextTokens);
 
   seed(
     "thread/tokenUsage/updated",
@@ -897,6 +901,75 @@ describe("automatic compaction before the prompt cache expires", () => {
         anchorAt + 50 * MINUTE,
       );
       expect(maintenanceRequests(harness, chat.id)).toHaveLength(1);
+    });
+  });
+
+  it("rechecks usage during dispatch and reads later chats after each await", async () => {
+    await withTestHarness(async (harness) => {
+      enableExperiment(harness);
+      const world = seedWorld(harness, "host-auto-compaction-fresh-usage");
+      const now = Date.now();
+      const anchorAt = now - 50 * MINUTE;
+
+      const chats = [
+        seedChat(world, { anchorAt }),
+        seedChat(world, { anchorAt }),
+      ];
+
+      const sweep = createAutoCompactionSweep();
+      const pending = sweep.run(harness.deps, now);
+
+      const usage = requestUsage();
+
+      for (const chat of chats)
+        seedStoredEvent(harness.deps, {
+          threadId: chat.id,
+          environmentId: world.environmentId,
+          providerThreadId: `provider-${chat.id}`,
+          scope: turnScope("turn-2"),
+          sequence:
+            getLatestThreadSequence(harness.db, { threadId: chat.id }) + 1,
+          type: "thread/tokenUsage/updated",
+          data: {
+            tokenUsage: {
+              total: usage,
+              last: usage,
+              modelContextWindow: 1_000_000,
+              promptCacheTtlMs: 3_600_000,
+            },
+          },
+          createdAt: now,
+        });
+
+      await pending;
+
+      for (const chat of chats)
+        expect(maintenanceRequests(harness, chat.id)).toEqual([]);
+
+      await sweep.run(harness.deps, now + 50 * MINUTE);
+
+      for (const chat of chats)
+        expect(maintenanceRequests(harness, chat.id)).toHaveLength(1);
+    });
+  });
+
+  it("uses the stored TTL even when the last provider request is a day old", async () => {
+    await withTestHarness(async (harness) => {
+      enableExperiment(harness);
+      const world = seedWorld(harness, "host-auto-compaction-long-ttl");
+      const now = Date.now();
+      const anchorAt = now - 24 * 60 * MINUTE;
+      const expired = seedChat(world, { anchorAt });
+
+      const due = seedChat(world, {
+        anchorAt,
+        ttlMs: now - anchorAt + 10 * MINUTE,
+      });
+
+      await createAutoCompactionSweep().run(harness.deps, now);
+
+      expect(maintenanceRequests(harness, expired.id)).toEqual([]);
+      expect(maintenanceRequests(harness, due.id)).toHaveLength(1);
     });
   });
 
