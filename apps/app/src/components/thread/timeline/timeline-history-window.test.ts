@@ -46,7 +46,7 @@ describe("rowsFromMountedHistory", () => {
     expect(rowsFromMountedHistory([])).toEqual([]);
   });
 
-  it("returns a shallow copy for a single range with unique row IDs and falls back on duplicates", () => {
+  it("copies a single range and keeps the first row for a repeated ID", () => {
     const first = conversationRow({ id: "r1", text: "one", seq: 1 });
     const second = conversationRow({ id: "r2", text: "two", seq: 2 });
     const uniqueRange = range("p1", [first, second], 1, 2);
@@ -99,7 +99,7 @@ describe("rowsFromMountedHistory", () => {
     }
   });
 
-  it("falls back to prependOlderTimelineRows parity for overlapping ranges with nested turn and delegation rows", () => {
+  it("joins overlapping ranges with nested turn and delegation rows", () => {
     const overlappingRanges: MountedTimelineRange[] = [
       range(
         "older",
@@ -156,5 +156,106 @@ describe("rowsFromMountedHistory", () => {
     expect(rowsFromMountedHistory(overlappingRanges)).toEqual(
       referenceFold(overlappingRanges),
     );
+  });
+
+  it("uses the first occurrence per page and the order of the newest page containing each row", () => {
+    const first = conversationRow({ id: "shared", text: "earliest", seq: 1 });
+
+    const retained = conversationRow({
+      id: "retained",
+      text: "keep me",
+      seq: 2,
+    });
+
+    const other = conversationRow({
+      id: "other",
+      text: "another page",
+      seq: 3,
+    });
+
+    const newest = { ...first, text: "newest" };
+    const repeated = { ...newest, text: "duplicate" };
+
+    const ranges = [
+      range("old", [first, retained]),
+      range("mid", [other, { ...first, text: "middle" }]),
+      range("empty", []),
+      range("new", [newest, other, repeated]),
+    ];
+
+    const rows = rowsFromMountedHistory(ranges);
+    expect(rows).toEqual(referenceFold(ranges));
+    expect(rows[0]).toBe(retained);
+    expect(rows[1]).toBe(newest);
+    expect(rows[2]).toBe(other);
+  });
+
+  it("merges repeated nested children across three fragments without mutating earlier pages", () => {
+    const original = commandRow({ id: "a", command: "pwd", seq: 1 });
+    const second = commandRow({ id: "b", command: "ls", seq: 2 });
+    const updated = { ...original, output: "/workspace" };
+
+    const fragment = (childRows: TimelineRow[]) =>
+      turnRow({
+        id: "turn",
+        children: [delegationRow({ id: "agent", childRows })],
+      });
+
+    const first = fragment([original, original]);
+    const middle = fragment([second]);
+    const last = fragment([updated, original]);
+
+    const ranges = [
+      range("old", [first]),
+      range("mid", [middle]),
+      range("new", [last]),
+    ];
+
+    const rows = rowsFromMountedHistory(ranges);
+    expect(rows).toEqual(referenceFold(ranges));
+    expect(rows).toEqual([fragment([second, updated])]);
+    expect(first).toEqual(fragment([original, original]));
+    expect(last).toEqual(fragment([updated, original]));
+  });
+
+  it("does not revisit the oldest unrelated row for each page after an overlap", () => {
+    let reads = 0;
+
+    const oldest = {
+      ...conversationRow({ id: "oldest", text: "retained", seq: 1 }),
+      get id() {
+        reads += 1;
+
+        return "oldest";
+      },
+    };
+
+    const shared = conversationRow({ id: "shared", text: "initial", seq: 2 });
+
+    const assemble = (count: number) => {
+      const ranges = [
+        range("old", [oldest, shared]),
+        range("update", [{ ...shared, text: "updated" }]),
+        ...Array.from({ length: count }, (_, index) =>
+          range(String(index), [
+            conversationRow({
+              id: String(index),
+              seq: index + 3,
+              text: "next",
+            }),
+          ]),
+        ),
+      ];
+
+      reads = 0;
+      const rows = rowsFromMountedHistory(ranges);
+      expect(rows).toHaveLength(count + 2);
+      expect(rows[0]).toBe(oldest);
+
+      return reads;
+    };
+
+    const short = assemble(1);
+    expect(assemble(126)).toBe(short);
   });
 });
