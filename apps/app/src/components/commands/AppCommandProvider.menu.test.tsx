@@ -238,17 +238,31 @@ it("changes each detail independently and asks before restoring Detailed", () =>
     expect(screen.queryByLabelText("Keep the composer expanded")).toBeNull();
     expect(screen.queryByLabelText(/in the collapsed composer/)).toBeNull();
 
-    for (const choice of choices) {
+    const machineName = screen.getByLabelText<HTMLInputElement>(
+      "Show the default machine name",
+    );
+
+    const detailed = choices.map((item) => item !== machineName);
+    const checked = () => choices.map((item) => item.checked);
+    expect(checked()).toEqual(detailed);
+
+    for (const [index, choice] of choices.entries()) {
+      const expected = [...detailed];
+      expected[index] = !expected[index];
       fireEvent.click(choice);
-      expect(choices.filter((item) => !item.checked)).toEqual([choice]);
+      expect(checked()).toEqual(expected);
       fireEvent.click(choice);
+      expect(checked()).toEqual(detailed);
     }
 
-    fireEvent.click(choices[0]!);
+    const usage = screen.getByLabelText<HTMLInputElement>("Show account usage");
+    fireEvent.click(usage);
+    fireEvent.click(machineName);
     fireEvent.click(screen.getByRole("radio", { name: "Detailed" }));
-    expect(choices[0]!.checked).toBe(false);
+    expect(usage.checked).toBe(false);
+    expect(machineName.checked).toBe(true);
     fireEvent.click(screen.getByRole("button", { name: "Apply Detailed" }));
-    expect(choices.every((item) => item.checked)).toBe(true);
+    expect(checked()).toEqual(detailed);
   } finally {
     localStorage.removeItem("omnyo.interfaceDetail");
     localStorage.removeItem("omnyo.interfaceOptions");
