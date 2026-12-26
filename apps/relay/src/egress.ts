@@ -35,6 +35,7 @@ export function nextUtcMonthStart(at: number): Date {
 export interface EgressCounterOptions {
   sqlite: Database.Database;
   capBytes: number;
+  adminUserId?: string | null;
   now?: () => number;
 }
 
@@ -110,6 +111,10 @@ export function createEgressCounter(
     totals = load(month);
   }
 
+  function limitFor(userId: string): number {
+    return userId === options.adminUserId ? 1_000_000_000_000 : capBytes;
+  }
+
   function usage(userId: string): EgressUsage {
     current();
     const total = totals.get(userId);
@@ -119,7 +124,7 @@ export function createEgressCounter(
       month,
       bytes: total?.bytes ?? 0,
       breakdown: { ...total?.breakdown },
-      capBytes,
+      capBytes: limitFor(userId),
       resetsAt: nextUtcMonthStart(now()),
     };
   }
@@ -143,7 +148,7 @@ export function createEgressCounter(
     isOverCap(userId) {
       current();
 
-      return (totals.get(userId)?.bytes ?? 0) > capBytes;
+      return (totals.get(userId)?.bytes ?? 0) > limitFor(userId);
     },
     usage,
     flush() {

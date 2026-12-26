@@ -47,7 +47,7 @@ describe("legal pages", () => {
   it("states the relay limits and German law in the terms", () => {
     const html = render(TermsRoute);
 
-    expect(html).toContain("150 GB of traffic per account");
+    expect(html).toContain("100 GB of traffic per account");
     expect(html).toContain("5 servers and 20 devices");
     expect(html).toContain("German law applies");
     expect(html).toContain("How the contract is made");
