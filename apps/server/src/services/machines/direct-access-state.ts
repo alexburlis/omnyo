@@ -1,6 +1,11 @@
 import { createHash, randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
-import { getLatestSessionForHost, serverAccessRetirements } from "@omnyo/db";
+import { directMachineOrigin } from "@omnyo/host-daemon-contract";
+import {
+  getAppSettings,
+  getLatestSessionForHost,
+  serverAccessRetirements,
+} from "@omnyo/db";
 import type { HostDirectAccessCoordinatorStatus } from "@omnyo/server-contract";
 import type { WorkSessionDeps } from "../../types.js";
 import { ApiError } from "../../errors.js";
@@ -29,7 +34,16 @@ type Proof = {
   primaryReady: Promise<void>;
 };
 
+interface RouteProbe {
+  hostId: string;
+  sessionId: string;
+  origin: string;
+  receipt: string;
+  expiresAt: number;
+}
+
 type State = {
+  routeProbes: Map<string, RouteProbe>;
   instanceId: string;
   holds: Map<string, DirectAccessHold>;
   proofs: Map<string, Proof>;
@@ -48,6 +62,7 @@ export function directAccessState(deps: Deps): State {
   if (!state) {
     state = {
       instanceId: randomUUID(),
+      routeProbes: new Map(),
       holds: new Map(),
       proofs: new Map(),
       lanes: new Map(),
@@ -56,6 +71,61 @@ export function directAccessState(deps: Deps): State {
   }
 
   return state;
+}
+
+// INVARIANT: Temporary routes never acquire a handoff hold or retire the Connect grant.
+export function offerMachineRoute(
+  deps: Deps,
+  hostId: string,
+  sessionId: string,
+) {
+  const url = directMachineOrigin(getAppSettings(deps.db).machineServerUrl);
+
+  if (!url || isDirectAccessHeld(deps, hostId)) return null;
+  const probes = directAccessState(deps).routeProbes;
+  const now = Date.now();
+
+  for (const [key, probe] of probes) {
+    if (probe.expiresAt <= now || probe.hostId === hostId) probes.delete(key);
+  }
+
+  if (probes.size >= 512) return null;
+  const challenge = randomUUID();
+  const receipt = randomUUID();
+  probes.set(challenge, {
+    hostId,
+    sessionId,
+    origin: url.origin,
+    receipt,
+    expiresAt: now + 15_000,
+  });
+
+  return { origin: url.origin, challenge, receipt };
+}
+
+export function takeMachineRouteReceipt(
+  deps: Deps,
+  challenge: string,
+  host: string | undefined,
+) {
+  const probes = directAccessState(deps).routeProbes;
+  const probe = probes.get(challenge);
+
+  if (!probe) return null;
+  probes.delete(challenge);
+
+  if (
+    probe.expiresAt <= Date.now() ||
+    new URL(probe.origin).host !== host ||
+    directMachineOrigin(getAppSettings(deps.db).machineServerUrl)?.origin !==
+      probe.origin ||
+    getLatestSessionForHost(deps.db, { hostId: probe.hostId })?.id !==
+      probe.sessionId ||
+    isDirectAccessHeld(deps, probe.hostId)
+  )
+    return null;
+
+  return probe.receipt;
 }
 
 export function getDirectRetirement(deps: Deps, hostId: string) {

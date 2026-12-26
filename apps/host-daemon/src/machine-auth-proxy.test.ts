@@ -30,6 +30,7 @@ import {
   unpackHistory,
   type HistoryEntry,
 } from "omnyo-plugin-account-pool/history";
+import { MachineRoutes } from "./machine-routes.js";
 import { createDarwinAgentSandbox } from "./agent-process-containment.js";
 import { WebSocket, WebSocketServer, type RawData } from "ws";
 import {
@@ -1723,6 +1724,104 @@ describe("startMachineAuthProxy", () => {
     }
 
     expect(upstreamRequests).toBe(3);
+  });
+
+  it("keeps Connect credentials off direct pool requests and only falls back before writing", async () => {
+    trustTlsPskUpstream();
+    const routes = new MachineRoutes();
+    const directBodies: string[] = [];
+    const directHeaders: http.IncomingHttpHeaders[] = [];
+    const relayBodies: string[] = [];
+
+    const relay = http.createServer((request, response) => {
+      request.setEncoding("utf8");
+      request.on("data", (chunk: string) => relayBodies.push(chunk));
+      request.on("end", () => response.end("relay"));
+    });
+
+    const direct = https.createServer(
+      { ...TLS_PSK_OPTIONS, pskCallback: () => TLS_PSK },
+      (request, response) => {
+        directHeaders.push(request.headers);
+        request.setEncoding("utf8");
+        request.on("data", (chunk: string) => directBodies.push(chunk));
+        request.on("end", () => {
+          if (directBodies.length > 1) response.destroy();
+          else response.end("direct");
+        });
+      },
+    );
+
+    const [port, relayPort] = await Promise.all([
+      listen(direct),
+      listen(relay),
+    ]);
+
+    const serverHeaders = { "x-omnyo-connect-machine": "relay-fixture" };
+
+    const select = async () => {
+      const offer = routes.beginSession(
+        {
+          serverUrl: "https://relay.example.test",
+          serverHeaders,
+          hostKey: "fixture",
+          logger: {
+            debug: vi.fn(),
+            info: vi.fn(),
+            warn: vi.fn(),
+            error: vi.fn(),
+          },
+        },
+        async () =>
+          new Response(null, {
+            headers: { "x-omnyo-route-receipt": "receipt" },
+          }),
+      );
+
+      await offer?.(
+        new Headers({
+          "x-omnyo-direct-origin": `https://127.0.0.1:${port}`,
+          "x-omnyo-route-probe": "nonce",
+          "x-omnyo-route-receipt": "receipt",
+        }),
+      );
+    };
+
+    const proxy = await startMachineAuthProxy({
+      serverHeaders,
+      routes,
+      serverUrl: `http://127.0.0.1:${relayPort}`,
+    });
+
+    proxies.push(proxy);
+
+    const post = (body: string) =>
+      fetch(proxy.serverUrl + responsesPath, {
+        method: "POST",
+        body,
+        headers: {
+          "x-omnyo-account-pool-token": "pool-fixture",
+          "x-omnyo-connect-machine": "forged",
+        },
+      });
+
+    await select();
+    expect(await (await post("first")).text()).toBe("direct");
+    expect(directHeaders[0]?.authorization).toBe("Bearer fixture");
+    expect(directHeaders[0]?.["x-omnyo-connect-machine"]).toBeUndefined();
+    expect(directHeaders[0]?.["x-omnyo-account-pool-token"]).toBe(
+      "pool-fixture",
+    );
+    expect((await post("uncertain")).status).toBe(502);
+    expect(directBodies).toEqual(["first", "uncertain"]);
+    expect(relayBodies).toEqual([]);
+    expect(await (await post("after")).text()).toBe("relay");
+    await select();
+    expect(routes.direct?.target.port).toBe(String(port));
+    await closeServer(direct);
+    servers.splice(servers.indexOf(direct), 1);
+    expect(await (await post("offline")).text()).toBe("relay");
+    expect(relayBodies).toEqual(["after", "offline"]);
   });
 
   it("retries on a new connection when the upstream TLS handshake never finishes", async () => {

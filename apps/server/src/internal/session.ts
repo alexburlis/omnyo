@@ -9,6 +9,9 @@ import {
 } from "@omnyo/db";
 import {
   HOST_DAEMON_PROTOCOL_VERSION,
+  MACHINE_ROUTE_PROBE,
+  MACHINE_ROUTE_RECEIPT,
+  MACHINE_DIRECT_ORIGIN,
   hostDaemonProjectAttachmentContentQuerySchema,
   hostDaemonSessionOpenRequestSchema,
   SERVER_MOVED_ERROR_CODE,
@@ -30,6 +33,7 @@ import {
   getAuthenticatedDaemon,
 } from "./auth.js";
 import { requireAuthenticatedDaemonSession } from "./session-state.js";
+import { offerMachineRoute } from "../services/machines/direct-access-state.js";
 import { issueImageTicket } from "../services/projects/submitted-images.js";
 import { readAttachment } from "../services/projects/attachments.js";
 import { handleHostSessionOpened } from "./session-owner-side-effects.js";
@@ -305,6 +309,21 @@ export function registerInternalSessionRoutes(
         ),
       },
     );
+
+    if (
+      connectMachineId !== undefined &&
+      payload.hasMachineCredential &&
+      context.req.header(MACHINE_ROUTE_PROBE) === "1"
+    ) {
+      const offer = offerMachineRoute(deps, daemon.hostId, session.id);
+
+      if (offer) {
+        context.header(MACHINE_DIRECT_ORIGIN, offer.origin);
+        context.header(MACHINE_ROUTE_PROBE, offer.challenge);
+        context.header(MACHINE_ROUTE_RECEIPT, offer.receipt);
+        context.header("cache-control", "no-store");
+      }
+    }
 
     return context.json(
       {

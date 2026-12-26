@@ -9,7 +9,11 @@ import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import type { Socket } from "node:net";
 import type { Duplex } from "node:stream";
 
-import { SHARED_PROVIDER_BASE_PATH } from "@omnyo/host-daemon-contract";
+import type { MachineRoutes } from "./machine-routes.js";
+import {
+  isSharedRunProviderRequest,
+  SHARED_PROVIDER_BASE_PATH,
+} from "@omnyo/host-daemon-contract";
 import {
   eligibleHistorySize,
   encodeHistory,
@@ -59,6 +63,7 @@ interface RunAuthorization {
 }
 
 interface StartMachineAuthProxyOptions {
+  routes?: MachineRoutes;
   onImageTiming?: (timing: ImageTiming) => void;
   onRelayTiming?: (timing: {
     mode: "full" | "history" | "images" | "fallback";
@@ -450,6 +455,8 @@ function openUpstreamRequest(
       ? { ...request.headers }
       : allowedRunRequestHeaders(request.headers, request.url);
 
+  delete headers["x-omnyo-connect-machine"];
+  delete headers["x-omnyo-connect-session"];
   delete headers[OMNYO_RUN_TOKEN_HEADER];
   delete headers[HISTORY_HEADER];
   delete headers[HISTORY_ENCODING_HEADER];
@@ -526,6 +533,7 @@ function shouldRetryUpstream(error: Error, attempt: number): boolean {
 }
 
 async function proxyRequest(args: {
+  routes?: MachineRoutes;
   boundPort: number | null;
   serverHeaders: Record<string, string>;
   request: IncomingMessage;
@@ -611,10 +619,23 @@ async function proxyRequest(args: {
       return;
     }
 
+    // SAFETY: Replacing Authorization requires an independently authenticated pool request.
+    const direct =
+      (args.run || args.request.headers["x-omnyo-account-pool-token"]) &&
+      isSharedRunProviderRequest(
+        args.request.method ?? "",
+        args.request.url ?? "",
+      )
+        ? args.routes?.direct
+        : undefined;
+
+    const target = direct?.target ?? args.target;
+    let startedWrite = false;
+
     const current = openUpstreamRequest(
       args.request,
-      args.target,
-      args.serverHeaders,
+      target,
+      direct?.serverHeaders ?? args.serverHeaders,
       args.run,
       history === undefined ? undefined : { patch },
     );
@@ -701,6 +722,16 @@ async function proxyRequest(args: {
     current.on("error", (error) => {
       if (args.response.destroyed || upstream !== current) return;
 
+      if (direct) {
+        direct.failed();
+
+        if (!startedWrite) {
+          forward(1, phase);
+
+          return;
+        }
+      }
+
       if (phase === "full" && shouldRetryUpstream(error, attempt)) {
         forward(attempt + 1, "full");
 
@@ -719,8 +750,10 @@ async function proxyRequest(args: {
         .writeHead(error instanceof UpstreamNotReadyError ? 504 : 502)
         .end();
     });
-    whenUpstreamReady(current, args.target, () => {
-      if (args.response.destroyed || upstream !== current) return;
+    whenUpstreamReady(current, target, () => {
+      if (args.response.destroyed || upstream !== current || current.destroyed)
+        return;
+      startedWrite = true;
 
       if (
         args.run !== undefined &&
@@ -893,6 +926,7 @@ export async function startMachineAuthProxy(
   const server = http.createServer(
     (request, response) =>
       void proxyRequest({
+        routes: options.routes,
         boundPort,
         serverHeaders: options.serverHeaders,
         request,
