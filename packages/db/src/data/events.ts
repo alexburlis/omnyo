@@ -4857,26 +4857,31 @@ const reportsProviderRequestUsage = sql`(
   + COALESCE(json_extract(${events.data}, '$.tokenUsage.last.cacheWriteInputTokens'), 0)
 ) > 0`;
 
+const prepareLatestRequestTokenUsage = (db: DbQueryConnection) =>
+  db
+    .select(storedEventRowSqlFields(null))
+    .from(sql`${events} INDEXED BY events_thread_type_sequence_idx`)
+    .where(
+      and(
+        eq(events.threadId, placeholder("threadId")),
+        gte(events.sequence, placeholder("sequenceStart")),
+        eq(events.type, "thread/tokenUsage/updated"),
+        isNotNestedTurnUsageEvent,
+        reportsProviderRequestUsage,
+      ),
+    )
+    .orderBy(desc(events.sequence))
+    .prepare();
+
 export function getLatestRequestTokenUsageRow(
-  db: DbConnection,
+  db: DbQueryConnection,
   args: ListContextWindowUsageRowsArgs,
 ): StoredEventRow | null {
   return (
-    db
-      .select(storedEventRowFields)
-      .from(events)
-      .where(
-        and(
-          eq(events.threadId, args.threadId),
-          gte(events.sequence, args.sequenceStart),
-          eq(events.type, "thread/tokenUsage/updated"),
-          isNotNestedTurnUsageEvent,
-          reportsProviderRequestUsage,
-        ),
-      )
-      .orderBy(desc(events.sequence))
-      .limit(1)
-      .get() ?? null
+    prepareCachedQuery(db, prepareLatestRequestTokenUsage).get({
+      threadId: args.threadId,
+      sequenceStart: args.sequenceStart,
+    }) ?? null
   );
 }
 
@@ -5017,24 +5022,32 @@ export function getLatestCompletedThreadContextClearSequence(
   db: DbQueryConnection,
   args: GetLatestCompletedThreadContextClearSequenceArgs,
 ): number | null {
-  const conditions: SQL[] = [
-    eq(events.threadId, args.threadId),
-    eq(events.type, "system/operation"),
-    sql`json_extract(${events.data}, '$.operation') = ${THREAD_CONTEXT_CLEAR_OPERATION}`,
-    sql`json_extract(${events.data}, '$.status') = 'completed'`,
-  ];
+  const bounded = args.atOrBeforeSequence !== undefined;
 
-  if (args.atOrBeforeSequence !== undefined) {
-    conditions.push(lte(events.sequence, args.atOrBeforeSequence));
-  }
-
-  const row = db
-    .select({ sequence: events.sequence })
-    .from(events)
-    .where(and(...conditions))
-    .orderBy(desc(events.sequence))
-    .limit(1)
-    .get();
+  const row = prepareCachedQueryVariant(
+    db,
+    `events.latestCompletedContextClear:${bounded}`,
+    (connection) =>
+      connection
+        .select({ sequence: sql<number>`${events.sequence}` })
+        .from(sql`${events} INDEXED BY events_thread_type_sequence_idx`)
+        .where(
+          and(
+            eq(events.threadId, placeholder("threadId")),
+            eq(events.type, "system/operation"),
+            sql`json_extract(${events.data}, '$.operation') = ${THREAD_CONTEXT_CLEAR_OPERATION}`,
+            sql`json_extract(${events.data}, '$.status') = 'completed'`,
+            bounded
+              ? lte(events.sequence, placeholder("atOrBeforeSequence"))
+              : undefined,
+          ),
+        )
+        .orderBy(desc(events.sequence))
+        .prepare(),
+  ).get({
+    threadId: args.threadId,
+    atOrBeforeSequence: args.atOrBeforeSequence,
+  });
 
   return row?.sequence ?? null;
 }
