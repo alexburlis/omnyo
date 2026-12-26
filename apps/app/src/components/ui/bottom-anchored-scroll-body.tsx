@@ -233,6 +233,55 @@ export function syncBottomAnchoredLayout(
   if ("syncLayout" in anchor && anchor.syncLayout) anchor.syncLayout();
 }
 
+const COMPOSER_SCROLL_QUIET_MS = 140;
+
+function trackComposerScroll() {
+  let moving: { footer: HTMLElement; until: number; timer: number } | undefined;
+
+  const finish = () => {
+    if (!moving) return;
+    window.clearTimeout(moving.timer);
+    moving.footer.removeAttribute("data-timeline-scrolling");
+    moving = undefined;
+  };
+
+  const settle = () => {
+    if (!moving) return;
+    const remaining = moving.until - window.performance.now();
+
+    if (remaining > 0) {
+      moving.timer = window.setTimeout(settle, Math.ceil(remaining));
+
+      return;
+    }
+
+    finish();
+  };
+
+  return {
+    scroll(footer: HTMLElement | null) {
+      if (moving && moving.footer !== footer) finish();
+
+      if (!footer) return;
+      const until = window.performance.now() + COMPOSER_SCROLL_QUIET_MS;
+
+      if (moving) {
+        moving.until = until;
+
+        return;
+      }
+
+      footer.setAttribute("data-timeline-scrolling", "");
+      moving = {
+        footer,
+        until,
+        timer: window.setTimeout(settle, COMPOSER_SCROLL_QUIET_MS),
+      };
+    },
+    finish,
+  };
+}
+
 function maxScrollOffset(scrollArea: HTMLElement): number {
   return Math.max(0, scrollArea.scrollHeight - scrollArea.clientHeight);
 }
@@ -1637,9 +1686,12 @@ export function BottomAnchoredScrollBody({
 
     if (!container || !scrollArea || !scrollContent) return;
 
+    const composerScroll = trackComposerScroll();
+
     const onScroll = (event: Event) => {
       if (event.target !== scrollArea) return;
       latestRef.current.handleScroll();
+      composerScroll.scroll(footerRef.current);
     };
 
     const onScrollToTop = (event: Event) => {
@@ -1864,6 +1916,7 @@ export function BottomAnchoredScrollBody({
       syncLayoutCallbackRef.current = null;
       resizeObserver?.disconnect();
       timelineWidth.finish();
+      composerScroll.finish();
       container.removeEventListener("scroll", onScroll, true);
       scrollArea.removeEventListener("scrollend", onScrollEnd);
       scrollArea.removeEventListener("wheel", onWheel);

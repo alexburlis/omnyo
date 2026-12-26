@@ -1347,6 +1347,10 @@
       backdrop-filter: var(--material-composer-filter);
     }
 
+    [data-timeline-scrolling] [data-follow-up-composer-anchor] {
+      --material-composer-filter: var(--material-composer-static-filter);
+    }
+
     @supports (mask-composite: exclude) {
       [data-follow-up-composer-anchor]:is(
           [data-composer-prompt-visible],
@@ -1689,8 +1693,10 @@ html[data-window-vibrancy]
     animation-delay: calc(var(--composer-sweep-duration) / -2);
   }
 
-  :is([inert], [aria-hidden="true"]) [data-composer-working]::before,
-  :is([inert], [aria-hidden="true"]) [data-composer-working]::after {
+  :is([inert], [aria-hidden="true"], [data-timeline-scrolling])
+    [data-composer-working]::before,
+  :is([inert], [aria-hidden="true"], [data-timeline-scrolling])
+    [data-composer-working]::after {
     animation-play-state: paused;
   }
 }
