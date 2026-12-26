@@ -436,6 +436,7 @@ function renderPromptBox(
     targetHostId?: string | null;
     openAttachment?: (request: OpenAttachmentRequest) => void;
     compact?: boolean;
+    inDialog?: boolean;
     props?: Partial<PromptBoxProps>;
   } = {},
 ) {
@@ -537,12 +538,23 @@ function renderPromptBox(
     );
   }
 
-  const ui = (
+  const composer = (
     <MemoryRouter>
       <AttachmentOpenerContext.Provider value={options.openAttachment ?? null}>
         <PromptBoxHarness targetHostId={options.targetHostId} />
       </AttachmentOpenerContext.Provider>
     </MemoryRouter>
+  );
+
+  const ui = options.inDialog ? (
+    <Dialog open>
+      <DialogContent className="overflow-visible" aria-describedby={undefined}>
+        <DialogTitle>New chat</DialogTitle>
+        {composer}
+      </DialogContent>
+    </Dialog>
+  ) : (
+    composer
   );
 
   const view = render(
@@ -827,6 +839,42 @@ describe("suppressPromptEditorAnchorActivation", () => {
 });
 
 describe("PromptBoxInternal composer popups", () => {
+  it.each(["pointer", "keyboard"] as const)(
+    "selects an installed skill by %s inside New chat",
+    async (method) => {
+      const { changes, promptBoxRef, onSubmit } = renderPromptBox("Use ", {
+        inDialog: true,
+        commandSuggestions: [
+          createCommandSuggestion("read", { source: "skill" }),
+          createCommandSuggestion("review", { source: "skill" }),
+        ],
+      });
+
+      await focusPromptEnd(promptBoxRef);
+      await act(async () => promptBoxRef.current?.insertTextAtCursor("/re"));
+      const skill = await screen.findByRole("option", { name: "review" });
+      const editor = getPromptEditorElement();
+      expect(document.activeElement).toBe(editor);
+
+      if (method === "pointer") {
+        expect(getComputedStyle(skill).pointerEvents).toBe("auto");
+        fireEvent.pointerDown(skill);
+        fireEvent.mouseDown(skill, { button: 0 });
+      } else {
+        fireEvent.keyDown(editor, { key: "ArrowDown" });
+        expect(skill.getAttribute("aria-selected")).toBe("true");
+        fireEvent.keyDown(editor, { key: "Enter" });
+      }
+
+      await waitFor(() => expect(latestValue(changes)).toBe("Use /review "));
+      expect(latestChange(changes)?.mentions).toEqual([
+        createCommandMention("review", { start: 4, source: "skill" }),
+      ]);
+      expect(onSubmit).not.toHaveBeenCalled();
+      expect(screen.getByRole("dialog", { name: "New chat" })).toBeTruthy();
+    },
+  );
+
   it.each(["keyboard", "pointer"] as const)(
     "opens Find skills from the slash menu by %s and carries the query",
     async (method) => {
@@ -1089,7 +1137,7 @@ describe("PromptBoxInternal composer popups", () => {
     }
   });
 
-  it("focuses an interactive popup input mounted asynchronously after open", async () => {
+  async function checkDelayedSearchFocus(inDialog: boolean) {
     function AsyncPopup() {
       const [ready, setReady] = useState(false);
       useEffect(() => {
@@ -1122,6 +1170,7 @@ describe("PromptBoxInternal composer popups", () => {
     );
     const promptBoxRef = createRef<PromptBoxHandle>();
     renderPromptBox("", {
+      inDialog,
       props: {
         promptBoxRef,
         onSubmit: vi.fn(),
@@ -1142,6 +1191,21 @@ describe("PromptBoxInternal composer popups", () => {
     });
 
     await waitFor(() => expect(document.activeElement).toBe(delayed));
+  }
+
+  it("focuses an interactive popup input mounted asynchronously after open", async () => {
+    await checkDelayedSearchFocus(false);
+  });
+
+  it("keeps keyboard focus in Find skills inside New chat", async () => {
+    await checkDelayedSearchFocus(true);
+    fireEvent.keyDown(screen.getByRole("textbox", { name: "Delayed search" }), {
+      key: "Escape",
+    });
+    await waitFor(() =>
+      expect(document.activeElement).toBe(getPromptEditorElement()),
+    );
+    expect(screen.getByRole("dialog", { name: "New chat" })).toBeTruthy();
   });
 
   function SavedPrompts() {
