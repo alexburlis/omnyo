@@ -41,9 +41,14 @@ const event = access.extend({
   decision: decision.or(z.enum(["revoke", "expired"])),
 });
 
-export const machineAccessAutomaticSchema = z.strictObject({
-  targetHostId: id,
-});
+export const machineAccessAutomaticSchema = z.union([
+  z.strictObject({ targetHostId: id }),
+  z.strictObject({ allMachines: z.literal(true) }),
+]);
+
+export type MachineAccessAutomatic = z.infer<
+  typeof machineAccessAutomaticSchema
+>;
 
 const automaticGrant = z.object({
   id,
@@ -64,6 +69,14 @@ export type CrossProjectCommandsChange = z.infer<
 >;
 
 export const machineAccessStateSchema = z.object({
+  globalAutomatic: z
+    .object({
+      grantId: id.nullable(),
+      audit: z.array(
+        z.object({ id, createdAt: z.number(), enabled: z.boolean() }),
+      ),
+    })
+    .optional(),
   crossProject: z
     .object({
       enabled: z.boolean(),

@@ -65,8 +65,8 @@ export function registerMachineAccessRoutes(app: Hono, deps: AppDeps) {
 
     return context.json({ ok: true as const });
   });
-  post(routes.automatic, (context, { targetHostId }) => {
-    authorizeAutomaticAccess(deps, owner(context), targetHostId);
+  post(routes.automatic, (context, input) => {
+    authorizeAutomaticAccess(deps, owner(context), input);
 
     return context.json({ ok: true as const });
   });

@@ -63,7 +63,7 @@ const request: MachineAccessRequest = {
   ...subject,
   id: "request_1",
   detail: "git status\nWorking directory /repo",
-  expiresAt: subject.createdAt + 120_000,
+  expiresAt: subject.createdAt + 60 * 60_000,
 };
 
 const automation = {
@@ -164,14 +164,27 @@ function mount({
         );
       }
 
-      writes.push({ path: url.pathname, body: JSON.parse(String(init.body)) });
+      const body = JSON.parse(String(init.body));
+      writes.push({ path: url.pathname, body });
 
       if (fail) return Response.json({ error: "changed" }, { status: 409 });
 
       if (url.pathname.endsWith("/cross-project"))
         return Response.json({ ok: true });
 
-      if (url.pathname.endsWith("/automatic"))
+      if (
+        state.globalAutomatic &&
+        (body.allMachines || body.id === "global-grant")
+      ) {
+        state.globalAutomatic.grantId = body.allMachines
+          ? "global-grant"
+          : null;
+        state.globalAutomatic.audit.unshift({
+          id: "change-" + writes.length,
+          createdAt: Date.now(),
+          enabled: Boolean(body.allMachines),
+        });
+      } else if (url.pathname.endsWith("/automatic"))
         state.automatic = [
           {
             id: "machine-grant",
@@ -228,6 +241,76 @@ afterEach(() => {
 });
 
 describe("Cross-machine permissions", () => {
+  it("toggles all machines with one click and keeps individual rules and history", async () => {
+    const { writes } = mount({
+      settings: true,
+      detail: true,
+      globalAutomatic: { grantId: null, audit: [] },
+      crossProject: { enabled: false, overrides: [] },
+      automatic: [
+        {
+          id: "machine-grant",
+          targetHostId: subject.targetHostId,
+          createdAt: subject.createdAt,
+        },
+      ],
+    });
+
+    const control = await screen.findByRole("switch", {
+      name: "Auto access for all machines",
+    });
+
+    expect(control.getAttribute("aria-checked")).toBe("false");
+    expect(control.getAttribute("aria-description")).toContain(
+      "run any command",
+    );
+    fireEvent.click(control);
+    await waitFor(() =>
+      expect(control.getAttribute("aria-checked")).toBe("true"),
+    );
+    expect(
+      screen
+        .getByRole("switch", {
+          name: "Allow cross-project commands by default",
+        })
+        .getAttribute("aria-checked"),
+    ).toBe("false");
+    expect(
+      screen
+        .getByRole("switch", {
+          name: "Keep auto access to Builder when global access is off",
+        })
+        .getAttribute("aria-checked"),
+    ).toBe("true");
+    fireEvent.click(control);
+    await waitFor(() =>
+      expect(control.getAttribute("aria-checked")).toBe("false"),
+    );
+    expect(
+      screen
+        .getByRole("switch", { name: "Automatic access to Builder" })
+        .getAttribute("aria-checked"),
+    ).toBe("true");
+    fireEvent.click(screen.getByText(/Recent decisions/));
+    expect(screen.getAllByText("All machines")).toHaveLength(2);
+    expect(writes).toEqual([
+      { path: "/api/v1/machine-access/automatic", body: { allMachines: true } },
+      { path: "/api/v1/machine-access/revoke", body: { id: "global-grant" } },
+    ]);
+  });
+
+  it("leaves global access off when saving fails", async () => {
+    mount({
+      settings: true,
+      globalAutomatic: { grantId: null, audit: [] },
+      fail: true,
+    });
+    const control = await screen.findByRole("switch");
+    fireEvent.click(control);
+    await screen.findByRole("alert");
+    expect(control.getAttribute("aria-checked")).toBe("false");
+  });
+
   it("enables a machine without a pending request and revokes just the machine grant", async () => {
     const { writes, state } = mount({
       settings: true,
@@ -541,6 +624,11 @@ describe("Cross-machine permissions", () => {
 
     const notice = await screen.findByRole("status");
     expect(notice.textContent).toContain("expired");
+    expect(
+      screen
+        .getByRole("link", { name: "Manage auto access" })
+        .getAttribute("href"),
+    ).toBe("/settings/machines#automatic-machine-access");
     expect(notice.textContent).toContain("Laptop → Builder");
     expect(notice.textContent).not.toContain("Private host");
     expect(
@@ -565,6 +653,27 @@ describe("Cross-machine permissions", () => {
       ).toBeNull(),
     );
     expect(screen.queryByRole("status")).toBeNull();
+    expect(writes).toEqual([]);
+  });
+
+  it("retires the old inspection notice after enabling automatic access without replaying it", async () => {
+    const { state, queryClient, writes } = mount({
+      audit: [
+        {
+          ...subject,
+          id: "expired",
+          capability: "inspect",
+          decision: "expired",
+        },
+      ],
+    });
+
+    await screen.findByRole("status");
+    state.globalAutomatic = { grantId: "global-grant", audit: [] };
+    await act(async () => {
+      await queryClient.invalidateQueries({ queryKey: ["machineAccess"] });
+    });
+    await waitFor(() => expect(screen.queryByRole("status")).toBeNull());
     expect(writes).toEqual([]);
   });
 
@@ -674,7 +783,7 @@ describe("Cross-machine permissions", () => {
   it.each([
     ["Allow once", "once"],
     ["Allow this chat", "chat"],
-    ["Allow project…", "project"],
+    ["Always allow", "project"],
     ["Deny", "deny"],
   ])(
     "restricts the card to this chat and sends %s for the reviewed request",
@@ -702,17 +811,11 @@ describe("Cross-machine permissions", () => {
       expect(card.textContent).toContain(request.detail);
       expect(card.textContent).toContain("privileges");
       expect(card.textContent).not.toContain("Other command");
+      expect(card.textContent).toContain(
+        "all chats in Repository from Laptop to Builder",
+      );
+      expect(card.textContent).toContain("60 min left");
       fireEvent.click(screen.getByRole("button", { name: label }));
-
-      if (decision === "project") {
-        expect(writes).toEqual([]);
-        expect(card.textContent).toContain(
-          "every interactive chat in Repository",
-        );
-        fireEvent.click(
-          screen.getByRole("button", { name: "Allow all project chats" }),
-        );
-      }
 
       await waitFor(() => expect(screen.queryByRole("region")).toBeNull());
       expect(writes).toEqual([
