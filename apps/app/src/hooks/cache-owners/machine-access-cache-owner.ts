@@ -42,12 +42,19 @@ export function useMachineAccess(
 
 type AccessApi = (typeof apiClient)["machine-access"];
 
+type ActionKind =
+  | "decide"
+  | "authorize"
+  | "automatic"
+  | "cross-project"
+  | "revoke";
+
 type Action = {
-  [K in "decide" | "authorize" | "automatic" | "revoke"]: {
+  [K in ActionKind]: {
     kind: K;
     json: Parameters<AccessApi[K]["$post"]>[0]["json"];
   };
-}["decide" | "authorize" | "automatic" | "revoke"];
+}[ActionKind];
 
 function submitAction(action: Action) {
   const api = apiClient["machine-access"];
@@ -58,6 +65,10 @@ function submitAction(action: Action) {
       return request(api.decide.$post({ json: action.json }, options));
     case "automatic":
       return request(api.automatic.$post({ json: action.json }, options));
+    case "cross-project":
+      return request(
+        api["cross-project"].$post({ json: action.json }, options),
+      );
     case "authorize":
       return request(api.authorize.$post({ json: action.json }, options));
     case "revoke":

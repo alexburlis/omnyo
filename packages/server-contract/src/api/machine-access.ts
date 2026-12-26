@@ -51,7 +51,25 @@ const automaticGrant = z.object({
   createdAt: z.number(),
 });
 
+export const crossProjectCommandsSchema = z.union([
+  z.strictObject({ enabled: z.boolean() }),
+  z.strictObject({
+    targetHostId: id,
+    mode: z.enum(["inherit", "allow", "block"]),
+  }),
+]);
+
+export type CrossProjectCommandsChange = z.infer<
+  typeof crossProjectCommandsSchema
+>;
+
 export const machineAccessStateSchema = z.object({
+  crossProject: z
+    .object({
+      enabled: z.boolean(),
+      overrides: z.array(z.object({ targetHostId: id, enabled: z.boolean() })),
+    })
+    .optional(),
   automatic: z.array(automaticGrant).optional(),
   automaticAudit: z
     .array(
