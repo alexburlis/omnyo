@@ -32,6 +32,10 @@ import {
 import { buildPluginProviderRegistration } from "../../src/services/providers/plugin-provider-registration.js";
 import type { DiscoveredSkill } from "@omnyo/host-daemon-contract";
 import { setPluginAgentContributions } from "../../src/services/plugins/plugin-agent-contributions.js";
+import {
+  clearThreadContextCatalogs,
+  validateCompactToolCallDispatch,
+} from "../../src/services/threads/context-catalog.js";
 import { readSkillTreeManifest } from "../../src/services/skills/injected-skills.js";
 import type { PluginAgentToolContribution } from "../../src/services/plugins/plugin-service.js";
 import {
@@ -1672,6 +1676,95 @@ describe("thread runtime config", () => {
       });
     },
   );
+
+  it("reads registered schemas once per compact catalog with plugin tools", async () => {
+    await withTestHarness(async (harness) => {
+      const { thread, environment } = seedThreadFixture(harness, {
+        environment: {
+          path: "/tmp/runtime-plugin-schemas",
+          environmentProviderId: "project-checkout",
+        },
+        thread: { providerId: "codex" },
+      });
+
+      const registered = Array.from({ length: 33 }, (_, index) => ({
+        pluginId: "demo",
+        instructions: null,
+        tool: {
+          name: `demo_${index}`,
+          description: "Demo",
+          inputSchema: { type: "object", title: `Tool ${index}` },
+        },
+      }));
+
+      const effective = { type: "object", required: ["count"] };
+
+      const selected = registered.slice(0, 32).map(({ tool, ...entry }) => ({
+        ...entry,
+        tool: { ...tool, inputSchema: effective },
+      }));
+
+      const listAgentTools = vi.fn(() => registered);
+      const findAgentTool = vi.fn(() => undefined);
+
+      setPluginAgentContributions({
+        listSkillRootContributions: () => [],
+        listAgentTools,
+        listInstructionContributions: () => [],
+        findAgentTool,
+        invokeAgentTool: async () => ({ success: false, contentItems: [] }),
+        resolveMention: async () => ({ ok: false, error: "unused" }),
+        resolveAgentConfiguration: async () => ({
+          tools: selected,
+          selectedSkillIdsByPlugin: new Map(),
+          dynamicInstructions: [],
+        }),
+      });
+
+      const resolve = () =>
+        resolveThreadRuntimeCommandConfig(harness.deps, {
+          thread,
+          environment,
+          model: "test-model",
+          contextMode: "compact",
+        });
+
+      try {
+        const first = await resolve();
+        expect(listAgentTools).toHaveBeenCalledTimes(1);
+        expect(findAgentTool).not.toHaveBeenCalled();
+        expect(first.dynamicTools).not.toContainEqual(
+          expect.objectContaining({ name: "demo_32" }),
+        );
+
+        const call = {
+          threadId: thread.id,
+          catalogRevision: first.catalogRevision,
+          toolName: "demo_31",
+          currentRegisteredSchema: registered[31]!.tool.inputSchema,
+        };
+
+        expect(
+          validateCompactToolCallDispatch({ ...call, arguments: {} }),
+        ).toMatchObject({ ok: false, reason: "invalid-arguments" });
+        expect(
+          validateCompactToolCallDispatch({ ...call, arguments: { count: 1 } }),
+        ).toEqual({ ok: true });
+
+        registered[31]!.tool.inputSchema = { type: "object", title: "Updated" };
+        const second = await resolve();
+        expect(second.catalogRevision).not.toBe(first.catalogRevision);
+        expect(listAgentTools).toHaveBeenCalledTimes(2);
+
+        selected.length = 0;
+        await resolve();
+        expect(listAgentTools).toHaveBeenCalledTimes(2);
+      } finally {
+        clearThreadContextCatalogs(thread.id);
+        setPluginAgentContributions(undefined);
+      }
+    });
+  });
 
   it("resolves the workspace, storage path, and environment directory dynamic tool", async () => {
     await withTestHarness(async (harness) => {
