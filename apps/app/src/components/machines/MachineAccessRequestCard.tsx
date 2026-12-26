@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Link } from "react-router-dom";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { OmnyoHttpError } from "@omnyo/sdk/browser";
 import type {
@@ -93,13 +94,16 @@ export function MachineAccessRequestCard({
   entry: MachineAccessRequest;
 }) {
   const { pending, submit, failed } = useMachineAccessAction(entry.id);
-  const [confirmProject, setConfirmProject] = useState(false);
   const remaining = Math.ceil((entry.expiresAt - useSecondTick()) / 1_000);
   const isSpawn = entry.capability === "spawn";
   const automated = !isSpawn && entry.automationId !== null;
 
   if (remaining <= 0)
-    return <p className="text-xs text-subtle-foreground">Request expired.</p>;
+    return (
+      <p className="text-xs text-subtle-foreground">
+        Request expired. No access granted.
+      </p>
+    );
 
   function decide(decision: "once" | "deny" | MachineAccessGrant["scope"]) {
     submit({ kind: "decide", json: { id: entry.id, decision } });
@@ -121,16 +125,17 @@ export function MachineAccessRequestCard({
         {accessKinds[entry.capability].warning}{" "}
         {!isSpawn &&
           (entry.capability === "command"
-            ? "Saved access allows any command on the target machine."
-            : "Saved access covers the whole target machine.")}
+            ? "Saved access allows any command on this machine."
+            : "Saved access covers this whole machine.")}
       </p>
       {automated ? (
         <p>Approval applies only to future runs of this automation.</p>
-      ) : confirmProject ? (
+      ) : !isSpawn ? (
         <p>
-          Allow this access for every interactive chat in{" "}
-          <bdi>{entry.projectName || entry.projectId}</bdi> from this source
-          machine?
+          <strong>Always allow</strong> saves this permission for all chats in{" "}
+          <bdi>{entry.projectName || entry.projectId}</bdi> from{" "}
+          <bdi>{entry.sourceName || entry.sourceHostId}</bdi> to{" "}
+          <bdi>{entry.targetName || entry.targetHostId}</bdi>.
         </p>
       ) : null}
       <div className="flex flex-wrap items-center gap-1.5">
@@ -143,17 +148,6 @@ export function MachineAccessRequestCard({
         >
           Deny
         </Button>
-        {!automated && !confirmProject && (
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            disabled={pending}
-            onClick={() => decide("once")}
-          >
-            Allow once
-          </Button>
-        )}
         {automated ? (
           <Button
             type="button"
@@ -164,28 +158,17 @@ export function MachineAccessRequestCard({
           >
             Allow automation
           </Button>
-        ) : confirmProject ? (
-          <>
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              disabled={pending}
-              onClick={() => setConfirmProject(false)}
-            >
-              Back
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              disabled={pending}
-              onClick={() => decide("project")}
-            >
-              Allow all project chats
-            </Button>
-          </>
-        ) : !isSpawn ? (
+        ) : (
+          <Button
+            type="button"
+            size="sm"
+            disabled={pending}
+            onClick={() => decide("once")}
+          >
+            Allow once
+          </Button>
+        )}
+        {!automated && !isSpawn && (
           <>
             <Button
               type="button"
@@ -201,17 +184,23 @@ export function MachineAccessRequestCard({
               size="sm"
               variant="outline"
               disabled={pending}
-              onClick={() => setConfirmProject(true)}
+              onClick={() => decide("project")}
             >
-              Allow project…
+              Always allow
             </Button>
           </>
-        ) : null}
-        <span className="text-subtle-foreground tabular-nums">
-          {remaining > 120
-            ? "Expires " + new Date(entry.expiresAt).toLocaleString()
-            : "Expires in " + remaining + "s"}
-        </span>
+        )}
+        <time
+          className="ml-auto text-subtle-foreground tabular-nums"
+          dateTime={new Date(entry.expiresAt).toISOString()}
+          title={new Date(entry.expiresAt).toLocaleString()}
+        >
+          {remaining > 3600
+            ? Math.ceil(remaining / 3600) + " hr left"
+            : remaining >= 60
+              ? Math.ceil(remaining / 60) + " min left"
+              : remaining + " s left"}
+        </time>
       </div>
       {failed ? (
         <p role="alert">
@@ -308,6 +297,17 @@ function RecentMachineAccess({
   if (!last || last.decision !== "expired" || last.id === dismissed)
     return null;
 
+  if (
+    last.capability !== "spawn" &&
+    (snapshot.data.globalAutomatic?.grantId ||
+      snapshot.data.automatic?.some(
+        (grant) =>
+          grant.targetHostId === last.targetHostId &&
+          grant.createdAt >= last.createdAt,
+      ))
+  )
+    return null;
+
   return (
     <div
       role="status"
@@ -320,7 +320,17 @@ function RecentMachineAccess({
           <bdi>{last.sourceName || last.sourceHostId}</bdi> →{" "}
           <bdi>{last.targetName || last.targetHostId}</bdi>
         </p>
-        <p>Ask for a new request in this chat.</p>
+        <p>
+          This attempt didn’t run. Retry it in this chat.{" "}
+          {last.capability !== "spawn" && (
+            <Link
+              to="/settings/machines#automatic-machine-access"
+              className="underline underline-offset-2"
+            >
+              Manage auto access
+            </Link>
+          )}
+        </p>
       </div>
       <Button
         type="button"

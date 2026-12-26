@@ -17,6 +17,7 @@ import {
   redactCredentialText,
 } from "@omnyo/domain";
 import type {
+  MachineAccessAutomatic,
   MachineAccessRequest,
   MachineAccessGrant,
   MachineAccessState,
@@ -228,49 +229,58 @@ function key(subject: Subject, scope: MachineAccessGrant["scope"]) {
   );
 }
 
-function machineKey(ownerId: string, targetHostId: string) {
+function machineKey(ownerId: string, targetHostId: string | null) {
   return JSON.stringify(["machine", ownerId, targetHostId]);
 }
 
-function automaticKey(subject: Subject) {
-  return subject.kind === "interactive" &&
-    subject.automaticEligible &&
-    (subject.capability === "command" ||
+function automaticKeys(subject: Subject) {
+  if (
+    subject.kind !== "interactive" ||
+    !subject.automaticEligible ||
+    !(
+      subject.capability === "command" ||
       subject.capability === "read" ||
       subject.capability === "write" ||
-      subject.capability === "inspect")
-    ? machineKey(subject.ownerId, subject.targetHostId)
-    : null;
+      subject.capability === "inspect"
+    )
+  )
+    return [];
+
+  return [
+    machineKey(subject.ownerId, subject.targetHostId),
+    machineKey(subject.ownerId, null),
+  ];
 }
 
+/** Bind commands to the narrowest grant so disabling a broader one preserves access. */
 function keys(subject: Subject) {
   return subject.kind === "automation"
     ? [key(subject, "automation")]
-    : [key(subject, "chat"), key(subject, "project")];
+    : [
+        key(subject, "chat"),
+        key(subject, "project"),
+        ...automaticKeys(subject),
+      ];
 }
 
-/** Prefer narrower grants so disabling automatic access preserves their terminal bindings. */
 function findGrant(deps: AppDeps, subject: Subject) {
-  const grant = deps.db
+  const candidates = keys(subject);
+
+  const grants = deps.db
     .select()
     .from(decisions)
     .where(
-      and(
-        isNull(decisions.revokedAt),
-        inArray(decisions.grantKey, keys(subject)),
-      ),
+      and(isNull(decisions.revokedAt), inArray(decisions.grantKey, candidates)),
     )
-    .get();
+    .all();
 
-  const automatic = automaticKey(subject);
+  for (const candidate of candidates) {
+    const grant = grants.find((row) => row.grantKey === candidate);
 
-  if (grant || !automatic) return grant;
+    if (grant) return grant;
+  }
 
-  return deps.db
-    .select()
-    .from(decisions)
-    .where(and(isNull(decisions.revokedAt), eq(decisions.grantKey, automatic)))
-    .get();
+  return undefined;
 }
 
 function record(deps: AppDeps, subject: Subject, decision: Choice | "expired") {
@@ -389,9 +399,14 @@ function automationSubject(
 export function authorizeAutomaticAccess(
   deps: AppDeps,
   ownerId: string,
-  targetHostId: string,
+  input: MachineAccessAutomatic,
 ) {
-  if (availableHost(deps, ownerId, targetHostId)?.type !== "persistent")
+  const targetHostId = "allMachines" in input ? null : input.targetHostId;
+
+  if (
+    targetHostId !== null &&
+    availableHost(deps, ownerId, targetHostId)?.type !== "persistent"
+  )
     stale();
   const grantKey = machineKey(ownerId, targetHostId);
   deps.db
@@ -399,7 +414,8 @@ export function authorizeAutomaticAccess(
     .values({
       id: randomUUID(),
       ownerId,
-      targetHostId,
+      // INVARIANT: Unscoped IDs use the empty string. Only the grant key authorizes access.
+      targetHostId: targetHostId ?? "",
       grantKey,
       sourceHostId: "",
       projectId: "",
@@ -415,7 +431,8 @@ export function authorizeAutomaticAccess(
   notifyOwner(deps, ownerId);
 
   for (const pending of pendingFor(deps).values()) {
-    if (automaticKey(pending.subject) === grantKey) pending.settle("machine");
+    if (automaticKeys(pending.subject).includes(grantKey))
+      pending.settle("machine");
   }
 }
 
@@ -455,6 +472,7 @@ export function machineAccessState(
   }
 
   if (pendingOnly) return state;
+  state.globalAutomatic = { grantId: null, audit: [] };
   state.automatic = [];
   state.automaticAudit = [];
   state.automations = listAgentAutomations(deps).filter(
@@ -476,7 +494,11 @@ export function machineAccessState(
     const { capability } = row;
 
     if (capability === "interactive") {
-      if (row.decision === "machine")
+      if (row.decision !== "machine") continue;
+
+      if (row.grantKey === machineKey(ownerId, null))
+        state.globalAutomatic.grantId = row.id;
+      else
         state.automatic.push({
           id: row.id,
           targetHostId: row.targetHostId,
@@ -530,14 +552,20 @@ export function machineAccessState(
     .limit(50)
     .all()) {
     if (row.capability === "interactive") {
-      state.automaticAudit.push({
+      const event = {
         id: row.id,
         createdAt: row.createdAt,
-        targetHostId: row.targetHostId,
-        targetName:
-          getHost(deps.db, row.targetHostId)?.name ?? row.targetHostId,
         enabled: row.decision === "machine",
-      });
+      };
+
+      if (row.targetHostId === "") state.globalAutomatic.audit.push(event);
+      else
+        state.automaticAudit.push({
+          ...event,
+          targetHostId: row.targetHostId,
+          targetName:
+            getHost(deps.db, row.targetHostId)?.name ?? row.targetHostId,
+        });
       continue;
     }
 
@@ -679,7 +707,7 @@ function waitForDecision(
     );
   const createdAt = Date.now();
   const id = randomUUID();
-  const ttl = automated ? 24 * 60 * 60_000 : 120_000;
+  const ttl = (automated ? 24 : 1) * 60 * 60_000;
 
   const request: MachineAccessRequest = {
     id,
@@ -763,7 +791,7 @@ function waitForDecision(
         if (result === "machine") {
           const grant = findGrant(deps, current);
 
-          if (!grant || !automaticKey(current)) stale();
+          if (!grant || !automaticKeys(current).length) stale();
           resolve(grant);
         } else resolve(record(deps, current, result));
       } catch (error) {
@@ -958,6 +986,5 @@ function readBoundMachineCommand(
         binding.row.projectId === subject.projectId &&
         binding.row.ownerId === subject.ownerId
     : binding.row.grantKey !== null &&
-        (keys(subject).includes(binding.row.grantKey) ||
-          automaticKey(subject) === binding.row.grantKey);
+        keys(subject).includes(binding.row.grantKey);
 }
