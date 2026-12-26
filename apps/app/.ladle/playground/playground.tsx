@@ -5,6 +5,8 @@ import { Inspector } from "./inspector";
 import type { NotificationDemo } from "./notifications";
 import {
   DEFAULTS,
+  composerSample,
+  type ComposerSample,
   changedKeys,
   encodeSettings,
   decodeSettings,
@@ -20,11 +22,19 @@ type CopyAction = "agent" | "link";
 
 type ToastPreview = { demo: NotificationDemo; replay: number };
 
-function designURL(settings: Settings, device: Device, demo: NotificationDemo) {
+function designURL(
+  settings: Settings,
+  device: Device,
+  demo: NotificationDemo,
+  composer: ComposerSample,
+) {
   const url = new URL(location.href);
   const design = encodeSettings(settings);
 
   url.searchParams.set("design", design || "v1");
+
+  if (composer === "chat") url.searchParams.delete("composer");
+  else url.searchParams.set("composer", composer);
 
   if (demo === "clear") url.searchParams.delete("toast");
   else url.searchParams.set("toast", demo);
@@ -39,6 +49,8 @@ function designURL(settings: Settings, device: Device, demo: NotificationDemo) {
 function Viewport({
   standalone,
   device,
+  composer,
+  compactLayout,
   settings,
   replay,
   toast,
@@ -47,6 +59,8 @@ function Viewport({
 }: {
   standalone: boolean;
   device: Device;
+  composer: ComposerSample;
+  compactLayout: boolean;
   settings: Settings;
   replay: number;
   toast: ToastPreview;
@@ -107,6 +121,8 @@ function Viewport({
               toast.replay,
               glanceToggle,
               sidebarToggle,
+              composer,
+              compactLayout ? "compact" : "original",
             ].join(":")}
             style={{ width, height, transform: "scale(" + scale + ")" }}
           />
@@ -141,6 +157,10 @@ export function Playground({ standalone = false }: { standalone?: boolean }) {
         : "desktop";
   });
 
+  const [composer, setComposer] = useState(() =>
+    composerSample(new URLSearchParams(location.search).get("composer")),
+  );
+
   const [original, compare] = useState(false);
   const [replay, play] = useState(0);
   const [glanceToggle, setGlanceToggle] = useState(0);
@@ -153,9 +173,9 @@ export function Playground({ standalone = false }: { standalone?: boolean }) {
       history.replaceState(
         history.state,
         "",
-        designURL(settings, device, toast.demo),
+        designURL(settings, device, toast.demo, composer),
       );
-  }, [standalone, settings, device, toast.demo]);
+  }, [standalone, settings, device, toast.demo, composer]);
 
   useEffect(() => {
     if (status.kind !== "copied") return;
@@ -174,7 +194,7 @@ export function Playground({ standalone = false }: { standalone?: boolean }) {
     const text =
       action === "agent"
         ? handoff(settings)
-        : designURL(settings, device, toast.demo);
+        : designURL(settings, device, toast.demo, composer);
 
     try {
       await navigator.clipboard.writeText(text);
@@ -272,7 +292,7 @@ export function Playground({ standalone = false }: { standalone?: boolean }) {
                 variant="ghost"
                 aria-label="Original"
                 aria-pressed={original}
-                disabled={!edited}
+                disabled={!edited && composer === "chat"}
                 onClick={() => compare(!original)}
               >
                 {original ? "Showing original" : "Original"}
@@ -285,17 +305,18 @@ export function Playground({ standalone = false }: { standalone?: boolean }) {
                   onClick={() => setSidebarToggle((v) => v + 1)}
                 >
                   <Icon name="PanelLeft" aria-hidden />
-                  Sidebar
+                  <span>Sidebar</span>
                 </Button>
               )}
               <Button
                 size="sm"
                 variant="outline"
                 aria-label="Toggle Glance"
+                disabled={composer === "empty"}
                 onClick={() => setGlanceToggle((v) => v + 1)}
               >
                 <Icon name="ListTodo" aria-hidden />
-                Toggle Glance
+                <span>Toggle Glance</span>
               </Button>
               <Button
                 size="sm"
@@ -304,13 +325,15 @@ export function Playground({ standalone = false }: { standalone?: boolean }) {
                 onClick={() => play((v) => v + 1)}
               >
                 <Icon name="Play" aria-hidden />
-                Replay menu
+                <span>Replay menu</span>
               </Button>
             </div>
           </div>
           <Viewport
             standalone={standalone}
             device={device}
+            composer={composer}
+            compactLayout={!original && composer !== "chat"}
             settings={original ? DEFAULTS : settings}
             replay={replay}
             toast={toast}
@@ -321,6 +344,15 @@ export function Playground({ standalone = false }: { standalone?: boolean }) {
         <Inspector
           settings={settings}
           update={update}
+          composer={composer}
+          onComposer={(next) => {
+            play(0);
+            setGlanceToggle(0);
+            setSidebarToggle(0);
+            setComposer(next);
+            compare(false);
+            notify({ kind: "idle" });
+          }}
           sample={toast.demo}
           onToggleGlance={() => setGlanceToggle((v) => v + 1)}
           onToast={(demo) => {

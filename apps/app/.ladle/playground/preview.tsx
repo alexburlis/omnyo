@@ -5,6 +5,7 @@ import { ComposerTimingContext } from "@/components/promptbox/ComposerBannerStac
 import { Scene } from "./scene";
 import { Notifications } from "./notifications";
 import {
+  composerSample,
   changedKeys,
   decodeSettings,
   toastSample,
@@ -61,8 +62,16 @@ const bindings: Partial<Record<SettingKey, string>> = {
 export function Preview({ standalone = false }: { standalone?: boolean }) {
   const snapshot = useSyncExternalStore(subscribe, readFrame);
 
-  const [encoded, replay, toast, toastReplay, glanceToggle, sidebarToggle] =
-    snapshot.split(":");
+  const [
+    encoded,
+    replay,
+    toast,
+    toastReplay,
+    glanceToggle,
+    sidebarToggle,
+    composer,
+    layout,
+  ] = snapshot.split(":");
 
   const settings = decodeSettings(encoded);
 
@@ -117,6 +126,8 @@ export function Preview({ standalone = false }: { standalone?: boolean }) {
       {settings.refraction === 1 && <GlassLens />}
       <ComposerTimingContext.Provider value={settings}>
         <Scene
+          composer={composerSample(composer)}
+          compactLayout={layout === "compact"}
           settings={settings}
           replay={Number(replay) || 0}
           glanceToggle={Number(glanceToggle) || 0}
