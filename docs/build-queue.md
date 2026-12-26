@@ -67,6 +67,26 @@ the current inputs after the previous request exits. Use `--supersede auto`
 only for an obsolete, interruptible rebuild with the same label and worktree.
 Complementary checks need independent places in line.
 
+## Recovering an interrupted plugin SDK declaration build
+
+If the developer runner times out preparing SDK declarations, check
+`pnpm run queue:status` and the last Turbo summary first. Once the earlier
+producer has exited, keep the same worktree and caches. For the three
+declaration suites, run the prerequisite and tests under one ticket.
+
+```sh
+timeout -k 30 8220 node scripts/build-queue.mjs --dev-wait --build \
+  --label sdk-declarations --execution-timeout-ms 960000 -- sh -ec '
+    pnpm exec turbo run @omnyo/plugin-sdk#build:types --concurrency=2 --output-logs=hash-only
+    pnpm --filter @omnyo/plugin-sdk exec vitest run scripts/build-bundled-dts.test.mjs scripts/shared-declaration-emit.test.mjs scripts/normalize-bundled-dts.test.mjs --maxWorkers=2
+  '
+```
+
+Turbo can restore completed groups and build at most two groups at a time.
+The lower limit reduces peak concurrency and can take longer on an idle
+machine. The tests run fresh only after a successful build. This command
+covers the declaration suites only. Use the normal runner for other selections.
+
 ## Reading a start estimate
 
 `node scripts/build-queue.mjs --status --json` includes the remaining wait
@@ -86,6 +106,28 @@ it uses only samples longer than elapsed time and subtracts that time once.
 The sample count is the smallest eligible set across jobs ahead. Fewer than
 five samples, an unknown class or uncertain ownership leave the estimate
 unavailable. The estimate has no effect on admission.
+
+## Checks without an install
+
+A fresh worktree can run the queue and Node-only tests with Git and Node.
+For example, to check queue behavior from the repository root, run
+
+```sh
+node scripts/build-queue.mjs --status
+timeout -k 30 7600 node scripts/verify-change.mjs -- scripts/build-queue.test.mjs
+```
+
+The status command runs the same script as `pnpm run queue:status`.
+If the same check is already running on the same inputs, follow that job.
+The verifier submits its own ticket, checks the source snapshot and requires
+a passing result for each selected file. Pass related Node tests together.
+
+Check imports and subprocesses before using this route for another suite.
+A JavaScript extension alone says nothing about dependencies. For example,
+`scripts/verify-change.test.mjs` imports TypeScript. If a check needs packages,
+generated files or native modules, prepare them through the build queue and
+run the affected checks. A missing dependency leaves the check incomplete.
+Lint, merge and release requirements still apply.
 
 ## Measuring model round trips
 

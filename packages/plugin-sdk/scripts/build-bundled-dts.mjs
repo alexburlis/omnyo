@@ -13,12 +13,6 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawn } from "node:child_process";
-import { rollup } from "rollup";
-import { dts } from "rollup-plugin-dts";
-import {
-  declarationId,
-  sharedDeclarationEmit,
-} from "./shared-declaration-emit.mjs";
 import {
   atomicWriteFile,
   mapLimit,
@@ -26,8 +20,6 @@ import {
   resolveGitCommonCacheDir,
   sha256Hex,
 } from "../../../scripts/lib/build-cache.mjs";
-
-import { normalizeBundledDts } from "./normalize-bundled-dts.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -215,7 +207,7 @@ async function computeToolchainHash() {
     tsconfigSource,
     publicApiStub,
     apiClientStub,
-    tsVersion,
+    compilerManifest,
     rollupVersion,
     dtsVersion,
   ] = await Promise.all([
@@ -226,10 +218,18 @@ async function computeToolchainHash() {
     readFile(path.join(pkgRoot, "tsconfig.json"), "utf8"),
     readFile(path.join(here, "public-api-stub.d.ts"), "utf8"),
     readFile(path.join(here, "api-client-stub.d.ts"), "utf8"),
-    readPackageVersion(packageRequire, "typescript"),
+
+    readFile(packageRequire.resolve("typescript/package.json"), "utf8"),
     readPackageVersion(packageRequire, "rollup"),
     readPackageVersion(packageRequire, "rollup-plugin-dts"),
   ]);
+
+  if (
+    [rollupVersion, dtsVersion].some(
+      (version) => version === "unknown" || version === "missing",
+    )
+  )
+    return null;
 
   let normalizedPackageJson = packageJsonSource;
 
@@ -252,7 +252,7 @@ async function computeToolchainHash() {
       tsconfigSource,
       publicApiStub,
       apiClientStub,
-      `typescript:${tsVersion}`,
+      `typescript:${compilerManifest}`,
       `rollup:${rollupVersion}`,
       `rollup-plugin-dts:${dtsVersion}`,
     ].join("\0"),
@@ -312,7 +312,7 @@ const cacheDir =
 const toolchainHash = cacheDir !== null ? await computeToolchainHash() : null;
 
 const cacheMetaPath =
-  cacheDir !== null ? path.join(cacheDir, `${groupName}.meta.json`) : null;
+  toolchainHash !== null ? path.join(cacheDir, `${groupName}.meta.json`) : null;
 
 let restoredFromCache = null;
 
@@ -354,6 +354,18 @@ if (cacheMetaPath !== null && existsSync(cacheMetaPath)) {
 if (restoredFromCache !== null) {
   writeOutputs(restoredFromCache);
 } else {
+  const [
+    { rollup },
+    { dts },
+    { declarationId, sharedDeclarationEmit },
+    { normalizeBundledDts },
+  ] = await Promise.all([
+    import("rollup"),
+    import("rollup-plugin-dts"),
+    import("./shared-declaration-emit.mjs"),
+    import("./normalize-bundled-dts.mjs"),
+  ]);
+
   const trackedResolveId = (id, importer) => {
     const resolved = inlineWorkspace.resolveId(id, importer);
 
@@ -406,12 +418,10 @@ if (restoredFromCache !== null) {
   }
 
   const generated = Object.fromEntries(
-    await Promise.all(
-      outputEntries.map(async ([name, entry]) => [
-        name,
-        await generateBundle(entry),
-      ]),
-    ),
+    await mapLimit(outputEntries, 1, async ([name, entry]) => [
+      name,
+      await generateBundle(entry),
+    ]),
   );
 
   if (cacheMetaPath !== null && toolchainHash !== null) {

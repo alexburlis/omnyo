@@ -1,7 +1,9 @@
 import { isPureReleaseVersionBump } from "./release-version-inputs.mjs";
 import { readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
-import { sourceSites } from "./overlay-coverage.mjs";
+import { createRequire } from "node:module";
+
+const require = createRequire(import.meta.url);
 
 export const OVERLAY_INPUTS =
   /^(?:DESIGN\.md$|apps\/(?:app|desktop|mobile|web)\/|packages\/(?:plugin-registry|shared-ui)\/|(?:scripts|apps)\/.*overlay)|\/(?:components|ui)\/|\/app\.[cm]?[jt]s$|\.(?:[cm]?[jt]sx|s?css|html?|astro|vue|svelte)$/u;
@@ -13,6 +15,7 @@ const SCRIPT_SOURCE_INPUTS =
   /^(?:apps|packages|plugins|standalone-plugins|examples)\/.*\.[cm]?[jt]s$/u;
 
 function hasOverlaySiteOrLayer(source, file) {
+  const { sourceSites } = require("./overlay-coverage.mjs");
   const result = sourceSites(source, file);
 
   return Boolean(result.layers || result.sites.length);

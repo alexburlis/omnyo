@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { ChildProcess, execFileSync, spawn } from "node:child_process";
 import {
   mkdir,
   mkdtemp,
@@ -11,6 +11,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
+import { readBuildQueueStatus } from "./build-queue.mjs";
 import { fileURLToPath } from "node:url";
 
 const scriptDir = dirname(fileURLToPath(import.meta.url));
@@ -596,6 +597,54 @@ test("re-entrant nested invocation inside a held queue slot runs without deadloc
   assert.equal(outer.code, 0, outer.stderr);
   assert.equal(outer.stdout.trim(), "inner-ok");
 });
+
+test(
+  "queue scans batch live identities and recheck a reused PID before removal",
+  {
+    skip: process.platform === "win32",
+  },
+  async (t) => {
+    const queueDir = await mkdtemp(join(tmpdir(), "omnyo-queue-starts-"));
+    t.after(() => rm(queueDir, { recursive: true, force: true }));
+    const dir = join(queueDir, "tickets");
+    await mkdir(dir);
+
+    const start = (pid) =>
+      execFileSync("/bin/ps", ["-p", String(pid), "-o", "lstart="], {
+        encoding: "utf8",
+        env: { ...process.env, LC_ALL: "C" },
+      }).trim();
+
+    const tickets = [
+      { ticketId: "a", pid: process.pid, processStart: start(process.pid) },
+      { ticketId: "b", pid: process.ppid, processStart: start(process.ppid) },
+      { ticketId: "c", pid: process.pid, processStart: "different start" },
+      { ticketId: "d", pid: process.pid },
+    ];
+
+    for (const ticket of tickets) {
+      await writeFile(
+        join(dir, ticket.ticketId + ".json"),
+        JSON.stringify(ticket),
+      );
+    }
+
+    const spawnProcess = ChildProcess.prototype.spawn;
+    let probes = 0;
+    t.mock.method(ChildProcess.prototype, "spawn", function (options) {
+      if (options.file === "/bin/ps") probes++;
+
+      return spawnProcess.call(this, options);
+    });
+    const status = await readBuildQueueStatus({ queueDir });
+    assert.deepEqual(
+      status.waiting.map((row) => row.ticketId),
+      ["a", "b", "d"],
+    );
+    assert.equal(probes, 2);
+    await assert.rejects(readFile(join(dir, "c.json")), { code: "ENOENT" });
+  },
+);
 
 test("a live reaper keeps its claim until retirement even after the stale owner grace", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "omnyo-queue-stalled-"));
