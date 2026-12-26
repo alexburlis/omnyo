@@ -917,7 +917,7 @@ describe("useThreadDetailBootstrap", () => {
     });
   });
 
-  it("starts execution options with the timeline while deferring plugin data until detail settles", async () => {
+  it("starts execution options, timeline and plugin data in parallel with detail", async () => {
     const { queryClient } = createQueryClientTestHarness();
     const detail = createDeferredPromise<ThreadWithIncludesResponse>();
     vi.mocked(sdk.threads.get).mockReturnValueOnce(detail.promise);
@@ -927,15 +927,17 @@ describe("useThreadDetailBootstrap", () => {
     expect(sdk.threads.defaultExecutionOptions).toHaveBeenCalledWith(
       expect.objectContaining({ threadId: "thread-1" }),
     );
-    expect(sdk.threads.get).toHaveBeenCalledExactlyOnceWith(
+    expect(sdk.threads.get).toHaveBeenCalledTimes(2);
+    expect(sdk.threads.get).toHaveBeenCalledWith(
       expect.objectContaining({ include: "environment,host" }),
+    );
+    expect(sdk.threads.get).toHaveBeenCalledWith(
+      expect.objectContaining({ include: "experimental_pluginData" }),
     );
 
     detail.resolve(THREAD_WITH_INCLUDES);
     await opened;
-    expect(sdk.threads.get).toHaveBeenCalledWith(
-      expect.objectContaining({ include: "experimental_pluginData" }),
-    );
+    expect(sdk.threads.get).toHaveBeenCalledTimes(2);
     queryClient.clear();
   });
 

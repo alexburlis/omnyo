@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { poolTrafficContext } from "../services/plugins/pool-traffic.js";
 import { submittedImageResolver } from "../services/projects/submitted-images.js";
 import { humanActionContext } from "../services/system/bot-access.js";
 import { BOOT_COMPACT_HEADER_NAME } from "@omnyo/config/app-surface";
@@ -1575,6 +1576,16 @@ export function registerPluginRoutes(
       context.set(
         OMNYO_HTTP_HUMAN_ACTION_CONTEXT_KEY as never,
         (() => humanActionContext(context)) as never,
+      );
+    }
+
+    if (id === "account-pool" && context.req.method === "POST") {
+      context.set(
+        "omnyoPoolTraffic" as never,
+        poolTrafficContext(
+          deps.db,
+          getGateAuthKind(context) === "machine",
+        ) as never,
       );
     }
 

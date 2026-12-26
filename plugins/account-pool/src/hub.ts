@@ -39,7 +39,7 @@ import {
   type ComposerPredictionModelsResult,
   type composerPredictionSchema,
 } from "./prediction-contract.js";
-import type { PoolTelemetry } from "./telemetry.js";
+import type { PoolTelemetry, PoolTrafficContext } from "./telemetry.js";
 import {
   retryAvailabilitySchema,
   type RetryAvailability,
@@ -566,6 +566,7 @@ export class AccountPoolHub {
       ticket: string,
       encodedLength: number,
     ) => Promise<Uint8Array | null>,
+    traffic?: PoolTrafficContext,
   ): Promise<Response> {
     const adapter = this.adapter(provider);
 
@@ -696,6 +697,15 @@ export class AccountPoolHub {
       );
 
       if (patch === null) return historyMiss();
+
+      if (traffic)
+        this.options.telemetry?.recordUpload(
+          traffic,
+          identity,
+          request.headers,
+          patch.byteLength,
+          true,
+        );
       const marker = request.headers.get(HISTORY_HEADER);
 
       const lookupBase = (digest: string) =>
@@ -739,6 +749,15 @@ export class AccountPoolHub {
       wire = historyToWire(entry, encoding);
     } else {
       wire = new Uint8Array(await request.arrayBuffer());
+
+      if (traffic)
+        this.options.telemetry?.recordUpload(
+          traffic,
+          identity,
+          request.headers,
+          wire.byteLength,
+          false,
+        );
       entry =
         scope === null
           ? null
