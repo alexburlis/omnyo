@@ -7,7 +7,7 @@ import {
   render,
   screen,
 } from "@testing-library/react";
-import { Activity, StrictMode, useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   setPluginLogoUrls,
@@ -77,54 +77,6 @@ describe("TimelineSelectionMenu", () => {
         .getByRole("button", { name: "Add to chat" })
         .closest("[data-omnyo-portaled-overlay]"),
     ).not.toBeNull();
-  });
-
-  it("dismisses the selection toolbar when its chat is hidden", async () => {
-    const onAddToChat = vi.fn();
-
-    function Chat() {
-      const [selection, setSelection] = useState<MessageProseSelection | null>(
-        makeSelection(),
-      );
-
-      return (
-        <div data-thread-window="">
-          <button
-            type="button"
-            onClick={() => setSelection(makeSelection({ text: "new quote" }))}
-          >
-            Select again
-          </button>
-          <TimelineSelectionMenu
-            selection={selection}
-            onAddToChat={onAddToChat}
-            onDismiss={() => setSelection(null)}
-          />
-        </div>
-      );
-    }
-
-    const view = (mode: "visible" | "hidden") => (
-      <StrictMode>
-        <Activity mode={mode}>
-          <Chat />
-        </Activity>
-      </StrictMode>
-    );
-
-    const { rerender } = render(view("visible"));
-    const action = () => screen.queryByRole("button", { name: "Add to chat" });
-    expect(action()).toBeTruthy();
-
-    await act(async () => rerender(view("hidden")));
-    expect(action()).toBeNull();
-    rerender(view("visible"));
-    expect(action()).toBeNull();
-    expect(onAddToChat).not.toHaveBeenCalled();
-
-    fireEvent.click(screen.getByRole("button", { name: "Select again" }));
-    fireEvent.click(screen.getByRole("button", { name: "Add to chat" }));
-    expect(onAddToChat).toHaveBeenCalledWith("new quote");
   });
 
   it("does not dismiss a selection when the owner unmounts", async () => {

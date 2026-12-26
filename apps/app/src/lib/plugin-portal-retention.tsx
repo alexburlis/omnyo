@@ -42,6 +42,23 @@ function isOpenPortal(element: Element): boolean {
   return style.display !== "none" && style.visibility !== "hidden";
 }
 
+export function setPortalScopeVisibility(id: string, visible: boolean) {
+  pluginPortalVisibility.setVisible(id, visible);
+
+  // INVARIANT: An Activity disconnects effects before its portals can render again.
+  for (const node of document.querySelectorAll(
+    `[data-omnyo-retention-scope~="${id}"]`,
+  )) {
+    const ids =
+      node.getAttribute("data-omnyo-retention-scope")?.split(" ") ?? [];
+
+    node.toggleAttribute(
+      "data-omnyo-retention-hidden",
+      !pluginPortalVisibility.isVisible(ids),
+    );
+  }
+}
+
 export function PluginPortalRetentionBoundary({
   retention,
   children,
@@ -54,35 +71,13 @@ export function PluginPortalRetentionBoundary({
   const root = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const element = root.current;
-    pluginPortalVisibility.setVisible(id, true);
-
-    for (const node of document.querySelectorAll(
-      "[data-omnyo-retention-hidden]",
-    )) {
-      const ids =
-        node.getAttribute("data-omnyo-retention-scope")?.split(" ") ?? [];
-
-      if (pluginPortalVisibility.isVisible(ids))
-        node.removeAttribute("data-omnyo-retention-hidden");
-    }
+    setPortalScopeVisibility(id, true);
 
     return () => {
-      pluginPortalVisibility.setVisible(id, false);
+      setPortalScopeVisibility(id, false);
       queueMicrotask(() => {
         if (element && !element.isConnected) pluginPortalVisibility.forget(id);
       });
-
-      for (const node of document.querySelectorAll(
-        "[data-omnyo-retention-scope]",
-      )) {
-        if (
-          node
-            .getAttribute("data-omnyo-retention-scope")
-            ?.split(" ")
-            .includes(id)
-        )
-          node.setAttribute("data-omnyo-retention-hidden", "");
-      }
     };
   }, [id]);
   retention.canRetain = () =>
