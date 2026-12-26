@@ -2,7 +2,7 @@ import type { CardDiff } from "../contract";
 import { cleanOverviewText } from "./overview";
 import type { LoadedCard, WorkCard } from "./chat-card";
 import { isStatusOnly, type PresentationStatus } from "./presentation";
-import { phaseLabels, statusLabels } from "./shared";
+import { phaseLabels, readyLabel, statusLabels } from "./shared";
 
 export type GlanceKind =
   | "failed"
@@ -38,7 +38,9 @@ export function resolveGlanceKind(status: PresentationStatus, readyToArchive: bo
     case "done":
     case "finished":
       return readyToArchive ? "ready-to-archive" : "done";
+    case "unassessed":
     case "open":
+      return "idle";
     case "idle":
     case "unknown":
       return readyToArchive ? "ready-to-archive" : "idle";
@@ -52,7 +54,7 @@ export function resolveGlanceDisplay(
   const { status, headline: raw, next: action, lastReported } = source.presentation;
   const kind = resolveGlanceKind(status, readyToArchive);
   const card = source.kind === "card" ? source.view.card : null;
-  const statusWord = kind === "ready-to-archive" ? "Ready to archive" : statusLabels[status];
+  const statusWord = kind === "ready-to-archive" ? readyLabel : statusLabels[status];
 
   const phase =
     kind === "working" &&
@@ -73,9 +75,7 @@ export function resolveGlanceDisplay(
   const next = action === raw || (kind === "working" && action === "Agent") ? null : action;
 
   const line =
-    ((kind === "done" || kind === "ready-to-archive") && !lastReported
-      ? cleanOverviewText(card?.sidebarSummary)
-      : null) ??
+    (status === "done" && !lastReported ? cleanOverviewText(card?.sidebarSummary) : null) ??
     headline ??
     source.presentation.blocker ??
     next ??

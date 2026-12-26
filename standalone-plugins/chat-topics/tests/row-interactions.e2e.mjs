@@ -3225,7 +3225,7 @@ try {
       await frame();
       const open = row("pinned");
       assert.equal(await open.locator(".ct-row-title").textContent(), "Pinned chat");
-      assert.equal(await open.locator(".ct-row-summary").textContent(), "Existing draft subtitle");
+      assert.equal(await open.locator(".ct-row-summary").textContent(), "Open · Recorded work");
       assert.equal(
         await row("active").locator(".ct-row-summary").count(),
         0,
@@ -3295,7 +3295,10 @@ try {
       experimental_work: null,
     });
     await frame();
-    assert.equal(await row("pinned").locator(".ct-row-summary").count(), 0);
+    assert.equal(
+      await row("pinned").locator(".ct-row-summary").textContent(),
+      "Unassessed · Work summary unavailable",
+    );
     await finishRun({
       reportedChecks: [
         "desktop and narrow sidebar show title and current summary on separate lines",

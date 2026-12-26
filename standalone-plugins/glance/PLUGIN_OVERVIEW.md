@@ -8,7 +8,7 @@ questions own every decision prompt, option and answer. Legacy card decisions
 are read as status without rewriting their original stored revisions.
 
 The chip reads state and reason from the shared server Inbox snapshot: Needs you,
-Failed, Finished, Working, Waiting, Resting or Archive. Failed refreshes retain the last
+Failed, Working, Waiting, Open, Unassessed or Ready to archive. Failed refreshes retain the last
 state with a visible Status stale mark. Saved card revisions remain unchanged.
 
 - **Server:** `server.ts` registers tools, CLI, RPC and thread lifecycle hooks.

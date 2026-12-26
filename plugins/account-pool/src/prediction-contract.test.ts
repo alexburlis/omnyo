@@ -27,7 +27,10 @@ describe("archive-readiness prediction instructions", () => {
     const prompt = composerPredictionPrompt();
 
     expect(prompt).toContain("delivered with proportionate evidence");
-    expect(prompt).toContain("Only action qualifies for archive");
+    expect(prompt).toContain("each requested result");
+    expect(prompt).toContain("Both completed kinds qualify");
+    expect(prompt).toContain("keep the chat open");
+    expect(prompt).not.toContain("Only action qualifies for archive");
     expect(prompt).toContain(
       "Use informational for delivered answers, read-only investigations",
     );
@@ -41,9 +44,9 @@ describe("archive-readiness prediction instructions", () => {
       "only if its answer is necessary to complete the existing requested outcome",
     );
     expect(prompt).toContain("A disclosed gap does not close an obligation");
-    expect(prompt).toContain(
-      'including a defect found during the work, set kind to open and name that item, even when the reply also contains a "Completed:" sentence',
-    );
+    expect(prompt).toContain("Use open for a known material obligation");
+    expect(prompt).toContain("Use unassessed when");
+    expect(prompt).toContain("omitted history");
     expect(prompt).not.toContain("implementation is likely to continue");
   });
 
@@ -74,7 +77,7 @@ describe("archive-readiness prediction instructions", () => {
 
     expect(prompt).toContain("Foreign workspace changes never block");
     expect(prompt).toContain(
-      "For action, set reason to one terse plain-English phrase (aim <= 80 characters, at most 140) explaining why it is safe to archive",
+      "For both completed kinds, give the decisive evidence in reason",
     );
     expect(prompt).toContain(
       "For open, name the material unmet result and concrete next actor/action",
@@ -96,6 +99,8 @@ describe("archive-readiness prediction instructions", () => {
           archiveReadiness: z.object({
             properties: z.object({
               kind: z.json(),
+              ready: z.json(),
+              owner: z.json(),
               reason: z.json(),
               waitingOn: z.json(),
               ask: z.json(),
@@ -110,13 +115,23 @@ describe("archive-readiness prediction instructions", () => {
     expect(schema.properties.archiveReadiness.required).toContain("waitingOn");
     expect(schema.properties.archiveReadiness.required).toEqual([
       "kind",
+      "ready",
+      "owner",
       "reason",
       "waitingOn",
       "ask",
       "recap",
     ]);
     expect(schema.properties.archiveReadiness.properties).toMatchObject({
-      kind: { type: "string", enum: ["action", "informational", "open"] },
+      kind: {
+        type: "string",
+        enum: ["action", "informational", "open", "unassessed"],
+      },
+      ready: { type: "boolean" },
+      owner: {
+        type: ["string", "null"],
+        enum: ["agent", "user", "external", "unknown", null],
+      },
       reason: { type: "string", minLength: 1, maxLength: 180 },
     });
     expect(schema.properties.archiveReadiness.properties.ask).toEqual({
@@ -148,6 +163,8 @@ describe("required suggestion", () => {
 
   const assessment = {
     kind: "open",
+    ready: false,
+    owner: "user",
     reason: "Delivery waits on the release request.",
     waitingOn: null,
     ask: "Request the release.",
@@ -273,28 +290,108 @@ describe("assessment ask and recap compatibility", () => {
       archiveReadiness,
     });
 
-  it.each(["action", "informational", "open"])(
-    "derives readiness from %s",
-    (kind) => {
-      const result = predictionResult(
-        payload({
-          kind,
-          reason: "Checked the recording.",
-          recap: "Analyzed the delay.",
-          ask: null,
-          waitingOn: null,
-        }),
-        [],
-      );
-
-      expect(result.archiveReadiness).toMatchObject({
-        ready: kind === "action",
+  it.each([
+    { kind: "action", ready: true },
+    { kind: "action", ready: false },
+    { kind: "informational", ready: true },
+    { kind: "informational", ready: false },
+  ])(
+    "separates delivered $kind from archive preference $ready",
+    ({ kind, ready }) => {
+      const delivered = {
+        kind,
+        ready,
+        reason: "Checked the recording.",
         recap: "Analyzed the delay.",
         ask: null,
         waitingOn: null,
-      });
+      };
+
+      const result = predictionResult(
+        payload({ ...delivered, owner: null }),
+        [],
+      );
+
+      expect(result.archiveReadiness).toEqual(delivered);
+      expect(
+        composerPredictionResultSchema.parse({
+          ...result,
+          promptVersion: "current",
+        }).archiveReadiness,
+      ).toEqual(delivered);
     },
   );
+
+  it.each([
+    {
+      kind: "open",
+      owner: "agent",
+      reason: "The agent must verify the live result.",
+    },
+    {
+      kind: "open",
+      owner: "user",
+      reason: "A decision remains.",
+      ask: "Choose the destination.",
+    },
+    {
+      kind: "open",
+      owner: "external",
+      reason: "The review is pending.",
+      waitingOn: "Store review",
+    },
+    {
+      kind: "unassessed",
+      owner: "unknown",
+      reason: "The original request is missing.",
+    },
+  ])("never recommends archiving $kind work owned by $owner", (fields) => {
+    const result = predictionResult(payload({ ...fields, ready: true }), []);
+
+    expect(result.archiveReadiness).toEqual({
+      ready: false,
+      recap: null,
+      ask: null,
+      waitingOn: null,
+      ...fields,
+    });
+    expect(
+      composerPredictionResultSchema.parse({
+        ...result,
+        promptVersion: "current",
+      }).archiveReadiness,
+    ).toEqual(result.archiveReadiness);
+  });
+
+  it("preserves uncertainty without inventing user input or an external dependency", () => {
+    const unresolved = { ...legacy, owner: null, kind: "open" };
+    expect(
+      predictionResult(payload(unresolved), []).archiveReadiness,
+    ).toMatchObject({
+      kind: "open",
+      owner: "unknown",
+      ready: false,
+      waitingOn: null,
+      ask: null,
+    });
+    expect(
+      predictionResult(
+        payload({
+          ...unresolved,
+          kind: "unassessed",
+          ask: "Decide.",
+          waitingOn: "Approval",
+        }),
+        [],
+      ).archiveReadiness,
+    ).toMatchObject({
+      kind: "unassessed",
+      owner: "unknown",
+      ready: false,
+      waitingOn: null,
+      ask: null,
+    });
+  });
 
   it("reads older host results but requires classification in new model output", () => {
     const expected = { ...legacy, ask: null, recap: null };
@@ -310,26 +407,25 @@ describe("assessment ask and recap compatibility", () => {
     );
   });
 
-  it.each([false, true])(
-    "preserves recap and clears the ask when ready is %s",
-    (ready) => {
-      const assessment = {
-        kind: ready ? "action" : "open",
-        reason: legacy.reason,
-        waitingOn: null,
-        ask: "Approve the release.",
+  it.each([
+    { owner: "agent", ask: null, waitingOn: null },
+    { owner: "user", ask: "Approve the release.", waitingOn: null },
+    { owner: "external", ask: null, waitingOn: "Store approval" },
+  ])(
+    "keeps the recap and a conflicting $owner obligation visible",
+    (fields) => {
+      const pending = {
+        ...fields,
+        reason: "Delivery is pending.",
         recap: "The release candidate passed its checks.",
       };
 
       expect(
-        predictionResult(payload(assessment), []).archiveReadiness,
-      ).toEqual({
-        ...legacy,
-        ready,
-        ...(ready ? { kind: "action" } : {}),
-        recap: assessment.recap,
-        ask: ready ? null : "Approve the release.",
-      });
+        predictionResult(
+          payload({ ...pending, kind: "action", ready: true }),
+          [],
+        ).archiveReadiness,
+      ).toEqual({ ...pending, kind: "open", ready: false });
     },
   );
 
@@ -339,7 +435,13 @@ describe("assessment ask and recap compatibility", () => {
   ])("rejects oversized assessment fields %j", (fields) => {
     expect(() =>
       predictionResult(
-        payload({ kind: "open", reason: legacy.reason, ...fields }),
+        payload({
+          kind: "open",
+          owner: "user",
+          ready: false,
+          reason: legacy.reason,
+          ...fields,
+        }),
         [],
       ),
     ).toThrow("invalid prediction");
@@ -349,6 +451,8 @@ describe("assessment ask and recap compatibility", () => {
 describe("optional Glance card prediction", () => {
   const assessment = {
     kind: "action",
+    ready: true,
+    owner: null,
     reason: "Checks passed.",
     waitingOn: null,
     ask: null,
@@ -432,7 +536,12 @@ describe("optional Glance card prediction", () => {
         JSON.stringify({
           suggestion: "Share token",
           noSuggestionReason: null,
-          archiveReadiness: { ...assessment, kind: "open" },
+          archiveReadiness: {
+            ...assessment,
+            kind: "open",
+            owner: "external",
+            ready: false,
+          },
           glance: {
             status: "blocked",
             phase: "ship",

@@ -41,7 +41,7 @@ describe("shared work grouping", () => {
       [
         ["Needs you", false, "need"],
         ["Working", false, "run"],
-        ["Open", false, "open"],
+        ["Chats", false, "open"],
       ],
     );
     assert.equal(inbox[0]?.label, "Running");
@@ -62,7 +62,7 @@ describe("shared work grouping", () => {
     });
   }
 
-  it("orders open and finished chats inside Open, puts external chats in folded Waiting, and keeps them apart in the Inbox", () => {
+  it("orders open and finished chats inside Chats, puts external chats in folded Waiting, and keeps them apart in the Inbox", () => {
     const tree = buildTree([
       chat("done", "ready-to-archive", { createdAt: 1 }),
       chat("ext", "external", { createdAt: 2 }),
@@ -77,7 +77,7 @@ describe("shared work grouping", () => {
         section.entries.map((entry) => entry.node.thread.id),
       ]),
       [
-        ["Open", false, ["open", "done"]],
+        ["Chats", false, ["open", "done"]],
         ["Waiting", true, ["ext", "wait"]],
       ],
     );

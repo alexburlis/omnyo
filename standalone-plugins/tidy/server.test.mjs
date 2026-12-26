@@ -196,6 +196,7 @@ test("contributes evidence-bearing completion reports without treating omission 
     instructions,
     /Answers, investigations, reviews, recommendations, plans and drafts are informational/u,
   );
+  assert.match(instructions, /Either informational work or an action can be ready to archive/u);
   assert.match(instructions, /Only the user can accept a narrower finish line/u);
   assert.match(
     instructions,
@@ -205,10 +206,7 @@ test("contributes evidence-bearing completion reports without treating omission 
     instructions,
     /A provider refusal, partial trial, failed attempt, stopped run or delegated handoff leaves a larger requested outcome unfinished/u,
   );
-  assert.match(
-    instructions,
-    /reports as still open, unfixed, unresolved or remaining keeps the chat open, including a defect or stale state you found/u,
-  );
+  assert.match(instructions, /Match each requested outcome to its evidence/u);
   assert.doesNotMatch(instructions, /Glance|Owner installation/u);
   assert.match(instructions, /Continue recoverable work within existing authority/u);
   assert.match(instructions, /Do not retry indefinitely or invent a blocker for optional work/u);
@@ -257,12 +255,18 @@ async function assertReadyIds(rpc, expected) {
 }
 
 test("retains Not done until a new input arrives", async (t) => {
-  const { rpc, state } = await fixture(t);
+  const { rpc, state, host } = await fixture(t);
   await rpc("ready_ids");
   assert.deepEqual(await rpc("dismiss", { threadId: "done" }), {
     threadId: "done",
     dismissed: true,
   });
+
+  const checked = await host.harness.runCli(["check", "done", "--json"]);
+  const result = JSON.parse(checked.stdout);
+  assert.equal(result.ready, false);
+  assert.equal(result.verdict.ready, false);
+  assert.match(result.verdict.reason, /Not done/u);
   await assertReadyIds(rpc, []);
   state.threads[0].lastReadAt = Date.now();
   await assertReadyIds(rpc, []);
@@ -574,6 +578,29 @@ test("check lists shared-checkout changes as advisory notes, not as unfinished w
   assert.match(
     result.stdout,
     /Workspace notes \(advisory; they never block readiness and may belong to other chats\):\n {2}- 2 uncommitted files in the workspace/u,
+  );
+});
+
+test("check distinguishes an unassessed chat from a known outstanding request", async (t) => {
+  const { host } = await fixture(t, [
+    { id: "open", work: work(false) },
+    {
+      id: "unknown",
+      work: work(false, {
+        primary: {
+          label: "open",
+          reason: { code: "assessment-skipped", text: "Evidence unavailable." },
+        },
+        assessment: { ...work().assessment, availability: "skipped" },
+        archive: { eligible: true, recommended: false, reason: "Evidence unavailable." },
+      }),
+    },
+  ]);
+
+  assert.match((await host.harness.runCli(["check", "open"])).stdout, /Open: More work remains/u);
+  assert.match(
+    (await host.harness.runCli(["check", "unknown"])).stdout,
+    /Unassessed: Evidence unavailable/u,
   );
 });
 

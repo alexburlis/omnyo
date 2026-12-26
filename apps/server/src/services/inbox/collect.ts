@@ -755,19 +755,32 @@ export function collectInboxEntries(
         }),
       waits: familyWaits,
       waiters,
-      assessment: {
-        fresh:
-          assessment !== undefined &&
-          assessment.availability !== "stale" &&
-          assessment.availability !== "missing",
-        availability: assessment?.availability ?? "missing",
-        reason: assessment?.reason ?? "No completion assessment is available.",
-        ask: assessment?.ask ?? null,
-        recap: assessment?.recap ?? null,
-        suggestion: assessment?.suggestion === "available",
-        archiveReady: work?.archive.recommended ?? false,
-        archiveEligible: work?.archive.eligible ?? false,
-      },
+      assessment:
+        work?.primary.reason.code === "unverified-work"
+          ? {
+              fresh: true,
+              availability: "skipped",
+              reason: work.primary.reason.text,
+              ask: null,
+              recap: null,
+              suggestion: false,
+              archiveReady: false,
+              archiveEligible: false,
+            }
+          : {
+              fresh:
+                assessment !== undefined &&
+                assessment.availability !== "stale" &&
+                assessment.availability !== "missing",
+              availability: assessment?.availability ?? "missing",
+              reason:
+                assessment?.reason ?? "No completion assessment is available.",
+              ask: assessment?.ask ?? null,
+              recap: assessment?.recap ?? null,
+              suggestion: assessment?.suggestion === "available",
+              archiveReady: work?.archive.recommended ?? false,
+              archiveEligible: work?.archive.eligible ?? false,
+            },
     };
 
     result.push(projectInboxFamily(facts));
