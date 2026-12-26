@@ -1673,7 +1673,29 @@ export function registerPluginRoutes(
 
       await plugins.waitForPluginStartup(id, signal);
 
-      if (!signal.aborted) lookup = plugins.getRpcHandler(id, method);
+      if (
+        !signal.aborted ||
+        (id === "team-chat" && !context.req.raw.signal.aborted)
+      ) {
+        lookup = plugins.getRpcHandler(id, method);
+      }
+
+      if (
+        id === "team-chat" &&
+        lookup.outcome === "not-running" &&
+        lookup.status === "starting"
+      ) {
+        return context.json(
+          {
+            ok: false,
+            error: {
+              code: "plugin_starting",
+              message: "Team Chat is starting",
+            },
+          },
+          503,
+        );
+      }
     }
 
     if (lookup.outcome !== "found") {
