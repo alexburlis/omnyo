@@ -1,5 +1,11 @@
 import {
   encodeHistory,
+  HistoryChunks,
+  HISTORY_CHUNKS_HEADER,
+  HISTORY_CHUNKS,
+  HISTORY_CHUNKS_PACKED,
+  HISTORY_ENCODING_HEADER,
+  packHistory,
   HISTORY_IMAGES,
   HISTORY_IMAGES_PACKED,
   packImageHistory,
@@ -12,10 +18,11 @@ import {
   HISTORY_ROUTE,
   RESPONSES_ROUTE,
 } from "./history.js";
-import { createHmac } from "node:crypto";
+import { createHmac, randomBytes } from "node:crypto";
+import { zstdCompressSync, zstdDecompressSync } from "node:zlib";
 import Database from "better-sqlite3";
 import { createFakePluginHost } from "@omnyo/plugin-sdk/testing";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 import {
   accountSchema,
   canUseAccount,
@@ -303,6 +310,97 @@ it("authenticates before resolving a submitted image and dispatches identical co
   const init = f.upstream.mock.calls[0]![1]!;
   expect(Buffer.from(init.body as ArrayBuffer).equals(body)).toBe(true);
   expect(new Headers(init.headers).get(HISTORY_HEADER)).toBeNull();
+});
+
+it("restores acknowledged chunks only in the authenticated scope and checks them before dispatch", async () => {
+  const f = await fixture();
+  await f.add("user-a");
+  const token = (await f.request("user-a")).headers.get(HUB_TOKEN_HEADER)!;
+
+  const other = (await f.request("user-a", "thread-b")).headers.get(
+    HUB_TOKEN_HEADER,
+  )!;
+
+  const image =
+    "data:image/jpeg;base64," + randomBytes(256 * 1024).toString("base64");
+
+  const entry = (turn: string) =>
+    historyEntry(
+      Buffer.from(
+        JSON.stringify({
+          model: "fixture-model",
+          input: [turn, image, turn, image],
+        }),
+      ),
+    );
+
+  const base = entry("base");
+  const current = entry("larger turn");
+
+  const send = (
+    route: string,
+    bytes: Uint8Array,
+    key: string,
+    marker: string,
+  ) =>
+    f.hub.handle(
+      new Request("http://localhost" + route, {
+        method: "POST",
+        body: new Uint8Array(bytes),
+        headers: {
+          [HUB_TOKEN_HEADER]: key,
+          [HISTORY_HEADER]: marker,
+          [HISTORY_CHUNKS_HEADER]: HISTORY_CHUNKS,
+          [route === HISTORY_ROUTE
+            ? HISTORY_ENCODING_HEADER
+            : "content-encoding"]: "zstd",
+          "content-type": "application/json",
+        },
+      }),
+      "codex",
+      route,
+    );
+
+  const seed = await send(
+    RESPONSES_ROUTE,
+    zstdCompressSync(base.bytes),
+    token,
+    HISTORY_OFFER,
+  );
+
+  expect(seed.headers.get(HISTORY_HEADER)).toBe(historyAck(base, true));
+  await seed.text();
+
+  const sender = new HistoryChunks("sender");
+  onTestFinished(() => sender.clear());
+  sender.remember("thread", base);
+  const patch = sender.encode("thread", current, current.bytes.length)!;
+  const packed = await packHistory(patch);
+  const marker = packed.compressed ? HISTORY_CHUNKS_PACKED : HISTORY_CHUNKS;
+  const corrupt = Buffer.from(patch);
+  corrupt[2] = corrupt[2]! ^ 1;
+
+  for (const response of [
+    await send(HISTORY_ROUTE, packed.body, other, marker),
+    await send(HISTORY_ROUTE, corrupt, token, HISTORY_CHUNKS),
+  ]) {
+    expect(response.status).toBe(409);
+    expect(response.headers.get(HISTORY_HEADER)).toBe(HISTORY_MISS);
+  }
+
+  expect(f.upstream).toHaveBeenCalledTimes(1);
+
+  const result = await send(HISTORY_ROUTE, packed.body, token, marker);
+  expect(result.headers.get(HISTORY_HEADER)).toBe(historyAck(current, true));
+  await result.text();
+  expect(f.upstream).toHaveBeenCalledTimes(2);
+  const init = f.upstream.mock.calls[1]![1]!;
+  expect(new Headers(init.headers).get(HISTORY_CHUNKS_HEADER)).toBeNull();
+  expect(
+    zstdDecompressSync(Buffer.from(init.body as ArrayBuffer)).equals(
+      current.bytes,
+    ),
+  ).toBe(true);
 });
 
 it("scopes Codex history to the exact authenticated credential and direct unstamped requests", async () => {
