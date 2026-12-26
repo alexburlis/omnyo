@@ -2,7 +2,10 @@ import { FLOATING_PLACEMENT, FLOATING_PANEL_CLASS } from "./surface-styles.js";
 import * as React from "react";
 import * as HoverCardPrimitive from "@radix-ui/react-hover-card";
 
-import { usePortalScopeProps } from "../../lib/portal-scope";
+import {
+  usePortalScopeProps,
+  useTransientOpenState,
+} from "../../lib/portal-scope";
 import { cn } from "../../lib/utils";
 import { FLOATING_POPOVER_MOTION, HOVER_DELAY_MS } from "./motion";
 
@@ -16,6 +19,7 @@ function HoverCard({
       openDelay={openDelay}
       closeDelay={closeDelay}
       {...props}
+      {...useTransientOpenState(props)}
     />
   );
 }

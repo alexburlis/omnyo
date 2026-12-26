@@ -38,7 +38,6 @@ import { getPanelTabHistoryKey } from "@/components/secondary-panel/recentlyClos
 import type { ThreadTimelineAddToChatHandler } from "@/components/thread/timeline";
 import { createCoreComposerActions } from "@/lib/plugin-composer-handle";
 import {
-  Activity,
   memo,
   useCallback,
   useEffect,
@@ -700,16 +699,15 @@ function KeptThreadDetailViews({
   useEffect(() => () => releaseThreadViewScope(paneId), [paneId]);
 
   return views.map((view) => (
-    <KeptThreadLifecycleScope key={view.threadId}>
-      <Activity
-        mode={visible && view.threadId === threadId ? "visible" : "hidden"}
-      >
-        <KeptThreadDetailView
-          projectId={view.projectId}
-          threadId={view.threadId}
-          timelineEnabled={timelineEnabled}
-        />
-      </Activity>
+    <KeptThreadLifecycleScope
+      key={view.threadId}
+      visible={visible && view.threadId === threadId}
+    >
+      <KeptThreadDetailView
+        projectId={view.projectId}
+        threadId={view.threadId}
+        timelineEnabled={timelineEnabled}
+      />
     </KeptThreadLifecycleScope>
   ));
 }

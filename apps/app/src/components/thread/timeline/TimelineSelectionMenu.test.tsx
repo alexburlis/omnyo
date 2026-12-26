@@ -1,6 +1,12 @@
 // @vitest-environment jsdom
 
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+} from "@testing-library/react";
 import { useLayoutEffect, useRef, useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -71,6 +77,21 @@ describe("TimelineSelectionMenu", () => {
         .getByRole("button", { name: "Add to chat" })
         .closest("[data-omnyo-portaled-overlay]"),
     ).not.toBeNull();
+  });
+
+  it("does not dismiss a selection when the owner unmounts", async () => {
+    const onDismiss = vi.fn();
+
+    const { unmount } = render(
+      <TimelineSelectionMenu
+        selection={makeSelection()}
+        onAddToChat={vi.fn()}
+        onDismiss={onDismiss}
+      />,
+    );
+
+    await act(async () => unmount());
+    expect(onDismiss).not.toHaveBeenCalled();
   });
 
   it("keeps actions open while their own toolbar scrolls", () => {

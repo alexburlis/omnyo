@@ -99,6 +99,7 @@ export const overlayRegistry = [
     id: "ComposerStop",
     kind: "surface",
     sites: [
+      shared + "/tooltip.tsx#Tooltip Tooltip",
       components +
         "/promptbox/PromptStopButton.tsx#PromptStopButton TooltipContent",
     ],

@@ -9,7 +9,7 @@ import {
 } from "react";
 import * as Popper from "@radix-ui/react-popper";
 import { Portal } from "@radix-ui/react-portal";
-import { usePortalScopeProps } from "@/lib/portal-scope";
+import { useDismissOnOwnerHide, usePortalScopeProps } from "@/lib/portal-scope";
 import { APP_OVERLAY_LAYER } from "@/components/ui/app-overlay-layers";
 import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import { ResponsiveDrawerShell } from "@omnyo/shared-ui/responsive-overlay";
@@ -50,6 +50,12 @@ export function ComposerPopupHost(props: ComposerPopupHostProps) {
     props.placement,
     props.children,
   );
+
+  useDismissOnOwnerHide(open || exiting.retained !== null, () => {
+    exiting.finish();
+
+    if (open) onClose(false);
+  });
 
   useEffect(() => {
     if (!open || drawer) return;
@@ -245,7 +251,13 @@ function useRetainedPopupExit(
     return () => window.clearTimeout(timeout);
   }, [retained]);
 
-  return { retained, finish: () => setRetained(null) };
+  return {
+    retained,
+    finish: () => {
+      lastOpenRef.current = null;
+      setRetained(null);
+    },
+  };
 }
 
 function ComposerPopupContent({

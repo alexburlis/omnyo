@@ -20,7 +20,10 @@ import {
   TRANSITION_FALLBACK_SLACK_MS,
   usePrefersReducedMotion,
 } from "./motion.js";
-import { usePortalScopeProps } from "../../lib/portal-scope.js";
+import {
+  useDismissOnOwnerHide,
+  usePortalScopeProps,
+} from "../../lib/portal-scope.js";
 import { cn } from "../../lib/utils.js";
 
 export interface ResponsiveOverlayContextValue {
@@ -421,6 +424,8 @@ export function createResponsiveOverlayRoot<
       defaultOpen,
       presentation,
     );
+
+    useDismissOnOwnerHide(ctx.open, () => ctx.onOpenChange(false));
 
     if (ctx.isCompactViewport) {
       return <Context.Provider value={ctx}>{children}</Context.Provider>;
