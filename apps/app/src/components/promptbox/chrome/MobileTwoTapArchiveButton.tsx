@@ -108,7 +108,13 @@ export function MobileTwoTapArchiveButton({
       )}
     >
       <Icon name="Archive" className="size-3.5 shrink-0" aria-hidden="true" />
-      {isArmed ? <span>Archive?</span> : null}
+      {isArmed ? (
+        <span>Archive?</span>
+      ) : (
+        <span data-mobile-archive-label="" className="hidden">
+          Archive chat
+        </span>
+      )}
     </button>
   );
 }

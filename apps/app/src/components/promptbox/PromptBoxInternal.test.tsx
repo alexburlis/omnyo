@@ -3129,6 +3129,25 @@ describe("PromptBoxInternal input mode", () => {
 });
 
 describe("PromptBoxInternal size controls", () => {
+  it("fades the top of a scrolled thread draft only while text is hidden above", () => {
+    const props = { editorLayout: "thread" as const, autoFocus: false };
+    const view = renderBox({ ...props, value: "A long draft".repeat(100) });
+
+    const scroller = document.querySelector<HTMLElement>(
+      "[data-promptbox-editor-scroll]",
+    )!;
+
+    expect(scroller.hasAttribute("data-scrolled-above")).toBe(false);
+
+    for (const scrollTop of [14, 0, -3, 10]) {
+      fireEvent.scroll(scroller, { target: { scrollTop } });
+      expect(scroller.hasAttribute("data-scrolled-above")).toBe(scrollTop > 0);
+    }
+
+    rerenderBox(view, props);
+    expect(scroller.hasAttribute("data-scrolled-above")).toBe(false);
+  });
+
   it.each([
     { editorLayout: "thread", phone: false },
     { editorLayout: "root-compose", phone: false },
