@@ -1,15 +1,22 @@
 import type { QueryKey } from "@tanstack/react-query";
 import { describe, expect, it } from "vitest";
+import { makeThreadListEntry } from "@omnyo/test-helpers/domain-fixtures";
+import {
+  makeProjectWithThreadsResponse,
+  makeSidebarBootstrapResponse,
+} from "@/test/fixtures/projects";
 import { createQueryClientTestHarness } from "@/test/queryClientTestHarness";
 import {
   ARCHIVED_THREADS_LIST_KIND,
   THREADS_QUERY_KEY,
   archivedThreadsListQueryKey,
+  sidebarNavigationQueryKey,
   threadListQueryKey,
 } from "../queries/query-keys";
 import {
   getCachedGlobalThreadListInvalidationQueryKeys,
   getCachedProjectThreadListInvalidationQueryKeys,
+  readSidebarNavigation,
 } from "./query-cache";
 
 describe("query cache thread list invalidation keys", () => {
@@ -103,4 +110,58 @@ describe("query cache thread list invalidation keys", () => {
     expect(queryKeys).toContainEqual(projectThreadListKey);
     expect(queryKeys).not.toContainEqual(otherProjectArchivedKey);
   });
+});
+
+it("checks each cached chat once per snapshot and keeps edits across a move to Personal", async () => {
+  const { queryClient } = createQueryClientTestHarness();
+  const key = sidebarNavigationQueryKey();
+
+  const projects = Array.from({ length: 10 }, (_, index) => {
+    const id = `proj_${index}`;
+
+    return makeProjectWithThreadsResponse({
+      id,
+      threads: [makeThreadListEntry({ id: `thr_${index}`, projectId: id })],
+    });
+  });
+
+  const initial = makeSidebarBootstrapResponse({ projects });
+  queryClient.setQueryData(key, initial);
+
+  const moved = {
+    ...projects[0]!.threads[0]!,
+    projectId: initial.personalProject.id,
+  };
+
+  const incoming = {
+    ...initial,
+    projects: projects.slice(1),
+    personalProject: { ...initial.personalProject, threads: [moved] },
+  };
+
+  let reads = 0;
+
+  const edited = {
+    ...moved,
+    title: "Edited during refresh",
+    get id() {
+      reads += 1;
+
+      return moved.id;
+    },
+  };
+
+  const result = await readSidebarNavigation(queryClient, async () => {
+    queryClient.setQueryData(key, {
+      ...incoming,
+      personalProject: { ...initial.personalProject, threads: [edited] },
+    });
+    reads = 0;
+
+    return incoming;
+  });
+
+  expect(reads).toBeLessThanOrEqual(1);
+  expect(result.personalProject.threads).toEqual([edited]);
+  expect(result.projects).toEqual(incoming.projects);
 });
