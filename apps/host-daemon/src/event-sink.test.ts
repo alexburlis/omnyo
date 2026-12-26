@@ -280,6 +280,134 @@ describe("slow successful event uploads", () => {
   });
 });
 
+describe("turn starts in the unsent event queue", () => {
+  function text(
+    threadId: string,
+    delta: string,
+    turnId = "one",
+  ): EventSinkInput {
+    return {
+      threadId,
+      event: {
+        type: "item/agentMessage/delta",
+        threadId,
+        providerThreadId: "provider",
+        scope: turnScope(turnId),
+        itemId: "msg",
+        delta,
+      },
+    };
+  }
+
+  const start: EventSinkInput = {
+    threadId: "chat",
+    event: {
+      type: "turn/started",
+      threadId: "chat",
+      providerThreadId: "provider",
+      scope: turnScope("one"),
+    },
+  };
+
+  it("places the real start before early text without moving another chat", async () => {
+    const postEvents = acceptingPostEvents();
+
+    const sink = createEventSink({
+      instanceId: "current",
+      isSessionOpen: () => true,
+      logger: createLogger(),
+      postEvents,
+    });
+
+    const first = text("chat", "one");
+    const other = text("other", "unrelated");
+    const second = text("chat", "two");
+    sink.emit(first);
+    sink.emit(other);
+    sink.emit(second);
+    sink.emit(start);
+    await sink.flush();
+    expect(postEvents).toHaveBeenCalledTimes(1);
+    expect(postEvents.mock.calls[0]?.[0]).toEqual({
+      firstEventIndex: 1,
+      events: [start, other, first, second],
+    });
+    await sink.dispose();
+  });
+
+  it("keeps new text separate from a delivery whose acknowledgment was lost", async () => {
+    const postEvents = acceptingPostEvents();
+    postEvents.mockRejectedValueOnce(new Error("lost acknowledgment"));
+
+    const sink = createEventSink({
+      instanceId: "current",
+      isSessionOpen: () => true,
+      logger: createLogger(),
+      postEvents,
+    });
+
+    const first = text("chat", "one");
+    const second = text("chat", "two");
+    sink.emit(first);
+    await sink.flush();
+    sink.emit(second);
+    await sink.flush();
+    expect(postEvents.mock.calls.map(([batch]) => batch)).toEqual([
+      { firstEventIndex: 1, events: [first] },
+      { firstEventIndex: 1, events: [first, second] },
+    ]);
+    await sink.dispose();
+  });
+
+  it.each([
+    "checkpoint",
+    "watermark",
+    "retry",
+    "different turn",
+    "duplicate start",
+  ])("preserves the original indices across a %s", async (barrier) => {
+    const postEvents = acceptingPostEvents();
+    let online = false;
+
+    const sink = createEventSink({
+      instanceId: "current",
+      isSessionOpen: () => online,
+      logger: createLogger(),
+      postEvents,
+    });
+
+    const first = text(
+      "chat",
+      "one",
+      barrier === "different turn" ? "two" : "one",
+    );
+
+    if (barrier === "duplicate start") sink.emit(start);
+    sink.emit(first);
+
+    if (barrier === "checkpoint") sink.pendingEvents();
+
+    if (barrier === "watermark") {
+      sink.markThrough();
+      await sink.flush();
+    }
+
+    if (barrier === "retry") {
+      online = true;
+      postEvents.mockRejectedValueOnce(new Error("lost acknowledgment"));
+      await sink.flush();
+    }
+
+    sink.emit(start);
+    online = true;
+    await sink.flush();
+    expect(postEvents.mock.calls.at(-1)?.[0].events).toEqual(
+      barrier === "duplicate start" ? [start, first, start] : [first, start],
+    );
+    await sink.dispose();
+  });
+});
+
 describe("event sink", () => {
   it("drains successfully skipped diffs without requiring allocated sequences", async () => {
     const postEvents = vi.fn<CreateEventSinkOptions["postEvents"]>(

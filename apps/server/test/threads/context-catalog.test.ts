@@ -56,7 +56,7 @@ describe("context catalog derivation, lookup, and dispatch validation", () => {
     ["lookup-activation", false],
     ["static-full", false],
   ] as const)(
-    "requires a separate Glance call for ordinary fixes only in manual mode (%s)",
+    "batches independent reads and preserves required reporting before the reply (%s)",
     (discoveryStrategy, supportsNativeUserQuestion) => {
       const input = {
         sessionId: null,
@@ -82,28 +82,66 @@ describe("context catalog derivation, lookup, and dispatch validation", () => {
         workspaceAgentInstructions: null,
       };
 
-      const manual = deriveThreadContextCatalog({
-        ...input,
-        selectedTools: ["glance_set", "report_chat_outcome"].map((name) => ({
+      const selectedTools = ["glance_set", "report_chat_outcome"].map(
+        (name) => ({
           tool: { name, description: name, inputSchema: { type: "object" } },
           pluginId:
             name === "glance_set" ? "glance" : "omnyo--composer-predictions",
           instructions: null,
           registeredInputSchema: { type: "object" },
-        })),
+        }),
+      );
+
+      const manual = deriveThreadContextCatalog({
+        ...input,
+        selectedTools,
       });
 
       expect(manual.instructions).toContain(
-        "Required after any work (even trivial edits)",
+        "Batch authorized independent reads when supported.",
+      );
+      expect(manual.instructions).toContain(
+        "Check Tidy obligations even for trivial edits.",
       );
       expect(manual.instructions).toMatch(
-        /Tidy.*\n- (?:Activate the card tool via omnyo_lookup if needed\.\n- )?Batch glance_set \(status, phase, headline\) and report_chat_outcome \(with user-voice next-message drafts\) in one tool turn\./s,
+        /Check Tidy obligations.*After checks, batch glance_set .* and report_chat_outcome .* with unrelated final reads.*Then reply with results or blockers\./s,
+      );
+      expect(manual.instructions).toContain("status, phase, headline");
+      expect(manual.instructions).toContain(
+        "two distinct user-voice next-message drafts",
+      );
+      expect(manual.instructions).toContain(
+        "Verify results. Retry failures if safe.",
       );
       expect(manual.instructions.match(/glance_set/g)).toHaveLength(1);
       expect(manual.eligibleToolByName.has("glance_set")).toBe(true);
       expect(
-        manual.instructions.includes("Activate the card tool via omnyo_lookup"),
+        manual.instructions.includes(
+          "Activate missing reporting tools via omnyo_lookup",
+        ),
       ).toBe(discoveryStrategy === "lookup-activation");
+
+      for (const selected of selectedTools) {
+        const single = deriveThreadContextCatalog({
+          ...input,
+          selectedTools: [selected],
+        });
+
+        expect(single.instructions).toContain(
+          `After checks, call ${selected.tool.name}`,
+        );
+        expect(single.instructions).not.toContain(
+          selected.tool.name === "glance_set"
+            ? "report_chat_outcome"
+            : "glance_set",
+        );
+        expect(single.instructions).toContain("with unrelated final reads");
+        expect(
+          single.instructions.includes(
+            "Activate missing reporting tools via omnyo_lookup",
+          ),
+        ).toBe(discoveryStrategy === "lookup-activation");
+      }
 
       for (const dynamicInstructions of [input.dynamicInstructions, []]) {
         const silent = deriveThreadContextCatalog({
@@ -113,6 +151,9 @@ describe("context catalog derivation, lookup, and dispatch validation", () => {
         });
 
         expect(silent.instructions).not.toContain("glance_set");
+        expect(silent.instructions).not.toContain("report_chat_outcome");
+        expect(silent.instructions).not.toContain("reporting tool");
+        expect(silent.instructions).not.toContain("unrelated final reads");
         expect(silent.eligibleToolByName.has("glance_set")).toBe(false);
       }
     },

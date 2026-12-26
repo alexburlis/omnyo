@@ -795,11 +795,12 @@ interface CodexBridgeSession {
   identityAnnounced: boolean;
   pendingPreIdentityDeltas: ThreadDelta[];
   turnRateLimits: ProviderRateLimitState | null;
+  publishedRateLimits: ProviderRateLimitState | null;
   quotaRecoveryAttempted: boolean;
   quotaRecoveryAllowed: boolean;
   rebuildBeforeNextTurn: PendingSessionRebuild | null;
   daybreakEnabled: boolean | null;
-  modelCatalog: Promise<CodexModelCatalog | null> | null;
+  getModelCatalog: (() => Promise<CodexModelCatalog | null>) | null;
   publishedSessionOptions: string | null;
   closing: boolean;
   abortController: AbortController;
@@ -1916,6 +1917,7 @@ function sendThreadDeltas(
   }
 
   const outDeltas: ThreadDelta[] = [];
+  let publishedRateLimits = session.publishedRateLimits;
 
   for (const delta of deltas) {
     if (delta.kind === "input.accepted") {
@@ -1927,6 +1929,9 @@ function sendThreadDeltas(
 
     if (delta.kind === "provider.rateLimits") {
       session.turnRateLimits = delta.rateLimits;
+
+      if (isDeepStrictEqual(publishedRateLimits, delta.rateLimits)) continue;
+      publishedRateLimits = delta.rateLimits;
     }
 
     if (delta.kind === "turn.open") {
@@ -2003,6 +2008,8 @@ function sendThreadDeltas(
     outDeltas.push(delta);
   }
 
+  if (outDeltas.length === 0) return;
+
   if (!session.identityAnnounced) {
     session.pendingPreIdentityDeltas.push(...outDeltas);
 
@@ -2018,6 +2025,8 @@ function sendThreadDeltas(
   } else {
     bridgeRuntime.sendThreadDeltas(session.appThreadId, outDeltas);
   }
+
+  session.publishedRateLimits = publishedRateLimits;
 
   if (
     session.sharedConnection !== null &&
@@ -2081,6 +2090,21 @@ function toProviderRuntimeEvent(
   } as ProviderRuntimeEvent;
 }
 
+function quotaExplainsFailure(quota: ProviderRateLimitState | null): boolean {
+  const blockedWindows =
+    quota?.windows.filter((window) => window.status === "blocked") ?? [];
+
+  return (
+    quota?.status === "blocked" &&
+    (quota.kind !== "subscription-window" ||
+      (blockedWindows.length > 0 &&
+        blockedWindows.every(
+          (window) =>
+            window.resetsAtMs !== null && window.resetsAtMs > Date.now(),
+        )))
+  );
+}
+
 async function handleChildNotification(
   appThreadId: string,
   serial: number,
@@ -2137,7 +2161,9 @@ async function handleChildNotification(
     }
   }
 
-  session.subAgentUnloader.observe(method, params);
+  if (method !== "account/rateLimits/updated") {
+    session.subAgentUnloader.observe(method, params);
+  }
 
   if (method === "turn/started") {
     const parsed = codexTurnNotificationPeekSchema.safeParse(params);
@@ -2184,24 +2210,10 @@ async function handleChildNotification(
       delta.errorInfo?.category === "rate-limit",
   );
 
-  const quota = session.turnRateLimits;
-
-  const blockedWindows =
-    quota?.windows.filter((window) => window.status === "blocked") ?? [];
-
-  const quotaExplainsFailure =
-    quota?.status === "blocked" &&
-    (quota.kind !== "subscription-window" ||
-      (blockedWindows.length > 0 &&
-        blockedWindows.every(
-          (window) =>
-            window.resetsAtMs !== null && window.resetsAtMs > Date.now(),
-        )));
-
   if (
     quotaFailure &&
-    !quotaExplainsFailure &&
-    !session.quotaRecoveryAttempted
+    !session.quotaRecoveryAttempted &&
+    !quotaExplainsFailure(session.turnRateLimits)
   ) {
     session.quotaRecoveryAttempted = true;
 
@@ -2627,7 +2639,7 @@ const childInitializeResultSchema = z
 
 interface InitializedChild {
   initializedAt: number;
-  configuredRoots: boolean;
+  configuredRootsAt: number | null;
   clientVersion: string | null;
   supportsAgentsEnabled: boolean;
   supportsDeferredNamespace: boolean;
@@ -2657,7 +2669,7 @@ async function initializeChild(
 
   return {
     initializedAt,
-    configuredRoots: extraRoots !== null,
+    configuredRootsAt: extraRoots === null ? null : performance.now(),
     clientVersion:
       userAgent?.match(/^\S+\/(\d+\.\d+\.\d+)(?:[-+]\S+)?(?:\s|$)/u)?.[1] ??
       null,
@@ -2766,6 +2778,30 @@ function loadModelCatalog(
     .then(parseModelCatalog);
 }
 
+function sessionModelCatalog(
+  connection: CodexAppServerConnection,
+  launchEnv: NodeJS.ProcessEnv,
+  clientVersion: string | null,
+): () => Promise<CodexModelCatalog | null> {
+  const pool = {
+    [CODEX_POOL_BASE_URL_ENV]: launchEnv[CODEX_POOL_BASE_URL_ENV],
+    [CODEX_POOL_AUTH_TOKEN_ENV]: launchEnv[CODEX_POOL_AUTH_TOKEN_ENV],
+  };
+
+  let pending: Promise<CodexModelCatalog | null> | undefined;
+
+  return () => {
+    pending ??= loadModelCatalog(
+      connection,
+      pool,
+      clientVersion,
+      SESSION_MODEL_CATALOG_TIMEOUT_MS,
+    ).catch(() => null);
+
+    return pending;
+  };
+}
+
 function clearLegacyDaybreakState(session: CodexBridgeSession): void {
   if (session.closing) {
     return;
@@ -2812,6 +2848,15 @@ async function saveDaybreakChoice(
     });
 }
 
+function usesSessionCatalog(
+  model: string | undefined,
+  daybreak: boolean | null,
+): model is string {
+  return (
+    model !== undefined && (isDaybreakAliasModel(model) || daybreak !== null)
+  );
+}
+
 async function resolveTurnCyberAccessProgram(
   session: CodexBridgeSession,
   connection: CodexAppServerConnection,
@@ -2832,17 +2877,14 @@ async function resolveTurnCyberAccessProgram(
 
   const model = decoded.sessionOptions.model;
 
-  if (
-    model === undefined ||
-    (!isDaybreakAliasModel(model) && session.daybreakEnabled === null)
-  ) {
+  if (!usesSessionCatalog(model, session.daybreakEnabled)) {
     return null;
   }
 
-  const catalog = await session.modelCatalog;
+  const catalog = await session.getModelCatalog?.();
   clearLegacyDaybreakState(session);
 
-  if (catalog === null || !catalog.daybreakAvailable) {
+  if (!catalog?.daybreakAvailable) {
     return null;
   }
 
@@ -3175,13 +3217,14 @@ async function constructThreadSession(
     identityAnnounced: false,
     pendingPreIdentityDeltas: [],
     turnRateLimits: null,
+    publishedRateLimits: null,
     quotaRecoveryAttempted: false,
     quotaRecoveryAllowed: !(
       launchEnv[CODEX_POOL_BASE_URL_ENV] && launchEnv[CODEX_POOL_AUTH_TOKEN_ENV]
     ),
     rebuildBeforeNextTurn: null,
     daybreakEnabled: null,
-    modelCatalog: null,
+    getModelCatalog: null,
     publishedSessionOptions: existing?.publishedSessionOptions ?? null,
     closing: false,
     abortController: new AbortController(),
@@ -3722,15 +3765,26 @@ async function constructThreadSession(
         );
       }
 
-      session.modelCatalog = loadModelCatalog(
+      session.getModelCatalog = sessionModelCatalog(
         connection,
         launchEnv,
         clientVersion,
-        SESSION_MODEL_CATALOG_TIMEOUT_MS,
-      ).catch(() => null);
+      );
+
+      if (
+        usesSessionCatalog(
+          decoded.sessionOptions.model,
+          session.daybreakEnabled,
+        )
+      ) {
+        void session.getModelCatalog();
+      }
+
       clearLegacyDaybreakState(session);
 
       if (args.request.kind !== "start") return { session, codexThreadId };
+
+      const initializedAt = Math.max(spawnedAt, initialized.initializedAt);
 
       return {
         session,
@@ -3738,10 +3792,13 @@ async function constructThreadSession(
         providerStartupMs: {
           prepareSession: Math.round(spawnAt - startedAt),
           spawn: Math.round(spawnedAt - spawnAt),
-          initialize: Math.round(initialized.initializedAt - spawnedAt),
-          ...(initialized.configuredRoots && {
-            skillRoots: Math.round(readyAt - initialized.initializedAt),
-          }),
+          initialize: Math.round(initializedAt - spawnedAt),
+          ...(initialized.configuredRootsAt !== null &&
+            initialized.configuredRootsAt > spawnedAt && {
+              skillRoots: Math.round(
+                initialized.configuredRootsAt - initializedAt,
+              ),
+            }),
           sandbox: Math.round(sandboxReadyAt - readyAt),
           prepareThread: Math.round(requestAt - sandboxReadyAt),
           threadRequest: Math.round(repliedAt - requestAt),
@@ -3840,11 +3897,12 @@ function registerResumableSession(session: CodexBridgeSession): void {
     identityAnnounced: session.identityAnnounced,
     pendingPreIdentityDeltas: [],
     turnRateLimits: null,
+    publishedRateLimits: null,
     quotaRecoveryAttempted: false,
     quotaRecoveryAllowed: session.quotaRecoveryAllowed,
     rebuildBeforeNextTurn: null,
     daybreakEnabled: session.daybreakEnabled,
-    modelCatalog: null,
+    getModelCatalog: null,
     publishedSessionOptions: session.publishedSessionOptions,
     closing: false,
     abortController: new AbortController(),
