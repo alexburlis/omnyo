@@ -311,7 +311,7 @@ describe("context catalog derivation, lookup, and dispatch validation", () => {
     });
   });
 
-  it("handles unique matches, bounded ambiguity, stale revisions, disabled entries, and schema drift without executing targets", () => {
+  it("handles unique matches, bounded ambiguity, stale revisions, disabled entries, and schema drift without executing targets", async () => {
     const toolSchema = {
       type: "object",
       additionalProperties: false,
@@ -367,7 +367,7 @@ describe("context catalog derivation, lookup, and dispatch validation", () => {
 
     setThreadContextCatalog(catalog);
 
-    const unique = handleOmnyoLookupToolCall({
+    const unique = await handleOmnyoLookupToolCall({
       threadId: "thr-2",
       catalogRevision: catalog.revision,
       input: { query: "alpha_one" },
@@ -386,7 +386,7 @@ describe("context catalog derivation, lookup, and dispatch validation", () => {
     expect(uniqueJson.id).toBe("tool:alpha_one");
     expect(uniqueJson.content).toContain("Requires count integer.");
 
-    const ambiguous = handleOmnyoLookupToolCall({
+    const ambiguous = await handleOmnyoLookupToolCall({
       threadId: "thr-2",
       catalogRevision: catalog.revision,
       input: { query: "widget" },
@@ -402,7 +402,7 @@ describe("context catalog derivation, lookup, and dispatch validation", () => {
     expect(ambiguousJson.status).toBe("ambiguous");
     expect(ambiguousJson.matches).toHaveLength(5);
 
-    const stale = handleOmnyoLookupToolCall({
+    const stale = await handleOmnyoLookupToolCall({
       threadId: "thr-2",
       catalogRevision: "cat_stale",
       input: { id: "tool:alpha_one" },
@@ -415,7 +415,7 @@ describe("context catalog derivation, lookup, and dispatch validation", () => {
       text: expect.stringContaining("refresh-required"),
     });
 
-    const disabled = handleOmnyoLookupToolCall({
+    const disabled = await handleOmnyoLookupToolCall({
       threadId: "thr-2",
       catalogRevision: catalog.revision,
       input: { id: "tool:alpha_one" },
@@ -635,7 +635,7 @@ describe("context catalog derivation, lookup, and dispatch validation", () => {
     ).toBe("legacy");
   });
 
-  it("indexes procedure tokens past the 180-char summary and resolves unique exact names in one round while keeping exact ties ambiguous", () => {
+  it("indexes procedure tokens past the 180-char summary and resolves unique exact names in one round while keeping exact ties ambiguous", async () => {
     const padding = "intro ".repeat(45);
 
     const catalog = deriveThreadContextCatalog({
@@ -689,7 +689,7 @@ describe("context catalog derivation, lookup, and dispatch validation", () => {
 
     setThreadContextCatalog(catalog);
 
-    const deepMatch = handleOmnyoLookupToolCall({
+    const deepMatch = await handleOmnyoLookupToolCall({
       threadId: "thr-lookup-kw",
       catalogRevision: catalog.revision,
       input: { query: "register restart previews" },
@@ -752,7 +752,7 @@ describe("context catalog derivation, lookup, and dispatch validation", () => {
       })),
     });
 
-    const exactMatch = handleOmnyoLookupToolCall({
+    const exactMatch = await handleOmnyoLookupToolCall({
       threadId: "thr-lookup-exact",
       catalogRevision: uniqueExactCatalog.revision,
       input: { query: "  CaNvAs  " },
@@ -770,7 +770,7 @@ describe("context catalog derivation, lookup, and dispatch validation", () => {
     expect(exactJson.status).toBe("matched");
     expect(exactJson.id).toBe("procedure:plugin:canvas");
 
-    const byId = handleOmnyoLookupToolCall({
+    const byId = await handleOmnyoLookupToolCall({
       threadId: uniqueExactCatalog.threadId,
       catalogRevision: uniqueExactCatalog.revision,
       input: { query: "  PROCEDURE:PLUGIN:Canvas " },
@@ -780,7 +780,7 @@ describe("context catalog derivation, lookup, and dispatch validation", () => {
     expect(byId).toEqual(exactMatch);
     expect(keywordReads).toBe(0);
 
-    const disabled = handleOmnyoLookupToolCall({
+    const disabled = await handleOmnyoLookupToolCall({
       threadId: uniqueExactCatalog.threadId,
       catalogRevision: uniqueExactCatalog.revision,
       input: { query: "canvas" },
@@ -794,7 +794,7 @@ describe("context catalog derivation, lookup, and dispatch validation", () => {
     });
     expect(keywordReads).toBeGreaterThan(0);
 
-    const tieMatch = handleOmnyoLookupToolCall({
+    const tieMatch = await handleOmnyoLookupToolCall({
       threadId: "thr-lookup-kw",
       catalogRevision: catalog.revision,
       input: { query: "  CaNvAs  " },
@@ -818,7 +818,7 @@ describe("context catalog derivation, lookup, and dispatch validation", () => {
     ]);
   });
 
-  it("matches multi-word natural-language queries partially, avoids substring false positives, and reflects plugin procedures in lazy-mcp opening", () => {
+  it("matches multi-word natural-language queries partially, avoids substring false positives, and reflects plugin procedures in lazy-mcp opening", async () => {
     const catalog = deriveThreadContextCatalog({
       sessionId: "sess-nl-lookup",
       threadId: "thr-nl-lookup",
@@ -886,7 +886,7 @@ describe("context catalog derivation, lookup, and dispatch validation", () => {
     );
     expect(catalog.instructions).toContain("Canvas for dashboards");
 
-    const previewRes = handleOmnyoLookupToolCall({
+    const previewRes = await handleOmnyoLookupToolCall({
       threadId: "thr-nl-lookup",
       catalogRevision: catalog.revision,
       input: { query: "managed preview register start local dev server" },
@@ -906,7 +906,7 @@ describe("context catalog derivation, lookup, and dispatch validation", () => {
       "procedure:plugin:glance",
     );
 
-    const boardRes = handleOmnyoLookupToolCall({
+    const boardRes = await handleOmnyoLookupToolCall({
       threadId: "thr-nl-lookup",
       catalogRevision: catalog.revision,
       input: { query: "interactive dashboard board" },
@@ -924,7 +924,7 @@ describe("context catalog derivation, lookup, and dispatch validation", () => {
     expect(boardJson.status).toBe("matched");
     expect(boardJson.id).toBe("procedure:plugin:canvas");
 
-    const archiveRes = handleOmnyoLookupToolCall({
+    const archiveRes = await handleOmnyoLookupToolCall({
       threadId: "thr-nl-lookup",
       catalogRevision: catalog.revision,
       input: { query: "archive ready chats CLI command" },
@@ -944,7 +944,7 @@ describe("context catalog derivation, lookup, and dispatch validation", () => {
       "skill:ready-to-archive",
     );
 
-    const onlyBoardRes = handleOmnyoLookupToolCall({
+    const onlyBoardRes = await handleOmnyoLookupToolCall({
       threadId: "thr-nl-lookup",
       catalogRevision: catalog.revision,
       input: { query: "board" },

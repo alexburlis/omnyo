@@ -53,6 +53,9 @@ Skills (.omnyo/skills/):
   A project skill overrides a user or plugin skill with the same name. Two
   skills with the same name within one source collide and are both dropped.
 
+  In a chat the skill CLI uses the chat environment unless you select a project.
+  Personal skills from connected devices appear as read-only entries. Use
+  relative paths under the local attachment when invoking one by name.
   Use `omnyo skill list` to inspect installed and discovered skills and copy the
   opaque skill ID. `omnyo skill show|files <skill-id>` reads that exact skill;
   `omnyo skill show <skill-id> --json` returns the revision required by `omnyo skill

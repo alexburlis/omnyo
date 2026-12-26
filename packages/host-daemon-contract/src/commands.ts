@@ -1,3 +1,4 @@
+import { hostDaemonSkillTreeSchema } from "./skill-tree.js";
 import {
   inventoryProvider,
   inventoryResultSchema,
@@ -2402,6 +2403,46 @@ export const hostDaemonCommandRegistry = {
     "host.list_command_metadata",
     hostListCommandMetadataCommandSchema,
     commandMetadataResultSchema,
+    true,
+  ),
+  "host.device_skills": onlineRpc(
+    "host.device_skills",
+    z.object({ type: z.literal("host.device_skills") }).strict(),
+    z.object({
+      skills: z
+        .array(
+          discoveredSkillSchema.pick({
+            id: true,
+            name: true,
+            description: true,
+          }),
+        )
+        .max(1000),
+    }),
+    true,
+  ),
+  "host.export_device_skill": onlineRpc(
+    "host.export_device_skill",
+    z
+      .object({
+        type: z.literal("host.export_device_skill"),
+        id: discoveredSkillSchema.shape.id,
+        name: z.string().min(1).max(64),
+      })
+      .strict(),
+    hostDaemonSkillTreeSchema,
+    true,
+  ),
+  "host.attach_device_skill": onlineRpc(
+    "host.attach_device_skill",
+    z
+      .object({
+        type: z.literal("host.attach_device_skill"),
+        threadId: z.string().min(1),
+        tree: hostDaemonSkillTreeSchema,
+      })
+      .strict(),
+    z.object({ basePath: z.string().min(1) }),
     true,
   ),
   "host.list_skills": onlineRpc(

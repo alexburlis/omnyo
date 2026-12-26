@@ -20,6 +20,8 @@ describe("omnyo skill commands", () => {
     );
 
   it("lists installed skills through the public SDK", async () => {
+    vi.stubEnv("OMNYO_ENVIRONMENT_ID", undefined);
+
     const get = vi.fn(async () => ({
       skills: [
         {
@@ -48,6 +50,29 @@ describe("omnyo skill commands", () => {
     );
   });
 
+  it("binds discovery to the active chat environment unless a workspace is selected", async () => {
+    vi.stubEnv("OMNYO_ENVIRONMENT_ID", "env_here");
+    const get = vi.fn(async () => ({ skills: [] }));
+    stubServerApi({ "v1.projects.:id.skills.$get": get });
+    await runCommand(["skill", "list"], register);
+    await runCommand(["skill", "list", "--project", "another"], register);
+    await runCommand(["skill", "list", "--environment", "env_there"], register);
+    expect(get.mock.calls).toEqual([
+      [
+        {
+          param: { id: "project-context" },
+          query: { environmentId: "env_here" },
+        },
+      ],
+      [{ param: { id: "another" }, query: { environmentId: "" } }],
+      [
+        {
+          param: { id: "project-context" },
+          query: { environmentId: "env_there" },
+        },
+      ],
+    ]);
+  });
   it("lists a skill that several providers read as shared", async () => {
     const get = vi.fn(async () => ({
       skills: [

@@ -7,6 +7,8 @@ import type {
   HostDaemonDaemonWsMessage,
   HostDaemonServerWsMessage,
 } from "@omnyo/host-daemon-contract";
+import { getHost } from "@omnyo/db";
+import { resolveDeviceSkills } from "../skills/device-skills.js";
 import { ApiError } from "../../errors.js";
 import { ALL_USERS_AUDIENCE } from "../../ws/audience.js";
 import type { AppDeps } from "../../types.js";
@@ -27,7 +29,10 @@ import {
 } from "./provider-command-typeahead.js";
 import { workspaceProjectSkillReadPolicy } from "./workspace-agent-context.js";
 
-type CatalogRequest = ProjectCommandsQuery & { projectId: string };
+type CatalogRequest = ProjectCommandsQuery & {
+  projectId: string;
+  ownerUserId?: string;
+};
 
 type CatalogDeps = Omit<AppDeps, "commandCatalogs">;
 
@@ -84,16 +89,26 @@ export class ProjectCommandCatalogs {
     this.unsubscribe = deps.hub.onChangedMessage((message) => {
       if (
         message.entity === "host" &&
-        message.changes.includes("host-connected")
+        (message.changes.includes("host-connected") ||
+          message.changes.includes("host-disconnected"))
       ) {
         for (const hostId of message.id === undefined
           ? deps.hub.listConnectedHostIds()
           : [message.id])
           this.retainHostScopes(hostId);
 
+        const sourceOwner = message.id
+          ? getHost(this.deps.db, message.id)?.ownerUserId
+          : undefined;
+
         for (const entry of [...this.entries.values()]) {
           if (message.id === undefined || entry.scope.hostId === message.id)
             this.maintain(entry, "binding");
+          else if (
+            sourceOwner &&
+            entry.scope.request.ownerUserId === sourceOwner
+          )
+            this.maintain(entry);
         }
       } else if (
         message.entity === "system" &&
@@ -182,8 +197,14 @@ export class ProjectCommandCatalogs {
       { type: "command-catalog-change" }
     >["scopes"],
   ): void {
+    const sourceOwner = getHost(this.deps.db, hostId)?.ownerUserId;
+
     for (const entry of [...this.entries.values()]) {
-      if (entry.scope.hostId !== hostId) continue;
+      if (entry.scope.hostId !== hostId) {
+        if (sourceOwner && entry.scope.request.ownerUserId === sourceOwner)
+          this.maintain(entry);
+        continue;
+      }
 
       if (
         scopes !== undefined &&
@@ -222,7 +243,7 @@ export class ProjectCommandCatalogs {
   }
 
   private scope(request: CatalogRequest): CatalogScope | null {
-    requirePublicProject(this.deps.db, request.projectId);
+    requirePublicProject(this.deps.db, request.projectId, request.ownerUserId);
     const registration = this.deps.providerRegistry.get(request.provider);
 
     if (registration === null || !providerHasCommandSurface(registration))
@@ -231,6 +252,7 @@ export class ProjectCommandCatalogs {
 
     const baseKey = JSON.stringify([
       request.projectId,
+      request.ownerUserId,
       request.provider,
       workspace.hostId,
       workspace.cwd,
@@ -257,6 +279,7 @@ export class ProjectCommandCatalogs {
   private bindingKey(request: CatalogRequest): string {
     return JSON.stringify([
       request.projectId,
+      request.ownerUserId,
       request.provider,
       request.environmentId ?? null,
       request.environmentId === undefined ? (request.hostId ?? null) : null,
@@ -661,8 +684,36 @@ export class ProjectCommandCatalogs {
         if (binding !== "current" || bindingVersion !== entry.bindingVersion)
           continue;
 
+        const devices = scope.request.ownerUserId
+          ? await resolveDeviceSkills(
+              this.deps,
+              scope.hostId,
+              scope.request.ownerUserId,
+              [
+                ...skillCatalog.map((skill) => skill.runtimeSource.name),
+                ...result.commands.map((command) => command.name),
+              ],
+            )
+          : [];
+
+        if (
+          bindingVersion !== entry.bindingVersion ||
+          this.disposed ||
+          this.entries.get(entry.scope.key) !== entry
+        )
+          continue;
+
         const response = buildCommandListResponse({
-          commands: result.commands,
+          commands: [
+            ...result.commands,
+            ...devices.map(({ name, description }) => ({
+              source: "skill" as const,
+              origin: "user" as const,
+              name,
+              description,
+              argumentHint: null,
+            })),
+          ],
           includeBuiltinCompact:
             scope.registration.serverCapabilities.supportsManualCompaction,
           skillCatalog,

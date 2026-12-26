@@ -160,6 +160,9 @@ function registerRemoteRuntimeFileResponder(
         };
       }
 
+      if (command.type === "host.device_skills")
+        return { ok: true, result: { skills: [] } };
+
       if (command.type === "host.read_workspace_agent_context") {
         const skillsRootPath = path.posix.join(
           command.rootPath,
@@ -480,6 +483,9 @@ describe("thread runtime config", () => {
             };
           }
 
+          if (command.type === "host.device_skills")
+            return { ok: true, result: { skills: [] } };
+
           if (command.type === "host.read_workspace_agent_context")
             return {
               ok: true,
@@ -532,6 +538,7 @@ describe("thread runtime config", () => {
       expect(responder.requests.map(({ command }) => command.type)).toEqual([
         "host.prepare_workspace_identity_v1",
         "host.read_workspace_agent_context",
+        "host.device_skills",
       ]);
     });
   });
@@ -1901,6 +1908,7 @@ describe("thread runtime config", () => {
           type: "host.read_workspace_agent_context",
           rootPath: workspacePath,
         }),
+        { type: "host.device_skills" },
       ]);
     });
   });
@@ -2009,6 +2017,7 @@ describe("thread runtime config", () => {
           type: "host.read_workspace_agent_context",
           rootPath: workspacePath,
         }),
+        { type: "host.device_skills" },
       ]);
     });
   });
@@ -2090,6 +2099,7 @@ describe("thread runtime config", () => {
               project: [".agents/skills"],
             }),
           },
+          { type: "host.device_skills" },
         ]);
       },
     );

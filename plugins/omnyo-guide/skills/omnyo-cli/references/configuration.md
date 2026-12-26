@@ -81,8 +81,11 @@ server move does not rewrite aliases. `omnyo-app config` applies the change live
 ## Skills
 
 - Use `omnyo skill list` to inspect installed and discovered skills. It defaults to
-  `OMNYO_PROJECT_ID`, then the personal project; pass `--project` or
-  `--environment` to select another workspace.
+  the current chat environment. An explicit `--project` clears the inherited
+  environment. Use `--environment` to choose another checkout.
+- Read-only `device-skill:` entries come from connected machines you own.
+  Invoke the skill by name and resolve its files from the returned local
+  directory. Edit the original on the source device.
 - Copy the opaque ID from `omnyo skill list`, then use `omnyo skill show <skill-id>`
   or `omnyo skill files <skill-id>` to read that exact skill.
 - `omnyo skill show <skill-id> --json` returns the revision. Pass that revision,

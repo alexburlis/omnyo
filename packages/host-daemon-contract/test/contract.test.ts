@@ -545,6 +545,11 @@ const ONLINE_RPC_RESPONSE_RESULT_FIXTURES: OnlineRpcResponseResultFixtures = {
     projectSkills: [],
     sharedSkills: [],
   },
+  "host.device_skills": { skills: [] },
+  "host.export_device_skill": { treeHash: "0".repeat(64), entries: [] },
+  "host.attach_device_skill": {
+    basePath: "/runtime/skill-store/example/content",
+  },
   "host.list_skills": {
     skills: [
       {
@@ -1798,7 +1803,7 @@ describe("host-daemon command schemas", () => {
   });
 
   it("uses the current host-daemon protocol version", () => {
-    expect(HOST_DAEMON_PROTOCOL_VERSION).toBe(275);
+    expect(HOST_DAEMON_PROTOCOL_VERSION).toBe(276);
     expect(HOST_ARTIFACT_MAX_BYTES).toBe(256 * 1024 * 1024);
   });
 

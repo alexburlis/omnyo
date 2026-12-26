@@ -44,7 +44,15 @@ export interface SelectedInstructionRecord {
   text: string;
 }
 
+export interface DeviceSkillReference {
+  id: string;
+  name: string;
+  description: string;
+  load: () => Promise<{ content: string; basePath: string; revision: string }>;
+}
+
 export interface ContextCatalogEntry {
+  deviceSkill?: DeviceSkillReference;
   id: string;
   kind: "tool" | "procedure" | "skill";
   name: string;
@@ -225,7 +233,7 @@ function readSkillFileContent(
   return readServerOwnedSkillContent(source, skillTreeRegistry);
 }
 
-function extractExplicitSkillNames(
+export function extractExplicitSkillNames(
   input: readonly PromptInput[] | undefined,
   knownSkillNames: ReadonlySet<string>,
 ): string[] {
@@ -569,6 +577,8 @@ export function deriveThreadContextCatalog(args: {
   selectedTools: readonly SelectedToolRecord[];
   staticInstructions: readonly SelectedInstructionRecord[];
   dynamicInstructions: readonly SelectedInstructionRecord[];
+  deviceSkills?: readonly DeviceSkillReference[];
+  deviceInstructions?: readonly string[];
   skillCatalogEntries: readonly ResolvedSkillCatalogEntry[];
   skillTreeRegistry: SkillTreeRegistry;
   dataDirAgentInstructions: string | null;
@@ -678,7 +688,8 @@ export function deriveThreadContextCatalog(args: {
   const hasPluginInstructions =
     args.staticInstructions.length > 0 || args.dynamicInstructions.length > 0;
 
-  const hasSkills = args.skillCatalogEntries.length > 0;
+  const hasSkills =
+    args.skillCatalogEntries.length > 0 || Boolean(args.deviceSkills?.length);
 
   const includeLookup =
     args.discoveryStrategy === "lookup-activation" ||
@@ -836,6 +847,21 @@ export function deriveThreadContextCatalog(args: {
     });
   }
 
+  for (const skill of args.deviceSkills ?? []) {
+    productSkillNames.add(skill.name);
+    entries.push({
+      kind: "skill",
+      id: "skill:" + skill.name,
+      name: skill.name,
+      summary: summarizeText(skill.description, skill.name),
+      pluginId: null,
+      skillOrigin: "user",
+      keywords: [skill.name, ...tokenizeQuery(skill.description)],
+      deviceSkill: skill,
+      loadContent: () => skill.description,
+    });
+  }
+
   const explicitSkillBlocks = resolveExplicitSkillReferences({
     input: args.input,
     catalogEntries: args.skillCatalogEntries,
@@ -876,6 +902,7 @@ export function deriveThreadContextCatalog(args: {
   const instructions = [
     compactOpening,
     ...explicitSkillBlocks,
+    ...(args.deviceInstructions ?? []),
     ...threadStateSections,
     ...legacyPluginSections,
     ...userContentSections,
@@ -912,6 +939,11 @@ export function deriveThreadContextCatalog(args: {
         pluginId: entry.pluginId,
         contentHash: hashContent(entry.loadContent()),
       })),
+    deviceSkills: args.deviceSkills?.map(({ id, name, description }) => ({
+      id,
+      name,
+      description,
+    })),
     skills: args.skillCatalogEntries
       .map((entry) => ({
         name: entry.runtimeSource.name,
@@ -1316,10 +1348,42 @@ function scoreEntry(
   return { exact: false, matchedTokens, score };
 }
 
-function matchedLookup(
+async function matchedLookup(
   catalogRevision: string,
   matched: ContextCatalogEntry,
-): ToolCallResponse {
+): Promise<ToolCallResponse> {
+  let attachment;
+
+  if (matched.deviceSkill) {
+    try {
+      attachment = await matched.deviceSkill.load();
+    } catch {
+      return {
+        success: false,
+        contentItems: [
+          {
+            type: "inputText",
+            text:
+              "Device skill " +
+              matched.name +
+              " could not be verified and attached. Check the source device and refresh.",
+          },
+        ],
+      };
+    }
+  }
+
+  const skillBasePath = attachment?.basePath ?? matched.skillBasePath;
+
+  const content = attachment
+    ? "Skill: " +
+      matched.name +
+      "\nBase directory: " +
+      attachment.basePath +
+      "\n\n" +
+      attachment.content
+    : matched.loadContent();
+
   return {
     success: true,
     contentItems: [
@@ -1334,22 +1398,21 @@ function matchedLookup(
           ...(matched.toolName !== undefined
             ? { toolName: matched.toolName }
             : {}),
-          ...(matched.skillBasePath !== undefined
-            ? { skillBasePath: matched.skillBasePath }
-            : {}),
-          content: matched.loadContent(),
+          ...(skillBasePath !== undefined ? { skillBasePath } : {}),
+          ...(attachment ? { revision: attachment.revision } : {}),
+          content,
         }),
       },
     ],
   };
 }
 
-export function handleOmnyoLookupToolCall(args: {
+export async function handleOmnyoLookupToolCall(args: {
   threadId: string;
   catalogRevision: string | undefined;
   input: unknown;
   isPluginActive?: (pluginId: string) => boolean;
-}): ToolCallResponse {
+}): Promise<ToolCallResponse> {
   const catalog = liveCatalogsByThreadId.get(args.threadId);
 
   if (!catalog || catalog.invalidated) {

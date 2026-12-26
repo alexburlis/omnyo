@@ -14,6 +14,7 @@ import {
   readHostRelativeFile,
 } from "./command-handlers/host-files.js";
 import { listHostCommands } from "./command-handlers/list-commands.js";
+import { listDeviceSkills, exportDeviceSkill } from "./device-skills.js";
 import { listHostSkills } from "./command-handlers/list-skills.js";
 import { inspectCheckoutFiles } from "./command-handlers/checkout-inspection.js";
 import { inspectProjectPath } from "./command-handlers/project.js";
@@ -50,6 +51,10 @@ export async function executeReadonlyFilesystemCommand(
       return readHostRelativeFile(command);
     case "host.list_commands":
       return listHostCommands(command);
+    case "host.device_skills":
+      return listDeviceSkills();
+    case "host.export_device_skill":
+      return exportDeviceSkill(command);
     case "host.list_skills":
       return listHostSkills(command);
     case "project.inspect_checkout":

@@ -58,6 +58,8 @@ export const readonlyFilesystemCommandSchema = z.discriminatedUnion("type", [
   hostDaemonCommandRegistry["host.read_file_relative"].schema,
   hostDaemonCommandRegistry["host.list_commands"].schema,
   hostDaemonCommandRegistry["host.list_skills"].schema,
+  hostDaemonCommandRegistry["host.device_skills"].schema,
+  hostDaemonCommandRegistry["host.export_device_skill"].schema,
   hostDaemonCommandRegistry["project.inspect"].schema,
   hostDaemonCommandRegistry["project.inspect_checkout"].schema,
   hostDaemonCommandRegistry["host.discover_repos"].schema,
