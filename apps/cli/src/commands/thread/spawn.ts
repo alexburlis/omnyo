@@ -125,6 +125,7 @@ export function resolveSpawnEnvironmentValue(
 function resolveSpawnParentThreadId(args: {
   parentSelf?: boolean;
   parentThread?: string;
+  hasOrigin: boolean;
 }): string | undefined {
   const explicitParentThreadId = resolveExplicitIdFlag({
     flagName: "--parent-thread",
@@ -145,7 +146,10 @@ function resolveSpawnParentThreadId(args: {
     return selfThreadId;
   }
 
-  return explicitParentThreadId;
+  return (
+    explicitParentThreadId ??
+    (args.hasOrigin ? undefined : resolveContextThreadId())
+  );
 }
 
 export function buildSpawnEnvironment(args: {
@@ -413,7 +417,10 @@ export function registerSpawnCommand(
       "--machine-inputs <json>",
       "Persisted non-secret inputs for --new-machine or a composed --environment-provider; store credentials in plugin settings",
     )
-    .option("--parent-thread <id>", "Parent thread ID for worker thread links")
+    .option(
+      "--parent-thread <id>",
+      "Parent thread ID (defaults to the calling chat for ordinary launches)",
+    )
     .option("--parent-self", "Parent the new thread to OMNYO_THREAD_ID")
     .option("--provider <id>", PROVIDER_HELP)
     .option(
@@ -648,6 +655,7 @@ export function registerSpawnCommand(
         const parentThreadId = resolveSpawnParentThreadId({
           parentSelf: opts.parentSelf,
           parentThread: opts.parentThread,
+          hasOrigin: opts.originKind !== undefined,
         });
 
         const originKindResult =

@@ -22,6 +22,7 @@ import {
   type AutomationRunRow,
   type Db,
 } from "./data.js";
+import { syncTargetWait, type TargetWaitApi } from "./target-wait.js";
 import { publishAutomationChange } from "./realtime.js";
 import { assertAutomationProviderAllowed } from "./provider-permissions.js";
 import { executeStoredScript, mapScriptResultToRun } from "./script-runner.js";
@@ -53,25 +54,13 @@ type AgentThreadsSdk = {
   retry: PluginApi["sdk"]["threads"]["retry"];
 };
 
-type AgentInboxSdk = Pick<
-  PluginApi["sdk"]["experimental_inbox"],
-  "waits" | "cancelWait" | "registerWait"
->;
-
-export type AgentRunApi = Pick<
-  PluginApi,
-  "realtime" | "log" | "experimental_agentAutomations"
-> & {
-  sdk: {
-    providers?: Pick<PluginApi["sdk"]["providers"], "list">;
-    threads: AgentThreadsSdk;
-    experimental_inbox: AgentInboxSdk;
+export type AgentRunApi = TargetWaitApi &
+  Pick<PluginApi, "realtime" | "experimental_agentAutomations"> & {
+    sdk: {
+      providers?: Pick<PluginApi["sdk"]["providers"], "list">;
+      threads: AgentThreadsSdk;
+    };
   };
-};
-
-const TARGET_CONTINUATION_GRACE_MS = 60 * 60 * 1_000;
-
-const WAIT_FOR_MAX = 60;
 
 export type ScriptRunApi = Pick<PluginApi, "realtime" | "log"> & {
   sdk: { projects: ProjectsSdk };
@@ -221,6 +210,8 @@ export async function executeAgentRun(
   } catch (error) {
     settleDispatchFailure(api, db, args, error);
   } finally {
+    if (args.automation.targetThreadId)
+      await syncTargetWait(api, db, args.automation.id);
     publishAutomationChange(api, args.automation.projectId, [
       "automations-changed",
       "automation-runs-changed",
@@ -272,7 +263,7 @@ async function reuseTargetThreadForRun(
     );
   } catch (error) {
     if (!isThreadGoneError(error)) throw error;
-    closeRunForUnusableTargetThread(api, db, {
+    await closeRunForUnusableTargetThread(api, db, {
       ...args,
       reason: "no longer exists",
     });
@@ -283,7 +274,7 @@ async function reuseTargetThreadForRun(
   const unusableReason = unusableThreadReason(thread);
 
   if (unusableReason !== null) {
-    closeRunForUnusableTargetThread(api, db, {
+    await closeRunForUnusableTargetThread(api, db, {
       ...args,
       reason: unusableReason,
     });
@@ -302,7 +293,7 @@ async function reuseTargetThreadForRun(
       try {
         assertAutomationProviderAllowed(provider);
       } catch {
-        closeRunForUnusableTargetThread(api, db, {
+        await closeRunForUnusableTargetThread(api, db, {
           ...args,
           reason: "uses an interactive-only provider",
         });
@@ -336,67 +327,22 @@ async function reuseTargetThreadForRun(
     ],
     permissionMode: args.execution.permissionMode,
   });
-  await renewTargetContinuation(api, db, {
-    automationId: args.automation.id,
-    name: args.automation.name,
-    targetThreadId: args.targetThreadId,
-  });
 }
 
-async function renewTargetContinuation(
+async function closeRunForUnusableTargetThread(
   api: AgentRunApi,
   db: Db,
-  args: { automationId: string; name: string; targetThreadId: string },
-): Promise<void> {
-  const key = `automation-run:${args.automationId}`;
-  const nextRunAt = getAutomation(db, args.automationId)?.nextRunAt ?? null;
-  const label = `${args.name} runs again`;
-
-  try {
-    const { waits } = await api.sdk.experimental_inbox.waits({
-      threadId: args.targetThreadId,
-    });
-
-    for (const wait of waits)
-      if (wait.key === key)
-        await api.sdk.experimental_inbox.cancelWait({
-          threadId: args.targetThreadId,
-          waitId: wait.id,
-        });
-
-    if (nextRunAt === null) return;
-
-    await api.sdk.experimental_inbox.registerWait({
-      threadId: args.targetThreadId,
-      wait: {
-        key,
-        for:
-          label.length <= WAIT_FOR_MAX
-            ? label
-            : `${label.slice(0, WAIT_FOR_MAX - 1)}…`,
-        events: [key],
-        by: nextRunAt + TARGET_CONTINUATION_GRACE_MS,
-      },
-    });
-  } catch (error) {
-    api.log.warn(
-      `Automation ${args.automationId} kept no wait on ${args.targetThreadId}: ${errorMessage(error)}`,
-    );
-  }
-}
-
-function closeRunForUnusableTargetThread(
-  api: Pick<PluginApi, "log">,
-  db: Db,
   args: AgentRunArgs & { targetThreadId: string; reason: string },
-): void {
+): Promise<void> {
   const now = Date.now();
   const error = `Target thread ${args.targetThreadId} ${args.reason}`;
-  disableAutomationsForTargetThread(db, {
+
+  const disabled = disableAutomationsForTargetThread(db, {
     threadId: args.targetThreadId,
     error,
     now,
   });
+
   closeAutomationRun(db, {
     runId: args.run.id,
     status: "failed",
@@ -404,6 +350,11 @@ function closeRunForUnusableTargetThread(
     now,
   });
   api.log.error(`Automation ${args.automation.id} paused: ${error}`);
+  await Promise.all(
+    disabled
+      .filter((row) => row.id !== args.automation.id)
+      .map((row) => syncTargetWait(api, db, row.id)),
+  );
 }
 
 export async function executeScriptRun(
@@ -606,6 +557,9 @@ export async function closeAutomationRunForSettledThread(
     if (!closed) continue;
     const automation = getAutomation(db, closed.automationId);
 
+    if (automation?.targetThreadId && closeFields.status === "failed")
+      await syncTargetWait(api, db, automation.id);
+
     if (automation) changedProjects.add(automation.projectId);
   }
 
@@ -769,16 +723,18 @@ async function reconcileOutcome(
   }
 }
 
-export function disableAutomationsForDeletedThreadEvent(
-  api: Pick<PluginApi, "realtime">,
+export async function disableAutomationsForDeletedThreadEvent(
+  api: AgentRunApi,
   db: Db,
   threadId: string,
-): void {
+): Promise<void> {
   const disabled = disableAutomationsForTargetThread(db, {
     threadId,
     error: `Target thread ${threadId} was deleted`,
     now: Date.now(),
   });
+
+  await Promise.all(disabled.map((row) => syncTargetWait(api, db, row.id)));
 
   for (const automation of disabled) {
     publishAutomationChange(api, automation.projectId, "automations-changed");

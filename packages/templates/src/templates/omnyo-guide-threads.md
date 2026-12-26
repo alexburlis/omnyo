@@ -196,13 +196,10 @@ Expired ownership becomes unverified. A terminal failure remains visible until
 the owner clears it. Ready-only archive rechecks the current basis and completion
 recommendation before archiving this chat; ordinary manual archive is unchanged.
 
-A chat is never Ready to archive while a chat it started still has work. Omnyo
-records the chat that ran omnyo thread spawn or fork as the launcher, with or
-without --parent-self. The launcher shows Working while a launched, child or
-lifecycle-owned chat works, and Waiting while a visible one needs an answer,
-recovery or an outside event. Its own completion report applies once that work
-settles. Recording the launcher changes no question routing, visibility or
-archiving.
+Each chat reports its own work. Starting a child does not change the parent's
+status or prevent it from becoming Ready to archive. When the parent needs a
+result, use the child's existing completion route or register a wait. A scheduled
+automation that sends its prompt to this chat tracks the next run here.
 
 An open omnyo wait or omnyo callback wait also keeps a chat Waiting and out of
 Ready to archive until the wait closes. The turn a wait woke closes that wait
@@ -226,8 +223,8 @@ Spawning:
                                    runs `backticks` and $(...) before Omnyo sees them
     --title <title>                Thread title
     --project <id>                 Project (required; when omitted the error prints this thread's project ID to add)
-    --parent-thread <id>           Parent thread (may be in another project)
-    --parent-self                  Parent to the current thread (OMNYO_THREAD_ID)
+    --parent-thread <id>           Parent thread (must match the caller inside a chat)
+    --parent-self                  Require the current chat as parent (OMNYO_THREAD_ID)
     --lifecycle-owner-thread <id>  Archive/delete with this owner
     --provider <id>                Provider override
     --model <model>                Model override
@@ -279,9 +276,11 @@ Spawning:
   the same workspace sandbox with provider-native automatic review. full is the
   explicit sandbox and approval bypass. Plan mode is separate from permissions.
   Subagents inherit the parent's permission mode by default, adapted to the child provider's supported modes. Explicit requests and a thread's recorded mode take precedence; nesting a thread does not cap its permissions. The host permission ceiling still applies.
-  Parenting is opt-in. Inside a thread, pass --parent-self to parent the new thread to the current thread.
-  A thread spawned from inside a thread always records that thread as its launcher, which keeps the launcher out of Ready to archive while the new thread works.
-  The parent answers the child's questions; the owner never sees them.
+  Inside a chat, a regular spawn automatically creates a child of the calling chat.
+  A fork keeps its history source and attaches to the chat that launched it.
+  For a handoff, specify the calling chat as the source. Its successor shows
+  where the conversation continued. Outside a chat, omit the parent to start
+  a standalone chat. A parent handles questions from its children.
   Hidden threads are for plugin/background workers. They remain addressable by
   ID while staying out of sidebar organization and unread/pending favicon
   attention. Thread lists exclude them unless
@@ -635,6 +634,7 @@ Ownership:
   requires --title without other metadata changes. It reports whether the title
   applied and the current stored title; an existing title is preserved.
 
+  Only callers outside a chat can change a thread's parent.
   Clearing a parent inherits the former parent's section unless --section or
   --clear-section is also supplied. Children released by environment archiving
   also inherit their former parent's section.

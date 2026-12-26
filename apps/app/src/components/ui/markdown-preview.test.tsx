@@ -130,6 +130,8 @@ describe("Omnyo links in Markdown", () => {
         });
       });
       await waitFor(() => expect(link.hasAttribute("target")).toBe(false));
+
+      expect(link.getAttribute("href")).toBe(path);
       expect(fireEvent.click(link)).toBe(false);
       expect(screen.getByRole("status").textContent).toBe(path);
       expect(browser).not.toHaveBeenCalled();
@@ -162,6 +164,7 @@ describe("Omnyo links in Markdown", () => {
     origin + ":8443" + path,
     "http://owner.omnyo.link" + path,
     origin + "/api/v1/system/config",
+    origin + "/auth/callback?state=external",
   ])("leaves %s to the web browser", async (href) => {
     const { client, browser, file } = renderLinks(href);
     await act(async () => {

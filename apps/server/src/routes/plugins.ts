@@ -27,6 +27,7 @@ import {
   assertNotThreadCaller,
   getGateAuthKind,
   getOptionalRequestPrincipal,
+  getLaunchingThreadId,
   getRequestAuthSource,
   getRequestPrincipal,
   requireOwnerRole,
@@ -728,6 +729,7 @@ export function registerPluginRoutes(
         experimental_callerUser: getOptionalRequestPrincipal(context),
         callerSurface: getRequestCallerSurface(context),
       },
+      getLaunchingThreadId(context),
     );
 
     if (!result.ok) {
@@ -887,7 +889,12 @@ export function registerPluginRoutes(
     ctx.signal = context.req.raw.signal;
 
     return pluginCliResponse(
-      plugins.runCliCommand(context.req.param("id"), argv, ctx),
+      plugins.runCliCommand(
+        context.req.param("id"),
+        argv,
+        ctx,
+        getLaunchingThreadId(context),
+      ),
       PLUGIN_CLI_KEEPALIVE_MS,
     );
   });
@@ -1707,6 +1714,7 @@ export function registerPluginRoutes(
       getRequestPrincipal(context),
       getRequestCallerSurface(context, callerResolution.caller),
       () => humanActionContext(context),
+      getLaunchingThreadId(context),
     );
 
     if (!outcome.ok) {

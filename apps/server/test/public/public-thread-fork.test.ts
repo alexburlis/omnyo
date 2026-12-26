@@ -169,10 +169,14 @@ function seedPersonalDirectoryForkSource(harness: TestAppHarness) {
 async function postFork(
   harness: TestAppHarness,
   body: Record<string, unknown>,
+  callerId?: string,
 ) {
   return harness.app.request("/api/v1/threads/fork", {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: {
+      "content-type": "application/json",
+      ...(callerId && { [INBOX_CALLER_THREAD_HEADER]: callerId }),
+    },
     body: JSON.stringify(body),
   });
 }
@@ -231,17 +235,11 @@ describe("public thread fork route", () => {
         environmentId: environment.id,
       });
 
-      const response = await harness.app.request("/api/v1/threads/fork", {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          [INBOX_CALLER_THREAD_HEADER]: caller.id,
-        },
-        body: JSON.stringify({
-          origin: "cli",
-          sourceThreadId: sourceThread.id,
-        }),
-      });
+      const response = await postFork(
+        harness,
+        { origin: "cli", sourceThreadId: sourceThread.id },
+        caller.id,
+      );
 
       expect(response.status).toBe(201);
       const fork = threadResponseSchema.parse(await readJson(response));
@@ -259,11 +257,27 @@ describe("public thread fork route", () => {
     });
   });
 
-  it.each(["delete", "archive"])(
-    "rejects a fork when its source is %s during asynchronous setup",
-    async (action) => {
+  it.each([
+    ["source", "delete"],
+    ["source", "archive"],
+    ["lifecycle owner", "delete"],
+    ["lifecycle owner", "archive"],
+    ["launcher", "delete"],
+    ["launcher", "archive"],
+  ])(
+    "rejects a fork if its %s becomes unavailable during asynchronous setup (%s)",
+    async (role, action) => {
       await withTestHarness(async (harness) => {
-        const { sourceThread } = seedForkSource(harness);
+        const { environment, sourceThread } = seedForkSource(harness);
+
+        const owner =
+          role === "source"
+            ? sourceThread
+            : seedThread(harness.deps, {
+                projectId: sourceThread.projectId,
+                environmentId: environment.id,
+              });
+
         const entered = createDeferredPromise<void>();
         const release = createDeferredPromise<void>();
         const resolvePlacement = placement.resolveThreadEnvironmentPlacement;
@@ -279,69 +293,18 @@ describe("public thread fork route", () => {
           });
 
         try {
-          const pending = postFork(harness, {
-            sourceThreadId: sourceThread.id,
-            visibility: "hidden",
-            input: textInput("Side chat started while source was live"),
-          });
-
-          await entered.promise;
-
-          const response = await harness.app.request(
-            `/api/v1/threads/${sourceThread.id}${action === "archive" ? "/archive-all" : ""}`,
+          const pending = postFork(
+            harness,
             {
-              method: action === "archive" ? "POST" : "DELETE",
-              headers: { "content-type": "application/json" },
-              body: JSON.stringify({ childThreadsConfirmed: true }),
+              sourceThreadId: sourceThread.id,
+              ...(role === "lifecycle owner" && {
+                lifecycleOwnerThreadId: owner.id,
+              }),
+              visibility: "hidden",
+              input: textInput("Side chat started while source was live"),
             },
+            role === "launcher" ? owner.id : undefined,
           );
-
-          expect(response.status).toBe(200);
-          release.resolve();
-          const result = await pending;
-          expect(result.status).toBe(400);
-          expect(await readJson(result)).toMatchObject({
-            code: "invalid_request",
-          });
-        } finally {
-          release.resolve();
-          spy.mockRestore();
-        }
-      });
-    },
-  );
-
-  it.each(["delete", "archive"])(
-    "rejects a fork when its independent lifecycle owner is %s during asynchronous setup",
-    async (action) => {
-      await withTestHarness(async (harness) => {
-        const { sourceThread } = seedForkSource(harness);
-
-        const owner = seedThread(harness.deps, {
-          projectId: sourceThread.projectId,
-        });
-
-        const entered = createDeferredPromise<void>();
-        const release = createDeferredPromise<void>();
-        const resolvePlacement = placement.resolveThreadEnvironmentPlacement;
-
-        const spy = vi
-          .spyOn(placement, "resolveThreadEnvironmentPlacement")
-          .mockImplementationOnce(async (...args) => {
-            const result = await resolvePlacement(...args);
-            entered.resolve();
-            await release.promise;
-
-            return result;
-          });
-
-        try {
-          const pending = postFork(harness, {
-            sourceThreadId: sourceThread.id,
-            lifecycleOwnerThreadId: owner.id,
-            visibility: "hidden",
-            input: textInput("Side chat started while source was live"),
-          });
 
           await entered.promise;
 

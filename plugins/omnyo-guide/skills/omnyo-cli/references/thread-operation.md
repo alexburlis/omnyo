@@ -476,7 +476,7 @@ For review or fix pipelines, get the environment ID from
 - Use `omnyo terminal output <terminal-id> --json` to read bounded output, then continue with `--since-seq <nextSeq>` when polling. The response carries `status`, `exitCode`, and `closeReason`. Output stays readable for 30 minutes after the command exits, until the machine's daemon restarts. Use `omnyo terminal send <terminal-id> --text "..." --enter` for interactive input (`--enter` presses Enter), `omnyo terminal rename <terminal-id> <title>` to rename, and `omnyo terminal close <terminal-id>` when the process is no longer needed. `omnyo terminal foreground <terminal-id>` reports whether a command still runs in the shell's foreground before you close it.
 - `omnyo terminal restart <terminal-id>` replaces the session with a shell in the same scope, size, and title. It does not replay the original launch command.
 
-Clearing a thread's parent with `omnyo thread update --clear-parent-thread` inherits the former parent's section unless the update explicitly supplies a section. Children released by environment archiving also inherit their former parent's section.
+Only callers outside a chat can change a thread's parent. Clearing a thread's parent with `omnyo thread update --clear-parent-thread` inherits the former parent's section unless the update explicitly supplies a section. Children released by environment archiving also inherit their former parent's section.
 
 `omnyo thread show <id> --include experimental_pluginData --json` includes opted-in plugin reads from the same thread response. Combine `environment,host` in the comma-separated include when needed.
 

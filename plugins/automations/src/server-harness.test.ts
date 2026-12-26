@@ -178,6 +178,10 @@ async function bootAutomationsPlugin(
     loopbackBaseUrl,
     sdk: {
       system: { config: async () => ({ primaryHostId: "host_fake" }) },
+      experimental_inbox: {
+        waits: async () => ({ waits: [] }),
+        registerWait: async () => ({ wait: { id: "wait_target" } }),
+      },
       projects: {
         async get({ projectId }) {
           if (projectId === PROJECT_ID) return project(projectId);
@@ -768,6 +772,7 @@ describe("automations server plugin harness", () => {
     >();
 
     let serial = 0;
+    const beforeRegister = vi.fn(() => Promise.resolve());
     const send = vi.fn(async () => ({ ok: true }));
     harness.sdk.stub("threads.send", send);
     harness.sdk.stub(
@@ -804,6 +809,8 @@ describe("automations server plugin harness", () => {
         threadId: string;
         wait: { key: string; events: string[]; for: string; by: number };
       }) => {
+        await beforeRegister();
+
         const row = {
           id: `wait_${++serial}`,
           key: wait.key,
@@ -819,7 +826,7 @@ describe("automations server plugin harness", () => {
       },
     );
 
-    return { waits, send };
+    return { waits, send, beforeRegister };
   }
 
   const daily = {
@@ -935,6 +942,7 @@ describe("automations server plugin harness", () => {
     await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(1));
     await harness.emitThreadEvent("thread.idle", {
       thread: makeThreadResponse({ id: THREAD_ID, projectId: PROJECT_ID }),
+      lastAssistantText: null,
     });
     expect([...waits.values()]).toEqual(original);
 
@@ -957,6 +965,82 @@ describe("automations server plugin harness", () => {
       scheduled.controller.abort();
       await scheduled.done;
     }
+
+    await harness.callRpc("automations_update", {
+      ...target,
+      agent: { target: { type: "target-thread", threadId: "thr_next" } },
+    });
+    expect(
+      await harness.callRpc("automations_threadSchedules", {
+        threadId: THREAD_ID,
+      }),
+    ).toEqual([]);
+    expect([...waits.values()]).toMatchObject([{ threadId: "thr_next" }]);
+  });
+
+  it("ends a directed one-shot wait on dispatch without touching the recurring wait in that chat", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-01-01T00:00:00.000Z"));
+    const { harness } = await bootAutomationsPlugin();
+    const { waits, send } = trackChatWaits(harness);
+    await createAgentAutomation(harness, {
+      targetThreadId: THREAD_ID,
+      trigger: daily,
+    });
+    const recurring = [...waits.values()];
+
+    const once = await createAgentAutomation(harness, {
+      targetThreadId: THREAD_ID,
+    });
+
+    expect([...waits.values()]).toEqual([
+      ...recurring,
+      expect.objectContaining({
+        key: `automation-run:${once.id}`,
+        forText: "Agent automation runs once",
+      }),
+    ]);
+
+    vi.setSystemTime(once.nextRunAt!);
+    const service = harness.runService("automation-sweep");
+
+    try {
+      await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+      await vi.waitFor(() => expect([...waits.values()]).toEqual(recurring));
+    } finally {
+      service.controller.abort();
+      await service.done;
+    }
+  });
+
+  it("does not revive a stale wait when the schedule is paused during registration", async () => {
+    const { harness } = await bootAutomationsPlugin();
+    const { waits, beforeRegister } = trackChatWaits(harness);
+
+    const automation = await createAgentAutomation(harness, {
+      targetThreadId: THREAD_ID,
+      trigger: daily,
+    });
+
+    const target = { projectId: PROJECT_ID, automationId: automation.id };
+    let release!: () => void;
+
+    const blocked = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+
+    beforeRegister.mockImplementationOnce(() => blocked);
+
+    const edit = harness.callRpc("automations_update", {
+      ...target,
+      name: "New name",
+    });
+
+    await vi.waitFor(() => expect(beforeRegister).toHaveBeenCalledTimes(2));
+    const pause = harness.callRpc("automations_pause", target);
+    release();
+    await Promise.all([edit, pause]);
+    expect(waits.size).toBe(0);
   });
 
   it("keeps an agent automation enabled after repeated transient turn failures", async () => {

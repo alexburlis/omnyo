@@ -153,6 +153,7 @@ import {
 import { registerAutomationCli } from "./cli.js";
 import { createFailureNoticeSender } from "./failure-notices.js";
 import { createAutomationService } from "./service.js";
+import { recoverTargetWaits } from "./target-wait.js";
 import { sleep, sweepDueAutomations, SWEEP_INTERVAL_MS } from "./sweep.js";
 import { isTransientTurnFailure } from "./turn-failure.js";
 
@@ -690,7 +691,8 @@ export async function installAutomations(
 
   api.events.on("thread.deleted", ({ thread }) => {
     transientTurnFailures.delete(thread.id);
-    disableAutomationsForDeletedThreadEvent(api, db, thread.id);
+
+    return disableAutomationsForDeletedThreadEvent(api, db, thread.id);
   });
 
   if (connectors) {
@@ -761,9 +763,19 @@ export async function installAutomations(
 
       let serverHostId: string | null = null;
       const sendFailureNotices = createFailureNoticeSender(api, db);
+      let startup: typeof env | undefined = env;
 
       while (!signal.aborted) {
         if (handoffs) await recoverHandoffs();
+
+        try {
+          await recoverTargetWaits(api, db, startup);
+          startup = undefined;
+        } catch (error) {
+          api.log.error(
+            `Automation wait recovery failed: ${errorMessage(error)}`,
+          );
+        }
 
         try {
           serverHostId ??= (await api.sdk.system.config()).primaryHostId;
