@@ -618,7 +618,7 @@ describe("context catalog derivation, lookup, and dispatch validation", () => {
           text: `${padding}register and restart managed previews via omnyo preview register.`,
         },
         {
-          pluginId: "omnyo--tidy",
+          pluginId: "tidy",
           text: "Mentions canvas in passing only.",
         },
         {
@@ -687,7 +687,7 @@ describe("context catalog derivation, lookup, and dispatch validation", () => {
           text: "Turn on interactive board with omnyo canvas on.",
         },
         {
-          pluginId: "omnyo--tidy",
+          pluginId: "tidy",
           text: "Mentions canvas in passing only.",
         },
       ],
@@ -698,12 +698,23 @@ describe("context catalog derivation, lookup, and dispatch validation", () => {
       workspaceAgentInstructions: null,
     });
 
-    setThreadContextCatalog(uniqueExactCatalog);
+    let keywordReads = 0;
+    setThreadContextCatalog({
+      ...uniqueExactCatalog,
+      entries: uniqueExactCatalog.entries.map((entry) => ({
+        ...entry,
+        get keywords() {
+          keywordReads += 1;
+
+          return entry.keywords;
+        },
+      })),
+    });
 
     const exactMatch = handleOmnyoLookupToolCall({
       threadId: "thr-lookup-exact",
       catalogRevision: uniqueExactCatalog.revision,
-      input: { query: "canvas" },
+      input: { query: "  CaNvAs  " },
       isPluginActive: () => true,
     });
 
@@ -718,10 +729,34 @@ describe("context catalog derivation, lookup, and dispatch validation", () => {
     expect(exactJson.status).toBe("matched");
     expect(exactJson.id).toBe("procedure:plugin:canvas");
 
+    const byId = handleOmnyoLookupToolCall({
+      threadId: uniqueExactCatalog.threadId,
+      catalogRevision: uniqueExactCatalog.revision,
+      input: { query: "  PROCEDURE:PLUGIN:Canvas " },
+      isPluginActive: () => true,
+    });
+
+    expect(byId).toEqual(exactMatch);
+    expect(keywordReads).toBe(0);
+
+    const disabled = handleOmnyoLookupToolCall({
+      threadId: uniqueExactCatalog.threadId,
+      catalogRevision: uniqueExactCatalog.revision,
+      input: { query: "canvas" },
+      isPluginActive: (id) => id !== "canvas",
+    });
+
+    expect(disabled.success).toBe(true);
+    expect(disabled.contentItems[0]).toMatchObject({
+      type: "inputText",
+      text: expect.stringContaining("procedure:plugin:tidy"),
+    });
+    expect(keywordReads).toBeGreaterThan(0);
+
     const tieMatch = handleOmnyoLookupToolCall({
       threadId: "thr-lookup-kw",
       catalogRevision: catalog.revision,
-      input: { query: "canvas" },
+      input: { query: "  CaNvAs  " },
       isPluginActive: () => true,
     });
 
@@ -734,7 +769,12 @@ describe("context catalog derivation, lookup, and dispatch validation", () => {
     ) as { status: string; matches: Array<{ id: string }> };
 
     expect(tieJson.status).toBe("ambiguous");
-    expect(tieJson.matches.length).toBeGreaterThanOrEqual(2);
+    expect(tieJson.matches.map(({ id }) => id)).toEqual([
+      "procedure:plugin:canvas",
+      "procedure:plugin:canvas",
+      "procedure:plugin:canvas:dynamic",
+      "procedure:plugin:tidy",
+    ]);
   });
 
   it("matches multi-word natural-language queries partially, avoids substring false positives, and reflects plugin procedures in lazy-mcp opening", () => {
