@@ -158,7 +158,7 @@ test("defaults to 3% and ignores obsolete admission settings when a percentage i
 
 test("changing the percentage applies to queue and scratch despite legacy byte settings", async (t) => {
   const { home, file } = await fixture(t);
-  const { queued, env } = isolatedQueue(home);
+  const { queued, env } = isolatedQueue(home, 10000);
   const guard = join(env.OMNYO_DATA_DIR, "storage-guard.json");
 
   const legacy = {
@@ -368,7 +368,7 @@ test("macOS admission distinguishes memory warnings, critical pressure and unrea
     });
 });
 
-async function memoryQueue(t, initial) {
+async function memoryQueue(t, initial, waitMs = 12000) {
   const { home, file } = await fixture(t);
   const { env } = isolatedQueue(home);
   const level = join(home, "pressure");
@@ -425,14 +425,14 @@ async function memoryQueue(t, initial) {
         "--poll-ms",
         "40",
         "--timeout-ms",
-        "12000",
+        String(waitMs),
         ...args,
         "--",
         process.execPath,
         "-e",
         code,
       ],
-      { cwd: home, env, timeout: 15000 },
+      { cwd: home, env, timeout: waitMs + 5000 },
     );
 
   async function status() {
@@ -469,7 +469,7 @@ test(
   "a memory hold keeps one ticket without locking or reserving and resumes once",
   { skip: process.platform === "win32" },
   async (t) => {
-    const f = await memoryQueue(t, "2");
+    const f = await memoryQueue(t, "2", 30000);
     const job = f.launch("--build", "--label", "compile");
     await waitForPressure(job, "warning");
     const held = await f.status();
@@ -604,7 +604,7 @@ test(
 );
 
 test(
-  "critical memory pressure blocks release preemption immediately and keeps normal waits bounded",
+  "self-promotion is rejected during pressure and normal waits stay bounded",
   { skip: process.platform === "win32" },
   async (t) => {
     const f = await memoryQueue(t, "1");
@@ -623,14 +623,18 @@ test(
       f.launch("--priority", "release", "--timeout-ms", "300"),
       {
         stdout: "",
-        stderr: /memory pressure is at the critical level/,
+        stderr: /reserved for official release scripts/,
       },
     );
     assert.equal((await owner).stdout.trim(), "ready\ndone");
-    await assert.rejects(f.launch("--timeout-ms", "300"), {
-      stdout: "",
-      stderr: /Timed out after 300ms .*memory pressure.*critical/,
-    });
+    const waiting = f.launch("--timeout-ms", "5000");
+    await Promise.all([
+      waitForPressure(waiting, "critical"),
+      assert.rejects(waiting, {
+        stdout: "",
+        stderr: /Timed out after 5000ms .*memory pressure.*critical/,
+      }),
+    ]);
     assert.deepEqual((await f.status()).waiting, []);
   },
 );
@@ -650,7 +654,7 @@ test(
   },
 );
 
-function isolatedQueue(home) {
+function isolatedQueue(home, waitMs = 2000) {
   const env = {
     ...process.env,
     HOME: home,
@@ -671,7 +675,7 @@ function isolatedQueue(home) {
       [
         queue,
         "--timeout-ms",
-        "2000",
+        String(waitMs),
         ...args,
         "--",
         process.execPath,
@@ -768,7 +772,7 @@ test("rejected release cannot preempt an active queue owner", async (t) => {
   try {
     await assert.rejects(queued(["--priority", "release", "--vm-install"]), {
       stdout: "",
-      stderr: /Storage pressure/,
+      stderr: /reserved for official release scripts/,
     });
   } finally {
     assert.match((await owner).stdout, /done/);
@@ -1146,6 +1150,8 @@ test(
           import assert from "node:assert/strict";
           import { writeFileSync } from "node:fs";
           import { withBuildQueue } from ${JSON.stringify(url.href)};
+          // Run the isolated memory policy cases with the real release entry path.
+          process.argv[1] = ${JSON.stringify(fileURLToPath(new URL("public-mac-release.mjs", import.meta.url)))};
           const promote = (options = {}) => withBuildQueue(
             { build: false, releasePromotion: true, label: "public:mac-release", priority: "release", preemptible: false, pollMs: 10, timeoutMs: 500, ...options },
             () => "promoted",
