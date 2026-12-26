@@ -528,12 +528,17 @@ it("keeps required and failed family state ahead of optional siblings", () => {
   }
 });
 
-it("sorts resumed older chats ahead of newer-created chats by latest activity across sections and projects", () => {
+it("orders Working by creation time while other sections and projects keep activity order", () => {
   const tree = buildTree([
     chat("run-newer-created", "working", {
       projectId: "proj_b",
       createdAt: 500,
       latestAttentionAt: 500,
+    }),
+    chat("run-middle", "working", {
+      projectId: "proj_a",
+      createdAt: 350,
+      latestAttentionAt: 850,
     }),
     chat("run-resumed-older", "working", {
       projectId: "proj_a",
@@ -588,7 +593,7 @@ it("sorts resumed older chats ahead of newer-created chats by latest activity ac
     projASections.map((s) => [s.key, s.entries.map((e) => e.node.thread.id)]),
     [
       ["need", ["need-older-created-active", "need-newer-created"]],
-      ["run", ["run-resumed-older"]],
+      ["run", ["run-middle", "run-resumed-older"]],
       ["open", ["open-resumed", "open-fresh"]],
     ],
   );
@@ -598,7 +603,7 @@ it("sorts resumed older chats ahead of newer-created chats by latest activity ac
   assert.deepEqual(
     inboxSections(tree).map((s) => [s.id, s.roots.map((r) => r.thread.id)]),
     [
-      ["run", ["run-resumed-older", "run-newer-created"]],
+      ["run", ["run-newer-created", "run-middle", "run-resumed-older"]],
       ["need", ["need-older-created-active", "need-newer-created"]],
       ["idle", ["open-resumed", "open-fresh"]],
     ],
