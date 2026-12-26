@@ -34,16 +34,19 @@ export interface PaletteThreadSearchRow {
   messageSeq: number | null;
 }
 
-interface BuildPaletteThreadSearchRowsArgs {
+export interface PaletteThreadSearchInput {
   lifecycles: readonly ThreadArchiveFilter[];
   now: number;
   projectNamesById: ReadonlyMap<string, string>;
   query: string;
   recentThreads: readonly ThreadListEntry[];
-  searchResponse: ThreadSearchResponse | undefined;
-  searchResultsAreCurrent: boolean;
   sort: PaletteThreadSort;
   sortDirection: PaletteThreadSortDirection;
+}
+
+export interface PaletteThreadSearchUpdate {
+  searchResponse: ThreadSearchResponse | undefined;
+  searchResultsAreCurrent: boolean;
 }
 
 export interface PaletteThreadSearchRowsResult {
@@ -295,17 +298,18 @@ function mergeActiveRows(
   );
 }
 
-export function buildPaletteThreadSearchRows({
+export function preparePaletteThreadSearch({
   lifecycles,
   now,
   projectNamesById,
   query,
   recentThreads,
-  searchResponse,
-  searchResultsAreCurrent,
   sort,
   sortDirection,
-}: BuildPaletteThreadSearchRowsArgs): PaletteThreadSearchRowsResult {
+}: PaletteThreadSearchInput): (
+  update: PaletteThreadSearchUpdate,
+) => PaletteThreadSearchRowsResult {
+  const selected = normalizeThreadLifecycleFilter(lifecycles);
   const trimmedQuery = query.trim();
   const isRecent = trimmedQuery.length === 0;
   const isSearchable = trimmedQuery.length >= 2;
@@ -317,14 +321,31 @@ export function buildPaletteThreadSearchRows({
         : thread.archivedAt === null,
     );
 
-  const serverRowsFor = (lifecycle: ThreadArchiveFilter) => {
-    if (!isSearchable || !searchResultsAreCurrent) return [];
+  const localRows =
+    !isRecent && selected.includes("active")
+      ? localMatchRows(
+          threadsFor("active"),
+          trimmedQuery,
+          projectNamesById,
+          now,
+          sort,
+        )
+      : [];
+
+  const serverRowsFor = (
+    lifecycle: ThreadArchiveFilter,
+    update: PaletteThreadSearchUpdate,
+  ) => {
+    const results = update.searchResponse?.[lifecycle]?.results;
+
+    if (!isSearchable || !update.searchResultsAreCurrent || !results?.length)
+      return [];
 
     const liveThreads = new Map(
       threadsFor(lifecycle).map((thread) => [thread.id, thread]),
     );
 
-    return (searchResponse?.[lifecycle]?.results ?? []).map((result) =>
+    return results.map((result) =>
       serverRow(
         liveThreads.get(result.thread.id) ?? result.thread,
         result.matches,
@@ -336,7 +357,10 @@ export function buildPaletteThreadSearchRows({
     );
   };
 
-  const rowsFor = (lifecycle: ThreadArchiveFilter) => {
+  const rowsFor = (
+    lifecycle: ThreadArchiveFilter,
+    update: PaletteThreadSearchUpdate,
+  ) => {
     if (isRecent) {
       return threadsFor(lifecycle)
         .sort((left, right) =>
@@ -352,33 +376,19 @@ export function buildPaletteThreadSearchRows({
         );
     }
 
-    if (lifecycle === "archived") {
-      return sortRows(
-        titleMatchesFirst(serverRowsFor(lifecycle), trimmedQuery),
-        sort,
-        sortDirection,
-      );
-    }
+    const serverRows = serverRowsFor(lifecycle, update);
 
     return sortRows(
-      mergeActiveRows(
-        localMatchRows(
-          threadsFor(lifecycle),
-          trimmedQuery,
-          projectNamesById,
-          now,
-          sort,
-        ),
-        serverRowsFor(lifecycle),
-        trimmedQuery,
-      ),
+      lifecycle === "archived"
+        ? titleMatchesFirst(serverRows, trimmedQuery)
+        : mergeActiveRows(localRows, serverRows, trimmedQuery),
       sort,
       sortDirection,
     );
   };
 
-  return {
+  return (update) => ({
     isRecent,
-    rows: normalizeThreadLifecycleFilter(lifecycles).flatMap(rowsFor),
-  };
+    rows: selected.flatMap((lifecycle) => rowsFor(lifecycle, update)),
+  });
 }

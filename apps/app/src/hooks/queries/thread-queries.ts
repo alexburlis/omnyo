@@ -236,6 +236,7 @@ interface UseThreadSearchArgs {
 
 export interface UseThreadSearchResult {
   data: ThreadSearchResponse | undefined;
+  isPlaceholderData: boolean;
   debouncedQuery: string;
   hasSearchableQuery: boolean;
   isDebouncing: boolean;
@@ -807,6 +808,7 @@ export function useThreadSearch({
 
   return {
     data: threadSearchQuery.data,
+    isPlaceholderData: threadSearchQuery.isPlaceholderData,
     debouncedQuery,
     hasSearchableQuery,
     isDebouncing,
