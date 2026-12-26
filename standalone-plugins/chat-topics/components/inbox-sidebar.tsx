@@ -124,8 +124,7 @@ export function InboxSidebar({ onNavigate }: ExperimentalPluginNavPanelSidebarPr
           <span className="ct-decision-empty-icon" aria-hidden>
             <Icon name="Check" />
           </span>
-          <strong>All caught up</strong>
-          <span>Nothing needs your attention.</span>
+          <strong>No chats to review</strong>
         </div>
       ) : (
         <div className="ct-inbox-sidebar-sections">

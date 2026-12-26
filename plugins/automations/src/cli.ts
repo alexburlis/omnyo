@@ -59,7 +59,7 @@ default or Omnyo server. New standard-project scripts use the
 project source on that host when one exists; Personal and projects without a
 matching source run in the plugin's shared script storage directory.
 Existing scripts without a saved policy also run there. Select
-automation-storage, project, or an absolute server-host path with
+automation-storage, project, or an absolute path on the execution machine with
 --working-directory. An unavailable selected directory fails the run.`;
 
 const JSON_OPTION = experimental_cliJsonOption;
@@ -205,7 +205,7 @@ const SCRIPT_OPTIONS = {
     type: "string",
     placeholder: "automation-storage|project|path",
     description:
-      "Where the script runs: automation-storage, project, or an absolute path on the Omnyo server host",
+      "Where the script runs: automation-storage, project, or an absolute path on the execution machine",
   },
 } as const;
 
@@ -402,7 +402,7 @@ function parseScriptWorkingDirectory(
 
   if (isAbsolute(value)) return { type: "path", path: value };
   throw cliError(
-    "Invalid --working-directory. Expected automation-storage, project, or an absolute path on the Omnyo server host.",
+    "Invalid --working-directory. Expected automation-storage, project, or an absolute path on the execution machine.",
     "invalid_value",
   );
 }
@@ -1266,7 +1266,8 @@ export function registerAutomationCli(args: {
             },
             disabled: {
               type: "boolean",
-              description: "Create the automation paused",
+              description:
+                "Create paused. For a recurring script, use request-approval from this chat to ask the owner to run it now and on schedule.",
             },
             ...SCHEDULE_OPTIONS,
             ...AGENT_OPTIONS,
@@ -1305,6 +1306,62 @@ export function registerAutomationCli(args: {
                 stdout: input.options.json
                   ? jsonOutput(created)
                   : `Automation created: ${created.id}\n${printAutomation(created)}${printScriptFileSnapshotNote(created, scriptSource)}`,
+              };
+            }),
+        }),
+        "request-approval": cliCommand({
+          summary: "Ask the owner to run a paused script now and on schedule",
+          description:
+            "From the chat that created the standalone script with --cron and --disabled, request owner approval in the Inbox. The request leaves the script paused.",
+          positionals: [AUTOMATION_ID_POSITIONAL],
+          options: {
+            project: PROJECT_OPTION,
+            machine: {
+              type: "string",
+              required: true,
+              placeholder: "host-id",
+              description:
+                "Exact execution machine ID from `omnyo machine list`",
+            },
+            json: JSON_OPTION,
+          },
+          run: (input, ctx) =>
+            attempt(async () => {
+              const projectId = requireProjectId(input.options.project, ctx);
+
+              const hostId = requireOptionValue(
+                "machine",
+                input.options.machine.trim(),
+              );
+
+              const { threadId } = ctx;
+
+              if (!threadId?.trim() || projectId !== ctx.projectId) {
+                throw cliError(
+                  "Request approval from the chat that created this script using its project ID.",
+                  "invalid_context",
+                );
+              }
+
+              if (!service.requestApproval) {
+                throw cliError(
+                  "Script approval requests are unavailable.",
+                  "approval_unavailable",
+                );
+              }
+
+              const { id, state } = await service.requestApproval({
+                automationId: input.positionals.automationId,
+                projectId,
+                threadId,
+                hostId,
+              });
+
+              return {
+                exitCode: 0,
+                stdout: input.options.json
+                  ? jsonOutput({ id, state })
+                  : `Approval request ${id} is ${state}.\n`,
               };
             }),
         }),

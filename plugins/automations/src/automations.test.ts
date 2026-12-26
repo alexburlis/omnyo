@@ -14,7 +14,15 @@ import {
   createTempDirTracker,
   makeThreadResponse,
 } from "@omnyo/plugin-sdk/testing";
-import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  describe,
+  expect,
+  it,
+  onTestFailed,
+  vi,
+} from "vitest";
 import {
   claimAutomationScheduledRun,
   closeAutomationRun,
@@ -1765,7 +1773,7 @@ describe("automation service", () => {
           workingDirectory: { type: "path", path: "relative/path" },
         },
       }),
-    ).rejects.toThrow("absolute path on the Omnyo server host");
+    ).rejects.toThrow("absolute path on the execution machine");
     await expect(
       service.update({
         projectId: "proj_test",
@@ -2795,53 +2803,47 @@ describe("script process containment", () => {
       const pluginDataDir = tempDirs.create();
 
       const scriptDir = automationScriptDir(pluginDataDir, "auto_worker");
-      let workerPid: number | undefined;
+      await mkdir(scriptDir, { recursive: true });
+      await writeFile(
+        join(scriptDir, "worker.mjs"),
+        [
+          'import { spawn } from "node:child_process";',
+          'const worker = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });',
+          "worker.unref();",
+          "console.log(JSON.stringify({ worker: worker.pid }));",
+          `process.exit(${exitCode});`,
+        ].join("\n"),
+      );
 
-      try {
-        await mkdir(scriptDir, { recursive: true });
-        await writeFile(
-          join(scriptDir, "worker.mjs"),
-          [
-            'import { spawn } from "node:child_process";',
-            'const worker = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });',
-            "worker.unref();",
-            "console.log(JSON.stringify({ worker: worker.pid }));",
-            `process.exit(${exitCode});`,
-          ].join("\n"),
-        );
+      const result = await executeStoredScript({
+        pluginDataDir,
+        automationId: "auto_worker",
+        runId: "run_worker",
+        projectId: "proj_test",
+        scriptFile: "worker.mjs",
+        interpreter: "node",
+        timeoutMs: 30_000,
+        serverUrl: "http://127.0.0.1:1",
+        workingDir: scriptsRoot(pluginDataDir),
+      });
 
-        const result = await executeStoredScript({
-          pluginDataDir,
-          automationId: "auto_worker",
-          runId: "run_worker",
-          projectId: "proj_test",
-          scriptFile: "worker.mjs",
-          interpreter: "node",
-          timeoutMs: 30_000,
-          serverUrl: "http://127.0.0.1:1",
-          workingDir: scriptsRoot(pluginDataDir),
-        });
+      const workerMatch = result.output.match(/"worker":(\d+)/u);
+      expect(workerMatch).not.toBeNull();
 
-        const workerMatch = result.output.match(/"worker":(\d+)/u);
-        expect(workerMatch).not.toBeNull();
-
-        const parsedWorkerPid = Number(workerMatch?.[1]);
-        workerPid = parsedWorkerPid;
-        expect(Number.isSafeInteger(parsedWorkerPid)).toBe(true);
-        expect(result.exitCode).toBe(exitCode);
-        expect(result.timedOut).toBe(false);
-        await expect
-          .poll(() => isProcessRunning(parsedWorkerPid), { timeout: 2_000 })
-          .toBe(false);
-      } finally {
-        if (workerPid !== undefined && Number.isSafeInteger(workerPid)) {
-          try {
-            process.kill(workerPid, "SIGKILL");
-          } catch (error) {
-            if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
-          }
+      const parsedWorkerPid = Number(workerMatch?.[1]);
+      expect(Number.isSafeInteger(parsedWorkerPid)).toBe(true);
+      onTestFailed(() => {
+        try {
+          process.kill(parsedWorkerPid, "SIGKILL");
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
         }
-      }
+      });
+      expect(result.exitCode).toBe(exitCode);
+      expect(result.timedOut).toBe(false);
+      await expect
+        .poll(() => isProcessRunning(parsedWorkerPid), { timeout: 2_000 })
+        .toBe(false);
     },
   );
 

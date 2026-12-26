@@ -1,4 +1,9 @@
 import {
+  expirePendingScriptRequests,
+  registerScriptApprovals,
+  scriptApprovalMigration,
+} from "./script-approval.js";
+import {
   productionRouting,
   lunaAuthorityMigration,
 } from "./luna-routing-production.js";
@@ -237,6 +242,7 @@ export async function installAutomations(
     lunaAuthorityMigration,
     scriptMachineMigration,
     agentIdentityMigration,
+    scriptApprovalMigration,
   ]);
 
   api.experimental_agentAutomations?.register(agentIdentityReader(db));
@@ -503,6 +509,15 @@ export async function installAutomations(
     createRpcHandlers(service, bots, api.experimental_botRuns, machines),
   );
   machines.register(service);
+
+  const requestApproval = registerScriptApprovals(
+    api,
+    db,
+    env,
+    service,
+    machines,
+  );
+
   registerProfiles(api, db, bots);
 
   const {
@@ -561,7 +576,12 @@ export async function installAutomations(
   api.rpc.register(openSeoRpcContract, openSeoHandlers, {
     experimental_discoverable: false,
   });
-  registerAutomationCli({ api, service, workflowHandlers, openSeoHandlers });
+  registerAutomationCli({
+    api,
+    service: { ...service, requestApproval },
+    workflowHandlers,
+    openSeoHandlers,
+  });
 
   const automationReportProblemSchema = z
     .object({
@@ -691,6 +711,7 @@ export async function installAutomations(
 
   api.events.on("thread.deleted", ({ thread }) => {
     transientTurnFailures.delete(thread.id);
+    expirePendingScriptRequests(api, db, thread.id);
 
     return disableAutomationsForDeletedThreadEvent(api, db, thread.id);
   });

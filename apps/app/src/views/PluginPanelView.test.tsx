@@ -33,6 +33,12 @@ const mocks = vi.hoisted(() => ({
   reconcile: vi.fn(),
 }));
 
+vi.mock("@/components/approvals/AutomationApprovals", () => ({
+  AutomationApprovals: ({ surface }: { surface: string }) => (
+    <div>Approvals in {surface}</div>
+  ),
+}));
+
 vi.mock("@/lib/plugin-slots", () => ({
   usePluginSlots: () => ({ navPanels: mocks.panels }),
 }));
@@ -64,6 +70,32 @@ afterEach(() => {
   resetPluginFrontendBootStateForTest();
   mocks.panels = [];
   vi.clearAllMocks();
+});
+
+it("hosts approvals only on the Inbox route, independently of plugin readiness", () => {
+  const inbox = () => (
+    <MemoryRouter>
+      <PluginPanelView pluginId="chat-topics" panelPath="inbox" subPath="" />
+    </MemoryRouter>
+  );
+
+  const mounted = render(inbox());
+  expect(screen.getByText("Loading plugin")).toBeDefined();
+  const approvals = screen.getByText("Approvals in inbox");
+  mocks.panels = [
+    {
+      pluginId: "chat-topics",
+      path: "inbox",
+      id: "inbox",
+      generation: 1,
+      component: () => <div>Chat decisions</div>,
+    },
+  ];
+  mounted.rerender(inbox());
+  expect(screen.getByText("Approvals in inbox")).toBe(approvals);
+  expect(approvals.nextElementSibling).toBe(screen.getByText("Chat decisions"));
+  mounted.rerender(view());
+  expect(screen.queryByText("Approvals in inbox")).toBeNull();
 });
 
 describe("missing plugin panels", () => {

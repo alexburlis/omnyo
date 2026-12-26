@@ -143,6 +143,8 @@ export interface ExperimentalHumanActionContext {
   readonly ownerKey: string;
   readonly ownerInteractive: true;
   readonly ownerAdminInteractive: boolean;
+  /** Only on direct owner app calls to the three script approval methods. */
+  readonly scriptApprovalInteractive?: "desktop" | "session";
 }
 
 export const OMNYO_HTTP_HUMAN_ACTION_CONTEXT_KEY = "omnyoHumanActionContext";

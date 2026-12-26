@@ -2510,6 +2510,7 @@ export function createApp(
 
   publicApi.post("/system/bot-access", botAccess.handle);
   publicApi.use("/plugins/*", botAccess.plugins);
+  publicApi.use("/plugins/automations/rpc/:method", botAccess.scriptApproval);
   publicApi.use("/threads/:id/attention", botAccess.plugins);
   publicApi.use("/thread-attention", botAccess.plugins);
   registerProjectRoutes(publicApi, deps);
