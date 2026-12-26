@@ -38,6 +38,7 @@
       "filter": ["**/*"]
     },
     "package.json",
+    "!**/.turbo/**",
     "!**/*.map"
   ],
   "publish": [],

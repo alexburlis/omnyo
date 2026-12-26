@@ -308,6 +308,13 @@ export function resolveExplicitSkillReferences(args: {
   return blocks;
 }
 
+export function compactLazyMcpOpening(skillCount: number): string[] {
+  return [
+    "Deliver the requested outcome. Preserve it in goals. Experiments are milestones unless comparison was requested. Verify requirements before closing. Report blockers and how to resume remaining work.",
+    `Use tools directly. Read relevant procedures${skillCount > 0 ? ` and skills (${skillCount})` : ""} via omnyo_lookup before use. Availability grants no permission. Protect secrets. Continue independent work pending decisions.`,
+  ];
+}
+
 export function compactClosingInstructions(
   toolNames: ReadonlySet<string>,
   strategy: ProviderDiscoveryStrategy,
@@ -379,10 +386,7 @@ function buildCompactOpening(args: {
     args.discoveryStrategy === "lazy-mcp" && args.supportsNativeUserQuestion;
 
   if (isLazyNoNativeQuestion) {
-    const agyLines = [
-      "Deliver the user's requested outcome and preserve it in goals. Experiments are milestones unless comparison was requested. Verify requirements before closing; if blocked, state what remains and how to resume.",
-      `Use ordinary tools directly; use omnyo_lookup for procedures${skillNames.size > 0 ? ` and ${skillNames.size} skills` : ""} and read before use. Availability grants no permission. Protect secrets. Continue independent work while awaiting decisions.`,
-    ];
+    const agyLines = compactLazyMcpOpening(skillNames.size);
 
     const workflowParts = [
       args.interactiveOnly
