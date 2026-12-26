@@ -738,6 +738,10 @@ try {
     await expect(toggle).toHaveAttribute("aria-expanded", "true");
     const items = queue.locator("[data-queued-message-row]");
     await expect(items).toHaveCount(3);
+    await expect(queue.locator("[data-queued-messages-scroll]")).toHaveCSS(
+      "mask-image",
+      "none",
+    );
     await expect(toggle).toHaveText("3 queued");
     const count = preview.getByLabel("Messages in next send");
     await expect(count).toHaveText("1");
@@ -882,6 +886,24 @@ try {
   const note = drawer.getByLabel("Station ranking answer");
   const queueRows = queue.locator("[data-queued-message-row]");
   const queueToggle = preview.locator("[data-preview-queue-toggle]");
+  const queueScroll = queue.locator("[data-queued-messages-scroll]");
+
+  async function checkQueueEdges(...edges) {
+    const markers = queue.locator(
+      "[data-queued-messages-scroll-frame] > [data-overflow-fade]",
+    );
+
+    await expect
+      .poll(() =>
+        markers.evaluateAll((els) => els.map((el) => el.dataset.overflowFade)),
+      )
+      .toEqual(edges);
+    await expect(markers.filter({ visible: true })).toHaveCount(0);
+    await expect(queueScroll).toHaveCSS(
+      "mask-image",
+      edges.length ? /linear-gradient/ : "none",
+    );
+  }
 
   for (const viewport of [1440, 390, 320]) {
     const device = viewport === 1440 ? "desktop" : "phone";
@@ -896,7 +918,13 @@ try {
     await expect(queueRows).toHaveCount(18);
     await expect(queueToggle).toHaveAttribute("aria-expanded", "true");
     assert((await queue.boundingBox()).height <= 150);
+    await checkQueueEdges("below");
+    await queueScroll.evaluate((el) => {
+      el.scrollTop = (el.scrollHeight - el.clientHeight) / 2;
+    });
+    await checkQueueEdges("above", "below");
     await queueRows.last().scrollIntoViewIfNeeded();
+    await checkQueueEdges("above");
     assert(
       await queueRows.last().evaluate((row) => {
         const area = row
@@ -916,6 +944,7 @@ try {
       "Show all 18 queued messages",
     );
     await expect(queueRows.first()).toBeInViewport();
+    await checkQueueEdges();
     await queueToggle.click();
     await expect(queueRows.first()).toBeInViewport();
     await expect(queueRows.first()).toContainText("München Hauptbahnhof");
@@ -950,6 +979,7 @@ try {
         exact: true,
       });
 
+      await expect(queueScroll).toHaveCSS("mask-image", "none");
       await edit.fill("Check rotation with a saved itinerary.");
       await queue.getByRole("button", { name: "Save", exact: true }).click();
       await expect(row).toContainText("Check rotation with a saved itinerary.");
