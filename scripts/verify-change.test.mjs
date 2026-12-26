@@ -301,6 +301,49 @@ test("fail-fast blocks the remaining checks on a failing or empty result, preser
   }
 });
 
+test("a plan parses each nearest Vitest manifest once and rechecks it on resubmission", (t) => {
+  const f = fixture(t);
+  const manifest = "packages/example/package.json";
+  const scripts = { test: "vitest run" };
+  const initial = JSON.stringify({ name: "@fixture/example", scripts });
+  f.write(manifest, initial);
+
+  const names = Array.from(
+    { length: 20 },
+    (_, i) => "packages/example/src/" + (i % 2) + "/" + i + ".test.ts",
+  );
+
+  for (const file of names) f.write(file, "export {};");
+
+  const parse = t.mock.method(JSON, "parse");
+  const { steps } = prepareVerification(names, f.root);
+  parse.mock.restore();
+  assert.equal(
+    parse.mock.calls.filter((call) => call.arguments[0] === initial).length,
+    1,
+  );
+  assert.equal(steps.length, 1);
+  assert.equal(steps[0].id, "@fixture/example#test");
+  assert.deepEqual(
+    steps[0].command.slice(-names.length),
+    names.map((name) => join(f.root, name)),
+  );
+
+  f.write(manifest, { name: "@fixture/changed", scripts });
+  assert.equal(
+    prepareVerification(names, f.root).steps[0].id,
+    "@fixture/changed#test",
+  );
+  f.write("packages/example/src/1/package.json", {
+    name: "@fixture/nested",
+    scripts: { test: "node --test" },
+  });
+  assert.throws(
+    () => prepareVerification(names, f.root),
+    /Select a test in a Vitest workspace package/u,
+  );
+});
+
 test("incompatible checkout, flags and missing results cannot be joined or silently pass", async (t) => {
   const f = fixture(t);
   assert.throws(() =>
