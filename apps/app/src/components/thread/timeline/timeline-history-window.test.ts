@@ -7,7 +7,9 @@ import {
   delegationRow,
   turnRow,
 } from "@/test/fixtures/thread-timeline-rows";
+import { makeThreadTimelineResponse } from "@/test/fixtures/thread-responses";
 import {
+  reconcileMountedHistory,
   rowsFromMountedHistory,
   type MountedTimelineRange,
 } from "./timeline-history-window";
@@ -41,6 +43,60 @@ function referenceFold(ranges: readonly MountedTimelineRange[]): TimelineRow[] {
   return rows;
 }
 
+function allRows(rows: readonly TimelineRow[]): TimelineRow[] {
+  return rows.flatMap((row) => {
+    if (row.kind === "turn" && row.children)
+      return [row, ...allRows(row.children)];
+
+    if (row.kind === "work" && row.workKind === "delegation" && row.childRows) {
+      return [row, ...allRows(row.childRows)];
+    }
+
+    return [row];
+  });
+}
+
+function mergeAndCheckAgainstFold(ranges: MountedTimelineRange[]) {
+  const inputs = new Set(ranges.flatMap((page) => allRows(page.rows)));
+  const expected = referenceFold(ranges);
+  const actual = rowsFromMountedHistory(ranges);
+  const context = ranges.map((page) => page.id).join(", ");
+  expect(actual, context).toStrictEqual(expected);
+  const output = allRows(actual);
+
+  for (const [index, row] of allRows(expected).entries()) {
+    if (inputs.has(row)) expect(output[index], context).toBe(row);
+  }
+
+  return actual;
+}
+
+function pageVariants(page: string, shape: "flat" | "nested") {
+  const variants = ["", "a", "b", "aa", "ab", "ba", "bb"].map((order) => {
+    const commands = Array.from(order, (id, index) =>
+      commandRow({ id, command: "pwd", output: `${page}-${index}` }),
+    );
+
+    const rows =
+      shape === "flat"
+        ? commands
+        : [turnRow({ children: [delegationRow({ childRows: commands })] })];
+
+    return range(`${page}-${order || "empty"}`, rows);
+  });
+
+  if (shape === "nested") {
+    variants.push(
+      range(`${page}-deferred-turn`, [turnRow({ children: null })]),
+      range(`${page}-deferred-agent`, [
+        turnRow({ children: [delegationRow({ childRows: null })] }),
+      ]),
+    );
+  }
+
+  return variants;
+}
+
 describe("rowsFromMountedHistory", () => {
   it("returns an empty array when there are no ranges", () => {
     expect(rowsFromMountedHistory([])).toEqual([]);
@@ -61,9 +117,7 @@ describe("rowsFromMountedHistory", () => {
     const dupB = conversationRow({ id: "dup", text: "new", seq: 2 });
     const dupRange = range("p-dup", [dupA, dupB], 1, 2);
 
-    expect(rowsFromMountedHistory([dupRange])).toEqual(
-      referenceFold([dupRange]),
-    );
+    expect(mergeAndCheckAgainstFold([dupRange])[0]).toBe(dupA);
   });
 
   it("matches the prependOlderTimelineRows fold across 128 disjoint ranges while preserving row identity", () => {
@@ -88,15 +142,7 @@ describe("rowsFromMountedHistory", () => {
       ranges.push(range(`page-${index}`, [user, assistant], seq, seq + 1));
     }
 
-    const fast = rowsFromMountedHistory(ranges);
-    const expected = referenceFold(ranges);
-
-    expect(fast).toEqual(expected);
-    expect(fast).toHaveLength(256);
-
-    for (let index = 0; index < fast.length; index += 1) {
-      expect(fast[index]).toBe(expected[index]);
-    }
+    expect(mergeAndCheckAgainstFold(ranges)).toHaveLength(256);
   });
 
   it("joins overlapping ranges with nested turn and delegation rows", () => {
@@ -153,9 +199,7 @@ describe("rowsFromMountedHistory", () => {
       ),
     ];
 
-    expect(rowsFromMountedHistory(overlappingRanges)).toEqual(
-      referenceFold(overlappingRanges),
-    );
+    mergeAndCheckAgainstFold(overlappingRanges);
   });
 
   it("uses the first occurrence per page and the order of the newest page containing each row", () => {
@@ -183,8 +227,7 @@ describe("rowsFromMountedHistory", () => {
       range("new", [newest, other, repeated]),
     ];
 
-    const rows = rowsFromMountedHistory(ranges);
-    expect(rows).toEqual(referenceFold(ranges));
+    const rows = mergeAndCheckAgainstFold(ranges);
     expect(rows[0]).toBe(retained);
     expect(rows[1]).toBe(newest);
     expect(rows[2]).toBe(other);
@@ -211,11 +254,96 @@ describe("rowsFromMountedHistory", () => {
       range("new", [last]),
     ];
 
-    const rows = rowsFromMountedHistory(ranges);
-    expect(rows).toEqual(referenceFold(ranges));
+    const rows = mergeAndCheckAgainstFold(ranges);
     expect(rows).toEqual([fragment([second, updated])]);
     expect(first).toEqual(fragment([original, original]));
     expect(last).toEqual(fragment([updated, original]));
+  });
+
+  it.each(["flat", "nested"] as const)(
+    "matches the original fold's values, order and object identities for every three-page combination of %s fragments",
+    (shape) => {
+      const oldest = pageVariants("oldest", shape);
+      const middle = pageVariants("middle", shape);
+      const newest = pageVariants("newest", shape);
+
+      for (const first of oldest) {
+        for (const second of middle) {
+          for (const third of newest)
+            mergeAndCheckAgainstFold([first, second, third]);
+        }
+      }
+    },
+  );
+
+  it("preserves split tool output when replaying a refresh across the mounted history limit", () => {
+    const history = Array.from({ length: 126 }, (_, index) =>
+      conversationRow({
+        id: `past-${index}`,
+        seq: index + 1,
+        text: "Earlier reply",
+      }),
+    );
+
+    const prompt = conversationRow({
+      role: "user",
+      id: "prompt",
+      seq: 127,
+      text: "Check",
+    });
+
+    const first = commandRow({ id: "one", seq: 128, command: "ls" });
+    const second = commandRow({ id: "two", seq: 129, command: "pwd" });
+
+    const third = commandRow({
+      id: "three",
+      seq: 130,
+      command: "pnpm test",
+      status: "pending",
+    });
+
+    const completed = commandRow({
+      id: "three",
+      seq: 130,
+      command: "pnpm test",
+      output: "Passed",
+    });
+
+    const answer = conversationRow({ id: "answer", seq: 139, text: "Done" });
+
+    const fragment = (children: TimelineRow[]) =>
+      turnRow({ sourceSeqStart: 128, sourceSeqEnd: 130, children });
+
+    let ranges = [
+      ...history.map((row) =>
+        range(row.id, [row], row.sourceSeqStart, row.sourceSeqEnd),
+      ),
+      range("first", [prompt, fragment([first])], 127, 128),
+      range("second", [fragment([second, third])], 129, 130),
+    ];
+
+    const refreshed = makeThreadTimelineResponse({
+      rows: [fragment([completed]), answer],
+      maxSeq: 139,
+      timelinePage: {
+        olderCursor: { anchorSeq: 127, anchorId: "before-output" },
+        hasOlderRows: true,
+        olderRowsSourceSeqEnd: 129,
+        contentPage: { anchorSeq: 127, start: 3, end: 5, total: 5 },
+      },
+    });
+
+    for (const previousTip of [130, 139]) {
+      ranges = reconcileMountedHistory(ranges, refreshed, previousTip);
+      expect(ranges).toHaveLength(128);
+      const rows = mergeAndCheckAgainstFold(ranges);
+      expect(rows).toStrictEqual([
+        ...history,
+        prompt,
+        fragment([first, second, completed]),
+        answer,
+      ]);
+    }
   });
 
   it("does not revisit the oldest unrelated row for each page after an overlap", () => {
