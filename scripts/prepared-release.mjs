@@ -336,35 +336,21 @@ function production(root) {
         const isScriptTests = args.length === 1 && args[0] === "test:scripts";
         const logFile = join(directory, prefix + index + ".log");
 
-        if (isScriptTests && skipNativeOverlay) {
-          effects.log(
-            "Checking test:scripts (static overlay + script tests; skipping unchanged native overlay smoke)",
-          );
-          await effects.exec(
-            {
-              argv: [
-                "sh",
-                "-c",
-                "pnpm run check:overlays && node --test --test-concurrency=4 scripts/*.test.mjs scripts/performance-actions/*.test.mjs",
-              ],
-              cwd: root,
-              env: {},
-              timeoutMs: 30 * 60_000,
-            },
-            { logFile },
-          );
-        } else {
-          effects.log("Checking " + args.join(" "));
-          await effects.exec(
-            {
-              argv: ["pnpm", ...args],
-              cwd: root,
-              env: {},
-              timeoutMs: 30 * 60_000,
-            },
-            { logFile },
-          );
-        }
+        const selected =
+          isScriptTests && skipNativeOverlay
+            ? ["run", "test:scripts:static"]
+            : args;
+
+        effects.log("Checking " + selected.join(" "));
+        await effects.exec(
+          {
+            argv: ["pnpm", ...selected],
+            cwd: root,
+            env: {},
+            timeoutMs: 30 * 60_000,
+          },
+          { logFile },
+        );
 
         timings[index] = { args: args.join(" "), ms: Date.now() - checkStart };
       };
