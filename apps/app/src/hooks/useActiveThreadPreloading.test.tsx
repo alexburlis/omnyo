@@ -1203,6 +1203,40 @@ describe("active chat message preloading", () => {
       ).toBeDefined();
     });
   });
+  it("warms recent chats remotely without downloading discarded history", async () => {
+    vi.stubGlobal("location", new URL("https://relay.example"));
+    vi.useFakeTimers();
+
+    try {
+      const latest = timeline();
+      vi.mocked(sdk.threads.timeline).mockResolvedValue({
+        ...latest,
+        timelinePage: {
+          ...latest.timelinePage,
+          hasOlderRows: true,
+          olderCursor: { anchorSeq: 1, anchorId: "older" },
+        },
+      });
+      const { wrapper } = harness();
+      const threads = activeThreads.slice(0, 4);
+      renderHook(() => useActiveThreadPreloading(threads), { wrapper });
+      await act(async () => vi.advanceTimersByTimeAsync(1_000));
+      expect(
+        vi
+          .mocked(sdk.threads.timeline)
+          .mock.calls.map(([args]) => args.threadId),
+      ).toEqual(threads.map((thread) => thread.id));
+      expect(
+        vi
+          .mocked(sdk.threads.timeline)
+          .mock.calls.some(([args]) => args.beforeAnchorId !== undefined),
+      ).toBe(false);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
+  });
+
   it("warms one older page per target after all latest pages, serially and without retaining its payload", async () => {
     const threads = activeThreads.slice(0, 4);
     const { queryClient, wrapper } = harness();
