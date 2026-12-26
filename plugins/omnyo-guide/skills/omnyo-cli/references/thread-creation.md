@@ -61,7 +61,10 @@ worktree` only; a provider takes its branch through `--environment-inputs`.
   Both flags upload absolute paths and `file:` URLs from the CLI machine
   before sending and pass relative server-upload tokens through unchanged.
   Use an absolute path (for example, `--file "$PWD/report.pdf"`) for local files.
-- Spawn creates a root thread unless you pass `--parent-thread`.
+- From a chat, a regular spawn creates a child of the calling chat. A fork keeps
+  its source history and also attaches to its caller. For a handoff, the source
+  must be the calling chat. Outside a chat, spawn starts a standalone chat by
+  default.
 - Handoff can target any model, including one from the source provider. In
   the follow-up picker, choose **Handoff to new chat**; **Exit handoff** in
   the picker or composer restores the source execution settings and retains
@@ -224,9 +227,8 @@ environment pull-request show <id>`. Diff commands require an explicit target
   `auto` when no inherited or project default applies.
 - Subagents inherit the parent's permission mode by default;
   `--permission-mode full` only takes effect when the parent itself runs full.
-- Use `--parent-self` inside a thread to parent the new thread to the current
-  thread.
-- Use `--parent-thread <thread-id>` to choose another specific parent.
+- Use `--parent-self` to require chat context. `--parent-thread <thread-id>`
+  must match the calling chat when one is present.
 - A child's questions go to its parent chat as messages, not to the owner. The
   parent answers with `omnyo thread tell <child-id> --mode auto`, or asks its
   own question when only the owner can decide and relays the answer. See

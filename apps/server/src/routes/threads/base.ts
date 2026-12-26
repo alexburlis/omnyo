@@ -50,7 +50,7 @@ import {
   assertNotThreadCaller,
   getRequestAuthSource,
   getRequestPrincipal,
-  getVerifiedCallerThreadId,
+  getLaunchingThreadId,
 } from "../../request-context.js";
 import {
   THREAD_COUNT_ROOT_PARENT,
@@ -125,12 +125,6 @@ interface BuildThreadSearchResponseArgs {
   active: DbThreadSearchResultGroup;
   archived: DbThreadSearchResultGroup;
   principal: ReturnType<typeof getRequestPrincipal>;
-}
-
-function launchingThreadId(header: string | undefined): string | null {
-  const id = header?.trim();
-
-  return id ? id : null;
 }
 
 function countNonWhitespaceChars(value: string): number {
@@ -608,7 +602,7 @@ export function registerThreadBaseRoutes(
       relayUserId: relayUserId ?? null,
       actor: requestInboxActor(context),
       ownerUserId,
-      launchedByThreadId: launchingThreadId(getVerifiedCallerThreadId(context)),
+      launchedByThreadId: getLaunchingThreadId(context),
       request: payload,
     });
 
@@ -624,9 +618,7 @@ export function registerThreadBaseRoutes(
 
     const actor = requestInboxActor(context);
 
-    const launchedByThreadId = launchingThreadId(
-      getVerifiedCallerThreadId(context),
-    );
+    const launchedByThreadId = getLaunchingThreadId(context);
 
     const callerPluginId =
       context.req.header(INBOX_CALLER_PLUGIN_HEADER)?.trim() || null;
@@ -653,7 +645,7 @@ export function registerThreadBaseRoutes(
     const thread = await createThreadForkFromRequest(
       deps,
       payload,
-      launchingThreadId(getVerifiedCallerThreadId(context)),
+      getLaunchingThreadId(context),
       actor,
       callerPluginId,
       ownerUserId,
@@ -676,6 +668,8 @@ export function registerThreadBaseRoutes(
     }),
   );
   post(routes.importNative, async (context, payload) => {
+    assertNotThreadCaller(context, "import native sessions");
+
     const result = await importNativeThread(
       deps,
       payload,
@@ -744,6 +738,9 @@ export function registerThreadBaseRoutes(
   });
 
   patch(routes.update, async (context, payload) => {
+    if ("parentThreadId" in payload)
+      assertNotThreadCaller(context, "change a chat's parent");
+
     const principal = getRequestPrincipal(context);
     const ownerUserId = principal.userId;
     const titleOnly = "title" in payload && Object.keys(payload).length === 1;

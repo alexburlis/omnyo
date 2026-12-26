@@ -155,11 +155,8 @@ import { HOVER_REVEAL_NO_HOVER_VISIBLE_CLASS } from "@omnyo/shared-ui/hover-reve
 import type { PromptTextMention } from "@omnyo/domain";
 import type { PromptMentionLinkResolver } from "@/components/promptbox/editor/prompt-mention-link";
 import { usePreferredTheme, type Theme } from "@/hooks/useTheme";
-import {
-  rewriteLocalhostLinkHref,
-  useRewriteLocalhostLinksPreference,
-} from "@/lib/localhost-link-rewrite-preference";
-import { resolveRouteHref } from "@/lib/route-paths";
+import { useRewriteLocalhostLinksPreference } from "@/lib/localhost-link-rewrite-preference";
+import { useAppRouteHref } from "@/lib/app-route-href";
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import remarkDirective from "remark-directive";
 import { PromptMentionPill } from "@/components/thread/timeline/ConversationMessageMentions.js";
@@ -549,19 +546,6 @@ const areMarkdownPreviewPropsEqual: MarkdownPreviewPropsEqual = (
   ) &&
   areMarkdownLinkRoutingsEqual(previous.linkRouting, next.linkRouting);
 
-function isMarkdownAppRouteHref(href: string | undefined): boolean {
-  if (!href || typeof window === "undefined") {
-    return false;
-  }
-
-  return (
-    resolveRouteHref({
-      currentOrigin: window.location.origin,
-      href,
-    }) !== null
-  );
-}
-
 function buildLocalAwareUrlTransform(
   fallbackUrlTransform: UrlTransform | undefined,
   localFileRouting: MarkdownLocalFileLinkRouting | undefined,
@@ -713,12 +697,15 @@ function MarkdownAnchor({
   rewriteLocalhostLinks,
   ...anchorProps
 }: MarkdownAnchorProps) {
+  const route = useAppRouteHref(href);
+
   const openPanel = useThreadPanelLink(
     linkRouting?.previewThreadId,
-    anchorProps.download === undefined ? href : undefined,
+    anchorProps.download === undefined ? (route?.path ?? href) : undefined,
   );
 
   if (
+    route === null &&
     !openPanel &&
     linkRouting?.previewThreadId !== undefined &&
     parseLoopbackPreviewUrl(href) !== null &&
@@ -743,7 +730,7 @@ function MarkdownAnchor({
       openPanel={openPanel}
       href={href}
       linkRouting={linkRouting}
-      rewriteLocalhostLinks={rewriteLocalhostLinks}
+      isAppRouteHref={route !== null}
     >
       {children}
     </MarkdownPlainAnchor>
@@ -755,33 +742,29 @@ function MarkdownPlainAnchor({
   children,
   href,
   linkRouting,
-  rewriteLocalhostLinks,
+  isAppRouteHref,
   ...anchorProps
-}: MarkdownAnchorProps & { openPanel?: (() => boolean) | null }) {
+}: MarkdownAnchorProps & {
+  isAppRouteHref: boolean;
+  openPanel?: (() => boolean) | null;
+}) {
   const localFileRouting = linkRouting?.localFile;
   const onOpenLocalFileLink = localFileRouting?.onOpenLink;
-
-  const rewrittenHref = rewriteLocalhostLinkHref({
-    enabled: rewriteLocalhostLinks ?? false,
-    href,
-  });
-
-  const isAppRouteHref = isMarkdownAppRouteHref(rewrittenHref);
 
   const localFileLink =
     !isAppRouteHref && localFileRouting
       ? (resolveMarkdownDirectoryLink(
-          rewrittenHref,
+          href,
           localFileRouting.absoluteLinks,
           localFileRouting.relativeLinks,
         ) ??
         parseLocalFileHref({
           absoluteLinks: localFileRouting.absoluteLinks,
-          href: rewrittenHref,
+          href,
         }))
       : null;
 
-  const anchorHref = buildLocalFileAnchorHref(localFileLink, rewrittenHref);
+  const anchorHref = buildLocalFileAnchorHref(localFileLink, href);
   const getContextMenuItems = useContext(MarkdownLocalFileContextMenuContext);
   const openTargets = useContext(MarkdownLocalFileOpenTargetsContext);
 
@@ -824,11 +807,7 @@ function MarkdownPlainAnchor({
       return;
     }
 
-    if (
-      linkRouting?.onOpenLink &&
-      rewrittenHref &&
-      linkRouting.onOpenLink({ href: rewrittenHref })
-    ) {
+    if (linkRouting?.onOpenLink && href && linkRouting.onOpenLink({ href })) {
       event.preventDefault();
 
       return;
