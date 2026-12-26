@@ -282,13 +282,16 @@ export interface BootCache {
   dispose(): void;
 }
 
-export async function startBootCache(deps: BootCacheDeps): Promise<BootCache> {
+export async function startBootCache({
+  page,
+  ...deps
+}: BootCacheDeps): Promise<BootCache> {
   const now = deps.now ?? Date.now;
   const sessionStartedAt = now();
 
   const reads = createBootReads({
     origin: deps.origin,
-    page: deps.page,
+    page,
     requestBoot: deps.requestBoot,
     now,
     onBootFailure: deps.onBootFailure,
@@ -308,11 +311,11 @@ export async function startBootCache(deps: BootCacheDeps): Promise<BootCache> {
   });
 
   const displayed =
-    deps.page === null
+    page === null
       ? await storedDisplay
       : await Promise.race([
           storedDisplay,
-          deps.page.outcome.then((outcome) =>
+          page.outcome.then((outcome) =>
             outcome.kind === "failed" ? storedDisplay : null,
           ),
         ]);
@@ -358,18 +361,9 @@ export async function startBootCache(deps: BootCacheDeps): Promise<BootCache> {
     await deps.store.clear(deps.origin);
   };
 
-  const settle = async (outcome: BootOutcome) => {
-    if (disposed) return;
-
-    if (outcome.kind === "signed-out") {
-      await forget();
-
-      return;
-    }
-
-    if (outcome.kind !== "ok") return;
+  const confirmIdentity = async (identity: string) => {
     const previous = displayed ?? (await stored);
-    serverIdentity = outcome.response.serverIdentity;
+    serverIdentity = identity;
 
     if (previous !== null && previous.serverIdentity !== serverIdentity)
       await forget();
@@ -382,7 +376,16 @@ export async function startBootCache(deps: BootCacheDeps): Promise<BootCache> {
   };
 
   const settled =
-    deps.page === null ? Promise.resolve() : deps.page.outcome.then(settle);
+    page === null
+      ? Promise.resolve()
+      : page.outcome.then((outcome) => {
+          if (disposed) return;
+
+          if (outcome.kind === "signed-out") return forget();
+
+          if (outcome.kind === "ok")
+            return confirmIdentity(outcome.response.serverIdentity);
+        });
 
   return {
     persist,

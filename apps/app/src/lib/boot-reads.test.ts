@@ -173,6 +173,49 @@ describe("boot reads", () => {
     ).toBeNull();
   });
 
+  it.each(["expiry", "reconnect"])(
+    "finishes accepted reads and keeps the initial sequence after %s",
+    async (reason) => {
+      vi.useFakeTimers();
+      let settle!: (outcome: BootOutcome) => void;
+
+      const reads = createBootReads({
+        origin: ORIGIN,
+        page: {
+          startedAt: Date.now() - PAGE_BOOT_ACCEPT_MS + 10,
+          settled: false,
+          outcome: new Promise((resolve) => {
+            settle = resolve;
+          }),
+        },
+        requestBoot: vi.fn(),
+      });
+
+      const path = "/api/v1/system/version";
+      const network = networkResponse("network");
+      vi.advanceTimersByTime(10);
+      const pending = reads.serve(path, {}, network);
+      expect(pending).not.toBeNull();
+
+      if (reason === "reconnect") reads.openRefreshWindow();
+      vi.advanceTimersByTime(BOOT_REFRESH_WINDOW_MS);
+      vi.setSystemTime(Date.now() - BOOT_REFRESH_WINDOW_MS);
+      expect(reads.serve(path, {}, network)).toBeNull();
+
+      settle({
+        kind: "ok",
+        receivedAt: Date.now(),
+        response: {
+          ...bootResponse({ systemVersion: { status: 200, body: "accepted" } }),
+          realtimeSeq: 17,
+        },
+      });
+      expect(await (await pending)?.json()).toBe("accepted");
+      expect(await reads.getInitialRealtimeSeq()).toBe(17);
+      expect(network).not.toHaveBeenCalled();
+    },
+  );
+
   it("collects the reads that follow a connection into one combined request", async () => {
     vi.useFakeTimers();
 
