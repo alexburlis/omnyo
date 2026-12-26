@@ -33,16 +33,11 @@ const backgroundTerminalsSchema = z
   .object({ data: z.array(z.object({}).passthrough()) })
   .passthrough();
 
-const threadNotificationSchema = z
-  .object({ threadId: z.string() })
-  .passthrough();
+const threadNotificationSchema = z.object({ threadId: z.string() });
 
-const statusChangedSchema = z
-  .object({
-    threadId: z.string(),
-    status: z.object({ type: z.string() }).passthrough(),
-  })
-  .passthrough();
+const statusChangedSchema = threadNotificationSchema.extend({
+  status: z.object({ type: z.string() }),
+});
 
 type LoadedThread = z.infer<typeof threadReadSchema>["thread"];
 
@@ -95,13 +90,12 @@ export class SubAgentUnloader {
     if (method === "turn/started" && threadId === mainThreadId)
       this.mainTurnEpoch += 1;
 
-    const status = statusChangedSchema.safeParse(params);
+    const status =
+      method === "thread/status/changed"
+        ? statusChangedSchema.safeParse(params).data?.status.type
+        : undefined;
 
-    const working =
-      method === "turn/started" ||
-      (method === "thread/status/changed" &&
-        status.success &&
-        status.data.status.type === "active");
+    const working = method === "turn/started" || status === "active";
 
     if (threadId !== null && working && this.pending.has(threadId)) {
       this.resubscribe(threadId);
@@ -113,9 +107,7 @@ export class SubAgentUnloader {
 
     if (
       method === "turn/completed" ||
-      (method === "thread/status/changed" &&
-        status.success &&
-        status.data.status.type !== "active")
+      (status !== undefined && status !== "active")
     )
       this.sweep();
   }

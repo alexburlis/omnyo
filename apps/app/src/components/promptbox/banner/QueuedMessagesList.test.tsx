@@ -278,6 +278,44 @@ afterEach(() => {
 });
 
 describe("QueuedMessagesList", () => {
+  it("ticks only while a scheduled wait is visible, including after a long collapse", () => {
+    const now = vi.spyOn(Date, "now").mockReturnValue(100_000);
+    const started = vi.spyOn(globalThis, "setInterval");
+    const stopped = vi.spyOn(globalThis, "clearInterval");
+
+    const { getByText } = renderQueuedMessages([
+      makeThreadQueuedMessage({
+        id: "q_away",
+        waitingOn: { kind: "host-away", hostName: "M4" },
+      }),
+      makeThreadQueuedMessage({
+        id: "q_later",
+        waitingOn: { kind: "time" },
+        sendAt: Date.now() + 30_000,
+      }),
+    ]);
+
+    expect(getByText("Waiting while M4 is Away")).toBeTruthy();
+    expect(started).not.toHaveBeenCalledWith(expect.any(Function), 1_000);
+
+    now.mockReturnValue(110_000);
+    expandQueue();
+    expect(getByText("· in 20s")).toBeTruthy();
+    const index = started.mock.calls.findIndex(([, delay]) => delay === 1_000);
+    const tick = started.mock.calls[index]?.[0];
+
+    if (typeof tick !== "function") throw new Error("Missing countdown timer");
+
+    now.mockReturnValue(111_000);
+    act(() => {
+      tick();
+    });
+    expect(getByText("· in 19s")).toBeTruthy();
+
+    fireEvent.click(toggleQueueButton());
+    expect(stopped).toHaveBeenCalledWith(started.mock.results[index]?.value);
+  });
+
   it.each([
     { kind: "host-offline", hostName: "M4" },
     { kind: "provisioning" },

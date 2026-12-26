@@ -11,6 +11,7 @@ import {
   advanceThreadPruning,
   createThread,
   deleteThreadEventSuffixInTransaction,
+  getLatestStoredRateLimitsEvent,
   getLatestThreadSequence,
   noopNotifier,
 } from "@omnyo/db";
@@ -711,6 +712,58 @@ function pruneUsageSnapshots(testThread: TestThread): void {
 }
 
 describe("latest timeline selection memo", () => {
+  it("keeps account updates out of the timeline budget and preserves the latest limit", () => {
+    withTestThread((testThread) => {
+      const args = latestArgs("default");
+      append(testThread, [
+        ...startTurn(initialState()),
+        messageStarted("turn-1", "message-1"),
+        messageDelta("turn-1", "message-1", "Before"),
+      ]);
+      const initial = expectWarmEqualsCold(testThread, args, "before updates");
+
+      const snapshot = (status: "allowed" | "blocked"): RowSpec => ({
+        type: "provider/rateLimits/updated",
+        providerThreadId,
+        data: {
+          rateLimits: {
+            providerId: "codex",
+            status,
+            kind: "subscription-window",
+            windows: [],
+            reachedReason: status === "blocked" ? "rate_limit_reached" : null,
+            overageStatus: null,
+            overageReason: null,
+          },
+        },
+      });
+
+      const blocked = snapshot("blocked");
+
+      const maxSeq = append(testThread, [
+        ...Array.from({ length: 128 }, () => snapshot("allowed")),
+        blocked,
+        messageDelta("turn-1", "message-1", " and after\n"),
+      ]);
+
+      const next = expectWarmEqualsCold(testThread, args, "after updates");
+      expect(selectionWasReused(next.profile)).toBe(true);
+      expect(next.profile.eventRowCount).toBe(
+        initial.profile.eventRowCount + 1,
+      );
+      expect(next.response.maxSeq).toBe(maxSeq);
+      expect(JSON.stringify(next.response)).toContain("Before and after");
+      expect(
+        getLatestStoredRateLimitsEvent(testThread.db, {
+          threadId: testThread.thread.id,
+        }),
+      ).toMatchObject({
+        sequence: maxSeq - 1,
+        data: JSON.stringify(blocked.data),
+      });
+    });
+  });
+
   it("decodes only appended root text while preserving the cold response and prior snapshots", () => {
     withTestThread((testThread) => {
       const args = {

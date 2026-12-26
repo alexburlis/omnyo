@@ -1,4 +1,4 @@
-import type { ThreadEventItemStatus } from "./provider-event.js";
+import type { ThreadEventItemStatus } from "./provider-event-fields.js";
 
 export interface LegacyImageGenerationCompletion {
   callId: string;

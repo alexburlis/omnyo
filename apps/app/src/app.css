@@ -2438,17 +2438,25 @@ html[data-window-vibrancy]
   contain: layout style paint;
 }
 
-/* Neither the hidden desktop panel nor the closed drawer needs animation
-   frames. Keep the indicators mounted and resume when shown. */
-[data-collapsible="offcanvas"]
-  > [data-sidebar="panel"]
-  :is(.omnyo-spinner, .animate-spin, .animate-pulse),
-[data-sidebar="panel"][data-vaul-drawer-direction][data-state="closed"]
-  :is(.omnyo-spinner, .animate-spin, .animate-pulse),
-[data-testid="secondary-panel-shelf"][data-state="closed"]:not(
-    [data-secondary-panel-dragging]
+/* These surfaces stay mounted for measurement or fast reopening. Pause
+   looping indicators only, so the surfaces can finish their own transitions. */
+:is(
+    [data-collapsible="offcanvas"] > [data-sidebar="panel"],
+    [data-sidebar="panel"][data-vaul-drawer-direction][data-state="closed"],
+    [data-testid="secondary-panel-shelf"][data-state="closed"]:not(
+        [data-secondary-panel-dragging]
+      ),
+    [data-queued-message-row][inert],
+    [data-composer-status-tray]:not([data-shown]),
+    .invisible[aria-hidden="true"]
   )
-  :is(.omnyo-spinner, .animate-spin, .animate-pulse) {
+  :is(
+    .omnyo-spinner,
+    .animate-spin,
+    .animate-pulse,
+    .animate-indeterminate-progress,
+    .omnyo-voice-eq-bar
+  ) {
   animation-play-state: paused;
 }
 

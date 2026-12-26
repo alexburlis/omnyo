@@ -1126,6 +1126,16 @@ function extractNotificationThreadId(
   return typeof value === "string" && value.length > 0 ? value : undefined;
 }
 
+function notificationItemType(params: unknown): unknown {
+  if (typeof params !== "object" || params === null || !("item" in params))
+    return;
+  const { item } = params;
+
+  return typeof item === "object" && item !== null && "type" in item
+    ? item.type
+    : undefined;
+}
+
 function dispatchSessionNotification(
   session: CodexBridgeSession,
   method: string,
@@ -1141,10 +1151,15 @@ function dispatchSessionNotification(
 
   if (session.pooled && method === "rawResponseItem/completed") {
     const readyAtMs = Date.now();
-    const toolOutput = codexToolOutputNotificationSchema.safeParse(params);
+    const type = notificationItemType(params);
+
+    const toolOutput =
+      type === "function_call_output" || type === "custom_tool_call_output"
+        ? codexToolOutputNotificationSchema.safeParse(params)
+        : undefined;
 
     if (
-      toolOutput.success &&
+      toolOutput?.success &&
       toolOutput.data.threadId ===
         currentSession(session.appThreadId, session.serial)?.codexThreadId &&
       toolOutput.data.item.output.some(
@@ -2158,7 +2173,10 @@ async function handleChildNotification(
     settleCompactionDispatchesWhenCodexIsNotRunning(session, params);
   }
 
-  if (method === "item/completed") {
+  if (
+    method === "item/completed" &&
+    notificationItemType(params) === "contextCompaction"
+  ) {
     const compaction = codexCompactionItemSchema.safeParse(params);
 
     if (

@@ -145,6 +145,36 @@ const SANDBOX_CONTROL = {
   workspaceNetworkAccess: true,
 } as const;
 
+it("routes and translates a single snapshot of each Codex notification", () => {
+  const translator = createTranslator();
+  let reads = 0;
+
+  const event = {
+    jsonrpc: "2.0",
+    method: "item/agentMessage/delta",
+    params: {
+      threadId: "thread",
+      turnId: "turn",
+      itemId: "item",
+      get delta() {
+        return ++reads === 1 ? "first" : "second";
+      },
+    },
+  };
+
+  expect(translator.translateEvent(event)).toEqual([
+    {
+      kind: "item.textDelta",
+      key: { providerItemId: "item" },
+      channel: "agentMessage",
+      text: "first",
+      providerTurnId: "turn",
+    },
+  ]);
+  expect(reads).toBe(1);
+  expect(translator.translateEvent({ ...event, params: [] })).toEqual([]);
+});
+
 describe("codex workspace-write git-root staging", () => {
   it("preserves the selected Codex permission profile without overriding its filesystem", () => {
     const fixture = createLinkedWorktreeFixture();

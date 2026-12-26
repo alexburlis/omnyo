@@ -11,7 +11,6 @@ import {
   type ThreadEventItemStatus,
   type ThreadEventTurnStatus,
   type JsonRpcMessage,
-  type ProviderRuntimeEvent,
   experimental_COMPACTION_PRESENTATION as COMPACTION_PRESENTATION,
   experimental_REASONING_PRESENTATION as REASONING_PRESENTATION,
   experimental_createDeltaVisibilityHelpers,
@@ -21,7 +20,7 @@ import {
 } from "@omnyo/plugin-sdk/provider-bridge";
 import {
   codexAsyncQuestionItemSchema,
-  codexBridgeEnvelopeSchema,
+  type CodexBridgeEnvelope,
   codexHandledEventSchema,
   codexHandledThreadItemSchema,
   codexTurnCompletedClosureSchema,
@@ -881,7 +880,9 @@ function summarizeCollabAgentsStates(
   return lines.length > 0 ? lines.join("\n") : undefined;
 }
 
-function translateCodexAsyncQuestion(item: unknown): ThreadDelta[] {
+function translateCodexAsyncQuestion(item: { type: string }): ThreadDelta[] {
+  if (item.type !== "agentMessage") return [];
+
   const parsed = codexAsyncQuestionItemSchema.safeParse(item);
 
   if (!parsed.success) {
@@ -1232,32 +1233,28 @@ function closeUnparsedCodexTurn(
 }
 
 export function translateCodexEventToDeltas(
-  event: ProviderRuntimeEvent,
+  event: CodexBridgeEnvelope,
   state: CodexEventTranslationState,
 ): ThreadDelta[] {
-  const envelope = codexBridgeEnvelopeSchema.safeParse(event);
-
-  if (!envelope.success) {
-    return [];
-  }
-
   const rawEvent: JsonRpcMessage = {
     jsonrpc: "2.0",
-    method: envelope.data.method,
-    ...(envelope.data.params ? { params: envelope.data.params } : {}),
+    method: event.method,
+    ...(event.params ? { params: event.params } : {}),
   };
+
+  if (!isHandledCodexMethod(rawEvent.method)) {
+    return buildUnhandledCodexDeltas({ rawEvent });
+  }
 
   const parsed = codexHandledEventSchema.safeParse(rawEvent);
 
   if (!parsed.success) {
     if (rawEvent.method === "guardianWarning") return [];
 
-    if (!isHandledCodexMethod(rawEvent.method)) {
-      return buildUnhandledCodexDeltas({ rawEvent });
-    }
-
     return (
-      closeUnparsedCodexTurn(state, rawEvent) ??
+      (rawEvent.method === "turn/completed"
+        ? closeUnparsedCodexTurn(state, rawEvent)
+        : null) ??
       buildUnhandledCodexDeltas({ rawEvent, rawType: rawEvent.method })
     );
   }

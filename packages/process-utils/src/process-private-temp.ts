@@ -20,6 +20,7 @@ import {
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { promisify } from "node:util";
+import { apfsVolumeId } from "./apfs-volume.js";
 import {
   createDirectoryProcessInspectionSession,
   inspectDirectoryProcesses,
@@ -94,6 +95,28 @@ function registryPath(options: RegistryOptions): string {
 
 const cachedVolumeIds = new Map<number, string | undefined>();
 
+async function readVolumeId(device: string): Promise<string | undefined> {
+  const listing = await execFileAsync(
+    "/usr/sbin/ioreg",
+    ["-r", "-c", "AppleAPFSVolume", "-d", "1", "-w", "0"],
+    { encoding: "utf8", timeout: 2_000, maxBuffer: 512 * 1024 },
+  ).catch(() => null);
+
+  const id = listing && apfsVolumeId(listing.stdout, device);
+
+  if (id) return id;
+
+  const { stdout } = await execFileAsync(
+    "/usr/sbin/diskutil",
+    ["info", "-plist", device],
+    { encoding: "utf8", timeout: 2_000, maxBuffer: 256 * 1024 },
+  );
+
+  return stdout
+    .match(/<key>DiskUUID<\/key>\s*<string>([0-9A-Fa-f-]{36})<\/string>/u)?.[1]
+    ?.toLowerCase();
+}
+
 async function ensureVolumeIdentity(path: string): Promise<string | undefined> {
   if (process.platform !== "darwin") return undefined;
 
@@ -117,21 +140,7 @@ async function ensureVolumeIdentity(path: string): Promise<string | undefined> {
       })
     ).stdout.trim();
 
-    if (/^disk\d+s\d+$/u.test(device)) {
-      const plist = (
-        await execFileAsync("/usr/sbin/diskutil", ["info", "-plist", device], {
-          encoding: "utf8",
-          timeout: 2_000,
-          maxBuffer: 256 * 1024,
-        })
-      ).stdout;
-
-      const match = plist.match(
-        /<key>DiskUUID<\/key>\s*<string>([0-9A-Fa-f-]{36})<\/string>/u,
-      );
-
-      if (match?.[1]) volumeId = match[1].toLowerCase();
-    }
+    if (/^disk\d+s\d+$/u.test(device)) volumeId = await readVolumeId(device);
   } catch {}
 
   cachedVolumeIds.set(dev, volumeId);
@@ -555,7 +564,12 @@ export async function createPluginProcessTempAllocation(
   let registry = registryPath(args);
   mkdirSync(registry, { recursive: true, mode: 0o700 });
   registry = registryPath(args);
-  await ensureVolumeIdentity(registry);
+
+  const [owner] = await Promise.all([
+    args.owner === "self" ? processOwner(process.pid) : null,
+    ensureVolumeIdentity(registry),
+  ]);
+
   const registryIdentity = identity(registry);
   mkdirSync(join(registry, "closed"), { mode: 0o700, recursive: true });
   identity(join(registry, "closed"));
@@ -595,7 +609,7 @@ export async function createPluginProcessTempAllocation(
     root,
     registry: registryIdentity,
     marker,
-    owner: null,
+    owner,
     createdAt: new Date().toISOString(),
     admission,
   };
@@ -660,11 +674,6 @@ export async function createPluginProcessTempAllocation(
         );
       });
     });
-
-  if (args.owner === "self") {
-    journal = { ...journal, owner: await processOwner(process.pid) };
-    durableWrite(path, journal);
-  }
 
   return {
     tempDir,

@@ -72,6 +72,12 @@ function getSnapshot(): number {
   return lastTickMs;
 }
 
-export function useSecondTick(): number {
-  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+const skipTicks = () => () => {};
+
+export function useSecondTick(enabled = true): number {
+  return useSyncExternalStore(
+    enabled ? subscribe : skipTicks,
+    getSnapshot,
+    getSnapshot,
+  );
 }
