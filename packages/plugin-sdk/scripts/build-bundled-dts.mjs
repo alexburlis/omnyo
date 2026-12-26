@@ -418,12 +418,10 @@ if (restoredFromCache !== null) {
   }
 
   const generated = Object.fromEntries(
-    await Promise.all(
-      outputEntries.map(async ([name, entry]) => [
-        name,
-        await generateBundle(entry),
-      ]),
-    ),
+    await mapLimit(outputEntries, 1, async ([name, entry]) => [
+      name,
+      await generateBundle(entry),
+    ]),
   );
 
   if (cacheMetaPath !== null && toolchainHash !== null) {
