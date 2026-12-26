@@ -1,13 +1,15 @@
 import { spawnSync } from "node:child_process";
 import { readFileSync, realpathSync } from "node:fs";
 import { basename, join, posix } from "node:path";
-import ts from "typescript";
+import { createRequire } from "node:module";
 import { needsOverlayChecks } from "./lib/overlay-inputs.mjs";
 import { fingerprint, sourceSnapshot } from "./lib/verification-inputs.mjs";
 import { runBuildQueueCli } from "./build-queue.mjs";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { resolveGitCommonCacheDir, sha256Hex } from "./lib/build-cache.mjs";
+
+const require = createRequire(import.meta.url);
 
 const defaultRoot = fileURLToPath(new URL("../", import.meta.url));
 
@@ -95,6 +97,7 @@ const workspaceDirectory =
   /^((?:apps|packages|plugins|standalone-plugins|tests|examples\/plugins)\/[\w.-]+)\//u;
 
 function turboConsumers(source, files, root, run) {
+  const ts = require("typescript");
   const { config, error } = ts.parseConfigFileTextToJson("turbo.json", source);
 
   if (error || !config?.tasks) return null;
@@ -171,14 +174,11 @@ function turboConsumers(source, files, root, run) {
   return null;
 }
 
-function referencesWorkspace(source, path, owner) {
+function referencesWorkspace(source, path, owner, references) {
   const relativeTarget = (specifier) =>
     posix.join(posix.dirname(path), specifier);
 
-  const external = ts.preProcessFile(source, true, true);
   const typed = /\.[cm]?tsx?$/u.test(path);
-
-  const references = [...external.importedFiles, ...external.referencedFiles];
 
   if (
     references.some(({ fileName }) => {
@@ -285,6 +285,7 @@ export function selectedPackages(files, root, run = makeRunner(root)) {
 }
 
 function sourceConsumers(packages, root, run, selected) {
+  const ts = require("typescript");
   const propagate = new Set();
 
   const prefixes = packages.flatMap((owner) => [
@@ -336,8 +337,11 @@ function sourceConsumers(packages, root, run, selected) {
     if (realpathSync(join(root, file)) !== join(root, file)) return null;
     const source = readFileSync(join(root, file), "utf8");
 
+    const external = ts.preProcessFile(source, true, true);
+    const references = [...external.importedFiles, ...external.referencedFiles];
+
     const edges = externalOwners
-      .map((owner) => referencesWorkspace(source, file, owner))
+      .map((owner) => referencesWorkspace(source, file, owner, references))
       .filter(Boolean);
 
     if (!edges.length) continue;
