@@ -67,6 +67,26 @@ the current inputs after the previous request exits. Use `--supersede auto`
 only for an obsolete, interruptible rebuild with the same label and worktree.
 Complementary checks need independent places in line.
 
+## Recovering an interrupted plugin SDK declaration build
+
+If the developer runner times out preparing SDK declarations, check
+`pnpm run queue:status` and the last Turbo summary first. Once the earlier
+producer has exited, keep the same worktree and caches. For the three
+declaration suites, run the prerequisite and tests under one ticket.
+
+```sh
+timeout -k 30 8220 node scripts/build-queue.mjs --dev-wait --build \
+  --label sdk-declarations --execution-timeout-ms 960000 -- sh -ec '
+    pnpm exec turbo run @omnyo/plugin-sdk#build:types --concurrency=2 --output-logs=hash-only
+    pnpm --filter @omnyo/plugin-sdk exec vitest run scripts/build-bundled-dts.test.mjs scripts/shared-declaration-emit.test.mjs scripts/normalize-bundled-dts.test.mjs --maxWorkers=2
+  '
+```
+
+Turbo can restore completed groups and build at most two groups at a time.
+The lower limit reduces peak concurrency and can take longer on an idle
+machine. The tests run fresh only after a successful build. This command
+covers the declaration suites only. Use the normal runner for other selections.
+
 ## Reading a start estimate
 
 `node scripts/build-queue.mjs --status --json` includes the remaining wait
