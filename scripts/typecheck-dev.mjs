@@ -22,7 +22,10 @@ Development admission waits up to 120 minutes.
 --dry-run reports scope without running generators, checks or tests.`;
 
 const workspaceSource =
-  /^((?:apps|packages|plugins|standalone-plugins|tests|examples\/plugins)\/[\w.-]+)\/src\/.+\.[cm]?tsx?$/u;
+  /^((?:apps|packages|plugins|standalone-plugins|tests|examples\/plugins)\/[\w.-]+)\/(?:src\/.+|tests?\/.+\.(?:test|spec))\.[cm]?tsx?$/u;
+
+const pluginEntry =
+  /^((?:plugins|standalone-plugins)\/[\w.-]+)\/app(?:\.test)?\.tsx?$/u;
 
 const sharedInputs =
   /^packages\/(?:db|plugin-registry|plugin-sdk|shared-ui|tsconfig)\/|\/(?:generated|schema|schemas)\/|\.d\.[cm]?ts$/u;
@@ -187,7 +190,12 @@ function referencesWorkspace(source, path, owner) {
       const target = relativeTarget(fileName);
 
       return (
-        target === owner || target.startsWith(owner + (typed ? "/" : "/src/"))
+        target === owner ||
+        (target.startsWith(owner + "/") &&
+          (typed ||
+            /^(?:src\/|tests?\/|app(?:\.|$))/u.test(
+              target.slice(owner.length + 1),
+            )))
       );
     })
   )
@@ -247,7 +255,8 @@ export function selectedPackages(files, root, run = makeRunner(root)) {
   const packages = new Set();
 
   for (const file of files) {
-    const owner = workspaceSource.exec(file)?.[1];
+    const owner =
+      workspaceSource.exec(file)?.[1] ?? pluginEntry.exec(file)?.[1];
 
     if (!owner || sharedInputs.test(file)) return null;
 
