@@ -1123,6 +1123,7 @@ export function registerProjectRoutes(app: Hono, deps: AppDeps): void {
     return context.json(
       await deps.commandCatalogs.complete({
         ...query,
+        ownerUserId,
         projectId,
       }),
     );
@@ -1139,6 +1140,7 @@ export function registerProjectRoutes(app: Hono, deps: AppDeps): void {
     return context.json(
       deps.commandCatalogs.snapshot({
         ...query,
+        ownerUserId,
         projectId,
       }),
     );
@@ -1152,12 +1154,14 @@ export function registerProjectRoutes(app: Hono, deps: AppDeps): void {
   ) => {
     requirePublicProject(deps.db, projectId, ownerUserId);
 
-    return resolveProjectCommandWorkspace(deps, {
+    const workspace = resolveProjectCommandWorkspace(deps, {
       projectId,
       environmentId: environmentId ?? undefined,
       hostId,
       ownerUserId,
     });
+
+    return { ...workspace, ownerUserId };
   };
 
   get(routes.skills, async (context, query) => {

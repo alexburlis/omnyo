@@ -18,6 +18,8 @@ export * from "./server-move.js";
 
 export * from "./session.js";
 
+export * from "./skill-tree.js";
+
 export * from "./daemon-wire-payload.js";
 
 export { typedRoutes } from "./hono-typed-routes/index.js";

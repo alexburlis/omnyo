@@ -195,14 +195,21 @@ function respondToRuntimeWorkspaceFileCommand(
     return true;
   }
 
-  if (command.type !== "host.read_workspace_agent_context") return false;
+  if (
+    command.type !== "host.read_workspace_agent_context" &&
+    command.type !== "host.device_skills"
+  )
+    return false;
   deps.hub.recordHostOnlineRpcResponse({
     message: hostDaemonOnlineRpcResponseMessageSchema.parse({
       type: "host-rpc.response",
       requestId: message.requestId,
       commandType: command.type,
       ok: true,
-      result: readWorkspaceAgentContextFromDisk(command.rootPath),
+      result:
+        command.type === "host.device_skills"
+          ? { skills: [] }
+          : readWorkspaceAgentContextFromDisk(command.rootPath),
     }),
     sessionId: args.sessionId,
   });

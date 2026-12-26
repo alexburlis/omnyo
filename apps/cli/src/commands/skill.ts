@@ -1,3 +1,4 @@
+import { contextEnvironmentId } from "../context-hints.js";
 import { readFile } from "node:fs/promises";
 import { Command } from "commander";
 import { PERSONAL_PROJECT_ID } from "@omnyo/domain";
@@ -40,7 +41,10 @@ function projectId(
 }
 
 function environmentId(options: SkillWorkspaceOptions): string | null {
-  return options.environment ?? null;
+  return (
+    options.environment ??
+    (options.project === undefined ? contextEnvironmentId() : null)
+  );
 }
 
 function addWorkspaceOptions(command: Command): Command {
@@ -49,7 +53,10 @@ function addWorkspaceOptions(command: Command): Command {
       "--project <id>",
       "Project ID (defaults to OMNYO_PROJECT_ID or personal)",
     )
-    .option("--environment <id>", "Project environment workspace")
+    .option(
+      "--environment <id>",
+      "Workspace (defaults to OMNYO_ENVIRONMENT_ID unless --project is set)",
+    )
     .option("--json", "Print machine-readable JSON output");
 }
 

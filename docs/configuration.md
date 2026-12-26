@@ -1632,6 +1632,31 @@ A skill file that more than one registered provider reads, such as one under
 (`provider: null`) and shown as Shared on the Skills page and in `omnyo skill
 list`, instead of being attributed to whichever provider was scanned first.
 
+### Use a skill from another device
+
+Only connected personal machines with execution enabled can send or receive
+device skills. Both ends exclude shared and sandboxed machines. Skills under
+`~/.agents/skills`, `~/.claude/skills` and `~/.codex/skills` are available to
+the same owner. This portable set excludes linked skills, project directories,
+registry-blocked packages, hidden files, dependency folders and Python caches.
+Keep private data outside skill folders. Only package files intended for every
+device on your account. Use relative references for scripts and assets.
+
+The command menu and skill list discover metadata. In a chat, invoke `/name`
+or look up the skill by name. Omnyo verifies the selected directory and
+attaches it on the machine running the chat. Each new invocation checks the
+source. The local skill store reuses matching content by hash. Disconnecting
+a source prevents new loads. Local names take precedence, followed by the
+earliest enrolled source and then machine ID. Remote entries are read-only.
+Edit them on their source machine.
+
+The CLI defaults to the chat environment unless you select another project.
+Use the same workspace and opaque ID with `omnyo skill list`, `show` and
+`files`, or with SDK `skills.list`, `skills.getContent` and `skills.listFiles`.
+A `device-skill:` reference identifies a skill in the catalog. Only the local
+base directory returned by attachment is a usable filesystem path. The target
+still needs the tools, operating system and permissions required by the skill.
+
 ## Multi-machine
 
 Settings → Machines offers Manual machine setup (the built-in `manual` provider)

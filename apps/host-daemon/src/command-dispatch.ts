@@ -1,3 +1,4 @@
+import { attachDeviceSkill } from "./device-skills.js";
 import { inspectCapabilities } from "./command-handlers/capability-inventory.js";
 import {
   manageClaudeProfiles,
@@ -1050,6 +1051,10 @@ const onlineRpcHandlers: OnlineRpcHandlerMap = {
 
     return options.commandMetadata.list(command);
   },
+  "host.device_skills": readIsolatedHostCommand,
+  "host.export_device_skill": readIsolatedHostCommand,
+  "host.attach_device_skill": (command, options) =>
+    attachDeviceSkill(command, options),
   "host.list_skills": readIsolatedHostCommand,
   "host.read_workspace_agent_context": readIsolatedWorkspaceAgentContext,
   "host.delete_skill": mutateIsolatedHostCommand,

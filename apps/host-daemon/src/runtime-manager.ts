@@ -40,6 +40,8 @@ import {
 } from "./workspace/index.js";
 import {
   cleanupInjectedSkillStagingDirs,
+  releaseIdleSkillAttachments,
+  releaseThreadSkillAttachments,
   EMPTY_SKILL_CATALOG_HASH,
   stageInjectedSkillSources,
   type InjectedSkillsLogger,
@@ -1215,6 +1217,11 @@ export class RuntimeManager {
     }
 
     try {
+      releaseIdleSkillAttachments(
+        this.options.dataDir,
+        new Set(this.listActiveThreads().map((t) => t.threadId)),
+        this.getInjectedSkillsLogger(),
+      );
       await cleanupInjectedSkillStagingDirs({
         dataDir: this.options.dataDir,
         keepCatalogHashes: [
@@ -1967,6 +1974,13 @@ export class RuntimeManager {
         }
       },
       onThreadDetached: (info) => {
+        if (this.options.dataDir)
+          releaseThreadSkillAttachments(
+            this.options.dataDir,
+            info.threadId,
+            this.getInjectedSkillsLogger(),
+          );
+
         if (sessionSkillCatalogHashes.delete(info.threadId)) {
           void this.cleanupUnusedInjectedSkillStagingDirs([]);
         }
@@ -1991,6 +2005,13 @@ export class RuntimeManager {
         let releasedHash = false;
 
         for (const thread of info.threads) {
+          if (this.options.dataDir)
+            releaseThreadSkillAttachments(
+              this.options.dataDir,
+              thread.threadId,
+              this.getInjectedSkillsLogger(),
+            );
+
           if (sessionSkillCatalogHashes.delete(thread.threadId)) {
             releasedHash = true;
           }

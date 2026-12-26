@@ -302,7 +302,7 @@ describe("context lifecycle, isolation, and rollback acceptance", () => {
         "See references/server-note.md",
       );
 
-      const crossLookup = handleOmnyoLookupToolCall({
+      const crossLookup = await handleOmnyoLookupToolCall({
         threadId: "thr_beta",
         catalogRevision: betaCatalog.revision,
         input: { id: "tool:alpha_only_tool" },
@@ -367,7 +367,7 @@ describe("context lifecycle, isolation, and rollback acceptance", () => {
         reason: "refresh-required",
       });
 
-      const lookupSelf = handleOmnyoLookupToolCall({
+      const lookupSelf = await handleOmnyoLookupToolCall({
         threadId: "thr_alpha",
         catalogRevision: alphaCatalog.revision,
         input: { id: "tool:alpha_only_tool" },

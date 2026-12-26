@@ -43,11 +43,17 @@ import {
 import {
   clearThreadContextCatalogs,
   deriveThreadContextCatalog,
+  extractExplicitSkillNames,
+  type DeviceSkillReference,
   setThreadContextCatalog,
   type ProviderDiscoveryStrategy,
   type ThreadContextMode,
 } from "./context-catalog.js";
 import { assertAllBundledPluginsClassified } from "./context-classification.js";
+import {
+  resolveDeviceSkills,
+  attachDeviceSkill,
+} from "../skills/device-skills.js";
 import { resolveSkillCatalog } from "../skills/skill-catalog.js";
 import { discoverPluginSkillIds } from "../skills/injected-skills.js";
 import { UPDATE_ENVIRONMENT_DIRECTORY_TOOL } from "./thread-environment-directory.js";
@@ -673,6 +679,52 @@ export async function resolveThreadRuntimeCommandConfig(
     (entry) => entry.runtimeSource,
   );
 
+  const targetHostId = host.id;
+  const threadId = args.thread.id;
+
+  const sources = await resolveDeviceSkills(
+    deps,
+    targetHostId,
+    actorUserId,
+    injectedSkillSources.map((skill) => skill.name),
+    args.input?.some(
+      (chunk) =>
+        chunk.type === "text" &&
+        (chunk.mentions.length > 0 ||
+          /(?:^|[\s(])[/$][a-z0-9]/u.test(chunk.text)),
+    ) ?? false,
+  );
+
+  const deviceSkills: DeviceSkillReference[] = sources.map((skill) => ({
+    id: skill.id,
+    name: skill.name,
+    description: skill.description,
+    load: () =>
+      attachDeviceSkill(deps, threadId, targetHostId, actorUserId, skill),
+  }));
+
+  const selected = extractExplicitSkillNames(
+    args.input,
+    new Set(deviceSkills.map((skill) => skill.name)),
+  );
+
+  const deviceInstructions: string[] = [];
+
+  for (const name of selected) {
+    const skill = deviceSkills.find((item) => item.name === name);
+
+    if (!skill) continue;
+    const loaded = await skill.load();
+    deviceInstructions.push(
+      "Use the explicitly requested skill " +
+        name +
+        ". Resolve relative files under " +
+        loaded.basePath +
+        ". Keep generated files outside this cached directory.\n\n" +
+        loaded.content,
+    );
+  }
+
   const dataDirAgentInstructions = readDataDirAgentInstructions(
     deps.logger,
     deps.config.dataDir,
@@ -771,6 +823,8 @@ export async function resolveThreadRuntimeCommandConfig(
       staticInstructions,
       dynamicInstructions: conditionalConfiguration.dynamicInstructions,
       skillCatalogEntries,
+      deviceSkills,
+      deviceInstructions,
       skillTreeRegistry: deps.skillTreeRegistry,
       dataDirAgentInstructions,
       workspaceAgentInstructions: workspaceAgentContext.agentInstructions,
@@ -862,6 +916,7 @@ export async function resolveThreadRuntimeCommandConfig(
     );
   }
 
+  instructionSections.push(...deviceInstructions);
   const instructions = instructionSections.join("\n\n");
 
   markTurnTraceSpan("runtimeConfig.built");

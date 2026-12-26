@@ -1,3 +1,4 @@
+import type { HostDaemonSkillTree } from "./skill-tree.js";
 import { hostDaemonContributedEnvEntrySchema } from "./commands.js";
 import { desktopBrowserChangedSchema } from "./desktop-browser.js";
 import { hostDaemonPreviewStatusChangedMessageSchema } from "./previews.js";
@@ -1044,23 +1045,6 @@ export const hostDaemonInteractiveInterruptResponseSchema = z.object({
 export type HostDaemonInteractiveInterruptResponse = z.infer<
   typeof hostDaemonInteractiveInterruptResponseSchema
 >;
-
-const hostDaemonSkillTreeEntrySchema = z
-  .object({
-    path: z.string().min(1),
-    mode: z.number().int().min(0).max(0o777),
-    contentBase64: z.string(),
-  })
-  .strict();
-
-export const hostDaemonSkillTreeSchema = z
-  .object({
-    treeHash: z.string().regex(/^[a-f0-9]{64}$/u),
-    entries: z.array(hostDaemonSkillTreeEntrySchema),
-  })
-  .strict();
-
-export type HostDaemonSkillTree = z.infer<typeof hostDaemonSkillTreeSchema>;
 
 export type HostDaemonInternalSchema = {
   "/skills/tree/:hash": {

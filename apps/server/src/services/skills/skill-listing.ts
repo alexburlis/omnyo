@@ -1,3 +1,8 @@
+import {
+  deviceSkillSummary,
+  resolveDeviceSkills,
+  readDeviceSkill,
+} from "./device-skills.js";
 import { Buffer } from "node:buffer";
 import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
@@ -341,10 +346,10 @@ export function invalidateProjectSkillsCache(
   cache.invalidateWhere((key) => key.startsWith(`${hostId}\0`));
 }
 
-export async function listProjectSkills(
+async function projectSkillSources(
   deps: AppDeps,
   args: { workspace: CommandWorkspace },
-): Promise<SkillSummary[]> {
+) {
   const key = `${args.workspace.hostId}\0${args.workspace.cwd ?? ""}`;
 
   const skills = await getProjectSkillsCache(deps).run(key, async () => {
@@ -381,10 +386,32 @@ export async function listProjectSkills(
     ].sort(compareSkillSummaries);
   });
 
-  return skills.filter(
+  const local = skills.filter(
     (skill) =>
       !isServerOwnedSkill(deps, skill) ||
       !isBlockedSkillDirectory(path.dirname(skill.filePath)),
+  );
+
+  const devices = args.workspace.ownerUserId
+    ? await resolveDeviceSkills(
+        deps,
+        args.workspace.hostId,
+        args.workspace.ownerUserId,
+        local.map((skill) => skill.name),
+      )
+    : [];
+
+  return { local, devices };
+}
+
+export async function listProjectSkills(
+  deps: AppDeps,
+  args: { workspace: CommandWorkspace },
+): Promise<SkillSummary[]> {
+  const { local, devices } = await projectSkillSources(deps, args);
+
+  return [...local, ...devices.map(deviceSkillSummary)].sort(
+    compareSkillSummaries,
   );
 }
 
@@ -530,15 +557,21 @@ async function resolveProjectSkill(
     skillId: string;
     workspace: CommandWorkspace;
   },
-): Promise<SkillSummary> {
-  const skills = await listProjectSkills(deps, { workspace: args.workspace });
-  const match = skills.find((skill) => skill.id === args.skillId);
+) {
+  const { local, devices } = await projectSkillSources(deps, args);
+  const skill = local.find((item) => item.id === args.skillId);
 
-  if (!match) {
+  if (skill) return { skill, device: null };
+  const device = devices.find((item) => item.id === args.skillId);
+
+  if (!device || !args.workspace.ownerUserId)
     throw new ApiError(404, "not_found", "Skill not found");
-  }
+  const { hostId, ownerUserId } = args.workspace;
 
-  return match;
+  return {
+    skill: deviceSkillSummary(device),
+    device: () => readDeviceSkill(deps, hostId, ownerUserId, device),
+  };
 }
 
 export async function listProjectSkillFiles(
@@ -548,12 +581,16 @@ export async function listProjectSkillFiles(
     workspace: CommandWorkspace;
   },
 ): Promise<{ files: string[]; truncated: boolean }> {
-  const skill = await resolveProjectSkill(deps, args);
+  const { skill, device } = await resolveProjectSkill(deps, args);
 
   if (isServerOwnedSkill(deps, skill)) {
     return listServerSkillFiles(skill);
   }
 
+  const tree = await device?.();
+
+  if (tree)
+    return { files: tree.entries.map((entry) => entry.path), truncated: false };
   const rootPath = hostPathDirname(skill.filePath);
 
   const result = await callHostRetryableOnlineRpc(deps, {
@@ -591,7 +628,7 @@ export async function readProjectSkill(
     workspace: CommandWorkspace;
   },
 ): Promise<{ content: string; revision: string }> {
-  const skill = await resolveProjectSkill(deps, args);
+  const { skill, device } = await resolveProjectSkill(deps, args);
 
   if (isServerOwnedSkill(deps, skill)) {
     const filePath = await resolveServerSkillFile(skill, args.path);
@@ -606,6 +643,20 @@ export async function readProjectSkill(
     return {
       content: contents.toString("utf8"),
       revision: createHash("sha256").update(contents).digest("hex"),
+    };
+  }
+
+  const tree = await device?.();
+
+  if (tree) {
+    const entry = tree.entries.find((item) => item.path === args.path);
+
+    if (!entry) throw new ApiError(404, "not_found", "Skill file not found");
+    const bytes = Buffer.from(entry.contentBase64, "base64");
+
+    return {
+      content: bytes.toString("utf8"),
+      revision: createHash("sha256").update(bytes).digest("hex"),
     };
   }
 
@@ -641,7 +692,7 @@ export async function writeProjectSkill(
     workspace: CommandWorkspace;
   },
 ): Promise<{ filePath: string; revision: string }> {
-  const skill = await resolveProjectSkill(deps, args);
+  const { skill } = await resolveProjectSkill(deps, args);
   const editableScope = editableSkillScopeSchema.safeParse(skill.scope);
 
   if (!skill.manageable || !editableScope.success) {
@@ -734,7 +785,7 @@ export async function deleteProjectSkill(
     workspace: CommandWorkspace;
   },
 ): Promise<string> {
-  const skill = await resolveProjectSkill(deps, args);
+  const { skill } = await resolveProjectSkill(deps, args);
   const editableScope = editableSkillScopeSchema.safeParse(skill.scope);
 
   if (!skill.manageable || !editableScope.success) {

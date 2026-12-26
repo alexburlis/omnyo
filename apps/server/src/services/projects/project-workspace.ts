@@ -1,3 +1,7 @@
+import {
+  getActiveCallerHostScope,
+  assertHostAllowedForActiveCaller,
+} from "../hosts/caller-host-scope.js";
 import { getProjectSourceByHost, LOCAL_OWNER_USER_ID } from "@omnyo/db";
 import type { ProjectWorkspaceRoutingQuery } from "@omnyo/server-contract";
 import type { AppDeps } from "../../types.js";
@@ -119,6 +123,7 @@ export function resolveProjectWorkspaceTarget(
 }
 
 export interface ProjectCommandWorkspace {
+  ownerUserId?: string;
   hostId: string;
   cwd: string | null;
 }
@@ -135,6 +140,10 @@ export function resolveProjectCommandWorkspace(
       ready: false,
     });
 
+    assertHostAllowedForActiveCaller(
+      environment.hostId,
+      "resolve a command workspace",
+    );
     assertUsableHostId(deps, {
       hostId: environment.hostId,
       ownerUserId: args.ownerUserId,
@@ -154,8 +163,14 @@ export function resolveProjectCommandWorkspace(
     };
   }
 
-  const hostId = args.hostId ?? requirePrimaryHostId(deps);
-  assertUsableHostId(deps, { hostId });
+  const scope = getActiveCallerHostScope();
+
+  const fallback =
+    scope?.allowedHostIds.size === 1 ? [...scope.allowedHostIds][0] : undefined;
+
+  const hostId = args.hostId ?? fallback ?? requirePrimaryHostId(deps);
+  assertHostAllowedForActiveCaller(hostId, "resolve a command workspace");
+  assertUsableHostId(deps, { hostId, ownerUserId: args.ownerUserId });
 
   return {
     hostId,

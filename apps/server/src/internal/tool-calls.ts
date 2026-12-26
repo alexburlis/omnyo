@@ -147,7 +147,7 @@ export function registerInternalToolCallRoutes(app: Hono, deps: AppDeps): void {
 
       if (payload.tool === OMNYO_LOOKUP_TOOL_NAME) {
         return context.json(
-          handleOmnyoLookupToolCall({
+          await handleOmnyoLookupToolCall({
             threadId: thread.id,
             catalogRevision: payload.catalogRevision,
             input: payload.arguments,

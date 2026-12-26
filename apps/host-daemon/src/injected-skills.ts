@@ -112,12 +112,14 @@ interface CollectSkillTreeArgs {
 }
 
 interface CollectSkillDirectoryArgs {
+  portable?: boolean;
   name: string;
   sourceRootPath: string;
   skillFilePath: string;
 }
 
 interface WalkSkillTreeArgs {
+  portable: boolean;
   currentPath: string;
   depth: number;
   rootPath: string;
@@ -301,6 +303,12 @@ async function walkSkillTree(args: WalkSkillTreeArgs): Promise<void> {
   ).sort(sortDirentsByName);
 
   for (const entry of entries) {
+    if (
+      args.portable &&
+      (entry.name.startsWith(".") ||
+        ["node_modules", "__pycache__"].includes(entry.name))
+    )
+      continue;
     const sourcePath = path.join(args.currentPath, entry.name);
 
     if (!isPathWithinDirectory(args.rootPath, sourcePath)) {
@@ -320,6 +328,7 @@ async function walkSkillTree(args: WalkSkillTreeArgs): Promise<void> {
     if (entryStat.isDirectory()) {
       args.state.directories.push({ relativePath });
       await walkSkillTree({
+        portable: args.portable,
         currentPath: sourcePath,
         depth: args.depth + 1,
         rootPath: args.rootPath,
@@ -327,6 +336,15 @@ async function walkSkillTree(args: WalkSkillTreeArgs): Promise<void> {
       });
       continue;
     }
+
+    if (
+      args.portable &&
+      (entryStat.nlink !== 1 ||
+        /^(?:credentials(?:\..*)?|id_(?:rsa|ed25519)|.*\.(?:pem|p12|key))$/iu.test(
+          entry.name,
+        ))
+    )
+      throw new Error("Cannot export private or linked skill files");
 
     if (!entryStat.isFile()) {
       throw new Error(`Skill tree entry is not a regular file: ${sourcePath}`);
@@ -345,6 +363,13 @@ async function walkSkillTree(args: WalkSkillTreeArgs): Promise<void> {
     }
 
     const bytes = await fs.readFile(sourcePath);
+
+    if (
+      args.portable &&
+      (bytes.length !== entryStat.size ||
+        (await fs.realpath(sourcePath)) !== sourcePath)
+    )
+      throw new Error("Skill changed while reading");
     args.state.files.push({
       bytes,
       contentSha256: sha256Hex(bytes),
@@ -395,6 +420,7 @@ async function collectSkillDirectory(
   };
 
   await walkSkillTree({
+    portable: args.portable === true,
     currentPath: args.sourceRootPath,
     depth: 0,
     rootPath: args.sourceRootPath,
@@ -944,6 +970,31 @@ function hashStoredTreeFiles(files: readonly CollectedSkillFile[]): string {
   return hash.digest("hex");
 }
 
+export async function collectDeviceSkillTree(
+  name: string,
+  sourceRootPath: string,
+): Promise<HostDaemonSkillTree> {
+  const { files } = await collectSkillDirectory({
+    name,
+    sourceRootPath,
+    skillFilePath: path.join(sourceRootPath, SKILL_FILE_NAME),
+    portable: true,
+  });
+
+  files.sort((a, b) =>
+    compareStringsByCodePoint(a.relativePath, b.relativePath),
+  );
+
+  return {
+    treeHash: hashStoredTreeFiles(files),
+    entries: files.map((file) => ({
+      path: file.relativePath,
+      mode: file.mode,
+      contentBase64: file.bytes.toString("base64"),
+    })),
+  };
+}
+
 export async function hashInstalledSkillDirectory(args: {
   name: string;
   skillDirectoryPath: string;
@@ -1002,7 +1053,17 @@ async function gcSkillStore(dataDir: string): Promise<void> {
   const completeTrees: { name: string; usedAt: number }[] = [];
 
   for (const entry of entries) {
-    if (!entry.isDirectory() || entry.name.startsWith(".tmp-")) {
+    if (!entry.isDirectory()) continue;
+
+    if (entry.name.startsWith(".tmp-")) {
+      const tempPath = path.join(storeRootPath, entry.name);
+
+      if (
+        /^\.tmp-[a-f0-9]{64}-/u.test(entry.name) &&
+        Date.now() - (await fs.stat(tempPath)).mtimeMs >
+          STALE_TEMP_STAGING_DIR_AGE_MS
+      )
+        await fs.rm(tempPath, { recursive: true, force: true });
       continue;
     }
 
@@ -1110,6 +1171,120 @@ async function writeFetchedTreeToStore(args: {
   await touchStoredTree(treeRootPath);
 
   return path.join(treeRootPath, STORE_CONTENT_DIR);
+}
+
+const attachmentPins = new Map<string, Map<string, Map<string, number>>>();
+
+export async function storeAttachedTree(
+  dataDir: string,
+  threadId: string,
+  tree: HostDaemonSkillTree,
+  logger: InjectedSkillsLogger,
+) {
+  const files = validatedTreeEntries(tree);
+
+  if (
+    !files.some((f) => f.relativePath === SKILL_FILE_NAME) ||
+    files.some((f) =>
+      f.relativePath
+        .split("/")
+        .some(
+          (part) =>
+            part.startsWith(".") || part.includes(":") || part.includes("\0"),
+        ),
+    ) ||
+    hashStoredTreeFiles(files) !== tree.treeHash
+  )
+    throw new Error("Invalid device skill tree");
+
+  const { treeHash } = tree;
+  markActiveSkillTreeStages(dataDir, [treeHash]);
+
+  try {
+    const basePath = await ensureStoredSkillTree({
+      dataDir,
+      treeHash,
+      fetchSkillTree: async () => tree,
+    });
+
+    const stored = await collectSkillDirectory({
+      name: "attachment",
+      sourceRootPath: basePath,
+      skillFilePath: path.join(basePath, SKILL_FILE_NAME),
+    });
+
+    const byPath = new Map(files.map((file) => [file.relativePath, file]));
+
+    if (
+      stored.files.length !== files.length ||
+      stored.files.some((file) => {
+        const expected = byPath.get(file.relativePath);
+
+        return (
+          !expected ||
+          expected.contentSha256 !== file.contentSha256 ||
+          (process.platform !== "win32" && expected.mode !== file.mode)
+        );
+      })
+    )
+      throw new Error("Cached device skill has changed");
+
+    const trees =
+      attachmentPins.get(dataDir) ?? new Map<string, Map<string, number>>();
+
+    attachmentPins.set(dataDir, trees);
+    const pins = trees.get(threadId) ?? new Map<string, number>();
+    trees.set(threadId, pins);
+
+    if (!pins.has(treeHash)) markActiveSkillTreeStages(dataDir, [treeHash]);
+    pins.set(treeHash, Date.now());
+
+    return { basePath };
+  } finally {
+    unmarkActiveSkillTreeStages(dataDir, [treeHash]);
+    scheduleSkillStoreGc(dataDir, logger);
+  }
+}
+
+export function releaseThreadSkillAttachments(
+  dataDir: string,
+  threadId: string,
+  logger: InjectedSkillsLogger = createNoopLogger(),
+) {
+  const trees = attachmentPins.get(dataDir);
+  const pins = trees?.get(threadId);
+
+  if (!trees || !pins) return;
+  unmarkActiveSkillTreeStages(dataDir, [...pins.keys()]);
+  trees.delete(threadId);
+
+  if (!trees.size) attachmentPins.delete(dataDir);
+  scheduleSkillStoreGc(dataDir, logger);
+}
+
+export function releaseIdleSkillAttachments(
+  dataDir: string,
+  live: ReadonlySet<string>,
+  logger: InjectedSkillsLogger = createNoopLogger(),
+) {
+  const trees = attachmentPins.get(dataDir);
+
+  if (!trees) return;
+
+  for (const [threadId, pins] of trees) {
+    if (live.has(threadId)) continue;
+
+    for (const [hash, at] of pins) {
+      if (Date.now() - at < 60000) continue;
+      unmarkActiveSkillTreeStages(dataDir, [hash]);
+      pins.delete(hash);
+    }
+
+    if (!pins.size) trees.delete(threadId);
+  }
+
+  if (!trees.size) attachmentPins.delete(dataDir);
+  scheduleSkillStoreGc(dataDir, logger);
 }
 
 export async function ensureStoredSkillTree(args: {
