@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 
 import { APP_OVERLAY_LAYER } from "../apps/app/src/components/ui/app-overlay-layers.ts";
@@ -8,6 +10,8 @@ import { overlayRegistry } from "../apps/app/tests/overlay-registry.mjs";
 import {
   checkCoverage,
   collectOverlays,
+  scanOverlayFiles,
+  sourceSites,
   fixtureExports,
 } from "./lib/overlay-coverage.mjs";
 import { layerClaims } from "./lib/overlay-layers.mjs";
@@ -282,4 +286,53 @@ test("global overlay layers require explicit review under DESIGN.md", async () =
     existing,
     "Prefer a shared overlay. Review new global layers and remove retired claims under DESIGN.md.",
   );
+});
+
+test("inventory reuses exact analyses and rechecks edits, membership, parser changes and corruption", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "overlay-analysis-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const cacheFile = join(directory, "inventory.json");
+  const calls = [];
+
+  const scan = (files, key = "rules") =>
+    scanOverlayFiles(files, {
+      directory,
+      cacheFile,
+      key,
+      analyze(source, file) {
+        calls.push(file);
+
+        return sourceSites(source, file);
+      },
+    });
+
+  const a = "sheet.tsx";
+  const b = "panel.css";
+  const files = [a, b];
+  await writeFile(join(directory, a), "const a = <dialog/>;");
+  await writeFile(join(directory, b), ".modal { position:fixed; z-index:90; }");
+  const cold = await scan(files);
+  assert.equal(cold.sites.length, 2);
+  assert.ok(cold.layers[b]);
+  assert.deepEqual(await scan(files), cold);
+  assert.deepEqual(calls.sort(), files.slice().sort());
+  calls.length = 0;
+  await writeFile(join(directory, a), "const a = <button/>;");
+  const edited = await scan(files);
+  assert.deepEqual(calls, [a]);
+  assert.deepEqual(edited, await scanOverlayFiles(files, { directory }));
+  assert.deepEqual(await scan([a]), { layers: {}, sites: [] });
+  calls.length = 0;
+  assert.deepEqual(await scan(files), edited);
+  assert.deepEqual(calls, [b]);
+  calls.length = 0;
+  assert.deepEqual(await scan(files, "new rules"), edited);
+  assert.equal(calls.length, 2);
+  const tampered = JSON.parse(await readFile(cacheFile, "utf8"));
+  tampered.entries[b].sites = [];
+  await writeFile(cacheFile, JSON.stringify(tampered));
+  calls.length = 0;
+  assert.deepEqual(await scan(files, "new rules"), edited);
+  assert.equal(calls.length, 2);
+  await assert.rejects(scan(["missing.ts"]), { code: "ENOENT" });
 });
