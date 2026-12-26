@@ -141,9 +141,9 @@ describe("callPluginRpc", () => {
 
   const [loadCanvasRpc] = Object.values(
     import.meta.glob<{
-      readCachedWorkspace(
+      readProjectUnseen(
         rpc: PluginRpcClient,
-        threadId: string,
+        projectId: string,
       ): Promise<unknown>;
       readProjectCanvas(
         rpc: PluginRpcClient,
@@ -235,28 +235,16 @@ describe("callPluginRpc", () => {
     }
   });
 
-  it.each([
-    { reader: "project", phase: "slow headers" },
-    { reader: "project", phase: "slow body" },
-    { reader: "project", phase: "stalled body" },
-    { reader: "workspace", phase: "slow body" },
-    { reader: "workspace", phase: "stalled body" },
-  ])(
-    "applies the Canvas $reader reader deadline to a response with $phase",
-    async ({ reader, phase }) => {
-      const { readProjectCanvas, readCachedWorkspace } = await loadCanvasRpc();
-
-      const result =
-        reader === "workspace"
-          ? { environmentId: null, hostId: "loaded" }
-          : { revision: 1 };
-
+  it.each(["slow headers", "slow body", "stalled body"])(
+    "applies the Canvas project reader deadline to a response with %s",
+    async (phase) => {
+      const { readProjectCanvas } = await loadCanvasRpc();
       vi.useFakeTimers();
 
       try {
         const fetchImpl = vi.fn<FetchLike>(async (_url, init) => {
           const delay = async () => {
-            await new Promise((resolve) => setTimeout(resolve, 7_000));
+            await new Promise((resolve) => setTimeout(resolve, 6_500));
             init?.signal?.throwIfAborted();
           };
 
@@ -270,17 +258,15 @@ describe("callPluginRpc", () => {
 
               if (phase === "slow body") await delay();
 
-              return { ok: true, result };
+              return { ok: true, result: { revision: 1 } };
             },
           };
         });
 
-        const rpc = { call: callPluginRpc.bind(null, fetchImpl, "canvas") };
-
-        const read =
-          reader === "workspace"
-            ? readCachedWorkspace(rpc, "thr_abcdefghjk")
-            : readProjectCanvas(rpc, "proj_demo00000001");
+        const read = readProjectCanvas(
+          { call: callPluginRpc.bind(null, fetchImpl, "canvas") },
+          "proj_demo00000001",
+        );
 
         if (phase === "stalled body") {
           const signal = fetchImpl.mock.calls[0]?.[1]?.signal;
@@ -302,8 +288,8 @@ describe("callPluginRpc", () => {
           ]);
         } else {
           await Promise.all([
-            expect(read).resolves.toEqual(result),
-            vi.advanceTimersByTimeAsync(7_000),
+            expect(read).resolves.toEqual({ revision: 1 }),
+            vi.advanceTimersByTimeAsync(6_500),
           ]);
         }
 
@@ -407,42 +393,57 @@ describe("callPluginRpc", () => {
   it.each([
     { phase: "headers", outcome: "recovered" },
     { phase: "headers", outcome: "stalled" },
+    { phase: "body", outcome: "delayed" },
     { phase: "body", outcome: "recovered" },
     { phase: "body", outcome: "stalled" },
   ])(
-    "retries an opted-in unread lookup once on a $phase timeout ($outcome)",
+    "bounds the Canvas unread lookup during $phase ($outcome)",
     async ({ phase, outcome }) => {
+      const { readProjectUnseen } = await loadCanvasRpc();
       vi.useFakeTimers();
       const report = vi.fn();
       setPluginErrorReporter(report);
 
       try {
+        const unread = { sectionIds: ["sec_b"] };
+
         const fetchImpl = vi.fn<FetchLike>(async (_url, init) => {
-          return phase === "headers"
-            ? stalledRead(init)
-            : { ok: true, status: 200, json: () => stalledRead(init) };
+          if (phase === "headers") return stalledRead(init);
+
+          return {
+            ok: true,
+            status: 200,
+            async json() {
+              if (outcome !== "delayed") return stalledRead(init);
+              await new Promise((resolve) => setTimeout(resolve, 7_000));
+              init?.signal?.throwIfAborted();
+
+              return { ok: true, result: unread };
+            },
+          };
         });
 
-        const result = callPluginRpc(
-          fetchImpl,
-          "canvas",
-          "project.unseen",
-          { projectId: "proj_test" },
-          {
-            pageLoad: true,
-            retryOnHeaderTimeout: true,
-            retryOnBodyTimeout: true,
-          },
+        const result = readProjectUnseen(
+          { call: callPluginRpc.bind(null, fetchImpl, "canvas") },
+          "proj_test",
         ).catch((error: unknown) => error);
 
-        const unread = { sectionIds: ["sec_b"] };
+        if (outcome === "delayed") {
+          await vi.advanceTimersByTimeAsync(7_000);
+          expect(await result).toEqual(unread);
+          expect(fetchImpl).toHaveBeenCalledOnce();
+          expect(report).not.toHaveBeenCalled();
+          expect(vi.getTimerCount()).toBe(0);
+
+          return;
+        }
 
         if (outcome === "recovered")
           fetchImpl.mockResolvedValueOnce(
             jsonResponse({ ok: true, result: unread }),
           );
 
-        await vi.advanceTimersByTimeAsync(5_000);
+        await vi.advanceTimersByTimeAsync(10_000);
         expect(report).not.toHaveBeenCalled();
         expect(fetchImpl).toHaveBeenCalledTimes(2);
         expect(fetchImpl.mock.calls[1]?.[1]?.body).toBe(
@@ -452,7 +453,7 @@ describe("callPluginRpc", () => {
         if (outcome === "recovered") {
           expect(await result).toEqual(unread);
         } else {
-          await vi.advanceTimersByTimeAsync(5_000);
+          await vi.advanceTimersByTimeAsync(10_000);
           expect(fetchImpl).toHaveBeenCalledTimes(2);
           expect(await result).toMatchObject({
             code: "timeout",

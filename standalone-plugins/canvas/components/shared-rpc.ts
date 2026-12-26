@@ -41,7 +41,7 @@ function readFromCache<Value>(
 
 export function readCachedWorkspace(rpc: Rpc, threadId: string): Promise<NodeWorkspace> {
   return readFromCache(workspaceCaches, rpc, threadId, () =>
-    rpc.call("workspace.get", { threadId }, { pageLoad: true, timeoutMs: 10_000 }),
+    rpc.call("workspace.get", { threadId }, { pageLoad: true }),
   );
 }
 
@@ -50,6 +50,19 @@ export function readProjectCanvas(rpc: Rpc, projectId: string) {
     "project.get",
     { projectId },
     { pageLoad: true, timeoutMs: 10_000, retryOnConnectionError: true, retryOnHeaderTimeout: true },
+  );
+}
+
+export function readProjectUnseen(rpc: Rpc, projectId: string) {
+  return rpc.call(
+    "project.unseen",
+    { projectId },
+    {
+      pageLoad: true,
+      timeoutMs: 10_000,
+      retryOnHeaderTimeout: true,
+      retryOnBodyTimeout: true,
+    },
   );
 }
 
