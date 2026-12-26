@@ -309,6 +309,26 @@ Automatic access excludes unattended jobs, machine credentials, sandboxed
 workers and child chat launches. Review permissions and history under **Saved
 rules**, **Automation access** and **Recent decisions**.
 
+### Cross-project commands
+
+In **Settings → Machines**, the signed-in owner can turn on **Allow cross-project
+commands by default** for current and future persistent machines. It starts off.
+Under **Machine exceptions**, choose **Allow**, **Block** or **Default** for each
+destination. An exception survives a change to the default.
+Selecting another project’s checkout with `omnyo run` requires this permission
+even when **Auto access for all machines** is on.
+
+From a visible interactive chat on the coordinator, select a ready checkout
+in another project you own with `omnyo run --machine laptop --environment
+<id> -- git status --short`. Without an environment ID, the command stays in
+the current project. Both machines must be available and allow full execution.
+
+A command runs as the destination account and can read or change files outside
+the checkout. Only the requesting chat can read its result. Blocking the
+destination withdraws that access and leaves running commands alone. This
+setting grants no interactive shell, file API, unattended job or child chat
+access. Other machine permissions remain independent.
+
 ### Run a project command on another machine
 
 From a project chat, run a short command in the project's checkout.

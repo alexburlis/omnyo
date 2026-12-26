@@ -79,11 +79,17 @@ const hosts = [
   makeHost({ id: subject.targetHostId, name: subject.targetName }),
 ];
 
-function TestSettings({ children }: { children: React.ReactNode }) {
+function TestSettings({
+  children,
+  machines,
+}: {
+  children: React.ReactNode;
+  machines: typeof hosts;
+}) {
   const profile = useTeamMe();
 
   return (
-    <MachineAccessPermissions profile={profile} hosts={hosts}>
+    <MachineAccessPermissions profile={profile} hosts={machines}>
       {children}
     </MachineAccessPermissions>
   );
@@ -98,6 +104,7 @@ function LocationProbe() {
 function mount({
   member = false,
   settings = false,
+  machines = hosts,
   notify = false,
   detail = false,
   away = false,
@@ -108,6 +115,7 @@ function mount({
 }: Partial<MachineAccessState> & {
   member?: boolean;
   settings?: boolean;
+  machines?: typeof hosts;
   notify?: boolean;
   detail?: boolean;
   away?: boolean;
@@ -161,6 +169,9 @@ function mount({
 
       if (fail) return Response.json({ error: "changed" }, { status: 409 });
 
+      if (url.pathname.endsWith("/cross-project"))
+        return Response.json({ ok: true });
+
       if (
         state.globalAutomatic &&
         (body.allMachines || body.id === "global-grant")
@@ -200,7 +211,7 @@ function mount({
         </>
       )}
       {settings ? (
-        <TestSettings>
+        <TestSettings machines={machines}>
           {detail && (
             <MachineAutomaticAccess
               host={away ? { ...hosts[1]!, availability: "away" } : hosts[1]!}
@@ -235,6 +246,7 @@ describe("Cross-machine permissions", () => {
       settings: true,
       detail: true,
       globalAutomatic: { grantId: null, audit: [] },
+      crossProject: { enabled: false, overrides: [] },
       automatic: [
         {
           id: "machine-grant",
@@ -256,6 +268,13 @@ describe("Cross-machine permissions", () => {
     await waitFor(() =>
       expect(control.getAttribute("aria-checked")).toBe("true"),
     );
+    expect(
+      screen
+        .getByRole("switch", {
+          name: "Allow cross-project commands by default",
+        })
+        .getAttribute("aria-checked"),
+    ).toBe("false");
     expect(
       screen
         .getByRole("switch", {
@@ -362,6 +381,103 @@ describe("Cross-machine permissions", () => {
     fireEvent.click(control);
     await screen.findByRole("alert");
     expect(control.getAttribute("aria-checked")).toBe("false");
+  });
+
+  it("applies the cross-project default and keeps explicit exceptions until reset", async () => {
+    const { state, writes } = mount({
+      settings: true,
+      machines: [
+        hosts[0]!,
+        { ...hosts[1]!, status: "disconnected" },
+        makeHost({ id: "temporary", type: "ephemeral" }),
+      ],
+      crossProject: { enabled: false, overrides: [] },
+    });
+
+    const control = await screen.findByRole<HTMLButtonElement>("switch", {
+      name: "Allow cross-project commands by default",
+    });
+
+    expect(control.getAttribute("aria-checked")).toBe("false");
+    expect(control.getAttribute("aria-description")).toContain(
+      "any command as the machine account",
+    );
+    expect(control.getAttribute("aria-description")).toContain(
+      "future persistent machines",
+    );
+    fireEvent.click(screen.getByText("Machine exceptions (0)"));
+    expect(screen.getAllByRole("combobox")).toHaveLength(2);
+
+    const target = screen.getByRole<HTMLSelectElement>("combobox", {
+      name: /Builder/,
+    });
+
+    expect(target.value).toBe("inherit");
+
+    const targetHostId = subject.targetHostId;
+    const overrides = [{ targetHostId, enabled: true }];
+    state.crossProject = { enabled: false, overrides };
+    fireEvent.change(target, { target: { value: "allow" } });
+    await waitFor(() => {
+      expect(target.disabled).toBe(false);
+      expect(target.value).toBe("allow");
+    });
+
+    state.crossProject = { enabled: true, overrides };
+    fireEvent.click(control);
+    await waitFor(() => {
+      expect(control.disabled).toBe(false);
+      expect(control.getAttribute("aria-checked")).toBe("true");
+    });
+    expect(target.value).toBe("allow");
+    expect(
+      screen.getAllByRole("option", { name: "Default (allow)" }),
+    ).toHaveLength(2);
+
+    state.crossProject = {
+      enabled: true,
+      overrides: [{ targetHostId, enabled: false }],
+    };
+    fireEvent.change(target, { target: { value: "block" } });
+    await waitFor(() => {
+      expect(target.disabled).toBe(false);
+      expect(target.value).toBe("block");
+    });
+
+    state.crossProject = { enabled: true, overrides: [] };
+    fireEvent.change(target, { target: { value: "inherit" } });
+    await waitFor(() => expect(target.value).toBe("inherit"));
+    const path = "/api/v1/machine-access/cross-project";
+    expect(writes).toEqual([
+      { path, body: { targetHostId, mode: "allow" } },
+      { path, body: { enabled: true } },
+      { path, body: { targetHostId, mode: "block" } },
+      { path, body: { targetHostId, mode: "inherit" } },
+    ]);
+  });
+
+  it("leaves the cross-project default unchanged when a write fails", async () => {
+    mount({
+      settings: true,
+      fail: true,
+      crossProject: { enabled: false, overrides: [] },
+    });
+    const control = await screen.findByRole("switch");
+    fireEvent.click(control);
+    await screen.findByRole("alert");
+    expect(control.getAttribute("aria-checked")).toBe("false");
+  });
+
+  it("hides cross-project controls from members", () => {
+    const { reads } = mount({
+      settings: true,
+      member: true,
+      crossProject: { enabled: true, overrides: [] },
+    });
+
+    expect(reads).toEqual([]);
+    expect(screen.queryByRole("switch")).toBeNull();
+    expect(screen.queryByText(/Machine exceptions/)).toBeNull();
   });
 
   it("does not fetch owner requests in a member chat", () => {

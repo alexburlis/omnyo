@@ -1782,6 +1782,208 @@ describe("machine access decisions", () => {
     },
   );
 
+  it("limits the owner default to single checkout commands and applies exceptions to future destinations", async () => {
+    await withTestHarness(async (harness) => {
+      const owner = ownerAccess(harness);
+      const configure = (data: unknown) => owner.submit("cross-project", data);
+      expect((await owner.state()).crossProject).toEqual({
+        enabled: false,
+        overrides: [],
+      });
+      expect((await configure({ enabled: true })).status).toBe(200);
+
+      const { source, target, headers, siblingHeaders, command, socket } =
+        setupCommandGrant(harness);
+
+      harness.deps.config.crossHostTerminalGrants = [];
+      const targetHostId = target.host.id;
+
+      const hidden = seedThread(harness.deps, {
+        projectId: source.project.id,
+        environmentId: source.environment.id,
+        visibility: "hidden",
+      });
+
+      const checkout = {
+        ...command,
+        target: { kind: "environment", environmentId: target.environment.id },
+        start: { mode: "argv", argv: ["git", "status"] },
+      };
+
+      const run = (payload: object, caller: Record<string, string> = headers) =>
+        harness.app.request(...jsonPost("/api/v1/terminals", payload, caller));
+
+      for (const caller of [
+        headers,
+        {},
+        { ...owner.headers, ...headers },
+        { ...owner.headers, origin: "https://other.invalid" },
+      ]) {
+        expect(
+          (
+            await harness.app.request(
+              ...jsonPost(
+                owner.route + "/cross-project",
+                { enabled: false },
+                caller,
+              ),
+            )
+          ).status,
+        ).toBe(403);
+      }
+
+      expect(
+        (await configure({ targetHostId: "missing", mode: "allow" })).status,
+      ).toBe(409);
+      expect((await configure({ targetHostId, enabled: true })).status).toBe(
+        400,
+      );
+      expect((await run(command)).status).toBe(403);
+      expect(
+        (await run({ ...checkout, start: { mode: "shell" } })).status,
+      ).toBe(403);
+      expect(
+        (await run(checkout, { [INBOX_CALLER_THREAD_HEADER]: hidden.id }))
+          .status,
+      ).toBe(403);
+      expect(
+        (
+          await run(checkout, {
+            ...headers,
+            [INBOX_CALLER_AUTOMATION_HEADER]: "job",
+          })
+        ).status,
+      ).toBe(403);
+
+      const creating = run(checkout);
+      const open = await waitForDaemonMessage(socket);
+
+      if (open.type !== "terminal.open") throw new Error(open.type);
+      acknowledgeTerminalOpen(
+        { ...target, socket, harness },
+        open,
+        target.environment.path!,
+      );
+      expect((await creating).status).toBe(201);
+      const url = "/api/v1/terminals/" + open.terminalId;
+      const read = () => harness.app.request(url, { headers });
+      expect((await read()).status).toBe(200);
+      expect(
+        (await harness.app.request(url, { headers: siblingHeaders })).status,
+      ).toBe(403);
+      expect(
+        (await harness.app.request(...jsonPost(url + "/restart", {}, headers)))
+          .status,
+      ).toBe(403);
+      expect(
+        (await configure({ targetHostId: source.host.id, mode: "block" }))
+          .status,
+      ).toBe(200);
+      expect((await read()).status).toBe(200);
+      expect((await configure({ targetHostId, mode: "block" })).status).toBe(
+        200,
+      );
+      expect((await read()).status).toBe(403);
+      expect(
+        (
+          await run(checkout, {
+            ...headers,
+            [MACHINE_ACCESS_REQUEST_HEADER]: "1",
+          })
+        ).status,
+      ).toBe(403);
+      expect((await owner.state()).requests).toEqual([]);
+      expect((await configure({ targetHostId, mode: "inherit" })).status).toBe(
+        200,
+      );
+      expect((await read()).status).toBe(403);
+      expect((await owner.state()).crossProject).toEqual({
+        enabled: true,
+        overrides: [{ targetHostId: source.host.id, enabled: false }],
+      });
+    });
+  });
+
+  it("keeps an explicit allow when the default is off and revokes access when the exception is removed", async () => {
+    await withTestHarness(async (harness) => {
+      const { target, headers, command, socket } = setupCommandGrant(harness);
+      const owner = ownerAccess(harness);
+      const targetHostId = target.host.id;
+      const configure = (data: unknown) => owner.submit("cross-project", data);
+
+      const run = () =>
+        harness.app.request(
+          ...jsonPost(
+            "/api/v1/terminals",
+            {
+              ...command,
+              target: {
+                kind: "environment",
+                environmentId: target.environment.id,
+              },
+            },
+            headers,
+          ),
+        );
+
+      expect((await run()).status).toBe(403);
+      expect(
+        (await owner.submit("automatic", { allMachines: true })).status,
+      ).toBe(200);
+      expect((await run()).status).toBe(403);
+      expect((await configure({ enabled: true })).status).toBe(200);
+      expect((await configure({ targetHostId, mode: "allow" })).status).toBe(
+        200,
+      );
+      expect((await configure({ enabled: false })).status).toBe(200);
+      expect((await owner.state()).crossProject).toEqual({
+        enabled: false,
+        overrides: [{ targetHostId, enabled: true }],
+      });
+      const creating = run();
+      const open = await waitForDaemonMessage(socket);
+
+      if (open.type !== "terminal.open") throw new Error(open.type);
+      acknowledgeTerminalOpen(
+        { ...target, socket, harness },
+        open,
+        target.environment.path!,
+      );
+      expect((await creating).status).toBe(201);
+
+      const read = () =>
+        harness.app.request("/api/v1/terminals/" + open.terminalId, {
+          headers,
+        });
+
+      expect((await read()).status).toBe(200);
+      expect((await configure({ targetHostId, mode: "allow" })).status).toBe(
+        200,
+      );
+      expect((await read()).status).toBe(200);
+      harness.db
+        .update(hosts)
+        .set({ availability: "away" })
+        .where(eq(hosts.id, targetHostId))
+        .run();
+      expect((await read()).status).toBe(403);
+      expect((await configure({ targetHostId, mode: "inherit" })).status).toBe(
+        200,
+      );
+      harness.db
+        .update(hosts)
+        .set({ availability: "available" })
+        .where(eq(hosts.id, targetHostId))
+        .run();
+      expect((await run()).status).toBe(403);
+      expect((await owner.state()).globalAutomatic?.grantId).toBeTruthy();
+      expect((await configure({ targetHostId, mode: "allow" })).status).toBe(
+        200,
+      );
+      expect((await read()).status).toBe(403);
+    });
+  });
+
   it("honors Auto access for a project workspace without granting a shell or access to other projects", async () => {
     await withTestHarness(async (harness) => {
       const { source, target, headers, command, socket } =

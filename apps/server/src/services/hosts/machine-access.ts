@@ -1,10 +1,20 @@
 import { randomUUID } from "node:crypto";
-import { and, desc, eq, inArray, isNotNull, isNull } from "drizzle-orm";
+import {
+  and,
+  desc,
+  eq,
+  gte,
+  inArray,
+  isNotNull,
+  isNull,
+  ne,
+} from "drizzle-orm";
 import {
   audienceForUser,
   getEnvironment,
   getHost,
   getProject,
+  getProjectSourceByHost,
   getThread,
   machineAccessDecisions as decisions,
   machineCommandSessions as sessions,
@@ -17,6 +27,7 @@ import {
   redactCredentialText,
 } from "@omnyo/domain";
 import type {
+  CrossProjectCommandsChange,
   MachineAccessAutomatic,
   MachineAccessRequest,
   MachineAccessGrant,
@@ -396,6 +407,113 @@ function automationSubject(
   return subject;
 }
 
+function crossProjectKey(ownerId: string, targetHostId: string) {
+  return JSON.stringify(["cross-project", ownerId, targetHostId]);
+}
+
+export function setCrossProjectCommands(
+  deps: AppDeps,
+  ownerId: string,
+  change: CrossProjectCommandsChange,
+) {
+  const targetHostId = "targetHostId" in change ? change.targetHostId : "";
+
+  const mode =
+    "mode" in change ? change.mode : change.enabled ? "allow" : "inherit";
+
+  const grantKey = crossProjectKey(ownerId, targetHostId);
+
+  if (targetHostId) {
+    const host = getHost(deps.db, targetHostId);
+
+    if (
+      host?.ownerUserId !== ownerId ||
+      host.type !== "persistent" ||
+      host.destroyedAt !== null ||
+      host.phase !== "active"
+    )
+      stale();
+  }
+
+  deps.db.transaction((tx) => {
+    const active = and(
+      eq(decisions.grantKey, grantKey),
+      isNull(decisions.revokedAt),
+    );
+
+    const previous = tx.select().from(decisions).where(active).get();
+
+    const decision =
+      mode === "inherit" ? "revoke" : mode === "allow" ? "machine" : "deny";
+
+    if ((previous?.decision ?? "revoke") === decision) return;
+    const now = Date.now();
+
+    if (previous)
+      tx.update(decisions).set({ revokedAt: now }).where(active).run();
+    tx.insert(decisions)
+      .values({
+        id: randomUUID(),
+        ownerId,
+        targetHostId,
+        sourceHostId: "",
+        projectId: "",
+        threadId: "",
+        automationId: null,
+        capability: "cross-project",
+        decision,
+        createdAt: now,
+        grantKey: decision === "revoke" ? null : grantKey,
+        revokedAt: decision === "revoke" ? now : null,
+      })
+      .run();
+  });
+  notifyOwner(deps, ownerId);
+}
+
+function crossProjectGrant(
+  deps: Pick<AppDeps, "db">,
+  subject: Subject,
+  projectId: string,
+) {
+  const { ownerId, targetHostId } = subject;
+
+  if (
+    subject.kind !== "interactive" ||
+    !subject.automaticEligible ||
+    subject.capability !== "command" ||
+    subject.projectId === projectId
+  )
+    return null;
+  const project = getProject(deps.db, projectId);
+
+  if (
+    project?.ownerUserId !== ownerId ||
+    project.deletedAt !== null ||
+    !getProjectSourceByHost(deps.db, projectId, targetHostId)
+  )
+    return null;
+
+  const rules = deps.db
+    .select()
+    .from(decisions)
+    .where(
+      and(
+        inArray(decisions.grantKey, [
+          crossProjectKey(ownerId, targetHostId),
+          crossProjectKey(ownerId, ""),
+        ]),
+        isNull(decisions.revokedAt),
+      ),
+    )
+    .all();
+
+  const effective =
+    rules.find((r) => r.targetHostId === targetHostId) ?? rules[0];
+
+  return effective?.decision === "machine" ? effective : null;
+}
+
 export function authorizeAutomaticAccess(
   deps: AppDeps,
   ownerId: string,
@@ -473,6 +591,7 @@ export function machineAccessState(
 
   if (pendingOnly) return state;
   state.globalAutomatic = { grantId: null, audit: [] };
+  state.crossProject = { enabled: false, overrides: [] };
   state.automatic = [];
   state.automaticAudit = [];
   state.automations = listAgentAutomations(deps).filter(
@@ -492,6 +611,18 @@ export function machineAccessState(
 
   for (const row of grants) {
     const { capability } = row;
+
+    if (capability === "cross-project") {
+      const enabled = row.decision === "machine";
+
+      if (row.targetHostId)
+        state.crossProject.overrides.push({
+          targetHostId: row.targetHostId,
+          enabled,
+        });
+      else state.crossProject.enabled = enabled;
+      continue;
+    }
 
     if (capability === "interactive") {
       if (row.decision !== "machine") continue;
@@ -547,7 +678,7 @@ export function machineAccessState(
   for (const row of deps.db
     .select()
     .from(decisions)
-    .where(owned)
+    .where(and(owned, ne(decisions.capability, "cross-project")))
     .orderBy(desc(decisions.createdAt))
     .limit(50)
     .all()) {
@@ -569,7 +700,8 @@ export function machineAccessState(
       continue;
     }
 
-    if (row.decision === "machine") continue;
+    if (row.decision === "machine" || row.capability === "cross-project")
+      continue;
     state.audit.push({
       id: row.id,
       createdAt: row.createdAt,
@@ -598,6 +730,7 @@ export function revokeMachineAccess(
       .where(
         and(
           eq(decisions.id, id),
+          ne(decisions.capability, "cross-project"),
           eq(decisions.ownerId, ownerId),
           isNotNull(decisions.grantKey),
           isNull(decisions.revokedAt),
@@ -846,13 +979,16 @@ export async function requestMachineAccess(
   if (!scope || scope.allowedHostIds.has(targetHostId)) return null;
   const subject = resolveSubject(context, deps, targetHostId, capability);
 
-  if (
-    !subject ||
-    (workspace !== undefined &&
-      (subject.projectId !== workspace.projectId ||
-        subject.kind !== "interactive"))
-  )
-    return null;
+  if (!subject || (workspace && subject.kind !== "interactive")) return null;
+
+  if (workspace && subject.projectId !== workspace.projectId) {
+    const grant = crossProjectGrant(deps, subject, workspace.projectId);
+
+    return grant
+      ? { threadId: subject.threadId, decisionId: grant.id, runId: null }
+      : null;
+  }
+
   let row = findGrant(deps, subject);
 
   if (!row) {
@@ -979,6 +1115,46 @@ function readBoundMachineCommand(
     binding.runId !== (subject.kind === "automation" ? subject.runId : null)
   )
     return false;
+
+  if (binding.row.capability === "cross-project") {
+    if (
+      !session.environmentId ||
+      !session.singleCommand ||
+      session.threadId !== subject.threadId
+    )
+      return false;
+    const environment = getEnvironment(deps.db, session.environmentId);
+
+    if (
+      environment?.status !== "ready" ||
+      environment.hostId !== session.hostId ||
+      environment.path !== session.initialCwd ||
+      crossProjectGrant(deps, subject, environment.projectId)?.id !==
+        binding.row.id
+    )
+      return false;
+
+    if (!binding.row.targetHostId) {
+      const blocked = deps.db
+        .select({ id: decisions.id })
+        .from(decisions)
+        .where(
+          and(
+            eq(
+              decisions.grantKey,
+              crossProjectKey(subject.ownerId, session.hostId),
+            ),
+            eq(decisions.decision, "deny"),
+            gte(decisions.createdAt, session.createdAt),
+          ),
+        )
+        .get();
+
+      if (blocked) return false;
+    }
+
+    return true;
+  }
 
   return binding.row.decision === "once"
     ? subject.kind === "interactive" &&
