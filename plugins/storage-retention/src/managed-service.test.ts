@@ -1407,6 +1407,51 @@ it("rejects stale snapshots and cancellation before mutation, and exposes offlin
   expect(state.allocations).toEqual([]);
 });
 
+it("allocates directly on the owner host and keeps inventory diagnostics on list", async () => {
+  const f = await fixture();
+  const first = await f.allocate();
+  await f.peer(true);
+  f.failLocalList();
+  f.calls.length = 0;
+  const retry = await f.allocate();
+  expect(retry.id).toBe(first.id);
+  const next = await f.allocate("keep-until-released", OWNER, "next");
+  expect(next.id).not.toBe(first.id);
+  expect(f.calls).toEqual(["managedAllocate", "managedAllocate"]);
+  await f.service.owner(
+    {
+      request: {
+        action: "allocate",
+        requestKey: "with-consumer",
+        purpose: "Validate participant retention",
+        disposition: "keep-until-released",
+        storage: {
+          role: "verification",
+          budgetBytes: 1024 ** 2,
+          minimumFreeBytes: 1024 ** 2,
+          restoreInputs: [],
+          consumerThreadIds: [OTHER],
+        },
+      },
+    },
+    f.context(),
+  );
+  expect(
+    await f.host.api.storage.kv.get("managed-cleanup.participants.v1"),
+  ).toEqual([OWNER, OTHER]);
+
+  const inventory = await f.service.owner(
+    { request: { action: "list" } },
+    f.context(),
+  );
+
+  expect(inventory.failures).toContainEqual({
+    hostId: HOST,
+    message: "inventory-unavailable",
+  });
+  expect(f.calls.filter((call) => call === "managedList")).toHaveLength(2);
+});
+
 it("keeps owner operations scoped when the machine inventory is too large", async () => {
   const f = await fixture();
   const item = await f.allocate();
