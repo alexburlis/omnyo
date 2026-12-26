@@ -113,6 +113,7 @@ interface BrowserChromeProps {
 
 interface BrowserViewBoundsFromElementArgs {
   element: HTMLElement;
+  toastLimits: { top: number; bottom: number };
 }
 
 interface BrowserViewBoundsEqualArgs {
@@ -163,10 +164,19 @@ function browserViewportBounds(): OmnyoDesktopBrowserViewportBounds {
 function browserViewBoundsFromElement(
   args: BrowserViewBoundsFromElementArgs,
 ): OmnyoDesktopBrowserViewBounds {
-  return clampOmnyoDesktopBrowserViewBounds({
+  const bounds = clampOmnyoDesktopBrowserViewBounds({
     bounds: roundedBoundsFromRect(args.element.getBoundingClientRect()),
     viewport: browserViewportBounds(),
   });
+
+  const end = bounds.y + bounds.height;
+  const y = Math.min(end, Math.max(bounds.y, args.toastLimits.top));
+
+  return {
+    ...bounds,
+    y,
+    height: Math.max(0, Math.min(end, args.toastLimits.bottom) - y),
+  };
 }
 
 function browserViewBoundsEqual(args: BrowserViewBoundsEqualArgs): boolean {
@@ -533,10 +543,7 @@ export function BrowserTabContent({
   const hasPageLoadError = pageLoadErrorText !== null && hasPage;
   const isBrowserDimmingModalOpen = useIsBrowserDimmingModalOpen();
 
-  const isBrowserViewOccluded = useIsBrowserViewOccluded(
-    contentRef,
-    desktopBrowser !== null && hasPage,
-  );
+  const toastLimits = useRef({ top: 0, bottom: Infinity });
 
   const lastSentBoundsRef = useRef<OmnyoDesktopBrowserViewBounds | null>(null);
 
@@ -547,7 +554,10 @@ export function BrowserTabContent({
       return null;
     }
 
-    return browserViewBoundsFromElement({ element });
+    return browserViewBoundsFromElement({
+      element,
+      toastLimits: toastLimits.current,
+    });
   }, []);
 
   const sendBounds = useCallback(
@@ -592,6 +602,26 @@ export function BrowserTabContent({
   const syncBoundsIfChanged = useCallback(() => {
     syncPlacement({ force: false });
   }, [syncPlacement]);
+
+  const setToastLimits = useCallback(
+    (top: number, bottom: number) => {
+      if (
+        toastLimits.current.top === top &&
+        toastLimits.current.bottom === bottom
+      )
+        return;
+      toastLimits.current = { top, bottom };
+
+      if (lastSentBoundsRef.current !== null) syncBoundsIfChanged();
+    },
+    [syncBoundsIfChanged],
+  );
+
+  const isBrowserViewOccluded = useIsBrowserViewOccluded(
+    contentRef,
+    desktopBrowser !== null && hasPage,
+    setToastLimits,
+  );
 
   const syncInitialBounds = useCallback(() => {
     const bounds = readBounds();

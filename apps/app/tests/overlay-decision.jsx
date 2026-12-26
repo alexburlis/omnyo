@@ -4,6 +4,12 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
 import { threadAttentionQueryKey } from "../src/hooks/cache-owners/thread-attention-cache-owner";
 import { ThreadDecisionViewLayer } from "../src/components/thread/decision-view/ThreadDecisionViewLayer";
+import {
+  desktopUpdatePromptOptions,
+  desktopUpdateTitle,
+} from "../src/components/app-update/DesktopUpdatePromptHost";
+import { appToast } from "../src/components/ui/app-toast";
+import { whenToasterSettled } from "../src/components/ui/app-toast-runtime";
 import { BrowserTabDeck } from "../src/components/secondary-panel/BrowserTabDeck";
 import { SecondaryPanelLayout } from "../src/components/secondary-panel/SecondaryPanelLayout";
 import { ThreadSecondaryPanel } from "../src/components/secondary-panel/ThreadSecondaryPanel";
@@ -89,6 +95,65 @@ export async function* decisionBrowser() {
     const stripTab = node.querySelector("[data-secondary-panel-tab]");
     assertReachable(stripTab);
     yield "open";
+
+    let later = false;
+
+    const id = appToast.message(desktopUpdateTitle("1.2.3"), {
+      ...desktopUpdatePromptOptions("desktop-only", {
+        onLater: () => {
+          later = true;
+        },
+        onRelaunch: noop,
+      }),
+      duration: Infinity,
+    });
+
+    try {
+      await whenToasterSettled();
+
+      const mounted = () =>
+        document.querySelector(
+          '[data-sonner-toast][data-mounted="true"] [data-app-toast-surface]',
+        );
+
+      for (let i = 0; i < 60 && !mounted(); i++) await nextFrame();
+      await settle();
+      const toast = mounted();
+
+      if (!toast?.textContent.includes(desktopUpdateTitle("1.2.3")))
+        throw new Error("Missing desktop update notification");
+
+      const [install, defer] = toast.querySelectorAll(
+        "[data-app-toast-action]",
+      );
+
+      assertReachable(install);
+      assertReachable(defer);
+      assertReachable(toast.querySelector("[data-app-toast-close]"));
+      const sample = window.inspectGeometry(toast, (el) => el === toast);
+
+      if (
+        sample.issues.length ||
+        sample.actions !== 3 ||
+        defer.textContent !== "Later"
+      )
+        throw new Error(
+          "Unusable update notification " + JSON.stringify(sample),
+        );
+
+      yield toast.getBoundingClientRect().toJSON();
+
+      defer.click();
+
+      for (let i = 0; i < 80 && toast.isConnected; i++) await nextFrame();
+
+      if (!later || toast.isConnected)
+        throw new Error("Later did not dismiss the browser notification");
+    } finally {
+      if (!later) appToast.dismiss(id);
+    }
+
+    yield "dismissed";
 
     client.setQueryData(threadAttentionQueryKey, {
       callbacks: [],
