@@ -152,12 +152,12 @@ export function threadActivityAt(
   return Math.max(thread.createdAt, thread.lastMessageAt ?? 0, thread.latestAttentionAt);
 }
 
+function newestCreatedFirst(a: ChatNode, b: ChatNode): number {
+  return b.thread.createdAt - a.thread.createdAt || a.thread.id.localeCompare(b.thread.id);
+}
+
 export function newestFirst(a: ChatNode, b: ChatNode): number {
-  return (
-    threadActivityAt(b.thread) - threadActivityAt(a.thread) ||
-    b.thread.createdAt - a.thread.createdAt ||
-    a.thread.id.localeCompare(b.thread.id)
-  );
+  return threadActivityAt(b.thread) - threadActivityAt(a.thread) || newestCreatedFirst(a, b);
 }
 
 /**
@@ -434,6 +434,8 @@ const STATE_RANK: Readonly<Record<ChatState, number>> = {
 };
 
 function bySectionOrder(key: ProjectSectionKey) {
+  if (key === "run") return (a: RootEntry, b: RootEntry) => newestCreatedFirst(a.node, b.node);
+
   return (a: RootEntry, b: RootEntry) =>
     (key === "pinned"
       ? 0
@@ -571,7 +573,7 @@ export function inboxSections(tree: ChatTree): InboxSection[] {
   return INBOX_SECTIONS.flatMap((section) => {
     const roots = inboxRoots(tree)
       .filter((root) => rootAttention(root).state === section.id)
-      .sort(newestFirst);
+      .sort(section.id === "run" ? newestCreatedFirst : newestFirst);
 
     return roots.length === 0 ? [] : [{ ...section, roots }];
   });

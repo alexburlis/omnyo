@@ -1,14 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import {
-  age,
-  createdLabel,
-  rowLine,
-  rowSummary,
-  runningRows,
-  upcomingDay,
-  upcomingLabel,
-} from "../lib/feed.ts";
+import { age, createdLabel, rowLine, rowSummary, upcomingDay, upcomingLabel } from "../lib/feed.ts";
 import { buildTree, hasOwnActivity, type ChatNode } from "../lib/grouping.ts";
 import { chat, work } from "./work-fixtures.ts";
 
@@ -379,46 +371,3 @@ for (const label of ["working", "waiting", "open"] as const) {
     assert.doesNotMatch(rowLine(parent).reason ?? "", /failed/iu);
   });
 }
-
-describe("Running list", () => {
-  it("shows every root in descending activity order", () => {
-    const items = [2, 7, 1, 5, 3, 6, 4].map((sortAt) => ({
-      id: String(sortAt),
-      entry: { sortAt },
-    }));
-
-    const result = runningRows(items);
-    assert.deepEqual(
-      result.map((item) => item.id),
-      ["7", "6", "5", "4", "3", "2", "1"],
-    );
-    assert.deepEqual(
-      items.map((item) => item.id),
-      ["2", "7", "1", "5", "3", "6", "4"],
-    );
-  });
-
-  it("handles short and empty lists", () => {
-    const items = [1, 3, 2].map((sortAt) => ({ entry: { sortAt } }));
-    assert.deepEqual(runningRows(items), [items[1], items[2], items[0]]);
-    assert.deepEqual(runningRows([]), []);
-  });
-
-  it("uses the latest activity for resumed chats and breaks ties by id", () => {
-    const items = [
-      { id: "newer-1", entry: { sortAt: 100, threadId: "thr_c" }, activityAt: 100 },
-      { id: "newer-2", entry: { sortAt: 200, threadId: "thr_d" }, activityAt: 200 },
-      { id: "newer-3", entry: { sortAt: 300, threadId: "thr_e" }, activityAt: 300 },
-      { id: "newer-4", entry: { sortAt: 400, threadId: "thr_f" }, activityAt: 400 },
-      { id: "tie-b", entry: { sortAt: 500, threadId: "thr_b" }, activityAt: 500 },
-      { id: "tie-a", entry: { sortAt: 500, threadId: "thr_a" }, activityAt: 500 },
-      { id: "resumed-older", entry: { sortAt: 50, threadId: "thr_old" }, activityAt: 999 },
-    ];
-
-    const result = runningRows(items, (item) => item.activityAt);
-    assert.deepEqual(
-      result.map((item) => item.id),
-      ["resumed-older", "tie-a", "tie-b", "newer-4", "newer-3", "newer-2", "newer-1"],
-    );
-  });
-});
