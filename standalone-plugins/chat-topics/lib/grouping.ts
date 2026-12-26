@@ -491,22 +491,26 @@ export function projectGroup(
 }
 
 export function groupProjects(tree: ChatTree): ProjectGroup[] {
-  const newest = new Map<string, number>();
+  const projects = new Map<string, { newest: number; roots: ChatNode[]; shelf: ChatNode[] }>();
 
-  for (const root of [...tree.roots, ...tree.shelf]) {
-    const { projectId } = root.thread;
-    const at = threadActivityAt(root.thread);
+  for (const list of ["roots", "shelf"] as const) {
+    for (const root of tree[list]) {
+      const { projectId } = root.thread;
+      const at = threadActivityAt(root.thread);
+      let project = projects.get(projectId);
 
-    newest.set(projectId, Math.max(newest.get(projectId) ?? at, at));
+      if (project === undefined) {
+        project = { newest: at, roots: [], shelf: [] };
+        projects.set(projectId, project);
+      } else project.newest = Math.max(project.newest, at);
+
+      project[list].push(root);
+    }
   }
 
-  return [...newest]
-    .sort(([a, aNewest], [b, bNewest]) => bNewest - aNewest || a.localeCompare(b))
-    .map(([projectId]) => {
-      const inProject = (root: ChatNode) => root.thread.projectId === projectId;
-
-      return projectGroup(projectId, tree.roots.filter(inProject), tree.shelf.filter(inProject));
-    });
+  return [...projects]
+    .sort(([a, left], [b, right]) => right.newest - left.newest || a.localeCompare(b))
+    .map(([projectId, { roots, shelf }]) => projectGroup(projectId, roots, shelf));
 }
 
 export function rootsInProject(families: readonly ChatNode[], projectId: string): ChatNode[] {
