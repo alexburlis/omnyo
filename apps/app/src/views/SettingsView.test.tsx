@@ -3,7 +3,7 @@ import { cleanup, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, it, vi } from "vitest";
 import { CompactViewportOverrideProvider } from "@omnyo/shared-ui/hooks/use-compact-viewport";
-import { SettingsRoute } from "./settings-view-split";
+import { preloadSettingsRoute, SettingsRoute } from "./settings-view-split";
 
 vi.mock("@/components/settings/GeneralSettingsPage", () => ({
   GeneralSettingsPage: () => <h1>General settings page</h1>,
@@ -26,6 +26,7 @@ it.each([
 ])(
   "renders $expected at $path compact=$compact",
   async ({ compact, path, expected }) => {
+    await preloadSettingsRoute({ pathname: path });
     render(
       <MemoryRouter initialEntries={[path]}>
         <CompactViewportOverrideProvider isCompactViewport={compact}>
