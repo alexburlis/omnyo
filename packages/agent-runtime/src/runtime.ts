@@ -254,6 +254,8 @@ const threadGoalClearResultSchema = z.object({ cleared: z.boolean() }).strict();
 
 const THREAD_GOAL_CLEAR_EVENT_TIMEOUT_MS = 5_000;
 
+const UPDATE_STOP_REQUEST_TIMEOUT_MS = 10_000;
+
 const TOOL_IMAGE_READY_MAX_AGE_MS = 30_000;
 
 function isPooledCodexTokenValue(token: string): boolean {
@@ -2467,27 +2469,45 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
       });
     },
 
-    async stopThread({ threadId }) {
+    async stopThread({ threadId, forceForUpdate }) {
       toolCalls.cancelThread(threadId);
 
       return runThreadOperation({
         threadId,
         work: async () => {
           const proc = requireProviderProcessForThread(threadId);
-          const providerThreadId = requireProviderThreadId(threadId);
-          const activeTurnId = turnState.getActiveTurnId(threadId);
+          let result: z.infer<typeof providerThreadStopResultSchema>;
 
-          const cmd = proc.adapter.requests.threadStop({
-            threadId,
-            providerThreadId,
-            activeTurnId,
-          });
+          if (forceForUpdate) proc.expectedShutdownExpectations += 1;
 
-          const result = await sendCommand({
-            proc,
-            message: cmd,
-            resultSchema: providerThreadStopResultSchema,
-          });
+          try {
+            result = await sendCommand({
+              proc,
+              message: proc.adapter.requests.threadStop({
+                threadId,
+                providerThreadId: requireProviderThreadId(threadId),
+                activeTurnId: turnState.getActiveTurnId(threadId),
+              }),
+              resultSchema: providerThreadStopResultSchema,
+              ...(forceForUpdate
+                ? { timeoutMs: UPDATE_STOP_REQUEST_TIMEOUT_MS }
+                : {}),
+            });
+          } catch (error) {
+            if (!forceForUpdate) throw error;
+
+            options.onStderr?.(
+              `Update stop for thread "${threadId}" ${error instanceof JsonRpcRequestTimeoutError ? "timed out" : "failed"}; terminating its provider bridge.`,
+              threadId,
+            );
+            await providerProcesses.terminateForUpdate(proc);
+
+            return { providerCheckpointId: null };
+          } finally {
+            if (forceForUpdate && proc.expectedShutdownExpectations > 0) {
+              proc.expectedShutdownExpectations -= 1;
+            }
+          }
 
           forgetThreadRuntimeStateForProviderState(
             proc.identity,

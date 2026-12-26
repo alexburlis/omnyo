@@ -6,12 +6,45 @@ import {
   buildInboxFeedItems,
   countFeedSections,
   feedItemSection,
+  feedStatusRow,
   isHiddenByCoworker,
 } from "../lib/inbox-feed-model.ts";
+import { orderInboxStatusRows } from "../lib/inbox-layout.ts";
 import { card, entry, question, snapshot, waiting } from "./inbox-fixtures.ts";
 import { chat } from "./work-fixtures.ts";
 
 describe("inbox-feed-model", () => {
+  it("keeps Working in creation order across activity updates and breaks ties by chat id", () => {
+    const threads = [
+      chat("old", "working", { createdAt: 1, lastMessageAt: 900 }),
+      chat("b", "working", { createdAt: 2, latestAttentionAt: 800 }),
+      chat("a", "working", { createdAt: 2 }),
+      chat("new", "working", { createdAt: 3, projectId: "another" }),
+    ];
+
+    const tree = buildTree(threads);
+    const byId = new Map(threads.map((thread) => [thread.id, thread]));
+
+    const running = ["old", "missing", "b", "a", "new"].map((id, index) =>
+      entry(id, { view: "running", card: null, sortAt: 100 - index }),
+    );
+
+    const { roots } = buildInboxFeedItems({ snapshot: snapshot({ running }), cards: [], tree });
+    const rows = () => roots.map((item) => feedStatusRow(item, byId, tree));
+    const order = orderInboxStatusRows(null, rows());
+
+    assert.deepEqual(order.get("run"), [
+      "running:new",
+      "running:a",
+      "running:b",
+      "running:old",
+      "running:missing",
+    ]);
+
+    byId.set("old", chat("old", "working", { createdAt: 1, latestAttentionAt: 999 }));
+    assert.equal(orderInboxStatusRows(order, rows()), order);
+  });
+
   it("promotes a handoff predecessor that needs attention to top-level Needs you and matches canonical counts", () => {
     const sourceEntry = entry("thr_source", {
       state: "needs-you",

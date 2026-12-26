@@ -15,6 +15,7 @@ import {
   resolveConversationHistorySequenceStart,
   buildThreadConversationOutlineProjectionKey,
   threadTimelineBuildIdentity,
+  threadConversationPageIdentity,
   type BuildThreadTimelineOptions,
   type BuildTimelineTurnSummaryDetailsOptions,
 } from "./timeline.js";
@@ -600,13 +601,21 @@ function createPageBuilder(db: DbConnection): PageBuilder {
               )
             : null;
 
-      const baseKey = JSON.stringify([
-        args.kind,
-        args.threadId,
-        identity,
-        getThreadHistoryEpoch(db, args.threadId),
-        { ...args.options, maxSeq: undefined },
-      ]);
+      const baseKey =
+        args.kind === "conversation"
+          ? JSON.stringify([
+              args.kind,
+              threadConversationPageIdentity(db, thread, args.options),
+              args.options.afterSeq,
+              args.options.limit,
+            ])
+          : JSON.stringify([
+              args.kind,
+              args.threadId,
+              identity,
+              getThreadHistoryEpoch(db, args.threadId),
+              { ...args.options, maxSeq: undefined },
+            ]);
 
       const key = `${baseKey}|${getLatestThreadSequence(db, { threadId: args.threadId })}`;
       const priority = args.priority ?? "foreground";

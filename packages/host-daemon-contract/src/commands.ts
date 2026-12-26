@@ -471,6 +471,7 @@ export const threadStopCommandSchema = hostDaemonThreadTargetSchema
   .extend({
     type: z.literal("thread.stop"),
     intent: threadStopIntentSchema,
+    forceForUpdate: z.literal(true).optional(),
   })
   .strict();
 

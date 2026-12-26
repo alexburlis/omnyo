@@ -505,6 +505,7 @@ test("circuit breaker trips after 3 consecutive failures and pause/resume contro
 test("relay upload-public-assets tracks lastRelayAssetsSha and skips non-overlapping commits", async () => {
   const dir = await mkdtemp(join(tmpdir(), "omnyo-auto-release-relay-"));
   const commands = [];
+  let relayCheck;
 
   try {
     let model = {
@@ -547,7 +548,9 @@ test("relay upload-public-assets tracks lastRelayAssetsSha and skips non-overlap
 
           return overlapMap.get(head) ?? true;
         },
-        runCommand: async ({ args }) => {
+        runCommand: async ({ args, timeoutMs }) => {
+          if (args.includes("auto-release-relay-test"))
+            relayCheck = { args, timeoutMs };
           commands.push(args.join(" "));
 
           if (args[0]?.endsWith("release-channel-plan.mjs")) {
@@ -557,7 +560,10 @@ test("relay upload-public-assets tracks lastRelayAssetsSha and skips non-overlap
                 channels: [
                   {
                     id: "omnyo-relay",
-                    route: "upload-public-assets",
+                    route:
+                      currentSha === SHA_A
+                        ? "coolify-deploy"
+                        : "upload-public-assets",
                     status: "required",
                     changedPaths: ["apps/app/src/index.ts"],
                   },
@@ -599,6 +605,14 @@ test("relay upload-public-assets tracks lastRelayAssetsSha and skips non-overlap
       commands.some((cmd) => cmd.includes("auto-release-relay-web")),
       true,
     );
+    currentSha = SHA_A;
+    await runner.tick();
+    await runner.tick();
+    await runner.waitForIdleWork();
+    const { args, timeoutMs } = relayCheck;
+    const execution = Number(args[args.indexOf("--execution-timeout-ms") + 1]);
+    assert.equal(execution, 15 * 60_000);
+    assert.ok(timeoutMs > 30 * 60_000 + execution);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

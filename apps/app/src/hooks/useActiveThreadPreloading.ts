@@ -8,6 +8,10 @@ import { useEffect, useRef } from "react";
 import type { ThreadListEntry } from "@omnyo/domain";
 import { COMPACT_VIEWPORT_QUERY } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import { getMediaQuerySnapshot } from "@omnyo/shared-ui/hooks/use-media-query";
+import {
+  canPreloadLocalContent,
+  isSaveDataEnabled,
+} from "@/lib/background-transfer";
 import { isInsideNativeShell } from "@/lib/native-shell";
 import {
   isForegroundThreadOpenBusy,
@@ -23,6 +27,7 @@ import {
 } from "@/lib/startup-settled";
 import { areTimelineHistorySnapshotsCompatible } from "@omnyo/client-core";
 import type { ThreadTimelineResponse } from "@omnyo/server-contract";
+import { teamMeQueryKey } from "./cache-owners/team-cache-owner";
 import { prefetchThreadOpen } from "./queries/thread-queries";
 import {
   allThreadDetailBootstrapQueryKeyPrefix,
@@ -47,7 +52,6 @@ import {
 
 import {
   createThreadOpenSnapshotWriter,
-  loadThreadOpenSnapshots,
   seedThreadOpenSnapshots,
 } from "./cache-owners/thread-open-snapshots";
 import {
@@ -81,16 +85,6 @@ const INTERACTION_EVENTS = [
 
 function isMobileViewportOrShell(): boolean {
   return isInsideNativeShell() || getMediaQuerySnapshot(COMPACT_VIEWPORT_QUERY);
-}
-
-function isSaveDataEnabled(): boolean {
-  if (typeof navigator === "undefined") return false;
-
-  const connection = (
-    navigator as Navigator & { connection?: { saveData?: boolean } }
-  ).connection;
-
-  return connection?.saveData === true;
 }
 
 export function shouldPreloadOtherChats(): boolean {
@@ -145,7 +139,6 @@ function createActiveThreadPreloader(queryClient: QueryClient) {
   let targets = new Set<string>();
   let olderTargets = new Set<string>();
   let seedGeneration = 0;
-  void loadThreadOpenSnapshots();
   const snapshotWriter = createThreadOpenSnapshotWriter(queryClient);
   const retainedObservers = new Map<string, (() => void)[]>();
 
@@ -506,7 +499,31 @@ function createActiveThreadPreloader(queryClient: QueryClient) {
     },
   );
 
+  const accountQueryHash = queryClient.defaultQueryOptions({
+    queryKey: teamMeQueryKey(),
+  }).queryHash;
+
+  const seedSnapshots = () => {
+    seedGeneration += 1;
+    const generation = seedGeneration;
+    void seedThreadOpenSnapshots(
+      queryClient,
+      [...targets],
+      () => !isDisposed() && generation === seedGeneration,
+    );
+  };
+
   const unsubscribeCache = queryClient.getQueryCache().subscribe((event) => {
+    if (
+      event.query.queryHash === accountQueryHash &&
+      event.type === "updated" &&
+      event.action.type === "success"
+    ) {
+      seedSnapshots();
+
+      return;
+    }
+
     const [kind] = event.query.queryKey;
     syncForegroundQuery(event.query, event.type === "removed");
 
@@ -680,10 +697,8 @@ function createActiveThreadPreloader(queryClient: QueryClient) {
         ? new Set()
         : new Set(eligible.slice(0, targetLimit).map((thread) => thread.id));
 
-      const snapshotTargets = targets;
-
       olderTargets =
-        !shouldPreloadOtherChats() || isMobile
+        !canPreloadLocalContent() || isMobile
           ? new Set()
           : new Set(
               eligible
@@ -727,14 +742,8 @@ function createActiveThreadPreloader(queryClient: QueryClient) {
         enqueue(threadId);
       }
 
-      snapshotWriter.setTargets(snapshotTargets);
-      seedGeneration += 1;
-      const generation = seedGeneration;
-      void seedThreadOpenSnapshots(
-        queryClient,
-        [...targets],
-        () => !isDisposed() && generation === seedGeneration,
-      );
+      snapshotWriter.setTargets(targets);
+      seedSnapshots();
     },
     dispose: () => {
       if (scheduler.kind === "scheduled") {

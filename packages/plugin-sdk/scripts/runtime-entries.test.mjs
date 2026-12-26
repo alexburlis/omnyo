@@ -27,22 +27,38 @@ const libraryEntries = runtimeEntries(packageExports).filter(
 describe("published runtime entries", () => {
   let outDir;
   const outputs = new Map();
+  const bridgeInputs = new Set();
 
   beforeAll(async () => {
     outDir = await mkdtemp(path.join(packageRoot, ".runtime-test-"));
 
     for (const entry of libraryEntries) {
       const outfile = path.join(outDir, path.relative("dist", entry.output));
-      await build({
+
+      const { metafile } = await build({
         ...runtimeBuildOptions(packageRoot, entry, outfile),
+        metafile: entry.subpath === "./provider-bridge",
         logLevel: "silent",
       });
+
+      if (metafile) {
+        for (const output of Object.values(metafile.outputs))
+          for (const [file, input] of Object.entries(output.inputs))
+            if (input.bytesInOutput > 0) bridgeInputs.add(path.basename(file));
+      }
+
       outputs.set(entry.subpath, outfile);
     }
   }, 120_000);
 
   afterAll(async () => {
     if (outDir) await rm(outDir, { force: true, recursive: true });
+  });
+
+  it("ships shared event fields without the stored timeline validators", () => {
+    expect(bridgeInputs.has("provider-event-fields.ts")).toBe(true);
+    expect(bridgeInputs.has("provider-event.ts")).toBe(false);
+    expect(bridgeInputs.has("thread-events.ts")).toBe(false);
   });
 
   it("inline no CommonJS module that would need a require shim", async () => {

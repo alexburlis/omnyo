@@ -69,7 +69,7 @@ import { splitLayoutAtom } from "@/lib/split-layout/atoms";
 import { useChatOpenHaptic } from "@/lib/visible-chat-haptics";
 import { countPanes, findPaneByContent, MAX_PANES } from "@/lib/split-layout";
 import {
-  buildPaletteThreadSearchRows,
+  preparePaletteThreadSearch,
   type PaletteThreadSearchRow,
 } from "@/lib/command-palette/palette-thread-search";
 import { windowPaletteThreadSearchText } from "@/lib/command-palette/palette-thread-search-window";
@@ -181,7 +181,9 @@ export function ThreadSearchPaletteMode({
   });
 
   const searchResultsAreCurrent =
-    !searchable || threadSearch.debouncedQuery === trimmedQuery;
+    !searchable ||
+    (threadSearch.debouncedQuery === trimmedQuery &&
+      !threadSearch.isPlaceholderData);
 
   const projectNamesById = useMemo(() => {
     const entries = [
@@ -206,16 +208,14 @@ export function ThreadSearchPaletteMode({
     [archived.data, lifecycles, navigation.data],
   );
 
-  const result = useMemo(
+  const buildRows = useMemo(
     () =>
-      buildPaletteThreadSearchRows({
+      preparePaletteThreadSearch({
         lifecycles,
         now,
         projectNamesById,
-        query,
+        query: trimmedQuery,
         recentThreads,
-        searchResponse: threadSearch.data,
-        searchResultsAreCurrent,
         sort,
         sortDirection,
       }),
@@ -223,13 +223,17 @@ export function ThreadSearchPaletteMode({
       lifecycles,
       now,
       projectNamesById,
-      query,
+      trimmedQuery,
       recentThreads,
-      searchResultsAreCurrent,
       sort,
       sortDirection,
-      threadSearch.data,
     ],
+  );
+
+  const result = useMemo(
+    () =>
+      buildRows({ searchResponse: threadSearch.data, searchResultsAreCurrent }),
+    [buildRows, threadSearch.data, searchResultsAreCurrent],
   );
 
   const options = useMemo(() => {

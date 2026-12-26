@@ -1,5 +1,11 @@
 // @vitest-environment jsdom
 
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { MemoryRouter, useLocation } from "react-router-dom";
+import { PluginMarkdown } from "@/components/plugin/PluginMarkdown";
+import { systemConfigQueryKey } from "@/hooks/queries/query-keys";
+import { AppNavigationHostProvider } from "@/lib/app-navigation-host";
+import { RouteNavigationProvider } from "./app-route-anchor";
 import { NativeMenuBridgeContext } from "@omnyo/shared-ui/context-menu";
 import type { ContextType } from "react";
 import { TimelineImagePriorityContext } from "@/components/thread/timeline/timeline-image-priority";
@@ -69,6 +75,107 @@ function requireElement(container: ParentNode, selector: string): Element {
 
   return element;
 }
+
+function CurrentRoute() {
+  const { pathname, search, hash } = useLocation();
+
+  return <output>{pathname + search + hash}</output>;
+}
+
+describe("Omnyo links in Markdown", () => {
+  const path =
+    "/plugins/automations/automations/proj_one/auto_one?tab=runs#latest";
+
+  const origin = "https://owner.omnyo.link";
+
+  function renderLinks(href: string) {
+    const client = new QueryClient();
+    const browser = vi.fn(() => true);
+    const file = vi.fn(() => true);
+
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={["/threads/thr_one"]}>
+          <RouteNavigationProvider>
+            <CurrentRoute />
+            <MarkdownPreview
+              content={`[Chat](${href})`}
+              linkRouting={buildMarkdownMessageLinkRouting({
+                threadId: "thr_one",
+                onOpenLink: browser,
+                onOpenLocalFileLink: file,
+              })}
+            />
+            <AppNavigationHostProvider capabilities={{ openUrl: browser }}>
+              <PluginMarkdown content={`[Deliverable](<${href}>)`} />
+            </AppNavigationHostProvider>
+          </RouteNavigationProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    return { client, browser, file };
+  }
+
+  it.each(["Chat", "Deliverable"])(
+    "opens a canonical %s link in the current router as server config changes",
+    async (name) => {
+      const { client, browser, file } = renderLinks(origin + path);
+      const link = screen.getByRole("link", { name });
+      expect(link.getAttribute("target")).toBe("_blank");
+
+      act(() => {
+        client.setQueryData(systemConfigQueryKey(), {
+          serverUrl: origin + "/",
+        });
+      });
+      await waitFor(() => expect(link.hasAttribute("target")).toBe(false));
+
+      expect(link.getAttribute("href")).toBe(path);
+      expect(fireEvent.click(link)).toBe(false);
+      expect(screen.getByRole("status").textContent).toBe(path);
+      expect(browser).not.toHaveBeenCalled();
+      expect(file).not.toHaveBeenCalled();
+
+      act(() => {
+        client.setQueryData(systemConfigQueryKey(), {
+          serverUrl: "https://new.omnyo.link",
+        });
+      });
+      await waitFor(() => expect(link.getAttribute("target")).toBe("_blank"));
+      fireEvent.click(link);
+      expect(browser).toHaveBeenCalledOnce();
+    },
+  );
+
+  it.each([path, window.location.origin + path])(
+    "keeps %s in the router ahead of file and preview handling",
+    (href) => {
+      const { browser, file } = renderLinks(href);
+      fireEvent.click(screen.getByRole("link", { name: "Chat" }));
+      expect(screen.getByRole("status").textContent).toBe(path);
+      expect(browser).not.toHaveBeenCalled();
+      expect(file).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    "https://other.omnyo.link" + path,
+    origin + ":8443" + path,
+    "http://owner.omnyo.link" + path,
+    origin + "/api/v1/system/config",
+    origin + "/auth/callback?state=external",
+  ])("leaves %s to the web browser", async (href) => {
+    const { client, browser, file } = renderLinks(href);
+    await act(async () => {
+      client.setQueryData(systemConfigQueryKey(), { serverUrl: origin });
+    });
+    fireEvent.click(screen.getByRole("link", { name: "Chat" }));
+    expect(browser).toHaveBeenCalledWith({ href });
+    expect(file).not.toHaveBeenCalled();
+    expect(screen.getByRole("status").textContent).toBe("/threads/thr_one");
+  });
+});
 
 describe("MarkdownPreview", () => {
   it("preloads the responsive source only for eager local previews", () => {

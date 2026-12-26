@@ -27,7 +27,6 @@ import type {
   AppendDaemonEventsResult,
   DaemonEventReceiptKey,
   DbTransaction,
-  PreparedCompletedEventOutputData,
 } from "@omnyo/db";
 import {
   hostDaemonEventBatchRequestSchema,
@@ -120,11 +119,6 @@ import {
 } from "../services/server-move/freeze-state.js";
 
 const INGRESS_WRITE_BUSY_WAIT_MS = 125;
-
-interface ToStoredEventArgs {
-  envelope: HostDaemonEventEnvelope;
-  environmentId: string | null;
-}
 
 interface ResolvePostableEventBatchEntriesArgs {
   hostId: string;
@@ -470,7 +464,7 @@ function resolveProviderIdentifiers(event: HostDaemonEventEnvelope["event"]): {
   }
 }
 
-function toStoredEvent(args: ToStoredEventArgs): AppendDaemonEventInput {
+function toStoredEvent(args: PostableEventBatchEntry): AppendDaemonEventInput {
   const envelope = args.envelope;
   const { scope, type, threadId: _threadId, ...data } = envelope.event;
 
@@ -1793,9 +1787,9 @@ export function registerInternalEventRoutes(
         }
       };
 
-      const preparedOutputs = new WeakMap<
+      const preparedInputs = new WeakMap<
         HostDaemonEventEnvelope,
-        PreparedCompletedEventOutputData
+        AppendDaemonEventInput
       >();
 
       const preparedAt = Date.now();
@@ -1806,20 +1800,20 @@ export function registerInternalEventRoutes(
             return;
           }
 
-          const stored = toStoredEvent({
-            envelope: entry.envelope,
-            environmentId: entry.environmentId,
+          const { data, ...stored } = toStoredEvent(entry);
+
+          const preparedOutput = await prepareCompletedEventOutputDataAsync({
+            createdAt: preparedAt,
+            data,
+            itemKind: stored.itemKind,
+            type: stored.type,
           });
 
-          preparedOutputs.set(
-            entry.envelope,
-            await prepareCompletedEventOutputDataAsync({
-              createdAt: preparedAt,
-              data: stored.data,
-              itemKind: stored.itemKind,
-              type: stored.type,
-            }),
-          );
+          preparedInputs.set(entry.envelope, {
+            ...stored,
+            data: preparedOutput.data,
+            preparedOutput,
+          });
         }),
       );
 
@@ -1897,22 +1891,11 @@ export function registerInternalEventRoutes(
                 preserveTerminalProvisioningStatus(deps, entry),
               );
 
-              const indexedInputs = labelledEntries.map((entry) => {
-                const stored = toStoredEvent({
-                  envelope: entry.envelope,
-                  environmentId: entry.environmentId,
-                });
-
-                const preparedOutput = preparedOutputs.get(entry.envelope);
-
-                return {
-                  eventIndex: entry.eventIndex,
-                  input:
-                    preparedOutput !== undefined
-                      ? { ...stored, preparedOutput }
-                      : stored,
-                };
-              });
+              const indexedInputs = labelledEntries.map((entry) => ({
+                eventIndex: entry.eventIndex,
+                input:
+                  preparedInputs.get(entry.envelope) ?? toStoredEvent(entry),
+              }));
 
               const eventInputs = indexedInputs.map((entry) => entry.input);
 

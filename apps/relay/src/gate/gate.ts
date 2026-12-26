@@ -1574,6 +1574,25 @@ export function createGate(options: GateOptions): Gate {
         headers.append(name, value);
     });
 
+    headers.delete("x-omnyo-relay-limit");
+    headers.delete("x-omnyo-relay-reset");
+    const binding = opts.binding;
+
+    if (
+      binding &&
+      binding.kind !== "anonymous" &&
+      binding.ownerUserId === binding.userId &&
+      (opts.route === "proxy" || opts.route === "machine-api")
+    ) {
+      const usage = egress.usage(binding.ownerUserId);
+      const fraction = usage.bytes / usage.capBytes;
+
+      if (fraction >= 0.8) {
+        headers.set("x-omnyo-relay-limit", fraction >= 0.95 ? "95" : "80");
+        headers.set("x-omnyo-relay-reset", usage.resetsAt.toISOString());
+      }
+    }
+
     const cookieless = opts.route === "preview" || opts.installerPath !== null;
 
     if (!cookieless) {
@@ -2234,9 +2253,14 @@ export function createGate(options: GateOptions): Gate {
       : jsonResponse(
           {
             error: "egress_cap_reached",
+            message: "Monthly relay traffic limit reached.",
             resetsAt: usage.resetsAt.toISOString(),
           },
           429,
+          {
+            "x-omnyo-relay-limit": "blocked",
+            "x-omnyo-relay-reset": usage.resetsAt.toISOString(),
+          },
         );
   }
 

@@ -145,6 +145,36 @@ const SANDBOX_CONTROL = {
   workspaceNetworkAccess: true,
 } as const;
 
+it("routes and translates a single snapshot of each Codex notification", () => {
+  const translator = createTranslator();
+  let reads = 0;
+
+  const event = {
+    jsonrpc: "2.0",
+    method: "item/agentMessage/delta",
+    params: {
+      threadId: "thread",
+      turnId: "turn",
+      itemId: "item",
+      get delta() {
+        return ++reads === 1 ? "first" : "second";
+      },
+    },
+  };
+
+  expect(translator.translateEvent(event)).toEqual([
+    {
+      kind: "item.textDelta",
+      key: { providerItemId: "item" },
+      channel: "agentMessage",
+      text: "first",
+      providerTurnId: "turn",
+    },
+  ]);
+  expect(reads).toBe(1);
+  expect(translator.translateEvent({ ...event, params: [] })).toEqual([]);
+});
+
 describe("codex workspace-write git-root staging", () => {
   it("preserves the selected Codex permission profile without overriding its filesystem", () => {
     const fixture = createLinkedWorktreeFixture();
@@ -708,6 +738,26 @@ describe("codex subagent activity correlation", () => {
         agentPath: "/root/lifecycle_child",
       },
     },
+  });
+
+  it("links a child that already finished before the delegation arrived", () => {
+    const h = createHarness();
+    h.translator.observeChildThread("agent-thread-1");
+    expect(h.translate(turnStarted("early", "agent-thread-1"))).toEqual([]);
+    expect(h.translate(turnCompleted("early", "agent-thread-1"))).toEqual([]);
+
+    const events = h.translate(
+      subAgentActivity({ id: "spawn-1", kind: "started" }),
+    );
+
+    expect(events.map((event) => event.type)).toEqual([
+      "item/started",
+      "turn/started",
+      "turn/completed",
+      "item/completed",
+    ]);
+    expect(events[1]).toMatchObject({ parentToolCallId: h.itemId("spawn-1") });
+    expect(h.translator.isSubAgentOpen("agent-thread-1")).toBe(false);
   });
 
   it("consumes completion activity notifications without duplicating the finished agent", () => {

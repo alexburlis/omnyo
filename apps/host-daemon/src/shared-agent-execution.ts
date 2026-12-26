@@ -134,6 +134,7 @@ export class SharedAgentExecution {
       bridgeBundleDir?: string;
       serverUrl: string;
       serverHeaders: Record<string, string>;
+      routes?: import("./machine-routes.js").MachineRoutes;
       runtimeManager: RuntimeManager;
       getSessionId(): string | null;
       isolationMode?: "full" | "sandboxed";
@@ -583,6 +584,7 @@ export class SharedAgentExecution {
       proxy = await startMachineAuthProxy({
         serverUrl: this.options.serverUrl,
         serverHeaders: this.options.serverHeaders,
+        routes: this.options.routes,
         runScope: {
           ...context,
           principalId: context.actorUserId,

@@ -19,7 +19,13 @@ import {
 } from "@omnyo/config/local-auth";
 import { createNodeOmnyoSdk, type OmnyoSdk } from "@omnyo/sdk/node";
 import { createNodeWebsocketFactory } from "@omnyo/sdk/node-websocket";
-import { EnvHttpProxyAgent, type Dispatcher } from "undici";
+import {
+  publicApiRoutes,
+  type CreateTerminalRequest,
+  type CreateThreadRequest,
+  type SubmitRequest,
+} from "@omnyo/server-contract";
+import { Agent, EnvHttpProxyAgent, type Dispatcher } from "undici";
 
 type CliRequestInit = RequestInit & { dispatcher?: Dispatcher };
 
@@ -38,7 +44,7 @@ const PROXY_ENV_NAMES = [
 
 let proxyDispatcher: Dispatcher | null | undefined;
 
-export function proxyEnvironmentConfigured(): boolean {
+function proxyEnvironmentConfigured(): boolean {
   return PROXY_ENV_NAMES.some(
     (name) => (process.env[name]?.trim() ?? "") !== "",
   );
@@ -52,6 +58,71 @@ function environmentProxyDispatcher(): Dispatcher | null {
   }
 
   return proxyDispatcher;
+}
+
+const HUMAN_WAIT_HEADERS_TIMEOUT_MS = 65 * 60_000;
+
+let humanWaitDispatcher: Dispatcher | undefined;
+
+export function getHumanWaitDispatcher(): Dispatcher {
+  // INVARIANT: Fetch can set a per-request timeout that overrides the agent defaults.
+  humanWaitDispatcher ??= (environmentProxyDispatcher() ?? new Agent()).compose(
+    (dispatch) => (options, handler) =>
+      dispatch(
+        { ...options, headersTimeout: HUMAN_WAIT_HEADERS_TIMEOUT_MS },
+        handler,
+      ),
+  );
+
+  return humanWaitDispatcher;
+}
+
+const { hosts, files, terminals, threads } = publicApiRoutes;
+
+const machineAccessRoutes = new Set(
+  [
+    hosts.housekeeping,
+    hosts.rtkStatus,
+    hosts.providerCliStatus,
+    hosts.detectProviderClis,
+    files.read,
+    files.write,
+    files.list,
+    files.listPaths,
+    files.mkdir,
+    files.move,
+    files.remove,
+  ].map(({ method, path }) => method.toUpperCase() + " " + path),
+);
+
+function canWaitForMachineAccess(
+  method: string,
+  path: string,
+  body: RequestInit["body"],
+): boolean {
+  if (method === "POST" && typeof body === "string") {
+    if (path === terminals.create.path) {
+      const { target, start } = JSON.parse(body) as CreateTerminalRequest;
+
+      return (
+        target.kind !== "thread" &&
+        (start?.mode === "argv" || start?.mode === "command")
+      );
+    }
+
+    if (path === threads.create.path)
+      return !!(JSON.parse(body) as CreateThreadRequest).parentThreadId;
+
+    if (path === threads.submit.path) {
+      const { action } = JSON.parse(body) as SubmitRequest;
+
+      return action.kind === "new-thread" && !!action.thread.parentThreadId;
+    }
+  }
+
+  return machineAccessRoutes.has(
+    method + " " + path.replace(/^\/hosts\/[^/]+\//, "/hosts/:id/"),
+  );
 }
 
 function hasCaseInsensitiveHeader(
@@ -170,6 +241,17 @@ function callerFetch(
   preResolvedAuthHeaders: Record<string, string>,
 ): typeof cliFetch {
   const baseOrigin = new URL(baseUrl).origin;
+  const apiPath = new URL(baseUrl + "/api/v1").pathname;
+
+  const threadCaller = caller.some(
+    ([name]) => name === INBOX_CALLER_THREAD_HEADER,
+  );
+
+  const automatic = caller.some(
+    ([name]) =>
+      name === INBOX_CALLER_AUTOMATION_HEADER ||
+      name === INBOX_CALLER_AUTOMATION_RUN_HEADER,
+  );
 
   return (input, init) => {
     const headers = new Headers(init?.headers);
@@ -179,18 +261,17 @@ function callerFetch(
       baseUrl,
     );
 
-    if (
-      target.origin === baseOrigin &&
-      caller.some(([name]) => name === INBOX_CALLER_THREAD_HEADER)
-    )
-      headers.set(MACHINE_ACCESS_REQUEST_HEADER, "1");
+    const method = (
+      init?.method ?? (input instanceof Request ? input.method : "GET")
+    ).toUpperCase();
+
+    const machineAccess = target.origin === baseOrigin && threadCaller;
+
+    if (machineAccess) headers.set(MACHINE_ACCESS_REQUEST_HEADER, "1");
 
     const eligible =
       target.origin === baseOrigin &&
-      usageRequestEligible(
-        target.pathname,
-        init?.method ?? (input instanceof Request ? input.method : "GET"),
-      );
+      usageRequestEligible(target.pathname, method);
 
     for (const [name, value] of caller) {
       if (
@@ -210,6 +291,18 @@ function callerFetch(
       headers,
       ...(eligible || control ? { redirect: "error" } : {}),
     };
+
+    if (
+      machineAccess &&
+      !automatic &&
+      target.pathname.startsWith(apiPath + "/") &&
+      canWaitForMachineAccess(
+        method,
+        target.pathname.slice(apiPath.length),
+        init?.body,
+      )
+    )
+      nextInit.dispatcher ??= getHumanWaitDispatcher();
 
     if (target.origin === baseOrigin) {
       return dispatchCliFetch(input, nextInit, preResolvedAuthHeaders);

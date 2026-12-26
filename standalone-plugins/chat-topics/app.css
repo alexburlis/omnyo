@@ -76,12 +76,14 @@
   padding: calc(var(--spacing) * 1.5) 0;
   background: var(--sidebar, var(--background));
 }
+[data-collapsible="offcanvas"] > [data-sidebar="panel"] .omnyo-spinner,
 [data-sidebar="panel"][data-vaul-drawer-direction][data-state="closed"] .omnyo-spinner {
   animation-play-state: paused;
 }
-[data-sidebar="panel"][data-vaul-drawer-direction][data-state="closed"] .ctf-orbit::before {
-  animation: none;
-}
+[data-collapsible="offcanvas"] > [data-sidebar="panel"] .ctf-orbit::before,
+[data-collapsible="offcanvas"] > [data-sidebar="panel"] .ctf-wait-pulse,
+[data-collapsible="offcanvas"] > [data-sidebar="panel"] .ctf-wait-watch,
+[data-sidebar="panel"][data-vaul-drawer-direction][data-state="closed"] .ctf-orbit::before,
 [data-sidebar="panel"][data-vaul-drawer-direction][data-state="closed"] .ctf-wait-pulse,
 [data-sidebar="panel"][data-vaul-drawer-direction][data-state="closed"] .ctf-wait-watch {
   animation: none;

@@ -8,6 +8,7 @@ import type {
   WorkspaceFileStatusKind,
   WorkspaceStatus,
 } from "@omnyo/domain";
+import { createHash } from "node:crypto";
 import path from "node:path";
 import { pathExists } from "@omnyo/process-utils";
 import {
@@ -348,13 +349,6 @@ function resolveWorkspaceState(args: {
 
 function parseNullSeparatedLines(output: string): string[] {
   return output.split("\0").filter((value) => value.length > 0);
-}
-
-function parseNonEmptyLines(output: string): string[] {
-  return output
-    .split("\n")
-    .map((value) => value.trim())
-    .filter((value) => value.length > 0);
 }
 
 function isMissingHeadRevisionError(stderr: string): boolean {
@@ -906,14 +900,9 @@ export class Workspace implements HostWorkspace {
     };
   }
 
-  async getLocalStateFingerprint(): Promise<string> {
-    await ensureGitRepo(this.path, {
-      timeoutMs: WORKSPACE_STATUS_GIT_TIMEOUT_MS,
-      ...this.gitProcessOptions,
-    });
-
-    const [headSha, status] = await Promise.all([
-      this.getHeadSha(),
+  getLocalStateFingerprint(): Promise<string> {
+    return this.fingerprintGitState(
+      this.readHeadSha(),
       this.runGit(
         [
           "--no-optional-locks",
@@ -924,18 +913,19 @@ export class Workspace implements HostWorkspace {
         ],
         { cwd: this.path, timeoutMs: WORKSPACE_STATUS_GIT_TIMEOUT_MS },
       ),
-    ]);
-
-    return JSON.stringify({
-      headSha,
-      porcelain: status.stdout,
-    });
+    );
   }
 
-  async getSharedGitRefsFingerprint(): Promise<string> {
-    await ensureGitRepo(this.path, this.gitProcessOptions);
+  getSharedGitRefsFingerprint(): Promise<string> {
+    const remoteHead = this.runGit(
+      ["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"],
+      { cwd: this.path, allowFailure: true },
+    );
 
-    const [refs, remoteHead] = await Promise.all([
+    return this.fingerprintGitState(
+      remoteHead.then((result) =>
+        result.exitCode === 0 ? result.stdout.trim() : null,
+      ),
       this.runGit(
         [
           "for-each-ref",
@@ -945,16 +935,34 @@ export class Workspace implements HostWorkspace {
         ],
         { cwd: this.path },
       ),
-      this.runGit(["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"], {
-        cwd: this.path,
-        allowFailure: true,
-      }),
-    ]);
+    );
+  }
 
-    return JSON.stringify({
-      refs: parseNonEmptyLines(refs.stdout),
-      remoteHead: remoteHead.exitCode === 0 ? remoteHead.stdout.trim() : "",
-    });
+  private async fingerprintGitState(
+    headRead: Promise<string | null>,
+    stateRead: Promise<GitCommandResult>,
+  ): Promise<string> {
+    try {
+      const [head, state] = await Promise.all([headRead, stateRead]);
+
+      return createHash("sha256")
+        .update(head ?? "")
+        .update("\0")
+        .update(state.stdout)
+        .digest("hex");
+    } catch (error) {
+      if (
+        error instanceof WorkspaceError &&
+        error.code === "git_command_failed"
+      ) {
+        await ensureGitRepo(this.path, {
+          ...this.gitProcessOptions,
+          timeoutMs: WORKSPACE_STATUS_GIT_TIMEOUT_MS,
+        });
+      }
+
+      throw error;
+    }
   }
 
   async getDiff(options: DiffOptions = {}): Promise<DiffResult> {
@@ -1087,6 +1095,10 @@ export class Workspace implements HostWorkspace {
   async getHeadSha(): Promise<string | null> {
     await ensureGitRepo(this.path, this.gitProcessOptions);
 
+    return this.readHeadSha();
+  }
+
+  private async readHeadSha(): Promise<string | null> {
     const result = await this.runGit(["rev-parse", "HEAD"], {
       allowFailure: true,
       cwd: this.path,

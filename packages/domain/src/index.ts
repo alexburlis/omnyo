@@ -98,6 +98,10 @@ export * from "./queued-message.js";
 
 export * from "./system-message.js";
 
+export * from "./provider-event-fields.js";
+
+export * from "./provider-failure.js";
+
 export * from "./provider-event.js";
 
 export * from "./thread-provider-state.js";

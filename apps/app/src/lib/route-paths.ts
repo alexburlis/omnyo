@@ -1,5 +1,6 @@
 import { matchPath } from "react-router-dom";
 import {
+  AUTH_CALLBACK_ROUTE_PATH,
   getSettingsMachineRoutePath,
   LEGACY_PROJECT_SETTINGS_ROUTE_PATH,
   PROJECT_ARCHIVED_ROUTE_PATH,
@@ -114,11 +115,13 @@ interface IsRoutePathArgs {
 
 interface ResolveRouteHrefArgs {
   currentOrigin: string;
+  canonicalOrigin?: string | null;
   href: string;
 }
 
 interface RouteHrefResolution {
   path: string;
+  canonicalAlias?: true;
 }
 
 export function isToolsRoutePath(pathname: string): boolean {
@@ -146,7 +149,7 @@ export function isSkillsRoutePath(pathname: string): boolean {
   );
 }
 
-const ABSOLUTE_HTTP_URL_PATTERN = /^https?:\/\//iu;
+const ABSOLUTE_HTTP_URL_PATTERN = /^https?:\/\/[^/\\\s]/iu;
 
 export function isRoutePath({ path }: IsRoutePathArgs): boolean {
   const pathname = stripRoutePathSuffix(path);
@@ -156,13 +159,11 @@ export function isRoutePath({ path }: IsRoutePathArgs): boolean {
   );
 }
 
-export function resolveRouteHref({
-  currentOrigin,
-  href,
-}: ResolveRouteHrefArgs): RouteHrefResolution | null {
+function parseAppUrl(href: string, currentOrigin?: string): URL | null {
   if (
     href.length === 0 ||
     href.startsWith("//") ||
+    /[\\\r\n\t]/u.test(href) ||
     (!href.startsWith("/") && !ABSOLUTE_HTTP_URL_PATTERN.test(href))
   ) {
     return null;
@@ -176,11 +177,42 @@ export function resolveRouteHref({
     return null;
   }
 
-  if (url.origin !== currentOrigin || !isRoutePath({ path: url.pathname })) {
+  if (
+    url.username !== "" ||
+    url.password !== "" ||
+    url.pathname.startsWith("//")
+  ) {
+    return null;
+  }
+
+  return url;
+}
+
+export function parseCanonicalAppOrigin(
+  serverUrl: string | undefined,
+): string | null {
+  return serverUrl ? (parseAppUrl(serverUrl)?.origin ?? null) : null;
+}
+
+export function resolveRouteHref({
+  currentOrigin,
+  canonicalOrigin,
+  href,
+}: ResolveRouteHrefArgs): RouteHrefResolution | null {
+  const url = parseAppUrl(href, currentOrigin);
+
+  if (
+    url === null ||
+    (url.origin !== currentOrigin &&
+      (url.origin !== canonicalOrigin ||
+        matchPath(AUTH_CALLBACK_ROUTE_PATH, url.pathname) !== null)) ||
+    !isRoutePath({ path: url.pathname })
+  ) {
     return null;
   }
 
   return {
     path: `${url.pathname}${url.search}${url.hash}`,
+    ...(url.origin !== currentOrigin && { canonicalAlias: true as const }),
   };
 }

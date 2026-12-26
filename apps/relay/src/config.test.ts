@@ -62,7 +62,8 @@ describe("parseRelayConfig", () => {
     const config = parseRelayConfig(xffEnv);
     expect(config.edge).toEqual({ clientIpSource: "xff-rightmost" });
     expect(config.appUrl).toBe("https://relay.example");
-    expect(config.userEgressBytesPerMonth).toBe(150_000_000_000);
+    expect(config.egressAdminUserId).toBeNull();
+    expect(config.userEgressBytesPerMonth).toBe(100_000_000_000);
     expect(config.maxBufferedBytes).toBe(192 * 1024 * 1024);
     expect(config.installerBytesPerLabelPerDay).toBe(200 * 1024 * 1024);
     expect(config.previewBytesPerLabelPerDay).toBe(1024 * 1024 * 1024);
@@ -76,9 +77,11 @@ describe("parseRelayConfig", () => {
     const config = parseRelayConfig({
       ...proxyEnv,
       RELAY_USER_EGRESS_GB_PER_MONTH: "2",
+      RELAY_EGRESS_ADMIN_USER_ID: " owner-id ",
       RELAY_PREVIEW_MB_PER_LABEL_PER_DAY: "64",
     });
 
+    expect(config.egressAdminUserId).toBe("owner-id");
     expect(config.edge).toEqual({
       clientIpSource: "proxy-protocol",
       proxyCidr: { address: "10.0.1.0", prefix: 24, family: "ipv4" },

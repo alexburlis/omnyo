@@ -288,14 +288,32 @@ test("records a stale full scorecard in JSON and Markdown", (t) => {
   assert.equal(result.stdout, summary);
 });
 
-test("test:scripts discovers every performance action test", () => {
+test("the script suite runs each static overlay and performance action test once", () => {
   const { scripts } = JSON.parse(
     readFileSync(join(root, "package.json"), "utf8"),
   );
 
-  const globs = scripts["test:scripts"]
+  assert.equal(
+    scripts["test:scripts"],
+    "pnpm run check:overlays:native && pnpm run test:scripts:static",
+  );
+
+  const globs = scripts["test:scripts:static"]
     .split(/\s+/u)
     .filter((part) => part.startsWith("scripts/"));
+
+  const overlays = readdirSync(join(root, "scripts")).filter((file) =>
+    /^overlay-.*\.test\.mjs$/u.test(file),
+  );
+
+  assert.ok(overlays.length > 0);
+
+  for (const file of overlays)
+    assert.equal(
+      globs.filter((glob) => matchesGlob("scripts/" + file, glob)).length,
+      1,
+      file,
+    );
 
   const directory = "scripts/performance-actions";
 
@@ -308,8 +326,8 @@ test("test:scripts discovers every performance action test", () => {
   for (const file of files) {
     const path = `${directory}/${file}`;
     assert.ok(
-      globs.some((glob) => matchesGlob(path, glob)),
-      `test:scripts omits ${path}`,
+      globs.filter((glob) => matchesGlob(path, glob)).length === 1,
+      `test:scripts must run exactly once for ${path}`,
     );
   }
 });

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { ChildProcess, execFileSync, spawn } from "node:child_process";
 import {
   mkdir,
   mkdtemp,
@@ -11,7 +11,9 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
+import { readBuildQueueStatus } from "./build-queue.mjs";
 import { fileURLToPath } from "node:url";
+import { scheduleTickets, withBuildQueue } from "./build-queue.mjs";
 
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 
@@ -405,7 +407,7 @@ test("same-scope supersede aborts active older job and collapses older queued wa
   ]);
 });
 
-test("release priority preempts running normal dev job immediately", async (t) => {
+test("a transfer check cannot claim release priority or kill the running job", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "omnyo-queue-preempt-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const queueDir = join(root, "queue");
@@ -430,7 +432,7 @@ test("release priority preempts running normal dev job immediately", async (t) =
         const [orderPath, devStarted] = process.argv.slice(1);
         fs.appendFileSync(orderPath, "dev-start\\n");
         fs.writeFileSync(devStarted, "up");
-        setTimeout(() => fs.appendFileSync(orderPath, "dev-finished\\n"), 5000);
+        setTimeout(() => fs.appendFileSync(orderPath, "dev-finished\\n"), 700);
       `,
       orderPath,
       devStarted,
@@ -441,7 +443,14 @@ test("release priority preempts running normal dev job immediately", async (t) =
 
   const releaseJob = runQueued(
     queueDir,
-    ["--label", "release-ship", "--priority", "release", "--poll-ms", "20"],
+    [
+      "--label",
+      "public:mac-release",
+      "--priority",
+      "release",
+      "--poll-ms",
+      "20",
+    ],
     [
       process.execPath,
       "-e",
@@ -450,18 +459,21 @@ test("release priority preempts running normal dev job immediately", async (t) =
   );
 
   const [devRes, relRes] = await Promise.all([devJob, releaseJob]);
-  assert.equal(devRes.code, 143);
-  assert.match(
-    devRes.stderr,
-    /aborted "dev-build": superseded by "release-ship"/u,
-  );
-  assert.equal(relRes.code, 0, relRes.stderr);
-
+  assert.equal(devRes.code, 0, devRes.stderr);
+  assert.notEqual(relRes.code, 0);
+  assert.match(relRes.stderr, /reserved for official release scripts/);
   const order = (await readFile(orderPath, "utf8")).trim().split("\n");
-  assert.deepEqual(order, ["dev-start", "release-ran"]);
+  assert.deepEqual(order, ["dev-start", "dev-finished"]);
+  await assert.rejects(
+    withBuildQueue(
+      { queueDir, label: "public:mac-release", priority: "release" },
+      assert.fail,
+    ),
+    /reserved for official release scripts/,
+  );
 });
 
-test("no-preempt protects active publish phase from both release and same-scope preemption", async (t) => {
+test("an opted-out owner finishes before even a matching replacement", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "omnyo-queue-nopreempt-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const queueDir = join(root, "queue");
@@ -488,8 +500,8 @@ test("no-preempt protects active publish phase from both release and same-scope 
     [
       "--label",
       "publish-1.0.336",
-      "--priority",
-      "release",
+      "--supersede",
+      "same-scope",
       "--no-preempt",
       "--poll-ms",
       "20",
@@ -523,8 +535,8 @@ test("no-preempt protects active publish phase from both release and same-scope 
     [
       "--label",
       "publish-1.0.337",
-      "--priority",
-      "release",
+      "--supersede",
+      "same-scope",
       "--no-preempt",
       "--poll-ms",
       "20",
@@ -537,15 +549,15 @@ test("no-preempt protects active publish phase from both release and same-scope 
   );
 
   const status = await waitForWaitingLabels(queueDir, [
-    "publish-1.0.337",
     "normal-waiter",
+    "publish-1.0.337",
   ]);
 
   assert.equal(status.owner?.label, "publish-1.0.336");
   assert.equal(status.owner?.preemptible, false);
   assert.deepEqual(
     status.waiting.map((entry) => entry.label),
-    ["publish-1.0.337", "normal-waiter"],
+    ["normal-waiter", "publish-1.0.337"],
   );
 
   await writeFile(holderRelease, "done");
@@ -564,9 +576,103 @@ test("no-preempt protects active publish phase from both release and same-scope 
   assert.deepEqual(order, [
     "publish-start",
     "publish-end",
-    "publish-1.0.337",
     "normal-waiter",
+    "publish-1.0.337",
   ]);
+});
+
+test("chat backlog rotates in both status and real execution, preserving FIFO per chat", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "queue-turns-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const queueDir = join(root, "queue");
+  const ready = join(root, "ready");
+  const stop = join(root, "stop");
+  const order = join(root, "order");
+
+  const holder = runQueued(
+    queueDir,
+    ["--label", "a0"],
+    [
+      process.execPath,
+      "-e",
+      "const fs=require('node:fs');fs.writeFileSync(process.argv[1],'');const t=setInterval(()=>{if(fs.existsSync(process.argv[2]))clearInterval(t)},20);setTimeout(()=>process.exit(1),20000).unref()",
+      ready,
+      stop,
+    ],
+    { OMNYO_THREAD_ID: "a" },
+  );
+
+  await waitForFile(ready);
+  const jobs = [holder];
+
+  try {
+    for (const [label, expected] of [
+      ["a1", ["a1"]],
+      ["a2", ["a1", "a2"]],
+      ["b1", ["b1", "a1", "a2"]],
+      ["b2", ["b1", "a1", "b2", "a2"]],
+      ["c1", ["b1", "c1", "a1", "b2", "a2"]],
+    ]) {
+      jobs.push(
+        runQueued(
+          queueDir,
+          ["--label", label],
+          [
+            process.execPath,
+            "-e",
+            "require('node:fs').appendFileSync(process.argv[1],process.argv[2])",
+            order,
+            label,
+          ],
+          { OMNYO_THREAD_ID: label[0] },
+        ),
+      );
+      await waitForWaitingLabels(queueDir, expected);
+    }
+  } finally {
+    await writeFile(stop, "");
+
+    for (const job of await Promise.all(jobs))
+      assert.equal(job.code, 0, job.stderr);
+  }
+
+  assert.equal(await readFile(order, "utf8"), "b1c1a1b2a2");
+});
+
+test("continuous releases get at most one turn before a waiting normal chat", () => {
+  const item = (id, priority = "normal") => ({
+    ticketId: id,
+    threadId: id[0],
+    priority,
+    replaceable: false,
+  });
+
+  const jobs = [
+    item("a1"),
+    item("a2"),
+    item("b1"),
+    item("r1", "release"),
+    item("r2", "release"),
+    item("s1", "release"),
+  ];
+
+  const order = scheduleTickets(jobs).ordered.map((t) => t.ticketId);
+  assert.deepEqual(order, ["r1", "a1", "s1", "b1", "r2", "a2"]);
+  let cursor;
+
+  for (const id of order) {
+    const { ordered, next } = scheduleTickets(jobs, cursor);
+    assert.equal(ordered[0].ticketId, id);
+    jobs.splice(jobs.indexOf(ordered[0]), 1);
+    cursor = next;
+  }
+
+  assert.deepEqual(
+    scheduleTickets([{ ...item("a1"), diskWait: {} }, item("b1")]).ordered.map(
+      (t) => t.ticketId,
+    ),
+    ["b1", "a1"],
+  );
 });
 
 test("re-entrant nested invocation inside a held queue slot runs without deadlock", async (t) => {
@@ -596,6 +702,54 @@ test("re-entrant nested invocation inside a held queue slot runs without deadloc
   assert.equal(outer.code, 0, outer.stderr);
   assert.equal(outer.stdout.trim(), "inner-ok");
 });
+
+test(
+  "queue scans batch live identities and recheck a reused PID before removal",
+  {
+    skip: process.platform === "win32",
+  },
+  async (t) => {
+    const queueDir = await mkdtemp(join(tmpdir(), "omnyo-queue-starts-"));
+    t.after(() => rm(queueDir, { recursive: true, force: true }));
+    const dir = join(queueDir, "tickets");
+    await mkdir(dir);
+
+    const start = (pid) =>
+      execFileSync("/bin/ps", ["-p", String(pid), "-o", "lstart="], {
+        encoding: "utf8",
+        env: { ...process.env, LC_ALL: "C" },
+      }).trim();
+
+    const tickets = [
+      { ticketId: "a", pid: process.pid, processStart: start(process.pid) },
+      { ticketId: "b", pid: process.ppid, processStart: start(process.ppid) },
+      { ticketId: "c", pid: process.pid, processStart: "different start" },
+      { ticketId: "d", pid: process.pid },
+    ];
+
+    for (const ticket of tickets) {
+      await writeFile(
+        join(dir, ticket.ticketId + ".json"),
+        JSON.stringify(ticket),
+      );
+    }
+
+    const spawnProcess = ChildProcess.prototype.spawn;
+    let probes = 0;
+    t.mock.method(ChildProcess.prototype, "spawn", function (options) {
+      if (options.file === "/bin/ps") probes++;
+
+      return spawnProcess.call(this, options);
+    });
+    const status = await readBuildQueueStatus({ queueDir });
+    assert.deepEqual(
+      status.waiting.map((row) => row.ticketId),
+      ["a", "b", "d"],
+    );
+    assert.equal(probes, 2);
+    await assert.rejects(readFile(join(dir, "c.json")), { code: "ENOENT" });
+  },
+);
 
 test("a live reaper keeps its claim until retirement even after the stale owner grace", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "omnyo-queue-stalled-"));

@@ -1,3 +1,4 @@
+import { CrossProjectCommands } from "./CrossProjectCommands";
 import { MachineRowSwitch } from "./MachineRowControls";
 import { Switch } from "@omnyo/shared-ui/switch";
 import { createContext, useContext, useState, type ReactNode } from "react";
@@ -278,7 +279,85 @@ export function MachineAutomaticAccess({
   const grant = state.automatic.find((entry) => entry.targetHostId === host.id);
 
   return (
-    <AutomaticAccessControl host={host} detail={detail} grantId={grant?.id} />
+    <AutomaticAccessControl
+      host={host}
+      detail={detail}
+      grantId={grant?.id}
+      globalEnabled={Boolean(state.globalAutomatic?.grantId)}
+    />
+  );
+}
+
+function useAutomaticAccess({
+  target,
+  grantId,
+  label,
+  help,
+  disabled,
+}: {
+  target: Host | "all";
+  grantId: string | null | undefined;
+  label: string;
+  help: string;
+  disabled?: boolean;
+}) {
+  const { pending, submit, failed } = useMachineAccessAction(
+    target === "all" ? "global-automatic" : "automatic:" + target.id,
+  );
+
+  const control = (
+    <Switch
+      checked={Boolean(grantId)}
+      disabled={pending || disabled}
+      aria-label={label}
+      aria-description={help}
+      onCheckedChange={(checked) => {
+        if (checked && !grantId)
+          submit({
+            kind: "automatic",
+            json:
+              target === "all"
+                ? { allMachines: true }
+                : { targetHostId: target.id },
+          });
+        else if (!checked && grantId)
+          submit({ kind: "revoke", json: { id: grantId } });
+      }}
+    />
+  );
+
+  const error = failed && (
+    <p role="alert" className="mt-1 text-xs text-destructive-text">
+      Couldn’t update access. Try again.
+    </p>
+  );
+
+  return { control, error };
+}
+
+function GlobalAutomaticAccess({ grantId }: { grantId: string | null }) {
+  const label = "Auto access for all machines";
+
+  const help =
+    "Visible chats can inspect tools, manage files and run any command on current and future persistent machines with Full Access. This approves pending requests too. Automations and child launches still need approval. Turning this off keeps individual rules.";
+
+  const { control, error } = useAutomaticAccess({
+    target: "all",
+    grantId,
+    label,
+    help,
+  });
+
+  return (
+    <div
+      id="automatic-machine-access"
+      className="rounded-xl border border-border bg-card p-3.5"
+    >
+      <SettingsWithControl label={label} description={help}>
+        {control}
+      </SettingsWithControl>
+      {error}
+    </div>
   );
 }
 
@@ -286,36 +365,30 @@ function AutomaticAccessControl({
   host,
   detail,
   grantId,
+  globalEnabled,
 }: {
   host: Host;
   detail: boolean;
   grantId: string | undefined;
+  globalEnabled: boolean;
 }) {
-  const { pending, submit, failed } = useMachineAccessAction(
-    "automatic:" + host.id,
-  );
-
   const reason = unavailableReason(host);
 
-  const description =
-    "Chats in all projects can inspect tools, manage files and run any command here. Off keeps saved rules. Automations and child launches need separate approval.";
+  const description = globalEnabled
+    ? "Auto access is on for all machines. This rule applies when you turn it off in Settings → Machines."
+    : "Chats in all projects can inspect tools, manage files and run any command here. Off keeps saved rules. Automations and child launches need separate approval.";
 
   const help = reason ? (grantId ? "Paused. " : "") + reason : description;
 
-  const control = (
-    <Switch
-      checked={Boolean(grantId)}
-      disabled={pending || (!grantId && reason !== null)}
-      aria-label={`Automatic access to ${host.name}`}
-      aria-description={help}
-      onCheckedChange={(checked) => {
-        if (checked && !grantId)
-          submit({ kind: "automatic", json: { targetHostId: host.id } });
-        else if (!checked && grantId)
-          submit({ kind: "revoke", json: { id: grantId } });
-      }}
-    />
-  );
+  const { control, error } = useAutomaticAccess({
+    target: host,
+    grantId,
+    help,
+    label: globalEnabled
+      ? "Keep auto access to " + host.name + " when global access is off"
+      : "Automatic access to " + host.name,
+    disabled: !grantId && reason !== null,
+  });
 
   return (
     <div
@@ -324,32 +397,43 @@ function AutomaticAccessControl({
     >
       {detail ? (
         <SettingsWithControl
-          label="Automatic access from other machines"
+          label={
+            globalEnabled
+              ? "Keep auto access when global access is off"
+              : "Automatic access from other machines"
+          }
           description={help}
         >
           {control}
         </SettingsWithControl>
       ) : (
         <MachineRowSwitch
-          label={reason && grantId ? "Auto access paused" : "Auto access"}
+          label={
+            reason && grantId
+              ? "Auto access paused"
+              : globalEnabled
+                ? "Keep auto access"
+                : "Auto access"
+          }
           help={help}
         >
           {control}
         </MachineRowSwitch>
       )}
-      {failed && (
-        <p role="alert" className="mt-1 text-xs text-destructive-text">
-          Couldn't update access.
-        </p>
-      )}
+      {error}
     </div>
   );
 }
 
 function RecentDecisions({ state }: { state: MachineAccessState }) {
-  const history = [...state.audit, ...(state.automaticAudit ?? [])].sort(
-    (a, b) => b.createdAt - a.createdAt,
-  );
+  const history = [
+    ...state.audit,
+    ...(state.automaticAudit ?? []),
+    ...(state.globalAutomatic?.audit ?? []).map((entry) => ({
+      ...entry,
+      targetName: "All machines",
+    })),
+  ].sort((a, b) => b.createdAt - a.createdAt);
 
   return (
     <details className="text-sm open:space-y-2">
@@ -426,6 +510,9 @@ export function MachineAccessPermissions({
       {ownerId && query.isPending && (
         <DelayedLoading>Loading permissions…</DelayedLoading>
       )}
+      {state?.globalAutomatic && !targetId && (
+        <GlobalAutomaticAccess grantId={state.globalAutomatic.grantId} />
+      )}
       {requests.length > 0 && (
         <section
           id="pending-machine-requests"
@@ -448,6 +535,9 @@ export function MachineAccessPermissions({
             >
               Review pending requests
             </Link>
+          )}
+          {state.crossProject && (
+            <CrossProjectCommands policy={state.crossProject} hosts={hosts} />
           )}
           <details className="py-3 text-sm open:space-y-3">
             <summary className="cursor-pointer font-medium">

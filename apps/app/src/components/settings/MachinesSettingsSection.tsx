@@ -1089,11 +1089,6 @@ export function MachinesSettingsSection() {
     <>
       <SettingsSection
         title="Machines"
-        description={
-          ownerId
-            ? "Auto access lets your chats across projects manage files and run commands without asking."
-            : undefined
-        }
         bodyClassName="space-y-3 border-0 bg-transparent p-0"
         action={
           <Button

@@ -407,8 +407,12 @@ export interface CreateThreadInput {
 }
 
 export class InvalidLifecycleOwnerError extends Error {
-  constructor() {
-    super("lifecycleOwnerThreadId must reference a live thread");
+  constructor(
+    field:
+      | "lifecycleOwnerThreadId"
+      | "launchedByThreadId" = "lifecycleOwnerThreadId",
+  ) {
+    super(`${field} must reference a live thread`);
     this.name = "InvalidLifecycleOwnerError";
   }
 }
@@ -427,14 +431,21 @@ export function createThread(
 
   const thread = db.transaction(
     (tx) => {
-      if (input.lifecycleOwnerThreadId) {
+      for (const field of [
+        "lifecycleOwnerThreadId",
+        "launchedByThreadId",
+      ] as const) {
+        const ownerId = input[field];
+
+        if (!ownerId) continue;
+
         const owner = tx
           .select({ id: threads.id })
           .from(threads)
           .innerJoin(projects, eq(projects.id, threads.projectId))
           .where(
             and(
-              eq(threads.id, input.lifecycleOwnerThreadId),
+              eq(threads.id, ownerId),
               isNull(threads.archivedAt),
               isNull(threads.deletedAt),
               isNull(projects.deletedAt),
@@ -442,23 +453,8 @@ export function createThread(
           )
           .get();
 
-        if (!owner) {
-          throw new InvalidLifecycleOwnerError();
-        }
+        if (!owner) throw new InvalidLifecycleOwnerError(field);
       }
-
-      const launchedByThreadId = input.launchedByThreadId
-        ? (tx
-            .select({ id: threads.id })
-            .from(threads)
-            .where(
-              and(
-                eq(threads.id, input.launchedByThreadId),
-                isNull(threads.deletedAt),
-              ),
-            )
-            .get()?.id ?? null)
-        : null;
 
       const createdThread = tx
         .insert(threads)
@@ -483,12 +479,15 @@ export function createThread(
           statusChangedAt: now,
           startupContext: input.startupContext ?? null,
           parentThreadId:
-            originKind === null ? (input.parentThreadId ?? null) : null,
+            originKind === null ||
+            (originKind === "fork" && input.sourceThreadId != null)
+              ? (input.parentThreadId ?? null)
+              : null,
           sourceThreadId:
             input.sourceThreadId ??
             (originKind === null ? null : (input.parentThreadId ?? null)),
           lifecycleOwnerThreadId: input.lifecycleOwnerThreadId ?? null,
-          launchedByThreadId,
+          launchedByThreadId: input.launchedByThreadId ?? null,
           originKind,
           originPluginId: input.originPluginId ?? null,
           visibility,

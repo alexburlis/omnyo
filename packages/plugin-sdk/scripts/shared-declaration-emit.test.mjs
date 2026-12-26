@@ -18,10 +18,12 @@ import {
 } from "./shared-declaration-emit.mjs";
 import { normalizeBundledDts } from "./normalize-bundled-dts.mjs";
 
-it("emits a linked workspace dependency with matching compiler options", async () => {
+it("reads each source once when promoting a linked dependency with matching options", async () => {
   const root = await realpath(
     await mkdtemp(path.join(tmpdir(), "omnyo-linked-declarations-")),
   );
+
+  const readFile = vi.spyOn(ts.sys, "readFile");
 
   try {
     const sdk = path.join(root, "sdk");
@@ -30,7 +32,7 @@ it("emits a linked workspace dependency with matching compiler options", async (
     await mkdir(contract);
 
     const config = JSON.stringify({
-      compilerOptions: { strict: true, types: [] },
+      compilerOptions: { strict: true, types: [], module: "NodeNext" },
     });
 
     await writeFile(path.join(sdk, "tsconfig.json"), config);
@@ -46,18 +48,33 @@ it("emits a linked workspace dependency with matching compiler options", async (
     );
     const entry = path.join(sdk, "index.ts");
     const value = path.join(contract, "index.ts");
-    await writeFile(entry, 'export { value } from "@omnyo/contract";');
+    await writeFile(
+      entry,
+      'import { value } from "@omnyo/contract"; export const copy = value;',
+    );
     await writeFile(value, 'export const value = "linked" as const;');
 
     const shared = sharedDeclarationEmit([entry], (id) =>
       id === "@omnyo/contract" ? value : null,
     );
 
+    expect(shared.load(declarationId(entry))).toContain(
+      'export declare const copy: "linked";',
+    );
     shared.resolveId("@omnyo/contract", declarationId(entry));
     expect(shared.load(declarationId(value))).toContain(
       'export declare const value: "linked";',
     );
+
+    for (const source of [entry, value]) {
+      const reads = readFile.mock.calls.filter(
+        ([file]) => path.resolve(file) === source,
+      );
+
+      expect(reads, source).toHaveLength(1);
+    }
   } finally {
+    readFile.mockRestore();
     await rm(root, { recursive: true, force: true });
   }
 });

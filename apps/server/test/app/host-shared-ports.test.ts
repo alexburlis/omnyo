@@ -1,5 +1,9 @@
 import {
   createConnection,
+  setAppSettings,
+  getAppSettings,
+  getHost,
+  hosts,
   heartbeatSession,
   migrate,
   noopNotifier,
@@ -12,6 +16,7 @@ import {
   hostDaemonServerWsMessageSchema,
   hostDaemonSessionOpenResponseSchema,
 } from "@omnyo/host-daemon-contract";
+import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import { ApiError } from "../../src/errors.js";
 import { HostSharedPortCoordinator } from "../../src/ws/host-shared-ports.js";
@@ -441,6 +446,92 @@ describe("HostSharedPortCoordinator", () => {
 });
 
 describe("daemon session connect shares", () => {
+  it("offers a one-use direct proof only for capable Connect workers and retains the grant", async () => {
+    await withTestHarness(async (harness) => {
+      const { db, hub, rawApp } = harness;
+      const hostId = "host-direct";
+      upsertHost(db, hub, {
+        id: hostId,
+        name: "Host",
+        connectMachineId: "machine-1",
+      });
+      db.update(hosts)
+        .set({
+          serverAccessProviderId: "connect",
+          serverAccessGrantId: "grant-1",
+        })
+        .where(eq(hosts.id, hostId))
+        .run();
+      setAppSettings(db, {
+        ...getAppSettings(db),
+        machineServerUrl: "https://127.0.0.1:4443/",
+      });
+
+      const gate = {
+        "x-omnyo-gate-user-role": "owner",
+        "x-omnyo-gate-auth": "machine",
+        "x-omnyo-gate-machine-id": "machine-1",
+        "x-omnyo-tunnel-proof": harness.tunnelProofToken,
+      };
+
+      const open = async (enabled: boolean) =>
+        rawApp.request("/internal/session/open", {
+          method: "POST",
+          headers: {
+            ...gate,
+            authorization: `Bearer ${createTestDaemonHostKey({ hostId })}`,
+            "content-type": "application/json",
+            ...(enabled ? { "x-omnyo-route-probe": "1" } : {}),
+          },
+          body: JSON.stringify({
+            hostId,
+            instanceId: "worker",
+            hostName: "Host",
+            platform: "linux",
+            hasMachineCredential: true,
+            dataDir: "/tmp/host",
+            localApiPort: null,
+            protocolVersion: HOST_DAEMON_PROTOCOL_VERSION,
+            activeThreads: [],
+          }),
+        });
+
+      const legacy = await open(false);
+      expect(legacy.status).toBe(201);
+      expect(legacy.headers.has("x-omnyo-direct-origin")).toBe(false);
+      const response = await open(true);
+      expect(response.status).toBe(201);
+      expect(response.headers.get("x-omnyo-direct-origin")).toBe(
+        "https://127.0.0.1:4443",
+      );
+      const challenge = response.headers.get("x-omnyo-route-probe")!;
+      const receipt = response.headers.get("x-omnyo-route-receipt");
+      expect(receipt).toBeTruthy();
+      expect(receipt).not.toBe(challenge);
+
+      const check = async (extra: Record<string, string> = {}) => {
+        const result = await rawApp.request("/health", {
+          method: "HEAD",
+          headers: {
+            host: "127.0.0.1:4443",
+            "x-omnyo-route-probe": challenge,
+            ...extra,
+          },
+        });
+
+        return result.headers.get("x-omnyo-route-receipt");
+      };
+
+      expect(await check(gate)).toBeNull();
+      expect(await check()).toBe(receipt);
+      expect(await check()).toBeNull();
+      expect(getHost(db, hostId)).toMatchObject({
+        serverAccessProviderId: "connect",
+        serverAccessGrantId: "grant-1",
+      });
+    });
+  });
+
   it("includes the current authoritative set in the session-open response", async () => {
     await withTestHarness(async (harness) => {
       upsertHost(harness.db, harness.hub, {

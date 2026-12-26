@@ -4,6 +4,7 @@ import {
   getThread,
   getHighWaterMarks,
   getLastStoredProviderThreadId,
+  hydrateRetainedEventOutputRows,
   listEvents,
   listQueuedThreadMessages,
   threads,
@@ -18,7 +19,7 @@ import {
   hostDaemonEventBatchResponseSchema,
   type HostDaemonEventEnvelope,
 } from "@omnyo/host-daemon-contract";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { buildThreadTimelineWithProfile } from "../../src/services/threads/timeline.js";
 import type { ServerChangedMessage } from "../../src/ws/hub.js";
 import {
@@ -115,6 +116,69 @@ function captureAppendedNotifications(harness: TestAppHarness) {
 }
 
 describe("internal event append ownership", () => {
+  it("serializes a large completion once and retains its full output", async () => {
+    const { harness, session, thread } = await setupEventRoute();
+    const stringify = vi.spyOn(JSON, "stringify");
+
+    try {
+      const turnId = "turn-large-command";
+      seedTurnStarted(harness.deps, {
+        threadId: thread.id,
+        turnId,
+        sequence: 1,
+      });
+
+      const item = {
+        id: "large-command",
+        type: "commandExecution",
+        command: "example",
+        cwd: "/workspace",
+        status: "completed",
+        approvalStatus: null,
+        exitCode: 0,
+        aggregatedOutput: 'line "α"\n'.repeat(2_000),
+      } as const;
+
+      const response = await postEventBatch({
+        harness,
+        sessionId: session.id,
+        firstEventIndex: 1,
+        events: [
+          {
+            threadId: thread.id,
+            event: {
+              type: "item/completed",
+              threadId: thread.id,
+              providerThreadId: "provider-command",
+              scope: turnScope(turnId),
+              item,
+            },
+          },
+        ],
+      });
+
+      expect(response.status).toBe(200);
+      expect(
+        stringify.mock.calls.filter(
+          ([value]) => value?.item?.aggregatedOutput === item.aggregatedOutput,
+        ),
+      ).toHaveLength(1);
+
+      const rows = listEvents(harness.db, {
+        threadId: thread.id,
+        afterSequence: 1,
+      });
+
+      expect(rows).toHaveLength(1);
+      expect(rows[0]!.data.length).toBeLessThan(item.aggregatedOutput.length);
+      const [hydrated] = hydrateRetainedEventOutputRows(harness.db, rows);
+      expect(JSON.parse(hydrated!.data).item).toEqual(item);
+    } finally {
+      stringify.mockRestore();
+      await harness.cleanup();
+    }
+  });
+
   it("skips diffs using the existing batch response while retaining edits and provider identity", async () => {
     const { harness, session, thread } = await setupEventRoute();
 

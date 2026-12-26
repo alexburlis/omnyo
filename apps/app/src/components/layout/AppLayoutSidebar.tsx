@@ -18,11 +18,15 @@ import {
   LIST_MEMORY_MAX_MOUNTED,
   touchListMemoryOrder,
 } from "@/components/sidebar/listMemory";
+import { isSettingsRoutePath } from "@/hooks/useAppSettingsRouteMemory";
 import { useSidebarScope } from "@/components/sidebar/sidebarScope";
 import { PluginSlotMount } from "@/components/plugin/PluginSlotMount";
 import type { PluginNavPanelSlot } from "@/lib/plugin-slots";
 import { ThreadActionSurfaceVisibility } from "@/lib/thread-actions/thread-action-registry";
-import { useCloseMobileSidebar } from "@/components/ui/sidebar.js";
+import {
+  useCloseMobileSidebar,
+  useIsSidebarCompactViewport,
+} from "@/components/ui/sidebar.js";
 
 export type AppLayoutSidebarMode = "app" | "settings" | "plugins";
 
@@ -122,15 +126,19 @@ export const AppLayoutSidebar = memo(function AppLayoutSidebar({
   settingsToggleRoutePath,
 }: AppLayoutSidebarProps) {
   const sidebarScope = useSidebarScope();
+  const compact = useIsSidebarCompactViewport();
+
+  const bodyMode = compact && mode === "settings" ? "app" : mode;
 
   const scopeKey =
     sidebarScope.kind === "inbox" ? "inbox" : sidebarScope.projectId;
 
   const showingPluginSidebar =
-    mode === "app" && pluginSidebar?.panel.experimental_sidebar !== undefined;
+    bodyMode === "app" &&
+    pluginSidebar?.panel.experimental_sidebar !== undefined;
 
   const activeCacheKey =
-    mode !== "app"
+    bodyMode !== "app"
       ? null
       : showingPluginSidebar && pluginSidebar
         ? `${scopeKey}:${pluginSidebarAppKey(pluginSidebar.panel)}`
@@ -184,20 +192,23 @@ export const AppLayoutSidebar = memo(function AppLayoutSidebar({
         onResizeMouseDown={onResizeMouseDown}
         onResetSidebarWidth={onResetSidebarWidth}
         isResizing={isResizing}
-        isBodyHidden={mode !== "app" || showingPluginSidebar}
+        isBodyHidden={bodyMode !== "app" || showingPluginSidebar}
         renderRail={(customize, browser) => (
           <AppNavRail
             isAppMode={mode === "app"}
+            settingsToggleRoutePath={settingsToggleRoutePath}
             customize={customize}
             browser={browser}
           />
         )}
-        isAppMode={mode === "app"}
-        isSettingsActive={mode === "settings"}
+        isAppMode={bodyMode === "app"}
+        isSettingsActive={
+          mode === "settings" && !isSettingsRoutePath(settingsToggleRoutePath)
+        }
         settingsToggleRoutePath={settingsToggleRoutePath}
         alternateBody={
           <>
-            {mode === "settings" ? (
+            {bodyMode === "settings" ? (
               <SettingsSidebar
                 onResizeMouseDown={onResizeMouseDown}
                 onResetSidebarWidth={onResetSidebarWidth}

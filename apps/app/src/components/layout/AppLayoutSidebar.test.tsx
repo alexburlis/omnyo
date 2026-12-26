@@ -168,7 +168,7 @@ function SidebarModeHarness() {
         mode={mode}
         onResizeMouseDown={() => {}}
         isResizing={false}
-        settingsToggleRoutePath="/settings"
+        settingsToggleRoutePath={mode === "settings" ? "/" : "/settings"}
       />
       <SidebarTrigger />
     </>
@@ -187,7 +187,7 @@ function getRail(): HTMLElement {
 }
 
 describe("AppLayoutSidebar", () => {
-  it("switches the compact drawer body immediately while retaining the rail and app sidebar", () => {
+  it("keeps the compact app list in Settings and still switches to Plugins", () => {
     vi.useFakeTimers();
     render(
       <CompactViewportOverrideProvider isCompactViewport>
@@ -219,10 +219,8 @@ describe("AppLayoutSidebar", () => {
     expect(screen.getByTestId("settings-footer").dataset.settingsActive).toBe(
       "true",
     );
-    expect(getAppSidebarBody().hidden).toBe(true);
-    expect(screen.getByTestId("settings-sidebar-body").textContent).toBe(
-      "Settings sidebar",
-    );
+    expect(getAppSidebarBody().hidden).toBe(false);
+    expect(screen.queryByTestId("settings-sidebar-body")).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: "Toggle Sidebar" }));
     expect(getMobilePanel().dataset.state).toBe("open");
@@ -248,7 +246,7 @@ describe("AppLayoutSidebar", () => {
     expect(mountCounts.appSidebar).toBe(1);
   });
 
-  it("swaps the body beside the rail immediately when navigation leaves the compact drawer open", () => {
+  it("keeps the app list when the compact drawer is open on a Settings route", () => {
     vi.useFakeTimers();
     render(
       <CompactViewportOverrideProvider isCompactViewport>
@@ -275,8 +273,8 @@ describe("AppLayoutSidebar", () => {
     expect(screen.getByTestId("settings-footer").dataset.settingsActive).toBe(
       "true",
     );
-    expect(getAppSidebarBody().hidden).toBe(true);
-    expect(screen.getByTestId("settings-sidebar-body")).toBeTruthy();
+    expect(getAppSidebarBody().hidden).toBe(false);
+    expect(screen.queryByTestId("settings-sidebar-body")).toBeNull();
   });
 
   it("keeps the rail and the app sidebar mounted while the body swaps on wide viewports", () => {

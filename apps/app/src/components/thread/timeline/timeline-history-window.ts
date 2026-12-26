@@ -271,67 +271,51 @@ export function prependMountedHistoryPage(
   return compactMountedHistory([page, ...ranges]);
 }
 
+function mergeOverlappingRanges(
+  ranges: readonly MountedTimelineRange[],
+): TimelineRow[] {
+  const byId = new Map<string, TimelineRow>();
+
+  for (const range of ranges) {
+    const seenInRange = new Set<string>();
+
+    for (const row of range.rows) {
+      const id = row.id;
+
+      if (seenInRange.has(id)) continue;
+      seenInRange.add(id);
+
+      const older = byId.get(id);
+
+      if (older === undefined) {
+        byId.set(id, row);
+        continue;
+      }
+
+      byId.delete(id);
+      byId.set(
+        id,
+        prependOlderTimelineRows({ olderRows: [older], loadedRows: [row] })[0]!,
+      );
+    }
+  }
+
+  return [...byId.values()];
+}
+
 export function rowsFromMountedHistory(
   ranges: readonly MountedTimelineRange[],
 ): TimelineRow[] {
-  if (ranges.length === 0) return [];
-
-  if (ranges.length === 1) {
-    const only = ranges[0]!;
-    const seenIds = new Set<string>();
-
-    for (const row of only.rows) {
-      if (seenIds.has(row.id)) {
-        return prependOlderTimelineRows({
-          loadedRows: only.rows,
-          olderRows: [],
-        });
-      }
-
-      seenIds.add(row.id);
-    }
-
-    return [...only.rows];
-  }
-
   const seenIds = new Set<string>();
-  let totalRows = 0;
-  let hasDuplicates = false;
+  const rows: TimelineRow[] = [];
 
   for (const range of ranges) {
     for (const row of range.rows) {
-      totalRows += 1;
-
-      if (seenIds.has(row.id)) {
-        hasDuplicates = true;
-        break;
-      }
-
+      if (seenIds.has(row.id)) return mergeOverlappingRanges(ranges);
       seenIds.add(row.id);
+      rows.push(row);
     }
-
-    if (hasDuplicates) break;
   }
-
-  if (!hasDuplicates && seenIds.size === totalRows) {
-    const rows: TimelineRow[] = [];
-
-    for (const range of ranges) {
-      for (const row of range.rows) {
-        rows.push(row);
-      }
-    }
-
-    return rows;
-  }
-
-  let rows: TimelineRow[] = [];
-
-  for (const range of ranges)
-    rows = prependOlderTimelineRows({
-      loadedRows: range.rows,
-      olderRows: rows,
-    });
 
   return rows;
 }

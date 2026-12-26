@@ -13,7 +13,7 @@ import * as PopoverPrimitive from "@radix-ui/react-popover";
 import { Icon, type IconName } from "@omnyo/shared-ui/icon";
 import { FLOATING_POPOVER_MOTION } from "@omnyo/shared-ui/motion";
 import { preventOverlayTriggerSelection } from "@omnyo/shared-ui/overlay-trigger";
-import { usePortalScopeProps } from "@/lib/portal-scope";
+import { useDismissOnOwnerHide, usePortalScopeProps } from "@/lib/portal-scope";
 import { PluginItemIcon, pluginIconName } from "@/components/plugin/PluginIcon";
 import type { MessageProseSelection } from "./SelectableMessageProse.js";
 import type {
@@ -127,6 +127,7 @@ export function TimelineSelectionMenu({
 }: TimelineSelectionMenuProps) {
   const open = selection !== null;
   const portalScopeProps = usePortalScopeProps();
+  useDismissOnOwnerHide(open, onDismiss);
   const lastSelectionRef = useRef(selection);
   const menuRef = useRef<HTMLDivElement>(null);
   const [boundary, setBoundary] = useState<Element>();

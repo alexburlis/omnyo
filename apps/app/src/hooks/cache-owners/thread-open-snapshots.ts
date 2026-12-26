@@ -1,5 +1,6 @@
 import type { QueryClient, QueryKey } from "@tanstack/react-query";
 import type {
+  TeamMeResponse,
   ThreadTimelineResponse,
   ThreadWithIncludesResponse,
 } from "@omnyo/server-contract";
@@ -12,8 +13,11 @@ import {
   isForegroundThreadOpenBusy,
   whenForegroundThreadIdle,
 } from "@/lib/foreground-thread-priority";
+import { serializedByteLength } from "./serialized-byte-length";
+import { teamMeQueryKey } from "./team-cache-owner";
 import { ingestThreadDetailBootstrap } from "./thread-detail-cache-owner";
 import {
+  THREAD_TIMELINE_DISPLAY_CACHE_MAX_AGE_MS,
   admitThreadTimelineHistory,
   getThreadOpenRuntimeId,
   getThreadTimelineRuntimeId,
@@ -37,11 +41,21 @@ export const THREAD_OPEN_SNAPSHOT_WRITE_DELAY_MS = 2_000;
 
 export const THREAD_OPEN_SNAPSHOT_WRITE_IDLE_TIMEOUT_MS = 5_000;
 
-const SNAPSHOT_SCHEMA_VERSION = 2;
+const SNAPSHOT_SCHEMA_VERSION = 3;
+
+function snapshotAccount(queryClient: QueryClient): string | null {
+  const me = queryClient.getQueryState<TeamMeResponse>(teamMeQueryKey());
+
+  if (me?.status !== "success" || me.isInvalidated || !me.data?.userId)
+    return null;
+
+  return JSON.stringify([me.data.userId, me.data.relayUserId, me.data.role]);
+}
 
 interface SnapshotRecord {
   schema: typeof SNAPSHOT_SCHEMA_VERSION;
   key: string;
+  account: string;
   origin: string;
   threadId: string;
   runtimeId: string;
@@ -66,6 +80,7 @@ function parseSnapshotRecord(value: unknown): SnapshotRecord | null {
 
   if (
     value.schema !== SNAPSHOT_SCHEMA_VERSION ||
+    typeof value.account !== "string" ||
     typeof value.key !== "string" ||
     value.key.length === 0 ||
     typeof value.origin !== "string" ||
@@ -84,6 +99,7 @@ function parseSnapshotRecord(value: unknown): SnapshotRecord | null {
   return {
     schema: SNAPSHOT_SCHEMA_VERSION,
     key: value.key,
+    account: value.account,
     origin: value.origin,
     threadId: value.threadId,
     runtimeId: value.runtimeId,
@@ -117,10 +133,18 @@ function openDatabase(): Promise<IDBDatabase | null> {
     typeof indexedDB === "undefined"
       ? Promise.resolve(null)
       : new Promise<IDBDatabase | null>((resolve) => {
-          const request = indexedDB.open(
-            THREAD_OPEN_SNAPSHOT_DATABASE,
-            THREAD_OPEN_SNAPSHOT_DATABASE_VERSION,
-          );
+          let request: IDBOpenDBRequest;
+
+          try {
+            request = indexedDB.open(
+              THREAD_OPEN_SNAPSHOT_DATABASE,
+              THREAD_OPEN_SNAPSHOT_DATABASE_VERSION,
+            );
+          } catch {
+            resolve(null);
+
+            return;
+          }
 
           request.onupgradeneeded = () => {
             if (
@@ -141,69 +165,34 @@ function openDatabase(): Promise<IDBDatabase | null> {
   return databasePromise;
 }
 
-let snapshotsPromise: Promise<Map<string, SnapshotRecord>> | null = null;
-
-let startupLoadCompleted = false;
-
-let activeStartupSeeders = 0;
+const pendingReads = new Map<string, Promise<SnapshotRecord | null>>();
 
 const attemptedSeedIdsByClient = new WeakMap<QueryClient, Set<string>>();
 
 export function resetThreadOpenSnapshotsForTest(): void {
   databasePromise = null;
-  snapshotsPromise = null;
-  startupLoadCompleted = false;
-  activeStartupSeeders = 0;
+  pendingReads.clear();
 }
 
-export function loadThreadOpenSnapshots(): Promise<
-  Map<string, SnapshotRecord>
-> {
-  if (snapshotsPromise !== null) return snapshotsPromise;
-  const origin = currentOrigin();
-
-  snapshotsPromise = openDatabase().then(async (database) => {
-    const snapshots = new Map<string, SnapshotRecord>();
-
-    if (database === null || origin === null) return snapshots;
-
-    try {
-      const records = await requestResult(
-        database
-          .transaction(THREAD_OPEN_SNAPSHOT_STORE, "readonly")
-          .objectStore(THREAD_OPEN_SNAPSHOT_STORE)
-          .getAll(),
-      );
-
-      for (const value of records) {
-        const parsed = parseSnapshotRecord(value);
-
-        if (parsed !== null && parsed.origin === origin)
-          snapshots.set(parsed.threadId, parsed);
-      }
-    } catch {
-      return snapshots;
-    }
-
-    return snapshots;
-  });
-
-  return snapshotsPromise;
-}
-
-export async function readThreadOpenSnapshot(
+function readThreadOpenSnapshot(
   threadId: string,
 ): Promise<SnapshotRecord | null> {
   const origin = currentOrigin();
 
-  if (origin === null) return null;
+  if (origin === null) return Promise.resolve(null);
 
-  if (snapshotsPromise !== null) {
-    const snapshots = await snapshotsPromise;
+  const key = snapshotKey(origin, threadId);
+  const existing = pendingReads.get(key);
 
-    return snapshots.get(threadId) ?? null;
-  }
+  if (existing) return existing;
 
+  const read = readRecord(key).finally(() => pendingReads.delete(key));
+  pendingReads.set(key, read);
+
+  return read;
+}
+
+async function readRecord(key: string): Promise<SnapshotRecord | null> {
   const database = await openDatabase();
 
   if (database === null) return null;
@@ -213,12 +202,10 @@ export async function readThreadOpenSnapshot(
       database
         .transaction(THREAD_OPEN_SNAPSHOT_STORE, "readonly")
         .objectStore(THREAD_OPEN_SNAPSHOT_STORE)
-        .get(snapshotKey(origin, threadId)),
+        .get(key),
     );
 
-    const parsed = parseSnapshotRecord(value);
-
-    return parsed !== null && parsed.origin === origin ? parsed : null;
+    return parseSnapshotRecord(value);
   } catch {
     return null;
   }
@@ -308,6 +295,18 @@ export function seedThreadOpenSnapshot(
   threadId: string,
   record: SnapshotRecord,
 ): boolean {
+  const age = Date.now() - record.savedAt;
+
+  if (
+    record.threadId !== threadId ||
+    record.origin !== currentOrigin() ||
+    record.key !== snapshotKey(record.origin, threadId) ||
+    record.account !== snapshotAccount(queryClient) ||
+    age < 0 ||
+    age > THREAD_TIMELINE_DISPLAY_CACHE_MAX_AGE_MS
+  )
+    return false;
+
   const knownRuntimeId =
     queryClient.getQueryData<string>(threadOpenRuntimeIdentityQueryKey()) ??
     getThreadOpenRuntimeId(queryClient);
@@ -349,7 +348,11 @@ export function seedThreadOpenSnapshot(
 
 function measureBytes(value: unknown): number {
   try {
-    return JSON.stringify(value).length * 2;
+    const json = JSON.stringify(value);
+
+    return json.length > THREAD_OPEN_SNAPSHOT_MAX_RECORD_BYTES
+      ? Infinity
+      : serializedByteLength(json);
   } catch {
     return Infinity;
   }
@@ -375,31 +378,11 @@ async function writeRecords(
 
     for (const key of deletedKeys) store.delete(key);
 
-    const committed = await new Promise<boolean>((resolve) => {
-      transaction.oncomplete = () => resolve(true);
-      transaction.onerror = () => resolve(false);
-      transaction.onabort = () => resolve(false);
+    await new Promise<void>((resolve) => {
+      transaction.oncomplete = () => resolve();
+      transaction.onerror = () => resolve();
+      transaction.onabort = () => resolve();
     });
-
-    if (committed && snapshotsPromise !== null) {
-      const pendingSnapshots = snapshotsPromise;
-      const origin = currentOrigin();
-
-      void pendingSnapshots.then((snapshots) => {
-        if (snapshotsPromise !== pendingSnapshots || origin === null) return;
-
-        for (const key of deletedKeys) {
-          const prefix = `${origin}\u0000`;
-
-          if (key.startsWith(prefix))
-            snapshots.delete(key.slice(prefix.length));
-        }
-
-        for (const record of records) {
-          if (record.origin === origin) snapshots.set(record.threadId, record);
-        }
-      });
-    }
   } catch {
     return;
   }
@@ -418,6 +401,7 @@ function whenIdle(callback: () => void): void {
 }
 
 export function createThreadOpenSnapshotWriter(queryClient: QueryClient) {
+  let writerAccount = snapshotAccount(queryClient);
   const pending = new Set<string>();
   const deleted = new Set<string>();
   let targets: ReadonlySet<string> = new Set();
@@ -441,8 +425,15 @@ export function createThreadOpenSnapshotWriter(queryClient: QueryClient) {
       if (origin === null) return;
       const records: SnapshotRecord[] = [];
 
+      const account = snapshotAccount(queryClient);
+
       for (const threadId of pending) {
-        if (!targets.has(threadId)) continue;
+        if (
+          !targets.has(threadId) ||
+          account === null ||
+          account !== writerAccount
+        )
+          continue;
 
         const bootstrap = queryClient.getQueryData<ThreadWithIncludesResponse>(
           threadDetailBootstrapQueryKey(threadId),
@@ -460,12 +451,12 @@ export function createThreadOpenSnapshotWriter(queryClient: QueryClient) {
           timeline === undefined ||
           timeline.delta !== undefined ||
           runtimeId === undefined ||
-          getThreadTimelineRuntimeId(queryClient, threadId) !== runtimeId ||
-          measureBytes(timeline) > THREAD_OPEN_SNAPSHOT_MAX_RECORD_BYTES
+          getThreadTimelineRuntimeId(queryClient, threadId) !== runtimeId
         )
           continue;
 
-        records.push({
+        const record: SnapshotRecord = {
+          account,
           schema: SNAPSHOT_SCHEMA_VERSION,
           key: snapshotKey(origin, threadId),
           origin,
@@ -474,7 +465,11 @@ export function createThreadOpenSnapshotWriter(queryClient: QueryClient) {
           savedAt: Date.now(),
           bootstrap,
           timeline,
-        });
+        };
+
+        if (measureBytes(record) <= THREAD_OPEN_SNAPSHOT_MAX_RECORD_BYTES)
+          records.push(record);
+        else deleted.add(threadId);
       }
 
       pending.clear();
@@ -491,6 +486,11 @@ export function createThreadOpenSnapshotWriter(queryClient: QueryClient) {
   };
 
   const schedule = (threadId: string) => {
+    const account = snapshotAccount(queryClient);
+
+    writerAccount ??= account;
+
+    if (account === null || account !== writerAccount) return;
     pending.add(threadId);
 
     if (timer === null)
@@ -520,6 +520,7 @@ export function createThreadOpenSnapshotWriter(queryClient: QueryClient) {
       for (const threadId of targets)
         if (!next.has(threadId)) deleted.add(threadId);
 
+      for (const threadId of next) deleted.delete(threadId);
       targets = next;
 
       if (deleted.size > 0 && timer === null)
@@ -554,88 +555,47 @@ export async function seedThreadOpenSnapshots(
   threadIds: readonly string[],
   isCurrent: () => boolean,
 ): Promise<void> {
+  const account = snapshotAccount(queryClient);
+
+  if (account === null || !isCurrent()) return;
+
   const attempted = attemptedSeedIds(queryClient);
 
-  if (startupLoadCompleted && snapshotsPromise === null) {
-    const queue = threadIds.filter(
-      (threadId) =>
-        !attempted.has(threadId) &&
-        queryClient.getQueryData(threadDetailBootstrapQueryKey(threadId)) ===
-          undefined &&
-        queryClient.getQueryData(threadTimelineQueryKey(threadId)) ===
-          undefined,
+  for (const id of attempted) if (!threadIds.includes(id)) attempted.delete(id);
+
+  const queue = threadIds.filter(
+    (threadId) =>
+      !attempted.has(threadId) &&
+      queryClient.getQueryData(threadDetailBootstrapQueryKey(threadId)) ===
+        undefined &&
+      queryClient.getQueryData(threadTimelineQueryKey(threadId)) === undefined,
+  );
+
+  while (queue.length > 0 && isCurrent()) {
+    if (isForegroundThreadOpenBusy()) await whenForegroundThreadIdle();
+
+    if (!isCurrent()) return;
+
+    const batch = queue.splice(0, THREAD_OPEN_SNAPSHOT_SEED_BATCH);
+
+    const records = await Promise.all(
+      batch.map(async (threadId) => ({
+        threadId,
+        record: await readThreadOpenSnapshot(threadId),
+      })),
     );
 
-    while (queue.length > 0 && isCurrent()) {
-      await new Promise<void>((resolve) =>
-        setTimeout(resolve, THREAD_OPEN_SNAPSHOT_SEED_STEP_MS),
-      );
-
-      if (isForegroundThreadOpenBusy()) {
-        await whenForegroundThreadIdle();
-
-        if (!isCurrent()) return;
-      }
-
-      const batch = queue.splice(0, THREAD_OPEN_SNAPSHOT_SEED_BATCH);
-
-      const records = await Promise.all(
-        batch.map(async (threadId) => ({
-          threadId,
-          record: await readThreadOpenSnapshot(threadId),
-        })),
-      );
-
-      for (const { threadId, record } of records) {
-        if (!isCurrent()) return;
-        attempted.add(threadId);
-
-        if (record !== null)
-          seedThreadOpenSnapshot(queryClient, threadId, record);
-      }
-    }
-
-    return;
-  }
-
-  activeStartupSeeders += 1;
-
-  try {
-    const snapshots = await loadThreadOpenSnapshots();
-
-    const queue = threadIds.filter((threadId) => {
-      if (snapshots.has(threadId)) return true;
+    for (const { threadId, record } of records) {
+      if (!isCurrent() || account !== snapshotAccount(queryClient)) return;
       attempted.add(threadId);
 
-      return false;
-    });
+      if (record !== null)
+        seedThreadOpenSnapshot(queryClient, threadId, record);
+    }
 
-    while (queue.length > 0 && isCurrent()) {
+    if (queue.length > 0)
       await new Promise<void>((resolve) =>
         setTimeout(resolve, THREAD_OPEN_SNAPSHOT_SEED_STEP_MS),
       );
-
-      if (isForegroundThreadOpenBusy()) {
-        await whenForegroundThreadIdle();
-
-        if (!isCurrent()) return;
-      }
-
-      for (const threadId of queue.splice(0, THREAD_OPEN_SNAPSHOT_SEED_BATCH)) {
-        const record = snapshots.get(threadId);
-
-        if (record !== undefined && isCurrent()) {
-          attempted.add(threadId);
-          seedThreadOpenSnapshot(queryClient, threadId, record);
-        }
-      }
-    }
-  } finally {
-    activeStartupSeeders -= 1;
-
-    if (activeStartupSeeders === 0) {
-      startupLoadCompleted = true;
-      snapshotsPromise = null;
-    }
   }
 }

@@ -33,6 +33,40 @@ describe("Codex model catalogs per plan", () => {
     },
   ];
 
+  it("revalidates only the authenticated worker's exact catalog and invalidates on an account error", async () => {
+    const pool = await createPool("event-stream", accounts());
+
+    const get = (validator: string) =>
+      pool.hub().handle(
+        new Request(
+          `https://hub.invalid${ROUTE}/v1/models?client_version=${CLIENT_VERSION}`,
+          {
+            headers: {
+              ...pool.turnHeaders(),
+              "x-omnyo-models-digest": validator,
+            },
+          },
+        ),
+        "codex",
+        "/v1/models",
+      );
+
+    const first = await get("offer");
+    const digest = first.headers.get("x-omnyo-models-digest");
+    expect(digest).toMatch(/^[a-f0-9]{64}$/u);
+    const bytes = await first.text();
+    expect(bytes).toContain(ASTRA);
+    pool.attempts.length = 0;
+    const second = await get(digest!);
+    expect(second.status).toBe(204);
+    expect(await second.text()).toBe("");
+    expect(pool.attempts).toEqual([]);
+    pool.markError("promax-account");
+    const changed = await get(digest!);
+    expect(changed.status).toBe(200);
+    expect(await changed.text()).not.toContain(ASTRA);
+  });
+
   it("lists every enabled plan's models and routes a plan-only model straight to its plan", async () => {
     const pool = await createPool("event-stream", accounts());
 

@@ -1,6 +1,7 @@
 import { SQLiteSyncDialect } from "drizzle-orm/sqlite-core";
 import { expect, it, vi } from "vitest";
 import {
+  THREAD_CONTEXT_CLEAR_OPERATION,
   encodeClientTurnRequestIdNumber,
   threadScope,
   turnScope,
@@ -13,6 +14,8 @@ import {
   getActiveStoredTurnId,
   getHighWaterMarks,
   getLastStoredTurnRequestEvent,
+  getLatestCompletedThreadContextClearSequence,
+  getLatestRequestTokenUsageRow,
   getLatestThreadSequence,
   getStoredProviderSession,
   insertEvents,
@@ -31,6 +34,11 @@ import {
 import { ensurePersonalProject } from "../../src/data/projects.js";
 import { createThread } from "../../src/data/threads.js";
 import { noopNotifier } from "../../src/notifier.js";
+import {
+  createDbTestFixture,
+  insertThreadEvents,
+  makeEventInput,
+} from "../helpers/event-fixtures.js";
 import { createMigratedConnection } from "../helpers/migrated-connection.js";
 
 const requestId = encodeClientTurnRequestIdNumber({ value: 1 });
@@ -177,6 +185,105 @@ it.each(cases)(
     }
   },
 );
+
+it("reuses request usage and clear queries across threads, sequence bounds and transactions", () => {
+  const { db, thread, project } = createDbTestFixture();
+
+  try {
+    const other = createThread(db, noopNotifier, {
+      projectId: project.id,
+      providerId: "claude-code",
+    });
+
+    const usage = (sequence: number, turnId: string, inputTokens: number) =>
+      makeEventInput(thread.id, sequence, "thread/tokenUsage/updated", {
+        turnId,
+        data: { tokenUsage: { last: { cacheReadInputTokens: inputTokens } } },
+      });
+
+    const clearEvent = (sequence: number, status: "completed" | "failed") =>
+      makeEventInput(thread.id, sequence, "system/operation", {
+        data: { operation: THREAD_CONTEXT_CLEAR_OPERATION, status },
+      });
+
+    insertThreadEvents(db, [
+      usage(1, "root", 10),
+      clearEvent(2, "completed"),
+      makeEventInput(thread.id, 3, "turn/started", {
+        turnId: "child",
+        parentToolCallId: "nested",
+      }),
+      usage(4, "child", 20),
+      usage(5, "root", 0),
+    ]);
+
+    const check = (connection: DbQueryConnection) => {
+      const clear = (atOrBeforeSequence?: number) =>
+        getLatestCompletedThreadContextClearSequence(connection, {
+          threadId: thread.id,
+          atOrBeforeSequence,
+        });
+
+      const latest = (threadId: string, sequenceStart: number) =>
+        getLatestRequestTokenUsageRow(connection, { threadId, sequenceStart });
+
+      expect(clear()).toBe(2);
+      expect(clear(1)).toBeNull();
+      expect(clear(2)).toBe(2);
+      expect(
+        getLatestCompletedThreadContextClearSequence(connection, {
+          threadId: other.id,
+        }),
+      ).toBeNull();
+      expect(latest(thread.id, 1)?.sequence).toBe(1);
+      expect(latest(thread.id, 2)).toBeNull();
+      expect(latest(other.id, 1)).toBeNull();
+    };
+
+    check(db);
+    const prepare = vi.spyOn(db.$client, "prepare");
+
+    try {
+      check(db);
+      db.transaction(check);
+      expect(prepare).not.toHaveBeenCalled();
+    } finally {
+      prepare.mockRestore();
+    }
+
+    expect(() =>
+      db.transaction((tx) => {
+        const threadId = thread.id;
+        insertThreadEvents(db, [
+          usage(6, "root", 30),
+          clearEvent(7, "completed"),
+          clearEvent(8, "failed"),
+        ]);
+
+        expect(
+          getLatestCompletedThreadContextClearSequence(tx, { threadId }),
+        ).toBe(7);
+        expect(
+          getLatestCompletedThreadContextClearSequence(tx, {
+            threadId,
+            atOrBeforeSequence: 6,
+          }),
+        ).toBe(2);
+        expect(
+          getLatestRequestTokenUsageRow(tx, { threadId, sequenceStart: 1 })
+            ?.sequence,
+        ).toBe(6);
+        expect(
+          getLatestRequestTokenUsageRow(tx, { threadId, sequenceStart: 7 }),
+        ).toBeNull();
+        throw new Error("roll back");
+      }),
+    ).toThrow("roll back");
+    check(db);
+  } finally {
+    db.$client.close();
+  }
+});
 
 const timelineFixture = [
   { type: "provider/warning", scope: threadScope() },

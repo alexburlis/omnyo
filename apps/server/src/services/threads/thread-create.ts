@@ -906,6 +906,40 @@ function resolveCreateThreadPluginMetadata(
   };
 }
 
+function resolveThreadLineage(request: ThreadCreateServiceRequestInput) {
+  const originKind = request.originKind ?? null;
+  const { parentThreadId, launchedByThreadId } = request;
+
+  const sourceThreadId =
+    request.sourceThreadId ??
+    (originKind !== null ? parentThreadId : undefined);
+
+  if (launchedByThreadId === undefined)
+    return {
+      originKind,
+      sourceThreadId,
+      hierarchyParentThreadId: originKind === null ? parentThreadId : undefined,
+    };
+
+  if (
+    request.idle ||
+    (parentThreadId !== undefined && parentThreadId !== launchedByThreadId) ||
+    (originKind === "handoff" && sourceThreadId !== launchedByThreadId)
+  )
+    throw new ApiError(
+      403,
+      "forbidden",
+      "A chat can only start a child of itself or hand off its own conversation.",
+    );
+
+  return {
+    originKind,
+    sourceThreadId,
+    hierarchyParentThreadId:
+      originKind === "handoff" ? undefined : launchedByThreadId,
+  };
+}
+
 export async function createThreadFromRequest(
   deps: ThreadCreateDeps,
   rawRequestInput: ThreadCreateServiceRequestInput,
@@ -963,18 +997,10 @@ export async function createThreadFromRequest(
 
   const pluginMetadata = resolveCreateThreadPluginMetadata(rawRequestInput);
   const requestInput = { ...rawRequestInput };
-  requestInput.input = (
-    await appendPluginMentionContext({ input: requestInput.input })
-  ).input;
   assertProjectWorkspaceCompatibility(project, requestInput);
-  const originKind = requestInput.originKind ?? null;
 
-  const sourceThreadId =
-    requestInput.sourceThreadId ??
-    (originKind !== null ? requestInput.parentThreadId : undefined);
-
-  const hierarchyParentThreadId =
-    originKind === null ? requestInput.parentThreadId : undefined;
+  const { originKind, sourceThreadId, hierarchyParentThreadId } =
+    resolveThreadLineage(requestInput);
 
   if (
     hierarchyParentThreadId &&
@@ -1081,6 +1107,9 @@ export async function createThreadFromRequest(
     }
   }
 
+  requestInput.input = (
+    await appendPluginMentionContext({ input: requestInput.input })
+  ).input;
   await deps.providerRegistry.whenRegistrationsSettled();
 
   const {

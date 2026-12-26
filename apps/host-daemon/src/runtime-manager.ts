@@ -236,7 +236,12 @@ export interface RuntimeManagerReapIdleProviderSessionsResult {
   retainedSessions: Array<RetainedProviderSession & { environmentId: string }>;
 }
 
-type ReleaseThreadActiveTurnPolicy = "interrupt" | "keep";
+interface ReleaseThreadFromOtherEnvironmentsArgs {
+  activeTurn: "interrupt" | "keep";
+  environmentId: string;
+  forceForUpdate?: true;
+  threadId: string;
+}
 
 interface ReleaseThreadFromOtherEnvironmentsResult {
   activeTurnEnvironmentIds: string[];
@@ -827,11 +832,9 @@ export class RuntimeManager {
     return runInSerialLane(this.threadControlTails, threadId, work);
   }
 
-  async releaseThreadFromOtherEnvironments(args: {
-    activeTurn: ReleaseThreadActiveTurnPolicy;
-    environmentId: string;
-    threadId: string;
-  }): Promise<ReleaseThreadFromOtherEnvironmentsResult> {
+  async releaseThreadFromOtherEnvironments(
+    args: ReleaseThreadFromOtherEnvironmentsArgs,
+  ): Promise<ReleaseThreadFromOtherEnvironmentsResult> {
     await this.waitForThreadCommandsInOtherEnvironments(args);
 
     return this.enqueueThreadControl(args.threadId, () =>
@@ -860,11 +863,9 @@ export class RuntimeManager {
     }
   }
 
-  private async releaseThreadFromOtherEnvironmentsOnce(args: {
-    activeTurn: ReleaseThreadActiveTurnPolicy;
-    environmentId: string;
-    threadId: string;
-  }): Promise<ReleaseThreadFromOtherEnvironmentsResult> {
+  private async releaseThreadFromOtherEnvironmentsOnce(
+    args: ReleaseThreadFromOtherEnvironmentsArgs,
+  ): Promise<ReleaseThreadFromOtherEnvironmentsResult> {
     const staleEntries = [...this.entries.values()].filter(
       (entry) =>
         entry.environmentId !== args.environmentId &&
@@ -884,7 +885,12 @@ export class RuntimeManager {
 
     const stopResults = await Promise.all(
       releasedEntries.map((entry) =>
-        entry.runtime.stopThread({ threadId: args.threadId }),
+        entry.runtime.stopThread({
+          threadId: args.threadId,
+          ...(args.forceForUpdate
+            ? { forceForUpdate: args.forceForUpdate }
+            : {}),
+        }),
       ),
     );
 

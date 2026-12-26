@@ -23,6 +23,7 @@ import {
   codexRawResponseItemCompletedParamsSchema,
   codexSubAgentActivityItemSchema,
   codexThreadClosedParamsSchema,
+  type CodexBridgeEnvelope,
   type CodexSubAgentActivityItem,
   type CodexTurn,
 } from "./schemas.js";
@@ -217,62 +218,13 @@ const codexProviderThreadIdParamsSchema = z
   .passthrough();
 
 function extractCodexProviderThreadId(
-  event: ProviderRuntimeEvent,
-  parsedEnvelope?: { method: string; params: unknown } | null,
+  event: CodexBridgeEnvelope,
 ): string | undefined {
-  const envelopeData =
-    parsedEnvelope !== undefined
-      ? parsedEnvelope
-      : (() => {
-          const parsed = codexBridgeEnvelopeSchema.safeParse(event);
+  const params = codexProviderThreadIdParamsSchema.safeParse(event.params);
 
-          return parsed.success
-            ? { method: parsed.data.method, params: parsed.data.params }
-            : null;
-        })();
-
-  if (!envelopeData) {
-    return undefined;
-  }
-
-  const params = codexProviderThreadIdParamsSchema.safeParse(
-    envelopeData.params,
-  );
-
-  if (!params.success) {
-    return undefined;
-  }
-
-  return params.data.threadId ?? params.data.thread?.id;
-}
-
-function toCodexRawNotification(
-  event: ProviderRuntimeEvent,
-  expectedMethod?: string,
-  parsedEnvelope?: { method: string; params: unknown } | null,
-): { method: string; params: unknown } | null {
-  const rawMethod =
-    parsedEnvelope !== undefined
-      ? parsedEnvelope?.method
-      : typeof event.method === "string"
-        ? event.method
-        : undefined;
-
-  if (expectedMethod && rawMethod !== expectedMethod) {
-    return null;
-  }
-
-  if (parsedEnvelope !== undefined) {
-    return parsedEnvelope;
-  }
-
-  const envelope = codexBridgeEnvelopeSchema.safeParse(event);
-
-  if (!envelope.success) {
-    return null;
-  }
-
-  return { method: envelope.data.method, params: envelope.data.params };
+  return params.success
+    ? (params.data.threadId ?? params.data.thread?.id)
+    : undefined;
 }
 
 function normalizeCommandOutputNewlines(output: string): string {
@@ -466,6 +418,17 @@ export function createCodexEventTranslator(
     string
   >();
 
+  const childrenAwaitingDelegation = new Map<string, ThreadDelta[]>();
+
+  function observeChildThread(threadId: string): void {
+    if (
+      !trackedSubAgentCallIdsByAgentThreadId.has(threadId) &&
+      !childrenAwaitingDelegation.has(threadId)
+    ) {
+      childrenAwaitingDelegation.set(threadId, []);
+    }
+  }
+
   const delegationParentToolCallIdsByTurnId = new Map<string, string>();
 
   const pendingDelegationTurnLinksByProviderThreadId = new Map<
@@ -627,23 +590,10 @@ export function createCodexEventTranslator(
     }
   }
 
-  function clearClosedThreadState(
-    event: ProviderRuntimeEvent,
-    parsedEnvelope?: { method: string; params: unknown } | null,
-  ): ThreadDelta[] {
-    const rawEvent = toCodexRawNotification(
-      event,
-      "thread/closed",
-      parsedEnvelope,
-    );
+  function clearClosedThreadState(event: CodexBridgeEnvelope): ThreadDelta[] {
+    if (event.method !== "thread/closed") return [];
 
-    if (!rawEvent) {
-      return [];
-    }
-
-    const paramsResult = codexThreadClosedParamsSchema.safeParse(
-      rawEvent.params,
-    );
+    const paramsResult = codexThreadClosedParamsSchema.safeParse(event.params);
 
     if (!paramsResult.success) {
       return [];
@@ -678,6 +628,7 @@ export function createCodexEventTranslator(
   function clearCodexDelegationParentState(
     providerThreadId: string,
   ): ThreadDelta[] {
+    childrenAwaitingDelegation.delete(providerThreadId);
     interactionKindsByProviderThreadId.delete(providerThreadId);
     unclassifiedInteractionsByProviderThreadId.delete(providerThreadId);
     delegationParentToolCallIdsByProviderThreadId.delete(providerThreadId);
@@ -1286,6 +1237,18 @@ export function createCodexEventTranslator(
       providerThreadId: tracked.parentProviderThreadId,
     });
 
+    const earlyTurns = childrenAwaitingDelegation.get(tracked.agentThreadId);
+    childrenAwaitingDelegation.delete(tracked.agentThreadId);
+
+    if (openDelta && earlyTurns?.length) {
+      return [
+        openDelta,
+        ...completeFinishedCodexSubAgentTurns(
+          attachCodexDelegationParentLinks(earlyTurns, tracked.agentThreadId),
+        ),
+      ];
+    }
+
     return openDelta ? [openDelta] : [];
   }
 
@@ -1485,6 +1448,17 @@ export function createCodexEventTranslator(
         }
       }
 
+      const earlyTurns = childrenAwaitingDelegation.get(providerThreadId);
+
+      if (
+        earlyTurns &&
+        (delta.kind === "turn.open" || delta.kind === "turn.boundary") &&
+        !delegationParentToolCallIdsByProviderThreadId.has(providerThreadId)
+      ) {
+        earlyTurns.push(delta);
+        continue;
+      }
+
       materialized.push(
         ...attachCodexDelegationParentLinks([delta], providerThreadId),
       );
@@ -1545,10 +1519,9 @@ export function createCodexEventTranslator(
   }
 
   function translateCodexSubAgentActivity(
-    event: ProviderRuntimeEvent,
-    parsedEnvelope?: { method: string; params: unknown } | null,
+    event: CodexBridgeEnvelope,
   ): ThreadDelta[] | null {
-    const activity = parseCodexSubAgentActivityEvent(event, parsedEnvelope);
+    const activity = parseCodexSubAgentActivityEvent(event);
 
     if (!activity) {
       return null;
@@ -1660,21 +1633,12 @@ export function createCodexEventTranslator(
   }
 
   function consumeCodexRawResponseItem(
-    event: ProviderRuntimeEvent,
-    parsedEnvelope?: { method: string; params: unknown } | null,
+    event: CodexBridgeEnvelope,
   ): ThreadDelta[] | null {
-    const rawEvent = toCodexRawNotification(
-      event,
-      "rawResponseItem/completed",
-      parsedEnvelope,
-    );
-
-    if (!rawEvent) {
-      return null;
-    }
+    if (event.method !== "rawResponseItem/completed") return null;
 
     const paramsResult = codexRawResponseItemCompletedParamsSchema.safeParse(
-      rawEvent.params,
+      event.params,
     );
 
     if (!paramsResult.success) {
@@ -1958,34 +1922,23 @@ export function createCodexEventTranslator(
 
     const parsed = codexBridgeEnvelopeSchema.safeParse(event);
 
-    const parsedEnvelope = parsed.success
-      ? { method: parsed.data.method, params: parsed.data.params }
-      : null;
+    if (!parsed.success) return [];
 
-    const closedThreadDeltas = clearClosedThreadState(event, parsedEnvelope);
+    const envelope = parsed.data;
+    const closedThreadDeltas = clearClosedThreadState(envelope);
 
     if (closedThreadDeltas.length > 0) {
       return closedThreadDeltas;
     }
 
-    const rawResponseDeltas = consumeCodexRawResponseItem(
-      event,
-      parsedEnvelope,
-    );
+    const rawResponseDeltas = consumeCodexRawResponseItem(envelope);
 
     if (rawResponseDeltas !== null) {
       return rawResponseDeltas;
     }
 
-    const providerThreadId = extractCodexProviderThreadId(
-      event,
-      parsedEnvelope,
-    );
-
-    const subAgentActivityDeltas = translateCodexSubAgentActivity(
-      event,
-      parsedEnvelope,
-    );
+    const providerThreadId = extractCodexProviderThreadId(envelope);
+    const subAgentActivityDeltas = translateCodexSubAgentActivity(envelope);
 
     if (subAgentActivityDeltas !== null) {
       return reconcileRawCommandOutputLifecycle(
@@ -1995,7 +1948,7 @@ export function createCodexEventTranslator(
     }
 
     const parentLinkedDeltas = materializeUnclassifiedCodexInteractions(
-      translateCodexEventToDeltas(event, eventTranslationState),
+      translateCodexEventToDeltas(envelope, eventTranslationState),
       providerThreadId,
     );
 
@@ -2030,6 +1983,7 @@ export function createCodexEventTranslator(
     configureInjectedTools,
     getThreadGitWritableRoots,
     isSubAgentOpen,
+    observeChildThread,
     openTurnFromStartResponse,
     prepareTurnStart: queueNativeTurnStartClientRequestId,
     prepareWorkspaceWriteGitRoots,
@@ -2055,31 +2009,23 @@ interface CodexTrackedSubAgent {
 }
 
 function parseCodexSubAgentActivityEvent(
-  event: ProviderRuntimeEvent,
-  parsedEnvelope?: { method: string; params: unknown } | null,
+  event: CodexBridgeEnvelope,
 ): CodexSubAgentActivityEvent | null {
-  const envelopeData =
-    parsedEnvelope !== undefined
-      ? parsedEnvelope
-      : (() => {
-          const parsed = codexBridgeEnvelopeSchema.safeParse(event);
+  const { params } = event;
 
-          return parsed.success
-            ? { method: parsed.data.method, params: parsed.data.params }
-            : null;
-        })();
+  if (event.method !== "item/completed" || !params) return null;
 
-  if (!envelopeData || envelopeData.method !== "item/completed") {
+  const candidate = params.item;
+
+  if (
+    !candidate ||
+    typeof candidate !== "object" ||
+    !("type" in candidate) ||
+    candidate.type !== "subAgentActivity"
+  )
     return null;
-  }
 
-  const params = envelopeData.params as Record<string, unknown> | undefined;
-
-  if (!params) {
-    return null;
-  }
-
-  const item = codexSubAgentActivityItemSchema.safeParse(params.item);
+  const item = codexSubAgentActivityItemSchema.safeParse(candidate);
 
   if (
     !item.success ||

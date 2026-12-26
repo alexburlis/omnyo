@@ -468,12 +468,17 @@ describe("bindSdkToPlugin", () => {
       return request.promise;
     });
 
-    for (const id of ["thr_1", "thr_2"]) {
+    for (const id of ["thr_1", "thr_2", "thr_other"]) {
       queryClient.setQueryData(
         threadQueryKey(id),
         makeThreadWithRuntime({ id, parentThreadId: null }),
       );
     }
+
+    const listKey = threadListQueryKey({ archived: false });
+    const sidebarKey = sidebarNavigationQueryKey();
+    queryClient.setQueryData(listKey, []);
+    queryClient.setQueryData(sidebarKey, makeSidebarBootstrapResponse());
 
     const cancelQueries = vi.spyOn(queryClient, "cancelQueries");
     const bound = bindSdkToPlugin(sdk, "thread-list", queryClient);
@@ -492,7 +497,19 @@ describe("bindSdkToPlugin", () => {
         ),
       ).toEqual(["thr_parent", "thr_parent"]);
     });
-    expect(cancelQueries).toHaveBeenCalledTimes(4);
+
+    const cancellations = cancelQueries.mock.calls.map(([filter]) =>
+      queryClient
+        .getQueryCache()
+        .findAll(filter)
+        .map((query) => query.queryKey),
+    );
+
+    expect(cancellations).toEqual([
+      [threadQueryKey("thr_1"), threadQueryKey("thr_2")],
+      [listKey],
+      [sidebarKey],
+    ]);
 
     for (const id of ["thr_1", "thr_2"]) {
       pending

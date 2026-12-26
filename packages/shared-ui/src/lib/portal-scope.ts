@@ -1,6 +1,9 @@
 import {
   createContext,
+  useCallback,
   useContext,
+  useEffect,
+  useState,
   useSyncExternalStore,
   type Context,
 } from "react";
@@ -37,10 +40,49 @@ export const pluginPortalVisibility = {
 
 declare const __OMNYO_PLUGIN_ID__: string | undefined;
 
-export function usePortalScopeProps(ownerPluginId?: string): {
-  "data-omnyo-portaled-overlay": "";
-  "data-omnyo-plugin-root"?: "";
-  "data-omnyo-plugin"?: string;
+export const TransientOverlayContext = createContext<Set<() => void> | null>(
+  null,
+);
+
+export function useDismissOnOwnerHide(open: boolean, dismiss: () => void) {
+  const dismissals = useContext(TransientOverlayContext);
+  useEffect(() => {
+    if (!open || !dismissals) return;
+    dismissals.add(dismiss);
+
+    return () => {
+      dismissals.delete(dismiss);
+    };
+  }, [dismiss, dismissals, open]);
+}
+
+export function useTransientOpenState({
+  open,
+  defaultOpen,
+  onOpenChange,
+}: {
+  open?: boolean;
+  defaultOpen?: boolean;
+  onOpenChange?: (open: boolean) => void;
+}) {
+  const owner = useContext(TransientOverlayContext);
+  const [internalOpen, setOpen] = useState(defaultOpen ?? false);
+
+  const change = useCallback(
+    (next: boolean) => {
+      if (open === undefined) setOpen(next);
+      onOpenChange?.(next);
+    },
+    [open, onOpenChange],
+  );
+
+  const current = open ?? internalOpen;
+  useDismissOnOwnerHide(current, () => change(false));
+
+  return owner ? { open: current, onOpenChange: change } : {};
+}
+
+export function usePortalRetentionProps(): {
   "data-omnyo-retention-scope"?: string;
   "data-omnyo-retention-hidden"?: "";
 } {
@@ -71,15 +113,21 @@ export function usePortalScopeProps(ownerPluginId?: string): {
     getVisible,
   );
 
+  return {
+    "data-omnyo-retention-scope": retentionScope,
+    "data-omnyo-retention-hidden": visible ? undefined : "",
+  };
+}
+
+export function usePortalScopeProps(ownerPluginId?: string) {
   const pluginId =
     ownerPluginId ??
     (typeof __OMNYO_PLUGIN_ID__ === "string" ? __OMNYO_PLUGIN_ID__ : undefined);
 
   return {
-    "data-omnyo-retention-scope": retentionScope,
-    "data-omnyo-retention-hidden": visible ? undefined : "",
-    "data-omnyo-portaled-overlay": "",
-    "data-omnyo-plugin-root": "",
+    ...usePortalRetentionProps(),
+    "data-omnyo-portaled-overlay": "" as const,
+    "data-omnyo-plugin-root": "" as const,
     ...(pluginId !== undefined ? { "data-omnyo-plugin": pluginId } : {}),
   };
 }

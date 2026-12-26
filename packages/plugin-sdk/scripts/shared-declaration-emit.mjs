@@ -7,6 +7,37 @@ export const declarationId = (id) =>
     ? id
     : id.replace(/\.([cm]?ts|tsx)$/, ".d.$1").replace(/\.d\.tsx$/, ".d.ts");
 
+function declarationHost(options) {
+  const host = ts.createCompilerHost(options);
+  const getSourceFile = host.getSourceFile.bind(host);
+  const sources = new Map();
+
+  host.getSourceFile = (file, target, onError, fresh) => {
+    const cached = sources.get(file);
+
+    const languageVersion =
+      typeof target === "number" ? target : target.languageVersion;
+
+    if (
+      !fresh &&
+      cached &&
+      cached.languageVersion === languageVersion &&
+      cached.impliedNodeFormat === target.impliedNodeFormat
+    ) {
+      return cached;
+    }
+
+    const source = getSourceFile(file, target, onError, fresh);
+
+    if (source) sources.set(file, source);
+    else sources.delete(file);
+
+    return source;
+  };
+
+  return host;
+}
+
 export function sharedDeclarationEmit(entries, resolveSource) {
   const configCache = new Map();
   const programs = new Map();
@@ -78,52 +109,54 @@ export function sharedDeclarationEmit(entries, resolveSource) {
     return result;
   }
 
-  const initialConfig = compilerConfig(entries[0]);
+  function createProgram(config, roots) {
+    const previous = programs.get(config.key);
+    const host = previous?.host ?? declarationHost(config.options);
 
-  const discovery = ts.createProgram(
-    [...entries, ...initialConfig.ambientFiles],
-    initialConfig.options,
-  );
+    const program = ts.createProgram(
+      roots,
+      config.options,
+      host,
+      previous?.program,
+    );
 
-  programs.set(initialConfig.key, discovery);
+    programs.set(config.key, { host, program });
+
+    return program;
+  }
 
   function programFor(file) {
     const config = compilerConfig(file);
-    const previous = programs.get(config.key);
+    const previous = programs.get(config.key)?.program;
     const source = previous?.getSourceFile(file);
 
-    if (!source || previous.isSourceFileFromExternalLibrary(source)) {
-      programs.set(
-        config.key,
-        ts.createProgram(
-          [
-            ...new Set([
-              ...config.ambientFiles,
-              ...(previous?.getRootFileNames() ?? []),
-              file,
-            ]),
-          ],
-          config.options,
-          undefined,
-          previous ?? discovery,
-        ),
-      );
+    if (source && !previous.isSourceFileFromExternalLibrary(source)) {
+      return previous;
     }
 
-    return programs.get(config.key);
+    return createProgram(config, [
+      ...new Set([
+        ...config.ambientFiles,
+        ...(previous?.getRootFileNames() ?? []),
+        file,
+      ]),
+    ]);
   }
 
+  const initialConfig = compilerConfig(entries[0]);
+
+  const discovery = createProgram(initialConfig, [
+    ...entries,
+    ...initialConfig.ambientFiles,
+  ]);
+
   const declarations = new Map();
+  const sourceIds = new Map();
 
-  const sources = new Map(
-    discovery
-      .getSourceFiles()
-      .map((source) => [path.resolve(source.fileName), source]),
-  );
-
-  const sourceIds = new Map(
-    [...sources.keys()].map((id) => [declarationId(id), id]),
-  );
+  for (const source of discovery.getSourceFiles()) {
+    const id = path.resolve(source.fileName);
+    sourceIds.set(declarationId(id), id);
+  }
 
   return {
     name: "shared-declaration-emit",
@@ -138,7 +171,7 @@ export function sharedDeclarationEmit(entries, resolveSource) {
         files.add(path.resolve(sourcePath));
       }
 
-      for (const program of programs.values()) {
+      for (const { program } of programs.values()) {
         for (const sourceFile of program.getSourceFiles()) {
           if (!program.isSourceFileDefaultLibrary(sourceFile)) {
             files.add(path.resolve(sourceFile.fileName));

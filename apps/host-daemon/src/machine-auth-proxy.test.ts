@@ -1,7 +1,7 @@
 import http from "node:http";
 import https from "node:https";
 import { once } from "node:events";
-import { randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -12,6 +12,10 @@ import { SHARED_PROVIDER_BASE_PATH } from "@omnyo/host-daemon-contract";
 import { spawnPortableOutputProcess } from "@omnyo/process-utils";
 import {
   decodeHistory,
+  HistoryChunks,
+  HISTORY_CHUNKS,
+  HISTORY_CHUNKS_HEADER,
+  HISTORY_CHUNKS_PACKED,
   HISTORY_IMAGES,
   HISTORY_IMAGES_PACKED,
   HISTORY_PACKED,
@@ -26,6 +30,7 @@ import {
   unpackHistory,
   type HistoryEntry,
 } from "omnyo-plugin-account-pool/history";
+import { MachineRoutes } from "./machine-routes.js";
 import { createDarwinAgentSandbox } from "./agent-process-containment.js";
 import { WebSocket, WebSocketServer, type RawData } from "ws";
 import {
@@ -327,6 +332,58 @@ describe("startMachineAuthProxy", () => {
       OMNYO_RUN_TOKEN_HEADER,
     ])
       expect(received?.[name]).toBeUndefined();
+  });
+
+  it("reuses exact model bytes after revalidation without crossing tokens or client versions", async () => {
+    const body = JSON.stringify({ models: [{ slug: "test-model" }] });
+    const digest = createHash("sha256").update(body).digest("hex");
+    const seen: unknown[] = [];
+
+    const upstream = http.createServer((request, response) => {
+      const validator = request.headers["x-omnyo-models-digest"];
+      seen.push(validator);
+      response.setHeader("x-omnyo-models-digest", digest);
+      response.setHeader("etag", '"test"');
+
+      if (validator === digest) response.writeHead(204).end();
+      else
+        response
+          .writeHead(200, { "content-type": "application/json" })
+          .end(body);
+    });
+
+    const port = await listen(upstream);
+
+    const proxy = await startMachineAuthProxy({
+      serverUrl: `http://127.0.0.1:${port}`,
+      serverHeaders: { authorization: "Bearer synthetic-machine" },
+    });
+
+    proxies.push(proxy);
+
+    for (const [token, version] of [
+      ["one", "1"],
+      ["one", "1"],
+      ["two", "1"],
+      ["two", "2"],
+    ] as const) {
+      const response = await fetch(
+        `${proxy.serverUrl}${SHARED_PROVIDER_BASE_PATH}/v1/models?client_version=${version}`,
+        {
+          headers: {
+            "x-omnyo-account-pool-token": token,
+            "x-omnyo-models-digest": "forged",
+          },
+        },
+      );
+
+      expect(response.status).toBe(200);
+      expect(response.headers.get("x-omnyo-models-digest")).toBeNull();
+      expect(response.headers.get("etag")).toBe('"test"');
+      expect(await response.text()).toBe(body);
+    }
+
+    expect(seen).toEqual(["offer", digest, "offer", "offer"]);
   });
 
   it("normalizes provider bearer and API-key headers independently of machine authentication", async () => {
@@ -1102,6 +1159,88 @@ describe("startMachineAuthProxy", () => {
     expect(retry?.body).toEqual(Buffer.from(third.bytes));
   });
 
+  it("negotiates chunk reuse, sends one original on a cold miss, and respects a hub downgrade", async () => {
+    const receiver = new HistoryChunks("receiver");
+    onTestFinished(() => receiver.clear());
+
+    const images = Array.from(
+      { length: 4 },
+      () =>
+        "data:image/jpeg;base64," + randomBytes(128 * 1024).toString("base64"),
+    );
+
+    const turn = (label: string) =>
+      historyEntry(
+        Buffer.from(
+          JSON.stringify({
+            input: images.map((image_url) => ({ label, image_url })),
+          }),
+        ),
+      );
+
+    const accepted: string[] = [];
+    let last: HistoryEntry | undefined;
+
+    const fixture = await historyProxyFixture(async (upload, response) => {
+      const marker = upload.headers[HISTORY_HEADER];
+
+      const entry =
+        upload.path === responsesPath
+          ? historyEntry(upload.body)
+          : marker === HISTORY_CHUNKS || marker === HISTORY_CHUNKS_PACKED
+            ? await receiver.unpack(
+                "thread",
+                upload.body,
+                marker === HISTORY_CHUNKS_PACKED,
+              )
+            : await unpackHistory(last, upload.body, marker === HISTORY_PACKED);
+
+      if (!entry) {
+        response.writeHead(409, { [HISTORY_HEADER]: HISTORY_MISS }).end();
+
+        return;
+      }
+
+      accepted.push(entry.digest);
+      last = entry;
+      const supported = accepted.length <= 2;
+
+      if (supported) receiver.remember("thread", entry);
+      response
+        .writeHead(200, {
+          [HISTORY_HEADER]: historyAck(entry, supported),
+        })
+        .end();
+    });
+
+    const turns = ["a", "metadata changed", "after restart", "old hub"].map(
+      turn,
+    );
+
+    for (const [i, entry] of turns.entries()) {
+      if (i === 2) receiver.clear();
+      expect((await fixture.send(entry)).status).toBe(200);
+    }
+
+    expect(accepted).toEqual(turns.map((entry) => entry.digest));
+    expect(fixture.uploads).toHaveLength(5);
+    const [seed, delta, miss, fallback, downgraded] = fixture.uploads;
+    expect(seed?.headers[HISTORY_CHUNKS_HEADER]).toBe(HISTORY_CHUNKS);
+
+    for (const upload of [delta, miss]) {
+      expect(upload?.path).toBe(historyPath);
+      expect([HISTORY_CHUNKS, HISTORY_CHUNKS_PACKED]).toContain(
+        upload?.headers[HISTORY_HEADER],
+      );
+      expect(upload?.body.length).toBeLessThan(turns[0]!.bytes.length / 2);
+    }
+
+    expect(fallback?.body.equals(turns[2]!.bytes)).toBe(true);
+    expect([HISTORY_CHUNKS, HISTORY_CHUNKS_PACKED]).not.toContain(
+      downgraded?.headers[HISTORY_HEADER],
+    );
+  });
+
   it("keeps negotiating delta patches across interleaved requests and evicts only the missed base", async () => {
     const cached = new Map<string, HistoryEntry>();
 
@@ -1637,6 +1776,104 @@ describe("startMachineAuthProxy", () => {
     }
 
     expect(upstreamRequests).toBe(3);
+  });
+
+  it("keeps Connect credentials off direct pool requests and only falls back before writing", async () => {
+    trustTlsPskUpstream();
+    const routes = new MachineRoutes();
+    const directBodies: string[] = [];
+    const directHeaders: http.IncomingHttpHeaders[] = [];
+    const relayBodies: string[] = [];
+
+    const relay = http.createServer((request, response) => {
+      request.setEncoding("utf8");
+      request.on("data", (chunk: string) => relayBodies.push(chunk));
+      request.on("end", () => response.end("relay"));
+    });
+
+    const direct = https.createServer(
+      { ...TLS_PSK_OPTIONS, pskCallback: () => TLS_PSK },
+      (request, response) => {
+        directHeaders.push(request.headers);
+        request.setEncoding("utf8");
+        request.on("data", (chunk: string) => directBodies.push(chunk));
+        request.on("end", () => {
+          if (directBodies.length > 1) response.destroy();
+          else response.end("direct");
+        });
+      },
+    );
+
+    const [port, relayPort] = await Promise.all([
+      listen(direct),
+      listen(relay),
+    ]);
+
+    const serverHeaders = { "x-omnyo-connect-machine": "relay-fixture" };
+
+    const select = async () => {
+      const offer = routes.beginSession(
+        {
+          serverUrl: "https://relay.example.test",
+          serverHeaders,
+          hostKey: "fixture",
+          logger: {
+            debug: vi.fn(),
+            info: vi.fn(),
+            warn: vi.fn(),
+            error: vi.fn(),
+          },
+        },
+        async () =>
+          new Response(null, {
+            headers: { "x-omnyo-route-receipt": "receipt" },
+          }),
+      );
+
+      await offer?.(
+        new Headers({
+          "x-omnyo-direct-origin": `https://127.0.0.1:${port}`,
+          "x-omnyo-route-probe": "nonce",
+          "x-omnyo-route-receipt": "receipt",
+        }),
+      );
+    };
+
+    const proxy = await startMachineAuthProxy({
+      serverHeaders,
+      routes,
+      serverUrl: `http://127.0.0.1:${relayPort}`,
+    });
+
+    proxies.push(proxy);
+
+    const post = (body: string) =>
+      fetch(proxy.serverUrl + responsesPath, {
+        method: "POST",
+        body,
+        headers: {
+          "x-omnyo-account-pool-token": "pool-fixture",
+          "x-omnyo-connect-machine": "forged",
+        },
+      });
+
+    await select();
+    expect(await (await post("first")).text()).toBe("direct");
+    expect(directHeaders[0]?.authorization).toBe("Bearer fixture");
+    expect(directHeaders[0]?.["x-omnyo-connect-machine"]).toBeUndefined();
+    expect(directHeaders[0]?.["x-omnyo-account-pool-token"]).toBe(
+      "pool-fixture",
+    );
+    expect((await post("uncertain")).status).toBe(502);
+    expect(directBodies).toEqual(["first", "uncertain"]);
+    expect(relayBodies).toEqual([]);
+    expect(await (await post("after")).text()).toBe("relay");
+    await select();
+    expect(routes.direct?.target.port).toBe(String(port));
+    await closeServer(direct);
+    servers.splice(servers.indexOf(direct), 1);
+    expect(await (await post("offline")).text()).toBe("relay");
+    expect(relayBodies).toEqual(["after", "offline"]);
   });
 
   it("retries on a new connection when the upstream TLS handshake never finishes", async () => {

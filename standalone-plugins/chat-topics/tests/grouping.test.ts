@@ -11,7 +11,6 @@ import {
   rootsInProject,
   sectionProject,
   showsUnread,
-  stateOfWork,
 } from "../lib/grouping.ts";
 import { rowLine } from "../lib/feed.ts";
 import { chat, work } from "./work-fixtures.ts";
@@ -118,11 +117,43 @@ describe("shared work grouping", () => {
     assert.equal(isStopping(idle.thread, idle.state), false);
   });
 
-  it("shows Open when the shared summary is unavailable", () => {
-    assert.equal(stateOfWork(null), "idle");
-    assert.equal(
-      buildTree([chat("one", "working", { work: null, status: "active" })]).nodes.get("one")?.own,
-      "idle",
+  it("keeps an active chat in Working while its summary is missing", () => {
+    for (const count of [0, 3]) {
+      const thread = chat("one", "working", {
+        status: "active",
+        runtimeStatus: "active",
+        activity: { experimental_subagents: count },
+        isUnread: true,
+        work: null,
+      });
+
+      const { roots } = buildTree([thread]);
+      const [root] = roots;
+      assert.ok(root);
+      assert.equal(sectionProject(roots)[0]?.key, "run");
+      assert.equal(root.state, "run");
+      assert.equal(rootAttention(root).running, true);
+      assert.equal(showsUnread(root), false);
+    }
+  });
+
+  it("does not promote idle chats, disconnected hosts or chats with a server label", () => {
+    const { roots } = buildTree([
+      chat("idle", "open", { work: null, activity: { experimental_subagents: 3 } }),
+      chat("offline", "open", { work: null, status: "active", runtimeStatus: "waiting-for-host" }),
+      chat("question", "needs-you", { status: "active", runtimeStatus: "active" }),
+      chat("open", "open", { status: "active", runtimeStatus: "active" }),
+    ]);
+
+    assert.deepEqual(
+      sectionProject(roots).map(({ key, entries }) => [
+        key,
+        entries.map(({ node }) => node.thread.id),
+      ]),
+      [
+        ["need", ["question"]],
+        ["open", ["idle", "offline", "open"]],
+      ],
     );
   });
 
@@ -337,6 +368,45 @@ describe("shared work grouping", () => {
     assert.equal(tree.nodes.get("lifecycle-owned"), undefined);
   });
 
+  it("orders projects by activity including shelves and keeps every node in input shelf order", () => {
+    const tree = buildTree([
+      chat("active", "open", { projectId: "b", createdAt: 1 }),
+      chat("other", "open", { projectId: "c", createdAt: 2 }),
+      chat("later", "open", { projectId: "b", createdAt: 1, shelvedAt: 2, lastMessageAt: 3 }),
+      chat("only", "open", { projectId: "a", createdAt: 3, shelvedAt: 3 }),
+      chat("earlier", "open", { projectId: "b", createdAt: 1, shelvedAt: 1 }),
+    ]);
+
+    const active = tree.nodes.get("active");
+    const earlier = tree.nodes.get("earlier");
+    const later = tree.nodes.get("later");
+    assert.ok(active && earlier && later);
+
+    const groups = groupProjects({
+      ...tree,
+      roots: [...tree.roots, active],
+      shelf: [earlier, ...tree.shelf],
+    });
+
+    assert.deepEqual(
+      groups.map((group) => group.projectId),
+      ["a", "b", "c"],
+    );
+    assert.deepEqual(groups[0].sections, []);
+    assert.equal(groups[0].shelf?.entries[0].node, tree.nodes.get("only"));
+    assert.equal(groups[2].shelf, null);
+
+    const entries = groups[1].sections[0].entries;
+    const shelf = groups[1].shelf?.entries;
+    assert.equal(entries.length, 2);
+    assert.equal(entries[0].node, active);
+    assert.equal(entries[1].node, active);
+    assert.equal(shelf?.length, 3);
+    assert.equal(shelf?.[0].node, earlier);
+    assert.equal(shelf?.[1].node, later);
+    assert.equal(shelf?.[2].node, earlier);
+  });
+
   it("retains project grouping and pinning while hiding cross-project children", () => {
     const tree = buildTree([
       chat("root", "working", { projectId: "a" }),
@@ -375,7 +445,8 @@ it("keeps an optional question on a failed chat out of Needs you", () => {
     optionalInput: [{ id: "q", kind: "question", label: "Optional choice" }],
   });
 
-  assert.equal(stateOfWork(summary), "failed");
+  const { roots } = buildTree([chat("one", "failed", { work: summary })]);
+  assert.equal(sectionProject(roots)[0]?.key, "failed");
 });
 
 it("keeps questions in Needs you and failures in Failed", () => {
@@ -528,12 +599,17 @@ it("keeps required and failed family state ahead of optional siblings", () => {
   }
 });
 
-it("sorts resumed older chats ahead of newer-created chats by latest activity across sections and projects", () => {
+it("orders Working by creation time while other sections and projects keep activity order", () => {
   const tree = buildTree([
     chat("run-newer-created", "working", {
       projectId: "proj_b",
       createdAt: 500,
       latestAttentionAt: 500,
+    }),
+    chat("run-middle", "working", {
+      projectId: "proj_a",
+      createdAt: 350,
+      latestAttentionAt: 850,
     }),
     chat("run-resumed-older", "working", {
       projectId: "proj_a",
@@ -588,7 +664,7 @@ it("sorts resumed older chats ahead of newer-created chats by latest activity ac
     projASections.map((s) => [s.key, s.entries.map((e) => e.node.thread.id)]),
     [
       ["need", ["need-older-created-active", "need-newer-created"]],
-      ["run", ["run-resumed-older"]],
+      ["run", ["run-middle", "run-resumed-older"]],
       ["open", ["open-resumed", "open-fresh"]],
     ],
   );
@@ -598,7 +674,7 @@ it("sorts resumed older chats ahead of newer-created chats by latest activity ac
   assert.deepEqual(
     inboxSections(tree).map((s) => [s.id, s.roots.map((r) => r.thread.id)]),
     [
-      ["run", ["run-resumed-older", "run-newer-created"]],
+      ["run", ["run-newer-created", "run-middle", "run-resumed-older"]],
       ["need", ["need-older-created-active", "need-newer-created"]],
       ["idle", ["open-resumed", "open-fresh"]],
     ],

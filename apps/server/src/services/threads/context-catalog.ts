@@ -312,47 +312,45 @@ export function compactClosingInstructions(
   toolNames: ReadonlySet<string>,
   strategy: ProviderDiscoveryStrategy,
 ): string {
-  const steps = ["Check Tidy obligations."];
+  const steps = [
+    "Batch authorized independent reads when supported.",
+    "Check Tidy obligations even for trivial edits.",
+  ];
 
-  const hasGlance = toolNames.has("glance_set");
-  const hasReport = toolNames.has("report_chat_outcome");
+  const reports: string[] = [];
+  const guidance: string[] = [];
 
-  if (hasGlance && hasReport) {
-    if (strategy === "lookup-activation") {
-      steps.push("Activate the card tool via omnyo_lookup if needed.");
-    }
-
-    steps.push(
-      "Batch glance_set (status, phase, headline) and report_chat_outcome (with user-voice next-message drafts) in one tool turn.",
-    );
-  } else if (hasGlance) {
-    if (strategy === "lookup-activation") {
-      steps.push("Activate the card tool via omnyo_lookup if needed.");
-    }
-
-    steps.push("Call glance_set (status, phase, headline).");
-  } else if (hasReport) {
-    steps.push("Call report_chat_outcome with user-voice next-message drafts.");
-  }
-
-  if (hasGlance) {
-    steps.push(
+  if (toolNames.has("glance_set")) {
+    reports.push("glance_set (status, phase, headline)");
+    guidance.push(
       "For reproduced proof supply the exact command, even with an event sequence. Use inspected evidence for commands over 300 characters.",
     );
   }
 
-  if (hasReport) {
-    steps.push(
+  if (toolNames.has("report_chat_outcome")) {
+    reports.push(
+      "report_chat_outcome (two distinct user-voice next-message drafts)",
+    );
+    guidance.push(
       "Nest the outcome inside report. Put suggestedReply and alternateReply beside report.",
     );
   }
 
-  steps.push("Only then reply with verified results or blockers.");
+  if (reports.length > 0) {
+    if (strategy === "lookup-activation") {
+      steps.push("Activate missing reporting tools via omnyo_lookup.");
+    }
 
-  return [
-    "Required after any work (even trivial edits)",
-    ...steps.map((step) => `- ${step}`),
-  ].join("\n");
+    steps.push(
+      `After checks, ${reports.length > 1 ? "batch" : "call"} ${reports.join(" and ")} with unrelated final reads.`,
+      ...guidance,
+      "Verify results. Retry failures if safe.",
+    );
+  }
+
+  steps.push("Then reply with results or blockers.");
+
+  return steps.join("\n");
 }
 
 const scratchGuidance =
@@ -1332,38 +1330,14 @@ const LOOKUP_STOPWORDS = new Set([
 
 function scoreEntry(
   entry: ContextCatalogEntry,
-  query: string,
+  tokens: readonly string[],
 ): { exact: boolean; matchedTokens: number; score: number } {
-  const normalized = query.trim().toLowerCase();
-
-  if (normalized.length === 0) {
-    return { exact: false, matchedTokens: 0, score: 0 };
-  }
-
-  const rawTokens = tokenizeQuery(normalized);
-
-  if (rawTokens.length === 0) {
-    return { exact: false, matchedTokens: 0, score: 0 };
-  }
-
-  const filteredTokens = rawTokens.filter(
-    (token) => !LOOKUP_STOPWORDS.has(token),
-  );
-
-  const tokens = filteredTokens.length > 0 ? filteredTokens : rawTokens;
-
-  if (
-    entry.id.toLowerCase() === normalized ||
-    entry.name.toLowerCase() === normalized
-  ) {
-    return { exact: true, matchedTokens: tokens.length, score: 1000 };
-  }
-
+  const name = entry.name.toLowerCase();
   const nameTokens = new Set(tokenizeQuery(entry.name));
 
   const entryTokens = new Set([
     ...tokenizeQuery(entry.id),
-    ...tokenizeQuery(entry.name),
+    ...nameTokens,
     ...tokenizeQuery(entry.summary),
     ...(entry.pluginId ? tokenizeQuery(entry.pluginId) : []),
     ...entry.keywords.flatMap((keyword) => tokenizeQuery(keyword)),
@@ -1375,7 +1349,7 @@ function scoreEntry(
   let score = 0;
 
   for (const token of tokens) {
-    if (entry.name.toLowerCase() === token) {
+    if (name === token) {
       matchedTokens += 1;
       score += 25;
     } else if (nameTokens.has(token)) {
@@ -1404,6 +1378,34 @@ function scoreEntry(
   score += Math.round((matchedTokens / tokens.length) * 30);
 
   return { exact: false, matchedTokens, score };
+}
+
+function matchedLookup(
+  catalogRevision: string,
+  matched: ContextCatalogEntry,
+): ToolCallResponse {
+  return {
+    success: true,
+    contentItems: [
+      {
+        type: "inputText",
+        text: JSON.stringify({
+          status: "matched",
+          catalogRevision,
+          id: matched.id,
+          kind: matched.kind,
+          name: matched.name,
+          ...(matched.toolName !== undefined
+            ? { toolName: matched.toolName }
+            : {}),
+          ...(matched.skillBasePath !== undefined
+            ? { skillBasePath: matched.skillBasePath }
+            : {}),
+          content: matched.loadContent(),
+        }),
+      },
+    ],
+  };
 }
 
 export function handleOmnyoLookupToolCall(args: {
@@ -1484,47 +1486,49 @@ export function handleOmnyoLookupToolCall(args: {
       };
     }
 
-    return {
-      success: true,
-      contentItems: [
-        {
-          type: "inputText",
-          text: JSON.stringify({
-            status: "matched",
-            catalogRevision: catalog.revision,
-            id: matched.id,
-            kind: matched.kind,
-            name: matched.name,
-            ...(matched.toolName !== undefined
-              ? { toolName: matched.toolName }
-              : {}),
-            ...(matched.skillBasePath !== undefined
-              ? { skillBasePath: matched.skillBasePath }
-              : {}),
-            content: matched.loadContent(),
-          }),
-        },
-      ],
-    };
+    return matchedLookup(catalog.revision, matched);
   }
 
-  const candidates = catalog.entries.filter((entry) => {
-    if (!isEntryActive(entry, pluginCheck)) {
-      return false;
-    }
+  const normalized = query?.toLowerCase() ?? "";
+  const rawTokens = tokenizeQuery(normalized);
+
+  const filteredTokens = rawTokens.filter(
+    (token) => !LOOKUP_STOPWORDS.has(token),
+  );
+
+  const tokens = filteredTokens.length > 0 ? filteredTokens : rawTokens;
+  const exactMatches: ContextCatalogEntry[] = [];
+  const candidates: ContextCatalogEntry[] = [];
+
+  for (const entry of catalog.entries) {
+    if (tokens.length === 0 || !isEntryActive(entry, pluginCheck)) continue;
 
     if (
       catalog.discoveryStrategy === "native-tool-search" &&
       entry.kind === "tool"
-    ) {
-      return false;
-    }
+    )
+      continue;
 
-    return true;
-  });
+    if (
+      entry.id.toLowerCase() === normalized ||
+      entry.name.toLowerCase() === normalized
+    )
+      exactMatches.push(entry);
+    else candidates.push(entry);
+  }
 
-  const scored = candidates
-    .map((entry) => ({ entry, ...scoreEntry(entry, query ?? "") }))
+  if (exactMatches.length === 1 && exactMatches[0])
+    return matchedLookup(catalog.revision, exactMatches[0]);
+
+  const scored = [
+    ...exactMatches.map((entry) => ({
+      entry,
+      exact: true,
+      matchedTokens: tokens.length,
+      score: 1000,
+    })),
+    ...candidates.map((entry) => ({ entry, ...scoreEntry(entry, tokens) })),
+  ]
     .filter((item) => item.score > 0)
     .sort(
       (left, right) =>
@@ -1552,35 +1556,12 @@ export function handleOmnyoLookupToolCall(args: {
   const isClearBestMatch =
     top !== undefined &&
     (scored.length === 1 ||
-      (top.exact && !second?.exact) ||
       (top.matchedTokens >= 2 &&
         top.matchedTokens > (second?.matchedTokens ?? 0) &&
         top.score >= (second?.score ?? 0) * 1.35));
 
-  if (top && isClearBestMatch) {
-    return {
-      success: true,
-      contentItems: [
-        {
-          type: "inputText",
-          text: JSON.stringify({
-            status: "matched",
-            catalogRevision: catalog.revision,
-            id: top.entry.id,
-            kind: top.entry.kind,
-            name: top.entry.name,
-            ...(top.entry.toolName !== undefined
-              ? { toolName: top.entry.toolName }
-              : {}),
-            ...(top.entry.skillBasePath !== undefined
-              ? { skillBasePath: top.entry.skillBasePath }
-              : {}),
-            content: top.entry.loadContent(),
-          }),
-        },
-      ],
-    };
-  }
+  if (top && isClearBestMatch)
+    return matchedLookup(catalog.revision, top.entry);
 
   const filteredMatches =
     top && top.matchedTokens >= 2

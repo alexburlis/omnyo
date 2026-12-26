@@ -178,6 +178,10 @@ async function bootAutomationsPlugin(
     loopbackBaseUrl,
     sdk: {
       system: { config: async () => ({ primaryHostId: "host_fake" }) },
+      experimental_inbox: {
+        waits: async () => ({ waits: [] }),
+        registerWait: async () => ({ wait: { id: "wait_target" } }),
+      },
       projects: {
         async get({ projectId }) {
           if (projectId === PROJECT_ID) return project(projectId);
@@ -755,70 +759,288 @@ describe("automations server plugin harness", () => {
     }
   });
 
-  it("keeps the target chat owned between runs with one wait due by the next run plus an hour", async () => {
-    const host = await bootAutomationsPlugin();
-    const { harness } = host;
-    const cancelled: string[] = [];
-    const registered: unknown[] = [];
+  function trackChatWaits(harness: FakePluginHost["harness"]) {
+    const waits = new Map<
+      string,
+      {
+        id: string;
+        key: string;
+        threadId: string;
+        deadline: number;
+        forText: string;
+      }
+    >();
 
+    let serial = 0;
+    const beforeRegister = vi.fn(() => Promise.resolve());
+    const send = vi.fn(async () => ({ ok: true }));
+    harness.sdk.stub("threads.send", send);
+    harness.sdk.stub(
+      "experimental_inbox.waits",
+      async ({ threadId }: { threadId: string }) => ({
+        waits: [...waits.values()]
+          .filter((item) => item.threadId === threadId)
+          .map((item) => ({
+            ...item,
+            kind: "event",
+            status: "live",
+            createdBy: "agent",
+            ownerAccepted: false,
+            conditions: [
+              { key: `event:${item.key}`, kind: "event", met: false },
+            ],
+          })),
+      }),
+    );
     harness.sdk.stub(
       "experimental_inbox.cancelWait",
       async ({ waitId }: { waitId: string }) => {
-        cancelled.push(waitId);
+        waits.delete(waitId);
 
-        return {};
+        return { proposed: false };
       },
     );
     harness.sdk.stub(
       "experimental_inbox.registerWait",
-      async (args: unknown) => {
-        registered.push(args);
+      async ({
+        threadId,
+        wait,
+      }: {
+        threadId: string;
+        wait: { key: string; events: string[]; for: string; by: number };
+      }) => {
+        await beforeRegister();
 
-        return { wait: { id: "wait_next" } };
+        const row = {
+          id: `wait_${++serial}`,
+          key: wait.key,
+          threadId,
+          deadline: wait.by,
+          forText: wait.for,
+        };
+
+        if (wait.events.length === 1 && wait.events[0] === wait.key)
+          waits.set(row.id, row);
+
+        return { wait: row };
       },
     );
 
+    return { waits, send, beforeRegister };
+  }
+
+  const daily = {
+    triggerType: "schedule",
+    cron: "0 9 * * *",
+    timezone: "UTC",
+  } as const;
+
+  it("owns a recurring target before its first run and follows its schedule through edits, retarget, pause, resume and deletion", async () => {
+    const { harness } = await bootAutomationsPlugin();
+    const { waits, send } = trackChatWaits(harness);
+
+    const unrelated = {
+      id: "deploy",
+      key: "deploy",
+      threadId: THREAD_ID,
+      deadline: 0,
+      forText: "Deploy",
+    };
+
+    waits.set(unrelated.id, unrelated);
+
     const automation = await createAgentAutomation(harness, {
       name: "Morning triage",
-      trigger: { triggerType: "schedule", cron: "0 9 * * *", timezone: "UTC" },
+      trigger: daily,
       targetThreadId: THREAD_ID,
     });
 
-    harness.sdk.stub("experimental_inbox.waits", async () => ({
-      waits: [
-        { id: "wait_previous", key: `automation-run:${automation.id}` },
-        { id: "wait_other", key: "deploy" },
-      ],
-    }));
-    await harness.callRpc("automations_run", {
-      projectId: PROJECT_ID,
-      automationId: automation.id,
-    });
+    const target = { projectId: PROJECT_ID, automationId: automation.id };
+    const key = `automation-run:${automation.id}`;
+    expect([...waits.values()]).toEqual([
+      unrelated,
+      expect.objectContaining({
+        key,
+        threadId: THREAD_ID,
+        deadline: (automation.nextRunAt ?? 0) + 3_600_000,
+        forText: expect.stringContaining("Morning triage"),
+      }),
+    ]);
+    expect(
+      await harness.callRpc("automations_threadSchedules", {
+        threadId: THREAD_ID,
+      }),
+    ).toMatchObject([
+      { id: automation.id, runCount: 0, nextRunAt: automation.nextRunAt },
+    ]);
 
-    await vi.waitFor(() => expect(registered).toHaveLength(1));
-
-    const current = await harness.callRpcParsed(
-      "automations_get",
+    const revised = await harness.callRpcParsed(
+      "automations_update",
       {
-        projectId: PROJECT_ID,
-        automationId: automation.id,
+        ...target,
+        name: "Lunch triage",
+        trigger: { ...daily, cron: "0 12 * * *" },
       },
       { schema: automationDetailResponseSchema },
     );
 
-    expect(cancelled).toEqual(["wait_previous"]);
-    expect(registered).toEqual([
-      {
-        threadId: THREAD_ID,
-        wait: {
-          key: `automation-run:${automation.id}`,
-          for: "Morning triage runs again",
-          events: [`automation-run:${automation.id}`],
-          by: (current.nextRunAt ?? 0) + 60 * 60 * 1_000,
-        },
-      },
+    const expected = {
+      key,
+      deadline: (revised.nextRunAt ?? 0) + 3_600_000,
+      forText: expect.stringContaining("Lunch triage"),
+    };
+
+    expect([...waits.values()]).toEqual([
+      unrelated,
+      expect.objectContaining({ ...expected, threadId: THREAD_ID }),
     ]);
-    await harness.dispose();
+    const threadId = "thr_other";
+    await harness.callRpc("automations_update", {
+      ...target,
+      agent: { target: { type: "target-thread", threadId } },
+    });
+    expect([...waits.values()]).toEqual([
+      unrelated,
+      expect.objectContaining({ ...expected, threadId }),
+    ]);
+    await harness.callRpc("automations_pause", target);
+    expect([...waits.values()]).toEqual([unrelated]);
+    await harness.callRpc("automations_resume", target);
+    expect([...waits.values()]).toEqual([
+      unrelated,
+      expect.objectContaining({ ...expected, threadId }),
+    ]);
+    await harness.callRpc("automations_delete", target);
+    expect([...waits.values()]).toEqual([unrelated]);
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("recovers a missing first wait at startup, preserves it on a manual run and advances it once on scheduled dispatch", async () => {
+    const { harness } = await bootAutomationsPlugin();
+    const { waits, send } = trackChatWaits(harness);
+
+    const automation = await createAgentAutomation(harness, {
+      name: "Morning triage",
+      trigger: daily,
+      targetThreadId: THREAD_ID,
+    });
+
+    const target = { projectId: PROJECT_ID, automationId: automation.id };
+    waits.clear();
+    const service = harness.runService("automation-sweep");
+
+    try {
+      await vi.waitFor(() => expect(waits.size).toBe(1));
+      expect(send).not.toHaveBeenCalled();
+    } finally {
+      service.controller.abort();
+      await service.done;
+    }
+
+    const original = [...waits.values()];
+    await harness.callRpc("automations_run", target);
+    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+    await harness.emitThreadEvent("thread.idle", {
+      thread: makeThreadResponse({ id: THREAD_ID, projectId: PROJECT_ID }),
+      lastAssistantText: null,
+    });
+    expect([...waits.values()]).toEqual(original);
+
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(automation.nextRunAt!);
+    const scheduled = harness.runService("automation-sweep");
+
+    try {
+      await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+      await vi.waitFor(() =>
+        expect([...waits.values()]).toEqual([
+          expect.objectContaining({
+            threadId: THREAD_ID,
+            key: `automation-run:${automation.id}`,
+            deadline: automation.nextRunAt! + 25 * 3_600_000,
+          }),
+        ]),
+      );
+    } finally {
+      scheduled.controller.abort();
+      await scheduled.done;
+    }
+
+    await harness.callRpc("automations_update", {
+      ...target,
+      agent: { target: { type: "target-thread", threadId: "thr_next" } },
+    });
+    expect(
+      await harness.callRpc("automations_threadSchedules", {
+        threadId: THREAD_ID,
+      }),
+    ).toEqual([]);
+    expect([...waits.values()]).toMatchObject([{ threadId: "thr_next" }]);
+  });
+
+  it("ends a directed one-shot wait on dispatch without touching the recurring wait in that chat", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-01-01T00:00:00.000Z"));
+    const { harness } = await bootAutomationsPlugin();
+    const { waits, send } = trackChatWaits(harness);
+    await createAgentAutomation(harness, {
+      targetThreadId: THREAD_ID,
+      trigger: daily,
+    });
+    const recurring = [...waits.values()];
+
+    const once = await createAgentAutomation(harness, {
+      targetThreadId: THREAD_ID,
+    });
+
+    expect([...waits.values()]).toEqual([
+      ...recurring,
+      expect.objectContaining({
+        key: `automation-run:${once.id}`,
+        forText: "Agent automation runs once",
+      }),
+    ]);
+
+    vi.setSystemTime(once.nextRunAt!);
+    const service = harness.runService("automation-sweep");
+
+    try {
+      await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+      await vi.waitFor(() => expect([...waits.values()]).toEqual(recurring));
+    } finally {
+      service.controller.abort();
+      await service.done;
+    }
+  });
+
+  it("does not revive a stale wait when the schedule is paused during registration", async () => {
+    const { harness } = await bootAutomationsPlugin();
+    const { waits, beforeRegister } = trackChatWaits(harness);
+
+    const automation = await createAgentAutomation(harness, {
+      targetThreadId: THREAD_ID,
+      trigger: daily,
+    });
+
+    const target = { projectId: PROJECT_ID, automationId: automation.id };
+    let release!: () => void;
+
+    const blocked = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+
+    beforeRegister.mockImplementationOnce(() => blocked);
+
+    const edit = harness.callRpc("automations_update", {
+      ...target,
+      name: "New name",
+    });
+
+    await vi.waitFor(() => expect(beforeRegister).toHaveBeenCalledTimes(2));
+    const pause = harness.callRpc("automations_pause", target);
+    release();
+    await Promise.all([edit, pause]);
+    expect(waits.size).toBe(0);
   });
 
   it("keeps an agent automation enabled after repeated transient turn failures", async () => {

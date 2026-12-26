@@ -437,7 +437,8 @@ const ChatRow = memo(function ChatRow({
   const alsoWorking = !scoped && (asking || node.state !== "run") && hasOwnActivity(node.thread);
   const unread = !alsoWorking && showsUnread(node);
   const detail = rowLine(node);
-  const label = detail.reason ?? "Work summary unavailable";
+  const reason = detail.reason ?? "Work summary unavailable";
+  const label = dot === "run" && node.thread.work === null ? `${detail.verb} · ${reason}` : reason;
   const waitsOnYou = rowWaitsOnYou(item, scoped);
   const isFailedRow = rowIsFailed(item, scoped);
   const summary = secondLine(item, scoped);

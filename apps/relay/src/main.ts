@@ -561,6 +561,7 @@ export async function startRelay(
     const egress = createEgressCounter({
       sqlite: database.sqlite,
       capBytes: config.userEgressBytesPerMonth,
+      adminUserId: config.egressAdminUserId,
       now,
     });
 

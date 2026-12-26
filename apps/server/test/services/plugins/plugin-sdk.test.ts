@@ -2341,6 +2341,56 @@ describe("plugin api.sdk against a running server", () => {
         providerThreadId: "provider-hidden-plugin-thread",
         threadId: operable.id,
       });
+      api.rpc.register(
+        {
+          spawn: { input: z.null(), output: z.string() },
+          delegate: { input: z.null(), output: z.string() },
+        },
+        {
+          spawn: async () => {
+            const child = await api.sdk.threads.spawn({
+              projectId: project.id,
+              prompt: "spawned through a nested agent RPC",
+              environment: { type: "reuse", environmentId: environment.id },
+            });
+
+            return child.id;
+          },
+          delegate: () =>
+            api.sdk.plugins.callRpc({
+              pluginId: "spawner",
+              method: "spawn",
+              input: null,
+              outputSchema: z.string(),
+            }),
+        },
+      );
+
+      const delegated = await fetch(
+        `${server.baseUrl}/api/v1/plugins/spawner/rpc/delegate`,
+        {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            [LOCAL_AUTH_TOKEN_HEADER]: deriveLocalCliAuthToken(
+              server.localAuthToken,
+            ),
+            "x-omnyo-caller-thread-id": operable.id,
+          },
+          body: "null",
+        },
+      );
+
+      const response = z
+        .object({ ok: z.literal(true), result: z.string() })
+        .parse(await delegated.json());
+
+      expect(getThread(server.db, response.result)).toMatchObject({
+        originPluginId: "spawner",
+        parentThreadId: operable.id,
+        launchedByThreadId: operable.id,
+      });
+
       const forkMarker = "plugin-fork-context-private-marker";
 
       const fork = await api.sdk.threads.fork({
@@ -2351,6 +2401,7 @@ describe("plugin api.sdk against a running server", () => {
       });
 
       expect(fork).toMatchObject({
+        parentThreadId: null,
         originKind: "fork",
         originPluginId: "spawner",
         sourceThreadId: operable.id,

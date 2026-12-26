@@ -1567,10 +1567,14 @@ export function settleThreadStopCommandResult(
   }
 
   if (!args.report.ok) {
+    const settleWithoutReply =
+      !args.command.forceForUpdate &&
+      (args.report.errorCode === "host_unavailable" ||
+        args.report.errorCode === "command_timeout");
+
     if (
       args.report.errorCode !== "unknown_environment" &&
-      args.report.errorCode !== "host_unavailable" &&
-      args.report.errorCode !== "command_timeout"
+      !settleWithoutReply
     ) {
       return emptyCommandResultSideEffects();
     }
@@ -3006,9 +3010,11 @@ export async function stopThreadForAppUpdate(
   deps: RequestThreadStopForCurrentStateDeps,
   thread: RequestThreadStopForCurrentStateThread,
   environment: RequestThreadStopForCurrentStateEnvironment | null,
+  options: Pick<ThreadStopCommandArgs, "forceForUpdate"> = {},
 ): Promise<void> {
   await stopThreadExplicitly(deps, thread, environment, {
     intent: "app-update",
+    forceForUpdate: options.forceForUpdate,
     requireStopped: true,
   });
 }
@@ -3017,10 +3023,12 @@ async function stopThreadExplicitly(
   deps: RequestThreadStopForCurrentStateDeps,
   thread: RequestThreadStopForCurrentStateThread,
   environment: RequestThreadStopForCurrentStateEnvironment | null,
-  options: {
-    intent: ExplicitThreadStopReason | "context-clear";
-    requireStopped: boolean | "confirmed";
-  },
+  options:
+    | { intent: "app-update"; forceForUpdate?: true; requireStopped: true }
+    | {
+        intent: "manual-stop" | "context-clear";
+        requireStopped: boolean | "confirmed";
+      },
 ): Promise<void> {
   const interruptionReason =
     options.intent === "context-clear" ? null : options.intent;
@@ -3090,12 +3098,11 @@ async function stopThreadExplicitly(
   await revokeThreadDesktopBrowserControl(deps, thread.id);
 
   const failure = await threadStopRequestDeduper.run(thread.id, () =>
-    stopThreadUntilSettled(
-      deps,
-      thread.id,
-      environment,
-      interruptionReason ?? "manual-stop",
-    ),
+    stopThreadUntilSettled(deps, thread.id, environment, {
+      interruptionReason: interruptionReason ?? "manual-stop",
+      forceForUpdate:
+        options.intent === "app-update" ? options.forceForUpdate : undefined,
+    }),
   );
 
   if (failure === "unconfirmed") {
@@ -3138,25 +3145,25 @@ function isUnansweredStopError(error: unknown): boolean {
   );
 }
 
-function explicitThreadStopArgs(
-  threadId: string,
-  environment: RequestThreadStopForCurrentStateEnvironment,
-  reason: ExplicitThreadStopReason,
-): RequestThreadStopArgs {
-  return {
-    environmentId: environment.id,
-    hostId: environment.hostId,
-    interruptionReason: reason,
-    threadId,
-  };
-}
-
 async function stopThreadUntilSettled(
   deps: RequestThreadStopForCurrentStateDeps,
   threadId: string,
   environment: RequestThreadStopForCurrentStateEnvironment | null,
-  reason: ExplicitThreadStopReason,
+  options: {
+    interruptionReason: ExplicitThreadStopReason;
+    forceForUpdate?: true;
+  },
 ): Promise<ThreadStopSettlement> {
+  const args =
+    environment === null
+      ? null
+      : {
+          environmentId: environment.id,
+          hostId: environment.hostId,
+          threadId,
+          ...options,
+        };
+
   for (let round = 0; round < MAX_EXPLICIT_THREAD_STOP_ROUNDS; round += 1) {
     const current = getThread(deps.db, threadId);
 
@@ -3165,11 +3172,9 @@ async function stopThreadUntilSettled(
     }
 
     if (hasLiveThreadRuntime(deps, current)) {
-      if (environment === null) {
+      if (args === null) {
         return "unconfirmed";
       }
-
-      const args = explicitThreadStopArgs(threadId, environment, reason);
 
       if (markThreadStopRequested(deps, args, true)) {
         const interrupted = await runAwaitedThreadStopCommand(deps, {
@@ -3185,7 +3190,7 @@ async function stopThreadUntilSettled(
             afterInterrupt?.status === "error"
           ) {
             if (isUnansweredStopError(interrupted.failure.error)) {
-              return "unconfirmed";
+              return args.forceForUpdate ? interrupted.failure : "unconfirmed";
             }
 
             continue;
@@ -3213,11 +3218,9 @@ async function stopThreadUntilSettled(
       return "unconfirmed";
     }
 
-    if (environment === null) {
+    if (args === null) {
       return "unconfirmed";
     }
-
-    const args = explicitThreadStopArgs(threadId, environment, reason);
 
     const released = await runAwaitedThreadStopCommand(deps, {
       command: buildThreadStopCommand({ ...args, intent: "release" }),
@@ -3697,7 +3700,8 @@ function queueAppUpdateContinuationInTransaction(
     thread.deletedAt !== null ||
     thread.visibility !== "visible" ||
     hasLiveThreadStopInFlight(thread.id) ||
-    isThreadContinuationInFlight(thread.id)
+    isThreadContinuationInFlight(thread.id) ||
+    getQueuedThreadContinuation(deps.db, thread.id)?.failureReason === null
   )
     return null;
 

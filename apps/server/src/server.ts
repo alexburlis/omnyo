@@ -46,6 +46,7 @@ import { isServerRestartDraining } from "./services/system/server-update-drain.j
 import { z } from "zod";
 import {
   observeDirectProof,
+  takeMachineRouteReceipt,
   confirmDirectPrimary,
 } from "./services/machines/direct-access-state.js";
 import { getAuthenticatedDaemon } from "./internal/auth.js";
@@ -174,6 +175,7 @@ import {
   getTrustedRemoteAddress,
   getTunnelProofHeader,
   getVerifiedCallerThreadId,
+  setPluginLauncher,
   guardAnonymousGateRequests,
   hasAnyGateHeader,
   isAutomationCallerHeaderStripped,
@@ -225,7 +227,12 @@ import {
   createOmnyoAppArtifactService,
   type OmnyoAppArtifactService,
 } from "./services/install/omnyo-app-artifact.js";
-import { HOST_DAEMON_PROTOCOL_VERSION } from "@omnyo/host-daemon-contract";
+import {
+  HOST_DAEMON_PROTOCOL_VERSION,
+  MACHINE_ROUTE_PROBE,
+  MACHINE_ROUTE_RECEIPT,
+  hostDaemonEnrollRequestSchema,
+} from "@omnyo/host-daemon-contract";
 import {
   createPluginCatalogService,
   type PluginCatalogService,
@@ -281,7 +288,6 @@ import {
   serverMoveWriteFreezeMiddleware,
 } from "./services/server-move/freeze.js";
 import { isServerMoveSnapshotFenced } from "./services/server-move/freeze-state.js";
-import { hostDaemonEnrollRequestSchema } from "@omnyo/host-daemon-contract";
 import { serverMovingError } from "./services/server-move/freeze-state.js";
 import {
   createManualServerImportCompletion,
@@ -1457,6 +1463,9 @@ export function createApp(
         );
       setAuthenticatedCallerSurface(context, "plugin");
 
+      if (caller.launchingThreadId)
+        setPluginLauncher(context, caller.launchingThreadId);
+
       if (callerHostScope?.source === "thread") {
         callerHostScope = undefined;
       }
@@ -1699,6 +1708,21 @@ export function createApp(
   });
   app.onError(createServerErrorHandler(deps.logger));
   app.get("/health", async (context) => {
+    const probe = context.req.header(MACHINE_ROUTE_PROBE);
+
+    if (probe && getGateAuthKind(context) === null) {
+      const receipt = takeMachineRouteReceipt(
+        deps,
+        probe,
+        context.req.header("host"),
+      );
+
+      if (receipt) {
+        context.header("cache-control", "no-store");
+        context.header(MACHINE_ROUTE_RECEIPT, receipt);
+      }
+    }
+
     const serverMove = await readServerMoveHealth({
       dataDir: deps.config.dataDir,
       pending: pendingServerMove,

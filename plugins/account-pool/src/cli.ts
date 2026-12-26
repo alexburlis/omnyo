@@ -740,6 +740,13 @@ export function registerPoolCli(
             );
           },
         ),
+        traffic: cliCommand({
+          summary:
+            "Show this UTC month’s Codex request body bytes by chat and route",
+          options: { json: experimental_cliJsonOption },
+          run: () =>
+            attempt(async () => cliOut(true, telemetry.uploads(), () => "")),
+        }),
         telemetry: cliCommand({
           summary:
             "Report observed account throughput and quota windows over 30 days",

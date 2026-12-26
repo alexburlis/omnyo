@@ -14,7 +14,6 @@ import {
   fetchPluginCliContributions,
   findDisabledPluginForCommand,
   findPluginCliCommand,
-  PLUGIN_CLI_HEADERS_TIMEOUT_MS,
   pluginCommandLabel,
   runPluginCliCommand,
   type PluginCliContributionEntry,
@@ -889,10 +888,6 @@ describe("runPluginCliCommand", () => {
 
       expect(exitCode).toBe(0);
       expect(writes).toEqual(["POST /api/v1/plugins/secrets/cli\n"]);
-      expect(PLUGIN_CLI_HEADERS_TIMEOUT_MS).toBeGreaterThan(60 * 60 * 1000);
-      expect(PLUGIN_CLI_HEADERS_TIMEOUT_MS).toBeLessThanOrEqual(
-        2 * 60 * 60 * 1000,
-      );
     } finally {
       setGlobalDispatcher(previousDispatcher);
       await new Promise<void>((resolve) => server.close(() => resolve()));

@@ -8,7 +8,13 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import { useMemo } from "react";
 import { useLocation } from "react-router-dom";
+import { createDeferredPromise } from "@omnyo/test-helpers";
+import * as threadQueries from "@/hooks/queries/thread-queries";
+import { threadSearchQueryKeyPrefix } from "@/hooks/queries/query-keys";
+import { sdk } from "@/lib/sdk";
+
 import {
   makeThreadListEntry,
   makeThreadWorkSummary,
@@ -21,6 +27,8 @@ import {
   createPaneNode,
   type SplitLayout,
 } from "@/lib/split-layout";
+import { createQueryClientTestHarness } from "@/test/queryClientTestHarness";
+import { DEFAULT_SOLO_TEAM_ME, teamMeQueryKey } from "@/lib/team";
 import { renderWithProviders } from "@/test/renderWithProviders";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -98,6 +106,7 @@ const modeState = vi.hoisted(() => ({
   archivedRecents: [] as ThreadListEntry[],
   threadDraftIds: new Set<string>(),
   searchResponse: undefined as ThreadSearchResponse | undefined,
+  debouncedQuery: undefined as string | undefined,
   searchListeners: new Set<() => void>(),
   recentLoading: false,
   recentError: false,
@@ -188,20 +197,31 @@ vi.mock("@/hooks/usePromptDraftStorage", () => ({
 }));
 
 vi.mock("@/hooks/queries/sidebar-navigation-query", () => ({
-  useSidebarNavigation: () => ({
-    data: {
-      projects: [
-        {
-          id: "project-1",
-          name: "Palette project",
-          threads: modeState.activeRecents,
-        },
-      ],
-      personalProject: { id: "proj_personal", name: "Personal", threads: [] },
-    },
-    isLoading: modeState.recentLoading,
-    isError: modeState.recentError,
-  }),
+  useSidebarNavigation: () => {
+    const threads = modeState.activeRecents;
+
+    return {
+      data: useMemo(
+        () => ({
+          projects: [
+            {
+              id: "project-1",
+              name: "Palette project",
+              threads,
+            },
+          ],
+          personalProject: {
+            id: "proj_personal",
+            name: "Personal",
+            threads: [],
+          },
+        }),
+        [threads],
+      ),
+      isLoading: modeState.recentLoading,
+      isError: modeState.recentError,
+    };
+  },
 }));
 
 vi.mock("@/hooks/queries/palette-thread-queries", () => ({
@@ -230,7 +250,7 @@ vi.mock("@/hooks/queries/thread-queries", async (importOriginal) => {
     ...actual,
     useThreadSearch: ({ query }: { query: string }) => ({
       data: useSyncExternalStore(subscribe, () => modeState.searchResponse),
-      debouncedQuery: query.trim(),
+      debouncedQuery: modeState.debouncedQuery ?? query.trim(),
       hasSearchableQuery: query.trim().length >= 2,
       isDebouncing: false,
       isError: modeState.searchError,
@@ -305,10 +325,12 @@ const setSearchResults = (
 };
 
 function renderPalette({
+  role = "owner",
   compact = false,
   layout = null,
   lifecycles = ["active"],
 }: {
+  role?: "owner" | "member";
   compact?: boolean;
   layout?: SplitLayout | null;
   lifecycles?: ThreadArchiveFilter[];
@@ -316,6 +338,9 @@ function renderPalette({
   const store = createStore();
   store.set(splitLayoutAtom, layout);
   store.set(paletteThreadLifecyclesAtom, lifecycles);
+
+  const { queryClient } = createQueryClientTestHarness();
+  queryClient.setQueryData(teamMeQueryKey(), { ...DEFAULT_SOLO_TEAM_ME, role });
 
   const result = renderWithProviders(
     <AppCommandProvider>
@@ -338,7 +363,13 @@ function renderPalette({
       <CommandPalette threadId={null} projectId={null} />
       <LocationProbe />
     </AppCommandProvider>,
-    { store, compactViewport: compact, router: true, tooltip: true },
+    {
+      queryClient,
+      store,
+      compactViewport: compact,
+      router: true,
+      tooltip: true,
+    },
   );
 
   screen.getByTestId("origin").focus();
@@ -346,7 +377,7 @@ function renderPalette({
   return { ...result, store };
 }
 
-function deliverSearchResponse(response: ThreadSearchResponse) {
+function deliverSearchResponse(response: ThreadSearchResponse | undefined) {
   act(() => {
     modeState.searchResponse = response;
 
@@ -416,6 +447,7 @@ afterEach(() => {
   modeState.archivedRecents = [];
   modeState.threadDraftIds.clear();
   modeState.searchResponse = undefined;
+  modeState.debouncedQuery = undefined;
   modeState.recentLoading = false;
   modeState.recentError = false;
   modeState.searchLoading = false;
@@ -1365,6 +1397,59 @@ describe("CommandPalette", () => {
     );
   });
 
+  it("ranks local titles once while results settle and refreshes on query and catalog changes", async () => {
+    const readTitle = vi.fn(() => "Unrelated");
+
+    const probe = {
+      ...makeThread("probe"),
+      get title() {
+        return readTitle();
+      },
+    };
+
+    const local = makeThread("local", { title: "Fix sidebar" });
+    modeState.activeRecents = [probe, local];
+    modeState.debouncedQuery = "";
+    renderPalette({ lifecycles: ["active", "archived"] });
+    openThreadSearch();
+    await threadSearchInput();
+
+    readTitle.mockClear();
+    typeQuery("fix");
+    expect(optionTitles()).toEqual([expect.stringContaining("Fix sidebar")]);
+    expect(readTitle).toHaveBeenCalled();
+    readTitle.mockClear();
+
+    const response = {
+      active: {
+        total: 1,
+        results: [
+          { thread: local, matches: [makeMatch("please fix it", "fix", 7)] },
+        ],
+      },
+      archived: emptySearch,
+    };
+
+    deliverSearchResponse(response);
+    expect(optionTitles()[0]).not.toContain("please fix it");
+    modeState.debouncedQuery = "fix";
+    deliverSearchResponse(undefined);
+    expect(optionTitles()[0]).toContain("Fix sidebar");
+    deliverSearchResponse(response);
+    expect(optionTitles()[0]).toContain("please fix it");
+    deliverSearchResponse(undefined);
+    expect(optionTitles()[0]).not.toContain("please fix it");
+    expect(readTitle).not.toHaveBeenCalled();
+
+    typeQuery("side");
+    expect(readTitle).toHaveBeenCalled();
+    readTitle.mockClear();
+    modeState.activeRecents = [probe, { ...local, title: "Side panel" }];
+    deliverSearchResponse(response);
+    expect(optionTitles()).toEqual([expect.stringContaining("Side panel")]);
+    expect(readTitle).toHaveBeenCalled();
+  });
+
   it("keeps a highlighted row in view when server rows push it down", async () => {
     modeState.activeRecents = Array.from({ length: 6 }, (_, i) =>
       makeThread(`fix-${i}`, {
@@ -1505,6 +1590,62 @@ describe("CommandPalette", () => {
         { state: undefined },
       ),
     );
+  });
+
+  it("keeps the previous search out of a pending query and its failed retry", async () => {
+    const actual = await vi.importActual<typeof threadQueries>(
+      "@/hooks/queries/thread-queries",
+    );
+
+    const useSearch = vi
+      .spyOn(threadQueries, "useThreadSearch")
+      .mockImplementation(actual.useThreadSearch);
+
+    const pending = createDeferredPromise<ThreadSearchResponse>();
+
+    const search = vi
+      .spyOn(sdk.threads, "search")
+      .mockResolvedValueOnce({
+        active: {
+          total: 1,
+          results: [{ thread: makeThread("old"), matches: [] }],
+        },
+        archived: emptySearch,
+      })
+      .mockReturnValueOnce(pending.promise)
+      .mockRejectedValue(new Error("Retry failed"));
+
+    try {
+      const { store, queryClient } = renderPalette();
+
+      queryClient.setQueryDefaults(threadSearchQueryKeyPrefix(), {
+        retry: 1,
+        retryDelay: 0,
+      });
+      openThreadSearch();
+      await threadSearchInput();
+      typeQuery("old");
+      await waitFor(() => expect(optionTitles()[0]).toContain("Title old"));
+
+      typeQuery("next");
+      await waitFor(() => expect(search).toHaveBeenCalledTimes(2));
+      expect(screen.queryByRole("option")).toBeNull();
+      expect(screen.getByText("Searching threads")).toBeTruthy();
+      act(() => store.set(paletteThreadLifecyclesAtom, ["active", "archived"]));
+      expect(screen.queryByRole("option")).toBeNull();
+
+      pending.reject(new Error("Search failed"));
+      await screen.findByText("Couldn’t load threads");
+      expect(search.mock.calls.map(([input]) => input.query)).toEqual([
+        "old",
+        "next",
+        "next",
+      ]);
+      expect(screen.queryByRole("option")).toBeNull();
+    } finally {
+      search.mockRestore();
+      useSearch.mockRestore();
+    }
   });
 
   it("keeps loaded matches when the server search fails", async () => {
@@ -2148,6 +2289,22 @@ describe("CommandPalette", () => {
     typeQuery("files settings");
     await waitFor(() =>
       expect(selectedOption()?.textContent).toContain("Files settings"),
+    );
+  });
+
+  it("hides cached plugin settings from members", async () => {
+    testState.plugins.push({
+      enabled: true,
+      hasSettings: true,
+      icon: null,
+      id: "linear",
+      name: "Linear",
+    });
+    renderPalette({ role: "member" });
+    await openCommandsAndWait();
+    typeQuery("linear settings");
+    await waitFor(() =>
+      expect(screen.queryAllByRole("option")).toHaveLength(0),
     );
   });
 

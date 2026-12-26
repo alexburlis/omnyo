@@ -12,7 +12,10 @@ For a short project command, use the machine name or ID:
   omnyo run --machine laptop -- git status --short
 
 If several checkouts are ready, add --environment <id> before --.
-The command uses the existing machine approval flow. It prints output and
+Use an explicit --environment to select a checkout in another project you own.
+This requires the owner’s cross-project command setting for that machine.
+Without --environment the command stays in the current project.
+The command prints output and
 returns the exit code. After 30 seconds, use the reported terminal ID to
 continue waiting. Do not start the command again.
 

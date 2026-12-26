@@ -44,29 +44,6 @@ async function runQueued(context, command, args) {
   return stdout?.toString().trim() ?? "";
 }
 
-async function readDiffFiles(invoke, base, head) {
-  const raw = await invoke("git", [
-    "diff",
-    "--no-ext-diff",
-    "--no-renames",
-    "--name-only",
-    "-z",
-    base,
-    head,
-    "--",
-  ]);
-
-  return raw ? raw.split("\0").filter(Boolean) : [];
-}
-
-async function readCommittedFile(invoke, revision, file) {
-  try {
-    return await invoke("git", ["show", `${revision}:${file}`]);
-  } catch {
-    return null;
-  }
-}
-
 export async function checkMerge(args, invoke = run, queue = withBuildQueue) {
   const [number] = args;
 
@@ -116,36 +93,12 @@ export async function checkMerge(args, invoke = run, queue = withBuildQueue) {
   }
 
   const before = await snapshot();
-  const changedFiles = await readDiffFiles(invoke, before.base, before.head);
-  const blobCache = new Map();
 
-  for (const revision of [before.base, before.head]) {
-    for (const file of changedFiles) {
-      const cacheKey = `${revision}:${file}`;
-
-      if (
-        !blobCache.has(cacheKey) &&
-        (/^(?:apps\/desktop|packages\/omnyo-app)\/package\.json$/u.test(file) ||
-          /\.[cm]?[jt]s$/u.test(file))
-      ) {
-        blobCache.set(
-          cacheKey,
-          await readCommittedFile(invoke, revision, file),
-        );
-      }
-    }
-  }
-
-  const nativeOverlayChecked = needsNativeOverlayForMerge({
-    files: changedFiles,
-    base: before.base,
-    head: before.head,
-    readFileAtCommit: (revision, file) => {
-      const key = `${revision}:${file}`;
-
-      return blobCache.has(key) ? blobCache.get(key) : null;
-    },
-  });
+  const nativeOverlayChecked = await needsNativeOverlayForMerge(
+    (args) => invoke("git", args),
+    before.base,
+    before.head,
+  );
 
   async function revalidate(context) {
     const current = await snapshot(context);

@@ -148,6 +148,31 @@ describe("SettingsSidebarContent phone settings", () => {
 });
 
 describe("SettingsSidebarContent plugin navigation", () => {
+  it("filters grouped sections and keeps the selected plugin link", () => {
+    renderSidebar("linear");
+    expect(
+      screen.getByText("General").closest("section")?.textContent,
+    ).toContain("Preferences");
+    expect(
+      screen.getByText("Archived threads").closest("section")?.textContent,
+    ).toContain("Workspace");
+    expect(
+      screen.getByRole("link", { name: "General" }).getAttribute("href"),
+    ).toBe("/settings/general");
+    const search = screen.getByRole("searchbox", { name: "Filter settings" });
+    fireEvent.change(search, { target: { value: " lineAR " } });
+    expect(screen.queryByText("Preferences")).toBeNull();
+    const plugin = screen.getByRole("link", { name: "Linear" });
+    expect(plugin.getAttribute("aria-current")).toBe("page");
+    expect(plugin.getAttribute("href")).toBe("/settings/plugins/linear");
+    fireEvent.change(search, { target: { value: "absent" } });
+    expect(screen.getByRole("status").textContent).toContain(
+      "No matching settings",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
+    expect(screen.getByText("Preferences")).toBeDefined();
+  });
+
   it("offers installed-plugin management and configurable plugin settings", () => {
     renderSidebar();
     expect(

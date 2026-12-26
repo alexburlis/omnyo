@@ -1,13 +1,16 @@
 import { spawnSync } from "node:child_process";
 import { readFileSync, realpathSync } from "node:fs";
-import { basename, join, posix } from "node:path";
-import ts from "typescript";
+import { basename, delimiter, join, posix } from "node:path";
+import { createRequire } from "node:module";
+import { verificationWorkers } from "./lib/verification-workers.mjs";
 import { needsOverlayChecks } from "./lib/overlay-inputs.mjs";
 import { fingerprint, sourceSnapshot } from "./lib/verification-inputs.mjs";
 import { runBuildQueueCli } from "./build-queue.mjs";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { resolveGitCommonCacheDir, sha256Hex } from "./lib/build-cache.mjs";
+
+const require = createRequire(import.meta.url);
 
 const defaultRoot = fileURLToPath(new URL("../", import.meta.url));
 
@@ -22,7 +25,10 @@ Development admission waits up to 120 minutes.
 --dry-run reports scope without running generators, checks or tests.`;
 
 const workspaceSource =
-  /^((?:apps|packages|plugins|standalone-plugins|tests|examples\/plugins)\/[\w.-]+)\/src\/.+\.[cm]?tsx?$/u;
+  /^((?:apps|packages|plugins|standalone-plugins|tests|examples\/plugins)\/[\w.-]+)\/(?:src\/.+|tests?\/.+\.(?:test|spec))\.[cm]?tsx?$/u;
+
+const pluginEntry =
+  /^((?:plugins|standalone-plugins)\/[\w.-]+)\/app(?:\.test)?\.tsx?$/u;
 
 const sharedInputs =
   /^packages\/(?:db|plugin-registry|plugin-sdk|shared-ui|tsconfig)\/|\/(?:generated|schema|schemas)\/|\.d\.[cm]?ts$/u;
@@ -34,10 +40,10 @@ const disabledCache = "--cache=local:,remote:";
 const splitPaths = (output) => output.split("\0").filter(Boolean);
 
 function makeRunner(root) {
-  return (program, args, { capture = false, allowed = [0] } = {}) => {
+  return (program, args, { capture = false, allowed = [0], env } = {}) => {
     const child = spawnSync(program, args, {
       cwd: root,
-      env: { ...process.env, TURBO_TELEMETRY_DISABLED: "1" },
+      env: { ...process.env, ...env, TURBO_TELEMETRY_DISABLED: "1" },
       stdio: capture ? ["ignore", "pipe", "inherit"] : "inherit",
       encoding: "utf8",
       timeout: capture ? 60_000 : undefined,
@@ -95,6 +101,7 @@ const workspaceDirectory =
   /^((?:apps|packages|plugins|standalone-plugins|tests|examples\/plugins)\/[\w.-]+)\//u;
 
 function turboConsumers(source, files, root, run) {
+  const ts = require("typescript");
   const { config, error } = ts.parseConfigFileTextToJson("turbo.json", source);
 
   if (error || !config?.tasks) return null;
@@ -171,14 +178,11 @@ function turboConsumers(source, files, root, run) {
   return null;
 }
 
-function referencesWorkspace(source, path, owner) {
+function referencesWorkspace(source, path, owner, references) {
   const relativeTarget = (specifier) =>
     posix.join(posix.dirname(path), specifier);
 
-  const external = ts.preProcessFile(source, true, true);
   const typed = /\.[cm]?tsx?$/u.test(path);
-
-  const references = [...external.importedFiles, ...external.referencedFiles];
 
   if (
     references.some(({ fileName }) => {
@@ -187,7 +191,12 @@ function referencesWorkspace(source, path, owner) {
       const target = relativeTarget(fileName);
 
       return (
-        target === owner || target.startsWith(owner + (typed ? "/" : "/src/"))
+        target === owner ||
+        (target.startsWith(owner + "/") &&
+          (typed ||
+            /^(?:src\/|tests?\/|app(?:\.|$))/u.test(
+              target.slice(owner.length + 1),
+            )))
       );
     })
   )
@@ -247,7 +256,8 @@ export function selectedPackages(files, root, run = makeRunner(root)) {
   const packages = new Set();
 
   for (const file of files) {
-    const owner = workspaceSource.exec(file)?.[1];
+    const owner =
+      workspaceSource.exec(file)?.[1] ?? pluginEntry.exec(file)?.[1];
 
     if (!owner || sharedInputs.test(file)) return null;
 
@@ -285,6 +295,7 @@ export function selectedPackages(files, root, run = makeRunner(root)) {
 }
 
 function sourceConsumers(packages, root, run, selected) {
+  const ts = require("typescript");
   const propagate = new Set();
 
   const prefixes = packages.flatMap((owner) => [
@@ -336,8 +347,11 @@ function sourceConsumers(packages, root, run, selected) {
     if (realpathSync(join(root, file)) !== join(root, file)) return null;
     const source = readFileSync(join(root, file), "utf8");
 
+    const external = ts.preProcessFile(source, true, true);
+    const references = [...external.importedFiles, ...external.referencedFiles];
+
     const edges = externalOwners
-      .map((owner) => referencesWorkspace(source, file, owner))
+      .map((owner) => referencesWorkspace(source, file, owner, references))
       .filter(Boolean);
 
     if (!edges.length) continue;
@@ -425,10 +439,20 @@ export function typecheckDev(args, root = defaultRoot, run = makeRunner(root)) {
     console.warn(`Cannot determine affected packages. ${error.message}`);
   }
 
-  const turbo = ["exec", "turbo", "run"];
+  const path = [join(root, "node_modules/.bin"), process.env.PATH]
+    .filter(Boolean)
+    .join(delimiter);
+
+  const turbo = join(root, "node_modules/turbo/bin/turbo");
+
+  const runTurbo = (args, options) =>
+    run(process.execPath, [turbo, "run", ...args], {
+      env: { PATH: path },
+      ...options,
+    });
 
   const flags = [
-    "--concurrency=6",
+    `--concurrency=${verificationWorkers(6)}`,
     "--no-update-notifier",
     "--env-mode=strict",
   ];
@@ -440,19 +464,9 @@ export function typecheckDev(args, root = defaultRoot, run = makeRunner(root)) {
   if (filters.length) {
     try {
       const graph = JSON.parse(
-        run(
-          "pnpm",
-          [
-            ...turbo,
-            "typecheck",
-            ...flags,
-            ...filters,
-            "--dry=json",
-            disabledCache,
-          ],
-          {
-            capture: true,
-          },
+        runTurbo(
+          ["typecheck", ...flags, ...filters, "--dry=json", disabledCache],
+          { capture: true },
         ),
       );
 
@@ -518,15 +532,9 @@ export function typecheckDev(args, root = defaultRoot, run = makeRunner(root)) {
   if (values["dry-run"]) return;
 
   if (prerequisites?.length)
-    run("pnpm", [
-      ...turbo,
-      ...prerequisites,
-      ...flags,
-      ...cacheArguments(root, run),
-    ]);
+    runTurbo([...prerequisites, ...flags, ...cacheArguments(root, run)]);
 
-  run("pnpm", [
-    ...turbo,
+  runTurbo([
     "typecheck",
     ...flags,
     ...filters,

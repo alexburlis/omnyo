@@ -1,7 +1,8 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import * as processUtils from "@omnyo/process-utils";
 import { createDeferredPromise } from "@omnyo/test-helpers";
 import {
   ProcessLocalQueuedLockTimeoutError,
@@ -11,6 +12,7 @@ import { Workspace } from "../../src/workspace/workspace.js";
 import { WorkspaceError, runGit } from "../../src/workspace/git.js";
 import { withCheckoutMutationLock } from "../../src/workspace/checkout-mutation-lock.js";
 import {
+  createPrimaryAndFeatureWorktree,
   initRepo,
   makeTempDir,
   waitForLockContention,
@@ -207,6 +209,40 @@ describe("Workspace", () => {
     expect(status.workingTree.deletions).toBe(0);
   });
 
+  it("reads both watch fingerprints in four Git processes", async () => {
+    const workspace = new Workspace(await initRepo());
+    const reads = vi.spyOn(processUtils, "execPortableFile");
+
+    try {
+      await Promise.all([
+        workspace.getLocalStateFingerprint(),
+        workspace.getSharedGitRefsFingerprint(),
+      ]);
+      expect(reads.mock.calls.filter(([tool]) => tool === "git")).toHaveLength(
+        4,
+      );
+    } finally {
+      reads.mockRestore();
+    }
+  });
+
+  it("distinguishes a new commit, a branch rename and detached HEAD on a clean tree", async () => {
+    const cwd = await initRepo();
+    const workspace = new Workspace(cwd);
+    const initial = await workspace.getLocalStateFingerprint();
+
+    await runGit(["commit", "--allow-empty", "-m", "Empty"], { cwd });
+    const moved = await workspace.getLocalStateFingerprint();
+    expect(moved).not.toBe(initial);
+
+    await runGit(["branch", "-m", "renamed"], { cwd });
+    const renamed = await workspace.getLocalStateFingerprint();
+    expect(renamed).not.toBe(moved);
+
+    await runGit(["checkout", "--detach"], { cwd });
+    expect(await workspace.getLocalStateFingerprint()).not.toBe(renamed);
+  });
+
   it("changes the local state fingerprint when local checkout state changes", async () => {
     const repoPath = await initRepo();
     const workspace = new Workspace(repoPath);
@@ -230,6 +266,7 @@ describe("Workspace", () => {
     await fs.writeFile(path.join(repoPath, "notes.txt"), "one\n", "utf8");
     const untrackedFingerprint = await workspace.getLocalStateFingerprint();
     expect(untrackedFingerprint).not.toBe(initialFingerprint);
+    expect(untrackedFingerprint).toHaveLength(initialFingerprint.length);
 
     await fs.writeFile(path.join(repoPath, "notes.txt"), "one\ntwo\n", "utf8");
     expect(await workspace.getLocalStateFingerprint()).toBe(
@@ -250,6 +287,51 @@ describe("Workspace", () => {
     await runGit(["branch", "feature"], { cwd: repoPath });
     const branchFingerprint = await workspace.getSharedGitRefsFingerprint();
     expect(branchFingerprint).not.toBe(initialFingerprint);
+    expect(branchFingerprint).toHaveLength(initialFingerprint.length);
+  });
+
+  it("detects an origin HEAD retargeted to the same commit across worktrees", async () => {
+    const { primaryRepo, worktreePath } =
+      await createPrimaryAndFeatureWorktree();
+
+    const primary = new Workspace(primaryRepo);
+    const linked = new Workspace(worktreePath);
+    const cwd = primaryRepo;
+    const origin = "refs/remotes/origin";
+
+    for (const name of ["main", "alias"]) {
+      await runGit(["update-ref", `${origin}/${name}`, "HEAD"], { cwd });
+    }
+
+    const pointHead = (name: string) =>
+      runGit(["symbolic-ref", `${origin}/HEAD`, `${origin}/${name}`], { cwd });
+
+    await pointHead("main");
+    const initial = await linked.getSharedGitRefsFingerprint();
+    expect(await primary.getSharedGitRefsFingerprint()).toBe(initial);
+
+    await pointHead("alias");
+    expect(await linked.getSharedGitRefsFingerprint()).not.toBe(initial);
+  });
+
+  it("keeps repository errors distinct from failed Git reads", async () => {
+    const folder = await makeTempDir("omnyo-workspace-nongit-");
+    const missing = new Workspace(folder);
+
+    await expect(missing.getLocalStateFingerprint()).rejects.toMatchObject({
+      code: "not_git_repo",
+    });
+    await expect(missing.getSharedGitRefsFingerprint()).rejects.toMatchObject({
+      code: "not_git_repo",
+    });
+
+    const repo = await initRepo();
+    await fs.writeFile(path.join(repo, ".git", "index"), "broken index");
+    await expect(
+      new Workspace(repo).getLocalStateFingerprint(),
+    ).rejects.toMatchObject({
+      code: "git_command_failed",
+    });
   });
 
   it("returns diff content for each supported target", async () => {
@@ -531,6 +613,11 @@ describe("Workspace", () => {
     const workspace = new Workspace(repoPath);
 
     expect(await workspace.getHeadSha()).toBeNull();
+    const unborn = await workspace.getLocalStateFingerprint();
+    await runGit(["commit", "--allow-empty", "-m", "Initial"], {
+      cwd: repoPath,
+    });
+    expect(await workspace.getLocalStateFingerprint()).not.toBe(unborn);
   });
 });
 

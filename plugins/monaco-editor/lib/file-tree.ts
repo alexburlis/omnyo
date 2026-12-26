@@ -73,25 +73,25 @@ export function buildTree(entries: readonly FlatEntry[]): TreeNode[] {
     parent.children.push(node);
   }
 
-  sortRecursively(root);
+  let collator: Intl.Collator | undefined;
+
+  const compareNodes = (left: TreeNode, right: TreeNode): number => {
+    if (left.kind !== right.kind) return left.kind === "directory" ? -1 : 1;
+
+    collator ??= new Intl.Collator(undefined, { sensitivity: "base" });
+
+    return collator.compare(left.name, right.name);
+  };
+
+  for (const { children } of byPath.values()) {
+    if (children.length > 1) children.sort(compareNodes);
+  }
 
   return root.children;
 }
 
 function normalize(path: string): string {
   return path.replace(/^\.?\//, "").replace(/\/+$/, "");
-}
-
-function sortRecursively(node: TreeNode): void {
-  node.children.sort((left, right) => {
-    if (left.kind !== right.kind) return left.kind === "directory" ? -1 : 1;
-
-    return left.name.localeCompare(right.name, undefined, {
-      sensitivity: "base",
-    });
-  });
-
-  for (const child of node.children) sortRecursively(child);
 }
 
 export function ancestorsOf(path: string): string[] {

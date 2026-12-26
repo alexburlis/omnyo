@@ -120,9 +120,24 @@ export async function prepareTemplates(root, run, task) {
 
   const verified = !reason && task && prior.hash === task.hash;
 
-  const stdout = verified
-    ? null
-    : await run([...args, reason ? "--cache=local:w" : "--cache=local:rw"]);
+  function prepared(reuse, output) {
+    return {
+      reuse,
+      validate() {
+        if (inputs() !== key || outputDigest(file) !== output)
+          throw new Error(
+            "Template inputs or output changed before consumption.",
+          );
+      },
+    };
+  }
+
+  if (verified) return prepared("hit", prior.output);
+
+  const stdout = await run([
+    ...args,
+    reason ? "--cache=local:w" : "--cache=local:rw",
+  ]);
 
   if (inputs() !== key)
     throw new Error("Template inputs changed during generation.");
@@ -131,23 +146,14 @@ export async function prepareTemplates(root, run, task) {
   if (!reason && prior.output !== output)
     throw new Error("Templates changed during verification.");
 
-  if (reason || (task && !verified))
+  if (reason || task)
     await atomicWriteFile(
       receipt,
       JSON.stringify({ key, output, hash: task?.hash }),
     );
 
-  return {
-    reuse:
-      reason ??
-      (stdout === null || /\bcache hit\b/u.test(stdout)
-        ? "hit"
-        : "Turbo recomputed"),
-    validate() {
-      if (inputs() !== key || outputDigest(file) !== output)
-        throw new Error(
-          "Template inputs or output changed before consumption.",
-        );
-    },
-  };
+  return prepared(
+    reason ?? (/\bcache hit\b/u.test(stdout) ? "hit" : "Turbo recomputed"),
+    output,
+  );
 }

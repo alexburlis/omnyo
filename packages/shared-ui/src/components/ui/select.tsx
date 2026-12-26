@@ -11,7 +11,10 @@ import * as React from "react";
 import * as SelectPrimitive from "@radix-ui/react-select";
 
 import { cn } from "../../lib/utils";
-import { usePortalScopeProps } from "../../lib/portal-scope";
+import {
+  useDismissOnOwnerHide,
+  usePortalScopeProps,
+} from "../../lib/portal-scope";
 import { FLOATING_MENU_MOTION, LIST_HOVER_TRANSITION } from "./motion.js";
 import { Icon } from "../../components/ui/icon.js";
 import { COARSE_POINTER_CHECK_SLOT_CLASS } from "./coarse-pointer-sizing.js";
@@ -115,6 +118,7 @@ function Select({
   const listboxId = React.useId();
   const [trigger, setTrigger] = React.useState<HTMLButtonElement | null>(null);
   const { isCompactViewport, open, onOpenChange } = overlay;
+  useDismissOnOwnerHide(open, () => onOpenChange(false));
 
   const compact = React.useMemo<CompactSelectContextValue | null>(() => {
     if (!isCompactViewport) return null;

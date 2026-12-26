@@ -46,6 +46,8 @@ async function fixture(t, items = [{ id: "done", work: work() }], environmentSta
     workFailure: false,
     predictionCalls: 0,
     nativeReads: 0,
+    workspaceReads: [],
+    projectReads: 0,
     manualArchives: 0,
     listCalls: 0,
     idReads: [],
@@ -148,13 +150,24 @@ async function fixture(t, items = [{ id: "done", work: work() }], environmentSta
           throw new Error("No prediction reads should occur");
         },
       },
-      projects: { list: async () => [] },
+      projects: {
+        list: async () => {
+          state.projectReads += 1;
+
+          return [];
+        },
+      },
       environments: {
-        status: async () =>
-          environmentStatus ?? {
-            outcome: "unavailable",
-            failure: { code: "fixture_workspace_offline" },
-          },
+        status: async ({ environmentId }) => {
+          state.workspaceReads.push(environmentId);
+
+          return (
+            environmentStatus ?? {
+              outcome: "unavailable",
+              failure: { code: "fixture_workspace_offline" },
+            }
+          );
+        },
       },
     },
   });
@@ -976,4 +989,42 @@ test("populates summary from assessment recap, strips agent attribution noise, a
 
   assert.equal(review.chats[0]?.state, "ready");
   assert.equal(review.chats[0]?.detail, "Shipped Sentry overhaul across web and desktop");
+});
+
+test("text skips workspace details and project selection precedes the queue limit", async (t) => {
+  const others = Array.from({ length: 100 }, (_, i) => ({
+    id: "other-" + i,
+    environmentId: "env-" + i,
+    projectId: "other",
+    updatedAt: 20 + i,
+    work: work(),
+  }));
+
+  const { host, state, rpc } = await fixture(t, [
+    ...others,
+    { id: "target", environmentId: "chosen", projectId: "wanted", updatedAt: 10, work: work() },
+    { id: "second", environmentId: "chosen", projectId: "wanted", updatedAt: 9, work: work() },
+  ]);
+
+  const run = (args) => host.harness.runCli(args);
+  assert.match((await run(["list"])).stdout, /2 more not shown/u);
+  const filtered = await run(["list", "--project=wanted"]);
+  assert.match(filtered.stdout, /\[target\]/u);
+  assert.doesNotMatch(filtered.stdout, /more not shown|other-/u);
+  assert.match((await run(["show", "target"])).stdout, /\[target\]/u);
+  assert.equal(state.projectReads, 0);
+  assert.deepEqual(state.workspaceReads, []);
+  const queue = JSON.parse((await run(["list", "--json", "--project", "wanted"])).stdout);
+  assert.equal(queue.omitted, 0);
+  assert.deepEqual(
+    queue.entries.map((e) => e.threadId),
+    ["target", "second"],
+  );
+  assert.equal(queue.entries[0].caveats[0].code, "workspace-unreadable");
+  assert.deepEqual(state.workspaceReads, ["chosen"]);
+  assert.equal(state.projectReads, 1);
+  const all = await rpc("queue_get");
+  assert.equal(all.omitted, 2);
+  assert.equal(all.entries.length, 100);
+  assert.equal(state.workspaceReads.length, 101);
 });

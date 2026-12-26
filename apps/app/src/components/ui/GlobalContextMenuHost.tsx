@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
+import { CanonicalRouteOriginContext } from "@/lib/app-route-href";
 import { flushSync } from "react-dom";
 import { stripRoutePathSuffix } from "@omnyo/client-core/route-paths";
 import {
@@ -54,9 +55,11 @@ export type GlobalLinkContextMenuTarget =
 export function resolveGlobalLinkContextMenuTarget({
   rawHref,
   currentOrigin,
+  canonicalOrigin = null,
 }: {
   rawHref: string | null;
   currentOrigin: string;
+  canonicalOrigin?: string | null;
 }): GlobalLinkContextMenuTarget | null {
   const href = rawHref?.trim() ?? "";
 
@@ -64,25 +67,13 @@ export function resolveGlobalLinkContextMenuTarget({
     return null;
   }
 
-  const routeHref = resolveRouteHref({ currentOrigin, href });
+  const routeHref = resolveRouteHref({ currentOrigin, canonicalOrigin, href });
 
   if (routeHref !== null) {
-    let copyUrl = routeHref.path;
-
-    try {
-      copyUrl = new URL(routeHref.path, currentOrigin).href;
-    } catch {
-      return {
-        kind: "route",
-        path: routeHref.path,
-        copyUrl: routeHref.path,
-      };
-    }
-
     return {
       kind: "route",
       path: routeHref.path,
-      copyUrl,
+      copyUrl: new URL(href, currentOrigin).href,
     };
   }
 
@@ -133,6 +124,7 @@ type MenuTarget =
 function resolveMenuTarget(
   element: Element,
   canNavigate: boolean,
+  canonicalOrigin: string | null,
 ): MenuTarget | null {
   if (
     isEditingContextMenuTarget(element) ||
@@ -149,7 +141,15 @@ function resolveMenuTarget(
     const link = resolveGlobalLinkContextMenuTarget({
       rawHref: anchor.getAttribute("href"),
       currentOrigin: window.location.origin,
+      canonicalOrigin,
     });
+
+    if (
+      link?.kind === "route" &&
+      canonicalOrigin &&
+      anchor.hasAttribute("data-canonical-app-link")
+    )
+      return { ...link, copyUrl: new URL(link.path, canonicalOrigin).href };
 
     if (link?.kind === "web") {
       return {
@@ -263,6 +263,7 @@ export function GlobalContextMenuHost({
 }) {
   const triggerRef = useRef<HTMLSpanElement | null>(null);
   const routeNavigation = useOptionalRouteNavigation();
+  const canonicalOrigin = useContext(CanonicalRouteOriginContext);
   const openBesideLabel = useOpenBesideLabel();
   const [target, setTarget] = useState<MenuTarget | null>(null);
 
@@ -287,6 +288,7 @@ export function GlobalContextMenuHost({
       const resolved = resolveMenuTarget(
         targetElement,
         routeNavigation !== null,
+        canonicalOrigin,
       );
 
       if (!resolved) return;
@@ -322,7 +324,7 @@ export function GlobalContextMenuHost({
       owner.removeEventListener("contextmenu", handleContextMenu);
       owner.removeEventListener("keydown", openKeyboardContextMenu);
     };
-  }, [eventRoot, routeNavigation]);
+  }, [canonicalOrigin, eventRoot, routeNavigation]);
 
   return (
     <ContextMenu

@@ -67,6 +67,90 @@ the current inputs after the previous request exits. Use `--supersede auto`
 only for an obsolete, interruptible rebuild with the same label and worktree.
 Complementary checks need independent places in line.
 
+## Recovering an interrupted plugin SDK declaration build
+
+If the developer runner times out preparing SDK declarations, check
+`pnpm run queue:status` and the last Turbo summary first. Once the earlier
+producer has exited, keep the same worktree and caches. For the three
+declaration suites, run the prerequisite and tests under one ticket.
+
+```sh
+timeout -k 30 8220 node scripts/build-queue.mjs --dev-wait --build \
+  --label sdk-declarations --execution-timeout-ms 960000 -- sh -ec '
+    pnpm exec turbo run @omnyo/plugin-sdk#build:types --concurrency=2 --output-logs=hash-only
+    pnpm --filter @omnyo/plugin-sdk exec vitest run scripts/build-bundled-dts.test.mjs scripts/shared-declaration-emit.test.mjs scripts/normalize-bundled-dts.test.mjs --maxWorkers=2
+  '
+```
+
+Turbo can restore completed groups and build at most two groups at a time.
+The lower limit reduces peak concurrency and can take longer on an idle
+machine. The tests run fresh only after a successful build. This command
+covers the declaration suites only. Use the normal runner for other selections.
+
+## Sharing the Mac
+
+One job owns the build lock. Each chat gets a turn in rotation. Standalone
+commands share a turn by checkout. Within a turn, the oldest eligible command
+runs first. Official release drivers can go next once before a waiting normal
+job gets a turn. A new release never stops a running command. Only an explicit
+replacement of the same interruptible task in the same checkout can do that.
+The general CLI rejects `--priority release`, even with a release label.
+Older worktrees still use filename order. While their tickets are present
+the new runner respects that order and protects its own active command.
+Update the checkout before submitting more work to use the new policy.
+
+The active runner sizes workers from available CPUs, load and memory. It
+estimates 2 GiB per worker, halves the CPU budget under load and keeps the
+existing runner caps. Independent Node test files run in groups of up to
+four. Every file needs its own passing result. Use `--fail-fast` for a chain
+of checks that must run in order. Keep shared devices, ports and benchmarks
+exclusive. Mac release preparation already gives up its slot during the
+Apple notarization wait and checks the inputs again on return.
+
+## Yielding a chat during a long check
+
+From the worktree in an Omnyo chat, give each attempt a distinct key. Include
+both waiting and execution in the outer timeout.
+
+```sh
+node scripts/queue-yield.mjs review-1 7800 -- pnpm test -- scripts/build-queue.test.mjs
+```
+
+Continue any independent work. When only the check remains, follow the
+returned action.
+
+- For `yieldUntil`, pass `input` to the provider's yield tool. End the turn
+  on suspension. Read any result that is already ready.
+- For `wait`, the terminal exit already has a registered wake. End the turn
+  to release the chat slot. Do not register another wake.
+- For `ready` or after a wake, inspect `omnyo terminal output <id>` and the
+  terminal exit status before reporting success.
+
+The same key and command recover the original terminal. If launch is
+uncertain, inspect `omnyo terminal list --thread <id>` and
+`omnyo wait list --self` before recovery. Never launch a replacement to
+recover a missing wake. Running foreground commands stay attached.
+
+## Measuring queue pressure
+
+`pnpm run queue:status` reports up to 100 terminal outcomes from the last
+week. Wait p95 includes cancelled and timed-out attempts. Discarded time
+counts execution lost to cancellation or timeout. Completions per hour use
+the observed interval and remain unknown for windows below one hour. Memory
+and disk retries count admission failures. These samples exclude older
+runners and processes that died before recording an outcome.
+
+To compare one and two lightweight workers within the same queue ticket, run
+
+```sh
+timeout -k 30 7320 node scripts/build-queue.mjs --dev-wait --label queue-overlap --execution-timeout-ms 60000 -- node scripts/queue-overlap.mjs
+```
+
+The comparison alternates six runs per width on the same four syntax checks.
+It reports worker dispatch delay, load and macOS memory pressure. Timer lag
+measures the runner's responsiveness. Measuring desktop interaction requires
+a separate desktop trace. These results apply only to the selected checks.
+
 ## Reading a start estimate
 
 `node scripts/build-queue.mjs --status --json` includes the remaining wait
@@ -86,6 +170,28 @@ it uses only samples longer than elapsed time and subtracts that time once.
 The sample count is the smallest eligible set across jobs ahead. Fewer than
 five samples, an unknown class or uncertain ownership leave the estimate
 unavailable. The estimate has no effect on admission.
+
+## Checks without an install
+
+A fresh worktree can run the queue and Node-only tests with Git and Node.
+For example, to check queue behavior from the repository root, run
+
+```sh
+node scripts/build-queue.mjs --status
+timeout -k 30 7600 node scripts/verify-change.mjs -- scripts/build-queue.test.mjs
+```
+
+The status command runs the same script as `pnpm run queue:status`.
+If the same check is already running on the same inputs, follow that job.
+The verifier submits its own ticket, checks the source snapshot and requires
+a passing result for each selected file. Pass related Node tests together.
+
+Check imports and subprocesses before using this route for another suite.
+A JavaScript extension alone says nothing about dependencies. For example,
+`scripts/verify-change.test.mjs` imports TypeScript. If a check needs packages,
+generated files or native modules, prepare them through the build queue and
+run the affected checks. A missing dependency leaves the check incomplete.
+Lint, merge and release requirements still apply.
 
 ## Measuring model round trips
 

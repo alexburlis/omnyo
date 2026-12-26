@@ -197,6 +197,7 @@ interface StartIdleProviderSessionReaperArgs {
 const OBSERVER_MEMORY_CHECK_INTERVAL_MS = 10 * 60_000;
 
 interface CreateHostDaemonAppOptions {
+  routes?: import("./machine-routes.js").MachineRoutes;
   monitorMachine?: boolean;
   isolationMode?: "full" | "sandboxed";
   dataDir: string;
@@ -497,6 +498,7 @@ export async function createHostDaemonApp(
   }
 
   const serverClient = createServerClient({
+    routes: options.routes,
     isolationReport: () => sharedExecution?.isolationReport,
     serverUrl: options.serverUrl,
     hostKey: options.hostKey,
@@ -1213,6 +1215,7 @@ export async function createHostDaemonApp(
   });
 
   sharedExecution = new SharedAgentExecution({
+    routes: serverClient.routes,
     logger: options.logger,
     dataDir: options.dataDir,
     bridgeBundleDir: options.bridgeBundleDir,

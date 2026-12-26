@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { createDeferredPromise } from "@omnyo/test-helpers";
 import type { BootPartName, BootResponse } from "@omnyo/server-contract";
 import {
   BOOT_REFRESH_WINDOW_MS,
@@ -173,6 +174,109 @@ describe("boot reads", () => {
     ).toBeNull();
   });
 
+  it.each(["expiry", "reconnect"])(
+    "finishes accepted reads and keeps the initial sequence after %s",
+    async (reason) => {
+      vi.useFakeTimers();
+
+      const { promise: outcome, resolve: settle } =
+        createDeferredPromise<BootOutcome>();
+
+      const reads = createBootReads({
+        origin: ORIGIN,
+        page: {
+          startedAt: Date.now() - PAGE_BOOT_ACCEPT_MS + 10,
+          settled: false,
+          outcome,
+        },
+        requestBoot: vi.fn(),
+      });
+
+      const path = "/api/v1/system/version";
+      const network = networkResponse("network");
+      vi.advanceTimersByTime(10);
+      const pending = reads.serve(path, {}, network);
+      expect(pending).not.toBeNull();
+
+      if (reason === "reconnect") reads.openRefreshWindow();
+      vi.advanceTimersByTime(BOOT_REFRESH_WINDOW_MS);
+      vi.setSystemTime(Date.now() - BOOT_REFRESH_WINDOW_MS);
+      expect(reads.serve(path, {}, network)).toBeNull();
+
+      settle({
+        kind: "ok",
+        receivedAt: Date.now(),
+        response: {
+          ...bootResponse({ systemVersion: { status: 200, body: "accepted" } }),
+          realtimeSeq: 17,
+        },
+      });
+      expect(await (await pending)?.json()).toBe("accepted");
+      expect(await reads.getInitialRealtimeSeq()).toBe(17);
+      expect(network).not.toHaveBeenCalled();
+    },
+  );
+
+  it("keeps reconnect reads separate while the initial response arrives after expiry", async () => {
+    vi.useFakeTimers();
+    const startup = createDeferredPromise<BootOutcome>();
+
+    const requestBoot = vi.fn(async () =>
+      okOutcome({
+        systemVersion: { status: 200, body: "fresh" },
+        hosts: { status: 200, body: [] },
+      }),
+    );
+
+    const reads = createBootReads({
+      origin: ORIGIN,
+      page: {
+        startedAt: Date.now() - PAGE_BOOT_ACCEPT_MS,
+        settled: false,
+        outcome: startup.promise,
+      },
+      requestBoot,
+    });
+
+    const version = "/api/v1/system/version";
+    const network = networkResponse("network");
+    const initial = reads.serve(version, {}, network);
+    reads.openRefreshWindow();
+    const fresh = reads.serve(version, {}, network);
+
+    const hosts = reads.serve(
+      "/api/v1/hosts?includeCreating=false",
+      {},
+      network,
+    );
+
+    const abort = new AbortController();
+
+    const cancelled = reads.serve(
+      "/api/v1/system/config",
+      { signal: abort.signal },
+      network,
+    );
+
+    abort.abort();
+    await expect(cancelled).rejects.toMatchObject({ name: "AbortError" });
+
+    await vi.advanceTimersByTimeAsync(BOOT_REFRESH_WINDOW_MS);
+    expect(requestBoot).toHaveBeenCalledExactlyOnceWith([
+      "systemVersion",
+      "hosts",
+    ]);
+    expect(await (await fresh)?.json()).toBe("fresh");
+    expect(await (await hosts)?.json()).toEqual([]);
+
+    startup.resolve(
+      okOutcome({ systemVersion: { status: 200, body: "initial" } }),
+    );
+    expect(await (await initial)?.json()).toBe("initial");
+    expect(reads.serve(version, {}, network)).toBeNull();
+    expect(network).not.toHaveBeenCalled();
+  });
+
   it("collects the reads that follow a connection into one combined request", async () => {
     vi.useFakeTimers();
 
@@ -241,16 +345,15 @@ describe("boot reads", () => {
   });
 
   it("rejects a waiting read when its caller cancels it", async () => {
-    let resolveOutcome: (outcome: BootOutcome) => void = () => {};
+    const { promise: outcome, resolve: resolveOutcome } =
+      createDeferredPromise<BootOutcome>();
 
     const reads = createBootReads({
       origin: ORIGIN,
       page: {
         startedAt: 0,
         settled: false,
-        outcome: new Promise((resolve) => {
-          resolveOutcome = resolve;
-        }),
+        outcome,
       },
       requestBoot: vi.fn(),
       now: () => 10,

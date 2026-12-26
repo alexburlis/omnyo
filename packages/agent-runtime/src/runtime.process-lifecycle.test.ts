@@ -283,6 +283,32 @@ describe("createAgentRuntime process lifecycle", () => {
     );
   });
 
+  it.each([
+    ["codex", "", ["--max-semi-space-size=4"]],
+    ["fake", "", []],
+    ["codex", "--max-semi-space-size=8", []],
+    ["codex", "--max-old-space-size=512", []],
+  ] as const)(
+    "respects the %s bridge's Node heap settings (%s)",
+    async (providerId, options, expected) => {
+      const manager = createManager({
+        adapterProcessEnv: { NODE_OPTIONS: options },
+      });
+
+      const key = { processKey: providerId, providerId };
+
+      await manager.ensureProvider({
+        ...key,
+        bridgeLaunch: MANAGER_BRIDGE_LAUNCH,
+      });
+
+      const { spawnargs } = manager.requireProviderProcess(key).child;
+      expect(
+        spawnargs.filter((arg) => arg.startsWith("--max-semi-space-size")),
+      ).toEqual(expected);
+    },
+  );
+
   it("retires a threadless bridge process superseded by a new artifact hash", async () => {
     const manager = createManager({});
     const staleKey = "fake#bridge:aaaaaaaaaaaaaaaa";

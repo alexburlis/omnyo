@@ -35,6 +35,10 @@ interface ReconnectingWebSocketOptions {
   reconnectionDelayGrowFactor: number;
   connectionTimeout: number;
   headers?: Record<string, string>;
+  headersForAddress?: (
+    address: string | URL,
+    headers?: Record<string, string>,
+  ) => Record<string, string> | undefined;
   maxRetries: number;
   protocols?: string[];
 }
@@ -148,15 +152,20 @@ export function createDefaultReconnectingWebSocket(
   urlProvider: () => Promise<string>,
   options: ReconnectingWebSocketOptions,
 ): ReconnectingWebSocketLike {
-  const { headers, protocols, ...reconnectionOptions } = options;
+  const { headers, protocols, headersForAddress, ...reconnectionOptions } =
+    options;
 
   let currentSocket: NodeWebSocket | undefined;
 
   const socket = new ReconnectingWebSocket(urlProvider, protocols ?? [], {
     ...reconnectionOptions,
-    WebSocket: createNodeWebSocketConstructor(headers, (socket) => {
-      currentSocket = socket;
-    }),
+    WebSocket: createNodeWebSocketConstructor(
+      (address) =>
+        headersForAddress ? headersForAddress(address, headers) : headers,
+      (socket) => {
+        currentSocket = socket;
+      },
+    ),
   });
 
   return Object.assign(socket, {

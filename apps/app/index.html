@@ -15,7 +15,6 @@
           version: 1,
           startedAt: Date.now(),
           settled: false,
-          result: null,
         };
         var options = {
           credentials: "same-origin",
@@ -147,17 +146,9 @@
               };
             });
           })
-          .then(
-            function (result) {
-              boot.settled = true;
-              boot.result = result;
-              return result;
-            },
-            function (error) {
-              boot.settled = true;
-              throw error;
-            },
-          );
+          .finally(function () {
+            boot.settled = true;
+          });
         boot.promise.catch(function () {});
         window.__omnyoBootV1 = boot;
       })();

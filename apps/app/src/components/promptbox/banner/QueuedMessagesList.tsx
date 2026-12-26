@@ -15,10 +15,10 @@ import {
 import ReactMarkdown from "react-markdown";
 import { matchPath } from "react-router-dom";
 import { RouteAnchor } from "@/components/ui/app-route-anchor";
+import { useAppRouteHref } from "@/lib/app-route-href";
 import {
   PROJECTLESS_THREAD_DETAIL_ROUTE_PATH,
   THREAD_DETAIL_ROUTE_PATH,
-  resolveRouteHref,
 } from "@/lib/route-paths";
 import { QueryClientContext } from "@tanstack/react-query";
 import { queuedMessageRenderKey } from "@/hooks/cache-owners/queued-message-render-keys";
@@ -255,14 +255,8 @@ function compactInline(children: ReactNode): ReactElement {
 }
 
 const QUEUED_MARKDOWN_COMPONENTS: Components = {
-  a: ({ children, href }) => {
-    const route =
-      href === undefined
-        ? null
-        : resolveRouteHref({
-            currentOrigin: window.location.origin,
-            href,
-          });
+  a: function QueuedMessageLink({ children, href }) {
+    const route = useAppRouteHref(href);
 
     const pathname = route?.path.split(/[?#]/u, 1)[0];
 
@@ -680,11 +674,13 @@ function buildQueuedMessagePreviewText(
 function QueuedMessageFallbackTitle({
   compact,
   queuedMessage,
+  tuckedAway,
 }: {
   compact: boolean;
   queuedMessage: ThreadQueuedMessage;
+  tuckedAway: boolean;
 }) {
-  const now = useSecondTick();
+  const now = useSecondTick(!tuckedAway);
 
   const title = queuedMessageFallbackTitle({
     createdAt: queuedMessage.createdAt,
@@ -703,10 +699,12 @@ function QueuedMessagePreview({
   compact,
   queuedMessage,
   resolveMentionLink,
+  tuckedAway,
 }: {
   compact: boolean;
   queuedMessage: ThreadQueuedMessage;
   resolveMentionLink?: PromptMentionLinkResolver;
+  tuckedAway: boolean;
 }) {
   const preview = useMemo(
     () =>
@@ -727,6 +725,7 @@ function QueuedMessagePreview({
         <QueuedMessageFallbackTitle
           compact={compact}
           queuedMessage={queuedMessage}
+          tuckedAway={tuckedAway}
         />
       </div>
     );
@@ -768,11 +767,20 @@ function QueuedMessagePreview({
 function QueuedMessageWaitLine({
   pluginDisplayName,
   queuedMessage,
+  tuckedAway,
 }: {
   pluginDisplayName: string;
   queuedMessage: ThreadQueuedMessage;
+  tuckedAway: boolean;
 }) {
-  const now = useSecondTick();
+  const countdownInstant = queuedMessageCountdownInstant(queuedMessage);
+
+  const scheduledRetry =
+    queuedMessage.payload.kind === "retry" && queuedMessage.sendAt !== null;
+
+  const now = useSecondTick(
+    !tuckedAway && (countdownInstant !== null || scheduledRetry),
+  );
 
   const label = describeQueuedMessageWait({
     failureReason: queuedMessage.failureReason,
@@ -786,7 +794,6 @@ function QueuedMessageWaitLine({
   if (label === null) return null;
   const failed = queuedMessage.failureReason !== null;
   const icon = queuedMessageWaitIcon(queuedMessage);
-  const countdownInstant = queuedMessageCountdownInstant(queuedMessage);
 
   const countdown =
     countdownInstant === null
@@ -1082,6 +1089,7 @@ const QueuedMessageRow = memo(function QueuedMessageRow({
                     compact={compact}
                     queuedMessage={queuedMessage}
                     resolveMentionLink={resolveMentionLink}
+                    tuckedAway={tuckedAway}
                   />
                 )}
                 {!pendingVoice && attachmentCount > 0 ? (
@@ -1155,6 +1163,7 @@ const QueuedMessageRow = memo(function QueuedMessageRow({
                     <QueuedMessageWaitLine
                       pluginDisplayName={pluginDisplayName}
                       queuedMessage={queuedMessage}
+                      tuckedAway={tuckedAway}
                     />
                   ) : null}
                 </div>

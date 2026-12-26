@@ -11,9 +11,9 @@ const PAGE_TITLE = "Terms of service — Omnyo";
 const PAGE_DESCRIPTION =
   "The terms for Omnyo connect, the optional free relay that gives your Omnyo server an address under omnyo.link, and for the workflow links you share through it.";
 
-const LAST_UPDATED = "December 20, 2026";
+const LAST_UPDATED = "December 26, 2026";
 
-const LAST_UPDATED_ISO = "2026-12-20";
+const LAST_UPDATED_ISO = "2026-12-26";
 
 export const Route = createFileRoute("/terms")({
   head: () => ({
@@ -141,7 +141,7 @@ function TermsRoute() {
       <h2>Limits</h2>
       <ul>
         <li>
-          The relay carries up to 150 GB of traffic per account each calendar
+          The relay carries up to 100 GB of traffic per account each calendar
           month. When you reach the limit, your address shows a notice until the
           next month.
         </li>

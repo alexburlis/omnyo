@@ -77,6 +77,7 @@ import {
   readPersistedThreadTimelineDisplay,
   rememberThreadOpenRuntimeId,
 } from "../cache-owners/thread-open-cache-owner";
+import { teamMeQueryKey } from "../cache-owners/team-cache-owner";
 import { seedThreadOpenSnapshot } from "../cache-owners/thread-open-snapshots";
 import { removeThreadScopedQueries } from "../cache-owners/mutation-cache-effects";
 import { createRealtimeCacheEffects } from "../realtime-cache-effects";
@@ -344,10 +345,16 @@ describe("concurrent runtime and timeline reads", () => {
   it("opens a new chat after a restart even when another chat has a recent snapshot", async () => {
     const { queryClient, wrapper } = createQueryClientTestHarness();
     const oldRuntime = "before-restart";
+    queryClient.setQueryData(teamMeQueryKey(), {
+      userId: "owner",
+      relayUserId: null,
+      role: "owner",
+    });
     const threadId = THREAD_WITH_INCLUDES.id;
     expect(
       seedThreadOpenSnapshot(queryClient, threadId, {
-        schema: 2,
+        schema: 3,
+        account: JSON.stringify(["owner", null, "owner"]),
         key: `${window.location.origin}\u0000${threadId}`,
         origin: window.location.origin,
         threadId,
@@ -910,26 +917,42 @@ describe("useThreadDetailBootstrap", () => {
     });
   });
 
-  it("starts execution options with the timeline while deferring plugin data until detail settles", async () => {
+  it("starts plugin data, execution options and the timeline before thread detail settles", async () => {
     const { queryClient } = createQueryClientTestHarness();
     const detail = createDeferredPromise<ThreadWithIncludesResponse>();
-    vi.mocked(sdk.threads.get).mockReturnValueOnce(detail.promise);
+
+    vi.mocked(sdk.threads.get).mockImplementation(({ include }) =>
+      include === "environment,host"
+        ? detail.promise
+        : Promise.resolve(THREAD_WITH_INCLUDES),
+    );
 
     const opened = prefetchThreadOpen(queryClient, "thread-1");
-    expect(sdk.threads.timeline).toHaveBeenCalledOnce();
-    expect(sdk.threads.defaultExecutionOptions).toHaveBeenCalledWith(
-      expect.objectContaining({ threadId: "thread-1" }),
-    );
-    expect(sdk.threads.get).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({ include: "environment,host" }),
-    );
 
-    detail.resolve(THREAD_WITH_INCLUDES);
-    await opened;
-    expect(sdk.threads.get).toHaveBeenCalledWith(
-      expect.objectContaining({ include: "experimental_pluginData" }),
-    );
-    queryClient.clear();
+    try {
+      expect(sdk.threads.timeline).toHaveBeenCalledOnce();
+      expect(sdk.threads.defaultExecutionOptions).toHaveBeenCalledWith(
+        expect.objectContaining({ threadId: "thread-1" }),
+      );
+      expect(sdk.threads.get).toHaveBeenCalledTimes(2);
+      expect(sdk.threads.get).toHaveBeenCalledWith(
+        expect.objectContaining({
+          threadId: "thread-1",
+          include: "environment,host",
+        }),
+      );
+      expect(sdk.threads.get).toHaveBeenCalledWith(
+        expect.objectContaining({
+          threadId: "thread-1",
+          include: "experimental_pluginData",
+        }),
+      );
+    } finally {
+      detail.resolve(THREAD_WITH_INCLUDES);
+      await opened.finally(() => queryClient.clear());
+    }
+
+    expect(sdk.threads.get).toHaveBeenCalledTimes(2);
   });
 
   it("uses the cached timeline sequence and merges a prefetched delta", async () => {

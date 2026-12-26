@@ -2,7 +2,10 @@ import * as React from "react";
 import * as TooltipPrimitive from "@radix-ui/react-tooltip";
 
 import { cn } from "../../lib/utils";
-import { usePortalScopeProps } from "../../lib/portal-scope";
+import {
+  usePortalScopeProps,
+  useTransientOpenState,
+} from "../../lib/portal-scope";
 import { HOVER_DELAY_MS, TOOLTIP_MOTION } from "./motion.js";
 import { FLOATING_PLACEMENT } from "./surface-styles.js";
 import { isLastInputKeyboard } from "./overlay-trigger.js";
@@ -27,7 +30,9 @@ function TooltipProvider({
   );
 }
 
-const Tooltip = TooltipPrimitive.Root;
+function Tooltip(props: React.ComponentProps<typeof TooltipPrimitive.Root>) {
+  return <TooltipPrimitive.Root {...props} {...useTransientOpenState(props)} />;
+}
 
 const TooltipTrigger = React.forwardRef<
   React.ComponentRef<typeof TooltipPrimitive.Trigger>,

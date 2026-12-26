@@ -208,52 +208,11 @@ export async function shouldSkipNativeOverlaySmoke(root, effects, headCommit) {
 
     if (!base) return false;
 
-    const diffRaw = await effects.git([
-      "diff",
-      "--no-ext-diff",
-      "--no-renames",
-      "--name-status",
-      "-z",
+    return !(await needsNativeOverlayForMerge(
+      (args) => effects.git(args),
       base,
       headCommit,
-      "--",
-    ]);
-
-    const records = diffRaw ? diffRaw.split("\0").filter(Boolean) : [];
-
-    if (records.length % 2 !== 0) return false;
-    const changes = [];
-
-    for (let index = 0; index < records.length; index += 2) {
-      changes.push({ status: records[index][0], file: records[index + 1] });
-    }
-
-    const files = changes.map(({ file }) => file);
-    const blobs = new Map();
-
-    for (const { status, file } of changes) {
-      if (
-        !/^(?:apps\/desktop|packages\/omnyo-app)\/package\.json$/u.test(file) &&
-        !/\.[cm]?[jt]s$/u.test(file)
-      ) {
-        continue;
-      }
-
-      for (const [revision, missing] of [
-        [base, status === "A"],
-        [headCommit, status === "D"],
-      ]) {
-        const ref = `${revision}:${file}`;
-        blobs.set(ref, missing ? null : await effects.git(["show", ref]));
-      }
-    }
-
-    return !needsNativeOverlayForMerge({
-      files,
-      base,
-      head: headCommit,
-      readFileAtCommit: (revision, file) => blobs.get(`${revision}:${file}`),
-    });
+    ));
   } catch {
     return false;
   }
@@ -336,35 +295,21 @@ function production(root) {
         const isScriptTests = args.length === 1 && args[0] === "test:scripts";
         const logFile = join(directory, prefix + index + ".log");
 
-        if (isScriptTests && skipNativeOverlay) {
-          effects.log(
-            "Checking test:scripts (static overlay + script tests; skipping unchanged native overlay smoke)",
-          );
-          await effects.exec(
-            {
-              argv: [
-                "sh",
-                "-c",
-                "pnpm run check:overlays && node --test --test-concurrency=4 scripts/*.test.mjs scripts/performance-actions/*.test.mjs",
-              ],
-              cwd: root,
-              env: {},
-              timeoutMs: 30 * 60_000,
-            },
-            { logFile },
-          );
-        } else {
-          effects.log("Checking " + args.join(" "));
-          await effects.exec(
-            {
-              argv: ["pnpm", ...args],
-              cwd: root,
-              env: {},
-              timeoutMs: 30 * 60_000,
-            },
-            { logFile },
-          );
-        }
+        const selected =
+          isScriptTests && skipNativeOverlay
+            ? ["run", "test:scripts:static"]
+            : args;
+
+        effects.log("Checking " + selected.join(" "));
+        await effects.exec(
+          {
+            argv: ["pnpm", ...selected],
+            cwd: root,
+            env: {},
+            timeoutMs: 30 * 60_000,
+          },
+          { logFile },
+        );
 
         timings[index] = { args: args.join(" "), ms: Date.now() - checkStart };
       };

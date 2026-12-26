@@ -1,4 +1,5 @@
 import { FLOATING_PLACEMENT } from "@omnyo/shared-ui/surface-styles";
+import { useAccountNavigation } from "@/components/layout/useAccountNavigation";
 import { InterfaceOptions } from "@/components/settings/InterfaceOptions";
 import { useOpenBesideLabel } from "./usePaneContentSplitDrag";
 import { MACOS_APP_REGION_NO_DRAG_CLASS } from "@/lib/omnyo-desktop";
@@ -21,6 +22,7 @@ import {
   type DragEndEvent,
 } from "@dnd-kit/core";
 import { SortableContext, rectSortingStrategy } from "@dnd-kit/sortable";
+import { isSettingsRoutePath } from "@/hooks/useAppSettingsRouteMemory";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useAtom, useAtomValue, useStore } from "jotai";
 import {
@@ -408,11 +410,13 @@ function ArrangeableRailItems({
 
 export function AppNavRail({
   isAppMode,
+  settingsToggleRoutePath = SETTINGS_ROUTE_PATH,
   customize,
   browser: { mode, setMode },
 }: {
   browser: AppBrowser;
   isAppMode: boolean;
+  settingsToggleRoutePath?: string;
   customize: NavRailCustomizeState;
 }) {
   const { items, activeItemId, actions } = useSidebarNavigation();
@@ -422,6 +426,7 @@ export function AppNavRail({
   const stripRef = useRef<HTMLDivElement>(null);
   const destinationsRef = useRef<HTMLDivElement>(null);
   const location = useLocation();
+  const navigateSettings = useAccountNavigation();
   const navigate = useNavigate();
   const store = useStore();
   const layout = useAtomValue(splitLayoutAtom);
@@ -1197,9 +1202,13 @@ export function AppNavRail({
             <ContextMenuSeparator />
           </>
         ) : null}
-        <ContextMenuItem onSelect={() => void navigate(SETTINGS_ROUTE_PATH)}>
+        <ContextMenuItem
+          onSelect={() => navigateSettings(settingsToggleRoutePath)}
+        >
           <Icon name="Settings" aria-hidden="true" />
-          Settings
+          {isSettingsRoutePath(settingsToggleRoutePath)
+            ? "Settings"
+            : "Close Settings"}
         </ContextMenuItem>
         {!isCompactViewport && <RailIconSize />}
       </ContextMenuContent>

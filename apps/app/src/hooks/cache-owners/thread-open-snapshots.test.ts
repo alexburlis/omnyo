@@ -2,6 +2,8 @@
 
 import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { conversationRow } from "@/test/fixtures/thread-timeline-rows";
+import { teamMeQueryKey } from "./team-cache-owner";
 import {
   makeThreadResponse,
   makeThreadTimelineResponse,
@@ -16,8 +18,11 @@ import {
   getThreadOpenRuntimeId,
   hasThreadOpenDisplay,
   rememberThreadOpenRuntimeId,
+  rememberThreadTimelineRuntimeId,
 } from "./thread-open-cache-owner";
 import {
+  createThreadOpenSnapshotWriter,
+  THREAD_OPEN_SNAPSHOT_WRITE_DELAY_MS,
   resetThreadOpenSnapshotsForTest,
   seedThreadOpenSnapshot,
   seedThreadOpenSnapshots,
@@ -25,11 +30,16 @@ import {
 
 const clients: QueryClient[] = [];
 
+const savedAt = Date.now() - 1_000;
+
+const owner = { userId: "owner", relayUserId: null, role: "owner" };
+
 function client() {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
 
+  queryClient.setQueryData(teamMeQueryKey(), owner);
   clients.push(queryClient);
 
   return queryClient;
@@ -39,12 +49,13 @@ function record(overrides: { runtimeId?: string; archivedAt?: number } = {}) {
   const runtimeId = overrides.runtimeId ?? "runtime";
 
   return {
-    schema: 2 as const,
+    schema: 3 as const,
+    account: JSON.stringify(["owner", null, "owner"]),
     key: `${window.location.origin}\u0000thread`,
     origin: window.location.origin,
     threadId: "thread",
     runtimeId,
-    savedAt: 1_000,
+    savedAt,
     bootstrap: {
       ...makeThreadResponse({
         id: "thread",
@@ -105,7 +116,7 @@ describe("thread open snapshots", () => {
       timeline,
     ]) {
       expect(queryClient.getQueryState(queryKey)).toMatchObject({
-        dataUpdatedAt: 1_000,
+        dataUpdatedAt: savedAt,
         isInvalidated: true,
         fetchStatus: "idle",
       });
@@ -221,82 +232,45 @@ describe("thread open snapshots", () => {
     ).toBeUndefined();
   });
 
-  it("shares one startup getAll() and uses single-key get() for post-startup unattempted threads", async () => {
-    const makeRecord = (threadId: string) => ({
-      schema: 2 as const,
-      key: `${window.location.origin}\u0000${threadId}`,
-      origin: window.location.origin,
-      threadId,
-      runtimeId: "runtime",
-      savedAt: 1_000,
-      bootstrap: {
-        ...makeThreadResponse({
-          id: threadId,
-          projectId: "project",
-          archivedAt: null,
+  it("rejects mismatched accounts, origins, keys, threads and expired records", () => {
+    const queryClient = client();
+    const snapshot = record();
+
+    for (const invalid of [
+      { account: JSON.stringify(["other", null, "owner"]) },
+      { origin: "https://other.example" },
+      { key: "other" },
+      { threadId: "other" },
+      { savedAt: 0 },
+    ]) {
+      expect(
+        seedThreadOpenSnapshot(queryClient, "thread", {
+          ...snapshot,
+          ...invalid,
         }),
-        environment: null,
-        host: null,
-      },
-      timeline: makeThreadTimelineResponse({ runtimeId: "runtime", maxSeq: 5 }),
-    });
+      ).toBe(false);
+    }
 
-    const storeData = new Map<string, ReturnType<typeof makeRecord>>([
-      [`${window.location.origin}\u0000t1`, makeRecord("t1")],
-      [`${window.location.origin}\u0000t2`, makeRecord("t2")],
-    ]);
+    queryClient.removeQueries({ queryKey: teamMeQueryKey() });
+    expect(seedThreadOpenSnapshot(queryClient, "thread", snapshot)).toBe(false);
+    expect(
+      queryClient.getQueryData(threadTimelineQueryKey("thread")),
+    ).toBeUndefined();
+  });
 
-    let getAllCalls = 0;
-    const getKeys: string[] = [];
+  it("shares concurrent reads and loads only requested chat records", async () => {
+    const { data, getKeys } = installSnapshotStore();
 
-    const makeRequest = <T>(result: T) => {
-      const request = {
-        result,
-        error: null,
-        onsuccess: null as null | (() => void),
-        onerror: null as null | (() => void),
-      };
-
-      queueMicrotask(() => request.onsuccess?.());
-
-      return request;
-    };
-
-    const objectStore = {
-      getAll: () => {
-        getAllCalls += 1;
-
-        return makeRequest([...storeData.values()]);
-      },
-      get: (key: string) => {
-        getKeys.push(key);
-
-        return makeRequest(storeData.get(key));
-      },
-    };
-
-    const database = {
-      objectStoreNames: { contains: () => true },
-      createObjectStore: () => objectStore,
-      transaction: () => ({ objectStore: () => objectStore }),
-    };
-
-    vi.stubGlobal("indexedDB", {
-      open: () => {
-        const request = {
-          result: database,
-          error: null,
-          onupgradeneeded: null as null | (() => void),
-          onsuccess: null as null | (() => void),
-          onerror: null as null | (() => void),
-          onblocked: null as null | (() => void),
-        };
-
-        queueMicrotask(() => request.onsuccess?.());
-
-        return request;
-      },
-    });
+    for (const threadId of ["t1", "t2", "unrelated"]) {
+      const snapshot = record();
+      const key = `${window.location.origin}\u0000${threadId}`;
+      data.set(key, {
+        ...snapshot,
+        key,
+        threadId,
+        bootstrap: { ...snapshot.bootstrap, id: threadId },
+      });
+    }
 
     const queryClient = client();
     rememberThreadOpenRuntimeId(queryClient, "runtime");
@@ -306,15 +280,16 @@ describe("thread open snapshots", () => {
       seedThreadOpenSnapshots(queryClient, ["t1", "missing"], () => true),
     ]);
 
-    expect(getAllCalls).toBe(1);
-    expect(getKeys).toEqual([]);
+    expect(getKeys).toEqual([
+      `${window.location.origin}\u0000t1`,
+      `${window.location.origin}\u0000missing`,
+    ]);
     expect(
       queryClient.getQueryData(threadTimelineQueryKey("t1")),
     ).toBeDefined();
-
     await seedThreadOpenSnapshots(queryClient, ["t2", "missing"], () => true);
-    expect(getAllCalls).toBe(1);
-    expect(getKeys).toEqual([`${window.location.origin}\u0000t2`]);
+    expect(getKeys).toHaveLength(3);
+    expect(getKeys[2]).toBe(`${window.location.origin}\u0000t2`);
     expect(
       queryClient.getQueryData(threadTimelineQueryKey("t2")),
     ).toBeDefined();
@@ -325,7 +300,93 @@ describe("thread open snapshots", () => {
       queryKey: threadDetailBootstrapQueryKey("t2"),
     });
     await seedThreadOpenSnapshots(queryClient, ["t2", "missing"], () => true);
-    expect(getAllCalls).toBe(1);
-    expect(getKeys).toEqual([`${window.location.origin}\u0000t2`]);
+    expect(getKeys).toHaveLength(3);
+  });
+
+  it("restores a full 1.4 MB chat and drops the stale copy when UTF-8 data exceeds the record budget", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("requestIdleCallback", (run: () => void) => run());
+    const { data } = installSnapshotStore();
+    const queryClient = client();
+    const snapshot = record();
+    const writer = createThreadOpenSnapshotWriter(queryClient);
+    writer.setTargets(new Set(["thread"]));
+    rememberThreadTimelineRuntimeId(queryClient, "thread", "runtime");
+    queryClient.setQueryData(
+      threadDetailBootstrapQueryKey("thread"),
+      snapshot.bootstrap,
+    );
+
+    const write = async (text: string) => {
+      await queryClient.fetchQuery({
+        queryKey: threadTimelineQueryKey("thread"),
+        queryFn: async () => ({
+          ...snapshot.timeline,
+          rows: [conversationRow({ id: "answer", threadId: "thread", text })],
+        }),
+        staleTime: 0,
+      });
+      await vi.advanceTimersByTimeAsync(THREAD_OPEN_SNAPSHOT_WRITE_DELAY_MS);
+    };
+
+    try {
+      const text = "example content ".repeat(90_000);
+      await write(text);
+      expect(data.size).toBe(1);
+      const restored = client();
+      await seedThreadOpenSnapshots(restored, ["thread"], () => true);
+      expect(restored.getQueryData(threadTimelineQueryKey("thread"))).toEqual(
+        queryClient.getQueryData(threadTimelineQueryKey("thread")),
+      );
+
+      await write("界".repeat(750_000));
+      expect(data.size).toBe(0);
+    } finally {
+      writer.dispose();
+    }
   });
 });
+
+function installSnapshotStore() {
+  const data = new Map<string, unknown>();
+  const getKeys: string[] = [];
+
+  const makeRequest = <T>(result: T) => {
+    const request = {
+      result,
+      onsuccess: null as null | (() => void),
+    };
+
+    queueMicrotask(() => request.onsuccess?.());
+
+    return request;
+  };
+
+  const store = {
+    get: (key: string) => {
+      getKeys.push(key);
+
+      return makeRequest(data.get(key));
+    },
+    put: (value: { key: string }) => data.set(value.key, value),
+    delete: (key: string) => data.delete(key),
+  };
+
+  vi.stubGlobal("indexedDB", {
+    open: () =>
+      makeRequest({
+        transaction: () => {
+          const transaction = {
+            objectStore: () => store,
+            oncomplete: null as null | (() => void),
+          };
+
+          queueMicrotask(() => transaction.oncomplete?.());
+
+          return transaction;
+        },
+      }),
+  });
+
+  return { data, getKeys };
+}

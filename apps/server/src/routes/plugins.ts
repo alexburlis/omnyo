@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { poolTrafficContext } from "../services/plugins/pool-traffic.js";
 import { submittedImageResolver } from "../services/projects/submitted-images.js";
 import { humanActionContext } from "../services/system/bot-access.js";
 import { BOOT_COMPACT_HEADER_NAME } from "@omnyo/config/app-surface";
@@ -27,6 +28,7 @@ import {
   assertNotThreadCaller,
   getGateAuthKind,
   getOptionalRequestPrincipal,
+  getLaunchingThreadId,
   getRequestAuthSource,
   getRequestPrincipal,
   requireOwnerRole,
@@ -728,6 +730,7 @@ export function registerPluginRoutes(
         experimental_callerUser: getOptionalRequestPrincipal(context),
         callerSurface: getRequestCallerSurface(context),
       },
+      getLaunchingThreadId(context),
     );
 
     if (!result.ok) {
@@ -887,7 +890,12 @@ export function registerPluginRoutes(
     ctx.signal = context.req.raw.signal;
 
     return pluginCliResponse(
-      plugins.runCliCommand(context.req.param("id"), argv, ctx),
+      plugins.runCliCommand(
+        context.req.param("id"),
+        argv,
+        ctx,
+        getLaunchingThreadId(context),
+      ),
       PLUGIN_CLI_KEEPALIVE_MS,
     );
   });
@@ -1578,6 +1586,16 @@ export function registerPluginRoutes(
       );
     }
 
+    if (id === "account-pool" && context.req.method === "POST") {
+      context.set(
+        "omnyoPoolTraffic" as never,
+        poolTrafficContext(
+          deps.db,
+          getGateAuthKind(context) === "machine",
+        ) as never,
+      );
+    }
+
     if (
       id === "account-pool" &&
       subPath === "/v1/responses/history" &&
@@ -1707,6 +1725,7 @@ export function registerPluginRoutes(
       getRequestPrincipal(context),
       getRequestCallerSurface(context, callerResolution.caller),
       () => humanActionContext(context),
+      getLaunchingThreadId(context),
     );
 
     if (!outcome.ok) {

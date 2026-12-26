@@ -85,10 +85,12 @@ export function useReportBug() {
 export function AccountCard({
   onClose,
   onOpenServerUpdate,
+  isSettingsActive = false,
   settingsToggleRoutePath = SETTINGS_ROUTE_PATH,
 }: {
   onClose: () => void;
   onOpenServerUpdate?: () => void;
+  isSettingsActive?: boolean;
   settingsToggleRoutePath?: string;
 }) {
   const guide = useAccountShortcutGuide();
@@ -409,7 +411,6 @@ export function AccountCard({
         </div>
       ) : null}
 
-      {}
       <div className="flex flex-col gap-0.5 p-1">
         <button
           type="button"
@@ -421,7 +422,9 @@ export function AccountCard({
             className="size-3.5 shrink-0 text-muted-foreground"
             aria-hidden="true"
           />
-          <span className="min-w-0 flex-1 truncate">Settings</span>
+          <span className="min-w-0 flex-1 truncate">
+            {isSettingsActive ? "Close Settings" : "Settings"}
+          </span>
           {settingsShortcut ? (
             <kbd className="font-sans text-[11px] text-muted-foreground">
               {settingsShortcut.label}

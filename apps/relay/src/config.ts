@@ -9,7 +9,7 @@ export const CLIENT_IP_SOURCES = ["proxy-protocol", "xff-rightmost"] as const;
 
 export type ClientIpSourceMode = (typeof CLIENT_IP_SOURCES)[number];
 
-export const DEFAULT_USER_EGRESS_GB_PER_MONTH = 150;
+export const DEFAULT_USER_EGRESS_GB_PER_MONTH = 100;
 
 export const DEFAULT_MAX_BUFFERED_MB = 192;
 
@@ -95,6 +95,7 @@ export interface RelayConfig extends RelayAuthEnvironment {
   port: number;
   healthPort: number;
   edge: EdgeConfig;
+  egressAdminUserId: string | null;
   userEgressBytesPerMonth: number;
   maxBufferedBytes: number;
   installerBytesPerLabelPerDay: number;
@@ -301,6 +302,7 @@ const sharedSchema = z.object({
   RELAY_CLIENT_IP_SOURCE: z.enum(CLIENT_IP_SOURCES, {
     error: `must be one of ${CLIENT_IP_SOURCES.join(", ")}`,
   }),
+  RELAY_EGRESS_ADMIN_USER_ID: z.string().trim().optional(),
   RELAY_USER_EGRESS_GB_PER_MONTH: positiveNumber(
     DEFAULT_USER_EGRESS_GB_PER_MONTH,
   ),
@@ -588,6 +590,7 @@ export function parseRelayConfig(
     port: values.PORT,
     healthPort: values.HEALTH_PORT,
     edge,
+    egressAdminUserId: values.RELAY_EGRESS_ADMIN_USER_ID || null,
     userEgressBytesPerMonth: Math.floor(
       values.RELAY_USER_EGRESS_GB_PER_MONTH * BYTES_PER_GB,
     ),

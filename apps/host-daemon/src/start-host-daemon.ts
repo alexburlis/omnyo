@@ -11,6 +11,7 @@ import {
   setDefaultWorkloadQosClamp,
 } from "@omnyo/process-utils";
 import type { ProcessErrorReportingStatus } from "@omnyo/process-utils/error-reporting";
+import { MachineRoutes } from "./machine-routes.js";
 import { createHostDaemonApp } from "./app.js";
 import {
   readHostAuthState,
@@ -161,6 +162,7 @@ export async function startHostDaemon(
     });
 
     lockDiagnosticsLogger = logger;
+    const routes = new MachineRoutes();
 
     const errorReporting = options.errorReporting;
 
@@ -182,6 +184,7 @@ export async function startHostDaemon(
       !isLoopbackServerUrl(serverUrl)
     ) {
       machineAuthProxy = await startMachineAuthProxy({
+        routes,
         serverHeaders: options.serverHeaders ?? {
           authorization: `Bearer ${hostKey}`,
         },
@@ -218,6 +221,7 @@ export async function startHostDaemon(
     const runtimeShellEnv = await resolveRuntimeShellEnv();
     const runtimeShellEnvResolvedAtMs = Date.now();
     app = await createHostDaemonApp({
+      routes,
       monitorMachine: true,
       isolationMode,
       dataDir,
