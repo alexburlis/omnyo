@@ -726,6 +726,13 @@ async function runTicket(opts, task) {
     return requested;
   }
 
+  function validateSnapshot() {
+    if (snapshot && sourceSnapshot(cwd) !== snapshot)
+      throw new Error(
+        "Source changed while queued. Resubmit with current inputs.",
+      );
+  }
+
   async function callback(ticket, claim, group) {
     async function run(trackChild) {
       if (!ticket.reentrant) {
@@ -744,10 +751,7 @@ async function runTicket(opts, task) {
       opts.signal?.throwIfAborted();
       budget(opts.executionTimeoutMs);
 
-      if (snapshot && sourceSnapshot(cwd) !== snapshot)
-        throw new Error(
-          "Source changed while queued. Resubmit with current inputs.",
-        );
+      validateSnapshot();
 
       async function register(pid) {
         if (claim && process.platform !== "win32") {
@@ -1070,6 +1074,7 @@ async function runTicket(opts, task) {
     }
   }
 
+  let nextSnapshotCheck = waitStart + 15_000;
   let announced = false;
   let noticeKey;
   let queueRevision;
@@ -1102,6 +1107,16 @@ async function runTicket(opts, task) {
     while (state.phase === "waiting") {
       await checkWaiting();
       const lockState = await inspectLockOwner(queueDir);
+
+      if (
+        lockState.locked &&
+        priority === "normal" &&
+        snapshot &&
+        Date.now() >= nextSnapshotCheck
+      ) {
+        validateSnapshot();
+        nextSnapshotCheck = Date.now() + 30_000;
+      }
 
       if (
         lockState.locked &&
