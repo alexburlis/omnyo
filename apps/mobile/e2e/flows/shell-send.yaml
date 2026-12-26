@@ -83,12 +83,10 @@ env:
     visible:
       id: "shell-webview"
     timeout: 30000
-# On a phone the settings navigation lives in the page's drawer, so the row is
-# one tap further in than it looks on a desktop viewport.
+# The Settings page owns the list. The drawer still shows the app.
 - extendedWaitUntil:
-    visible: ".*Toggle sidebar.*"
+    visible: ".*Filter settings.*"
     timeout: 60000
-- tapOn: ".*Toggle sidebar.*"
 - scrollUntilVisible:
     element: "Servers and phone settings"
     direction: DOWN

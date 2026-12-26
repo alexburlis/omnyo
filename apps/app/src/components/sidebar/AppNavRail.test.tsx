@@ -1063,7 +1063,7 @@ describe("AppNavRail", () => {
     renderRail(THREAD_PATH);
     fireEvent.click(railButton("Settings"));
     expect(pathname()).toBe(SETTINGS_ROUTE_PATH);
-    fireEvent.click(railButton("Settings"));
+    fireEvent.click(railButton("Close Settings"));
     expect(pathname()).toBe(THREAD_PATH);
   });
 

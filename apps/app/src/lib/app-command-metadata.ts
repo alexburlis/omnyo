@@ -154,7 +154,11 @@ export const APP_COMMAND_GROUPS: readonly AppCommandGroup[] = [
         "Back to app",
         "Return from Settings, Plugins, or Skills to the app.",
       ),
-      command("settings.open", "Open settings", "Open Omnyo settings."),
+      command(
+        "settings.open",
+        "Toggle Settings",
+        "Open Settings or return to the app.",
+      ),
       command(
         "settings.openServers",
         "Open server settings",

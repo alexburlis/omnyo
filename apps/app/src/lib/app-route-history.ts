@@ -122,6 +122,39 @@ function findForwardTargetIndex(state: AppRouteHistoryState): number | null {
   return null;
 }
 
+/**
+ * A return to a known page can restore the original entry and its pane snapshot.
+ * Only cross entries from the current visit. Never guess a browser history offset
+ * after a reload or jump through a different app page.
+ */
+export function findRouteReturn(
+  currentKey: string,
+  isDestination: (url: string) => boolean,
+  withinVisit: (url: string) => boolean,
+):
+  | { kind: "match"; delta: number }
+  | { kind: "first"; delta: number; key: string }
+  | null {
+  const { entries, index } = historyState;
+
+  if (entries[index]?.key !== currentKey) return null;
+
+  let first = index;
+
+  for (let i = index - 1; i >= 0; i--) {
+    const url = entries[i]!.url;
+
+    if (isDestination(url)) return { kind: "match", delta: i - index };
+
+    if (!withinVisit(url)) break;
+    first = i;
+  }
+
+  return first === index
+    ? null
+    : { kind: "first", delta: first - index, key: entries[first]!.key };
+}
+
 export function getBackEntries(
   state: AppRouteHistoryState = historyState,
 ): AppRouteHistoryJumpEntry[] {

@@ -1,25 +1,16 @@
-import { SettingsAccountHeader } from "./SettingsAccountHeader";
-import { VersionOverview } from "./VersionOverview";
-import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import { type MouseEvent as ReactMouseEvent } from "react";
-import { cn } from "@omnyo/shared-ui/lib/utils";
-import { PluginIcon } from "@/components/plugin/PluginIcon";
+import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import {
   SectionSidebar,
-  SectionSidebarIcon,
-  SectionSidebarLabel,
   SectionSidebarActionRow,
   SectionSidebarRow,
 } from "@/components/sidebar/SectionSidebar";
-import { canOpenNativeScreen, shellOpenNative } from "@/lib/native-shell";
-import { getPluginConfigurationRoutePath } from "@/lib/route-paths";
-import { useSettingsNavState } from "./settings-nav";
-import type { SettingsNavState } from "./settings-nav";
+import { canOpenNativeScreen } from "@/lib/native-shell";
 import { getSettingsRouteIntent } from "@/views/settings-view-split";
-import {
-  getSettingsSectionRoutePath,
-  type SettingsNavSection,
-} from "./settings-sections";
+import { SettingsAccountHeader } from "./SettingsAccountHeader";
+import { SettingsMenu } from "./SettingsMenu";
+import { useSettingsNavState, type SettingsNavState } from "./settings-nav";
+import { VersionOverview } from "./VersionOverview";
 
 interface SettingsSidebarProps {
   onResizeMouseDown: (event: ReactMouseEvent<HTMLDivElement>) => void;
@@ -27,13 +18,8 @@ interface SettingsSidebarProps {
   isResizing: boolean;
 }
 
-type SettingsSidebarNavigation = Pick<
-  SettingsNavState,
-  "activePluginId" | "activeSection" | "pluginEntries" | "sections"
->;
-
 interface SettingsSidebarContentProps extends SettingsSidebarProps {
-  navigation: SettingsSidebarNavigation;
+  navigation: SettingsNavState;
   testIdPrefix?: string;
 }
 
@@ -44,28 +30,8 @@ export function SettingsSidebarContent({
   navigation,
   testIdPrefix = "settings",
 }: SettingsSidebarContentProps) {
-  const { activePluginId, activeSection, pluginEntries, sections } = navigation;
+  const { activePluginId, activeSection } = navigation;
   const isCompactViewport = useIsCompactViewport();
-  const archivedSection = sections.find((section) => section.id === "archived");
-
-  const renderSection = (section: SettingsNavSection) => {
-    const to = getSettingsSectionRoutePath(section.id, isCompactViewport);
-
-    return (
-      <SectionSidebarRow
-        key={section.id}
-        active={activeSection === section.id}
-        label={section.label}
-        to={to}
-        intent={getSettingsRouteIntent(to)}
-      >
-        <SectionSidebarIcon name={section.icon} />
-      </SectionSidebarRow>
-    );
-  };
-
-  const hasPlugins = pluginEntries.length > 0;
-  const showsPhone = canOpenNativeScreen();
 
   return (
     <SectionSidebar
@@ -75,86 +41,44 @@ export function SettingsSidebarContent({
       testIdPrefix={testIdPrefix}
       title="Settings"
     >
-      {!isCompactViewport && !showsPhone ? <SettingsAccountHeader /> : null}
+      {!isCompactViewport && !canOpenNativeScreen() ? (
+        <SettingsAccountHeader />
+      ) : null}
       <VersionOverview className="mx-1 mt-1" />
-      {showsPhone ? (
-        <>
-          <div className="mt-1">
-            <SectionSidebarLabel>This phone</SectionSidebarLabel>
-          </div>
-          <div className="mt-1 space-y-0.5">
+      <SettingsMenu layout="sidebar" navigation={navigation}>
+        {(section) =>
+          section.kind === "device" ? (
             <SectionSidebarActionRow
-              label="Servers and phone settings"
+              key={section.kind}
+              label={section.label}
               testId="settings-nav-native-device"
-              onClick={() => shellOpenNative("device-settings")}
+              onClick={section.onClick}
             >
-              <SectionSidebarIcon name="Smartphone" />
+              {section.icon}
             </SectionSidebarActionRow>
-          </div>
-        </>
-      ) : null}
-      <div className={cn("space-y-0.5", showsPhone ? "mt-4" : "mt-1")}>
-        {sections
-          .filter((section) => section !== archivedSection)
-          .map(renderSection)}
-      </div>
-      {hasPlugins ? (
-        <>
-          <div className="mt-4">
-            <SectionSidebarLabel>Plugins</SectionSidebarLabel>
-          </div>
-          <div className="mt-1 space-y-0.5">
-            {pluginEntries.map((entry) => {
-              const to = getPluginConfigurationRoutePath({
-                pluginId: entry.id,
-              });
-
-              return (
-                <SectionSidebarRow
-                  key={entry.id}
-                  active={activePluginId === entry.id}
-                  label={entry.label}
-                  to={to}
-                  intent={getSettingsRouteIntent(to)}
-                >
-                  <PluginIcon
-                    pluginId={entry.id}
-                    icon={entry.icon}
-                    className="size-4 shrink-0"
-                  />
-                </SectionSidebarRow>
-              );
-            })}
-          </div>
-        </>
-      ) : null}
-      {archivedSection !== undefined ? (
-        <>
-          <div className="mt-4">
-            <SectionSidebarLabel>Archived</SectionSidebarLabel>
-          </div>
-          <div className="mt-1 space-y-0.5">
-            {renderSection(archivedSection)}
-          </div>
-        </>
-      ) : null}
+          ) : (
+            <SectionSidebarRow
+              key={section.to}
+              active={
+                section.kind === "section"
+                  ? activeSection === section.id
+                  : activePluginId === section.id
+              }
+              label={section.label}
+              to={section.to}
+              intent={getSettingsRouteIntent(section.to)}
+            >
+              {section.icon}
+            </SectionSidebarRow>
+          )
+        }
+      </SettingsMenu>
     </SectionSidebar>
   );
 }
 
-export function SettingsSidebar({
-  onResizeMouseDown,
-  onResetSidebarWidth,
-  isResizing,
-}: SettingsSidebarProps) {
+export function SettingsSidebar(props: SettingsSidebarProps) {
   const navigation = useSettingsNavState();
 
-  return (
-    <SettingsSidebarContent
-      isResizing={isResizing}
-      navigation={navigation}
-      onResizeMouseDown={onResizeMouseDown}
-      onResetSidebarWidth={onResetSidebarWidth}
-    />
-  );
+  return <SettingsSidebarContent {...props} navigation={navigation} />;
 }

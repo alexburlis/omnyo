@@ -80,7 +80,7 @@ interface AppSidebarProps {
     browser: AppBrowser,
   ) => ReactNode;
   alternateBody: ReactNode;
-  /** False in Settings and Plugins, which have nothing to search or start. */
+  /** Show app actions when the visible list belongs to the app, including the phone drawer in Settings. */
   isAppMode: boolean;
   isSettingsActive: boolean;
   settingsToggleRoutePath: string;

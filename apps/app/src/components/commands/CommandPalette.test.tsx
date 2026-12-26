@@ -21,6 +21,8 @@ import {
   createPaneNode,
   type SplitLayout,
 } from "@/lib/split-layout";
+import { createQueryClientTestHarness } from "@/test/queryClientTestHarness";
+import { DEFAULT_SOLO_TEAM_ME, teamMeQueryKey } from "@/lib/team";
 import { renderWithProviders } from "@/test/renderWithProviders";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -305,10 +307,12 @@ const setSearchResults = (
 };
 
 function renderPalette({
+  role = "owner",
   compact = false,
   layout = null,
   lifecycles = ["active"],
 }: {
+  role?: "owner" | "member";
   compact?: boolean;
   layout?: SplitLayout | null;
   lifecycles?: ThreadArchiveFilter[];
@@ -316,6 +320,9 @@ function renderPalette({
   const store = createStore();
   store.set(splitLayoutAtom, layout);
   store.set(paletteThreadLifecyclesAtom, lifecycles);
+
+  const { queryClient } = createQueryClientTestHarness();
+  queryClient.setQueryData(teamMeQueryKey(), { ...DEFAULT_SOLO_TEAM_ME, role });
 
   const result = renderWithProviders(
     <AppCommandProvider>
@@ -338,7 +345,13 @@ function renderPalette({
       <CommandPalette threadId={null} projectId={null} />
       <LocationProbe />
     </AppCommandProvider>,
-    { store, compactViewport: compact, router: true, tooltip: true },
+    {
+      queryClient,
+      store,
+      compactViewport: compact,
+      router: true,
+      tooltip: true,
+    },
   );
 
   screen.getByTestId("origin").focus();
@@ -2148,6 +2161,22 @@ describe("CommandPalette", () => {
     typeQuery("files settings");
     await waitFor(() =>
       expect(selectedOption()?.textContent).toContain("Files settings"),
+    );
+  });
+
+  it("hides cached plugin settings from members", async () => {
+    testState.plugins.push({
+      enabled: true,
+      hasSettings: true,
+      icon: null,
+      id: "linear",
+      name: "Linear",
+    });
+    renderPalette({ role: "member" });
+    await openCommandsAndWait();
+    typeQuery("linear settings");
+    await waitFor(() =>
+      expect(screen.queryAllByRole("option")).toHaveLength(0),
     );
   });
 

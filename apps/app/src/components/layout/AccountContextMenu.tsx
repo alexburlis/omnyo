@@ -1,6 +1,5 @@
 import { InterfaceOptions } from "@/components/settings/InterfaceOptions";
 import type { ReactNode } from "react";
-import { useIsCompactViewport } from "@omnyo/shared-ui/hooks/use-compact-viewport";
 import {
   ActionMenuItem,
   ActionMenuLabel,
@@ -71,7 +70,6 @@ export function AccountContextMenu({
 }: AccountContextMenuProps) {
   const guide = useAccountShortcutGuide();
   const navigate = useAccountNavigation();
-  const isCompactViewport = useIsCompactViewport();
   const { data, host, label } = useAccountConnection();
   const themePreference = useThemePreference();
   const settingsShortcut = useAppCommandShortcut("settings.open");
@@ -111,12 +109,7 @@ export function AccountContextMenu({
                   surface={surface}
                   icon={section.icon}
                   onSelect={() =>
-                    navigate(
-                      getSettingsSectionRoutePath(
-                        section.id,
-                        isCompactViewport,
-                      ),
-                    )
+                    navigate(getSettingsSectionRoutePath(section.id))
                   }
                 >
                   {section.label}
