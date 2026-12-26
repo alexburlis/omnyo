@@ -113,9 +113,12 @@ async function resolveRunEnvironment(
 
   if (!projectId) throw new Error("Run this command from an Omnyo project.");
 
-  const [hosts, project] = await Promise.all([
+  const [hosts, currentProject, selected] = await Promise.all([
     sdk.hosts.list({ includeCreating: true }),
     sdk.projects.get({ projectId }),
+    opts.environment === undefined
+      ? undefined
+      : sdk.environments.get({ environmentId: opts.environment }),
   ]);
 
   const hostId = resolveMachineId(hosts, opts.machine);
@@ -128,21 +131,32 @@ async function resolveRunEnvironment(
   )
     throw new Error("Machine is unavailable for execution: " + opts.machine);
 
-  if (!project.sources.some((source) => source.hostId === hostId))
+  if (selected?.id !== opts.environment)
+    throw new Error("No matching ready checkout on " + opts.machine);
+
+  const targetProjectId = selected?.projectId ?? projectId;
+
+  if (targetProjectId !== projectId && !resolveContextThreadId())
+    throw new Error("Run commands in another project from an Omnyo chat.");
+
+  const project =
+    targetProjectId === projectId
+      ? currentProject
+      : await sdk.projects.get({ projectId: targetProjectId });
+
+  if (
+    project.id !== targetProjectId ||
+    !project.sources.some((source) => source.hostId === hostId)
+  )
     throw new Error("No project source on " + opts.machine);
 
-  const matches =
-    opts.environment !== undefined
-      ? [
-          await sdk.environments.get({
-            environmentId: opts.environment,
-          }),
-        ]
-      : await sdk.environments.list({
-          projectId,
-          hostId,
-          status: "ready",
-        });
+  const matches = selected
+    ? [selected]
+    : await sdk.environments.list({
+        projectId,
+        hostId,
+        status: "ready",
+      });
 
   const [env] = matches;
 
@@ -150,7 +164,7 @@ async function resolveRunEnvironment(
     !env ||
     env.status !== "ready" ||
     !env.path ||
-    env.projectId !== projectId ||
+    env.projectId !== targetProjectId ||
     env.hostId !== hostId
   )
     throw new Error("No matching ready checkout on " + opts.machine);
@@ -170,11 +184,12 @@ export function registerRunCommand(
 ): void {
   program
     .command("run <argv...>")
-    .description(
-      "Run one command in this project's checkout and print its output",
-    )
+    .description("Run one command in a ready checkout and print its output")
     .requiredOption("--machine <id-or-name>", "Execution machine")
-    .option("--environment <id>", "Select a checkout when several are ready")
+    .option(
+      "--environment <id>",
+      "Select a checkout on the named machine. Chats can select another project with permission. Defaults to the current project.",
+    )
     .action(
       action(async (argv: string[], opts: RunOptions) => {
         const baseUrl = getUrl();

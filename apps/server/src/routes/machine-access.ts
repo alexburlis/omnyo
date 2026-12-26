@@ -14,6 +14,7 @@ import {
   decideMachineAccess,
   machineAccessState,
   revokeMachineAccess,
+  setCrossProjectCommands,
 } from "../services/hosts/machine-access.js";
 import type { AppDeps } from "../types.js";
 
@@ -54,6 +55,11 @@ export function registerMachineAccessRoutes(app: Hono, deps: AppDeps) {
       machineAccessState(deps, owner(context), query?.pending === "true"),
     ),
   );
+  post(routes.crossProject, (context, input) => {
+    setCrossProjectCommands(deps, owner(context), input);
+
+    return context.json({ ok: true as const });
+  });
   post(routes.decide, (context, { id, decision }) => {
     decideMachineAccess(deps, owner(context), id, decision);
 
