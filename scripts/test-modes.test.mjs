@@ -67,7 +67,22 @@ const args = process.argv.slice(2);
 if (args[0] === "-r") { if (${JSON.stringify(outcome)} === "discovery-unavailable") process.exit(1); console.log(JSON.stringify([{name:"fixture",path:root},{name:"@fixture/example",path:path.join(root,"packages/example")} ])); process.exit(0); }
 fs.appendFileSync(path.join(root,"commands.jsonl"), JSON.stringify(args)+"\\n");
 const outcome = ${JSON.stringify(outcome)};
-if (args.includes("--dry=json")) { console.log(JSON.stringify({tasks:[{taskId:"@fixture/example#test",directory:"packages/example",dependencies:["@fixture/example#generate"]},{taskId:"@fixture/example#generate",dependencies:[]}]})); process.exit(0); }
+const template = "@omnyo/templates#generate:templates";
+const taskPath = path.join(root, "template.json");
+if (args[0] === "--version") { console.log("10.34.5"); process.exit(0); }
+if (args.includes("--dry=json")) {
+  const tasks = [{taskId:"@fixture/example#test",directory:"packages/example",dependencies:["@fixture/example#generate"]},{taskId:"@fixture/example#generate",dependencies:[]}];
+  if (fs.existsSync(taskPath)) {
+    tasks[0].dependencies.push(template);
+    tasks.push({ taskId: template, ...JSON.parse(fs.readFileSync(taskPath, "utf8")) });
+  }
+  console.log(JSON.stringify({tasks}));
+  process.exit(0);
+}
+if (args.includes(template)) {
+  fs.writeFileSync(path.join(root,"packages/templates/src/generated/templates.generated.ts"), "generated");
+  process.exit(0);
+}
 if (args.includes("@fixture/example#generate")) { if(outcome === "prerequisite-failed") process.exit(1); fs.writeFileSync(path.join(root,"prerequisites-complete"),"yes"); process.exit(0); }
 if(args.includes("--only") && !fs.existsSync(path.join(root,"prerequisites-complete"))) process.exit(2);
 fs.appendFileSync(path.join(root,"executions.jsonl"), JSON.stringify({report:args.find(a=>a.startsWith("--outputFile.json="))})+"\\n");
@@ -526,4 +541,59 @@ test("a successful partial Vitest report fails the whole selected batch", async 
   assert.notEqual(result.code, 0, result.output);
   assert.match(result.output, /second.test.ts/);
   assert.equal(JSON.parse(await readFile(f.report, "utf8")).status, "failed");
+});
+
+test("dev forwards the verified template task and always runs the requested tests", async (t) => {
+  const f = await fixture(t);
+
+  const write = async (file, value = "{}") => {
+    const path = join(f.root, file);
+    await mkdir(dirname(path), { recursive: true });
+    await writeFile(path, value);
+  };
+
+  for (const file of [
+    "pnpm-lock.yaml",
+    "pnpm-workspace.yaml",
+    "turbo.json",
+    "node_modules/turbo/package.json",
+    "packages/templates/package.json",
+    "packages/templates/scripts/generate-templates.mjs",
+    "packages/templates/scripts/write-generated.mjs",
+    "packages/templates/src/templates/example.md",
+    "packages/templates/node_modules/gray-matter/package.json",
+  ])
+    await write(file);
+  const output = "packages/templates/src/generated/templates.generated.ts";
+  await write(output, "seed");
+
+  let executions = 0;
+
+  async function check(hash, cache, count) {
+    await write(
+      "template.json",
+      JSON.stringify({ hash, resolvedTaskDefinition: { cache } }),
+    );
+    const result = await f.run();
+    assert.equal(result.code, 0, result.output);
+    const commands = await readJsonLines(join(f.root, "commands.jsonl"));
+    assert.equal(
+      commands.filter((args) =>
+        args.includes("@omnyo/templates#generate:templates"),
+      ).length,
+      count,
+    );
+    assert.equal(
+      commands.filter((args) => args.includes("--only")).length,
+      ++executions,
+    );
+  }
+
+  await check("first", true, 1);
+  await check("first", true, 1);
+  await check("next", true, 2);
+  await write(output, "corrupt");
+  await check("next", true, 3);
+  await check("next", false, 4);
+  await check(undefined, true, 5);
 });
