@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { PluginContext } from "../src/components/plugin/plugin-context";
 import { GlobalContextMenuHost } from "../src/components/ui/GlobalContextMenuHost";
 import { VoiceInputButton } from "../src/components/promptbox/VoiceInputButton";
+import { MicrophonePreferencesSplit } from "../src/components/promptbox/MicrophonePreferencesSplit";
 import { TaskManagerToggle } from "../../../standalone-plugins/chat-topics/components/task-manager";
 import {
   ComposerPanelsProvider,
@@ -356,6 +357,9 @@ export async function ContextMenus() {
           clientY: bounds.bottom - 1,
         }),
       );
+
+      if (selector === "#voice-actions")
+        await MicrophonePreferencesSplit.preload();
 
       const menu = () =>
         document.querySelector(
