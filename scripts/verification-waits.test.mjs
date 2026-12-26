@@ -1078,3 +1078,93 @@ test(
     assert.deepEqual(await readdir(join(dir, "tickets")), []);
   },
 );
+
+test(
+  "an unchanged blocked queue does not spawn a process for each timer tick",
+  { skip: process.platform === "win32" },
+  async (t) => {
+    const { root, dir, launch, until } = await fixture(t);
+    const shim = join(root, "poll.mjs");
+    const front = join(dir, "tickets", "000-first.json");
+    await mkdir(join(dir, "tickets"), { recursive: true });
+    await writeFile(
+      front,
+      JSON.stringify({
+        ticketId: "000-first",
+        label: "held",
+        pid: process.pid,
+        processStart: "known",
+        memoryPressure: "warning",
+      }),
+    );
+    await writeFile(
+      shim,
+      `
+    import cp from "node:child_process";
+    import {syncBuiltinESMExports} from "node:module";
+    import {promisify} from "node:util";
+    const original = cp.execFile;
+    const run = promisify(original);
+    cp.execFile = (...args) => original(...args);
+    cp.execFile[promisify.custom] = async (file,args,...rest) => {
+      if (file !== "/bin/ps" || args[1] !== "${process.pid}") return run(file,args,...rest);
+      console.log("queried");
+      return {stdout:"known",stderr:""};
+    };
+    syncBuiltinESMExports();
+    const timeout=globalThis.setTimeout;
+    globalThis.setTimeout=(fn,ms,...args)=>{
+      if(ms!==150) return timeout(fn,ms,...args);
+      console.log("tick");
+      return timeout(fn,12,...args);
+    };
+  `,
+    );
+
+    const job = launch([
+      "--import",
+      shim,
+      queue,
+      "--poll-ms",
+      "150",
+      "--label",
+      "after-hold",
+      "--",
+      process.execPath,
+      "-e",
+      "console.log('ran')",
+    ]);
+
+    await until(job, () => (job.log.match(/tick/g) ?? []).length >= 32);
+    assert.doesNotMatch(job.log, /^ran$/mu);
+    const probes = job.log.match(/queried/g)?.length ?? 0;
+    assert.ok(probes >= 1 && probes <= 3, job.log);
+    await rm(front);
+    const result = await job.result;
+    assert.equal(result.code, 0, result.log);
+    assert.equal(result.log.match(/^ran$/gm)?.length, 1);
+  },
+);
+
+test("queue status tolerates a closed pipe and surfaces other output failures", async (t) => {
+  const { root, launch } = await fixture(t);
+  const shim = join(root, "pipe.mjs");
+  await writeFile(
+    shim,
+    `
+    process.stdout.write = () => {
+      process.stdout.emit("error", Object.assign(new Error("output failed"), { code: process.env.PIPE_ERROR }));
+      return false;
+    };
+  `,
+  );
+
+  const status = (code) =>
+    launch(["--import", shim, queue, "--status"], { PIPE_ERROR: code }).result;
+
+  const closed = await status("EPIPE");
+  assert.equal(closed.code, 0, closed.log);
+  const failed = await status("EIO");
+  assert.notEqual(failed.code, 0);
+  assert.match(failed.log, /output failed/u);
+});
