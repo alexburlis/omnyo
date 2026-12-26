@@ -157,6 +157,7 @@ function AnchoredComposerPopup(
   const [placementTarget, setPlacementTarget] = useState<{
     anchor: HTMLElement;
     collisionBoundary: Element[];
+    portalContainer: HTMLElement;
   } | null>(null);
 
   // INVARIANT: The enclosing form attaches its ref after child layout effects.
@@ -167,6 +168,11 @@ function AnchoredComposerPopup(
       setPlacementTarget({
         anchor,
         collisionBoundary: composerCollisionBoundaries(anchor),
+
+        portalContainer:
+          anchor.closest<HTMLElement>(
+            '[role="dialog"], [role="alertdialog"], dialog[open]',
+          ) ?? anchor.ownerDocument.body,
       });
   }, [composerRef]);
 
@@ -191,7 +197,7 @@ function AnchoredComposerPopup(
   return (
     <Popper.Root>
       <Popper.Anchor virtualRef={{ current: placementTarget.anchor }} />
-      <Portal asChild>
+      <Portal asChild container={placementTarget.portalContainer}>
         <Popper.Content
           data-state={open ? "open" : "closed"}
           {...portalScopeProps}

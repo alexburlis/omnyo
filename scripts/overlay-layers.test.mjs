@@ -167,7 +167,7 @@ test("global overlay layers require explicit review under DESIGN.md", async () =
     "apps/app/src/components/promptbox/ComposerToolbar.tsx":
       "ComposerControl createPortal@toolbar.target",
     "apps/app/src/components/promptbox/ComposerPopupHost.tsx":
-      "AnchoredComposerPopup Portal@body, AnchoredComposerPopup z=APP_OVERLAY_LAYER.sharedPortaledOverlay",
+      "AnchoredComposerPopup Portal@placementTarget.portalContainer, AnchoredComposerPopup z=APP_OVERLAY_LAYER.sharedPortaledOverlay",
     "apps/app/src/components/secondary-panel/CompactSecondaryPanelShelf.tsx":
       'setShelfLayerElevation z=String(elevated?APP_OVERLAY_LAYER.secondaryPanelFullPage:APP_OVERLAY_LAYER.secondaryPanel,), CompactSecondaryPanelShelf createPortal@portalTarget, CompactSecondaryPanelShelf z=state==="full"?APP_OVERLAY_LAYER.secondaryPanelFullPage:APP_OVERLAY_LAYER.secondaryPanel',
     "apps/app/src/components/secondary-panel/SecondaryPanelTabStrip.tsx":
