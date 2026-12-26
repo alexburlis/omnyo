@@ -47,7 +47,9 @@ async function fixture(t, items = [{ id: "done", work: work() }], environmentSta
     predictionCalls: 0,
     nativeReads: 0,
     workspaceReads: [],
+    workspaceStatus: null,
     projectReads: 0,
+    projects: [],
     manualArchives: 0,
     listCalls: 0,
     idReads: [],
@@ -154,12 +156,14 @@ async function fixture(t, items = [{ id: "done", work: work() }], environmentSta
         list: async () => {
           state.projectReads += 1;
 
-          return [];
+          return state.projects;
         },
       },
       environments: {
         status: async ({ environmentId }) => {
           state.workspaceReads.push(environmentId);
+
+          if (state.workspaceStatus !== null) return state.workspaceStatus(environmentId);
 
           return (
             environmentStatus ?? {
@@ -989,6 +993,77 @@ test("populates summary from assessment recap, strips agent attribution noise, a
 
   assert.equal(review.chats[0]?.state, "ready");
   assert.equal(review.chats[0]?.detail, "Shipped Sentry overhaul across web and desktop");
+});
+
+test("queue overlaps project and bounded unique workspace reads without reordering chats", async (t) => {
+  const environments = ["a", "b", "a", null, "c", "d", "e"];
+
+  const items = environments.map((environmentId, index) => ({
+    id: `chat-${index}`,
+    environmentId,
+    updatedAt: 10 - index,
+    work: work(),
+  }));
+
+  const { state, rpc } = await fixture(t, items);
+  const projects = Promise.withResolvers();
+  const gates = new Map(["a", "b", "c", "d", "e"].map((id) => [id, Promise.withResolvers()]));
+  state.projects = projects.promise;
+  state.workspaceStatus = (id) => gates.get(id).promise;
+
+  const pending = rpc("queue_get");
+  await settled(() => state.projectReads === 1 && state.workspaceReads.length >= 4);
+  assert.deepEqual(state.workspaceReads, ["a", "b", "c", "d"]);
+  gates.get("b").reject(new Error("offline-b"));
+  await settled(() => state.workspaceReads.length === 5);
+  assert.deepEqual(state.workspaceReads, ["a", "b", "c", "d", "e"]);
+
+  for (const id of ["e", "d", "c", "a"]) {
+    gates.get(id).resolve({ outcome: "unavailable", failure: { code: "offline-" + id } });
+  }
+
+  projects.resolve([{ id: "project-1", name: "Example" }]);
+
+  const queue = await pending;
+  assert.equal(queue.error, null);
+  assert.deepEqual(
+    queue.entries.map((entry) => entry.threadId),
+    items.map((item) => item.id),
+  );
+  assert.deepEqual(state.workspaceReads, ["a", "b", "c", "d", "e"]);
+
+  for (const [index, entry] of queue.entries.entries()) {
+    const id = environments[index];
+    assert.equal(entry.projectName, "Example");
+    assert.deepEqual(
+      entry.caveats,
+      id === null
+        ? []
+        : [
+            {
+              code: "workspace-unreadable",
+              text: `the workspace state could not be read (offline-${id})`,
+            },
+          ],
+    );
+  }
+});
+
+test("project lookup failure rejects the queue and stops pending workspace reads", async (t) => {
+  const items = ["a", "b", "c", "d", "e"].map((id) => ({ id, environmentId: id, work: work() }));
+  const { state, rpc } = await fixture(t, items);
+  const projects = Promise.withResolvers();
+  const workspace = Promise.withResolvers();
+  state.projects = projects.promise;
+  state.workspaceStatus = () => workspace.promise;
+
+  const pending = rpc("queue_get");
+  await settled(() => state.projectReads === 1 && state.workspaceReads.length >= 4);
+  projects.reject(new Error("projects unavailable"));
+  await assert.rejects(pending, /projects unavailable/u);
+  workspace.resolve({ outcome: "unavailable", failure: { code: "offline" } });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(state.workspaceReads, ["a", "b", "c", "d"]);
 });
 
 test("text skips workspace details and project selection precedes the queue limit", async (t) => {
