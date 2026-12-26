@@ -795,6 +795,7 @@ interface CodexBridgeSession {
   identityAnnounced: boolean;
   pendingPreIdentityDeltas: ThreadDelta[];
   turnRateLimits: ProviderRateLimitState | null;
+  publishedRateLimits: ProviderRateLimitState | null;
   quotaRecoveryAttempted: boolean;
   quotaRecoveryAllowed: boolean;
   rebuildBeforeNextTurn: PendingSessionRebuild | null;
@@ -1916,6 +1917,7 @@ function sendThreadDeltas(
   }
 
   const outDeltas: ThreadDelta[] = [];
+  let publishedRateLimits = session.publishedRateLimits;
 
   for (const delta of deltas) {
     if (delta.kind === "input.accepted") {
@@ -1927,6 +1929,9 @@ function sendThreadDeltas(
 
     if (delta.kind === "provider.rateLimits") {
       session.turnRateLimits = delta.rateLimits;
+
+      if (isDeepStrictEqual(publishedRateLimits, delta.rateLimits)) continue;
+      publishedRateLimits = delta.rateLimits;
     }
 
     if (delta.kind === "turn.open") {
@@ -2003,6 +2008,8 @@ function sendThreadDeltas(
     outDeltas.push(delta);
   }
 
+  if (outDeltas.length === 0) return;
+
   if (!session.identityAnnounced) {
     session.pendingPreIdentityDeltas.push(...outDeltas);
 
@@ -2018,6 +2025,8 @@ function sendThreadDeltas(
   } else {
     bridgeRuntime.sendThreadDeltas(session.appThreadId, outDeltas);
   }
+
+  session.publishedRateLimits = publishedRateLimits;
 
   if (
     session.sharedConnection !== null &&
@@ -2137,7 +2146,9 @@ async function handleChildNotification(
     }
   }
 
-  session.subAgentUnloader.observe(method, params);
+  if (method !== "account/rateLimits/updated") {
+    session.subAgentUnloader.observe(method, params);
+  }
 
   if (method === "turn/started") {
     const parsed = codexTurnNotificationPeekSchema.safeParse(params);
@@ -3175,6 +3186,7 @@ async function constructThreadSession(
     identityAnnounced: false,
     pendingPreIdentityDeltas: [],
     turnRateLimits: null,
+    publishedRateLimits: null,
     quotaRecoveryAttempted: false,
     quotaRecoveryAllowed: !(
       launchEnv[CODEX_POOL_BASE_URL_ENV] && launchEnv[CODEX_POOL_AUTH_TOKEN_ENV]
@@ -3840,6 +3852,7 @@ function registerResumableSession(session: CodexBridgeSession): void {
     identityAnnounced: session.identityAnnounced,
     pendingPreIdentityDeltas: [],
     turnRateLimits: null,
+    publishedRateLimits: null,
     quotaRecoveryAttempted: false,
     quotaRecoveryAllowed: session.quotaRecoveryAllowed,
     rebuildBeforeNextTurn: null,

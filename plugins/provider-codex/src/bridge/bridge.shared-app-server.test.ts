@@ -2,6 +2,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { threadDeltaNotificationParamsSchema } from "@omnyo/plugin-sdk/provider-bridge";
 import { experimental_createBridgeJsonRpcTestHarness as createBridgeJsonRpcTestHarness } from "@omnyo/plugin-sdk/provider-bridge/testing";
 import { z } from "zod";
 import { experimental_killAllChildrenForTests, handleLine } from "./bridge.js";
@@ -312,6 +313,91 @@ async function startThreadWithOptions(
   return z.object({ providerThreadId: z.string() }).parse(response.result)
     .providerThreadId;
 }
+
+it("publishes quota changes once per session and sends the current value again on resume", async () => {
+  const quota = (usedPercent: number, resetsAt = 2_000_000_000) => ({
+    method: "account/rateLimits/updated",
+    params: {
+      rateLimits: {
+        primary: { usedPercent, resetsAt, windowDurationMins: 300 },
+      },
+    },
+  });
+
+  const turn = (id: string, updates: ReturnType<typeof quota>[]) => [
+    {
+      method: "turn/started",
+      params: { threadId: "x", turn: { id, status: "inProgress" } },
+    },
+    ...updates,
+    {
+      method: "turn/completed",
+      params: { threadId: "x", turn: { id, status: "completed" } },
+    },
+  ];
+
+  await writeScript({
+    turns: [
+      turn("turn-first", [
+        quota(10),
+        quota(12),
+        quota(90),
+        quota(90, 2_000_000_001),
+        quota(10),
+      ]),
+      turn("turn-again", [quota(10), quota(10)]),
+    ],
+  });
+  const a = "thr_quota_a";
+  const b = "thr_quota_b";
+  const providerA = await startThreadWithOptions(1, a);
+  const providerB = await startThreadWithOptions(2, b);
+
+  const snapshots = (threadId: string) =>
+    harness.messages.flatMap((message) => {
+      if (message.method !== "thread/delta") return [];
+      const params = threadDeltaNotificationParamsSchema.parse(message.params);
+
+      if (params.threadId !== threadId) return [];
+
+      return params.deltas.flatMap((delta) =>
+        delta.kind === "provider.rateLimits" ? delta.rateLimits.windows : [],
+      );
+    });
+
+  expect(
+    (await sendSharedTurn(3, b, providerB, "creq_usage22222")).error,
+  ).toBeUndefined();
+
+  const changes = [
+    { status: "allowed", resetsAtMs: 2_000_000_000_000 },
+    { status: "warning", resetsAtMs: 2_000_000_000_000 },
+    { status: "warning", resetsAtMs: 2_000_000_001_000 },
+    { status: "allowed", resetsAtMs: 2_000_000_000_000 },
+  ];
+
+  await vi.waitFor(() => {
+    expect(snapshots(a)).toMatchObject(changes);
+    expect(snapshots(b)).toMatchObject(changes);
+  });
+
+  harness.sendRequest(4, "thread/stop", {
+    threadId: a,
+    providerThreadId: providerA,
+    intent: "release",
+    activeTurnId: null,
+  });
+  expect((await harness.waitForResponse(4)).error).toBeUndefined();
+  expect((await resumeThread(5, a, providerA)).error).toBeUndefined();
+  expect(
+    (await sendSharedTurn(6, b, providerB, "creq_usage22223")).error,
+  ).toBeUndefined();
+  await vi.waitFor(() => {
+    expect(snapshots(a)).toMatchObject([...changes, changes[0]]);
+    expect(snapshots(b)).toMatchObject(changes);
+  });
+  expect(await spawnCount()).toBe(1);
+}, 30_000);
 
 it("changes reasoning effort on shared app-server without unsubscribe, resume, or replacement", async () => {
   const providerThreadId = await startThreadWithOptions(
