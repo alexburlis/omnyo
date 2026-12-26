@@ -39,7 +39,11 @@ in the [component catalog](../../apps/app/.ladle/catalog/README.md).
    Adjust **Panel open** and **Panel close** under **Motion**, then toggle **Glance** to try both speeds.
    Destinations filter local sample chats. **Replay menu** opens the project
    dropdown. Choose **Phone** to try its sheet and captioned navigation.
-4. **Copy link** captures the device, toast example and edits. Reopen it on a machine
+4. In **Glass → Composer**, choose **Empty**, **Idle**, **Working**, **Queue**
+   or **Recovery** to try the compact layout. Select **Original** to compare
+   the same sample with the two-row editor. **Default** returns to the sample
+   chat. The messages, activity and recovery actions are local examples.
+5. **Copy link** captures the device, composer and toast examples, and edits. Reopen it on a machine
    serving the same playground. **Changes** shows the affected tokens.
    **Copy for agent** copies their names and before/after values. Paste that
    list into a chat to request source edits.

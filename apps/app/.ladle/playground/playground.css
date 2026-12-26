@@ -69,6 +69,7 @@
   padding: 0 calc(var(--spacing)*5) calc(var(--spacing)*5);
 }
 .lab-bar {
+  flex-wrap: wrap;
   padding: calc(var(--spacing)*3) 0;
 }
 .lab-devices,
@@ -382,6 +383,9 @@
   .lab-frame[data-device="phone"] {
     border-radius: var(--radius-xl);
   }
+  .lab-bar .lab-actions {
+    flex-wrap: wrap;
+  }
   .lab-actions button,
   .lab-devices button {
     padding-inline: calc(var(--spacing)*2);
@@ -389,6 +393,7 @@
   }
 }
 @media (max-width: 429px) {
+  .lab-bar .lab-actions button > span:not([data-icon-root]),
   .lab-logo {
     display: none;
   }

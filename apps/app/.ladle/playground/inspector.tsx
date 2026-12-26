@@ -7,6 +7,8 @@ import { Switch } from "@omnyo/shared-ui/switch";
 import { iconForTone } from "@/components/ui/app-toast";
 import type { NotificationDemo } from "./notifications";
 import {
+  COMPOSER_SAMPLES,
+  type ComposerSample,
   DEFAULTS,
   GROUPS,
   TOAST_SAMPLES,
@@ -223,7 +225,8 @@ function GlanceCompare({
   settings,
   update,
   onToggleGlance,
-}: EditorProps & { onToggleGlance: () => void }) {
+  disabled,
+}: EditorProps & { onToggleGlance: () => void; disabled: boolean }) {
   const isNew =
     settings.expand === DEFAULTS.expand &&
     settings.collapse === DEFAULTS.collapse;
@@ -237,7 +240,12 @@ function GlanceCompare({
     >
       <div className="lab-heading">
         <h3>Glance speed</h3>
-        <Button size="sm" variant="outline" onClick={onToggleGlance}>
+        <Button
+          disabled={disabled}
+          size="sm"
+          variant="outline"
+          onClick={onToggleGlance}
+        >
           <Icon name="ListTodo" aria-hidden />
           Toggle Glance
         </Button>
@@ -253,7 +261,8 @@ function GlanceCompare({
               expand: DEFAULTS.expand,
               collapse: DEFAULTS.collapse,
             });
-            onToggleGlance();
+
+            if (!disabled) onToggleGlance();
           }}
         >
           {`New (${DEFAULTS.expand} / ${DEFAULTS.collapse} ms)`}
@@ -264,7 +273,8 @@ function GlanceCompare({
           aria-pressed={isPrevious}
           onClick={() => {
             update({ ...settings, expand: 250, collapse: 250 });
-            onToggleGlance();
+
+            if (!disabled) onToggleGlance();
           }}
         >
           Previous (250 / 250 ms)
@@ -281,10 +291,14 @@ function GlanceCompare({
 export function Inspector({
   settings,
   update,
+  composer,
+  onComposer,
   sample,
   onToast,
   onToggleGlance,
 }: EditorProps & {
+  composer: ComposerSample;
+  onComposer: (sample: ComposerSample) => void;
   sample: NotificationDemo;
   onToast: (demo: NotificationDemo) => void;
   onToggleGlance: () => void;
@@ -302,9 +316,10 @@ export function Inspector({
           size="sm"
           onClick={() => {
             update(DEFAULTS);
+            onComposer("chat");
             onToast("clear");
           }}
-          disabled={!count && sample === "clear"}
+          disabled={!count && sample === "clear" && composer === "chat"}
         >
           <Icon name="RotateCcw" aria-hidden />
           Reset all
@@ -323,9 +338,35 @@ export function Inspector({
       <div className="lab-fields" key={section}>
         {group ? (
           <>
+            {section === "Glass" && (
+              <section className="lab-toasts" aria-label="Composer preview">
+                <h3>Composer</h3>
+                <div className="lab-samples">
+                  {(Object.keys(COMPOSER_SAMPLES) as ComposerSample[]).map(
+                    (key) => (
+                      <Button
+                        key={key}
+                        size="sm"
+                        variant="outline"
+                        aria-pressed={composer === key}
+                        onClick={() => onComposer(key)}
+                      >
+                        {COMPOSER_SAMPLES[key]}
+                      </Button>
+                    ),
+                  )}
+                </div>
+                {composer !== "chat" && (
+                  <p className="lab-note">
+                    Select Original to compare the same example.
+                  </p>
+                )}
+              </section>
+            )}
             <p className="lab-note">{notes[section]}</p>
             {section === "Motion" && (
               <GlanceCompare
+                disabled={composer === "empty"}
                 settings={settings}
                 update={update}
                 onToggleGlance={onToggleGlance}
