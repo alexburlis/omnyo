@@ -5,7 +5,12 @@ import http, {
   type ServerResponse,
 } from "node:http";
 import https from "node:https";
-import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import {
+  createHash,
+  createHmac,
+  randomBytes,
+  timingSafeEqual,
+} from "node:crypto";
 import type { Socket } from "node:net";
 import type { Duplex } from "node:stream";
 
@@ -20,6 +25,7 @@ import {
   packHistory,
   packImageHistory,
   HISTORY_CHUNKS_HEADER,
+  MODELS_DIGEST_HEADER,
   HISTORY_CHUNKS,
   historyMarker,
   type HistoryPatch,
@@ -209,6 +215,13 @@ function rejectedProxyStatus(
 const RUN_BODY_LIMIT = 1024 * 1024;
 
 interface ProxyHistory {
+  catalog?: {
+    scope: string;
+    body: Buffer;
+    digest: string;
+    type: string;
+    expires: number;
+  };
   images: PendingImageIndex;
   onRelayTiming?: StartMachineAuthProxyOptions["onRelayTiming"];
   cache: HistoryCache;
@@ -447,6 +460,7 @@ function openUpstreamRequest(
   serverHeaders: Record<string, string>,
   run?: RunAuthorization,
   history?: { patch: HistoryPatch | null },
+  catalogValidator?: string,
 ): http.ClientRequest {
   const requestFn = target.protocol === "https:" ? https.request : http.request;
 
@@ -461,6 +475,9 @@ function openUpstreamRequest(
   delete headers[HISTORY_HEADER];
   delete headers[HISTORY_ENCODING_HEADER];
   delete headers[HISTORY_CHUNKS_HEADER];
+  delete headers[MODELS_DIGEST_HEADER];
+
+  if (catalogValidator) headers[MODELS_DIGEST_HEADER] = catalogValidator;
 
   for (const name of Object.keys(headers))
     if (name.startsWith("x-omnyo-run-")) delete headers[name];
@@ -595,6 +612,27 @@ async function proxyRequest(args: {
     }
   }
 
+  const token = args.request.headers["x-omnyo-account-pool-token"];
+  const path = args.request.url;
+
+  const catalogScope =
+    args.history &&
+    args.request.method === "GET" &&
+    path &&
+    path.split("?")[0] === `${SHARED_PROVIDER_BASE_PATH}/v1/models` &&
+    typeof token === "string" &&
+    token &&
+    !args.request.headers["if-none-match"]
+      ? historyScope(token, path)
+      : null;
+
+  const catalog = args.history?.catalog;
+
+  const cached =
+    catalog && catalog.scope === catalogScope && catalog.expires > Date.now()
+      ? catalog
+      : undefined;
+
   let upstream: http.ClientRequest | null = null;
 
   args.response.once("close", () => {
@@ -638,6 +676,7 @@ async function proxyRequest(args: {
       direct?.serverHeaders ?? args.serverHeaders,
       args.run,
       history === undefined ? undefined : { patch },
+      catalogScope ? (cached?.digest ?? "offer") : undefined,
     );
 
     upstream = current;
@@ -648,6 +687,8 @@ async function proxyRequest(args: {
       delete headers[HISTORY_HEADER];
       delete headers[HISTORY_ENCODING_HEADER];
       delete headers[HISTORY_CHUNKS_HEADER];
+      const digest = headers[MODELS_DIGEST_HEADER];
+      delete headers[MODELS_DIGEST_HEADER];
       upstreamResponse.on("error", () => {
         if (upstream === current) args.response.destroy();
       });
@@ -656,6 +697,48 @@ async function proxyRequest(args: {
         upstreamResponse.destroy();
 
         return;
+      }
+
+      if (catalogScope && args.history && typeof digest === "string") {
+        if (status === 204 && cached && digest === cached.digest) {
+          upstreamResponse.resume();
+          delete headers["transfer-encoding"];
+          headers["content-type"] = cached.type;
+          headers["content-length"] = String(cached.body.length);
+          args.response.writeHead(200, headers).end(cached.body);
+
+          return;
+        }
+
+        if (
+          status === 200 &&
+          !headers["content-encoding"] &&
+          /^[a-f0-9]{64}$/u.test(digest)
+        ) {
+          const state = args.history;
+          const parts: Buffer[] = [];
+          let length = 0;
+          const limit = 4 * 1024 * 1024;
+
+          upstreamResponse.on("data", (part: Buffer) => {
+            length += part.length;
+
+            if (length <= limit) parts.push(part);
+          });
+          upstreamResponse.once("end", () => {
+            if (!upstreamResponse.complete || length > limit) return;
+            const body = Buffer.concat(parts, length);
+
+            if (createHash("sha256").update(body).digest("hex") === digest)
+              state.catalog = {
+                scope: catalogScope,
+                body,
+                digest,
+                type: headers["content-type"] ?? "application/json",
+                expires: Date.now() + 300_000,
+              };
+          });
+        }
       }
 
       if (history !== undefined && cache !== undefined) {

@@ -6,6 +6,8 @@ const compress = promisify(zstdCompress);
 
 const decompress = promisify(zstdDecompress);
 
+export const MODELS_DIGEST_HEADER = "x-omnyo-models-digest";
+
 export const RESPONSES_ROUTE = "/v1/responses";
 
 export const HISTORY_ROUTE = "/v1/responses/history";

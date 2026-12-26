@@ -1,4 +1,8 @@
-import { PoolTelemetry, TELEMETRY_MIGRATION } from "../telemetry.js";
+import {
+  PoolTelemetry,
+  TELEMETRY_MIGRATION,
+  TRAFFIC_MIGRATION,
+} from "../telemetry.js";
 import fs from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -142,6 +146,7 @@ export async function createPool(
   host.api.storage.migrate(database, [
     ...QUOTA_MIGRATIONS,
     TELEMETRY_MIGRATION,
+    TRAFFIC_MIGRATION,
   ]);
   let time = 1_800_000_000_000;
   const now = () => time;
@@ -421,6 +426,7 @@ export async function createPool(
   return {
     upstream: UPSTREAM_URL,
     telemetry: () => telemetry.report(null),
+    uploads: () => telemetry.uploads(),
     attempts,
     id,
     hub: () => active.hub,

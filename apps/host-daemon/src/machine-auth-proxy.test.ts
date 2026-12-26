@@ -1,7 +1,7 @@
 import http from "node:http";
 import https from "node:https";
 import { once } from "node:events";
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -332,6 +332,58 @@ describe("startMachineAuthProxy", () => {
       OMNYO_RUN_TOKEN_HEADER,
     ])
       expect(received?.[name]).toBeUndefined();
+  });
+
+  it("reuses exact model bytes after revalidation without crossing tokens or client versions", async () => {
+    const body = JSON.stringify({ models: [{ slug: "test-model" }] });
+    const digest = createHash("sha256").update(body).digest("hex");
+    const seen: unknown[] = [];
+
+    const upstream = http.createServer((request, response) => {
+      const validator = request.headers["x-omnyo-models-digest"];
+      seen.push(validator);
+      response.setHeader("x-omnyo-models-digest", digest);
+      response.setHeader("etag", '"test"');
+
+      if (validator === digest) response.writeHead(204).end();
+      else
+        response
+          .writeHead(200, { "content-type": "application/json" })
+          .end(body);
+    });
+
+    const port = await listen(upstream);
+
+    const proxy = await startMachineAuthProxy({
+      serverUrl: `http://127.0.0.1:${port}`,
+      serverHeaders: { authorization: "Bearer synthetic-machine" },
+    });
+
+    proxies.push(proxy);
+
+    for (const [token, version] of [
+      ["one", "1"],
+      ["one", "1"],
+      ["two", "1"],
+      ["two", "2"],
+    ] as const) {
+      const response = await fetch(
+        `${proxy.serverUrl}${SHARED_PROVIDER_BASE_PATH}/v1/models?client_version=${version}`,
+        {
+          headers: {
+            "x-omnyo-account-pool-token": token,
+            "x-omnyo-models-digest": "forged",
+          },
+        },
+      );
+
+      expect(response.status).toBe(200);
+      expect(response.headers.get("x-omnyo-models-digest")).toBeNull();
+      expect(response.headers.get("etag")).toBe('"test"');
+      expect(await response.text()).toBe(body);
+    }
+
+    expect(seen).toEqual(["offer", digest, "offer", "offer"]);
   });
 
   it("normalizes provider bearer and API-key headers independently of machine authentication", async () => {
