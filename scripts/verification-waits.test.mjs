@@ -81,6 +81,56 @@ async function fixture(t) {
   return { root, dir, launch, until };
 }
 
+test("a memory-blocked front ticket lets followers sleep until a queue change", async (t) => {
+  const { dir, root, launch, until } = await fixture(t);
+  const tickets = join(dir, "tickets");
+  const front = join(tickets, "000-first.json");
+  await mkdir(tickets, { recursive: true });
+  await writeFile(
+    front,
+    JSON.stringify({
+      pid: process.pid,
+      label: "first",
+      ticketId: "000-first",
+      memoryPressure: "warning",
+    }),
+  );
+  const probe = join(root, "observe.mjs");
+  await writeFile(
+    probe,
+    `
+    const original = globalThis.setTimeout;
+    globalThis.setTimeout = (fn, delay, ...args) => {
+      if (delay === 12000 || delay === 150) console.log("sleep=" + delay);
+      return original(fn, delay, ...args);
+    };
+  `,
+  );
+
+  const follower = launch([
+    "--import",
+    probe,
+    queue,
+    "--poll-ms",
+    "12000",
+    "--label",
+    "follower",
+    "--",
+    process.execPath,
+    "-e",
+    "console.log('started')",
+  ]);
+
+  await until(follower, () => follower.log.includes("sleep="));
+  assert.match(follower.log, /sleep=12000/u);
+  assert.doesNotMatch(follower.log, /started/u);
+  await rm(front);
+  await until(follower, () => follower.log.includes("started"));
+  const result = await follower.result;
+  assert.equal(result.code, 0, result.log);
+  assert.equal(result.log.match(/started/gu)?.length, 1);
+});
+
 const holder = `
   const fs = require("node:fs");
   console.log("holding");
