@@ -77,6 +77,7 @@ import {
   readPersistedThreadTimelineDisplay,
   rememberThreadOpenRuntimeId,
 } from "../cache-owners/thread-open-cache-owner";
+import { teamMeQueryKey } from "../cache-owners/team-cache-owner";
 import { seedThreadOpenSnapshot } from "../cache-owners/thread-open-snapshots";
 import { removeThreadScopedQueries } from "../cache-owners/mutation-cache-effects";
 import { createRealtimeCacheEffects } from "../realtime-cache-effects";
@@ -344,10 +345,16 @@ describe("concurrent runtime and timeline reads", () => {
   it("opens a new chat after a restart even when another chat has a recent snapshot", async () => {
     const { queryClient, wrapper } = createQueryClientTestHarness();
     const oldRuntime = "before-restart";
+    queryClient.setQueryData(teamMeQueryKey(), {
+      userId: "owner",
+      relayUserId: null,
+      role: "owner",
+    });
     const threadId = THREAD_WITH_INCLUDES.id;
     expect(
       seedThreadOpenSnapshot(queryClient, threadId, {
-        schema: 2,
+        schema: 3,
+        account: JSON.stringify(["owner", null, "owner"]),
         key: `${window.location.origin}\u0000${threadId}`,
         origin: window.location.origin,
         threadId,
@@ -927,6 +934,7 @@ describe("useThreadDetailBootstrap", () => {
       expect(sdk.threads.defaultExecutionOptions).toHaveBeenCalledWith(
         expect.objectContaining({ threadId: "thread-1" }),
       );
+      expect(sdk.threads.get).toHaveBeenCalledTimes(2);
       expect(sdk.threads.get).toHaveBeenCalledWith(
         expect.objectContaining({
           threadId: "thread-1",

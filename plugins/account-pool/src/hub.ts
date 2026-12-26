@@ -1,5 +1,9 @@
 import {
   unpackHistory,
+  MODELS_DIGEST_HEADER,
+  HISTORY_CHUNKS,
+  HISTORY_CHUNKS_HEADER,
+  HISTORY_CHUNKS_PACKED,
   unpackImageHistory,
   HISTORY_IMAGES,
   HISTORY_IMAGES_PACKED,
@@ -39,7 +43,7 @@ import {
   type ComposerPredictionModelsResult,
   type composerPredictionSchema,
 } from "./prediction-contract.js";
-import type { PoolTelemetry } from "./telemetry.js";
+import type { PoolTelemetry, PoolTrafficContext } from "./telemetry.js";
 import {
   retryAvailabilitySchema,
   type RetryAvailability,
@@ -216,11 +220,9 @@ const VERIFIED_ACCOUNT_MODEL_TTL_MS = 60 * 60 * 1_000;
 const MERGED_MODEL_CATALOG_CACHE_TTL_MS = 5 * 60 * 1_000;
 
 interface CachedMergedModelCatalog {
-  body: string;
+  digest: string;
   etag: string | null;
-  status: number;
-  statusText: string;
-  contentType: string | null;
+  accountIds: string[];
   fetchedAt: number;
   accountsRevision: number;
 }
@@ -229,6 +231,8 @@ const CATALOG_TOO_LARGE =
   "The Codex model list exceeded the Account Pooler's size limit.";
 
 const DROPPED_RESPONSE_HEADERS = new Set([
+  MODELS_DIGEST_HEADER,
+  HISTORY_CHUNKS_HEADER,
   HISTORY_ENCODING_HEADER,
   HISTORY_HEADER,
   "content-encoding",
@@ -566,6 +570,7 @@ export class AccountPoolHub {
       ticket: string,
       encodedLength: number,
     ) => Promise<Uint8Array | null>,
+    traffic?: PoolTrafficContext,
   ): Promise<Response> {
     const adapter = this.adapter(provider);
 
@@ -696,12 +701,30 @@ export class AccountPoolHub {
       );
 
       if (patch === null) return historyMiss();
+
+      if (traffic)
+        this.options.telemetry?.recordUpload(
+          traffic,
+          identity,
+          request.headers,
+          patch.byteLength,
+          true,
+        );
       const marker = request.headers.get(HISTORY_HEADER);
 
       const lookupBase = (digest: string) =>
         this.history.getByDigest(scope, digest);
 
-      if (marker === HISTORY_IMAGES || marker === HISTORY_IMAGES_PACKED) {
+      if (marker === HISTORY_CHUNKS || marker === HISTORY_CHUNKS_PACKED) {
+        entry = await this.history.chunks.unpack(
+          scope,
+          patch,
+          marker === HISTORY_CHUNKS_PACKED,
+        );
+      } else if (
+        marker === HISTORY_IMAGES ||
+        marker === HISTORY_IMAGES_PACKED
+      ) {
         if (!resolveImage) return historyMiss();
         entry = await unpackImageHistory(
           lookupBase,
@@ -723,6 +746,7 @@ export class AccountPoolHub {
       const headers = new Headers(request.headers);
       headers.delete(HISTORY_HEADER);
       headers.delete(HISTORY_ENCODING_HEADER);
+      headers.delete(HISTORY_CHUNKS_HEADER);
       headers.delete("content-length");
 
       if (encoding === null) headers.delete("content-encoding");
@@ -739,6 +763,15 @@ export class AccountPoolHub {
       wire = historyToWire(entry, encoding);
     } else {
       wire = new Uint8Array(await request.arrayBuffer());
+
+      if (traffic)
+        this.options.telemetry?.recordUpload(
+          traffic,
+          identity,
+          request.headers,
+          wire.byteLength,
+          false,
+        );
       entry =
         scope === null
           ? null
@@ -777,8 +810,11 @@ export class AccountPoolHub {
     );
 
     if (scope !== null && response.ok && !stopped.aborted && entry !== null) {
-      this.history.set(scope, entry);
-      response.headers.set(HISTORY_HEADER, historyAck(entry));
+      const chunks =
+        request.headers.get(HISTORY_CHUNKS_HEADER) === HISTORY_CHUNKS;
+
+      this.history.set(scope, entry, chunks);
+      response.headers.set(HISTORY_HEADER, historyAck(entry, chunks));
     }
 
     return response;
@@ -793,34 +829,34 @@ export class AccountPoolHub {
       "client_version",
     );
 
-    const cacheKey = `${identity.actorUserId}\0${clientVersion ?? ""}`;
+    const cacheKey = JSON.stringify([identity.actorUserId, clientVersion]);
     const accountsRevision = this.options.accounts.revision;
+    const validator = request.headers.get(MODELS_DIGEST_HEADER);
+    const cached = this.mergedModelCatalogCache.get(cacheKey);
 
-    if (identity.purpose !== "model-list") {
-      const cached = this.mergedModelCatalogCache.get(cacheKey);
+    const unchanged = (digest: string, etag: string | null) => {
+      const headers = new Headers({
+        [MODELS_DIGEST_HEADER]: digest,
+        "cache-control": "private, no-store",
+      });
 
-      if (
-        cached !== undefined &&
-        cached.accountsRevision === accountsRevision &&
-        this.options.now() - cached.fetchedAt <
-          MERGED_MODEL_CATALOG_CACHE_TTL_MS
-      ) {
-        const headers = new Headers();
+      if (etag !== null) headers.set("etag", etag);
 
-        if (cached.contentType !== null) {
-          headers.set("content-type", cached.contentType);
-        }
+      return new Response(null, { status: 204, headers });
+    };
 
-        if (cached.etag !== null) {
-          headers.set("etag", cached.etag);
-        }
-
-        return new Response(cached.body, {
-          status: cached.status,
-          statusText: cached.statusText,
-          headers,
-        });
-      }
+    if (
+      identity.purpose !== "model-list" &&
+      cached &&
+      validator === cached.digest &&
+      cached.accountsRevision === accountsRevision &&
+      this.options.now() - cached.fetchedAt <
+        MERGED_MODEL_CATALOG_CACHE_TTL_MS &&
+      cached.accountIds.every(
+        (id) => this.options.quotas.get(id).error === null,
+      )
+    ) {
+      return unchanged(cached.digest, cached.etag);
     }
 
     const served: { account: Account | null } = { account: null };
@@ -944,39 +980,49 @@ export class AccountPoolHub {
     const merged = mergeModelCatalogs(parsed, catalogs);
     const contributing = [baseEtag, ...catalogs.map(({ etag }) => etag)];
 
-    if (!merged.changed) {
-      if (baseEtag !== null) this.rememberModelsEtag(contributing, baseEtag);
+    const content = merged.changed ? merged.text : body;
+    const etag = merged.changed ? mergedCatalogEtag(content) : baseEtag;
 
-      this.mergedModelCatalogCache.set(cacheKey, {
-        body,
-        etag: baseEtag,
-        status: response.status,
-        statusText: response.statusText,
-        contentType: headers.get("content-type"),
-        fetchedAt: now,
-        accountsRevision: this.options.accounts.revision,
-      });
+    if (etag !== null) this.rememberModelsEtag(contributing, etag);
+    headers.delete("content-length");
 
-      return reply(body);
+    if (merged.changed && etag !== null) {
+      headers.set("content-type", "application/json");
+      headers.set("etag", etag);
     }
 
-    const etag = mergedCatalogEtag(merged.text);
-    this.rememberModelsEtag(contributing, etag);
-    headers.delete("content-length");
-    headers.set("content-type", "application/json");
-    headers.set("etag", etag);
+    this.mergedModelCatalogCache.delete(cacheKey);
 
-    this.mergedModelCatalogCache.set(cacheKey, {
-      body: merged.text,
-      etag,
-      status: response.status,
-      statusText: response.statusText,
-      contentType: "application/json",
-      fetchedAt: now,
-      accountsRevision: this.options.accounts.revision,
-    });
+    if (etag && request.headers.get("if-none-match") === etag)
+      return new Response(null, { status: 304, headers: { etag } });
 
-    return reply(merged.text);
+    if (validator && response.status === 200) {
+      const digest = createHash("sha256").update(content).digest("hex");
+      headers.set(MODELS_DIGEST_HEADER, digest);
+
+      if (
+        this.catalogProbes.size === 0 &&
+        catalogs.length === others.length &&
+        accountsRevision === this.options.accounts.revision
+      ) {
+        if (this.mergedModelCatalogCache.size >= MAX_REMEMBERED_MODELS_ETAGS)
+          this.mergedModelCatalogCache.delete(
+            this.mergedModelCatalogCache.keys().next().value!,
+          );
+
+        this.mergedModelCatalogCache.set(cacheKey, {
+          digest,
+          etag,
+          accountIds: [account.id, ...others.map((other) => other.id)],
+          fetchedAt: now,
+          accountsRevision,
+        });
+      }
+
+      if (validator === digest) return unchanged(digest, etag);
+    }
+
+    return reply(content);
   }
 
   private modelCatalogSummary(
@@ -4947,9 +4993,13 @@ function codexHistoryScope(request: Request, routePath: string): string | null {
     (request.headers.get(HISTORY_HEADER) !== HISTORY_OFFER &&
       !(
         routePath === HISTORY_ROUTE &&
-        [HISTORY_PACKED, HISTORY_IMAGES, HISTORY_IMAGES_PACKED].includes(
-          request.headers.get(HISTORY_HEADER) ?? "",
-        )
+        [
+          HISTORY_PACKED,
+          HISTORY_IMAGES,
+          HISTORY_IMAGES_PACKED,
+          HISTORY_CHUNKS,
+          HISTORY_CHUNKS_PACKED,
+        ].includes(request.headers.get(HISTORY_HEADER) ?? "")
       )) ||
     request.headers
       .get("content-type")

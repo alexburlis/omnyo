@@ -30,6 +30,24 @@ function storedBytes(userId: string, month: string): number | null {
 }
 
 describe("egress counter", () => {
+  it("uses the owner override for enforcement and reporting only for that account", () => {
+    const counter = createEgressCounter({
+      sqlite: database.sqlite,
+      capBytes: 100,
+      adminUserId: "u1",
+      now: () => Date.UTC(2026, 11, 26),
+    });
+
+    counter.add("u1", 1_000_000_000_000);
+    counter.add("u2", 101);
+    expect(counter.usage("u1").capBytes).toBe(1_000_000_000_000);
+    expect(counter.usage("u2").capBytes).toBe(100);
+    expect(counter.isOverCap("u1")).toBe(false);
+    expect(counter.isOverCap("u2")).toBe(true);
+    counter.add("u1", 1);
+    expect(counter.isOverCap("u1")).toBe(true);
+  });
+
   it("keeps a running monthly total, flushes it and reloads it at startup", () => {
     let at = Date.UTC(2026, 10, 30, 23, 59);
 

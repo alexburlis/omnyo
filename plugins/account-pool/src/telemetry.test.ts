@@ -2,12 +2,17 @@ import { zstdCompressSync } from "node:zlib";
 import Database from "better-sqlite3";
 import { describe, it, expect, vi } from "vitest";
 import { parseCodexRequestBody } from "./request-body.js";
-import { PoolTelemetry, TELEMETRY_MIGRATION } from "./telemetry.js";
+import {
+  PoolTelemetry,
+  TELEMETRY_MIGRATION,
+  TRAFFIC_MIGRATION,
+} from "./telemetry.js";
 import { quotaSchema, EMPTY_FAMILY_WEEKLY } from "./contracts.js";
 
 function setup() {
   const db = new Database(":memory:");
   db.exec(TELEMETRY_MIGRATION);
+  db.exec(TRAFFIC_MIGRATION);
   let now = 1000;
 
   return {
@@ -493,4 +498,63 @@ describe("pool telemetry", () => {
 
     expect(await response.text()).toContain(terminal);
   });
+});
+
+it("measures uploaded patch bytes by owner chat without retaining request metadata", () => {
+  const { db, telemetry, time } = setup();
+  const context = { viaRelay: true, lookup: vi.fn(() => "thr_two") };
+
+  const identity = {
+    hostId: "host_a",
+    actorUserId: "local-owner",
+    sessionId: "thr_one",
+  };
+
+  const headers = new Headers({ "thread-id": "provider-session" });
+  telemetry.recordUpload(context, identity, headers, 1000, false);
+  telemetry.recordUpload(context, identity, headers, 12, true);
+  expect(context.lookup).not.toHaveBeenCalled();
+  telemetry.recordUpload(
+    { ...context, viaRelay: false },
+    { ...identity, sessionId: null },
+    headers,
+    400,
+    false,
+  );
+  telemetry.recordUpload(
+    context,
+    { ...identity, actorUserId: "other" },
+    headers,
+    700,
+    false,
+  );
+  expect(telemetry.uploads().rows).toEqual([
+    {
+      threadId: "thr_one",
+      route: "relay",
+      requests: 2,
+      uploadBytes: 1012,
+      historyRequests: 1,
+    },
+    {
+      threadId: "thr_two",
+      route: "other",
+      requests: 1,
+      uploadBytes: 400,
+      historyRequests: 0,
+    },
+  ]);
+  time(Date.UTC(2026, 1, 1));
+  expect(telemetry.uploads().rows).toEqual([]);
+  telemetry.recordUpload(
+    context,
+    { ...identity, sessionId: null },
+    new Headers(),
+    123,
+    false,
+  );
+  expect(db.prepare("SELECT thread FROM pool_uploads").all()).toEqual([
+    { thread: "unattributed" },
+  ]);
+  db.close();
 });

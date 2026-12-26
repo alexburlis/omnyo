@@ -123,6 +123,17 @@ function median(values: number[]): number | null {
   return values.length % 2 ? values[i]! : (values[i - 1]! + values[i]!) / 2;
 }
 
+export const TRAFFIC_MIGRATION = `CREATE TABLE pool_uploads(
+  month TEXT NOT NULL, thread TEXT NOT NULL, route TEXT NOT NULL,
+  requests INTEGER NOT NULL, bytes INTEGER NOT NULL, history_requests INTEGER NOT NULL,
+  PRIMARY KEY(month, thread, route)
+);`;
+
+export interface PoolTrafficContext {
+  viaRelay: boolean;
+  lookup(hostId: string, providerThreadId: string): string | null;
+}
+
 export class PoolTelemetry {
   private readonly cache = new Map<string, Baseline>();
   private errors = 0;
@@ -138,6 +149,62 @@ export class PoolTelemetry {
       this.errors++;
     }
   }
+
+  recordUpload(
+    context: PoolTrafficContext,
+    identity: { actorUserId: string; hostId: string; sessionId: string | null },
+    headers: Headers,
+    bytes: number,
+    history: boolean,
+  ): void {
+    if (
+      identity.actorUserId !== "local-owner" ||
+      !Number.isSafeInteger(bytes) ||
+      bytes < 0
+    )
+      return;
+    this.safe(() => {
+      const session =
+        headers.get("thread-id") ??
+        headers.get("session-id") ??
+        headers.get("session_id");
+
+      const id =
+        identity.sessionId ??
+        (session ? context.lookup(identity.hostId, session) : null);
+
+      const thread =
+        id && /^thr_[A-Za-z0-9_-]{1,100}$/u.test(id) ? id : "unattributed";
+
+      this.db
+        .prepare(`INSERT INTO pool_uploads VALUES(?,?,?,1,?,?)
+        ON CONFLICT(month,thread,route) DO UPDATE SET
+          requests=requests+1, bytes=bytes+excluded.bytes,
+          history_requests=history_requests+excluded.history_requests`)
+        .run(
+          new Date(this.now()).toISOString().slice(0, 7),
+          thread,
+          context.viaRelay ? "relay" : "other",
+          bytes,
+          Number(history),
+        );
+      this.prune();
+    });
+  }
+
+  uploads() {
+    const month = new Date(this.now()).toISOString().slice(0, 7);
+
+    return {
+      month,
+      measurementErrors: this.errors,
+      rows: this.db
+        .prepare(`SELECT thread AS threadId, route, requests, bytes AS uploadBytes,
+        history_requests AS historyRequests FROM pool_uploads WHERE month=? ORDER BY bytes DESC,thread,route`)
+        .all(month),
+    };
+  }
+
   observeQuota(quota: AccountQuota): void {
     this.safe(() => {
       for (const w of quota.limitWindows) {
@@ -169,6 +236,9 @@ export class PoolTelemetry {
     if (now - this.lastPrune < 60_000) return;
     this.lastPrune = now;
     const cutoff = now - DAYS;
+    this.db
+      .prepare("DELETE FROM pool_uploads WHERE month < ?")
+      .run(new Date(cutoff).toISOString().slice(0, 7));
     this.db
       .prepare("DELETE FROM pool_measurements WHERE started < ?")
       .run(cutoff);

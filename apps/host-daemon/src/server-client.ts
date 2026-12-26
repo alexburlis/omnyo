@@ -2,6 +2,7 @@ import pRetry, { AbortError } from "p-retry";
 import { z } from "zod";
 import {
   HOST_DAEMON_PROTOCOL_VERSION,
+  MACHINE_ROUTE_PROBE,
   SERVER_MOVED_ERROR_CODE,
   serverMovedErrorDetailsSchema,
   hostDaemonEventBatchResponseSchema,
@@ -33,6 +34,7 @@ import {
   type PendingInteractionCreate,
   type ToolCallRequest,
 } from "@omnyo/domain";
+import { MachineRoutes } from "./machine-routes.js";
 import type { HostDaemonLogger } from "./logger.js";
 import type { EventPostBatch, EventPostResult } from "./event-sink.js";
 import { runtimeErrorLogFields } from "./error-utils.js";
@@ -184,6 +186,7 @@ export type FetchFn = (
 ) => ReturnType<typeof fetch>;
 
 interface CreateServerClientOptions {
+  routes?: MachineRoutes;
   isolationReport?: () => HostDaemonIsolationReport | undefined;
   serverUrl: string;
   hostKey: string;
@@ -219,6 +222,7 @@ interface OpenSessionArgs {
 }
 
 export interface ServerClient {
+  readonly routes?: MachineRoutes;
   openSession(args: OpenSessionArgs): Promise<HostDaemonSessionOpenResponse>;
   fetchProjectAttachment(
     args: FetchProjectAttachmentArgs,
@@ -492,7 +496,36 @@ function readUnsupportedOptionalSessionOpenFields(
 export function createServerClient(
   options: CreateServerClientOptions,
 ): ServerClient {
-  const fetchFn = options.fetchFn ?? fetch;
+  const send = options.fetchFn ?? fetch;
+  const routes = options.routes ?? new MachineRoutes();
+
+  async function fetchFn(url: string, init: RequestInit): Promise<Response> {
+    const direct = routes.direct;
+
+    if (!direct) return send(url, init);
+
+    const destination = new URL(url);
+    destination.hostname = direct.target.hostname;
+    destination.port = direct.target.port;
+
+    try {
+      return await send(destination.toString(), {
+        ...init,
+        headers: {
+          ...direct.serverHeaders,
+          "content-type": "application/json",
+        },
+        redirect: "error",
+      });
+    } catch (error) {
+      if (init.signal?.aborted) throw error;
+      direct.failed();
+
+      if (init.method !== "GET") throw error;
+
+      return send(url, init);
+    }
+  }
 
   function requireSessionId(): string {
     const sessionId = options.getSessionId();
@@ -504,7 +537,7 @@ export function createServerClient(
     return sessionId;
   }
 
-  function headers(): HeadersInit {
+  function headers(): Record<string, string> {
     return {
       authorization: `Bearer ${options.hostKey}`,
       "content-type": "application/json",
@@ -548,9 +581,12 @@ export function createServerClient(
   }
 
   return {
+    routes,
     async openSession(
       args: OpenSessionArgs,
     ): Promise<HostDaemonSessionOpenResponse> {
+      const probe = routes.beginSession(options, send);
+
       const payload: HostDaemonSessionOpenRequest = {
         ...(options.isolationReport?.() === undefined
           ? {}
@@ -578,9 +614,13 @@ export function createServerClient(
       };
 
       const postSessionOpen = (body: HostDaemonSessionOpenRequest) =>
-        fetchFn(buildInternalUrl("/session/open"), {
+        send(buildInternalUrl("/session/open"), {
           method: "POST",
-          headers: headers(),
+          ...(probe ? { redirect: "error" } : {}),
+          headers: {
+            ...headers(),
+            ...(probe ? { [MACHINE_ROUTE_PROBE]: "1" } : {}),
+          },
           body: JSON.stringify(body),
         });
 
@@ -618,7 +658,13 @@ export function createServerClient(
         }
       }
 
-      return hostDaemonSessionOpenResponseSchema.parse(await response.json());
+      const session = hostDaemonSessionOpenResponseSchema.parse(
+        await response.json(),
+      );
+
+      await probe?.(response.headers);
+
+      return session;
     },
 
     async fetchProjectAttachment(

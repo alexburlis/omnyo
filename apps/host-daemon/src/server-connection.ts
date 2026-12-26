@@ -748,6 +748,18 @@ export class ServerConnection {
             ),
             ...this.options.serverHeaders,
           },
+          headersForAddress: (address, headers) => {
+            const target = new URL(address);
+            target.protocol = target.protocol === "wss:" ? "https:" : "http:";
+
+            if (target.origin === new URL(this.options.serverUrl).origin)
+              return headers;
+            const direct = this.options.serverClient.routes?.direct;
+
+            return target.origin === direct?.target.origin
+              ? direct.serverHeaders
+              : undefined;
+          },
           maxRetries: Number.POSITIVE_INFINITY,
           protocols: buildHostDaemonWebSocketProtocols(),
         },
@@ -1402,6 +1414,7 @@ export class ServerConnection {
   private clearSession(
     activeSession: HostDaemonSessionOpenResponse | null = null,
   ): void {
+    this.options.serverClient.routes?.disconnect();
     this.connectionGeneration += 1;
     this.diagnosticsPolicyRevision = -1;
     this.options.onDiagnosticsPolicy?.(false);
@@ -1419,7 +1432,11 @@ export class ServerConnection {
   }
 
   private buildWebSocketUrl(sessionId: string): string {
-    const serverUrl = new URL(this.options.serverUrl);
+    const serverUrl = new URL(
+      this.options.serverClient.routes?.direct?.target ??
+        this.options.serverUrl,
+    );
+
     serverUrl.protocol = serverUrl.protocol === "https:" ? "wss:" : "ws:";
     serverUrl.pathname = "/internal/ws";
     serverUrl.searchParams.set("sessionId", sessionId);

@@ -162,6 +162,38 @@ function download(
   });
 }
 
+describe("monthly traffic", () => {
+  it("reports quota pressure only on authenticated owner traffic and marks a hard stop", async () => {
+    const gate = await harness({ RELAY_USER_EGRESS_GB_PER_MONTH: "0.00001" });
+    const owner = gate.addUser("sawyer");
+    gate.addServer(owner.id, "sawyer");
+    gate.tunnels.connect("sawyer");
+    const device = gate.addMachine(owner.id, null);
+    gate.tunnels.origin = () =>
+      new Response("ok", { headers: { "x-omnyo-relay-limit": "blocked" } });
+
+    const call = () =>
+      send(gate.port, {
+        host: OWNER_HOST,
+        path: "/api/v1/status",
+        headers: { [MACHINE_CREDENTIAL_HEADER]: device.credential },
+      });
+
+    expect((await call()).headers["x-omnyo-relay-limit"]).toBeUndefined();
+    gate.deps.egress.add(owner.id, 8100);
+    expect((await call()).headers["x-omnyo-relay-limit"]).toBe("80");
+    gate.deps.egress.add(owner.id, 1500);
+    expect((await call()).headers["x-omnyo-relay-limit"]).toBe("95");
+    gate.deps.egress.add(owner.id, 500);
+    const blocked = await call();
+    expect(blocked.status).toBe(429);
+    expect(blocked.headers["x-omnyo-relay-limit"]).toBe("blocked");
+    expect(blocked.headers["x-omnyo-relay-reset"]).toBe(
+      gate.deps.egress.usage(owner.id).resetsAt.toISOString(),
+    );
+  });
+});
+
 describe("anonymous preview traffic", () => {
   it("stays out of the owner's monthly egress, so previews cannot lock the owner out", async () => {
     const harnessed = await harness({
