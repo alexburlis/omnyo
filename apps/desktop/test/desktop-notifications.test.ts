@@ -2,6 +2,7 @@ import { EventEmitter, once } from "node:events";
 import { createServer } from "node:http";
 import { WebSocketServer } from "ws";
 import { describe, expect, it, vi } from "vitest";
+import { serverMessageLenientSchema } from "@omnyo/server-contract";
 import {
   createDesktopNotificationDelivery,
   desktopNotificationGroupId,
@@ -884,6 +885,99 @@ describe("desktop notification owner", () => {
       expect(args.removeThreadNotifications).toHaveBeenCalledWith("t-del");
       expect(args.onError).not.toHaveBeenCalled();
     } finally {
+      owner.stop();
+
+      for (const client of websocket.clients) client.terminate();
+      await new Promise<void>((resolve) => websocket.close(() => resolve()));
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  it("skips adapter.onmessage and serverMessageLenientSchema.safeParse for plugin-signal and non-system changed frames", async () => {
+    let pendingRequests = 0;
+
+    const server = createServer((request, response) => {
+      response.setHeader("content-type", "application/json");
+
+      if (request.url?.endsWith("notifications.pending")) {
+        pendingRequests += 1;
+        response.end(JSON.stringify({ ok: true, result: { messages: [] } }));
+      } else {
+        response.writeHead(404).end();
+      }
+    });
+
+    const websocket = new WebSocketServer({ server });
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const address = server.address();
+
+    if (address === null || typeof address === "string") {
+      throw new Error("Expected TCP server address");
+    }
+
+    const args = options();
+
+    const safeParseSpy = vi.spyOn(serverMessageLenientSchema, "safeParse");
+
+    const owner = startDesktopNotifications({
+      ...args,
+      serverUrl: `http://127.0.0.1:${address.port}`,
+      clientId: "desktop-test-owner",
+      fetchImpl: fetch,
+      getCookie: async () => "",
+      readPresence: () => ({ idleSeconds: 0, locked: false }),
+    });
+
+    try {
+      const [socket] = await once(websocket, "connection");
+      await vi.waitFor(() => expect(pendingRequests).toBeGreaterThanOrEqual(1));
+      safeParseSpy.mockClear();
+
+      for (let i = 0; i < 10; i += 1) {
+        socket.send(
+          JSON.stringify({
+            type: "changed",
+            entity: "thread",
+            id: "t-stream",
+            changes: ["events-appended"],
+          }),
+        );
+        socket.send(
+          JSON.stringify({
+            type: "plugin-signal",
+            pluginId: "other-plugin",
+            channel: "update",
+          }),
+        );
+      }
+
+      socket.send(
+        JSON.stringify({
+          type: "changed",
+          entity: "project",
+          id: "p-1",
+          changes: ["project-updated"],
+        }),
+      );
+
+      socket.send(
+        JSON.stringify({
+          type: "changed",
+          entity: "system",
+          changes: ["plugins-changed"],
+        }),
+      );
+
+      await vi.waitFor(() => expect(safeParseSpy).toHaveBeenCalledTimes(1));
+      expect(safeParseSpy.mock.calls[0]?.[0]).toMatchObject({
+        type: "changed",
+        entity: "system",
+        changes: ["plugins-changed"],
+      });
+      expect(args.onError).not.toHaveBeenCalled();
+    } finally {
+      safeParseSpy.mockRestore();
       owner.stop();
 
       for (const client of websocket.clients) client.terminate();

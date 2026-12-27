@@ -734,13 +734,13 @@ export function startDesktopNotifications(
     heartbeatTimeoutMs: 10_000,
     onHeartbeatTick: () => reportPresence(),
     onMessage(rawText) {
-      if (stopped) return;
+      if (stopped) return true;
 
       try {
         const message: unknown = JSON.parse(rawText);
 
         if (typeof message !== "object" || message === null) {
-          return;
+          return true;
         }
 
         const type: unknown = Reflect.get(message, "type");
@@ -749,7 +749,7 @@ export function startDesktopNotifications(
           const pluginId: unknown = Reflect.get(message, "pluginId");
 
           if (pluginId !== "push-notifications") {
-            return;
+            return true;
           }
 
           const channel: unknown = Reflect.get(message, "channel");
@@ -765,7 +765,7 @@ export function startDesktopNotifications(
               );
             }
 
-            return;
+            return true;
           }
 
           if (
@@ -777,17 +777,27 @@ export function startDesktopNotifications(
             if (signal.success) requestRefresh();
           }
 
-          return;
+          return true;
         }
 
-        if (type !== "changed" || Reflect.get(message, "entity") !== "thread") {
-          return;
+        if (type !== "changed") {
+          return false;
+        }
+
+        const entity: unknown = Reflect.get(message, "entity");
+
+        if (entity === "system") {
+          return false;
+        }
+
+        if (entity !== "thread") {
+          return true;
         }
 
         const changes: unknown = Reflect.get(message, "changes");
 
         if (!Array.isArray(changes)) {
-          return;
+          return true;
         }
 
         if (changes.includes("read-state-changed")) {
@@ -805,8 +815,12 @@ export function startDesktopNotifications(
             delivery.withdrawThread(threadDeleted.data.id);
           }
         }
+
+        return true;
       } catch {
         args.onError(new Error("Invalid notification socket message"));
+
+        return true;
       }
     },
     onError(error) {

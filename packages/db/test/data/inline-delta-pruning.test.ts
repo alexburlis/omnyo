@@ -316,4 +316,172 @@ describe("inline superseded delta pruning", () => {
     expect(count("item/fileChange/outputDelta", "fc-1")).toBe(3);
     expect(count("item/reasoning/textDelta", "r-1")).toBe(1);
   });
+
+  it("does not bump history rewrite_epoch when inline pruning deletes superseded deltas, but still bumps on other deletes", () => {
+    const { db, project } = setup();
+
+    const thread = createThread(db, noopNotifier, {
+      projectId: project.id,
+      providerId: "codex",
+    });
+
+    const scope = turnScope("turn-epoch");
+
+    const readRewriteEpoch = () =>
+      db.$client
+        .prepare<[string], { epoch: string; rewrite_epoch: string }>(
+          "SELECT epoch, rewrite_epoch FROM thread_history_epochs WHERE thread_id = ?",
+        )
+        .get(thread.id);
+
+    appendDaemon(db, [
+      {
+        threadId: thread.id,
+        environmentId: null,
+        providerThreadId: "prov-1",
+        scope,
+        itemId: null,
+        itemKind: null,
+        parentToolCallId: null,
+        type: "turn/started",
+        data: JSON.stringify({ providerThreadId: "prov-1" }),
+      },
+      {
+        threadId: thread.id,
+        environmentId: null,
+        providerThreadId: "prov-1",
+        scope,
+        itemId: "msg-1",
+        itemKind: null,
+        parentToolCallId: null,
+        type: "item/agentMessage/delta",
+        data: JSON.stringify({ itemId: "msg-1", delta: "a" }),
+      },
+      {
+        threadId: thread.id,
+        environmentId: null,
+        providerThreadId: "prov-1",
+        scope,
+        itemId: "msg-1",
+        itemKind: null,
+        parentToolCallId: null,
+        type: "item/agentMessage/delta",
+        data: JSON.stringify({ itemId: "msg-1", delta: "b" }),
+      },
+      {
+        threadId: thread.id,
+        environmentId: null,
+        providerThreadId: "prov-1",
+        scope,
+        itemId: "msg-1",
+        itemKind: null,
+        parentToolCallId: null,
+        type: "item/agentMessage/delta",
+        data: JSON.stringify({ itemId: "msg-1", delta: "c" }),
+      },
+    ]);
+
+    const beforeComplete = readRewriteEpoch();
+    expect(beforeComplete).toBeDefined();
+
+    appendDaemon(db, [
+      {
+        threadId: thread.id,
+        environmentId: null,
+        providerThreadId: "prov-1",
+        scope,
+        itemId: "msg-1",
+        itemKind: "agentMessage",
+        parentToolCallId: null,
+        type: "item/completed",
+        data: JSON.stringify({
+          item: { id: "msg-1", type: "agentMessage", text: "abc" },
+        }),
+      },
+    ]);
+
+    const afterComplete = readRewriteEpoch();
+    expect(afterComplete?.rewrite_epoch).toBe(beforeComplete?.rewrite_epoch);
+
+    const remainingMsgDeltas = listStoredEventRows(db, {
+      threadId: thread.id,
+    }).filter(
+      (r) => r.type === "item/agentMessage/delta" && r.itemId === "msg-1",
+    );
+
+    expect(remainingMsgDeltas).toHaveLength(1);
+
+    appendDaemon(db, [
+      {
+        threadId: thread.id,
+        environmentId: null,
+        providerThreadId: "prov-1",
+        scope,
+        itemId: "r-1",
+        itemKind: null,
+        parentToolCallId: null,
+        type: "item/reasoning/summaryTextDelta",
+        data: JSON.stringify({ itemId: "r-1", delta: "s1" }),
+      },
+      {
+        threadId: thread.id,
+        environmentId: null,
+        providerThreadId: "prov-1",
+        scope,
+        itemId: "r-1",
+        itemKind: null,
+        parentToolCallId: null,
+        type: "item/reasoning/summaryTextDelta",
+        data: JSON.stringify({ itemId: "r-1", delta: "s2" }),
+      },
+      {
+        threadId: thread.id,
+        environmentId: null,
+        providerThreadId: "prov-1",
+        scope,
+        itemId: "r-1",
+        itemKind: null,
+        parentToolCallId: null,
+        type: "item/reasoning/summaryTextDelta",
+        data: JSON.stringify({ itemId: "r-1", delta: "s3" }),
+      },
+    ]);
+
+    const beforeReasoningComplete = readRewriteEpoch();
+
+    appendDaemon(db, [
+      {
+        threadId: thread.id,
+        environmentId: null,
+        providerThreadId: "prov-1",
+        scope,
+        itemId: "r-1",
+        itemKind: "reasoning",
+        parentToolCallId: null,
+        type: "item/completed",
+        data: JSON.stringify({
+          item: {
+            id: "r-1",
+            type: "reasoning",
+            summary: ["s1s2s3"],
+            content: [],
+          },
+        }),
+      },
+    ]);
+
+    expect(readRewriteEpoch()?.rewrite_epoch).toBe(
+      beforeReasoningComplete?.rewrite_epoch,
+    );
+
+    db.$client
+      .prepare(
+        "DELETE FROM events WHERE thread_id = ? AND item_id = 'msg-1' AND type = 'item/agentMessage/delta'",
+      )
+      .run(thread.id);
+
+    expect(readRewriteEpoch()?.rewrite_epoch).not.toBe(
+      beforeComplete?.rewrite_epoch,
+    );
+  });
 });

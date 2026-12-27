@@ -731,4 +731,43 @@ describe("canonical completed-root projection reuse", () => {
       closeFixture(db);
     }
   });
+
+  it("serves repeated completed root loads from the bounded in-memory LRU without re-reading SQLite", () => {
+    const fixture = openChildFixture();
+    const { db, thread, maxSeq } = fixture;
+
+    try {
+      const cacheFixture = fixtures.get(db);
+
+      if (cacheFixture === undefined) throw new Error("Missing cache fixture");
+
+      const capturedTip = maxSeq();
+      const prepared = build(db, thread, capturedTip, true);
+      expect(prepared.completedRootProjections.length).toBeGreaterThan(0);
+      storeCompletedRootProjections(
+        db,
+        thread.id,
+        prepared.completedRootProjections,
+      );
+
+      const getSpy = vi.spyOn(cacheFixture.cache, "get");
+
+      clearTimelineSelectionMemo(db);
+
+      const first = build(db, thread, capturedTip, true);
+      const firstReads = getSpy.mock.calls.length;
+
+      getSpy.mockClear();
+      clearTimelineSelectionMemo(db);
+
+      const second = build(db, thread, capturedTip, true);
+
+      expect(second.response).toEqual(first.response);
+      expect(firstReads).toBeGreaterThan(0);
+      expect(getSpy).not.toHaveBeenCalled();
+      getSpy.mockRestore();
+    } finally {
+      closeFixture(db);
+    }
+  });
 });

@@ -1262,6 +1262,7 @@ export function createPluginApi(options: {
       const database = new Database(join(dir, "data.db"));
       database.pragma("auto_vacuum = INCREMENTAL");
       database.pragma("journal_mode = WAL");
+      database.pragma("synchronous = NORMAL");
       database.pragma("busy_timeout = 5000");
       databaseHandle = database;
       databaseHandles.push(database);

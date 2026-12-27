@@ -287,7 +287,7 @@ export function registerThreadDataRoutes(
     keys: readonly string[] | undefined,
   ) => {
     if (keys === undefined || keys.length === 0) return;
-    void touchHistoryCache(deps.db, keys).catch((error) =>
+    void touchHistoryCache(deps.db, keys, threadId).catch((error) =>
       deps.logger.warn(
         { error, threadId },
         "History cache access update failed",
@@ -657,13 +657,52 @@ export function registerThreadDataRoutes(
 
     const versioned = appendMode ? { ...response, revision } : response;
 
-    const imageDimensions = await resolveTimelineImageDimensions({
-      db: deps.db,
-      dataDir: deps.config.dataDir,
-      thread,
-      ownerUserId,
-      rows: full.rows,
-    });
+    const imageRows =
+      delta === undefined
+        ? full.rows
+        : delta.assistantTextAppends === undefined ||
+            delta.assistantTextAppends.length === 0
+          ? delta.upsertRows
+          : (() => {
+              const candidateIds = new Set(
+                delta.assistantTextAppends
+                  .filter(
+                    (append) =>
+                      append.appendText.includes("/") ||
+                      append.appendText.includes(")"),
+                  )
+                  .map((append) => append.rowId),
+              );
+
+              if (candidateIds.size === 0) {
+                return delta.upsertRows;
+              }
+
+              const upsertIds = new Set(delta.upsertRows.map((row) => row.id));
+
+              const extra = full.rows.filter(
+                (row) =>
+                  candidateIds.has(row.id) &&
+                  !upsertIds.has(row.id) &&
+                  row.kind === "conversation" &&
+                  row.text.includes("/api/v1/"),
+              );
+
+              return extra.length === 0
+                ? delta.upsertRows
+                : [...delta.upsertRows, ...extra];
+            })();
+
+    const imageDimensions =
+      imageRows.length === 0
+        ? undefined
+        : await resolveTimelineImageDimensions({
+            db: deps.db,
+            dataDir: deps.config.dataDir,
+            thread,
+            ownerUserId,
+            rows: imageRows,
+          });
 
     const payload =
       runtimeId === undefined ? versioned : { ...versioned, runtimeId };
