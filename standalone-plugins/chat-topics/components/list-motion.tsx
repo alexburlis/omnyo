@@ -26,6 +26,7 @@ export class ListMotion extends Component<ListMotionProps> {
   private frame: number | null = null;
   private resize: ResizeObserver | null = null;
   private lastScrollTop = 0;
+  private measuredScrollTop = 0;
   private lastThreadClickAt = Number.NEGATIVE_INFINITY;
 
   componentDidMount() {
@@ -88,10 +89,8 @@ export class ListMotion extends Component<ListMotionProps> {
     );
   }
 
-  private order() {
-    return this.rows()
-      .map((element) => element.dataset.chatMotionKey ?? "")
-      .join("\n");
+  private order(rows = this.rows()) {
+    return rows.map((element) => element.dataset.chatMotionKey ?? "").join("\n");
   }
 
   private noteThreadClick = (event: MouseEvent) => {
@@ -105,6 +104,7 @@ export class ListMotion extends Component<ListMotionProps> {
 
   private isHiddenOrClosing() {
     return (
+      (typeof document !== "undefined" && document.hidden) ||
       (this.root.current?.closest(
         '[inert], [data-sidebar-mobile-closing="true"], [data-sidebar-state="collapsed"]',
       ) ?? null) !== null
@@ -112,7 +112,11 @@ export class ListMotion extends Component<ListMotionProps> {
   }
 
   private onScroll = () => {
-    this.lastScrollTop = this.scroll?.scrollTop ?? 0;
+    const previousScrollTop = this.lastScrollTop;
+    const nextScrollTop = this.scroll?.scrollTop ?? 0;
+    this.lastScrollTop = nextScrollTop;
+
+    if (previousScrollTop === 0 && nextScrollTop > 0) this.paint();
   };
 
   private paint = () => {
@@ -121,18 +125,21 @@ export class ListMotion extends Component<ListMotionProps> {
       this.frame = null;
 
       if (this.isHiddenOrClosing()) return;
-      this.lastScrollTop = this.scroll?.scrollTop ?? 0;
-      this.ordered = this.order();
-      this.painted = this.measure();
+      const scrollTop = this.scroll?.scrollTop ?? 0;
+      this.lastScrollTop = scrollTop;
+      this.measuredScrollTop = scrollTop;
+      const rows = this.rows();
+      this.ordered = this.order(rows);
+      this.painted = this.measure(rows);
     });
   };
 
-  private measure() {
+  private measure(rows = this.rows()) {
     const viewport = this.scroll?.getBoundingClientRect();
     const origin = this.root.current?.getBoundingClientRect();
     const captured = new Map<string, Captured>();
 
-    for (const element of this.rows()) {
+    for (const element of rows) {
       const key = element.dataset.chatMotionKey;
 
       if (key === undefined) continue;
@@ -168,7 +175,15 @@ export class ListMotion extends Component<ListMotionProps> {
 
     if (!canAnchor) {
       if (!recentThreadClick && (!hiddenOrClosing || rescoped || before === null)) {
-        this.ordered = this.order();
+        const rows = this.rows();
+        const order = this.order(rows);
+
+        const unchangedAtTop =
+          !rescoped && !hiddenOrClosing && before !== null && order === this.ordered;
+
+        this.ordered = order;
+
+        if (unchangedAtTop) return;
       }
 
       this.paint();
@@ -176,10 +191,11 @@ export class ListMotion extends Component<ListMotionProps> {
       return;
     }
 
-    const order = this.order();
+    const rows = this.rows();
+    const order = this.order(rows);
 
-    if (order === this.ordered && !this.shifted(before)) {
-      this.paint();
+    if (order === this.ordered && !this.shifted(before, rows)) {
+      if (this.lastScrollTop !== this.measuredScrollTop) this.paint();
 
       return;
     }
@@ -190,7 +206,7 @@ export class ListMotion extends Component<ListMotionProps> {
     if (viewport !== undefined) {
       const originTop = this.root.current?.getBoundingClientRect().top ?? 0;
 
-      const placed: Placed[] = this.rows().map((element) => {
+      const placed: Placed[] = rows.map((element) => {
         const key = element.dataset.chatMotionKey;
         const rect = element.getBoundingClientRect();
 
@@ -203,17 +219,19 @@ export class ListMotion extends Component<ListMotionProps> {
       });
 
       this.anchor(placed, before, viewport.top - originTop, viewport.bottom - originTop);
-      this.painted = this.measure();
+      this.measuredScrollTop = this.scroll?.scrollTop ?? 0;
+      this.lastScrollTop = this.measuredScrollTop;
+      this.painted = this.measure(rows);
     }
 
     this.paint();
   }
 
-  private shifted(before: ReadonlyMap<string, Captured> | null) {
+  private shifted(before: ReadonlyMap<string, Captured> | null, rows = this.rows()) {
     if (before === null) return false;
     const originTop = this.root.current?.getBoundingClientRect().top ?? 0;
 
-    return this.rows().some((element) => {
+    return rows.some((element) => {
       const key = element.dataset.chatMotionKey;
       const expected = key === undefined ? undefined : before.get(key)?.top;
 
