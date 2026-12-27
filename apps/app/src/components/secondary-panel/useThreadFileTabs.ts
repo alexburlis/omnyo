@@ -53,6 +53,7 @@ import {
   buildOrderedSecondaryPanelFileTabs,
   clearActiveSecondaryFileTabInState,
   closeSecondaryPanelTabInState,
+  findBrowserTabByUrl,
   findSecondaryPanelTab,
   getActiveSecondaryPanelTab,
   getActiveTabIdAfterPrune,
@@ -142,7 +143,7 @@ export type OpenSecondaryPanelTabRequest =
       path: string;
       projectId: string;
     }
-  | { kind: "browser"; url: string }
+  | { kind: "browser"; url: string; reuseExisting?: boolean }
   | { kind: "new-tab" };
 
 interface CreateTabForOpenRequestArgs {
@@ -534,10 +535,6 @@ export function useThreadFileTabs({
 
       if (tab === null) return null;
 
-      if (recentlyClosedPanelContextKey !== null) {
-        forgetClosedPanelTab(recentlyClosedPanelContextKey, tab.id);
-      }
-
       if (
         request.kind === "workspace-file-preview" &&
         request.tab.source.kind === "working-tree"
@@ -549,15 +546,35 @@ export function useThreadFileTabs({
         recordRecentItem({ source: "thread-storage", path: request.tab.path });
       }
 
+      let resolvedTab: SecondaryPanelTab = tab;
+
       updateFixedPanelTabsState((state) => {
+        const nextTab =
+          request.kind === "browser" && request.reuseExisting !== false
+            ? (findBrowserTabByUrl(
+                state.secondary.tabs,
+                request.url,
+                state.secondary.activeTabId,
+              ) ?? tab)
+            : tab;
+
+        resolvedTab = nextTab;
+
         if (behavior === "replace-new-tab") {
-          return replaceNewTabWithSecondaryPanelTabInState({ state, tab });
+          return replaceNewTabWithSecondaryPanelTabInState({
+            state,
+            tab: nextTab,
+          });
         }
 
-        return openSecondaryPanelTabInState({ state, tab });
+        return openSecondaryPanelTabInState({ state, tab: nextTab });
       });
 
-      return tab;
+      if (recentlyClosedPanelContextKey !== null) {
+        forgetClosedPanelTab(recentlyClosedPanelContextKey, resolvedTab.id);
+      }
+
+      return resolvedTab;
     },
     [
       fileOpenerPreference,

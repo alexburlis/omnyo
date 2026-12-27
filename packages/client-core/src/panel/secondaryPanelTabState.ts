@@ -83,6 +83,52 @@ export function isBrowserTab(tab: FixedPanelTab): tab is BrowserFixedPanelTab {
   return tab.kind === "browser";
 }
 
+export function canonicalizeBrowserTabUrl(url: string): string | null {
+  const trimmed = url.trim();
+
+  if (trimmed.length === 0) {
+    return null;
+  }
+
+  try {
+    return new URL(trimmed).href;
+  } catch {
+    return trimmed;
+  }
+}
+
+export function findBrowserTabByUrl(
+  tabs: readonly FixedPanelTab[],
+  url: string,
+  activeTabId: string | null = null,
+): BrowserFixedPanelTab | null {
+  const targetUrl = canonicalizeBrowserTabUrl(url);
+
+  if (targetUrl === null) {
+    return null;
+  }
+
+  let firstMatch: BrowserFixedPanelTab | null = null;
+
+  for (const tab of tabs) {
+    if (!isBrowserTab(tab)) {
+      continue;
+    }
+
+    if (canonicalizeBrowserTabUrl(tab.url) !== targetUrl) {
+      continue;
+    }
+
+    if (tab.id === activeTabId) {
+      return tab;
+    }
+
+    firstMatch ??= tab;
+  }
+
+  return firstMatch;
+}
+
 function isNewTab(tab: FixedPanelTab): tab is NewTabFixedPanelTab {
   return tab.kind === "new-tab";
 }
