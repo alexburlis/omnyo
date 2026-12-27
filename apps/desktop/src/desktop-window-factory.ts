@@ -107,6 +107,9 @@ export interface DesktopBrowserWindow extends StatefulBrowserWindow {
   restore(): void;
   setFullScreen(isFullScreen: boolean): void;
   setBackgroundColor(color: string): void;
+  setVibrancy?(
+    type: Electron.BrowserWindowConstructorOptions["vibrancy"] | null,
+  ): void;
   setSheetOffset(offsetY: number): void;
   show(): void;
   webContents: DesktopWindowWebContents;

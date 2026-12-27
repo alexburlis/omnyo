@@ -549,6 +549,7 @@ export function createIsolatedWatchManager(
     const { child, entry } = forkManagedIpcChild({
       baseUrl: import.meta.url,
       candidates: OBSERVER_ENTRY_CANDIDATES,
+      execArgv: ["--max-old-space-size=96"],
       missingMessage: "Workspace observer child entry is missing",
     });
 

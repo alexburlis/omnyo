@@ -1,3 +1,4 @@
+import "./components/ui/reduced-transparency.css";
 import { SettingsWindowShell } from "./components/settings/SettingsWindowShell";
 import { getOmnyoDesktopInfo } from "./lib/omnyo-desktop";
 import {

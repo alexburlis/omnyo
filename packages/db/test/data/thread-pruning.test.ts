@@ -1577,12 +1577,112 @@ describe("thread pruning", () => {
         .run();
 
       expect(f.db.select().from(threadPruningWork).all()).toEqual([]);
+      const firstPolicy = getNextThreadPruningPolicy(f.db, new Set());
+      expect(firstPolicy).toBe("resolved-items");
+      cycle(f, "resolved-items");
       expect(getNextThreadPruningPolicy(f.db, new Set())).toBe(
         "superseded-starts",
       );
       const compacted = cycle(f, "superseded-starts");
       expect(compacted.reduce((sum, r) => sum + r.removed, 0)).toBe(1);
       expect(getNextThreadPruningPolicy(f.db, new Set())).toBeNull();
+    } finally {
+      f.db.$client.close();
+    }
+  });
+
+  it("seeds existing threads for resolved-items backfill when upgrading cursor v1 to v2", () => {
+    const f = setup();
+
+    try {
+      f.db
+        .insert(threadPruningCursors)
+        .values({
+          policy: "resolved-items",
+          scope: "",
+          version: 1,
+          updatedAt: 100,
+        })
+        .run();
+      f.db
+        .insert(events)
+        .values([
+          {
+            id: "evt_d1",
+            threadId: f.thread.id,
+            scopeKind: "turn",
+            turnId: "turn_d",
+            sequence: 1,
+            type: "item/commandExecution/outputDelta",
+            itemId: "cmd_d",
+            itemKind: "commandExecution",
+            data: JSON.stringify({ delta: "chunk-1" }),
+            createdAt: 1,
+          },
+          {
+            id: "evt_d2",
+            threadId: f.thread.id,
+            scopeKind: "turn",
+            turnId: "turn_d",
+            sequence: 2,
+            type: "item/commandExecution/outputDelta",
+            itemId: "cmd_d",
+            itemKind: "commandExecution",
+            data: JSON.stringify({ delta: "chunk-2" }),
+            createdAt: 2,
+          },
+          {
+            id: "evt_d_done",
+            threadId: f.thread.id,
+            scopeKind: "turn",
+            turnId: "turn_d",
+            sequence: 3,
+            type: "item/completed",
+            itemId: "cmd_d",
+            itemKind: "commandExecution",
+            data: JSON.stringify({
+              item: {
+                type: "commandExecution",
+                id: "cmd_d",
+                command: "echo hi",
+                cwd: "/repo",
+                status: "completed",
+                approvalStatus: null,
+                aggregatedOutput: "chunk-1chunk-2",
+              },
+            }),
+            createdAt: 3,
+          },
+          {
+            id: "evt_d_tail",
+            threadId: f.thread.id,
+            scopeKind: "turn",
+            turnId: "turn_d",
+            sequence: 4,
+            type: "turn/completed",
+            itemId: null,
+            itemKind: null,
+            data: JSON.stringify({
+              turn: { id: "turn_d", status: "completed" },
+            }),
+            createdAt: 4,
+          },
+        ])
+        .run();
+
+      expect(
+        getNextThreadPruningPolicy(f.db, new Set(["superseded-starts"])),
+      ).toBe("resolved-items");
+      const results = cycle(f, "resolved-items");
+      expect(results.reduce((sum, r) => sum + r.removed, 0)).toBe(1);
+
+      const remaining = f.db
+        .select({ id: events.id })
+        .from(events)
+        .where(eq(events.type, "item/commandExecution/outputDelta"))
+        .all();
+
+      expect(remaining.map((r) => r.id)).toEqual(["evt_d1"]);
     } finally {
       f.db.$client.close();
     }

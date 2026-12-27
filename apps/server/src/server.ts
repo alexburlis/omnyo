@@ -539,10 +539,14 @@ const RETIRED_ENROLLED_SHELL_WORKER_SCRIPT = [
 
 const STATIC_FILE_CACHE_MAX_BYTES = 2 * 1024 * 1024;
 
+const STATIC_FILE_CACHE_MAX_TOTAL_BYTES = 24 * 1024 * 1024;
+
 const staticFileBodyCache = new Map<
   string,
   { body: Buffer; mtimeMs: number; size: number }
 >();
+
+let staticFileBodyCacheBytes = 0;
 
 async function readCachedStaticFile(
   filePath: string,
@@ -565,17 +569,35 @@ async function readCachedStaticFile(
   const body = await readFile(filePath);
 
   if (body.length <= STATIC_FILE_CACHE_MAX_BYTES) {
+    const previous = staticFileBodyCache.get(filePath);
+
+    if (previous !== undefined) {
+      staticFileBodyCacheBytes = Math.max(
+        0,
+        staticFileBodyCacheBytes - previous.body.byteLength,
+      );
+      staticFileBodyCache.delete(filePath);
+    }
+
     staticFileBodyCache.set(filePath, {
       body,
       mtimeMs: fileStat.mtimeMs,
       size: fileStat.size,
     });
+    staticFileBodyCacheBytes += body.byteLength;
 
-    while (staticFileBodyCache.size > STATIC_FILE_CACHE_MAX_ENTRIES) {
-      const oldestKey = staticFileBodyCache.keys().next().value;
+    while (
+      staticFileBodyCache.size > STATIC_FILE_CACHE_MAX_ENTRIES ||
+      staticFileBodyCacheBytes > STATIC_FILE_CACHE_MAX_TOTAL_BYTES
+    ) {
+      const oldest = staticFileBodyCache.entries().next().value;
 
-      if (oldestKey === undefined) break;
-      staticFileBodyCache.delete(oldestKey);
+      if (oldest === undefined) break;
+      staticFileBodyCacheBytes = Math.max(
+        0,
+        staticFileBodyCacheBytes - oldest[1].body.byteLength,
+      );
+      staticFileBodyCache.delete(oldest[0]);
     }
   }
 

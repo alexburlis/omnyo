@@ -3919,6 +3919,7 @@ function storedConversationOutlineCompletedWhere(
     gte(events.sequence, sequenceStart),
     eq(events.type, "item/completed"),
     inArray(events.itemKind, conversationOutlineItemKinds),
+    sql`${events.itemKind} IN ('agentMessage', 'plan', 'backgroundTask', 'delegation', 'toolCall') AND ${events.type} IN ('item/started', 'item/completed', 'item/backgroundTask/progress', 'item/backgroundTask/completed', 'item/delegation/progress', 'item/delegation/completed')`,
   )!;
 }
 
@@ -3931,6 +3932,7 @@ function storedConversationOutlineStructuralWhere(
     gte(events.sequence, sequenceStart),
     inArray(events.type, conversationOutlineStructuralLifecycleTypes),
     inArray(events.itemKind, conversationOutlineStructuralItemKinds),
+    sql`${events.itemKind} IN ('agentMessage', 'plan', 'backgroundTask', 'delegation', 'toolCall') AND ${events.type} IN ('item/started', 'item/completed', 'item/backgroundTask/progress', 'item/backgroundTask/completed', 'item/delegation/progress', 'item/delegation/completed')`,
   )!;
 }
 

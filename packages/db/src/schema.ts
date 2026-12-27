@@ -989,12 +989,11 @@ export const events = sqliteTable(
     index("events_parent_tool_call_thread_parent_sequence_idx")
       .on(table.threadId, table.parentToolCallId, table.sequence)
       .where(sql`${table.parentToolCallId} IS NOT NULL`),
-    index("events_thread_type_item_kind_sequence_idx").on(
-      table.threadId,
-      table.type,
-      table.itemKind,
-      table.sequence,
-    ),
+    index("events_thread_type_item_kind_sequence_idx")
+      .on(table.threadId, table.type, table.itemKind, table.sequence)
+      .where(
+        sql`${table.itemKind} IN ('agentMessage', 'plan', 'backgroundTask', 'delegation', 'toolCall') AND ${table.type} IN ('item/started', 'item/completed', 'item/backgroundTask/progress', 'item/backgroundTask/completed', 'item/delegation/progress', 'item/delegation/completed')`,
+      ),
     index("events_background_task_thread_type_item_sequence_idx")
       .on(table.threadId, table.type, table.itemId, table.sequence)
       .where(sql`${table.itemKind} = 'backgroundTask'`),

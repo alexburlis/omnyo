@@ -2119,6 +2119,12 @@ html[data-window-focused="false"] {
   .light {
     --material-raised: var(--popover);
     --material-raised-filter: none;
+    --material-header-filter: none;
+    --material-composer-filter: none;
+    --material-composer-frost: none;
+    --footer-fade-filter: none;
+    --glass-edge-filter: none;
+    --new-chat-lens: none;
     --material-drawer-surface: var(--sidebar);
   }
 
@@ -2131,8 +2137,40 @@ html[data-window-focused="false"] {
     --material-chrome-solid: var(--sidebar);
     --material-raised: var(--popover);
     --material-raised-filter: none;
+    --material-header-filter: none;
+    --material-composer-filter: none;
+    --material-composer-frost: none;
+    --footer-fade-filter: none;
+    --glass-edge-filter: none;
+    --new-chat-lens: none;
     --material-drawer-surface: var(--sidebar);
   }
+}
+
+html[data-reduced-transparency="true"] {
+  --ambient-1: transparent;
+  --ambient-2: transparent;
+  --ambient-3: transparent;
+  --material-chrome: var(--sidebar);
+  --material-smoke: var(--popover);
+  --material-chrome-solid: var(--sidebar);
+  --material-raised: var(--popover);
+  --material-raised-filter: none;
+  --material-header-filter: none;
+  --material-composer-filter: none;
+  --material-composer-frost: none;
+  --footer-fade-filter: none;
+  --glass-edge-filter: none;
+  --new-chat-lens: none;
+  --material-drawer-surface: var(--sidebar);
+}
+
+html.dark[data-reduced-transparency="true"]:not([data-app-palette]) {
+  --composer-rim: none;
+  --material-composer-glass: var(--material-composer);
+  --material-composer-face: none;
+  --material-composer-shadow: var(--material-shadow-raised);
+  --material-composer-button: none;
 }
 
 @media (prefers-contrast: more) {

@@ -53,8 +53,14 @@ function monitor(config: MachineMonitorConfig) {
   function startSampler() {
     try {
       const worker = entry.pathname.endsWith(".ts")
-        ? createSourceWorker(entry, { env: process.env })
-        : new Worker(entry, { execArgv: [] });
+        ? createSourceWorker(entry, {
+            env: process.env,
+            resourceLimits: { maxOldGenerationSizeMb: 64 },
+          })
+        : new Worker(entry, {
+            execArgv: [],
+            resourceLimits: { maxOldGenerationSizeMb: 64 },
+          });
 
       worker.on("message", received);
       worker.once("error", () => received(null));

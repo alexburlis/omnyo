@@ -487,8 +487,10 @@ const preparePendingLatestRootTurnDelegationIds = (db: DbQueryConnection) =>
       ) root_turn
       JOIN events AS started INDEXED BY events_thread_type_item_kind_sequence_idx
         ON started.thread_id = ${placeholder("threadId")}
-        AND started.type = ${"item/started" satisfies ThreadEventType}
-        AND started.item_kind = ${"delegation" satisfies ThreadEventItemType}
+        AND started.type IN ('item/started', 'item/completed', 'item/backgroundTask/progress', 'item/backgroundTask/completed', 'item/delegation/progress', 'item/delegation/completed')
+        AND started.type = 'item/started'
+        AND started.item_kind IN ('agentMessage', 'plan', 'backgroundTask', 'delegation', 'toolCall')
+        AND started.item_kind = 'delegation'
         AND started.sequence > root_turn.sequence`,
     )
     .where(
@@ -696,7 +698,8 @@ function threadUpdateItemWork(kind: "backgroundTask" | "delegation") {
 
   return {
     source: sql`events update_work INDEXED BY ${sourceIndex}`,
-    predicate: sql`update_work.item_kind = ${itemKind}
+    predicate: sql`update_work.item_kind IN ('agentMessage', 'plan', 'backgroundTask', 'delegation', 'toolCall')
+      AND update_work.item_kind = ${itemKind}
       AND update_work.item_id IS NOT NULL
       AND update_work.type IN (${UPDATE_WORK_ITEM_EVENT_TYPES})
       AND NOT EXISTS (
@@ -776,6 +779,7 @@ function readOpenUpdateItems(
     SELECT MAX(sequence) AS sequence
     FROM events INDEXED BY ${sourceIndex}
     WHERE thread_id = ${threadId}
+      AND item_kind IN ('agentMessage', 'plan', 'backgroundTask', 'delegation', 'toolCall')
       AND item_kind = ${itemKind}
       AND item_id IS NOT NULL
       AND type IN (${UPDATE_WORK_ITEM_EVENT_TYPES})

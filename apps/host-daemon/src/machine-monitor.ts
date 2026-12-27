@@ -45,6 +45,7 @@ export function startMachineMonitor(
           "./machine-monitor-child.js",
           "./machine-monitor-child.ts",
         ],
+        execArgv: ["--max-old-space-size=96"],
         missingMessage: "Missing machine monitor",
         qosClamp: null,
       });

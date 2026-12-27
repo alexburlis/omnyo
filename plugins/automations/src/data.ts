@@ -54,6 +54,47 @@ export const AUTOMATION_MAX_CONSECUTIVE_FAILURES = 3;
 
 export const AUTOMATION_RETRY_BASE_MS = 30_000;
 
+export const AUTOMATION_RUN_RETENTION_MS = 30 * 24 * 60 * 60_000;
+
+const AUTOMATION_RUN_PRUNE_INTERVAL_MS = 60 * 60_000;
+
+const AUTOMATION_RUN_PRUNE_BATCH_SIZE = 500;
+
+const lastRunPruneAtByDb = new WeakMap<Db, number>();
+
+export function pruneExpiredAutomationRuns(
+  db: Db,
+  now: number,
+  options: { force?: boolean; retentionMs?: number; limit?: number } = {},
+): number {
+  const previous = lastRunPruneAtByDb.get(db) ?? 0;
+
+  if (!options.force && now - previous < AUTOMATION_RUN_PRUNE_INTERVAL_MS) {
+    return 0;
+  }
+
+  lastRunPruneAtByDb.set(db, now);
+  const cutoff = now - (options.retentionMs ?? AUTOMATION_RUN_RETENTION_MS);
+  const limit = options.limit ?? AUTOMATION_RUN_PRUNE_BATCH_SIZE;
+
+  const result = db
+    .prepare(
+      `DELETE FROM automation_runs
+       WHERE id IN (
+         SELECT id FROM automation_runs
+         WHERE status IN ('succeeded', 'failed', 'skipped', 'recovered')
+           AND finished_at IS NOT NULL
+           AND finished_at < @cutoff
+           AND failure_notice IS NULL
+         ORDER BY finished_at ASC
+         LIMIT @limit
+       )`,
+    )
+    .run({ cutoff, limit });
+
+  return result.changes;
+}
+
 export interface AutomationRow {
   id: string;
   projectId: string;
@@ -1037,6 +1078,8 @@ export function closeAutomationRun(
       });
 
     if (settled.changes !== 1) return null;
+
+    pruneExpiredAutomationRuns(db, args.now);
 
     if (args.status === "failed") {
       const transient = args.transientFailure === true;

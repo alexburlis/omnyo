@@ -220,8 +220,15 @@ export default async function browserAutomationPlugin(api: PluginApi) {
       for (const key of viewports.keys())
         if (key.startsWith(`${session.id}:`)) viewports.delete(key);
 
-      if (state === "closed") active.delete(session.id);
-      else active.set(session.id, record);
+      if (state === "closed") {
+        active.delete(session.id);
+
+        if (active.size === 0) stopTimer();
+      } else {
+        active.set(session.id, record);
+        ensureTimer();
+      }
+
       subscriptions.get(session.id)?.dispose();
       subscriptions.delete(session.id);
       session.state = state;
@@ -443,6 +450,7 @@ export default async function browserAutomationPlugin(api: PluginApi) {
 
       await save(record);
       active.set(session.id, record);
+      ensureTimer();
 
       while (true) {
         const runtime = await host.call(
@@ -1046,26 +1054,40 @@ export default async function browserAutomationPlugin(api: PluginApi) {
     });
   }
 
-  const timer = setInterval(() => {
-    for (const record of active.values()) {
-      if (
-        Date.now() < hardDeadline(record.session) &&
-        (busy.get(record.session.id) ||
-          Date.now() - record.lastUsed < idleTimeoutMs)
-      )
-        continue;
+  let timer: ReturnType<typeof setInterval> | null = null;
 
-      const work = finish(record, "closed").then(
-        () => {},
-        () => {},
-      );
-
-      pending.add(work);
-      void work.finally(() => pending.delete(work));
+  function stopTimer(): void {
+    if (timer !== null) {
+      clearInterval(timer);
+      timer = null;
     }
-  }, 1000);
+  }
 
-  timer.unref();
+  function ensureTimer(): void {
+    if (timer !== null || active.size === 0) return;
+    timer = setInterval(() => {
+      for (const record of active.values()) {
+        if (
+          Date.now() < hardDeadline(record.session) &&
+          (busy.get(record.session.id) ||
+            Date.now() - record.lastUsed < idleTimeoutMs)
+        )
+          continue;
+
+        const work = finish(record, "closed").then(
+          () => {},
+          () => {},
+        );
+
+        pending.add(work);
+        void work.finally(() => pending.delete(work));
+      }
+
+      if (active.size === 0) stopTimer();
+    }, 1000);
+    timer.unref();
+  }
+
   host.experimental_onWorkerExit(async ({ hostId }) => {
     await Promise.allSettled(
       [...active.values()]
@@ -1075,7 +1097,7 @@ export default async function browserAutomationPlugin(api: PluginApi) {
   });
   api.onDispose(async () => {
     lifecycle.abort();
-    clearInterval(timer);
+    stopTimer();
     await Promise.allSettled(
       [...active.values()].map((record) => finish(record, "closed")),
     );
