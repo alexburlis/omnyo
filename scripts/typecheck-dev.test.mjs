@@ -328,6 +328,35 @@ test("known typecheck inputs include their consumer without selecting unrelated 
   assert.doesNotMatch(f.output.join("\n"), /checked unrelated/u);
 });
 
+test("plugin task declarations keep the owner and its Turbo consumer scoped", (t) => {
+  const f = fixture(t);
+  const generator = "scripts/sync-turbo-plugin-tasks.mjs";
+  const owner = "standalone-plugins/sentry";
+  const file = owner + "/src/state-machine.ts";
+  const config = JSON.parse(readFileSync(join(f.root, "turbo.json"), "utf8"));
+
+  config.tasks["@fixture/consumer#typecheck"] = {
+    inputs: ["$TURBO_DEFAULT$", "$TURBO_ROOT$/" + file],
+  };
+  f.write("turbo.json", config);
+  f.write(file, "export {};");
+  f.write(
+    generator,
+    readFileSync(new URL("../" + generator, import.meta.url), "utf8"),
+  );
+  f.commit("Plugin task declarations");
+  assert.deepEqual(selectedPackages([file], f.root, f.run), [
+    owner,
+    "packages/consumer",
+  ]);
+
+  f.write(
+    generator,
+    'import { readFileSync } from "node:fs"; readFileSync("../' + file + '");',
+  );
+  assert.equal(selectedPackages([file], f.root, f.run), null);
+});
+
 test("scope inspection cannot supersede active validation", () => {
   for (const arg of ["--help", "-h", "--dry-run"]) {
     const queue = typecheckQueueArgs(["--base", "HEAD", arg]);
