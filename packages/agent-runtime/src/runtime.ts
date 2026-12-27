@@ -286,6 +286,7 @@ interface ThreadRuntimeConfig {
   skillRoots: readonly AgentRuntimeSkillRoot[];
   contributedEnv: readonly AgentRuntimeContributedEnvEntry[];
   dynamicTools?: DynamicTool[];
+  catalogRevision?: string;
   environmentId: string;
   instructionMode: InstructionMode;
   instructions?: string;
@@ -1329,6 +1330,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
       ...(currentConfig.dynamicTools !== undefined
         ? { dynamicTools: currentConfig.dynamicTools }
         : {}),
+      catalogRevision: currentConfig.catalogRevision,
       instructionMode: currentConfig.instructionMode,
     });
   }
@@ -1742,6 +1744,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
     bridgeLaunch: AgentRuntimeBridgeLaunch;
     contributedEnv: readonly AgentRuntimeContributedEnvEntry[];
     dynamicTools?: DynamicTool[];
+    catalogRevision?: string;
     environmentId: string;
     instructionMode: InstructionMode;
     instructions?: string;
@@ -1775,6 +1778,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
       skillRoots: args.skillRoots,
       contributedEnv: args.contributedEnv,
       dynamicTools: args.dynamicTools,
+      catalogRevision: args.catalogRevision,
       environmentId: args.environmentId,
       envVars: resolvedEnvironment.envVars,
       instructionMode: args.instructionMode,
@@ -1886,6 +1890,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
       options: execOpts,
       instructions,
       dynamicTools,
+      catalogRevision,
       instructionMode = "append",
       fork,
     }) {
@@ -1908,6 +1913,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
               bridgeLaunch,
               contributedEnv,
               dynamicTools,
+              catalogRevision,
               environmentId,
               instructionMode,
               instructions,
@@ -1941,6 +1947,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
                     : {}),
                   options: executionContext,
                   dynamicTools,
+                  catalogRevision,
                   instructionMode,
                 })
               : proc.adapter.requests.threadStart({
@@ -1948,6 +1955,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
                   cwd: options.workspacePath,
                   options: executionContext,
                   dynamicTools,
+                  catalogRevision,
                   instructionMode,
                 });
 
@@ -2022,6 +2030,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
               clientRequestId,
               options: execOpts,
               contributedEnv,
+              catalogRevision,
               instructions,
             });
           }
@@ -2059,6 +2068,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
       options: execOpts,
       instructions,
       dynamicTools,
+      catalogRevision,
       instructionMode = "append",
     }) {
       return runThreadOperation({
@@ -2090,6 +2100,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
               bridgeLaunch,
               contributedEnv,
               dynamicTools,
+              catalogRevision,
               environmentId,
               instructionMode,
               instructions,
@@ -2115,6 +2126,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
             providerThreadId: targetProviderThreadId,
             options: executionContext,
             dynamicTools,
+            catalogRevision,
             instructionMode,
           });
 
@@ -2165,6 +2177,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
       clientRequestId,
       options: execOpts,
       contributedEnv,
+      catalogRevision,
       instructions,
     }) {
       return runThreadOperation({
@@ -2217,6 +2230,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
             providerThreadId,
             input,
             clientRequestId,
+            catalogRevision,
             options: toProviderExecutionContext({
               additionalWorkspaceWriteRoots,
               envVars: resolvedEnvironment.envVars,
@@ -2290,6 +2304,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
 
           setThreadRuntimeConfig(threadId, {
             ...currentConfig,
+            catalogRevision: catalogRevision ?? currentConfig.catalogRevision,
             contributedEnv: resolvedContributedEnv,
             envVars: resolvedEnvironment.envVars,
             options: execOpts,

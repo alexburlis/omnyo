@@ -76,6 +76,43 @@ describe("createAgentRuntime command contracts", () => {
       launch,
     });
 
+  it("forwards the active tool catalog on start, resume, steer and the next ordinary turn", async () => {
+    const { runtime, events, record } = setup();
+
+    const { providerThreadId } = await startDefaultThread(runtime, {
+      catalogRevision: "catalog-initial",
+    });
+
+    expect(record.last("thread/start")?.params).toMatchObject({
+      catalogRevision: "catalog-initial",
+    });
+    await runtime.stopThread({ threadId: "t1" });
+    await resumeDefaultThread(runtime, providerThreadId, {
+      catalogRevision: "catalog-resumed",
+    });
+    expect(record.last("thread/resume")?.params).toMatchObject({
+      catalogRevision: "catalog-resumed",
+    });
+    await runPromptTurn(runtime, "delay:500", {
+      catalogRevision: "catalog-first",
+    });
+    const context = { events, providerId: "fake", runtime, threadId: "t1" };
+    const { turnId } = await waitForThreadTurnStarted(context);
+    expect(record.last("turn/start")?.params).toMatchObject({
+      catalogRevision: "catalog-first",
+    });
+    await steerPromptTurn(runtime, turnId, "steer", {
+      catalogRevision: "catalog-steer",
+    });
+    expect(record.last("turn/steer")?.params).toMatchObject({
+      catalogRevision: "catalog-steer",
+    });
+    await waitForThreadTurnCompleted({ ...context, turnId });
+    await runPromptTurn(runtime, "next", { catalogRevision: "catalog-next" });
+    expect(record.last("turn/start")?.params).toMatchObject({
+      catalogRevision: "catalog-next",
+    });
+  });
   it("passes runtime workspace-write roots to the provider as provider options", async () => {
     const additionalWorkspaceWriteRoots = [
       "/repo/.git/worktrees/bb13",
