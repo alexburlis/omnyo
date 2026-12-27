@@ -67,9 +67,11 @@ export function readCachedCanvasViewer(rpc: Rpc): Promise<CanvasViewer> {
 
   if (existing) return existing;
 
-  const viewer = rpc.call("access.viewer", {}, { pageLoad: true }).finally(() => {
-    viewerCache.delete(rpc);
-  });
+  const viewer = rpc
+    .call("access.viewer", {}, { pageLoad: true, timeoutMs: 10_000 })
+    .finally(() => {
+      viewerCache.delete(rpc);
+    });
 
   viewerCache.set(rpc, viewer);
 
