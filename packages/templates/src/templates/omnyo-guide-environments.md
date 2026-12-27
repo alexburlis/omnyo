@@ -5,6 +5,17 @@ summary: Command reference for environment setup, inspection, commits, and merge
 intent: Provide complete environment command documentation for agents.
 editingNotes: Keep flags accurate against the CLI implementation.
 ---
+
+## Section index
+
+Fetch only the needed section (lines relative to this file; omit reading the full 21.1 KB guide):
+
+- L19-L31: Environment commands
+- L32-L214: Making your repo work with Omnyo
+- L215-L247: Omnyo account (omnyo.link sign-in)
+- L248-L322: Remote access (Omnyo connect)
+- L323-L337: Omnyo source checkout startup
+
 Environment commands
 
 Environments determine where threads run. Multiple threads can share an environment

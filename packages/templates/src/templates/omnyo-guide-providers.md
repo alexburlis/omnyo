@@ -5,6 +5,15 @@ summary: Command reference for discovering providers and models.
 intent: Provide complete provider command documentation for agents.
 editingNotes: Keep flags accurate against the CLI implementation.
 ---
+
+## Section index
+
+Fetch only the needed section (lines relative to this file; omit reading the full 21.7 KB guide):
+
+- L17-L126: Provider commands
+- L127-L191: Model picker
+- L192-L371: Provider failure recovery
+
 Provider commands
 
 Native Claude profiles are an owner-only pilot on the coordinator Mac and

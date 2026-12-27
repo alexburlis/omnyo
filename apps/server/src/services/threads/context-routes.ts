@@ -1,12 +1,35 @@
 import type { ProviderDiscoveryStrategy } from "./context-catalog.js";
 
-export interface ContextRoutePolicy {
-  status: "promoted" | "unproven" | "compat-only";
+export interface PromotedContextRoutePolicy {
+  status: "promoted";
   discoveryStrategy: ProviderDiscoveryStrategy;
-  deterministicBudgetPassed: boolean;
-  liveTrialPassed: boolean;
+  deterministicBudgetPassed: true;
+  liveTrialPassed: true;
   reason: string;
 }
+
+export interface UnprovenContextRoutePolicy {
+  status: "unproven";
+  discoveryStrategy: ProviderDiscoveryStrategy;
+  deterministicBudgetPassed: boolean;
+  liveTrialPassed: false;
+  blocker: string;
+  reason: string;
+}
+
+export interface CompatOnlyContextRoutePolicy {
+  status: "compat-only";
+  discoveryStrategy: "static-full";
+  deterministicBudgetPassed: boolean;
+  liveTrialPassed: false;
+  blocker: string;
+  reason: string;
+}
+
+export type ContextRoutePolicy =
+  | PromotedContextRoutePolicy
+  | UnprovenContextRoutePolicy
+  | CompatOnlyContextRoutePolicy;
 
 export const CONTEXT_ROUTE_POLICIES: Readonly<
   Record<string, ContextRoutePolicy>
@@ -32,6 +55,8 @@ export const CONTEXT_ROUTE_POLICIES: Readonly<
     discoveryStrategy: "lookup-activation",
     deterministicBudgetPassed: true,
     liveTrialPassed: false,
+    blocker:
+      "Requires an authenticated live trial and enabling provider-pi (omnyo_lookup activation exists in plugins/provider-pi/src/bridge/omnyo-pi-extension.ts, but defaultEnabled: false in builtin-registry.ts).",
     reason:
       "Live trial skipped: pi 0.84.0 exists only inside node_modules, ~/.pi/agent/auth.json is empty, and models.json has only unauthenticated/exhausted or third-party API providers; provider-pi remains defaultEnabled: false.",
   },
@@ -48,6 +73,8 @@ export const CONTEXT_ROUTE_POLICIES: Readonly<
     discoveryStrategy: "lookup-activation",
     deterministicBudgetPassed: true,
     liveTrialPassed: false,
+    blocker:
+      "Requires read-only verification of zero incremental OAuth spend before running a live trial (stored xAI/Z.AI API keys excluded).",
     reason:
       "Zero-LLM probe proved SSE notifications/tools/list_changed refresh, but OAuth zero incremental spend cannot be verified read-only (stored xAI/Z.AI API keys excluded).",
   },

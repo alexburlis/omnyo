@@ -286,7 +286,7 @@ it("drives the diagram and comparison from numeric, color, toggle and choice cha
 
 it("validates the documented examples, including starting overrides", () => {
   const markdown = readFileSync(
-    join(import.meta.dirname, "skills/inline-vis/SKILL.md"),
+    join(import.meta.dirname, "skills/inline-vis/references/omnyo-ui.md"),
     "utf8",
   );
 
