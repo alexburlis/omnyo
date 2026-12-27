@@ -1,21 +1,11 @@
 // @vitest-environment jsdom
 
-import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it } from "vitest";
 
-import { Route } from "./routes/privacy";
+import { markupText, renderPrivacyPage } from "./privacy-test-helpers";
 
 function renderPolicyText() {
-  const Page = Route.options.component;
-
-  if (Page === undefined) throw new Error("The privacy route has no page");
-
-  const parsed = new DOMParser().parseFromString(
-    renderToStaticMarkup(<Page />),
-    "text/html",
-  );
-
-  return (parsed.body.textContent ?? "").replace(/\s+/gu, " ");
+  return markupText(renderPrivacyPage());
 }
 
 it("states the backup bound as a count of copies, not a number of days each", () => {

@@ -3,6 +3,7 @@ import { sendSiteUsage } from "../analytics/usage";
 
 import { SiteFooter, SiteNav } from "../landing/site-chrome";
 import {
+  marketplaceHref,
   marketplacePaths,
   marketplaceSections,
   type MarketplaceItem,
@@ -21,6 +22,17 @@ import {
   MarketplaceStats,
   SkillPacksSection,
 } from "./MarketplaceStorefront";
+
+export function KeyedMarketplaceIndex(
+  props: Parameters<typeof MarketplaceIndex>[0],
+) {
+  return (
+    <MarketplaceIndex
+      key={marketplaceHref({ ...props.search, type: props.kind })}
+      {...props}
+    />
+  );
+}
 
 export function MarketplaceIndex({
   kind,

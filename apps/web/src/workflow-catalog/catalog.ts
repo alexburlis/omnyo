@@ -37,6 +37,7 @@ export interface WorkflowListingSummary extends WorkflowListingFields {
 export interface PublicWorkflowListing extends WorkflowListingFields {
   credit?: string;
   installerPath: string;
+  defaultDailyLimit?: number;
   preview: WorkflowPreview;
   openGraph: { width: number; height: number; alt: string };
 }

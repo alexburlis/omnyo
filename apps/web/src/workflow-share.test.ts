@@ -29,7 +29,39 @@ describe("public workflow landing", () => {
     expect(response.headers.get("cache-control")).toBe("no-store");
     expect(response.headers.get("referrer-policy")).toBe("no-referrer");
   });
-  it("denies invalid IDs, revoked links and oversize metadata", async () => {
+  it.each([
+    [8192, 200],
+    [8193, 503],
+  ])(
+    "checks the cumulative byte limit for %i bytes of valid metadata",
+    async (length, status) => {
+      const json = JSON.stringify({
+        id: ID,
+        title: "Test",
+        description: "",
+        capabilities: ["model-text"],
+      });
+
+      const data = new TextEncoder().encode(json.padEnd(length, " "));
+
+      const response = await workflowSharePage(
+        ID,
+        async () =>
+          new Response(
+            new ReadableStream({
+              start(controller) {
+                controller.enqueue(data.subarray(0, 4096));
+                controller.enqueue(data.subarray(4096));
+                controller.close();
+              },
+            }),
+          ),
+      );
+
+      expect(response.status).toBe(status);
+    },
+  );
+  it("denies invalid IDs, revoked links and malformed metadata", async () => {
     expect((await workflowSharePage("https://bad.invalid")).status).toBe(404);
     expect(
       (
@@ -40,8 +72,7 @@ describe("public workflow landing", () => {
       ).status,
     ).toBe(404);
     expect(
-      (await workflowSharePage(ID, async () => new Response("x".repeat(8193))))
-        .status,
+      (await workflowSharePage(ID, async () => new Response("x"))).status,
     ).toBe(503);
   });
 });

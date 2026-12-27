@@ -1,13 +1,7 @@
+import { Glyph, SPINNER } from "./glyph";
+
 export const label =
   "Omnyo's Storage & retention page for one machine: thread storage by category with free disk space. Clear archived files deletes the stored files of archived threads but keeps their conversations, the archived total drops from 8.4 GB to 94 MB, free disk space rises, and a toast confirms 8.3 GB freed.";
-
-function Glyph({ d, className }: { d: string; className?: string }) {
-  return (
-    <svg className={className} viewBox="0 0 24 24" aria-hidden="true">
-      <path d={d} />
-    </svg>
-  );
-}
 
 function Roll({ values }: { values: readonly string[] }) {
   return (
@@ -117,7 +111,7 @@ export function Visual() {
             </div>
             <span className="fv-storage-action">
               <svg className="fv-storage-spin" viewBox="0 0 24 24">
-                <path d="M12 3.5a8.5 8.5 0 1 0 8.5 8.5" />
+                <path d={SPINNER} />
               </svg>
               <span className="fv-storage-label">Clear archived files</span>
             </span>

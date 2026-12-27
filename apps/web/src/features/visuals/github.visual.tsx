@@ -1,3 +1,5 @@
+import { Glyph, POINTER } from "./glyph";
+
 export const label =
   "The GitHub page in Omnyo listing issues across projects. After a refresh, the issue an agent fixed shows as closed. Then Start on another issue hands it to a new agent, and the issue gets an agent badge.";
 
@@ -51,14 +53,6 @@ const ISSUES = [
     role: null,
   },
 ] as const;
-
-function Glyph({ d, className }: { d: string; className?: string }) {
-  return (
-    <svg className={className} viewBox="0 0 24 24" aria-hidden="true">
-      <path d={d} />
-    </svg>
-  );
-}
 
 function Roll({ from, to }: { from: string; to: string }) {
   return (
@@ -171,7 +165,7 @@ export function Visual() {
                           <span>…</span>
                         </span>
                         <svg className="fv-github-cursor" viewBox="0 0 24 24">
-                          <path d="M5 2.5v17l4.6-4.2 2.8 6.3 2.9-1.3-2.7-6.1h6.2Z" />
+                          <path d={POINTER} />
                         </svg>
                       </>
                     ) : (

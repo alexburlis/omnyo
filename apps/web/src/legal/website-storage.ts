@@ -3,6 +3,10 @@ import {
   CONSENT_MAX_AGE_SECONDS,
   DIAGNOSTICS_CONSENT_COOKIE,
 } from "../analytics/config";
+import {
+  CHUNK_RELOAD_COOLDOWN_MS,
+  CHUNK_RELOAD_STORAGE_KEY,
+} from "../lib/chunk-recovery";
 import { THEME_STORAGE_KEY } from "../lib/theme";
 
 export const CONSENT_DAYS = CONSENT_MAX_AGE_SECONDS / (24 * 60 * 60);
@@ -61,10 +65,19 @@ export const WEBSITE_STORAGE: readonly StorageGroup[] = [
   },
   {
     id: "navigation",
-    title: "Necessary: your place on the page",
-    when: "Set while you browse, before any choice. It holds only scroll positions and never leaves your browser.",
+    title: "Necessary: page navigation",
+    when: "Set while you browse, before any choice. Scroll positions and reload details stay in this tab.",
     basis: "Needed for the navigation you asked for (§25(2) no. 2 TDDDG).",
     items: [
+      {
+        names: [CHUNK_RELOAD_STORAGE_KEY],
+        kind: "Session storage",
+        site: "omnyohq.com",
+        provider: "Omnyo",
+        purpose: `If a page file fails to load, its page address and retry time prevent another automatic reload for ${CHUNK_RELOAD_COOLDOWN_MS / 1000} seconds.`,
+        duration:
+          "Until you close the tab or a later retry clears expired entries",
+      },
       {
         names: [SCROLL_RESTORATION_KEY],
         kind: "Session storage",

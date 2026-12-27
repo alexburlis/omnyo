@@ -24,7 +24,6 @@ export interface Platform {
   title?: string;
   external?: boolean;
   secondary?: PlatformSecondaryDownload;
-  soon?: boolean;
 }
 
 export const PLATFORMS: readonly Platform[] = [

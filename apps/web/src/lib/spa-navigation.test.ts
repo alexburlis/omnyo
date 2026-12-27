@@ -75,6 +75,8 @@ describe("isSpaPath", () => {
       "/workflows/weekly-content-feed/file/abc123",
       "/workflows/weekly-content-feed/preview.png",
       "/explore/skills/foo/file/abc123",
+      "/explore/skills/foo/item/bar/abc123",
+      "/explore/skills/foo/zip/abc123",
     ]) {
       expect(isSpaPath(path)).toBe(false);
     }
@@ -83,6 +85,17 @@ describe("isSpaPath", () => {
 
 describe("resolveSpaTarget", () => {
   const current = "https://omnyohq.com/features?view=all";
+
+  it("leaves skill item and archive requests to the browser", () => {
+    for (const href of [
+      "/explore/skills/foo/item/bar/abc123",
+      "/explore/skills/foo/item/bar/abc123?format=pack",
+      "/explore/skills/foo/item/bar/abc123?format=zip",
+      "/explore/skills/foo/zip/abc123",
+    ]) {
+      expect(resolveSpaTarget(fakeAnchor({ href }), current)).toBeNull();
+    }
+  });
 
   it("resolves same-origin SPA links with path, search, and hash", () => {
     expect(resolveSpaTarget(fakeAnchor({ href: "/" }), current)).toBe("/");

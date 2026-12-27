@@ -63,24 +63,40 @@ function utilitySuffixes(source: string, prefixes: string): Set<string> {
   );
 }
 
+function unknownColors(source: string, colors: Set<string>) {
+  return [
+    ...utilitySuffixes(
+      source,
+      "bg|text|border-[trblxyse]|border|ring|fill|stroke|outline|divide|from|via|to|decoration|placeholder|caret|accent",
+    ),
+  ].filter(
+    (suffix) =>
+      !colors.has(suffix) &&
+      !TAILWIND_COLORS.test(suffix) &&
+      !NON_COLOR_SUFFIXES.test(suffix),
+  );
+}
+
 describe("Plugin Guide on the web", () => {
+  it("reports an undefined color even when other utilities are valid", () => {
+    expect(
+      unknownColors(
+        "bg-file-accent hover:text-missing-token",
+        definedTokens("color"),
+      ),
+    ).toEqual(["missing-token"]);
+  });
+
   it("defines every theme color, shadow and text size the Guide uses", () => {
     const source = guideSource();
     const colors = definedTokens("color");
     const shadows = definedTokens("shadow");
     const textSizes = definedTokens("text");
 
-    const missingColors = [
-      ...utilitySuffixes(
-        source,
-        "bg|text|border-[trblxyse]|border|ring|fill|stroke|outline|divide|from|via|to|decoration|placeholder|caret|accent",
-      ),
-    ].filter(
-      (suffix) =>
-        !colors.has(suffix) &&
-        !TAILWIND_COLORS.test(suffix) &&
-        !NON_COLOR_SUFFIXES.test(suffix),
-    );
+    expect(utilitySuffixes(source, "bg")).toContain("file-accent");
+    expect(utilitySuffixes(source, "text")).toContain("background");
+
+    const missingColors = unknownColors(source, colors);
 
     const missingShadows = [...utilitySuffixes(source, "shadow")].filter(
       (suffix) => !shadows.has(suffix) && !TAILWIND_SHADOWS.test(suffix),

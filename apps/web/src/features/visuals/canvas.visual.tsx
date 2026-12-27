@@ -1,3 +1,5 @@
+import { Glyph, MODEL } from "./glyph";
+
 export const label =
   "A chat with its Canvas board open beside it. While the agent fixes the date parser, the board updates live: the parser status runs to Done, the failing case turns into a passing one, the European bar on the test chart fills up, and the toolbar counts the updated cards.";
 
@@ -7,14 +9,6 @@ const BARS = [
   { name: "UK", fix: false },
   { name: "EU", fix: true },
 ] as const;
-
-function Glyph({ d, className }: { d: string; className?: string }) {
-  return (
-    <svg className={className} viewBox="0 0 24 24" aria-hidden="true">
-      <path d={d} />
-    </svg>
-  );
-}
 
 const TOOLS = [
   "M4 5h16v11H9l-5 4zM12 8v5M9.5 10.5h5",
@@ -40,10 +34,7 @@ export function Visual() {
           <p>Ask for a follow-up</p>
           <p className="fv-canvas-bar">
             <Glyph d="M12 5v14M5 12h14" />
-            <Glyph
-              className="fv-canvas-mark"
-              d="M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6 5.6 18.4"
-            />
+            <Glyph className="fv-canvas-mark" d={MODEL} />
             <span className="fv-canvas-stop">
               <i />
               <Glyph d="M12 19V5M5.5 11.5 12 5l6.5 6.5" />

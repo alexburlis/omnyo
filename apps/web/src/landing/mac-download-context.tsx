@@ -121,7 +121,5 @@ export function usePublicMacDownload(
 ): PublicMacDownload | null {
   const provided = useContext(PublicMacDownloadContext);
 
-  return provided !== undefined
-    ? (provided ?? explicit ?? null)
-    : (explicit ?? null);
+  return provided ?? explicit ?? null;
 }

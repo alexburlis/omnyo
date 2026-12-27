@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 const SRC = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
 const STATIC_IMPORT =
-  /^\s*(?:import|export)\s+(?!type\b)[^;]*?\bfrom\s+"((?:\.{1,2}|@)\/[^"?]+)"/gmu;
+  /^\s*(?:import|export)\s+(?!type\b)(?:[^;]*?\bfrom\s+)?["']((?:\.{1,2}|@)\/[^"'?]+)["']/gmu;
 
 const EAGER_GLOB =
   /import\.meta\.glob(?:<[^(]*>)?\(\s*"([^"]+)"\s*,\s*\{[^}]*\beager:\s*true/gu;
@@ -69,6 +69,16 @@ describe("site chrome bundle", () => {
 
   it("reaches content links, so the walk covers the nav and footer", () => {
     expect(graph.files).toContain(resolve(SRC, "landing/content-links.ts"));
+  });
+
+  it("follows side-effect imports and ignores type-only and lazy imports", () => {
+    const source = `import "../guides/guides";
+import type { Guide } from "../guides/guide-types";
+const lazy = import("../guides/pages/guide");`;
+
+    expect(
+      [...source.matchAll(STATIC_IMPORT)].map((match) => match[1]),
+    ).toEqual(["../guides/guides"]);
   });
 
   it("never statically imports guide page content", () => {

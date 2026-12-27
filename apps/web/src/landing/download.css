@@ -107,7 +107,7 @@ html:not(
   outline-offset: 3px;
 }
 
-.get-btn--lg {
+.get-set .get-btn--lg {
   height: 62px;
   gap: 13px;
   padding: 0 32px 0 26px;
@@ -257,18 +257,6 @@ html:not(
   }
 }
 
-.get-rail .get-rail-cell.is-soon {
-  color: var(--muted);
-}
-
-span.get-rail-cell:not(.is-soon) .get-rail-action {
-  letter-spacing: 0;
-}
-
-.get-rail-cell.is-soon .get-rail-action {
-  color: var(--accent-text, var(--accent));
-}
-
 .get-rail-here {
   display: none;
   font-family: var(--mono);
@@ -378,7 +366,7 @@ html[data-os="android"] .get-is--android .get-rail-here {
     padding: 8px 16px 10px 46px;
   }
 
-  .get-btn--lg {
+  .get-set .get-btn--lg {
     height: 56px;
     padding: 0 26px 0 22px;
     font-size: 16.5px;

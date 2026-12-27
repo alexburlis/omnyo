@@ -19,6 +19,16 @@ export function preloadPluginGuide(): Promise<PluginGuideModule> {
   return pendingModule;
 }
 
+export function warmPluginGuide() {
+  if (typeof window === "undefined") return;
+
+  void preloadPluginGuide().catch(() => {
+    console.warn(
+      "Could not preload the plugin guide. Opening the guide will retry.",
+    );
+  });
+}
+
 const PluginGuide = lazy(preloadPluginGuide);
 
 export function LazyPluginGuide({

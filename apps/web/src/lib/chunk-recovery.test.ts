@@ -59,9 +59,9 @@ describe("isChunkLoadError", () => {
         ),
       ),
     ).toBe(true);
-    expect(isChunkLoadError(new Error("Importing a module script failed"))).toBe(
-      true,
-    );
+    expect(
+      isChunkLoadError(new Error("Importing a module script failed")),
+    ).toBe(true);
     expect(
       isChunkLoadError(
         new Error("wrap", { cause: new Error("Unable to preload CSS for x") }),
@@ -75,11 +75,16 @@ describe("isChunkLoadError", () => {
 });
 
 it("reads the inline asset recovery settings and reloads at most once", () => {
-  const values = new Map<string, string>();
+  const { storage: values } = installBrowserWindow({
+    href: "https://omnyohq.com/",
+  });
+
+  const now = vi.spyOn(Date, "now").mockReturnValue(100_000);
   const on = vi.fn();
   const reload = vi.fn();
 
   runInNewContext(ASSET_ERROR_RECOVERY_SCRIPT, {
+    Date,
     document: {
       currentScript: {
         dataset: {
@@ -105,7 +110,13 @@ it("reads the inline asset recovery settings and reloads at most once", () => {
   recover(event);
 
   expect(values.has(CHUNK_RELOAD_STORAGE_KEY)).toBe(true);
+  expect(reloadOnceForChunkError()).toBe(false);
+  expect(reloadOnceForChunkError("/docs")).toBe(true);
+  recover(event);
   expect(reload).toHaveBeenCalledTimes(1);
+  now.mockReturnValue(100_000 + CHUNK_RELOAD_COOLDOWN_MS);
+  recover(event);
+  expect(reload).toHaveBeenCalledTimes(2);
 });
 
 describe("reloadOnceForChunkError", () => {
@@ -126,9 +137,19 @@ describe("reloadOnceForChunkError", () => {
       "https://omnyohq.com/guides/switch-to-omnyo",
     );
 
-    now.mockReturnValue(100_000 + CHUNK_RELOAD_COOLDOWN_MS + 1);
+    expect(reloadOnceForChunkError()).toBe(false);
+    now.mockReturnValue(100_000 + CHUNK_RELOAD_COOLDOWN_MS);
     expect(reloadOnceForChunkError()).toBe(true);
     expect(reload).toHaveBeenCalledTimes(2);
+  });
+
+  it("honors the single-destination marker written before an update", () => {
+    const { storage } = installBrowserWindow();
+    storage.set(
+      CHUNK_RELOAD_STORAGE_KEY,
+      JSON.stringify({ at: Date.now(), href: window.location.href }),
+    );
+    expect(reloadOnceForChunkError()).toBe(false);
   });
 
   it("refuses to loop if sessionStorage throws", () => {
@@ -146,7 +167,9 @@ describe("loadChunkWithRetry", () => {
     const loader = vi
       .fn<() => Promise<string>>()
       .mockRejectedValueOnce(
-        new TypeError("Failed to fetch dynamically imported module: /assets/a.js"),
+        new TypeError(
+          "Failed to fetch dynamically imported module: /assets/a.js",
+        ),
       )
       .mockResolvedValueOnce("loaded");
 
@@ -178,7 +201,9 @@ describe("loadChunkWithRetry", () => {
         () => "resolved",
         () => "rejected",
       ),
-      new Promise<string>((resolve) => setTimeout(() => resolve("pending"), 250)),
+      new Promise<string>((resolve) =>
+        setTimeout(() => resolve("pending"), 250),
+      ),
     ]);
 
     expect(race).toBe("pending");

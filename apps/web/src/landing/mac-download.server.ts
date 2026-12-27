@@ -207,7 +207,7 @@ export function createPublicMacDownloadLoader(
 
 const changeListeners = new Set<() => void>();
 
-const loadCachedPublicMacDownload = createPublicMacDownloadLoader(
+export const publicMacDownload = createPublicMacDownloadLoader(
   () => readPublicMacDownload(),
   {
     onChange: () => {
@@ -230,12 +230,6 @@ export function onPublicMacDownloadChange(listener: () => void): () => void {
   return () => {
     changeListeners.delete(listener);
   };
-}
-
-export function publicMacDownload(options?: {
-  waitForRefresh?: boolean;
-}): Promise<PublicMacDownload | null> {
-  return loadCachedPublicMacDownload(options);
 }
 
 export function warmPublicMacDownload(): void {

@@ -15,10 +15,6 @@ const GUIDE_MODULES = import.meta.glob<GuideMeta>("../guides/pages/*.meta.ts", {
   import: "meta",
 });
 
-function metas<T>(modules: Record<string, T>): T[] {
-  return Object.values(modules);
-}
-
 function once<T>(build: () => T): () => T {
   let value: { built: T } | null = null;
 
@@ -34,7 +30,7 @@ function guidePath(meta: GuideMeta): string {
 }
 
 const navGuides = once(() =>
-  metas(GUIDE_MODULES)
+  Object.values(GUIDE_MODULES)
     .flatMap((meta) => (meta.nav ? [{ meta, nav: meta.nav }] : []))
     .sort((a, b) => a.nav.order - b.nav.order),
 );
@@ -75,7 +71,7 @@ export const guideMenu = once((): (ContentGroup | ContentLink)[] =>
 
 const canonicalPaths = once((): Record<string, string> =>
   Object.fromEntries(
-    metas(GUIDE_MODULES).flatMap((meta) =>
+    Object.values(GUIDE_MODULES).flatMap((meta) =>
       meta.canonical ? [[guidePath(meta), meta.canonical]] : [],
     ),
   ),
@@ -86,7 +82,7 @@ export function canonicalPath(path: string): string {
 }
 
 export const contentPaths = once((): string[] =>
-  metas(GUIDE_MODULES)
+  Object.values(GUIDE_MODULES)
     .filter((meta) => meta.canonical === null)
     .map(guidePath),
 );

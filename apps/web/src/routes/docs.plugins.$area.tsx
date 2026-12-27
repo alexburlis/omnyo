@@ -4,7 +4,7 @@ import { pluginDocAreaBySlug, pluginDocPath } from "../docs/docs-areas";
 import { PluginDocsArea } from "../docs/docs-pages";
 import docsCss from "../docs/docs.css?url";
 import { pageMeta, siteHeadLinks } from "../landing/page-head";
-import { preloadPluginGuide } from "../plugin-guide/lazy-plugin-guide";
+import { warmPluginGuide } from "../plugin-guide/lazy-plugin-guide";
 import pluginGuideCss from "../plugin-guide/plugin-guide.css?url";
 import surfaceIndexCss from "../plugin-guide/surface-index.css?url";
 
@@ -14,9 +14,7 @@ export const Route = createFileRoute("/docs/plugins/$area")({
 
     if (!area) throw notFound();
 
-    if (typeof window !== "undefined") {
-      void preloadPluginGuide();
-    }
+    warmPluginGuide();
 
     return { area };
   },

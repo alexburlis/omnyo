@@ -1,3 +1,5 @@
+import { Glyph, MODEL, MIC, SPINNER } from "./glyph";
+
 import type { CSSProperties } from "react";
 
 export const label =
@@ -40,18 +42,7 @@ const PATH = wave(0) + wave(SPAN);
 
 const ANSWER = "Use ISO dates, and add a header row.";
 
-const MIC =
-  "M12 3.5a3 3 0 0 0-3 3v4.5a3 3 0 0 0 6 0V6.5a3 3 0 0 0-3-3ZM5.5 11a6.5 6.5 0 0 0 13 0M12 17.5v3";
-
 const SEND = "M12 19V5M5.5 11.5 12 5l6.5 6.5";
-
-function Glyph({ d, className }: { d: string; className?: string }) {
-  return (
-    <svg className={className} viewBox="0 0 24 24" aria-hidden="true">
-      <path d={d} />
-    </svg>
-  );
-}
 
 function Track({ className }: { className: string }) {
   return (
@@ -120,7 +111,7 @@ export function Visual() {
               <span className="fv-voice-add">
                 <i />
                 <svg className="fv-voice-spin" viewBox="0 0 24 24">
-                  <path d="M12 3.5a8.5 8.5 0 1 0 8.5 8.5" />
+                  <path d={SPINNER} />
                 </svg>
                 <span className="fv-voice-tip">Add to draft</span>
               </span>
@@ -131,10 +122,7 @@ export function Visual() {
             <div className="fv-voice-bar">
               <Glyph d="M12 5v14M5 12h14" />
               <span className="fv-voice-model">
-                <Glyph
-                  className="fv-voice-mark"
-                  d="M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6 5.6 18.4"
-                />
+                <Glyph className="fv-voice-mark" d={MODEL} />
                 Opus 5.5
                 <Glyph d="m6 9 6 6 6-6" />
               </span>

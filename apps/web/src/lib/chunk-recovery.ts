@@ -30,7 +30,10 @@ export function isChunkLoadError(error: unknown): boolean {
     if (typeof current === "object" && "message" in current) {
       const message = (current as { message?: unknown }).message;
 
-      if (typeof message === "string" && CHUNK_LOAD_ERROR_PATTERN.test(message)) {
+      if (
+        typeof message === "string" &&
+        CHUNK_LOAD_ERROR_PATTERN.test(message)
+      ) {
         return true;
       }
     }
@@ -53,21 +56,20 @@ export function reloadOnceForChunkError(targetHref?: string): boolean {
   try {
     const raw = window.sessionStorage.getItem(CHUNK_RELOAD_STORAGE_KEY);
 
-    if (raw) {
-      const parsed = JSON.parse(raw) as { at?: unknown; href?: unknown };
+    const previous: unknown = raw ? JSON.parse(raw) : [];
 
-      if (
-        parsed.href === destination &&
-        typeof parsed.at === "number" &&
-        now - parsed.at < CHUNK_RELOAD_COOLDOWN_MS
-      ) {
-        return false;
-      }
-    }
+    const recent = (Array.isArray(previous) ? previous : [previous]).filter(
+      (entry) =>
+        typeof entry?.href === "string" &&
+        typeof entry.at === "number" &&
+        now - entry.at < CHUNK_RELOAD_COOLDOWN_MS,
+    );
+
+    if (recent.some((entry) => entry.href === destination)) return false;
 
     window.sessionStorage.setItem(
       CHUNK_RELOAD_STORAGE_KEY,
-      JSON.stringify({ at: now, href: destination }),
+      JSON.stringify([...recent, { at: now, href: destination }]),
     );
   } catch {
     return false;
@@ -126,4 +128,4 @@ export function installChunkRecoveryListeners(): () => void {
   };
 }
 
-export const ASSET_ERROR_RECOVERY_SCRIPT = `(function(){try{var s=document.currentScript,K=s.dataset.reloadStorageKey,M=Number(s.dataset.reloadCooldownMs);window.addEventListener("error",function(e){var t=e&&e.target;if(!t||(t.tagName!=="SCRIPT"&&!(t.tagName==="LINK"&&t.rel==="stylesheet")))return;var u=t.src||t.href||"";if(u.indexOf("/assets/")===-1)return;var now=Date.now(),h=window.location.href;try{var raw=sessionStorage.getItem(K);if(raw){var prev=JSON.parse(raw);if(prev&&prev.href===h&&now-prev.at<M)return}sessionStorage.setItem(K,JSON.stringify({at:now,href:h}))}catch(_){return}window.location.reload()},true)}catch(_){}})();`;
+export const ASSET_ERROR_RECOVERY_SCRIPT = `(function(){try{var s=document.currentScript,K=s.dataset.reloadStorageKey,M=Number(s.dataset.reloadCooldownMs);window.addEventListener("error",function(e){var t=e&&e.target;if(!t||(t.tagName!=="SCRIPT"&&!(t.tagName==="LINK"&&t.rel==="stylesheet")))return;var u=t.src||t.href||"";if(u.indexOf("/assets/")===-1)return;var now=Date.now(),h=window.location.href;try{var raw=sessionStorage.getItem(K),prev=raw?JSON.parse(raw):[],recent=(Array.isArray(prev)?prev:[prev]).filter(function(p){return p&&typeof p.href==="string"&&typeof p.at==="number"&&now-p.at<M});if(recent.some(function(p){return p.href===h}))return;recent.push({at:now,href:h});sessionStorage.setItem(K,JSON.stringify(recent))}catch(_){return}window.location.reload()},true)}catch(_){}})();`;

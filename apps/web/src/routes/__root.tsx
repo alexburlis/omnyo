@@ -54,6 +54,22 @@ export const Route = createRootRoute({
   errorComponent: RouteErrorComponent,
 });
 
+function FallbackPage({ children }: { children: React.ReactNode }) {
+  return (
+    <>
+      <link rel="stylesheet" href={landingCss} precedence="default" />
+      <link rel="stylesheet" href={blogCss} precedence="default" />
+      <SiteNav />
+      <div className="wrap">
+        <article className="post article">
+          <div className="post-body">{children}</div>
+        </article>
+      </div>
+      <SiteFooter />
+    </>
+  );
+}
+
 function RouteErrorComponent({
   error,
   reset,
@@ -68,68 +84,48 @@ function RouteErrorComponent({
   }, [error]);
 
   return (
-    <>
-      <link rel="stylesheet" href={landingCss} precedence="default" />
-      <link rel="stylesheet" href={blogCss} precedence="default" />
-      <SiteNav />
-      <div className="wrap">
-        <article className="post article">
-          <div className="post-body">
-            <h1>Something went wrong</h1>
-            <p className="lede">
-              This page ran into a loading error. Reload the page to fetch the
-              latest version, or return to the{" "}
-              <a className="release-link" href="/">
-                home page
-              </a>
-              .
-            </p>
-            <p>
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={() => {
-                  reset();
-                  window.location.reload();
-                }}
-              >
-                Reload page
-              </button>
-            </p>
-          </div>
-        </article>
-      </div>
-      <SiteFooter />
-    </>
+    <FallbackPage>
+      <h1>Something went wrong</h1>
+      <p className="lede">
+        This page ran into a loading error. Reload the page to fetch the latest
+        version, or return to the{" "}
+        <a className="release-link" href="/">
+          home page
+        </a>
+        .
+      </p>
+      <p>
+        <button
+          type="button"
+          className="btn btn-primary"
+          onClick={() => {
+            reset();
+            window.location.reload();
+          }}
+        >
+          Reload page
+        </button>
+      </p>
+    </FallbackPage>
   );
 }
 
 function NotFound() {
   return (
-    <>
-      <link rel="stylesheet" href={landingCss} precedence="default" />
-      <link rel="stylesheet" href={blogCss} precedence="default" />
-      <SiteNav />
-      <div className="wrap">
-        <article className="post article">
-          <div className="post-body">
-            <h1>Page not found</h1>
-            <p className="lede">
-              This page does not exist or has moved. Start from the{" "}
-              <a className="release-link" href="/">
-                home page
-              </a>{" "}
-              or browse the{" "}
-              <a className="release-link" href="/features">
-                features
-              </a>
-              .
-            </p>
-          </div>
-        </article>
-      </div>
-      <SiteFooter />
-    </>
+    <FallbackPage>
+      <h1>Page not found</h1>
+      <p className="lede">
+        This page does not exist or has moved. Start from the{" "}
+        <a className="release-link" href="/">
+          home page
+        </a>{" "}
+        or browse the{" "}
+        <a className="release-link" href="/features">
+          features
+        </a>
+        .
+      </p>
+    </FallbackPage>
   );
 }
 
@@ -169,7 +165,6 @@ function RootDocument({ children }: { children: React.ReactNode }) {
           media="(prefers-color-scheme: dark)"
           content={THEME_COLORS.dark}
         />
-        {}
         <script
           data-reload-storage-key={CHUNK_RELOAD_STORAGE_KEY}
           data-reload-cooldown-ms={CHUNK_RELOAD_COOLDOWN_MS}
@@ -178,7 +173,6 @@ function RootDocument({ children }: { children: React.ReactNode }) {
         <script dangerouslySetInnerHTML={{ __html: THEME_INIT }} />
         <script dangerouslySetInnerHTML={{ __html: JS_INIT }} />
         <script dangerouslySetInnerHTML={{ __html: DEVICE_SCRIPT }} />
-        {}
         {canonical === null ? null : <link rel="canonical" href={canonical} />}
         <HeadContent />
         <link

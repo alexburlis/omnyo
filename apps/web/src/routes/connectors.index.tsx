@@ -1,7 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 
-import { marketplaceHref } from "../explore/marketplace";
-import { MarketplaceIndex } from "../explore/MarketplaceIndex";
+import { KeyedMarketplaceIndex } from "../explore/MarketplaceIndex";
 import {
   loadStore,
   storeHead,
@@ -21,8 +20,7 @@ function ConnectorsRoute() {
   const search = Route.useSearch();
 
   return (
-    <MarketplaceIndex
-      key={marketplaceHref({ ...search, type: "connector" })}
+    <KeyedMarketplaceIndex
       kind="connector"
       items={items}
       packs={packs}

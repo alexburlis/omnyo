@@ -192,180 +192,6 @@ html:is(
   text-underline-offset: 3px;
 }
 
-/* ── Gallery ────────────────────────────────────────────────────── */
-
-.wf-intro {
-  display: grid;
-  gap: 22px;
-  padding: clamp(40px, 7vw, 96px) 0 clamp(40px, 5vw, 64px);
-}
-
-.wf-intro .wf-lead {
-  max-width: 44ch;
-}
-
-.wf-filters {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-bottom: 28px;
-}
-
-.wf-filters a {
-  display: inline-flex;
-  align-items: center;
-  height: 36px;
-  padding: 0 16px;
-  border-radius: 999px;
-  color: var(--muted);
-  font-size: 14px;
-  text-decoration: none;
-  box-shadow: inset 0 0 0 1px var(--soft);
-}
-
-.wf-filters a:hover {
-  color: var(--fg);
-}
-
-.wf-filters a[aria-current] {
-  background: var(--fg);
-  color: var(--paper);
-  box-shadow: none;
-}
-
-.wf-gallery {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 420px), 1fr));
-  gap: 24px;
-}
-
-.wf-card {
-  display: grid;
-  grid-template-rows: auto 1fr;
-  overflow: hidden;
-  border-radius: 26px;
-  background: var(--card);
-  color: var(--fg);
-  text-decoration: none;
-  box-shadow: 0 0 0 1px var(--soft);
-  transition:
-    box-shadow 0.3s var(--ease),
-    transform 0.3s var(--ease);
-}
-
-.wf-card:hover {
-  box-shadow:
-    0 0 0 1px color-mix(in oklab, var(--fg) 26%, transparent),
-    0 30px 60px -36px color-mix(in oklab, var(--shade) 50%, transparent);
-  transform: translateY(-2px);
-}
-
-.wf-card:focus-visible {
-  outline: 2px solid var(--fg);
-  outline-offset: 4px;
-}
-
-.wf-card-body {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 16px;
-  padding: clamp(24px, 3.4vw, 44px);
-}
-
-.wf-card-body h2 {
-  font-size: clamp(32px, 3.6vw, 48px);
-}
-
-.wf-card-desc {
-  max-width: 42ch;
-  color: var(--muted);
-  font-size: 17px;
-  line-height: 1.5;
-}
-
-.wf-card-output {
-  display: grid;
-  gap: 6px;
-  max-width: 40ch;
-  padding-top: 16px;
-  border-top: 1px solid var(--soft);
-  font-size: 15.5px;
-  line-height: 1.45;
-}
-
-.wf-card-cta {
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-  height: 44px;
-  margin-top: auto;
-  padding: 0 20px;
-  border-radius: 999px;
-  background: var(--fg);
-  color: var(--paper);
-  font-size: 15px;
-  font-weight: 560;
-}
-
-.wf-card-cta .get-arrow {
-  width: 15px;
-  height: 15px;
-  color: var(--brand);
-  transition: transform 0.3s var(--ease);
-}
-
-.wf-card:hover .wf-card-cta .get-arrow {
-  transform: translateX(3px);
-}
-
-.wf-card-art {
-  order: -1;
-  padding: clamp(18px, 2.4vw, 28px) clamp(18px, 2.4vw, 28px) 0;
-  background: color-mix(in oklab, var(--fg) 4%, var(--card));
-}
-
-.wf-card-art .wf-sheet {
-  border-radius: 18px 18px 0 0;
-  box-shadow:
-    0 0 0 1px var(--soft),
-    0 -20px 40px -30px color-mix(in oklab, var(--shade) 40%, transparent);
-}
-
-.wf-gallery--single {
-  grid-template-columns: minmax(0, 1fr);
-}
-
-.wf-gallery--single .wf-card {
-  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
-  grid-template-rows: none;
-  align-items: stretch;
-}
-
-.wf-gallery--single .wf-card-art {
-  order: 0;
-  display: flex;
-  align-items: flex-end;
-  padding: clamp(24px, 3.4vw, 44px) 0 0 0;
-  border-left: 1px solid var(--soft);
-}
-
-.wf-gallery--single .wf-card-art .wf-sheet {
-  width: 100%;
-  margin-left: clamp(24px, 3.4vw, 44px);
-  border-radius: 18px 0 0 0;
-}
-
-.wf-empty {
-  display: grid;
-  gap: 16px;
-  padding: 40px 0;
-}
-
-.wf-empty a {
-  text-decoration: underline;
-}
-
 /* ── The week sheet ─────────────────────────────────────────────── */
 
 .wf-sheet {
@@ -495,14 +321,6 @@ button.wf-week-row:focus-visible {
   color: var(--muted);
   font-size: 13px;
   line-height: 1.5;
-}
-
-.wf-sheet--art .wf-week-row {
-  padding-block: 10px;
-}
-
-.wf-sheet--art .wf-week-topic {
-  font-size: 15px;
 }
 
 /* ── Detail hero ────────────────────────────────────────────────── */
@@ -1096,30 +914,8 @@ button.wf-week-row:focus-visible {
 @media (max-width: 960px) {
   .wf-hero,
   .wf-stage-grid,
-  .wf-handoff,
-  .wf-gallery--single .wf-card {
+  .wf-handoff {
     grid-template-columns: minmax(0, 1fr);
-  }
-
-  .wf-gallery--single .wf-card-art {
-    order: 0;
-    align-items: flex-start;
-    max-height: 340px;
-    padding: 0 24px;
-    border-left: 0;
-    background: none;
-    overflow: hidden;
-    -webkit-mask-image: linear-gradient(to bottom, black 62%, transparent);
-    mask-image: linear-gradient(to bottom, black 62%, transparent);
-  }
-
-  .wf-gallery--single .wf-card-body {
-    padding-bottom: 28px;
-  }
-
-  .wf-gallery--single .wf-card-art .wf-sheet {
-    margin-left: 0;
-    border-radius: 18px 18px 0 0;
   }
 
   .wf-req-lists {
@@ -1227,9 +1023,7 @@ button.wf-week-row:focus-visible {
 @media (prefers-reduced-motion: reduce) {
   .wf-get,
   .wf-share,
-  .wf-card,
   .wf-week > li,
-  .wf-card-cta .get-arrow,
   .wf-get .get-arrow {
     transition: none;
   }

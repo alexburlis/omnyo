@@ -100,8 +100,8 @@ export function IPhone({ children }: { children: ReactNode }) {
 
     if (!frame || !bodyCanvas || !reflectCanvas) return;
 
-    const bodyRenderer = createIPhoneBodyRenderer(bodyCanvas);
-    const reflectRenderer = createIPhoneReflectionRenderer(reflectCanvas);
+    let bodyRenderer = createIPhoneBodyRenderer(bodyCanvas);
+    let reflectRenderer = createIPhoneReflectionRenderer(reflectCanvas);
 
     if (bodyRenderer) frame.dataset.iphoneGl = "";
 
@@ -129,6 +129,36 @@ export function IPhone({ children }: { children: ReactNode }) {
       });
     };
 
+    const loseBody = (event: Event) => {
+      event.preventDefault();
+      bodyRenderer = null;
+      delete frame.dataset.iphoneGl;
+    };
+
+    const loseReflection = (event: Event) => {
+      event.preventDefault();
+      reflectRenderer = null;
+      delete frame.dataset.iphoneReflect;
+    };
+
+    const restoreBody = () => {
+      bodyRenderer = createIPhoneBodyRenderer(bodyCanvas);
+
+      if (bodyRenderer) frame.dataset.iphoneGl = "";
+      draw();
+    };
+
+    const restoreReflection = () => {
+      reflectRenderer = createIPhoneReflectionRenderer(reflectCanvas);
+
+      if (reflectRenderer) frame.dataset.iphoneReflect = "";
+      draw();
+    };
+
+    bodyCanvas.addEventListener("webglcontextlost", loseBody);
+    bodyCanvas.addEventListener("webglcontextrestored", restoreBody);
+    reflectCanvas.addEventListener("webglcontextlost", loseReflection);
+    reflectCanvas.addEventListener("webglcontextrestored", restoreReflection);
     draw();
 
     const observer = new ResizeObserver(draw);
@@ -137,6 +167,13 @@ export function IPhone({ children }: { children: ReactNode }) {
 
     return () => {
       observer.disconnect();
+      bodyCanvas.removeEventListener("webglcontextlost", loseBody);
+      bodyCanvas.removeEventListener("webglcontextrestored", restoreBody);
+      reflectCanvas.removeEventListener("webglcontextlost", loseReflection);
+      reflectCanvas.removeEventListener(
+        "webglcontextrestored",
+        restoreReflection,
+      );
       delete frame.dataset.iphoneGl;
       delete frame.dataset.iphoneReflect;
       bodyRenderer?.destroy();

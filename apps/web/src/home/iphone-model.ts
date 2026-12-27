@@ -14,8 +14,6 @@ export const PHONE_CORNER = 0.165;
 
 export const PHONE_EDGE = 0.011;
 
-export const PHONE_BORDER = 0.023;
-
 /** Pixel margin around `.iphone-frame` so protruding 3D side keys never clip. */
 export const IPHONE_GL_PAD = 16;
 
@@ -29,6 +27,26 @@ const FRONT_STEPS = 5;
 
 const BACK_STEPS = 9;
 
+const TURN = `vec3 turn(vec3 p) {
+  vec2 yaw = vec2(cos(pose.y), sin(pose.y));
+  vec2 roll = vec2(cos(pose.z), sin(pose.z));
+  vec2 pitch = vec2(cos(pose.x), sin(pose.x));
+  p.xz = vec2(p.x * yaw.x + p.z * yaw.y, -p.x * yaw.y + p.z * yaw.x);
+  p.xy = vec2(p.x * roll.x - p.y * roll.y, p.x * roll.y + p.y * roll.x);
+  p.yz = vec2(p.y * pitch.x - p.z * pitch.y, p.y * pitch.y + p.z * pitch.x);
+  return p;
+}`;
+
+const SOFTBOX = `float softbox(vec3 ray, vec3 toward, vec3 up, vec2 spread) {
+  toward = normalize(toward);
+  vec3 across = normalize(cross(up, toward));
+  vec3 vertical = cross(toward, across);
+  float facing = dot(ray, toward);
+  vec2 p = vec2(dot(ray, across), dot(ray, vertical)) / max(facing, 0.001);
+  p /= spread;
+  return exp(-0.5 * dot(p, p)) * smoothstep(0.0, 0.25, facing);
+}`;
+
 const BODY_VERTEX = `#version 300 es
 in vec2 plan;
 in vec2 corner;
@@ -40,7 +58,6 @@ uniform float frontRound;
 uniform float backRound;
 uniform vec3 centre;
 uniform mat3 basis;
-uniform float lift;
 uniform vec3 pose;
 uniform vec3 place;
 uniform vec2 stage;
@@ -51,15 +68,7 @@ out vec3 vSlab;
 out vec3 vLocal;
 out float vSegment;
 
-vec3 turn(vec3 p) {
-  vec2 yaw = vec2(cos(pose.y), sin(pose.y));
-  vec2 roll = vec2(cos(pose.z), sin(pose.z));
-  vec2 pitch = vec2(cos(pose.x), sin(pose.x));
-  p.xz = vec2(p.x * yaw.x + p.z * yaw.y, -p.x * yaw.y + p.z * yaw.x);
-  p.xy = vec2(p.x * roll.x - p.y * roll.y, p.x * roll.y + p.y * roll.x);
-  p.yz = vec2(p.y * pitch.x - p.z * pitch.y, p.y * pitch.y + p.z * pitch.x);
-  return p;
-}
+${TURN}
 
 void main() {
   float segment = profile.x;
@@ -90,7 +99,7 @@ void main() {
   vec3 local = vec3(corner * (extent - radius) + plan * max(radius + inset, 0.0), z);
   vec3 normal = normalize(vec3(plan * facing.x, facing.y));
   vec3 slab = centre + basis * local;
-  vec3 point = place + turn(slab * lift);
+  vec3 point = place + turn(slab);
 
   vNormal = turn(basis * normal);
   vStage = point;
@@ -118,24 +127,11 @@ out vec4 colour;
 uniform vec3 eye;
 uniform float material;
 uniform float silver;
-uniform float glassEdge;
-uniform vec3 edgeColour;
-uniform float sweep;
-uniform float fade;
 uniform vec2 phone;
-uniform float unit;
 uniform float bodyDepth;
 uniform vec2 extent;
 
-float softbox(vec3 ray, vec3 toward, vec3 up, vec2 spread) {
-  toward = normalize(toward);
-  vec3 across = normalize(cross(up, toward));
-  vec3 vertical = cross(toward, across);
-  float facing = dot(ray, toward);
-  vec2 p = vec2(dot(ray, across), dot(ray, vertical)) / max(facing, 0.001);
-  p /= spread;
-  return exp(-0.5 * dot(p, p)) * smoothstep(0.0, 0.25, facing);
-}
+${SOFTBOX}
 
 vec3 studio(vec3 ray, float rough) {
   float widen = 1.0 + rough * 1.2;
@@ -186,25 +182,24 @@ void main() {
   if (material < 0.5) {
     if (vSegment > 3.5) {
       c = shade(metal, normal, 0.45, 0.9 * gloss);
-      alpha = sweep;
+      alpha = 0.0;
     } else if (vSegment > 2.5) {
       c = shade(vec3(0.008, 0.008, 0.01), normal, 0.05, 1.0);
     } else {
       vec3 band = shade(metal, normal, 0.3, gloss);
-      band = mix(band, shade(edgeColour, normal, 0.15, 0.8), glassEdge);
 
       float line = min(abs(vSlab.y + phone.y * 0.39), abs(vSlab.y - phone.y * 0.39));
-      band *= 1.0 - 0.3 * (1.0 - smoothstep(0.35, 0.9, line)) * (1.0 - glassEdge);
+      band *= 1.0 - 0.3 * (1.0 - smoothstep(0.35, 0.9, line));
 
       if (vSlab.y > phone.y * 0.5 - bodyDepth) {
         float mid = vLocal.z + bodyDepth * 0.125;
         float port = box(vec2(vSlab.x, mid), vec2(0.0), vec2(0.06 * phone.x, 0.12 * bodyDepth), 0.12 * bodyDepth);
-        band = mix(band, vec3(0.01), inside(port) * (1.0 - glassEdge));
+        band = mix(band, vec3(0.01), inside(port));
 
         for (int i = 0; i < 6; i++) {
           float x = 0.14 * phone.x + float(i) * 0.036 * phone.x;
           float hole = min(length(vec2(vSlab.x - x, mid)), length(vec2(vSlab.x + x, mid))) - 0.06 * bodyDepth;
-          band = mix(band, vec3(0.02), inside(hole) * (1.0 - glassEdge));
+          band = mix(band, vec3(0.02), inside(hole));
         }
       }
 
@@ -216,8 +211,6 @@ void main() {
     float edge = box(vLocal.xy, vec2(0.0), extent * 0.86, min(extent.x, extent.y) * 0.86);
     c = mix(shade(metal, normal, 0.25, gloss), shade(vec3(0.02, 0.02, 0.025), normal, 0.06, 1.3), inside(edge));
   }
-
-  alpha *= fade;
 
   float noise = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - 0.5;
   c = clamp(soft(c) + noise / 255.0, 0.0, 1.0);
@@ -239,35 +232,17 @@ out vec4 colour;
 uniform vec2 size;
 uniform vec3 eye;
 uniform vec3 pose;
-uniform float scale;
 uniform float depth;
-uniform float side;
 uniform float strength;
 
-vec3 turn(vec3 p) {
-  vec2 yaw = vec2(cos(pose.y), sin(pose.y));
-  vec2 roll = vec2(cos(pose.z), sin(pose.z));
-  vec2 pitch = vec2(cos(pose.x), sin(pose.x));
-  p.xz = vec2(p.x * yaw.x + p.z * yaw.y, -p.x * yaw.y + p.z * yaw.x);
-  p.xy = vec2(p.x * roll.x - p.y * roll.y, p.x * roll.y + p.y * roll.x);
-  p.yz = vec2(p.y * pitch.x - p.z * pitch.y, p.y * pitch.y + p.z * pitch.x);
-  return p;
-}
+${TURN}
 
-float softbox(vec3 ray, vec3 toward, vec3 up, vec2 spread) {
-  toward = normalize(toward);
-  vec3 across = normalize(cross(up, toward));
-  vec3 vertical = cross(toward, across);
-  float facing = dot(ray, toward);
-  vec2 p = vec2(dot(ray, across), dot(ray, vertical)) / max(facing, 0.001);
-  p /= spread;
-  return exp(-0.5 * dot(p, p)) * smoothstep(0.0, 0.25, facing);
-}
+${SOFTBOX}
 
 void main() {
-  vec3 point = vec3((uv - 0.5) * size * vec2(side, 1.0), depth * side * 0.5);
-  vec3 normal = turn(vec3(0.0, 0.0, side));
-  vec3 view = normalize(eye - turn(point * scale));
+  vec3 point = vec3((uv - 0.5) * size * vec2(-1.0, 1.0), -depth * 0.5);
+  vec3 normal = turn(vec3(0.0, 0.0, -1.0));
+  vec3 view = normalize(eye - turn(point));
   float facing = max(dot(normal, view), 0.0);
 
   if (facing <= 0.0 || strength <= 0.0) {
@@ -441,7 +416,7 @@ function compileShader(
   return shader;
 }
 
-function linkProgram(
+function allocateRenderer(
   gl: WebGL2RenderingContext,
   vertexSource: string,
   fragmentSource: string,
@@ -472,7 +447,18 @@ function linkProgram(
     return null;
   }
 
-  return program;
+  const buffer = gl.createBuffer();
+
+  if (!buffer) {
+    gl.deleteProgram(program);
+
+    return null;
+  }
+
+  gl.useProgram(program);
+  gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+
+  return { program, buffer };
 }
 
 export type IPhoneBodyDraw = {
@@ -498,22 +484,12 @@ export function createIPhoneBodyRenderer(
 
   if (!gl) return null;
 
-  const program = linkProgram(gl, BODY_VERTEX, BODY_FRAGMENT);
+  const renderer = allocateRenderer(gl, BODY_VERTEX, BODY_FRAGMENT);
 
-  if (!program) return null;
+  if (!renderer) return null;
 
-  gl.useProgram(program);
-
+  const { program, buffer } = renderer;
   const mesh = buildTemplate();
-  const buffer = gl.createBuffer();
-
-  if (!buffer) {
-    gl.deleteProgram(program);
-
-    return null;
-  }
-
-  gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
   gl.bufferData(gl.ARRAY_BUFFER, mesh.values, gl.STATIC_DRAW);
 
   const bindAttr = (name: string, size: number, offset: number) => {
@@ -535,13 +511,9 @@ export function createIPhoneBodyRenderer(
     "bodyDepth",
     "centre",
     "depth",
-    "edgeColour",
     "extent",
     "eye",
-    "fade",
     "frontRound",
-    "glassEdge",
-    "lift",
     "material",
     "perspective",
     "phone",
@@ -550,8 +522,6 @@ export function createIPhoneBodyRenderer(
     "radius",
     "silver",
     "stage",
-    "sweep",
-    "unit",
   ] as const;
 
   // SAFETY: every key in `names` populates one entry in the resulting record.
@@ -564,7 +534,7 @@ export function createIPhoneBodyRenderer(
   gl.enable(gl.BLEND);
   gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
 
-  const drawSolid = (piece: Solid, fade: number) => {
+  const drawSolid = (piece: Solid) => {
     gl.uniform2f(uniforms.extent, piece.extent[0], piece.extent[1]);
     gl.uniform1f(uniforms.radius, piece.radius);
     gl.uniform1f(uniforms.depth, piece.depth);
@@ -573,7 +543,6 @@ export function createIPhoneBodyRenderer(
     gl.uniform3f(uniforms.centre, ...piece.centre);
     gl.uniformMatrix3fv(uniforms.basis, false, piece.basis ?? IDENTITY);
     gl.uniform1f(uniforms.material, piece.material);
-    gl.uniform1f(uniforms.fade, fade);
 
     gl.drawArrays(gl.TRIANGLES, piece.part.first, piece.part.count);
   };
@@ -608,31 +577,23 @@ export function createIPhoneBodyRenderer(
       gl.uniform2f(uniforms.stage, stageW, stageH);
       gl.uniform1f(uniforms.perspective, perspective);
       gl.uniform3f(uniforms.pose, 0, Math.PI, 0);
-      gl.uniform1f(uniforms.lift, 1);
       gl.uniform1f(uniforms.silver, silver);
-      gl.uniform1f(uniforms.glassEdge, 0);
-      gl.uniform3f(uniforms.edgeColour, 0.25, 0.25, 0.28);
-      gl.uniform1f(uniforms.sweep, 0);
       gl.uniform2f(uniforms.phone, width, height);
-      gl.uniform1f(uniforms.unit, unit);
       gl.uniform1f(uniforms.bodyDepth, depth);
 
       const frontRound = depth * FRONT_ROUND;
       const backRound = depth * BACK_ROUND;
 
-      drawSolid(
-        {
-          backRound,
-          centre: [0, 0, 0],
-          depth,
-          extent: [width / 2, height / 2],
-          frontRound,
-          material: 0,
-          part: mesh.full,
-          radius,
-        },
-        1,
-      );
+      drawSolid({
+        backRound,
+        centre: [0, 0, 0],
+        depth,
+        extent: [width / 2, height / 2],
+        frontRound,
+        material: 0,
+        part: mesh.full,
+        radius,
+      });
 
       const flatMiddle = (frontRound - backRound) / 2;
       const across = depth * 0.18;
@@ -646,24 +607,21 @@ export function createIPhoneBodyRenderer(
       ) => {
         const outward = side === LEFT_SIDE ? 1 : -1;
 
-        drawSolid(
-          {
-            backRound: stand * 0.5,
-            basis: side,
-            centre: [
-              outward * (width / 2 + stand / 2 - 0.5),
-              ((from + to) / 2 - 0.5) * height,
-              flatMiddle,
-            ],
-            depth: stand + 1,
-            extent: [across, ((to - from) * height) / 2],
-            frontRound: 0,
-            material,
-            part: mesh.shell,
-            radius: across,
-          },
-          1,
-        );
+        drawSolid({
+          backRound: stand * 0.5,
+          basis: side,
+          centre: [
+            outward * (width / 2 + stand / 2 - 0.5),
+            ((from + to) / 2 - 0.5) * height,
+            flatMiddle,
+          ],
+          depth: stand + 1,
+          extent: [across, ((to - from) * height) / 2],
+          frontRound: 0,
+          material,
+          part: mesh.shell,
+          radius: across,
+        });
       };
 
       for (const key of KEYS) {
@@ -707,21 +665,11 @@ export function createIPhoneReflectionRenderer(
 
   if (!gl) return null;
 
-  const program = linkProgram(gl, REFLECT_VERTEX, REFLECT_FRAGMENT);
+  const renderer = allocateRenderer(gl, REFLECT_VERTEX, REFLECT_FRAGMENT);
 
-  if (!program) return null;
+  if (!renderer) return null;
 
-  gl.useProgram(program);
-
-  const buffer = gl.createBuffer();
-
-  if (!buffer) {
-    gl.deleteProgram(program);
-
-    return null;
-  }
-
-  gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+  const { program, buffer } = renderer;
   gl.bufferData(
     gl.ARRAY_BUFFER,
     new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]),
@@ -741,8 +689,6 @@ export function createIPhoneReflectionRenderer(
     depth: gl.getUniformLocation(program, "depth"),
     eye: gl.getUniformLocation(program, "eye"),
     pose: gl.getUniformLocation(program, "pose"),
-    scale: gl.getUniformLocation(program, "scale"),
-    side: gl.getUniformLocation(program, "side"),
     size: gl.getUniformLocation(program, "size"),
     strength: gl.getUniformLocation(program, "strength"),
   };
@@ -762,8 +708,6 @@ export function createIPhoneReflectionRenderer(
       gl.uniform3f(uniforms.eye, 0, 0, perspective);
       gl.uniform3f(uniforms.pose, 0, Math.PI, 0);
       gl.uniform1f(uniforms.depth, depth);
-      gl.uniform1f(uniforms.scale, 1);
-      gl.uniform1f(uniforms.side, -1);
       gl.uniform1f(uniforms.strength, strength);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     },

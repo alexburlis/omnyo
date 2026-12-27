@@ -257,6 +257,8 @@ describe("watchTheme", () => {
 
     stop();
     browser.values.delete(THEME_STORAGE_KEY);
+    browser.storageEvent(THEME_STORAGE_KEY);
+    browser.storageEvent(null);
     browser.setOsDark(true);
     expect(currentTheme()).toBe("light");
   });

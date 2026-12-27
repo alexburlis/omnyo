@@ -1,3 +1,5 @@
+import { Glyph, POINTER } from "./glyph";
+
 export const label =
   "Omnyo's Installed plugins page. Glance is switched on, then Omnyo Customizer starts picking: the outline follows the pointer to the Category button, a click opens Change this part of Omnyo with the button attached, and the change is typed in for an agent.";
 
@@ -32,16 +34,6 @@ const PLUGINS = [
 ] as const;
 
 const CARET = "m6 9 6 6 6-6";
-
-const POINTER = "M5 2.5v17l4.6-4.2 2.8 6.3 2.9-1.3-2.7-6.1h6.2Z";
-
-function Glyph({ d, className }: { d: string; className?: string }) {
-  return (
-    <svg className={className} viewBox="0 0 24 24" aria-hidden="true">
-      <path d={d} />
-    </svg>
-  );
-}
 
 export function Visual() {
   return (

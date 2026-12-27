@@ -31,6 +31,21 @@ export const PRODUCT_USAGE_DICTIONARY = [
     },
   },
   {
+    name: "onboarding_action",
+    purpose:
+      "See which actions people start, complete or skip during setup and where they encounter errors.",
+    fields: `step: ${usageOnboardingStepSchema.options.join(", ")}; action: action name; outcome: started, succeeded, failed, skipped; target: optional target name; failure_code: optional error code`,
+    example: {
+      event: "onboarding_action",
+      properties: {
+        step: "account",
+        action: "github_signin",
+        outcome: "failed",
+        failure_code: "signin_failed",
+      },
+    },
+  },
+  {
     name: "operation",
     purpose:
       "Compare attempted operations with outcomes and coarse duration ranges.",

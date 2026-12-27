@@ -20,7 +20,8 @@ describe("shared site tokens", () => {
 
   it("are overridden by the dark block in landing.css", () => {
     const landing = css("./landing.css");
-    const dark = landing.slice(landing.indexOf("\n.dark {"));
+    const dark = /^\.dark\s*\{([^}]*)\}/mu.exec(landing)?.[1];
+    expect(dark).toBeDefined();
 
     expect(landing).toContain('@import "./tokens.css";');
     expect(dark).toMatch(/--paper:\s*rgb\(19 19 18\);/u);

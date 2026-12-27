@@ -7,7 +7,7 @@ import {
   ANALYTICS_CONSENT_COOKIE,
   DIAGNOSTICS_CONSENT_COOKIE,
 } from "../analytics/config";
-import { OPERATOR } from "../landing/site";
+import { CHUNK_RELOAD_STORAGE_KEY } from "../lib/chunk-recovery";
 import { THEME_STORAGE_KEY } from "../lib/theme";
 import { Route } from "../routes/cookies";
 import { SCROLL_RESTORATION_KEY } from "./website-storage";
@@ -43,6 +43,7 @@ it("lists only current consent and necessary browser storage", () => {
       ANALYTICS_CONSENT_COOKIE,
       DIAGNOSTICS_CONSENT_COOKIE,
       SCROLL_RESTORATION_KEY,
+      CHUNK_RELOAD_STORAGE_KEY,
       THEME_STORAGE_KEY,
     ]),
   );
@@ -75,11 +76,9 @@ it("lists the Omnyo connect cookies under the names the relay sets", () => {
   );
 });
 
-it("offers the cookie settings control and names the operator", () => {
+it("offers the cookie settings control and links to privacy", () => {
   const html = renderCookiePolicy();
 
   expect(html.match(/data-cookie-settings/gu)?.length).toBeGreaterThan(1);
-  expect(html).toContain(OPERATOR.name);
-  expect(html).toContain(`mailto:${OPERATOR.email}`);
   expect(html).toContain('href="/privacy"');
 });

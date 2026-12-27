@@ -63,6 +63,37 @@ function Mail({ address = OPERATOR.email }: { address?: string }) {
   return <a href={`mailto:${address}`}>{address}</a>;
 }
 
+function EventDictionary({
+  purposeHeading,
+  entries,
+}: {
+  purposeHeading: string;
+  entries: readonly { name: string; purpose: string; fields: string }[];
+}) {
+  return (
+    <table>
+      <thead>
+        <tr>
+          <th>Event</th>
+          <th>{purposeHeading}</th>
+          <th>Allowed fields</th>
+        </tr>
+      </thead>
+      <tbody>
+        {entries.map((entry) => (
+          <tr key={entry.name}>
+            <td>
+              <code>{entry.name}</code>
+            </td>
+            <td>{entry.purpose}</td>
+            <td>{entry.fields}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
 function PrivacyRoute() {
   return (
     <LegalPage
@@ -138,8 +169,7 @@ function PrivacyRoute() {
       </p>
 
       <p>
-        The Omnyo apps are the desktop app, the CLI, and the iOS app, which is
-        coming soon (and the Android app once it ships). They talk to an Omnyo
+        The desktop app, the CLI, and the iOS and Android apps talk to an Omnyo
         server that you run. We do not operate that server. The usage reports
         described here do not include your chat prompts, agent conversations,
         source code, files, terminal output or provider API keys (only Customize
@@ -270,11 +300,11 @@ function PrivacyRoute() {
         a bug only works while crash reports are on.
       </p>
 
-      <h3>The iOS app (coming soon)</h3>
+      <h3>The iOS and Android apps</h3>
 
       <p>
-        The iOS app (and the Android app once it ships) stores the following on
-        your device:
+        We distribute Omnyo for iOS through TestFlight and for Android as an
+        APK. Both apps store the following on your device:
       </p>
       <ul>
         <li>
@@ -290,10 +320,9 @@ function PrivacyRoute() {
       </ul>
 
       <p>
-        The iOS app (and the Android app once it ships) sends no analytics, no
-        telemetry, and no crash reports to us itself. It shows the Omnyo
-        interface from your server, and that interface sends crash reports while
-        Crash reports is on for that server.
+        The mobile apps themselves send us no analytics, telemetry or crash
+        reports. The interface they load from your server sends crash reports
+        when Crash reports is on for that server.
       </p>
 
       <p>
@@ -395,9 +424,10 @@ function PrivacyRoute() {
           address it came from. We delete both one hour after they expire.
         </li>
         <li>
-          Monthly upload and download totals for your account, broken down by
-          the kind of traffic, such as live updates, model requests and shared
-          ports. These counts contain no request paths or content.
+          A monthly total of how much traffic the relay carries for your
+          account. We count uploads and downloads separately for each kind of
+          traffic, such as live updates, model requests and shared ports. These
+          counts contain no request paths or content.
         </li>
       </ul>
 
@@ -634,26 +664,10 @@ function PrivacyRoute() {
         and an explicit erasure request are sent when triggered, separately from
         these hourly product batches.
       </p>
-      <table>
-        <thead>
-          <tr>
-            <th>Event</th>
-            <th>Purpose</th>
-            <th>Allowed fields</th>
-          </tr>
-        </thead>
-        <tbody>
-          {PRODUCT_USAGE_DICTIONARY.map((entry) => (
-            <tr key={entry.name}>
-              <td>
-                <code>{entry.name}</code>
-              </td>
-              <td>{entry.purpose}</td>
-              <td>{entry.fields}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+      <EventDictionary
+        purposeHeading="Purpose"
+        entries={PRODUCT_USAGE_DICTIONARY}
+      />
       <p>
         A synthetic product event before its subject, UTC day and cumulative
         count are added:
@@ -676,26 +690,10 @@ function PrivacyRoute() {
         identity exists to join with an app, account, Sentry report or relay
         record.
       </p>
-      <table>
-        <thead>
-          <tr>
-            <th>Event</th>
-            <th>Purpose and trigger</th>
-            <th>Allowed fields</th>
-          </tr>
-        </thead>
-        <tbody>
-          {SITE_USAGE_DICTIONARY.map((entry) => (
-            <tr key={entry.name}>
-              <td>
-                <code>{entry.name}</code>
-              </td>
-              <td>{entry.purpose}</td>
-              <td>{entry.fields}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+      <EventDictionary
+        purposeHeading="Purpose and trigger"
+        entries={SITE_USAGE_DICTIONARY}
+      />
       <p>A complete example request body, with no hidden SDK fields:</p>
       <pre>
         <code>
@@ -864,9 +862,8 @@ function PrivacyRoute() {
       <h3>The Omnyo apps</h3>
 
       <p>
-        Data held by the Omnyo apps is yours. Deleting the iOS app (or the
-        Android app once it ships) removes its local preferences and drafts from
-        the device.
+        Data held by the Omnyo apps is yours. Deleting the iOS or Android app
+        removes its local preferences and drafts from the device.
       </p>
 
       <LegalHeading section={SECTIONS.rights} />
@@ -880,9 +877,10 @@ function PrivacyRoute() {
       </p>
 
       <p>
-        You don’t have to give us any data. Without a GitHub sign-in you cannot
-        use Omnyo connect, and without an email address we cannot reply to you.
-        Everything else on this website works without either.
+        Omnyo connect requires an account. Depending on the relay settings, you
+        can sign in with GitHub, an email code or Google. We need an email
+        address to reply to you. You can use the rest of this website without
+        signing in or giving us an email address.
       </p>
 
       <p>

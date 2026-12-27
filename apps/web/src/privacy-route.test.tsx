@@ -1,13 +1,12 @@
 // @vitest-environment jsdom
 
-import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it } from "vitest";
 
 import {
   ANALYTICS_CONSENT_COOKIE,
   DIAGNOSTICS_CONSENT_COOKIE,
 } from "./analytics/config";
-import { Route } from "./routes/privacy";
+import { markupText, renderPrivacyPage } from "./privacy-test-helpers";
 import {
   SITE_USAGE_DICTIONARY,
   siteUsageEventSchema,
@@ -18,20 +17,6 @@ import {
   publicUsageListingSchema,
 } from "@omnyo/domain/usage-telemetry";
 import { PRODUCT_USAGE_DICTIONARY } from "./legal/product-data-dictionary";
-
-function renderPrivacyPage() {
-  const Page = Route.options.component;
-
-  if (Page === undefined) throw new Error("The privacy route has no page");
-
-  return renderToStaticMarkup(<Page />);
-}
-
-function markupText(html: string): string {
-  const parsed = new DOMParser().parseFromString(html, "text/html");
-
-  return (parsed.body.textContent ?? "").replace(/\s+/gu, " ");
-}
 
 function section(html: string, id: string) {
   const start = html.indexOf(`<h2 id="${id}">`);
@@ -46,6 +31,9 @@ it("describes Omnyo and Omnyo connect at the Omnyo relay's domain", () => {
 
   expect(html).toContain("<strong>the Omnyo apps</strong>");
   expect(html).toContain('<h2 id="connect">Omnyo connect</h2>');
+  expect(markupText(html)).toContain(
+    "Depending on the relay settings, you can sign in with GitHub, an email code or Google.",
+  );
   expect(html).toContain("<code>omnyo.link</code>");
   expect(html).toContain("<code>yourhandle.omnyo.link</code>");
   expect(html).toContain("<code>OMNYO_TELEMETRY=false</code>");
@@ -134,8 +122,14 @@ it("discloses crash reports and default collector configuration accurately", () 
   expect(html).toContain(
     "Production and public desktop builds default to our first-party collector",
   );
-  expect(html).not.toContain(
-    "The iOS and Android apps send no analytics, no telemetry, and no crash reports",
+  const mobile = markupText(section(html, "apps"));
+  expect(mobile).toContain("TestFlight");
+  expect(mobile).toContain("Android as an APK");
+  expect(mobile).toContain(
+    "The mobile apps themselves send us no analytics, telemetry or crash reports.",
+  );
+  expect(mobile).toContain(
+    "The interface they load from your server sends crash reports when Crash reports is on for that server.",
   );
 });
 
@@ -239,7 +233,8 @@ it("keeps the public dictionaries matched to their event schemas", () => {
       .sort(),
   );
 
-  for (const { example } of PRODUCT_USAGE_DICTIONARY) {
+  for (const { name, example } of PRODUCT_USAGE_DICTIONARY) {
+    expect(example.event).toBe(name);
     expect(productUsageEventSchema.safeParse(example).success).toBe(true);
   }
 

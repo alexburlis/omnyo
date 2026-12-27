@@ -24,13 +24,20 @@ describe("contentPaths", () => {
     }
   });
 
-  it("puts every guide in the header's Guides menu", () => {
+  it("puts every navigation guide in the header's Guides menu", () => {
     const menuHrefs = guideMenu().flatMap((item) =>
       "links" in item ? item.links.map((link) => link.href) : [item.href],
     );
 
-    for (const link of guideLinks()) {
-      expect(menuHrefs).toContain(link.href);
-    }
+    const expected = GUIDES.filter((guide) => guide.nav)
+      .map((guide) => `/guides/${guide.slug}`)
+      .sort();
+
+    expect(menuHrefs.sort()).toEqual(expected);
+    expect(
+      guideLinks()
+        .map((link) => link.href)
+        .sort(),
+    ).toEqual(expected);
   });
 });

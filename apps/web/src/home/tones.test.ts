@@ -37,6 +37,7 @@ describe("readTones", () => {
     expect(toneBg(light, 1)).toBe("rgb(250 250 248)");
     expect(toneFg(light, 1)).toBe("rgb(12 12 13)");
     expect(toneBg(dark, 0)).toBe("rgb(19 19 18)");
+    expect(toneBg(dark, 0.5)).toBe("rgb(13 13 13)");
     expect(toneBg(dark, 1)).toBe("rgb(6 6 7)");
     expect(toneFg(dark, 0.5)).toBe("rgb(240 239 233)");
   });

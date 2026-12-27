@@ -91,12 +91,13 @@ it("crosses real loopback site and relay HTTP, then refuses a revoked package af
   let database = openRelayDatabase(path, sourceMigrationDirectories());
   let account: ReturnType<typeof createAccountApp> | undefined;
 
-  let relay = await listen((request) => {
+  function relayHandler(request: Request) {
     if (!account) throw new Error("Relay is not ready");
 
     return account.fetch(request);
-  });
+  }
 
+  let relay = await listen(relayHandler);
   const nativeFetch = globalThis.fetch;
 
   const github = createGitHubOAuthStub({
@@ -307,11 +308,7 @@ it("crosses real loopback site and relay HTTP, then refuses a revoked package af
     await copyFile(backup, path);
     database = openRelayDatabase(path, sourceMigrationDirectories());
     expect(replayRevocationJournal(database.db, journal).applied).toBe(1);
-    relay = await listen((request) => {
-      if (!account) throw new Error("Relay is not ready");
-
-      return account.fetch(request);
-    });
+    relay = await listen(relayHandler);
     mountAccount();
     expect((await nativeFetch(`${site.origin}/w/${id}`)).status).toBe(404);
     expect(

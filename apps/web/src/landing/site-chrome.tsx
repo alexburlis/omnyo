@@ -265,10 +265,6 @@ function primaryLinks(
   return showWorkflows ? [features, workflows] : [features];
 }
 
-function inCurrentSection(section: SiteSection, current?: SiteSection) {
-  return current === section;
-}
-
 function glideTo(nav: HTMLElement, target: EventTarget | null) {
   if (!(target instanceof Element)) return;
 
@@ -319,7 +315,7 @@ export function SiteNavLinks({
         <SectionLink
           key={link.href}
           {...link}
-          inSection={inCurrentSection(link.section, current)}
+          inSection={current === link.section}
           path={path}
         />
       ))}
@@ -349,18 +345,12 @@ export function SiteNavMenu({
       <nav className="site-nav-sheet" aria-label="Site">
         <div className="site-nav-sheet-group site-nav-sheet-primary">
           {primaryLinks(showWorkflows, showExplore).map((link) => (
-            <a
+            <SectionLink
               key={link.href}
-              className={
-                inCurrentSection(link.section, current)
-                  ? "is-current"
-                  : undefined
-              }
-              href={link.href}
-              aria-current={path === link.href ? "page" : undefined}
-            >
-              {link.label}
-            </a>
+              {...link}
+              inSection={current === link.section}
+              path={path}
+            />
           ))}
         </div>
         {guideMenu().map((group) =>

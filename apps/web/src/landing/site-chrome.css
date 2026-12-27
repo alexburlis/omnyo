@@ -690,15 +690,6 @@
     padding: 0 7px 0 16px;
   }
 
-  .site-nav-links {
-    display: none;
-  }
-
-  .site-nav-mobile {
-    display: block;
-    order: 3;
-  }
-
   .site-nav-mobile[open] > summary,
   .site-nav .site-nav-mobile[open] > summary {
     background: var(--fg);
@@ -879,13 +870,14 @@
     transition: none;
   }
 
-  .site-nav-panel,
-  .site-nav-sub-panel,
+  .site-nav-menu[open] > .site-nav-panel,
+  .site-nav-sub.open > .site-nav-sub-panel,
   .site-nav-sheet {
     animation: none;
   }
 
-  .site-nav[data-hidden] {
+  .site-nav[data-hidden]:not(:focus-within) {
+    transition: none;
     transform: none;
   }
 }

@@ -20,6 +20,14 @@ import {
   WINDOWS_X64_DOWNLOAD_URL,
 } from "./site";
 
+const builds = [
+  ["mac", MACOS_DOWNLOAD_URL],
+  ["windows", WINDOWS_X64_DOWNLOAD_URL],
+  ["linux", LINUX_X64_DOWNLOAD_URL],
+  ["ios", IOS_TESTFLIGHT_URL],
+  ["android", ANDROID_DOWNLOAD_URL],
+] as const;
+
 const anchors = (html: string) =>
   [...html.matchAll(/<a\b[^>]*>/gu)].map((match) => match[0]);
 
@@ -36,11 +44,10 @@ describe("download controls", () => {
         expect(link).toContain(`get-btn--${size}`);
       }
 
-      expect(html).toContain(`href="${MACOS_DOWNLOAD_URL}"`);
-      expect(html).toContain(`href="${WINDOWS_X64_DOWNLOAD_URL}"`);
-      expect(html).toContain(`href="${LINUX_X64_DOWNLOAD_URL}"`);
-      expect(html).toContain(`href="${IOS_TESTFLIGHT_URL}"`);
-      expect(html).toContain(`href="${ANDROID_DOWNLOAD_URL}"`);
+      for (const [id, href] of builds) {
+        expect(html).toContain(`get-for--${id}" href="${href}"`);
+      }
+
       expect(html).toContain(`href="${PLATFORMS_ANCHOR}"`);
       expect(html).toContain("Download for Windows (unsigned)");
       expect(html).toContain("Download Linux AppImage");
@@ -56,13 +63,15 @@ describe("download controls", () => {
     const html = renderToStaticMarkup(<PlatformRail />);
 
     expect(anchors(html)).toHaveLength(7);
-    expect(html).toContain(`href="${MACOS_DOWNLOAD_URL}"`);
-    expect(html).toContain(`href="${WINDOWS_X64_DOWNLOAD_URL}"`);
+
+    for (const [id, href] of builds) {
+      expect(html).toContain(
+        `get-is--${id}"><a class="get-rail-cell" href="${href}"`,
+      );
+    }
+
     expect(html).toContain(`href="${WINDOWS_ARM64_DOWNLOAD_URL}"`);
-    expect(html).toContain(`href="${LINUX_X64_DOWNLOAD_URL}"`);
     expect(html).toContain(`href="${LINUX_ARM64_DOWNLOAD_URL}"`);
-    expect(html).toContain(`href="${IOS_TESTFLIGHT_URL}"`);
-    expect(html).toContain(`href="${ANDROID_DOWNLOAD_URL}"`);
     expect(html).toContain("Unsigned x64 .exe");
     expect(html).toContain("ARM64 (unsigned)");
     expect(html).toContain("x64 AppImage");
@@ -90,11 +99,10 @@ describe("download controls", () => {
   it("wires hero OsDownload directly to all five builds with explicit labels", () => {
     const html = renderToStaticMarkup(<OsDownload />);
 
-    expect(html).toContain(`href="${MACOS_DOWNLOAD_URL}"`);
-    expect(html).toContain(`href="${WINDOWS_X64_DOWNLOAD_URL}"`);
-    expect(html).toContain(`href="${LINUX_X64_DOWNLOAD_URL}"`);
-    expect(html).toContain(`href="${IOS_TESTFLIGHT_URL}"`);
-    expect(html).toContain(`href="${ANDROID_DOWNLOAD_URL}"`);
+    for (const [id, href] of builds) {
+      expect(html).toContain(`osd-for--${id}" href="${href}"`);
+    }
+
     expect(html).toContain(`href="${PLATFORMS_ANCHOR}"`);
     expect(html).toContain("Download (unsigned)");
     expect(html).toContain("Windows (unsigned)");

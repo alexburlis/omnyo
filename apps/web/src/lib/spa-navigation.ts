@@ -51,7 +51,11 @@ export function isSpaPath(pathname: string): boolean {
     return false;
   }
 
-  if (pathname.includes("/file/") || pathname.endsWith("/text")) {
+  if (
+    pathname.includes("/file/") ||
+    pathname.endsWith("/text") ||
+    /^\/explore\/skills\/[^/]+\/(?:item|zip)\//u.test(pathname)
+  ) {
     return false;
   }
 
@@ -235,13 +239,7 @@ export function installSpaNavigation(router: AnyRouter): () => void {
     if (target !== null) preloadTarget(target);
   };
 
-  const onFocusIn = (event: FocusEvent) => {
-    const target = targetFromEvent(event.target);
-
-    if (target !== null) preloadTarget(target);
-  };
-
-  const onTouchOrPointerDown = (event: Event) => {
+  const onIntent = (event: Event) => {
     const target = targetFromEvent(event.target);
 
     if (target !== null) preloadTarget(target);
@@ -308,11 +306,11 @@ export function installSpaNavigation(router: AnyRouter): () => void {
   };
 
   document.addEventListener("pointerover", onPointerOver);
-  document.addEventListener("focusin", onFocusIn);
-  document.addEventListener("touchstart", onTouchOrPointerDown, {
+  document.addEventListener("focusin", onIntent);
+  document.addEventListener("touchstart", onIntent, {
     passive: true,
   });
-  document.addEventListener("pointerdown", onTouchOrPointerDown, {
+  document.addEventListener("pointerdown", onIntent, {
     passive: true,
   });
   document.addEventListener("toggle", onToggle, true);
@@ -393,9 +391,9 @@ export function installSpaNavigation(router: AnyRouter): () => void {
   return () => {
     disposed = true;
     document.removeEventListener("pointerover", onPointerOver);
-    document.removeEventListener("focusin", onFocusIn);
-    document.removeEventListener("touchstart", onTouchOrPointerDown);
-    document.removeEventListener("pointerdown", onTouchOrPointerDown);
+    document.removeEventListener("focusin", onIntent);
+    document.removeEventListener("touchstart", onIntent);
+    document.removeEventListener("pointerdown", onIntent);
     document.removeEventListener("toggle", onToggle, true);
     document.removeEventListener("click", onClick);
     window.removeEventListener("load", queueAfterSettle);
