@@ -373,6 +373,43 @@ describe("omnyo plugin catalog", () => {
     ]);
   });
 
+  it.each(["yes", "no"])(
+    "confirms interactive JSON installs on stderr (%s)",
+    async (answer) => {
+      readlineMocks.question.mockResolvedValue(answer);
+      const result = { ok: true, plugin: installedPlugin };
+      vi.mocked(fetch).mockResolvedValueOnce(json(result));
+
+      const install = runCommand(
+        ["plugin", "install", "path:/linear", "--json"],
+        register,
+      );
+
+      if (answer === "yes") {
+        await install;
+        expect(collectLogPayloads(vi.mocked(console.log))).toEqual([
+          JSON.stringify(result, null, 2),
+        ]);
+      } else {
+        await expect(install).rejects.toThrow("process.exit:1");
+        expect(fetch).not.toHaveBeenCalled();
+        expect(console.log).not.toHaveBeenCalled();
+      }
+
+      const { createInterface } = await import("node:readline/promises");
+      expect(createInterface).toHaveBeenLastCalledWith({
+        input: process.stdin,
+        output: process.stderr,
+      });
+      expect(console.error).toHaveBeenCalledWith(
+        expect.stringContaining("linear"),
+      );
+      expect(console.error).toHaveBeenCalledWith(
+        expect.stringContaining("full-trust code"),
+      );
+    },
+  );
+
   it("installs an exact bare catalog entry", async () => {
     const fetchMock = vi.mocked(fetch);
     fetchMock
