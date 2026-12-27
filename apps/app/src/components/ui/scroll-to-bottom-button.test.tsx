@@ -101,7 +101,9 @@ describe("timeline and overlay materials", () => {
         "utf8",
       );
 
-      const [base, enhanced] = css.split("@media ");
+      const [base, enhanced] = css.split(
+        /@media (?=[^{]*\(forced-colors: none\))/u,
+      );
 
       expect(base).toContain(selector);
       expect(base).toMatch(/background(?:-color)?: var\(--popover\)/u);
@@ -160,12 +162,34 @@ describe("timeline and overlay materials", () => {
     }
   });
 
-  it("limits shell filters to the composer, edge fades and active mobile backdrop", () => {
-    const css = readFileSync(join(appSourceRoot, "app.css"), "utf8").replace(
-      /\/\*[\s\S]*?\*\//gu,
-      "",
+  const shellCss = readFileSync(join(appSourceRoot, "app.css"), "utf8").replace(
+    /\/\*[\s\S]*?\*\//gu,
+    "",
+  );
+
+  it("keeps the working sweep and only skips both blurs when the footer is in flow", () => {
+    const css = shellCss.replace(/\s+/gu, " ");
+    expect(css).toContain("--footer-fade-filter: blur(18px) saturate(160%);");
+    expect(css).toContain(
+      "container-name: chat-footer; container-type: scroll-state;",
     );
 
+    const working = css.match(
+      /\[data-scroll-footer\] > \[data-page-shell-footer\]:has\( [^{}]+? > \[data-composer-working\] \) \{ ([^{}]+)@container chat-footer scroll-state\(stuck: none\) \{ ([^{}]+) \}/u,
+    );
+
+    expect(working?.[1]?.trim()).toBe(
+      "--material-composer-filter: var(--material-composer-frost);",
+    );
+    expect(working?.[2]).toBe(
+      "--material-composer-filter: none; --footer-fade-filter: none;",
+    );
+    expect(css).toContain(
+      "animation: omnyo-composer-sweep var(--composer-sweep-duration) linear infinite;",
+    );
+  });
+
+  it("limits shell filters to the composer, edge fades and active mobile backdrop", () => {
     const banner =
       "[data-follow-up-composer-anchor]:not([data-composer-prompt-visible],[data-composer-mobile-action]):has([data-composer-banner-attached]>[data-omnyo-plugin-root]>:not(:empty,[hidden]))::before";
 
@@ -174,7 +198,9 @@ describe("timeline and overlay materials", () => {
 
     const filters = [];
 
-    for (const [, selector, body] of css.matchAll(/([^{}]+)\{([^{}]*)\}/gu)) {
+    for (const [, selector, body] of shellCss.matchAll(
+      /([^{}]+)\{([^{}]*)\}/gu,
+    )) {
       const declarations = Array.from(
         body.matchAll(/((?:-webkit-)?backdrop-filter)\s*:\s*([^;}]+)/gu),
         ([, name, value]) => [name, value.trim()],
@@ -203,7 +229,7 @@ describe("timeline and overlay materials", () => {
       ),
       filter(
         "[data-scroll-footer]>[data-page-shell-footer]::before,.omnyo-compact-composer-dock::before",
-        "blur(18px) saturate(160%)",
+        "var(--footer-fade-filter)",
       ),
       filter(".omnyo-compact-home-top-fade", "var(--material-header-filter)"),
       [banner, [["backdrop-filter", "var(--material-raised-filter)"]]],
@@ -212,7 +238,7 @@ describe("timeline and overlay materials", () => {
       filter(backdrop, "none"),
     ]);
 
-    const reduced = css.match(
+    const reduced = shellCss.match(
       /@media \(prefers-reduced-transparency: reduce\)\s*\{[\s\S]*?\n\}/gu,
     );
 
