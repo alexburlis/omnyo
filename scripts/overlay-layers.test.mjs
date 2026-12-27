@@ -211,6 +211,8 @@ test("global overlay layers require explicit review under DESIGN.md", async () =
       "createDesktopDialogWindow.window BrowserWindow",
     "apps/desktop/src/desktop-find-view.ts":
       "createFindBarView WebContentsView",
+    "apps/desktop/src/desktop-toast-overlay-view.ts":
+      "createToastOverlayView WebContentsView",
     "apps/desktop/src/macos-permission-guidance.ts":
       "createMacosPermissionGuidanceController.openSettingsWithGuidance.win BrowserWindow, createMacosPermissionGuidanceController.openSettingsWithGuidance.win alwaysOnTop=true, createMacosPermissionGuidanceController.openSettingsWithGuidance setAlwaysOnTop",
     "apps/desktop/src/macos-spotlight-panel.ts":

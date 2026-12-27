@@ -47,6 +47,7 @@ try {
       smoke: "test/overlay-native.mjs",
       preload: "src/preload.ts",
       find: "src/find-bar-preload.ts",
+      toastOverlay: "src/toast-overlay-preload.ts",
     },
     outdir: out,
     outExtension: { ".js": ".cjs" },

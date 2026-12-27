@@ -1,5 +1,6 @@
 import { createRoot } from "react-dom/client";
 import { MemoryRouter } from "react-router-dom";
+import { toast as sonnerToast } from "sonner";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { TooltipProvider } from "@omnyo/shared-ui/tooltip";
 import { threadAttentionQueryKey } from "../src/hooks/cache-owners/thread-attention-cache-owner";
@@ -127,23 +128,12 @@ export async function* decisionBrowser() {
         "[data-app-toast-action]",
       );
 
-      assertReachable(install);
-      assertReachable(defer);
-      assertReachable(toast.querySelector("[data-app-toast-close]"));
-      const sample = window.inspectGeometry(toast, (el) => el === toast);
+      const close = toast.querySelector("[data-app-toast-close]");
 
-      if (
-        sample.issues.length ||
-        sample.actions !== 3 ||
-        defer.textContent !== "Later"
-      )
-        throw new Error(
-          "Unusable update notification " + JSON.stringify(sample),
-        );
+      if (!install || !defer || !close || defer.textContent !== "Later")
+        throw new Error("Missing update notification controls");
 
       yield toast.getBoundingClientRect().toJSON();
-
-      defer.click();
 
       for (let i = 0; i < 80 && toast.isConnected; i++) await nextFrame();
 
@@ -154,6 +144,44 @@ export async function* decisionBrowser() {
     }
 
     yield "dismissed";
+
+    let opened = false;
+
+    const pluginId = sonnerToast("Check Omnyo native overflow feature", {
+      description:
+        "TL;DR: Yes — PR #552 is merged and already live in 1.0.400 on Mac Pro and all 3 connected workers.",
+      action: {
+        label: "Open chat",
+        onClick: () => {
+          opened = true;
+        },
+      },
+      duration: Infinity,
+    });
+
+    try {
+      const mountedPlugin = () =>
+        Array.from(
+          document.querySelectorAll('[data-sonner-toast][data-mounted="true"]'),
+        ).find((el) => el.textContent?.includes("Open chat"));
+
+      for (let i = 0; i < 60 && !mountedPlugin(); i++) await nextFrame();
+      await settle();
+      const pluginToast = mountedPlugin();
+
+      if (!pluginToast) throw new Error("Missing plugin notification toast");
+
+      yield pluginToast.getBoundingClientRect().toJSON();
+
+      for (let i = 0; i < 80 && pluginToast.isConnected; i++) await nextFrame();
+
+      if (!opened || pluginToast.isConnected)
+        throw new Error("Open chat did not run from the native toast overlay");
+    } finally {
+      if (!opened) sonnerToast.dismiss(pluginId);
+    }
+
+    yield "plugin-dismissed";
 
     client.setQueryData(threadAttentionQueryKey, {
       callbacks: [],

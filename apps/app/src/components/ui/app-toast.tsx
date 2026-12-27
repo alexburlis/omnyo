@@ -208,6 +208,7 @@ export function AppToastContent({
   return (
     <GlassToast
       data-app-toast-surface=""
+      data-app-toast-tone={tone}
       className={cn(
         "max-w-[calc(100vw-24px)] shrink-0 py-2.5 pr-1.5 pl-2.5",
         narrowViewport
