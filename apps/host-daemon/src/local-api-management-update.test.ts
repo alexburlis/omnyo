@@ -27,7 +27,9 @@ const status: WorkerManagementStatus = {
   admission: {
     activity: null,
     held: false,
+    scope: null,
     holdOwner: null,
+    holdProviderId: null,
     directProbe: false,
     activation: false,
     blockers: [],
