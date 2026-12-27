@@ -2,7 +2,9 @@ import { describe, expect, it, vi } from "vitest";
 import type { ProviderHealth } from "@omnyo/host-daemon-contract";
 import {
   NEGATIVE_READINESS_TTL_MS,
+  PROVISIONING_READINESS_TTL_MS,
   READY_READINESS_TTL_MS,
+  UNVERIFIED_HEALTH_TTL_MS,
   checkMachineReadinessForPreflight,
   createMachineReadinessService,
   getMachineReadinessService,
@@ -260,8 +262,13 @@ describe("MachineReadinessService state machine", () => {
     const deps = {
       db,
       hub: { hasDaemonForHost: () => true },
+      pluginHostArtifacts: new Map(),
       providerRegistry: {
-        get: () => ({ info: { maintenance: { health: true } } }),
+        get: () => ({
+          pluginId: "provider-agy",
+          info: { maintenance: { health: true } },
+        }),
+        disabledProviderIds: () => new Set<string>(),
       },
       logger: { warn: vi.fn(), debug: vi.fn(), info: vi.fn() },
     } as unknown as Parameters<typeof checkMachineReadinessForPreflight>[0];
@@ -351,8 +358,13 @@ describe("MachineReadinessService state machine", () => {
     const deps = {
       db,
       hub: { hasDaemonForHost: () => true },
+      pluginHostArtifacts: new Map(),
       providerRegistry: {
-        get: () => ({ info: { maintenance: { health: true } } }),
+        get: () => ({
+          pluginId: "provider-agy",
+          info: { maintenance: { health: true } },
+        }),
+        disabledProviderIds: () => new Set<string>(),
       },
       logger: { warn: vi.fn(), debug: vi.fn(), info: vi.fn() },
     } as unknown as Parameters<typeof checkMachineReadinessForPreflight>[0];
@@ -382,5 +394,284 @@ describe("MachineReadinessService state machine", () => {
       expect(apiError.status).toBe(503);
       expect(apiError.body.code).toBe("provider_provisioning");
     }
+  });
+
+  it("memoizes unverifiable unknown health briefly without blocking every turn, while clearing on invalidate", async () => {
+    expect(UNVERIFIED_HEALTH_TTL_MS).toBeGreaterThan(0);
+
+    const db = {};
+
+    const deps = {
+      db,
+      hub: { hasDaemonForHost: () => true },
+      pluginHostArtifacts: new Map(),
+      providerRegistry: {
+        get: () => ({
+          pluginId: "provider-agy",
+          info: { maintenance: { health: true } },
+        }),
+        disabledProviderIds: () => new Set<string>(),
+      },
+      logger: { warn: vi.fn(), debug: vi.fn(), info: vi.fn() },
+    } as unknown as Parameters<typeof checkMachineReadinessForPreflight>[0];
+
+    const probeHealth = vi.fn(async () => ({
+      supported: true as const,
+      health: {
+        ...BASE_HEALTH,
+        status: "unknown" as const,
+        statusMessage:
+          "Provider binary is installed, but authentication status cannot be verified for this ACP provider.",
+      },
+    }));
+
+    const key = { hostId: "host-c", providerId: "cursor" };
+
+    const first = await checkMachineReadinessForPreflight(deps, {
+      ...key,
+      autoInstallEnabled: false,
+      probeHealth,
+    });
+
+    expect(first.kind).toBe("unhealthy");
+    expect(probeHealth).toHaveBeenCalledTimes(1);
+
+    const second = await checkMachineReadinessForPreflight(deps, {
+      ...key,
+      autoInstallEnabled: false,
+      probeHealth,
+    });
+
+    expect(second.kind).toBe("unhealthy");
+    expect(probeHealth).toHaveBeenCalledTimes(1);
+
+    invalidateReadiness(deps, { ...key, reason: "settings_updated" });
+
+    const third = await checkMachineReadinessForPreflight(deps, {
+      ...key,
+      autoInstallEnabled: false,
+      probeHealth,
+    });
+
+    expect(third.kind).toBe("unhealthy");
+    expect(probeHealth).toHaveBeenCalledTimes(2);
+
+    const authKey = { hostId: "host-c", providerId: "agy" };
+    let authStatus: "unauthenticated" | "expired" | "ready" = "unauthenticated";
+
+    const authProbe = vi.fn(async () => ({
+      supported: true as const,
+      health: { ...BASE_HEALTH, status: authStatus },
+    }));
+
+    const authFirst = await checkMachineReadinessForPreflight(deps, {
+      ...authKey,
+      autoInstallEnabled: false,
+      probeHealth: authProbe,
+    });
+
+    expect(authFirst.kind).toBe("blocked_actionable");
+    expect(authProbe).toHaveBeenCalledTimes(1);
+
+    authStatus = "expired";
+
+    const authSecond = await checkMachineReadinessForPreflight(deps, {
+      ...authKey,
+      autoInstallEnabled: false,
+      probeHealth: authProbe,
+    });
+
+    expect(authSecond.kind).toBe("blocked_actionable");
+    expect(authProbe).toHaveBeenCalledTimes(2);
+
+    authStatus = "ready";
+
+    const authThird = await checkMachineReadinessForPreflight(deps, {
+      ...authKey,
+      autoInstallEnabled: false,
+      probeHealth: authProbe,
+    });
+
+    expect(authThird.kind).toBe("ready");
+    expect(authProbe).toHaveBeenCalledTimes(3);
+  });
+
+  it("isolates readiness cache per claudeProfileBinding and actorUserId", async () => {
+    const db = {};
+    const service = getMachineReadinessService(db);
+
+    const profileA = "00000000-0000-4000-8000-00000000000a";
+    const profileB = "00000000-0000-4000-8000-00000000000b";
+
+    service.recordHealth(
+      {
+        hostId: "host-p",
+        providerId: "claude-code",
+        actorUserId: "user-1",
+        claudeProfileId: profileA,
+      },
+      BASE_HEALTH,
+    );
+    service.recordHealth(
+      {
+        hostId: "host-p",
+        providerId: "claude-code",
+        actorUserId: "user-1",
+        claudeProfileId: profileB,
+      },
+      { ...BASE_HEALTH, status: "unauthenticated" },
+    );
+
+    expect(
+      service.isFreshReady({
+        hostId: "host-p",
+        providerId: "claude-code",
+        actorUserId: "user-1",
+        claudeProfileId: profileA,
+      }),
+    ).toBe(true);
+    expect(
+      service.isFreshReady({
+        hostId: "host-p",
+        providerId: "claude-code",
+        actorUserId: "user-1",
+        claudeProfileId: profileB,
+      }),
+    ).toBe(false);
+    expect(
+      service.get({
+        hostId: "host-p",
+        providerId: "claude-code",
+        actorUserId: "user-1",
+        claudeProfileId: profileB,
+      }),
+    ).toMatchObject({ phase: "blocked_actionable", code: "auth_missing" });
+
+    service.invalidate({ hostId: "host-p", providerId: "claude-code" });
+    expect(
+      service.get({
+        hostId: "host-p",
+        providerId: "claude-code",
+        actorUserId: "user-1",
+        claudeProfileId: profileA,
+      }).phase,
+    ).toBe("unknown");
+  });
+
+  it("falls back from project-scoped lookups to host+provider entries", () => {
+    const service = createMachineReadinessService();
+
+    service.recordHealth(
+      { hostId: "host-f", providerId: "agy", actorUserId: "user-1" },
+      { ...BASE_HEALTH, status: "unauthenticated" },
+    );
+
+    expect(
+      service.get({
+        hostId: "host-f",
+        providerId: "agy",
+        projectId: "proj-42",
+        actorUserId: "user-1",
+      }),
+    ).toMatchObject({ phase: "blocked_actionable", code: "auth_missing" });
+
+    service.recordHealth({ hostId: "host-g", providerId: "agy" }, BASE_HEALTH);
+    expect(
+      service.isFreshReady({
+        hostId: "host-g",
+        providerId: "agy",
+        projectId: "proj-99",
+        actorUserId: "user-2",
+      }),
+    ).toBe(true);
+  });
+
+  it("blocks with cli_missing when autoInstallEnabled is true without an install runner, and expires provisioning TTL", async () => {
+    const db = {};
+
+    const deps = {
+      db,
+      hub: { hasDaemonForHost: () => true },
+      pluginHostArtifacts: new Map(),
+      providerRegistry: {
+        get: () => ({
+          pluginId: "provider-agy",
+          info: { maintenance: { health: true } },
+        }),
+        disabledProviderIds: () => new Set<string>(),
+      },
+      logger: { warn: vi.fn(), debug: vi.fn(), info: vi.fn() },
+    } as unknown as Parameters<typeof checkMachineReadinessForPreflight>[0];
+
+    const withoutRunner = await checkMachineReadinessForPreflight(deps, {
+      hostId: "host-m",
+      providerId: "agy",
+      autoInstallEnabled: true,
+      probeHealth: async () => ({
+        supported: true,
+        health: { ...BASE_HEALTH, status: "not_installed" },
+      }),
+    });
+
+    expect(withoutRunner.kind).toBe("blocked_actionable");
+
+    if (withoutRunner.kind === "blocked_actionable") {
+      expect(withoutRunner.state.code).toBe("cli_missing");
+    }
+
+    let now = 1_000;
+    const service = createMachineReadinessService({ now: () => now });
+    const key = { hostId: "host-ttl", providerId: "agy" };
+
+    service.applyEvent(key, {
+      type: "provisioning_started",
+      epoch: 0,
+      at: now,
+      reason: "installing",
+      actionableNextStep: null,
+    });
+    expect(service.isFreshProvisioning(key)).toBe(true);
+
+    now += PROVISIONING_READINESS_TTL_MS + 1;
+    expect(service.isFreshProvisioning(key)).toBe(false);
+  });
+
+  it("bypasses probeOnUnknown when forceRefresh is true", async () => {
+    const db = {};
+
+    const deps = {
+      db,
+      hub: { hasDaemonForHost: () => true },
+      pluginHostArtifacts: new Map(),
+      providerRegistry: {
+        get: () => ({
+          pluginId: "provider-agy",
+          info: { maintenance: { health: true } },
+        }),
+        disabledProviderIds: () => new Set<string>(),
+      },
+      logger: { warn: vi.fn(), debug: vi.fn(), info: vi.fn() },
+    } as unknown as Parameters<typeof checkMachineReadinessForPreflight>[0];
+
+    const skipped = await checkMachineReadinessForPreflight(deps, {
+      hostId: "host-u",
+      providerId: "agy",
+    });
+
+    expect(skipped).toEqual({
+      kind: "skipped",
+      reason: "health_unsupported",
+    });
+
+    const refreshed = await checkMachineReadinessForPreflight(deps, {
+      hostId: "host-u",
+      providerId: "agy",
+      forceRefresh: true,
+    });
+
+    expect(refreshed).toEqual({
+      kind: "skipped",
+      reason: "bridge_unavailable",
+    });
   });
 });

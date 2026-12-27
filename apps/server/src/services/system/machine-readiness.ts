@@ -15,8 +15,17 @@ import { resolveBridgeLaunchForProviderId } from "./provider-bridge-launch.js";
  * Positive readiness states are memoized briefly so happy-path thread creates
  * and turn dispatches avoid extra host RPCs. Negative states are NEVER served
  * from a long negative cache (0 ms TTL) and always clear on invalidation.
+ *
+ * Providers whose `provider.health` explicitly reports `status: "unknown"`
+ * (e.g., generic ACP providers without an auth probe) get a short
+ * `UNVERIFIED_HEALTH_TTL_MS` memoization window so every turn doesn't pay a
+ * blocking RPC; any invalidation / epoch bump clears it immediately.
  */
 export const READY_READINESS_TTL_MS = 60_000;
+
+export const UNVERIFIED_HEALTH_TTL_MS = 60_000;
+
+export const PROVISIONING_READINESS_TTL_MS = 120_000;
 
 export const NEGATIVE_READINESS_TTL_MS = 0;
 
@@ -42,6 +51,7 @@ export type MachineReadinessState =
       phase: "provisioning";
       invalidationEpoch: number;
       startedAt: number;
+      expiresAt: number;
       reason: string;
       actionableNextStep: string | null;
     }
@@ -63,6 +73,7 @@ export type MachineReadinessState =
       phase: "unhealthy";
       invalidationEpoch: number;
       checkedAt: number;
+      expiresAt: number | null;
       reason: string;
       actionableNextStep: string | null;
     };
@@ -86,11 +97,13 @@ export type MachineReadinessEvent =
       at: number;
       reason: string;
       actionableNextStep: string | null;
+      unverifiedTtlMs?: number;
     }
   | {
       type: "provisioning_started";
       epoch: number;
       at: number;
+      ttlMs?: number;
       reason: string;
       actionableNextStep: string | null;
     }
@@ -113,12 +126,16 @@ export interface MachineReadinessKey {
   hostId: string;
   providerId: string;
   projectId?: string | null;
+  actorUserId?: string | null;
+  claudeProfileId?: string | null;
 }
 
 export interface MachineReadinessInvalidateScope {
   hostId?: string;
   providerId?: string;
   projectId?: string | null;
+  actorUserId?: string | null;
+  claudeProfileId?: string | null;
   reason?: string;
 }
 
@@ -195,6 +212,10 @@ export function transitionMachineReadiness(
         phase: "unhealthy",
         invalidationEpoch: state.invalidationEpoch,
         checkedAt: event.at,
+        expiresAt:
+          event.unverifiedTtlMs !== undefined && event.unverifiedTtlMs > 0
+            ? event.at + event.unverifiedTtlMs
+            : null,
         reason: event.reason,
         actionableNextStep: event.actionableNextStep,
       };
@@ -206,6 +227,8 @@ export function transitionMachineReadiness(
         phase: "provisioning",
         invalidationEpoch: state.invalidationEpoch,
         startedAt: event.at,
+        expiresAt:
+          event.at + Math.max(0, event.ttlMs ?? PROVISIONING_READINESS_TTL_MS),
         reason: event.reason,
         actionableNextStep: event.actionableNextStep,
       };
@@ -227,6 +250,7 @@ export function transitionMachineReadiness(
         phase: "unhealthy",
         invalidationEpoch: state.invalidationEpoch,
         checkedAt: event.at,
+        expiresAt: null,
         reason: event.reason,
         actionableNextStep: event.actionableNextStep,
       };
@@ -237,7 +261,7 @@ export function transitionMachineReadiness(
 }
 
 export function machineReadinessKeyString(key: MachineReadinessKey): string {
-  return `${key.hostId}\0${key.providerId}\0${key.projectId ?? ""}`;
+  return `${key.hostId}\0${key.providerId}\0${key.projectId ?? ""}\0${key.actorUserId ?? ""}\0${key.claudeProfileId ?? ""}`;
 }
 
 function keyMatchesScope(
@@ -253,6 +277,20 @@ function keyMatchesScope(
   if (
     scope.projectId !== undefined &&
     (key.projectId ?? "") !== (scope.projectId ?? "")
+  ) {
+    return false;
+  }
+
+  if (
+    scope.actorUserId !== undefined &&
+    (key.actorUserId ?? "") !== (scope.actorUserId ?? "")
+  ) {
+    return false;
+  }
+
+  if (
+    scope.claudeProfileId !== undefined &&
+    (key.claudeProfileId ?? "") !== (scope.claudeProfileId ?? "")
   ) {
     return false;
   }
@@ -279,6 +317,7 @@ export function mapProviderHealthToReadinessEvent(args: {
   epoch: number;
   at: number;
   readyTtlMs: number;
+  unverifiedTtlMs?: number;
   autoInstallEnabled?: boolean;
 }): MachineReadinessEvent {
   const { providerId, health, epoch, at, readyTtlMs } = args;
@@ -317,6 +356,7 @@ export function mapProviderHealthToReadinessEvent(args: {
           type: "provisioning_started",
           epoch,
           at,
+          ttlMs: PROVISIONING_READINESS_TTL_MS,
           reason: `Provider ${providerId} CLI is missing; starting automatic installation.`,
           actionableNextStep:
             "Wait for automatic CLI installation to finish, or install it manually in Machine Settings.",
@@ -364,13 +404,17 @@ export function mapProviderHealthToReadinessEvent(args: {
           `Provider ${providerId} readiness could not be verified.`,
         actionableNextStep:
           "Check machine connectivity and provider sign-in, then retry.",
+        unverifiedTtlMs: args.unverifiedTtlMs ?? UNVERIFIED_HEALTH_TTL_MS,
       };
   }
 }
 
 export interface MachineReadinessService {
+  now(): number;
   get(key: MachineReadinessKey): MachineReadinessState;
   isFreshReady(key: MachineReadinessKey): boolean;
+  isFreshUnverified(key: MachineReadinessKey): boolean;
+  isFreshProvisioning(key: MachineReadinessKey): boolean;
   applyEvent(
     key: MachineReadinessKey,
     event: MachineReadinessEvent,
@@ -402,6 +446,7 @@ interface ReadinessEntry {
 export interface CreateMachineReadinessServiceOptions {
   now?: () => number;
   readyTtlMs?: number;
+  unverifiedTtlMs?: number;
 }
 
 export function createMachineReadinessService(
@@ -409,6 +454,7 @@ export function createMachineReadinessService(
 ): MachineReadinessService {
   const now = options.now ?? (() => Date.now());
   const readyTtlMs = options.readyTtlMs ?? READY_READINESS_TTL_MS;
+  const unverifiedTtlMs = options.unverifiedTtlMs ?? UNVERIFIED_HEALTH_TTL_MS;
   const entries = new Map<string, ReadinessEntry>();
   const listeners = new Set<MachineReadinessInvalidateListener>();
 
@@ -422,6 +468,12 @@ export function createMachineReadinessService(
           hostId: key.hostId,
           providerId: key.providerId,
           ...(key.projectId === undefined ? {} : { projectId: key.projectId }),
+          ...(key.actorUserId === undefined
+            ? {}
+            : { actorUserId: key.actorUserId }),
+          ...(key.claudeProfileId === undefined
+            ? {}
+            : { claudeProfileId: key.claudeProfileId }),
         },
         state: initialMachineReadinessState(0),
         inFlight: null,
@@ -447,17 +499,66 @@ export function createMachineReadinessService(
     }
   }
 
-  const service: MachineReadinessService = {
-    get(key) {
-      const entry = entries.get(machineReadinessKeyString(key));
+  function resolveEntry(key: MachineReadinessKey): ReadinessEntry | undefined {
+    const exact = entries.get(machineReadinessKeyString(key));
 
-      return entry?.state ?? initialMachineReadinessState(0);
+    if (exact !== undefined) return exact;
+
+    if (key.projectId != null && key.projectId !== "") {
+      const hostProvider = entries.get(
+        machineReadinessKeyString({
+          hostId: key.hostId,
+          providerId: key.providerId,
+          actorUserId: key.actorUserId,
+          claudeProfileId: key.claudeProfileId,
+        }),
+      );
+
+      if (hostProvider !== undefined) return hostProvider;
+    }
+
+    if (key.actorUserId != null && key.actorUserId !== "") {
+      const hostProviderNoActor = entries.get(
+        machineReadinessKeyString({
+          hostId: key.hostId,
+          providerId: key.providerId,
+          claudeProfileId: key.claudeProfileId,
+        }),
+      );
+
+      if (hostProviderNoActor !== undefined) return hostProviderNoActor;
+    }
+
+    return undefined;
+  }
+
+  const service: MachineReadinessService = {
+    now,
+
+    get(key) {
+      return resolveEntry(key)?.state ?? initialMachineReadinessState(0);
     },
 
     isFreshReady(key) {
       const state = service.get(key);
 
       return state.phase === "ready" && state.expiresAt > now();
+    },
+
+    isFreshUnverified(key) {
+      const state = service.get(key);
+
+      return (
+        state.phase === "unhealthy" &&
+        state.expiresAt !== null &&
+        state.expiresAt > now()
+      );
+    },
+
+    isFreshProvisioning(key) {
+      const state = service.get(key);
+
+      return state.phase === "provisioning" && state.expiresAt > now();
     },
 
     applyEvent(key, event) {
@@ -513,6 +614,7 @@ export function createMachineReadinessService(
         epoch,
         at: now(),
         readyTtlMs,
+        unverifiedTtlMs,
         autoInstallEnabled: recordOptions.autoInstallEnabled,
       });
 
@@ -566,8 +668,10 @@ export function createMachineReadinessService(
           reason: "manual_refresh",
         });
       } else if (
-        entry.state.phase === "ready" &&
-        entry.state.expiresAt > now()
+        (entry.state.phase === "ready" && entry.state.expiresAt > now()) ||
+        (entry.state.phase === "unhealthy" &&
+          entry.state.expiresAt !== null &&
+          entry.state.expiresAt > now())
       ) {
         return entry.state;
       }
@@ -581,6 +685,11 @@ export function createMachineReadinessService(
 
       const epoch = entry.state.invalidationEpoch;
       apply(entry, { type: "probe_started", at: now() });
+
+      const flight = {
+        epoch,
+        promise: Promise.resolve(entry.state),
+      };
 
       const promise = (async () => {
         try {
@@ -614,13 +723,14 @@ export function createMachineReadinessService(
               "Check machine connectivity and provider sign-in, then retry.",
           });
         } finally {
-          if (entry.inFlight?.promise === promise) {
+          if (entry.inFlight === flight) {
             entry.inFlight = null;
           }
         }
       })();
 
-      entry.inFlight = { epoch, promise };
+      flight.promise = promise;
+      entry.inFlight = flight;
 
       return promise;
     },
@@ -704,6 +814,13 @@ export interface MachineReadinessPreflightArgs {
   claudeProfileBinding?: ClaudeProfileBinding | null;
   autoInstallEnabled?: boolean;
   forceRefresh?: boolean;
+  /**
+   * When true, synchronously run a `provider.health` host RPC even when the
+   * machine's readiness state is still `unknown`. Defaults to `false` for
+   * normal dispatch paths so unprobed hosts and test harnesses without a
+   * `provider.health` responder never block for `COMMAND_TIMEOUT_MS`.
+   */
+  probeOnUnknown?: boolean;
   onProvisioningStarted?: (args: {
     hostId: string;
     providerId: string;
@@ -784,20 +901,39 @@ export async function checkMachineReadinessForPreflight(
     hostId: args.hostId,
     providerId: args.providerId,
     ...(args.projectId === undefined ? {} : { projectId: args.projectId }),
+    ...(args.actorUserId === undefined
+      ? {}
+      : { actorUserId: args.actorUserId }),
+    ...(args.claudeProfileBinding == null
+      ? {}
+      : { claudeProfileId: args.claudeProfileBinding.profileId }),
   };
 
   const service = getMachineReadinessService(deps.db);
 
-  if (!args.forceRefresh) {
-    const current = service.get(key);
+  const current = service.get(key);
 
+  if (!args.forceRefresh) {
     if (current.phase === "ready" && service.isFreshReady(key)) {
       return { kind: "ready", state: current };
     }
 
-    if (current.phase === "provisioning") {
+    if (current.phase === "unhealthy" && service.isFreshUnverified(key)) {
+      return { kind: "unhealthy", state: current };
+    }
+
+    if (current.phase === "provisioning" && service.isFreshProvisioning(key)) {
       return { kind: "provisioning", state: current };
     }
+  }
+
+  if (
+    current.phase === "unknown" &&
+    !args.forceRefresh &&
+    args.probeHealth === undefined &&
+    args.probeOnUnknown !== true
+  ) {
+    return { kind: "skipped", reason: "health_unsupported" };
   }
 
   let runProbe = args.probeHealth;
@@ -841,9 +977,10 @@ export async function checkMachineReadinessForPreflight(
       });
   }
 
-  const autoInstallEnabled =
-    args.autoInstallEnabled ??
-    getAppSettings(deps.db).autoUpdateProviderClisOnStartup;
+  const canStartProvisioning =
+    args.onProvisioningStarted !== undefined &&
+    (args.autoInstallEnabled ??
+      getAppSettings(deps.db).autoUpdateProviderClisOnStartup);
 
   const actorUserId = args.actorUserId ?? LOCAL_OWNER_USER_ID;
   let unsupportedResult = false;
@@ -885,9 +1022,10 @@ export async function checkMachineReadinessForPreflight(
         providerId: args.providerId,
         health,
         epoch,
-        at: Date.now(),
+        at: service.now(),
         readyTtlMs: READY_READINESS_TTL_MS,
-        autoInstallEnabled,
+        unverifiedTtlMs: UNVERIFIED_HEALTH_TTL_MS,
+        autoInstallEnabled: canStartProvisioning,
       });
     },
     { forceRefresh: args.forceRefresh },

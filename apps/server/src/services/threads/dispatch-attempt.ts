@@ -807,6 +807,8 @@ async function runDispatchAttempt(
     reattemptThread: null,
   };
 
+  let didForceRefreshReadiness = false;
+
   const continueThroughCoreWaits = async (): Promise<void> => {
     if (recovery) assertCheckoutResumeCurrent(deps.db, thread, recovery);
 
@@ -1087,20 +1089,25 @@ async function runDispatchAttempt(
 
         const ownerUserId = getThread(deps.db, thread.id)?.ownerUserId;
 
+        const shouldForceRefresh =
+          args.retryOf !== undefined && !didForceRefreshReadiness;
+
+        didForceRefreshReadiness = true;
+
         const readiness = await checkMachineReadinessForPreflight(deps, {
           hostId: startHost,
           providerId: thread.providerId,
-          projectId: thread.projectId,
           ...(ownerUserId === undefined ? {} : { actorUserId: ownerUserId }),
           claudeProfileBinding: thread.claudeProfileBinding ?? null,
-          ...(args.retryOf === undefined ? {} : { forceRefresh: true }),
+          ...(shouldForceRefresh ? { forceRefresh: true } : {}),
         });
 
         if (readiness.kind === "blocked_actionable") {
           throw toMachineReadinessApiError(readiness, {
             hostId: startHost,
             providerId: thread.providerId,
-            projectId: thread.projectId,
+            ...(ownerUserId === undefined ? {} : { actorUserId: ownerUserId }),
+            claudeProfileId: thread.claudeProfileBinding?.profileId ?? null,
           });
         }
 
@@ -1109,7 +1116,10 @@ async function runDispatchAttempt(
             throw toMachineReadinessApiError(readiness, {
               hostId: startHost,
               providerId: thread.providerId,
-              projectId: thread.projectId,
+              ...(ownerUserId === undefined
+                ? {}
+                : { actorUserId: ownerUserId }),
+              claudeProfileId: thread.claudeProfileBinding?.profileId ?? null,
             });
           }
 
@@ -1331,21 +1341,26 @@ async function runDispatchAttempt(
   ) {
     const ownerUserId = getThread(deps.db, thread.id)?.ownerUserId;
 
+    const shouldForceRefresh =
+      args.retryOf !== undefined && !didForceRefreshReadiness;
+
+    didForceRefreshReadiness = true;
+
     const readiness = await checkMachineReadinessForPreflight(deps, {
       hostId: environment.hostId,
       providerId: thread.providerId,
-      projectId: thread.projectId,
       ...(environment.path ? { cwd: environment.path } : {}),
       ...(ownerUserId === undefined ? {} : { actorUserId: ownerUserId }),
       claudeProfileBinding: thread.claudeProfileBinding ?? null,
-      ...(args.retryOf === undefined ? {} : { forceRefresh: true }),
+      ...(shouldForceRefresh ? { forceRefresh: true } : {}),
     });
 
     if (readiness.kind === "blocked_actionable") {
       throw toMachineReadinessApiError(readiness, {
         hostId: environment.hostId,
         providerId: thread.providerId,
-        projectId: thread.projectId,
+        ...(ownerUserId === undefined ? {} : { actorUserId: ownerUserId }),
+        claudeProfileId: thread.claudeProfileBinding?.profileId ?? null,
       });
     }
 
@@ -1354,7 +1369,8 @@ async function runDispatchAttempt(
         throw toMachineReadinessApiError(readiness, {
           hostId: environment.hostId,
           providerId: thread.providerId,
-          projectId: thread.projectId,
+          ...(ownerUserId === undefined ? {} : { actorUserId: ownerUserId }),
+          claudeProfileId: thread.claudeProfileBinding?.profileId ?? null,
         });
       }
 

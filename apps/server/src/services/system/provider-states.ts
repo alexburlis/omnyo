@@ -81,7 +81,13 @@ async function getProviderState(
   }
 
   const readiness = getMachineReadinessService(deps.db);
-  const readinessKey = { hostId: args.hostId, providerId: args.provider.id };
+
+  const readinessKey = {
+    hostId: args.hostId,
+    providerId: args.provider.id,
+    actorUserId: args.actorUserId,
+  };
+
   const probeEpoch = readiness.get(readinessKey).invalidationEpoch;
 
   try {
@@ -194,7 +200,10 @@ export function invalidateProviderStatesCache(
   deps: Pick<AppDeps, "db" | "providerRegistry">,
   scope: MachineReadinessInvalidateScope = {},
 ): void {
-  clearProviderStatesEntries(deps, scope);
+  if (!subscribedProviderStatesDbs.has(deps.db)) {
+    clearProviderStatesEntries(deps, scope);
+  }
+
   getMachineReadinessService(deps.db).invalidate(scope);
 }
 

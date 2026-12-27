@@ -1503,7 +1503,6 @@ export async function createThreadFromRequest(
       const readiness = await checkMachineReadinessForPreflight(deps, {
         hostId: placedHostId,
         providerId: request.providerId,
-        projectId: request.projectId,
         ...(modelCatalogCwd === undefined ? {} : { cwd: modelCatalogCwd }),
         actorUserId: ownerUserId,
         claudeProfileBinding: request.claudeProfileBinding ?? null,
@@ -1516,7 +1515,8 @@ export async function createThreadFromRequest(
         throw toMachineReadinessApiError(readiness, {
           hostId: placedHostId,
           providerId: request.providerId,
-          projectId: request.projectId,
+          actorUserId: ownerUserId,
+          claudeProfileId: request.claudeProfileBinding?.profileId ?? null,
         });
       }
     }
