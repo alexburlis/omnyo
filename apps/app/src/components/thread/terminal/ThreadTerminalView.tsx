@@ -1045,7 +1045,16 @@ function mountThreadTerminal({
   let resizeObserver: ResizeObserver | null = null;
 
   const reportDocumentVisibility = () => {
-    attached?.transport.setVisible(document.visibilityState === "visible");
+    const visible = document.visibilityState === "visible";
+    attached?.transport.setVisible(visible);
+
+    if (attached !== null && !attached.parked) {
+      if (visible) {
+        attachTerminalWebgl(attached);
+      } else {
+        disposeTerminalWebgl(attached);
+      }
+    }
   };
 
   const attachRuntime = (runtime: TerminalRuntime) => {

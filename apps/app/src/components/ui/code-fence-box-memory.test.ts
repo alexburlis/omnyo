@@ -1,12 +1,5 @@
 // @vitest-environment jsdom
-import {
-  afterEach,
-  beforeEach,
-  describe,
-  expect,
-  it,
-  vi,
-} from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   recallCodeFenceBox,
   rememberCodeFenceBox,
@@ -79,5 +72,24 @@ describe("code fence box memory", () => {
     for (const width of [420, 600, 800]) {
       expect(recallCodeFenceBox("msg_widths", 0, width)?.width).toBe(width);
     }
+  });
+
+  it("resets trimScheduled after a trim runs so later writes schedule another trim", () => {
+    for (let index = 1; index <= STORED_MESSAGES; index += 1) {
+      window.localStorage.setItem(
+        messageKey(`b${index}`),
+        JSON.stringify({ seen: index, fences: { "0": [BOX] } }),
+      );
+    }
+
+    rememberCodeFenceBox("b-new-1", 0, BOX);
+    expect(idleCallbacks).toHaveLength(1);
+    runIdleCallbacks();
+    expect(window.localStorage.getItem(messageKey("b1"))).toBeNull();
+
+    rememberCodeFenceBox("b-new-2", 0, BOX);
+    expect(idleCallbacks).toHaveLength(1);
+    runIdleCallbacks();
+    expect(window.localStorage.getItem(messageKey("b2"))).toBeNull();
   });
 });

@@ -8,7 +8,7 @@ import { threadDetailBootstrapQueryKey } from "@/hooks/queries/query-keys";
 
 export const KEPT_THREAD_VIEW_LIMIT = 3;
 
-export const COARSE_POINTER_KEPT_THREAD_VIEW_LIMIT = 2;
+export const COARSE_POINTER_KEPT_THREAD_VIEW_LIMIT = 1;
 
 export const THREAD_VIEW_INTENT_DELAY_MS = 140;
 

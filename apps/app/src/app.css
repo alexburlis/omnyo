@@ -1700,7 +1700,11 @@ html[data-window-vibrancy]
 :root[data-document-hidden] .omnyo-rail-wiggle,
 :root[data-document-hidden] .omnyo-hero-chip,
 :root[data-document-hidden] .omnyo-voice-eq-bar,
-:root[data-document-hidden] .omnyo-spinner {
+:root[data-document-hidden] .omnyo-spinner,
+:root[data-document-hidden] .animate-shine,
+:root[data-document-hidden] .animate-spin,
+:root[data-document-hidden] .animate-pulse,
+:root[data-document-hidden] .animate-indeterminate-progress {
   animation-play-state: paused;
 }
 

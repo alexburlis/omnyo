@@ -422,69 +422,9 @@ function readCodexBusyDrainBytes(): number | null {
   );
 }
 
-const TOP_MEMORY_UNIT_MULTIPLIERS: Record<string, number> = {
-  "": 1,
-  B: 1,
-  K: 1024,
-  M: 1024 ** 2,
-  G: 1024 ** 3,
-  T: 1024 ** 4,
-};
-
-function parseTopMemoryBytes(stdout: string, pid: number): number | null {
-  const pidPrefix = `${pid}`;
-
-  for (const line of stdout.split(/\r?\n/u)) {
-    const trimmed = line.trim();
-
-    if (!trimmed.startsWith(pidPrefix)) {
-      continue;
-    }
-
-    const parts = trimmed.split(/\s+/u);
-
-    if (parts[0] !== pidPrefix || parts.length < 2) {
-      continue;
-    }
-
-    const match = /^(\d+(?:\.\d+)?)([BKMGT]?)[+-]?$/iu.exec(parts[1] ?? "");
-
-    if (match === null) {
-      continue;
-    }
-
-    const amount = Number(match[1]);
-
-    const multiplier =
-      TOP_MEMORY_UNIT_MULTIPLIERS[(match[2] ?? "").toUpperCase()];
-
-    if (Number.isFinite(amount) && multiplier !== undefined) {
-      return Math.round(amount * multiplier);
-    }
-  }
-
-  return null;
-}
-
 async function readProcessFootprintBytes(pid: number): Promise<number | null> {
   if (process.platform === "win32") {
     return null;
-  }
-
-  if (process.platform === "darwin") {
-    try {
-      const { stdout } = await execFileAsync(
-        "/usr/bin/top",
-        ["-l", "1", "-stats", "pid,mem", "-pid", String(pid)],
-        { timeout: 3_000 },
-      );
-
-      const parsed = parseTopMemoryBytes(stdout, pid);
-
-      if (parsed !== null) {
-        return parsed;
-      }
-    } catch {}
   }
 
   try {
@@ -772,6 +712,13 @@ interface SharedCodexAppServer {
   initPromise: Promise<InitializedChild>;
   attachedSessions: Set<CodexBridgeSession>;
   sandboxReads: Map<string, ReturnType<typeof readCodexSandboxControl>>;
+  sandboxCache: Map<
+    string,
+    {
+      value: Awaited<ReturnType<typeof readCodexSandboxControl>>;
+      expiresAt: number;
+    }
+  >;
   threadLifecycle: SharedThreadLifecycleRegistry<CodexBridgeSession>;
   subagentToRootCodexThreadId: Map<string, string>;
   activeStartingSession: CodexBridgeSession | null;
@@ -1801,6 +1748,7 @@ function acquireSharedConnection(
     initPromise,
     attachedSessions: new Set(),
     sandboxReads: new Map(),
+    sandboxCache: new Map(),
     threadLifecycle: new SharedThreadLifecycleRegistry(),
     subagentToRootCodexThreadId: new Map(),
     activeStartingSession: null,
@@ -2886,19 +2834,37 @@ const UNREAD_SANDBOX_CONTROL: CodexSandboxControl = {
   workspaceNetworkAccess: false,
 };
 
+const CODEX_SANDBOX_CACHE_TTL_MS = 30_000;
+
 function inspectSandbox(
   connection: CodexAppServerConnection,
   shared: SharedCodexAppServer | null,
   cwd: string,
 ) {
   if (!shared) return readCodexSandboxControl(connection, cwd);
+
+  const cached = shared.sandboxCache.get(cwd);
+
+  if (cached !== undefined && cached.expiresAt > Date.now()) {
+    return Promise.resolve(cached.value);
+  }
+
   const pending = shared.sandboxReads.get(cwd);
 
   if (pending) return pending;
 
-  const read = readCodexSandboxControl(connection, cwd).finally(() => {
-    shared.sandboxReads.delete(cwd);
-  });
+  const read = readCodexSandboxControl(connection, cwd)
+    .then((value) => {
+      shared.sandboxCache.set(cwd, {
+        value,
+        expiresAt: Date.now() + CODEX_SANDBOX_CACHE_TTL_MS,
+      });
+
+      return value;
+    })
+    .finally(() => {
+      shared.sandboxReads.delete(cwd);
+    });
 
   shared.sandboxReads.set(cwd, read);
 
