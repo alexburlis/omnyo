@@ -1340,11 +1340,23 @@ function isIPadOSWebKit(): boolean {
   return isAppleWebKit && isIPad;
 }
 
-function usePostCompositionKeyDownEvents(): WeakSet<KeyboardEvent> {
-  const ref = useRef<WeakSet<KeyboardEvent> | null>(null);
-  ref.current ??= new WeakSet<KeyboardEvent>();
+function withSkippedEditorChange(
+  skipRef: { current: boolean },
+  fn: () => void,
+): void {
+  skipRef.current = true;
 
-  return ref.current;
+  try {
+    fn();
+  } finally {
+    skipRef.current = false;
+  }
+}
+
+function usePostCompositionKeyDownEvents(): WeakSet<KeyboardEvent> {
+  const [events] = useState(() => new WeakSet<KeyboardEvent>());
+
+  return events;
 }
 
 function isIPadHardwareEnterCandidate(event: KeyboardEvent): boolean {
@@ -2637,13 +2649,10 @@ export function PromptBoxInternal({
     triggerKeyRef.current = "";
 
     if (changed) {
-      try {
-        skipEditorChangeRef.current = true;
+      withSkippedEditorChange(skipEditorChangeRef, () => {
         cancelPromptThreadLinkPaste(editor);
         editor.commands.setContent(promptEditorContentFromValue(nextValue));
-      } finally {
-        skipEditorChangeRef.current = false;
-      }
+      });
     } else {
       const end = TextSelection.atEnd(editor.state.doc);
 
@@ -2974,8 +2983,7 @@ export function PromptBoxInternal({
       setSelectedSuggestionKey(null);
       clearQuery();
 
-      try {
-        skipEditorChangeRef.current = true;
+      withSkippedEditorChange(skipEditorChangeRef, () => {
         targetEditor
           .chain()
           .focus()
@@ -2991,9 +2999,7 @@ export function PromptBoxInternal({
             ...(trailingText ? [{ type: "text", text: trailingText }] : []),
           ])
           .run();
-      } finally {
-        skipEditorChangeRef.current = false;
-      }
+      });
 
       finishApply(targetEditor);
     },

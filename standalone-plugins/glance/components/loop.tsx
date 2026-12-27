@@ -112,16 +112,42 @@ export function useChatLoop(threadId: string): LoopSource {
 
   useEffect(() => {
     void refresh();
-    const timer = setInterval(() => void refresh(), pollMs);
 
-    return () => clearInterval(timer);
+    const timer = setInterval(() => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      void refresh();
+    }, pollMs);
+
+    const onVisibilityChange = () => {
+      if (!document.hidden) void refresh();
+    };
+
+    document.addEventListener("visibilitychange", onVisibilityChange);
+
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
   }, [refresh]);
 
   useEffect(() => {
     if (!hasLoop) return;
-    const timer = setInterval(() => setNow(Date.now()), 1_000);
 
-    return () => clearInterval(timer);
+    const timer = setInterval(() => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      setNow(Date.now());
+    }, 1_000);
+
+    const onVisibilityChange = () => {
+      if (!document.hidden) setNow(Date.now());
+    };
+
+    document.addEventListener("visibilitychange", onVisibilityChange);
+
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
   }, [hasLoop]);
 
   return {

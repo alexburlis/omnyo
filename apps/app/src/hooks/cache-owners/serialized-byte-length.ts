@@ -1,19 +1,25 @@
-const encoder = new TextEncoder();
-
-const buffer = new Uint8Array(16 * 1024);
-
 export function serializedByteLength(serialized: string): number {
-  let offset = 0;
   let bytes = 0;
 
-  while (offset < serialized.length) {
-    const { read, written } = encoder.encodeInto(
-      serialized.slice(offset),
-      buffer,
-    );
+  for (let i = 0; i < serialized.length; i += 1) {
+    const code = serialized.charCodeAt(i);
 
-    offset += read;
-    bytes += written;
+    if (code < 0x80) {
+      bytes += 1;
+    } else if (code < 0x800) {
+      bytes += 2;
+    } else if (code >= 0xd800 && code <= 0xdbff && i + 1 < serialized.length) {
+      const next = serialized.charCodeAt(i + 1);
+
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        bytes += 4;
+        i += 1;
+      } else {
+        bytes += 3;
+      }
+    } else {
+      bytes += 3;
+    }
   }
 
   return bytes;

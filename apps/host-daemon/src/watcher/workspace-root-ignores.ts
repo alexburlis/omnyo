@@ -256,6 +256,34 @@ function listAncestorDirectories(relativePath: string): string[] {
     .map((_segment, index) => segments.slice(0, index + 1).join("/"));
 }
 
+const MAX_IGNORE_CLASSIFICATION_ENTRIES = 4_096;
+
+function setBoundedMap<K, V>(map: Map<K, V>, key: K, value: V): void {
+  if (map.has(key)) {
+    map.delete(key);
+  } else if (map.size >= MAX_IGNORE_CLASSIFICATION_ENTRIES) {
+    const oldest = map.keys().next().value;
+
+    if (oldest !== undefined) map.delete(oldest);
+  }
+
+  map.set(key, value);
+}
+
+function addBoundedSet<T>(set: Set<T>, value: T): void {
+  if (set.has(value)) {
+    return;
+  }
+
+  if (set.size >= MAX_IGNORE_CLASSIFICATION_ENTRIES) {
+    const oldest = set.values().next().value;
+
+    if (oldest !== undefined) set.delete(oldest);
+  }
+
+  set.add(value);
+}
+
 function createIgnoredPathFilter(args: {
   cwd: string;
   repositories: readonly string[];
@@ -293,7 +321,8 @@ function createIgnoredPathFilter(args: {
         }
 
         for (const ignoredDirectory of ignored) {
-          lateIgnoredDirectories.add(
+          addBoundedSet(
+            lateIgnoredDirectories,
             joinRelativePath(repository, ignoredDirectory),
           );
         }
@@ -310,7 +339,7 @@ function createIgnoredPathFilter(args: {
     );
 
     for (const relativeDirectory of relativeDirectories) {
-      classifications.set(relativeDirectory, classification);
+      setBoundedMap(classifications, relativeDirectory, classification);
     }
 
     return classification;
@@ -346,7 +375,7 @@ function createIgnoredPathFilter(args: {
         const repository = findDeepestRepository(args.repositories, directory);
 
         if (repository === undefined) {
-          classifications.set(directory, Promise.resolve());
+          setBoundedMap(classifications, directory, Promise.resolve());
           continue;
         }
 

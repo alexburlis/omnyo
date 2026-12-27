@@ -58,6 +58,7 @@ interface StageInjectedSkillSourcesArgs {
   fetchSkillTree?: FetchSkillTree;
   injectedSkillSources: readonly HostDaemonInjectedSkillSource[];
   logger?: InjectedSkillsLogger;
+  useLocalSkillTreeMemo?: boolean;
   collectLocalTree?: (
     source: LocalInjectedSkillSource,
   ) => Promise<LocalSkillCollection>;
@@ -1338,7 +1339,11 @@ async function localSkillSourceSignature(
     const dirStat = await fs.lstat(source.sourceRootPath);
     const fileStat = await fs.lstat(source.skillFilePath);
 
-    return `${dirStat.mtimeMs}:${dirStat.ctimeMs}:${dirStat.size}|${fileStat.mtimeMs}:${fileStat.ctimeMs}:${fileStat.size}`;
+    if (dirStat.isSymbolicLink() || fileStat.isSymbolicLink()) {
+      return null;
+    }
+
+    return `${dirStat.ino}:${dirStat.mtimeMs}:${dirStat.ctimeMs}:${dirStat.size}|${fileStat.ino}:${fileStat.mtimeMs}:${fileStat.ctimeMs}:${fileStat.size}`;
   } catch {
     return null;
   }
@@ -1437,7 +1442,10 @@ export async function stageInjectedSkillSources(
     }
 
     const collectLocal = args.collectLocalTree ?? collectLocalSkillSource;
-    const useMemo = args.collectLocalTree === undefined;
+
+    const useMemo =
+      args.useLocalSkillTreeMemo ?? args.collectLocalTree === undefined;
+
     let nextLocalIndex = 0;
 
     const workerCount = Math.min(

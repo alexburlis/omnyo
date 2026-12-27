@@ -63,7 +63,7 @@ import {
 import {
   AUTO_COMPACTION_METADATA_NAMESPACE,
   getLatestMaintenanceRequest,
-  readAutoCompactionMetadata,
+  parseAutoCompactionMetadataJson,
 } from "./maintenance-run.js";
 
 export interface ThreadWorkSource {
@@ -213,7 +213,10 @@ function readMaintenanceBases(
 
   for (let offset = 0; offset < ids.length; offset += 400) {
     for (const row of db
-      .select({ threadId: threadPluginMetadata.threadId })
+      .select({
+        threadId: threadPluginMetadata.threadId,
+        metadataJson: threadPluginMetadata.metadataJson,
+      })
       .from(threadPluginMetadata)
       .where(
         and(
@@ -225,9 +228,8 @@ function readMaintenanceBases(
         ),
       )
       .all()) {
-      const snapshot = readAutoCompactionMetadata(
-        db,
-        row.threadId,
+      const snapshot = parseAutoCompactionMetadataJson(
+        row.metadataJson,
       ).basisSnapshot;
 
       if (snapshot !== null) result.set(row.threadId, snapshot);

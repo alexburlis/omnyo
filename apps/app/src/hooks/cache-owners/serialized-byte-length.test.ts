@@ -19,17 +19,15 @@ it.each([
   );
 });
 
-it("reuses a bounded buffer across UTF-8 chunks and calls", () => {
+it("counts UTF-8 bytes without allocating buffers or invoking TextEncoder", () => {
   const encode = vi.spyOn(TextEncoder.prototype, "encodeInto");
 
   try {
     const length = serializedByteLength("é".repeat(32768));
     const next = serializedByteLength("cache");
-    const buffers = encode.mock.calls.map(([, buffer]) => buffer);
     expect(length).toBe(65536);
     expect(next).toBe(5);
-    expect(buffers.length).toBeGreaterThan(2);
-    expect(new Set(buffers).size).toBe(1);
+    expect(encode).not.toHaveBeenCalled();
   } finally {
     encode.mockRestore();
   }

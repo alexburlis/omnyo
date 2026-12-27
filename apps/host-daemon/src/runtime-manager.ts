@@ -1158,6 +1158,7 @@ export class RuntimeManager {
     return stageInjectedSkillSources({
       dataDir: this.options.dataDir,
       collectLocalTree: collectIsolatedLocalSkillSource,
+      useLocalSkillTreeMemo: true,
       injectedSkillSources: args.injectedSkillSources,
       ...(this.options.fetchSkillTree !== undefined
         ? { fetchSkillTree: this.options.fetchSkillTree }

@@ -1354,6 +1354,13 @@
       container-type: scroll-state;
     }
 
+    [data-scroll-footer] > [data-page-shell-footer] {
+      @container chat-footer scroll-state(stuck: none) {
+        --material-composer-filter: none;
+        --footer-fade-filter: none;
+      }
+    }
+
     [data-scroll-footer]
       > [data-page-shell-footer]:has(
         [data-follow-up-composer-anchor][data-composer-prompt-visible]
@@ -1718,17 +1725,8 @@ html[data-window-vibrancy]
   }
 }
 
-:root[data-document-hidden] [data-composer-working]::before,
-:root[data-document-hidden] [data-composer-working]::after,
-:root[data-document-hidden] .omnyo-rail-wiggle,
-:root[data-document-hidden] .omnyo-hero-chip,
-:root[data-document-hidden] .omnyo-voice-eq-bar,
-:root[data-document-hidden] .omnyo-spinner,
-:root[data-document-hidden] .animate-shine,
-:root[data-document-hidden] .animate-spin,
-:root[data-document-hidden] .animate-pulse,
-:root[data-document-hidden] .animate-indeterminate-progress {
-  animation-play-state: paused;
+:root[data-document-hidden] :is(*, *::before, *::after) {
+  animation-play-state: paused !important;
 }
 
 @keyframes omnyo-composer-sweep {
