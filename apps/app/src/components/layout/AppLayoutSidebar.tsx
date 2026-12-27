@@ -11,7 +11,6 @@ import {
   useSidebarHeaderActions,
 } from "@/components/sidebar/SidebarHeaderActions";
 import { SidebarFooterStateProvider } from "@/components/sidebar/SidebarFooterState";
-import { SettingsSidebar } from "@/components/settings/SettingsSidebar";
 import { ResourceSidebar } from "@/components/tools/ResourceSidebar";
 import { SectionSidebar } from "@/components/sidebar/SectionSidebar";
 import {
@@ -23,10 +22,7 @@ import { useSidebarScope } from "@/components/sidebar/sidebarScope";
 import { PluginSlotMount } from "@/components/plugin/PluginSlotMount";
 import type { PluginNavPanelSlot } from "@/lib/plugin-slots";
 import { ThreadActionSurfaceVisibility } from "@/lib/thread-actions/thread-action-registry";
-import {
-  useCloseMobileSidebar,
-  useIsSidebarCompactViewport,
-} from "@/components/ui/sidebar.js";
+import { useCloseMobileSidebar } from "@/components/ui/sidebar.js";
 
 export type AppLayoutSidebarMode = "app" | "settings" | "plugins";
 
@@ -126,9 +122,8 @@ export const AppLayoutSidebar = memo(function AppLayoutSidebar({
   settingsToggleRoutePath,
 }: AppLayoutSidebarProps) {
   const sidebarScope = useSidebarScope();
-  const compact = useIsSidebarCompactViewport();
 
-  const bodyMode = compact && mode === "settings" ? "app" : mode;
+  const bodyMode = mode === "plugins" ? "plugins" : "app";
 
   const scopeKey =
     sidebarScope.kind === "inbox" ? "inbox" : sidebarScope.projectId;
@@ -208,13 +203,7 @@ export const AppLayoutSidebar = memo(function AppLayoutSidebar({
         settingsToggleRoutePath={settingsToggleRoutePath}
         alternateBody={
           <>
-            {bodyMode === "settings" ? (
-              <SettingsSidebar
-                onResizeMouseDown={onResizeMouseDown}
-                onResetSidebarWidth={onResetSidebarWidth}
-                isResizing={isResizing}
-              />
-            ) : mode === "plugins" ? (
+            {mode === "plugins" ? (
               <ResourceSidebar
                 key={mode}
                 workspace={mode}

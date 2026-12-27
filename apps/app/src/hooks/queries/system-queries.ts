@@ -1,5 +1,6 @@
-import { useCallback, useSyncExternalStore } from "react";
+import { useCallback, useContext, useSyncExternalStore } from "react";
 import {
+  QueryClientContext,
   notifyManager,
   partialMatchKey,
   queryOptions,
@@ -26,6 +27,7 @@ import type {
   SystemVersionResponse,
 } from "@omnyo/server-contract";
 import type { HostProviderCliStatusResponse as ProviderCliStatusResponse } from "@omnyo/server-contract";
+import { appQueryClient } from "@/lib/app-query-client";
 import { OmnyoHttpError, sdk } from "@/lib/sdk";
 import { hydrateSystemConfigKeybindings } from "@/lib/hydrate-system-config";
 import { isAbortLikeError } from "@/lib/mutation-errors";
@@ -637,12 +639,17 @@ export function useCliSkillsStatus(options?: QueryOptions) {
 }
 
 export function useSystemVersion(options?: QueryOptions) {
-  return useQuery<SystemVersionResponse>({
-    queryKey: systemVersionQueryKey(),
-    queryFn: ({ signal }) => sdk.system.version({ signal }),
-    enabled: options?.enabled ?? true,
-    ...SERVER_SESSION_QUERY_POLICY,
-  });
+  const queryClient = useContext(QueryClientContext) ?? appQueryClient;
+
+  return useQuery<SystemVersionResponse>(
+    {
+      queryKey: systemVersionQueryKey(),
+      queryFn: ({ signal }) => sdk.system.version({ signal }),
+      enabled: options?.enabled ?? true,
+      ...SERVER_SESSION_QUERY_POLICY,
+    },
+    queryClient,
+  );
 }
 
 interface UseHostProviderCliStatusArgs {

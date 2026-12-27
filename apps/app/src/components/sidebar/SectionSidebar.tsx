@@ -20,8 +20,8 @@ import { COARSE_POINTER_ICON_SIZE_CLASS } from "@omnyo/shared-ui/coarse-pointer-
 import { cn } from "@omnyo/shared-ui/lib/utils";
 import {
   SidebarContent,
-  useCloseMobileSidebar,
   useIsSidebarCompactViewport,
+  useOptionalSidebarActions,
 } from "@/components/ui/sidebar.js";
 import { useSidebarHeaderActions } from "./SidebarHeaderActions";
 import { SidebarListHeader } from "./SidebarListHeader";
@@ -48,13 +48,13 @@ export function SectionSidebarIcon({ name }: { name: IconName }) {
 
 function SectionSidebarOpenItem({ to }: { to: string }) {
   const navigate = useNavigate();
-  const closeOnMobile = useCloseMobileSidebar();
+  const closeOnMobile = useOptionalSidebarActions()?.closeMobileSidebar;
 
   return (
     <ContextMenuItem
       onSelect={() => {
         void navigate(to);
-        closeOnMobile();
+        closeOnMobile?.();
       }}
     >
       <Icon name="ArrowUpRight" aria-hidden="true" />
@@ -79,7 +79,7 @@ export function SectionSidebarRow({
   >;
   to: string;
 }) {
-  const closeOnMobile = useCloseMobileSidebar();
+  const closeOnMobile = useOptionalSidebarActions()?.closeMobileSidebar;
   const inRouter = useInRouterContext();
 
   return (
@@ -95,7 +95,7 @@ export function SectionSidebarRow({
           <Link
             to={to}
             {...intent}
-            onClick={closeOnMobile}
+            onClick={() => closeOnMobile?.()}
             aria-current={active ? "page" : undefined}
           >
             {children}
@@ -128,7 +128,7 @@ export function SectionSidebarActionRow({
   onClick: () => void;
   testId?: string;
 }) {
-  const closeOnMobile = useCloseMobileSidebar();
+  const closeOnMobile = useOptionalSidebarActions()?.closeMobileSidebar;
 
   return (
     <ContextMenu>
@@ -140,7 +140,7 @@ export function SectionSidebarActionRow({
           data-section-nav=""
           className={SECTION_NAV_ROW_CLASS}
           onClick={() => {
-            closeOnMobile();
+            closeOnMobile?.();
             onClick();
           }}
         >
@@ -154,7 +154,7 @@ export function SectionSidebarActionRow({
       >
         <ContextMenuItem
           onSelect={() => {
-            closeOnMobile();
+            closeOnMobile?.();
             onClick();
           }}
         >

@@ -50,20 +50,25 @@ vi.mock("./settings-nav", () => ({
 
 vi.mock("@/views/settings-view-split", () => ({
   getSettingsRouteIntent: () => ({}),
-  SettingsRoute: () => {
+  SettingsRoute: ({ showSidebar = true }: { showSidebar?: boolean } = {}) => {
     const navigate = useNavigate();
 
     if (useIsCompactViewport()) return <div>Compact index</div>;
 
     return (
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <button onClick={() => void navigate("/threads/example")}>
-            Open chat
-          </button>
-        </TooltipTrigger>
-        <TooltipContent>Open in the app window</TooltipContent>
-      </Tooltip>
+      <div
+        data-testid="mock-settings-route"
+        data-show-sidebar={String(showSidebar)}
+      >
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <button onClick={() => void navigate("/threads/example")}>
+              Open chat
+            </button>
+          </TooltipTrigger>
+          <TooltipContent>Open in the app window</TooltipContent>
+        </Tooltip>
+      </div>
     );
   },
 }));
@@ -85,6 +90,10 @@ it("renders Settings and its tooltip outside AppLayout under the app root provid
     </MemoryRouter>,
   );
   expect(screen.getByTestId("settings-window-shell")).toBeTruthy();
+  expect(screen.getAllByTestId("settings-sidebar-body")).toHaveLength(1);
+  expect(screen.getByTestId("mock-settings-route").dataset.showSidebar).toBe(
+    "false",
+  );
   expect(screen.queryByText("Compact index")).toBeNull();
   expect(
     screen.getByRole("link", { name: "General" }).getAttribute("aria-current"),

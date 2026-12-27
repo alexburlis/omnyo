@@ -796,11 +796,10 @@ export function AppNavRail({
     (space) => space.id === (resolvedSpace ?? shownSpace),
   )?.label;
 
-  const title = !isAppMode
-    ? activeItemId === PLUGINS_NAVIGATION_ITEM_ID
+  const title =
+    activeItemId === PLUGINS_NAVIGATION_ITEM_ID
       ? "Plugins"
-      : "Settings"
-    : (toolsById.get(activeItemId ?? "")?.label ?? spaceLabel ?? "Apps");
+      : (toolsById.get(activeItemId ?? "")?.label ?? spaceLabel ?? "Apps");
 
   const foldApps = !useInterfaceOption("apps");
   const [disclosed, setDisclosed] = useAtom(appStripDisclosedAtom);
