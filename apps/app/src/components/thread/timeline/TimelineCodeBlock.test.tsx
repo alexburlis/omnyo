@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   highlightCommand,
   structuredOutputLanguage,
@@ -21,11 +21,21 @@ describe("highlighted tool details", () => {
     expect(element.querySelectorAll("span").length).toBeGreaterThan(3);
   });
 
-  it("only classifies complete structured JSON as JSON", () => {
-    expect(structuredOutputLanguage('{"ok":true}')).toBe("json");
-    expect(structuredOutputLanguage("[1,2]")).toBe("json");
-    expect(structuredOutputLanguage("[running] build started")).toBeNull();
-    expect(structuredOutputLanguage('{"ok":')).toBeNull();
+  it("only classifies complete structured JSON as JSON without calling JSON.parse for unmatched delimiters", () => {
+    const parseSpy = vi.spyOn(JSON, "parse");
+
+    try {
+      expect(structuredOutputLanguage("[running] build started")).toBeNull();
+      expect(structuredOutputLanguage('{"ok":')).toBeNull();
+      expect(structuredOutputLanguage('  {"ok": true  ')).toBeNull();
+      expect(parseSpy).not.toHaveBeenCalled();
+
+      expect(structuredOutputLanguage('{"ok":true}')).toBe("json");
+      expect(structuredOutputLanguage("  [1,2] \n")).toBe("json");
+      expect(parseSpy).toHaveBeenCalledTimes(2);
+    } finally {
+      parseSpy.mockRestore();
+    }
   });
 
   it("keeps the full command accessible and stops the running cue on completion", () => {

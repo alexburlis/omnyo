@@ -19,6 +19,7 @@ import { ingestThreadDetailBootstrap } from "./thread-detail-cache-owner";
 import {
   THREAD_TIMELINE_DISPLAY_CACHE_MAX_AGE_MS,
   admitThreadTimelineHistory,
+  exceedsTimelineRowsTextBudget,
   getThreadOpenRuntimeId,
   getThreadTimelineRuntimeId,
   rememberThreadTimelineRuntimeId,
@@ -404,6 +405,17 @@ export function createThreadOpenSnapshotWriter(queryClient: QueryClient) {
   let writerAccount = snapshotAccount(queryClient);
   const pending = new Set<string>();
   const deleted = new Set<string>();
+
+  const lastWrittenByThreadId = new Map<
+    string,
+    {
+      account: string;
+      runtimeId: string;
+      bootstrap: ThreadWithIncludesResponse;
+      timeline: ThreadTimelineResponse;
+    }
+  >();
+
   let targets: ReadonlySet<string> = new Set();
   let timer: ReturnType<typeof setTimeout> | null = null;
   let disposed = false;
@@ -455,6 +467,29 @@ export function createThreadOpenSnapshotWriter(queryClient: QueryClient) {
         )
           continue;
 
+        const previous = lastWrittenByThreadId.get(threadId);
+
+        if (
+          previous !== undefined &&
+          previous.account === account &&
+          previous.runtimeId === runtimeId &&
+          previous.bootstrap === bootstrap &&
+          previous.timeline === timeline
+        ) {
+          continue;
+        }
+
+        if (
+          exceedsTimelineRowsTextBudget(
+            timeline.rows,
+            THREAD_OPEN_SNAPSHOT_MAX_RECORD_BYTES,
+          )
+        ) {
+          lastWrittenByThreadId.delete(threadId);
+          deleted.add(threadId);
+          continue;
+        }
+
         const record: SnapshotRecord = {
           account,
           schema: SNAPSHOT_SCHEMA_VERSION,
@@ -467,12 +502,25 @@ export function createThreadOpenSnapshotWriter(queryClient: QueryClient) {
           timeline,
         };
 
-        if (measureBytes(record) <= THREAD_OPEN_SNAPSHOT_MAX_RECORD_BYTES)
+        if (measureBytes(record) <= THREAD_OPEN_SNAPSHOT_MAX_RECORD_BYTES) {
           records.push(record);
-        else deleted.add(threadId);
+          lastWrittenByThreadId.set(threadId, {
+            account,
+            runtimeId,
+            bootstrap,
+            timeline,
+          });
+        } else {
+          lastWrittenByThreadId.delete(threadId);
+          deleted.add(threadId);
+        }
       }
 
       pending.clear();
+
+      for (const threadId of deleted) {
+        lastWrittenByThreadId.delete(threadId);
+      }
 
       const deletedKeys = [...deleted].map((threadId) =>
         snapshotKey(origin, threadId),

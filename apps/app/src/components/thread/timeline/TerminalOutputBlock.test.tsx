@@ -71,6 +71,64 @@ it("adds contrast styling only to ANSI span attributes without mutating literal 
   );
 });
 
+it("skips JSON.parse while streaming and switches to highlighted JSON on completion", () => {
+  const parseSpy = vi.spyOn(JSON, "parse");
+  const jsonOutput = '{"ok":true,"count":42}';
+
+  try {
+    const view = render(
+      <TerminalOutputBlock
+        commandLine=""
+        exitCode={null}
+        metadataLines={[]}
+        output={jsonOutput}
+        streaming={true}
+      />,
+    );
+
+    expect(parseSpy).not.toHaveBeenCalled();
+    expect(view.container.querySelector(".whitespace-pre")?.textContent).toBe(
+      jsonOutput,
+    );
+
+    view.rerender(
+      <TerminalOutputBlock
+        commandLine=""
+        exitCode={0}
+        metadataLines={[]}
+        output={jsonOutput}
+        streaming={false}
+      />,
+    );
+
+    expect(parseSpy).toHaveBeenCalledTimes(1);
+    expect(
+      view.container.querySelector("code.omnyo-code-highlight"),
+    ).not.toBeNull();
+  } finally {
+    parseSpy.mockRestore();
+  }
+});
+
+it("renders plain non-ANSI output as text without escaping bugs", () => {
+  const text = "ok <script>alert(1)</script> & ready\nline 2";
+
+  const { container } = render(
+    <TerminalOutputBlock
+      commandLine=""
+      exitCode={0}
+      metadataLines={[]}
+      output={text}
+      streaming={false}
+    />,
+  );
+
+  expect(container.querySelector("script")).toBeNull();
+  const outputNode = container.querySelector(".whitespace-pre");
+  expect(outputNode?.textContent).toBe(text);
+  expect(outputNode?.innerHTML).toContain("&lt;script&gt;");
+});
+
 function renderOutput(output: string): HTMLElement {
   const { container } = render(
     <TerminalOutputBlock

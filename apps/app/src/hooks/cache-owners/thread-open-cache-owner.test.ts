@@ -19,6 +19,7 @@ import {
 } from "../queries/query-keys";
 import {
   clearPersistedThreadTimelineDisplays,
+  estimateThreadTimelineBytes,
   forgetThreadOpenCache,
   hasThreadOpenDisplay,
   normalizeThreadTimelineVisitedPages,
@@ -548,5 +549,63 @@ describe("persisted display writes for opened chats", () => {
     } finally {
       unregister();
     }
+  });
+
+  it("estimates UTF-16 text bytes and extrapolates large tool payloads past the node budget", () => {
+    const text = "a".repeat(10_000);
+
+    const textBytes = estimateThreadTimelineBytes({
+      ...makeThreadTimelineResponse({ runtimeId: "runtime" }),
+      rows: [
+        conversationRow({
+          id: "u1",
+          role: "assistant",
+          threadId: "thread",
+          turnId: "t1",
+          seq: 1,
+          text,
+        }),
+      ],
+    });
+
+    expect(textBytes).toBeGreaterThanOrEqual(20_000);
+
+    const largeItems = Array.from({ length: 2_500 }, () => ({
+      value: "x".repeat(100),
+    }));
+
+    const payloadBytes = estimateThreadTimelineBytes({
+      ...makeThreadTimelineResponse({ runtimeId: "runtime" }),
+      rows: [
+        {
+          id: "tool-1",
+          kind: "work",
+          workKind: "tool",
+          threadId: "thread",
+          turnId: "t1",
+          sourceSeqStart: 1,
+          sourceSeqEnd: 1,
+          createdAt: 1,
+          startedAt: 1,
+          completedAt: 1,
+          status: "completed",
+          title: "Search",
+          toolName: "search",
+          toolArgs: { items: largeItems },
+          output: null,
+          detail: null,
+          error: null,
+          durationMs: 1,
+          callId: "c1",
+          parentToolCallId: null,
+          childRows: [],
+          presentation: null,
+        } as unknown as Parameters<
+          typeof estimateThreadTimelineBytes
+        >[0]["rows"][number],
+      ],
+    });
+
+    expect(payloadBytes).toBeGreaterThan(2_500 * 200);
   });
 });

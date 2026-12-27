@@ -116,11 +116,11 @@ export function ToolCallDetailBlock({
   const hasOutput = output.trim().length > 0;
 
   const outputLanguage = useMemo(
-    () => structuredOutputLanguage(output),
-    [output],
+    () => (streaming ? null : structuredOutputLanguage(output)),
+    [output, streaming],
   );
 
-  const inputJson = JSON.stringify(args, null, 2);
+  const inputJson = useMemo(() => JSON.stringify(args, null, 2), [args]);
 
   return (
     <ContextMenu>
@@ -144,7 +144,7 @@ export function ToolCallDetailBlock({
             <TimelineDetailScroll
               size="base"
               streaming={streaming}
-              contentKey={output}
+              contentKey={String(output.length)}
               scrollClassName="px-4 pb-2 font-mono text-xs leading-relaxed text-muted-foreground"
             >
               {outputLanguage === null ? (

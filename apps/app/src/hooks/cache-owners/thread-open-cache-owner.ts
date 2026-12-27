@@ -294,7 +294,7 @@ function enforceThreadTimelineBudget(
 function estimateJsonValueBytes(
   value: unknown,
   depth = 0,
-  budget = { remainingNodes: 256 },
+  budget = { remainingNodes: 1024 },
 ): number {
   if (value === null || value === undefined || budget.remainingNodes <= 0) {
     return 0;
@@ -310,20 +310,39 @@ function estimateJsonValueBytes(
 
   if (Array.isArray(value)) {
     let total = 32;
+    let visited = 0;
 
     for (const item of value) {
-      if (budget.remainingNodes <= 0) break;
+      if (budget.remainingNodes <= 0) {
+        if (visited > 0 && value.length > visited) {
+          total = 32 + Math.round((total - 32) * (value.length / visited));
+        }
+
+        break;
+      }
+
       total += estimateJsonValueBytes(item, depth + 1, budget);
+      visited += 1;
     }
 
     return total;
   }
 
+  const entries = Object.entries(value);
   let total = 64;
+  let visited = 0;
 
-  for (const [key, entry] of Object.entries(value)) {
-    if (budget.remainingNodes <= 0) break;
-    total += key.length + estimateJsonValueBytes(entry, depth + 1, budget);
+  for (const [key, entry] of entries) {
+    if (budget.remainingNodes <= 0) {
+      if (visited > 0 && entries.length > visited) {
+        total = 64 + Math.round((total - 64) * (entries.length / visited));
+      }
+
+      break;
+    }
+
+    total += key.length * 2 + estimateJsonValueBytes(entry, depth + 1, budget);
+    visited += 1;
   }
 
   return total;
@@ -454,13 +473,20 @@ function exceedsTextBudget(
   return false;
 }
 
+export function exceedsTimelineRowsTextBudget(
+  rows: readonly TimelineRow[],
+  maxBytes: number,
+): boolean {
+  return exceedsTextBudget(rows, maxBytes);
+}
+
 function estimateTimelineRowBytes(row: TimelineRow, depth = 0): number {
   const cachedByDepth = estimatedTimelineRowBytesCache.get(row);
   const cached = cachedByDepth?.get(depth);
 
   if (cached !== undefined) return cached;
 
-  let total = 192 + timelineRowBaseTextLength(row);
+  let total = 384 + timelineRowBaseTextLength(row) * 2;
 
   if (row.kind === "work") {
     if (row.workKind === "tool" && row.toolArgs !== null) {
@@ -499,7 +525,9 @@ function estimateTimelineRowBytes(row: TimelineRow, depth = 0): number {
   return total;
 }
 
-function estimateThreadTimelineBytes(response: ThreadTimelineResponse): number {
+export function estimateThreadTimelineBytes(
+  response: ThreadTimelineResponse,
+): number {
   let total = 256;
 
   for (const row of response.rows) {

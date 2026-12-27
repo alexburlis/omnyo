@@ -345,7 +345,128 @@ describe("thread open snapshots", () => {
       writer.dispose();
     }
   });
+
+  it("skips JSON.stringify and writes when bootstrap/timeline references are unchanged or rows exceed max bytes", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("requestIdleCallback", (run: () => void) => run());
+    const { data, storePutCount } = installSnapshotStoreWithCounts();
+    const queryClient = client();
+    const snapshot = record();
+    rememberThreadOpenRuntimeId(queryClient, "runtime");
+    rememberThreadTimelineRuntimeId(queryClient, "thread", "runtime");
+    const writer = createThreadOpenSnapshotWriter(queryClient);
+    writer.setTargets(new Set(["thread"]));
+    const stringifySpy = vi.spyOn(JSON, "stringify");
+
+    const recordStringifyCalls = () =>
+      stringifySpy.mock.calls.filter(
+        ([value]) =>
+          typeof value === "object" &&
+          value !== null &&
+          !Array.isArray(value) &&
+          "timeline" in value,
+      );
+
+    try {
+      await queryClient.fetchQuery({
+        queryKey: threadDetailBootstrapQueryKey("thread"),
+        queryFn: async () => snapshot.bootstrap,
+        staleTime: 0,
+      });
+      await queryClient.fetchQuery({
+        queryKey: threadTimelineQueryKey("thread"),
+        queryFn: async () => snapshot.timeline,
+        staleTime: 0,
+      });
+      await vi.advanceTimersByTimeAsync(THREAD_OPEN_SNAPSHOT_WRITE_DELAY_MS);
+      expect(data.size).toBe(1);
+      expect(storePutCount()).toBe(1);
+
+      stringifySpy.mockClear();
+      await queryClient.fetchQuery({
+        queryKey: threadTimelineQueryKey("thread"),
+        queryFn: async () => snapshot.timeline,
+        staleTime: 0,
+      });
+      await vi.advanceTimersByTimeAsync(THREAD_OPEN_SNAPSHOT_WRITE_DELAY_MS);
+      expect(storePutCount()).toBe(1);
+      expect(recordStringifyCalls()).toHaveLength(0);
+
+      stringifySpy.mockClear();
+
+      const oversizedTimeline = {
+        ...snapshot.timeline,
+        rows: [
+          conversationRow({
+            id: "huge",
+            threadId: "thread",
+            text: "a".repeat(2 * 1024 * 1024 + 16),
+          }),
+        ],
+      };
+
+      await queryClient.fetchQuery({
+        queryKey: threadTimelineQueryKey("thread"),
+        queryFn: async () => oversizedTimeline,
+        staleTime: 0,
+      });
+      await vi.advanceTimersByTimeAsync(THREAD_OPEN_SNAPSHOT_WRITE_DELAY_MS);
+      expect(data.size).toBe(0);
+      expect(recordStringifyCalls()).toHaveLength(0);
+    } finally {
+      stringifySpy.mockRestore();
+      writer.dispose();
+    }
+  });
 });
+
+function installSnapshotStoreWithCounts() {
+  const data = new Map<string, unknown>();
+  const getKeys: string[] = [];
+  let puts = 0;
+
+  const makeRequest = <T>(result: T) => {
+    const request = {
+      result,
+      onsuccess: null as null | (() => void),
+    };
+
+    queueMicrotask(() => request.onsuccess?.());
+
+    return request;
+  };
+
+  const store = {
+    get: (key: string) => {
+      getKeys.push(key);
+
+      return makeRequest(data.get(key));
+    },
+    put: (value: { key: string }) => {
+      puts += 1;
+      data.set(value.key, value);
+    },
+    delete: (key: string) => data.delete(key),
+  };
+
+  vi.stubGlobal("indexedDB", {
+    open: () =>
+      makeRequest({
+        transaction: () => {
+          const transaction = {
+            objectStore: () => store,
+            oncomplete: null as null | (() => void),
+          };
+
+          queueMicrotask(() => transaction.oncomplete?.());
+
+          return transaction;
+        },
+      }),
+  });
+
+  return { data, getKeys, storePutCount: () => puts };
+}
 
 function installSnapshotStore() {
   const data = new Map<string, unknown>();

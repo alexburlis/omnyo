@@ -3501,9 +3501,8 @@ function TimelineRowsList({
 
   const windowEnabled =
     initialWindow.start === 0 &&
-    hasPagedHistory === true &&
     isTopLevelList &&
-    items.length >= 24;
+    (hasPagedHistory === true ? items.length >= 24 : items.length >= 48);
 
   const observedHeights = useHistoryRowWindow(listRef, windowEnabled);
 

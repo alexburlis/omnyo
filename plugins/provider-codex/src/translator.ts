@@ -1969,6 +1969,41 @@ export function createCodexEventTranslator(
     );
   }
 
+  function compactAdjacentTextDeltas(
+    deltas: readonly ThreadDelta[],
+  ): ThreadDelta[] {
+    if (deltas.length < 2) return [...deltas];
+
+    const compacted: ThreadDelta[] = [];
+
+    for (const delta of deltas) {
+      const previous = compacted.at(-1);
+
+      if (
+        previous !== undefined &&
+        (delta.kind === "item.textDelta" ||
+          delta.kind === "item.outputDelta") &&
+        previous.kind === delta.kind &&
+        previous.channel === delta.channel &&
+        previous.providerTurnId === delta.providerTurnId &&
+        previous.noTurnFallback === delta.noTurnFallback &&
+        previous.key.providerItemId === delta.key.providerItemId &&
+        previous.key.channel === delta.key.channel &&
+        previous.key.parentRef === delta.key.parentRef
+      ) {
+        compacted[compacted.length - 1] = {
+          ...previous,
+          text: `${previous.text}${delta.text}`,
+        };
+        continue;
+      }
+
+      compacted.push(delta);
+    }
+
+    return compacted;
+  }
+
   function releaseChild(
     threadId: string,
     pending: PendingChild,
@@ -2011,7 +2046,7 @@ export function createCodexEventTranslator(
       deltas.push(...routeNotification(notification, threadId));
     }
 
-    return deltas;
+    return compactAdjacentTextDeltas(deltas);
   }
 
   function releasePendingChildren(

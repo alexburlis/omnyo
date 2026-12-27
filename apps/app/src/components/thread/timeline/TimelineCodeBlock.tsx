@@ -42,8 +42,36 @@ export function highlightCommand(command: string): string {
   return highlightMarkdownCode({ code: command, language: "shell" });
 }
 
+function isWhitespaceCodeUnit(code: number): boolean {
+  return code === 32 || code === 9 || code === 10 || code === 13 || code === 12;
+}
+
 export function structuredOutputLanguage(output: string): "json" | null {
-  if (output.length > 128_000 || !/^[\s]*[[{]/u.test(output)) return null;
+  if (output.length > 128_000) return null;
+
+  let start = 0;
+
+  while (
+    start < output.length &&
+    isWhitespaceCodeUnit(output.charCodeAt(start))
+  ) {
+    start += 1;
+  }
+
+  if (start >= output.length) return null;
+
+  let end = output.length - 1;
+
+  while (end > start && isWhitespaceCodeUnit(output.charCodeAt(end))) {
+    end -= 1;
+  }
+
+  const first = output[start];
+  const last = output[end];
+
+  if (!((first === "{" && last === "}") || (first === "[" && last === "]"))) {
+    return null;
+  }
 
   try {
     JSON.parse(output);
