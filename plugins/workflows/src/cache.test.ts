@@ -32,6 +32,22 @@ function cacheInput(): WorkflowCallCacheInput {
   };
 }
 
+function withSelection(patch: Partial<WorkflowCallCacheInput["selection"]>) {
+  return (input: WorkflowCallCacheInput) => ({
+    ...input,
+    selection: { ...input.selection, ...patch },
+  });
+}
+
+function withExecution(
+  patch: Partial<WorkflowCallCacheInput["executionSemantics"]>,
+) {
+  return (input: WorkflowCallCacheInput) => ({
+    ...input,
+    executionSemantics: { ...input.executionSemantics, ...patch },
+  });
+}
+
 describe("workflow call cache identity", () => {
   it("is deterministic and independent of recursive object key order", () => {
     const first = cacheInput();
@@ -71,34 +87,10 @@ describe("workflow call cache identity", () => {
       "prompt",
       (input: WorkflowCallCacheInput) => ({ ...input, prompt: "Changed" }),
     ],
-    [
-      "provider",
-      (input: WorkflowCallCacheInput) => ({
-        ...input,
-        selection: { ...input.selection, providerId: "claude-code" },
-      }),
-    ],
-    [
-      "model",
-      (input: WorkflowCallCacheInput) => ({
-        ...input,
-        selection: { ...input.selection, model: "gpt-5.7" },
-      }),
-    ],
-    [
-      "reasoning",
-      (input: WorkflowCallCacheInput) => ({
-        ...input,
-        selection: { ...input.selection, reasoningLevel: "high" },
-      }),
-    ],
-    [
-      "permission",
-      (input: WorkflowCallCacheInput) => ({
-        ...input,
-        selection: { ...input.selection, permissionMode: "auto" },
-      }),
-    ],
+    ["provider", withSelection({ providerId: "claude-code" })],
+    ["model", withSelection({ model: "gpt-5.7" })],
+    ["reasoning", withSelection({ reasoningLevel: "high" })],
+    ["permission", withSelection({ permissionMode: "auto" })],
     [
       "schema",
       (input: WorkflowCallCacheInput) => ({
@@ -108,34 +100,13 @@ describe("workflow call cache identity", () => {
     ],
     [
       "worker prompt protocol",
-      (input: WorkflowCallCacheInput) => ({
-        ...input,
-        executionSemantics: {
-          ...input.executionSemantics,
-          workerPromptVersion: "worker-prompt-v2",
-        },
-      }),
+      withExecution({ workerPromptVersion: "worker-prompt-v2" }),
     ],
     [
       "result protocol",
-      (input: WorkflowCallCacheInput) => ({
-        ...input,
-        executionSemantics: {
-          ...input.executionSemantics,
-          resultProtocolVersion: "structured-result-v2",
-        },
-      }),
+      withExecution({ resultProtocolVersion: "structured-result-v2" }),
     ],
-    [
-      "repair limit",
-      (input: WorkflowCallCacheInput) => ({
-        ...input,
-        executionSemantics: {
-          ...input.executionSemantics,
-          maxRepairAttempts: 3,
-        },
-      }),
-    ],
+    ["repair limit", withExecution({ maxRepairAttempts: 3 })],
   ])("invalidates when %s changes", (_field, change) => {
     const original = cacheInput();
     expect(computeWorkflowCallCacheKey(change(original))).not.toBe(

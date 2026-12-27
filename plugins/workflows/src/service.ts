@@ -1,7 +1,6 @@
 import { WorkerHistory } from "./bot-replay.js";
 import type { WorkerCore } from "./bot-contract.js";
 import { createHash } from "node:crypto";
-import Ajv, { type ValidateFunction } from "ajv";
 import type { PluginApi } from "@omnyo/plugin-sdk";
 import { z } from "zod";
 import {
@@ -12,7 +11,6 @@ import {
 } from "./cache.js";
 import {
   assertBoundedJson,
-  canonicalizeJson,
   SCHEMA_LIMITS,
   VALUE_LIMITS,
 } from "./json-value.js";
@@ -82,7 +80,7 @@ import type {
   WorkflowReference,
 } from "./types.js";
 import { utf8Prefix } from "./utf8.js";
-import { parseStoredAgentOptions } from "./validation.js";
+import { parseStoredAgentOptions, validateValue } from "./validation.js";
 import { prepareWorkflowSource } from "./workflow-input.js";
 import { resolveWorkflowPlacement } from "./placement.js";
 
@@ -106,12 +104,6 @@ const MAX_REPAIR_ATTEMPTS = 2;
 const WORKER_PROMPT_VERSION = "workflow-worker-prompt-v1";
 
 const RESULT_PROTOCOL_VERSION = "workflow-result-protocol-v1";
-
-const MAX_COMPILED_VALIDATORS = 256;
-
-const sharedAjv = new Ajv({ strict: false, allErrors: true });
-
-const compiledValidatorCache = new Map<string, ValidateFunction>();
 
 const NOTIFICATION_RETRY_BASE_MS = 1_000;
 
@@ -212,53 +204,6 @@ function normalizeWholeOutputJsonFence(text: string): string {
   const fenced = /^```(?:json)?[\t ]*\r?\n([\s\S]*)\r?\n```$/i.exec(trimmed);
 
   return fenced?.[1] ?? trimmed;
-}
-
-function getCompiledValidator(schema: JsonSchema): ValidateFunction {
-  const key = canonicalizeJson(schema);
-  const cached = compiledValidatorCache.get(key);
-
-  if (cached !== undefined) {
-    compiledValidatorCache.delete(key);
-    compiledValidatorCache.set(key, cached);
-
-    return cached;
-  }
-
-  const compiled = sharedAjv.compile(schema);
-
-  if (compiledValidatorCache.size >= MAX_COMPILED_VALIDATORS) {
-    const oldest = compiledValidatorCache.keys().next();
-
-    if (!oldest.done) compiledValidatorCache.delete(oldest.value);
-  }
-
-  compiledValidatorCache.set(key, compiled);
-
-  return compiled;
-}
-
-function validateValue(
-  schema: JsonSchema,
-  value: JsonValue,
-): { valid: true } | { valid: false; error: string } {
-  try {
-    assertBoundedJson(schema, "JSON Schema", SCHEMA_LIMITS);
-    assertBoundedJson(value, "JSON value", VALUE_LIMITS);
-    const validate = getCompiledValidator(schema);
-
-    if (validate(value)) return { valid: true };
-
-    return {
-      valid: false,
-      error: sharedAjv.errorsText(validate.errors, {
-        separator: "; ",
-        dataVar: "value",
-      }),
-    };
-  } catch (error) {
-    return { valid: false, error: message(error) };
-  }
 }
 
 function resultToolParameters(
@@ -1787,11 +1732,7 @@ export function createWorkflowService(
           return { cacheKey, selection, placement };
         };
 
-        const identity = previousCacheKey.then(computeIdentity, async () => {
-          replay.prefix = false;
-
-          return computeIdentity(null);
-        });
+        const identity = previousCacheKey.then(computeIdentity);
 
         previousCacheKey = identity.then(
           (value) => value.cacheKey,
@@ -1819,7 +1760,6 @@ export function createWorkflowService(
         );
 
         inFlightCalls.add(call);
-        void call.catch(() => undefined);
         void call
           .finally(() => {
             inFlightCalls.delete(call);
@@ -2005,7 +1945,6 @@ export function createWorkflowService(
         result: null,
         error: `Workflow run timed out after ${settings.totalRunTimeoutMs} ms`,
       });
-      controllers.get(run.id)?.abort();
     }
   }
 

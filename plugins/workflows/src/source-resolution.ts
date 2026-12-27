@@ -240,16 +240,12 @@ export async function resolveWorkflowSource(
     mode.kind === "name"
       ? workflowNamePath(environment.path, mode.name)
       : (() => {
-          if (mode.scriptPathBase === null) {
-            return resolveConfinedWorkflowPath(
-              environment.path,
-              mode.scriptPath,
-            );
-          }
-
           const flavor = pathFlavor(environment.path);
 
-          if (flavor.isAbsolute(mode.scriptPath)) {
+          if (
+            mode.scriptPathBase === null ||
+            flavor.isAbsolute(mode.scriptPath)
+          ) {
             return resolveConfinedWorkflowPath(
               environment.path,
               mode.scriptPath,

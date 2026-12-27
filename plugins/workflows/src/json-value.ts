@@ -24,18 +24,8 @@ export const FORBIDDEN_JSON_KEYS: ReadonlySet<string> = new Set([
   "prototype",
 ]);
 
-function quoteKey(value: string): string {
-  const encoded = JSON.stringify(value);
-
-  if (encoded === undefined) {
-    throw new Error("Could not encode a JSON string");
-  }
-
-  return encoded;
-}
-
 function childPath(path: string, key: string, bracketed: boolean): string {
-  return bracketed ? `${path}[${quoteKey(key)}]` : `${path}.${key}`;
+  return bracketed ? `${path}[${JSON.stringify(key)}]` : `${path}.${key}`;
 }
 
 interface WalkOptions {
@@ -72,7 +62,7 @@ function walkPlainJson(value: unknown, options: WalkOptions): string {
     if (current === null) return canonicalize ? "null" : "";
 
     if (typeof current === "string")
-      return canonicalize ? quoteKey(current) : "";
+      return canonicalize ? JSON.stringify(current) : "";
 
     if (typeof current === "boolean")
       return canonicalize ? (current ? "true" : "false") : "";
@@ -82,11 +72,7 @@ function walkPlainJson(value: unknown, options: WalkOptions): string {
         throw new Error(`${currentPath} contains a non-finite number`);
       }
 
-      return canonicalize
-        ? Object.is(current, -0)
-          ? "0"
-          : String(current)
-        : "";
+      return canonicalize ? String(current) : "";
     }
 
     if (typeof current !== "object") {
@@ -124,7 +110,7 @@ function walkPlainJson(value: unknown, options: WalkOptions): string {
             index >= current.length
           ) {
             throw new Error(
-              `${currentPath} contains non-index array property ${quoteKey(key)}`,
+              `${currentPath} contains non-index array property ${JSON.stringify(key)}`,
             );
           }
         }
@@ -178,7 +164,7 @@ function walkPlainJson(value: unknown, options: WalkOptions): string {
 
         if (FORBIDDEN_JSON_KEYS.has(key)) {
           throw new Error(
-            `${currentPath} contains forbidden key ${quoteKey(key)}`,
+            `${currentPath} contains forbidden key ${JSON.stringify(key)}`,
           );
         }
 
@@ -203,7 +189,7 @@ function walkPlainJson(value: unknown, options: WalkOptions): string {
 
         const rendered = visit(descriptor.value, depth + 1, nextPath);
 
-        if (canonicalize) entries.push(`${quoteKey(key)}:${rendered}`);
+        if (canonicalize) entries.push(`${JSON.stringify(key)}:${rendered}`);
       }
 
       return canonicalize ? `{${entries.join(",")}}` : "";
