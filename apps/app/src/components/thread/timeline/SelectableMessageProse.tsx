@@ -480,15 +480,19 @@ function reportAllInstances(): void {
   sharedFrame = null;
   const selection = window.getSelection();
 
-  const range =
-    selection !== null && selection.rangeCount > 0
-      ? selection.getRangeAt(0)
-      : null;
+  if (selection === null || selection.isCollapsed) {
+    for (const instance of proseInstances) {
+      if (instance.multiClickTimer !== null) continue;
+      reportInstanceNull(instance);
+    }
+
+    return;
+  }
+
+  const range = selection.rangeCount > 0 ? selection.getRangeAt(0) : null;
 
   const facts =
-    selection !== null && range !== null
-      ? createReportRangeFacts(selection, range)
-      : null;
+    range !== null ? createReportRangeFacts(selection, range) : null;
 
   const canPreFilter =
     facts !== null && typeof facts.range.intersectsNode === "function";
@@ -516,6 +520,22 @@ function reportAllInstances(): void {
 
 function scheduleSharedReport(): void {
   if (sharedFrame !== null || proseInstances.size === 0) return;
+
+  let anyHadSelection = false;
+
+  for (const instance of proseInstances) {
+    if (instance.hadSelection) {
+      anyHadSelection = true;
+      break;
+    }
+  }
+
+  if (!anyHadSelection) {
+    const selection = window.getSelection();
+
+    if (selection === null || selection.isCollapsed) return;
+  }
+
   sharedFrame = window.requestAnimationFrame(reportAllInstances);
 }
 

@@ -716,8 +716,10 @@ export function useThreadTimelineController({
     [],
   );
 
+  const hasLatestTimeline = latestTimeline !== undefined;
+
   useEffect(() => {
-    if (!latestTimeline || currentTracker.pages.length === 0) return;
+    if (!hasLatestTimeline || currentTracker.pages.length === 0) return;
     rememberThreadTimelineVisitedPages(queryClient, threadId, {
       historyGeneration,
       historySnapshot: currentTracker.loaded.historySnapshot,
@@ -729,8 +731,8 @@ export function useThreadTimelineController({
     currentTracker.loaded.historySnapshot,
     currentTracker.loaded.latestWindowEndSequence,
     currentTracker.pages,
+    hasLatestTimeline,
     historyGeneration,
-    latestTimeline,
     queryClient,
     surfaceKey,
     threadId,
@@ -815,15 +817,15 @@ export function useThreadTimelineController({
       return;
     }
 
-    discardPersistedThreadTimelineDisplayIfChanged({
-      origin,
-      response: latestTimeline,
-      runtimeId,
-      surfaceKey,
-      threadId,
-    });
-
     if (latestTimeline.delta === undefined) {
+      discardPersistedThreadTimelineDisplayIfChanged({
+        origin,
+        response: latestTimeline,
+        runtimeId,
+        surfaceKey,
+        threadId,
+      });
+
       schedulePersistedThreadTimelineDisplay({
         origin,
         response: latestTimeline,

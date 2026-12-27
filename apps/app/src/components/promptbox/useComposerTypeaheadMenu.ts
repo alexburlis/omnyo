@@ -200,27 +200,51 @@ export function useComposerTypeaheadMenu({
 
   const pickProjects = typeahead.projectPicker !== undefined;
 
+  const lastDispatchedQueryRef = useRef<{
+    mentionQuery: string | null;
+    mentionChar: string | null;
+    commandQuery: string | null;
+    commandChar: string | null;
+    onMentionQueryChange: typeof onMentionQueryChange;
+    onCommandQueryChange: typeof onCommandQueryChange;
+  } | null>(null);
+
   const dispatchTriggerQuery = useCallback(
     (active: ActiveTrigger | null) => {
-      if (
+      const isMention =
         active?.kind === "mention" &&
-        !(pickProjects && active.char === DEFAULT_PLUGIN_MENTION_TRIGGER)
+        !(pickProjects && active.char === DEFAULT_PLUGIN_MENTION_TRIGGER);
+
+      const isCommand = active?.kind === "command";
+      const mentionQuery = isMention ? active.query : null;
+      const mentionChar = isMention ? active.char : null;
+      const commandQuery = isCommand ? active.query : null;
+      const commandChar = isCommand ? active.char : null;
+      const prev = lastDispatchedQueryRef.current;
+
+      if (
+        prev !== null &&
+        prev.mentionQuery === mentionQuery &&
+        prev.mentionChar === mentionChar &&
+        prev.commandQuery === commandQuery &&
+        prev.commandChar === commandChar &&
+        prev.onMentionQueryChange === onMentionQueryChange &&
+        prev.onCommandQueryChange === onCommandQueryChange
       ) {
-        onMentionQueryChange(active.query, active.char);
-        onCommandQueryChange(null, null);
-
         return;
       }
 
-      if (active?.kind === "command") {
-        onCommandQueryChange(active.query, active.char);
-        onMentionQueryChange(null, null);
+      lastDispatchedQueryRef.current = {
+        mentionQuery,
+        mentionChar,
+        commandQuery,
+        commandChar,
+        onMentionQueryChange,
+        onCommandQueryChange,
+      };
 
-        return;
-      }
-
-      onMentionQueryChange(null, null);
-      onCommandQueryChange(null, null);
+      onMentionQueryChange(mentionQuery, mentionChar);
+      onCommandQueryChange(commandQuery, commandChar);
     },
     [onCommandQueryChange, onMentionQueryChange, pickProjects],
   );

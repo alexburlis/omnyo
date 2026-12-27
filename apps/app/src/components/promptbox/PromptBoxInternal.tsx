@@ -1154,6 +1154,8 @@ function revealPromptEditorSelection(
   editor: Editor,
   scrollContainer: HTMLElement,
 ): void {
+  if (scrollContainer.scrollHeight <= scrollContainer.clientHeight) return;
+
   const scrollContainerRect = scrollContainer.getBoundingClientRect();
 
   if (scrollContainerRect.height <= 0) return;

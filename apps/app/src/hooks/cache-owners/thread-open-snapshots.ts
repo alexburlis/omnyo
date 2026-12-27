@@ -42,6 +42,8 @@ export const THREAD_OPEN_SNAPSHOT_WRITE_DELAY_MS = 2_000;
 
 export const THREAD_OPEN_SNAPSHOT_WRITE_IDLE_TIMEOUT_MS = 5_000;
 
+export const THREAD_OPEN_SNAPSHOT_ACTIVE_WRITE_INTERVAL_MS = 15_000;
+
 const SNAPSHOT_SCHEMA_VERSION = 3;
 
 function snapshotAccount(queryClient: QueryClient): string | null {
@@ -411,6 +413,7 @@ export function createThreadOpenSnapshotWriter(queryClient: QueryClient) {
     {
       account: string;
       runtimeId: string;
+      savedAt: number;
       bootstrap: ThreadWithIncludesResponse;
       timeline: ThreadTimelineResponse;
     }
@@ -468,6 +471,7 @@ export function createThreadOpenSnapshotWriter(queryClient: QueryClient) {
           continue;
 
         const previous = lastWrittenByThreadId.get(threadId);
+        const now = Date.now();
 
         if (
           previous !== undefined &&
@@ -475,6 +479,17 @@ export function createThreadOpenSnapshotWriter(queryClient: QueryClient) {
           previous.runtimeId === runtimeId &&
           previous.bootstrap === bootstrap &&
           previous.timeline === timeline
+        ) {
+          continue;
+        }
+
+        if (
+          previous !== undefined &&
+          previous.account === account &&
+          previous.runtimeId === runtimeId &&
+          bootstrap.status === "active" &&
+          previous.bootstrap.status === "active" &&
+          now - previous.savedAt < THREAD_OPEN_SNAPSHOT_ACTIVE_WRITE_INTERVAL_MS
         ) {
           continue;
         }
@@ -497,7 +512,7 @@ export function createThreadOpenSnapshotWriter(queryClient: QueryClient) {
           origin,
           threadId,
           runtimeId,
-          savedAt: Date.now(),
+          savedAt: now,
           bootstrap,
           timeline,
         };
@@ -507,6 +522,7 @@ export function createThreadOpenSnapshotWriter(queryClient: QueryClient) {
           lastWrittenByThreadId.set(threadId, {
             account,
             runtimeId,
+            savedAt: now,
             bootstrap,
             timeline,
           });
