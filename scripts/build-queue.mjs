@@ -111,9 +111,6 @@ Use --build for shell wrappers and custom builds. Use --execution-timeout-ms for
  * Error thrown when a queued or active build job is aborted because a superseding job entered the queue.
  */
 export class BuildQueueSupersededError extends Error {
-  /**
-   * Create a supersession error with optional metadata about the incoming replacement job.
-   */
   constructor(message, supersededBy = null) {
     super(message);
     this.name = "BuildQueueSupersededError";
@@ -121,41 +118,32 @@ export class BuildQueueSupersededError extends Error {
   }
 }
 
-/**
- * Resolve the shared build queue directory for an Omnyo repository checkout or worktree.
- */
-export function resolveBuildQueueDir(startDir = process.cwd()) {
-  const override = process.env.OMNYO_BUILD_QUEUE_DIR?.trim();
-
-  if (override) {
-    return resolve(override);
-  }
-
+function resolveSharedCache(startDir, override, name, localDir) {
+  if (override?.trim()) return resolve(override.trim());
   const resolvedStart = resolve(startDir);
 
   return resolveGitCommonCacheDir(
     resolvedStart,
-    "build-queue",
-    join(resolvedStart, ".omnyo-build-queue"),
+    name,
+    join(resolvedStart, localDir),
   );
 }
 
-/**
- * Resolve and ensure the shared Electron binary cache directory for this repository.
- */
+export function resolveBuildQueueDir(startDir = process.cwd()) {
+  return resolveSharedCache(
+    startDir,
+    process.env.OMNYO_BUILD_QUEUE_DIR,
+    "build-queue",
+    ".omnyo-build-queue",
+  );
+}
+
 export function resolveElectronCacheDir(startDir = process.cwd()) {
-  const override = process.env.ELECTRON_CACHE?.trim();
-
-  if (override) {
-    return resolve(override);
-  }
-
-  const resolvedStart = resolve(startDir);
-
-  return resolveGitCommonCacheDir(
-    resolvedStart,
+  return resolveSharedCache(
+    startDir,
+    process.env.ELECTRON_CACHE,
     "electron",
-    join(resolvedStart, ".omnyo-electron-cache"),
+    ".omnyo-electron-cache",
   );
 }
 
@@ -1221,10 +1209,7 @@ async function runTicket(opts, task) {
       const existingTickets = await reapStaleTickets(ticketsDir);
 
       for (const entry of existingTickets) {
-        if (
-          !signaledTickets.has(entry.record.ticketId) &&
-          isOlderSameScopeTicket(entry.record, record)
-        ) {
+        if (isOlderSameScopeTicket(entry.record, record)) {
           await checkAdmission({ reserve: true });
 
           await requestCancel(queueDir, entry.record, record, {
@@ -1676,12 +1661,14 @@ function parseCliArgs(argv) {
       waitPolicy = "development";
     } else if (arg === "--task-class" || arg.startsWith("--task-class=")) {
       taskClass = knownTaskClass(
-        arg.includes("=") ? arg.split("=")[1] : argv[++i],
+        arg.includes("=") ? arg.slice(arg.indexOf("=") + 1) : argv[++i],
       );
 
       if (!taskClass) throw new Error("Unknown --task-class.");
     } else if (/^--(?:execution-timeout|deadline)-ms(?:=|$)/u.test(arg)) {
-      const ms = Number(arg.includes("=") ? arg.split("=")[1] : argv[++i]);
+      const ms = Number(
+        arg.includes("=") ? arg.slice(arg.indexOf("=") + 1) : argv[++i],
+      );
 
       if (
         !Number.isSafeInteger(ms) ||
@@ -1890,18 +1877,7 @@ export async function runBuildQueueCli(argv) {
       return;
     }
 
-    if (receivedSignal) {
-      process.exitCode =
-        receivedSignal === "SIGINT"
-          ? 130
-          : receivedSignal === "SIGTERM"
-            ? 143
-            : 129;
-
-      return;
-    }
-
-    throw error;
+    if (!receivedSignal) throw error;
   } finally {
     for (const [signal, handler] of handlers) process.off(signal, handler);
   }

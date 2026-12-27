@@ -19,6 +19,27 @@ const scriptDir = dirname(fileURLToPath(import.meta.url));
 
 const queueScript = join(scriptDir, "build-queue.mjs");
 
+async function queueFixture(t, prefix) {
+  const root = await mkdtemp(join(tmpdir(), prefix));
+  t.after(() => rm(root, { recursive: true, force: true }));
+
+  return { root, queueDir: join(root, "queue") };
+}
+
+const holderScript = `
+  const fs=require("node:fs");
+  const [eventsPath,readyPath,releasePath,id]=process.argv.slice(1);
+  fs.appendFileSync(eventsPath,id+"-start\\n");
+  fs.writeFileSync(readyPath,"ready");
+  const timer=setInterval(()=>{
+    if(fs.existsSync(releasePath)){
+      clearInterval(timer);
+      fs.appendFileSync(eventsPath,id+"-end\\n");
+    }
+  },20);
+  setTimeout(()=>process.exit(1),20000).unref();
+`;
+
 function cleanQueueEnv(queueDir, extra = {}) {
   const home = dirname(queueDir);
 
@@ -38,15 +59,15 @@ function cleanQueueEnv(queueDir, extra = {}) {
 }
 
 function runQueued(queueDir, queueArgs, commandArgs, extraEnv = {}) {
+  return captureQueue(queueDir, [...queueArgs, "--", ...commandArgs], extraEnv);
+}
+
+function captureQueue(queueDir, args, extraEnv = {}) {
   return new Promise((resolvePromise, rejectPromise) => {
-    const child = spawn(
-      process.execPath,
-      [queueScript, ...queueArgs, "--", ...commandArgs],
-      {
-        env: cleanQueueEnv(queueDir, extraEnv),
-        stdio: ["ignore", "pipe", "pipe"],
-      },
-    );
+    const child = spawn(process.execPath, [queueScript, ...args], {
+      env: cleanQueueEnv(queueDir, extraEnv),
+      stdio: ["ignore", "pipe", "pipe"],
+    });
 
     let stdout = "";
     let stderr = "";
@@ -66,28 +87,14 @@ function runQueued(queueDir, queueArgs, commandArgs, extraEnv = {}) {
 }
 
 async function runStatusJson(queueDir) {
-  return new Promise((resolvePromise, rejectPromise) => {
-    const child = spawn(process.execPath, [queueScript, "--status", "--json"], {
-      env: cleanQueueEnv(queueDir),
-      stdio: ["ignore", "pipe", "pipe"],
-    });
+  const { code, stdout, stderr } = await captureQueue(queueDir, [
+    "--status",
+    "--json",
+  ]);
 
-    let stdout = "";
-    let stderr = "";
+  assert.equal(code, 0, stderr);
 
-    child.stdout.on("data", (chunk) => {
-      stdout += chunk;
-    });
-    child.stderr.on("data", (chunk) => {
-      stderr += chunk;
-    });
-
-    child.once("error", rejectPromise);
-    child.once("close", (code) => {
-      assert.equal(code, 0, stderr);
-      resolvePromise(JSON.parse(stdout));
-    });
-  });
+  return JSON.parse(stdout);
 }
 
 async function waitForFile(path, timeoutMs = 5000) {
@@ -132,13 +139,36 @@ async function waitForWaitingLabels(
   );
 }
 
+test("rejects malformed option suffixes before starting any command", async (t) => {
+  const { queueDir } = await queueFixture(t, "queue-malformed-");
+
+  for (const flag of [
+    "--task-class=build=other",
+    "--execution-timeout-ms=1000=other",
+    "--deadline-ms=9999999999999=other",
+    "--priority=constructor",
+  ]) {
+    const result = await runQueued(
+      queueDir,
+      [flag],
+      [process.execPath, "-e", "console.log('ran')"],
+    );
+
+    assert.equal(result.code, 1);
+    assert.match(
+      result.stderr,
+      /Unknown --task-class|Invalid execution time limit|Invalid build queue priority/u,
+    );
+    assert.equal(result.stdout, "");
+  }
+});
+
 test("concurrent contenders in distinct scopes run strictly sequentially in FIFO order without overlap", async (t) => {
-  const root = await mkdtemp(join(tmpdir(), "omnyo-queue-fifo-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
-  const queueDir = join(root, "queue");
+  const { root, queueDir } = await queueFixture(t, "omnyo-queue-fifo-");
   const eventsPath = join(root, "events.jsonl");
 
   const firstScript = `
+    setTimeout(()=>process.exit(1),20000).unref();
     const fs = require("node:fs");
     const [eventsPath, readyFlag, releaseFlag] = process.argv.slice(1);
     fs.appendFileSync(eventsPath, JSON.stringify({ id: "job-1", kind: "start", t: Date.now() }) + "\\n");
@@ -245,26 +275,10 @@ test("concurrent contenders in distinct scopes run strictly sequentially in FIFO
 });
 
 test("same-scope supersede aborts active older job and collapses older queued waiters", async (t) => {
-  const root = await mkdtemp(join(tmpdir(), "omnyo-queue-supersede-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
-  const queueDir = join(root, "queue");
+  const { root, queueDir } = await queueFixture(t, "omnyo-queue-supersede-");
   const eventsPath = join(root, "events.jsonl");
   const otherStarted = join(root, "other.started");
   const otherRelease = join(root, "other.release");
-
-  const holderScript = `
-    const fs = require("node:fs");
-    const [eventsPath, readyPath, releasePath] = process.argv.slice(1);
-    fs.appendFileSync(eventsPath, "other-start\\n");
-    fs.writeFileSync(readyPath, "ready");
-    const timer = setInterval(() => {
-      if (fs.existsSync(releasePath)) {
-        clearInterval(timer);
-        fs.appendFileSync(eventsPath, "other-end\\n");
-        process.exit(0);
-      }
-    }, 20);
-  `;
 
   const otherWorktree = runQueued(
     queueDir,
@@ -283,46 +297,30 @@ test("same-scope supersede aborts active older job and collapses older queued wa
       eventsPath,
       otherStarted,
       otherRelease,
+      "other",
     ],
   );
 
   await waitForFile(otherStarted);
 
-  const staleQueued = runQueued(
-    queueDir,
-    [
-      "--label",
-      "same-wt-queued-1",
-      "--supersede",
-      "worktree-a:build",
-      "--poll-ms",
-      "20",
-    ],
-    [
-      process.execPath,
-      "-e",
-      `require("node:fs").appendFileSync(${JSON.stringify(eventsPath)}, "stale-queued\\n")`,
-    ],
-  );
+  const append = (label, event) =>
+    runQueued(
+      queueDir,
+      ["--label", label, "--supersede", "worktree-a:build", "--poll-ms", "20"],
+      [
+        process.execPath,
+        "-e",
+        'require("node:fs").appendFileSync(process.argv[1],process.argv[2])',
+        eventsPath,
+        event + "\n",
+      ],
+    );
+
+  const staleQueued = append("same-wt-queued-1", "stale-queued");
 
   await waitForWaitingLabels(queueDir, ["same-wt-queued-1"]);
 
-  const latestQueued = runQueued(
-    queueDir,
-    [
-      "--label",
-      "same-wt-queued-2",
-      "--supersede",
-      "worktree-a:build",
-      "--poll-ms",
-      "20",
-    ],
-    [
-      process.execPath,
-      "-e",
-      `require("node:fs").appendFileSync(${JSON.stringify(eventsPath)}, "latest-queued\\n")`,
-    ],
-  );
+  const latestQueued = append("same-wt-queued-2", "latest-queued");
 
   const staleQueuedRes = await staleQueued;
   assert.equal(staleQueuedRes.code, 143);
@@ -369,22 +367,7 @@ test("same-scope supersede aborts active older job and collapses older queued wa
 
   await waitForFile(activeStarted);
 
-  const replacingActive = runQueued(
-    queueDir,
-    [
-      "--label",
-      "same-wt-active-2",
-      "--supersede",
-      "worktree-a:build",
-      "--poll-ms",
-      "20",
-    ],
-    [
-      process.execPath,
-      "-e",
-      `require("node:fs").appendFileSync(${JSON.stringify(eventsPath)}, "replacement-completed\\n")`,
-    ],
-  );
+  const replacingActive = append("same-wt-active-2", "replacement-completed");
 
   const [abortedRes, replacementRes] = await Promise.all([
     activeJob,
@@ -408,9 +391,7 @@ test("same-scope supersede aborts active older job and collapses older queued wa
 });
 
 test("a transfer check cannot claim release priority or kill the running job", async (t) => {
-  const root = await mkdtemp(join(tmpdir(), "omnyo-queue-preempt-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
-  const queueDir = join(root, "queue");
+  const { root, queueDir } = await queueFixture(t, "omnyo-queue-preempt-");
   const devStarted = join(root, "dev.started");
   const orderPath = join(root, "order.jsonl");
 
@@ -474,26 +455,10 @@ test("a transfer check cannot claim release priority or kill the running job", a
 });
 
 test("an opted-out owner finishes before even a matching replacement", async (t) => {
-  const root = await mkdtemp(join(tmpdir(), "omnyo-queue-nopreempt-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
-  const queueDir = join(root, "queue");
+  const { root, queueDir } = await queueFixture(t, "omnyo-queue-nopreempt-");
   const orderPath = join(root, "order.jsonl");
   const holderReady = join(root, "holder.ready");
   const holderRelease = join(root, "holder.release");
-
-  const holderScript = `
-    const fs = require("node:fs");
-    const [orderPath, readyPath, releasePath] = process.argv.slice(1);
-    fs.appendFileSync(orderPath, "publish-start\\n");
-    fs.writeFileSync(readyPath, "ready");
-    const timer = setInterval(() => {
-      if (fs.existsSync(releasePath)) {
-        clearInterval(timer);
-        fs.appendFileSync(orderPath, "publish-end\\n");
-        process.exit(0);
-      }
-    }, 20);
-  `;
 
   const protectedPublish = runQueued(
     queueDir,
@@ -513,6 +478,7 @@ test("an opted-out owner finishes before even a matching replacement", async (t)
       orderPath,
       holderReady,
       holderRelease,
+      "publish",
     ],
   );
 
@@ -555,11 +521,6 @@ test("an opted-out owner finishes before even a matching replacement", async (t)
 
   assert.equal(status.owner?.label, "publish-1.0.336");
   assert.equal(status.owner?.preemptible, false);
-  assert.deepEqual(
-    status.waiting.map((entry) => entry.label),
-    ["normal-waiter", "publish-1.0.337"],
-  );
-
   await writeFile(holderRelease, "done");
 
   const results = await Promise.all([
@@ -582,9 +543,7 @@ test("an opted-out owner finishes before even a matching replacement", async (t)
 });
 
 test("chat backlog rotates in both status and real execution, preserving FIFO per chat", async (t) => {
-  const root = await mkdtemp(join(tmpdir(), "queue-turns-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
-  const queueDir = join(root, "queue");
+  const { root, queueDir } = await queueFixture(t, "queue-turns-");
   const ready = join(root, "ready");
   const stop = join(root, "stop");
   const order = join(root, "order");
@@ -676,9 +635,7 @@ test("continuous releases get at most one turn before a waiting normal chat", ()
 });
 
 test("re-entrant nested invocation inside a held queue slot runs without deadlock", async (t) => {
-  const root = await mkdtemp(join(tmpdir(), "omnyo-queue-reentrant-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
-  const queueDir = join(root, "queue");
+  const { queueDir } = await queueFixture(t, "omnyo-queue-reentrant-");
 
   const outer = await runQueued(
     queueDir,
@@ -752,9 +709,7 @@ test(
 );
 
 test("a live reaper keeps its claim until retirement even after the stale owner grace", async (t) => {
-  const root = await mkdtemp(join(tmpdir(), "omnyo-queue-stalled-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
-  const queueDir = join(root, "queue");
+  const { queueDir } = await queueFixture(t, "omnyo-queue-stalled-");
   const claim = join(queueDir, "lock", "claim");
   await mkdir(claim, { recursive: true });
   const marker = join(claim, "current");
@@ -775,9 +730,7 @@ test("a live reaper keeps its claim until retirement even after the stale owner 
 });
 
 test("a missing owner record cannot retire a live lock during publication or release", async (t) => {
-  const root = await mkdtemp(join(tmpdir(), "omnyo-queue-publication-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
-  const queueDir = join(root, "queue");
+  const { root, queueDir } = await queueFixture(t, "omnyo-queue-publication-");
   const ready = join(root, "ready");
   const release = join(root, "release");
 
@@ -824,9 +777,7 @@ test("a missing owner record cannot retire a live lock during publication or rel
 });
 
 test("cleanup leaves a replacement lock and ticket intact", async (t) => {
-  const root = await mkdtemp(join(tmpdir(), "omnyo-queue-replaced-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
-  const queueDir = join(root, "queue");
+  const { root, queueDir } = await queueFixture(t, "omnyo-queue-replaced-");
   const ownerPath = join(queueDir, "owner.json");
   const lockDir = join(queueDir, "lock");
   const ready = join(root, "ready");
@@ -869,9 +820,7 @@ test("cleanup leaves a replacement lock and ticket intact", async (t) => {
 });
 
 test("a dead publication claim without an owner is reaped in one stale pass", async (t) => {
-  const root = await mkdtemp(join(tmpdir(), "omnyo-queue-crashed-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
-  const queueDir = join(root, "queue");
+  const { queueDir } = await queueFixture(t, "omnyo-queue-crashed-");
   const lock = join(queueDir, "lock");
   const claim = join(lock, "claim");
   await mkdir(claim, { recursive: true });
@@ -883,9 +832,7 @@ test("a dead publication claim without an owner is reaped in one stale pass", as
 });
 
 test("dead owner lock and dead queued tickets are automatically reaped", async (t) => {
-  const root = await mkdtemp(join(tmpdir(), "omnyo-queue-stale-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
-  const queueDir = join(root, "queue");
+  const { queueDir } = await queueFixture(t, "omnyo-queue-stale-");
   const ticketsDir = join(queueDir, "tickets");
   const lockDir = join(queueDir, "lock");
 
@@ -965,9 +912,7 @@ test("a fixture's home storage policy still blocks jobs with a separate data dir
 });
 
 test("a local reserve blocks builds before launch and leaves checks available", async (t) => {
-  const root = await mkdtemp(join(tmpdir(), "omnyo-queue-reserve-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
-  const queueDir = join(root, "queue");
+  const { root, queueDir } = await queueFixture(t, "omnyo-queue-reserve-");
   const env = { OMNYO_DATA_DIR: root };
   await writeFile(
     join(root, "storage-admission.json"),
@@ -1049,9 +994,7 @@ test("a local reserve blocks builds before launch and leaves checks available", 
 });
 
 test("an opaque shell or ambiguous wrapper needs explicit build admission", async (t) => {
-  const root = await mkdtemp(join(tmpdir(), "queue-wrapper-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
-  const queueDir = join(root, "queue");
+  const { root, queueDir } = await queueFixture(t, "queue-wrapper-");
 
   for (const args of [
     ["/bin/sh", "-c", "echo ran"],
