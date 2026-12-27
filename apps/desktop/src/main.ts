@@ -1,4 +1,8 @@
 import { desktopWindowIsFocused } from "./desktop-window-chrome-state.js";
+import {
+  DESKTOP_STARTUP_BACKGROUND,
+  TRANSPARENT_WINDOW_BACKGROUND,
+} from "./desktop-document-theme.js";
 import { registerDesktopNativeMenuIpc } from "./desktop-native-menu-ipc.js";
 import { createSettingsOpener } from "./desktop-open-settings.js";
 import {
@@ -3530,11 +3534,14 @@ function registerDesktopUpdateIpc(): void {
 
       if (parsed.data.enabled) {
         targetWindow.setVibrancy?.("sidebar");
-        targetWindow.setBackgroundColor("#00000000");
+        targetWindow.setBackgroundColor(TRANSPARENT_WINDOW_BACKGROUND);
       } else {
         targetWindow.setVibrancy?.(null);
         targetWindow.setBackgroundColor(
-          parsed.data.backgroundColor ?? "#080809",
+          parsed.data.backgroundColor ??
+            (nativeTheme.shouldUseDarkColors
+              ? DESKTOP_STARTUP_BACKGROUND.dark
+              : DESKTOP_STARTUP_BACKGROUND.light),
         );
       }
     },

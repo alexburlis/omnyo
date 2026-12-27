@@ -161,6 +161,7 @@ const unpackagedInputs = new Set([
   "apps/server/scripts/watch-interest-benchmark.mjs",
   "packages/omnyo-app/scripts/smoke-boot.mjs",
   "packages/omnyo-app/scripts/smoke-tarball.mjs",
+  "scripts/archive-replay.mjs",
   "scripts/bench-cow-worktrees.mjs",
   "scripts/build-queue.mjs",
   "scripts/check-merge.mjs",

@@ -63,7 +63,7 @@ function buildStripGridColumns({
 }): string {
   if (!hasItems && panelCount === 0) return "minmax(0, 1fr)";
 
-  const columns = Array.from({ length: panelCount }, () =>
+  const columns: string[] = Array.from({ length: panelCount }, () =>
     hasItems ? "minmax(0, auto)" : "minmax(0, 1fr)",
   );
 
