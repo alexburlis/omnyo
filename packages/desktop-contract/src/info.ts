@@ -8,6 +8,10 @@ import type {
   OmnyoDesktopBrowserViewBounds,
 } from "./browser.js";
 import type { OmnyoDesktopWindowFindRequest } from "./find.js";
+import type {
+  OmnyoDesktopToastOverlayEvent,
+  OmnyoDesktopToastOverlayState,
+} from "./toast-overlay.js";
 import type { AppCommandId } from "@omnyo/domain";
 
 export const omnyoDesktopVersionFeedPlatformSchema = z.enum([
@@ -294,6 +298,10 @@ export interface OmnyoDesktopApi extends OmnyoDesktopInfo {
     listener: (bounds: OmnyoDesktopBrowserViewBounds | null) => void,
   ): OmnyoDesktopInfoUnsubscribe;
   setWindowFindOccluded?(occluded: boolean): void;
+  setToastOverlay?(state: OmnyoDesktopToastOverlayState | null): void;
+  onToastOverlayEvent?(
+    listener: (event: OmnyoDesktopToastOverlayEvent) => void,
+  ): OmnyoDesktopInfoUnsubscribe;
   openDataDirectory?(): Promise<void>;
   openExternalUrl(url: string): void;
   openServerDaemonLogs?(): Promise<void>;

@@ -101,17 +101,21 @@ type TerminalStartResolution =
   | { mode: "argv"; argv: string[] };
 
 interface RunOptions {
+  source?: string;
   machine: string;
   environment?: string;
 }
 
-async function resolveRunEnvironment(
+async function resolveRunScope(
   sdk: ReturnType<typeof createCliOmnyoSdk>,
   opts: RunOptions,
 ) {
   const projectId = resolveContextProjectId();
 
   if (!projectId) throw new Error("Run this command from an Omnyo project.");
+
+  if (opts.source !== undefined && opts.environment !== undefined)
+    throw new Error("Choose either --source or --environment.");
 
   const [hosts, currentProject, selected] = await Promise.all([
     sdk.hosts.list({ includeCreating: true }),
@@ -150,6 +154,20 @@ async function resolveRunEnvironment(
   )
     throw new Error("No project source on " + opts.machine);
 
+  if (opts.source !== undefined) {
+    const source = currentProject.sources.find(
+      (item) =>
+        item.id === opts.source &&
+        item.hostId === hostId &&
+        item.type === "local_path",
+    );
+
+    if (!source?.path || currentProject.id !== projectId)
+      throw new Error("No matching project source on " + opts.machine);
+
+    return { kind: "host_path", hostId, cwd: source.path } as const;
+  }
+
   const matches = selected
     ? [selected]
     : await sdk.environments.list({
@@ -175,7 +193,7 @@ async function resolveRunEnvironment(
         matches.map((e) => e.id + " (" + e.path + ")").join(", "),
     );
 
-  return env.id;
+  return { kind: "environment", environmentId: env.id } as const;
 }
 
 export function registerRunCommand(
@@ -184,8 +202,14 @@ export function registerRunCommand(
 ): void {
   program
     .command("run <argv...>")
-    .description("Run one command in a ready checkout and print its output")
+    .description(
+      "Run one command in a ready checkout or registered source and print its output",
+    )
     .requiredOption("--machine <id-or-name>", "Execution machine")
+    .option(
+      "--source <id>",
+      "Use this project’s registered folder on the selected machine without a checkout.",
+    )
     .option(
       "--environment <id>",
       "Select a checkout on the named machine. Chats can select another project with permission. Defaults to the current project.",
@@ -194,12 +218,12 @@ export function registerRunCommand(
       action(async (argv: string[], opts: RunOptions) => {
         const baseUrl = getUrl();
         const sdk = createCliOmnyoSdk(baseUrl);
-        const environmentId = await resolveRunEnvironment(sdk, opts);
+        const scope = await resolveRunScope(sdk, opts);
 
         const { id: terminalId } = await sdk.terminals.create({
           cols: DEFAULT_COLS,
           rows: DEFAULT_ROWS,
-          scope: { kind: "environment", environmentId },
+          scope,
           start: { mode: "argv", argv },
         });
 

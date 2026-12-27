@@ -55,7 +55,7 @@ describe("Shelf order", () => {
     assert.deepEqual(ids(tree.roots), ["active"]);
   });
 
-  it("keeps each project's Shelf in the shared key order and hides sub-chats", () => {
+  it("keeps each project's Shelf in the shared key order with nested sub-chats", () => {
     const tree = buildTree([
       shelved("late", "c"),
       shelved("early", "a", 100, { projectId: "other" }),
@@ -72,8 +72,8 @@ describe("Shelf order", () => {
 
     assert.deepEqual(shelves.get("omnyo"), ["middle", "late"]);
     assert.deepEqual(shelves.get("other"), ["early"]);
-    assert.deepEqual(ids(tree.nodes.get("late")?.children ?? []), []);
-    assert.equal(tree.nodes.get("kid"), undefined);
+    assert.deepEqual(ids(tree.nodes.get("late")?.children ?? []), ["kid"]);
+    assert.equal(tree.nodes.get("kid")?.parentId, "late");
   });
 });
 

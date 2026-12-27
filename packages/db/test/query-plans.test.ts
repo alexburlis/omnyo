@@ -1155,7 +1155,18 @@ describe("slow query index plans", () => {
       expect(eventQueries).toHaveLength(2);
 
       for (const query of eventQueries) {
+        // INVARIANT: Host batches reserve six bindings in addition to the selected thread IDs.
+        expect(query.params).toHaveLength(7);
         const details = queryPlanDetails(db, query.sql, query.params);
+        expect(details).toMatch(
+          /SEARCH events USING COVERING INDEX events_background_task_thread_type_item_sequence_idx \(thread_id=\? AND type=\?/u,
+        );
+        expect(details).toContain(
+          "SEARCH events USING INDEX events_thread_sequence_idx (thread_id=? AND sequence=?)",
+        );
+        expect(details).toMatch(
+          /SEARCH later USING INDEX events_item_lifecycle_thread_item_sequence_idx \(thread_id=\? AND item_id=\? AND sequence>\?\)/u,
+        );
         expect(details).toMatch(
           /SEARCH \w+_settlement USING COVERING INDEX events_background_task_thread_type_item_sequence_idx \(thread_id=\? AND type=\? AND item_id=\?\)/u,
         );

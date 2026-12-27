@@ -13,3 +13,5 @@ export * from "./menu.js";
 export * from "./context-menu.js";
 
 export * from "./onboarding-account.js";
+
+export * from "./toast-overlay.js";

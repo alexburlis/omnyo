@@ -2459,6 +2459,11 @@ body.sidebar-resizing [data-sidebar="panel"] {
   visibility: hidden;
 }
 
+[data-omnyo-native-toast-mirrored] {
+  visibility: hidden !important;
+  pointer-events: none !important;
+}
+
 :where([data-sonner-toaster])::before,
 :where([data-chat-notices]) {
   app-region: no-drag;

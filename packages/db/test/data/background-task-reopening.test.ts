@@ -32,6 +32,7 @@ import { createThread } from "../../src/data/threads.js";
 import { upsertHost } from "../../src/data/hosts.js";
 import { deriveStoredEventItemFields } from "../../src/stored-event-item-fields.js";
 import type { DbConnection } from "../../src/connection.js";
+import { makeEventInput } from "../helpers/event-fixtures.js";
 import { createMigratedConnection } from "../helpers/migrated-connection.js";
 
 const providerThreadId = "provider-thread";
@@ -312,6 +313,69 @@ describe("background task settlement evidence", () => {
       openTaskItemIds(db, { hostId: host.id, threadId: thread.id }),
     ).toEqual([]);
     expect(timelineOpenStateItemIds(db, thread.id)).toEqual([]);
+  });
+
+  it("keeps the latest task report per thread unless another item reused its ID", () => {
+    const { db, environment, host, thread } = setup();
+
+    const sibling = createThread(db, noopNotifier, {
+      projectId: thread.projectId,
+      providerId: thread.providerId,
+      environmentId: environment.id,
+    });
+
+    const report = (
+      threadId: string,
+      sequence: number,
+      id: string,
+      type: "item/started" | "item/backgroundTask/progress",
+      itemKind: "backgroundTask" | "toolCall" = "backgroundTask",
+    ) =>
+      makeEventInput(threadId, sequence, type, {
+        providerThreadId,
+        scope: type === "item/started" ? turnScope("turn-1") : threadScope(),
+        itemId: id,
+        itemKind,
+        data: { item: { id, type: itemKind, summary: String(sequence) } },
+      });
+
+    const latest = report(thread.id, 4, "z", "item/backgroundTask/progress");
+    const other = report(thread.id, 3, "a", "item/started");
+    const independent = report(sibling.id, 1, "shared", "item/started");
+
+    insertEvents(db, noopNotifier, [
+      report(thread.id, 1, "shared", "item/started"),
+      report(thread.id, 2, "z", "item/started"),
+      other,
+      latest,
+      report(thread.id, 5, "shared", "item/started", "toolCall"),
+      makeEventInput(thread.id, 6, "item/completed", {
+        scope: turnScope("turn-1"),
+        itemId: "a",
+        itemKind: "toolCall",
+      }),
+      independent,
+    ]);
+
+    const asRow = ({ threadId, itemId, data }: typeof latest) => ({
+      threadId,
+      environmentId: environment.id,
+      providerThreadId,
+      itemId,
+      data,
+    });
+
+    const rows = [asRow(other), asRow(latest)];
+    expect(
+      listOpenBackgroundTaskItemRowsForThread(db, { threadId: thread.id }),
+    ).toEqual(rows);
+    expect(
+      listOpenBackgroundTaskItemRowsForHost(db, { hostId: host.id }),
+    ).toEqual(
+      thread.id < sibling.id
+        ? [...rows, asRow(independent)]
+        : [asRow(independent), ...rows],
+    );
   });
 
   it("reports no reopening for running reports of a task that was never settled", () => {

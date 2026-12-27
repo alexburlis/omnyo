@@ -21,6 +21,7 @@ import { createNodeOmnyoSdk, type OmnyoSdk } from "@omnyo/sdk/node";
 import { createNodeWebsocketFactory } from "@omnyo/sdk/node-websocket";
 import {
   publicApiRoutes,
+  type CreateProjectSourceRequest,
   type CreateTerminalRequest,
   type CreateThreadRequest,
   type SubmitRequest,
@@ -77,7 +78,7 @@ export function getHumanWaitDispatcher(): Dispatcher {
   return humanWaitDispatcher;
 }
 
-const { hosts, files, terminals, threads } = publicApiRoutes;
+const { hosts, files, projects, terminals, threads } = publicApiRoutes;
 
 const machineAccessRoutes = new Set(
   [
@@ -101,6 +102,14 @@ function canWaitForMachineAccess(
   body: RequestInit["body"],
 ): boolean {
   if (method === "POST" && typeof body === "string") {
+    if (
+      path.replace(/^\/projects\/[^/]+\//, "/projects/:id/") ===
+      projects.createSource.path
+    )
+      return (
+        (JSON.parse(body) as CreateProjectSourceRequest).type === "local_path"
+      );
+
     if (path === terminals.create.path) {
       const { target, start } = JSON.parse(body) as CreateTerminalRequest;
 

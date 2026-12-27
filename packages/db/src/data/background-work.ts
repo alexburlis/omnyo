@@ -343,37 +343,49 @@ function listOpenBackgroundTaskItemRows(
   db: DbQueryConnection,
   args: {
     aliasPrefix: string;
-    from: typeof events | SQL;
     orderBy: AnySQLiteColumn[];
-    scopeFilter: SQL | undefined;
+    scopeFilter: SQL;
   },
 ): OpenBackgroundTaskItemRow[] {
   const startedType = "item/started" satisfies ThreadEventType;
   const progressType = "item/backgroundTask/progress" satisfies ThreadEventType;
 
+  const latest = sql`(
+    SELECT thread_id, MAX(sequence) AS sequence
+    FROM events INDEXED BY events_background_task_thread_type_item_sequence_idx
+    WHERE ${args.scopeFilter}
+      AND item_kind = 'backgroundTask'
+      AND item_id IS NOT NULL
+      AND type IN (${startedType}, ${progressType})
+    GROUP BY thread_id, item_id
+  ) latest_task`;
+
   const rows = db
     .select({
-      data: sql<string>`${events.data}`,
-      environmentId: sql<string | null>`${threads.environmentId}`,
-      itemId: sql<string | null>`${events.itemId}`,
-      providerThreadId: sql<string | null>`${events.providerThreadId}`,
-      threadId: sql<string>`${events.threadId}`,
+      data: events.data,
+      environmentId: threads.environmentId,
+      itemId: events.itemId,
+      providerThreadId: events.providerThreadId,
+      threadId: events.threadId,
     })
-    .from(args.from)
+    .from(latest)
+    .innerJoin(
+      events,
+      sql`${events.threadId} = latest_task.thread_id AND ${events.sequence} = latest_task.sequence`,
+    )
     .innerJoin(threads, eq(events.threadId, threads.id))
     .where(
       and(
-        args.scopeFilter,
-        sql`${events.itemKind} = 'backgroundTask'`,
-        inArray(events.type, [startedType, progressType]),
-        isNotNull(events.itemId),
         notExists(selectStandingBackgroundTaskSettlement(db, args.aliasPrefix)),
-        sql`${events.sequence} = (
-          SELECT MAX(latest.sequence)
-          FROM events latest
-          WHERE latest.thread_id = ${events.threadId}
-            AND latest.item_id = ${events.itemId}
-            AND latest.type IN (${startedType}, ${progressType})
+
+        // INVARIANT: Progress always carries a background task. Only a later start can reuse its ID for another kind.
+        sql`NOT EXISTS (
+          SELECT 1 FROM events later INDEXED BY events_item_lifecycle_thread_item_sequence_idx
+          WHERE later.thread_id = ${events.threadId}
+            AND later.item_id = ${events.itemId}
+            AND later.sequence > ${events.sequence}
+            AND later.type IN ('item/started', 'item/completed', 'item/backgroundTask/completed')
+            AND later.type = 'item/started'
         )`,
       ),
     )
@@ -397,7 +409,6 @@ export function listOpenBackgroundTaskItemRowsForHost(
     queryBatch: (threadIds) =>
       listOpenBackgroundTaskItemRows(db, {
         aliasPrefix: "host_background_task",
-        from: sql`${events} INDEXED BY events_background_task_thread_type_item_sequence_idx`,
         orderBy: [events.threadId, events.itemId],
         scopeFilter: inArray(events.threadId, threadIds),
       }),
@@ -410,7 +421,6 @@ export function listOpenBackgroundTaskItemRowsForThread(
 ): OpenBackgroundTaskItemRow[] {
   return listOpenBackgroundTaskItemRows(db, {
     aliasPrefix: "thread_background_task",
-    from: sql`${events} INDEXED BY events_background_task_thread_type_item_sequence_idx`,
     orderBy: [events.itemId],
     scopeFilter: eq(events.threadId, args.threadId),
   });

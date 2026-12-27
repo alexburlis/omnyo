@@ -2347,6 +2347,59 @@ describe("RuntimeManager", () => {
     expect(runtimes[1]?.shutdown).not.toHaveBeenCalled();
   });
 
+  it("waits for an evicted environment runtime shutdown before creating its replacement", async () => {
+    const firstRuntime = createFakeRuntime();
+    const secondRuntime = createFakeRuntime();
+    const shutdownStarted = createDeferredPromise<void>();
+    const allowShutdownFinish = createDeferredPromise<void>();
+
+    firstRuntime.shutdown.mockImplementationOnce(async () => {
+      shutdownStarted.resolve();
+      await allowShutdownFinish.promise;
+    });
+
+    const createRuntime = vi
+      .fn()
+      .mockReturnValueOnce(firstRuntime)
+      .mockReturnValueOnce(secondRuntime);
+
+    const manager = new RuntimeManager({
+      provisionWorkspace: createProvisionWorkspaceMock("/tmp/env-1"),
+      createRuntime,
+      shellEnv: { PATH: "/old/bin" },
+    });
+
+    const args = {
+      environmentId: "env-1",
+      workspacePath: "/tmp/env-1",
+    };
+
+    await manager.ensureEnvironment(args);
+    const evicting = manager.replaceBaseShellEnv({ PATH: "/new/bin" });
+    await shutdownStarted.promise;
+
+    let recreated = false;
+
+    const recreating = manager.ensureEnvironment(args).then((entry) => {
+      recreated = true;
+
+      return entry;
+    });
+
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(recreated).toBe(false);
+    expect(createRuntime).toHaveBeenCalledTimes(1);
+
+    allowShutdownFinish.resolve();
+    await evicting;
+
+    expect((await recreating).runtime).toBe(secondRuntime);
+    expect(createRuntime).toHaveBeenCalledTimes(2);
+    expect(firstRuntime.shutdown).toHaveBeenCalledTimes(1);
+    await manager.shutdownAll();
+  });
+
   it("forgets a retired environment", async () => {
     const workspace = createFakeWorkspace("/tmp/env-retired");
     const runtime = createFakeRuntime();

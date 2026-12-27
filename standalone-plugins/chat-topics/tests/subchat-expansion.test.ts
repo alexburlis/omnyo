@@ -18,30 +18,29 @@ const tree = buildTree([
 ]);
 
 describe("subchat expansion", () => {
-  it("keeps a mother chat collapsed when the mother itself is open", () => {
-    assert.deepEqual([...expandedThreads(tree, revealedAncestors(tree, "mother"), {})], []);
+  it("respects saved expansion and collapse for nested chats", () => {
+    assert.deepEqual([...expandedThreads(tree, new Set(), {})], []);
+    const stored = toggledChoices({ child: true }, "mother", true);
+    assert.deepEqual(
+      [...expandedThreads(tree, revealedAncestors(tree, "grandchild"), stored)],
+      ["child"],
+    );
   });
 
-  it("hides non-continuation subchats from ancestor expansion", () => {
-    assert.deepEqual([...expandedThreads(tree, revealedAncestors(tree, "grandchild"), {})], []);
-  });
-
-  it("ignores stored choices for hidden subchats", () => {
+  it("reveals the selected child's ancestors without changing unrelated choices", () => {
     const revealed = revealedAncestors(tree, "grandchild");
-    const stored = toggledChoices(toggledChoices({}, "mother", true), "other", false);
-
-    assert.deepEqual([...expandedThreads(tree, revealed, stored)], []);
-  });
-
-  it("ignores stored choices for chats without subchats", () => {
-    assert.deepEqual([...expandedThreads(tree, new Set(), { "other-child": true })], []);
-  });
-
-  it("leaves stored choices untouched when no ancestor path is in the tree", () => {
+    assert.deepEqual([...revealed], ["child", "mother"]);
+    assert.deepEqual([...expandedThreads(tree, revealed, {})], ["mother", "child"]);
     const stored = { mother: false, child: true, other: false };
-
-    assert.deepEqual(withoutCollapsed(stored, revealedAncestors(tree, "grandchild")), stored);
+    assert.deepEqual(withoutCollapsed(stored, revealed), { child: true, other: false });
     assert.equal(withoutCollapsed(stored, new Set(["child"])), stored);
+  });
+
+  it("ignores stored choices for leaves", () => {
+    assert.equal(
+      expandedThreads(tree, new Set(), { "other-child": true }).has("other-child"),
+      false,
+    );
   });
 
   it("keeps the newest choices within its bound", () => {

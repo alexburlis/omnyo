@@ -1781,10 +1781,6 @@ html[data-window-vibrancy]
   }
 }
 
-:root[data-document-hidden] :is(*, *::before, *::after) {
-  animation-play-state: paused !important;
-}
-
 @keyframes omnyo-composer-sweep {
   0%,
   100% {
@@ -2561,6 +2557,31 @@ html[data-window-focused="false"]
     .omnyo-voice-eq-bar,
     [data-composer-working]::before,
     [data-composer-working]::after
+  ) {
+  animation-play-state: paused;
+}
+
+/* Pause only looping indicators while the document is hidden so finite
+   overlay/transition animations (Radix animate-in/animate-out, Vaul drawers,
+   and hidden-window overlay checks) can still finish cleanly. */
+:root[data-document-hidden]
+  :is(
+    [data-composer-working]::before,
+    [data-composer-working]::after,
+    .omnyo-rail-wiggle,
+    .omnyo-hero-chip,
+    .omnyo-voice-eq-bar,
+    .omnyo-spinner,
+    .omnyo-spinner::before,
+    .omnyo-spinner::after,
+    .animate-shine,
+    .animate-shine-icon,
+    .animate-spin,
+    .animate-pulse,
+    .animate-ping,
+    .animate-bounce,
+    .animate-indeterminate-progress,
+    .animate-glance-sweep
   ) {
   animation-play-state: paused;
 }
