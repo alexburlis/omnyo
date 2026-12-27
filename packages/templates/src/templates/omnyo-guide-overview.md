@@ -84,7 +84,7 @@ repo-level `.omnyo-env-setup.sh` and `.omnyo-env-teardown.sh` hooks. Run `omnyo 
 agent-configuration` for the data-dir and workspace files that customize agent
 behavior.
 
-Run `omnyo guide <chapter>` for command details:
+Run `omnyo guide <chapter>` for command details (large chapters begin with a `## Section index` of exact line ranges so you can fetch only the needed section):
 
   threads              Spawning, inspecting, messaging, and managing threads
   environments         Environment lifecycle hooks, operations, commits, and merges
