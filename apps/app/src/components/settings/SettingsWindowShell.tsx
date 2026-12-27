@@ -99,18 +99,14 @@ function SettingsWindowContent() {
         className="flex w-48 shrink-0 border-r border-border"
         aria-label="Settings panes"
       >
-        <SettingsSidebarContent
-          navigation={navigation}
-          isResizing={false}
-          onResizeMouseDown={() => {}}
-        />
+        <SettingsSidebarContent navigation={navigation} />
       </aside>
       <PageRefreshActivityProvider>
         <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
           <PageUpdatingBar className="top-0 bottom-auto" />
           <main className="min-h-0 min-w-0 flex-1 overflow-auto">
             <Suspense fallback={null}>
-              {inSettings ? <SettingsRoute /> : null}
+              {inSettings ? <SettingsRoute showSidebar={false} /> : null}
             </Suspense>
           </main>
         </div>

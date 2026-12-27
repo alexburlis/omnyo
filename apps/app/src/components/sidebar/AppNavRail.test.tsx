@@ -173,10 +173,6 @@ vi.mock("@/components/sidebar/AppSidebar", () => ({
   ),
 }));
 
-vi.mock("@/components/settings/SettingsSidebar", () => ({
-  SettingsSidebar: () => null,
-}));
-
 vi.mock("@/components/tools/ResourceSidebar", () => ({
   ResourceSidebar: () => null,
 }));
@@ -1553,6 +1549,28 @@ describe("App strip", () => {
     expect(title.textContent).toBe("Docs");
     fireEvent.click(railButton("Chats"));
     expect(title.textContent).toBe("Chats");
+  });
+
+  it("keeps the left sidebar title on the active space when Settings opens", () => {
+    registerSpacePanels();
+    renderRail(THREAD_PATH);
+    const title = screen.getByTestId("window-left-top-row");
+    expect(title.textContent).toBe("Chats");
+
+    openSettings();
+    expect(pathname()).toBe(SETTINGS_ROUTE_PATH);
+    expect(title.textContent).toBe("Chats");
+    expect(railButton("Chats").getAttribute("aria-selected")).toBe("false");
+    expect(railButton("Close Settings")).toBeDefined();
+
+    fireEvent.click(railButton("Tasks"));
+    expect(title.textContent).toBe("Tasks");
+
+    openSettings();
+    expect(pathname()).toBe(SETTINGS_ROUTE_PATH);
+    expect(title.textContent).toBe("Tasks");
+    expect(railButton("Tasks").getAttribute("aria-selected")).toBe("false");
+    expect(railButton("Close Settings")).toBeDefined();
   });
 
   it("opens the app switcher from the title and searches apps and tools", async () => {

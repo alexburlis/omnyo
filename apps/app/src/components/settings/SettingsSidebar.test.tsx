@@ -35,14 +35,12 @@ function renderSidebar(activePluginId: string | null = null, owner = false) {
       <TooltipProvider>
         <SidebarProvider>
           <SettingsSidebarContent
-            isResizing={false}
             navigation={{
               activePluginId,
               activeSection: activePluginId === null ? "general" : null,
               pluginEntries: [configurablePlugin],
               sections: SETTINGS_NAV_SECTIONS,
             }}
-            onResizeMouseDown={() => {}}
           />
         </SidebarProvider>
       </TooltipProvider>

@@ -74,12 +74,6 @@ vi.mock("@/components/sidebar/AppNavRail", () => ({
   ),
 }));
 
-vi.mock("@/components/settings/SettingsSidebar", () => ({
-  SettingsSidebar: () => (
-    <div data-testid="settings-sidebar-body">Settings sidebar</div>
-  ),
-}));
-
 vi.mock("@/components/tools/ResourceSidebar", () => ({
   ResourceSidebar: ({ workspace }: { workspace: "plugins" }) => (
     <div data-testid={`${workspace}-sidebar-body`}>Plugins sidebar</div>
@@ -301,8 +295,8 @@ describe("AppLayoutSidebar", () => {
     expect(screen.getByTestId("settings-footer").dataset.settingsActive).toBe(
       "true",
     );
-    expect(getAppSidebarBody().hidden).toBe(true);
-    expect(screen.getByTestId("settings-sidebar-body")).toBeTruthy();
+    expect(getAppSidebarBody().hidden).toBe(false);
+    expect(screen.queryByTestId("settings-sidebar-body")).toBeNull();
 
     fireEvent.click(
       screen.getByRole("button", { name: "Navigate to plugins" }),
@@ -560,5 +554,60 @@ describe("AppLayoutSidebar", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Show chats" }));
     expect(getAppSidebarBody().hidden).toBe(false);
+  });
+
+  it("keeps the active plugin sidebar visible when switching to Settings mode", () => {
+    const inboxPanel: PluginNavPanelSlot = {
+      pluginId: "chat-topics",
+      id: "inbox",
+      title: "Inbox",
+      icon: "Mail",
+      path: "inbox",
+      component: () => null,
+      generation: 1,
+      experimental_sidebar: () => (
+        <div data-testid="inbox-sidebar-content">Inbox queue</div>
+      ),
+    };
+
+    function PluginSettingsHarness() {
+      const [mode, setMode] = useState<AppLayoutSidebarMode>("app");
+
+      return (
+        <MemoryRouter>
+          <CompactViewportOverrideProvider isCompactViewport={false}>
+            <SidebarProvider>
+              <button type="button" onClick={() => setMode("settings")}>
+                Open settings
+              </button>
+              <AppLayoutSidebar
+                mode={mode}
+                pluginSidebar={{ panel: inboxPanel, subPath: "" }}
+                onResizeMouseDown={() => {}}
+                isResizing={false}
+                settingsToggleRoutePath={
+                  mode === "settings"
+                    ? "/plugins/chat-topics/inbox"
+                    : "/settings"
+                }
+              />
+            </SidebarProvider>
+          </CompactViewportOverrideProvider>
+        </MemoryRouter>
+      );
+    }
+
+    render(<PluginSettingsHarness />);
+    expect(screen.getByTestId("inbox-sidebar-content")).toBeTruthy();
+    expect(getAppSidebarBody().hidden).toBe(true);
+
+    fireEvent.click(screen.getByRole("button", { name: "Open settings" }));
+    expect(screen.getByTestId("inbox-sidebar-content")).toBeTruthy();
+    expect(screen.queryByTestId("settings-sidebar-body")).toBeNull();
+    expect(getAppSidebarBody().hidden).toBe(true);
+    expect(getRail().dataset.appMode).toBe("false");
+    expect(screen.getByTestId("settings-footer").dataset.settingsActive).toBe(
+      "true",
+    );
   });
 });
