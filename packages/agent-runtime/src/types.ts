@@ -284,6 +284,7 @@ export interface WaitForActiveTurnArgs {
 
 export interface ReapIdleProviderSessionsArgs {
   idleForMs: number;
+  idleLimitMsByProvider?: Readonly<Record<string, number>>;
   nowMs: number;
   runThreadExclusive?: (
     threadId: string,
