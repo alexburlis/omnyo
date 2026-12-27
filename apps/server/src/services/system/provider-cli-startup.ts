@@ -165,22 +165,16 @@ function runProviderCliAutoUpdate(
         selectedProviderId = providerId;
         setProviderCliStartupFailure(deps.db, hostId, providerId, null);
 
-        if (
-          !status.installed &&
-          status.installAction?.kind === "install"
-        ) {
-          // Automatically install missing enabled provider CLIs when idle.
-        } else if (
-          status.installed &&
-          status.needsUpdate &&
-          status.installAction?.kind === "update"
-        ) {
-          // Automatically update outdated installed provider CLIs when idle.
-        } else {
-          continue;
-        }
+        const action =
+          !status.installed && status.installAction?.kind === "install"
+            ? "install"
+            : status.installed &&
+                status.needsUpdate &&
+                status.installAction?.kind === "update"
+              ? "update"
+              : null;
 
-        const action = status.installAction.kind;
+        if (action === null) continue;
 
         try {
           const bridgeLaunch = resolveBridgeLaunchForProviderId(

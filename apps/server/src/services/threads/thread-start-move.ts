@@ -498,6 +498,7 @@ async function prepareMove(
         "This chat's agent isn't ready on that machine.",
       );
     }
+
     binding = resolved;
 
     if (movable.thread.claudeProfileBinding && !binding)
