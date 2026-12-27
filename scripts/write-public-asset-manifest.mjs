@@ -1,3 +1,4 @@
+import { isShippableAsset } from "./lib/public-assets.mjs";
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
@@ -39,26 +40,22 @@ function parseArgs(argv) {
   };
 }
 
-function isShippableAsset(name) {
-  return (
-    !name.endsWith(".br") &&
-    !name.endsWith(".gz") &&
-    !name.endsWith(".map") &&
-    !name.startsWith(".")
-  );
-}
-
 async function main() {
   const { distDir, outDir } = parseArgs(process.argv.slice(2));
   const indexHtml = await readFile(join(distDir, "index.html"), "utf8");
   const entryMatch = ENTRY_SCRIPT_RE.exec(indexHtml);
 
   if (entryMatch === null || entryMatch[1] === undefined) {
-    throw new Error(`Could not find /assets/*.js module script in ${distDir}/index.html`);
+    throw new Error(
+      `Could not find /assets/*.js module script in ${distDir}/index.html`,
+    );
   }
 
   const entryAsset = entryMatch[1];
-  const entries = await readdir(join(distDir, "assets"), { withFileTypes: true });
+
+  const entries = await readdir(join(distDir, "assets"), {
+    withFileTypes: true,
+  });
 
   const files = entries
     .filter((entry) => entry.isFile() && isShippableAsset(entry.name))
