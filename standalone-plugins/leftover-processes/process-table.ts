@@ -654,6 +654,16 @@ export function detectOrphanDaemons(
 
     if (memberRows.length === 0) continue;
 
+    if (
+      members.some((pid) => {
+        const member = byPid.get(pid);
+
+        return member !== undefined && ownerThreadId(member, byPid, storageRoot) !== null;
+      })
+    ) {
+      continue;
+    }
+
     let memoryBytes = 0;
     let measuredFootprint = 0;
 

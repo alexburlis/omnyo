@@ -475,7 +475,7 @@ export function createSweeper(
     }
 
     const keeps = store.readKeeps(host.id);
-    store.pruneKeeps(host.id, snapshot.processes);
+    store.pruneKeeps(host.id, [...snapshot.processes, ...(snapshot.orphanDaemons ?? [])]);
 
     const byPid = indexByPid(snapshot.processes);
 
@@ -598,7 +598,8 @@ export function createSweeper(
 
         store.saveSnapshot(snapshot);
 
-        if (snapshot.status === "ok") store.pruneKeeps(host.id, snapshot.processes);
+        if (snapshot.status === "ok")
+          store.pruneKeeps(host.id, [...snapshot.processes, ...(snapshot.orphanDaemons ?? [])]);
       }),
     );
   }
@@ -679,13 +680,19 @@ export function createSweeper(
 
   function keep(hostId: string, identity: ProcessIdentity): ActionResult {
     const snapshot = store.readSnapshot(hostId);
+    const key = identityKey(identity);
 
     const process =
       snapshot?.status === "ok"
-        ? snapshot.processes.find((candidate) => identityKey(candidate) === identityKey(identity))
+        ? snapshot.processes.find((candidate) => identityKey(candidate) === key)
         : undefined;
 
-    if (process === undefined || process.role !== "workload")
+    const orphan =
+      snapshot?.status === "ok"
+        ? snapshot.orphanDaemons?.find((candidate) => identityKey(candidate) === key)
+        : undefined;
+
+    if ((process === undefined || process.role !== "workload") && orphan === undefined)
       return { ok: false, detail: "That process is no longer running." };
 
     store.addKeep(hostId, identity, Date.now());

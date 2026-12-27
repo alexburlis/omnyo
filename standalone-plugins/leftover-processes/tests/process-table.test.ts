@@ -922,4 +922,42 @@ describe("detectOrphanDaemons", () => {
       }),
     ).toEqual([]);
   });
+
+  it("ignores an orphan root when any descendant belongs to a tracked thread", () => {
+    const rows = [
+      makeRow({
+        pid: 850,
+        ppid: 1,
+        comm: "/usr/local/bin/node",
+        command: "/usr/local/bin/node alex-tools-broker.mjs",
+      }),
+      makeRow({
+        pid: 851,
+        ppid: 850,
+        threadId: "thr_one",
+        storage: STORAGE,
+        comm: "/usr/local/bin/node",
+        command: "/usr/local/bin/node child.mjs",
+      }),
+      makeRow({
+        pid: 860,
+        ppid: 1,
+        comm: "/opt/bin/codex",
+        command: "/opt/bin/codex app-server",
+      }),
+      makeRow({
+        pid: 861,
+        ppid: 860,
+        comm: "/bin/zsh",
+        command: "/bin/zsh -c active-task",
+        threadId: "thr_one",
+        storage: STORAGE,
+        details: null,
+      }),
+    ];
+
+    expect(detectOrphanDaemons(rows, { dataDir: DATA_DIR, selfPid: 999_999, now: NOW })).toEqual(
+      [],
+    );
+  });
 });

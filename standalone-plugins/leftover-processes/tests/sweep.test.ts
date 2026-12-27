@@ -1234,3 +1234,53 @@ it("reaps eligible orphan daemons after notice period and never auto-kills advis
   const entries = await history(owner);
   expect(entries[0]).toMatchObject({ reason: "orphan-daemon", outcome: "terminated" });
 });
+
+it("preserves user-kept orphan daemons across refresh and consecutive sweeps", async () => {
+  const orphan = {
+    pid: 500,
+    startedAt: "Sat Nov 1 10:00:00 2026",
+    kind: "alex-tools-broker" as const,
+    ppid: 1,
+    executable: "node",
+    command: "node alex-tools-broker.mjs",
+    members: [500],
+    memoryBytes: 185 * 1024 * 1024,
+    memorySource: "rss" as const,
+    ageSeconds: 1_000_000,
+    disposition: {
+      kind: "reap-eligible" as const,
+      reason: "Orphaned ppid=1 alex-tools-broker Node tree older than 24h",
+    },
+  };
+
+  const { owner, world } = setupWorld({
+    settings: { autoStop: false },
+    processes: {
+      supported: true,
+      processes: [],
+      memoryFailure: null,
+      inventory: { failures: [], devices: [] },
+      orphanDaemons: [orphan],
+    },
+  });
+
+  vi.setSystemTime(AFTER_NOTICE);
+  await scheduled(owner);
+
+  const kept = await owner.harness.behavior.callRpc("keep", {
+    hostId: "host_mac",
+    identity: { pid: orphan.pid, startedAt: orphan.startedAt },
+  });
+
+  expect(kept).toEqual({ ok: true, detail: "Kept" });
+
+  // Refresh and enable autoStop across multiple consecutive sweeps.
+  await list(owner, { refresh: true });
+  await owner.harness.behavior.setSettings({ autoStop: true });
+
+  await settleBaseline(owner);
+  await scheduled(owner);
+  await scheduled(owner);
+
+  expect(world.stops).toEqual([]);
+});
