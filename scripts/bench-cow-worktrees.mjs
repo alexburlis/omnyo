@@ -4,15 +4,32 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { performance } from "node:perf_hooks";
-import { promisify } from "node:util";
-import { parseArgs } from "node:util";
-import {
-  CowWorkspaceEngine,
-  inspectFilesStorage,
-  inspectVolumeSpace,
-} from "../packages/environment-provider-host/src/cow-workspace/index.ts";
+import { parseArgs, promisify } from "node:util";
 
 const execFileAsync = promisify(execFile);
+
+async function exists(file) {
+  try {
+    await fs.lstat(file);
+
+    return true;
+  } catch (error) {
+    if (error.code === "ENOENT") return false;
+    throw error;
+  }
+}
+
+function storageSnapshot(storage) {
+  const values = [...storage.values()];
+  const sources = new Set(values.map((item) => item.privateBytesSource));
+  const bytes = values.map((item) => item.privateBytes);
+
+  return {
+    bytes,
+    total: bytes.reduce((sum, n) => sum + n, 0),
+    source: sources.size === 1 ? values[0].privateBytesSource : "mixed",
+  };
+}
 
 function percentile(sorted, p) {
   if (sorted.length === 0) return 0;
@@ -25,8 +42,13 @@ function percentile(sorted, p) {
   return sorted[idx];
 }
 
-async function main() {
+export async function benchmark(
+  args,
+  { CowWorkspaceEngine, inspectFilesStorage, inspectVolumeSpace },
+  execute = execFileAsync,
+) {
   const { values } = parseArgs({
+    args,
     options: {
       source: { type: "string" },
       count: { type: "string" },
@@ -38,32 +60,40 @@ async function main() {
   });
 
   const sourcePath = path.resolve(values.source ?? process.cwd());
-  const count = Number.parseInt(values.count ?? "10", 10);
+  const rawCount = values.count ?? "10";
+  const count = Number(rawCount);
+
+  if (!/^\d+$/u.test(rawCount) || !Number.isSafeInteger(count) || count === 0)
+    throw new Error("--count must be a positive safe integer.");
   const deps = values.deps ?? "auto";
   const virtualSizeBytes = values.size ? Number(values.size) : 32 * 1024 ** 3;
 
-  const rootParent = values["work-root"]
-    ? path.resolve(values["work-root"])
-    : await fs.mkdtemp(path.join(os.tmpdir(), "omnyo-cow-bench-"));
-
-  const cowRoot = path.join(rootParent, "cow-store");
-  const mountsRoot = path.join(rootParent, "mounts");
-  await fs.mkdir(mountsRoot, { recursive: true });
-
-  const engine = new CowWorkspaceEngine({ cowRoot });
+  const parent = path.resolve(values["work-root"] || os.tmpdir());
+  await fs.mkdir(parent, { recursive: true });
+  const root = await fs.mkdtemp(path.join(parent, "omnyo-cow-bench-"));
+  const mountsRoot = path.join(root, "mounts");
   const createdInstances = [];
-  let baseManifest = null;
-  const spaceBefore = await inspectVolumeSpace(rootParent);
+  let engine;
+  let mounting = false;
+  let report;
+  const errors = [];
 
   try {
+    await fs.mkdir(mountsRoot);
+    engine = new CowWorkspaceEngine({ cowRoot: path.join(root, "cow-store") });
+    const spaceBefore = await inspectVolumeSpace(root);
+    mounting = true;
     const baseStart = performance.now();
-    baseManifest = await engine.prepareBaseImage({
+
+    const baseManifest = await engine.prepareBaseImage({
       sourcePath,
       ref: "HEAD",
       prepareDependencies: deps,
       runSetupInBase: false,
       virtualSizeBytes,
     });
+
+    mounting = false;
     const basePrepareMs = Math.round(performance.now() - baseStart);
 
     const createDurationsMs = [];
@@ -72,6 +102,8 @@ async function main() {
     for (let i = 1; i <= count; i += 1) {
       const targetPath = path.join(mountsRoot, `wt-${i}`, repoName);
       const t0 = performance.now();
+
+      mounting = true;
 
       const instance = await engine.forkWorkspace({
         sourcePath,
@@ -87,33 +119,24 @@ async function main() {
       const elapsed = Math.round(performance.now() - t0);
       createDurationsMs.push(elapsed);
       createdInstances.push(instance);
+      mounting = false;
     }
 
-    const storageBeforeEdits = await inspectFilesStorage(
-      createdInstances.map((item) => item.imagePath),
-    );
-
-    const privateBytesBeforeEdits = createdInstances.map(
-      (item) => storageBeforeEdits.get(item.imagePath)?.privateBytes ?? 0,
-    );
-
+    const images = createdInstances.map((item) => item.imagePath);
+    const before = storageSnapshot(await inspectFilesStorage(images));
     const first = createdInstances[0];
     const second = createdInstances[1];
     let isolationOk = false;
 
     if (first && second) {
       const probeFile = path.join(first.worktreePath, ".cow-bench-edit.txt");
-      await fs.writeFile(probeFile, "isolated-edit\n", "utf8");
+      await fs.writeFile(probeFile, "isolated-edit\n", { flag: "wx" });
 
-      const existsInSecond = await fs
-        .lstat(path.join(second.worktreePath, ".cow-bench-edit.txt"))
-        .then(() => true)
-        .catch(() => false);
-
-      const existsInSource = await fs
-        .lstat(path.join(sourcePath, ".cow-bench-edit.txt"))
-        .then(() => true)
-        .catch(() => false);
+      const [existsInSecond, existsInSource] = await Promise.all(
+        [second.worktreePath, sourcePath].map((dir) =>
+          exists(path.join(dir, ".cow-bench-edit.txt")),
+        ),
+      );
 
       isolationOk = !existsInSecond && !existsInSource;
       await fs.rm(probeFile, { force: true });
@@ -124,7 +147,7 @@ async function main() {
     if (first) {
       const backendStatus = await engine.status();
 
-      const firstMountInfo = await execFileAsync(
+      const firstMountInfo = await execute(
         "diskutil",
         ["unmount", first.mountPoint],
         { timeout: 30_000 },
@@ -135,7 +158,7 @@ async function main() {
 
       if (firstMountInfo && backendStatus.selectedBackend.supported) {
         if (first.devicePath) {
-          await execFileAsync("diskutil", ["eject", first.devicePath], {
+          await execute("diskutil", ["eject", first.devicePath], {
             timeout: 30_000,
           }).catch(() => undefined);
         }
@@ -157,13 +180,8 @@ async function main() {
         "esbuild",
       );
 
-      const hasBin = await fs
-        .lstat(esbuildBin)
-        .then(() => true)
-        .catch(() => false);
-
-      if (hasBin) {
-        const { stdout } = await execFileAsync(esbuildBin, ["--version"], {
+      if (await exists(esbuildBin)) {
+        const { stdout } = await execute(esbuildBin, ["--version"], {
           cwd: first.worktreePath,
           timeout: 15_000,
         });
@@ -172,36 +190,10 @@ async function main() {
       }
     }
 
-    const storageAfter = await inspectFilesStorage(
-      createdInstances.map((item) => item.imagePath),
-    );
-
-    const privateBytesAfter = createdInstances.map(
-      (item) => storageAfter.get(item.imagePath)?.privateBytes ?? 0,
-    );
-
+    const after = storageSnapshot(await inspectFilesStorage(images));
     const sortedDurations = [...createDurationsMs].sort((a, b) => a - b);
-
-    const totalPrivateBefore = privateBytesBeforeEdits.reduce(
-      (a, b) => a + b,
-      0,
-    );
-
-    const totalPrivateAfter = privateBytesAfter.reduce((a, b) => a + b, 0);
-    const spaceAfter = await inspectVolumeSpace(rootParent);
-
-    const retireStart = performance.now();
-
-    for (const instance of createdInstances.splice(0).reverse()) {
-      await engine.retireWorkspace({
-        targetOrId: instance.instanceId,
-        force: true,
-      });
-    }
-
-    const retireTotalMs = Math.round(performance.now() - retireStart);
-
-    const report = {
+    const spaceAfter = await inspectVolumeSpace(root);
+    report = {
       sourcePath,
       backend: baseManifest.backendKind,
       dependenciesPrepared: baseManifest.dependenciesPrepared,
@@ -214,45 +206,65 @@ async function main() {
       createMedianMs: percentile(sortedDurations, 50),
       createP95Ms: percentile(sortedDurations, 95),
       createMaxMs: sortedDurations.at(-1) ?? 0,
-      privateBytesBeforeEdits,
-      totalPrivateBytesBeforeEdits: totalPrivateBefore,
-      avgPrivateBytesBeforeEdits: Math.round(
-        totalPrivateBefore / Math.max(1, count),
-      ),
-      totalPrivateBytesAfterChecks: totalPrivateAfter,
+      privateBytesBeforeEdits: before.bytes,
+      privateBytesSourceBeforeEdits: before.source,
+      privateBytesSourceAfterChecks: after.source,
+      totalPrivateBytesBeforeEdits: before.total,
+      avgPrivateBytesBeforeEdits: Math.round(before.total / count),
+      totalPrivateBytesAfterChecks: after.total,
       isolationOk,
       recoveryOk,
       shimPortableOk,
-      retireTotalMs,
       backingAvailableBeforeBytes: spaceBefore.availableBytes,
       backingAvailableAfterPeakBytes: spaceAfter.availableBytes,
     };
-
-    if (values.json) {
-      console.log(JSON.stringify(report, null, 2));
-    } else {
-      console.log(JSON.stringify(report, null, 2));
-    }
-  } finally {
-    for (const instance of createdInstances.reverse()) {
-      await engine
-        .retireWorkspace({ targetOrId: instance.instanceId, force: true })
-        .catch(() => undefined);
-    }
-
-    if (baseManifest) {
-      await engine
-        .pruneBases({ sourcePath, keepCount: 0 })
-        .catch(() => undefined);
-    }
-
-    await fs
-      .rm(rootParent, { recursive: true, force: true })
-      .catch(() => undefined);
+  } catch (error) {
+    errors.push(error);
   }
+
+  const priorErrors = errors.length;
+  const retireStart = performance.now();
+
+  for (const { instanceId } of createdInstances.reverse()) {
+    try {
+      await engine.retireWorkspace({ targetOrId: instanceId, force: true });
+    } catch (error) {
+      errors.push(
+        new Error("Could not retire " + instanceId, { cause: error }),
+      );
+    }
+  }
+
+  const retireTotalMs = Math.round(performance.now() - retireStart);
+
+  if (mounting || errors.length > priorErrors) {
+    throw new AggregateError(
+      errors,
+      errors.map((e) => e.message).join("; ") + ". Preserved " + root,
+    );
+  }
+
+  try {
+    await fs.rm(root, { recursive: true });
+  } catch (error) {
+    throw new AggregateError([...errors, error], "Could not remove " + root);
+  }
+
+  if (errors.length) throw errors[0];
+
+  return { ...report, retireTotalMs };
 }
 
-main().catch((error) => {
-  console.error(error instanceof Error ? error.message : String(error));
-  process.exitCode = 1;
-});
+if (import.meta.main) {
+  try {
+    const engine =
+      await import("../packages/environment-provider-host/src/cow-workspace/index.ts");
+
+    console.log(
+      JSON.stringify(await benchmark(process.argv.slice(2), engine), null, 2),
+    );
+  } catch (error) {
+    console.error(error);
+    process.exitCode = 1;
+  }
+}
