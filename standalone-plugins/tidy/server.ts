@@ -17,6 +17,8 @@ const FULL_READ_MS = 5 * 60_000;
 
 const MAX_ENTRIES = 100;
 
+const MAX_WORKSPACE_READS = 4;
+
 const TIDY_CHANGED = "tidy-changed";
 
 const caveatSchema = z.object({ code: z.string(), text: z.string() });
@@ -693,14 +695,8 @@ export default async function plugin(api: PluginApi) {
     return wasReady;
   }
 
-  async function environmentCaveats(
-    environmentId: string | null,
-    cache: Map<string, Caveat[]>,
-  ): Promise<Caveat[]> {
+  async function environmentCaveats(environmentId: string | null): Promise<Caveat[]> {
     if (environmentId === null) return [];
-    const cached = cache.get(environmentId);
-
-    if (cached !== undefined) return cached;
     let found: Caveat[] = [];
 
     try {
@@ -741,8 +737,6 @@ export default async function plugin(api: PluginApi) {
         },
       ];
     }
-
-    cache.set(environmentId, found);
 
     return found;
   }
@@ -814,14 +808,33 @@ export default async function plugin(api: PluginApi) {
 
     const omitted = Math.max(0, matches.length - MAX_ENTRIES);
     const error = problem;
-    const entries: Entry[] = [];
-    const names = details && matches.length ? await projectNames() : new Map<string, string>();
-    const cache = new Map<string, Caveat[]>();
+    const threads = matches.slice(0, MAX_ENTRIES);
+    const notes = new Map<string | null, Caveat[]>();
+    let names = new Map<string, string>();
 
-    for (const thread of matches.slice(0, MAX_ENTRIES)) {
-      const notes = details ? await environmentCaveats(thread.environmentId, cache) : [];
-      entries.push(entry(thread, names, notes));
+    if (details && threads.length > 0) {
+      const ids = new Set(threads.map((thread) => thread.environmentId));
+      ids.delete(null);
+      const pending = ids.values();
+
+      async function readWorkspaces() {
+        for (const id of pending) notes.set(id, await environmentCaveats(id));
+      }
+
+      try {
+        [names] = await Promise.all([
+          projectNames(),
+          ...Array.from({ length: Math.min(MAX_WORKSPACE_READS, ids.size) }, readWorkspaces),
+        ]);
+      } finally {
+        // Stop dispatching workspace reads if the project lookup failed.
+        ids.clear();
+      }
     }
+
+    const entries = threads.map((thread) =>
+      entry(thread, names, notes.get(thread.environmentId) ?? []),
+    );
 
     return { entries, omitted, error };
   }
@@ -838,7 +851,7 @@ export default async function plugin(api: PluginApi) {
 
     const [names, notes] = await Promise.all([
       projectNames(),
-      environmentCaveats(thread.environmentId, new Map()),
+      environmentCaveats(thread.environmentId),
     ]);
 
     return entry(thread, names, notes);
@@ -1150,7 +1163,7 @@ export default async function plugin(api: PluginApi) {
           const thread = await api.sdk.threads.get({ threadId });
           const work = thread.work;
           const workNotes = workCaveats(thread);
-          const workspaceNotes = await environmentCaveats(thread.environmentId, new Map());
+          const workspaceNotes = await environmentCaveats(thread.environmentId);
           const notes = [...workNotes, ...workspaceNotes];
           const hidden = await dismissed(threadId);
           const ready = !hidden && (work?.archive.recommended ?? false);
