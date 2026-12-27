@@ -44,12 +44,24 @@ thread is deleted.
 - `omnyo prompts star <text...> [--json]`
 - `omnyo prompts unstar <id> [--json]`
 
-Use `api.sdk.plugins.callRpc({ pluginId: "omnyo--prompt-library", method, input })`:
-`search` takes `{ query, scope: "thread" | "project" | "global", projectId, threadId, composer: "new-thread" | "follow-up" }`
-with nullable IDs and returns `{ prompts }`, each row with `kind: "starred" | "recent"`; `star` takes `{ prompt: { text, mentions } }`; `unstar` and
-`markUsed` take `{ id }`.
+For example, read the IDs and kinds of matching prompts in a plugin with Zod.
 
-The bundled plugin is disabled by default. Enable it in Settings → Plugins or
-with `omnyo plugin enable omnyo--prompt-library`. Its Search prompts shortcut is
+```ts
+import { z } from "zod";
+
+const { prompts, savedPromptsUnavailable } = await api.sdk.plugins.callRpc({
+  pluginId: "omnyo--prompt-library",
+  method: "search",
+  input: { query: "", scope: "global", projectId: null, threadId: null, composer: "follow-up" },
+  outputSchema: z.object({
+    prompts: z.array(z.object({ id: z.string(), kind: z.enum(["starred", "recent", "saved"]) })),
+    savedPromptsUnavailable: z.boolean().optional(),
+  }),
+});
+```
+
+Search supports thread, project, and global scopes and new-thread and follow-up composers. Supply the matching IDs when scoping results. A true `savedPromptsUnavailable` means the results are incomplete. Use `star` with `{ prompt: { text, mentions } }` and `unstar` or `markUsed` with `{ id }`.
+
+The bundled plugin is enabled by default on new installations. Its Search prompts shortcut is
 rebindable in Keyboard Settings. Plugins can page through the same core history
 with `api.sdk.experimental_promptHistory.list({ cursor, limit })`.
