@@ -11,6 +11,7 @@ import {
   type SkillPackImportLink,
 } from "./skill-pack-import.js";
 import {
+  StateMachineTemplateSelection,
   WorkflowImportQueue,
   parseWorkflowImportLink,
   readWorkflowImportFile,
@@ -656,6 +657,8 @@ let omnyoAppLoaded = false;
 
 const workflowImports = new WorkflowImportQueue();
 
+const templateSelection = new StateMachineTemplateSelection();
+
 const skillPackImports = new SkillPackImportQueue();
 
 let workflowImportServerUrl: string | null = null;
@@ -714,7 +717,35 @@ async function openSkillPackImport(
   }
 }
 
+async function openPendingPluginPage(
+  serverUrl: string,
+  webContentsId?: number,
+): Promise<void> {
+  try {
+    const opened = await templateSelection.open(serverUrl, async (url) => {
+      await loadWindowUrl({
+        url,
+        ...(webContentsId === undefined ? {} : { webContentsId }),
+      });
+    });
+
+    if (!opened) await openSkillPackImport(serverUrl, webContentsId);
+  } catch {
+    dialog.showErrorBox(
+      "State Machines",
+      "The template could not be opened. Open the link again after connecting Omnyo.",
+    );
+  }
+}
+
 function acceptImportLink(url: string, webContentsId?: number): boolean {
+  if (templateSelection.accept(url)) {
+    if (omnyoAppLoaded && workflowImportServerUrl !== null)
+      void openPendingPluginPage(workflowImportServerUrl, webContentsId);
+
+    return true;
+  }
+
   const skillPack = parseSkillPackImportLink(url);
 
   if (skillPack !== null) {
@@ -2832,7 +2863,7 @@ async function loadRemoteServerTarget(
       if (workflowImports.pending) {
         await loadWindowUrl({ url: workflowImportDestination(serverUrl) });
       } else {
-        await openSkillPackImport(serverUrl);
+        await openPendingPluginPage(serverUrl);
       }
     },
     serverUrl,
@@ -3202,7 +3233,7 @@ async function loadOmnyoApp(serverUrl: string): Promise<void> {
       : serverUrl,
   });
 
-  if (!workflowImports.pending) await openSkillPackImport(serverUrl);
+  if (!workflowImports.pending) await openPendingPluginPage(serverUrl);
   desktopBrowserBrokerClient?.retryIfDisconnected();
 
   if (shouldOpenDevTools()) {

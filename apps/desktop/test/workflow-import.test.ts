@@ -13,6 +13,7 @@ import {
   parseWorkflowImportLink,
   readWorkflowImportFile,
   readOrcaRole,
+  StateMachineTemplateSelection,
   WorkflowImportQueue,
   workflowImportDestination,
 } from "../src/workflow-import.js";
@@ -117,4 +118,59 @@ it("opens only the selected root's SOUL.md, without following links", async () =
   } finally {
     await rm(directory, { recursive: true });
   }
+});
+
+describe("state machine template review", () => {
+  const link = "omnyo://state-machines/new/sentry-auto-solve";
+  const server = "https://coordinator.example/mount/?view=recent#old";
+
+  it("only accepts the exact built-in template link", async () => {
+    const selection = new StateMachineTemplateSelection();
+
+    for (const candidate of [
+      "omnyo://state-machines/new/unknown",
+      "omnyo://state-machines/run/sentry-auto-solve",
+      "omnyo://skills/import/sentry-auto-solve",
+      "omnyo://workflows/import/" + "a".repeat(32),
+      link + "?start=true",
+      link + "#open",
+      link + "/extra",
+      link + "\n",
+    ]) {
+      expect(selection.accept(candidate)).toBe(false);
+    }
+
+    expect(
+      await selection.open(server, async () => {
+        throw new Error("Unexpected route");
+      }),
+    ).toBe(false);
+  });
+
+  it("retains a failed selection until a connected coordinator opens the review panel once", async () => {
+    const selection = new StateMachineTemplateSelection();
+    const urls: string[] = [];
+
+    const load = async (url: string) => {
+      urls.push(url);
+    };
+
+    expect(selection.accept(link)).toBe(true);
+    await expect(selection.open("file:///tmp", load)).rejects.toThrow(
+      "connected coordinator",
+    );
+    await expect(
+      selection.open("https://user@coordinator.example", load),
+    ).rejects.toThrow("connected coordinator");
+    await expect(
+      selection.open(server, async () => {
+        throw new Error("Offline");
+      }),
+    ).rejects.toThrow("Offline");
+    expect(await selection.open(server, load)).toBe(true);
+    expect(await selection.open(server, load)).toBe(false);
+    expect(urls).toEqual([
+      "https://coordinator.example/mount/plugins/state-machines/machines/new/sentry-auto-solve",
+    ]);
+  });
 });
