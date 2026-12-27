@@ -91,7 +91,11 @@ import {
   createReviewedScriptHost,
   createScriptHostRouting,
 } from "./script-host.js";
-import { listRunningAutomationRunsByThread, migrations } from "./data.js";
+import {
+  listRunningAutomationRunsByThread,
+  migrations,
+  runningAutomationRunsIndexMigration,
+} from "./data.js";
 import { openAutomationEnv } from "./env-secrets.js";
 import {
   createScriptMachines,
@@ -162,6 +166,54 @@ import { recoverTargetWaits } from "./target-wait.js";
 import { sleep, sweepDueAutomations, SWEEP_INTERVAL_MS } from "./sweep.js";
 import { isTransientTurnFailure } from "./turn-failure.js";
 
+export const AUTOMATIONS_SERVER_MIGRATIONS = [
+  ...migrations,
+  workflowImportMigration,
+  workflowDispatchMigration,
+  workflowRevisionMigration,
+  workflowCliBindingMigration,
+  openSeoMigration,
+  profileMigration,
+  botAccessMigration,
+  botHomeMigration,
+  investigationMigration("automations"),
+  investigationCallbackMigration,
+  botScheduleMigration,
+  botEventMigration,
+  suggestionMigration,
+  learningConsentMigration,
+  maintenanceMigration,
+  lunaMigration,
+  discoveryMigration,
+  activationMigration,
+  privateWorkerMigration,
+  privateWorkerRepairMigration,
+  profileImportMigration,
+  recipeMigration,
+  starterMigration,
+  connectorMigration,
+  connectorEventMigration,
+  connectorSetupMigration,
+  mentionWorkerMigration,
+  `CREATE TABLE bot_investigation_publications(
+      operation_id TEXT PRIMARY KEY REFERENCES bot_pr_investigations(operation_id),
+      receipt TEXT NOT NULL,digest TEXT NOT NULL UNIQUE,number INTEGER NOT NULL,head TEXT NOT NULL
+    )`,
+  webhookMigration,
+  webhookActionMigration,
+  teamBotGrantMigration,
+  teamBotRunMigration,
+  teamSlotMigration,
+  botHandoffMigration,
+  teamHandoffMigration,
+  routingMigration,
+  lunaAuthorityMigration,
+  scriptMachineMigration,
+  agentIdentityMigration,
+  scriptApprovalMigration,
+  runningAutomationRunsIndexMigration,
+];
+
 export default async function plugin(api: PluginApi) {
   return installAutomations(api);
 }
@@ -198,52 +250,7 @@ export async function installAutomations(
 
   const db = api.storage.database();
 
-  api.storage.migrate(db, [
-    ...migrations,
-    workflowImportMigration,
-    workflowDispatchMigration,
-    workflowRevisionMigration,
-    workflowCliBindingMigration,
-    openSeoMigration,
-    profileMigration,
-    botAccessMigration,
-    botHomeMigration,
-    investigationMigration("automations"),
-    investigationCallbackMigration,
-    botScheduleMigration,
-    botEventMigration,
-    suggestionMigration,
-    learningConsentMigration,
-    maintenanceMigration,
-    lunaMigration,
-    discoveryMigration,
-    activationMigration,
-    privateWorkerMigration,
-    privateWorkerRepairMigration,
-    profileImportMigration,
-    recipeMigration,
-    starterMigration,
-    connectorMigration,
-    connectorEventMigration,
-    connectorSetupMigration,
-    mentionWorkerMigration,
-    `CREATE TABLE bot_investigation_publications(
-      operation_id TEXT PRIMARY KEY REFERENCES bot_pr_investigations(operation_id),
-      receipt TEXT NOT NULL,digest TEXT NOT NULL UNIQUE,number INTEGER NOT NULL,head TEXT NOT NULL
-    )`,
-    webhookMigration,
-    webhookActionMigration,
-    teamBotGrantMigration,
-    teamBotRunMigration,
-    teamSlotMigration,
-    botHandoffMigration,
-    teamHandoffMigration,
-    routingMigration,
-    lunaAuthorityMigration,
-    scriptMachineMigration,
-    agentIdentityMigration,
-    scriptApprovalMigration,
-  ]);
+  api.storage.migrate(db, AUTOMATIONS_SERVER_MIGRATIONS);
 
   api.experimental_agentAutomations?.register(agentIdentityReader(db));
   const pluginDataDir = pluginDataDirFromDb(db);

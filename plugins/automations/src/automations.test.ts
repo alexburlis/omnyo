@@ -38,6 +38,7 @@ import {
   parseAutomationExecution,
   pruneExpiredAutomationRuns,
   AUTOMATION_RUN_RETENTION_MS,
+  runningAutomationRunsIndexMigration,
   setAutomationEnabled,
   setAutomationRunThread,
   setAutomationRunTurnRequest,
@@ -45,6 +46,7 @@ import {
   type AutomationEnvValues,
   type Db,
 } from "./data.js";
+import { AUTOMATIONS_SERVER_MIGRATIONS } from "./server.js";
 import { AutomationEnvStore } from "./env-secrets.js";
 import { ingestLegacyImport } from "./legacy-import.js";
 import {
@@ -378,6 +380,49 @@ describe("data migrations", () => {
       expect(
         db.prepare("SELECT * FROM _plugin_migrations ORDER BY id").all(),
       ).toEqual(upgradedLedger);
+    } finally {
+      await host.harness.dispose();
+    }
+  });
+
+  it("appends automation_runs_running_idx after all existing server migrations", async () => {
+    const host = createFakePluginHost();
+    const db = host.api.storage.database();
+
+    try {
+      const priorMigrations = AUTOMATIONS_SERVER_MIGRATIONS.slice(0, -1);
+      expect(AUTOMATIONS_SERVER_MIGRATIONS.at(-1)).toBe(
+        runningAutomationRunsIndexMigration,
+      );
+      expect(migrations).toHaveLength(6);
+      expect(priorMigrations).toHaveLength(46);
+
+      host.api.storage.migrate(db, priorMigrations);
+
+      const before = db
+        .prepare("SELECT * FROM _plugin_migrations ORDER BY id")
+        .all();
+
+      host.api.storage.migrate(db, AUTOMATIONS_SERVER_MIGRATIONS);
+
+      const after = db
+        .prepare("SELECT * FROM _plugin_migrations ORDER BY id")
+        .all();
+
+      expect(after).toHaveLength(AUTOMATIONS_SERVER_MIGRATIONS.length);
+      expect(after.slice(0, priorMigrations.length)).toEqual(before);
+      expect(after[priorMigrations.length]).toMatchObject({
+        id: priorMigrations.length,
+      });
+
+      const indexRow = db
+        .prepare(
+          "SELECT name, sql FROM sqlite_master WHERE type = 'index' AND name = 'automation_runs_running_idx'",
+        )
+        .get() as { name: string; sql: string } | undefined;
+
+      expect(indexRow?.name).toBe("automation_runs_running_idx");
+      expect(indexRow?.sql).toContain("WHERE status = 'running'");
     } finally {
       await host.harness.dispose();
     }
