@@ -56,6 +56,23 @@ function readMarkdownTree(directory: string): string {
 }
 
 describe("omnyo-cli skill command index", () => {
+  it("routes to every shipped CLI reference without dangling paths", () => {
+    const body = readFileSync(
+      path.join(OMNYO_CLI_SKILL_ROOT, "SKILL.md"),
+      "utf8",
+    );
+
+    const references = readdirSync(
+      path.join(OMNYO_CLI_SKILL_ROOT, "references"),
+    ).filter((name) => name.endsWith(".md"));
+
+    const linked = [...body.matchAll(/references\/([a-z0-9-]+\.md)\b/gu)].map(
+      (match) => match[1],
+    );
+
+    expect(new Set(linked)).toEqual(new Set(references));
+  });
+
   it("lists every core command path", async () => {
     const program = new Command();
 

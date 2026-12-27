@@ -3,9 +3,7 @@ import { z } from "zod";
 
 const controlCharacters = /\p{Cc}/u;
 
-const webAddress = /^https:\/\/[^\s<>]+$/u;
-
-const localPath = /^(?![A-Za-z][A-Za-z0-9+.-]+:)[^<>]+$/u;
+const deliverableAddress = /^(?:https:\/\/[^\s<>]+|(?![A-Za-z][A-Za-z0-9+.-]+:)[^<>]+)$/u;
 
 function line(maximum: number) {
   return z
@@ -99,10 +97,14 @@ export const cardSchema = z
               (value) => !/[<>]/u.test(value),
               "Titles cannot contain < or >",
             ),
-            href: line(2000).refine(
-              (value) => webAddress.test(value) || localPath.test(value),
-              "Use an HTTPS URL, an absolute path or a workspace-relative path",
-            ),
+            href: line(2000)
+              .regex(
+                deliverableAddress,
+                "Use an HTTPS URL, an absolute path or a workspace-relative path",
+              )
+              .describe(
+                "HTTPS or a plain file path. Omit file://. Put HTTP preview URLs in Dev servers.",
+              ),
             meta: line(160).optional(),
             preview: projectImageSchema.optional(),
           })
@@ -117,15 +119,29 @@ export const cardSchema = z
           .object({
             claim: line(200),
             kind: z.enum(proofKinds),
-            command: line(300).optional(),
+            command: line(300)
+              .optional()
+              .describe(
+                "Required for reproduced even with eventSeq. Use the exact single-line command up to 300 characters.",
+              ),
             eventSeq: z.number().int().positive().optional(),
             ref: line(300).optional(),
           })
-          .strict(),
+          .strict()
+          .meta({
+            anyOf: [
+              {
+                properties: { kind: { enum: proofKinds.filter((kind) => kind !== "reproduced") } },
+              },
+              { required: ["command"] },
+            ],
+          }),
       )
       .max(10)
       .default([])
-      .describe("Evidence shown directly on the open card. Keep each claim short."),
+      .describe(
+        "Reproduced proof needs the exact command. For long or multiline invocations cite an inspected result with ref instead. Never truncate a command.",
+      ),
     next: line(200)
       .optional()
       .describe(

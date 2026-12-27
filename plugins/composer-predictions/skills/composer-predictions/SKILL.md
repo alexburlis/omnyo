@@ -10,6 +10,13 @@ draft first; when no unused agent draft exists, it runs an on-demand **Fixed
 Codex** prediction without replacing the agent’s completion verdict or Glance
 card, and reports a clear error if no eligible allowance is available (never
 canned boilerplate).
+When using `report_chat_outcome`, send `report`, `suggestedReply` and
+`alternateReply` together. Keep the two drafts outside `report`. For completed
+work include `status`, `kind`, `outcome` and `evidence` in the report. Keep
+outcome and evidence within 140 characters each. Use `informational` for a
+review. For unfinished work use `status: "open"`, a blocker of at most 160
+characters and a next step of at most 140. Leave supporting logs in the chat.
+
 **Fixed Codex** checks pooled Codex subscriptions in priority order for every
 chat provider, including Claude Code. It skips known model mismatches and tries
 the next account after a failed allowance check or HTTP 429. Each account needs

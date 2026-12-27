@@ -263,3 +263,11 @@
 `omnyo plugin update <id> --yes` starts a server job and waits by polling, so the activation stability check does not hold one HTTP request open. Add `--no-wait` to return immediately. Use `omnyo plugin update-jobs [job-id] --json` for progress and results, including automatic rollback. Queued/running updates continue after the CLI or app disconnects. Finished jobs remain for ten minutes; jobs do not survive server restarts. Running updates cannot be cancelled midway through activation.
 
 SDK: `plugins.applyUpdate({ pluginId })` waits; `plugins.experimental_startUpdate({ pluginId })` returns the job. Inspect with `plugins.experimental_updateJobs.list()` or `.get({ jobId })`. Raw HTTP callers opt in with `Prefer: respond-async`; legacy callers still receive the completed result.
+
+## Plugin configuration
+
+Use `omnyo plugin config <id>` to inspect the plugin’s configuration and
+`omnyo plugin config <id> set <key> <value>` to change it. Read the plugin’s own
+skill for its commands, configuration meanings, and operating constraints.
+Discover contributed command paths through `omnyo plugin list`, the generated
+`plugin-commands` skill, or `omnyo plugin run <id> --help`.

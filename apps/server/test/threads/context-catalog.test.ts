@@ -136,6 +136,12 @@ describe("context catalog derivation, lookup, and dispatch validation", () => {
             : "glance_set",
         );
         expect(single.instructions).toContain("with unrelated final reads");
+        expect(single.instructions.includes("supply the exact command")).toBe(
+          selected.tool.name === "glance_set",
+        );
+        expect(
+          single.instructions.includes("Nest the outcome inside report"),
+        ).toBe(selected.tool.name === "report_chat_outcome");
         expect(
           single.instructions.includes(
             "Activate missing reporting tools via omnyo_lookup",
@@ -158,6 +164,56 @@ describe("context catalog derivation, lookup, and dispatch validation", () => {
       }
     },
   );
+
+  it("links only an unambiguous enabled CLI guide in each catalog", () => {
+    const describeLookup = (names: string[]) => {
+      const catalog = deriveThreadContextCatalog({
+        sessionId: null,
+        threadId: "thr-cli",
+        environmentId: "env-cli",
+        workspacePath: "/synthetic/ws",
+        providerId: "codex",
+        model: "test",
+        actorUserId: "local-owner",
+        discoveryStrategy: "native-tool-search",
+        supportsNativeUserQuestion: false,
+        questionOwnerThreadId: null,
+        interactiveOnly: false,
+        explicitWaits: false,
+        coreWaitInstructions: "",
+        selectedTools: [],
+        staticInstructions: [],
+        dynamicInstructions: [],
+        skillCatalogEntries: names.map((name) => ({
+          provenance: { kind: "plugin", pluginId: "omnyo-guide" },
+          runtimeSource: {
+            kind: "workspace-path",
+            sourceType: "project",
+            name,
+            description: name,
+            sourceRootPath: "/synthetic/" + name,
+            skillFilePath: "/synthetic/" + name + "/SKILL.md",
+          },
+        })),
+        skillTreeRegistry: new SkillTreeRegistry(),
+        dataDirAgentInstructions: null,
+        workspaceAgentInstructions: null,
+      });
+
+      return catalog.dynamicTools.find(
+        (tool) => tool.name === OMNYO_LOOKUP_TOOL_NAME,
+      )?.description;
+    };
+
+    const other = ["skill-creator", "omnyo-plugin-authoring"];
+    const enabled = describeLookup([...other, "omnyo-cli"]);
+    expect(enabled).toContain('{"id":"skill:omnyo-cli"}');
+    expect(describeLookup(other)).not.toContain("skill:omnyo-cli");
+    expect(describeLookup(["omnyo-cli", "omnyo-cli"])).not.toContain(
+      "skill:omnyo-cli",
+    );
+    expect(describeLookup(["omnyo-cli"])).toBe(enabled);
+  });
 
   it("preserves user content verbatim, legacy plugins eagerly, and separates product skills from user/project skills", async () => {
     await withTestHarness(async (harness) => {
@@ -366,6 +422,8 @@ describe("context catalog derivation, lookup, and dispatch validation", () => {
     });
 
     setThreadContextCatalog(catalog);
+
+    expect(catalog.instructions).toContain("procedure:core-waits-callbacks");
 
     const unique = await handleOmnyoLookupToolCall({
       threadId: "thr-2",
@@ -882,7 +940,13 @@ describe("context catalog derivation, lookup, and dispatch validation", () => {
     setThreadContextCatalog(catalog);
 
     expect(catalog.instructions).toContain(
-      "Use ManagedScratch for disposable files; use managed previews for local dev servers.",
+      "Omit unknown output paths. Inspect before release.",
+    );
+    expect(catalog.instructions).toContain(
+      "Use managed previews for local dev servers.",
+    );
+    expect(catalog.instructions).not.toContain(
+      "procedure:core-waits-callbacks",
     );
     expect(catalog.instructions).toContain("Canvas for dashboards");
 

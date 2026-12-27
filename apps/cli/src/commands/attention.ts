@@ -143,6 +143,8 @@ export function registerAttentionCommands(
 
   callbacks
     .command("waiting [threadId]")
+    .alias("list")
+    .description("List pending callbacks for this chat or the specified thread")
     .option("--self")
     .option("--json")
     .action(

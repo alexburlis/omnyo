@@ -1180,7 +1180,7 @@ async function waitForTerminal(args: {
     TERMINAL_WAIT_TIMEOUT_EXIT_CODE,
     {
       code: "timeout",
-      hint: `Read what it has printed so far with \`omnyo terminal output ${args.terminalId} --tail-bytes 4000\`.`,
+      hint: `Check the original job with \`omnyo terminal output ${args.terminalId} --json\`. Inspect its status, exit code and retained output. Do not relaunch it to recover a wait.`,
     },
   );
 }

@@ -91,6 +91,13 @@ requires `command`; use the exact command from this chat. When repeated runs mak
 a command ambiguous, supply the selected completed command's `eventSeq`. Omnyo can
 record shell wrappers such as `/bin/zsh -lc`; use the explicit sequence when the
 recorded wrapper differs from the command text. Inspect the selected actual command.
+An event sequence alone cannot replace the command. If the exact command
+exceeds 300 characters or spans lines, cite an inspected result using
+`kind: "inspected"` and `ref`. Never truncate the command or invent a shorter one.
+
+Use HTTPS links or plain absolute or workspace-relative paths for deliverables.
+Strip the `file://` prefix from a local path. Keep loopback HTTP previews in
+Dev servers and link a saved file separately when available.
 
 ## Visual deliverables
 

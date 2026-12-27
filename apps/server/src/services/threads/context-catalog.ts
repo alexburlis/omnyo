@@ -98,7 +98,7 @@ export interface ThreadContextCatalog {
 export const OMNYO_LOOKUP_TOOL: DynamicTool = {
   name: OMNYO_LOOKUP_TOOL_NAME,
   description:
-    "Read eligible Omnyo feature procedures, schemas or installed skill instructions by query or exact id. Read-only; executes no action.",
+    "Read eligible Omnyo feature procedures, schemas or installed skill instructions by query or exact id. If the response is ambiguous, select a returned id and read its content. Read any referenced file needed for the action. Read-only, executes no action.",
   inputSchema: {
     type: "object",
     properties: {
@@ -108,7 +108,7 @@ export const OMNYO_LOOKUP_TOOL: DynamicTool = {
       },
       id: {
         type: "string",
-        description: "Exact id from an ambiguous lookup result.",
+        description: "Exact id from instructions or a lookup result.",
       },
     },
     additionalProperties: false,
@@ -333,14 +333,21 @@ export function compactClosingInstructions(
   ];
 
   const reports: string[] = [];
+  const guidance: string[] = [];
 
   if (toolNames.has("glance_set")) {
     reports.push("glance_set (status, phase, headline)");
+    guidance.push(
+      "For reproduced proof supply the exact command, even with an event sequence. Use inspected evidence for commands over 300 characters.",
+    );
   }
 
   if (toolNames.has("report_chat_outcome")) {
     reports.push(
       "report_chat_outcome (two distinct user-voice next-message drafts)",
+    );
+    guidance.push(
+      "Nest the outcome inside report. Put suggestedReply and alternateReply beside report.",
     );
   }
 
@@ -351,6 +358,7 @@ export function compactClosingInstructions(
 
     steps.push(
       `After checks, ${reports.length > 1 ? "batch" : "call"} ${reports.join(" and ")} with unrelated final reads.`,
+      ...guidance,
       "Verify results. Retry failures if safe.",
     );
   }
@@ -358,6 +366,61 @@ export function compactClosingInstructions(
   steps.push("Then reply with results or blockers.");
 
   return steps.join("\n");
+}
+
+const scratchGuidance =
+  "Use ManagedScratch for disposable intermediates. Omit unknown output paths. Inspect before release.";
+
+function linkToolGuides(
+  tools: DynamicTool[],
+  owners: ReadonlyMap<string, EligibleToolSnapshot>,
+  entries: readonly ContextCatalogEntry[],
+  deferred: ReadonlySet<string>,
+) {
+  const skills = new Map<string, ContextCatalogEntry | null>();
+  const procedures = new Map<string, ContextCatalogEntry | null>();
+
+  for (const entry of entries) {
+    if (
+      !entry.pluginId ||
+      entry.kind === "tool" ||
+      (entry.kind === "skill" && !deferred.has(entry.name))
+    )
+      continue;
+    const guides = entry.kind === "skill" ? skills : procedures;
+    guides.set(entry.pluginId, guides.has(entry.pluginId) ? null : entry);
+  }
+
+  for (const tool of tools) {
+    if (tool.name === OMNYO_LOOKUP_TOOL_NAME) {
+      const cli = entries.filter((entry) => entry.id === "skill:omnyo-cli");
+
+      if (cli.length === 1 && cli[0]?.pluginId === "omnyo-guide") {
+        tool.description +=
+          '\nBefore running the Omnyo CLI, call omnyo_lookup({"id":"skill:omnyo-cli"}) and read the result. On access denial, preserve the checkpoint. After a timeout, check the original job first.';
+      }
+
+      continue;
+    }
+
+    if (tool.exposure !== "deferred-native") continue;
+    const owner = owners.get(tool.name)?.pluginId;
+
+    if (
+      !owner ||
+      ![
+        "omnyo--storage-retention",
+        "glance",
+        "omnyo--composer-predictions",
+        "omnyo-guide",
+      ].includes(owner)
+    )
+      continue;
+    const guide = skills.has(owner) ? skills.get(owner) : procedures.get(owner);
+
+    if (guide)
+      tool.description += `\nBefore first use, read the ${guide.kind} with omnyo_lookup(${JSON.stringify({ id: guide.id })}). Wait for its result.`;
+  }
 }
 
 function buildCompactOpening(args: {
@@ -404,7 +467,8 @@ function buildCompactOpening(args: {
 
     if (toolNames.has("ManagedScratch")) {
       workflowParts.push(
-        "Use ManagedScratch for disposable files; use managed previews for local dev servers.",
+        scratchGuidance,
+        "Use managed previews for local dev servers.",
       );
     }
 
@@ -414,6 +478,12 @@ function buildCompactOpening(args: {
     ) {
       workflowParts.push(
         "Follow returned preview directives for browser/workflows.",
+      );
+    }
+
+    if (args.includeLookup && procedureNames.has("waits-callbacks")) {
+      workflowParts.push(
+        "Look up callbacks by id procedure:core-waits-callbacks.",
       );
     }
 
@@ -481,7 +551,7 @@ function buildCompactOpening(args: {
   }
 
   if (toolNames.has("ManagedScratch")) {
-    triggerParts.push("Use ManagedScratch for disposable intermediates.");
+    triggerParts.push(scratchGuidance);
   }
 
   if (skillNames.has("canvas") || procedureNames.has("canvas")) {
@@ -516,7 +586,9 @@ function buildCompactOpening(args: {
     lookupItems.push("secrets");
   }
 
-  if (skillNames.has("wait-sources")) {
+  if (args.includeLookup && procedureNames.has("waits-callbacks")) {
+    lookupItems.push("callbacks (procedure:core-waits-callbacks)");
+  } else if (skillNames.has("wait-sources")) {
     lookupItems.push("callbacks");
   }
 
@@ -702,7 +774,7 @@ export function deriveThreadContextCatalog(args: {
     !hasPluginTool && !hasPluginInstructions && !hasSkills;
 
   if (includeLookup) {
-    projectedTools.unshift(OMNYO_LOOKUP_TOOL);
+    projectedTools.unshift({ ...OMNYO_LOOKUP_TOOL });
     eligibleToolByName.set(OMNYO_LOOKUP_TOOL_NAME, {
       name: OMNYO_LOOKUP_TOOL_NAME,
       pluginId: null,
@@ -861,6 +933,13 @@ export function deriveThreadContextCatalog(args: {
       loadContent: () => skill.description,
     });
   }
+
+  linkToolGuides(
+    projectedTools,
+    eligibleToolByName,
+    entries,
+    productSkillNames,
+  );
 
   const explicitSkillBlocks = resolveExplicitSkillReferences({
     input: args.input,
