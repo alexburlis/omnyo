@@ -380,6 +380,7 @@ export class RuntimeManager {
       this.entries.size +
       this.pendingEntries.size +
       this.pendingEnvironmentEnsures.size +
+      this.pendingEnvironmentShutdowns.size +
       this.pendingEnvironmentProvisions.size +
       this.pendingWorkspaceRefreshes.size +
       this.threadControlTails.size
@@ -396,6 +397,7 @@ export class RuntimeManager {
       ).length +
       this.pendingEntries.size +
       this.pendingEnvironmentEnsures.size +
+      this.pendingEnvironmentShutdowns.size +
       this.pendingEnvironmentProvisions.size +
       this.pendingWorkspaceRefreshes.size +
       this.threadControlTails.size +
@@ -438,6 +440,10 @@ export class RuntimeManager {
   private readonly pendingEnvironmentEnsures = new Map<
     string,
     Promise<RuntimeEntry>
+  >();
+  private readonly pendingEnvironmentShutdowns = new Map<
+    string,
+    Promise<void>
   >();
   private readonly pendingCatalogHashes = new Map<string, string>();
   private readonly threadCatalogRevisions = new Map<string, string>();
@@ -683,6 +689,7 @@ export class RuntimeManager {
     return [
       ...this.pendingEntries.values(),
       ...this.pendingEnvironmentEnsures.values(),
+      ...this.pendingEnvironmentShutdowns.values(),
       ...[...this.pendingEnvironmentProvisions.values()].map(
         (pending) => pending.done,
       ),
@@ -759,6 +766,7 @@ export class RuntimeManager {
       if (
         this.pendingEntries.size > 0 ||
         this.pendingEnvironmentEnsures.size > 0 ||
+        this.pendingEnvironmentShutdowns.size > 0 ||
         this.pendingEnvironmentProvisions.size > 0 ||
         this.pendingWorkspaceRefreshes.size > 0
       )
@@ -1251,6 +1259,26 @@ export class RuntimeManager {
     }
   }
 
+  private trackEntryShutdown(entry: RuntimeEntry): Promise<void> {
+    const previous = this.pendingEnvironmentShutdowns.get(entry.environmentId);
+
+    const shutdown = (
+      previous ? previous.catch(() => undefined) : Promise.resolve()
+    ).then(() => entry.runtime.shutdown());
+
+    const tracked = shutdown.finally(() => {
+      if (
+        this.pendingEnvironmentShutdowns.get(entry.environmentId) === tracked
+      ) {
+        this.pendingEnvironmentShutdowns.delete(entry.environmentId);
+      }
+    });
+
+    this.pendingEnvironmentShutdowns.set(entry.environmentId, tracked);
+
+    return tracked;
+  }
+
   private async replaceEntryForSkillCatalog(
     args: ReplaceEntryForSkillCatalogArgs,
   ): Promise<void> {
@@ -1266,7 +1294,7 @@ export class RuntimeManager {
     }
 
     this.deleteRuntimeEntry(args.entry.environmentId);
-    await args.entry.runtime.shutdown();
+    await this.trackEntryShutdown(args.entry);
     await this.cleanupUnusedInjectedSkillStagingDirs([
       args.skillConfig.catalogHash,
     ]);
@@ -1308,7 +1336,7 @@ export class RuntimeManager {
       !this.hasInFlightThreadCommand(args.entry, args.targetThreadId)
     ) {
       this.deleteRuntimeEntry(args.entry.environmentId);
-      await args.entry.runtime.shutdown();
+      await this.trackEntryShutdown(args.entry);
       await this.cleanupUnusedInjectedSkillStagingDirs(
         args.skillConfig ? [args.skillConfig.catalogHash] : [],
       );
@@ -1457,7 +1485,9 @@ export class RuntimeManager {
       this.deleteRuntimeEntry(entry.environmentId);
     }
 
-    await Promise.all(idleEntries.map((entry) => entry.runtime.shutdown()));
+    await Promise.all(
+      idleEntries.map((entry) => this.trackEntryShutdown(entry)),
+    );
     await this.cleanupUnusedInjectedSkillStagingDirs([]);
   }
 
@@ -1527,6 +1557,16 @@ export class RuntimeManager {
 
     if (pending) {
       await pending;
+
+      return this.ensureEnvironment(args);
+    }
+
+    const pendingShutdown = this.pendingEnvironmentShutdowns.get(
+      args.environmentId,
+    );
+
+    if (pendingShutdown) {
+      await pendingShutdown.catch(() => undefined);
 
       return this.ensureEnvironment(args);
     }
@@ -1726,7 +1766,7 @@ export class RuntimeManager {
     }
 
     this.deleteRuntimeEntry(environmentId);
-    await entry.runtime.shutdown();
+    await this.trackEntryShutdown(entry);
 
     return entry;
   }
@@ -1766,7 +1806,10 @@ export class RuntimeManager {
     this.entryWriteRootsByEnvironmentId.clear();
     this.pendingEntries.clear();
 
-    await Promise.allSettled(entries.map((entry) => entry.runtime.shutdown()));
+    await Promise.allSettled([
+      ...this.pendingEnvironmentShutdowns.values(),
+      ...entries.map((entry) => this.trackEntryShutdown(entry)),
+    ]);
     await this.hostBridgePool?.shutdown();
 
     await Promise.all([

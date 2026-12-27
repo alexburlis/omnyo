@@ -23,7 +23,22 @@ import {
   HostProviderBridgePool,
   RuntimeProviderProcessManager,
 } from "./runtime-provider-process.js";
-import type { AgentRuntimeBridgeLaunch } from "./types.js";
+import { createAgentRuntime } from "./runtime.js";
+import type {
+  AgentRuntimeBridgeLaunch,
+  AgentRuntimeExecutionOptions,
+} from "./types.js";
+
+const autoExecutionOptions = {
+  model: "test-model",
+  serviceTier: "default",
+  reasoningLevel: "medium",
+  providerOptions: {},
+  permissionMode: "auto",
+  permissionScope: "workspace",
+  approvalReviewer: "automatic",
+  permissionEscalation: "ask",
+} satisfies AgentRuntimeExecutionOptions;
 
 const scratchDirs: string[] = [];
 
@@ -589,6 +604,230 @@ describe("HostProviderBridgePool", () => {
       );
     } finally {
       await mgrA.shutdown();
+      await pool.shutdown();
+    }
+  });
+
+  it("releases owned pooled threads on runtime shutdown so a new pool generation can resume without writer-lock contention", async () => {
+    const root = makeScratch("omnyo-host-pool-shutdown-release-");
+    const artifact = join(root, "fake-bridge.mjs");
+    const workerEntry = join(root, "omnyo-provider-bridge-worker.mjs");
+    const locksFile = join(root, "locks.json");
+    const stopsLog = join(root, "stops.jsonl");
+
+    writeFileSync(locksFile, "{}", "utf8");
+    writeFileSync(
+      workerEntry,
+      [
+        'import { appendFileSync, readFileSync, writeFileSync } from "node:fs";',
+        'import readline from "node:readline";',
+        `const locksFile = ${JSON.stringify(locksFile)};`,
+        `const stopsLog = ${JSON.stringify(stopsLog)};`,
+        "const isAlive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };",
+        "const readLocks = () => JSON.parse(readFileSync(locksFile, 'utf8'));",
+        "const writeLocks = (locks) => writeFileSync(locksFile, JSON.stringify(locks), 'utf8');",
+        "const rl = readline.createInterface({ input: process.stdin });",
+        "rl.on('line', (line) => {",
+        "  const msg = JSON.parse(line);",
+        "  if (msg.method === 'initialize') {",
+        "    process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: 2, capabilities: { sessionRestore: true, threadArchive: false, threadRename: false, threadGoalClear: false, fork: 'none', approvalEnforcedBy: 'runtime', grammarVersions: [3, 3], steerMode: 'queue', skills: { configure: true, reconfigure: true } } } }) + '\\n');",
+        "  } else if (msg.method === 'skills/configure') {",
+        "    process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: {} }) + '\\n');",
+        "  } else if (msg.method === 'thread/resume') {",
+        "    const locks = readLocks();",
+        "    const holder = locks[msg.params.providerThreadId];",
+        "    if (holder !== undefined && holder !== process.pid && isAlive(holder)) {",
+        "      process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, error: { code: -32000, message: `thread ${msg.params.providerThreadId} already has an active writer` } }) + '\\n');",
+        "      return;",
+        "    }",
+        "    locks[msg.params.providerThreadId] = process.pid;",
+        "    writeLocks(locks);",
+        "    process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { providerThreadId: msg.params.providerThreadId, sessionRestorable: true } }) + '\\n');",
+        "  } else if (msg.method === 'thread/stop') {",
+        "    appendFileSync(stopsLog, JSON.stringify(msg.params) + '\\n');",
+        "    const locks = readLocks();",
+        "    delete locks[msg.params.providerThreadId];",
+        "    writeLocks(locks);",
+        "    process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { ok: true } }) + '\\n');",
+        "  }",
+        "});",
+      ].join("\n"),
+      "utf8",
+    );
+    writeFileSync(artifact, "", "utf8");
+
+    const pool = new HostProviderBridgePool({
+      workspacePath: join(root, "neutral-workspace"),
+    });
+
+    const bridgeLaunch = makeBridgeLaunch(
+      "provider-codex",
+      artifact,
+      join(root, "data"),
+    );
+
+    const makeRuntime = (workspacePath: string, shellEnvGeneration: number) =>
+      createAgentRuntime({
+        workspacePath,
+        bridgeBundleDir: root,
+        hostBridgePool: pool,
+        shellEnvGeneration,
+        onEvent: vi.fn(),
+        onToolCall: vi.fn(async () => ({ contentItems: [], success: true })),
+        onStderr: vi.fn(),
+      });
+
+    const runtimeA = makeRuntime(join(root, "env-a"), 1);
+    const runtimeB = makeRuntime(join(root, "env-b"), 1);
+    const runtimeA2 = makeRuntime(join(root, "env-a"), 2);
+
+    try {
+      await runtimeA.resumeThread({
+        environmentId: "env-a",
+        threadId: "thr-a",
+        projectId: "proj-a",
+        providerThreadId: "prov-a",
+        providerId: "codex",
+        bridgeLaunch,
+        options: autoExecutionOptions,
+      });
+      await runtimeB.resumeThread({
+        environmentId: "env-b",
+        threadId: "thr-b",
+        projectId: "proj-b",
+        providerThreadId: "prov-b",
+        providerId: "codex",
+        bridgeLaunch,
+        options: autoExecutionOptions,
+      });
+
+      await runtimeA.shutdown();
+
+      const stops = readFileSync(stopsLog, "utf8")
+        .trim()
+        .split("\n")
+        .filter(Boolean)
+        .map((line) => JSON.parse(line) as Record<string, unknown>);
+
+      expect(stops).toEqual([
+        {
+          threadId: "thr-a",
+          providerThreadId: "prov-a",
+          intent: "release",
+          activeTurnId: null,
+        },
+      ]);
+      expect(runtimeB.listRunningProviders()).toEqual(["codex"]);
+
+      await expect(
+        runtimeA2.resumeThread({
+          environmentId: "env-a",
+          threadId: "thr-a",
+          projectId: "proj-a",
+          providerThreadId: "prov-a",
+          providerId: "codex",
+          bridgeLaunch,
+          options: autoExecutionOptions,
+        }),
+      ).resolves.toEqual({ providerThreadId: "prov-a" });
+    } finally {
+      await runtimeA2.shutdown();
+      await runtimeB.shutdown();
+      await pool.shutdown();
+    }
+  });
+
+  it("completes runtime shutdown and preserves shared bridge when thread/stop fails", async () => {
+    const root = makeScratch("omnyo-host-pool-shutdown-error-");
+    const artifact = join(root, "fake-bridge.mjs");
+    const workerEntry = join(root, "omnyo-provider-bridge-worker.mjs");
+
+    writeFileSync(
+      workerEntry,
+      [
+        'import readline from "node:readline";',
+        "const rl = readline.createInterface({ input: process.stdin });",
+        "rl.on('line', (line) => {",
+        "  const msg = JSON.parse(line);",
+        "  if (msg.method === 'initialize') {",
+        "    process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: 2, capabilities: { sessionRestore: true, threadArchive: false, threadRename: false, threadGoalClear: false, fork: 'none', approvalEnforcedBy: 'runtime', grammarVersions: [3, 3], steerMode: 'queue', skills: { configure: true, reconfigure: true } } } }) + '\\n');",
+        "  } else if (msg.method === 'skills/configure') {",
+        "    process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: {} }) + '\\n');",
+        "  } else if (msg.method === 'thread/resume') {",
+        "    process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { providerThreadId: msg.params.providerThreadId, sessionRestorable: true } }) + '\\n');",
+        "  } else if (msg.method === 'thread/stop') {",
+        "    if (msg.params.providerThreadId === 'prov-a') {",
+        "      process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, error: { code: -32000, message: 'simulated stop failure' } }) + '\\n');",
+        "      return;",
+        "    }",
+        "    process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { ok: true } }) + '\\n');",
+        "  }",
+        "});",
+      ].join("\n"),
+      "utf8",
+    );
+    writeFileSync(artifact, "", "utf8");
+
+    const pool = new HostProviderBridgePool({
+      workspacePath: join(root, "neutral-workspace"),
+    });
+
+    const bridgeLaunch = makeBridgeLaunch(
+      "provider-codex",
+      artifact,
+      join(root, "data"),
+    );
+
+    const stderrA: string[] = [];
+
+    const runtimeA = createAgentRuntime({
+      workspacePath: join(root, "env-a"),
+      bridgeBundleDir: root,
+      hostBridgePool: pool,
+      shellEnvGeneration: 1,
+      onEvent: vi.fn(),
+      onToolCall: vi.fn(async () => ({ contentItems: [], success: true })),
+      onStderr: (line) => {
+        stderrA.push(line);
+      },
+    });
+
+    const runtimeB = createAgentRuntime({
+      workspacePath: join(root, "env-b"),
+      bridgeBundleDir: root,
+      hostBridgePool: pool,
+      shellEnvGeneration: 1,
+      onEvent: vi.fn(),
+      onToolCall: vi.fn(async () => ({ contentItems: [], success: true })),
+      onStderr: vi.fn(),
+    });
+
+    try {
+      await runtimeA.resumeThread({
+        environmentId: "env-a",
+        threadId: "thr-a",
+        projectId: "proj-a",
+        providerThreadId: "prov-a",
+        providerId: "codex",
+        bridgeLaunch,
+        options: autoExecutionOptions,
+      });
+      await runtimeB.resumeThread({
+        environmentId: "env-b",
+        threadId: "thr-b",
+        projectId: "proj-b",
+        providerThreadId: "prov-b",
+        providerId: "codex",
+        bridgeLaunch,
+        options: autoExecutionOptions,
+      });
+
+      await expect(runtimeA.shutdown()).resolves.toBeUndefined();
+      expect(runtimeA.hasThread("thr-a")).toBe(false);
+      expect(stderrA.join("\n")).toContain("simulated stop failure");
+      expect(runtimeB.listRunningProviders()).toEqual(["codex"]);
+    } finally {
+      await runtimeB.shutdown();
       await pool.shutdown();
     }
   });

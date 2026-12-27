@@ -1203,6 +1203,50 @@ export class RuntimeProviderProcessManager {
     return providerProcess.identity.threadIds.size === 0;
   }
 
+  listOwnedPooledThreads(): Array<{
+    poolKey: string;
+    processKey: string;
+    providerProcess: RuntimeProviderProcess;
+    threadId: string;
+  }> {
+    const pool = this.args.hostBridgePool;
+
+    if (!pool) return [];
+
+    const owned: Array<{
+      poolKey: string;
+      processKey: string;
+      providerProcess: RuntimeProviderProcess;
+      threadId: string;
+    }> = [];
+
+    const seen = new Set<string>();
+
+    for (const [processKey, poolKey] of this.pooledKeysByProcessKey) {
+      const entry = pool.getEntry(poolKey);
+
+      if (!entry || hasChildProcessExited(entry.providerProcess.child)) {
+        continue;
+      }
+
+      for (const [threadId, owner] of entry.threadOwners) {
+        if (owner !== this.poolOwner || seen.has(threadId)) {
+          continue;
+        }
+
+        seen.add(threadId);
+        owned.push({
+          poolKey,
+          processKey,
+          providerProcess: entry.providerProcess,
+          threadId,
+        });
+      }
+    }
+
+    return owned;
+  }
+
   private getPooledProcess(
     processKey: string,
   ): RuntimeProviderProcess | undefined {
@@ -1441,7 +1485,13 @@ export class RuntimeProviderProcessManager {
         skillRoots,
       });
 
-      if (entry !== null && !this.shuttingDown) {
+      if (entry !== null && this.shuttingDown) {
+        await this.args.hostBridgePool.releaseOwner(poolKey, this.poolOwner);
+
+        return;
+      }
+
+      if (entry !== null) {
         this.pooledKeysByProcessKey.set(args.processKey, poolKey);
         this.pooledMetaByProcessKey.set(args.processKey, poolKeyBase);
         this.currentProcessKeyByProviderId.set(
