@@ -658,9 +658,9 @@ Use `--version X.Y.Z` for a different unused version.
 ```bash
 pnpm release:batch preview --prs "$PRS" --out "$RC_DIR" --tests "$SUMMARY"
 git diff "$BASE" "$HEAD" --
-# After review of the preview, use its manifest and expect digest.
+# After review of the preview (or directly during an explicit end-to-end release request), use its manifest and expect digest.
 pnpm release:batch open --manifest "$PREVIEW" --expect "$PREVIEW_DIGEST" --approve-open
-# Only with explicit merge approval and acceptance of the base race.
+# Only with explicit merge authorization (including an explicit end-to-end release request) and acceptance of the base race.
 pnpm release:batch merge --manifest "$OPEN" --expect "$OPEN_DIGEST" --approve-merge --accept-base-race
 ```
 
@@ -710,7 +710,7 @@ the independently pinned `OMNYO_ANDROID_CERT_SHA256`. Select only verified platf
 COMPANIONS=(--commit "$SHA" --version "$VERSION" --companions-dir "$COMPANIONS_DIR"
   --linux-receipt "$LINUX_RECEIPT")
 node scripts/publish-companions.mjs "${COMPANIONS[@]}" --dry-run
-# After exact release approval, pass the dry-run digest.
+# Once release publication is authorized (including an explicit end-to-end release request), pass the verified dry-run digest.
 node scripts/publish-companions.mjs "${COMPANIONS[@]}" --publish --expect "$DIGEST"
 # Independent readback, also performed automatically after publication.
 node scripts/publish-companions.mjs "${COMPANIONS[@]}" --verify-only
@@ -726,7 +726,7 @@ asset publisher. Select only approved deployment targets.
 ```bash
 HOSTED=(--commit "$SHA" --version "$VERSION" --chibistack)
 node scripts/deploy-hosted-release.mjs "${HOSTED[@]}" --prepare --out "$OUTPUT"
-# After approval for the exact targets and returned digest
+# Once authorized for the targets (including an explicit end-to-end release request), pass the verified returned digest.
 node scripts/deploy-hosted-release.mjs "${HOSTED[@]}" --deploy --out "$OUTPUT" --expect "$DIGEST" --host-signing-overlay "$HOST_OVERLAY"
 node scripts/deploy-hosted-release.mjs "${HOSTED[@]}" --verify-only
 ```
@@ -771,9 +771,13 @@ verification.
    and pass the reviewed PR head as `--commit`. It waits at most 30 minutes,
    checks the merged tree matches and detaches the linked checkout at the
    exact public main commit. Use that **merged SHA** for subsequent commands.
-3. Run the read-only readiness check. Review the exact version, commit,
+3. Run the read-only readiness check. Verify the exact version, commit,
    signed archive, channels and any additional release-specific evidence.
-   Obtain approval for this version and its destinations before publication.
+   When the owner explicitly requested an end-to-end release/ship for these
+   changes and channels, proceed straight to `release:publish` without stopping
+   for a second version/SHA/digest sign-off (stop only if a check fails,
+   `origin/main` drifted, or scope changed). Otherwise obtain approval for this
+   version and its destinations before publication.
 
 ```bash
 CHANNELS=()
@@ -783,7 +787,7 @@ CHANNELS=()
 COMMON=(--commit "$SHA" --version "$VERSION" --output-dir "$OUTPUT" "${CHANNELS[@]}")
 pnpm release:prepare "${COMMON[@]}" --credential-overlay "$NOTARY_OVERLAY" --host-signing-overlay "$HOST_OVERLAY"
 pnpm release:ready "${COMMON[@]}"
-# Only after approval. Use the timestamp from the original release request.
+# Only with release authorization (including an explicit end-to-end ship request). Use the timestamp from the original release request.
 pnpm release:publish "${COMMON[@]}" --requested-at-ms "$REQUESTED_AT_MS"
 ```
 
