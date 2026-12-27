@@ -58,6 +58,11 @@ function draw(noticeId: string): ChatNoticeAction {
 }
 
 describe("chat notice stack", () => {
+  const overlay: ChatNoticeContext = {
+    ...context("needs-you"),
+    mode: "overlay",
+  };
+
   it("drops a chat's card once that chat is the open chat", () => {
     const visible = run([
       [{ type: "sync", context: context("needs-you") }, 0],
@@ -90,11 +95,6 @@ describe("chat notice stack", () => {
   });
 
   it("holds an overlay card's countdown until the card is drawn, then counts the full 8 seconds", () => {
-    const overlay: ChatNoticeContext = {
-      ...context("needs-you"),
-      mode: "overlay",
-    };
-
     const loading = run([
       [{ type: "sync", context: overlay }, 0],
       [receive, 0],
@@ -116,11 +116,6 @@ describe("chat notice stack", () => {
   });
 
   it("keeps the original deadline budget when keyboard focus pauses a card", () => {
-    const overlay: ChatNoticeContext = {
-      ...context("needs-you"),
-      mode: "overlay",
-    };
-
     const focus = { type: "hold", source: "focus", noticeId: "n1" } as const;
 
     const resumed = run([
@@ -139,6 +134,32 @@ describe("chat notice stack", () => {
       ["thr_a", "leaving"],
     ]);
   });
+
+  it.each(["focus", "pointer"] as const)(
+    "keeps the countdown paused when %s is released first",
+    (first) => {
+      const second = first === "focus" ? "pointer" : "focus";
+      const hold = { type: "hold", noticeId: "n1" } as const;
+
+      const resumed = run([
+        [{ type: "sync", context: overlay }, 0],
+        [receive, 0],
+        [draw("n1"), 0],
+        [{ ...hold, source: "pointer", held: true }, 2_000],
+        [{ ...hold, source: "focus", held: true }, 3_000],
+        [{ ...hold, source: first, held: false }, 4_000],
+        [{ type: "tick" }, 45_000],
+        [{ ...hold, source: second, held: false }, 45_000],
+      ]);
+
+      expect(shown(run([[{ type: "tick" }, 50_999]], resumed))).toEqual([
+        ["thr_a", "card"],
+      ]);
+      expect(shown(run([[{ type: "tick" }, 51_000]], resumed))).toEqual([
+        ["thr_a", "leaving"],
+      ]);
+    },
+  );
 
   it("makes a card that went off screen load again before it is drawn", () => {
     const twoChats: ChatNoticeContext = {
@@ -199,6 +220,34 @@ describe("chat notice stack", () => {
     expect(shownChatNotices(visible)[0]?.notice.id).toBe("n2");
   });
 
+  it("ignores late results from a replaced notice while its replacement is sending", () => {
+    const sending = run([
+      [{ type: "sync", context: context("needs-you") }, 0],
+      [receive, 0],
+      [draw("n1"), 10],
+      [{ type: "send", noticeId: "n1" }, 20],
+      [
+        {
+          type: "receive",
+          notice: { id: "n2", threadId: "thr_a", title: "A", body: "Answer" },
+        },
+        30,
+      ],
+      [{ type: "send", noticeId: "n2" }, 40],
+    ]);
+
+    const result = run(
+      [
+        [{ type: "sent", noticeId: "n1", detail: "Done" }, 50],
+        [{ type: "fail", noticeId: "n1", error: "Failed" }, 60],
+      ],
+      sending,
+    );
+
+    expect(shown(result)).toEqual([["thr_a", "sending"]]);
+    expect(shownChatNotices(result)[0]?.notice.id).toBe("n2");
+  });
+
   it("stacks quick answers when any label or total label length exceeds compact chip limits", () => {
     const option = (
       label: string,
@@ -235,16 +284,17 @@ describe("chat notice stack", () => {
     ).toBe(true);
 
     expect(
-      stackQuickAnswers([
-        option(
-          "(Recommended) Alpine ARM64 + Android aosp_atd default (keep Debian & Play Store via flags)",
-        ),
-        option(
-          "Keep Debian 13 & Play Store as standard; use Alpine & aosp_atd only for --profile lean",
-        ),
-        option("Alpine ARM64 default, keep Android Play Store default"),
-        option("Keep Debian 13 default, switch Android to aosp_atd default"),
-      ]),
-    ).toBe(true);
+      stackQuickAnswers(["A", "B", "C", "D"].map((label) => option(label))),
+    ).toBe(false);
+
+    const repeated = (length: number, recommended = false) =>
+      option("a".repeat(length), recommended);
+
+    expect(stackQuickAnswers([repeated(20), repeated(1)])).toBe(false);
+    expect(stackQuickAnswers([repeated(21), repeated(1)])).toBe(true);
+    expect(stackQuickAnswers([repeated(18, true), repeated(1)])).toBe(false);
+    expect(stackQuickAnswers([repeated(19, true), repeated(1)])).toBe(true);
+    expect(stackQuickAnswers([repeated(16, true), repeated(18)])).toBe(false);
+    expect(stackQuickAnswers([repeated(16, true), repeated(19)])).toBe(true);
   });
 });

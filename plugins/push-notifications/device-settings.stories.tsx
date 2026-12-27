@@ -7,29 +7,27 @@ export default {
 
 function SettingsCard({
   title,
-  description,
   children,
 }: {
   title: string;
-  description?: string;
   children: ReactNode;
 }) {
   return (
     <section className="space-y-3">
-      <div>
-        <h2 className="text-sm font-semibold text-foreground">{title}</h2>
-        {description === undefined ? null : (
-          <p className="mt-0.5 text-xs leading-snug text-subtle-foreground">
-            {description}
-          </p>
-        )}
-      </div>
+      <h2 className="text-sm font-semibold text-foreground">{title}</h2>
       <div className="rounded-lg border border-border bg-card px-4 py-3.5">
         {children}
       </div>
     </section>
   );
 }
+
+const controls = {
+  busy: false,
+  message: null,
+  onAllow: () => {},
+  onTest: () => {},
+};
 
 export function DeviceSettings() {
   return (
@@ -39,10 +37,7 @@ export function DeviceSettings() {
           channel="web"
           permission="default"
           enabled
-          busy={false}
-          message={null}
-          onAllow={() => {}}
-          onTest={() => {}}
+          {...controls}
         />
       </SettingsCard>
       <SettingsCard title="Allowed, test sent">
@@ -50,13 +45,11 @@ export function DeviceSettings() {
           channel="desktop"
           permission="granted"
           enabled
-          busy={false}
+          {...controls}
           message={{
             tone: "success",
             text: "Test queued for desktop apps.",
           }}
-          onAllow={() => {}}
-          onTest={() => {}}
         />
       </SettingsCard>
       <SettingsCard title="Blocked, channel off">
@@ -64,10 +57,7 @@ export function DeviceSettings() {
           channel="web"
           permission="denied"
           enabled={false}
-          busy={false}
-          message={null}
-          onAllow={() => {}}
-          onTest={() => {}}
+          {...controls}
         />
       </SettingsCard>
     </div>

@@ -1,14 +1,7 @@
-import type { PluginSidebarThreadsState } from "@omnyo/plugin-sdk/app";
+import type { PluginSidebarThread } from "@omnyo/plugin-sdk/app";
 
-export function canShowChatNotification(
-  sidebar: PluginSidebarThreadsState,
-  threadId: string,
-): boolean {
-  if (sidebar.status !== "ready") return false;
-  const thread = sidebar.threads.find((entry) => entry.id === threadId);
-
+export function canShowChatNotification(thread: PluginSidebarThread): boolean {
   if (
-    !thread ||
     thread.isArchived ||
     thread.isHidden ||
     thread.parentThreadId !== null ||
