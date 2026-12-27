@@ -1,4 +1,5 @@
 import {
+  type CommandPhase,
   classifyShellCommandPhase,
   extractPrimaryShellExecutable,
 } from "./command-phase.js";
@@ -28,123 +29,132 @@ export interface WorkFailureRecoverySummary {
   interruptedCount: number;
 }
 
-function isStepRecovered(
-  step: WorkFailureStep,
-  later: readonly WorkFailureStep[],
-): boolean {
-  switch (step.category) {
-    case "error":
-      return false;
-    case "command": {
-      const phase = classifyShellCommandPhase(step.command ?? "");
+function recordFailure(counts: Map<string, number>, key: string): void {
+  counts.set(key, (counts.get(key) ?? 0) + 1);
+}
 
-      if (phase === "test") {
-        return later.some(
-          (next) =>
-            next.succeeded &&
-            next.category === "command" &&
-            classifyShellCommandPhase(next.command ?? "") === "test",
-        );
-      }
+class PendingFailures {
+  exploration = 0;
+  investigation = 0;
+  fileChange = 0;
+  build = 0;
+  ship = 0;
+  testOnly = 0;
+  errors = 0;
+  readonly tools = new Map<string, number>();
+  readonly executables = new Map<string, number>();
 
-      if (phase === "build") {
-        return later.some((next) => {
-          if (!next.succeeded || next.category !== "command") return false;
-          const nextPhase = classifyShellCommandPhase(next.command ?? "");
+  get needsPhase(): boolean {
+    return (
+      this.investigation > 0 ||
+      this.fileChange > 0 ||
+      this.build > 0 ||
+      this.ship > 0 ||
+      this.testOnly > 0 ||
+      this.tools.size > 0 ||
+      this.executables.size > 0
+    );
+  }
 
-          return nextPhase === "build" || nextPhase === "test";
-        });
-      }
+  get unrecoveredWork(): number {
+    let count =
+      this.fileChange + this.build + this.ship + this.testOnly + this.errors;
 
-      if (phase === "ship") {
-        return later.some(
-          (next) =>
-            next.succeeded &&
-            next.category === "command" &&
-            classifyShellCommandPhase(next.command ?? "") === "ship",
-        );
-      }
+    for (const n of this.tools.values()) count += n;
 
-      if (phase === "investigate") {
-        return later.some((next) => {
-          if (!next.succeeded) return false;
+    for (const n of this.executables.values()) count += n;
 
-          if (
-            next.category === "exploration" ||
-            next.category === "file-change"
-          ) {
-            return true;
-          }
+    return count;
+  }
 
-          if (next.category !== "command") return false;
-          const nextPhase = classifyShellCommandPhase(next.command ?? "");
+  recover(step: WorkFailureStep, phase: CommandPhase | null): void {
+    switch (step.category) {
+      case "tool":
+        if (step.toolName !== undefined) this.tools.delete(step.toolName);
 
-          return (
-            nextPhase === "investigate" ||
-            nextPhase === "build" ||
-            nextPhase === "test"
-          );
-        });
-      }
+        return;
+      case "file-change":
+        this.fileChange = 0;
+        this.investigation = 0;
+        this.exploration = 0;
 
-      const executable = extractPrimaryShellExecutable(step.command ?? "");
+        return;
+      case "exploration":
+        this.investigation = 0;
+        this.exploration = 0;
 
-      return later.some((next) => {
-        if (!next.succeeded || next.category !== "command") return false;
-        const nextPhase = classifyShellCommandPhase(next.command ?? "");
+        return;
+      case "command":
+        this.exploration = 0;
 
-        if (nextPhase === "test") return true;
-
-        return (
-          executable !== null &&
-          extractPrimaryShellExecutable(next.command ?? "") === executable
-        );
-      });
-    }
-
-    case "exploration":
-      return later.some(
-        (next) =>
-          next.succeeded &&
-          (next.category === "exploration" ||
-            next.category === "file-change" ||
-            next.category === "command"),
-      );
-    case "file-change":
-      return later.some((next) => {
-        if (!next.succeeded) return false;
-
-        if (next.category === "file-change") return true;
-
-        if (next.category !== "command") return false;
-        const nextPhase = classifyShellCommandPhase(next.command ?? "");
-
-        return nextPhase === "build" || nextPhase === "test";
-      });
-    case "tool":
-      return later.some((next) => {
-        if (!next.succeeded) return false;
-
-        if (
-          next.category === "tool" &&
-          step.toolName !== undefined &&
-          next.toolName === step.toolName
-        ) {
-          return true;
+        if (phase === "test") {
+          this.testOnly = 0;
+          this.tools.clear();
+          this.executables.clear();
         }
 
-        return (
-          next.category === "command" &&
-          classifyShellCommandPhase(next.command ?? "") === "test"
-        );
-      });
-    case "other":
-      return later.some(
-        (next) =>
-          next.succeeded &&
-          next.category === "command" &&
-          classifyShellCommandPhase(next.command ?? "") === "test",
-      );
+        if (phase === "test" || phase === "build") {
+          this.fileChange = 0;
+          this.build = 0;
+          this.investigation = 0;
+        }
+
+        if (phase === "investigate") this.investigation = 0;
+
+        if (phase === "ship") this.ship = 0;
+
+        if (this.executables.size > 0) {
+          const executable = extractPrimaryShellExecutable(step.command ?? "");
+
+          if (executable !== null) this.executables.delete(executable);
+        }
+
+        return;
+      case "error":
+      case "other":
+        return;
+    }
+  }
+
+  add(step: WorkFailureStep, phase: CommandPhase | null): void {
+    switch (step.category) {
+      case "command": {
+        if (phase === "investigate") this.investigation += 1;
+        else if (phase === "build") this.build += 1;
+        else if (phase === "ship") this.ship += 1;
+        else if (phase === "test") this.testOnly += 1;
+        else {
+          const executable = extractPrimaryShellExecutable(step.command ?? "");
+
+          if (executable === null) this.testOnly += 1;
+          else recordFailure(this.executables, executable);
+        }
+
+        return;
+      }
+
+      case "exploration":
+        this.exploration += 1;
+
+        return;
+      case "file-change":
+        this.fileChange += 1;
+
+        return;
+      case "tool":
+        if (step.toolName === undefined) this.testOnly += 1;
+        else recordFailure(this.tools, step.toolName);
+
+        return;
+      case "other":
+        this.testOnly += 1;
+
+        return;
+      case "error":
+        this.errors += 1;
+
+        return;
+    }
   }
 }
 
@@ -152,10 +162,9 @@ export function analyzeWorkFailureRecovery(
   steps: readonly WorkFailureStep[],
 ): WorkFailureRecoverySummary {
   let totalFailed = 0;
-  let unrecoveredCount = 0;
-  let recoveredWorkCount = 0;
-  let recoveredExplorationCount = 0;
   let interruptedCount = 0;
+  let firstFailure = -1;
+  let lastFailure = -1;
 
   for (let i = 0; i < steps.length; i += 1) {
     const step = steps[i]!;
@@ -167,31 +176,59 @@ export function analyzeWorkFailureRecovery(
 
     if (!step.failed) continue;
 
-    totalFailed += 1;
-    const recovered = isStepRecovered(step, steps.slice(i + 1));
+    if (firstFailure === -1) firstFailure = i;
 
-    if (!recovered) {
-      unrecoveredCount += 1;
-      continue;
+    lastFailure = i;
+    totalFailed += 1;
+  }
+
+  if (firstFailure === -1) {
+    return {
+      totalFailed,
+      unrecoveredCount: 0,
+      recoveredWorkCount: 0,
+      recoveredExplorationCount: 0,
+      interruptedCount,
+    };
+  }
+
+  const pending = new PendingFailures();
+  let failedExploration = 0;
+
+  for (let i = firstFailure; i < steps.length; i += 1) {
+    const step = steps[i]!;
+    const failed = step.failed && !step.interrupted;
+
+    if (!failed && !step.succeeded) continue;
+
+    const phase =
+      step.category === "command" && (failed || pending.needsPhase)
+        ? classifyShellCommandPhase(step.command ?? "")
+        : null;
+
+    if (step.succeeded) pending.recover(step, phase);
+
+    if (failed) {
+      if (step.category === "exploration" || phase === "investigate") {
+        failedExploration += 1;
+      }
+
+      pending.add(step, phase);
     }
 
-    const isExploration =
-      step.category === "exploration" ||
-      (step.category === "command" &&
-        classifyShellCommandPhase(step.command ?? "") === "investigate");
-
-    if (isExploration) {
-      recoveredExplorationCount += 1;
-    } else {
-      recoveredWorkCount += 1;
+    if (i >= lastFailure && pending.exploration === 0 && !pending.needsPhase) {
+      break;
     }
   }
 
+  const unrecoveredWork = pending.unrecoveredWork;
+  const unrecoveredExploration = pending.exploration + pending.investigation;
+
   return {
     totalFailed,
-    unrecoveredCount,
-    recoveredWorkCount,
-    recoveredExplorationCount,
+    unrecoveredCount: unrecoveredWork + unrecoveredExploration,
+    recoveredWorkCount: totalFailed - failedExploration - unrecoveredWork,
+    recoveredExplorationCount: failedExploration - unrecoveredExploration,
     interruptedCount,
   };
 }

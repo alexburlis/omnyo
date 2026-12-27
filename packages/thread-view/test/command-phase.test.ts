@@ -206,4 +206,105 @@ describe("analyzeWorkFailureRecovery", () => {
       ]).unrecoveredCount,
     ).toBe(1);
   });
+
+  it("only lets a later success resolve a failure, even with overlapping flags", () => {
+    const both = { ...cmd("pnpm test", "fail"), succeeded: true };
+    const interrupted = { ...both, interrupted: true };
+
+    expect(analyzeWorkFailureRecovery([both, both])).toEqual({
+      totalFailed: 2,
+      unrecoveredCount: 1,
+      recoveredWorkCount: 1,
+      recoveredExplorationCount: 0,
+      interruptedCount: 0,
+    });
+    expect(analyzeWorkFailureRecovery([both, interrupted])).toEqual({
+      totalFailed: 1,
+      unrecoveredCount: 0,
+      recoveredWorkCount: 1,
+      recoveredExplorationCount: 0,
+      interruptedCount: 1,
+    });
+  });
+
+  it("recovers every matching tool or executable without merging unrelated failures", () => {
+    const tool = (toolName?: string): WorkFailureStep => ({
+      category: "tool",
+      failed: true,
+      interrupted: false,
+      succeeded: false,
+      toolName,
+    });
+
+    expect(
+      analyzeWorkFailureRecovery([
+        tool("lookup"),
+        tool("lookup"),
+        tool("other"),
+        tool(),
+        cmd("node a.mjs", "fail"),
+        cmd("python task.py", "fail"),
+        cmd("node b.mjs", "fail"),
+        cmd("node c.mjs", "pass"),
+        { ...tool("lookup"), failed: false, succeeded: true },
+        { ...tool(), failed: false, succeeded: true },
+      ]),
+    ).toEqual({
+      totalFailed: 7,
+      unrecoveredCount: 3,
+      recoveredWorkCount: 4,
+      recoveredExplorationCount: 0,
+      interruptedCount: 0,
+    });
+  });
+
+  it("keeps shipping separate from tests and counts exploration recoveries separately", () => {
+    const failed = { failed: true, interrupted: false, succeeded: false };
+    const edited = { category: "file-change", ...failed } as const;
+
+    expect(
+      analyzeWorkFailureRecovery([
+        { category: "exploration", ...failed },
+        cmd("rg missing", "fail"),
+        cmd("git push", "fail"),
+        edited,
+        cmd("pnpm build", "fail"),
+        { category: "other", ...failed },
+        cmd("pnpm test", "pass"),
+        cmd("pnpm test", "fail"),
+      ]),
+    ).toEqual({
+      totalFailed: 7,
+      unrecoveredCount: 2,
+      recoveredWorkCount: 3,
+      recoveredExplorationCount: 2,
+      interruptedCount: 0,
+    });
+  });
+
+  it("bounds command reads on failure-heavy turns and skips irrelevant successes", () => {
+    let reads = 0;
+
+    const steps = Array.from({ length: 128 }, (_, i) => ({
+      ...cmd("", i % 4 === 0 ? "fail" : "pass"),
+      get command() {
+        reads += 1;
+
+        return i % 4 === 0 ? `pnpm test case${i}` : `node script${i}.mjs`;
+      },
+    }));
+
+    expect(analyzeWorkFailureRecovery(steps).unrecoveredCount).toBe(32);
+    expect(reads).toBeLessThanOrEqual(steps.length * 2);
+
+    reads = 0;
+    const successes = steps.filter((step) => step.succeeded);
+    analyzeWorkFailureRecovery(successes);
+    analyzeWorkFailureRecovery([
+      cmd("pnpm test", "fail"),
+      cmd("pnpm test", "pass"),
+      ...successes,
+    ]);
+    expect(reads).toBe(0);
+  });
 });
