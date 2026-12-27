@@ -9,7 +9,11 @@ import { registerManagedAgent } from "./managed-agent.js";
 import { housekeepingRpc } from "./housekeeping-contract.js";
 import { createHousekeepingService } from "./housekeeping-service.js";
 
-import { registerWorktrees, type WorktreeAccess } from "./worktrees/server.js";
+import {
+  registerWorktrees,
+  type WorktreeAccess,
+  type Worktrees,
+} from "./worktrees/server.js";
 
 const ARCHIVE_CLEANUP_RAN_AT_KEY = "archiveStorageCleanupRanAt";
 
@@ -62,8 +66,62 @@ export default function plugin(api: PluginApi) {
   const managed = createManagedService(api);
   registerManagedAgent(api, managed);
 
+  let worktreesRef: Worktrees | null = null;
+
   const housekeeping = createHousekeepingService(api, {
     reconcileManaged: () => managed.reconcile(),
+    reconcileWorktrees: async (hostId, mode) => {
+      if (worktreesRef === null) {
+        return {
+          name: "worktrees",
+          state: "complete",
+          reason: "skipped_not_due: worktrees-not-initialized",
+          items: 0,
+          bytes: 0,
+        };
+      }
+
+      if (mode === "preview") {
+        const snapshot = worktreesRef.status().snapshot;
+
+        if (!snapshot) {
+          return {
+            name: "worktrees",
+            state: "complete",
+            reason: "skipped_not_due: no-saved-worktree-scan",
+            items: 0,
+            bytes: 0,
+          };
+        }
+
+        const issues = snapshot.issues.length;
+
+        return {
+          name: "worktrees",
+          state: "complete",
+          reason:
+            issues > 0
+              ? `native-ts-preview (${issues} scan ${issues === 1 ? "issue" : "issues"})`
+              : "skipped_not_due: native-ts-preview-clean",
+          items: 0,
+          bytes: 0,
+        };
+      }
+
+      const inventory = await worktreesRef.scan(hostId);
+      const issues = inventory.issues.length;
+
+      return {
+        name: "worktrees",
+        state: "complete",
+        reason:
+          issues > 0
+            ? `native-ts-scan (${issues} scan ${issues === 1 ? "issue" : "issues"})`
+            : "skipped_not_due: native-ts-scan-clean",
+        items: 0,
+        bytes: 0,
+      };
+    },
   });
 
   api.rpc.register(housekeepingRpc, {
@@ -125,6 +183,8 @@ export default function plugin(api: PluginApi) {
   const worktrees = registerWorktrees(api, (hostId, paths) =>
     storage.forgetExternalWorktrees(hostId, paths),
   );
+
+  worktreesRef = worktrees;
 
   api.events.on("experimental_environment.removed", ({ removal }) =>
     removal.hostId === null

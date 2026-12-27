@@ -11,13 +11,25 @@ import {
 import { experimental_createHostEntryHarness } from "@omnyo/plugin-sdk/testing/host";
 import {
   createHousekeepingHost,
+  formatHeldTempReasons,
   housekeepingHelpers,
 } from "./housekeeping-host.js";
+import { NATIVE_HOUSEKEEPING_STAGES } from "./housekeeping/index.js";
 import {
   defaultHousekeepingBudget,
   housekeepingHostContract,
   type HousekeepingRun,
+  type HousekeepingStage,
 } from "./housekeeping-contract.js";
+
+const stubNativeStages = async (): Promise<HousekeepingStage[]> =>
+  NATIVE_HOUSEKEEPING_STAGES.map((name) => ({
+    name,
+    state: "complete" as const,
+    reason: "skipped_not_due: test-stub",
+    items: 0,
+    bytes: 0,
+  }));
 
 const directories: string[] = [];
 
@@ -110,6 +122,7 @@ it("has no external policy by default and retains one worker through a concurren
 
       return [];
     },
+    runNativeStages: stubNativeStages,
   });
 
   expect(await native.state()).toEqual({
@@ -139,7 +152,10 @@ it("has no external policy by default and retains one worker through a concurren
     state: "completed",
     stages: [
       { name: "process-private-temp", state: "complete" },
-      { name: "local-policy", state: "deferred" },
+      ...NATIVE_HOUSEKEEPING_STAGES.map((name) => ({
+        name,
+        state: "complete",
+      })),
     ],
   });
   expect(state.registration).toBeNull();
@@ -158,6 +174,7 @@ it("preserves every completed run identity after later runs and process restart"
 
       return [];
     },
+    runNativeStages: stubNativeStages,
     changed: (id) => {
       void native.run({ id }).then((value) => {
         if (value.finishedAt !== null) terminal.get(id)?.();
@@ -248,6 +265,7 @@ it.each([
 
         return [];
       },
+      runNativeStages: stubNativeStages,
     });
 
     const reconciled = await native.state();
@@ -354,6 +372,7 @@ it("preview uses only inspection and leaves active provider allocations untouche
 
       return [];
     },
+    runNativeStages: stubNativeStages,
   });
 
   const request = run({ mode: "preview" });
@@ -363,7 +382,10 @@ it("preview uses only inspection and leaves active provider allocations untouche
     state: "completed",
     stages: [
       { name: "process-private-temp", items: 0, bytes: 0 },
-      { name: "local-policy", state: "deferred" },
+      ...NATIVE_HOUSEKEEPING_STAGES.map((name) => ({
+        name,
+        state: "complete",
+      })),
     ],
   });
   expect(applies).toBe(0);
@@ -1157,6 +1179,7 @@ it("rotates a one-item budget across host restarts without advancing apply on pr
 
         return [];
       },
+      runNativeStages: stubNativeStages,
     });
 
   const budget = { maxItems: 1, maxBytes: 1, budgetSeconds: 1 };
@@ -1223,6 +1246,7 @@ it("rotates older terminal housekeeping run artifacts while keeping protected fi
     retainWorker: () => ({ dispose() {} }),
     recoverTemps: async () => [],
     inspectTemps: async () => [],
+    runNativeStages: stubNativeStages,
   });
 
   const closed = completion();
@@ -1272,6 +1296,7 @@ it("excludes zero-byte absent temp closures from charging downstream housekeepin
         sizeBytes: 0,
       },
     ],
+    runNativeStages: stubNativeStages,
   });
 
   const req = run({
@@ -1289,5 +1314,60 @@ it("excludes zero-byte absent temp closures from charging downstream housekeepin
   });
   expect(housekeepingStageBudget(receipt, "local-policy", 2000).maxItems).toBe(
     1,
+  );
+});
+
+it("preserves structured per-item failure reasons from process-private-temp instead of collapsing them", async () => {
+  const dataDir = await directory();
+  const closed = completion();
+
+  const native = createHousekeepingHost({
+    dataDir,
+    now: () => 2000,
+    retainWorker: () => ({ dispose: closed.resolve }),
+    runNativeStages: stubNativeStages,
+    recoverTemps: async () => [
+      {
+        allocationId: "00000000-0000-4000-8000-000000000001",
+        pluginId: "a",
+        origin: "host-worker",
+        tempDir: "/tmp/a",
+        status: "held",
+        reason: "lease-file-missing-pid",
+        sizeBytes: 10,
+      },
+      {
+        allocationId: "00000000-0000-4000-8000-000000000002",
+        pluginId: "b",
+        origin: "provider-bridge",
+        tempDir: "/tmp/b",
+        status: "held",
+        reason: "process-still-alive",
+        sizeBytes: 20,
+      },
+      {
+        allocationId: "00000000-0000-4000-8000-000000000003",
+        pluginId: "c",
+        origin: "host-worker",
+        tempDir: "/tmp/c",
+        status: "held",
+        reason: "lease-file-missing-pid",
+        sizeBytes: 30,
+      },
+    ],
+  });
+
+  const req = run({ startedAt: 2000 });
+  await native.start({ run: req });
+  await closed.promise;
+  const receipt = await native.run({ id: req.id });
+  expect(receipt.stages[0]).toMatchObject({
+    name: "process-private-temp",
+    state: "held",
+    reason:
+      "3 allocations held (2× lease-file-missing-pid, 1× process-still-alive).",
+  });
+  expect(formatHeldTempReasons([{ reason: "owner-mismatch" }])).toBe(
+    "1 allocation held (1× owner-mismatch).",
   );
 });

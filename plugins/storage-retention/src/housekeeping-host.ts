@@ -15,6 +15,10 @@ import {
 } from "./housekeeping-budget.js";
 import { atomicWrite } from "./fs-atomic.js";
 import {
+  runNativeHousekeepingStages,
+  type NativeHousekeepingOptions,
+} from "./housekeeping/index.js";
+import {
   housekeepingBindingsSchema,
   housekeepingHostPreviewSchema,
   housekeepingRegistrationSchema,
@@ -439,6 +443,26 @@ async function execute(runtime: string, args: string[]) {
   });
 }
 
+export function formatHeldTempReasons(
+  held: ReadonlyArray<{ reason: string }>,
+): string {
+  const counts = new Map<string, number>();
+
+  for (const item of held) {
+    const key = item.reason.trim() || "unknown-reason";
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+
+  const parts = [...counts.entries()]
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .slice(0, 8)
+    .map(([reason, count]) => `${count}× ${reason}`);
+
+  const extra = counts.size > 8 ? ` (+${counts.size - 8} more reasons)` : "";
+
+  return `${held.length} ${held.length === 1 ? "allocation" : "allocations"} held (${parts.join(", ")})${extra}.`;
+}
+
 export function createHousekeepingHost(options: {
   dataDir: string;
   retainWorker: () => { dispose(): void };
@@ -446,6 +470,9 @@ export function createHousekeepingHost(options: {
   changed?: (runId: string) => void;
   inspectTemps?: typeof inspectProcessPrivateTemps;
   recoverTemps?: typeof recoverProcessPrivateTemps;
+  runNativeStages?: (
+    options: NativeHousekeepingOptions,
+  ) => Promise<HousekeepingStage[]>;
 }) {
   const now = options.now ?? Date.now;
   const directory = path.join(options.dataDir, "housekeeping-v1");
@@ -793,7 +820,7 @@ export function createHousekeepingHost(options: {
       "process-private-temp",
       held.length > 0 ? "held" : "complete",
       held.length > 0
-        ? `${held.length} allocations remain held because ownership or process state is uncertain.`
+        ? formatHeldTempReasons(held)
         : selected.some((item) => item.sizeBytes === null)
           ? "Byte totals include measured allocations only. Unmeasured allocations remain outside apply admission."
           : null,
@@ -862,19 +889,47 @@ export function createHousekeepingHost(options: {
             reason: result.reason ?? null,
           };
         }
-      } else
+      } else {
+        const deadlineMs = run.startedAt + run.budget.budgetSeconds * 1000;
+
+        const remainingSeconds = Math.max(
+          0,
+          Math.ceil((deadlineMs - now()) / 1000),
+        );
+
+        const tempStage = run.stages.find(
+          (item) => item.name === "process-private-temp",
+        );
+
+        const remainingItems = Math.max(
+          0,
+          run.budget.maxItems - (tempStage?.items ?? 0),
+        );
+
+        const remainingBytes = Math.max(
+          0,
+          run.budget.maxBytes - (tempStage?.bytes ?? 0),
+        );
+
+        const nativeStages = await (
+          options.runNativeStages ?? runNativeHousekeepingStages
+        )({
+          mode: run.mode,
+          budget: {
+            maxItems: remainingItems,
+            maxBytes: remainingBytes,
+            budgetSeconds: remainingSeconds,
+          },
+          deadlineMs,
+          now,
+        });
+
         run = {
           ...run,
-          stages: [
-            ...run.stages,
-            stage(
-              "local-policy",
-              "deferred",
-              "No local policy adapter is registered.",
-            ),
-          ],
+          stages: [...run.stages, ...nativeStages],
           state: "completed",
         };
+      }
 
       if (run.state === "running")
         run = {
@@ -882,6 +937,16 @@ export function createHousekeepingHost(options: {
           state: "held",
           reason:
             "The helper returned before a terminal receipt. Reconcile this run before starting another.",
+        };
+
+      if (
+        run.state === "completed" &&
+        run.stages.some((item) => item.state === "failed")
+      )
+        run = {
+          ...run,
+          state: "failed",
+          reason: "One or more cleanup stages failed.",
         };
 
       if (
