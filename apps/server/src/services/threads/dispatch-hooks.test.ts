@@ -9,7 +9,7 @@ import { runMessageDispatchHookPass } from "./dispatch-hooks.js";
 
 const testCaller = {
   user: { userId: "local-owner", role: "owner" as const },
-  surface: "http" as const,
+  surface: "app" as const,
   membershipGeneration: null,
 };
 
@@ -112,7 +112,7 @@ describe("plugin SDK caller isolation", () => {
           input: [],
           requestedExecution: {} as never,
           executionSources: {} as never,
-          attempt: "initial",
+          attempt: "start-turn",
           initiator: "user",
           senderThreadId: null,
           origin: null,
@@ -120,7 +120,7 @@ describe("plugin SDK caller isolation", () => {
           startedOnBehalfOf: null,
           parentThreadId: null,
           queuedMessages: [],
-          pluginSubmission: undefined,
+          pluginSubmission: null,
         },
       );
     });
