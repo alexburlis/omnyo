@@ -23,6 +23,10 @@ import {
   OMNYO_DESKTOP_SET_WINDOW_PALETTE_CHANNEL,
 } from "../src/desktop-update-ipc.js";
 import {
+  OMNYO_DESKTOP_TOAST_OVERLAY_EVENT_CHANNEL,
+  OMNYO_DESKTOP_TOAST_OVERLAY_SYNC_CHANNEL,
+} from "../src/toast-overlay-ipc.js";
+import {
   OMNYO_DESKTOP_BROWSER_ATTACH_CHANNEL,
   OMNYO_DESKTOP_BROWSER_DETACH_CHANNEL,
   OMNYO_DESKTOP_BROWSER_DISMISS_MACOS_PERMISSION_HELPER_CHANNEL,
@@ -932,5 +936,53 @@ describe("desktop preload browser API", () => {
       channel: "omnyo-desktop:show-context-menu",
       payload: baseRequest,
     });
+  });
+
+  it("zoom-scales toast overlay bounds, forwards null, and delivers parsed overlay events", async () => {
+    const api = await loadPreload();
+    electronMock.setZoomFactor(1.25);
+
+    const state = {
+      bounds: { x: 800, y: 40, width: 320, height: 100 },
+      items: [],
+    };
+
+    api.setToastOverlay?.(state);
+    api.setToastOverlay?.(null);
+
+    expect(electronMock.sendCalls).toContainEqual({
+      channel: OMNYO_DESKTOP_TOAST_OVERLAY_SYNC_CHANNEL,
+      payload: {
+        bounds: { x: 1000, y: 50, width: 400, height: 125 },
+        items: [],
+      },
+    });
+    expect(electronMock.sendCalls).toContainEqual({
+      channel: OMNYO_DESKTOP_TOAST_OVERLAY_SYNC_CHANNEL,
+      payload: null,
+    });
+
+    const events: unknown[] = [];
+
+    const unsubscribe = api.onToastOverlayEvent?.((event) =>
+      events.push(event),
+    );
+
+    emitIpcPayload({
+      channel: OMNYO_DESKTOP_TOAST_OVERLAY_EVENT_CHANNEL,
+      payload: { type: "hover", hovered: true },
+    });
+    emitIpcPayload({
+      channel: OMNYO_DESKTOP_TOAST_OVERLAY_EVENT_CHANNEL,
+      payload: { type: "bogus" },
+    });
+    expect(events).toEqual([{ type: "hover", hovered: true }]);
+
+    unsubscribe?.();
+    emitIpcPayload({
+      channel: OMNYO_DESKTOP_TOAST_OVERLAY_EVENT_CHANNEL,
+      payload: { type: "hover", hovered: false },
+    });
+    expect(events).toEqual([{ type: "hover", hovered: true }]);
   });
 });

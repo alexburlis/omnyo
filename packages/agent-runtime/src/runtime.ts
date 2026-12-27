@@ -312,6 +312,8 @@ const DEFAULT_THREAD_CREATION_REQUEST_TIMEOUT_MS = 2 * 60_000;
 
 const FAILED_CONSTRUCTION_RELEASE_TIMEOUT_MS = 5_000;
 
+const POOLED_SHUTDOWN_RELEASE_TIMEOUT_MS = 6_000;
+
 function resolveThreadStoragePath(
   args: ResolveThreadStoragePathArgs,
 ): string | undefined {
@@ -345,6 +347,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
   assertAbsoluteSkillRoots(skillRoots);
 
   let nextRequestId = 1;
+  let shutdownPromise: Promise<void> | null = null;
 
   const getNextRequestId =
     options.hostBridgePool?.getNextRequestId ?? (() => nextRequestId++);
@@ -529,7 +532,9 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
 
   async function releaseThreadOnBridgeBestEffort(args: {
     proc: ProviderProcess;
+    reason?: string;
     threadId: string;
+    timeoutMs?: number;
   }): Promise<void> {
     if (hasChildProcessExited(args.proc.child)) {
       return;
@@ -548,11 +553,12 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
           activeTurnId: null,
         }),
         resultSchema: ignoredJsonRpcResultSchema,
-        timeoutMs: FAILED_CONSTRUCTION_RELEASE_TIMEOUT_MS,
+        timeoutMs: args.timeoutMs ?? FAILED_CONSTRUCTION_RELEASE_TIMEOUT_MS,
       });
     } catch (error) {
+      const context = args.reason ?? "a failed session construction";
       options.onStderr?.(
-        `Best-effort release of thread "${args.threadId}" after a failed session construction did not complete: ${error instanceof Error ? error.message : String(error)}`,
+        `Best-effort release of thread "${args.threadId}" during ${context} did not complete: ${error instanceof Error ? error.message : String(error)}`,
         args.threadId,
       );
     }
@@ -2941,18 +2947,49 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
       providerProcesses.updateAdditionalWorkspaceWriteRoots(roots);
     },
 
-    async shutdown() {
-      turnStartWatchdogStopped = true;
-      refreshTurnStartWatchdog();
-      await threadRewinds.discardAll();
-      idleProviderSessionSinceMsByThreadId.clear();
-      pendingTurnStarts.clear();
-      threadOperationCounts.clear();
-      threadGoalState.clear();
-      turnState.clear();
-      backgroundWorkState.clear();
-      threadEventGrammar.clear();
-      await providerProcesses.shutdown();
+    shutdown() {
+      shutdownPromise ??= (async () => {
+        turnStartWatchdogStopped = true;
+        refreshTurnStartWatchdog();
+        await threadRewinds.discardAll();
+
+        const pooledThreads = providerProcesses.listOwnedPooledThreads();
+
+        try {
+          if (pooledThreads.length > 0) {
+            for (const { threadId } of pooledThreads) {
+              suppressedThreadEventIds.add(threadId);
+              toolCalls.cancelThread(threadId);
+            }
+
+            await Promise.allSettled(
+              pooledThreads.map(({ providerProcess, threadId }) =>
+                releaseThreadOnBridgeBestEffort({
+                  proc: providerProcess,
+                  reason: "runtime shutdown",
+                  threadId,
+                  timeoutMs: POOLED_SHUTDOWN_RELEASE_TIMEOUT_MS,
+                }),
+              ),
+            );
+          }
+
+          idleProviderSessionSinceMsByThreadId.clear();
+          pendingTurnStarts.clear();
+          threadOperationCounts.clear();
+          threadGoalState.clear();
+          turnState.clear();
+          backgroundWorkState.clear();
+          threadEventGrammar.clear();
+          await providerProcesses.shutdown();
+        } finally {
+          for (const { threadId } of pooledThreads) {
+            suppressedThreadEventIds.delete(threadId);
+          }
+        }
+      })();
+
+      return shutdownPromise;
     },
   };
 

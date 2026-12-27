@@ -30,6 +30,7 @@ import {
   omnyoDesktopServerModeSchema,
   omnyoDesktopServerChoicesSchema,
   omnyoDesktopSkillPackImportLinkSchema,
+  omnyoDesktopToastOverlayEventSchema,
   omnyoDesktopWindowStateSchema,
   workflowImportReferenceSchema,
   type OmnyoDesktopApi,
@@ -155,6 +156,10 @@ import {
   OMNYO_DESKTOP_WRITE_CLIPBOARD_CHANNEL,
   OMNYO_DESKTOP_RESOLVE_NATIVE_FILES_CHANNEL,
 } from "./desktop-window-command-ipc.js";
+import {
+  OMNYO_DESKTOP_TOAST_OVERLAY_EVENT_CHANNEL,
+  OMNYO_DESKTOP_TOAST_OVERLAY_SYNC_CHANNEL,
+} from "./toast-overlay-ipc.js";
 import {
   applyDesktopPlatformAttribute,
   getDesktopVersion,
@@ -423,6 +428,11 @@ function browserViewBoundsAtWindowScale(
 const subscribeFindBounds = subscribeChannel(
   WINDOW_FIND_BOUNDS_CHANNEL,
   omnyoDesktopBrowserViewBoundsSchema.nullable(),
+);
+
+const subscribeToastOverlayEvents = subscribeChannel(
+  OMNYO_DESKTOP_TOAST_OVERLAY_EVENT_CHANNEL,
+  omnyoDesktopToastOverlayEventSchema,
 );
 
 const desktopBrowserImportSourcesSchema = z.object({
@@ -726,6 +736,18 @@ const omnyoDesktopApi: OmnyoDesktopApi = {
     };
   },
   setWindowFindOccluded: sendChannel(WINDOW_FIND_OCCLUSION_CHANNEL),
+  setToastOverlay(state): void {
+    ipcRenderer.send(
+      OMNYO_DESKTOP_TOAST_OVERLAY_SYNC_CHANNEL,
+      state === null
+        ? null
+        : {
+            ...state,
+            bounds: browserViewBoundsAtWindowScale(state.bounds),
+          },
+    );
+  },
+  onToastOverlayEvent: subscribeToastOverlayEvents,
   openWindowFind(request): void {
     ipcRenderer.send(OMNYO_DESKTOP_OPEN_WINDOW_FIND_CHANNEL, {
       topOffset: Math.round(request.topOffset * webFrame.getZoomFactor()),

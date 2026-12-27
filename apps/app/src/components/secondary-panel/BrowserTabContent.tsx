@@ -60,6 +60,10 @@ import {
   takeBrowserViewRecreation,
   type BrowserViewVisibilityCoordinator,
 } from "./browserViewVisibilityCoordinator";
+import {
+  notifyLiveBrowserViewBoundsChanged,
+  registerLiveBrowserView,
+} from "./liveBrowserViewRegistry";
 import { useIsBrowserViewOccluded } from "./useIsBrowserViewOccluded";
 import { SECONDARY_PANEL_TOP_CHROME_BACKGROUND_CLASS } from "./panelChromeClasses";
 import type { UpdateBrowserTabArgs } from "./useThreadFileTabs";
@@ -113,7 +117,6 @@ interface BrowserChromeProps {
 
 interface BrowserViewBoundsFromElementArgs {
   element: HTMLElement;
-  toastLimits: { top: number; bottom: number };
 }
 
 interface BrowserViewBoundsEqualArgs {
@@ -164,19 +167,10 @@ function browserViewportBounds(): OmnyoDesktopBrowserViewportBounds {
 function browserViewBoundsFromElement(
   args: BrowserViewBoundsFromElementArgs,
 ): OmnyoDesktopBrowserViewBounds {
-  const bounds = clampOmnyoDesktopBrowserViewBounds({
+  return clampOmnyoDesktopBrowserViewBounds({
     bounds: roundedBoundsFromRect(args.element.getBoundingClientRect()),
     viewport: browserViewportBounds(),
   });
-
-  const end = bounds.y + bounds.height;
-  const y = Math.min(end, Math.max(bounds.y, args.toastLimits.top));
-
-  return {
-    ...bounds,
-    y,
-    height: Math.max(0, Math.min(end, args.toastLimits.bottom) - y),
-  };
 }
 
 function browserViewBoundsEqual(args: BrowserViewBoundsEqualArgs): boolean {
@@ -543,8 +537,6 @@ export function BrowserTabContent({
   const hasPageLoadError = pageLoadErrorText !== null && hasPage;
   const isBrowserDimmingModalOpen = useIsBrowserDimmingModalOpen();
 
-  const toastLimits = useRef({ top: 0, bottom: Infinity });
-
   const lastSentBoundsRef = useRef<OmnyoDesktopBrowserViewBounds | null>(null);
 
   const readBounds = useCallback(() => {
@@ -554,10 +546,7 @@ export function BrowserTabContent({
       return null;
     }
 
-    return browserViewBoundsFromElement({
-      element,
-      toastLimits: toastLimits.current,
-    });
+    return browserViewBoundsFromElement({ element });
   }, []);
 
   const sendBounds = useCallback(
@@ -603,24 +592,9 @@ export function BrowserTabContent({
     syncPlacement({ force: false });
   }, [syncPlacement]);
 
-  const setToastLimits = useCallback(
-    (top: number, bottom: number) => {
-      if (
-        toastLimits.current.top === top &&
-        toastLimits.current.bottom === bottom
-      )
-        return;
-      toastLimits.current = { top, bottom };
-
-      if (lastSentBoundsRef.current !== null) syncBoundsIfChanged();
-    },
-    [syncBoundsIfChanged],
-  );
-
   const isBrowserViewOccluded = useIsBrowserViewOccluded(
     contentRef,
     desktopBrowser !== null && hasPage,
-    setToastLimits,
   );
 
   const syncInitialBounds = useCallback(() => {
@@ -734,6 +708,7 @@ export function BrowserTabContent({
 
     const observer = new ResizeObserver(() => {
       syncBoundsIfChanged();
+      notifyLiveBrowserViewBoundsChanged();
     });
 
     observer.observe(element);
@@ -748,18 +723,20 @@ export function BrowserTabContent({
       return;
     }
 
-    window.addEventListener(
-      BROWSER_VIEW_BOUNDS_SYNC_EVENT,
-      syncBoundsIfChanged,
-    );
-    window.addEventListener("resize", syncBoundsIfChanged);
+    const handleViewportSync = () => {
+      syncBoundsIfChanged();
+      notifyLiveBrowserViewBoundsChanged();
+    };
+
+    window.addEventListener(BROWSER_VIEW_BOUNDS_SYNC_EVENT, handleViewportSync);
+    window.addEventListener("resize", handleViewportSync);
 
     return () => {
       window.removeEventListener(
         BROWSER_VIEW_BOUNDS_SYNC_EVENT,
-        syncBoundsIfChanged,
+        handleViewportSync,
       );
-      window.removeEventListener("resize", syncBoundsIfChanged);
+      window.removeEventListener("resize", handleViewportSync);
     };
   }, [desktopBrowser, syncBoundsIfChanged]);
 
@@ -771,6 +748,16 @@ export function BrowserTabContent({
     isBrowserViewAttached &&
     !isBrowserDimmingModalOpen &&
     !isBrowserViewOccluded;
+
+  useLayoutEffect(() => {
+    const element = contentRef.current;
+
+    if (!isViewVisible || element === null || desktopBrowser === null) {
+      return;
+    }
+
+    return registerLiveBrowserView(element);
+  }, [desktopBrowser, isViewVisible]);
 
   useLayoutEffect(() => {
     if (visibilityCoordinator === null) {

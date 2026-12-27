@@ -79,7 +79,9 @@ describe("omnyo run", () => {
     ],
     "v1.projects.:id.$get": {
       id: "proj-1",
-      sources: [{ hostId: "host-1", path: "/repo" }],
+      sources: [
+        { id: "src-1", type: "local_path", hostId: "host-1", path: "/repo" },
+      ],
     },
     "v1.environments.$get": [env],
     "v1.terminals.$post": makeTerminalSession(),
@@ -103,6 +105,40 @@ describe("omnyo run", () => {
       }),
     });
     expect(write).toHaveBeenCalledWith(Buffer.from("main"));
+  });
+
+  it("uses the current project's registered folder without a checkout", async () => {
+    vi.spyOn(process.stdout, "write").mockReturnValue(true);
+
+    const { spies } = await runCliCase({
+      args: [...args.slice(0, 3), "--source", "src-1", ...args.slice(3)],
+      register,
+      env: { OMNYO_PROJECT_ID: "proj-1" },
+      api: { ...api, "v1.environments.$get": [] },
+    });
+
+    expect(spies["v1.terminals.$post"]).toHaveBeenCalledWith({
+      json: expect.objectContaining({
+        target: { kind: "host_path", hostId: "host-1", cwd: "/repo" },
+        start: { mode: "argv", argv: ["git", "branch", "-vv"] },
+      }),
+    });
+  });
+
+  it.each([
+    ["--source", "unknown"],
+    ["--source", "src-1", "--environment", "env-1"],
+  ])("rejects invalid source selection %s %s", async (...flags) => {
+    const create = vi.fn();
+    await expect(
+      runCliCase({
+        args: [...args.slice(0, 3), ...flags, ...args.slice(3)],
+        register,
+        env: { OMNYO_PROJECT_ID: "proj-1" },
+        api: { ...api, "v1.terminals.$post": create },
+      }),
+    ).rejects.toThrow();
+    expect(create).not.toHaveBeenCalled();
   });
 
   const selectedArgs = (id: string) => [

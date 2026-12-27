@@ -1575,6 +1575,115 @@ describe("overflow", () => {
     }
   });
 
+  it("does not falsely mark healthy receivers stale between poll intervals", async () => {
+    vi.useFakeTimers();
+
+    const { hook, harness, moves, stop } = await nativeSetup({
+      hostsHealth: async () => ({
+        hosts: [health("host-a", true), health("host-b", false, 8_000)],
+      }),
+    });
+
+    try {
+      await vi.advanceTimersByTimeAsync(0);
+      await expect(
+        harness.behavior.callRpc("getConfiguration", null),
+      ).resolves.toMatchObject({
+        hosts: expect.arrayContaining([
+          expect.objectContaining({
+            id: "host-b",
+            overflowUnavailableReason: null,
+          }),
+        ]),
+      });
+
+      await vi.advanceTimersByTimeAsync(4_500);
+      await expect(
+        harness.behavior.callRpc("getConfiguration", null),
+      ).resolves.toMatchObject({
+        hosts: expect.arrayContaining([
+          expect.objectContaining({
+            id: "host-b",
+            overflowUnavailableReason: null,
+          }),
+        ]),
+      });
+
+      await vi.advanceTimersByTimeAsync(4_500);
+      await expect(
+        harness.behavior.callRpc("getConfiguration", null),
+      ).resolves.toMatchObject({
+        hosts: expect.arrayContaining([
+          expect.objectContaining({
+            id: "host-b",
+            overflowUnavailableReason: null,
+          }),
+        ]),
+      });
+
+      const text = "Refactor the app";
+      await expect(hook(pending(text))).resolves.toMatchObject({
+        action: "wait",
+      });
+      await queueWaitingChat(harness, "thr_1", text);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(moves).toHaveLength(1);
+      expect(moves[0]?.hostId).toBe("host-b");
+    } finally {
+      await stop();
+      vi.useRealTimers();
+    }
+  });
+
+  it("coalesces concurrent health refreshes within TTL and still rejects genuinely stale receivers", async () => {
+    vi.useFakeTimers();
+    let sampleAge = 0;
+    let healthCalls = 0;
+
+    const { harness, stop } = await nativeSetup({
+      hostsHealth: async () => {
+        healthCalls += 1;
+
+        return {
+          hosts: [health("host-a", true), health("host-b", false, sampleAge)],
+        };
+      },
+    });
+
+    try {
+      await vi.waitFor(() => expect(healthCalls).toBe(1));
+      await vi.advanceTimersByTimeAsync(2_000);
+
+      const before = healthCalls;
+      await Promise.all([
+        harness.behavior.callRpc("getConfiguration", null),
+        harness.behavior.callRpc("getConfiguration", null),
+      ]);
+      expect(healthCalls).toBe(before + 1);
+
+      await vi.advanceTimersByTimeAsync(1_000);
+      await harness.behavior.callRpc("getConfiguration", null);
+      expect(healthCalls).toBe(before + 1);
+
+      sampleAge = 15_000;
+      await vi.advanceTimersByTimeAsync(1_000);
+      await expect(
+        harness.behavior.callRpc("getConfiguration", null),
+      ).resolves.toMatchObject({
+        hosts: expect.arrayContaining([
+          expect.objectContaining({
+            id: "host-b",
+            overflowUnavailableReason: "Waiting for recent machine health",
+          }),
+        ]),
+      });
+      expect(healthCalls).toBe(before + 2);
+    } finally {
+      await stop();
+      vi.useRealTimers();
+    }
+  });
+
   it("moves a waiting chat from a full machine to the free machine with the most slots", async () => {
     const recorder = recordMoves();
 

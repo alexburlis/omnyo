@@ -48,6 +48,7 @@ export const overlayRegistry = [
     viewports: [[1280, 800, 1]],
     sites: [
       components + "/AppToasterView.tsx#AppToasterView Toaster",
+      "apps/desktop/src/desktop-toast-overlay-view.ts#createToastOverlayView WebContentsView",
       components +
         "/thread/decision-view/ThreadDecisionViewLayer.tsx#ExpandedDecisionView data-omnyo-portaled-overlay",
     ],

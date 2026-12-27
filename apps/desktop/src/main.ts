@@ -351,6 +351,14 @@ import {
   registerDesktopWindowPaletteIpc,
   type DesktopFindViewManager,
 } from "./desktop-find-view.js";
+import {
+  createDesktopToastOverlayManager,
+  type DesktopToastOverlayManager,
+} from "./desktop-toast-overlay-view.js";
+import {
+  OMNYO_DESKTOP_TOAST_OVERLAY_SYNC_CHANNEL,
+  toastOverlaySyncRequestSchema,
+} from "./toast-overlay-ipc.js";
 import { createBrowserImportService } from "./browser-import/browser-import.js";
 import { readMacAppIcon } from "./browser-import/mac-app-icon.js";
 import {
@@ -540,6 +548,8 @@ let desktopWindowFactory: DesktopWindowFactory | null = null;
 let desktopBrowserViewManager: DesktopBrowserViewManager | null = null;
 
 let desktopFindViewManager: DesktopFindViewManager | null = null;
+
+let desktopToastOverlayManager: DesktopToastOverlayManager | null = null;
 
 let desktopBrowserBroker: DesktopBrowserBroker | null = null;
 
@@ -1046,6 +1056,7 @@ function reloadApplicationWindow(
   ignoreCache: boolean,
 ): void {
   desktopBrowserViewManager?.prepareWindowReload(browserWindow);
+  desktopToastOverlayManager?.clear(browserWindow);
 
   if (ignoreCache) {
     browserWindow.webContents.reloadIgnoringCache();
@@ -1911,6 +1922,7 @@ function registerApplicationWindow(browserWindow: DesktopBrowserWindow): void {
           splitNavigationEnabledWebContentsIds.delete(webContentsId);
           splitNavigationCommandsByWebContentsId.delete(webContentsId);
           desktopBrowserViewManager?.prepareWindowReload(nativeWindow);
+          desktopToastOverlayManager?.clear(nativeWindow);
           desktopFindViewManager?.close(nativeWindow);
         }
       },
@@ -1941,6 +1953,7 @@ function registerApplicationWindow(browserWindow: DesktopBrowserWindow): void {
     sendDesktopWindowStateChanged(browserWindow);
   });
   browserWindow.on("closed", () => {
+    desktopToastOverlayManager?.releaseWindow(webContentsId);
     desktopFindViewManager?.releaseWindow(webContentsId);
     desktopBrowserBroker?.releaseWindow(webContentsId);
     applicationWindowWebContentsIds.delete(webContentsId);
@@ -3323,6 +3336,7 @@ async function finishQuit(): Promise<void> {
   connectSessionRenewal?.stop();
   desktopAutoUpdateService?.stop();
   desktopBrowserViewManager?.destroyAll();
+  desktopToastOverlayManager?.destroyAll();
   desktopFindViewManager?.destroyAll();
   macosPermissionGuidance?.dismiss();
   await desktopWindowFactory?.persistOpenWindows();
@@ -4313,6 +4327,7 @@ async function runDesktopApp(): Promise<void> {
   const preloadPath = distPreloadPath("preload.cjs");
   const browserPagePreloadPath = distPreloadPath("browser-page-preload.cjs");
   const findBarPreloadPath = distPreloadPath("find-bar-preload.cjs");
+  const toastOverlayPreloadPath = distPreloadPath("toast-overlay-preload.cjs");
 
   const resolvedExistingServerDialogPreloadPath = distPreloadPath(
     "existing-server-dialog-preload.cjs",
@@ -4348,6 +4363,7 @@ async function runDesktopApp(): Promise<void> {
     ["preload script", preloadPath],
     ["browser page preload script", browserPagePreloadPath],
     ["find bar preload script", findBarPreloadPath],
+    ["toast overlay preload script", toastOverlayPreloadPath],
     ["server URL dialog preload script", resolvedServerUrlDialogPreloadPath],
     ["app icon", iconPath],
   ] as const) {
@@ -4711,9 +4727,26 @@ async function runDesktopApp(): Promise<void> {
         host.send(WINDOW_FIND_BOUNDS_CHANNEL, bounds);
     },
   });
-  registerDesktopWindowPaletteIpc(
-    trustedApplicationIpc,
+  desktopToastOverlayManager = createDesktopToastOverlayManager({
+    preloadPath: toastOverlayPreloadPath,
+    onRaised: (hostId) => desktopFindViewManager?.raise(hostId),
+  });
+  registerDesktopWindowPaletteIpc(trustedApplicationIpc, [
     desktopFindViewManager,
+    desktopToastOverlayManager,
+  ]);
+  trustedApplicationIpc.on(
+    OMNYO_DESKTOP_TOAST_OVERLAY_SYNC_CHANNEL,
+    (event, payload: unknown) => {
+      const parsed = toastOverlaySyncRequestSchema.safeParse(payload);
+      const browserWindow = resolveApplicationWindow(event.sender);
+
+      if (!parsed.success || browserWindow === null) {
+        return;
+      }
+
+      desktopToastOverlayManager?.sync(browserWindow, parsed.data);
+    },
   );
   trustedApplicationIpc.on(
     WINDOW_FIND_OCCLUSION_CHANNEL,
@@ -4748,7 +4781,10 @@ async function runDesktopApp(): Promise<void> {
   });
   desktopBrowserViewManager = createDesktopBrowserViewManager({
     pagePreloadPath: browserPagePreloadPath,
-    onViewAttached: (hostId) => desktopFindViewManager?.raise(hostId),
+    onViewAttached: (hostId) => {
+      desktopToastOverlayManager?.raise(hostId);
+      desktopFindViewManager?.raise(hostId);
+    },
     openExternalUrl: openDesktopExternalUrl,
     openImportLink: ({ hostWebContentsId, url }) =>
       acceptImportLink(url, hostWebContentsId),

@@ -219,7 +219,7 @@ describe("shared work grouping", () => {
     assert.equal(rootAttention(node).unread, false);
   });
 
-  it("hides child chats and keeps root on its own work summary", () => {
+  it("nests child chats and keeps root on its own work summary", () => {
     const tree = buildTree([
       chat("root", "open", { createdAt: 1, isUnread: true }),
       chat("older", "working", { parentThreadId: "root", createdAt: 2 }),
@@ -230,8 +230,11 @@ describe("shared work grouping", () => {
     assert.ok(root);
     assert.equal(root.state, "idle");
     assert.equal(showsUnread(root), true);
-    assert.deepEqual(root.children, []);
-    assert.equal(countReachable(tree.roots), 1);
+    assert.deepEqual(
+      root.children.map((child) => child.thread.id),
+      ["newer", "older"],
+    );
+    assert.equal(countReachable(tree.roots), 3);
   });
 
   it("hides child and grandchild input from the parent and project sections", () => {
@@ -254,10 +257,9 @@ describe("shared work grouping", () => {
       ]),
       [["idle", ["root"]]],
     );
-    assert.deepEqual(tree.roots[0]?.children, []);
-    assert.equal(tree.nodes.get("child"), undefined);
-    assert.equal(tree.nodes.get("grandchild"), undefined);
-    assert.equal(countReachable(inboxRoots(tree)), 1);
+    assert.equal(tree.roots[0]?.children[0]?.thread.id, "child");
+    assert.equal(tree.nodes.get("child")?.children[0]?.thread.id, "grandchild");
+    assert.equal(countReachable(inboxRoots(tree)), 3);
   });
 
   it("uses the shared family priority while retaining every child's evidence", () => {
@@ -285,11 +287,11 @@ describe("shared work grouping", () => {
 
     assert.equal(tree.nodes.get("root")?.own, "done");
     assert.equal(tree.nodes.get("root")?.state, "done");
-    assert.equal(tree.nodes.has("failed"), false);
-    assert.equal(tree.nodes.has("running"), false);
+    assert.equal(tree.nodes.has("failed"), true);
+    assert.equal(tree.nodes.has("running"), true);
   });
 
-  it("keeps the project section independent of hidden agent-spawned children", () => {
+  it("keeps the project section independent of nested agent-spawned children", () => {
     const tree = buildTree([
       chat("root", "ready-to-archive"),
       chat("child", "open", { parentThreadId: "root" }),
@@ -297,11 +299,11 @@ describe("shared work grouping", () => {
 
     assert.equal(tree.nodes.get("root")?.own, "done");
     assert.equal(tree.nodes.get("root")?.state, "done");
-    assert.equal(tree.nodes.has("child"), false);
+    assert.equal(tree.nodes.has("child"), true);
     assert.equal(sectionProject(tree.roots)[0]?.key, "open");
   });
 
-  it("keeps child and owned threads out of the sidebar tree and uses own work directly", () => {
+  it("nests children without changing parent attention or exposing lifecycle-only threads", () => {
     const tree = buildTree([
       chat("root", "open", { isUnread: true }),
       chat("child", "needs-you", { parentThreadId: "root" }),
@@ -311,7 +313,7 @@ describe("shared work grouping", () => {
     const root = tree.nodes.get("root");
 
     assert.ok(root);
-    assert.equal(tree.nodes.has("child"), false);
+    assert.equal(tree.nodes.has("child"), true);
     assert.equal(tree.nodes.has("owned"), false);
     assert.equal(root.state, "idle");
     assert.deepEqual(rootAttention(root), {
@@ -324,7 +326,7 @@ describe("shared work grouping", () => {
     assert.equal(sectionProject(tree.roots)[0]?.key, "open");
   });
 
-  it("keeps hidden, archived, and non-continuation child threads out of the tree", () => {
+  it("keeps hidden, archived, and unreachable threads out of the tree", () => {
     const tree = buildTree([
       chat("hidden", "working", { isHidden: true }),
       chat("archived", "blocked", { isArchived: true }),
@@ -337,7 +339,7 @@ describe("shared work grouping", () => {
     assert.equal(countReachable(tree.roots), 0);
   });
 
-  it("hides child chats with missing, hidden, archived, or cross-project owners", () => {
+  it("nests cross-project children only under visible owners", () => {
     const tree = buildTree([
       chat("missing-owner-child", "failed", { parentThreadId: "missing", projectId: "b" }),
       chat("hidden", "open", { isHidden: true }),
@@ -368,7 +370,8 @@ describe("shared work grouping", () => {
     );
     assert.equal(tree.nodes.get("missing-owner-child"), undefined);
     assert.equal(tree.nodes.get("hidden-owner-child"), undefined);
-    assert.equal(tree.nodes.get("cross-project-child"), undefined);
+    assert.equal(tree.nodes.get("archived-owner-child"), undefined);
+    assert.equal(tree.nodes.get("owner")?.children[0]?.thread.id, "cross-project-child");
     assert.equal(tree.nodes.get("owner")?.state, "run");
   });
 
@@ -426,7 +429,7 @@ describe("shared work grouping", () => {
     assert.equal(shelf?.[2].node, earlier);
   });
 
-  it("retains project grouping and pinning while hiding cross-project children", () => {
+  it("retains project grouping and pinning without duplicating cross-project children", () => {
     const tree = buildTree([
       chat("root", "working", { projectId: "a" }),
       chat("child", "blocked", { parentThreadId: "root", projectId: "b" }),
@@ -482,14 +485,14 @@ it("keeps questions in Needs you and failures in Failed", () => {
   );
 });
 
-it("hides a blocked child and leaves its parent waiting", () => {
+it("nests a blocked child and leaves its parent waiting", () => {
   const tree = buildTree([
     chat("root", "waiting"),
     chat("child", "blocked", { parentThreadId: "root" }),
   ]);
 
   assert.equal(tree.roots[0]?.state, "que");
-  assert.equal(tree.nodes.get("child"), undefined);
+  assert.equal(tree.nodes.get("child")?.parentId, "root");
 });
 
 it("moves only a running chat's optional choice into Needs you, leaving family state alone", () => {
@@ -580,7 +583,7 @@ it("keeps all Needs you chats sorted newest to oldest without hoisting older ask
   );
 });
 
-it("hides a sub-chat's question and keeps its parent on its own state", () => {
+it("keeps a sub-chat's question off the parent row", () => {
   const tree = buildTree([
     chat("root", "working", { work: work("working", { activity: runningTurnActivity }) }),
     chat("child", "working", {
@@ -597,7 +600,7 @@ it("hides a sub-chat's question and keeps its parent on its own state", () => {
   assert.equal(rowLine(root).verb, "Working");
   assert.doesNotMatch(rowLine(root).reason ?? "", /Optional choice/u);
   assert.equal(rootAttention(root).asking, false);
-  assert.equal(tree.nodes.get("child"), undefined);
+  assert.equal(tree.nodes.get("child")?.parentId, "root");
   assert.equal(sectionProject(tree.roots)[0]?.key, "run");
 });
 
@@ -688,7 +691,10 @@ it("orders Working by creation time while other sections and projects keep activ
     ],
   );
 
-  assert.deepEqual(tree.nodes.get("open-resumed")?.children, []);
+  assert.deepEqual(
+    tree.nodes.get("open-resumed")?.children.map((child) => child.thread.id),
+    ["child-resumed", "child-newer"],
+  );
 
   assert.deepEqual(
     inboxSections(tree).map((s) => [s.id, s.roots.map((r) => r.thread.id)]),

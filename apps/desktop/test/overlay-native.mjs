@@ -15,6 +15,11 @@ import {
   createDesktopFindViewManager,
   registerDesktopWindowPaletteIpc,
 } from "../src/desktop-find-view";
+import { createDesktopToastOverlayManager } from "../src/desktop-toast-overlay-view";
+import {
+  OMNYO_DESKTOP_TOAST_OVERLAY_SYNC_CHANNEL,
+  toastOverlaySyncRequestSchema,
+} from "../src/toast-overlay-ipc";
 import {
   OMNYO_DESKTOP_GET_WINDOW_STATE_CHANNEL,
   WINDOW_FIND_BOUNDS_CHANNEL,
@@ -162,18 +167,33 @@ async function run() {
     onBounds: (_, bounds) => wc.send(WINDOW_FIND_BOUNDS_CHANNEL, bounds),
   });
 
+  const toastOverlay = createDesktopToastOverlayManager({
+    preloadPath: join(__dirname, "toastOverlay.cjs"),
+    onRaised: (id) => find.raise(id),
+  });
+
   const browser = createDesktopBrowserViewManager({
     pagePreloadPath: null,
     partition: "overlay-regression",
     dispatchAppCommand() {},
     focusHostWebContents() {},
     resolveAppCommand: () => null,
-    onViewAttached: (id) => find.raise(id),
+    onViewAttached: (id) => {
+      toastOverlay.raise(id);
+      find.raise(id);
+    },
   });
 
   ipcMain.on(WINDOW_FIND_OCCLUSION_CHANNEL, (event, value) => {
     if (event.sender === wc && typeof value === "boolean")
       find.setOccluded(wc.id, value);
+  });
+
+  ipcMain.on(OMNYO_DESKTOP_TOAST_OVERLAY_SYNC_CHANNEL, (event, value) => {
+    if (event.sender !== wc) return;
+    const parsed = toastOverlaySyncRequestSchema.safeParse(value);
+
+    if (parsed.success) toastOverlay.sync(host, parsed.data);
   });
 
   const senderOptions = {
@@ -183,7 +203,7 @@ async function run() {
 
   registerDesktopWindowPaletteIpc(
     createTrustedIpcRegistrar(ipcMain, senderOptions),
-    find,
+    [find, toastOverlay],
   );
   registerDesktopBrowserIpc(browser, senderOptions);
   ipcMain.handle(OMNYO_DESKTOP_BROWSER_TARGET_CHANNEL, () => null);
@@ -342,6 +362,7 @@ async function run() {
       await nativeFixtures[entry.id]({
         browser,
         find,
+        toastOverlay,
         host,
         wc,
         evaluate,
@@ -428,6 +449,7 @@ async function run() {
 
     assert.equal(host.isVisible(), false);
   } finally {
+    toastOverlay.destroyAll();
     find.destroyAll();
     browser.destroyAll();
     host.destroy();

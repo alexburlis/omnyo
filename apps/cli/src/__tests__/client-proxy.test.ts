@@ -128,7 +128,10 @@ it("gives only interactive machine access calls time for an hour of review", asy
   const dispatch = vi.spyOn(Agent.prototype, "dispatch");
   const { createCliOmnyoSdk } = await import("../client.js");
   const baseUrl = "http://" + target;
-  const { hosts, files, terminals, threads } = createCliOmnyoSdk(baseUrl);
+
+  const { hosts, files, projects, terminals, threads } =
+    createCliOmnyoSdk(baseUrl);
+
   const host = { hostId: "host_target" };
   const file = { ...host, path: "/file" };
   const size = { cols: 80, rows: 24 };
@@ -157,6 +160,11 @@ it("gives only interactive machine access calls time for an hour of review", asy
     files.list(file),
     files.listPaths({ ...file, includeFiles: true, includeDirectories: true }),
     files.mkdir(file),
+    projects.sources.add({
+      ...file,
+      projectId: "proj_target",
+      type: "local_path",
+    }),
     files.move({ ...host, sourcePath: "/file", destinationPath: "/moved" }),
     files.remove(file),
     terminals.create({
@@ -185,6 +193,7 @@ it("gives only interactive machine access calls time for an hour of review", asy
 
   await Promise.all([
     hosts.get(host),
+    projects.sources.add({ ...host, projectId: "proj_target", type: "clone" }),
     files.createPreview({ ...host, rootPath: "/" }),
     terminals.create({ ...size, scope, start: { mode: "shell" } }),
     threads.submissions.send({

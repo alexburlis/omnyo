@@ -302,7 +302,7 @@ export function buildTree(threads: readonly GroupThread[]): ChatTree {
     const continuation =
       head !== undefined || (parent !== undefined && predecessorsOf(parent.id).has(thread.id));
 
-    if (!continuation && (explicitParentId !== null || thread.lifecycleOwnerThreadId !== null))
+    if (!continuation && thread.parentThreadId === null && thread.lifecycleOwnerThreadId !== null)
       continue;
 
     nodes.set(thread.id, {
@@ -319,44 +319,15 @@ export function buildTree(threads: readonly GroupThread[]): ChatTree {
   }
 
   const roots: ChatNode[] = [];
-  const parents = new Map<ChatNode, ChatNode>();
+  const reachable = new Map<string, ChatNode>();
 
   for (const node of nodes.values()) {
-    const parent = node.parentId === null ? undefined : nodes.get(node.parentId);
-
-    if (parent === undefined) roots.push(node);
-    else {
-      parent.children.push(node);
-      parents.set(node, parent);
-    }
-  }
-
-  const reached = new Set<ChatNode>();
-
-  const mark = (start: ChatNode) => {
-    const stack = [start];
-
-    while (stack.length > 0) {
-      const node = stack.pop();
-
-      if (node === undefined || reached.has(node)) continue;
-      reached.add(node);
-      stack.push(...node.children);
-    }
-  };
-
-  for (const root of roots) mark(root);
-
-  for (const node of nodes.values()) {
-    if (reached.has(node)) continue;
-    const parent = parents.get(node);
-
-    if (parent !== undefined) parent.children = parent.children.filter((child) => child !== node);
-    roots.push(node);
-    mark(node);
+    if (node.parentId === null) roots.push(node);
+    else nodes.get(node.parentId)?.children.push(node);
   }
 
   const settle = (node: ChatNode) => {
+    reachable.set(node.thread.id, node);
     node.children.sort(childOrder);
 
     for (const child of node.children) {
@@ -382,7 +353,7 @@ export function buildTree(threads: readonly GroupThread[]): ChatTree {
 
   shelf.sort((a, b) => compareShelved(a.thread, b.thread));
 
-  return { roots: active, shelf, nodes };
+  return { roots: active, shelf, nodes: reachable };
 }
 
 type ShelfSortable = Pick<GroupThread, "id" | "shelvedAt" | "shelfSortKey">;
@@ -531,17 +502,7 @@ export function groupProjects(tree: ChatTree): ProjectGroup[] {
 }
 
 export function rootsInProject(families: readonly ChatNode[], projectId: string): ChatNode[] {
-  const roots: ChatNode[] = [];
-
-  const visit = (node: ChatNode, parentProjectId: string | null) => {
-    if (node.thread.projectId === projectId && parentProjectId !== projectId) roots.push(node);
-
-    for (const child of node.children) visit(child, node.thread.projectId);
-  };
-
-  for (const family of families) visit(family, null);
-
-  return roots;
+  return families.filter((node) => node.thread.projectId === projectId);
 }
 
 export function countReachable(

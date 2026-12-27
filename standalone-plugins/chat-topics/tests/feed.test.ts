@@ -59,7 +59,7 @@ describe("shared work presentation", () => {
       reason: "Recorded ready-to-archive reason",
     });
     assert.equal(root.own, "done");
-    assert.equal(tree.nodes.get("scope"), undefined);
+    assert.equal(root.children[0]?.thread.id, "scope");
   });
 
   it("ignores child work and child questions on a shelved parent row", () => {
@@ -181,7 +181,7 @@ describe("shared work presentation", () => {
     const root = tree.roots[0];
     assert.ok(root);
     assert.equal(root.state, "idle");
-    assert.equal(root.children.length, 0);
+    assert.equal(root.children.length, 2);
     assert.equal(hasOwnActivity(root.thread), false);
     assert.doesNotMatch(rowLine(root).reason ?? "", /Sub-chat/u);
   });
@@ -370,7 +370,7 @@ describe("sidebar summaries", () => {
 });
 
 for (const label of ["working", "waiting", "open"] as const) {
-  it(`keeps a failed child hidden and out of its ${label} parent's status and explanation`, () => {
+  it(`keeps a failed child out of its ${label} parent's status and explanation`, () => {
     const tree = buildTree([
       chat("parent", label),
       chat("child", "failed", {
@@ -383,7 +383,7 @@ for (const label of ["working", "waiting", "open"] as const) {
 
     const parent = tree.nodes.get("parent");
     assert.ok(parent);
-    assert.equal(tree.nodes.get("child"), undefined);
+    assert.equal(parent.children[0]?.thread.id, "child");
     assert.equal(
       rowLine(parent).verb,
       label === "working" ? "Working" : label === "waiting" ? "Waiting" : "Open",

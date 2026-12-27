@@ -63,7 +63,9 @@ const RESERVATION_MS = 2 * 60 * 1000;
 
 const MOVE_COOLDOWN_MS = 30_000;
 
-const HEALTH_POLL_MS = 10_000;
+const HEALTH_POLL_MS = 5_000;
+
+const HEALTH_CACHE_TTL_MS = 2_000;
 
 const MACHINE_STALE_MS = 15_000;
 
@@ -601,6 +603,7 @@ export default async function concurrencyLimitPlugin(
     const [availableHosts, projects] = await Promise.all([
       api.sdk.hosts.list(),
       api.sdk.projects.list(),
+      ensureFreshHealth(),
     ]);
 
     return {
@@ -1240,56 +1243,97 @@ export default async function concurrencyLimitPlugin(
   }
 
   let healthCycle = 0;
+  let lastHealthPollAt: number | null = null;
+  let healthRefreshInFlight: Promise<{ changed: boolean }> | null = null;
+
+  async function fetchHostHealth(
+    signal?: AbortSignal,
+  ): Promise<{ changed: boolean }> {
+    if (typeof api.sdk.hosts.health !== "function") return { changed: false };
+
+    if (healthRefreshInFlight !== null) return healthRefreshInFlight;
+    const cycle = ++healthCycle;
+
+    const run = (async (): Promise<{ changed: boolean }> => {
+      let entries: Health[] = [];
+      let ok = false;
+
+      try {
+        entries = (await api.sdk.hosts.health(signal ? { signal } : undefined))
+          .hosts;
+        ok = true;
+      } catch (error) {
+        if (!signal?.aborted)
+          api.log.warn(`Machine health unavailable: ${errorMessage(error)}`);
+      }
+
+      if (signal?.aborted || cycle !== healthCycle) return { changed: false };
+      const now = Date.now();
+      lastHealthPollAt = ok ? now : null;
+      const previous = new Map(healthByHostId);
+      healthByHostId.clear();
+      let changed = false;
+
+      for (const entry of entries) {
+        healthByHostId.set(entry.hostId, entry);
+        const next = classifyHealthSample(entry, now);
+        const prior = previous.get(entry.hostId);
+
+        if (
+          prior?.status !== entry.status ||
+          (hostPressureByHostId.get(entry.hostId) ?? null) !== next ||
+          fresh(prior?.samples.at(-1)?.at, now) !==
+            fresh(entry.samples.at(-1)?.at, now)
+        )
+          changed = true;
+
+        if (next === null) hostPressureByHostId.delete(entry.hostId);
+        else hostPressureByHostId.set(entry.hostId, next);
+        previous.delete(entry.hostId);
+      }
+
+      for (const id of previous.keys()) {
+        hostPressureByHostId.delete(id);
+        changed = true;
+      }
+
+      if (changed) {
+        api.realtime.publish(CONFIGURATION_CHANGED_CHANNEL, {});
+        api.realtime.publish(DISPATCH_READINESS_CHANGED_CHANNEL, {});
+      }
+
+      return { changed };
+    })();
+
+    healthRefreshInFlight = run;
+
+    try {
+      return await run;
+    } finally {
+      if (healthRefreshInFlight === run) healthRefreshInFlight = null;
+    }
+  }
+
+  async function ensureFreshHealth(): Promise<void> {
+    if (typeof api.sdk.hosts.health !== "function") return;
+    const now = Date.now();
+
+    if (
+      lastHealthPollAt !== null &&
+      now >= lastHealthPollAt &&
+      now - lastHealthPollAt < HEALTH_CACHE_TTL_MS
+    )
+      return;
+    await fetchHostHealth();
+  }
 
   async function pollHostHealth(
     signal: AbortSignal,
     wake = false,
   ): Promise<void> {
-    const cycle = ++healthCycle;
-    let entries: Health[] = [];
+    const { changed } = await fetchHostHealth(signal);
 
-    if (typeof api.sdk.hosts.health === "function") {
-      try {
-        entries = (await api.sdk.hosts.health({ signal })).hosts;
-      } catch (error) {
-        if (!signal.aborted)
-          api.log.warn(`Machine health unavailable: ${errorMessage(error)}`);
-      }
-    }
-
-    if (signal.aborted || cycle !== healthCycle) return;
-    const now = Date.now();
-    const previous = new Map(healthByHostId);
-    healthByHostId.clear();
-    let changed = false;
-
-    for (const entry of entries) {
-      healthByHostId.set(entry.hostId, entry);
-      const next = classifyHealthSample(entry, now);
-      const prior = previous.get(entry.hostId);
-
-      if (
-        prior?.status !== entry.status ||
-        (hostPressureByHostId.get(entry.hostId) ?? null) !== next ||
-        fresh(prior?.samples.at(-1)?.at, now) !==
-          fresh(entry.samples.at(-1)?.at, now)
-      )
-        changed = true;
-
-      if (next === null) hostPressureByHostId.delete(entry.hostId);
-      else hostPressureByHostId.set(entry.hostId, next);
-      previous.delete(entry.hostId);
-    }
-
-    for (const id of previous.keys()) {
-      hostPressureByHostId.delete(id);
-      changed = true;
-    }
-
-    if (changed) {
-      api.realtime.publish(CONFIGURATION_CHANGED_CHANNEL, {});
-      api.realtime.publish(DISPATCH_READINESS_CHANGED_CHANNEL, {});
-    }
+    if (signal.aborted) return;
 
     if (
       changed ||
@@ -1345,6 +1389,10 @@ export default async function concurrencyLimitPlugin(
             healthByHostId.delete(hostId);
             hostPressureByHostId.delete(hostId);
           }
+
+          healthCycle += 1;
+          lastHealthPollAt = null;
+          healthRefreshInFlight = null;
 
           api.realtime.publish(CONFIGURATION_CHANGED_CHANNEL, {});
 
@@ -1682,6 +1730,7 @@ export default async function concurrencyLimitPlugin(
         declaredNeeds(overflow, thread.projectId) === null
           ? detectProjectAnyOs(thread.projectId, origin)
           : false,
+        ensureFreshHealth(),
       ]);
 
       if (!current() || running.some((entry) => entry.id === threadId)) return;
@@ -1973,6 +2022,8 @@ export default async function concurrencyLimitPlugin(
         activeOrigin(configuration.overflow, host.id);
 
       if (moved || movable) {
+        await ensureFreshHealth();
+
         const problem = placementProblem(
           host.id,
           dispatch.project.id,
