@@ -1,4 +1,4 @@
-import { it, expect } from "vitest";
+import { it, expect, vi } from "vitest";
 import { eq } from "drizzle-orm";
 import { hosts, LOCAL_OWNER_USER_ID } from "@omnyo/db";
 import { skillListResponseSchema } from "@omnyo/server-contract";
@@ -22,7 +22,11 @@ import { mkdir, readFile, realpath, writeFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { setHostSharing } from "../../src/services/hosts/host-sharing.js";
-import { resolveDeviceSkills } from "../../src/services/skills/device-skills.js";
+import { hashSkillTreeEntries } from "../../src/services/skills/injected-skills.js";
+import {
+  readDeviceSkill,
+  resolveDeviceSkills,
+} from "../../src/services/skills/device-skills.js";
 import { runWithCallerHostScope } from "../../src/services/hosts/caller-host-scope.js";
 import { resolveProjectCommandWorkspace } from "../../src/services/projects/project-workspace.js";
 
@@ -278,6 +282,101 @@ it("resolves one owner across two machines and loads only selected skills into t
       clearThreadContextCatalogs(thread.id);
       sourceRpc.unregister();
       targetRpc.unregister();
+    }
+  });
+});
+
+it("keeps fast and slow inventories while bounding a stalled machine to one scan", async () => {
+  await withTestHarness(async (harness) => {
+    const { deps } = harness;
+    const target = seedHostSession(deps);
+
+    const file = {
+      path: "SKILL.md",
+      mode: 0o644,
+      bytes: Buffer.from("Slow skill"),
+    };
+
+    const tree = {
+      treeHash: hashSkillTreeEntries([file]),
+      entries: [
+        {
+          path: file.path,
+          mode: file.mode,
+          contentBase64: file.bytes.toString("base64"),
+        },
+      ],
+    };
+
+    function inventory(
+      machine: ReturnType<typeof seedHostSession>,
+      name: string,
+      delayMs: number,
+    ) {
+      return registerHostRpcResponder(harness, {
+        hostId: machine.host.id,
+        sessionId: machine.session.id,
+        handle: async ({ command }) => {
+          await new Promise((resolve) => setTimeout(resolve, delayMs));
+
+          if (command.type === "host.export_device_skill")
+            return { ok: true, result: tree };
+
+          if (command.type !== "host.device_skills")
+            throw new Error(command.type);
+
+          return {
+            ok: true,
+            result: {
+              skills: [
+                { id: "skill_" + "a".repeat(64), name, description: null },
+              ],
+            },
+          };
+        },
+      });
+    }
+
+    const fast = inventory(target, "fast", 20);
+    const slow = inventory(seedHostSession(deps), "slow", 5200);
+    const stalled = inventory(seedHostSession(deps), "stalled", 15000);
+    vi.useFakeTimers();
+
+    try {
+      const result = resolveDeviceSkills(
+        deps,
+        target.host.id,
+        LOCAL_OWNER_USER_ID,
+        [],
+      );
+
+      await vi.advanceTimersByTimeAsync(10000);
+
+      const skills = await result;
+      expect(skills.map((skill) => skill.name)).toEqual(["fast", "slow"]);
+
+      for (const peer of [fast, slow, stalled])
+        expect(peer.requests).toHaveLength(1);
+
+      const selected = skills[1];
+
+      if (!selected) throw new Error("Missing slow skill");
+
+      const loaded = readDeviceSkill(
+        deps,
+        target.host.id,
+        LOCAL_OWNER_USER_ID,
+        selected,
+      );
+
+      await vi.advanceTimersByTimeAsync(5200);
+      expect(await loaded).toEqual(tree);
+      expect(slow.requests).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+      fast.unregister();
+      slow.unregister();
+      stalled.unregister();
     }
   });
 });
