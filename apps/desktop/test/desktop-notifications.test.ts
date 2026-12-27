@@ -784,4 +784,111 @@ describe("desktop notification owner", () => {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
   });
+
+  it("ignores non-matching changed broadcasts and still handles signal, dismiss, read-state, and delete messages", async () => {
+    let pendingRequests = 0;
+
+    const server = createServer((request, response) => {
+      response.setHeader("content-type", "application/json");
+
+      if (request.url?.endsWith("notifications.pending")) {
+        pendingRequests += 1;
+        response.end(JSON.stringify({ ok: true, result: { messages: [] } }));
+      } else {
+        response.writeHead(404).end();
+      }
+    });
+
+    const websocket = new WebSocketServer({ server });
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const address = server.address();
+
+    if (!address || typeof address === "string")
+      throw new Error("Missing port");
+
+    const args = options();
+
+    const owner = startDesktopNotifications({
+      ...args,
+      serverUrl: `http://127.0.0.1:${address.port}`,
+      clientId: "desktop-test-owner",
+      fetchImpl: fetch,
+      getCookie: async () => "",
+      readPresence: () => ({ idleSeconds: 0, locked: false }),
+    });
+
+    try {
+      await vi.waitFor(() => expect(websocket.clients.size).toBe(1));
+      await vi.waitFor(() => expect(pendingRequests).toBeGreaterThanOrEqual(1));
+      const before = pendingRequests;
+      const socket = [...websocket.clients][0]!;
+
+      for (const change of [
+        "events-appended",
+        "status-changed",
+        "work-changed",
+      ]) {
+        socket.send(
+          JSON.stringify({
+            type: "changed",
+            entity: "thread",
+            id: "t-noise",
+            changes: [change],
+          }),
+        );
+      }
+
+      socket.send(
+        JSON.stringify({
+          type: "plugin-signal",
+          pluginId: "other-plugin",
+          channel: "notification",
+        }),
+      );
+      socket.send(
+        JSON.stringify({
+          type: "changed",
+          entity: "thread",
+          id: "t-read",
+          changes: ["read-state-changed"],
+          metadata: { listEntry: { lastReadAt: 123 } },
+        }),
+      );
+      socket.send(
+        JSON.stringify({
+          type: "changed",
+          entity: "thread",
+          id: "t-del",
+          changes: ["thread-deleted"],
+        }),
+      );
+      socket.send(
+        JSON.stringify({
+          type: "plugin-signal",
+          pluginId: "push-notifications",
+          channel: "omnyo-notification-dismiss-v1",
+          payload: { threadId: "t-dismiss", kinds: ["turn-finished"] },
+        }),
+      );
+      socket.send(
+        JSON.stringify({
+          type: "plugin-signal",
+          pluginId: "push-notifications",
+          channel: "omnyo-notification-v1",
+        }),
+      );
+
+      await vi.waitFor(() => expect(pendingRequests).toBe(before + 1));
+      expect(args.removeThreadNotifications).toHaveBeenCalledWith("t-read");
+      expect(args.removeThreadNotifications).toHaveBeenCalledWith("t-del");
+      expect(args.onError).not.toHaveBeenCalled();
+    } finally {
+      owner.stop();
+
+      for (const client of websocket.clients) client.terminate();
+      await new Promise<void>((resolve) => websocket.close(() => resolve()));
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
 });
