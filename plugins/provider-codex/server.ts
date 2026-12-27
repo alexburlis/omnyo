@@ -44,6 +44,7 @@ export default function plugin(api: PluginApi) {
       passthrough: [
         "OMNYO_CODEX_SHARED_APP_SERVER",
         "OMNYO_CODEX_IDLE_RECYCLE_BYTES",
+        "OMNYO_CODEX_HANDOFF_TRACE",
       ],
     },
     ...CODEX_NATIVE_ROOTS_DECLARATION,

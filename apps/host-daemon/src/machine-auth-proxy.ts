@@ -71,6 +71,13 @@ interface RunAuthorization {
 interface StartMachineAuthProxyOptions {
   routes?: MachineRoutes;
   onImageTiming?: (timing: ImageTiming) => void;
+  onHandoffTiming?: (sample: {
+    ingressAtMs: number;
+    thread: string | null;
+    phase: string;
+    preparedMs: number;
+    sentMs: number;
+  }) => void;
   onRelayTiming?: (timing: {
     mode: "full" | "history" | "images" | "fallback";
     elapsedMs: number;
@@ -224,6 +231,7 @@ interface ProxyHistory {
   };
   images: PendingImageIndex;
   onRelayTiming?: StartMachineAuthProxyOptions["onRelayTiming"];
+  onHandoffTiming?: StartMachineAuthProxyOptions["onHandoffTiming"];
   cache: HistoryCache;
   uploads: Set<ServerResponse>;
 }
@@ -592,6 +600,14 @@ async function proxyRequest(args: {
   }
 
   const started = performance.now();
+
+  const report =
+    args.request.method === "POST" &&
+    args.request.url === `${SHARED_PROVIDER_BASE_PATH}${RESPONSES_ROUTE}`
+      ? args.history?.onHandoffTiming
+      : undefined;
+
+  const ingressAtMs = report ? Date.now() : 0;
   let history: HistoryUpload | undefined;
   const cache = args.history?.cache;
 
@@ -680,6 +696,28 @@ async function proxyRequest(args: {
     );
 
     upstream = current;
+
+    if (report) {
+      const preparedMs = performance.now() - started;
+
+      const id = args.request.headers["thread-id"];
+
+      const thread =
+        typeof id === "string" && id.length <= 512
+          ? createHash("sha256").update(id).digest("hex").slice(0, 24)
+          : null;
+
+      current.once("finish", () =>
+        report({
+          ingressAtMs,
+          thread,
+          phase,
+          preparedMs,
+          sentMs: performance.now() - started,
+        }),
+      );
+    }
+
     current.once("response", async (upstreamResponse) => {
       const status = upstreamResponse.statusCode ?? 502;
       const headers = upstreamResponse.headers;
@@ -1001,6 +1039,7 @@ export async function startMachineAuthProxy(
       ? {
           images: new PendingImageIndex(options.onImageTiming),
           onRelayTiming: options.onRelayTiming,
+          onHandoffTiming: options.onHandoffTiming,
           cache: new HistoryCache("sender"),
           uploads: new Set<ServerResponse>(),
         }

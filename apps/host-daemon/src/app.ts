@@ -839,6 +839,25 @@ export async function createHostDaemonApp(
     bridgeBundleDir: options.bridgeBundleDir,
     containProviderProcess: agentProcessContainment?.contain,
     createRuntime: options.createRuntime,
+    ...(process.env.OMNYO_CODEX_HANDOFF_TRACE === "1" && {
+      onStderr(line: string) {
+        const match =
+          /^omnyo-handoff (command|dynamic|output) (\d{13}) ([a-f0-9]{24}) ([a-f0-9]{24})$/u.exec(
+            line,
+          );
+
+        if (match)
+          options.logger.info(
+            {
+              stage: match[1],
+              atMs: Number(match[2]),
+              thread: match[3],
+              output: match[4],
+            },
+            "Codex handoff bridge",
+          );
+      },
+    }),
     onToolImageReady: (token, readyAtMs) =>
       options.pendingImages?.toolReady(token, readyAtMs),
     dataDir: options.dataDir,

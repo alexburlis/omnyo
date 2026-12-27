@@ -136,6 +136,7 @@ export async function createPool(
   definitions: readonly PoolAccount[],
   respond: Responder = () => undefined,
   resolveBotRoute?: Parameters<typeof createHub>[0]["resolveBotRoute"],
+  onHandoffTiming?: Parameters<typeof createHub>[0]["onHandoffTiming"],
 ) {
   const dataDir = await fs.mkdtemp(
     path.join(tmpdir(), "omnyo-account-pool-models-"),
@@ -374,6 +375,7 @@ export async function createPool(
   ): Promise<{ hub: AccountPoolHub; stop: () => Promise<void> }> => {
     const hub = createHub({
       resolveBotRoute,
+      onHandoffTiming,
       telemetry,
       ...current,
       now,

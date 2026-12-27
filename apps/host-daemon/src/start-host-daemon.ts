@@ -189,6 +189,10 @@ export async function startHostDaemon(
           authorization: `Bearer ${hostKey}`,
         },
         serverUrl,
+        onHandoffTiming:
+          process.env.OMNYO_CODEX_HANDOFF_TRACE === "1"
+            ? (sample) => logger.info(sample, "Codex handoff relay")
+            : undefined,
         onImageTiming: (timing) =>
           logger.info({ ...timing }, "Image ready to relay request"),
         onRelayTiming: (timing) => {
