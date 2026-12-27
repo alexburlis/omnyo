@@ -5,7 +5,10 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createElement, type ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { getActiveSecondaryPanelTab } from "@omnyo/client-core";
-import { useFixedPanelTabsState } from "@/lib/fixed-panel-tabs";
+import {
+  useCloseFixedSecondaryPanel,
+  useFixedPanelTabsState,
+} from "@/lib/fixed-panel-tabs";
 import {
   createEmptyFixedPanelTabsState,
   createHostFilePreviewFixedPanelTab,
@@ -1670,5 +1673,243 @@ describe("useThreadFileTabs file opener diversion", () => {
       actionId: "file-opener:editor",
       title: "other.md",
     });
+  });
+});
+
+describe("useThreadFileTabs browser tab URL reuse", () => {
+  function useBrowserTabsHarness(panelStateId: string) {
+    const panelState = useFixedPanelTabsState(panelStateId, null);
+    const closePanel = useCloseFixedSecondaryPanel(panelStateId, null);
+
+    return {
+      ...useThreadFileTabs({
+        panelStateId,
+        syncThreadId: null,
+        environmentId: "env_1",
+        storageFiles: undefined,
+        terminalSessions: undefined,
+      }),
+      activeTab: getActiveSecondaryPanelTab(panelState),
+      closePanel,
+      isOpen: panelState.secondary.isOpen,
+    };
+  }
+
+  it("reuses an existing tab for the same exact URL including Chromium root normalization", () => {
+    const { result } = renderThreadHook(() =>
+      useBrowserTabsHarness("browser-reuse-exact"),
+    );
+
+    let firstTabId = "";
+    let secondTabId = "";
+    let otherTabId = "";
+    let reusedAfterNormalizeId = "";
+
+    act(() => {
+      firstTabId =
+        result.current.openTab({
+          kind: "browser",
+          url: "https://example.com",
+        })?.id ?? "";
+    });
+
+    act(() => {
+      otherTabId =
+        result.current.openTab({
+          kind: "browser",
+          url: "https://other.example/page",
+        })?.id ?? "";
+    });
+
+    act(() => {
+      secondTabId =
+        result.current.openTab({
+          kind: "browser",
+          url: "https://example.com",
+        })?.id ?? "";
+    });
+
+    expect(firstTabId).not.toBe("");
+    expect(otherTabId).not.toBe("");
+    expect(secondTabId).toBe(firstTabId);
+    expect(result.current.browserTabs).toHaveLength(2);
+    expect(result.current.activeTab?.id).toBe(firstTabId);
+
+    act(() => {
+      result.current.updateBrowserTab({
+        tabId: firstTabId,
+        url: "https://example.com/",
+        title: "Example",
+      });
+    });
+
+    act(() => {
+      reusedAfterNormalizeId =
+        result.current.openTab({
+          kind: "browser",
+          url: "https://example.com",
+        })?.id ?? "";
+    });
+
+    expect(reusedAfterNormalizeId).toBe(firstTabId);
+    expect(result.current.browserTabs).toHaveLength(2);
+    expect(result.current.activeTab?.id).toBe(firstTabId);
+  });
+
+  it("activates an existing matching tab when the panel is closed and replaces a transient new tab", () => {
+    const { result } = renderThreadHook(() =>
+      useBrowserTabsHarness("browser-reuse-panel-state"),
+    );
+
+    let existingId = "";
+
+    act(() => {
+      existingId =
+        result.current.openTab({
+          kind: "browser",
+          url: "https://example.com/docs",
+        })?.id ?? "";
+      result.current.openTab({ kind: "new-tab" });
+    });
+
+    act(() => {
+      result.current.closePanel();
+    });
+
+    expect(result.current.isOpen).toBe(false);
+    expect(result.current.activeTab?.kind).toBe("new-tab");
+
+    act(() => {
+      result.current.openTab({
+        kind: "browser",
+        url: "https://example.com/docs",
+      });
+    });
+
+    expect(result.current.isOpen).toBe(true);
+    expect(result.current.activeTab?.id).toBe(existingId);
+    expect(result.current.browserTabs).toHaveLength(1);
+    expect(
+      result.current.orderedSecondaryFileTabs.some(
+        (tab) => tab.kind === "new-tab",
+      ),
+    ).toBe(false);
+  });
+
+  it("deduplicates same-tick opens of the same exact URL", () => {
+    const { result } = renderThreadHook(() =>
+      useBrowserTabsHarness("browser-reuse-same-tick"),
+    );
+
+    let firstTabId = "";
+    let secondTabId = "";
+
+    act(() => {
+      firstTabId =
+        result.current.openTab({
+          kind: "browser",
+          url: "https://example.com/dashboard",
+        })?.id ?? "";
+      secondTabId =
+        result.current.openTab({
+          kind: "browser",
+          url: "https://example.com/dashboard",
+        })?.id ?? "";
+    });
+
+    expect(firstTabId).not.toBe("");
+    expect(secondTabId).toBe(firstTabId);
+    expect(result.current.browserTabs).toHaveLength(1);
+    expect(result.current.activeTab?.id).toBe(firstTabId);
+  });
+
+  it("matches the tab's current navigated URL instead of its original URL", () => {
+    const { result } = renderThreadHook(() =>
+      useBrowserTabsHarness("browser-reuse-navigated"),
+    );
+
+    let initialId = "";
+    let reopenedOriginalId = "";
+    let matchedNavigatedId = "";
+
+    act(() => {
+      initialId =
+        result.current.openTab({
+          kind: "browser",
+          url: "https://example.com/a",
+        })?.id ?? "";
+      result.current.updateBrowserTab({
+        tabId: initialId,
+        url: "https://example.com/b",
+        title: "Page B",
+      });
+    });
+
+    act(() => {
+      reopenedOriginalId =
+        result.current.openTab({
+          kind: "browser",
+          url: "https://example.com/a",
+        })?.id ?? "";
+    });
+
+    expect(reopenedOriginalId).not.toBe(initialId);
+    expect(result.current.browserTabs).toHaveLength(2);
+
+    act(() => {
+      matchedNavigatedId =
+        result.current.openTab({
+          kind: "browser",
+          url: "https://example.com/b",
+        })?.id ?? "";
+    });
+
+    expect(matchedNavigatedId).toBe(initialId);
+    expect(result.current.browserTabs).toHaveLength(2);
+    expect(result.current.activeTab?.id).toBe(initialId);
+  });
+
+  it("opens fresh tabs for distinct URLs, blank tabs, and reuseExisting: false", () => {
+    const { result } = renderThreadHook(() =>
+      useBrowserTabsHarness("browser-reuse-distinct"),
+    );
+
+    act(() => {
+      result.current.openTab({
+        kind: "browser",
+        url: "https://example.com/docs",
+      });
+      result.current.openTab({
+        kind: "browser",
+        url: "https://example.com/docs/",
+      });
+      result.current.openTab({
+        kind: "browser",
+        url: "https://example.com/docs?view=full",
+      });
+      result.current.openTab({
+        kind: "browser",
+        url: "https://example.com/docs#section",
+      });
+    });
+
+    expect(result.current.browserTabs).toHaveLength(4);
+
+    act(() => {
+      result.current.openTab({ kind: "browser", url: "" });
+      result.current.openTab({ kind: "browser", url: "" });
+    });
+
+    expect(result.current.browserTabs).toHaveLength(6);
+
+    act(() => {
+      result.current.openTab({
+        kind: "browser",
+        url: "https://example.com/docs",
+        reuseExisting: false,
+      });
+    });
+
+    expect(result.current.browserTabs).toHaveLength(7);
   });
 });
