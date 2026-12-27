@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { execFileSync } from "node:child_process";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   atomicWriteFile,
@@ -119,9 +119,10 @@ export async function queueYield(
         seconds,
         "/bin/sh",
         "-c",
-        'cd "$1" && shift && exec "$@"',
+        'cd "$1" && export PATH="$2${PATH:+:$PATH}" && shift 2 && exec "$@"',
         "build",
         cwd,
+        dirname(process.execPath),
         "env",
         "OMNYO_THREAD_ID=" + thread,
         ...command,

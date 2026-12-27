@@ -8,7 +8,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { test } from "node:test";
 import { queueYield } from "./queue-yield.mjs";
 
@@ -130,7 +130,12 @@ test(
     assert.equal(program, "timeout");
     assert.deepEqual(command.slice(0, 3), ["-k", "30", "90"]);
 
+    writeFileSync(join(context.cwd, "node"), "#!/bin/sh\nexit 127\n", {
+      mode: 0o755,
+    });
+
     const output = execFileSync(program, command, {
+      env: { ...process.env, PATH: context.cwd + delimiter + process.env.PATH },
       timeout: 5000,
       encoding: "utf8",
     });
