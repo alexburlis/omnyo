@@ -49,7 +49,13 @@ export function readProjectCanvas(rpc: Rpc, projectId: string) {
   return rpc.call(
     "project.get",
     { projectId },
-    { pageLoad: true, timeoutMs: 10_000, retryOnConnectionError: true, retryOnHeaderTimeout: true },
+    {
+      pageLoad: true,
+      timeoutMs: 10_000,
+      retryOnConnectionError: true,
+      retryOnHeaderTimeout: true,
+      retryOnBodyTimeout: true,
+    },
   );
 }
 
