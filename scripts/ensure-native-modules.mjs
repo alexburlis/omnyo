@@ -234,15 +234,10 @@ export function ensureNativeModules({
         continue;
       }
 
-      if (prebuildInstalled) {
-        log(
-          `[ensure-native-modules] Prebuilt ${name} failed to load: ${prebuildVerifyError}`,
-        );
-      } else {
-        log(
-          `[ensure-native-modules] Prebuilt ${name} still failed to load: ${prebuildVerifyError}`,
-        );
-      }
+      const failure = prebuildInstalled ? "failed" : "still failed";
+      log(
+        `[ensure-native-modules] Prebuilt ${name} ${failure} to load: ${prebuildVerifyError}`,
+      );
 
       if (process.platform === "darwin" && binaryPath !== undefined) {
         detachNativeBinary(resolve(pkgDir, binaryPath), false);

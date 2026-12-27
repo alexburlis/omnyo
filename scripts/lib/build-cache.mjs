@@ -180,6 +180,14 @@ function packageNameFromSpecifier(specifier) {
   return firstSlash < 0 ? specifier : specifier.slice(0, firstSlash);
 }
 
+async function matchingPackageVersion(candidate, pkgName) {
+  const parsed = JSON.parse(await readFile(candidate, "utf8"));
+
+  return parsed?.name === pkgName && typeof parsed.version === "string"
+    ? parsed.version
+    : null;
+}
+
 export async function readPackageVersion(req, specifier) {
   const pkgName = packageNameFromSpecifier(specifier);
 
@@ -190,16 +198,9 @@ export async function readPackageVersion(req, specifier) {
       const candidate = join(current, "package.json");
 
       if (existsSync(candidate)) {
-        const parsed = JSON.parse(await readFile(candidate, "utf8"));
+        const version = await matchingPackageVersion(candidate, pkgName);
 
-        if (
-          parsed !== null &&
-          typeof parsed === "object" &&
-          parsed.name === pkgName &&
-          typeof parsed.version === "string"
-        ) {
-          return parsed.version;
-        }
+        if (version !== null) return version;
       }
 
       const parent = dirname(current);
@@ -221,16 +222,9 @@ export async function readPackageVersion(req, specifier) {
       }
 
       try {
-        const parsed = JSON.parse(await readFile(candidate, "utf8"));
+        const version = await matchingPackageVersion(candidate, pkgName);
 
-        if (
-          parsed !== null &&
-          typeof parsed === "object" &&
-          parsed.name === pkgName &&
-          typeof parsed.version === "string"
-        ) {
-          return parsed.version;
-        }
+        if (version !== null) return version;
       } catch {}
     }
 
