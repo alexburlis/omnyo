@@ -257,6 +257,7 @@ export class StateMachineService {
   private readonly generation: number;
   private readonly onChange: ServiceOptions["onChange"];
   private readonly loop = new DispatcherLoop();
+  private activeCursor = "";
   constructor(options: ServiceOptions) {
     this.db = options.database;
     this.adapter = options.adapter;
@@ -2598,24 +2599,34 @@ export class StateMachineService {
 
     await this.retireClosed();
 
-    const active = this.activeRows(
-      instanceSchema,
-      this.query(
-        "SELECT id AS instance_id,document FROM sm_instances WHERE lifecycle IN ('running','paused','stopping') AND NOT EXISTS(SELECT 1 FROM sm_quarantine q WHERE q.instance_id=sm_instances.id) ORDER BY updated_at,id LIMIT 100",
-      ).all(),
-    );
+    // INVARIANT: Visit every active run even when idle rows keep their timestamps.
+    const batchSize = 100;
 
-    for (const original of active) {
+    const page = this.query(
+      `SELECT id AS instance_id,document FROM sm_instances
+       WHERE id>? AND lifecycle IN ('running','paused','stopping')
+       AND NOT EXISTS(SELECT 1 FROM sm_quarantine q WHERE q.instance_id=sm_instances.id)
+       ORDER BY id LIMIT ?`,
+    ).all(this.activeCursor, batchSize + 1);
+
+    this.activeCursor =
+      page.length > batchSize ? activeRowSchema.parse(page[batchSize - 1]).instance_id : "";
+    const active = this.activeRows(instanceSchema, page.slice(0, batchSize));
+
+    for (const original of active.sort((a, b) => a.updatedAt - b.updatedAt)) {
       try {
         await this.observeDue(original);
 
         const revision = this.tx(() => {
           const instance = this.instance(original.instanceId);
           const before = instance.revision;
+          const lifecycle = instance.lifecycle;
 
-          if (instance.lifecycle === "running") this.reduce(instance);
+          if (lifecycle === "running") this.reduce(instance);
           this.rotateSubscriptions(instance);
-          this.saveInstance(instance);
+
+          if (instance.revision !== before || instance.lifecycle !== lifecycle)
+            this.saveInstance(instance);
           this.compact(instance);
 
           return instance.revision === before ? null : instance.revision;
@@ -2808,6 +2819,7 @@ export class StateMachineService {
           const instance = this.instance(original.instanceId);
 
           if (instance.entryId === original.entryId) {
+            const revision = instance.revision;
             this.attention(
               instance,
               "capability-unavailable",
@@ -2817,7 +2829,8 @@ export class StateMachineService {
             );
             subscription.nextDue = this.clock() + (subscription.everyMs ?? 300000);
             this.saveSubscription(subscription);
-            this.saveInstance(instance);
+
+            if (instance.revision !== revision) this.saveInstance(instance);
           }
         });
         continue;
@@ -2891,9 +2904,11 @@ export class StateMachineService {
       );
 
       if (!current) return;
+      const sequence = instance.sequence;
       fn(instance, current);
       this.saveSubscription(current);
-      this.saveInstance(instance);
+
+      if (instance.sequence !== sequence) this.saveInstance(instance);
     });
   }
   private reduce(instance: Instance): void {
@@ -3209,6 +3224,7 @@ export class StateMachineService {
         .array(environmentRowSchema)
         .parse(this.query("SELECT environment_id FROM sm_invocations WHERE owned=1").all());
 
+      const startsBefore = latest.starts.length;
       latest.starts = latest.starts.filter((at) => at > this.clock() - limits.actionRateWindowMs);
 
       const reason =
@@ -3221,7 +3237,17 @@ export class StateMachineService {
               : null;
 
       if (reason) {
-        if (current.admissionReason !== reason || latest.phase !== "queued") latest.revision++;
+        if (
+          current.admissionReason === reason &&
+          latest.phase === "queued" &&
+          current.nextRetryAt === null
+        ) {
+          if (latest.starts.length !== startsBefore) this.saveInstance(latest);
+
+          return null;
+        }
+
+        latest.revision++;
         this.saveInvocation(this.stepInvocation(current, { kind: "defer-admission", reason }));
         this.transitionRun(latest, { kind: "set-phase", phase: "queued" });
         this.saveInstance(latest);
@@ -3404,6 +3430,7 @@ export class StateMachineService {
       const candidate = current.candidate;
       const phase = instance.phase;
       const lifecycle = instance.lifecycle;
+      const sequence = instance.sequence;
 
       const cancelReason: CancelReason | null =
         timedOut && !current.cancelReason
@@ -3432,7 +3459,9 @@ export class StateMachineService {
           instance.lifecycle !== lifecycle)
       )
         instance.revision++;
-      this.saveInstance(instance);
+
+      if (instance.revision !== before || instance.sequence !== sequence)
+        this.saveInstance(instance);
 
       return instance.revision === before ? null : instance.revision;
     });

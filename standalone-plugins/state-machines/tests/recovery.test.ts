@@ -6,6 +6,39 @@ import { expect, test } from "vitest";
 import { createStateMachineService } from "../src/service.js";
 import { publish, setup, signal } from "./runtime-fixtures.js";
 
+test("idle dispatcher creates no WAL frames and persists the next signal", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "state-machines-idle-"));
+  const database = new Database(join(directory, "runtime.sqlite"));
+
+  try {
+    database.pragma("journal_mode = WAL");
+    database.pragma("wal_autocheckpoint = 0");
+    const f = setup(database);
+    const { instance } = await publish(f);
+    expect(database.pragma("wal_checkpoint(TRUNCATE)")).toEqual([
+      { busy: 0, log: 0, checkpointed: 0 },
+    ]);
+
+    for (let i = 0; i < 60; i++) {
+      f.advance();
+      await f.service.tick();
+    }
+
+    expect(database.pragma("wal_checkpoint(PASSIVE)")).toEqual([
+      { busy: 0, log: 0, checkpointed: 0 },
+    ]);
+    signal(f.service, instance.instanceId);
+    await f.service.tick();
+    expect(database.pragma("wal_checkpoint(PASSIVE)")).not.toEqual([
+      { busy: 0, log: 0, checkpointed: 0 },
+    ]);
+    expect(f.adapter.starts).toHaveLength(1);
+  } finally {
+    database.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
 test("reopens committed dispatch intent without respawning and fences the replaced dispatcher", async () => {
   const directory = mkdtempSync(join(tmpdir(), "state-machines-recovery-"));
   let database = new Database(join(directory, "runtime.sqlite"));
