@@ -870,6 +870,12 @@ describe("PromptBoxInternal composer popups", () => {
       expect(latestChange(changes)?.mentions).toEqual([
         createCommandMention("review", { start: 4, source: "skill" }),
       ]);
+      const insertedPill = editor.querySelector(".prompt-mention-pill");
+      expect(insertedPill?.getAttribute("data-prompt-mention-kind")).toBe(
+        "skill",
+      );
+      expect(insertedPill?.className).toContain("prompt-mention-pill--skill");
+      expect(insertedPill?.textContent).toBe("/reviewSkill");
       expect(onSubmit).not.toHaveBeenCalled();
       expect(screen.getByRole("dialog", { name: "New chat" })).toBeTruthy();
     },
@@ -5577,13 +5583,15 @@ describe("PromptBoxInternal mention triggers", () => {
     const [pathButton, threadButton] = within(menu).getAllByRole("option");
     expect(pathButton.textContent).toContain("app.ts");
     expect(threadButton.textContent).toContain("App thread");
-    expect(pathButton.className).toContain("bg-state-active");
+    expect(pathButton.getAttribute("aria-selected")).toBe("true");
+    expect(pathButton.className).toContain("bg-(--system-accent)");
 
     fireEvent.keyDown(getPromptEditorElement(), { key: "ArrowDown" });
 
-    await waitFor(() =>
-      expect(threadButton.className).toContain("bg-state-active"),
-    );
+    await waitFor(() => {
+      expect(threadButton.getAttribute("aria-selected")).toBe("true");
+      expect(threadButton.className).toContain("bg-(--system-accent)");
+    });
   });
 
   it("keeps the keyboard-selected mention when a stronger delayed result arrives", async () => {
@@ -5670,9 +5678,10 @@ describe("PromptBoxInternal mention triggers", () => {
     });
 
     fireEvent.keyDown(getPromptEditorElement(), { key: "ArrowDown" });
-    await waitFor(() =>
-      expect(sectionButton.className).toContain("bg-state-active"),
-    );
+    await waitFor(() => {
+      expect(sectionButton.getAttribute("aria-selected")).toBe("true");
+      expect(sectionButton.className).toContain("bg-(--system-accent)");
+    });
 
     view.rerender(
       <Harness
@@ -5680,9 +5689,10 @@ describe("PromptBoxInternal mention triggers", () => {
       />,
     );
     await screen.findByRole("option", { name: "Atlas" });
-    await waitFor(() =>
-      expect(sectionButton.className).toContain("bg-state-active"),
-    );
+    await waitFor(() => {
+      expect(sectionButton.getAttribute("aria-selected")).toBe("true");
+      expect(sectionButton.className).toContain("bg-(--system-accent)");
+    });
 
     fireEvent.keyDown(getPromptEditorElement(), { key: "Enter" });
 
@@ -7599,9 +7609,10 @@ describe("PromptBoxInternal command typeahead navigation", () => {
 
     for (const name of ["compact", "review", "deploy", "plan", "interview"]) {
       const button = within(menu).getByRole("option", { name });
-      await waitFor(() =>
-        expect(button.className).toContain("bg-state-active"),
-      );
+      await waitFor(() => {
+        expect(button.getAttribute("aria-selected")).toBe("true");
+        expect(button.className).toContain("bg-(--system-accent)");
+      });
 
       if (name !== "interview") {
         fireEvent.keyDown(editor, { key: "ArrowDown" });
@@ -7647,11 +7658,11 @@ describe("PromptBoxInternal command typeahead navigation", () => {
         .map((label) => label.textContent),
     ).toEqual(["User commands", "Skills"]);
 
-    await waitFor(() =>
-      expect(
-        within(menu).getByRole("option", { name: "plan" }).className,
-      ).toContain("bg-state-active"),
-    );
+    await waitFor(() => {
+      const planOption = within(menu).getByRole("option", { name: "plan" });
+      expect(planOption.getAttribute("aria-selected")).toBe("true");
+      expect(planOption.className).toContain("bg-(--system-accent)");
+    });
 
     fireEvent.keyDown(getPromptEditorElement(), { key: "Enter" });
 
@@ -7660,6 +7671,45 @@ describe("PromptBoxInternal command typeahead navigation", () => {
       kind: "command",
       name: "plan",
       source: "command",
+    });
+
+    const insertedPill = getPromptEditorElement().querySelector(
+      ".prompt-mention-pill",
+    );
+
+    expect(insertedPill?.getAttribute("data-prompt-mention-kind")).toBe(
+      "command",
+    );
+    expect(insertedPill?.className).toContain("prompt-mention-pill--command");
+    expect(insertedPill?.textContent).toBe("/planCommand");
+  });
+
+  it("moves command selection on mouse pointerMove so Enter inserts the hovered item", async () => {
+    const { changes, promptBoxRef } = renderPromptBox("/", {
+      commandSuggestions: [
+        createCommandSuggestion("compact", { origin: "builtin" }),
+        createCommandSuggestion("review", { source: "skill" }),
+      ],
+    });
+
+    await focusPromptEnd(promptBoxRef);
+
+    const reviewOption = await screen.findByRole("option", { name: "review" });
+
+    fireEvent.pointerMove(reviewOption, { pointerType: "mouse" });
+
+    await waitFor(() => {
+      expect(reviewOption.getAttribute("aria-selected")).toBe("true");
+      expect(reviewOption.className).toContain("bg-(--system-accent)");
+    });
+
+    fireEvent.keyDown(getPromptEditorElement(), { key: "Enter" });
+
+    await waitFor(() => expect(latestValue(changes)).toBe("/review "));
+    expect(latestChange(changes)?.mentions[0]?.resource).toMatchObject({
+      kind: "command",
+      name: "review",
+      source: "skill",
     });
   });
 });

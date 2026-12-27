@@ -634,4 +634,102 @@ describe("MentionMenu", () => {
 
     expect(screen.getByText("No installed commands or skills")).toBeTruthy();
   });
+
+  it("highlights the active option with system accent tokens and calls onSelect on mouse pointerMove", () => {
+    const first: ProviderCommandSuggestion = {
+      kind: "command",
+      name: "plan",
+      source: "command",
+      origin: "builtin",
+      description: "Plan work",
+      argumentHint: null,
+    };
+
+    const second: ProviderCommandSuggestion = {
+      kind: "command",
+      name: "review",
+      source: "skill",
+      origin: "user",
+      description: "Review diff",
+      argumentHint: null,
+    };
+
+    const onSelect = vi.fn();
+
+    render(
+      <MentionMenu
+        state={{
+          trigger: "command",
+          state: { kind: "results", suggestions: [first, second] },
+        }}
+        selectedIndex={0}
+        onSelect={onSelect}
+        onApply={vi.fn()}
+      />,
+    );
+
+    const firstButton = screen.getByRole("option", { name: /plan/ });
+    const secondButton = screen.getByRole("option", { name: /review/ });
+
+    expect(firstButton.getAttribute("aria-selected")).toBe("true");
+    expect(firstButton.getAttribute("data-selected")).toBe("true");
+    expect(firstButton.className).toContain("bg-(--system-accent)");
+    expect(firstButton.className).toContain(
+      "text-(--system-accent-foreground)",
+    );
+    expect(firstButton.className).not.toContain("bg-state-active");
+    expect(secondButton.getAttribute("data-selected")).toBeNull();
+
+    fireEvent.pointerMove(secondButton, { pointerType: "touch" });
+    expect(onSelect).not.toHaveBeenCalled();
+
+    fireEvent.pointerMove(firstButton, { pointerType: "mouse" });
+    expect(onSelect).not.toHaveBeenCalled();
+
+    fireEvent.pointerMove(secondButton, { pointerType: "mouse" });
+    expect(onSelect).toHaveBeenCalledWith(second);
+  });
+
+  it("highlights Find skills with system accent tokens and fires onSelect on mouse pointerMove", () => {
+    const onSelect = vi.fn();
+
+    const { rerender } = render(
+      <MentionMenu
+        state={{
+          trigger: "command",
+          state: { kind: "results", suggestions: [] },
+        }}
+        commandQuery=""
+        selectedIndex={-1}
+        findSkills={{ selected: false, open: vi.fn(), onSelect }}
+        onApply={vi.fn()}
+      />,
+    );
+
+    const button = screen.getByRole("button", { name: "Find skills" });
+    expect(button.getAttribute("data-selected")).toBeNull();
+
+    fireEvent.pointerMove(button, { pointerType: "touch" });
+    expect(onSelect).not.toHaveBeenCalled();
+
+    fireEvent.pointerMove(button, { pointerType: "mouse" });
+    expect(onSelect).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <MentionMenu
+        state={{
+          trigger: "command",
+          state: { kind: "results", suggestions: [] },
+        }}
+        commandQuery=""
+        selectedIndex={-1}
+        findSkills={{ selected: true, open: vi.fn(), onSelect }}
+        onApply={vi.fn()}
+      />,
+    );
+
+    expect(button.getAttribute("data-selected")).toBe("true");
+    expect(button.className).toContain("bg-(--system-accent)");
+    expect(button.className).toContain("text-(--system-accent-foreground)");
+  });
 });

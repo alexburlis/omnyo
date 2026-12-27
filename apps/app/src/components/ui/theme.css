@@ -1188,6 +1188,50 @@ html[data-native-platform="ios"]
     var(--ink) 19.2%,
     var(--canvas)
   );
+  --pill-command-surface: color-mix(
+    in oklab,
+    oklch(0.55 0.14 250) 11%,
+    var(--canvas)
+  );
+  --pill-command-border: color-mix(
+    in oklab,
+    oklch(0.55 0.14 250) 34%,
+    var(--canvas)
+  );
+  --pill-command-foreground: oklch(0.32 0.1 250);
+  --pill-command-icon: oklch(0.45 0.14 250);
+  --pill-command-surface-selected: color-mix(
+    in oklab,
+    oklch(0.55 0.14 250) 22%,
+    var(--canvas)
+  );
+  --pill-command-border-selected: color-mix(
+    in oklab,
+    oklch(0.55 0.14 250) 52%,
+    var(--canvas)
+  );
+  --pill-skill-surface: color-mix(
+    in oklab,
+    oklch(0.55 0.16 295) 11%,
+    var(--canvas)
+  );
+  --pill-skill-border: color-mix(
+    in oklab,
+    oklch(0.55 0.16 295) 34%,
+    var(--canvas)
+  );
+  --pill-skill-foreground: oklch(0.32 0.11 295);
+  --pill-skill-icon: oklch(0.46 0.16 295);
+  --pill-skill-surface-selected: color-mix(
+    in oklab,
+    oklch(0.55 0.16 295) 22%,
+    var(--canvas)
+  );
+  --pill-skill-border-selected: color-mix(
+    in oklab,
+    oklch(0.55 0.16 295) 52%,
+    var(--canvas)
+  );
   --sidebar: color-mix(in oklch, var(--ink) 2.2%, var(--canvas));
   --sidebar-foreground: var(--ink);
   --sidebar-accent: color-mix(in oklch, var(--ink) 8%, var(--canvas));
@@ -1518,6 +1562,50 @@ html[data-native-platform="ios"]
     in oklch,
     var(--ink) 25.2%,
     var(--canvas)
+  );
+  --pill-command-surface: color-mix(
+    in oklab,
+    oklch(0.72 0.13 248) 18%,
+    transparent
+  );
+  --pill-command-border: color-mix(
+    in oklab,
+    oklch(0.72 0.13 248) 44%,
+    transparent
+  );
+  --pill-command-foreground: oklch(0.93 0.03 248);
+  --pill-command-icon: oklch(0.78 0.12 248);
+  --pill-command-surface-selected: color-mix(
+    in oklab,
+    oklch(0.72 0.13 248) 32%,
+    transparent
+  );
+  --pill-command-border-selected: color-mix(
+    in oklab,
+    oklch(0.72 0.13 248) 68%,
+    transparent
+  );
+  --pill-skill-surface: color-mix(
+    in oklab,
+    oklch(0.72 0.16 295) 18%,
+    transparent
+  );
+  --pill-skill-border: color-mix(
+    in oklab,
+    oklch(0.72 0.16 295) 44%,
+    transparent
+  );
+  --pill-skill-foreground: oklch(0.94 0.03 295);
+  --pill-skill-icon: oklch(0.8 0.14 295);
+  --pill-skill-surface-selected: color-mix(
+    in oklab,
+    oklch(0.72 0.16 295) 32%,
+    transparent
+  );
+  --pill-skill-border-selected: color-mix(
+    in oklab,
+    oklch(0.72 0.16 295) 68%,
+    transparent
   );
   --sidebar: color-mix(in oklch, var(--ink) 4.3%, var(--canvas));
   --sidebar-foreground: var(--ink);
@@ -2401,6 +2489,10 @@ body.sidebar-resizing [data-sidebar="panel"] {
     @apply min-w-10;
     flex: 1 1 0%;
     max-width: max-content;
+  }
+
+  .omnyo-thread-title .prompt-mention-pill__kind {
+    display: none;
   }
 
   /*
