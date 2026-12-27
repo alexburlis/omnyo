@@ -391,6 +391,81 @@ export function createBotAccess(
     }
   };
 
+  const scriptApproval: MiddlewareHandler = async (c, next) => {
+    const method = c.req.param("method");
+
+    if (
+      c.req.method !== "POST" ||
+      (method !== "automation_approvals" &&
+        method !== "automation_approval_detail" &&
+        method !== "automation_approval_decide")
+    )
+      return next();
+
+    const who = client(c);
+
+    if (
+      !who ||
+      getRequestCallerSurface(c) !== "app" ||
+      browserRequestProblem(c, deps, { requireJsonForMutation: true })
+    )
+      denied();
+
+    const local = who.adminRoute === "desktop";
+
+    if (!local && getRequestAuthSource(c) !== "gate-session") denied();
+
+    if (humanActionContext(c)?.ownerAdminInteractive) return next();
+
+    const expiresAt = Date.now() + CHALLENGE_MS;
+
+    if (local && method === "automation_approval_decide") {
+      const decision = z
+        .object({
+          review: z.string().regex(/^[a-f0-9]{64}$/u),
+          action: z.enum(["approve", "decline", "revoke"]),
+        })
+        .safeParse(await c.req.json().catch(() => null));
+
+      if (!decision.success || !dialog) denied();
+
+      const allowed = await dialog(
+        {
+          id: decision.data.review.slice(0, 8),
+          installationId: installation,
+          account: who.account,
+          device: "Local app",
+          scriptAction: decision.data.action,
+          expiresAt,
+        },
+        c.req.raw.signal,
+      );
+
+      if (!allowed) denied();
+    }
+
+    const sessionId = digest(JSON.stringify(["script-approval", who.binding]));
+    actions.set(c, () => {
+      if (
+        c.req.raw.signal.aborted ||
+        Date.now() >= expiresAt ||
+        (getTeamMember(db, LOCAL_OWNER_USER_ID)?.relayUserId ??
+          LOCAL_OWNER_USER_ID) !== who.account
+      )
+        return null;
+
+      return {
+        sessionId,
+        expiresAt,
+        ownerKey: ownerKey(),
+        ownerInteractive: true,
+        ownerAdminInteractive: false,
+        scriptApprovalInteractive: local ? "desktop" : "session",
+      };
+    });
+    await next();
+  };
+
   async function handle(c: Context) {
     c.header("Cache-Control", "no-store");
 
@@ -552,5 +627,5 @@ export function createBotAccess(
     } satisfies BotAccessState);
   }
 
-  return { handle, plugins, logout, ownerKey };
+  return { handle, plugins, scriptApproval, logout, ownerKey };
 }

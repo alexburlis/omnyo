@@ -4,7 +4,8 @@ import { z } from "zod";
 const archiveReadinessSchema = z
   .object({
     ready: z.boolean(),
-    kind: z.enum(["action", "informational"]).optional(),
+    kind: z.enum(["action", "informational", "open", "unassessed"]).optional(),
+    owner: z.enum(["agent", "user", "external", "unknown"]).optional(),
     reason: z.string().trim().min(1).max(1000),
     waitingOn: z.string().trim().min(1).max(120).nullable().default(null),
     ask: z.string().trim().min(1).max(200).nullable().default(null),
@@ -13,7 +14,12 @@ const archiveReadinessSchema = z
   .strict()
   .transform((value) => ({
     ...value,
-    ready: value.ready && value.kind === "action",
+    ready:
+      value.ready &&
+      (value.kind === "action" || value.kind === "informational") &&
+      value.ask === null &&
+      value.waitingOn === null &&
+      value.owner === undefined,
   }));
 
 export function archiveVerdictLabel(
@@ -21,7 +27,10 @@ export function archiveVerdictLabel(
 ): string {
   if (readiness.ready) return "Likely ready to archive";
 
-  if (readiness.kind === "informational") return "Information delivered";
+  if (readiness.kind === "unassessed") return "Unassessed";
+
+  if (readiness.kind === "informational" || readiness.kind === "action")
+    return "Keeping open";
 
   return readiness.waitingOn === null
     ? "More work remains"
@@ -50,7 +59,7 @@ export const predictionSchema = z.object({
 
 export type PredictionState = z.infer<typeof predictionSchema>;
 
-export const ASSESSMENT_VERSION = 3;
+export const ASSESSMENT_VERSION = 4;
 
 export const nativeFailureSchema = z
   .object({

@@ -1,6 +1,13 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  mkdtemp,
+  readFile,
+  rm,
+  stat,
+  utimes,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -314,11 +321,15 @@ test("inventory reuses exact analyses and rechecks edits, membership, parser cha
   const cold = await scan(files);
   assert.equal(cold.sites.length, 2);
   assert.ok(cold.layers[b]);
+  await utimes(cacheFile, 1, 1);
+  const saved = await stat(cacheFile);
   assert.deepEqual(await scan(files), cold);
+  assert.equal((await stat(cacheFile)).mtimeMs, saved.mtimeMs);
   assert.deepEqual(calls.sort(), files.slice().sort());
   calls.length = 0;
   await writeFile(join(directory, a), "const a = <button/>;");
   const edited = await scan(files);
+  assert.notEqual((await stat(cacheFile)).mtimeMs, saved.mtimeMs);
   assert.deepEqual(calls, [a]);
   assert.deepEqual(edited, await scanOverlayFiles(files, { directory }));
   assert.deepEqual(await scan([a]), { layers: {}, sites: [] });

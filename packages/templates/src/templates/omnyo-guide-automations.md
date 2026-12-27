@@ -10,7 +10,8 @@ in a thread; script automations run stored code without model usage.
 
 omnyo automation list --project <id>
 omnyo automation show <automationId> --project <id>
-omnyo automation create --project <id> --name <name> <schedule> <execution>
+omnyo automation create --project <id> --name <name> [--disabled] <schedule> <execution>
+omnyo automation request-approval <automationId> --project <id> --machine <host-id>
 omnyo automation update <automationId> --project <id> [changes]
 omnyo automation pause|resume <automationId> --project <id>
 omnyo automation run <automationId> --project <id>
@@ -37,7 +38,7 @@ Script execution:
 --script <inline> | --script-file <path> [--host <name-or-id>]
 [--interpreter <bash|sh|node|python3>]
 [--timeout <milliseconds, or a duration such as 90s or 5m>] [--env-json '{"KEY":"value"}']
-[--working-directory <automation-storage|project|absolute-server-path>]
+[--working-directory <automation-storage|project|absolute-path>]
 
 `--script-file` reads the file relative to your current directory from the
 thread's environment host, or from the server host outside a thread. Pass
@@ -48,12 +49,18 @@ apply until you run `update <automationId> --script-file <path>` again;
 print the stored copy path on the `Script:` line (`execution.storedScriptPath`
 with `--json`).
 
-Scripts run on the omnyo server host. New standard-project scripts use its project
-source when one exists; Personal and projects without one run in the plugin's
-shared script storage directory. Existing scripts without a saved policy also
-run there. `--working-directory` selects `automation-storage`, `project`, or an
-absolute server-host
-path. A missing selected directory fails the run. A failed process reports the
+For a recurring standalone script on a specific machine, create it paused
+with `--disabled` and `--cron`. From the same chat and project, request
+approval with the exact execution machine ID from `omnyo machine list --json`.
+The owner can approve or decline in the chat or Inbox. Approval starts one
+run immediately and enables the schedule. Leave pending requests paused.
+Keep script contents and saved variable values out of chat.
+
+Unassigned scripts use the configured machine or the Omnyo server.
+New scripts in standard projects use that machine's project source when
+available. Personal projects, projects without a matching source and scripts
+without a saved policy use shared script storage. `--working-directory` selects
+`automation-storage`, `project`, or an absolute path on the execution machine. A missing selected directory fails the run. A failed process reports the
 exit code and sanitized first non-empty stderr line in the `Detail` column.
 
 `update` can combine name, schedule, and execution changes. Partial updates
@@ -91,7 +98,7 @@ Writes remain strict. Run, pause, and resume reject damaged records; update
 succeeds only when the resulting complete record is canonical.
 
 Automations plugin settings expose `scriptHostId`, which selects an enrolled
-host for every script automation. Empty uses the Omnyo server. Set it with
+host for unassigned script automations. Empty uses the Omnyo server. Set it with
 `omnyo plugin config automations set scriptHostId <host-id>`
 and reload the plugin. Explicit paths and project sources refer to that host;
 `automation-storage` uses its stable plugin-owned script storage. A remote

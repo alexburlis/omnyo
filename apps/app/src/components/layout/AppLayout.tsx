@@ -54,7 +54,11 @@ import {
 } from "@/components/tools/tools-navigation";
 import { AppBreadcrumbs } from "./AppBreadcrumbs";
 import { resourceRouteLabelAtom } from "./resourceRouteLabelAtom";
-import { AppPageHeader, HEADER_ICON_BUTTON_CLASS } from "./AppPageHeader";
+import {
+  AppPageHeader,
+  HEADER_ICON_BUTTON_CLASS,
+  HEADER_SEAM_CLASS,
+} from "./AppPageHeader";
 import { stripProjectThreads } from "@/hooks/queries/project-queries";
 import { useSidebarNavigation } from "@/hooks/queries/sidebar-navigation-query";
 import { SidebarThreadEntriesProvider } from "@/lib/sidebar-thread-entries";
@@ -259,20 +263,12 @@ type SidebarOpenChangeHandler = (open: boolean) => void;
 function SidebarStateBridge({ framed, children }: SidebarStateBridgeProps) {
   const [appOpen, setAppOpen] = useAtom(sidebarOpenAtom);
 
-  const appSidebar = usePluginPageSidebarState(appOpen, setAppOpen);
+  const { open, setOpen } = usePluginPageSidebarState(appOpen, setAppOpen);
 
   const sidebarWidth = useAtomValue(sidebarWidthAtom);
   const sidebarLiveWidth = useAtomValue(sidebarLiveWidthAtom);
   const isCompactViewport = useIsCompactViewport();
   const { pathname, search, hash } = useLocation();
-  const settings = isSettingsRoutePath(pathname);
-  const [settingsOpen, setSettingsOpen] = useState(true);
-
-  if (!settings && !settingsOpen) setSettingsOpen(true);
-
-  const { open, setOpen } = settings
-    ? { open: settingsOpen, setOpen: setSettingsOpen }
-    : appSidebar;
 
   const setSidebarScope = useSetSidebarScope();
 
@@ -569,6 +565,7 @@ function AppHeader({
   closeSettingsPath,
 }: AppHeaderProps) {
   const navigate = useSettingsNavigate();
+  const isCompactViewport = useIsCompactViewport();
   const settings = isSettingsRoutePath(useLocation().pathname);
 
   const headerBreadcrumbs = meta.breadcrumbs;
@@ -594,6 +591,8 @@ function AppHeader({
 
   return (
     <AppPageHeader
+      className={settings && !isCompactViewport ? HEADER_SEAM_CLASS : undefined}
+      showBottomFade={!(settings && !isCompactViewport)}
       center={
         settings ? (
           <>

@@ -1,3 +1,7 @@
+Use `--disabled` to create a paused automation. For a recurring script that needs
+a specific execution machine, follow the [approval steps](script-runtime.md#request-owner-approval)
+before the first run.
+
 Schedule flags:
 
 ```text
@@ -37,5 +41,5 @@ Script mode flags:
 --timeout <duration>           Bare number of milliseconds or a duration with a
                                unit (90s, 5m); default 120000, max 3600000
 --env-json <json>              Script variables as a string-to-string JSON object
---working-directory <value>    automation-storage, project, or an absolute server-host path
+--working-directory <value>    automation-storage, project, or an absolute path on the execution machine
 ```

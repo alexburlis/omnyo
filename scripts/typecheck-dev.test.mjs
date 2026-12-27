@@ -106,8 +106,15 @@ function fixture(t) {
     }
   }
 
+  const samples = [];
+
   const check = (args = []) =>
-    typecheckDev(["--base", "HEAD", ...args], root, run);
+    typecheckDev(
+      ["--base", "HEAD", ...args],
+      root,
+      run,
+      (_dir, _root, sample) => samples.push(sample),
+    );
 
   const lastTypecheck = () => calls.findLast((call) => call[3] === "typecheck");
 
@@ -193,13 +200,23 @@ console.log("checked consumer");
     ]);
   }
 
-  return { root, calls, output, write, check, lastTypecheck, run, commit };
+  return {
+    root,
+    calls,
+    output,
+    write,
+    check,
+    lastTypecheck,
+    run,
+    commit,
+    samples,
+  };
 }
 
-test("scoped typecheck runs dependents fresh and restores matching generated output", (t) => {
+test("scoped typecheck runs dependents fresh and restores matching generated output", async (t) => {
   const f = fixture(t);
   f.write("packages/library/src/index.ts", "export const value = 2;\n");
-  f.check();
+  await f.check();
   assert.match(f.output.join("\n"), /checked consumer/u);
   assert.match(f.output.join("\n"), /checked library/u);
   assert.doesNotMatch(f.output.join("\n"), /checked unrelated/u);
@@ -213,11 +230,19 @@ test("scoped typecheck runs dependents fresh and restores matching generated out
   );
   const cache = f.calls.flat().find((arg) => arg.startsWith("--cache-dir="));
   assert.ok(cache?.includes(join(".git", "omnyo-cache", "dev-typecheck")));
+  assert.equal(f.samples[0].mode, "scoped");
+  assert.deepEqual(f.samples[0].packages, [
+    "@fixture/consumer",
+    "@fixture/library",
+  ]);
+  assert.equal(f.samples[0].cache.hits, 0);
+  assert.equal(f.samples[0].outcome, "passed");
 
   f.output.length = 0;
   rmSync(join(f.root, "packages/library/generated.txt"));
-  f.check();
+  await f.check();
   assert.match(f.output.join("\n"), /@fixture\/library:generate: cache hit/u);
+  assert.ok(f.samples[1].cache.hits > 0);
   assert.match(
     f.output.join("\n"),
     /@fixture\/consumer:typecheck: cache bypass/u,
@@ -228,7 +253,7 @@ test("scoped typecheck runs dependents fresh and restores matching generated out
     "packages/library/src/index.ts",
     'export const value = "incompatible";\n',
   );
-  assert.throws(f.check, (error) => {
+  await assert.rejects(f.check, (error) => {
     assert.match(
       error.stdout + error.stderr,
       /Dependent rejected changed contract/u,
@@ -237,6 +262,8 @@ test("scoped typecheck runs dependents fresh and restores matching generated out
     return true;
   });
   assert.match(f.output.join("\n"), /@fixture\/library:generate: cache miss/u);
+  assert.equal(f.samples.length, 3);
+  assert.equal(f.samples[2].outcome, "failed");
   assert.throws(
     () =>
       execFileSync(
@@ -260,7 +287,7 @@ test("scoped typecheck runs dependents fresh and restores matching generated out
   );
 });
 
-test("global inputs and unknown files broaden the check", (t) => {
+test("global inputs and unknown files broaden the check", async (t) => {
   const cases = [
     ["pnpm-lock.yaml", false],
     ["packages/library/src/generated/schema.ts", false],
@@ -280,8 +307,10 @@ test("global inputs and unknown files broaden the check", (t) => {
           : "export {};\n";
 
     f.write(file, content);
-    f.check();
+    await f.check();
     assert.ok(!f.lastTypecheck().includes("--only"), file);
+    assert.equal(f.samples[0].mode, "full");
+    assert.equal(f.samples[0].packages, null);
     assert.deepEqual(
       f.calls.filter((call) => call[1] === "run"),
       overlays
@@ -294,7 +323,7 @@ test("global inputs and unknown files broaden the check", (t) => {
   }
 });
 
-test("a committed implicit import includes its consumer even with a redundant dot segment", (t) => {
+test("a committed implicit import includes its consumer even with a redundant dot segment", async (t) => {
   const f = fixture(t);
   f.write(
     "packages/unrelated/src/index.ts",
@@ -306,13 +335,13 @@ test("a committed implicit import includes its consumer even with a redundant do
   );
   f.commit("Implicit import");
   f.write("packages/library/src/index.ts", "export const value = 2;\n");
-  f.check();
+  await f.check();
   assert.ok(f.lastTypecheck().includes("--filter=...{./packages/unrelated}"));
   assert.ok(f.lastTypecheck().includes("--filter=...{./packages/consumer}"));
   assert.match(f.output.join("\n"), /checked unrelated/u);
 });
 
-test("known typecheck inputs include their consumer without selecting unrelated packages", (t) => {
+test("known typecheck inputs include their consumer without selecting unrelated packages", async (t) => {
   const f = fixture(t);
   const config = JSON.parse(readFileSync(join(f.root, "turbo.json"), "utf8"));
   config.tasks["@fixture/consumer#typecheck"] = {
@@ -322,10 +351,39 @@ test("known typecheck inputs include their consumer without selecting unrelated 
   f.write("turbo.json", config);
   f.commit("Known consumer");
   f.write("packages/library/src/index.ts", "export const value = 2;\n");
-  f.check();
+  await f.check();
   assert.ok(f.lastTypecheck().includes("--only"));
   assert.match(f.output.join("\n"), /checked consumer/u);
   assert.doesNotMatch(f.output.join("\n"), /checked unrelated/u);
+});
+
+test("plugin task declarations keep the owner and its Turbo consumer scoped", (t) => {
+  const f = fixture(t);
+  const generator = "scripts/sync-turbo-plugin-tasks.mjs";
+  const owner = "standalone-plugins/sentry";
+  const file = owner + "/src/state-machine.ts";
+  const config = JSON.parse(readFileSync(join(f.root, "turbo.json"), "utf8"));
+
+  config.tasks["@fixture/consumer#typecheck"] = {
+    inputs: ["$TURBO_DEFAULT$", "$TURBO_ROOT$/" + file],
+  };
+  f.write("turbo.json", config);
+  f.write(file, "export {};");
+  f.write(
+    generator,
+    readFileSync(new URL("../" + generator, import.meta.url), "utf8"),
+  );
+  f.commit("Plugin task declarations");
+  assert.deepEqual(selectedPackages([file], f.root, f.run), [
+    owner,
+    "packages/consumer",
+  ]);
+
+  f.write(
+    generator,
+    'import { readFileSync } from "node:fs"; readFileSync("../' + file + '");',
+  );
+  assert.equal(selectedPackages([file], f.root, f.run), null);
 });
 
 test("scope inspection cannot supersede active validation", () => {
@@ -349,7 +407,7 @@ test("scope inspection cannot supersede active validation", () => {
     assert.throws(() => typecheckQueueArgs(invalid));
 });
 
-test("data fixtures, test inputs and same-named folders do not broaden typechecks", (t) => {
+test("data fixtures, test inputs and same-named folders do not broaden typechecks", async (t) => {
   const f = fixture(t);
   const config = JSON.parse(readFileSync(join(f.root, "turbo.json"), "utf8"));
   config.tasks.test = { inputs: ["$TURBO_ROOT$/packages/library/src/**"] };
@@ -367,12 +425,12 @@ test("data fixtures, test inputs and same-named folders do not broaden typecheck
   );
   f.commit("Data inputs");
   f.write("packages/library/src/index.ts", "export const value = 2;\n");
-  f.check();
+  await f.check();
   assert.ok(f.lastTypecheck().includes("--only"));
   assert.doesNotMatch(f.output.join("\n"), /checked unrelated/u);
 });
 
-test("a cross-package input of a reachable generator still broadens the check", (t) => {
+test("a cross-package input of a reachable generator still broadens the check", async (t) => {
   const f = fixture(t);
   const config = JSON.parse(readFileSync(join(f.root, "turbo.json"), "utf8"));
   config.tasks.generate.inputs = [
@@ -382,12 +440,12 @@ test("a cross-package input of a reachable generator still broadens the check", 
   f.write("turbo.json", config);
   f.commit("Global generator input");
   f.write("packages/library/src/index.ts", "export const value = 2;\n");
-  f.check();
+  await f.check();
   assert.ok(!f.lastTypecheck().includes("--only"));
   assert.match(f.output.join("\n"), /checked unrelated/u);
 });
 
-test("package-relative file reads by nested scripts broaden the check", (t) => {
+test("package-relative file reads by nested scripts broaden the check", async (t) => {
   const f = fixture(t);
   f.write(
     "packages/unrelated/scripts/check.mjs",
@@ -399,28 +457,28 @@ test("package-relative file reads by nested scripts broaden the check", (t) => {
   );
   f.commit("Indirect inputs");
   f.write("packages/library/src/index.ts", "export const value = 2;\n");
-  f.check();
+  await f.check();
   assert.ok(!f.lastTypecheck().includes("--only"));
   assert.match(f.output.join("\n"), /checked unrelated/u);
 });
 
-test("removing a plain TypeScript overlay still checks the inventory", (t) => {
+test("removing a plain TypeScript overlay still checks the inventory", async (t) => {
   const f = fixture(t);
   const file = "plugins/agent-annotations/page-script.ts";
   f.write(file, 'host.style.cssText = "z-index: 2147483647";');
   f.commit("Overlay");
   f.write(file, "export {};");
-  f.check();
+  await f.check();
   assert.deepEqual(
     f.calls.filter((call) => call[1] === "run").map((call) => call[2]),
     ["check:overlays", "check:overlays:native"],
   );
 });
 
-test("invalid graph runs full checks without stale prerequisites", (t) => {
+test("invalid graph runs full checks without stale prerequisites", async (t) => {
   const f = fixture(t);
   f.write("packages/library/src/index.ts", "export const value = 2;\n");
-  typecheckDev(["--base", "HEAD"], f.root, (cmd, args, opts) =>
+  await typecheckDev(["--base", "HEAD"], f.root, (cmd, args, opts) =>
     args.includes("--dry=json") ? "{malformed" : f.run(cmd, args, opts),
   );
   assert.ok(!f.lastTypecheck().includes("--only"));
@@ -446,11 +504,11 @@ test("typecheck supersession separates base filters, checkout and changed inputs
   assert.notEqual(initial, scope(first.root));
 });
 
-test("workspace test edits check their owner and dependents without unrelated packages", (t) => {
+test("workspace test edits check their owner and dependents without unrelated packages", async (t) => {
   const f = fixture(t);
   f.write("packages/library/test/nested/module.test.ts", "export {};");
   f.write("packages/library/tests/view.spec.tsx", "export {};");
-  f.check();
+  await f.check();
   assert.ok(f.lastTypecheck().includes("--only"));
   assert.match(f.output.join("\n"), /checked library/u);
   assert.match(f.output.join("\n"), /checked consumer/u);
@@ -466,7 +524,7 @@ test("workspace test edits check their owner and dependents without unrelated pa
   );
 });
 
-test("a JavaScript import of another package's test keeps that consumer", (t) => {
+test("a JavaScript import of another package's test keeps that consumer", async (t) => {
   const f = fixture(t);
   f.write(
     "packages/unrelated/check.mjs",
@@ -474,7 +532,8 @@ test("a JavaScript import of another package's test keeps that consumer", (t) =>
   );
   f.commit("Test import");
   f.write("packages/library/test/helper.test.ts", "export {};");
-  f.check(["--dry-run"]);
+  await f.check(["--dry-run"]);
+  assert.equal(f.samples.length, 0);
   assert.ok(f.lastTypecheck().includes("--filter=...{./packages/unrelated}"));
 });
 

@@ -110,6 +110,10 @@ function samePrediction(left: PredictionState, right: PredictionState) {
     left.text === right.text &&
     left.noSuggestionReason === right.noSuggestionReason &&
     left.message === right.message &&
+    left.archiveReadiness?.kind === right.archiveReadiness?.kind &&
+    left.archiveReadiness?.owner === right.archiveReadiness?.owner &&
+    left.archiveReadiness?.ask === right.archiveReadiness?.ask &&
+    left.archiveReadiness?.recap === right.archiveReadiness?.recap &&
     left.archiveReadiness?.ready === right.archiveReadiness?.ready &&
     left.archiveReadiness?.reason === right.archiveReadiness?.reason &&
     left.archiveReadiness?.waitingOn === right.archiveReadiness?.waitingOn

@@ -58,6 +58,7 @@ interface AppPageHeaderProps {
   headerRef?: Ref<HTMLElement>;
   isWindowDragRegion?: boolean;
   ownsWindowTopLeft?: boolean;
+  showBottomFade?: boolean;
 }
 
 export function AppPageHeader({
@@ -69,6 +70,7 @@ export function AppPageHeader({
   headerRef,
   isWindowDragRegion = true,
   ownsWindowTopLeft = true,
+  showBottomFade = true,
 }: AppPageHeaderProps) {
   const isSidebarShowing = useIsSidebarShowing();
   const sharesWindowTitleRow = !useIsSidebarFramed();
@@ -165,7 +167,7 @@ export function AppPageHeader({
           onClick={handleScrollToTop}
         />
       ) : null}
-      {isCompactViewport || chatHeader ? null : (
+      {isCompactViewport || chatHeader || !showBottomFade ? null : (
         <div
           aria-hidden="true"
           data-page-header-fade=""

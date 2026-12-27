@@ -56,6 +56,7 @@ import {
 import { ThreadWorkFacts } from "./thread-work-facts.js";
 import {
   composerPredictionsId,
+  confirmArchiveAssessment,
   readBoundCompletionEvidence,
   readWorkContinuations,
 } from "./thread-completion.js";
@@ -986,45 +987,13 @@ export function buildThreadWorkSummaries(
           ? completion.evidence.get(source.id)
           : undefined;
 
-      const report = bound?.report;
       const official = selected?.pluginId === composerPredictionsId;
-      const mode = official ? completion.mode : "same-chat";
-      const continued = continuations.has(source.id);
-
-      const fixed =
-        official &&
-        mode === "codex" &&
-        bound?.prediction?.provider === "codex" &&
-        bound.prediction.basis === evidence.basis;
-
-      const completeReport =
-        mode === "same-chat" &&
-        report?.status === "complete" &&
-        report.kind === "action" &&
-        !(official && bound?.prediction?.provider === "codex")
-          ? report
-          : undefined;
-
-      const ready =
-        !continued &&
-        report?.status !== "open" &&
-        report?.kind !== "informational" &&
-        (fixed || completeReport !== undefined);
-
-      evidence.assessment = {
-        ...assessment,
-        archiveReady: ready,
-        reason: continued
-          ? "Work continued in another chat."
-          : report?.status === "open"
-            ? report.blocker
-            : ready
-              ? (completeReport?.evidence ?? assessment.reason)
-              : mode === "codex"
-                ? "No current Fixed Codex prediction verifies the requested outcome."
-                : "No current completion report verifies the requested outcome.",
-        recap: ready ? (completeReport?.outcome ?? assessment.recap) : null,
-      };
+      evidence.assessment = confirmArchiveAssessment(
+        assessment,
+        bound,
+        official ? completion.mode : "same-chat",
+        continuations.has(source.id),
+      );
     }
 
     const openMark = openMarksByThread.get(source.id);
@@ -1154,6 +1123,7 @@ export function buildThreadWorkSummaries(
       ]),
       evidence.assessment?.availability,
       evidence.assessment?.archiveReady,
+      evidence.assessment?.outcome,
       evidence.assessment?.reason,
       evidence.assessment?.recap,
       ...(evidence.interactiveOnly ? [true] : []),

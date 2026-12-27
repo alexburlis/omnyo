@@ -17,6 +17,7 @@ if (process.argv[2] === "coordinator") {
     const result = request(
       {
         device: "Local browser",
+        ...(id === "retry123" ? { scriptAction: "approve" } : {}),
         installationId: "This Mac",
         account: "Alex",
         id,

@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 import {
   groupedOrder,
   inboxGroups,
+  INBOX_GROUP_LABEL,
   inboxGroupLayout,
   moveInboxGroupOrder,
   stepInboxGroupOrder,
@@ -40,7 +41,8 @@ describe("inbox groups", () => {
     );
   });
 
-  it("keeps Waiting as its own toggleable group while Open holds Finished and Ready to archive", () => {
+  it("keeps Waiting as its own toggleable group while Results holds Finished and Ready to archive", () => {
+    assert.equal(INBOX_GROUP_LABEL.open, "Results");
     const counts = { need: 0, failed: 0, run: 0, finished: 1, waiting: 2, ready: 1, shelf: 0 };
 
     const layout = (hiddenFinished: boolean, folded: string) => {

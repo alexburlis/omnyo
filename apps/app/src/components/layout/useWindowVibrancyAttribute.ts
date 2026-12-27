@@ -3,19 +3,44 @@ import { useLayoutEffect, useRef } from "react";
 import { getOmnyoDesktopInfo } from "@/lib/omnyo-desktop";
 import { reducedTransparencyAtom } from "@/lib/reduced-transparency";
 
-function readOpaqueWindowBackdrop(root: HTMLElement): string {
-  const isDark = root.classList.contains("dark");
-  const isOnyx = isDark && !root.hasAttribute("data-app-palette");
-
-  if (isOnyx) return "#080809";
-
-  const value = getComputedStyle(root)
+function readOpaqueWindowBackdrop(root: HTMLElement): string | undefined {
+  const raw = getComputedStyle(root)
     .getPropertyValue("--window-backdrop")
     .trim();
 
-  if (/^#[0-9a-f]{6}$/iu.test(value)) return value;
+  if (/^#[0-9a-f]{6}$/iu.test(raw)) return raw;
 
-  return isDark ? "#0e0e10" : "#ffffff";
+  if (typeof document === "undefined" || !document.body) return undefined;
+
+  const probe = document.createElement("span");
+  probe.hidden = true;
+  probe.style.setProperty("color", "var(--window-backdrop)", "important");
+  document.body.appendChild(probe);
+
+  try {
+    const computed = getComputedStyle(probe).color;
+    const canvas = document.createElement("canvas");
+    canvas.width = 1;
+    canvas.height = 1;
+    const context = canvas.getContext("2d", { willReadFrequently: true });
+
+    if (!context) return undefined;
+
+    context.fillStyle = computed;
+    context.fillRect(0, 0, 1, 1);
+    const [r, g, b, a] = context.getImageData(0, 0, 1, 1).data;
+
+    if (a === 0) return undefined;
+
+    return (
+      "#" +
+      [r, g, b].map((channel) => channel.toString(16).padStart(2, "0")).join("")
+    );
+  } catch {
+    return undefined;
+  } finally {
+    probe.remove();
+  }
 }
 
 export function useWindowVibrancyAttribute(isFramed: boolean) {
@@ -23,7 +48,7 @@ export function useWindowVibrancyAttribute(isFramed: boolean) {
 
   const lastVibrancyRef = useRef<{
     enabled: boolean;
-    backgroundColor: string;
+    backgroundColor: string | undefined;
   } | null>(null);
 
   useLayoutEffect(() => {
@@ -47,7 +72,7 @@ export function useWindowVibrancyAttribute(isFramed: boolean) {
 
       if (desktopApi?.setWindowVibrancy && desktopApi.windowVibrancy === true) {
         const backgroundColor = shouldUseVibrancy
-          ? "#00000000"
+          ? undefined
           : readOpaqueWindowBackdrop(root);
 
         const previous = lastVibrancyRef.current;
@@ -61,10 +86,11 @@ export function useWindowVibrancyAttribute(isFramed: boolean) {
             enabled: shouldUseVibrancy,
             backgroundColor,
           };
-          desktopApi.setWindowVibrancy({
-            enabled: shouldUseVibrancy,
-            backgroundColor,
-          });
+          desktopApi.setWindowVibrancy(
+            backgroundColor
+              ? { enabled: shouldUseVibrancy, backgroundColor }
+              : { enabled: shouldUseVibrancy },
+          );
         }
       }
     };

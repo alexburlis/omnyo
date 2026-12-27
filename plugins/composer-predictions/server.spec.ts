@@ -17,7 +17,10 @@ import {
   poolPredictionSchema,
   predictionSchema,
 } from "./contract";
-import { reportSubmissionSchema } from "./completion-report";
+import {
+  readinessFromReport,
+  reportSubmissionSchema,
+} from "./completion-report";
 import plugin from "./server";
 
 type WorkSummary = NonNullable<
@@ -41,7 +44,8 @@ type HostResult = {
   noSuggestionReason?: string | null;
   archiveReadiness: {
     ready: boolean;
-    kind?: "informational" | "action";
+    kind?: "informational" | "action" | "open" | "unassessed";
+    owner?: "user" | "agent" | "external" | "unknown";
     reason: string;
     waitingOn?: string | null;
     ask?: string | null;
@@ -1722,26 +1726,81 @@ describe("prediction server public boundaries", () => {
     );
   });
 
-  it("vetoes a positive prediction when the final reply explicitly reports unfinished work", async () => {
+  it("retains a concrete owner, abstains without evidence, and respects a request to keep a completed chat open", () => {
+    const report = (value: unknown) =>
+      readinessFromReport(
+        reportSubmissionSchema.parse({
+          report: value,
+          suggestedReply: "Show the evidence.",
+          alternateReply: "Which checks passed?",
+        }).report,
+      );
+
+    expect(
+      report({
+        status: "open",
+        owner: "agent",
+        blocker: "Review covered only a sample.",
+        next: "Review the remaining files.",
+      }),
+    ).toMatchObject({
+      kind: "open",
+      ready: false,
+      owner: "agent",
+      reason: "Review covered only a sample.",
+    });
+    expect(
+      report({
+        status: "unassessed",
+        reason: "The original request is missing.",
+      }),
+    ).toMatchObject({
+      kind: "unassessed",
+      ready: false,
+      reason: "The original request is missing.",
+    });
+    expect(
+      report({
+        status: "complete",
+        kind: "informational",
+        outcome: "Delivered the review.",
+        evidence: "Coverage checked.",
+        keepOpenReason: "The owner wants to revisit this.",
+      }),
+    ).toMatchObject({
+      kind: "informational",
+      ready: false,
+      reason: "The owner wants to revisit this.",
+    });
+  });
+
+  it("does not override a delivered investigation based on English phrasing", async () => {
     const test = await setup();
     test.source.replies = [
-      reply("**TL;DR:** Not ready: Production deployment is still required."),
+      reply(
+        "Not ready: the service still requires a license. That explains the error.",
+      ),
     ];
     await test.request();
-    await complete(test.pending, "Check the deployment.", {
+    await complete(test.pending, "Explain the options.", {
+      kind: "informational",
       ready: true,
-      reason: "The local change passed lint.",
+      reason: "Explained the license requirement from the logs.",
     });
-
-    await vi.waitFor(async () => {
-      expect(await test.state()).toMatchObject({
-        text: "Check the deployment.",
-        archiveReadiness: {
-          ready: false,
-          reason: "Not ready: Production deployment is still required.",
+    await vi.waitFor(() => {
+      expect(test.source.thread.work?.archive.recommended).toBe(true);
+      expect(
+        test.harness.sdk
+          .callsTo("threads.experimental_publishWork")
+          .at(-1)?.[0],
+      ).toMatchObject({
+        contribution: {
+          assessment: {
+            outcome: { kind: "informational" },
+            archiveReady: true,
+          },
         },
       });
-      expect(test.source.thread.work?.archive.recommended).toBe(false);
     });
   });
 
@@ -1898,7 +1957,7 @@ describe("prediction server public boundaries", () => {
         archiveReadiness: changed
           ? null
           : {
-              ready: !informational,
+              ready: true,
               reason: evidence,
               recap: outcome,
               ask: null,
@@ -1906,9 +1965,7 @@ describe("prediction server public boundaries", () => {
             },
       });
       await vi.waitFor(() =>
-        expect(test.source.thread.work?.archive.recommended).toBe(
-          !changed && !informational,
-        ),
+        expect(test.source.thread.work?.archive.recommended).toBe(!changed),
       );
 
       if (!changed) {
@@ -1937,7 +1994,7 @@ describe("prediction server public boundaries", () => {
             sameChat: true,
             text: "Verify the fallback draft.",
             archiveReadiness: {
-              ready: !informational,
+              ready: true,
               reason: evidence,
               recap: outcome,
             },
@@ -1970,7 +2027,7 @@ describe("prediction server public boundaries", () => {
       "open",
       "changed",
       "unaccepted",
-      "legacy-blocker",
+      "keep-open",
     ] as const)(
       "uses a private %s report only for the same input and turn",
       async (scenario) => {
@@ -2017,6 +2074,9 @@ describe("prediction server public boundaries", () => {
                 : {
                     status: "complete",
                     kind: "action",
+                    ...(scenario === "keep-open" && {
+                      keepOpenReason: "The user asked to keep this chat open.",
+                    }),
                     outcome: "The change is active.",
                     evidence: "Read back the active artifact.",
                   },
@@ -2034,13 +2094,7 @@ describe("prediction server public boundaries", () => {
         const unassessed = scenario === "changed" || scenario === "unaccepted";
 
         test.source.events.push(completed);
-        test.source.replies = [
-          reply(
-            scenario === "legacy-blocker"
-              ? "Not ready: Production verification is still pending."
-              : "Here’s the result.",
-          ),
-        ];
+        test.source.replies = [reply("Here’s the result.")];
         await test.emitIdle();
         await vi.waitFor(() => expect(poolCalls(test)).toHaveLength(1));
         test.pending.reject(new Error(ALLOWANCE_ERROR));
@@ -2056,8 +2110,8 @@ describe("prediction server public boundaries", () => {
                   reason:
                     scenario === "complete"
                       ? "Read back the active artifact."
-                      : scenario === "legacy-blocker"
-                        ? "Not ready: Production verification is still pending."
+                      : scenario === "keep-open"
+                        ? "The user asked to keep this chat open."
                         : "GitHub checks are pending.",
                   ...(scenario === "complete"
                     ? { recap: "The change is active." }
@@ -2134,7 +2188,8 @@ describe("prediction server public boundaries", () => {
           status: "ready",
           archiveReadiness: {
             ready: false,
-            reason: "Legacy verified ".repeat(10).trim(),
+            kind: "unassessed",
+            reason: "The saved report has no completion type.",
             recap: "Legacy outcome ".repeat(10).trim(),
           },
         }),
@@ -2214,29 +2269,15 @@ describe("prediction server public boundaries", () => {
       },
     );
 
-    it.each([
-      "**Not ready:** the release is pending; stopped because the job is still running.",
-      "**Not ready**: the release is pending; stopped because the job is still running.",
-      "Not Ready: the release is pending; stopped because the job is still running.",
-      "- **Not ready**: the release is pending; stopped because the job is still running.",
-      "Built it.\n\nNot ready: the release is pending; stopped because the job is still running.",
-      "Built it. Not ready: the release is pending; stopped because the job is still running.",
-      "Completed: source work; verified: focused tests.\nNot ready: the release is pending; stopped because the job is still running.",
-      "Not ready: the release is pending; stopped because the job is still running.\nCompleted: source work; verified: focused tests.",
-    ])("keeps the chat open when the final report says %s", async (text) => {
-      const test = await settleWithoutAllowance([reply(text)]);
+    it("does not derive an assessment from prose when no structured report exists", async () => {
+      const test = await settleWithoutAllowance([
+        reply("Not ready: launch is pending."),
+      ]);
 
       await vi.waitFor(async () =>
         expect(await test.state()).toMatchObject({
-          status: "ready",
-          archiveReadiness: {
-            ready: false,
-            reason:
-              "Not ready: the release is pending; stopped because the job is still running.",
-            ask: null,
-            recap:
-              "the release is pending; stopped because the job is still running.",
-          },
+          status: "failed",
+          archiveReadiness: null,
         }),
       );
       expect(test.source.thread.work?.archive.recommended).toBe(false);
@@ -2285,7 +2326,7 @@ describe("prediction server public boundaries", () => {
       ).toMatchObject({ lastFailure: { retryAt: expect.any(Number) } });
     });
 
-    it("reads a short first page and pages back only when the report is older", async () => {
+    it("requires a same-turn reply even when recent messages are from children", async () => {
       const test = await setup();
 
       const older = [
@@ -2294,7 +2335,7 @@ describe("prediction server public boundaries", () => {
           seq: 39 - index,
         })),
         {
-          ...reply("Not ready: Deployment is still required."),
+          ...reply("The requested change was delivered."),
           seq: 31,
         },
       ];
@@ -2314,14 +2355,13 @@ describe("prediction server public boundaries", () => {
       );
       await test.emitIdle();
       await vi.waitFor(() => expect(poolCalls(test)).toHaveLength(1));
-      test.pending.reject(new Error(ALLOWANCE_ERROR));
-
+      await complete(test.pending, "Review it.", {
+        ready: true,
+        reason: "The change passed its checks.",
+      });
       await vi.waitFor(async () =>
         expect(await test.state()).toMatchObject({
-          archiveReadiness: {
-            ready: false,
-            reason: "Not ready: Deployment is still required.",
-          },
+          archiveReadiness: { ready: true },
         }),
       );
 
@@ -2439,6 +2479,47 @@ describe("prediction server public boundaries", () => {
       );
     });
   });
+
+  it.each([
+    { provider: "same-chat", status: "ready", text: "Compare the options." },
+    { provider: "codex", status: "none", text: null },
+  ])(
+    "keeps a version 3 $provider draft decision without reusing its completion judgment or calling the pool",
+    async ({ provider, status, text }) => {
+      const test = await setup({ provider });
+      await test.api.storage.kv.set("prediction:v1:thr_one", {
+        sourceSeq: 41,
+        provider,
+        state: {
+          threadId: "thr_one",
+          generation: 1,
+          basis: test.source.thread.work?.basis,
+          status,
+          text,
+          message: null,
+          ...(provider === "same-chat" && { sameChat: true }),
+          archiveReadiness: {
+            kind: "informational",
+            ready: false,
+            reason: "Review delivered.",
+          },
+          assessmentVersion: 3,
+        },
+      });
+      const reloaded = await test.harness.reload(plugin);
+      cleanups.add(() => reloaded.harness.dispose());
+      await vi.waitFor(async () =>
+        expect(
+          await reloaded.harness.callRpc("state", { threadId: "thr_one" }),
+        ).toMatchObject({
+          status,
+          text,
+          archiveReadiness: { kind: "unassessed", ready: false },
+        }),
+      );
+      expect(poolCalls(reloaded)).toHaveLength(0);
+    },
+  );
 
   it.each([
     { verdict: "model verdict", reason: "Done.", assessmentVersion: undefined },
@@ -3976,7 +4057,7 @@ describe("prediction server public boundaries", () => {
   it.each([
     {
       kind: "informational" as const,
-      ready: false,
+      ready: true,
       reason: "The investigation explained the delay.",
       waitingOn: null,
       ask: null,
@@ -5191,12 +5272,10 @@ describe("automatic compaction", () => {
       expect(await test.state()).toMatchObject({ text: "Apply the fix." });
     });
 
-    it("downgrades a done predicted Glance card when reportedBlocker vetoes archive readiness", async () => {
+    it("uses the structured outstanding obligation to correct a done Glance card", async () => {
       const test = await setup({ provider: "codex" });
       test.source.glance = { enabled: true };
-      test.source.replies = [
-        reply("**TL;DR:** Not ready: Production deployment is still required."),
-      ];
+      test.source.replies = [reply("The build passed. Deployment is pending.")];
 
       await test.request();
       await vi.waitFor(() => expect(poolCalls(test)).toHaveLength(1));
@@ -5205,9 +5284,10 @@ describe("automatic compaction", () => {
         text: "Deploy to production.",
         promptVersion: "desktop-v1",
         archiveReadiness: {
-          kind: "action",
-          ready: true,
-          reason: "Checks passed.",
+          kind: "open",
+          owner: "agent",
+          ready: false,
+          reason: "Production deployment is still required.",
         },
         glance: {
           status: "done",
@@ -5233,7 +5313,7 @@ describe("automatic compaction", () => {
               headline: "Everything is complete",
               sidebarSummary: null,
               blocker: null,
-              next: "Not ready: Production deployment is still required.",
+              next: "Production deployment is still required.",
             },
           },
         ]),

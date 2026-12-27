@@ -18,7 +18,7 @@ Personal supports automations with `--project proj_personal`. Use `omnyo project
 
 Choosing a mode:
 
-Use `script` when the output is fully determined by code: watchdogs, threshold alerts, health checks, heartbeats, and API pollers with a fixed output shape. Unassigned scripts use the Omnyo server or the Automations `scriptHostId` default. Reload the plugin after changing that setting. An owner can approve one machine for a saved script from its detail page. Changed or revoked approvals and offline machines skip runs without prompting or switching machines. New standard-project scripts use the selected host’s project source when one exists; Personal and projects without one run in the plugin's shared script storage directory. Existing scripts without a saved policy also run there. Use `--working-directory automation-storage|project|<absolute-server-path>` to select the policy. Script automations do not have an environment field and do not accept environment flags.
+Use `script` when the output is fully determined by code: watchdogs, threshold alerts, health checks, heartbeats, and API pollers with a fixed output shape. Unassigned scripts use the Omnyo server or the Automations `scriptHostId` default. Reload the plugin after changing that setting. Changed or revoked approvals and offline machines skip runs without prompting or switching machines. New standard-project scripts use the selected host’s project source when one exists; Personal and projects without one run in the plugin's shared script storage directory. Existing scripts without a saved policy also run there. Use `--working-directory automation-storage|project|<absolute-path>` to select the policy. Script automations do not have an environment field and do not accept environment flags.
 
 Design the script to print nothing when there is nothing to report: an exit-0 run with empty stdout/stderr, or a last non-empty line of `{"wakeAgent": false}`, is recorded as a skipped silent tick. Any other output is captured; non-zero exit or timeout is recorded as a failed run. The first failure in a row and the automatic pause after 3 failures notify the owner, so do not add a separate failure alert to the script.
 
@@ -28,6 +28,17 @@ Creating:
 
 ```bash
 omnyo automation create --project <id> --name "..." [schedule flags] [mode flags]
+```
+
+For a recurring standalone script on a specific machine, create it with
+`--disabled` and `--cron`. From the same chat and project, request owner
+approval with the exact machine ID. Approval starts one run immediately and
+enables the schedule. Leave the script paused while the request is pending.
+Do not run it, resume it or change the default host to bypass review.
+
+```bash
+omnyo machine list --json
+omnyo automation request-approval <automationId> --project <id> --machine <host-id> --json
 ```
 
 For creation flags and mode-specific defaults, read

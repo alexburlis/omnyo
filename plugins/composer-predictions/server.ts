@@ -125,58 +125,6 @@ const MACHINE_UNAVAILABLE_MESSAGE = "The thread’s machine is unavailable.";
 const ALLOWANCE_UNAVAILABLE =
   "Fixed Codex needs an account with included usage for this model and a confirmed zero credit balance. Try Auto, another model, or Same chat.";
 
-const NOT_READY_SENTENCE = /(?:^|[.!?:;]\s+)Not ready:\s*(.*)$/iu;
-
-function reportedBlocker(reply: string): PredictionState["archiveReadiness"] {
-  let fence: string | null = null;
-
-  for (const line of reply.split("\n")) {
-    const trimmed = line.trimStart();
-    const marker = /^(`{3,}|~{3,})(.*)$/u.exec(trimmed);
-
-    if (marker !== null) {
-      const delimiter = marker[1];
-
-      if (fence === null) fence = delimiter;
-      else if (
-        delimiter[0] === fence[0] &&
-        delimiter.length >= fence.length &&
-        marker[2].trim() === ""
-      )
-        fence = null;
-
-      continue;
-    }
-
-    if (fence !== null || trimmed.startsWith(">") || /^(?: {4}|\t)/u.test(line))
-      continue;
-
-    const sentence = trimmed
-      .replace(/^(?:[-+*]|\d+[.)])\s+/u, "")
-      .replace(/^(?:\*{1,2})?TL;DR\*{0,2}:\*{0,2}\s*/iu, "")
-      .replace(/(?:\*{1,2}|_{1,2})(Not ready)(:)?(?:\*{1,2}|_{1,2})/giu, "$1$2")
-      .trim();
-
-    const unfinished = NOT_READY_SENTENCE.exec(sentence);
-
-    if (unfinished !== null) {
-      const outcome = unfinished[1].trim();
-
-      return outcome === ""
-        ? null
-        : {
-            ready: false,
-            reason: `Not ready: ${outcome.slice(0, 400)}`,
-            recap: outcome.slice(0, 400),
-            ask: null,
-            waitingOn: null,
-          };
-    }
-  }
-
-  return null;
-}
-
 function reconcilePredictedGlanceCard(
   card: PredictedGlanceCard,
   archiveReadiness: PredictionState["archiveReadiness"],
@@ -184,7 +132,8 @@ function reconcilePredictedGlanceCard(
   if (
     card.status !== "done" ||
     archiveReadiness?.ready !== false ||
-    archiveReadiness.kind === "informational"
+    archiveReadiness.kind === "informational" ||
+    archiveReadiness.kind === "action"
   )
     return card;
 
@@ -616,11 +565,45 @@ export default async function plugin(api: PluginApi) {
   ): Promise<z.infer<typeof cacheSchema> | null> {
     const cached = await cacheStore.get(threadId);
 
-    return cached !== null &&
-      cached.state.threadId === threadId &&
-      cached.provider === config.provider
-      ? cached
-      : null;
+    if (
+      !cached ||
+      cached.state.threadId !== threadId ||
+      cached.provider !== config.provider
+    )
+      return null;
+
+    const { state } = cached;
+
+    if (
+      state.assessmentVersion === 3 &&
+      (state.status === "ready" || state.status === "none")
+    ) {
+      const previous = state.archiveReadiness;
+      const hasObligation = previous?.ask || previous?.waitingOn;
+      cached.state = {
+        ...state,
+        assessmentVersion: ASSESSMENT_VERSION,
+        archiveReadiness:
+          previous && hasObligation
+            ? {
+                ...previous,
+                ready: false,
+                kind: "open",
+                owner: previous.ask ? "user" : "external",
+              }
+            : {
+                ready: false,
+                kind: "unassessed",
+                reason:
+                  "The saved assessment predates the current completion checks.",
+                ask: null,
+                waitingOn: null,
+                recap: null,
+              },
+      };
+    }
+
+    return cached;
   }
 
   async function persist(entry: Prediction): Promise<void> {
@@ -680,14 +663,14 @@ export default async function plugin(api: PluginApi) {
       : null;
   }
 
-  async function finalReply(
+  async function hasFinalReply(
     threadId: string,
     completed: {
       seq: number;
       scope: { kind: "thread" } | { kind: "turn"; turnId: string };
     },
-  ): Promise<string | null> {
-    if (completed.scope.kind !== "turn") return null;
+  ): Promise<boolean> {
+    if (completed.scope.kind !== "turn") return false;
     const turnId = completed.scope.turnId;
     let beforeSeq = completed.seq;
 
@@ -713,15 +696,15 @@ export default async function plugin(api: PluginApi) {
           event.data.item.parentToolCallId === undefined &&
           event.data.item.text.trim() !== ""
         )
-          return event.data.item.text;
+          return true;
 
       const oldest = items.at(-1);
 
-      if (oldest === undefined || items.length < pageSize) return null;
+      if (oldest === undefined || items.length < pageSize) return false;
       beforeSeq = oldest.seq;
     }
 
-    return null;
+    return false;
   }
 
   async function settleWithoutAllowance(
@@ -738,11 +721,10 @@ export default async function plugin(api: PluginApi) {
     const report = (await reports.read(threadId, completed, readSignal()))
       ?.readiness;
 
-    const reply =
-      report?.ready === false ? null : await finalReply(threadId, completed);
-
     const readiness =
-      (reply === null ? null : reportedBlocker(reply)) ?? report ?? null;
+      report?.ready && !(await hasFinalReply(threadId, completed))
+        ? null
+        : (report ?? null);
 
     return readiness === null
       ? null
@@ -1215,13 +1197,10 @@ export default async function plugin(api: PluginApi) {
             ? "failed"
             : "skipped";
 
+    const verdict = available ? state.archiveReadiness : null;
+
     const reason = available
-      ? (state.archiveReadiness?.reason ??
-        state.noSuggestionReason ??
-        state.message ??
-        (state.text
-          ? "A next message is suggested."
-          : "No suggested reply was returned."))
+      ? (verdict?.reason ?? "No completion assessment is available.")
       : (state.message ??
         (state.status === "predicting"
           ? "Assessing the completed chat."
@@ -1243,14 +1222,17 @@ export default async function plugin(api: PluginApi) {
             sourceSeq,
             text: available ? state.text : null,
             noSuggestionReason: available ? state.noSuggestionReason : null,
-            waitingOn: available
-              ? (state.archiveReadiness?.waitingOn ?? null)
-              : null,
-            ask: available ? (state.archiveReadiness?.ask ?? null) : null,
-            recap: available ? (state.archiveReadiness?.recap ?? null) : null,
-            archiveReady: available
-              ? (state.archiveReadiness?.ready ?? null)
-              : null,
+            waitingOn: verdict?.waitingOn ?? null,
+            ask: verdict?.ask ?? null,
+            recap: verdict?.recap ?? null,
+            archiveReady:
+              verdict?.kind === "unassessed" ? null : (verdict?.ready ?? null),
+            ...(verdict?.kind && {
+              outcome:
+                verdict.kind === "open"
+                  ? { kind: verdict.kind, owner: verdict.owner ?? "unknown" }
+                  : { kind: verdict.kind },
+            }),
           },
         },
         signal: readSignal(),
@@ -1562,9 +1544,9 @@ export default async function plugin(api: PluginApi) {
       let preservedReadiness: PredictionState["archiveReadiness"] = null;
 
       if (config.provider === "same-chat") {
-        const [report, reply, current, currentSource] = await Promise.all([
+        const [report, delivered, current, currentSource] = await Promise.all([
           reports.read(threadId, source, readSignal()),
-          finalReply(threadId, source),
+          hasFinalReply(threadId, source),
           predictionAdmission(api, threadId, background),
           latestOwnerCompletion(threadId, source.seq),
         ]);
@@ -1584,9 +1566,9 @@ export default async function plugin(api: PluginApi) {
           );
 
         const readiness =
-          (reply === null ? null : reportedBlocker(reply)) ??
-          report?.readiness ??
-          null;
+          report?.readiness.ready && !delivered
+            ? null
+            : (report?.readiness ?? null);
 
         const forced = run === "forced";
         const owned = ownsNextStep(current.work);
@@ -1747,14 +1729,14 @@ export default async function plugin(api: PluginApi) {
             reports
               .read(threadId, source, controller.signal)
               .then((report) => report?.readiness ?? null),
-            finalReply(threadId, source),
+            hasFinalReply(threadId, source),
           ])
-            .then(([report, reply]) =>
+            .then(([report, delivered]) =>
               report?.ready === false
                 ? report
-                : reply === null
-                  ? null
-                  : (reportedBlocker(reply) ?? archiveReadiness),
+                : delivered
+                  ? archiveReadiness
+                  : null,
             )
             .catch(() => {
               api.log.warn(
@@ -2204,13 +2186,15 @@ export default async function plugin(api: PluginApi) {
       const held = predictions.get(thread.id)?.state;
 
       if (
-        work?.assessment.availability !== "available" ||
-        (work.assessment.suggestion === "omitted" &&
-          work.assessment.noSuggestionReason !== null &&
-          !ownsNextStep(work) &&
-          (held === undefined ||
-            held.basis !== work.basis ||
-            !heldOutcome(held)))
+        (work?.assessment.availability !== "available" ||
+          (work.assessment.suggestion === "omitted" &&
+            work.assessment.noSuggestionReason !== null &&
+            !ownsNextStep(work))) &&
+        !(
+          held &&
+          held.basis === work?.basis &&
+          (held.status === "ready" || held.status === "none")
+        )
       )
         warm(thread.id, false);
     }

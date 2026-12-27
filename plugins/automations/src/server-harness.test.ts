@@ -9,6 +9,10 @@ import {
 } from "node:fs/promises";
 import { basename, dirname, join, sep } from "node:path";
 import { experimental_createHostEntryHarness } from "@omnyo/plugin-sdk/testing/host";
+import {
+  scriptApprovalContract,
+  type Approval,
+} from "./script-approval-contract.js";
 import { automationScriptHostContract } from "./script-host-contract.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -120,6 +124,7 @@ const rpcMethods = [
   "automations_threadSchedules",
   "automations_get",
   "automation_script_machine",
+  ...Object.keys(scriptApprovalContract),
   "automations_create",
   "automations_update",
   "automations_delete",
@@ -3219,7 +3224,7 @@ describe("script owner execution", () => {
     },
   } as const;
 
-  async function machineFixture() {
+  async function machineFixture(fromChat = false) {
     const target = makeHostResponse({ id: "host_target", name: "Target" });
     const source = project();
     source.sources[0]!.hostId = target.id;
@@ -3232,6 +3237,10 @@ describe("script owner execution", () => {
       sdk: {
         system: { config: async () => ({ primaryHostId: "host_primary" }) },
         projects: { get: async () => source, list: async () => [source] },
+        threads: {
+          get: async ({ threadId }) =>
+            makeThreadResponse({ id: threadId, projectId: PROJECT_ID }),
+        },
         hosts: {
           list: async () => [target, makeHostResponse({ id: "host_default" })],
         },
@@ -3251,13 +3260,14 @@ describe("script owner execution", () => {
       await host.harness.callRpc("automations_create", {
         projectId: PROJECT_ID,
         name: "Machine choice",
-        enabled: true,
+        enabled: !fromChat,
         trigger: {
           triggerType: "schedule",
           cron: "* * * * *",
           timezone: "UTC",
         },
-        origin: "human",
+        origin: fromChat ? "agent" : "human",
+        ...(fromChat ? { createdByThreadId: THREAD_ID } : {}),
         execution: {
           mode: "script",
           script: "echo reviewed",
@@ -3333,6 +3343,382 @@ describe("script owner execution", () => {
       path: created.execution.storedScriptPath!,
     };
   }
+
+  const scopedOwner = {
+    ...owner,
+    experimental_humanActionContext: {
+      ...owner.experimental_humanActionContext,
+      ownerAdminInteractive: false,
+      scriptApprovalInteractive: "session",
+    },
+  } as const;
+
+  async function requestFixture() {
+    const f = await machineFixture(true);
+    const { projectId, automationId } = f.key;
+
+    const request = (threadId = THREAD_ID, hostId = f.target.id) =>
+      f.host.harness.runCli(
+        [
+          "request-approval",
+          automationId,
+          "--project",
+          projectId,
+          "--machine",
+          hostId,
+          "--json",
+        ],
+        { threadId, projectId },
+      );
+
+    const list = async () =>
+      scriptApprovalContract.automation_approvals.output.parse(
+        await f.host.harness.callRpc("automation_approvals", {}, scopedOwner),
+      ).requests;
+
+    const decide = (row: Approval, action: "approve" | "decline" | "revoke") =>
+      f.host.harness.callRpc(
+        "automation_approval_decide",
+        {
+          id: row.id,
+          review: row.review,
+          action,
+        },
+        scopedOwner,
+      );
+
+    const pending = async () => {
+      const result = await request();
+      expect(result.exitCode, result.stderr).toBe(0);
+      const row = (await list())[0]!;
+      expect(row).toMatchObject({
+        automationId,
+        projectId,
+        threadId: THREAD_ID,
+        hostId: f.target.id,
+        state: "pending",
+        nextRunAt: null,
+        runStatus: null,
+        review: expect.any(String),
+      });
+      expect(JSON.parse(result.stdout)).toEqual({
+        id: row.id,
+        state: "pending",
+      });
+
+      return row;
+    };
+
+    return { f, request, pending, list, decide };
+  }
+
+  it("limits approval details and decisions to the signed-in owner app and the exact chat request", async () => {
+    const { f, request, pending, list, decide } = await requestFixture();
+    expect((await request("thr_other")).exitCode).not.toBe(0);
+    expect((await request(THREAD_ID, "host_missing")).exitCode).not.toBe(0);
+    expect(await list()).toHaveLength(0);
+    const row = await pending();
+    expect(await pending()).toEqual(row);
+    expect(await list()).toHaveLength(1);
+    expect(JSON.stringify(row)).not.toMatch(
+      /fixture-value|echo reviewed|EXPLICIT/,
+    );
+    const { id, review } = row;
+
+    const detail = await f.host.harness.callRpc(
+      "automation_approval_detail",
+      { id },
+      scopedOwner,
+    );
+
+    expect(detail).toMatchObject({
+      script: "echo reviewed",
+      interpreter: "sh",
+      workingDirectory: "/target/project",
+      envKeys: ["EXPLICIT"],
+    });
+    expect(JSON.stringify(detail)).not.toContain("fixture-value");
+
+    for (const context of [
+      { ...owner, callerSurface: "cli" as const },
+      { ...owner, callerSurface: "agent" as const },
+      {
+        ...owner,
+        experimental_caller: { kind: "plugin" as const, pluginId: "other" },
+      },
+      { ...owner, experimental_callerUser: null },
+      { ...owner, experimental_humanActionContext: null },
+      {
+        ...owner,
+        experimental_humanActionContext: {
+          ...owner.experimental_humanActionContext,
+          ownerAdminInteractive: false,
+        },
+      },
+      {
+        ...owner,
+        experimental_humanActionContext: {
+          ...owner.experimental_humanActionContext,
+          expiresAt: 1,
+        },
+      },
+    ]) {
+      await expect(
+        f.host.harness.callRpc("automation_approvals", {}, context),
+      ).rejects.toThrow();
+      await expect(
+        f.host.harness.callRpc("automation_approval_detail", { id }, context),
+      ).rejects.toThrow();
+      await expect(
+        f.host.harness.callRpc(
+          "automation_approval_decide",
+          { id, action: "approve", review },
+          context,
+        ),
+      ).rejects.toThrow();
+    }
+
+    await expect(
+      f.host.harness.callRpc(
+        "automation_approval_decide",
+        { id, action: "approve", review },
+        {
+          ...owner,
+          experimental_humanActionContext: {
+            ...owner.experimental_humanActionContext,
+            sessionId: "other",
+          },
+        },
+      ),
+    ).rejects.toThrow(/changed/);
+    await expect(
+      f.host.harness.callRpc("automations_run", f.key),
+    ).rejects.toThrow(/Inbox/);
+    await expect(
+      f.host.harness.callRpc("automations_resume", f.key),
+    ).rejects.toThrow(/Inbox/);
+    await decide(row, "decline");
+    expect((await list())[0]).toMatchObject({
+      state: "declined",
+      review: null,
+    });
+    await expect(decide(row, "approve")).rejects.toThrow();
+    await expect(
+      f.host.harness.callRpc("automations_run", f.key),
+    ).rejects.toThrow(/Inbox/);
+    expect(f.host.harness.experimental_hostRpcCalls).toHaveLength(0);
+
+    const audit = f.host.api.storage
+      .database()
+      .prepare("SELECT * FROM script_approval_requests")
+      .all();
+
+    expect(JSON.stringify(audit)).not.toMatch(/fixture-value|echo reviewed/);
+  });
+
+  it("withdraws a pending decision when the originating chat is deleted", async () => {
+    const { f, pending, list, decide } = await requestFixture();
+    const row = await pending();
+    await f.host.harness.emitThreadEvent("thread.deleted", {
+      thread: makeThreadResponse({
+        id: THREAD_ID,
+        projectId: PROJECT_ID,
+        deletedAt: Date.now(),
+      }),
+    });
+    expect((await list())[0]).toMatchObject({ state: "changed", review: null });
+    await expect(decide(row, "approve")).rejects.toThrow();
+    expect(f.host.harness.experimental_hostRpcCalls).toHaveLength(0);
+  });
+
+  it("atomically starts once, resumes only the approved target after reload, and revokes even offline", async () => {
+    const { f, pending, list, decide } = await requestFixture();
+    const row = await pending();
+    await f.reload();
+    const listener = observeCompletedRun(f.host, f.key.automationId);
+
+    try {
+      const attempts = await Promise.allSettled([
+        decide(row, "approve"),
+        decide(row, "approve"),
+      ]);
+
+      expect(attempts.filter((a) => a.status === "fulfilled")).toHaveLength(1);
+      expect(await listener.completedRun).toMatchObject({
+        status: "succeeded",
+        trigger: "manual",
+      });
+    } finally {
+      listener.stop();
+    }
+
+    expect(f.host.harness.experimental_hostRpcCalls).toHaveLength(1);
+    const approved = (await list())[0]!;
+    expect(approved).toMatchObject({
+      state: "approved",
+      runStatus: "succeeded",
+      nextRunAt: expect.any(Number),
+    });
+    expect(approved.nextRunAt).toBeGreaterThan(0);
+    await expect(decide(row, "approve")).rejects.toThrow();
+    await expect(
+      f.host.harness.callRpc("automations_run", f.key),
+    ).rejects.toThrow(/Inbox/);
+
+    await f.reload();
+    const db = f.host.api.storage.database();
+    db.prepare("UPDATE automations SET next_run_at=? WHERE id=?").run(
+      Date.now() - 1,
+      f.key.automationId,
+    );
+    await f.host.harness.callRpc("automations_update", {
+      ...f.key,
+      trigger: {
+        triggerType: "schedule",
+        cron: row.cron,
+        timezone: row.timezone,
+      },
+    });
+    expect((await list())[0]!.nextRunAt).toBeLessThanOrEqual(Date.now());
+    const scheduled = observeCompletedRun(f.host, f.key.automationId);
+    const sweep = f.host.harness.runService("automation-sweep");
+
+    try {
+      expect(await scheduled.completedRun).toMatchObject({
+        status: "succeeded",
+        trigger: "schedule",
+      });
+    } finally {
+      scheduled.stop();
+      sweep.controller.abort();
+      await sweep.done;
+    }
+
+    expect(f.host.harness.experimental_hostRpcCalls.at(-1)).toMatchObject({
+      hostId: f.target.id,
+      input: {
+        content: "echo reviewed",
+        workingDirectory: { type: "path", path: "/target/project" },
+      },
+    });
+    f.target.status = "disconnected";
+    await decide(approved, "revoke");
+    expect((await list())[0]).toMatchObject({
+      state: "revoked",
+      nextRunAt: null,
+    });
+    expect(
+      await f.host.harness.callRpc("automations_get", f.key),
+    ).toMatchObject({ enabled: false, nextRunAt: null });
+    await expect(
+      f.host.harness.callRpc("automations_resume", f.key),
+    ).rejects.toThrow(/Inbox/);
+  });
+
+  it("holds the request across transient outages and requires a new review after any scope changes", async () => {
+    const { f, pending, list, decide } = await requestFixture();
+    f.target.status = "disconnected";
+    let row = await pending();
+    await expect(decide(row, "approve")).rejects.toThrow();
+    expect((await list())[0]).toMatchObject({
+      state: "pending",
+      unavailable: "Offline",
+    });
+    f.target.status = "connected";
+
+    for (const change of [
+      () => writeFile(f.path, "echo edited"),
+      () =>
+        f.host.harness.callRpc("automations_update", {
+          ...f.key,
+          script: { env: { EXPLICIT: "replacement" } },
+        }),
+      () =>
+        f.host.harness.callRpc("automations_update", {
+          ...f.key,
+          trigger: {
+            triggerType: "schedule",
+            cron: "0 9 * * *",
+            timezone: "UTC",
+          },
+        }),
+      () => {
+        f.source.sources[0]!.path = "/different";
+      },
+      () => {
+        f.target.createdAt += 1;
+      },
+    ]) {
+      await change();
+      await expect(decide(row, "approve")).rejects.toThrow();
+      expect((await list())[0]).toMatchObject({ state: "changed" });
+      const next = await pending();
+      expect(next.id).not.toBe(row.id);
+      await expect(
+        decide({ ...next, review: row.review }, "approve"),
+      ).rejects.toThrow();
+      row = next;
+    }
+
+    expect(f.host.harness.experimental_hostRpcCalls).toHaveLength(0);
+  });
+
+  it("pauses an approved script on scope change, retaining its exact first run status", async () => {
+    const { f, pending, decide, list } = await requestFixture();
+    const row = await pending();
+    const listener = observeCompletedRun(f.host, f.key.automationId);
+
+    try {
+      await decide(row, "approve");
+      expect(await listener.completedRun).toMatchObject({
+        status: "succeeded",
+      });
+    } finally {
+      listener.stop();
+    }
+
+    const db = f.host.api.storage.database();
+    db.prepare(`INSERT INTO automation_runs
+      (id,automation_id,run_mode,status,trigger,scheduled_for,started_at,finished_at)
+      VALUES ('later',?,'script','failed','schedule',?,?,?)`).run(
+      f.key.automationId,
+      Date.now() + 1,
+      Date.now() + 1,
+      Date.now() + 2,
+    );
+    expect((await list())[0]).toMatchObject({
+      state: "approved",
+      runStatus: "succeeded",
+    });
+    await expect(
+      f.host.harness.callRpc("automations_update", {
+        ...f.key,
+        script: { env: { EXPLICIT: "replacement" } },
+      }),
+    ).resolves.toMatchObject({ enabled: false, nextRunAt: null });
+    expect((await list())[0]).toMatchObject({
+      state: "changed",
+      nextRunAt: null,
+    });
+    expect((await pending()).id).not.toBe(row.id);
+    await expect(
+      f.host.harness.callRpc("automations_resume", f.key),
+    ).rejects.toThrow(/Inbox/);
+    expect(f.host.harness.experimental_hostRpcCalls).toHaveLength(1);
+  });
+
+  it("rolls back approval, schedule and run claim together when activation fails", async () => {
+    const { f, pending, decide, list } = await requestFixture();
+    const row = await pending();
+    const db = f.host.api.storage.database();
+    db.exec(`CREATE TRIGGER reject_resume BEFORE UPDATE OF enabled ON automations
+      WHEN NEW.enabled=1 BEGIN SELECT RAISE(ABORT,'resume failed'); END;`);
+    await expect(decide(row, "approve")).rejects.toThrow(/resume failed/);
+    expect((await list())[0]).toEqual(row);
+    expect(db.prepare("SELECT * FROM script_machine_events").all()).toEqual([]);
+    expect(db.prepare("SELECT * FROM automation_runs").all()).toEqual([]);
+    expect(f.host.harness.experimental_hostRpcCalls).toHaveLength(0);
+  });
 
   it("requires a verified owner app and rejects stale reviews, cross-target edits and replays", async () => {
     const f = await machineFixture();

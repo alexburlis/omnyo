@@ -2,6 +2,7 @@ import { expect, it } from "vitest";
 import { createFakePluginHost } from "./fixtures/owner-host.js";
 import {
   PREDICTION_CONTEXT_BUDGET_BYTES,
+  PREDICTION_CONTEXT_ERROR,
   predictionContext,
 } from "./prediction-context.js";
 
@@ -264,7 +265,7 @@ it("reads complete message context past ten thousand irrelevant tool completions
   }
 });
 
-it("keeps the first request and the newest messages when the chat exceeds the size limit", async () => {
+it("retains owner corrections ahead of old replies within the same byte limit", async () => {
   const filler = "x".repeat(20_000);
 
   const events: TestEvent[] = [
@@ -277,8 +278,21 @@ it("keeps the first request and the newest messages when the chat exceeds the si
       },
     },
     { seq: 2, type: "turn/input/accepted", data: { clientRequestId: "first" } },
-    ...Array.from({ length: 60 }, (_, index) => ({
-      seq: index + 3,
+    {
+      seq: 3,
+      type: "client/turn/requested",
+      data: {
+        requestId: "scope-change",
+        input: [{ type: "text", text: "Verify the backup too." }],
+      },
+    },
+    {
+      seq: 4,
+      type: "turn/input/accepted",
+      data: { clientRequestId: "scope-change" },
+    },
+    ...Array.from({ length: 58 }, (_, index) => ({
+      seq: index + 5,
       type: "item/completed",
       data: {
         item: { id: String(index), type: "agentMessage", text: filler },
@@ -329,7 +343,12 @@ it("keeps the first request and the newest messages when the chat exceeds the si
         text: "Earlier messages are omitted to fit the prediction size limit.",
       },
     ]);
-    expect(context[2].seq).toBeGreaterThan(3);
+    expect(context[2]).toEqual({
+      seq: 3,
+      role: "user",
+      text: "Verify the backup too.",
+    });
+    expect(context[3].seq).toBeGreaterThan(5);
     expect(context.slice(-2)).toEqual([
       { seq: 63, role: "user", text: "Continue with the key setup." },
       { seq: 65, role: "assistant", text: "Waiting on you." },
@@ -341,6 +360,51 @@ it("keeps the first request and the newest messages when the chat exceeds the si
           index === 0 ? true : message.seq > context[index + 1].seq,
         ),
     ).toBe(true);
+  } finally {
+    await host.harness.dispose();
+  }
+});
+
+it("does not silently lose a request when the owner inputs alone exceed the budget", async () => {
+  const host = eventHost([
+    {
+      seq: 1,
+      type: "client/turn/requested",
+      data: {
+        requestId: "first",
+        input: [{ type: "text", text: "Verify the backup." }],
+      },
+    },
+    { seq: 2, type: "turn/input/accepted", data: { clientRequestId: "first" } },
+    {
+      seq: 3,
+      type: "client/turn/requested",
+      data: {
+        requestId: "correction",
+        input: [
+          {
+            type: "text",
+            text: "ü".repeat(PREDICTION_CONTEXT_BUDGET_BYTES / 2),
+          },
+        ],
+      },
+    },
+    {
+      seq: 4,
+      type: "turn/input/accepted",
+      data: { clientRequestId: "correction" },
+    },
+    {
+      seq: 5,
+      type: "item/completed",
+      data: { item: { type: "agentMessage", text: "The backup is verified." } },
+    },
+  ]);
+
+  try {
+    await expect(
+      predictionContext(host.api, "codex", 5, new AbortController().signal),
+    ).rejects.toThrow(PREDICTION_CONTEXT_ERROR);
   } finally {
     await host.harness.dispose();
   }

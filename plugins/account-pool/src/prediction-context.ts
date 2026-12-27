@@ -89,18 +89,19 @@ export async function predictionContext(
 ): Promise<string> {
   const requests = new Map<string, ContextMessage>();
   const window: ContextMessage[] = [];
+  const earlierRequests: ContextMessage[] = [];
 
   let first: ContextMessage | undefined;
-  let windowBytes = 2;
+  let retainedBytes = 2;
   let omitted = false;
   let afterSeq = 0;
   let complete = false;
 
   const keep = (message: ContextMessage) => {
     window.push(message);
-    windowBytes += messageBytes(message);
+    retainedBytes += messageBytes(message);
 
-    if (!omitted && windowBytes <= PREDICTION_CONTEXT_BUDGET_BYTES) return;
+    if (!omitted && retainedBytes <= PREDICTION_CONTEXT_BUDGET_BYTES) return;
     omitted = true;
 
     const headBytes =
@@ -108,13 +109,18 @@ export async function predictionContext(
 
     while (
       window.length > 0 &&
-      (windowBytes + headBytes > PREDICTION_CONTEXT_BUDGET_BYTES ||
+      (retainedBytes + headBytes > PREDICTION_CONTEXT_BUDGET_BYTES ||
         (first?.seq !== undefined && (window[0]?.seq ?? 0) <= first.seq))
     ) {
       const dropped = window.shift();
 
-      if (dropped) windowBytes -= messageBytes(dropped);
+      if (dropped?.role === "user" && dropped !== first)
+        earlierRequests.push(dropped);
+      else if (dropped) retainedBytes -= messageBytes(dropped);
     }
+
+    if (retainedBytes + headBytes > PREDICTION_CONTEXT_BUDGET_BYTES)
+      throw new Error(PREDICTION_CONTEXT_ERROR);
   };
 
   while (afterSeq < throughSeq) {
@@ -170,7 +176,12 @@ export async function predictionContext(
   }
 
   const context = omitted
-    ? [...(first ? [first] : []), OMITTED_HISTORY, ...window]
+    ? [
+        ...(first ? [first] : []),
+        OMITTED_HISTORY,
+        ...earlierRequests,
+        ...window,
+      ]
     : window;
 
   const serialized = JSON.stringify(context);

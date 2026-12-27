@@ -17,7 +17,7 @@ lists its chats in sections:
 - **Failed** with the failure reason and retry actions
 - **Working**
 - **Pinned**
-- **Open**
+- **Chats** with Open, Unassessed and Ready to archive rows
 - folded **Waiting** bar with live status and a button for wait details
 - folded **Shelf** last
 
@@ -54,7 +54,7 @@ Working rows show the current step and progress. Click a card to open it.
 | 1–9          | Pick from the open menu, or answer a question's choice |
 | Z            | Undo the last move                                     |
 
-The Inbox groups chats into Needs you, Failed, Working, Open, Waiting and
+The Inbox groups chats into Needs you, Failed, Working, Results, Waiting and
 Shelf. Waiting starts folded. Empty groups stay hidden by default and fold
 state persists. Drag headings to reorder, or right-click / open Settings →
 **Inbox sections** to configure visibility. Refresh failures keep the last

@@ -277,6 +277,86 @@ describe("plugin api.sdk bind gate", () => {
     await rm(workDir, { recursive: true, force: true });
   });
 
+  it("preserves tool ownership and order while registrations change between configurations", async () => {
+    for (const id of ["zulu", "alpha"]) {
+      await service.installPath(
+        await writePlugin(workDir, {
+          name: `omnyo-plugin-${id}`,
+          serverSource: "export default function plugin() {}",
+        }),
+      );
+    }
+
+    const register = (pluginId: string, name: string) =>
+      requireApi(service, pluginId).agents.registerTool({
+        name,
+        description: name,
+        parameters: { type: "object" },
+        execute: () => name,
+      });
+
+    register("zulu", "shared");
+    register("alpha", "shared");
+    register("alpha", "search");
+    register("alpha", "hidden");
+    register("alpha", "read");
+
+    const parameters = {
+      type: "object",
+      properties: { q: { type: "string" } },
+    };
+
+    let firstPass = true;
+
+    requireApi(service, "alpha").agents.configure(() => {
+      if (firstPass) {
+        firstPass = false;
+        register("zulu", "late");
+      }
+
+      return { tools: ["read", { name: "search", parameters }], skills: [] };
+    });
+
+    const resolve = () =>
+      service.resolveAgentConfiguration({
+        context: agentConfigurationContext("thread-tools"),
+        skillIdsByPlugin: new Map(),
+      });
+
+    const first = await resolve();
+    expect(first.tools).toMatchObject([
+      { pluginId: "alpha", tool: { name: "search", inputSchema: parameters } },
+      {
+        pluginId: "alpha",
+        tool: { name: "read", inputSchema: { type: "object" } },
+      },
+      { pluginId: "zulu", tool: { name: "shared" } },
+    ]);
+    expect(service.findAgentTool("search")?.record.inputSchema).toEqual({
+      type: "object",
+    });
+    expect(service.findAgentTool("shared")?.pluginId).toBe("zulu");
+    expect(service.findAgentTool("late")?.pluginId).toBe("zulu");
+    expect(service.listAgentTools().map(({ tool }) => tool.name)).toEqual([
+      "search",
+      "hidden",
+      "read",
+      "shared",
+      "late",
+    ]);
+
+    expect((await resolve()).tools.map(({ tool }) => tool.name)).toEqual([
+      "search",
+      "read",
+      "shared",
+      "late",
+    ]);
+
+    await service.setEnabled("zulu", false);
+    expect(service.findAgentTool("shared")).toBeUndefined();
+    expect((await resolve()).tools).toEqual(first.tools.slice(0, 2));
+  });
+
   it("throws a descriptive error before bindSdk and resolves after", async () => {
     const rootDir = await writePlugin(workDir, {
       name: "omnyo-plugin-gate",

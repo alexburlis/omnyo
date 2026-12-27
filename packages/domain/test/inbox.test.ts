@@ -1513,7 +1513,7 @@ describe("server-owned family state", () => {
       facts: family({ chats: [chat({ optionalQuestions: [question] })] }),
       state: "finished",
       kind: "unassessed",
-      text: "Finished, not assessed",
+      text: "No completion assessment is available.",
     },
     {
       name: "8 checking with optional question",
@@ -1588,7 +1588,7 @@ describe("server-owned family state", () => {
       }),
       state: "finished",
       kind: "recap",
-      text: "Delivered the build.",
+      text: "Build delivered",
     },
     {
       name: "12 shelved results ignore ask",
@@ -1611,7 +1611,7 @@ describe("server-owned family state", () => {
       }),
       state: "finished",
       kind: "unassessed",
-      text: "Finished, not assessed",
+      text: "No completion assessment is available.",
     },
     {
       name: "12 scheduled send does not delay results",
@@ -1621,7 +1621,7 @@ describe("server-owned family state", () => {
       }),
       state: "finished",
       kind: "unassessed",
-      text: "Finished, not assessed",
+      text: "No completion assessment is available.",
     },
     {
       name: "13 checking without results",
@@ -1697,7 +1697,7 @@ describe("server-owned family state", () => {
       facts: family(),
       state: "finished",
       kind: "unassessed",
-      text: "Finished, not assessed",
+      text: "No completion assessment is available.",
     },
     {
       name: "8 optional child question preserves the idle lifecycle",
@@ -1714,7 +1714,7 @@ describe("server-owned family state", () => {
       }),
       state: "finished",
       kind: "unassessed",
-      text: "Finished, not assessed",
+      text: "No completion assessment is available.",
     },
     {
       name: "12 stale ask cannot request an answer",
@@ -1728,7 +1728,7 @@ describe("server-owned family state", () => {
       }),
       state: "finished",
       kind: "unassessed",
-      text: "Finished, not assessed: the chat changed since its assessment",
+      text: "The chat changed since its assessment.",
     },
     {
       name: "9 assessed ask stays visible without receipts",
@@ -1927,6 +1927,40 @@ describe("server-owned family state", () => {
     const goal = projectInboxFamily(cases[13]!.facts);
     expect(goal.card?.primary).toEqual({ kind: "ok", thenWaits: "Goal" });
     expect(goal.card?.causes).toHaveLength(1);
+  });
+
+  it("shows why a mixed group of finished runs is still open", () => {
+    const entries = [true, false].map((ready, i) =>
+      projectInboxFamily(
+        family({
+          rootId: String(i),
+          automationId: "same",
+          receipts: [receipt("r" + i, i + 1, { threadId: String(i) })],
+          assessment: assess({
+            reason: ready ? "Shipped." : "Review pending.",
+            archiveReady: ready,
+            archiveEligible: true,
+            recap: "Build completed.",
+          }),
+        }),
+      ),
+    );
+
+    for (const order of [entries, [...entries].reverse()]) {
+      const group = buildInboxSnapshot({
+        entries: order,
+        now: 10,
+        revision: "r",
+        lastMove: null,
+      }).inbox;
+
+      expect(group).toHaveLength(1);
+      expect(group[0]).toMatchObject({
+        archiveReady: false,
+        reason: { text: "Review pending." },
+        recap: "Build completed.",
+      });
+    }
   });
 
   it("takes the strongest run member state without changing its group primary", () => {

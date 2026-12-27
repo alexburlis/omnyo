@@ -1,13 +1,15 @@
 import type { CSSProperties, ReactNode } from "react";
 import { matchPath, useLocation } from "react-router-dom";
-import { AppPageHeader } from "@/components/layout/AppPageHeader";
+import {
+  AppPageHeader,
+  HEADER_SEAM_CLASS,
+} from "@/components/layout/AppPageHeader";
 import { SettingsSidebarContent } from "@/components/settings/SettingsSidebar";
 import {
   SETTINGS_NAV_SECTIONS,
   type SettingsSectionId,
 } from "@/components/settings/settings-sections";
 import {
-  Sidebar,
   SidebarInset,
   SidebarProvider,
   SidebarTrigger,
@@ -72,22 +74,11 @@ export function SettingsStoryChrome({
       className="h-screen min-h-[640px] bg-background"
       style={{ "--omnyo-shell-height": "100vh" } as CSSProperties}
     >
-      <Sidebar>
-        <SettingsSidebarContent
-          isResizing={false}
-          navigation={{
-            activePluginId: null,
-            activeSection: resolvedActiveSection,
-            pluginEntries: [],
-            sections: SETTINGS_NAV_SECTIONS,
-          }}
-          onResizeMouseDown={() => {}}
-          testIdPrefix="settings-story"
-        />
-      </Sidebar>
       <SidebarInset>
         <div className="relative flex h-full min-h-0 min-w-0 flex-col">
           <AppPageHeader
+            className={HEADER_SEAM_CLASS}
+            showBottomFade={false}
             center={
               <div className="flex min-w-0 items-center gap-2">
                 <SidebarTrigger className="-ml-2" />
@@ -95,16 +86,32 @@ export function SettingsStoryChrome({
               </div>
             }
           />
-          <main className="flex min-h-0 flex-1 flex-col p-4 md:p-5">
-            {contentOwnsPageShell ? (
-              children
-            ) : (
-              <PageShell contentClassName="pt-4 md:pt-5">
-                <div className="mx-auto w-full max-w-3xl space-y-10">
-                  {children}
-                </div>
-              </PageShell>
-            )}
+          <main className="@container/settings-page flex min-h-0 flex-1 overflow-hidden">
+            <aside
+              aria-label="Settings"
+              className="flex w-56 shrink-0 flex-col border-r border-border-seam-vertical/60 @[48rem]/settings-page:w-60 @[64rem]/settings-page:w-64"
+            >
+              <SettingsSidebarContent
+                navigation={{
+                  activePluginId: null,
+                  activeSection: resolvedActiveSection,
+                  pluginEntries: [],
+                  sections: SETTINGS_NAV_SECTIONS,
+                }}
+                testIdPrefix="settings-story"
+              />
+            </aside>
+            <div className="flex min-h-0 min-w-0 flex-1 flex-col p-4 md:p-5">
+              {contentOwnsPageShell ? (
+                children
+              ) : (
+                <PageShell contentClassName="pt-4 md:pt-5">
+                  <div className="mx-auto w-full max-w-3xl space-y-10">
+                    {children}
+                  </div>
+                </PageShell>
+              )}
+            </div>
           </main>
         </div>
       </SidebarInset>

@@ -62,6 +62,82 @@ afterEach(() => {
   for (const value of fixtures.splice(0)) value.database.close();
 });
 
+describe("idle dispatcher", () => {
+  test("leaves waiting instances untouched until actual work arrives", async () => {
+    const f = fixture();
+    const { instance } = await publish(f);
+    const { instanceId } = instance;
+    const changes = f.database.prepare("SELECT total_changes() AS writes");
+    const initial = changes.get();
+
+    for (let i = 0; i < 60; i++) await advanceTick(f);
+    expect(changes.get()).toEqual(initial);
+    signal(f.service, instanceId);
+    await advanceTick(f);
+    expect(f.adapter.starts).toHaveLength(1);
+    expect(changes.get()).not.toEqual(initial);
+  });
+
+  test("does not rewrite a paused run", async () => {
+    const f = fixture();
+    const { instance } = await publish(f);
+    f.service.controlInstance({
+      instanceId: instance.instanceId,
+      expectedControlRevision: instance.controlRevision,
+      operation: "pause",
+      requestId: "pause",
+    });
+    const changes = f.database.prepare("SELECT total_changes() AS writes");
+    const initial = changes.get();
+    await advanceTick(f);
+    expect(changes.get()).toEqual(initial);
+  });
+
+  test("keeps unchanged admission read-only and starts the queued step when free", async () => {
+    const f = fixture();
+    const { machine, version, instance } = await publish(f);
+
+    const second = await f.service.startInstance({
+      machineId: machine.machineId,
+      versionId: version.versionId,
+      environmentId: "environment",
+      home: { kind: "none" },
+      requestId: "queued",
+    });
+
+    signal(f.service, instance.instanceId);
+    signal(f.service, second.instanceId);
+    await f.service.tick();
+    expect(f.adapter.starts).toHaveLength(1);
+    const changes = f.database.prepare("SELECT total_changes() AS writes");
+    const initial = changes.get();
+    await f.service.tick();
+    expect(changes.get()).toEqual(initial);
+    f.adapter.settle(f.adapter.starts[0]!);
+    await advanceTick(f, 30_000);
+    expect(f.adapter.starts).toHaveLength(2);
+  });
+
+  test("reaches waiting work beyond a full idle batch without changing timestamps", async () => {
+    const f = fixture();
+    const { instance } = await publish(f);
+
+    const insert = f.database.prepare(`INSERT INTO sm_instances
+      SELECT ?,machine_id,version_id,project_id,environment_id,lifecycle,updated_at,
+      json_set(document,'$.instanceId',?) FROM sm_instances WHERE id=?`);
+
+    for (let i = 0; i < 100; i++) {
+      const id = "000-idle-" + i;
+      insert.run(id, id, instance.instanceId);
+    }
+
+    signal(f.service, instance.instanceId);
+    await f.service.tick();
+    await f.service.tick();
+    expect(f.adapter.starts).toHaveLength(1);
+  });
+});
+
 describe("durable execution boundary", () => {
   test("pins versions, deduplicates accepted input and dispatches only once after a committed transition", async () => {
     const f = fixture();

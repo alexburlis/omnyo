@@ -99,7 +99,11 @@ import {
   makeSidebarBootstrapResponse,
 } from "@/test/fixtures/projects";
 import { SidebarUpdatesBadge } from "./SidebarUpdatesBadge";
-import { AppNavRail, type AppBrowser } from "./AppNavRail";
+import {
+  AppNavRail,
+  PrimaryPluginNavUnreadDot,
+  type AppBrowser,
+} from "./AppNavRail";
 import { SidebarFooterBar } from "./SidebarFooterBar";
 import { SidebarVisibilityCustomize } from "./SidebarVisibilityControls";
 import { SidebarNavigationModelProvider } from "./SidebarNavigationModel";
@@ -112,6 +116,7 @@ import { SidebarListHeader } from "./SidebarListHeader";
 import { hoveredRailSpaceAtom } from "./rail-hover-outline";
 
 const mocks = vi.hoisted(() => ({
+  pendingApprovals: 0,
   dispatch: vi.fn(),
   beginSplitDrag: vi.fn<(options: SplitDragStart) => void>(),
   railJump: (_index: number): boolean => false,
@@ -126,6 +131,10 @@ const mocks = vi.hoisted(() => ({
     latestVersion: string | null;
   } | null,
   acknowledgeMachines: vi.fn(),
+}));
+
+vi.mock("@/components/approvals/AutomationApprovals", () => ({
+  usePendingApprovalCount: () => mocks.pendingApprovals,
 }));
 
 vi.mock("@/lib/split-drag", async (importOriginal) => ({
@@ -171,10 +180,6 @@ vi.mock("@/components/sidebar/AppSidebar", () => ({
       )}
     </>
   ),
-}));
-
-vi.mock("@/components/settings/SettingsSidebar", () => ({
-  SettingsSidebar: () => null,
 }));
 
 vi.mock("@/components/tools/ResourceSidebar", () => ({
@@ -528,6 +533,7 @@ beforeEach(() => {
   mocks.connectionProblem = null;
   mocks.machineAttentionLabel = null;
   mocks.desktopInfo = null;
+  mocks.pendingApprovals = 0;
   setPluginSlotRegistrations(
     "skill-discovery",
     registrationSet({
@@ -1527,6 +1533,34 @@ describe("App strip", () => {
     }
   });
 
+  it("marks the closed phone drawer while Inbox approvals are waiting", () => {
+    registerAllSpaces();
+    mocks.pendingApprovals = 1;
+    const { container, rerender } = render(<PrimaryPluginNavUnreadDot />);
+    expect(container.querySelector("[data-slot=nav-badge]")).toBeTruthy();
+    mocks.pendingApprovals = 0;
+    rerender(<PrimaryPluginNavUnreadDot />);
+    expect(container.querySelector("[data-slot=nav-badge]")).toBeNull();
+  });
+
+  it.each([true, false])(
+    "counts pending approvals on the Inbox tile (compact %s)",
+    (isCompactViewport) => {
+      registerAllSpaces();
+      mocks.pendingApprovals = 3;
+      renderRail(THREAD_PATH, { isCompactViewport });
+      expect(
+        railButton("Inbox").querySelector("[data-slot=nav-badge]")?.textContent,
+      ).toBe("3");
+      mocks.pendingApprovals = 0;
+      fireEvent.click(railButton("Inbox"));
+      expect(pathname()).toBe(spaceRoots.Inbox);
+      expect(
+        railButton("Inbox").querySelector("[data-slot=nav-badge]"),
+      ).toBeNull();
+    },
+  );
+
   it("opens the cross-project Inbox beside Chats without taking the Bots shortcut", () => {
     registerAllSpaces();
     renderRail(THREAD_PATH);
@@ -1553,6 +1587,28 @@ describe("App strip", () => {
     expect(title.textContent).toBe("Docs");
     fireEvent.click(railButton("Chats"));
     expect(title.textContent).toBe("Chats");
+  });
+
+  it("keeps the left sidebar title on the active space when Settings opens", () => {
+    registerSpacePanels();
+    renderRail(THREAD_PATH);
+    const title = screen.getByTestId("window-left-top-row");
+    expect(title.textContent).toBe("Chats");
+
+    openSettings();
+    expect(pathname()).toBe(SETTINGS_ROUTE_PATH);
+    expect(title.textContent).toBe("Chats");
+    expect(railButton("Chats").getAttribute("aria-selected")).toBe("false");
+    expect(railButton("Close Settings")).toBeDefined();
+
+    fireEvent.click(railButton("Tasks"));
+    expect(title.textContent).toBe("Tasks");
+
+    openSettings();
+    expect(pathname()).toBe(SETTINGS_ROUTE_PATH);
+    expect(title.textContent).toBe("Tasks");
+    expect(railButton("Tasks").getAttribute("aria-selected")).toBe("false");
+    expect(railButton("Close Settings")).toBeDefined();
   });
 
   it("opens the app switcher from the title and searches apps and tools", async () => {

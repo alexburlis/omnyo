@@ -111,6 +111,7 @@ import {
   getPluginPanelRouteIntent,
   getPluginsRouteIntent,
 } from "@/lib/route-intent-preload";
+import { usePendingApprovalCount } from "@/components/approvals/AutomationApprovals";
 import { useIsChatOnlyMember } from "@/lib/team";
 import type { ExperimentalPluginNavPanelBadge } from "@omnyo/plugin-sdk";
 import {
@@ -150,15 +151,34 @@ export interface NavRailCustomizeState {
   onOpenChange: (isOpen: boolean) => void;
 }
 
+function useInboxApprovalBadge(
+  available: boolean,
+): ExperimentalPluginNavPanelBadge | undefined {
+  const count = usePendingApprovalCount();
+
+  return available && count > 0 ? { count, tone: "attention" } : undefined;
+}
+
 export function PrimaryPluginNavUnreadDot() {
   const entries = usePluginNavPanelChrome();
   const { badges, observers } = useRailPluginBadges(entries);
 
-  const badge = aggregateRailBadges(
-    getPrimaryPluginNavPanels(entries)
-      .map(({ chrome }) => badges.get(`${chrome.pluginId}/${chrome.id}`))
-      .filter((value) => value !== undefined),
+  const isChatOnlyMember = useIsChatOnlyMember();
+
+  const approvals = useInboxApprovalBadge(
+    !isChatOnlyMember &&
+      entries.some(
+        ({ chrome }) =>
+          `${chrome.pluginId}/${chrome.id}` === INBOX_NAVIGATION_ITEM_ID,
+      ),
   );
+
+  const badge = aggregateRailBadges([
+    approvals,
+    ...getPrimaryPluginNavPanels(entries).map(({ chrome }) =>
+      badges.get(`${chrome.pluginId}/${chrome.id}`),
+    ),
+  ]);
 
   const mark = railToolBadge(badge);
 
@@ -450,7 +470,9 @@ export function AppNavRail({
 
   const size = useAtomValue(railScaleAtom);
   const { keys, togglePin, movePin } = useRailItems();
-  const { badges, observers } = useRailPluginBadges(navPanelChrome);
+
+  const { badges: pluginBadges, observers } =
+    useRailPluginBadges(navPanelChrome);
 
   const toolItems = items.filter(
     (item) =>
@@ -675,6 +697,12 @@ export function AppNavRail({
     availableSpaces.map((space) => [space.id, space]),
   );
 
+  const approvals = useInboxApprovalBadge(spacesById.has("inbox"));
+
+  const badges = approvals
+    ? new Map(pluginBadges).set("inbox", approvals)
+    : pluginBadges;
+
   const spaces = isChatOnlyMember
     ? availableSpaces
     : keys.flatMap((id) => spacesById.get(id) ?? []);
@@ -768,11 +796,10 @@ export function AppNavRail({
     (space) => space.id === (resolvedSpace ?? shownSpace),
   )?.label;
 
-  const title = !isAppMode
-    ? activeItemId === PLUGINS_NAVIGATION_ITEM_ID
+  const title =
+    activeItemId === PLUGINS_NAVIGATION_ITEM_ID
       ? "Plugins"
-      : "Settings"
-    : (toolsById.get(activeItemId ?? "")?.label ?? spaceLabel ?? "Apps");
+      : (toolsById.get(activeItemId ?? "")?.label ?? spaceLabel ?? "Apps");
 
   const foldApps = !useInterfaceOption("apps");
   const [disclosed, setDisclosed] = useAtom(appStripDisclosedAtom);
@@ -912,7 +939,7 @@ export function AppNavRail({
               ? badges.get("automations/automations")
               : space.id === "work"
                 ? badges.get("tasks/tasks")
-                : undefined
+                : badges.get(space.id)
       }
       onOpenSpace={handleOpenSpace}
       onOpenComposer={

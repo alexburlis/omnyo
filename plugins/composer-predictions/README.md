@@ -91,7 +91,7 @@ Codex models** settings section, the Command Palette, or
 `omnyo composer-predictions models` / `omnyo composer-predictions config`.
 Cached suggestions and dismissals for unchanged chats remain available.
 
-Fixed Codex returns an advisory archive-readiness verdict. Same chat uses the matching agent outcome report for archive readiness. Only verified implementations and completed operational actions qualify for archive recommendations. Answers, investigations, reviews, recommendations, plans and drafts are informational even when fully delivered.
+Fixed Codex returns an advisory archive-readiness verdict. Same chat uses the matching agent outcome report for archive readiness. Answers, investigations, reviews, recommendations, plans and drafts are informational. Either informational work or an action can be ready to archive when the user has received everything requested.
 Ready also requires that the whole requested outcome is delivered with proportionate
 evidence and no material obligation remains. Earlier commitments and later
 corrections still count. A finished plan, audit, draft, preparation step or bounded
@@ -112,8 +112,11 @@ In **Same chat** mode, agents can use `report_chat_outcome` before their reply t
 and brief verification reason (aim <= 80 characters each, without SHAs, paths,
 URLs, commands, HTTP codes, or logs), or a blocker and next step, outside the
 visible reply. In **Fixed Codex** mode, `report_chat_outcome` is omitted so the agent does not run end-of-turn bookkeeping tools; the post-turn prediction evaluates archive readiness (and, when Glance is enabled, populates the Glance card) in the same call. Reports apply only to the input and successful turn they came
-from. A reported blocker overrides a positive prediction. Older replies with
-explicit `Not ready:` reports can still keep a chat open.
+from. A reported blocker overrides a positive prediction. Reply wording alone cannot set or override a verdict.
+For open work, include the next `owner` (agent, user, external or unknown).
+If the evidence cannot establish delivery, use `status: "unassessed"` with a
+`reason`. For completed work, set `keepOpenReason` only when the user explicitly
+wants to keep the conversation open.
 
 When prediction allowance runs out, a current report can supply the
 assessment. A previously checked prediction can be reused for the same turn,
@@ -169,9 +172,11 @@ are open. One completed turn needs one inference. When Omnyo compacts an idle
 chat on its own before its prompt cache expires, the stored suggestion and verdict
 stay current, and the compaction starts no inference.
 
-Cached predictions are restored only when the completed turn, conversation
-basis and assessment version still match. Results from older policies are
-reassessed. Bump `ASSESSMENT_VERSION` in `contract.ts` when assessment rules
+Cached predictions require the same completed turn and conversation basis.
+Version 3 combined completion with the older archive policy. On upgrade we
+keep its drafts, dismissed drafts and explicit requests or waits. Other old
+verdicts become Unassessed until a fresh assessment. Reading the cache never
+starts a model call. Earlier cache formats require reassessment. Bump `ASSESSMENT_VERSION` in `contract.ts` when assessment rules
 change. A failed attempt may reuse a still-current verdict. Reading prediction
 state does not start inference. A skipped running chat publishes nothing, and core
 reports its live work instead. A chat that background predictions will not assess,

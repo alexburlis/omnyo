@@ -405,7 +405,7 @@ export const PROJECT_SECTIONS: readonly SectionDefinition[] = [
   { key: "failed", label: "Failed", folded: false },
   { key: "run", label: "Working", folded: false },
   { key: "pinned", label: "Pinned", folded: false },
-  { key: "open", label: "Open", folded: false },
+  { key: "open", label: "Chats", folded: false },
   { key: "waiting", label: "Waiting", folded: true },
 ];
 

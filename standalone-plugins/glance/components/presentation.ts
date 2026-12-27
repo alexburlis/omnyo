@@ -6,6 +6,7 @@ import { cleanOverviewText } from "./overview";
 export type PresentationStatus =
   | CardStatus
   | "finished"
+  | "unassessed"
   | "waiting"
   | "open"
   | "idle"
@@ -36,6 +37,7 @@ const currentHeadlines: Record<PresentationStatus, string> = {
   working: "The agent is continuing this task",
   done: "The agent reported a completed result",
   finished: "The chat finished",
+  unassessed: "Archive readiness has not been assessed",
   waiting: "The agent is waiting to continue",
   open: "Nothing is running in this chat",
   idle: "The agent is idle",
@@ -60,7 +62,7 @@ function updatedStatus(source: PresentationSource, status: PresentationStatus): 
   };
 }
 
-function workStatus(source: PresentationSource, work: WorkSummary): PresentationStatus {
+function workStatus(work: WorkSummary, source?: PresentationSource): PresentationStatus {
   const label = work.primary.label;
 
   if (label === "ready-to-archive") return "done";
@@ -69,9 +71,11 @@ function workStatus(source: PresentationSource, work: WorkSummary): Presentation
 
   if (label !== "open") return label;
 
-  if (source.status === "done") return "done";
+  const { code } = work.primary.reason;
 
-  if (source.status === "blocked" && !source.stale) return "blocked";
+  if (code.startsWith("assessment-") || code === "unverified-work") return "unassessed";
+
+  if (source?.status === "blocked" && !source.stale && code !== "assessed-open") return "blocked";
 
   return "open";
 }
@@ -95,7 +99,7 @@ export function formatNextActors(status: PresentationStatus, work: WorkSummary):
 }
 
 function workPresentation(source: PresentationSource, work: WorkSummary): CardPresentation {
-  const status = workStatus(source, work);
+  const status = workStatus(work, source);
 
   if (status === source.status) return updatedStatus(source, status);
 
@@ -106,8 +110,12 @@ function workPresentation(source: PresentationSource, work: WorkSummary): CardPr
   };
 }
 
-export function serverStatus(view: ServerView): PresentationStatus {
+export function serverStatus(view: ServerView, work?: WorkSummary | null): PresentationStatus {
   switch (view.state) {
+    case "member":
+      if (view.stale || !work) return "unassessed";
+
+      return work.primary.label === "ready-to-archive" ? "finished" : workStatus(work);
     case "failed":
       return "failed";
     case "blocked":
@@ -115,7 +123,9 @@ export function serverStatus(view: ServerView): PresentationStatus {
     case "needs-you":
       return "needs-you";
     case "finished":
-      return "finished";
+      if (view.stale || view.reason.kind === "unassessed") return "unassessed";
+
+      return view.archiveReady ? "finished" : "open";
     case "archive":
       return "done";
     case "waiting":
@@ -127,24 +137,11 @@ export function serverStatus(view: ServerView): PresentationStatus {
   }
 }
 
-export function inboxStatus(view: ServerView, _work: WorkSummary | null): PresentationStatus {
-  return serverStatus(view);
-}
-
 export function currentWorkPresentation(
   work: WorkSummary,
   view: ServerView | null,
 ): CardPresentation {
-  const label = work.primary.label;
-
-  const status: PresentationStatus =
-    view === null
-      ? label === "ready-to-archive"
-        ? "done"
-        : label === "external"
-          ? "waiting"
-          : label
-      : serverStatus(view);
+  const status = view === null ? workStatus(work) : serverStatus(view, work);
 
   return {
     status,
@@ -165,16 +162,15 @@ export function cardPresentation(
   view: ServerView | null = null,
 ): CardPresentation {
   if (view !== null) {
-    const cleanedViewReason = cleanOverviewText(view.reason.text);
+    const cleanedViewReason = cleanOverviewText(
+      view.state === "member"
+        ? (work?.primary.reason.text ?? currentHeadlines.unassessed)
+        : view.reason.text,
+    );
+
     const cleanedSourceHeadline = cleanOverviewText(source.headline);
 
-    const preserveReportedDoneHeadline =
-      !source.stale &&
-      source.status === "done" &&
-      view.state === "finished" &&
-      view.reason.kind === "recap";
-
-    const status = inboxStatus(view, work);
+    const status = serverStatus(view, work);
 
     const previous =
       status !== source.status && !(status === "finished" && source.status === "done");
@@ -187,13 +183,12 @@ export function cardPresentation(
 
     return {
       status,
-      headline:
-        preserveReportedDoneHeadline || keepWorkingUpdate
-          ? (cleanedSourceHeadline ?? cleanedViewReason ?? source.headline)
-          : (cleanedViewReason ?? cleanedSourceHeadline ?? source.headline),
+      headline: keepWorkingUpdate
+        ? (cleanedSourceHeadline ?? cleanedViewReason ?? source.headline)
+        : (cleanedViewReason ?? cleanedSourceHeadline ?? source.headline),
       blocker: status === "blocked" ? (source.blocker ?? null) : null,
       next: previous
-        ? work && workStatus(source, work) === status
+        ? work && workStatus(work, source) === status
           ? formatNextActors(status, work)
           : null
         : (source.next ?? null),

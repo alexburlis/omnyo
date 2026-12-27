@@ -180,6 +180,24 @@ export function ComposerEditorSlot({
 
   useLayoutEffect(() => {
     const scroller = scrollContainerRef.current;
+
+    if (!scroller || layout !== "thread" || !hasDraft) return;
+
+    const updateFade = () => {
+      scroller.toggleAttribute("data-scrolled-above", scroller.scrollTop > 0);
+    };
+
+    updateFade();
+    scroller.addEventListener("scroll", updateFade, { passive: true });
+
+    return () => {
+      scroller.removeEventListener("scroll", updateFade);
+      scroller.removeAttribute("data-scrolled-above");
+    };
+  }, [hasDraft, layout, scrollContainerRef]);
+
+  useLayoutEffect(() => {
+    const scroller = scrollContainerRef.current;
     const form = scroller?.closest("form");
 
     if (!scroller || !form || isCompactLayout || !hasDraft) {

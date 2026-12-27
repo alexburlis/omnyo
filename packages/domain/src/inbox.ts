@@ -989,7 +989,7 @@ function notAssessedReason(facts: InboxFamilyFacts): string | null {
 
   if (assessment.availability === "missing") return null;
 
-  if (!assessment.fresh) return "the chat changed since its assessment";
+  if (!assessment.fresh) return "The chat changed since its assessment.";
 
   return assessment.reason;
 }
@@ -1565,14 +1565,14 @@ export function decideInboxState(
     return result(
       inboxStateFromWorkLabel("open", "assessed-open"),
       "recap",
-      recap || facts.assessment.reason,
+      facts.assessment.reason,
     );
   const missing = notAssessedReason(facts);
 
   return result(
     inboxStateFromWorkLabel("open", "assessment-unavailable"),
     "unassessed",
-    `Finished, not assessed${missing ? `: ${missing}` : ""}`,
+    missing ?? "No completion assessment is available.",
   );
 }
 
@@ -1823,7 +1823,14 @@ function strongestMember(
 
   const strongest = members.reduce<InboxEntry | null>(
     (best, member) =>
-      best === null || rank[member.state] < rank[best.state] ? member : best,
+      best === null ||
+      rank[member.state] < rank[best.state] ||
+      (best.state === "finished" &&
+        member.state === "finished" &&
+        best.archiveReady &&
+        !member.archiveReady)
+        ? member
+        : best,
     null,
   );
 
@@ -1835,7 +1842,7 @@ function strongestMember(
     recap: strongest.recap,
     archiveReady:
       strongest.state === "finished" &&
-      members.some((member) => member.archiveReady),
+      members.every((member) => member.archiveReady),
     pendingResults: members.reduce(
       (sum, member) => sum + member.pendingResults,
       0,

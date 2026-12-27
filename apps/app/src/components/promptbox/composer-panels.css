@@ -41,6 +41,8 @@
   grid-column: 1 / -1;
   min-height: var(--composer-panels-reserved-height);
 }
+[data-composer-strip-action-only]
+  > [data-composer-panels]:empty[data-composer-panels-reserved],
 [data-composer-strip]:not([data-composer-strip-idle])
   > [data-composer-panels]:empty {
   display: none;
@@ -115,7 +117,30 @@
     outline-offset: -2px;
   }
 }
+[data-composer-strip-action-only] [data-mobile-archive-button] {
+  width: 100%;
+  min-height: 2.5rem;
+
+  & [data-mobile-archive-label] {
+    display: inline;
+  }
+}
 @container composer-strip (width < 28rem) {
+  [data-composer-strip-idle][data-has-trailing]:not(
+      [data-composer-strip-panel-count="1"]
+    )
+    [data-panel-toggle] {
+    padding-inline: 0.5rem;
+    gap: 0.25rem;
+
+    & [data-panel-title] {
+      flex-shrink: 1;
+    }
+
+    & [data-panel-status-text] {
+      display: none;
+    }
+  }
   [data-composer-strip]:not([data-composer-strip-panel-count="1"])
     [data-composer-panels-compact]
     > [data-panel-toggle]
@@ -194,6 +219,8 @@
     }
     & [data-composer-banner-band] {
       display: grid;
+      /* The strip has inline-size containment and cannot size an auto column. */
+      grid-template-columns: minmax(0, 1fr);
       grid-template-rows: 1fr;
       overflow: hidden;
       & > [data-composer-banner-band-clip] {
@@ -439,17 +466,33 @@
       }
     }
     & [data-app-composer-role="primary"][data-has-prompt="true"] {
-      & > [data-composer-upper-chrome] {
+      & > [data-composer-upper-chrome],
+      &
+        [data-composer-banner-band]:not(
+          :has([data-composer-strip][data-has-trailing])
+        ) {
         grid-template-rows: 0fr;
         opacity: 0;
         pointer-events: none;
         visibility: hidden;
       }
-      & [data-composer-banner-band] {
-        grid-template-rows: 0fr;
-        opacity: 0;
-        pointer-events: none;
-        visibility: hidden;
+
+      /* Keep the strip interactive while the queue and attached banners collapse. */
+      &
+        [data-composer-banner-band-content]:has(
+          > [data-composer-strip][data-has-trailing]
+        ) {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+        grid-template-rows: auto;
+        grid-auto-rows: 0;
+
+        & > :not([data-composer-strip]) {
+          min-height: 0;
+          overflow: clip;
+          visibility: hidden;
+          pointer-events: none;
+        }
       }
     }
   }
@@ -497,6 +540,9 @@
     overscroll-behavior: contain;
     overflow-y: auto;
     font-size: 16px;
+    &[data-scrolled-above] {
+      mask-image: linear-gradient(to bottom, transparent, black min(1rem, 35%));
+    }
     & .ProseMirror,
     & [data-promptbox-suggestion] {
       line-height: 21px;

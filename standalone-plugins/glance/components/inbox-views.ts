@@ -7,7 +7,7 @@ type InboxEntry = InboxSnapshot["inbox"][number];
 
 export interface ServerView {
   view: InboxEntry["view"];
-  state: InboxEntry["state"];
+  state: InboxEntry["state"] | "member";
   reason: InboxEntry["reason"];
   recap: InboxEntry["recap"];
   archiveReady: boolean;
@@ -25,6 +25,26 @@ export function viewsFromSnapshot(snapshot: InboxSnapshot, stale = false): Map<s
     ...snapshot.running,
     ...snapshot.shelf,
   ]) {
+    const members = entry.runs ?? entry.incident?.members;
+
+    if (members?.length) {
+      for (const { threadId } of [entry, ...members]) {
+        if (found.has(threadId)) continue;
+        found.set(threadId, {
+          view: entry.view,
+          state: "member",
+          reason: { kind: "unassessed", text: "", threadId },
+          recap: null,
+          archiveReady: false,
+          stale,
+          card: null,
+          primary: null,
+        });
+      }
+
+      continue;
+    }
+
     const view: ServerView = {
       view: entry.view,
       state: entry.state,
@@ -37,10 +57,6 @@ export function viewsFromSnapshot(snapshot: InboxSnapshot, stale = false): Map<s
     };
 
     found.set(entry.threadId, view);
-
-    for (const member of entry.runs ?? []) found.set(member.threadId, view);
-
-    for (const member of entry.incident?.members ?? []) found.set(member.threadId, view);
   }
 
   return found;

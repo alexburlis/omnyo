@@ -438,10 +438,17 @@ const ChatRow = memo(function ChatRow({
   const unread = !alsoWorking && showsUnread(node);
   const detail = rowLine(node);
   const reason = detail.reason ?? "Work summary unavailable";
-  const label = dot === "run" && node.thread.work === null ? `${detail.verb} · ${reason}` : reason;
+  const summary = secondLine(item, scoped);
+
+  const label =
+    dot === "run" && node.thread.work === null
+      ? `${detail.verb} · ${reason}`
+      : (node.state === "idle" || node.state === "done") && summary
+        ? summary
+        : reason;
+
   const waitsOnYou = rowWaitsOnYou(item, scoped);
   const isFailedRow = rowIsFailed(item, scoped);
-  const summary = secondLine(item, scoped);
   const isPeekWait = section === "waiting" && depth === 0;
   const peekOpen = isPeekWait && waitPeekOpen;
   const waitCopy = isPeekWait && waitEntry !== null ? waitingRowCopy(waitEntry, waitNow) : null;
