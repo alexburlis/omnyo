@@ -106,7 +106,7 @@ function useQueue() {
     const seq = ++seqRef.current;
     dispatchLoad({ type: "FETCH_START", seq });
 
-    rpc.call("queue_get").then(
+    rpc.call("queue_get", null, { handlesConnectionFailure: true }).then(
       (result) => {
         if (mountedRef.current) dispatchLoad({ type: "FETCH_OK", seq, queue: result });
       },
