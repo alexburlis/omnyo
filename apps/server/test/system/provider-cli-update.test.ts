@@ -18,6 +18,7 @@ import {
   beginProviderCliStartup,
   requestAutomaticProviderCliInstall,
   sweepAutomaticProviderCliUpdates,
+  whenProviderCliStartupSettled,
 } from "../../src/services/system/provider-cli-startup.js";
 import {
   isHostUpdateDraining,
@@ -1279,7 +1280,7 @@ describe("provider CLI Update now", () => {
                 executableName: command.providerId,
                 executablePath: null,
                 installed: false,
-                installSource: "missing",
+                installSource: "notInstalled",
                 currentVersion: null,
                 latestVersion: "1.0.0",
                 minimumSupportedVersion: null,
@@ -1326,7 +1327,7 @@ describe("provider CLI Update now", () => {
       expect(
         requestAutomaticProviderCliInstall(harness.deps, host.id, "codex"),
       ).toBe(true);
-      await new Promise((resolve) => setTimeout(resolve, 20));
+      await whenProviderCliStartupSettled(harness.deps.db, host.id);
       expect(started).toEqual([{ providerId: "codex", action: "install" }]);
 
       setAppSettings(harness.db, {
