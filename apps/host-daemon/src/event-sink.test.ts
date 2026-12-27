@@ -309,6 +309,54 @@ describe("turn starts in the unsent event queue", () => {
     },
   };
 
+  it("batches interleaved command output per chat without folding across a reset or checkpoint", async () => {
+    const postEvents = acceptingPostEvents();
+
+    const sink = createEventSink({
+      instanceId: "current",
+      isSessionOpen: () => true,
+      logger: createLogger(),
+      postEvents,
+    });
+
+    function output(
+      threadId: string,
+      delta: string,
+      reset = false,
+    ): EventSinkInput {
+      return {
+        threadId,
+        event: {
+          type: "item/commandExecution/outputDelta",
+          threadId,
+          providerThreadId: "provider",
+          scope: turnScope("one"),
+          itemId: "shell",
+          delta,
+          reset,
+        },
+      };
+    }
+
+    for (let n = 0; n < 64; n++) {
+      sink.emit(output("first", "a"));
+      sink.emit(output("second", "b"));
+    }
+
+    sink.emit(output("second", "replacement", true));
+    sink.emit(output("second", "!"));
+    expect(sink.markThrough()).toBe(3);
+    sink.emit(output("second", "later"));
+    await sink.flush();
+    expect(postEvents.mock.calls.flatMap(([batch]) => batch.events)).toEqual([
+      output("first", "a".repeat(64)),
+      output("second", "b".repeat(64)),
+      output("second", "replacement!", true),
+      output("second", "later"),
+    ]);
+    await sink.dispose();
+  });
+
   it("places the real start before early text without moving another chat", async () => {
     const postEvents = acceptingPostEvents();
 
