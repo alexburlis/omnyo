@@ -1,6 +1,7 @@
 import { execFile, type ChildProcess } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
+  chmodSync,
   closeSync,
   existsSync,
   fsyncSync,
@@ -17,6 +18,7 @@ import {
   unlinkSync,
   writeFileSync,
 } from "node:fs";
+import { connect, createServer } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { promisify } from "node:util";
@@ -50,6 +52,16 @@ type ProcessOwner = {
   bootIdentity: string | null;
 };
 
+export const MAX_UNIX_SOCKET_PATH_BYTES = 100;
+
+const PROBE_CONNECT_TIMEOUT_MS = 500;
+
+const PROBE_MISSING_GRACE_MS = 60_000;
+
+const LEGACY_RECOVERY_AGE_MS = 24 * 60 * 60 * 1_000;
+
+const MARKER_FILENAME = ".omnyo-process-private.json";
+
 type Journal = {
   version: 1;
   allocationId: string;
@@ -60,9 +72,224 @@ type Journal = {
   registry: PhysicalIdentity;
   marker: string;
   owner: ProcessOwner | null;
+  probePath?: string;
   createdAt: string;
   admission: StorageAdmission | null;
 };
+
+type ProbeState =
+  | { kind: "alive" }
+  | { kind: "stopped"; code: "ECONNREFUSED" | "ENOENT" }
+  | { kind: "unavailable"; reason: string };
+
+type LegacyOwnerState =
+  | { kind: "active" }
+  | { kind: "stopped" }
+  | { kind: "unknown" };
+
+type OwnerLiveness =
+  | { kind: "active"; reason: "recorded-generation-active" }
+  | {
+      kind: "stopped";
+      reason: "recorded-generation-stopped";
+      via: "probe" | "legacy-owner" | "legacy-unowned" | "legacy-windows";
+    }
+  | { kind: "held"; reason: string };
+
+class BusyTempDirError extends Error {
+  constructor(message = "A process is using this allocation.") {
+    super(message);
+    this.name = "BusyTempDirError";
+  }
+}
+
+function isBusyPathError(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    "code" in error &&
+    (error.code === "EBUSY" ||
+      error.code === "EPERM" ||
+      error.code === "EACCES")
+  );
+}
+
+function shortProbeId(allocationId: string): string {
+  return createHash("sha256").update(allocationId).digest("hex").slice(0, 16);
+}
+
+export function resolveProcessPrivateTempProbePath(
+  registry: string,
+  allocationId: string,
+  platform: NodeJS.Platform = process.platform,
+): string {
+  const shortId = shortProbeId(allocationId);
+
+  if (platform === "win32") return `\\\\.\\pipe\\omnyo-ppt-${shortId}`;
+
+  const candidates = [join(registry, `p-${shortId}.sock`)];
+
+  try {
+    candidates.push(join(realpathSync(tmpdir()), `omnyo-ppt-${shortId}.sock`));
+  } catch {
+    candidates.push(join(tmpdir(), `omnyo-ppt-${shortId}.sock`));
+  }
+
+  candidates.push(join("/tmp", `omnyo-ppt-${shortId}.sock`));
+
+  for (const candidate of candidates) {
+    if (Buffer.byteLength(candidate, "utf8") < MAX_UNIX_SOCKET_PATH_BYTES)
+      return candidate;
+  }
+
+  throw new Error(
+    `Process temporary probe socket path exceeds ${MAX_UNIX_SOCKET_PATH_BYTES - 1} bytes`,
+  );
+}
+
+function isValidProbePath(value: unknown): value is string {
+  if (typeof value !== "string" || value.length === 0 || value.length > 256)
+    return false;
+
+  if (value.startsWith("\\\\.\\pipe\\")) return true;
+
+  return (
+    isAbsolute(value) &&
+    Buffer.byteLength(value, "utf8") < MAX_UNIX_SOCKET_PATH_BYTES
+  );
+}
+
+function unlinkStaleProbeSocket(probePath: string | undefined): void {
+  if (
+    probePath === undefined ||
+    process.platform === "win32" ||
+    probePath.startsWith("\\\\.\\pipe\\")
+  )
+    return;
+
+  try {
+    const stat = lstatSync(probePath);
+
+    if (
+      stat.isSocket() &&
+      (process.getuid === undefined || stat.uid === process.getuid())
+    )
+      unlinkSync(probePath);
+  } catch {}
+}
+
+async function startProbeServer(
+  registry: string,
+  allocationId: string,
+): Promise<{ probePath: string; close: () => void }> {
+  const probePath = resolveProcessPrivateTempProbePath(registry, allocationId);
+
+  if (
+    process.platform !== "win32" &&
+    Buffer.byteLength(probePath, "utf8") >= MAX_UNIX_SOCKET_PATH_BYTES
+  )
+    throw new Error(
+      `Process temporary probe socket path exceeds ${MAX_UNIX_SOCKET_PATH_BYTES - 1} bytes`,
+    );
+
+  const server = createServer((socket) => {
+    socket.end();
+    socket.destroy();
+  });
+
+  await new Promise<void>((resolve, reject) => {
+    const onError = (error: Error) => {
+      server.removeListener("listening", onListening);
+      reject(error);
+    };
+
+    const onListening = () => {
+      server.removeListener("error", onError);
+      resolve();
+    };
+
+    server.once("error", onError);
+    server.once("listening", onListening);
+    server.listen(probePath);
+  });
+
+  if (process.platform !== "win32") {
+    try {
+      chmodSync(probePath, 0o600);
+    } catch {}
+  }
+
+  server.unref();
+  let closed = false;
+
+  return {
+    probePath,
+    close() {
+      if (closed) return;
+      closed = true;
+
+      try {
+        server.close();
+      } catch {}
+
+      unlinkStaleProbeSocket(probePath);
+    },
+  };
+}
+
+export function probeProcessPrivateTempOwner(
+  probePath: string,
+  timeoutMs = PROBE_CONNECT_TIMEOUT_MS,
+): Promise<ProbeState> {
+  if (process.platform === "win32") {
+    if (!probePath.startsWith("\\\\.\\pipe\\"))
+      return Promise.resolve({
+        kind: "unavailable",
+        reason: "process-probe-platform-mismatch",
+      });
+  } else if (
+    probePath.startsWith("\\\\.\\pipe\\") ||
+    !isAbsolute(probePath) ||
+    Buffer.byteLength(probePath, "utf8") >= MAX_UNIX_SOCKET_PATH_BYTES
+  ) {
+    return Promise.resolve({
+      kind: "unavailable",
+      reason: "process-probe-platform-mismatch",
+    });
+  }
+
+  return new Promise((resolve) => {
+    let settled = false;
+
+    const finish = (result: ProbeState) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      socket.destroy();
+      resolve(result);
+    };
+
+    const socket = connect(probePath);
+
+    const timer = setTimeout(
+      () => finish({ kind: "unavailable", reason: "process-probe-timeout" }),
+      timeoutMs,
+    );
+
+    timer.unref?.();
+
+    socket.once("connect", () => finish({ kind: "alive" }));
+    socket.once("error", (error: NodeJS.ErrnoException) => {
+      if (error.code === "ECONNREFUSED" || error.code === "ENOENT")
+        finish({ kind: "stopped", code: error.code });
+      else if (error.code === "ECONNRESET") finish({ kind: "alive" });
+      else
+        finish({
+          kind: "unavailable",
+          reason: `process-probe-${(error.code ?? "error").toLowerCase()}`,
+        });
+    });
+  });
+}
 
 export type ProcessPrivateTempInspection = {
   allocationId: string;
@@ -325,30 +552,132 @@ async function processOwner(pid: number): Promise<ProcessOwner> {
 
 async function ownerState(
   owner: ProcessOwner | null,
-): Promise<"active" | "stopped" | "unknown"> {
+  knownBoot?: string | null,
+): Promise<LegacyOwnerState> {
   if (
     owner === null ||
     owner.startIdentity === null ||
     owner.bootIdentity === null ||
     process.platform === "win32"
   )
-    return "unknown";
-  const currentBoot = await bootIdentity();
+    return { kind: "unknown" };
 
-  if (currentBoot === null) return "unknown";
+  const currentBoot =
+    knownBoot === undefined ? await bootIdentity() : knownBoot;
 
-  if (currentBoot !== owner.bootIdentity) return "stopped";
+  if (currentBoot === null) return { kind: "unknown" };
+
+  if (currentBoot !== owner.bootIdentity) return { kind: "stopped" };
 
   try {
     process.kill(owner.pid, 0);
+    const currentStart = await startIdentity(owner.pid);
 
-    return (await startIdentity(owner.pid)) === owner.startIdentity
-      ? "active"
-      : "unknown";
+    if (currentStart === null) return { kind: "unknown" };
+
+    // INVARIANT: A non-null mismatching startIdentity in the same boot proves PID reuse.
+    return currentStart === owner.startIdentity
+      ? { kind: "active" }
+      : { kind: "stopped" };
   } catch (error) {
     return error instanceof Error && "code" in error && error.code === "ESRCH"
-      ? "stopped"
-      : "unknown";
+      ? { kind: "stopped" }
+      : { kind: "unknown" };
+  }
+}
+
+function journalAgeMs(
+  journal: Journal,
+  journalFilePath: string,
+  nowMs: number,
+): number {
+  const parsed = Date.parse(journal.createdAt);
+
+  if (Number.isFinite(parsed)) return nowMs - parsed;
+
+  try {
+    return nowMs - lstatSync(journalFilePath).mtimeMs;
+  } catch {
+    return 0;
+  }
+}
+
+async function resolveOwnerLiveness(
+  journal: Journal,
+  journalFilePath: string,
+  nowMs: number,
+  currentBoot: string | null,
+): Promise<OwnerLiveness> {
+  const ageMs = journalAgeMs(journal, journalFilePath, nowMs);
+
+  if (journal.probePath !== undefined) {
+    const probe = await probeProcessPrivateTempOwner(journal.probePath);
+
+    switch (probe.kind) {
+      case "alive":
+        return { kind: "active", reason: "recorded-generation-active" };
+      case "stopped":
+        if (probe.code === "ECONNREFUSED" || ageMs >= PROBE_MISSING_GRACE_MS)
+          return {
+            kind: "stopped",
+            reason: "recorded-generation-stopped",
+            via: "probe",
+          };
+
+        if (process.platform !== "win32" && journal.owner !== null) {
+          const legacy = await ownerState(journal.owner, currentBoot);
+
+          switch (legacy.kind) {
+            case "active":
+              return { kind: "active", reason: "recorded-generation-active" };
+            case "stopped":
+              return {
+                kind: "stopped",
+                reason: "recorded-generation-stopped",
+                via: "legacy-owner",
+              };
+            case "unknown":
+              return { kind: "held", reason: "process-identity-unknown" };
+          }
+        }
+
+        return { kind: "held", reason: "process-probe-grace-window" };
+      case "unavailable":
+        return { kind: "held", reason: probe.reason };
+    }
+  }
+
+  if (process.platform === "win32")
+    return ageMs >= LEGACY_RECOVERY_AGE_MS
+      ? {
+          kind: "stopped",
+          reason: "recorded-generation-stopped",
+          via: "legacy-windows",
+        }
+      : { kind: "held", reason: "process-identity-unknown" };
+
+  if (journal.owner === null)
+    return ageMs >= LEGACY_RECOVERY_AGE_MS
+      ? {
+          kind: "stopped",
+          reason: "recorded-generation-stopped",
+          via: "legacy-unowned",
+        }
+      : { kind: "held", reason: "process-identity-unknown" };
+
+  const legacy = await ownerState(journal.owner, currentBoot);
+
+  switch (legacy.kind) {
+    case "active":
+      return { kind: "active", reason: "recorded-generation-active" };
+    case "stopped":
+      return {
+        kind: "stopped",
+        reason: "recorded-generation-stopped",
+        via: "legacy-owner",
+      };
+    case "unknown":
+      return { kind: "held", reason: "process-identity-unknown" };
   }
 }
 
@@ -443,6 +772,7 @@ function readJournal(path: string): Journal {
     !isIdentity(value.registry) ||
     typeof value.marker !== "string" ||
     (value.owner !== null && !isOwner(value.owner)) ||
+    (value.probePath !== undefined && !isValidProbePath(value.probePath)) ||
     typeof value.createdAt !== "string"
   )
     throw new Error("Invalid process temporary storage journal");
@@ -457,6 +787,7 @@ function readJournal(path: string): Journal {
     registry: value.registry,
     marker: value.marker,
     owner: value.owner,
+    ...(value.probePath === undefined ? {} : { probePath: value.probePath }),
     createdAt: value.createdAt,
     admission: readAdmission(value.admission),
   };
@@ -523,15 +854,28 @@ function closeout(
   syncDirectory(registry);
   const rootDevice = validate(journal, registry, options);
 
-  if (remove === null)
-    rmSync(journal.tempDir, { recursive: true, force: false });
-  else remove(rootDevice);
+  try {
+    if (remove === null)
+      rmSync(journal.tempDir, { recursive: true, force: false });
+    else remove(rootDevice);
+  } catch (error) {
+    if (error instanceof BusyTempDirError) {
+      renameSync(removingPath, path);
+      syncDirectory(registry);
+
+      return inspection(journal, "held", error.message);
+    }
+
+    throw error;
+  }
+
   const result = { ...inspection(journal, "removed", reason), sizeBytes };
   durableWrite(join(registry, "closed", `${journal.allocationId}.json`), {
     ...journal,
     result,
     closedAt: new Date().toISOString(),
   });
+  unlinkStaleProbeSocket(journal.probePath);
   rmSync(removingPath);
   syncDirectory(registry);
 
@@ -585,20 +929,29 @@ export async function createPluginProcessTempAllocation(
   const root = identity(tempDir);
   const marker = JSON.stringify({ allocationId, root, nonce: randomUUID() });
 
-  const markerFd = openSync(
-    join(tempDir, ".omnyo-process-private.json"),
-    "wx",
-    0o600,
-  );
+  const probe =
+    args.owner === "self"
+      ? await startProbeServer(registry, allocationId)
+      : null;
+
+  let closeProbe: (() => void) | null = probe?.close ?? null;
 
   try {
-    writeFileSync(markerFd, marker);
-    fsyncSync(markerFd);
-  } finally {
-    closeSync(markerFd);
-  }
+    const markerFd = openSync(join(tempDir, MARKER_FILENAME), "wx", 0o600);
 
-  syncDirectory(tempDir);
+    try {
+      writeFileSync(markerFd, marker);
+      fsyncSync(markerFd);
+    } finally {
+      closeSync(markerFd);
+    }
+
+    syncDirectory(tempDir);
+  } catch (error) {
+    closeProbe?.();
+    closeProbe = null;
+    throw error;
+  }
 
   let journal: Journal = {
     version: 1,
@@ -610,12 +963,21 @@ export async function createPluginProcessTempAllocation(
     registry: registryIdentity,
     marker,
     owner,
+    ...(probe === null ? {} : { probePath: probe.probePath }),
     createdAt: new Date().toISOString(),
     admission,
   };
 
   const path = join(registry, `${allocationId}.json`);
-  durableWrite(path, journal);
+
+  try {
+    durableWrite(path, journal);
+  } catch (error) {
+    closeProbe?.();
+    closeProbe = null;
+    throw error;
+  }
+
   let attached = args.owner === "self";
   let closed = false;
   let closing: Promise<void> | null = null;
@@ -625,8 +987,18 @@ export async function createPluginProcessTempAllocation(
     sizeBytes: number | null = null,
   ) => {
     if (closed) return;
-    closeout(journal, registry, "producer-exit", sizeBytes, remove);
-    closed = true;
+    closeProbe?.();
+    closeProbe = null;
+
+    const outcome = closeout(
+      journal,
+      registry,
+      "producer-exit",
+      sizeBytes,
+      remove,
+    );
+
+    if (outcome.status === "removed") closed = true;
   };
 
   const closeAfterConsumers = (): Promise<void> => {
@@ -683,21 +1055,43 @@ export async function createPluginProcessTempAllocation(
         throw new Error("Process temporary allocation already has an owner");
       attached = true;
 
+      let childClosed = false;
+      let probeClose: (() => void) | null = null;
+
       const stopped = new Promise<void>((resolve, reject) =>
         child.once("close", () => {
+          childClosed = true;
+          probeClose?.();
+          probeClose = null;
+          closeProbe = null;
           void closeAfterConsumers().then(resolve, reject);
         }),
       );
 
       await Promise.all([
         (async () => {
-          const owner =
-            child.pid === undefined ? null : await processOwner(child.pid);
+          const [nextOwner, nextProbe] = await Promise.all([
+            child.pid === undefined ? null : processOwner(child.pid),
+            startProbeServer(registry, allocationId).catch(() => null),
+          ]);
 
-          if (!closed) {
-            journal = { ...journal, owner };
-            durableWrite(path, journal);
+          if (closed || childClosed) {
+            nextProbe?.close();
+
+            return;
           }
+
+          if (nextProbe !== null) {
+            probeClose = nextProbe.close;
+            closeProbe = nextProbe.close;
+          }
+
+          journal = {
+            ...journal,
+            owner: nextOwner,
+            ...(nextProbe === null ? {} : { probePath: nextProbe.probePath }),
+          };
+          durableWrite(path, journal);
         })(),
         stopped,
       ]);
@@ -721,26 +1115,42 @@ function closeoutAbsentTempDir(
   journal: Journal,
   registry: string,
   reason: string,
-  options?: { allowCrossBootLegacyMatch?: boolean },
+  options?: { allowCrossBootLegacyMatch?: boolean; isRemoving?: boolean },
 ): ProcessPrivateTempInspection {
   if (!sameIdentity(identity(registry), journal.registry, options))
     throw new Error("Process temporary storage physical identity changed");
   identity(join(registry, "closed"));
   const path = join(registry, `${journal.allocationId}.json`);
   const removingPath = join(registry, `${journal.allocationId}.removing`);
-  renameSync(path, removingPath);
-  syncDirectory(registry);
+  const isRemoving = options?.isRemoving === true;
+
+  if (!isRemoving) {
+    renameSync(path, removingPath);
+    syncDirectory(registry);
+  }
 
   try {
     lstatSync(journal.tempDir);
-    renameSync(removingPath, path);
-    syncDirectory(registry);
 
-    return inspection(journal, "held", "process-temporary-payload-changed");
-  } catch (error) {
-    if (!isMissingPathError(error)) {
+    if (!isRemoving) {
       renameSync(removingPath, path);
       syncDirectory(registry);
+    }
+
+    return inspection(
+      journal,
+      "held",
+      isRemoving
+        ? "closeout-outcome-unknown"
+        : "process-temporary-payload-changed",
+    );
+  } catch (error) {
+    if (!isMissingPathError(error)) {
+      if (!isRemoving) {
+        renameSync(removingPath, path);
+        syncDirectory(registry);
+      }
+
       throw error;
     }
   }
@@ -751,6 +1161,7 @@ function closeoutAbsentTempDir(
     result,
     closedAt: new Date().toISOString(),
   });
+  unlinkStaleProbeSocket(journal.probePath);
   rmSync(removingPath);
   syncDirectory(registry);
 
@@ -801,9 +1212,28 @@ export async function inspectProcessPrivateTemps(
   let recoverableCount = 0;
   let absentRecoverableCount = 0;
 
-  for (const file of readdirSync(registry)
+  const nowMs = Date.now();
+
+  const journalFiles = readdirSync(registry)
     .filter((name) => /^[0-9a-f-]{36}\.(?:json|removing)$/u.test(name))
-    .sort()) {
+    .map((name) => {
+      try {
+        return { name, mtimeMs: lstatSync(join(registry, name)).mtimeMs };
+      } catch (error) {
+        if (isMissingPathError(error)) return null;
+
+        return { name, mtimeMs: Number.POSITIVE_INFINITY };
+      }
+    })
+    .filter(
+      (entry): entry is { name: string; mtimeMs: number } => entry !== null,
+    )
+    .sort(
+      (left, right) =>
+        left.mtimeMs - right.mtimeMs || left.name.localeCompare(right.name),
+    );
+
+  for (const { name: file } of journalFiles) {
     if (separateAbsent) {
       if (
         (maxRecoverable === undefined || recoverableCount >= maxRecoverable) &&
@@ -817,10 +1247,11 @@ export async function inspectProcessPrivateTemps(
       break;
     }
 
+    const journalFilePath = join(registry, file);
     let journal: Journal;
 
     try {
-      journal = readJournal(join(registry, file));
+      journal = readJournal(journalFilePath);
     } catch (error) {
       if (isMissingPathError(error)) continue;
       throw error;
@@ -832,18 +1263,10 @@ export async function inspectProcessPrivateTemps(
     )
       throw new Error("Process temporary journal identity changed");
 
-    if (file.endsWith(".removing")) {
-      results.push(inspection(journal, "held", "closeout-outcome-unknown"));
-      continue;
-    }
-
+    const isRemoving = file.endsWith(".removing");
     const crossBoot = isCrossBootOwner(journal.owner, currentBoot);
-    const identityOptions = { allowCrossBootLegacyMatch: crossBoot };
 
     try {
-      if (!sameIdentity(identity(registry), journal.registry, identityOptions))
-        throw new Error("Process temporary storage physical identity changed");
-
       let tempAbsent = false;
 
       try {
@@ -851,6 +1274,35 @@ export async function inspectProcessPrivateTemps(
       } catch (error) {
         if (isMissingPathError(error)) tempAbsent = true;
         else throw error;
+      }
+
+      const identityOptions = {
+        allowCrossBootLegacyMatch: crossBoot || tempAbsent,
+      };
+
+      if (!sameIdentity(identity(registry), journal.registry, identityOptions))
+        throw new Error("Process temporary storage physical identity changed");
+
+      if (isRemoving) {
+        if (tempAbsent) {
+          if (separateAbsent && absentRecoverableCount >= maxAbsentRecoverable)
+            continue;
+
+          if (separateAbsent) absentRecoverableCount += 1;
+          else recoverableCount += 1;
+          results.push({
+            ...inspection(
+              journal,
+              "recoverable",
+              "temp-directory-already-absent",
+            ),
+            sizeBytes: 0,
+          });
+        } else {
+          results.push(inspection(journal, "held", "closeout-outcome-unknown"));
+        }
+
+        continue;
       }
 
       if (separateAbsent) {
@@ -865,10 +1317,22 @@ export async function inspectProcessPrivateTemps(
           continue;
       }
 
-      if (!tempAbsent) {
-        await ensureVolumeIdentity(journal.tempDir);
-        validate(journal, registry, identityOptions);
+      if (tempAbsent) {
+        if (separateAbsent) absentRecoverableCount += 1;
+        else recoverableCount += 1;
+        results.push({
+          ...inspection(
+            journal,
+            "recoverable",
+            "temp-directory-already-absent",
+          ),
+          sizeBytes: 0,
+        });
+        continue;
       }
+
+      await ensureVolumeIdentity(journal.tempDir);
+      validate(journal, registry, identityOptions);
 
       if (Date.now() >= deadline) {
         results.push(
@@ -881,36 +1345,26 @@ export async function inspectProcessPrivateTemps(
         break;
       }
 
-      const state = await ownerState(journal.owner);
+      const liveness = await resolveOwnerLiveness(
+        journal,
+        journalFilePath,
+        nowMs,
+        currentBoot,
+      );
 
-      if (tempAbsent) {
-        if (state === "stopped") {
-          if (separateAbsent) absentRecoverableCount += 1;
-          else recoverableCount += 1;
-          results.push({
-            ...inspection(
-              journal,
-              "recoverable",
-              "temp-directory-already-absent",
-            ),
-            sizeBytes: 0,
-          });
-        } else {
-          results.push(
-            inspection(
-              journal,
-              state === "active" ? "active" : "held",
-              state === "active"
-                ? "recorded-generation-active"
-                : "process-identity-unknown",
-            ),
-          );
-        }
-
-        continue;
+      switch (liveness.kind) {
+        case "active":
+          results.push(inspection(journal, "active", liveness.reason));
+          continue;
+        case "held":
+          results.push(inspection(journal, "held", liveness.reason));
+          continue;
+        case "stopped":
+          break;
       }
 
-      if (state === "stopped") {
+      // INVARIANT: On Windows, skip inline C# PowerShell inspection; removal enforces EBUSY/EPERM in kernel.
+      if (process.platform !== "win32") {
         const consumers = await inspectPrivateTempConsumers(
           journal.tempDir,
           deadline,
@@ -923,22 +1377,8 @@ export async function inspectProcessPrivateTemps(
         }
       }
 
-      if (state === "stopped") recoverableCount += 1;
-      results.push(
-        inspection(
-          journal,
-          state === "stopped"
-            ? "recoverable"
-            : state === "active"
-              ? "active"
-              : "held",
-          state === "stopped"
-            ? "recorded-generation-stopped"
-            : state === "active"
-              ? "recorded-generation-active"
-              : "process-identity-unknown",
-        ),
-      );
+      recoverableCount += 1;
+      results.push(inspection(journal, "recoverable", liveness.reason));
     } catch (error) {
       results.push(
         inspection(
@@ -1005,13 +1445,20 @@ function removePrivateTempTree(
   path: string,
   rootDevice: number,
   deadline: number,
+  options?: { isRoot?: boolean; holdOnBusy?: boolean },
 ): void {
   if (Date.now() >= deadline)
     throw new Error("process-temporary-time-budget-exhausted");
+  const holdOnBusy = options?.holdOnBusy === true;
   const stat = lstatSync(path);
 
   if (stat.isSymbolicLink()) {
-    unlinkSync(path);
+    try {
+      unlinkSync(path);
+    } catch (error) {
+      if (holdOnBusy && isBusyPathError(error)) throw new BusyTempDirError();
+      throw error;
+    }
 
     return;
   }
@@ -1020,14 +1467,40 @@ function removePrivateTempTree(
     throw new Error("process-temporary-device-boundary-changed");
 
   if (stat.isDirectory()) {
-    for (const entry of readdirSync(path))
-      removePrivateTempTree(join(path, entry), rootDevice, deadline);
+    const entries = readdirSync(path);
+    const isRoot = options?.isRoot ?? true;
+
+    // INVARIANT: Remove the marker last so a busy payload error keeps the allocation intact for retry.
+    const ordered = isRoot
+      ? [
+          ...entries.filter((entry) => entry !== MARKER_FILENAME),
+          ...entries.filter((entry) => entry === MARKER_FILENAME),
+        ]
+      : entries;
+
+    for (const entry of ordered)
+      removePrivateTempTree(join(path, entry), rootDevice, deadline, {
+        ...options,
+        isRoot: false,
+      });
 
     if (lstatSync(path).dev !== rootDevice)
       throw new Error("process-temporary-device-boundary-changed");
-    rmdirSync(path);
-  } else if (stat.isFile()) unlinkSync(path);
-  else throw new Error("process-temporary-special-file-held");
+
+    try {
+      rmdirSync(path);
+    } catch (error) {
+      if (holdOnBusy && isBusyPathError(error)) throw new BusyTempDirError();
+      throw error;
+    }
+  } else if (stat.isFile()) {
+    try {
+      unlinkSync(path);
+    } catch (error) {
+      if (holdOnBusy && isBusyPathError(error)) throw new BusyTempDirError();
+      throw error;
+    }
+  } else throw new Error("process-temporary-special-file-held");
 }
 
 export function pruneClosedProcessPrivateTempReceipts(
@@ -1147,17 +1620,18 @@ export async function recoverProcessPrivateTemps(
     }
 
     try {
-      const journal = readJournal(
-        join(registry, `${result.allocationId}.json`),
-      );
+      const jsonPath = join(registry, `${result.allocationId}.json`);
+      const removingPath = join(registry, `${result.allocationId}.removing`);
 
-      if ((await ownerState(journal.owner)) !== "stopped") {
-        output.push(inspection(journal, "held", "process-identity-changed"));
-        continue;
-      }
+      const isRemoving =
+        isAbsent && !existsSync(jsonPath) && existsSync(removingPath);
+
+      const entryPath = isRemoving ? removingPath : jsonPath;
+      const journal = readJournal(entryPath);
 
       const identityOptions = {
-        allowCrossBootLegacyMatch: isCrossBootOwner(journal.owner, currentBoot),
+        allowCrossBootLegacyMatch:
+          isCrossBootOwner(journal.owner, currentBoot) || isAbsent,
       };
 
       await ensureVolumeIdentity(registry);
@@ -1167,11 +1641,23 @@ export async function recoverProcessPrivateTemps(
           journal,
           registry,
           "temp-directory-already-absent",
-          identityOptions,
+          { ...identityOptions, isRemoving },
         );
 
         if (closed.status === "removed") absentClosed += 1;
         output.push(closed);
+        continue;
+      }
+
+      const initialLiveness = await resolveOwnerLiveness(
+        journal,
+        entryPath,
+        Date.now(),
+        currentBoot,
+      );
+
+      if (initialLiveness.kind !== "stopped") {
+        output.push(inspection(journal, "held", "process-identity-changed"));
         continue;
       }
 
@@ -1207,18 +1693,27 @@ export async function recoverProcessPrivateTemps(
         continue;
       }
 
-      const consumers = await inspectPrivateTempConsumers(
-        journal.tempDir,
-        deadline,
-        recoverySession,
-      );
+      if (process.platform !== "win32") {
+        const consumers = await inspectPrivateTempConsumers(
+          journal.tempDir,
+          deadline,
+          recoverySession,
+        );
 
-      if (consumers !== null) {
-        output.push(inspection(journal, "held", consumers));
-        continue;
+        if (consumers !== null) {
+          output.push(inspection(journal, "held", consumers));
+          continue;
+        }
       }
 
-      if ((await ownerState(journal.owner)) !== "stopped") {
+      const finalLiveness = await resolveOwnerLiveness(
+        journal,
+        entryPath,
+        Date.now(),
+        currentBoot,
+      );
+
+      if (finalLiveness.kind !== "stopped") {
         output.push(inspection(journal, "held", "process-identity-changed"));
         continue;
       }
@@ -1241,12 +1736,16 @@ export async function recoverProcessPrivateTemps(
         "stopped-generation-recovery",
         sizeBytes,
         (finalRootDevice) =>
-          removePrivateTempTree(journal.tempDir, finalRootDevice, deadline),
+          removePrivateTempTree(journal.tempDir, finalRootDevice, deadline, {
+            holdOnBusy: process.platform === "win32",
+          }),
         identityOptions,
       );
 
-      recovered += 1;
-      removedBytes += sizeBytes;
+      if (closed.status === "removed") {
+        recovered += 1;
+        removedBytes += sizeBytes;
+      }
 
       output.push(closed);
     } catch (error) {

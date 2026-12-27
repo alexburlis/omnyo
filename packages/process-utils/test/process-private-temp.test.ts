@@ -9,17 +9,22 @@ import {
   rename,
   rm,
   symlink,
+  utimes,
   writeFile,
 } from "node:fs/promises";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { afterEach, expect, it, vi } from "vitest";
 import * as processes from "../src/directory-process-inspection.js";
 import {
+  MAX_UNIX_SOCKET_PATH_BYTES,
   createPluginProcessTempAllocation,
   inspectProcessPrivateTemps,
+  probeProcessPrivateTempOwner,
   recoverProcessPrivateTemps,
+  resolveProcessPrivateTempProbePath,
 } from "../src/process-private-temp.js";
 
 const directories: string[] = [];
@@ -217,8 +222,18 @@ it.skipIf(process.platform === "win32")(
 
     await Promise.all(producers.map((p) => stop(p.child)));
 
-    const [first, second] = producers.sort((a, b) =>
-      a.allocationId < b.allocationId ? -1 : 1,
+    const [first, second] = producers;
+    const base = new Date(Date.now() - 10_000);
+    await utimes(
+      join(options.registryDirectory, `${first!.allocationId}.json`),
+      base,
+      base,
+    );
+    const later = new Date(base.getTime() + 5_000);
+    await utimes(
+      join(options.registryDirectory, `${second!.allocationId}.json`),
+      later,
+      later,
     );
 
     let elapsed = 0;
@@ -590,7 +605,7 @@ it("holds a replaced physical root without deleting the replacement", async () =
   );
 });
 
-it("holds changed markers, reused process identities and uncertain closeouts", async () => {
+it("holds changed markers, protects live probe owners on identity tamper, and holds uncertain closeouts when tempDir exists", async () => {
   const options = await fixture();
   const producer = await realProducer(options);
   const path = join(options.registryDirectory, `${producer.allocationId}.json`);
@@ -598,7 +613,10 @@ it("holds changed markers, reused process identities and uncertain closeouts", a
   journal.owner.startIdentity = "different-start";
   await writeFile(path, JSON.stringify(journal), { mode: 0o600 });
   expect(await recoverProcessPrivateTemps(options)).toMatchObject([
-    { status: "held", reason: "process-identity-unknown" },
+    {
+      status: "active",
+      reason: "recorded-generation-active",
+    },
   ]);
   await stop(producer.child);
   await writeFile(
@@ -704,18 +722,28 @@ it.skipIf(process.platform === "win32")(
 
     await Promise.all(producers.map((p) => stop(p.child)));
 
-    const sorted = producers.sort((a, b) =>
-      a.allocationId < b.allocationId ? -1 : 1,
+    const base = Date.now() - 30_000;
+
+    await Promise.all(
+      producers.map((producer, index) => {
+        const time = new Date(base + index * 5_000);
+
+        return utimes(
+          join(options.registryDirectory, `${producer.allocationId}.json`),
+          time,
+          time,
+        );
+      }),
     );
 
     const results = await recoverProcessPrivateTemps({ ...options, limit: 1 });
     expect(results).toHaveLength(1);
     expect(results[0]).toMatchObject({
-      allocationId: sorted[0]!.allocationId,
+      allocationId: producers[0]!.allocationId,
       status: "removed",
     });
-    expect(existsSync(sorted[1]!.tempDir)).toBe(true);
-    expect(existsSync(sorted[2]!.tempDir)).toBe(true);
+    expect(existsSync(producers[1]!.tempDir)).toBe(true);
+    expect(existsSync(producers[2]!.tempDir)).toBe(true);
   },
   20_000,
 );
@@ -843,3 +871,359 @@ it.skipIf(process.platform === "darwin" ? false : true)(
   },
   20_000,
 );
+
+it("keeps POSIX kernel probe socket paths strictly below 100 bytes and uses named pipes on win32", () => {
+  const allocationId = "12345678-1234-4123-8123-123456789abc";
+
+  const longRegistry = join("/tmp", "a".repeat(60), "b".repeat(60), "registry");
+
+  const posixPath = resolveProcessPrivateTempProbePath(
+    longRegistry,
+    allocationId,
+    "darwin",
+  );
+
+  expect(Buffer.byteLength(posixPath, "utf8")).toBeLessThan(
+    MAX_UNIX_SOCKET_PATH_BYTES,
+  );
+  expect(posixPath.endsWith(".sock")).toBe(true);
+
+  const winPath = resolveProcessPrivateTempProbePath(
+    "C:\\Users\\test\\.omnyo\\process-private-temp",
+    allocationId,
+    "win32",
+  );
+
+  expect(winPath.startsWith("\\\\.\\pipe\\omnyo-ppt-")).toBe(true);
+});
+
+it.skipIf(process.platform === "win32")(
+  "probes live vs crashed Unix-socket owners accurately and returns ENOENT when absent",
+  async () => {
+    const options = await fixture();
+    const producer = await realProducer(options);
+
+    const journal = JSON.parse(
+      await readFile(
+        join(options.registryDirectory, `${producer.allocationId}.json`),
+        "utf8",
+      ),
+    );
+
+    expect(typeof journal.probePath).toBe("string");
+    expect(Buffer.byteLength(journal.probePath, "utf8")).toBeLessThan(
+      MAX_UNIX_SOCKET_PATH_BYTES,
+    );
+    expect(await probeProcessPrivateTempOwner(journal.probePath)).toEqual({
+      kind: "alive",
+    });
+
+    await stop(producer.child);
+    expect(await probeProcessPrivateTempOwner(journal.probePath)).toEqual({
+      kind: "stopped",
+      code: "ECONNREFUSED",
+    });
+
+    expect(
+      await probeProcessPrivateTempOwner(
+        resolveProcessPrivateTempProbePath(
+          options.registryDirectory,
+          "00000000-0000-4000-8000-000000000000",
+        ),
+      ),
+    ).toEqual({
+      kind: "stopped",
+      code: "ENOENT",
+    });
+
+    const socketPath = resolveProcessPrivateTempProbePath(
+      options.registryDirectory,
+      "ffffffff-ffff-4fff-8fff-ffffffffffff",
+    );
+
+    const server = createServer((socket) => socket.destroy());
+    await new Promise<void>((resolve) => server.listen(socketPath, resolve));
+
+    try {
+      expect(await probeProcessPrivateTempOwner(socketPath)).toEqual({
+        kind: "alive",
+      });
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  },
+  20_000,
+);
+
+it.skipIf(process.platform === "win32")(
+  "treats legacy POSIX PID reuse (mismatching startIdentity) as stopped instead of unknown",
+  async () => {
+    const options = await fixture();
+    const producer = await realProducer(options);
+
+    const journalPath = join(
+      options.registryDirectory,
+      `${producer.allocationId}.json`,
+    );
+
+    const journal = JSON.parse(await readFile(journalPath, "utf8"));
+    delete journal.probePath;
+    journal.owner.pid = process.pid;
+    journal.owner.startIdentity = "reused-different-start-identity";
+    await writeFile(journalPath, JSON.stringify(journal), { mode: 0o600 });
+
+    await stop(producer.child);
+
+    expect(await inspectProcessPrivateTemps(options)).toMatchObject([
+      {
+        allocationId: producer.allocationId,
+        status: "recoverable",
+        reason: "recorded-generation-stopped",
+      },
+    ]);
+    expect(await recoverProcessPrivateTemps(options)).toMatchObject([
+      {
+        allocationId: producer.allocationId,
+        status: "removed",
+        reason: "stopped-generation-recovery",
+      },
+    ]);
+    expect(existsSync(producer.tempDir)).toBe(false);
+  },
+  20_000,
+);
+
+it("immediately reconciles absent tempDir for both unowned journals and .removing tombstones", async () => {
+  const options = await fixture();
+
+  const first = await createPluginProcessTempAllocation({
+    ...options,
+    pluginId: "absent-unowned",
+    prefix: "omnyo-temp-test",
+    origin: "host-worker",
+    owner: "child",
+  });
+
+  const second = await createPluginProcessTempAllocation({
+    ...options,
+    pluginId: "absent-tombstone",
+    prefix: "omnyo-temp-test",
+    origin: "host-worker",
+    owner: "child",
+  });
+
+  await rm(first.tempDir, { recursive: true, force: true });
+  await rm(second.tempDir, { recursive: true, force: true });
+  await rename(
+    join(options.registryDirectory, `${second.allocationId}.json`),
+    join(options.registryDirectory, `${second.allocationId}.removing`),
+  );
+
+  const inspected = await inspectProcessPrivateTemps(options);
+  expect(inspected).toHaveLength(2);
+  expect(inspected).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        allocationId: first.allocationId,
+        status: "recoverable",
+        reason: "temp-directory-already-absent",
+        sizeBytes: 0,
+      }),
+      expect.objectContaining({
+        allocationId: second.allocationId,
+        status: "recoverable",
+        reason: "temp-directory-already-absent",
+        sizeBytes: 0,
+      }),
+    ]),
+  );
+
+  const recovered = await recoverProcessPrivateTemps(options);
+  expect(recovered).toHaveLength(2);
+  expect(recovered).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        allocationId: first.allocationId,
+        status: "removed",
+        reason: "temp-directory-already-absent",
+        sizeBytes: 0,
+      }),
+      expect.objectContaining({
+        allocationId: second.allocationId,
+        status: "removed",
+        reason: "temp-directory-already-absent",
+        sizeBytes: 0,
+      }),
+    ]),
+  );
+  expect(await inspectProcessPrivateTemps(options)).toEqual([]);
+});
+
+it.skipIf(process.platform === "win32")(
+  "scans journals oldest-first by mtime so newer stuck entries do not starve older recoverable entries",
+  async () => {
+    const options = await fixture();
+    const older = await realProducer(options);
+    const newer = await realProducer(options);
+    await stop(older.child);
+    await stop(newer.child);
+
+    const oldTime = new Date(Date.now() - 60_000);
+    const newTime = new Date(Date.now() - 5_000);
+    await utimes(
+      join(options.registryDirectory, `${older.allocationId}.json`),
+      oldTime,
+      oldTime,
+    );
+    await utimes(
+      join(options.registryDirectory, `${newer.allocationId}.json`),
+      newTime,
+      newTime,
+    );
+
+    const results = await recoverProcessPrivateTemps({ ...options, limit: 1 });
+    expect(results).toHaveLength(1);
+    expect(results[0]).toMatchObject({
+      allocationId: older.allocationId,
+      status: "removed",
+    });
+    expect(existsSync(older.tempDir)).toBe(false);
+    expect(existsSync(newer.tempDir)).toBe(true);
+  },
+  20_000,
+);
+
+it.skipIf(process.platform === "win32")(
+  "holds legacy owner:null journals younger than 24h and recovers them once older than 24h",
+  async () => {
+    const options = await fixture();
+
+    const allocation = await createPluginProcessTempAllocation({
+      ...options,
+      pluginId: "legacy-null-owner",
+      prefix: "omnyo-temp-test",
+      origin: "host-worker",
+      owner: "child",
+    });
+
+    directories.push(allocation.tempDir);
+
+    const journalPath = join(
+      options.registryDirectory,
+      `${allocation.allocationId}.json`,
+    );
+
+    const journal = JSON.parse(await readFile(journalPath, "utf8"));
+    delete journal.probePath;
+    journal.owner = null;
+    journal.createdAt = new Date(Date.now() - 60_000).toISOString();
+    await writeFile(journalPath, JSON.stringify(journal), { mode: 0o600 });
+
+    expect(await inspectProcessPrivateTemps(options)).toMatchObject([
+      {
+        allocationId: allocation.allocationId,
+        status: "held",
+        reason: "process-identity-unknown",
+      },
+    ]);
+
+    journal.createdAt = new Date(
+      Date.now() - 25 * 60 * 60 * 1_000,
+    ).toISOString();
+    await writeFile(journalPath, JSON.stringify(journal), { mode: 0o600 });
+
+    expect(await inspectProcessPrivateTemps(options)).toMatchObject([
+      {
+        allocationId: allocation.allocationId,
+        status: "recoverable",
+        reason: "recorded-generation-stopped",
+      },
+    ]);
+    expect(await recoverProcessPrivateTemps(options)).toMatchObject([
+      {
+        allocationId: allocation.allocationId,
+        status: "removed",
+        reason: "stopped-generation-recovery",
+      },
+    ]);
+    expect(existsSync(allocation.tempDir)).toBe(false);
+  },
+);
+
+it("recovers >24h legacy Windows journals without invoking PowerShell inspection and holds missing probes inside 60s grace", async () => {
+  const options = await fixture();
+
+  const allocation = await createPluginProcessTempAllocation({
+    ...options,
+    pluginId: "win-legacy-fixture",
+    prefix: "omnyo-temp-test",
+    origin: "host-worker",
+    owner: "child",
+  });
+
+  directories.push(allocation.tempDir);
+  await writeFile(join(allocation.tempDir, "payload"), "stale bytes");
+
+  const journalPath = join(
+    options.registryDirectory,
+    `${allocation.allocationId}.json`,
+  );
+
+  const journal = JSON.parse(await readFile(journalPath, "utf8"));
+  journal.probePath = resolveProcessPrivateTempProbePath(
+    options.registryDirectory,
+    "11111111-1111-4111-8111-111111111111",
+  );
+  journal.owner = null;
+  journal.createdAt = new Date(Date.now() - 5_000).toISOString();
+  await writeFile(journalPath, JSON.stringify(journal), { mode: 0o600 });
+
+  if (process.platform !== "win32") {
+    expect(await inspectProcessPrivateTemps(options)).toMatchObject([
+      {
+        allocationId: allocation.allocationId,
+        status: "held",
+        reason: "process-probe-grace-window",
+      },
+    ]);
+  }
+
+  const originalPlatform = process.platform;
+  const inspectSpy = vi.spyOn(processes, "inspectDirectoryProcesses");
+  Object.defineProperty(process, "platform", {
+    value: "win32",
+    configurable: true,
+  });
+
+  try {
+    delete journal.probePath;
+    journal.owner = null;
+    journal.createdAt = new Date(
+      Date.now() - 25 * 60 * 60 * 1_000,
+    ).toISOString();
+    await writeFile(journalPath, JSON.stringify(journal), { mode: 0o600 });
+
+    expect(await inspectProcessPrivateTemps(options)).toMatchObject([
+      {
+        allocationId: allocation.allocationId,
+        status: "recoverable",
+        reason: "recorded-generation-stopped",
+      },
+    ]);
+    expect(await recoverProcessPrivateTemps(options)).toMatchObject([
+      {
+        allocationId: allocation.allocationId,
+        status: "removed",
+        reason: "stopped-generation-recovery",
+      },
+    ]);
+    expect(existsSync(allocation.tempDir)).toBe(false);
+    expect(inspectSpy).not.toHaveBeenCalled();
+  } finally {
+    Object.defineProperty(process, "platform", {
+      value: originalPlatform,
+      configurable: true,
+    });
+    inspectSpy.mockRestore();
+  }
+});
