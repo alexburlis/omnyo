@@ -7,7 +7,12 @@ export {
   type InlineQueuedMessageEditState,
 } from "./useInlineQueuedMessageEditing";
 
-export { inlineQueuedExecutionControls } from "./inline-queued-execution";
+export {
+  inlineMessageExecutionControls,
+  inlineQueuedExecutionControls,
+  type InlineMessageExecutionPatch,
+  type InlineMessageExecutionValues,
+} from "./inline-queued-execution";
 
 export {
   useComposerAttachmentUploads,

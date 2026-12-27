@@ -126,27 +126,7 @@ export interface StateMachineAdapter {
   }>;
 }
 
-export type Lifecycle = "running" | "paused" | "stopping" | "stopped" | "completed" | "failed";
-
-export type Phase =
-  | "waiting"
-  | "queued"
-  | "executing"
-  | "retry-wait"
-  | "needs-person"
-  | "uncertain";
-
-export type AttemptStatus =
-  | "pending"
-  | "dispatching"
-  | "running"
-  | "result-ready"
-  | "succeeded"
-  | "failed"
-  | "timed-out"
-  | "cancel-requested"
-  | "cancelled"
-  | "uncertain";
+export type { Lifecycle, Phase, AttemptStatus } from "../contracts/events.js";
 
 export interface Actor {
   kind: "client" | "worker";

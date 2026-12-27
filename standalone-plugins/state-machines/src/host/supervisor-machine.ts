@@ -157,38 +157,14 @@ export class SupervisorMachine {
 
   async handleClose(code: number | null): Promise<boolean> {
     switch (this.state.kind) {
-      case "running": {
+      case "running":
         this.hooks.cancelTimer(this.state.deadlineTimer);
-        const status: CommandReceipt["status"] = code === 0 ? "succeeded" : "failed";
-        this.state = { kind: "exited", status, exitCode: code, reason: null };
 
-        await this.queue.enqueue({
-          status,
-          exitCode: code,
-          detail: null,
-          finishedAt: this.now(),
-          bytes: this.hooks.getBytes(),
-        });
-
-        return true;
-      }
-
-      case "stopping": {
+        return this.recordExit(code, code === 0 ? "succeeded" : "failed", null);
+      case "stopping":
         this.hooks.cancelTimer(this.state.finalKill);
-        const { status, reason } = this.state;
-        this.state = { kind: "exited", status, exitCode: code, reason };
 
-        await this.queue.enqueue({
-          status,
-          exitCode: code,
-          detail: reason,
-          finishedAt: this.now(),
-          bytes: this.hooks.getBytes(),
-        });
-
-        return true;
-      }
-
+        return this.recordExit(code, this.state.status, this.state.reason);
       case "starting":
       case "cancelled-before-spawn":
       case "exited":
@@ -197,6 +173,24 @@ export class SupervisorMachine {
       default:
         return assertNever(this.state);
     }
+  }
+
+  private async recordExit(
+    code: number | null,
+    status: CommandReceipt["status"],
+    reason: string | null,
+  ): Promise<boolean> {
+    this.state = { kind: "exited", status, exitCode: code, reason };
+
+    await this.queue.enqueue({
+      status,
+      exitCode: code,
+      detail: reason,
+      finishedAt: this.now(),
+      bytes: this.hooks.getBytes(),
+    });
+
+    return true;
   }
 
   async flush(): Promise<void> {

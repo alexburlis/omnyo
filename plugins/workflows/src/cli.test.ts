@@ -5,23 +5,23 @@ import {
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import plugin from "./server.js";
 
+let harness: ReturnType<typeof createFakePluginHost>["harness"];
+
+beforeEach(async () => {
+  const host = createFakePluginHost({
+    pluginId: "workflows",
+    agentSkillIds: ["workflows"],
+  });
+
+  harness = host.harness;
+  await plugin(host.api);
+});
+
+afterEach(async () => {
+  await harness.dispose();
+});
+
 describe("workflows CLI argument validation", () => {
-  let harness: ReturnType<typeof createFakePluginHost>["harness"];
-
-  beforeEach(async () => {
-    const host = createFakePluginHost({
-      pluginId: "workflows",
-      agentSkillIds: ["workflows"],
-    });
-
-    harness = host.harness;
-    await plugin(host.api);
-  });
-
-  afterEach(async () => {
-    await harness.dispose();
-  });
-
   it.each([
     {
       argv: ["run", "--script", "source", "extra"],
@@ -213,16 +213,9 @@ describe("workflows agent-tool boundary schemas", () => {
       },
     ],
   ])("rejects extra fields for %s", async (tool, input) => {
-    const { api, harness } = createFakePluginHost({
-      pluginId: "workflows",
-      agentSkillIds: ["workflows"],
-    });
-
-    await plugin(api);
     await expect(harness.callAgentTool(tool, input)).rejects.toThrow(
       `tool "${tool}" arguments are invalid`,
     );
-    await harness.dispose();
   });
 });
 
@@ -233,13 +226,6 @@ describe("workflows CLI boundary options", () => {
     [["run"], 1],
     [["unknown-command"], 1],
   ])("handles workflows CLI %j with exit code %i", async (argv, exitCode) => {
-    const { api, harness } = createFakePluginHost({
-      pluginId: "workflows",
-      agentSkillIds: ["workflows"],
-    });
-
-    await plugin(api);
-
     const plain = await harness.runCli(argv);
     const json = await harness.runCli([...argv, "--json"]);
 
@@ -251,7 +237,5 @@ describe("workflows CLI boundary options", () => {
     } else {
       expect(plain.stderr.trim().length).toBeGreaterThan(0);
     }
-
-    await harness.dispose();
   });
 });

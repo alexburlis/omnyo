@@ -9,6 +9,7 @@ import { parsePromptEditorMentionAttrs } from "./prompt-editor-serialization";
 import {
   PROMPT_MENTION_PILL_CLASS,
   promptMentionDisplayLabel,
+  promptMentionPillClassName,
   promptMentionTooltipLabel,
 } from "@/components/promptbox/mentions/prompt-mention-display";
 import { promptMentionClipboardDataAttributes } from "@/components/promptbox/mentions/prompt-mention-clipboard";
@@ -132,7 +133,9 @@ export const PromptMentionExtension = Mention.extend({
     return [
       "span",
       mergeAttributes(options.HTMLAttributes, {
-        class: PROMPT_MENTION_PILL_CLASS,
+        class: attrs
+          ? promptMentionPillClassName(attrs.resource)
+          : PROMPT_MENTION_PILL_CLASS,
         ...clipboardAttributes,
         title: renderMentionTitle(attrs),
       }),

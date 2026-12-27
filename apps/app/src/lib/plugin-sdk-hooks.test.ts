@@ -73,29 +73,39 @@ describe("callPluginRpc", () => {
   });
 
   it.each([
-    { method: "attention.list", recovered: true },
-    { method: "bootstrap", recovered: false },
+    { method: "attention.list", starting: false, recovered: true, attempts: 2 },
+    { method: "bootstrap", starting: false, recovered: false, attempts: 2 },
+    { method: "attention.list", starting: true, recovered: true, attempts: 3 },
+    { method: "bootstrap", starting: true, recovered: false, attempts: 4 },
   ])(
-    "retries an opted-in $method read once on HTTP 503 before reporting",
-    async ({ method, recovered }) => {
+    "bounds $method HTTP 503 retries to $attempts attempts (starting: $starting, recovered: $recovered)",
+    async ({ method, starting, recovered, attempts }) => {
       const report = vi.fn();
       setPluginErrorReporter(report);
 
       try {
-        const starting = jsonResponse(
-          { ok: false, error: "Team Chat is starting" },
+        const unavailable = jsonResponse(
+          {
+            ok: false,
+            error: starting
+              ? { code: "plugin_starting", message: "Starting" }
+              : "Team Chat is starting",
+          },
           false,
           503,
         );
 
-        const fetchImpl = vi
-          .fn<FetchLike>()
-          .mockResolvedValueOnce(starting)
-          .mockResolvedValueOnce(
-            recovered
-              ? jsonResponse({ ok: true, result: { items: ["mention"] } })
-              : starting,
+        const fetchImpl = vi.fn<FetchLike>().mockResolvedValue(unavailable);
+
+        if (recovered) {
+          for (let i = 1; i < attempts; i++) {
+            fetchImpl.mockResolvedValueOnce(unavailable);
+          }
+
+          fetchImpl.mockResolvedValueOnce(
+            jsonResponse({ ok: true, result: { items: ["mention"] } }),
           );
+        }
 
         const options = {
           pageLoad: true,
@@ -116,7 +126,7 @@ describe("callPluginRpc", () => {
           expect(report).toHaveBeenCalledOnce();
         }
 
-        expect(fetchImpl).toHaveBeenCalledTimes(2);
+        expect(fetchImpl).toHaveBeenCalledTimes(attempts);
         expect(fetchImpl.mock.calls[1]?.[1]?.signal).not.toBe(
           fetchImpl.mock.calls[0]?.[1]?.signal,
         );
@@ -141,6 +151,11 @@ describe("callPluginRpc", () => {
 
   const [loadCanvasRpc] = Object.values(
     import.meta.glob<{
+      readCachedCanvasViewer(rpc: PluginRpcClient): Promise<unknown>;
+      readProjectUnseen(
+        rpc: PluginRpcClient,
+        projectId: string,
+      ): Promise<unknown>;
       readProjectCanvas(
         rpc: PluginRpcClient,
         projectId: string,
@@ -196,45 +211,68 @@ describe("callPluginRpc", () => {
     },
   );
 
-  it("retries a Canvas project read after a header timeout without reporting the recovered failure", async () => {
-    const { readProjectCanvas } = await loadCanvasRpc();
-    const report = vi.fn();
-    setPluginErrorReporter(report);
-    vi.useFakeTimers();
-
-    try {
-      const fetchImpl = vi
-        .fn<FetchLike>()
-        .mockImplementationOnce((_url, init) => stalledRead(init))
-        .mockResolvedValueOnce(
-          jsonResponse({ ok: true, result: { revision: 1 } }),
-        );
-
-      const read = readProjectCanvas(
-        { call: callPluginRpc.bind(null, fetchImpl, "canvas") },
-        "proj_test",
-      );
-
-      await Promise.all([
-        expect(read).resolves.toEqual({ revision: 1 }),
-        vi.advanceTimersByTimeAsync(10_000),
-      ]);
-      expect(fetchImpl).toHaveBeenCalledTimes(2);
-      expect(fetchImpl.mock.calls[1]?.[1]?.body).toBe(
-        fetchImpl.mock.calls[0]?.[1]?.body,
-      );
-      expect(report).not.toHaveBeenCalled();
-      expect(vi.getTimerCount()).toBe(0);
-    } finally {
-      setPluginErrorReporter(undefined);
-      vi.useRealTimers();
-    }
-  });
-
-  it.each(["slow headers", "slow body", "stalled body"])(
-    "applies the Canvas project reader deadline to a response with %s",
+  it.each(["header", "body"])(
+    "retries a Canvas project read after a %s timeout without reporting the recovered failure",
     async (phase) => {
       const { readProjectCanvas } = await loadCanvasRpc();
+      const report = vi.fn();
+      setPluginErrorReporter(report);
+      vi.useFakeTimers();
+
+      try {
+        const fetchImpl = vi
+          .fn<FetchLike>()
+          .mockImplementationOnce(async (_url, init) =>
+            phase === "header"
+              ? stalledRead(init)
+              : { ok: true, status: 200, json: () => stalledRead(init) },
+          )
+          .mockResolvedValueOnce(
+            jsonResponse({ ok: true, result: { revision: 1 } }),
+          );
+
+        const read = readProjectCanvas(
+          { call: callPluginRpc.bind(null, fetchImpl, "canvas") },
+          "proj_test",
+        );
+
+        await Promise.all([
+          expect(read).resolves.toEqual({ revision: 1 }),
+          vi.advanceTimersByTimeAsync(10_000),
+        ]);
+        expect(fetchImpl).toHaveBeenCalledTimes(2);
+        expect(fetchImpl.mock.calls[1]?.[1]?.body).toBe(
+          fetchImpl.mock.calls[0]?.[1]?.body,
+        );
+        expect(report).not.toHaveBeenCalled();
+        expect(vi.getTimerCount()).toBe(0);
+      } finally {
+        setPluginErrorReporter(undefined);
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it.each([
+    ["project", "slow headers"],
+    ["project", "slow body"],
+    ["project", "stalled body"],
+    ["viewer", "slow body"],
+    ["viewer", "stalled body"],
+  ])(
+    "applies the Canvas %s reader deadline to a response with %s",
+    async (reader, phase) => {
+      const { readProjectCanvas, readCachedCanvasViewer } =
+        await loadCanvasRpc();
+
+      const result =
+        reader === "viewer"
+          ? { userId: "viewer-test", role: "member", membershipGeneration: 1 }
+          : { revision: 1 };
+
+      const retriesStalledBody = reader === "project";
+      const report = vi.fn();
+      setPluginErrorReporter(report);
       vi.useFakeTimers();
 
       try {
@@ -254,15 +292,17 @@ describe("callPluginRpc", () => {
 
               if (phase === "slow body") await delay();
 
-              return { ok: true, result: { revision: 1 } };
+              return { ok: true, result };
             },
           };
         });
 
-        const read = readProjectCanvas(
-          { call: callPluginRpc.bind(null, fetchImpl, "canvas") },
-          "proj_demo00000001",
-        );
+        const rpc = { call: callPluginRpc.bind(null, fetchImpl, "canvas") };
+
+        const read =
+          reader === "viewer"
+            ? readCachedCanvasViewer(rpc)
+            : readProjectCanvas(rpc, "proj_demo00000001");
 
         if (phase === "stalled body") {
           const signal = fetchImpl.mock.calls[0]?.[1]?.signal;
@@ -272,6 +312,12 @@ describe("callPluginRpc", () => {
             expect(signal?.aborted).toBe(false);
             await vi.advanceTimersByTimeAsync(1);
             expect(signal?.aborted).toBe(true);
+
+            if (retriesStalledBody) {
+              expect(report).not.toHaveBeenCalled();
+              expect(fetchImpl).toHaveBeenCalledTimes(2);
+              await vi.advanceTimersByTimeAsync(10_000);
+            }
           };
 
           await Promise.all([
@@ -282,16 +328,20 @@ describe("callPluginRpc", () => {
             }),
             checkDeadline(),
           ]);
+          expect(report).toHaveBeenCalledOnce();
         } else {
           await Promise.all([
-            expect(read).resolves.toEqual({ revision: 1 }),
+            expect(read).resolves.toEqual(result),
             vi.advanceTimersByTimeAsync(6_500),
           ]);
         }
 
-        expect(fetchImpl).toHaveBeenCalledOnce();
+        expect(fetchImpl).toHaveBeenCalledTimes(
+          phase === "stalled body" && retriesStalledBody ? 2 : 1,
+        );
         expect(vi.getTimerCount()).toBe(0);
       } finally {
+        setPluginErrorReporter(undefined);
         vi.useRealTimers();
       }
     },
@@ -389,42 +439,57 @@ describe("callPluginRpc", () => {
   it.each([
     { phase: "headers", outcome: "recovered" },
     { phase: "headers", outcome: "stalled" },
+    { phase: "body", outcome: "delayed" },
     { phase: "body", outcome: "recovered" },
     { phase: "body", outcome: "stalled" },
   ])(
-    "retries an opted-in unread lookup once on a $phase timeout ($outcome)",
+    "bounds the Canvas unread lookup during $phase ($outcome)",
     async ({ phase, outcome }) => {
+      const { readProjectUnseen } = await loadCanvasRpc();
       vi.useFakeTimers();
       const report = vi.fn();
       setPluginErrorReporter(report);
 
       try {
+        const unread = { sectionIds: ["sec_b"] };
+
         const fetchImpl = vi.fn<FetchLike>(async (_url, init) => {
-          return phase === "headers"
-            ? stalledRead(init)
-            : { ok: true, status: 200, json: () => stalledRead(init) };
+          if (phase === "headers") return stalledRead(init);
+
+          return {
+            ok: true,
+            status: 200,
+            async json() {
+              if (outcome !== "delayed") return stalledRead(init);
+              await new Promise((resolve) => setTimeout(resolve, 7_000));
+              init?.signal?.throwIfAborted();
+
+              return { ok: true, result: unread };
+            },
+          };
         });
 
-        const result = callPluginRpc(
-          fetchImpl,
-          "canvas",
-          "project.unseen",
-          { projectId: "proj_test" },
-          {
-            pageLoad: true,
-            retryOnHeaderTimeout: true,
-            retryOnBodyTimeout: true,
-          },
+        const result = readProjectUnseen(
+          { call: callPluginRpc.bind(null, fetchImpl, "canvas") },
+          "proj_test",
         ).catch((error: unknown) => error);
 
-        const unread = { sectionIds: ["sec_b"] };
+        if (outcome === "delayed") {
+          await vi.advanceTimersByTimeAsync(7_000);
+          expect(await result).toEqual(unread);
+          expect(fetchImpl).toHaveBeenCalledOnce();
+          expect(report).not.toHaveBeenCalled();
+          expect(vi.getTimerCount()).toBe(0);
+
+          return;
+        }
 
         if (outcome === "recovered")
           fetchImpl.mockResolvedValueOnce(
             jsonResponse({ ok: true, result: unread }),
           );
 
-        await vi.advanceTimersByTimeAsync(5_000);
+        await vi.advanceTimersByTimeAsync(10_000);
         expect(report).not.toHaveBeenCalled();
         expect(fetchImpl).toHaveBeenCalledTimes(2);
         expect(fetchImpl.mock.calls[1]?.[1]?.body).toBe(
@@ -434,7 +499,7 @@ describe("callPluginRpc", () => {
         if (outcome === "recovered") {
           expect(await result).toEqual(unread);
         } else {
-          await vi.advanceTimersByTimeAsync(5_000);
+          await vi.advanceTimersByTimeAsync(10_000);
           expect(fetchImpl).toHaveBeenCalledTimes(2);
           expect(await result).toMatchObject({
             code: "timeout",

@@ -1,3 +1,4 @@
+import type { TraceAttempt } from "./traces.js";
 import { zstdDecompressSync } from "node:zlib";
 import { randomUUID } from "node:crypto";
 import type Database from "better-sqlite3";
@@ -254,7 +255,10 @@ export class PoolTelemetry {
     headers: Headers,
     parsed?: CodexMeasurement | null,
     context?: CacheContext,
-  ): { wrap: (response: Response) => Response; failed: () => void } | null {
+  ): {
+    wrap: (response: Response, trace?: TraceAttempt) => Response;
+    failed: () => void;
+  } | null {
     const encoding = headers.get("content-encoding");
 
     // INVARIANT: Reuse normalized routing metadata only for identical wire semantics.
@@ -407,7 +411,7 @@ export class PoolTelemetry {
 
     return {
       failed: () => finish("failed"),
-      wrap: (response) => {
+      wrap: (response, trace) => {
         if (!response.ok || !response.body) {
           finish("failed");
 
@@ -438,6 +442,7 @@ export class PoolTelemetry {
                   return;
                 }
 
+                if (chunk.value.byteLength > 0) trace?.byte();
                 first ??= this.now() - started;
 
                 if (!done && !oversized) {
@@ -477,11 +482,13 @@ export class PoolTelemetry {
 
                 controller.enqueue(chunk.value);
               } catch (error) {
+                trace?.end("upstream-error");
                 finish("failed");
                 controller.error(error);
               }
             },
             cancel: async (reason) => {
+              trace?.end("cancel-unknown");
               finish("cancelled");
               await reader.cancel(reason);
             },

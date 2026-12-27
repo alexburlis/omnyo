@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
+import { useMountedRef } from "../useMountedRef.js";
 
 import { errorFromCatch, newRequestId, SmError, useSmClient } from "../data/client.js";
 import type { ValidationView } from "../data/contract.js";
@@ -42,16 +43,8 @@ export function PublishDialog({
   const [state, setState] = useState<PublishState>({ kind: "validating" });
   const stateRef = useRef(state);
   stateRef.current = state;
-  const mountedRef = useRef(true);
+  const mountedRef = useMountedRef();
   const noteId = useId();
-
-  useEffect(() => {
-    mountedRef.current = true;
-
-    return () => {
-      mountedRef.current = false;
-    };
-  }, []);
 
   useEffect(() => {
     let cancelled = false;

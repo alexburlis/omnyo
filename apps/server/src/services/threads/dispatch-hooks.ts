@@ -31,6 +31,7 @@ import { toEnvironmentResponse } from "../environments/environment-response.js";
 import { decideWithinBox } from "../lib/decision-timeout.js";
 import { getNonDestroyedHostWithStatus } from "../lib/entity-lookup.js";
 import { pluginHookProvider } from "../plugins/plugin-extension-bridge.js";
+import { runWithoutPluginSdkCaller } from "../plugins/plugin-api.js";
 
 type DispatchHookDeps = Pick<AppDeps, "db" | "hub" | "logger">;
 
@@ -312,9 +313,11 @@ export async function runMessageDispatchHookPass(
           hook,
           "message.dispatch hook",
           () =>
-            decideWithinBox(
-              async () => hook.handler(context),
-              provider.decisionTimeoutMs,
+            runWithoutPluginSdkCaller(() =>
+              decideWithinBox(
+                async () => hook.handler(context),
+                provider.decisionTimeoutMs,
+              ),
             ),
         );
 

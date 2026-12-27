@@ -26,42 +26,43 @@ import { LEAVE_MS, type NativeQuestion } from "./chat-notice-model.js";
 import {
   CLIENT_NOTIFICATION_CHANNEL,
   CLIENT_NOTIFICATION_DISMISS_CHANNEL,
+  type clientNotificationSchema,
   pushNotificationsRpcContract,
 } from "./contract.js";
 import type { ThreadNotificationInputs } from "./preferences.js";
 
-const originalNotificationLocks = Object.getOwnPropertyDescriptor(
-  navigator,
-  "locks",
-);
+import {
+  notificationLocksFixture,
+  restoreNotificationLocks,
+} from "./notification-locks-fixture.js";
 
-function notificationLocksFixture() {
-  const pending = new Map<string, Promise<unknown>>();
+type NoticeInput = typeof clientNotificationSchema._input;
 
+function deliveryRpc(...messages: NoticeInput[]) {
   return {
-    request: vi.fn(
-      <T,>(name: string, callback: (lock: Lock) => T | PromiseLike<T>) => {
-        const lock: Lock = { name, mode: "exclusive" };
-
-        const operation = (pending.get(name) ?? Promise.resolve()).then(() =>
-          callback(lock),
-        );
-
-        pending.set(
-          name,
-          operation.catch(() => undefined),
-        );
-
-        return operation;
-      },
-    ),
+    "notifications.pending": () => ({ messages }),
+    "notifications.ack": () => ({ ok: true, acceptedTargetCount: 1 }),
   };
 }
 
-function restoreNotificationLocks() {
-  if (originalNotificationLocks === undefined)
-    Reflect.deleteProperty(navigator, "locks");
-  else Object.defineProperty(navigator, "locks", originalNotificationLocks);
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+
+  const promise = new Promise<T>((settle) => {
+    resolve = settle;
+  });
+
+  return { promise, resolve };
+}
+
+function acknowledgments(view: {
+  inspection: { rpcCalls: readonly { method: string; input: unknown }[] };
+}) {
+  return view.inspection.rpcCalls
+    .filter((call) => call.method === "notifications.ack")
+    .map((call) =>
+      pushNotificationsRpcContract["notifications.ack"].input.parse(call.input),
+    );
 }
 
 const continuationDefaults = {
@@ -109,7 +110,8 @@ afterEach(() => {
 
 describe("device notification settings", () => {
   it("requests permission only on a click and uses the server test route", async () => {
-    const requestPermission = vi.fn(async () => "granted");
+    const pending = deferred<NotificationPermission>();
+    const requestPermission = vi.fn(() => pending.promise);
     vi.stubGlobal("Notification", { permission: "default", requestPermission });
     vi.stubGlobal("isSecureContext", true);
 
@@ -123,9 +125,16 @@ describe("device notification settings", () => {
     );
 
     expect(requestPermission).not.toHaveBeenCalled();
-    fireEvent.click(
-      await view.findByRole("button", { name: "Allow notifications" }),
-    );
+
+    const allow = await view.findByRole("button", {
+      name: "Allow notifications",
+    });
+
+    fireEvent.click(allow);
+    expect(requestPermission).toHaveBeenCalledOnce();
+    expect(allow).toHaveProperty("disabled", true);
+    expect(view.inspection.rpcCalls).toEqual([]);
+    await act(async () => pending.resolve("granted"));
     fireEvent.click(
       await view.findByRole("button", { name: "Send test notification" }),
     );
@@ -159,7 +168,9 @@ describe("device notification settings", () => {
 const { experimental_useAppNavigate, useSdk } =
   await import("@omnyo/plugin-sdk/app");
 
-const { notificationsThreadAction } = await import("./notificationsAction.js");
+const notificationsThreadAction = app.threadActions.find(
+  (action) => action.id === "notifications",
+)!;
 
 function makeTarget(
   overrides: Partial<PluginThreadActionTarget> = {},
@@ -349,20 +360,17 @@ describe("thread notifications action", () => {
       hint: null,
       selected: "inherit",
     });
-    expect(summary({ id: "thr_new" })).toEqual({
-      detail: "All activity",
-      icon: "push-notifications/ringing",
-      inheritLabel: "Default (All activity)",
-      hint: null,
-      selected: "inherit",
-    });
-    expect(summary({ id: "thr_unshown" })).toEqual({
-      detail: "All activity",
-      icon: "push-notifications/ringing",
-      inheritLabel: "Default (All activity)",
-      hint: null,
-      selected: "inherit",
-    });
+
+    for (const id of ["thr_new", "thr_unshown"]) {
+      expect(summary({ id })).toEqual({
+        detail: "All activity",
+        icon: "push-notifications/ringing",
+        inheritLabel: "Default (All activity)",
+        hint: null,
+        selected: "inherit",
+      });
+    }
+
     expect(summary({ archivedAt: 1 })).toBeNull();
     expect(listCalls()).toEqual([
       {
@@ -633,10 +641,11 @@ describe("durable queued notification delivery", () => {
     vi.stubGlobal("omnyoDesktop", { platform: "macos" });
     vi.stubGlobal("Notification", { permission: "granted" });
     vi.stubGlobal("isSecureContext", true);
-    const deliver = vi.fn(async () => true);
+    const native = deferred<boolean>();
+    const deliver = vi.fn(() => native.promise);
     vi.stubGlobal("omnyoDesktopNotifications", { deliver });
 
-    const message = {
+    const message: NoticeInput = {
       id: "native-owned-notice",
       title: "Ready",
       body: "Native delivery owns its acknowledgment",
@@ -649,19 +658,14 @@ describe("durable queued notification delivery", () => {
       {},
       {
         settings: { desktopEnabled: true },
-        rpc: {
-          "notifications.pending": () => ({ messages: [message] }),
-          "notifications.ack": () => ({ ok: true, acceptedTargetCount: 1 }),
-        },
+        rpc: deliveryRpc(message),
       },
     );
 
     await waitFor(() => expect(deliver).toHaveBeenCalledWith(message.id));
-    expect(
-      view.inspection.rpcCalls.filter(
-        ({ method }) => method === "notifications.ack",
-      ),
-    ).toHaveLength(0);
+    expect(acknowledgments(view)).toEqual([]);
+    await act(async () => native.resolve(true));
+    expect(acknowledgments(view)).toEqual([]);
   });
 
   it("drains a pending notice on mount and acknowledges only accepted delivery", async () => {
@@ -681,7 +685,7 @@ describe("durable queued notification delivery", () => {
     vi.stubGlobal("isSecureContext", true);
     localStorage.clear();
 
-    const message = {
+    const message: NoticeInput = {
       id: "private-upstream:mount-proof",
       title: "Omnyo upstream update",
       body: "Review the new identity.",
@@ -694,10 +698,7 @@ describe("durable queued notification delivery", () => {
       {},
       {
         settings: { webEnabled: true },
-        rpc: {
-          "notifications.pending": () => ({ messages: [message] }),
-          "notifications.ack": () => ({ ok: true, acceptedTargetCount: 1 }),
-        },
+        rpc: deliveryRpc(message),
       },
     );
 
@@ -924,10 +925,7 @@ describe("chat notice cards", () => {
       {
         settings: { webEnabled: true },
         sidebarThreads: { threads, projects: [project] },
-        rpc: {
-          "notifications.pending": () => ({ messages: [] }),
-          "notifications.ack": () => ({ ok: true, acceptedTargetCount: 1 }),
-        },
+        rpc: deliveryRpc(),
         ...options,
         sdk: {
           experimental_attention: {
@@ -949,22 +947,16 @@ describe("chat notice cards", () => {
     return screen.getByRole("article", { name: title });
   }
 
-  function acks(view: { inspection: { rpcCalls: { method: string }[] } }) {
-    return view.inspection.rpcCalls.filter(
-      ({ method }) => method === "notifications.ack",
-    );
-  }
-
   function pendingQuestions() {
-    let answer: (questions: NativeQuestion[]) => void = () => {};
-
-    const questions = new Promise<NativeQuestion[]>((resolve) => {
-      answer = resolve;
-    });
+    const questions = deferred<NativeQuestion[]>();
 
     return {
-      history: async () => ({ questions: await questions, callbacks: [] }),
-      answer: (asked: NativeQuestion[]) => act(async () => answer(asked)),
+      history: async () => ({
+        questions: await questions.promise,
+        callbacks: [],
+      }),
+      answer: (asked: NativeQuestion[]) =>
+        act(async () => questions.resolve(asked)),
     };
   }
 
@@ -972,6 +964,46 @@ describe("chat notice cards", () => {
     displayTitle: "DB migration plan",
     experimental_attention: attention("required-answer"),
   });
+
+  async function showQuestion(view: ReturnType<typeof renderCards>) {
+    await view.behavior.emitRealtime(
+      CLIENT_NOTIFICATION_CHANNEL,
+      notice("one", "thr_q", "DB migration plan"),
+    );
+
+    return screen.findByRole("article", { name: "DB migration plan" });
+  }
+
+  async function queueCards(titles: string[]) {
+    const threads = titles.map((title, index) =>
+      sidebarThread(`thr_${index}`, { displayTitle: title, ...needsYou }),
+    );
+
+    const view = renderCards(threads);
+
+    for (const thread of threads)
+      await view.behavior.emitRealtime(
+        CLIENT_NOTIFICATION_CHANNEL,
+        notice(thread.id, thread.id, thread.displayTitle),
+      );
+
+    return view;
+  }
+
+  async function delayedQuestion() {
+    const read = pendingQuestions();
+
+    const view = renderCards([askingThread], {
+      sdk: { experimental_attention: { history: read.history } },
+    });
+
+    await view.behavior.emitRealtime(
+      CLIENT_NOTIFICATION_CHANNEL,
+      notice("one", "thr_q", "DB migration plan"),
+    );
+
+    return read;
+  }
 
   it("opens a queued in-app notice without OS permission and deduplicates replay", async () => {
     foreground();
@@ -989,7 +1021,7 @@ describe("chat notice cards", () => {
 
     await view.behavior.emitRealtime(CLIENT_NOTIFICATION_CHANNEL, update);
     await view.behavior.emitRealtime(CLIENT_NOTIFICATION_CHANNEL, update);
-    await waitFor(() => expect(acks(view)).toHaveLength(2));
+    await waitFor(() => expect(acknowledgments(view)).toHaveLength(2));
     expect(await screen.findAllByText("Review changes")).toHaveLength(1);
     fireEvent.click(screen.getByRole("button", { name: "Open" }));
     expect(view.inspection.navigateCalls).toMatchObject([
@@ -1148,7 +1180,13 @@ describe("chat notice cards", () => {
           experimental_attention: {
             history: async () => ({
               questions: [
-                nativeQuestion({ mode: "optional", prompt: "Stale question" }),
+                {
+                  ...nativeQuestion({
+                    mode: "optional",
+                    prompt: "Stale question",
+                  }),
+                  threadId: "thr_ask",
+                },
               ],
               callbacks: [],
             }),
@@ -1168,6 +1206,11 @@ describe("chat notice cards", () => {
       await within(shown).findByText("Approve command: pnpm deploy"),
     ).toBeTruthy();
     expect(within(shown).queryByText("Stale question")).toBeNull();
+    expect(
+      view.inspection.sdkCalls.filter(
+        ({ method }) => method === "experimental_attention.history",
+      ),
+    ).toHaveLength(0);
   });
 
   it("answers a one-tap question with the attention command core sends, confirms, then leaves", async () => {
@@ -1188,12 +1231,7 @@ describe("chat notice cards", () => {
       };
     });
 
-    const threads = [
-      sidebarThread("thr_q", {
-        displayTitle: "DB migration plan",
-        experimental_attention: attention("required-answer"),
-      }),
-    ];
+    const threads = [askingThread];
 
     const view = renderCards(threads, {
       sdk: {
@@ -1221,14 +1259,7 @@ describe("chat notice cards", () => {
 
     const Component = app.appOverlays[0]!.component;
 
-    await view.behavior.emitRealtime(
-      CLIENT_NOTIFICATION_CHANNEL,
-      notice("one", "thr_q", "DB migration plan"),
-    );
-
-    const shown = await screen.findByRole("article", {
-      name: "DB migration plan",
-    });
+    const shown = await showQuestion(view);
 
     expect(
       await within(shown).findByText("SQLite on the VPS, or keep Postgres?"),
@@ -1277,36 +1308,21 @@ describe("chat notice cards", () => {
   it("keeps a failed answer in the card with an inline error", async () => {
     foreground();
 
-    const view = renderCards(
-      [
-        sidebarThread("thr_q", {
-          displayTitle: "DB migration plan",
-          experimental_attention: attention("required-answer"),
-        }),
-      ],
-      {
-        sdk: {
-          experimental_attention: {
-            history: async () => ({
-              questions: [nativeQuestion()],
-              callbacks: [],
-            }),
-            command: async () => {
-              throw new Error("revision conflict");
-            },
+    const view = renderCards([askingThread], {
+      sdk: {
+        experimental_attention: {
+          history: async () => ({
+            questions: [nativeQuestion()],
+            callbacks: [],
+          }),
+          command: async () => {
+            throw new Error("revision conflict");
           },
         },
       },
-    );
-
-    await view.behavior.emitRealtime(
-      CLIENT_NOTIFICATION_CHANNEL,
-      notice("one", "thr_q", "DB migration plan"),
-    );
-
-    const shown = await screen.findByRole("article", {
-      name: "DB migration plan",
     });
+
+    const shown = await showQuestion(view);
 
     fireEvent.click(
       await within(shown).findByRole("button", { name: "Keep Postgres" }),
@@ -1375,12 +1391,18 @@ describe("chat notice cards", () => {
       fireEvent.click(choice);
     }
 
+    const commands = () =>
+      view.inspection.sdkCalls.filter(
+        ({ method }) => method === "experimental_attention.command",
+      );
+
+    expect(commands()).toEqual([]);
     fireEvent.click(
       within(shown).getByRole("button", { name: "Submit answer" }),
     );
     expect(await within(shown).findByText("Sent")).toBeTruthy();
-    expect(view.inspection.sdkCalls).toContainEqual(
-      expect.objectContaining({
+    expect(commands()).toEqual([
+      {
         method: "experimental_attention.command",
         args: [
           {
@@ -1393,8 +1415,8 @@ describe("chat notice cards", () => {
             },
           },
         ],
-      }),
-    );
+      },
+    ]);
     expect(view.inspection.navigateCalls).toEqual([]);
   });
 
@@ -1427,10 +1449,7 @@ describe("chat notice cards", () => {
           ],
           projects: [project],
         },
-        rpc: {
-          "notifications.pending": () => ({ messages: [] }),
-          "notifications.ack": () => ({ ok: true, acceptedTargetCount: 1 }),
-        },
+        rpc: deliveryRpc(),
         sdk: {
           experimental_attention: {
             history: async () => ({ questions: [], callbacks: [] }),
@@ -1443,7 +1462,7 @@ describe("chat notice cards", () => {
       ...notice("open", "thr_current", "Open chat", "Finished"),
       kind: "turn-finished",
     });
-    await waitFor(() => expect(acks(view)).toHaveLength(1));
+    await waitFor(() => expect(acknowledgments(view)).toHaveLength(1));
 
     await view.behavior.emitRealtime(CLIENT_NOTIFICATION_CHANNEL, {
       ...notice("done", "thr_done", "Finished chat", "Finished"),
@@ -1461,7 +1480,7 @@ describe("chat notice cards", () => {
       kind: "pending-interaction",
     });
     await waitFor(() => expect(cards()).toEqual(["Waiting chat"]));
-    expect(acks(view)).toHaveLength(3);
+    expect(acknowledgments(view)).toHaveLength(3);
     expect(native).not.toHaveBeenCalled();
 
     await view.behavior.emitRealtime(CLIENT_NOTIFICATION_CHANNEL, {
@@ -1488,17 +1507,7 @@ describe("chat notice cards", () => {
   it("shows one card at a time over the chat, cycles the rest, and hides a dismissed card", async () => {
     foreground();
 
-    const threads = ["First", "Second", "Third"].map((title, index) =>
-      sidebarThread(`thr_${index}`, { displayTitle: title, ...needsYou }),
-    );
-
-    const view = renderCards(threads);
-
-    for (const thread of threads)
-      await view.behavior.emitRealtime(
-        CLIENT_NOTIFICATION_CHANNEL,
-        notice(thread.id, thread.id, thread.displayTitle),
-      );
+    const view = await queueCards(["First", "Second", "Third"]);
 
     await waitFor(() => expect(cards()).toEqual(["First"]));
     fireEvent.click(screen.getByRole("button", { name: "+2 more waiting" }));
@@ -1518,11 +1527,17 @@ describe("chat notice cards", () => {
     expect(view.inspection.navigateCalls).toEqual([]);
   });
 
-  it("finishes dismissing even if the timer fires just before the deadline", async () => {
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
-
-    try {
+  describe("card deadlines", () => {
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
       foreground();
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it("finishes dismissing even if the timer fires just before the deadline", async () => {
       const view = renderCards([sidebarThread("thr_a", needsYou)]);
       await view.behavior.emitRealtime(
         CLIENT_NOTIFICATION_CHANNEL,
@@ -1535,29 +1550,12 @@ describe("chat notice cards", () => {
       await act(() => vi.advanceTimersByTimeAsync(1));
       expect(cards()).toEqual([]);
       expect(view.inspection.navigateCalls).toEqual([]);
-    } finally {
-      vi.useRealTimers();
-    }
-  });
+    });
 
-  it("docks two complete cards with no countdown and cycles waiting chats", async () => {
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
-
-    try {
-      foreground();
+    it("docks two complete cards with no countdown and cycles waiting chats", async () => {
       roomBesideTheChat();
 
-      const threads = ["First", "Second", "Third"].map((title, index) =>
-        sidebarThread(`thr_${index}`, { displayTitle: title, ...needsYou }),
-      );
-
-      const view = renderCards(threads);
-
-      for (const thread of threads)
-        await view.behavior.emitRealtime(
-          CLIENT_NOTIFICATION_CHANNEL,
-          notice(thread.id, thread.id, thread.displayTitle),
-        );
+      await queueCards(["First", "Second", "Third"]);
 
       expect(cards()).toEqual(["First", "Second"]);
       expect(document.querySelector("[data-countdown-ring]")).toBeNull();
@@ -1579,38 +1577,21 @@ describe("chat notice cards", () => {
         );
       });
       expect(cards()).toEqual(["Second", "Third"]);
-    } finally {
-      vi.useRealTimers();
-    }
-  });
+    });
 
-  it("counts an overlay card down for 8 seconds, paused while hovered, then shows the next", async () => {
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
-
-    try {
-      foreground();
-
-      const threads = ["First", "Second"].map((title, index) =>
-        sidebarThread(`thr_${index}`, { displayTitle: title, ...needsYou }),
-      );
-
-      const view = renderCards(threads);
-
-      for (const thread of threads)
-        await view.behavior.emitRealtime(
-          CLIENT_NOTIFICATION_CHANNEL,
-          notice(thread.id, thread.id, thread.displayTitle),
-        );
+    it("counts an overlay card down for 8 seconds, paused while hovered, then shows the next", async () => {
+      await queueCards(["First", "Second"]);
 
       expect(cards()).toEqual(["First"]);
       expect(
         card("First").querySelector("[data-countdown-ring]"),
       ).not.toBeNull();
+      await act(() => vi.advanceTimersByTimeAsync(2_000));
       fireEvent.pointerEnter(card("First"));
       await act(() => vi.advanceTimersByTimeAsync(20_000));
       expect(cards()).toEqual(["First"]);
       fireEvent.pointerLeave(card("First"));
-      await act(() => vi.advanceTimersByTimeAsync(7_900));
+      await act(() => vi.advanceTimersByTimeAsync(5_900));
       expect(cards()).toEqual(["First"]);
       await act(() => vi.advanceTimersByTimeAsync(100));
       await act(() => vi.advanceTimersByTimeAsync(350));
@@ -1618,16 +1599,9 @@ describe("chat notice cards", () => {
       expect(
         card("Second").querySelector("[data-countdown-ring]"),
       ).not.toBeNull();
-    } finally {
-      vi.useRealTimers();
-    }
-  });
+    });
 
-  it("keeps a card that needs you off screen until its question loads, then shows the question with its choices", async () => {
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
-
-    try {
-      foreground();
+    it("keeps a card that needs you off screen until its question loads, then shows the question with its choices", async () => {
       const read = pendingQuestions();
 
       const view = renderCards(
@@ -1670,26 +1644,10 @@ describe("chat notice cards", () => {
       expect(
         screen.getByRole("button", { name: "+1 more waiting" }),
       ).toBeTruthy();
-    } finally {
-      vi.useRealTimers();
-    }
-  });
+    });
 
-  it("shows a card with its notice text when its question takes over 1.5 seconds, then updates it to the question", async () => {
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
-
-    try {
-      foreground();
-      const read = pendingQuestions();
-
-      const view = renderCards([askingThread], {
-        sdk: { experimental_attention: { history: read.history } },
-      });
-
-      await view.behavior.emitRealtime(
-        CLIENT_NOTIFICATION_CHANNEL,
-        notice("one", "thr_q", "DB migration plan"),
-      );
+    it("shows a card with its notice text when its question takes over 1.5 seconds, then updates it to the question", async () => {
+      const read = await delayedQuestion();
       await act(() => vi.advanceTimersByTimeAsync(1_499));
       expect(cards()).toEqual([]);
       await act(() => vi.advanceTimersByTimeAsync(1));
@@ -1705,26 +1663,10 @@ describe("chat notice cards", () => {
         within(shown).getByRole("button", { name: "Keep Postgres" }),
       ).toBeTruthy();
       expect(within(shown).queryByText("Waiting for your input")).toBeNull();
-    } finally {
-      vi.useRealTimers();
-    }
-  });
+    });
 
-  it("starts an overlay card's 8 second countdown only once the card is drawn", async () => {
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
-
-    try {
-      foreground();
-      const read = pendingQuestions();
-
-      const view = renderCards([askingThread], {
-        sdk: { experimental_attention: { history: read.history } },
-      });
-
-      await view.behavior.emitRealtime(
-        CLIENT_NOTIFICATION_CHANNEL,
-        notice("one", "thr_q", "DB migration plan"),
-      );
+    it("starts an overlay card's 8 second countdown only once the card is drawn", async () => {
+      const read = await delayedQuestion();
       await act(() => vi.advanceTimersByTimeAsync(1_000));
       expect(cards()).toEqual([]);
 
@@ -1739,9 +1681,7 @@ describe("chat notice cards", () => {
       await act(() => vi.advanceTimersByTimeAsync(1));
       await act(() => vi.advanceTimersByTimeAsync(350));
       expect(cards()).toEqual([]);
-    } finally {
-      vi.useRealTimers();
-    }
+    });
   });
 
   it.each([
@@ -1912,7 +1852,11 @@ describe("chat notice cards", () => {
       notice("three", "thr_three", "Third chat"),
     );
     await waitFor(() => expect(cards()).toEqual(["Third chat"]));
-    expect(acks(view).length).toBeGreaterThanOrEqual(3);
+    await waitFor(() =>
+      expect(acknowledgments(view)).toContainEqual(
+        expect.objectContaining({ id: "three", channel: "web" }),
+      ),
+    );
     expect(view.inspection.navigateCalls).toHaveLength(1);
     view.unmount();
     expect(cards()).toEqual([]);
@@ -1943,10 +1887,7 @@ describe("chat notice cards", () => {
           ],
           projects: [project],
         },
-        rpc: {
-          "notifications.pending": () => ({ messages: [] }),
-          "notifications.ack": () => ({ ok: true, acceptedTargetCount: 1 }),
-        },
+        rpc: deliveryRpc(),
       },
     );
 
@@ -1958,7 +1899,7 @@ describe("chat notice cards", () => {
       CLIENT_NOTIFICATION_CHANNEL,
       notice("other", "thr_other", "Other chat"),
     );
-    await waitFor(() => expect(acks(view)).toHaveLength(2));
+    await waitFor(() => expect(acknowledgments(view)).toHaveLength(2));
     expect(cards()).toEqual(["Other chat"]);
     expect(native).not.toHaveBeenCalled();
   });
@@ -2051,6 +1992,7 @@ describe("chat notice cards", () => {
       });
     }
 
+    expect(cards()).toEqual(["optional"]);
     expect(seen).toEqual([
       ["optional", "Needs you"],
       ["needs-answer", "Needs you"],
@@ -2112,12 +2054,38 @@ describe("chat notice cards", () => {
       CLIENT_NOTIFICATION_CHANNEL,
       notice("ask", "chat", "Chat"),
     );
-    await waitFor(() => expect(acks(view)).toHaveLength(1));
+    await waitFor(() => expect(acknowledgments(view)).toHaveLength(1));
     expect(cards()).toEqual([]);
     threads[0] = sidebarThread("chat", { displayTitle: "Chat", ...needsYou });
     view.rerender(<Component />);
     await waitFor(() => expect(cards()).toEqual(["Chat"]));
   });
+
+  async function quickChoices(
+    shown: HTMLElement,
+    layout: "inline" | "stacked",
+  ) {
+    const group = await waitFor(() => {
+      const el = shown.querySelector<HTMLElement>(
+        `[data-chat-notice-choices="${layout}"]`,
+      );
+
+      expect(el).not.toBeNull();
+
+      return el!;
+    });
+
+    const buttons = within(group).getAllByRole("button");
+
+    for (const button of buttons) {
+      expect(button.className).toContain("min-h-7");
+      expect(button.className).toContain("whitespace-normal");
+      expect(button.className).toContain("[overflow-wrap:anywhere]");
+      expect(button.className).not.toMatch(/(?:^|\s)h-7(?:\s|$)/);
+    }
+
+    return buttons;
+  }
 
   it("renders the CircleQuestion icon on needs-you cards and keeps short quick answers inline without fixed h-7", async () => {
     foreground();
@@ -2133,34 +2101,12 @@ describe("chat notice cards", () => {
       },
     });
 
-    await view.behavior.emitRealtime(
-      CLIENT_NOTIFICATION_CHANNEL,
-      notice("one", "thr_q", "DB migration plan"),
-    );
-
-    const shown = await screen.findByRole("article", {
-      name: "DB migration plan",
-    });
+    const shown = await showQuestion(view);
 
     expect(shown.querySelector('[data-icon="CircleQuestion"]')).not.toBeNull();
     expect(shown.querySelector('[data-icon="Zap"]')).toBeNull();
 
-    const choicesGroup = await waitFor(() => {
-      const el = shown.querySelector('[data-chat-notice-choices="inline"]');
-      expect(el).not.toBeNull();
-
-      return el!;
-    });
-
-    const buttons = within(choicesGroup as HTMLElement).getAllByRole("button");
-    expect(buttons).toHaveLength(2);
-
-    for (const button of buttons) {
-      expect(button.className).toContain("min-h-7");
-      expect(button.className).toContain("whitespace-normal");
-      expect(button.className).toContain("[overflow-wrap:anywhere]");
-      expect(button.className).not.toMatch(/(?:^|\s)h-7(?:\s|$)/);
-    }
+    expect(await quickChoices(shown, "inline")).toHaveLength(2);
   });
 
   it("stacks long multi-line quick answers cleanly at full card width and still submits selection", async () => {
@@ -2185,16 +2131,15 @@ describe("chat notice cards", () => {
       ),
     ];
 
+    const longQuestion = {
+      id: "q-vm",
+      prompt:
+        "Default Linux & Android base images: Switching defaults unlocks ~8-14x Linux and ~5-6x Android cuts, replacing Debian 13.",
+      options: longOptions,
+    };
+
     const command = vi.fn(async () => ({
-      questions: [
-        nativeQuestion({
-          id: "q-vm",
-          state: "answered",
-          prompt:
-            "Default Linux & Android base images: Switching defaults unlocks ~8-14x Linux and ~5-6x Android cuts, replacing Debian 13.",
-          options: longOptions,
-        }),
-      ],
+      questions: [nativeQuestion({ ...longQuestion, state: "answered" })],
       callbacks: [],
       cleared: true,
       callbackMarker: null,
@@ -2212,15 +2157,7 @@ describe("chat notice cards", () => {
         sdk: {
           experimental_attention: {
             history: async () => ({
-              questions: [
-                nativeQuestion({
-                  id: "q-vm",
-                  revision: 2,
-                  prompt:
-                    "Default Linux & Android base images: Switching defaults unlocks ~8-14x Linux and ~5-6x Android cuts, replacing Debian 13.",
-                  options: longOptions,
-                }),
-              ],
+              questions: [nativeQuestion({ ...longQuestion, revision: 2 })],
               callbacks: [],
             }),
             command,
@@ -2238,24 +2175,13 @@ describe("chat notice cards", () => {
       name: "Optimize VM Storage And RAM",
     });
 
-    const choicesGroup = await waitFor(() => {
-      const el = shown.querySelector('[data-chat-notice-choices="stacked"]');
-      expect(el).not.toBeNull();
-
-      return el!;
-    });
-
-    const buttons = within(choicesGroup as HTMLElement).getAllByRole("button");
+    const buttons = await quickChoices(shown, "stacked");
     expect(buttons).toHaveLength(4);
 
     for (const button of buttons) {
       expect(button.className).toContain("w-full");
       expect(button.className).toContain("shrink-0");
       expect(button.className).toContain("text-left");
-      expect(button.className).toContain("min-h-7");
-      expect(button.className).toContain("whitespace-normal");
-      expect(button.className).toContain("[overflow-wrap:anywhere]");
-      expect(button.className).not.toMatch(/(?:^|\s)h-7(?:\s|$)/);
     }
 
     fireEvent.click(buttons[1]!);
@@ -2298,7 +2224,7 @@ describe("notification identity persistence", () => {
       },
     );
 
-    const message = {
+    const message: NoticeInput = {
       id: "identity-continuity-event",
       title: "Ready",
       body: "The existing notification is ready.",
@@ -2311,48 +2237,25 @@ describe("notification identity persistence", () => {
       {},
       {
         settings: { webEnabled: true },
-        rpc: {
-          "notifications.pending": () => ({ messages: [message] }),
-          "notifications.ack": () => ({ ok: true, acceptedTargetCount: 1 }),
-        },
+        rpc: deliveryRpc(message),
       },
     );
 
-    await waitFor(() =>
-      expect(
-        view.inspection.rpcCalls.some(
-          (call) => call.method === "notifications.ack",
-        ),
-      ).toBe(true),
-    );
+    const expected = {
+      id: message.id,
+      channel: "web",
+      clientId: "preserved-client-id",
+    };
+
+    await waitFor(() => expect(acknowledgments(view)).toContainEqual(expected));
     await view.behavior.setRealtimeConnectionState("reconnecting");
+    const previous = acknowledgments(view).length;
     await view.behavior.setRealtimeConnectionState("connected");
     await waitFor(() =>
-      expect(
-        view.inspection.rpcCalls.filter(
-          (call) => call.method === "notifications.ack",
-        ).length,
-      ).toBeGreaterThan(1),
+      expect(acknowledgments(view).length).toBeGreaterThan(previous),
     );
 
-    const acknowledgments = view.inspection.rpcCalls
-      .filter((call) => call.method === "notifications.ack")
-      .map((call) =>
-        pushNotificationsRpcContract["notifications.ack"].input.parse(
-          call.input,
-        ),
-      );
-
-    expect(acknowledgments).toEqual(
-      expect.arrayContaining([
-        { id: message.id, channel: "web", clientId: "preserved-client-id" },
-      ]),
-    );
-    expect(
-      acknowledgments.every(
-        (input) => input.clientId === "preserved-client-id",
-      ),
-    ).toBe(true);
+    for (const input of acknowledgments(view)) expect(input).toEqual(expected);
     expect(localStorage.getItem("omnyo.push-notifications.client-id")).toBe(
       "preserved-client-id",
     );

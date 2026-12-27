@@ -2,6 +2,7 @@ import { Command } from "commander";
 import { updateThreadTabsRequestSchema } from "@omnyo/server-contract";
 import {
   queuedMessageWaitHolderSchema,
+  QUEUED_MESSAGE_PLUGIN_WAIT_HOLDER_PREFIX,
   suggestThreadGroupName,
   type PromptInput,
   type QueuedMessageWaitHolder,
@@ -21,13 +22,11 @@ import {
   collectOption,
   confirmDestructiveAction,
   outputJson,
+  renderResult,
+  type JsonOutputOptions as JsonOptions,
   requireThreadIdOrSelf,
 } from "../helpers.js";
 import { buildPromptInputs, uploadClientAttachmentInputs } from "./helpers.js";
-
-interface JsonOptions {
-  json?: boolean;
-}
 
 interface SelfOptions extends JsonOptions {
   self?: boolean;
@@ -45,11 +44,7 @@ interface GroupCreateOptions extends JsonOptions {
   name?: string;
 }
 
-interface SearchOptions extends JsonOptions {
-  limit?: string;
-}
-
-interface HistoryOptions extends JsonOptions {
+interface LimitOptions extends JsonOptions {
   limit?: string;
 }
 
@@ -64,11 +59,7 @@ interface QueueCreateOptions extends JsonOptions {
   model?: string;
 }
 
-interface QueueUpdateOptions extends JsonOptions {
-  file?: string[];
-  image?: string[];
-  messageFile?: string;
-  model?: string;
+interface QueueUpdateOptions extends QueueCreateOptions {
   reasoningLevel?: string;
 }
 
@@ -76,9 +67,7 @@ interface QueueSendOptions extends JsonOptions {
   mode?: "auto" | "steer";
 }
 
-interface QueueReorderOptions extends JsonOptions {
-  after?: string;
-  before?: string;
+interface QueueReorderOptions extends ReorderNeighborOptions {
   groupBoundary?: string;
 }
 
@@ -109,10 +98,6 @@ function parsePositiveInteger(
   }
 
   return value;
-}
-
-function printHumanJson(value: unknown): void {
-  console.log(JSON.stringify(value, null, 2));
 }
 
 const MAX_QUEUE_TEXT_WIDTH = 40;
@@ -160,6 +145,23 @@ function queuedMessagePreview(content: PromptInput[]): string {
     .join(" ");
 
   return text.trim() === "" ? "(no text)" : text;
+}
+
+const ATTACHMENT_HELP =
+  "Upload an absolute path or file: URL from this CLI machine or pass an uploaded attachment path (repeatable)";
+
+function queueInput(
+  sdk: ReturnType<typeof createCliOmnyoSdk>,
+  threadId: string,
+  message: string,
+  opts: QueueCreateOptions,
+) {
+  return uploadClientAttachmentInputs({
+    input: buildPromptInputs({ message, files: opts.file, images: opts.image }),
+    resolveProjectId: async () =>
+      (await sdk.threads.get({ threadId })).projectId,
+    sdk,
+  });
 }
 
 function parseWaitHolder(value: string): QueuedMessageWaitHolder {
@@ -268,6 +270,9 @@ export function registerOrganizationCommands(
     .option("--json", "Print machine-readable JSON output")
     .action(
       action(async (opts: GroupListOptions) => {
+        if (opts.project?.trim() === "")
+          throw new Error("--project requires a project ID.");
+
         const groups = await createCliOmnyoSdk(getUrl()).threadGroups.list(
           opts.project ? { projectId: opts.project } : {},
         );
@@ -361,7 +366,7 @@ export function registerOrganizationCommands(
     )
     .option("--json", "Print machine-readable JSON output")
     .action(
-      action(async (query: string, opts: SearchOptions) => {
+      action(async (query: string, opts: LimitOptions) => {
         const result = await createCliOmnyoSdk(getUrl()).threads.search({
           query,
           limitPerGroup: parsePositiveInteger(
@@ -371,8 +376,7 @@ export function registerOrganizationCommands(
           ),
         });
 
-        if (outputJson(opts, result)) return;
-        printHumanJson(result);
+        renderResult(opts, result);
       }),
     );
 
@@ -382,14 +386,13 @@ export function registerOrganizationCommands(
     .option("--limit <count>", "Maximum history entries")
     .option("--json", "Print machine-readable JSON output")
     .action(
-      action(async (id: string, opts: HistoryOptions) => {
+      action(async (id: string, opts: LimitOptions) => {
         const result = await createCliOmnyoSdk(getUrl()).threads.promptHistory({
           threadId: id,
           limit: parsePositiveInteger(opts.limit, "--limit"),
         });
 
-        if (outputJson(opts, result)) return;
-        printHumanJson(result);
+        renderResult(opts, result);
       }),
     );
 
@@ -471,16 +474,28 @@ export function registerOrganizationCommands(
     .option("--json", "Print machine-readable JSON output")
     .action(
       action(async (threadId: string | undefined, opts: QueueListOptions) => {
+        const waitHolder =
+          opts.waitHolder === undefined
+            ? undefined
+            : parseWaitHolder(opts.waitHolder);
+
         const sdk = createCliOmnyoSdk(getUrl());
 
-        const result =
+        const rows =
           threadId === undefined
-            ? await sdk.threads.queue.list({
-                ...(opts.waitHolder
-                  ? { waitHolder: parseWaitHolder(opts.waitHolder) }
-                  : {}),
-              })
+            ? await sdk.threads.queue.list({ waitHolder })
             : await sdk.threads.queuedMessages.list({ threadId });
+
+        const result =
+          threadId !== undefined && waitHolder
+            ? rows.filter(
+                ({ waitingOn }) =>
+                  waitingOn?.kind === "plugin" &&
+                  QUEUED_MESSAGE_PLUGIN_WAIT_HOLDER_PREFIX +
+                    waitingOn.pluginId ===
+                    waitHolder,
+              )
+            : rows;
 
         if (outputJson(opts, result)) return;
 
@@ -501,18 +516,8 @@ export function registerOrganizationCommands(
       "--message-file <path>",
       `Read the message from a file instead of [message]; ${TEXT_FILE_HELP_SUFFIX}`,
     )
-    .option(
-      "--file <path>",
-      "Upload an absolute path or file: URL from this CLI machine or pass an uploaded attachment path (repeatable)",
-      collectOption,
-      [],
-    )
-    .option(
-      "--image <path>",
-      "Upload an absolute path or file: URL from this CLI machine or pass an uploaded attachment path (repeatable)",
-      collectOption,
-      [],
-    )
+    .option("--file <path>", ATTACHMENT_HELP, collectOption, [])
+    .option("--image <path>", ATTACHMENT_HELP, collectOption, [])
     .option("--json", "Print machine-readable JSON output")
     .action(
       action(
@@ -530,16 +535,7 @@ export function registerOrganizationCommands(
 
           const sdk = createCliOmnyoSdk(getUrl());
 
-          const input = await uploadClientAttachmentInputs({
-            input: buildPromptInputs({
-              message,
-              files: opts.file,
-              images: opts.image,
-            }),
-            resolveProjectId: async () =>
-              (await sdk.threads.get({ threadId })).projectId,
-            sdk,
-          });
+          const input = await queueInput(sdk, threadId, message, opts);
 
           const result = await sdk.threads.queuedMessages.create({
             threadId,
@@ -566,18 +562,8 @@ export function registerOrganizationCommands(
       "--message-file <path>",
       `Read the message from a file instead of [message]; ${TEXT_FILE_HELP_SUFFIX}`,
     )
-    .option(
-      "--file <path>",
-      "Upload an absolute path or file: URL from this CLI machine or pass an uploaded attachment path (repeatable)",
-      collectOption,
-      [],
-    )
-    .option(
-      "--image <path>",
-      "Upload an absolute path or file: URL from this CLI machine or pass an uploaded attachment path (repeatable)",
-      collectOption,
-      [],
-    )
+    .option("--file <path>", ATTACHMENT_HELP, collectOption, [])
+    .option("--image <path>", ATTACHMENT_HELP, collectOption, [])
     .option("--json", "Print machine-readable JSON output")
     .action(
       action(
@@ -607,16 +593,7 @@ export function registerOrganizationCommands(
             );
           }
 
-          const input = await uploadClientAttachmentInputs({
-            input: buildPromptInputs({
-              message,
-              files: opts.file,
-              images: opts.image,
-            }),
-            resolveProjectId: async () =>
-              (await sdk.threads.get({ threadId })).projectId,
-            sdk,
-          });
+          const input = await queueInput(sdk, threadId, message, opts);
 
           const result = await queuedMessages.update({
             threadId,
@@ -789,8 +766,7 @@ export function registerOrganizationCommands(
           threadId,
         });
 
-        if (outputJson(opts, result)) return;
-        printHumanJson(result);
+        renderResult(opts, result);
       }),
     );
   tabs
@@ -808,6 +784,9 @@ export function registerOrganizationCommands(
             tabsJson: string;
           },
         ) => {
+          if (opts.expectedRevision.trim() === "")
+            throw new Error("--expected-revision requires a number.");
+
           const request = updateThreadTabsRequestSchema.parse({
             expectedRevision: Number(opts.expectedRevision),
             tabs: JSON.parse(opts.tabsJson),

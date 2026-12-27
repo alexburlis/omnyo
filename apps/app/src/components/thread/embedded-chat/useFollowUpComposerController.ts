@@ -334,6 +334,9 @@ export function useFollowUpInlineQueuedEditor({
 
     const { editSessionId, queuedMessageId } = inlineEditingQueuedMessage;
 
+    const isCrossProviderHandoff =
+      bottomExecutionConfig.provider.selectedId !== queuedComposerProviderId;
+
     return {
       queuedMessageId,
       queuedMessageIndex: inlineEditingQueuedMessage.queuedMessageIndex,
@@ -351,6 +354,7 @@ export function useFollowUpInlineQueuedEditor({
         draft: inlineEditingQueuedMessage.draft,
         editFocusNonce,
         execution: inlineExecutionConfig,
+        executionReadOnly: isCrossProviderHandoff,
         focusSessionKey: editSessionId,
         ...(historyResetKeyPrefix !== undefined
           ? { historyResetKey: `${historyResetKeyPrefix}:${editSessionId}` }
@@ -359,6 +363,7 @@ export function useFollowUpInlineQueuedEditor({
         onChangeMessage: handleChangeMessage,
         onSelectHistoryEntry: restoreQueuedHistoryDraft,
         permission: inlinePermissionConfig,
+        permissionReadOnly: permissionLocked || isCrossProviderHandoff,
         pluginComposerHost: queuedPluginComposerHost,
         promptActions: inlinePromptActions,
         promptPlaceholder,
@@ -371,6 +376,7 @@ export function useFollowUpInlineQueuedEditor({
       }),
     };
   }, [
+    bottomExecutionConfig.provider.selectedId,
     collapseResetKeyPrefix,
     compactPromptPlaceholder,
     dismissInlineQueuedMessageEditor,
@@ -386,7 +392,9 @@ export function useFollowUpInlineQueuedEditor({
     inlinePromptActions,
     inlineTypeahead,
     isUpdateQueuedMessagePending,
+    permissionLocked,
     promptPlaceholder,
+    queuedComposerProviderId,
     queuedComposerTextEffects,
     queuedPluginComposerHost,
     restoreQueuedHistoryDraft,

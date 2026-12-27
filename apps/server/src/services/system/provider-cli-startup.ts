@@ -165,12 +165,16 @@ function runProviderCliAutoUpdate(
         selectedProviderId = providerId;
         setProviderCliStartupFailure(deps.db, hostId, providerId, null);
 
-        if (
-          !status.installed ||
-          !status.needsUpdate ||
-          status.installAction?.kind !== "update"
-        )
-          continue;
+        const action =
+          !status.installed && status.installAction?.kind === "install"
+            ? "install"
+            : status.installed &&
+                status.needsUpdate &&
+                status.installAction?.kind === "update"
+              ? "update"
+              : null;
+
+        if (action === null) continue;
 
         try {
           const bridgeLaunch = resolveBridgeLaunchForProviderId(
@@ -188,7 +192,7 @@ function runProviderCliAutoUpdate(
           const response = providerCliUpdateResponse(deps, {
             hostId,
             providerId,
-            action: "update",
+            action,
             bridgeLaunch,
             confirmInterruptingThreads: false,
           });
@@ -274,6 +278,46 @@ export function beginProviderCliStartup(
   sessionId: string,
 ): Promise<void> {
   return runProviderCliAutoUpdate(deps, hostId, sessionId);
+}
+
+export function requestAutomaticProviderCliInstall(
+  deps: LoggedPendingInteractionWorkSessionDeps,
+  hostId: string,
+  _providerId?: string,
+  now = Date.now(),
+): boolean {
+  if (
+    !getAppSettings(deps.db).autoUpdateProviderClisOnStartup ||
+    isServerMoveFrozen(deps.db) ||
+    isServerRestartDraining(deps.db) ||
+    starts.get(deps.db)?.has(hostId) ||
+    isDirectAccessHeld(deps, hostId) ||
+    isHostUpdateDraining(deps, hostId) ||
+    listActiveThreadsForHost(deps, hostId).length > 0
+  )
+    return false;
+
+  const host = getHost(deps.db, hostId);
+  const sessionId = deps.hub.getDaemonSessionIdForHost(hostId);
+
+  if (
+    host === null ||
+    host.destroyedAt !== null ||
+    host.type === "ephemeral" ||
+    host.phase !== "active" ||
+    sessionId === null
+  )
+    return false;
+
+  const state = hostAutoUpdateStates(deps.db).get(hostId);
+
+  if (now < (state?.nextRetryAt ?? 0)) return false;
+
+  void runProviderCliAutoUpdate(deps, hostId, sessionId, {
+    forceRefresh: true,
+  });
+
+  return true;
 }
 
 export async function sweepAutomaticProviderCliUpdates(

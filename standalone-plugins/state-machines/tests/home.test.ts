@@ -5,7 +5,7 @@ import { stateMachinesRpc } from "../src/contracts/rpc.js";
 import { runDecisionPayloadSchema } from "../src/contracts/run-decision.js";
 import { HomeQuestions } from "../src/home-questions.js";
 import { createStateMachineRpcHandlers } from "../src/rpc.js";
-import { publish, setup, signal, agentGraph } from "./runtime-fixtures.js";
+import { failCheck, publish, setup, signal, agentGraph } from "./runtime-fixtures.js";
 
 type RequestInput = PluginApi["ui"]["requestInput"];
 
@@ -31,21 +31,6 @@ afterEach(() => {
 
   for (const f of fixtures.splice(0)) f.database.close();
 });
-
-async function failCheck(f: ReturnType<typeof fixture>, instanceId: string, reason: string) {
-  signal(f.service, instanceId);
-  await f.service.tick();
-  const invocation = f.adapter.starts.at(-1)!;
-  f.adapter.settle(invocation, {
-    status: "quiescent",
-    confirmedLive: false,
-    result: { type: "failed", payload: { exitCode: 2, reason } },
-  });
-  f.advance();
-  await f.service.tick();
-
-  return invocation;
-}
 
 async function attention(f: ReturnType<typeof fixture>, instanceId: string) {
   const parsed = stateMachinesRpc.sm_attention_list.output.parse(

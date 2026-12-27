@@ -185,14 +185,7 @@ describe("durable execution boundary", () => {
       requestId: "drain",
     });
 
-    const resultInput = {
-      instanceId: invocation.instanceId,
-      entryId: invocation.entryId,
-      invocationId: invocation.invocationId,
-      attemptId: invocation.attemptId,
-      generation: invocation.generation,
-      result: { outcome: "done", payload: {} },
-    };
+    const resultInput = workerResult(invocation);
 
     expect(() =>
       f.service.submitResult(resultInput, { kind: "worker", threadId: "other" }),

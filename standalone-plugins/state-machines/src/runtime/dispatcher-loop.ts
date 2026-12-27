@@ -49,15 +49,8 @@ export class DispatcherLoop {
           this.state = { ...this.state, stopping: true };
 
           return;
-        case "sleeping": {
-          const { timer, wake } = this.state;
-          clearTimeout(timer);
-          this.state = { kind: "idle" };
-          wake();
-
-          return;
-        }
-
+        case "sleeping":
+          return this.wake();
         default:
           return assertNever(this.state);
       }
@@ -93,12 +86,7 @@ export class DispatcherLoop {
     } finally {
       signal.removeEventListener("abort", onAbort);
 
-      if (this.state.kind === "sleeping") {
-        clearTimeout(this.state.timer);
-        const { wake } = this.state;
-        this.state = { kind: "idle" };
-        wake();
-      }
+      if (this.state.kind === "sleeping") this.wake();
     }
   }
 
@@ -112,12 +100,7 @@ export class DispatcherLoop {
       return { wakePending: true, stopping: this.state.stopping };
     }
 
-    if (this.state.kind === "sleeping") {
-      const { timer, wake } = this.state;
-      clearTimeout(timer);
-      this.state = { kind: "idle" };
-      wake();
-    }
+    if (this.state.kind === "sleeping") this.wake();
 
     this.state = { kind: "ticking", wakePending: false, stopping };
 

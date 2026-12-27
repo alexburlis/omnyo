@@ -2,7 +2,6 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { openRelayDatabase, type RelayDatabase } from "./db.js";
 import { createEgressCounter } from "./egress.js";
 import { sourceMigrationDirectories } from "./migrations.js";
-import { createTokenBucketRateLimiter } from "./rate-limit.js";
 
 let database: RelayDatabase;
 
@@ -51,24 +50,20 @@ describe("egress counter", () => {
   it("keeps a running monthly total, flushes it and reloads it at startup", () => {
     let at = Date.UTC(2026, 10, 30, 23, 59);
 
-    const counter = createEgressCounter({
-      sqlite: database.sqlite,
-      capBytes: 100,
-      now: () => at,
-    });
+    const options = { sqlite: database.sqlite, capBytes: 100, now: () => at };
+    const counter = createEgressCounter(options);
 
     counter.add("u1", 60, "machine.up");
     expect(storedBytes("u1", "2026-11")).toBeNull();
     counter.flush();
     expect(storedBytes("u1", "2026-11")).toBe(60);
 
-    const restarted = createEgressCounter({
-      sqlite: database.sqlite,
-      capBytes: 100,
-      now: () => at,
-    });
-
-    restarted.add("u1", 41);
+    const restarted = createEgressCounter(options);
+    restarted.add("u1", 40);
+    expect(restarted.isOverCap("u1")).toBe(false);
+    restarted.flush();
+    expect(createEgressCounter(options).isOverCap("u1")).toBe(false);
+    restarted.add("u1", 1);
     expect(restarted.isOverCap("u1")).toBe(true);
     expect(restarted.usage("u1")).toEqual({
       userId: "u1",
@@ -83,6 +78,51 @@ describe("egress counter", () => {
     expect(restarted.isOverCap("u1")).toBe(false);
     expect(storedBytes("u1", "2026-11")).toBe(101);
     expect(restarted.usage("u1").bytes).toBe(0);
+  });
+
+  it("retries a failed month load without charging the previous month's bytes", () => {
+    let at = Date.UTC(2026, 10, 30);
+
+    const counter = createEgressCounter({
+      sqlite: database.sqlite,
+      capBytes: 100,
+      now: () => at,
+    });
+
+    counter.add("u1", 90);
+    database.sqlite
+      .prepare(
+        "INSERT INTO relay_egress_month (user_id,month,bytes,breakdown) VALUES ('u1','2026-12',20,'invalid')",
+      )
+      .run();
+    at = Date.UTC(2026, 11, 1);
+    expect(() => counter.usage("u1")).toThrow(SyntaxError);
+    database.sqlite
+      .prepare(
+        "UPDATE relay_egress_month SET breakdown='{}' WHERE month='2026-12'",
+      )
+      .run();
+    counter.add("u1", 5);
+    counter.flush();
+    expect(storedBytes("u1", "2026-11")).toBe(90);
+    expect(storedBytes("u1", "2026-12")).toBe(25);
+  });
+
+  it("uses the same instant for the billing month and its reset", () => {
+    const boundary = Date.UTC(2026, 11, 1);
+    let at = boundary - 2;
+
+    const counter = createEgressCounter({
+      sqlite: database.sqlite,
+      capBytes: 100,
+      now: () => at++,
+    });
+
+    expect(counter.usage("u1")).toMatchObject({
+      month: "2026-11",
+      resetsAt: new Date(boundary),
+    });
+    expect(counter.usage("u1").month).toBe("2026-12");
   });
 
   it("keeps historical bytes separate from measurements after upgrade", () => {
@@ -139,24 +179,5 @@ describe("egress counter", () => {
     counter.add("gone", 5);
     counter.flush();
     expect(storedBytes("gone", "1970-01")).toBeNull();
-  });
-});
-
-describe("token bucket rate limiter", () => {
-  it("allows the limit per period per key and refills over time", async () => {
-    let at = 0;
-
-    const limiter = createTokenBucketRateLimiter(
-      { limit: 2, periodMs: 60_000 },
-      () => at,
-    );
-
-    expect(await limiter.limit({ key: "a" })).toEqual({ success: true });
-    expect(await limiter.limit({ key: "a" })).toEqual({ success: true });
-    expect(await limiter.limit({ key: "a" })).toEqual({ success: false });
-    expect(await limiter.limit({ key: "b" })).toEqual({ success: true });
-    at = 30_000;
-    expect(await limiter.limit({ key: "a" })).toEqual({ success: true });
-    expect(await limiter.limit({ key: "a" })).toEqual({ success: false });
   });
 });

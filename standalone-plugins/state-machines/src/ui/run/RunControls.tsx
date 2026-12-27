@@ -25,7 +25,7 @@ export function activeSteps(instance: InstanceView): StepView[] {
   return instance.steps.filter((step) => ACTIVE_STEP_STATUSES.includes(displayStepStatus(step)));
 }
 
-function stateTitle(instance: InstanceView, stateId: string): string {
+export function stateTitle(instance: InstanceView, stateId: string): string {
   return instance.definition.states.find((state) => state.id === stateId)?.title ?? stateId;
 }
 

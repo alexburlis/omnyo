@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
+import { useMountedRef } from "../useMountedRef.js";
 import { z } from "zod";
 
 import { parseDisplayJson } from "../attention/plain-copy.js";
@@ -8,6 +9,7 @@ import { useQueryStore } from "../data/query.js";
 import { Alert, Button, Dialog, ErrorAlert } from "../primitives.js";
 import { shortId, useAnnounce, useGo } from "../shell.js";
 import { refreshSidebarStore } from "../sidebar/project-sidebar.js";
+import { resolveInstanceEnvironmentId } from "./environment.js";
 
 type UpgradeState =
   | { kind: "confirming"; stopRequestId: string; startRequestId: string }
@@ -74,20 +76,6 @@ function mergeReadOnlyContext(
   return merged;
 }
 
-function resolveInstanceEnvironmentId(instance: InstanceView): string | null {
-  const fromStep = instance.steps[0]?.environmentId;
-
-  if (fromStep) return fromStep;
-
-  for (const state of instance.definition.states) {
-    if ((state.kind === "agent" || state.kind === "command") && state.action.environmentId) {
-      return state.action.environmentId;
-    }
-  }
-
-  return null;
-}
-
 export function UpgradeInstanceDialog({
   instance,
   latestVersionId,
@@ -112,15 +100,7 @@ export function UpgradeInstanceDialog({
 
   const stateRef = useRef(state);
   stateRef.current = state;
-  const mountedRef = useRef(true);
-
-  useEffect(() => {
-    mountedRef.current = true;
-
-    return () => {
-      mountedRef.current = false;
-    };
-  }, []);
+  const mountedRef = useMountedRef();
 
   const blockedByUnknown = instance.unknownOutcomes.length > 0;
   const needsStop = instance.lifecycle === "running" || instance.lifecycle === "paused";

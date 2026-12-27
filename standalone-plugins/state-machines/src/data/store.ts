@@ -102,10 +102,6 @@ export function migrateStateMachines(database: StateMachineDatabase): void {
   })();
 }
 
-export interface SqliteDocumentRow {
-  document: string;
-}
-
 const documentRowSchema = z.object({ document: z.string() }).optional();
 
 export function row<T, Input>(schema: z.ZodType<T>, value: Input): T | null {

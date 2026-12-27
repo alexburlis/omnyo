@@ -10,6 +10,7 @@ import {
   DEFAULT_MAC_PREPARE_LOCAL_MINUTES,
   macPrepareTimeoutMs,
 } from "./lib/release-workers.mjs";
+import { pruneReleaseStagingDir } from "./lib/release-retention.mjs";
 import {
   prepareReleaseLane,
   releaseReleaseLaneLease,
@@ -103,6 +104,10 @@ export async function preprepareRelease(
       JSON.stringify(handoff, null, 2) + "\n",
       { mode: 0o600 },
     );
+    await (io.pruneReleaseStagingDir ?? pruneReleaseStagingDir)(
+      resolve(outDir),
+      { protectPaths: [publicDir] },
+    ).catch(() => null);
   } catch (error) {
     primaryError = error;
   }

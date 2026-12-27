@@ -4,7 +4,7 @@ import { z } from "zod";
 import { stateMachinesRpc } from "../src/contracts/rpc.js";
 import { createStateMachineRpcHandlers } from "../src/rpc.js";
 import { createLocalCheckLoop, createReleaseLoopDraft } from "../templates/index.js";
-import { setup, publish, signal, agentGraph } from "./runtime-fixtures.js";
+import { sentryStepDriver, setup, publish, signal, agentGraph } from "./runtime-fixtures.js";
 
 const fixtures: ReturnType<typeof setup>[] = [];
 
@@ -30,6 +30,24 @@ function fixture() {
 afterEach(() => {
   for (const f of fixtures.splice(0)) f.database.close();
 });
+
+function publishLocalLoop(f: ReturnType<typeof fixture>) {
+  const machine = f.service.createMachine({
+    projectId: "project",
+    name: "Loop",
+    template: "local-check-loop",
+    environmentId: "environment",
+    requestId: "create",
+  });
+
+  const version = f.service.publishVersion({
+    machineId: machine.machineId,
+    expectedRevision: 0,
+    requestId: "publish",
+  });
+
+  return { machine, version };
+}
 
 describe("public RPC boundary", () => {
   test("projects an owned worker question as agent input without granting a decision", async () => {
@@ -279,19 +297,7 @@ describe("public RPC boundary", () => {
   test("uses correlated event receipts and supplies durable visits plus honestly labelled history", async () => {
     const f = fixture();
 
-    const machine = f.service.createMachine({
-      projectId: "project",
-      name: "Loop",
-      template: "local-check-loop",
-      environmentId: "environment",
-      requestId: "create",
-    });
-
-    const version = f.service.publishVersion({
-      machineId: machine.machineId,
-      expectedRevision: 0,
-      requestId: "publish",
-    });
+    const { machine, version } = publishLocalLoop(f);
 
     const instance = await f.service.startInstance({
       machineId: machine.machineId,
@@ -380,19 +386,7 @@ describe("public RPC boundary", () => {
   test("rejects caller-supplied authority fields and cross-machine version references", async () => {
     const f = fixture();
 
-    const machine = f.service.createMachine({
-      projectId: "project",
-      name: "Loop",
-      template: "local-check-loop",
-      environmentId: "environment",
-      requestId: "create",
-    });
-
-    const version = f.service.publishVersion({
-      machineId: machine.machineId,
-      expectedRevision: 0,
-      requestId: "publish",
-    });
+    const { version } = publishLocalLoop(f);
 
     const other = f.service.createMachine({
       projectId: "project",
@@ -776,23 +770,7 @@ describe("public RPC boundary", () => {
       requestId: "start-cto-rpc",
     });
 
-    const completeStep = async (
-      expectedStateId: string,
-      outcome: string,
-      payload: Record<string, string | number | boolean> = {},
-    ) => {
-      await f.service.tick();
-      const inv = f.adapter.starts.at(-1);
-      expect(inv?.state.id).toBe(expectedStateId);
-      f.adapter.settle(inv!, {
-        status: "quiescent",
-        confirmedLive: false,
-        result: { type: "result", outcome, payload },
-      });
-      f.advance(35_000);
-      await f.service.tick();
-      await f.service.tick();
-    };
+    const completeStep = sentryStepDriver(f);
 
     await completeStep("check-issues", "issue-found", {
       runId: "run_hist_1",

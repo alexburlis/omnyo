@@ -222,34 +222,26 @@ export default async function plugin(api: PluginApi) {
     return { tools: ["omnyo_state_machines"], skills: ["state-machines"] };
   });
 
-  api.events.on("thread.idle", ({ thread }) => {
+  const wakeForThread = ({ thread }: { thread: { id: string } }) => {
     service.wakeForThread(thread.id);
+  };
+
+  api.events.on("thread.idle", wakeForThread);
+  api.events.on("thread.failed", wakeForThread);
+  api.events.on("thread.archived", wakeForThread);
+  api.events.on("experimental_thread.events", wakeForThread, {
+    experimental_eventTypes: [
+      "turn/completed",
+      "item/backgroundTask/completed",
+      "item/delegation/completed",
+      "provider/error",
+      "system/error",
+      "system/thread/interrupted",
+      "system/interaction/lifecycle",
+      "system/permissionGrant/lifecycle",
+      "system/userQuestion/lifecycle",
+    ],
   });
-  api.events.on("thread.failed", ({ thread }) => {
-    service.wakeForThread(thread.id);
-  });
-  api.events.on("thread.archived", ({ thread }) => {
-    service.wakeForThread(thread.id);
-  });
-  api.events.on(
-    "experimental_thread.events",
-    ({ thread }) => {
-      service.wakeForThread(thread.id);
-    },
-    {
-      experimental_eventTypes: [
-        "turn/completed",
-        "item/backgroundTask/completed",
-        "item/delegation/completed",
-        "provider/error",
-        "system/error",
-        "system/thread/interrupted",
-        "system/interaction/lifecycle",
-        "system/permissionGrant/lifecycle",
-        "system/userQuestion/lifecycle",
-      ],
-    },
-  );
   api.background.service("state-machine-dispatcher", {
     start(signal) {
       return service.run(signal);

@@ -1,5 +1,6 @@
 import { experimental_Icon as Icon } from "@omnyo/plugin-sdk/app";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { useMountedRef } from "../useMountedRef.js";
 
 import { AttentionCard } from "../attention/AttentionCard.js";
 import { errorFromCatch, newRequestId, type SmError, useSmClient } from "../data/client.js";
@@ -193,7 +194,6 @@ export function LiveInspector({
         environments={[]}
         environmentLabels={environmentLabels(instance)}
         definition={definition}
-        projectId={null}
         standingAuthority={authority}
         beforeSections={beforeSections}
         afterSections={<RecentVisits instanceId={instance.instanceId} stateId={state.id} />}
@@ -348,15 +348,7 @@ function RecentVisits({ instanceId, stateId }: { instanceId: string; stateId: st
   const stateRef = useRef(state);
   stateRef.current = state;
   const generationRef = useRef(0);
-  const mountedRef = useRef(true);
-
-  useEffect(() => {
-    mountedRef.current = true;
-
-    return () => {
-      mountedRef.current = false;
-    };
-  }, []);
+  const mountedRef = useMountedRef();
 
   const loadInitial = useCallback(async () => {
     const generation = ++generationRef.current;
@@ -567,15 +559,7 @@ function PersonActionButton({
 
   const stateRef = useRef(currentState);
   stateRef.current = currentState;
-  const mountedRef = useRef(true);
-
-  useEffect(() => {
-    mountedRef.current = true;
-
-    return () => {
-      mountedRef.current = false;
-    };
-  }, []);
+  const mountedRef = useMountedRef();
 
   const send = async () => {
     const active = stateRef.current;

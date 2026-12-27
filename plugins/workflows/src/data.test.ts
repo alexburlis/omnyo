@@ -25,6 +25,7 @@ import {
   startCall,
   storeStructuredResult,
 } from "./data.js";
+import type { WorkflowAgentOptions } from "./types.js";
 
 describe("workflow durable data", () => {
   let db: Database.Database;
@@ -40,6 +41,20 @@ describe("workflow durable data", () => {
     vi.restoreAllMocks();
   });
 
+  function migrateUntil(marker: string) {
+    const index = migrations.findIndex((migration) =>
+      migration.includes(marker),
+    );
+
+    expect(index, marker).toBeGreaterThanOrEqual(0);
+    db.close();
+    db = new Database(":memory:");
+    db.pragma("foreign_keys = ON");
+    db.exec(migrations.slice(0, index).join("\n"));
+
+    return () => db.exec(migrations.slice(index).join("\n"));
+  }
+
   function sweepExpired(now: number, limit: number): number {
     return deleteTerminalRuns(
       db,
@@ -47,7 +62,11 @@ describe("workflow durable data", () => {
     );
   }
 
-  function newRun() {
+  function newRun(resume?: {
+    parentId: string;
+    name: string;
+    sourceHash: string;
+  }) {
     return createRun(db, {
       projectId: "project-1",
       originThreadId: "thread-1",
@@ -56,13 +75,12 @@ describe("workflow durable data", () => {
       originModel: "gpt-test",
       originReasoningLevel: "medium",
       originPermissionMode: "full",
-      name: "test-workflow",
+      name: resume?.name ?? "test-workflow",
       source: "return null",
-      sourceHash: "hash",
+      sourceHash: resume?.sourceHash ?? "hash",
       argsJson: "null",
-      settingsJson:
-        '{"maxActiveRuns":4,"maxConcurrentAgents":8,"maxAgentCalls":100,"totalRunTimeoutMs":86400000,"retentionDays":30,"maxNotificationBytes":16384}',
-      resumedFromRunId: null,
+      settingsJson: `{"maxActiveRuns":4,"maxConcurrentAgents":8,"maxAgentCalls":100,"totalRunTimeoutMs":86400000,"retentionDays":${resume ? 1 : 30},"maxNotificationBytes":16384}`,
+      resumedFromRunId: resume?.parentId ?? null,
     });
   }
 
@@ -78,6 +96,45 @@ describe("workflow durable data", () => {
     reasoningLevel: "medium",
     permissionMode: "full",
   } as const;
+
+  const workOptions = {
+    title: null,
+    phase: null,
+    outputSchema: null,
+    selection: null,
+    environmentId: null,
+  };
+
+  const inspectOptions = {
+    selection: null,
+    environmentId: null,
+    outputSchema: null,
+    title: null,
+    phase: null,
+  };
+
+  function newCall(
+    runId: string,
+    callIndex: number,
+    cacheKey: string,
+    prompt: string,
+    options: WorkflowAgentOptions = inspectOptions,
+  ) {
+    return startCall(db, {
+      runId,
+      callIndex,
+      cacheKey,
+      prompt,
+      options,
+      selection: resolvedSelection,
+      placement: {
+        environmentId: "environment-1",
+        hostId: "host-1",
+        workspacePath: "/workspace",
+      },
+      replay: null,
+    });
+  }
 
   it("counts active durable workflows across origins and projects without inspecting their source", () => {
     for (const [index, status] of [
@@ -139,15 +196,7 @@ describe("workflow durable data", () => {
   });
 
   it("keeps legacy calls at their origin without inventing a historical machine or path", () => {
-    db.close();
-    db = new Database(":memory:");
-    db.pragma("foreign_keys = ON");
-
-    const placementMigration = migrations.findIndex((migration) =>
-      migration.includes("requested_environment_id"),
-    );
-
-    db.exec(migrations.slice(0, placementMigration).join("\n"));
+    const finishMigration = migrateUntil("requested_environment_id");
     const run = newRun();
     db.prepare(`INSERT INTO workflow_calls(id, run_id, call_index, cache_key, prompt,
       options_json, resolved_provider, resolved_model, resolved_reasoning_level,
@@ -155,7 +204,7 @@ describe("workflow durable data", () => {
       VALUES ('legacy-placement', ?, 0, 'preserved-key', 'work', '{}', 'codex', 'gpt-test', 'medium', 'full', 'succeeded', 0)`).run(
       run.id,
     );
-    db.exec(migrations.slice(placementMigration).join("\n"));
+    finishMigration();
     expect(getCall(db, run.id, 0)).toMatchObject({
       cacheKey: "preserved-key",
       requestedEnvironmentId: null,
@@ -166,19 +215,7 @@ describe("workflow durable data", () => {
   });
 
   it("backfills worker ownership from the pre-upgrade call pointers", () => {
-    db.close();
-    db = new Database(":memory:");
-    db.pragma("foreign_keys = ON");
-    db.exec(
-      migrations
-        .slice(
-          0,
-          migrations.findIndex((migration) =>
-            migration.includes("CREATE TABLE workflow_workers"),
-          ),
-        )
-        .join("\n"),
-    );
+    const finishMigration = migrateUntil("CREATE TABLE workflow_workers");
     const run = newRun();
     markRunning(run.id);
 
@@ -194,15 +231,7 @@ describe("workflow durable data", () => {
     db.prepare(
       `UPDATE workflow_calls SET child_thread_id = 'legacy-worker', status = 'failed' WHERE id = ?`,
     ).run(call.id);
-    db.exec(
-      migrations
-        .slice(
-          migrations.findIndex((migration) =>
-            migration.includes("CREATE TABLE workflow_workers"),
-          ),
-        )
-        .join("\n"),
-    );
+    finishMigration();
     expect(retiredWorkers(db, Date.now())).toEqual([
       { threadId: "legacy-worker", callId: call.id },
     ]);
@@ -212,19 +241,7 @@ describe("workflow durable data", () => {
   });
 
   it("staggers backfilled cleanup deadlines into one batch per maintenance tick", () => {
-    db.close();
-    db = new Database(":memory:");
-    db.pragma("foreign_keys = ON");
-    db.exec(
-      migrations
-        .slice(
-          0,
-          migrations.findIndex((migration) =>
-            migration.includes("CREATE TABLE workflow_workers"),
-          ),
-        )
-        .join("\n"),
-    );
+    const finishMigration = migrateUntil("CREATE TABLE workflow_workers");
     const run = newRun();
 
     const insertCall = db.prepare(
@@ -243,15 +260,7 @@ describe("workflow durable data", () => {
         `worker-${String(index).padStart(3, "0")}`,
       );
     const migratedAt = Date.now();
-    db.exec(
-      migrations
-        .slice(
-          migrations.findIndex((migration) =>
-            migration.includes("CREATE TABLE workflow_workers"),
-          ),
-        )
-        .join("\n"),
-    );
+    finishMigration();
 
     const buckets = db
       .prepare(
@@ -279,26 +288,7 @@ describe("workflow durable data", () => {
     const run = newRun();
     markRunning(run.id);
 
-    const call = startCall(db, {
-      runId: run.id,
-      callIndex: 0,
-      cacheKey: "cancel",
-      prompt: "work",
-      options: {
-        title: null,
-        phase: null,
-        outputSchema: null,
-        selection: null,
-        environmentId: null,
-      },
-      selection: resolvedSelection,
-      placement: {
-        environmentId: "environment-1",
-        hostId: "host-1",
-        workspacePath: "/workspace",
-      },
-      replay: null,
-    });
+    const call = newCall(run.id, 0, "cancel", "work", workOptions);
 
     cancelRun(db, run.id);
     expect(attachCallThread(db, call.id, "unattached-worker")).toBe(false);
@@ -321,26 +311,7 @@ describe("workflow durable data", () => {
     markRunning(run.id);
 
     const startWork = (cacheKey: string, callIndex: number) =>
-      startCall(db, {
-        runId: run.id,
-        callIndex,
-        cacheKey,
-        prompt: "work",
-        options: {
-          title: null,
-          phase: null,
-          outputSchema: null,
-          selection: null,
-          environmentId: null,
-        },
-        selection: resolvedSelection,
-        placement: {
-          environmentId: "environment-1",
-          hostId: "host-1",
-          workspacePath: "/workspace",
-        },
-        replay: null,
-      });
+      newCall(run.id, callIndex, cacheKey, "work", workOptions);
 
     const live = startWork("live", 0);
     ownWorker(db, "live-worker", run.id, live.id, run.originThreadId);
@@ -394,26 +365,7 @@ describe("workflow durable data", () => {
     const run = newRun();
     markRunning(run.id);
 
-    const call = startCall(db, {
-      runId: run.id,
-      callIndex: 0,
-      cacheKey: "cache",
-      prompt: "inspect",
-      options: {
-        selection: null,
-        environmentId: null,
-        outputSchema: null,
-        title: null,
-        phase: null,
-      },
-      selection: resolvedSelection,
-      placement: {
-        environmentId: "environment-1",
-        hostId: "host-1",
-        workspacePath: "/workspace",
-      },
-      replay: null,
-    });
+    const call = newCall(run.id, 0, "cache", "inspect");
 
     settleCall(db, {
       id: call.id,
@@ -444,26 +396,7 @@ describe("workflow durable data", () => {
     const run = newRun();
     markRunning(run.id);
 
-    const call = startCall(db, {
-      runId: run.id,
-      callIndex: 0,
-      cacheKey: "retry",
-      prompt: "inspect",
-      options: {
-        selection: null,
-        environmentId: null,
-        outputSchema: null,
-        title: null,
-        phase: null,
-      },
-      selection: resolvedSelection,
-      placement: {
-        environmentId: "environment-1",
-        hostId: "host-1",
-        workspacePath: "/workspace",
-      },
-      replay: null,
-    });
+    const call = newCall(run.id, 0, "retry", "inspect");
 
     expect(attachCallThread(db, call.id, "child-1")).toBe(true);
     settleCall(db, {
@@ -495,26 +428,7 @@ describe("workflow durable data", () => {
     markRunning(run.id);
 
     const calls = [0, 1, 2].map((callIndex) =>
-      startCall(db, {
-        runId: run.id,
-        callIndex,
-        cacheKey: `cache-${callIndex}`,
-        prompt: `inspect ${callIndex}`,
-        options: {
-          selection: null,
-          environmentId: null,
-          outputSchema: null,
-          title: null,
-          phase: null,
-        },
-        selection: resolvedSelection,
-        placement: {
-          environmentId: "environment-1",
-          hostId: "host-1",
-          workspacePath: "/workspace",
-        },
-        replay: null,
-      }),
+      newCall(run.id, callIndex, `cache-${callIndex}`, `inspect ${callIndex}`),
     );
 
     settleCall(db, {
@@ -559,26 +473,7 @@ describe("workflow durable data", () => {
     const run = newRun();
     markRunning(run.id);
 
-    const call = startCall(db, {
-      runId: run.id,
-      callIndex: 0,
-      cacheKey: "cache",
-      prompt: "inspect",
-      options: {
-        selection: null,
-        environmentId: null,
-        outputSchema: null,
-        title: null,
-        phase: null,
-      },
-      selection: resolvedSelection,
-      placement: {
-        environmentId: "environment-1",
-        hostId: "host-1",
-        workspacePath: "/workspace",
-      },
-      replay: null,
-    });
+    const call = newCall(run.id, 0, "cache", "inspect");
 
     db.prepare(
       `UPDATE workflow_calls SET status = 'running', child_thread_id = 'child-1' WHERE id = ?`,
@@ -596,26 +491,7 @@ describe("workflow durable data", () => {
     const first = newRun();
     markRunning(first.id);
 
-    const original = startCall(db, {
-      runId: first.id,
-      callIndex: 0,
-      cacheKey: "null-cache",
-      prompt: "return null",
-      options: {
-        selection: null,
-        environmentId: null,
-        outputSchema: null,
-        title: null,
-        phase: null,
-      },
-      selection: resolvedSelection,
-      placement: {
-        environmentId: "environment-1",
-        hostId: "host-1",
-        workspacePath: "/workspace",
-      },
-      replay: null,
-    });
+    const original = newCall(first.id, 0, "null-cache", "return null");
 
     settleCall(db, {
       id: original.id,
@@ -630,25 +506,9 @@ describe("workflow durable data", () => {
     const run = newRun();
     markRunning(run.id);
 
-    const call = startCall(db, {
-      runId: run.id,
-      callIndex: 0,
-      cacheKey: "structured",
-      prompt: "answer",
-      options: {
-        selection: null,
-        environmentId: null,
-        outputSchema: { type: "object" },
-        title: null,
-        phase: null,
-      },
-      selection: resolvedSelection,
-      placement: {
-        environmentId: "environment-1",
-        hostId: "host-1",
-        workspacePath: "/workspace",
-      },
-      replay: null,
+    const call = newCall(run.id, 0, "structured", "answer", {
+      ...inspectOptions,
+      outputSchema: { type: "object" },
     });
 
     expect(attachCallThread(db, call.id, "child-structured")).toBe(true);
@@ -676,25 +536,9 @@ describe("workflow durable data", () => {
     const run = newRun();
     markRunning(run.id);
 
-    const call = startCall(db, {
-      runId: run.id,
-      callIndex: 0,
-      cacheKey: "repair",
-      prompt: "answer",
-      options: {
-        selection: null,
-        environmentId: null,
-        outputSchema: { type: "number" },
-        title: null,
-        phase: null,
-      },
-      selection: resolvedSelection,
-      placement: {
-        environmentId: "environment-1",
-        hostId: "host-1",
-        workspacePath: "/workspace",
-      },
-      replay: null,
+    const call = newCall(run.id, 0, "repair", "answer", {
+      ...inspectOptions,
+      outputSchema: { type: "number" },
     });
 
     attachCallThread(db, call.id, "child-repair");
@@ -749,26 +593,7 @@ describe("workflow durable data", () => {
     const run = newRun();
     markRunning(run.id);
 
-    const call = startCall(db, {
-      runId: run.id,
-      callIndex: 0,
-      cacheKey: "fire-and-forget",
-      prompt: "slow",
-      options: {
-        selection: null,
-        environmentId: null,
-        outputSchema: null,
-        title: null,
-        phase: null,
-      },
-      selection: resolvedSelection,
-      placement: {
-        environmentId: "environment-1",
-        hostId: "host-1",
-        workspacePath: "/workspace",
-      },
-      replay: null,
-    });
+    const call = newCall(run.id, 0, "fire-and-forget", "slow");
 
     db.prepare(
       `UPDATE workflow_calls SET status = 'running', child_thread_id = 'orphan' WHERE id = ?`,
@@ -806,26 +631,7 @@ describe("workflow durable data", () => {
       );
 
       const create = () =>
-        startCall(db, {
-          runId: creationRun.id,
-          callIndex: 0,
-          cacheKey: `creation-${status}`,
-          prompt: "state matrix",
-          options: {
-            selection: null,
-            environmentId: null,
-            outputSchema: null,
-            title: null,
-            phase: null,
-          },
-          selection: resolvedSelection,
-          placement: {
-            environmentId: "environment-1",
-            hostId: "host-1",
-            workspacePath: "/workspace",
-          },
-          replay: null,
-        });
+        newCall(creationRun.id, 0, `creation-${status}`, "state matrix");
 
       if (status === "running") {
         expect(create).not.toThrow();
@@ -840,26 +646,12 @@ describe("workflow durable data", () => {
       const attachmentRun = newRun();
       markRunning(attachmentRun.id);
 
-      const call = startCall(db, {
-        runId: attachmentRun.id,
-        callIndex: 0,
-        cacheKey: `attachment-${status}`,
-        prompt: "state matrix",
-        options: {
-          selection: null,
-          environmentId: null,
-          outputSchema: null,
-          title: null,
-          phase: null,
-        },
-        selection: resolvedSelection,
-        placement: {
-          environmentId: "environment-1",
-          hostId: "host-1",
-          workspacePath: "/workspace",
-        },
-        replay: null,
-      });
+      const call = newCall(
+        attachmentRun.id,
+        0,
+        `attachment-${status}`,
+        "state matrix",
+      );
 
       db.prepare(`UPDATE workflow_runs SET status = ? WHERE id = ?`).run(
         status,
@@ -901,21 +693,10 @@ describe("workflow durable data", () => {
        WHERE id = ?`,
     ).run(Date.now() - 3 * 86_400_000, parent.id);
 
-    const retainedChild = createRun(db, {
-      projectId: "project-1",
-      originThreadId: "thread-1",
-      environmentId: "environment-1",
-      originProvider: "codex",
-      originModel: "gpt-test",
-      originReasoningLevel: "medium",
-      originPermissionMode: "full",
+    const retainedChild = newRun({
+      parentId: parent.id,
       name: "retained-child",
-      source: "return null",
       sourceHash: "child-hash",
-      argsJson: "null",
-      settingsJson:
-        '{"maxActiveRuns":4,"maxConcurrentAgents":8,"maxAgentCalls":100,"totalRunTimeoutMs":86400000,"retentionDays":1,"maxNotificationBytes":16384}',
-      resumedFromRunId: parent.id,
     });
 
     const expired = newRun();
@@ -936,21 +717,10 @@ describe("workflow durable data", () => {
   it("deletes an entirely expired resume chain in one bounded sweep", () => {
     const parent = newRun();
 
-    const child = createRun(db, {
-      projectId: "project-1",
-      originThreadId: "thread-1",
-      environmentId: "environment-1",
-      originProvider: "codex",
-      originModel: "gpt-test",
-      originReasoningLevel: "medium",
-      originPermissionMode: "full",
+    const child = newRun({
+      parentId: parent.id,
       name: "expired-child",
-      source: "return null",
       sourceHash: "expired-child-hash",
-      argsJson: "null",
-      settingsJson:
-        '{"maxActiveRuns":4,"maxConcurrentAgents":8,"maxAgentCalls":100,"totalRunTimeoutMs":86400000,"retentionDays":1,"maxNotificationBytes":16384}',
-      resumedFromRunId: parent.id,
     });
 
     db.prepare(

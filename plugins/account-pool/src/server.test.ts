@@ -16,7 +16,7 @@ import {
   packHistory,
   RESPONSES_ROUTE,
 } from "./history.js";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import http, { type IncomingMessage, type ServerResponse } from "node:http";
 import { zstdCompressSync, zstdDecompressSync } from "node:zlib";
@@ -48,6 +48,7 @@ import {
   PARENT_URL_ENV,
 } from "./parent-pool.js";
 import { AccountStore, HubTokenStore } from "./store.js";
+import { traceListSchema } from "./traces.js";
 import {
   createAccountPoolPlugin,
   helloResponse,
@@ -1301,6 +1302,166 @@ describe("Account Pool plugin", () => {
     });
   });
 
+  it("distinguishes a pooled retry from reader cancellation in one anonymous trace", async () => {
+    let calls = 0;
+
+    const fixture = await createFixture({
+      provider: "codex",
+      upstreamUrl: "https://upstream.example",
+      apiKey: "fixture-private-first",
+      options: {
+        fetch: async () => {
+          calls++;
+
+          if (calls === 1)
+            return new Response(null, {
+              status: 503,
+              headers: { "x-request-id": "req_fixture1234" },
+            });
+
+          const stream = new ReadableStream<Uint8Array>({
+            start(controller) {
+              controller.enqueue(
+                new TextEncoder().encode(
+                  'event: response.created\ndata: {"type":"response.created","response":{"id":"fixture-private-output"}}\n\n',
+                ),
+              );
+            },
+          });
+
+          return new Response(stream, {
+            headers: { "content-type": "text/event-stream" },
+          });
+        },
+      },
+    });
+
+    await rpc(fixture, "account.add", {
+      provider: "codex",
+      apiKey: "fixture-private-second",
+      label: "fixture-private-label",
+      priority: 101,
+    });
+
+    const response = await postPool(fixture, RESPONSES_ROUTE, {
+      body: JSON.stringify({
+        model: "gpt-5.4",
+        input: "fixture-private-input",
+      }),
+    });
+
+    expect(response.status).toBe(200);
+    const reader = response.body?.getReader();
+
+    if (!reader) throw new Error("Missing Codex stream.");
+    expect((await reader.read()).done).toBe(false);
+    await reader.cancel("fixture-private-reason");
+
+    const result = traceListSchema.parse(await rpc(fixture, "traces.list"));
+    expect(result.storageErrors).toBe(0);
+    expect(result.traces).toHaveLength(1);
+    expect(result.traces[0]?.kind).toBe("request");
+    expect(
+      result.traces[0]?.events.map(({ kind, attempt, httpStatus }) => [
+        kind,
+        attempt,
+        httpStatus,
+      ]),
+    ).toEqual([
+      ["attempt", 1, undefined],
+      ["headers", 1, 503],
+      ["pool-discard", 1, undefined],
+      ["pool-retry", 2, undefined],
+      ["headers", 2, 200],
+      ["first-byte", 2, undefined],
+      ["client-cancel", 2, undefined],
+    ]);
+    expect(JSON.stringify(result)).not.toMatch(
+      /fixture-private|req_fixture1234|thread-codex|host-one/,
+    );
+    expect(calls).toBe(2);
+
+    await expect(
+      fixture.host.harness.behavior.callRpc("traces.list", null, {
+        experimental_callerUser: { userId: "user-a", role: "member" },
+      }),
+    ).rejects.toThrow("owner");
+  });
+
+  it("records the Codex review timeout independently without forwarding it upstream", async () => {
+    const upstream = vi.fn(async () => Response.json({}));
+
+    const fixture = await createFixture({
+      provider: "codex",
+      upstreamUrl: "https://upstream.example",
+      options: { fetch: upstream },
+    });
+
+    const startedAtMs = Date.now() - 30_000;
+    const reviewKey = randomUUID();
+
+    const started = {
+      reviewKey,
+      startedAtMs,
+      phase: "started",
+      status: "inProgress",
+    };
+
+    const post = (body: string, token?: string) =>
+      fetchPool(fixture, "POST", "/v1/review-trace", {
+        headers: {
+          "content-type": "application/json",
+          ...(token ? { [HUB_TOKEN_HEADER]: token } : {}),
+        },
+        body,
+      });
+
+    expect((await post(JSON.stringify(started))).status).toBe(401);
+    expect(
+      (
+        await post(
+          JSON.stringify({ ...started, action: "private" }),
+          fixture.key,
+        )
+      ).status,
+    ).toBe(400);
+    expect((await post("x".repeat(513), fixture.key)).status).toBe(413);
+    expect(
+      traceListSchema.parse(await rpc(fixture, "traces.list")).traces,
+    ).toEqual([]);
+
+    for (const event of [
+      { phase: "started", status: "inProgress" },
+      {
+        phase: "completed",
+        completedAtMs: startedAtMs + 30_000,
+        status: "timedOut",
+      },
+    ]) {
+      const response = await post(
+        JSON.stringify({ reviewKey, startedAtMs, ...event }),
+        fixture.key,
+      );
+
+      expect(response.status).toBe(204);
+    }
+
+    const result = traceListSchema.parse(await rpc(fixture, "traces.list"));
+    expect(result.traces).toEqual([
+      {
+        id: expect.any(String),
+        kind: "review",
+        startedAt: startedAtMs,
+        events: [
+          { kind: "review-start", attempt: 0, elapsedMs: 0 },
+          { kind: "timed-out", attempt: 0, elapsedMs: 30_000 },
+        ],
+      },
+    ]);
+    expect(result.traces[0]?.id).not.toBe(reviewKey);
+    expect(upstream).not.toHaveBeenCalled();
+  });
+
   it("cancels a Codex upstream read when the HTTP client aborts", async () => {
     const dataDir = tempDirs.create();
 
@@ -1419,6 +1580,15 @@ describe("Account Pool plugin", () => {
         ).inFlight,
       ).toBe(0);
     });
+
+    const result = traceListSchema.parse(await rpc(host, "traces.list"));
+    expect(result.traces).toHaveLength(1);
+    expect(result.traces[0]?.events.map((event) => event.kind)).toEqual([
+      "attempt",
+      "headers",
+      "first-byte",
+      "client-abort",
+    ]);
   });
 
   it("prunes stored tokens for unenrolled hosts on startup and status", async () => {

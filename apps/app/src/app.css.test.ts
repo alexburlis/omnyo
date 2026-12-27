@@ -29,6 +29,30 @@ describe("chat style invalidation", () => {
     expect(rule).not.toContain(".animate-out");
   });
 
+  it("pauses looping indicators when the window is unfocused and isolates the working composer rim", () => {
+    const unfocusedRule = css.match(
+      /html\[data-window-focused="false"\]\s*:is\(([^{}]*)\)\s*\{\s*animation-play-state: paused;\s*\}/,
+    )?.[1];
+
+    expect(unfocusedRule).toBeDefined();
+    expect(unfocusedRule).toContain(".omnyo-spinner");
+    expect(unfocusedRule).toContain(".omnyo-spinner::before");
+    expect(unfocusedRule).toContain(".omnyo-spinner::after");
+    expect(unfocusedRule).toContain("[data-composer-working]::before");
+    expect(unfocusedRule).toContain("[data-composer-working]::after");
+    expect(unfocusedRule).not.toContain(".animate-out");
+
+    const workingRule = css.match(/\[data-composer-working\] \{([^}]*)\}/)?.[1];
+
+    expect(workingRule).toContain("contain: layout style paint;");
+
+    const workingPseudoRule = css.match(
+      /\[data-composer-working\]::before,\s*\[data-composer-working\]::after \{([^}]*)\}/,
+    )?.[1];
+
+    expect(workingPseudoRule).toContain("will-change: transform;");
+  });
+
   it("limits the footer sibling queries to rendered Glance elements", () => {
     const targets = css.match(
       /\[data-omnyo-plugin-slot-id="glance-ready\/ready"\]\s*>\s*\*/g,

@@ -1,9 +1,5 @@
 import { z } from "zod";
-import {
-  GITHUB_AUTO_SOLVE_CONFIG_META,
-  GITHUB_WATCHER_CONFIG_META,
-} from "../../../templates/github-auto-solve.js";
-import { SENTRY_AUTO_SOLVE_CONFIG_META } from "../../../templates/sentry-auto-solve.js";
+import { CONFIG_META_MAP } from "../data/config-meta.js";
 import { jsonValueSchema } from "../../contracts/definition.js";
 import type {
   AttentionDecision,
@@ -15,16 +11,13 @@ import type {
   StateDefinition,
 } from "../data/contract.js";
 
-const CONFIG_META_MAP = new Map<
-  string,
-  { label: string; hint: string; options?: Record<string, string> }
->(
-  Object.entries({
-    ...GITHUB_WATCHER_CONFIG_META,
-    ...GITHUB_AUTO_SOLVE_CONFIG_META,
-    ...SENTRY_AUTO_SOLVE_CONFIG_META,
-  }),
-);
+const boolValue = z.boolean();
+
+const stringValue = z.string();
+
+const numberValue = z.number();
+
+const scalarValue = z.union([stringValue, numberValue, boolValue]);
 
 export interface FailureExplanation {
   headline: string;
@@ -212,21 +205,17 @@ export function parseDisplayJson(display: string): JsonValue | undefined {
 
 export function formatConfigValue(key: string, value: JsonValue | undefined): string {
   const meta = CONFIG_META_MAP.get(key);
-  const boolParsed = z.boolean().safeParse(value);
+  const boolean = boolValue.safeParse(value).data;
 
-  if (boolParsed.success) return boolParsed.data ? "Enabled" : "Disabled";
+  if (boolean !== undefined) return boolean ? "Enabled" : "Disabled";
 
-  const strParsed = z.string().safeParse(value);
+  const text = stringValue.safeParse(value).data;
 
-  if (strParsed.success) {
-    if (strParsed.data.length === 0) return "Default";
+  if (text !== undefined) return text.length === 0 ? "Default" : (meta?.options?.[text] ?? text);
 
-    return meta?.options?.[strParsed.data] ?? strParsed.data;
-  }
+  const number = numberValue.safeParse(value).data;
 
-  const numParsed = z.number().safeParse(value);
-
-  if (numParsed.success) return String(numParsed.data);
+  if (number !== undefined) return String(number);
 
   if (value === null || value === undefined) return "Not set";
 
@@ -234,13 +223,9 @@ export function formatConfigValue(key: string, value: JsonValue | undefined): st
 }
 
 export function formatPlainValue(value: JsonValue | undefined, displayFallback: string): string {
-  const strParsed = z.string().safeParse(value);
+  const scalar = scalarValue.safeParse(value).data;
 
-  if (strParsed.success) return strParsed.data;
-
-  const scalarParsed = z.union([z.number(), z.boolean()]).safeParse(value);
-
-  if (scalarParsed.success) return String(scalarParsed.data);
+  if (scalar !== undefined) return String(scalar);
 
   if (value === null || value === undefined) return displayFallback;
 
@@ -252,17 +237,17 @@ export function isMeaningfulRuntimeValue(value: JsonValue | undefined, display: 
 
   if (value === null) return false;
 
-  const strParsed = z.string().safeParse(value);
+  const text = stringValue.safeParse(value).data;
 
-  if (strParsed.success) return strParsed.data.trim().length > 0;
+  if (text !== undefined) return text.trim().length > 0;
 
-  const numParsed = z.number().safeParse(value);
+  const number = numberValue.safeParse(value).data;
 
-  if (numParsed.success) return numParsed.data !== 0;
+  if (number !== undefined) return number !== 0;
 
-  const boolParsed = z.boolean().safeParse(value);
+  const boolean = boolValue.safeParse(value).data;
 
-  if (boolParsed.success) return boolParsed.data;
+  if (boolean !== undefined) return boolean;
 
   if (Array.isArray(value)) return value.length > 0;
 

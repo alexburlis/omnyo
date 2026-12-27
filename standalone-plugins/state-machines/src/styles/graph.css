@@ -33,12 +33,6 @@
   overflow: hidden;
 }
 
-.stm-preview .stm-canvas {
-  min-height: 0;
-  height: 100%;
-  border: 0;
-}
-
 .stm-canvas--edit {
   background-color: var(--stm-canvas-draft);
   background-image: radial-gradient(var(--stm-grid-dot) 1px, transparent 1px);
@@ -517,25 +511,6 @@
 
 .stm-node--off-path .stm-kind {
   opacity: 0.8;
-}
-
-/* A run resting in a recovery state is shown as live, not as a quiet outline. */
-.stm-node--off-path:is(
-  .stm-node--current-waiting,
-  .stm-node--current-executing,
-  .stm-node--current-retry,
-  .stm-node--current-needs-person,
-  .stm-node--current-uncertain,
-  .stm-node--failed,
-  .stm-node--paused
-) {
-  border-style: solid;
-}
-
-.stm-node--off-path:is([class*="stm-node--current-"], .stm-node--failed, .stm-node--paused)
-  .stm-node-title {
-  color: var(--stm-node-title);
-  font-weight: 600;
 }
 
 /* Live status. The current state carries a halo in its status colour. */

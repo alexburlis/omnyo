@@ -502,15 +502,7 @@ test("one bounded rewrite is independently reviewed and resumes from its stored 
         });
       }
 
-      expect(phase).toBe("review-rewrite");
-      expect(request.assets.inputs.draft).toMatchObject({ body: "Revised draft" });
-
-      return JSON.stringify({
-        candidateId,
-        draftDigest: contentDigest(request.assets.inputs.draft),
-        outcome: "accepted",
-        reason: "Checked revised content.",
-      });
+      throw new Error(`Unexpected phase before interruption: ${phase}`);
     },
   });
 
@@ -522,6 +514,7 @@ test("one bounded rewrite is independently reviewed and resumes from its stored 
     async run(request) {
       requests.push(request.requestId);
       expect(request.requestId.endsWith(":review-rewrite")).toBe(true);
+      expect(request.assets.inputs.draft).toMatchObject({ body: "Revised draft" });
 
       return JSON.stringify({
         candidateId: request.assets.inputs.candidateId,

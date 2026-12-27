@@ -306,33 +306,12 @@ function NotificationSettings() {
   if (channel === null) return null;
   const enabled = values?.[`${channel}Enabled`] === true;
 
-  async function requestPermission() {
+  async function runAction(action: () => Promise<void>) {
     setBusy(true);
     setMessage(null);
 
     try {
-      setPermission(await Notification.requestPermission());
-    } catch (error) {
-      setMessage({
-        tone: "error",
-        text: error instanceof Error ? error.message : String(error),
-      });
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function testNotification() {
-    if (channel === null) return;
-    setBusy(true);
-    setMessage(null);
-
-    try {
-      await rpc.call("notifications.test", { channel });
-      setMessage({
-        tone: "success",
-        text: `Test queued for ${channel === "desktop" ? "desktop apps" : "browsers"}.`,
-      });
+      await action();
     } catch (error) {
       setMessage({
         tone: "error",
@@ -350,8 +329,20 @@ function NotificationSettings() {
       enabled={enabled}
       busy={busy}
       message={message}
-      onAllow={() => void requestPermission()}
-      onTest={() => void testNotification()}
+      onAllow={() =>
+        void runAction(async () => {
+          setPermission(await Notification.requestPermission());
+        })
+      }
+      onTest={() =>
+        void runAction(async () => {
+          await rpc.call("notifications.test", { channel });
+          setMessage({
+            tone: "success",
+            text: `Test queued for ${channel === "desktop" ? "desktop apps" : "browsers"}.`,
+          });
+        })
+      }
     />
   );
 }

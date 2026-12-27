@@ -18,7 +18,9 @@ import {
 import {
   activateSecondaryPanelTabInState,
   buildOrderedSecondaryPanelFileTabs,
+  canonicalizeBrowserTabUrl,
   closeSecondaryPanelTabInState,
+  findBrowserTabByUrl,
   openSecondaryPanelTabInState,
   reconcileFixedPanelViewTabsInState,
   updateSecondaryPanelTabInState,
@@ -548,5 +550,105 @@ describe("secondary panel close activation", () => {
     });
 
     expect(normalized.secondary.previousActiveTabId).toBeUndefined();
+  });
+});
+
+describe("browser tab URL matching", () => {
+  it("canonicalizes equivalent URLs and ignores blank URLs", () => {
+    expect(canonicalizeBrowserTabUrl("")).toBeNull();
+    expect(canonicalizeBrowserTabUrl("   ")).toBeNull();
+    expect(canonicalizeBrowserTabUrl("https://example.com")).toBe(
+      "https://example.com/",
+    );
+    expect(canonicalizeBrowserTabUrl("http://127.0.0.1:3217#templates")).toBe(
+      "http://127.0.0.1:3217/#templates",
+    );
+    expect(canonicalizeBrowserTabUrl("HTTPS://EXAMPLE.COM:443")).toBe(
+      "https://example.com/",
+    );
+    expect(canonicalizeBrowserTabUrl("http://example.com:80/docs")).toBe(
+      "http://example.com/docs",
+    );
+    expect(canonicalizeBrowserTabUrl("  https://example.com/docs  ")).toBe(
+      "https://example.com/docs",
+    );
+    expect(canonicalizeBrowserTabUrl("not a valid url")).toBe(
+      "not a valid url",
+    );
+  });
+
+  it("matches exact canonical URLs and rejects distinct URLs", () => {
+    const rootTab = createBrowserFixedPanelTab({
+      environmentId: "env-1",
+      url: "https://example.com/",
+    });
+
+    const hashTab = createBrowserFixedPanelTab({
+      environmentId: "env-1",
+      url: "http://127.0.0.1:3217/#templates",
+    });
+
+    const docsTab = createBrowserFixedPanelTab({
+      environmentId: "env-1",
+      url: "https://example.com/docs",
+    });
+
+    const blankTab = createBrowserFixedPanelTab({
+      environmentId: "env-1",
+      url: "",
+    });
+
+    const tabs = [
+      makeWorkspaceTab("env-1"),
+      rootTab,
+      hashTab,
+      docsTab,
+      blankTab,
+    ];
+
+    expect(findBrowserTabByUrl(tabs, "https://example.com")).toBe(rootTab);
+    expect(findBrowserTabByUrl(tabs, "HTTPS://EXAMPLE.COM:443/")).toBe(rootTab);
+    expect(findBrowserTabByUrl(tabs, "http://127.0.0.1:3217#templates")).toBe(
+      hashTab,
+    );
+    expect(findBrowserTabByUrl(tabs, "https://example.com/docs")).toBe(docsTab);
+
+    expect(findBrowserTabByUrl(tabs, "https://example.com/docs/")).toBeNull();
+    expect(findBrowserTabByUrl(tabs, "https://example.com/Docs")).toBeNull();
+    expect(
+      findBrowserTabByUrl(tabs, "https://example.com/docs?a=1"),
+    ).toBeNull();
+    expect(
+      findBrowserTabByUrl(tabs, "https://example.com/docs#top"),
+    ).toBeNull();
+    expect(findBrowserTabByUrl(tabs, "http://127.0.0.1:3217/")).toBeNull();
+    expect(findBrowserTabByUrl(tabs, "http://example.com/")).toBeNull();
+    expect(
+      findBrowserTabByUrl(tabs, "http://localhost:3217/#templates"),
+    ).toBeNull();
+    expect(findBrowserTabByUrl(tabs, "")).toBeNull();
+    expect(findBrowserTabByUrl(tabs, "   ")).toBeNull();
+  });
+
+  it("prefers the active matching tab and otherwise returns the first match", () => {
+    const first = createBrowserFixedPanelTab({
+      environmentId: "env-1",
+      url: "https://example.com/app",
+    });
+
+    const second = createBrowserFixedPanelTab({
+      environmentId: "env-1",
+      url: "https://example.com/app",
+    });
+
+    const tabs = [first, second];
+
+    expect(findBrowserTabByUrl(tabs, "https://example.com/app")).toBe(first);
+    expect(findBrowserTabByUrl(tabs, "https://example.com/app", first.id)).toBe(
+      first,
+    );
+    expect(
+      findBrowserTabByUrl(tabs, "https://example.com/app", second.id),
+    ).toBe(second);
   });
 });

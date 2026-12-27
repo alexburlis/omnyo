@@ -216,7 +216,6 @@
 
 .stm-pill--success {
   background: color-mix(in oklab, var(--success) 13%, transparent);
-  color: var(--foreground);
 }
 
 .stm-pill--success .stm-pill-dot {
@@ -226,7 +225,6 @@
 
 .stm-pill--warning {
   background: color-mix(in oklab, var(--warning-text) 12%, transparent);
-  color: var(--foreground);
 }
 
 .stm-pill--warning .stm-pill-dot {
@@ -243,7 +241,6 @@
 
 .stm-pill--danger {
   background: var(--surface-destructive);
-  color: var(--foreground);
 }
 
 .stm-pill--danger .stm-pill-dot {
@@ -252,7 +249,6 @@
 
 .stm-pill--attention {
   background: var(--surface-attention);
-  color: var(--foreground);
 }
 
 .stm-pill--attention .stm-pill-dot,
@@ -262,7 +258,6 @@
 
 .stm-pill--info {
   background: var(--surface-selected);
-  color: var(--foreground);
 }
 
 /* Chip: quiet metadata (version, counts). */
@@ -301,8 +296,6 @@
   color: var(--foreground);
 }
 
-/* Status dot in the live status colour language. */
-
 .stm-status-dot {
   flex-shrink: 0;
   width: 7px;
@@ -333,8 +326,6 @@
 .stm-status-dot--ended {
   background: color-mix(in oklab, var(--muted-foreground) 55%, transparent);
 }
-
-/* Tables: a rounded hairline frame with roomy, instantly hoverable rows. */
 
 .stm-table-frame {
   overflow: clip;

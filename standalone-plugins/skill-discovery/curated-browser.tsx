@@ -637,7 +637,10 @@ export function CuratedBrowser({
                       aria-label={`Insert ${source.name}`}
                       onClick={() => chooseInstalled?.(source)}
                     >
-                      <strong>{source.name}</strong>
+                      <span className="sd-curated-row-head">
+                        <Icon name="Zap" className="sd-curated-icon" aria-hidden="true" />
+                        <strong>{source.name}</strong>
+                      </span>
                       {source.description && <span>{source.description}</span>}
                       <small>
                         Installed · {source.provider ?? "Shared"} · {formatScope(source.scope)}
@@ -725,7 +728,10 @@ export function CuratedBrowser({
                       }
                       onClick={() => void activate(entry, installOnly)}
                     >
-                      <strong>{entry.name}</strong>
+                      <span className="sd-curated-row-head">
+                        <Icon name="Zap" className="sd-curated-icon" aria-hidden="true" />
+                        <strong>{entry.name}</strong>
+                      </span>
                       <span>{entry.description}</span>
                       <small>
                         {entry.publisher} ·{" "}

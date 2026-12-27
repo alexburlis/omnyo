@@ -4771,8 +4771,15 @@ export function PromptBoxInternal({
                         ? {
                             selected: isFindSkillsSelected,
                             open: openFindSkills,
+                            onSelect: () =>
+                              setSelectedSuggestionKey(
+                                FIND_SKILLS_SUGGESTION_KEY,
+                              ),
                           }
                         : undefined
+                    }
+                    onSelect={(item) =>
+                      setSelectedSuggestionKey(typeaheadSuggestionKey(item))
                     }
                     onApply={applyTrigger}
                     onDismiss={

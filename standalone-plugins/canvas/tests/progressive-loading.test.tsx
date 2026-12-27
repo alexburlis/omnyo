@@ -353,10 +353,9 @@ it("discards cached and pending summary data when the viewer epoch changes", asy
   await view.findByText("revision 2");
 });
 
-it("retries failed unread metadata without refetching the healthy project", async () => {
+async function renderFailedUnread() {
   let call: ReturnType<typeof vi.spyOn> | undefined;
-  let projectReads = 0;
-  let unreadReads = 0;
+  const reads = { project: 0, unread: 0 };
 
   const projects = [
     {
@@ -405,12 +404,12 @@ it("retries failed unread metadata without refetching the healthy project", asyn
       rpc: {
         "access.viewer": () => ({ userId: "local-owner", role: "owner" }),
         "project.get": () => {
-          projectReads++;
+          reads.project++;
 
           return emptyServerCanvas("unread-retry");
         },
         "project.unseen": () => {
-          if (++unreadReads === 1) throw new Error("Unread failed");
+          if (++reads.unread === 1) throw new Error("Unread failed");
 
           return { sectionIds: [] };
         },
@@ -420,18 +419,28 @@ it("retries failed unread metadata without refetching the healthy project", asyn
 
   await view.findByText("Project ready");
   await view.findByRole("alert");
+
+  return { view, call, reads };
+}
+
+it("opts sidebar unread reads into connection and timeout retries", async () => {
+  const { call } = await renderFailedUnread();
   expect(call).toHaveBeenCalledWith(
     "project.unseen",
     { projectId: "unread-retry" },
     {
       pageLoad: true,
       timeoutMs: 10_000,
+      retryOnConnectionError: true,
       retryOnHeaderTimeout: true,
       retryOnBodyTimeout: true,
     },
   );
+});
+
+it("retries failed unread metadata without refetching the healthy project", async () => {
+  const { view, reads } = await renderFailedUnread();
   fireEvent.click(view.getByRole("button", { name: "Retry" }));
   await waitFor(() => expect(view.queryByRole("alert")).toBeNull());
-  expect(unreadReads).toBe(2);
-  expect(projectReads).toBe(1);
+  expect(reads).toEqual({ project: 1, unread: 2 });
 });

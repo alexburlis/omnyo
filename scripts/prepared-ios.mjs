@@ -7,6 +7,7 @@ import { dirname, isAbsolute, join, resolve } from "node:path";
 import { isDeepStrictEqual, promisify } from "node:util";
 import iosIdentity from "../apps/mobile/plugins/ios-identity-handoff/identity-binding-v1.js";
 import { parseReleaseVersion } from "../packages/config/src/release-version.mjs";
+import { pruneReleaseStagingDir } from "./lib/release-retention.mjs";
 
 const { privateIosIdentityV1, validatePrivateIosBindingV1 } = iosIdentity;
 
@@ -189,6 +190,10 @@ export function createPreparedIosEffects(home = homedir()) {
     exists,
     assertSource,
     runPublisher,
+    pruneStaging: (parentDir, protectDir) =>
+      pruneReleaseStagingDir(parentDir, { protectPaths: [protectDir] }).catch(
+        () => null,
+      ),
   };
 }
 
@@ -374,6 +379,8 @@ export async function prepareIos(
       Number.parseInt(smoke.value.runtimeVersion, 10) >= 27,
     "Protected iOS launch-smoke receipt differs",
   );
+
+  await effects.pruneStaging?.(join(store, "private-ship"), jobs);
 
   return {
     ...bound,

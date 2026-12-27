@@ -229,6 +229,15 @@ function ActivityHero({
     configSummary,
   ].filter((part): part is string => part !== null && part.length > 0);
 
+  const startDialog = startOpen ? (
+    <StartInstanceDialog
+      machineId={machine.machineId}
+      projectId={machine.projectId}
+      initialVersionId={machine.latestVersionId}
+      onClose={() => setStartOpen(false)}
+    />
+  ) : null;
+
   if (primaryActive === null) {
     return (
       <section className="stm-hero" aria-label="Status summary">
@@ -254,14 +263,7 @@ function ActivityHero({
             Settings
           </Button>
         </div>
-        {startOpen ? (
-          <StartInstanceDialog
-            machineId={machine.machineId}
-            projectId={machine.projectId}
-            initialVersionId={machine.latestVersionId}
-            onClose={() => setStartOpen(false)}
-          />
-        ) : null}
+        {startDialog}
       </section>
     );
   }
@@ -346,14 +348,7 @@ function ActivityHero({
           onClose={() => setUpgradeOpen(false)}
         />
       ) : null}
-      {startOpen ? (
-        <StartInstanceDialog
-          machineId={machine.machineId}
-          projectId={machine.projectId}
-          initialVersionId={machine.latestVersionId}
-          onClose={() => setStartOpen(false)}
-        />
-      ) : null}
+      {startDialog}
     </section>
   );
 }
@@ -391,7 +386,7 @@ function RecentIssuesSection({
         {cycles.map(({ instanceId, cycle }) => {
           const latestStep = cycle.steps.at(-1);
 
-          const hasUnresolvedProblem = cycle.steps.some(
+          const problemStep = cycle.steps.findLast(
             (step) =>
               step.dismissedAt === null &&
               (step.skipped ||
@@ -399,6 +394,8 @@ function RecentIssuesSection({
                 step.status === "timed-out" ||
                 step.status === "uncertain"),
           );
+
+          const hasUnresolvedProblem = problemStep !== undefined;
 
           const badgeTone =
             cycle.attentionKind === "checkoff"
@@ -417,15 +414,6 @@ function RecentIssuesSection({
                 : cycle.completedAt !== null
                   ? "Done"
                   : "Running";
-
-          const problemStep = cycle.steps.findLast(
-            (step) =>
-              step.dismissedAt === null &&
-              (step.skipped ||
-                step.status === "failed" ||
-                step.status === "timed-out" ||
-                step.status === "uncertain"),
-          );
 
           const reasonLine = problemStep
             ? explainFailureText(problemStep.failureReason, {

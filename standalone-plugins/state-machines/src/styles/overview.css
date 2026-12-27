@@ -6,7 +6,9 @@
   gap: calc(var(--spacing) * 2.5);
 }
 
-.stm-triage-bar {
+.stm-triage-bar,
+.stm-triage-card-head,
+.stm-brief-card-head {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -14,7 +16,9 @@
   gap: calc(var(--spacing) * 2);
 }
 
-.stm-triage-bar-left {
+.stm-triage-bar-left,
+.stm-triage-card-meta,
+.stm-hero-title-row {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -53,21 +57,6 @@
   border-top: 2px solid var(--warning);
 }
 
-.stm-triage-card-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: calc(var(--spacing) * 2);
-}
-
-.stm-triage-card-meta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: calc(var(--spacing) * 2);
-}
-
 .stm-triage-glyph {
   display: inline-grid;
   place-items: center;
@@ -96,7 +85,8 @@
   color: var(--muted-foreground);
 }
 
-.stm-triage-card-links {
+.stm-triage-card-links,
+.stm-issue-row-actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -218,14 +208,11 @@
 
 /* CTO Run Overview screen */
 
-.stm-brief-pills {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: calc(var(--spacing) * 1.5);
-}
-
-.stm-brief-header-actions {
+.stm-brief-pills,
+.stm-brief-header-actions,
+.stm-brief-git-bar,
+.stm-hero-actions,
+.stm-issue-row-head {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -351,14 +338,6 @@
   background: color-mix(in oklab, var(--warning) 6%, var(--card));
 }
 
-.stm-brief-card-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: calc(var(--spacing) * 2);
-}
-
 .stm-brief-card-head-right {
   display: inline-flex;
   align-items: center;
@@ -434,13 +413,6 @@
   white-space: pre-wrap;
   word-break: break-word;
   overflow-x: auto;
-}
-
-.stm-brief-git-bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: calc(var(--spacing) * 1.5);
 }
 
 .stm-brief-subnote {
@@ -633,13 +605,6 @@
   gap: calc(var(--spacing) * 2);
 }
 
-.stm-hero-title-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: calc(var(--spacing) * 2);
-}
-
 .stm-hero-headline {
   font-size: var(--text-sm);
   font-weight: 600;
@@ -650,13 +615,6 @@
   margin: 0;
   font-size: var(--text-xs);
   color: var(--muted-foreground);
-}
-
-.stm-hero-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: calc(var(--spacing) * 1.5);
 }
 
 .stm-issue-list {
@@ -688,13 +646,6 @@
   gap: calc(var(--spacing) * 0.75);
 }
 
-.stm-issue-row-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: calc(var(--spacing) * 1.5);
-}
-
 .stm-issue-row-title {
   margin: 0;
   font-size: var(--text-sm);
@@ -709,13 +660,6 @@
   margin: 0;
   font-size: var(--text-xs);
   color: var(--muted-foreground);
-}
-
-.stm-issue-row-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--spacing);
 }
 
 /* Settings human-first sections */
