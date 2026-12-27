@@ -1150,6 +1150,7 @@ describe("createRealtimeCacheEffects", () => {
 
   it.each([
     { changes: ["title-changed"], metadata: {}, fallback: "refetch" },
+    { changes: ["execution-changed"], metadata: {}, fallback: "refetch" },
     { changes: ["queue-changed"], metadata: {}, fallback: "refetch" },
     { changes: ["interactions-changed"], metadata: {}, fallback: "refetch" },
     { changes: ["environment-changed"], metadata: {}, fallback: "refetch" },
@@ -1186,6 +1187,7 @@ describe("createRealtimeCacheEffects", () => {
       const listEntry = {
         ...cached,
         title: "New title",
+        serviceTier: "ultrafast",
         queuedWork: "waiting" as const,
         hasPendingInteraction: true,
       };

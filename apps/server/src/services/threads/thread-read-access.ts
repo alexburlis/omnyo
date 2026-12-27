@@ -113,6 +113,7 @@ export function projectThreadListEntryForPrincipal(
     lastReadAt: null,
     work: null,
     attention: undefined,
+    serviceTier: undefined,
     queuedWork: "none",
     hasPendingInteraction: false,
     activity: {

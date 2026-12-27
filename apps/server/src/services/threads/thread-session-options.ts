@@ -1,9 +1,14 @@
 import {
+  createEventId,
   getLastStoredTurnRequestEvent,
+  getThread,
+  listLatestTurnServiceTiersByThreadIds,
+  type AppendStoredThreadEventArgs,
   listLatestThreadStateEventRowsByThreadIds,
 } from "@omnyo/db";
 import type { DbConnection } from "@omnyo/db";
 import {
+  DEFAULT_SERVICE_TIER,
   THREAD_SESSION_OPTIONS_STATE_KIND,
   THREAD_SESSION_OPTION_SELECTIONS_STATE_KIND,
   applySessionOptionSelectionPatch,
@@ -22,7 +27,10 @@ import { ApiError } from "../../errors.js";
 import { audienceForThread } from "../../ws/audience.js";
 import type { AppDeps } from "../../types.js";
 import { decodeStoredEventRowCached } from "./stored-event-decode-cache.js";
-import { appendThreadEvent } from "./thread-events.js";
+import {
+  appendThreadEvent,
+  appendThreadEventsInTransaction,
+} from "./thread-events.js";
 
 interface ThreadStateSnapshot {
   payload: unknown;
@@ -213,29 +221,62 @@ export function dropSettledThreadSessionOptionSelections(
 
 const SPEED_STATE_KIND = "omnyo/session-speed";
 
+function readSpeedOverrides(
+  db: DbConnection,
+  threadIds: readonly string[],
+  requestSequences: ReadonlyMap<string, number>,
+): Map<string, ServiceTier> {
+  const tiers = new Map<string, ServiceTier>();
+
+  for (const row of listLatestThreadStateEventRowsByThreadIds(db, {
+    threadIds,
+    kind: SPEED_STATE_KIND,
+  })) {
+    if ((requestSequences.get(row.threadId) ?? -1) > row.sequence) continue;
+    const event = decodeStoredEventRowCached(db, row);
+
+    if (event.type !== "thread/extensionState/updated") continue;
+    const parsed = serviceTierSchema.safeParse(event.payload);
+
+    if (parsed.success) tiers.set(row.threadId, parsed.data);
+  }
+
+  return tiers;
+}
+
 export function readThreadServiceTier(
   db: DbConnection,
   threadId: string,
 ): ServiceTier | undefined {
-  const rows = listLatestThreadStateEventRowsByThreadIds(db, {
-    threadIds: [threadId],
-    kind: SPEED_STATE_KIND,
-  });
+  const request = getLastStoredTurnRequestEvent(db, threadId);
 
-  const lastRequest = getLastStoredTurnRequestEvent(db, threadId);
+  return readSpeedOverrides(
+    db,
+    [threadId],
+    new Map([[threadId, request?.sequence ?? -1]]),
+  ).get(threadId);
+}
 
-  for (const row of rows) {
-    if (lastRequest && lastRequest.sequence > row.sequence) return undefined;
-    const event = decodeStoredEventRowCached(db, row);
+export function readActiveThreadServiceTiers(
+  db: DbConnection,
+  threadIds: readonly string[],
+): Map<string, ServiceTier> {
+  const requests = listLatestTurnServiceTiersByThreadIds(db, threadIds);
 
-    if (event.type === "thread/extensionState/updated") {
-      const parsed = serviceTierSchema.safeParse(event.payload);
+  const tiers = readSpeedOverrides(
+    db,
+    threadIds,
+    new Map(requests.map((row) => [row.threadId, row.sequence])),
+  );
 
-      if (parsed.success) return parsed.data;
-    }
+  for (const request of requests) {
+    if (tiers.has(request.threadId)) continue;
+    const parsed = serviceTierSchema.safeParse(request.serviceTier);
+
+    if (parsed.success) tiers.set(request.threadId, parsed.data);
   }
 
-  return undefined;
+  return tiers;
 }
 
 export function writeThreadServiceTier(
@@ -243,21 +284,66 @@ export function writeThreadServiceTier(
   thread: Thread,
   serviceTier: ServiceTier,
 ): void {
-  appendThreadEvent(deps, {
+  const scope = {
     threadId: thread.id,
     environmentId: thread.environmentId,
-    type: "thread/extensionState/updated",
     scope: threadScope(),
-    data: {
-      providerThreadId: "",
-      kind: SPEED_STATE_KIND,
-      payload: serviceTier,
-    },
-  });
+  };
 
+  const events: AppendStoredThreadEventArgs<
+    "thread/extensionState/updated" | "system/operation"
+  >[] = [
+    {
+      ...scope,
+      type: "thread/extensionState/updated",
+      data: {
+        providerThreadId: "",
+        kind: SPEED_STATE_KIND,
+        payload: serviceTier,
+      },
+    },
+  ];
+
+  if (
+    thread.providerId === "codex" &&
+    thread.status === "active" &&
+    getThread(deps.db, thread.id)?.status === "active"
+  ) {
+    const current =
+      readActiveThreadServiceTiers(deps.db, [thread.id]).get(thread.id) ??
+      DEFAULT_SERVICE_TIER;
+
+    if (current !== serviceTier) {
+      events.push({
+        ...scope,
+        type: "system/operation",
+        data: {
+          operation: "speed_change",
+          operationId: createEventId(),
+          status: "completed",
+          message:
+            "Speed changed to " +
+            serviceTier.charAt(0).toUpperCase() +
+            serviceTier.slice(1),
+        },
+      });
+    }
+  }
+
+  const sequences = deps.db.transaction(
+    (tx) => appendThreadEventsInTransaction(tx, events),
+    { behavior: "immediate" },
+  );
+
+  const to = sequences[sequences.length - 1]!;
   deps.hub.notifyThread(
     thread.id,
-    ["execution-changed"],
+    ["events-appended", "execution-changed"],
     audienceForThread(deps.db, thread.id),
+    {
+      eventTypes: events.map((event) => event.type),
+      timelineSequence: to,
+      eventSequenceRange: { from: sequences[0]!, to },
+    },
   );
 }

@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { getQueuedThreadMessage, getThreadExecutionOverride } from "@omnyo/db";
+import {
+  getQueuedThreadMessage,
+  getThreadExecutionOverride,
+  getLatestThreadSequence,
+  threads,
+} from "@omnyo/db";
+import { eq } from "drizzle-orm";
+import { threadTimelineResponseSchema } from "@omnyo/server-contract";
 import {
   registerHostRpcResponder,
   registerProviderHostRpcResponder,
@@ -11,6 +18,8 @@ import {
   seedProjectWithSource,
   seedQueuedMessage,
   seedThread,
+  seedThreadRuntimeState,
+  seedTurnStarted,
 } from "../helpers/seed.js";
 import { withTestHarness } from "../helpers/test-app.js";
 import type { TestAppHarness } from "../helpers/test-app.js";
@@ -195,6 +204,23 @@ describe("PATCH /threads/:id/queued-messages/:queuedMessageId execution", () => 
   });
 });
 
+async function speedNotices(harness: TestAppHarness, threadId: string) {
+  const response = await harness.app.request(
+    "/api/v1/threads/" + threadId + "/timeline",
+  );
+
+  expect(response.status).toBe(200);
+  const timeline = threadTimelineResponseSchema.parse(await readJson(response));
+
+  return timeline.rows.filter(
+    (row) =>
+      row.kind === "system" &&
+      row.systemKind === "operation" &&
+      row.operationKind === "generic" &&
+      row.speedChange,
+  );
+}
+
 it("persists an idle session speed reset through the shared update API", async () => {
   await withTestHarness(async (harness) => {
     const { host, session, thread } = seedProviderThread(harness, "codex");
@@ -209,6 +235,18 @@ it("persists an idle session speed reset through the shared update API", async (
     expect(await readJson(response)).toMatchObject({ serviceTier: "default" });
     const fetched = await harness.app.request(`/api/v1/threads/${thread.id}`);
     expect(await readJson(fetched)).toMatchObject({ serviceTier: "default" });
+    expect(
+      (await patchThread(harness, thread.id, { serviceTier: "fast" })).status,
+    ).toBe(200);
+    expect(await speedNotices(harness, thread.id)).toEqual([]);
+
+    const idle = await harness.app.request(
+      "/api/v1/threads?threadIds=" + thread.id,
+    );
+
+    expect(await idle.json()).toEqual([
+      expect.not.objectContaining({ serviceTier: expect.anything() }),
+    ]);
   });
 });
 
@@ -250,5 +288,109 @@ it("sends an active session speed change to its owning host before confirming it
       "thread.speed.set",
     ]);
     expect(await readJson(response)).toMatchObject({ serviceTier: "default" });
+  });
+});
+
+it("publishes only confirmed live speeds and records each distinct change once", async () => {
+  await withTestHarness(async (harness) => {
+    const { host, session, thread } = seedProviderThread(
+      harness,
+      "codex",
+      "active",
+    );
+
+    const startTurn = (serviceTier: string) =>
+      seedThreadRuntimeState(harness.deps, {
+        threadId: thread.id,
+        environmentId: thread.environmentId,
+        providerThreadId: "codex-thread",
+        sequenceStart:
+          getLatestThreadSequence(harness.db, { threadId: thread.id }) + 1,
+        serviceTier,
+      });
+
+    const list = async () => {
+      const result = await harness.app.request(
+        "/api/v1/threads?threadIds=" + thread.id,
+      );
+
+      expect(result.status).toBe(200);
+
+      return result.json();
+    };
+
+    startTurn("fast");
+    seedTurnStarted(harness.deps, {
+      threadId: thread.id,
+      turnId: "turn-speed",
+      providerThreadId: "codex-thread",
+    });
+    expect(await list()).toMatchObject([{ serviceTier: "fast" }]);
+    expect(await speedNotices(harness, thread.id)).toEqual([]);
+
+    const published: (string | undefined)[] = [];
+
+    const unsubscribe = harness.hub.onChangedMessage((message) => {
+      if (
+        message.entity === "thread" &&
+        message.id === thread.id &&
+        message.changes.includes("execution-changed")
+      )
+        published.push(message.metadata?.listEntry?.serviceTier);
+    });
+
+    registerHostRpcResponder(harness, {
+      hostId: host.id,
+      sessionId: session.id,
+      handle: (request) => {
+        if (request.command.type !== "thread.speed.set")
+          throw new Error("Unexpected command " + request.command.type);
+
+        return request.command.serviceTier === "fast"
+          ? {
+              ok: false,
+              errorCode: "unknown_thread_runtime",
+              errorMessage: "No live session",
+            }
+          : { ok: true, result: { ok: true } };
+      },
+    });
+
+    for (const serviceTier of ["ultrafast", "ultrafast", "default"]) {
+      const response = await patchThread(harness, thread.id, { serviceTier });
+      expect(response.status, await response.clone().text()).toBe(200);
+      expect(await list()).toMatchObject([{ serviceTier }]);
+    }
+
+    const failed = await patchThread(harness, thread.id, {
+      serviceTier: "fast",
+    });
+
+    expect(failed.ok).toBe(false);
+    unsubscribe();
+    expect(published).toEqual(["ultrafast", "ultrafast", "default"]);
+    expect(await list()).toMatchObject([{ serviceTier: "default" }]);
+    expect(await speedNotices(harness, thread.id)).toMatchObject([
+      {
+        status: "completed",
+        title: "Speed changed to Ultrafast",
+        createdAt: expect.any(Number),
+      },
+      {
+        status: "completed",
+        title: "Speed changed to Default",
+        createdAt: expect.any(Number),
+      },
+    ]);
+    startTurn("fast");
+    expect(await list()).toMatchObject([{ serviceTier: "fast" }]);
+    harness.db
+      .update(threads)
+      .set({ status: "idle" })
+      .where(eq(threads.id, thread.id))
+      .run();
+    expect(await list()).toEqual([
+      expect.not.objectContaining({ serviceTier: expect.anything() }),
+    ]);
   });
 });

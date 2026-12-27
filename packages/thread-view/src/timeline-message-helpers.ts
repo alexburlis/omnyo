@@ -1,6 +1,18 @@
-import type { EventProjectionMessage } from "./event-projection-types.js";
+import type {
+  EventProjectionMessage,
+  EventProjectionThreadOperationMetadata,
+} from "./event-projection-types.js";
 import { parseSentThreadMessage } from "./tool-call-parsing.js";
 import { isHumanThreadInput } from "./user-message-source.js";
+
+export function isSpeedChangeOperation(
+  operation: EventProjectionThreadOperationMetadata | undefined,
+): boolean {
+  return (
+    operation?.rawOperation === "speed_change" &&
+    operation.status === "completed"
+  );
+}
 
 export function isTimelineTerminalMessage(
   message: EventProjectionMessage,
@@ -27,6 +39,10 @@ export function isTimelineUngroupableMessage(
 
   if (message.kind === "assistant-text") {
     return message.isLegacyUserMessage === true;
+  }
+
+  if (message.kind === "operation") {
+    return isSpeedChangeOperation(message.threadOperation);
   }
 
   if (message.kind === "command") {

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
   buildTree,
+  chatMarker,
   countReachable,
   groupProjects,
   inboxRoots,
@@ -115,6 +116,24 @@ describe("shared work grouping", () => {
     assert.equal(isStopping(stopping.thread, stopping.state), true);
     assert.equal(isStopping(active.thread, active.state), false);
     assert.equal(isStopping(idle.thread, idle.state), false);
+  });
+
+  it("shows a speed only on its own active Working row and preserves unread results", () => {
+    const active = { status: "active", experimental_serviceTier: "fast" } as const;
+
+    assert.equal(chatMarker(active, true, false), "fast");
+    assert.equal(
+      chatMarker({ ...active, experimental_serviceTier: "ultrafast" }, true, false),
+      "ultrafast",
+    );
+    assert.equal(chatMarker({ ...active, experimental_serviceTier: "default" }, true, false), null);
+    assert.equal(chatMarker({ ...active, experimental_serviceTier: "other" }, true, false), null);
+    assert.equal(chatMarker({ status: "active" }, true, false), null);
+    assert.equal(chatMarker(undefined, true, false), null);
+    assert.equal(chatMarker(active, false, false), null);
+    assert.equal(chatMarker({ ...active, status: "idle" }, true, false), null);
+    assert.equal(chatMarker({ ...active, status: "stopping" }, true, false), null);
+    assert.equal(chatMarker({ ...active, status: "idle" }, false, true), "unread");
   });
 
   it("keeps an active chat in Working while its summary is missing", () => {

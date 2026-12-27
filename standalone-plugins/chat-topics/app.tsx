@@ -69,7 +69,7 @@ import { OnYouChip } from "./components/on-you-chip.tsx";
 import {
   DOT_LABEL,
   StateDot,
-  UnreadDot,
+  ChatRowMarker,
   chatRowLabel,
   nodeDot,
   rootDot,
@@ -106,6 +106,7 @@ import {
   countReachable,
   groupProjects,
   groupThreadOf,
+  chatMarker,
   isProjectRoot,
   projectGroup,
   rootAttention,
@@ -436,6 +437,7 @@ const ChatRow = memo(function ChatRow({
   const dot = asking ? "need" : nodeDot(node);
   const alsoWorking = !scoped && (asking || node.state !== "run") && hasOwnActivity(node.thread);
   const unread = !alsoWorking && showsUnread(node);
+  const marker = chatMarker(thread, dot === "run" && node.own === "run", unread);
   const detail = rowLine(node);
   const reason = detail.reason ?? "Work summary unavailable";
   const summary = secondLine(item, scoped);
@@ -520,7 +522,7 @@ const ChatRow = memo(function ChatRow({
           data-parent-thread-id={thread.parentThreadId ?? undefined}
           data-chat-depth={depth}
           aria-current={active ? "page" : undefined}
-          aria-label={chatRowLabel(displayTitle, unread, selected)}
+          aria-label={chatRowLabel(displayTitle, marker, selected)}
           aria-description={waitCopy !== null ? waitCopy.peekDetail : label}
           aria-keyshortcuts={shortcut?.ariaKeyshortcuts}
           onPointerEnter={(event) => {
@@ -562,7 +564,7 @@ const ChatRow = memo(function ChatRow({
           {alsoWorking ? (
             <StateDot thread={thread} kind="run" label="Working" agents={childCount} />
           ) : null}
-          {unread ? <UnreadDot /> : null}
+          <ChatRowMarker marker={marker} />
           {thread.originPluginId !== null ? (
             <span
               className="ct-bot-mark"

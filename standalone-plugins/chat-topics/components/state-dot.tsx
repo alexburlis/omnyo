@@ -1,7 +1,13 @@
 import type { PluginSidebarThread } from "@omnyo/plugin-sdk/app";
 import { ChatSpinner } from "./chat-spinner.tsx";
 import { StatusDot, type StatusTone } from "@omnyo/shared-ui/status-dot";
-import { isStopping, rootAttention, type ChatNode, type ChatState } from "../lib/grouping.ts";
+import {
+  isStopping,
+  rootAttention,
+  type ChatMarker,
+  type ChatNode,
+  type ChatState,
+} from "../lib/grouping.ts";
 
 export type DotKind = "need" | "failed" | "blk" | "run" | "stop" | "que" | "ext" | "done" | "idle";
 
@@ -43,12 +49,28 @@ export function rootDot(node: ChatNode): DotKind {
   return rootAttention(node).asking ? "need" : nodeDot(node);
 }
 
-export function UnreadDot() {
-  return <span className="ct-unread-dot" aria-hidden />;
+const MARKER_LABEL = {
+  unread: "Unread result",
+  fast: "Fast mode",
+  ultrafast: "Ultrafast mode",
+};
+
+export function ChatRowMarker({ marker }: { marker: ChatMarker }) {
+  if (marker === null) return null;
+
+  if (marker === "unread") return <span className="ct-unread-dot" aria-hidden />;
+  const bolt = marker === "fast" ? "M6.5 0 0 6h3L1.5 10 8 4H5Z" : "M3.5 0 0 6h1.5L.5 10 4 4H2.5Z";
+
+  return (
+    <svg className="ct-speed" data-speed-tier={marker} viewBox="0 0 8 10" aria-hidden>
+      <path d={bolt} />
+      {marker === "ultrafast" && <path d={bolt} transform="translate(4 0)" />}
+    </svg>
+  );
 }
 
-export function chatRowLabel(title: string, unread: boolean, selected: boolean): string {
-  const label = unread ? `${title}. Unread result` : title;
+export function chatRowLabel(title: string, marker: ChatMarker, selected: boolean): string {
+  const label = marker === null ? title : `${title}. ${MARKER_LABEL[marker]}`;
 
   return selected ? `${label}, selected` : label;
 }

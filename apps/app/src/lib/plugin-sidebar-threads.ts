@@ -223,6 +223,7 @@ export function toPluginSidebarThread(
     originKind: entry.originKind,
     originPluginId: entry.originPluginId,
     providerId: entry.providerId,
+    experimental_serviceTier: entry.serviceTier,
     status: entry.status,
     runtimeStatus: entry.runtime.displayStatus,
     queuedWork: entry.queuedWork,

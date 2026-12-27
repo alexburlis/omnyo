@@ -456,6 +456,7 @@ export const threadQueuedWorkSchema = z.enum(threadQueuedWorkValues);
 export type ThreadQueuedWork = z.infer<typeof threadQueuedWorkSchema>;
 
 export const threadListEntrySchema = threadWithRuntimeSchema.extend({
+  serviceTier: serviceTierSchema.optional(),
   work: threadWorkSummarySchema.nullable().default(null),
   attention: threadAttentionSchema.optional(),
   activity: threadActivityStateSchema,

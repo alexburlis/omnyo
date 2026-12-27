@@ -66,6 +66,8 @@ import {
   SHELF_SECTION,
   buildTree,
   groupThreadOf,
+  chatMarker,
+  type ChatMarker,
   hasOwnActivity,
   isStopping,
   rootAttention,
@@ -178,7 +180,7 @@ import { ProjectOrbit } from "./chat-spinner.tsx";
 import {
   DOT_LABEL,
   StateDot,
-  UnreadDot,
+  ChatRowMarker,
   chatRowLabel,
   nodeDot,
   type DotKind,
@@ -716,6 +718,7 @@ function KidRow({ node, thread, context }: KidRowProps) {
   const dot = nodeDot(node);
   const alsoWorking = node.state !== "run" && hasOwnActivity(node.thread);
   const unread = !alsoWorking && showsUnread(node);
+  const marker = chatMarker(thread, dot === "run" && node.own === "run", unread);
   const line = rowLine(node);
   const why = line.reason === null ? line.verb : `${line.verb}: ${line.reason}`;
   const tag = context.tagOf(thread.id);
@@ -752,9 +755,11 @@ function KidRow({ node, thread, context }: KidRowProps) {
             data-chat-selected={selected || undefined}
             data-unread={unread}
             aria-label={
-              unread || selected ? chatRowLabel(thread.displayTitle, unread, selected) : undefined
+              marker !== null || selected
+                ? chatRowLabel(thread.displayTitle, marker, selected)
+                : undefined
             }
-            aria-description={unread ? why : undefined}
+            aria-description={marker !== null ? why : undefined}
             data-active={active}
             aria-current={active ? "page" : undefined}
             onPointerEnter={prefetchHandlers.onPointerEnter}
@@ -779,7 +784,7 @@ function KidRow({ node, thread, context }: KidRowProps) {
                 agents={familyChildCount(node)}
               />
             ) : null}
-            {unread ? <UnreadDot /> : null}
+            <ChatRowMarker marker={marker} />
             <span className="ctf-kid-text">
               {thread.originPluginId !== null ? (
                 <span
@@ -924,7 +929,7 @@ export function WaitPeekPanel({
 interface ItemLinkProps extends Omit<ComponentPropsWithRef<"a">, "children" | "title"> {
   item: Item;
   label: string;
-  unread: boolean;
+  marker: ChatMarker;
   summary: string | null;
   editing: boolean;
   splitProps: PluginSidebarThreadSplit["splitProps"];
@@ -935,7 +940,7 @@ interface ItemLinkProps extends Omit<ComponentPropsWithRef<"a">, "children" | "t
 function ItemLink({
   item,
   label,
-  unread,
+  marker,
   summary,
   editing,
   splitProps,
@@ -986,8 +991,8 @@ function ItemLink({
       data-chat-selection-id={editing ? undefined : threadId}
       data-chat-selected={selected || undefined}
       data-sidebar-thread-shortcut-target=""
-      data-unread={unread}
-      aria-label={chatRowLabel(label, unread, selected)}
+      data-unread={marker === "unread"}
+      aria-label={chatRowLabel(label, marker, selected)}
       aria-description={summary ?? undefined}
       title={
         summary !== null && (item.section === "shelf" || inboxSection(item.entry) === "need")
@@ -999,7 +1004,7 @@ function ItemLink({
         openFromClick(event, (_split, openIntent) => context.open(item, openIntent))
       }
     >
-      {unread ? <UnreadDot /> : null}
+      <ChatRowMarker marker={marker} />
       {children}
     </a>
   );
@@ -1557,7 +1562,7 @@ function FeedRow({
             <ItemLink
               item={item}
               aria-current={active ? "page" : undefined}
-              unread={unread}
+              marker={chatMarker(thread, mark === "run" && node?.own === "run", unread)}
               editing={titleEdit.isEditing}
               splitProps={splitProps}
               label={[displayTitle, dotLabel, description, assessment?.text]

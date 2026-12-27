@@ -4087,17 +4087,17 @@ reimplementing it, and `indicatorLabel` carries the matching accessible string.
 8. **Permission.** Decide whether `archive` and `requestDelete` need any plugin
    permission gate beyond installation trust.
 9. **`experimental_useSidebarThreadSplit`.** Gives a custom row the built-in
-    drag-to-split gesture: spread `splitProps` onto the row, gate any affordance
-    on `isAvailable`, and read `layout` to paint where the thread already sits.
-    The host owns every rule — the drag engages only after the pointer leaves the
-    sidebar, an edge drop splits, a center drop replaces, an open thread focuses
-    its pane, and the pane cap turns a split into a replace — so a plugin cannot
-    reach a layout the built-in sidebar cannot. Before stabilizing, confirm: a
-    list with its own pointer-drag (reorder, swipe) still composes with the
-    host's engage threshold; `splitProps` staying an open object is the right
-    forward-compatible shape, or it should narrow to a named handler; and
-    exposing the full `panes` array does not leak more layout state than a row
-    needs.
+   drag-to-split gesture: spread `splitProps` onto the row, gate any affordance
+   on `isAvailable`, and read `layout` to paint where the thread already sits.
+   The host owns every rule — the drag engages only after the pointer leaves the
+   sidebar, an edge drop splits, a center drop replaces, an open thread focuses
+   its pane, and the pane cap turns a split into a replace — so a plugin cannot
+   reach a layout the built-in sidebar cannot. Before stabilizing, confirm: a
+   list with its own pointer-drag (reorder, swipe) still composes with the
+   host's engage threshold; `splitProps` staying an open object is the right
+   forward-compatible shape, or it should narrow to a named handler; and
+   exposing the full `panes` array does not leak more layout state than a row
+   needs.
 
 ## `app.slots.experimental_threadHeaderAction` (`@omnyo/plugin-sdk/app`)
 
@@ -5824,6 +5824,13 @@ Stabilization requires cross-project source validation, ready-file and deletion
 race coverage, all-or-nothing claims, repeated requests, fork inheritance and
 pruning after the final owner is deleted. SDK cancellation, CLI discovery and
 public route validation must stay aligned with the same service path.
+
+## `PluginSidebarThread.experimental_serviceTier`
+
+The active Codex turn exposes its service tier in the owner's sidebar.
+Chat Topics uses `fast` and `ultrafast` to mark working chats. Plugins should
+omit the marker for missing or unfamiliar values. The field updates when
+the host confirms a live change and clears when the turn ends.
 
 ## `PluginSidebarThread.experimental_work`
 

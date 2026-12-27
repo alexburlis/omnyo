@@ -3,6 +3,7 @@ import type { ThreadWorkSummary } from "@omnyo/domain";
 import { removeCompletionReportFromDisplay } from "../completion-report";
 import { selectCompletionMessageId } from "./completion-message";
 import { MarkdownTablesContainedContext } from "@/components/ui/markdown-preview";
+import { formatLocalTimestamp } from "@/lib/local-time";
 import { markStartupChatRendered } from "@/lib/startup-settled";
 import {
   createContext,
@@ -2458,6 +2459,34 @@ function TimelineRowView({
         row={row}
         showAssistantMessageActions={showAssistantMessageActions}
       />
+    );
+  }
+
+  if (
+    row.kind === "system" &&
+    row.systemKind === "operation" &&
+    row.operationKind === "generic" &&
+    row.speedChange
+  ) {
+    const changedAt = new Date(row.createdAt);
+
+    return (
+      <TimelineStaticRowHeader horizontalPadding={horizontalPadding}>
+        <span className="inline-flex max-w-full flex-wrap items-center gap-x-1.5 text-xs">
+          <span className="inline-flex items-center gap-1 font-medium">
+            <Icon name="Zap" className="size-3" aria-hidden />
+            System
+          </span>
+          <span>{row.title}</span>
+          <time
+            className="text-subtle-foreground tabular-nums"
+            dateTime={changedAt.toISOString()}
+            title={formatLocalTimestamp(changedAt, "fullLong")}
+          >
+            {formatLocalTimestamp(changedAt, "clock")}
+          </time>
+        </span>
+      </TimelineStaticRowHeader>
     );
   }
 
