@@ -169,7 +169,6 @@ One look, two trigger sizes. Height on any coarse pointer comes from `pointer-co
 - On a viewport under 768 px the list opens as a bottom sheet instead of a floating panel. Rows there are at least 44 px tall, and choosing one closes the sheet.
 - On a mouse, the floating list opens on pointer down. With touch it opens on the click, so a scroll that starts on the trigger does not open it.
 - The trigger is 36 px tall on any coarse pointer and 40 px (`default`) on a phone. The trigger is a `<button>`, so the theme's 16 px rule for text inputs does not apply to it.
-- The React Native app has no shared select. Its settings use [`SegmentedChoice`](../../../apps/mobile/src/screens/settings/SegmentedChoice.tsx) for short lists.
 
 ## Rules
 

@@ -113,7 +113,6 @@ There is no disabled state for the whole control, and no error or busy state. To
 
 - Any coarse pointer adds 4 px of height (32 px `default`, 28 px `sm`) and medium weight. Text grows on phones with the theme.
 - Several callers raise it further to 40 px with `className="pointer-coarse:h-10"` or `max-md:pointer-coarse:h-10` (see open questions).
-- The React Native app has its own: [`SegmentedChoice.ios.tsx`](../../../apps/mobile/src/screens/settings/SegmentedChoice.ios.tsx) uses the native `SegmentedControl` from `@expo/ui` with a selection haptic; [`SegmentedChoice.tsx`](../../../apps/mobile/src/screens/settings/SegmentedChoice.tsx) (Android) draws a wrapping row of buttons.
 
 ## Rules
 

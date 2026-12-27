@@ -116,10 +116,9 @@ inside it.
 
 iOS is the design target; Android must not crash. Primitives branch on
 `process.env.EXPO_OS === "ios"` (a module-level `IS_IOS`) for the iOS look
-and keep the previous Material/web look as the default. iOS-only modules
-(`@expo/ui/community/segmented-control`, `sf:` sources) live in `*.ios.tsx`
-siblings under `src/` with a same-named default twin (`Icon.ios.tsx` /
-`Icon.tsx`, `SegmentedChoice.ios.tsx` / `SegmentedChoice.tsx`) — never under `app/`, where
+and keep the previous Material/web look as the default. Keep iOS-only imports in
+`*.ios.tsx` under `src/` with a default sibling such as `Icon.ios.tsx` and
+`Icon.tsx`. Keep both outside `app/`, where
 expo-router would register them as routes. `platform-neutrality.test.ts`
 scans for `@expo/ui/swift-ui`, `Color.ios`, `Alert.prompt(` and `sf:` and
 fails unless the occurrence is in such a sibling or within 40 lines of a
