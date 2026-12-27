@@ -22,6 +22,7 @@
     "app.tsx",
     "app.test.tsx",
     "AccountListRow.tsx",
+    "RequestTraces.tsx",
     "NativeClaudeProfiles.tsx",
     "NativeClaudeProfiles.test.tsx",
     "vitest.config.ts"

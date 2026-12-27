@@ -44,6 +44,8 @@ import {
 } from "@omnyo/plugin-sdk/provider-bridge";
 import { z } from "zod";
 import { listPooledModelCatalog } from "./pool-model-list.js";
+import { createPoolReviewTrace } from "./pool-review-trace.js";
+import { readUnverifiedPoolRunClaims } from "./pool-token.js";
 import {
   CODEX_GOAL_EXTENSION_KIND,
   codexGoalSchema,
@@ -269,45 +271,28 @@ function parsePooledCodexTokenIdentity(token: string): {
   stableKey: string;
   expiresAt: number | null;
 } | null {
-  const parts = token.split(".");
+  const parsed = readUnverifiedPoolRunClaims(token);
 
-  if (parts.length !== 3 || parts[0] !== "run1" || !parts[1] || !parts[2]) {
+  if (
+    !parsed ||
+    (parsed.purpose !== "actor-codex-pool" && parsed.sessionId !== null)
+  ) {
     return null;
   }
 
-  try {
-    const parsed = JSON.parse(
-      Buffer.from(parts[1], "base64url").toString("utf8"),
-    ) as {
-      actorUserId?: unknown;
-      hostId?: unknown;
-      provider?: unknown;
-      purpose?: unknown;
-      sessionId?: unknown;
-      expiresAt?: unknown;
-    };
-
-    if (parsed.purpose !== "actor-codex-pool" && parsed.sessionId !== null) {
-      return null;
-    }
-
-    return {
-      stableKey: JSON.stringify({
-        actorUserId: parsed.actorUserId ?? null,
-        hostId: parsed.hostId ?? null,
-        provider: parsed.provider ?? null,
-        purpose: parsed.purpose ?? null,
-        sessionId: parsed.sessionId ?? null,
-      }),
-      expiresAt:
-        typeof parsed.expiresAt === "number" &&
-        Number.isFinite(parsed.expiresAt)
-          ? parsed.expiresAt
-          : null,
-    };
-  } catch {
-    return null;
-  }
+  return {
+    stableKey: JSON.stringify({
+      actorUserId: parsed.actorUserId ?? null,
+      hostId: parsed.hostId ?? null,
+      provider: parsed.provider ?? null,
+      purpose: parsed.purpose ?? null,
+      sessionId: parsed.sessionId ?? null,
+    }),
+    expiresAt:
+      typeof parsed.expiresAt === "number" && Number.isFinite(parsed.expiresAt)
+        ? parsed.expiresAt
+        : null,
+  };
 }
 
 function isPooledCodexTokenValue(token: string): boolean {
@@ -770,6 +755,7 @@ interface CodexBridgeSession {
   connection: CodexAppServerConnection | null;
   sharedConnection: SharedCodexAppServer | null;
   pooled: boolean;
+  reviewTrace: ReturnType<typeof createPoolReviewTrace>;
   readingSavedProvider: boolean;
   notifications: Promise<void>;
   threadStartedAt: number | undefined;
@@ -2132,6 +2118,15 @@ async function handleChildNotification(
     return;
   }
 
+  if (
+    method === "item/autoApprovalReview/started" ||
+    method === "item/autoApprovalReview/completed"
+  ) {
+    session.reviewTrace?.(method, params, session);
+
+    return;
+  }
+
   if (method === "thread/started") {
     const parsed = codexThreadStartedNotificationSchema.safeParse(params);
 
@@ -3205,6 +3200,10 @@ async function constructThreadSession(
     connection: null,
     sharedConnection: null,
     pooled,
+    reviewTrace: createPoolReviewTrace(
+      decoded.sessionOptions.envVars,
+      args.threadId,
+    ),
     readingSavedProvider: pooled && args.request.kind !== "start",
     notifications: Promise.resolve(),
     threadStartedAt: undefined,
@@ -3903,6 +3902,7 @@ function registerResumableSession(session: CodexBridgeSession): void {
     connection: null,
     sharedConnection: null,
     pooled: session.pooled,
+    reviewTrace: null,
     readingSavedProvider: false,
     notifications: Promise.resolve(),
     threadStartedAt: undefined,

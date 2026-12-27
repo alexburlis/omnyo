@@ -11,6 +11,7 @@ Account Pooler routes new Claude chats to signed-in profiles with quota and rout
 - Live account and model-family limits in settings and `omnyo pool status`.
 - A routing switch per provider and a per-thread bypass to the thread's own credentials.
 - Provider Retry recovery times, Composer Predictions, and selected-account Codex reset credits in the private distribution.
+- Owners can open **Request traces** to check Codex interruptions and approval reviews.
 
 ## Routing and cost
 

@@ -36,6 +36,7 @@ import {
   QuotaStore,
 } from "./store.js";
 import { createHub } from "./hub.js";
+import { RequestTraces, TRACE_MIGRATION } from "./traces.js";
 import {
   HUB_TOKEN_HEADER,
   POOL_ACTOR_HEADER,
@@ -62,7 +63,11 @@ async function fixture() {
   let authorized = true;
   let parent: ParentPool | null = null;
 
+  db.exec(TRACE_MIGRATION);
+  const traces = new RequestTraces(db, () => 1000);
+
   const hub = createHub({
+    traces,
     accounts,
     quotas: new QuotaStore(db),
     affinity: new PoolAffinityStore(db),
@@ -79,6 +84,7 @@ async function fixture() {
   cleanups.push(async () => {
     stop.abort();
     await running;
+    traces.dispose();
     db.close();
     await harness.lifecycle.dispose();
   });
@@ -131,6 +137,7 @@ async function fixture() {
     accounts,
     tokens,
     hub,
+    traces,
     upstream,
     add,
     request,
@@ -142,6 +149,24 @@ async function fixture() {
     },
   };
 }
+
+it("keeps other actors out of owner request and review traces", async () => {
+  const f = await fixture();
+  await f.add("user-a");
+  const member = await f.request("user-a");
+
+  const review = new Request("http://localhost/v1/review-trace", {
+    method: "POST",
+    headers: member.headers,
+    body: "{}",
+  });
+
+  expect((await f.hub.reviewTrace(review)).status).toBe(403);
+  const response = await f.hub.handle(member, "codex", RESPONSES_ROUTE);
+  expect(response.status).toBe(200);
+  await response.text();
+  expect(f.traces.list().traces).toEqual([]);
+});
 
 it("migrates legacy account metadata to a personal local owner", () => {
   const account = accountSchema.parse({

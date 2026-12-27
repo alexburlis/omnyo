@@ -1,3 +1,4 @@
+import { RequestTraces, TRACE_MIGRATION } from "./traces.js";
 import { registerVoice } from "./voice-service.js";
 import { HISTORY_ROUTE, RESPONSES_ROUTE } from "./history.js";
 import { requirePoolOwner } from "./access.js";
@@ -180,7 +181,10 @@ export function createAccountPoolPlugin(
       ...QUOTA_MIGRATIONS,
       TELEMETRY_MIGRATION,
       TRAFFIC_MIGRATION,
+      TRACE_MIGRATION,
     ]);
+    const traces = new RequestTraces(db, now);
+    api.onDispose(() => traces.dispose());
     const telemetry = new PoolTelemetry(db, now);
     const quotas = new QuotaStore(db, (quota) => telemetry.observeQuota(quota));
     api.rpc.register(telemetryRpcContract, {
@@ -231,6 +235,7 @@ export function createAccountPoolPlugin(
     const hub = createHub({
       resolveBotRoute: api.experimental_botRoute,
       telemetry,
+      traces,
       accounts,
       quotas,
       affinity: new PoolAffinityStore(db),
@@ -442,7 +447,7 @@ export function createAccountPoolPlugin(
     registerCodexResetRpc(api, hub);
     api.rpc.register(
       accountPoolRpcContract,
-      createRpcHandlers(operations, codexLogin, config),
+      createRpcHandlers(operations, codexLogin, config, traces),
     );
     registerPoolCli(api, operations, codexLogin, config, hub, telemetry);
 
@@ -929,6 +934,12 @@ export function createAccountPoolPlugin(
       );
     }
 
+    api.http.route(
+      "POST",
+      "/v1/review-trace",
+      (context) => hub.reviewTrace(context.req.raw),
+      { auth: "none" },
+    );
     api.http.route(
       "GET",
       "/v1/models",

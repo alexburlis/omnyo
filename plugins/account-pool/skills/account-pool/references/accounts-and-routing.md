@@ -314,6 +314,16 @@ Proxied traffic authenticates as the parent machine's token, so `omnyo pool stat
 on the parent attributes it to the parent host rather than to the nested
 instance.
 
+## Request traces
+
+In Account Pooler settings, open **Request traces** and choose **Refresh**. Only the local owner can inspect traces. **Interruptions** shows retries, cancellations, errors and unsuccessful reviews. **Reviews** shows approval activity. **All** includes recent successful requests.
+
+For local pooled Codex requests, follow one random ID across attempts. A client abort means the incoming request stopped. A reader cancellation means the consumer stopped reading. A pool discard can precede another attempt. The first observed event identifies where the stream stopped, but it may not explain why.
+
+The local Codex bridge reports approval times and outcomes separately when available. Reviews and network requests have no shared identifier. Similar times alone cannot establish a match. Missing notifications can leave an incomplete timeline.
+
+The trace contains only random IDs, times, attempt numbers, event types and HTTP status codes. The pool keeps 64 recent traces in memory and up to 200 interruptions locally for 24 hours. It excludes chat content, commands, headers, account identities and error messages.
+
 ## Automatic retries
 
 Provider Retry discovers Account Pooler’s `provider-retry.v1.availability` RPC. It accepts `{ threadId, requestId }` and reports `not-routed`, `ready`, `blocked` with `retryAt` in epoch milliseconds, or `unavailable` with a reason. Pool routing must have been recorded when the provider environment was prepared. The request must still be the thread’s latest request; its recorded model determines which quota windows apply. The pool uses the same recovery calculation for its HTTP 429 response and this RPC. Parent pools expose the authenticated `/retry-availability?provider=claude|codex&family=<family>` endpoint.

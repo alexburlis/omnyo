@@ -1,4 +1,9 @@
 import {
+  reviewEventSchema,
+  type RequestTraces,
+  type TraceAttempt,
+} from "./traces.js";
+import {
   unpackHistory,
   MODELS_DIGEST_HEADER,
   HISTORY_CHUNKS,
@@ -252,6 +257,7 @@ type BotRoute = import("@omnyo/plugin-sdk").ProtectedPoolRoute;
 type IncludedRoute = Extract<BotRoute, { kind: "included" }>;
 
 interface HubOptions {
+  traces?: RequestTraces;
   resolveBotRoute?: ((sessionId: string) => BotRoute | null) | undefined;
   codexUsageUrl: string;
   telemetry?: PoolTelemetry;
@@ -330,6 +336,8 @@ interface RoutingAttempt {
 }
 
 interface UpstreamResult {
+  trace?: TraceAttempt;
+  observeDeliveredBytes?: boolean;
   response: Response;
   controller: AbortController;
   release: () => void;
@@ -376,7 +384,10 @@ export class AccountPoolHub {
   private stopping: Promise<void> | null = null;
   private stopped = new AbortController();
   private readonly inFlightByAccount = new Map<string, number>();
-  private readonly activeControllers = new Set<AbortController>();
+  private readonly activeControllers = new Map<
+    AbortController,
+    TraceAttempt | undefined
+  >();
   private readonly refreshes = new Map<string, SecretFlight>();
   private readonly refreshBackoffs = new Map<string, RefreshBackoff>();
   private readonly transportBackoffs = new Map<
@@ -519,6 +530,41 @@ export class AccountPoolHub {
         : null;
 
     return null;
+  }
+
+  async reviewTrace(request: Request): Promise<Response> {
+    const identity = await this.authenticateRun(request);
+
+    if (!identity) return new Response(null, { status: 401 });
+
+    if (
+      identity.actorUserId !== "local-owner" ||
+      identity.provider !== "codex" ||
+      identity.purpose === "model-list" ||
+      identity.botRequestId !== undefined ||
+      hasStampedRun(request) ||
+      identity.sessionId?.startsWith("team:")
+    )
+      return new Response(null, { status: 403 });
+    const traces = this.options.traces;
+
+    if (!this.accepting || !traces) return new Response(null, { status: 503 });
+    const body = await readBoundedBody(request.body, 512, request.signal);
+
+    if (!body) return new Response(null, { status: 413 });
+    let data: unknown;
+
+    try {
+      data = JSON.parse(new TextDecoder().decode(body));
+    } catch {
+      return new Response(null, { status: 400 });
+    }
+
+    const event = reviewEventSchema.safeParse(data);
+
+    return new Response(null, {
+      status: event.success && traces.review(event.data) ? 204 : 400,
+    });
   }
 
   async replaceSecret(accountId: string, secret: AccountSecret): Promise<void> {
@@ -794,6 +840,23 @@ export class AccountPoolHub {
     const body = await wire;
 
     if (!body) return historyMiss();
+
+    if (
+      this.options.traces &&
+      provider === "codex" &&
+      (alternate || routePath === RESPONSES_ROUTE) &&
+      !stamped &&
+      !bot &&
+      identity.actorUserId === "local-owner" &&
+      !identity.sessionId?.startsWith("team:")
+    ) {
+      const operationId = randomUUID();
+      this.upstreamOperations.set(dispatch, {
+        operationId,
+        attempt: 0,
+        trace: this.options.traces.request(operationId),
+      });
+    }
 
     const response = await this.forward(
       dispatch,
@@ -2245,10 +2308,16 @@ export class AccountPoolHub {
   private trackRequest(
     request: Request,
     onRelease?: () => void,
+    trace?: TraceAttempt,
   ): { controller: AbortController; release: () => void } {
     const controller = new AbortController();
-    const abortFromRequest = () => controller.abort(request.signal.reason);
-    this.activeControllers.add(controller);
+
+    const abortFromRequest = () => {
+      trace?.end("client-abort");
+      controller.abort(request.signal.reason);
+    };
+
+    this.activeControllers.set(controller, trace);
 
     if (request.signal.aborted) abortFromRequest();
     else
@@ -2692,7 +2761,8 @@ export class AccountPoolHub {
 
     if (this.inFlightCount() === 0) return;
 
-    for (const controller of this.activeControllers) {
+    for (const [controller, trace] of this.activeControllers) {
+      trace?.end("pool-stop");
       controller.abort(
         new Error(
           "Account Pooler stopped before the upstream response completed.",
@@ -3486,6 +3556,7 @@ export class AccountPoolHub {
     upstream: UpstreamResult,
     readDetail: boolean,
   ): Promise<string> {
+    upstream.trace?.end("pool-discard");
     const reader = upstream.response.body?.getReader();
 
     if (reader === undefined) {
@@ -4111,7 +4182,11 @@ export class AccountPoolHub {
 
   private readonly upstreamOperations = new WeakMap<
     Request,
-    { operationId: string; attempt: number }
+    {
+      operationId: string;
+      attempt: number;
+      trace?: ReturnType<RequestTraces["request"]>;
+    }
   >();
 
   private upstreamContext(
@@ -4126,7 +4201,12 @@ export class AccountPoolHub {
     operation.attempt++;
     this.upstreamOperations.set(request, operation);
 
-    return { ...operation, endpoint, startedAt: performance.now() };
+    return {
+      operationId: operation.operationId,
+      attempt: operation.attempt,
+      endpoint,
+      startedAt: performance.now(),
+    };
   }
 
   private async fetchUpstream(
@@ -4140,8 +4220,23 @@ export class AccountPoolHub {
   ): Promise<UpstreamResult> {
     this.increment(account.id);
 
-    const { controller, release } = this.trackRequest(request, () =>
-      this.decrement(account.id),
+    const context = this.upstreamContext(
+      request,
+      new URL(request.url).pathname.endsWith("/models")
+        ? "models"
+        : adapter.provider === "claude"
+          ? "messages"
+          : "responses",
+    );
+
+    const trace = this.upstreamOperations
+      .get(request)
+      ?.trace?.(context.attempt);
+
+    const { controller, release } = this.trackRequest(
+      request,
+      () => this.decrement(account.id),
+      trace,
     );
 
     const measurement =
@@ -4171,15 +4266,6 @@ export class AccountPoolHub {
 
       const headers = adapter.requestHeaders(request.headers, account, secret);
 
-      const context = this.upstreamContext(
-        request,
-        new URL(request.url).pathname.endsWith("/models")
-          ? "models"
-          : adapter.provider === "claude"
-            ? "messages"
-            : "responses",
-      );
-
       const response = await this.options
         .fetch(url, {
           method: request.method,
@@ -4203,6 +4289,8 @@ export class AccountPoolHub {
             cause,
           });
         });
+
+      trace?.headers(response.status);
 
       const requestDiagnostic =
         adapter.provider === "codex" &&
@@ -4228,11 +4316,14 @@ export class AccountPoolHub {
       );
 
       return {
-        response: measurement?.wrap(observed) ?? observed,
+        response: measurement?.wrap(observed, trace) ?? observed,
+        observeDeliveredBytes: !measurement || !observed.ok,
+        trace,
         controller,
         release,
       };
     } catch (error) {
+      trace?.end("upstream-error");
       measurement?.failed();
       release();
       throw error;
@@ -4258,6 +4349,7 @@ export class AccountPoolHub {
     if (mergedEtag !== undefined) headers.set(MODELS_ETAG_HEADER, mergedEtag);
 
     if (upstream.response.body === null) {
+      upstream.trace?.end("stream-end");
       upstream.release();
 
       return new Response(null, {
@@ -4282,10 +4374,16 @@ export class AccountPoolHub {
           const chunk = await reader.read();
 
           if (chunk.done) {
+            upstream.trace?.end("stream-end");
             upstream.release();
             controller.close();
-          } else controller.enqueue(chunk.value);
+          } else {
+            if (upstream.observeDeliveredBytes && chunk.value.byteLength > 0)
+              upstream.trace?.byte();
+            controller.enqueue(chunk.value);
+          }
         } catch (error) {
+          upstream.trace?.end("upstream-error");
           upstream.release();
 
           if (!eventStream) {
@@ -4305,6 +4403,7 @@ export class AccountPoolHub {
         }
       },
       async cancel() {
+        upstream.trace?.end("client-cancel");
         upstream.controller.abort();
         await reader.cancel().catch(() => undefined);
         upstream.release();
@@ -4859,6 +4958,7 @@ export class AccountPoolHub {
 }
 
 export function createHub(options: {
+  traces?: RequestTraces;
   telemetry?: PoolTelemetry;
   accounts: AccountStore;
   quotas: QuotaStore;
@@ -4895,6 +4995,7 @@ export function createHub(options: {
     resolveBotRoute: options.resolveBotRoute,
     codexUsageUrl: options.codexUsageUrl ?? DEFAULT_CODEX_USAGE_URL,
     telemetry: options.telemetry,
+    traces: options.traces,
     accounts: options.accounts,
     quotas: options.quotas,
     affinity: options.affinity,
