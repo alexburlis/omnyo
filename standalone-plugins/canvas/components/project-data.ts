@@ -165,6 +165,7 @@ export function useProjectSidebarData(
                     {
                       pageLoad: true,
                       timeoutMs: 10_000,
+                      retryOnConnectionError: true,
                       retryOnHeaderTimeout: true,
                       retryOnBodyTimeout: true,
                     },
