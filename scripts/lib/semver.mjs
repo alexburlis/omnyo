@@ -17,7 +17,6 @@ function parseSemver(version) {
     minor: BigInt(minor),
     patch: BigInt(patch),
     prerelease: prerelease === undefined ? [] : prerelease.split("."),
-    version,
   };
 }
 
@@ -137,15 +136,11 @@ function deriveVersion(currentVersion, bumpType) {
     return `${current.major}.${current.minor + 1n}.0`;
   }
 
-  if (bumpType === "--patch") {
-    if (current.prerelease.length > 0) {
-      return `${current.major}.${current.minor}.${current.patch}`;
-    }
-
-    return `${current.major}.${current.minor}.${current.patch + 1n}`;
+  if (current.prerelease.length > 0) {
+    return `${current.major}.${current.minor}.${current.patch}`;
   }
 
-  throw new Error(`Unsupported bump flag: ${bumpType}`);
+  return `${current.major}.${current.minor}.${current.patch + 1n}`;
 }
 
 export function resolveVersionArgument({ argument, currentVersion, usage }) {

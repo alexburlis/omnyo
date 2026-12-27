@@ -77,15 +77,6 @@ function createPackageVersionSummary(packageReads) {
     .join(" ");
 }
 
-export async function readMaxTargetVersion({
-  repoRoot,
-  fileSystem = defaultFileSystem,
-}) {
-  return findMaxCurrentVersion(
-    await readPackageTargets({ fileSystem, repoRoot }),
-  );
-}
-
 export async function bumpVersion(options) {
   const repoRoot = options.repoRoot;
   const args = options.args;
