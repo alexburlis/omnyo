@@ -40,6 +40,26 @@ describe("chat style invalidation", () => {
       /\[data-sidebar-thread-trailing-indicator\]\s*>\s*\*/,
     );
   });
+
+  it("scopes hidden-document animation pauses to looping indicators", () => {
+    expect(css).not.toMatch(/:root\[data-document-hidden\]\s*:is\(\*/);
+
+    const rule = css.match(
+      /:root\[data-document-hidden\][^{]*\{\s*animation-play-state:\s*paused;\s*\}/,
+    )?.[0];
+
+    expect(rule).toBeDefined();
+    expect(rule).toContain("[data-composer-working]::before");
+    expect(rule).toContain(".omnyo-spinner");
+    expect(rule).toContain(".omnyo-spinner::before");
+    expect(rule).toContain(".animate-spin");
+    expect(rule).toContain(".animate-pulse");
+    expect(rule).toContain(".animate-indeterminate-progress");
+    expect(rule).toContain(".animate-glance-sweep");
+    expect(rule).not.toMatch(/\.animate-in(?![\w-])/u);
+    expect(rule).not.toMatch(/\.animate-out(?![\w-])/u);
+    expect(rule).not.toContain("*");
+  });
 });
 
 describe("app.css compact prompt controls", () => {
