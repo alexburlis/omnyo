@@ -117,7 +117,8 @@ export interface PluginServiceDeps {
   hub: Pick<
     NotificationHub,
     "getDaemonSessionIdForHost" | "notifyPluginSignal" | "notifySystem"
-  >;
+  > &
+    Partial<Pick<NotificationHub, "onChangedMessage">>;
   logger: ServerLogger;
   telemetry: TelemetryService;
   pendingInteractions?: Pick<

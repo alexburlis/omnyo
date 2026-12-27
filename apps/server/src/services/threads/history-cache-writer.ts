@@ -441,9 +441,17 @@ export const HISTORY_CACHE_TOUCH_COOLDOWN_MS = 60_000;
 
 export const HISTORY_CACHE_TOUCH_TRACKED_KEYS_MAX = 4_096;
 
-const lastTouchedAtByDb = new WeakMap<DbConnection, Map<string, number>>();
+interface TrackedTouchEntry {
+  at: number;
+  threadId: string | undefined;
+}
 
-function trackedTouchMapFor(db: DbConnection): Map<string, number> {
+const lastTouchedAtByDb = new WeakMap<
+  DbConnection,
+  Map<string, TrackedTouchEntry>
+>();
+
+function trackedTouchMapFor(db: DbConnection): Map<string, TrackedTouchEntry> {
   let tracked = lastTouchedAtByDb.get(db);
 
   if (tracked === undefined) {
@@ -492,16 +500,57 @@ export function selectUncooledHistoryCacheTouchKeys(
   return uncooled;
 }
 
+function selectUncooledThreadTouchKeys(
+  tracked: Map<string, TrackedTouchEntry>,
+  keys: readonly string[],
+  now: number,
+  threadId: string | undefined,
+  cooldownMs = HISTORY_CACHE_TOUCH_COOLDOWN_MS,
+  maxTrackedKeys = HISTORY_CACHE_TOUCH_TRACKED_KEYS_MAX,
+): string[] {
+  const uncooled: string[] = [];
+  const seen = new Set<string>();
+
+  for (const key of keys) {
+    if (seen.has(key)) continue;
+    seen.add(key);
+
+    const previous = tracked.get(key);
+
+    if (previous !== undefined && now - previous.at < cooldownMs) {
+      continue;
+    }
+
+    if (previous !== undefined) {
+      tracked.delete(key);
+    }
+
+    tracked.set(key, { at: now, threadId });
+    uncooled.push(key);
+  }
+
+  while (tracked.size > maxTrackedKeys) {
+    const oldest = tracked.keys().next().value;
+
+    if (oldest === undefined) break;
+    tracked.delete(oldest);
+  }
+
+  return uncooled;
+}
+
 export async function touchHistoryCache(
   db: DbConnection,
   keys: readonly string[],
+  threadId?: string,
 ): Promise<void> {
   if (db.$client.memory || keys.length === 0) return;
 
-  const uncooled = selectUncooledHistoryCacheTouchKeys(
+  const uncooled = selectUncooledThreadTouchKeys(
     trackedTouchMapFor(db),
     keys,
     Date.now(),
+    threadId,
   );
 
   if (uncooled.length === 0) return;
@@ -512,7 +561,15 @@ export async function purgeHistoryCacheThread(
   db: DbConnection,
   threadId: string,
 ): Promise<void> {
-  lastTouchedAtByDb.delete(db);
+  const tracked = lastTouchedAtByDb.get(db);
+
+  if (tracked !== undefined) {
+    for (const [key, entry] of tracked) {
+      if (entry.threadId === threadId || entry.threadId === undefined) {
+        tracked.delete(key);
+      }
+    }
+  }
 
   if (!db.$client.memory) await writer(db).purge(threadId);
 }

@@ -725,7 +725,6 @@ export class Collector {
 
     for (const thread of page) {
       if (this.isDisposed()) return;
-      const cohort = this.cohort(thread);
 
       if (thread.environmentId && "environmentHostId" in thread && thread.environmentHostId)
         this.environments.set(thread.environmentId, thread.environmentHostId);
@@ -737,7 +736,6 @@ export class Collector {
       }
 
       this.updateLive(thread, this.live.get(thread.id)?.cohort ?? undefined);
-      this.touch(thread, cohort);
       void this.enqueue(thread.id, thread, 0, false);
     }
 

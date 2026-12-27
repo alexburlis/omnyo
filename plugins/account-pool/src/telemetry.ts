@@ -207,17 +207,18 @@ export class PoolTelemetry {
 
   observeQuota(quota: AccountQuota): void {
     this.safe(() => {
-      for (const w of quota.limitWindows) {
-        if (
-          w.utilization === null ||
-          (w.source !== "header" && w.source !== "usage")
-        )
-          continue;
-        this.db
-          .prepare(
-            "INSERT OR IGNORE INTO pool_quota_observations VALUES(?,?,?,?,?,?)",
+      const insert = this.db.prepare(
+        "INSERT OR IGNORE INTO pool_quota_observations VALUES(?,?,?,?,?,?)",
+      );
+
+      this.db.transaction(() => {
+        for (const w of quota.limitWindows) {
+          if (
+            w.utilization === null ||
+            (w.source !== "header" && w.source !== "usage")
           )
-          .run(
+            continue;
+          insert.run(
             quota.accountId,
             w.slot,
             w.observedAt,
@@ -225,9 +226,10 @@ export class PoolTelemetry {
             w.resetAt,
             w.utilization * 100,
           );
-      }
+        }
 
-      this.prune();
+        this.prune();
+      })();
     });
   }
   private prune(): void {

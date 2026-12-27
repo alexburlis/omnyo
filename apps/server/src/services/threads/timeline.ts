@@ -2145,7 +2145,6 @@ function buildThreadTimelineInternal(
     thread.providerId,
     eventSelection.orderingBoundarySequence,
     eventSelection.headStateRows.map((row) => [row.id, row.data]),
-    contextWindowUsageRows.map((row) => [row.id, row.data]),
   ]);
 
   const decodeProjectionRows = (rows: readonly StoredEventRow[]) => {

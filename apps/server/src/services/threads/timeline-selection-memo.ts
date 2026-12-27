@@ -2,6 +2,7 @@ import {
   THREAD_TIMELINE_EXCLUDED_EVENT_TYPES,
   type ThreadTimelineProjectionCheckpoint,
 } from "@omnyo/thread-view";
+import { forgetCompletedRootProjections } from "./timeline-root-cache.js";
 import type { ThreadEventType } from "@omnyo/domain";
 import { ThreadHistoryCacheRegistry } from "./thread-history-cache-registry.js";
 import {
@@ -317,6 +318,7 @@ export function forgetLatestTimelineSelections(
   db: DbConnection,
   threadId: string,
 ): void {
+  forgetCompletedRootProjections(db, threadId);
   const memo = selectionMemos.get(db);
 
   if (memo === undefined) return;

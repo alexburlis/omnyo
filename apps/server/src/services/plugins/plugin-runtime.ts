@@ -40,6 +40,7 @@ import {
   parseNamespacedGlyph,
   PLUGIN_SDK_MAJOR,
   PLUGIN_SDK_VERSION,
+  type ChangedMessage,
   type Thread,
   type ThreadQueuedMessage,
 } from "@omnyo/domain";
@@ -489,6 +490,124 @@ export interface PluginLoadHold {
   sources: readonly string[];
   detail: string;
   isActive(): Promise<boolean>;
+}
+
+export function createHubRealtimeSubscribe(
+  onChangedMessage: (listener: (message: ChangedMessage) => void) => () => void,
+  onError?: (error: unknown, event: string) => void,
+): OmnyoSdk["subscribe"] {
+  type AnyRealtimeArgs = Parameters<OmnyoSdk["subscribe"]>[0];
+
+  const listeners = new Set<AnyRealtimeArgs>();
+  let detach: (() => void) | null = null;
+
+  const dispatch = (message: ChangedMessage): void => {
+    for (const entry of [...listeners]) {
+      if (!listeners.has(entry)) continue;
+
+      try {
+        switch (entry.event) {
+          case "thread:changed":
+            if (
+              message.entity === "thread" &&
+              (entry.threadId === undefined || message.id === entry.threadId)
+            ) {
+              entry.callback(message);
+            }
+
+            break;
+          case "project:changed":
+            if (
+              message.entity === "project" &&
+              (entry.projectId === undefined || message.id === entry.projectId)
+            ) {
+              entry.callback(message);
+            }
+
+            break;
+          case "environment:changed":
+            if (
+              message.entity === "environment" &&
+              (entry.environmentId === undefined ||
+                message.id === entry.environmentId)
+            ) {
+              entry.callback(message);
+            }
+
+            break;
+          case "host:changed":
+            if (
+              message.entity === "host" &&
+              (entry.hostId === undefined || message.id === entry.hostId)
+            ) {
+              entry.callback(message);
+            }
+
+            break;
+          case "system:changed":
+            if (message.entity === "system") {
+              entry.callback(message);
+            }
+
+            break;
+          case "system:config-changed":
+            if (
+              message.entity === "system" &&
+              message.changes.includes("config-changed")
+            ) {
+              entry.callback(message);
+            }
+
+            break;
+          case "realtime:connection":
+            break;
+        }
+      } catch (error) {
+        onError?.(error, entry.event);
+      }
+    }
+  };
+
+  return (input) => {
+    const entry: AnyRealtimeArgs = input;
+
+    if (entry.event === "realtime:connection") {
+      let active = true;
+      queueMicrotask(() => {
+        if (!active) return;
+
+        try {
+          entry.callback({
+            state: "connected",
+            reconnected: false,
+            reconnectDelayMs: null,
+          });
+        } catch (error) {
+          onError?.(error, entry.event);
+        }
+      });
+
+      return () => {
+        active = false;
+      };
+    }
+
+    if (detach === null) {
+      detach = onChangedMessage(dispatch);
+    }
+
+    listeners.add(entry);
+
+    return () => {
+      listeners.delete(entry);
+
+      if (listeners.size === 0 && detach !== null) {
+        const stop = detach;
+        detach = null;
+        stop();
+      }
+    };
+  };
 }
 
 export function createPluginRuntime(context: PluginRuntimeContext) {
@@ -3765,12 +3884,29 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
       localAuthToken === undefined
         ? undefined
         : deriveLocalCliAuthToken(localAuthToken);
-    boundSdk = createNodeOmnyoSdk({
+
+    const sdk = createNodeOmnyoSdk({
       baseUrl: args.baseUrl,
       ...(boundLocalAuthToken === undefined
         ? {}
         : { localAuthToken: boundLocalAuthToken }),
     });
+
+    boundSdk =
+      deps.hub.onChangedMessage === undefined
+        ? sdk
+        : {
+            ...sdk,
+            subscribe: createHubRealtimeSubscribe(
+              deps.hub.onChangedMessage.bind(deps.hub),
+              (error, event) => {
+                deps.logger.warn(
+                  { error, event },
+                  "In-process plugin realtime listener failed",
+                );
+              },
+            ),
+          };
     boundLoopbackBaseUrl = args.baseUrl;
   }
 
