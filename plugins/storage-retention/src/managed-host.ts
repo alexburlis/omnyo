@@ -31,6 +31,7 @@ import {
   type ManagedHostAllocate,
   type ManagedHostDecision,
   type ManagedHostTransition,
+  type ManagedInventoryError,
 } from "./managed-contract.js";
 import {
   inspectManagedProcesses,
@@ -90,9 +91,32 @@ const entrySchema = z
   })
   .strict();
 
-const captureSchema = z
+const compactCaptureSchema = z
+  .object({
+    snapshot: managedSnapshotSchema,
+    deviceDigest: z
+      .string()
+      .regex(/^[0-9a-f]{64}$/)
+      .optional(),
+    renamedDigest: z
+      .string()
+      .regex(/^[0-9a-f]{64}$/)
+      .optional(),
+    remountedRenamedDigest: z
+      .string()
+      .regex(/^[0-9a-f]{64}$/)
+      .optional(),
+  })
+  .strict();
+
+const legacyCaptureSchema = z
   .object({ snapshot: managedSnapshotSchema, entries: z.array(entrySchema) })
   .strict();
+
+const storedCaptureSchema = z.union([
+  compactCaptureSchema,
+  legacyCaptureSchema,
+]);
 
 const authoritySchema = z.discriminatedUnion("kind", [
   z
@@ -109,27 +133,27 @@ const phaseSchema = z.discriminatedUnion("kind", [
   z
     .object({
       kind: z.enum(["allocated", "kept"]),
-      capture: captureSchema.nullable(),
+      capture: storedCaptureSchema.nullable(),
     })
     .strict(),
   z
     .object({
       kind: z.literal("proposed"),
-      capture: captureSchema,
+      capture: storedCaptureSchema,
       grant: managedGrantSchema,
     })
     .strict(),
   z
     .object({
       kind: z.literal("approved"),
-      capture: captureSchema,
+      capture: storedCaptureSchema,
       authority: authoritySchema,
     })
     .strict(),
   z
     .object({
       kind: z.literal("quarantine-intent"),
-      capture: captureSchema,
+      capture: storedCaptureSchema,
       authority: authoritySchema,
       intentAt: z.number(),
     })
@@ -137,7 +161,7 @@ const phaseSchema = z.discriminatedUnion("kind", [
   z
     .object({
       kind: z.literal("quarantined"),
-      capture: captureSchema,
+      capture: storedCaptureSchema,
       authority: authoritySchema,
       quarantinedAt: z.number(),
     })
@@ -145,7 +169,7 @@ const phaseSchema = z.discriminatedUnion("kind", [
   z
     .object({
       kind: z.literal("restore-intent"),
-      capture: captureSchema,
+      capture: storedCaptureSchema,
       quarantinedAt: z.number(),
       intentAt: z.number(),
     })
@@ -153,7 +177,7 @@ const phaseSchema = z.discriminatedUnion("kind", [
   z
     .object({
       kind: z.literal("purge-intent"),
-      capture: captureSchema,
+      capture: storedCaptureSchema,
       authority: authoritySchema,
       quarantinedAt: z.number(),
       intentAt: z.number(),
@@ -170,7 +194,7 @@ const phaseSchema = z.discriminatedUnion("kind", [
 
 const manifestSchema = z
   .object({
-    version: z.literal(1),
+    version: z.union([z.literal(1), z.literal(2)]),
     id: managedIdSchema,
     hostId: managedHostIdSchema,
     ownerThreadId: managedThreadIdSchema,
@@ -224,7 +248,15 @@ type InventoryRecord = {
   allocation: ManagedAllocation;
 };
 
-type Capture = z.infer<typeof captureSchema>;
+type CompactCapture = z.infer<typeof compactCaptureSchema>;
+
+type Capture = {
+  snapshot: z.infer<typeof managedSnapshotSchema>;
+  deviceDigest?: string;
+  renamedDigest?: string;
+  remountedRenamedDigest?: string;
+  entries: Entry[];
+};
 
 type Entry = z.infer<typeof entrySchema>;
 
@@ -300,8 +332,100 @@ function digest(value: unknown) {
   return createHash("sha256").update(JSON.stringify(value)).digest("hex");
 }
 
-function phaseCapture(manifest: Manifest) {
-  return "capture" in manifest.phase ? manifest.phase.capture : null;
+function summarizeEntries(
+  entries: Entry[],
+  logicalBytes: number,
+  capturedAt: number,
+  expectedDigest?: string,
+): CompactCapture {
+  const actualDigest = digest(entries);
+
+  const digestMatches =
+    expectedDigest === undefined || actualDigest === expectedDigest;
+
+  const root = entries[0];
+  const rootDev = root?.dev;
+
+  const singleDevice =
+    digestMatches &&
+    rootDev !== undefined &&
+    entries.every((item) => item.dev === rootDev);
+
+  const renamedDigest =
+    digestMatches && root !== undefined
+      ? digest(
+          entries.map((item, index) =>
+            index === 0 ? { ...item, ctimeNs: "0" } : item,
+          ),
+        )
+      : undefined;
+
+  const deviceDigest = singleDevice
+    ? digest(entries.map((item) => ({ ...item, dev: "0" })))
+    : undefined;
+
+  const remountedRenamedDigest =
+    singleDevice && root !== undefined
+      ? digest(
+          entries.map((item, index) =>
+            index === 0
+              ? { ...item, dev: "0", ctimeNs: "0" }
+              : { ...item, dev: "0" },
+          ),
+        )
+      : undefined;
+
+  return {
+    snapshot: {
+      digest: expectedDigest ?? actualDigest,
+      logicalBytes,
+      entryCount: entries.length,
+      capturedAt,
+    },
+    ...(deviceDigest !== undefined ? { deviceDigest } : {}),
+    ...(renamedDigest !== undefined ? { renamedDigest } : {}),
+    ...(remountedRenamedDigest !== undefined ? { remountedRenamedDigest } : {}),
+  };
+}
+
+function toCompactCapture(capture: Capture | CompactCapture): CompactCapture {
+  if (!("entries" in capture)) {
+    return {
+      snapshot: capture.snapshot,
+      ...(capture.deviceDigest !== undefined
+        ? { deviceDigest: capture.deviceDigest }
+        : {}),
+      ...(capture.renamedDigest !== undefined
+        ? { renamedDigest: capture.renamedDigest }
+        : {}),
+      ...(capture.remountedRenamedDigest !== undefined
+        ? { remountedRenamedDigest: capture.remountedRenamedDigest }
+        : {}),
+    };
+  }
+
+  return summarizeEntries(
+    capture.entries,
+    capture.snapshot.logicalBytes,
+    capture.snapshot.capturedAt,
+    capture.snapshot.digest,
+  );
+}
+
+function phaseCapture(manifest: Manifest): CompactCapture | null {
+  if (!("capture" in manifest.phase) || manifest.phase.capture === null)
+    return null;
+
+  const current = manifest.phase.capture;
+
+  return "entries" in current
+    ? summarizeEntries(
+        current.entries,
+        current.snapshot.logicalBytes,
+        current.snapshot.capturedAt,
+        current.snapshot.digest,
+      )
+    : current;
 }
 
 function phaseAuthority(manifest: Manifest) {
@@ -560,10 +684,17 @@ export function createManagedHost(options: ManagedHostOptions) {
     return raw as Entry[];
   }
 
-  function validateManifest(raw: unknown): Manifest {
+  function validateManifest(raw: unknown): {
+    manifest: Manifest;
+    migrated: boolean;
+  } {
+    let migrated = false;
+    let candidate = raw;
+
     if (raw !== null && typeof raw === "object" && !Array.isArray(raw)) {
       const record = raw as {
-        phase?: { capture?: { entries?: unknown } | null };
+        version?: unknown;
+        phase?: { capture?: { entries?: unknown; snapshot?: unknown } | null };
       };
 
       const phase = record.phase;
@@ -575,51 +706,136 @@ export function createManagedHost(options: ManagedHostOptions) {
         phase.capture !== null &&
         typeof phase.capture === "object" &&
         !Array.isArray(phase.capture) &&
-        Array.isArray(phase.capture.entries)
+        "entries" in phase.capture &&
+        phase.capture.entries !== undefined
       ) {
         const entries = validateEntriesStrict(phase.capture.entries);
+        const snapshot = managedSnapshotSchema.parse(phase.capture.snapshot);
 
-        const manifest = manifestSchema.parse({
+        const compact = summarizeEntries(
+          entries,
+          snapshot.logicalBytes,
+          snapshot.capturedAt,
+          snapshot.digest,
+        );
+
+        migrated = true;
+        candidate = {
           ...record,
-          phase: { ...phase, capture: { ...phase.capture, entries: [] } },
-        });
-
-        if ("capture" in manifest.phase && manifest.phase.capture !== null)
-          manifest.phase.capture.entries = entries;
-
-        return manifest;
+          version: 2,
+          phase: { ...phase, capture: compact },
+        };
+      } else if (record.version === 1) {
+        migrated = true;
+        candidate = { ...record, version: 2 };
       }
     }
 
-    return manifestSchema.parse(raw);
+    const manifest = manifestSchema.parse(candidate);
+
+    return { manifest, migrated };
   }
 
   function parseManifest(id: string, raw: Buffer) {
-    const manifest = validateManifest(JSON.parse(raw.toString("utf8")));
+    const parsed = validateManifest(JSON.parse(raw.toString("utf8")));
 
-    if (manifest.id !== id)
+    if (parsed.manifest.id !== id)
       throw new Error("The allocation manifest identity changed.");
+
+    return parsed;
+  }
+
+  async function unlinkManifest(id: string) {
+    try {
+      await fs.unlink(manifestPath(id));
+      await syncDirectory(manifestsRoot);
+    } catch (error) {
+      if (!hasCode(error, "ENOENT")) throw error;
+    }
+
+    inventoryCache.delete(id);
+  }
+
+  async function pruneManifest(id: string) {
+    await unlinkManifest(id);
+    await finishReservation(home, id);
+  }
+
+  /**
+   * Returns true only when it is safe to auto-prune an allocation whose payload
+   * directory is gone: never prune kept/allocated/quarantined/intent items, any
+   * item with declared or retained keepers, or any item with unreleased consumers;
+   * and require both namespace and container identity checks to pass first.
+   */
+  async function canPruneMissingPayload(
+    manifest: Manifest,
+    installation: Installation,
+    ensureNamespace?: () => Promise<void>,
+  ) {
+    if (
+      manifest.phase.kind !== "proposed" &&
+      manifest.phase.kind !== "approved"
+    )
+      return false;
+
+    if (
+      manifest.storage?.expectedOutputs?.length ||
+      manifest.closeout?.retainedOutputs.length ||
+      manifest.consumers.some((consumer) => consumer.releasedAt === null)
+    )
+      return false;
+
+    try {
+      if (ensureNamespace) await ensureNamespace();
+      else await validateNamespace(installation);
+      await validateContainer(manifest, installation);
+
+      return !(await statOrNull(currentPath(manifest, installation)));
+    } catch {
+      return false;
+    }
+  }
+
+  async function writeCompactManifest(manifest: Manifest) {
+    const compact: Manifest =
+      "capture" in manifest.phase && manifest.phase.capture !== null
+        ? {
+            ...manifest,
+            version: 2,
+            phase: {
+              ...manifest.phase,
+              capture: toCompactCapture(manifest.phase.capture),
+            },
+          }
+        : { ...manifest, version: 2 };
+
+    manifestSchema.parse(compact);
+    await atomicWrite(manifestPath(compact.id), compact);
+
+    return compact;
+  }
+
+  async function load(id: string) {
+    const { manifest, migrated } = parseManifest(id, await readManifest(id));
+
+    if (migrated && manifest.phase.kind !== "removed")
+      return writeCompactManifest(manifest);
 
     return manifest;
   }
 
-  async function load(id: string) {
-    return parseManifest(id, await readManifest(id));
-  }
-
   async function save(manifest: Manifest) {
-    validateManifest(manifest);
-    await atomicWrite(
-      path.join(manifestsRoot, `${manifest.id}.json`),
-      manifest,
-    );
+    if (manifest.phase.kind === "removed") {
+      await unlinkManifest(manifest.id);
+      await finishReservation(home, manifest.id);
 
+      return;
+    }
+
+    await writeCompactManifest(manifest);
     inventoryCache.delete(manifest.id);
 
-    if (
-      manifest.phase.kind === "quarantined" ||
-      manifest.phase.kind === "removed"
-    )
+    if (manifest.phase.kind === "quarantined")
       await finishReservation(home, manifest.id);
   }
 
@@ -707,8 +923,10 @@ export function createManagedHost(options: ManagedHostOptions) {
 
   function revoke(
     manifest: Manifest,
-    capture: Capture | null = phaseCapture(manifest),
+    capture: CompactCapture | Capture | null = phaseCapture(manifest),
   ) {
+    const compact = capture === null ? null : toCompactCapture(capture);
+
     if (!manifest.closeout?.retainedOutputs.length) {
       manifest.closeout = null;
 
@@ -730,7 +948,7 @@ export function createManagedHost(options: ManagedHostOptions) {
       case "kept":
       case "proposed":
       case "approved":
-        manifest.phase = { kind: "kept", capture };
+        manifest.phase = { kind: "kept", capture: compact };
 
         return;
       default: {
@@ -1041,13 +1259,10 @@ export function createManagedHost(options: ManagedHostOptions) {
         );
     }
 
+    const summary = summarizeEntries(entries, logicalBytes, now());
+
     return {
-      snapshot: {
-        digest: digest(entries),
-        logicalBytes,
-        entryCount: entries.length,
-        capturedAt: now(),
-      },
+      ...summary,
       entries,
     };
   }
@@ -1079,39 +1294,46 @@ export function createManagedHost(options: ManagedHostOptions) {
     renamed = false,
   ) {
     const saved = phaseCapture(manifest);
-    const prior = saved?.entries[0];
     const current = observed.entries[0];
 
     if (
       !saved ||
-      !prior ||
       !current ||
       saved.snapshot.entryCount !== observed.snapshot.entryCount ||
-      saved.snapshot.logicalBytes !== observed.snapshot.logicalBytes ||
-      digest(saved.entries) !== saved.snapshot.digest
+      saved.snapshot.logicalBytes !== observed.snapshot.logicalBytes
     )
       return false;
 
     if (saved.snapshot.digest === observed.snapshot.digest) return true;
 
-    const remounted = prior.dev !== current.dev;
+    const remounted = manifest.payloadIdentity.dev !== current.dev;
 
     if (!renamed && !remounted) return false;
 
-    if (
-      remounted &&
-      (!manifest.payloadIdentity.volumeId ||
-        saved.entries.some((entry) => entry.dev !== prior.dev))
-    )
-      return false;
+    if (remounted) {
+      if (
+        !manifest.payloadIdentity.volumeId ||
+        saved.deviceDigest === undefined ||
+        observed.deviceDigest === undefined
+      )
+        return false;
 
-    const comparable = remounted
-      ? observed.entries.map((entry) => ({ ...entry, dev: prior.dev }))
-      : observed.entries;
+      if (renamed) {
+        return (
+          saved.remountedRenamedDigest !== undefined &&
+          observed.remountedRenamedDigest !== undefined &&
+          saved.remountedRenamedDigest === observed.remountedRenamedDigest
+        );
+      }
 
-    return renamed
-      ? sameAfterRename(saved.entries, comparable)
-      : digest(comparable) === saved.snapshot.digest;
+      return saved.deviceDigest === observed.deviceDigest;
+    }
+
+    return (
+      saved.renamedDigest !== undefined &&
+      observed.renamedDigest !== undefined &&
+      saved.renamedDigest === observed.renamedDigest
+    );
   }
 
   async function fresh(
@@ -1184,22 +1406,42 @@ export function createManagedHost(options: ManagedHostOptions) {
     installation: Installation,
     signal?: AbortSignal,
   ) {
-    if (manifest.phase.kind === "removed") return manifest;
-
-    if (manifest.phase.kind.endsWith("-intent")) {
-      manifest.hold = {
-        code: "reconciliation-required",
-        message:
-          "An interrupted physical transition requires reconciliation; no deletion will be replayed.",
-        at: now(),
-      };
+    if (manifest.phase.kind === "removed") {
       await save(manifest);
 
       return manifest;
     }
 
+    if (manifest.phase.kind.endsWith("-intent")) {
+      const nextHold = {
+        code: "reconciliation-required",
+        message:
+          "An interrupted physical transition requires reconciliation; no deletion will be replayed.",
+        at: now(),
+      };
+
+      if (
+        manifest.hold?.code !== nextHold.code ||
+        manifest.hold.message !== nextHold.message
+      ) {
+        manifest.hold = nextHold;
+        await save(manifest);
+      }
+
+      return manifest;
+    }
+
+    const beforeState = JSON.stringify({
+      revision: manifest.revision,
+      phase: manifest.phase.kind,
+      snapshot: phaseCapture(manifest)?.snapshot.digest ?? null,
+      holdCode: manifest.hold?.code ?? null,
+      holdMessage: manifest.hold?.message ?? null,
+    });
+
     try {
       const observed = await fresh(manifest, installation, signal);
+      const compact = toCompactCapture(observed);
       const previous = phaseCapture(manifest);
 
       if (!matchesStoredCapture(manifest, observed)) {
@@ -1208,7 +1450,7 @@ export function createManagedHost(options: ManagedHostOptions) {
         if (manifest.phase.kind === "quarantined")
           manifest.phase = {
             ...manifest.phase,
-            capture: observed,
+            capture: compact,
             authority: { kind: "revoked" },
             quarantinedAt: Math.max(manifest.phase.quarantinedAt, now()),
           };
@@ -1216,18 +1458,44 @@ export function createManagedHost(options: ManagedHostOptions) {
           manifest.phase.kind === "allocated" ||
           (previous === null && manifest.phase.kind === "kept")
         )
-          manifest.phase = { ...manifest.phase, capture: observed };
-        else revoke(manifest, observed);
+          manifest.phase = { ...manifest.phase, capture: compact };
+        else revoke(manifest, compact);
       }
 
       assertDeclaration(manifest, observed);
       manifest.hold = platformHold();
     } catch (error) {
       if (signal?.aborted) throw error;
+
+      if (
+        hasCode(error, "ENOENT") &&
+        (await canPruneMissingPayload(manifest, installation))
+      ) {
+        manifest.phase = {
+          kind: "removed",
+          removedLogicalBytes: 0,
+          removedAt: now(),
+        };
+        manifest.revision++;
+        manifest.hold = null;
+        manifest.reason = "Allocation payload no longer exists; pruned.";
+        await save(manifest);
+
+        return manifest;
+      }
+
       hold(manifest, error);
     }
 
-    await save(manifest);
+    const afterState = JSON.stringify({
+      revision: manifest.revision,
+      phase: manifest.phase.kind,
+      snapshot: phaseCapture(manifest)?.snapshot.digest ?? null,
+      holdCode: manifest.hold?.code ?? null,
+      holdMessage: manifest.hold?.message ?? null,
+    });
+
+    if (afterState !== beforeState) await save(manifest);
 
     return manifest;
   }
@@ -1408,8 +1676,9 @@ export function createManagedHost(options: ManagedHostOptions) {
   }
 
   const inventoryCache = new Map<string, InventoryRecord>();
+  let lastListErrors: ManagedInventoryError[] = [];
 
-  /** Only bulk inventory can reuse a stable local file. Decisions and transitions load the full manifest. */
+  /** Bulk inventory reuses a stable local manifest file across platforms. Decisions and transitions load the full manifest. */
   async function inventoryIdentity(id: string) {
     const stat = await fs.lstat(manifestPath(id), { bigint: true });
 
@@ -1434,11 +1703,8 @@ export function createManagedHost(options: ManagedHostOptions) {
 
     const seenKeys = new Set<string>();
 
-    async function inventory(id: string) {
-      const identity =
-        input === null && process.platform === "darwin"
-          ? await inventoryIdentity(id)
-          : null;
+    async function inventory(id: string): Promise<ManagedAllocation | null> {
+      const identity = input === null ? await inventoryIdentity(id) : null;
 
       signal?.throwIfAborted();
       let record = inventoryCache.get(id);
@@ -1449,14 +1715,47 @@ export function createManagedHost(options: ManagedHostOptions) {
 
         if (identity !== null && (await inventoryIdentity(id)) !== identity)
           throw new Error("The allocation manifest changed during inventory.");
-        const digest = createHash("sha256").update(raw).digest("hex");
+        const fileDigest = createHash("sha256").update(raw).digest("hex");
 
-        if (record?.digest !== digest) {
-          const manifest = parseManifest(id, raw);
+        if (record?.digest !== fileDigest) {
+          const { manifest, migrated } = parseManifest(id, raw);
+
+          if (manifest.phase.kind === "removed") {
+            await pruneManifest(id);
+
+            return null;
+          }
+
+          if (
+            input === null &&
+            manifest.hold?.code === "path-missing" &&
+            (await canPruneMissingPayload(
+              manifest,
+              installation,
+              () => (namespace ??= validateNamespace(installation)),
+            ))
+          ) {
+            await pruneManifest(id);
+
+            return null;
+          }
+
+          let nextIdentity = identity;
+          let nextDigest = fileDigest;
+
+          if (migrated) {
+            await writeCompactManifest(manifest);
+            const compactedRaw = await readManifest(id);
+            nextDigest = createHash("sha256")
+              .update(compactedRaw)
+              .digest("hex");
+            nextIdentity = input === null ? await inventoryIdentity(id) : null;
+          }
+
           const { ownerThreadId, ownerIdentity, containerIdentity } = manifest;
           record = {
-            identity,
-            digest,
+            identity: nextIdentity,
+            digest: nextDigest,
             parents: { id, ownerThreadId, ownerIdentity, containerIdentity },
             allocation: project(manifest, installation),
           };
@@ -1467,6 +1766,12 @@ export function createManagedHost(options: ManagedHostOptions) {
       seenKeys.add(id);
       const manifest = record.parents;
       const item = structuredClone(record.allocation);
+
+      if (item.phase === "removed") {
+        await pruneManifest(id);
+
+        return null;
+      }
 
       if (item.phase !== "quarantined") return item;
 
@@ -1519,7 +1824,9 @@ export function createManagedHost(options: ManagedHostOptions) {
 
     if (input !== null) {
       try {
-        return [await inventory(input.id)];
+        const item = await inventory(input.id);
+
+        return item === null ? [] : [item];
       } catch (error) {
         if (hasCode(error, "ENOENT")) return [];
         throw error;
@@ -1527,6 +1834,7 @@ export function createManagedHost(options: ManagedHostOptions) {
     }
 
     const result: ManagedAllocation[] = [];
+    const errors: ManagedInventoryError[] = [];
     const deadline = Date.now() + 15_000;
     const directory = await fs.opendir(manifestsRoot);
     const page: string[] = [];
@@ -1543,11 +1851,30 @@ export function createManagedHost(options: ManagedHostOptions) {
 
     async function readPage() {
       checkBudget();
-      const batch = await Promise.allSettled(page.map(inventory));
 
-      for (const outcome of batch) {
-        if (outcome.status === "rejected") throw outcome.reason;
-        const allocation = outcome.value;
+      const batch = await Promise.allSettled(
+        page.map(async (id) => ({ id, item: await inventory(id) })),
+      );
+
+      for (const [index, outcome] of batch.entries()) {
+        if (outcome.status === "rejected") {
+          signal?.throwIfAborted();
+          const id = page[index] ?? "unknown";
+
+          errors.push({
+            id,
+            message:
+              outcome.reason instanceof Error
+                ? outcome.reason.message
+                : String(outcome.reason),
+          });
+          inventoryCache.delete(id);
+          continue;
+        }
+
+        const allocation = outcome.value.item;
+
+        if (allocation === null) continue;
         bytes += Buffer.byteLength(JSON.stringify(allocation));
 
         if (bytes > 4 * 1024 * 1024)
@@ -1577,6 +1904,7 @@ export function createManagedHost(options: ManagedHostOptions) {
 
     await readPage();
     checkBudget();
+    lastListErrors = errors;
 
     for (const cachedKey of inventoryCache.keys()) {
       if (!seenKeys.has(cachedKey)) inventoryCache.delete(cachedKey);
@@ -1848,10 +2176,15 @@ export function createManagedHost(options: ManagedHostOptions) {
           if (manifest.phase.kind === "quarantined")
             manifest.phase = {
               ...manifest.phase,
-              capture: observed,
+              capture: toCompactCapture(observed),
               authority: { kind: "granted", grant, reviewedAt: null },
             };
-          else manifest.phase = { kind: "proposed", capture: observed, grant };
+          else
+            manifest.phase = {
+              kind: "proposed",
+              capture: toCompactCapture(observed),
+              grant,
+            };
           manifest.reason =
             "reason" in decision
               ? decision.reason
@@ -1951,35 +2284,55 @@ export function createManagedHost(options: ManagedHostOptions) {
     });
   }
 
-  async function review(input: Exact, signal?: AbortSignal) {
+  async function review(
+    input: Exact & { override?: boolean },
+    signal?: AbortSignal,
+  ) {
     return serialize(async () => {
       const installation = await initialize();
       const manifest = await load(input.id);
       exact(manifest, input);
 
+      const isOverride = input.override === true;
+
       if (
-        manifest.phase.kind !== "proposed" &&
-        manifest.phase.kind !== "quarantined"
+        isOverride
+          ? ![
+              "allocated",
+              "kept",
+              "proposed",
+              "approved",
+              "quarantined",
+            ].includes(manifest.phase.kind)
+          : manifest.phase.kind !== "proposed" &&
+            manifest.phase.kind !== "quarantined"
       )
         throw new Error(
-          "Review requires a current native owner release proposal.",
+          isOverride
+            ? "Admin override requires an active or quarantined allocation."
+            : "Review requires a current native owner release proposal.",
         );
       const authority = phaseAuthority(manifest);
 
-      if (authority.grant === null)
+      if (!isOverride && authority.grant === null)
         throw new Error("Review cannot replace a missing native owner grant.");
       let observed: Capture;
 
       try {
         observed = await fresh(manifest, installation, signal);
-        assertDeclaration(manifest, observed);
-        await assertKeepers(manifest, installation, signal);
 
-        if (!matchesStoredCapture(manifest, observed))
-          throw new Held(
-            "snapshot-changed",
-            "The allocation changed; its release must be renewed.",
-          );
+        if (!isOverride) {
+          assertDeclaration(manifest, observed);
+          await assertKeepers(manifest, installation, signal);
+
+          if (!matchesStoredCapture(manifest, observed))
+            throw new Held(
+              "snapshot-changed",
+              "The allocation changed; its release must be renewed.",
+            );
+        } else if (manifest.closeout?.retainedOutputs.length) {
+          await assertKeepers(manifest, installation, signal);
+        }
       } catch (error) {
         signal?.throwIfAborted();
 
@@ -1992,16 +2345,22 @@ export function createManagedHost(options: ManagedHostOptions) {
 
       signal?.throwIfAborted();
 
+      const grant = isOverride
+        ? ({ kind: "admin-override", at: now() } as const)
+        : authority.grant!;
+
       const reviewed = {
         kind: "granted",
-        grant: authority.grant,
+        grant,
         reviewedAt: now(),
       } satisfies z.infer<typeof authoritySchema>;
 
+      const compact = toCompactCapture(observed);
+
       manifest.phase =
         manifest.phase.kind === "quarantined"
-          ? { ...manifest.phase, capture: observed, authority: reviewed }
-          : { kind: "approved", capture: observed, authority: reviewed };
+          ? { ...manifest.phase, capture: compact, authority: reviewed }
+          : { kind: "approved", capture: compact, authority: reviewed };
       manifest.revision++;
       manifest.hold = platformHold();
       await save(manifest);
@@ -2067,11 +2426,13 @@ export function createManagedHost(options: ManagedHostOptions) {
         );
 
       try {
+        const isOverride = input.override === true;
         await validateParents(manifest, installation);
         const current = paths(manifest, installation);
         const observed = await fresh(manifest, installation, signal);
+        const compactObserved = toCompactCapture(observed);
 
-        if (!matchesStoredCapture(manifest, observed))
+        if (!isOverride && !matchesStoredCapture(manifest, observed))
           throw new Held(
             "snapshot-changed",
             "The allocation changed; its cleanup grant must be renewed.",
@@ -2092,7 +2453,7 @@ export function createManagedHost(options: ManagedHostOptions) {
           await assertIdle(current.quarantine, signal);
           manifest.phase = {
             kind: "restore-intent",
-            capture: observed,
+            capture: compactObserved,
             quarantinedAt: manifest.phase.quarantinedAt,
             intentAt: now(),
           };
@@ -2126,25 +2487,39 @@ export function createManagedHost(options: ManagedHostOptions) {
               "snapshot-changed",
               "The allocation changed during restore; its bytes remain held.",
             );
-          manifest.phase = { kind: "kept", capture: restored };
+          manifest.phase = {
+            kind: "kept",
+            capture: toCompactCapture(restored),
+          };
           manifest.reason =
             "The allocation was restored; prior cleanup permission is revoked.";
         } else {
-          assertDeclaration(manifest, observed);
-          assertConsumers(manifest, input.settledConsumerThreadIds);
+          if (!isOverride) {
+            assertDeclaration(manifest, observed);
+            assertConsumers(manifest, input.settledConsumerThreadIds);
+          }
+
           const authority = phaseAuthority(manifest);
 
-          if (authority.grant === null || authority.reviewedAt === null)
+          if (
+            !isOverride &&
+            (authority.grant === null || authority.reviewedAt === null)
+          )
             throw new Held(
               "owner-grant",
               "Physical cleanup requires a current native owner grant and administrative review.",
             );
           await assertIdle(currentPath(manifest, installation), signal);
-          await assertKeepers(manifest, installation, signal);
+
+          if (!isOverride || manifest.closeout?.retainedOutputs.length)
+            await assertKeepers(manifest, installation, signal);
 
           const beforeIntent = manifest.phase;
 
           const recheckBeforeMutation = async () => {
+            if (isOverride && !manifest.closeout?.retainedOutputs.length)
+              return;
+
             try {
               await assertKeepers(manifest, installation, signal);
             } catch (error) {
@@ -2152,6 +2527,17 @@ export function createManagedHost(options: ManagedHostOptions) {
               throw error;
             }
           };
+
+          const effectiveGrant =
+            isOverride && authority.grant === null
+              ? ({ kind: "admin-override", at: now() } as const)
+              : (authority.grant ?? {
+                  kind: "admin-override" as const,
+                  at: now(),
+                });
+
+          const effectiveReviewedAt =
+            authority.reviewedAt ?? (isOverride ? now() : null);
 
           if (input.action === "quarantine") {
             if (manifest.phase.kind !== "approved")
@@ -2168,13 +2554,13 @@ export function createManagedHost(options: ManagedHostOptions) {
 
             const granted = {
               kind: "granted",
-              grant: authority.grant,
-              reviewedAt: authority.reviewedAt,
+              grant: effectiveGrant,
+              reviewedAt: effectiveReviewedAt,
             } satisfies z.infer<typeof authoritySchema>;
 
             manifest.phase = {
               kind: "quarantine-intent",
-              capture: observed,
+              capture: compactObserved,
               authority: granted,
               intentAt: now(),
             };
@@ -2211,7 +2597,7 @@ export function createManagedHost(options: ManagedHostOptions) {
               );
             manifest.phase = {
               kind: "quarantined",
-              capture: quarantined,
+              capture: toCompactCapture(quarantined),
               authority: granted,
               quarantinedAt: now(),
             };
@@ -2223,24 +2609,27 @@ export function createManagedHost(options: ManagedHostOptions) {
                 "Only a quarantined allocation can be permanently removed.",
               );
 
-            const floor =
-              Math.max(
-                manifest.phase.quarantinedAt,
-                input.expiryEnabledAt ?? 0,
-              ) + MANAGED_HOLDING_MS;
+            if (!isOverride) {
+              const floor =
+                Math.max(
+                  manifest.phase.quarantinedAt,
+                  input.expiryEnabledAt ?? 0,
+                ) + MANAGED_HOLDING_MS;
 
-            if (now() < floor)
-              throw new Held(
-                "holding-period",
-                "The fixed seven-day restore period has not elapsed.",
-              );
+              if (now() < floor)
+                throw new Held(
+                  "holding-period",
+                  "The fixed seven-day restore period has not elapsed.",
+                );
+            }
+
             manifest.phase = {
               kind: "purge-intent",
-              capture: observed,
+              capture: compactObserved,
               authority: {
                 kind: "granted",
-                grant: authority.grant,
-                reviewedAt: authority.reviewedAt,
+                grant: effectiveGrant,
+                reviewedAt: effectiveReviewedAt,
               },
               quarantinedAt: manifest.phase.quarantinedAt,
               intentAt: now(),
@@ -2373,6 +2762,12 @@ export function createManagedHost(options: ManagedHostOptions) {
     installation: Installation,
     signal?: AbortSignal,
   ) {
+    if (manifest.phase.kind === "removed") {
+      await save(manifest);
+
+      return manifest;
+    }
+
     try {
       await validateParents(manifest, installation);
       const current = paths(manifest, installation);
@@ -2399,6 +2794,7 @@ export function createManagedHost(options: ManagedHostOptions) {
           );
         const target = payload ? current.payload : current.quarantine;
         const observed = await fresh(manifest, installation, signal, target);
+        const compactObserved = toCompactCapture(observed);
         const renamed = target !== currentPath(manifest, installation);
 
         if (!matchesStoredCapture(manifest, observed, renamed))
@@ -2413,31 +2809,58 @@ export function createManagedHost(options: ManagedHostOptions) {
               phase.authority.kind === "granted"
                 ? {
                     kind: "approved",
-                    capture: observed,
+                    capture: compactObserved,
                     authority: phase.authority,
                   }
-                : { kind: "kept", capture: observed };
+                : { kind: "kept", capture: compactObserved };
           } else
             manifest.phase = {
               kind: "quarantined",
-              capture: observed,
+              capture: compactObserved,
               authority: phase.authority,
               quarantinedAt: Math.max(phase.intentAt, now()),
             };
         } else
           manifest.phase = payload
-            ? { kind: "kept", capture: observed }
+            ? { kind: "kept", capture: compactObserved }
             : {
                 kind: "quarantined",
-                capture: observed,
+                capture: compactObserved,
                 authority: { kind: "revoked" },
                 quarantinedAt: phase.quarantinedAt,
               };
         manifest.revision++;
         manifest.hold = platformHold();
         await save(manifest);
+      } else if (await canPruneMissingPayload(manifest, installation)) {
+        manifest.phase = {
+          kind: "removed",
+          removedLogicalBytes: 0,
+          removedAt: now(),
+        };
+        manifest.revision++;
+        manifest.hold = null;
+        manifest.reason = "Allocation payload no longer exists; pruned.";
+        await save(manifest);
       }
     } catch (error) {
+      if (
+        hasCode(error, "ENOENT") &&
+        (await canPruneMissingPayload(manifest, installation))
+      ) {
+        manifest.phase = {
+          kind: "removed",
+          removedLogicalBytes: 0,
+          removedAt: now(),
+        };
+        manifest.revision++;
+        manifest.hold = null;
+        manifest.reason = "Allocation payload no longer exists; pruned.";
+        await save(manifest);
+
+        return manifest;
+      }
+
       hold(manifest, error);
       await save(manifest);
     }
@@ -2458,17 +2881,30 @@ export function createManagedHost(options: ManagedHostOptions) {
 
     const result = [];
 
-    for (const value of ids)
-      result.push(
-        await serialize(async () => {
+    for (const value of ids) {
+      try {
+        const projected = await serialize(async () => {
           const installation = await initialize();
 
           return project(
             await reconcileOne(await load(value), installation, signal),
             installation,
           );
-        }),
-      );
+        });
+
+        result.push(projected);
+      } catch (error) {
+        if (id !== null) throw error;
+        signal?.throwIfAborted();
+        lastListErrors = [
+          ...lastListErrors.filter((entry) => entry.id !== value),
+          {
+            id: value,
+            message: error instanceof Error ? error.message : String(error),
+          },
+        ];
+      }
+    }
 
     return result;
   }
@@ -2643,6 +3079,7 @@ export function createManagedHost(options: ManagedHostOptions) {
     managedInspect: inspect,
     managedList: (input: { id: string } | null = null, signal?: AbortSignal) =>
       serialize(() => list(input, signal)),
+    managedListErrors: () => [...lastListErrors],
     managedOwnerDecision: ownerDecision,
     managedReview: review,
     managedTransition: transition,

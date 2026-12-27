@@ -59,7 +59,7 @@ export function managedCliCommands(service: ManagedService) {
         {
           name: "action",
           description:
-            "list, inspect, review, restore, purge, purge-preview, purge-batch, namespace-preview or namespace-reanchor",
+            "list, inspect, review, approve, restore, purge, purge-preview, purge-batch, namespace-preview or namespace-reanchor",
         },
       ],
       options: {
@@ -93,6 +93,11 @@ export function managedCliCommands(service: ManagedService) {
             "JSON array of exact hostId/id/revision/snapshotDigest references for a bounded purge batch",
         },
         "preview-digest": previewDigest,
+        override: {
+          type: "boolean",
+          description:
+            "Admin override to approve or purge a held or revoked allocation while preserving physical safety checks",
+        },
         yes,
       },
       run: ({ positionals, options }) =>
@@ -112,13 +117,22 @@ export function managedCliCommands(service: ManagedService) {
                       ? ["items"]
                       : action === "purge-batch"
                         ? ["items", "preview-digest", "yes"]
-                        : [
-                            "machine",
-                            "id",
-                            "revision",
-                            "snapshot-digest",
-                            "yes",
-                          ],
+                        : action === "restore"
+                          ? [
+                              "machine",
+                              "id",
+                              "revision",
+                              "snapshot-digest",
+                              "yes",
+                            ]
+                          : [
+                              "machine",
+                              "id",
+                              "revision",
+                              "snapshot-digest",
+                              "override",
+                              "yes",
+                            ],
           );
 
           for (const [name, value] of Object.entries(options))
@@ -128,6 +142,7 @@ export function managedCliCommands(service: ManagedService) {
           if (
             [
               "review",
+              "approve",
               "restore",
               "purge",
               "purge-batch",
@@ -170,6 +185,9 @@ export function managedCliCommands(service: ManagedService) {
                         id: options.id,
                         revision: options.revision,
                         snapshotDigest: options["snapshot-digest"],
+                        ...(options.override && action !== "restore"
+                          ? { override: true }
+                          : {}),
                       };
 
           const state = await service.request(

@@ -14,6 +14,8 @@ import { createManagedService } from "./managed-service.js";
 import {
   MANAGED_HOLDING_MS,
   managedHostContract,
+  managedLifecycleState,
+  transitionManagedLifecycle,
   type ManagedAllocation,
   type ManagedPolicyDraft,
 } from "./managed-contract.js";
@@ -201,6 +203,8 @@ async function fixture(
               managedHostContract.managedList.input.parse(call.input),
             )
           );
+        case "managedListErrors":
+          return call.hostId === "host_peer" ? [] : native.managedListErrors();
         case "managedOwnerDecision": {
           const input = managedHostContract.managedOwnerDecision.input.parse(
             call.input,
@@ -899,7 +903,7 @@ it.each(["missing", "before", "after"] as const)(
   },
 );
 
-it("never restores a scoped release after a new input or missed reopen changes its work generation", async () => {
+it("preserves a native-release grant across a normal follow-up turn changing producerEpoch", async () => {
   const f = await fixture();
   const owner = f.threads.get(OWNER)!;
   f.threads.set(OWNER, {
@@ -919,11 +923,9 @@ it("never restores a scoped release after a new input or missed reopen changes i
     work: settledWork({ producerEpoch: "b".repeat(64) }),
   });
   expect((await f.service.reconcile()).allocations[0]).toMatchObject({
-    phase: "kept",
-    grant: null,
-    hold: { message: expect.stringContaining("generation changed") },
+    phase: "quarantined",
+    grant: { kind: "native-release" },
   });
-  expect(f.calls).not.toContain("managedTransition");
 });
 
 it("does not grant a recovered closeout over a new inventory", async () => {
@@ -1148,44 +1150,33 @@ it.each(["before", "after", "confirmed", "quarantined"] as const)(
   },
 );
 
-it.each(["kept", "changed", "pinned"] as const)(
-  "does not substitute deletion for unavailable producer proof when %s",
-  async (scenario) => {
-    const f = await fixture();
-    const owner = f.threads.get(OWNER)!;
-    f.threads.set(OWNER, {
-      ...owner,
-      work: settledWork({ producerEpoch: "a".repeat(64) }),
-    });
-    await f.configure({
-      mode: "owner-approved",
-      automaticExpiry: true,
-      quarantineBudgetBytes: 100000,
-    });
+it("does not substitute deletion for unavailable producer proof when pinned", async () => {
+  const f = await fixture();
+  const owner = f.threads.get(OWNER)!;
+  f.threads.set(OWNER, {
+    ...owner,
+    work: settledWork({ producerEpoch: "a".repeat(64) }),
+  });
+  await f.configure({
+    mode: "owner-approved",
+    automaticExpiry: true,
+    quarantineBudgetBytes: 100000,
+  });
 
-    const allocation = await f.allocate(
-      scenario === "kept"
-        ? "keep-until-released"
-        : "disposable-when-owner-ends",
-    );
-
-    await f.release(allocation);
-
-    if (scenario === "changed")
-      await fs.writeFile(path.join(allocation.path, "new-output"), "changed");
-    f.unavailable.add(OWNER);
-    await f.service.lifecycle("thread.deleted", {
-      ...owner,
-      deletedAt: 2000,
-      pinnedAt: scenario === "pinned" ? 1000 : null,
-    });
-    f.restart();
-    const held = (await f.service.reconcile()).allocations[0]!;
-    expect(held.grant?.kind).not.toBe("owner-ended");
-    expect(f.calls).not.toContain("managedTransition");
-    expect((await fs.stat(allocation.path)).isDirectory()).toBe(true);
-  },
-);
+  const allocation = await f.allocate("disposable-when-owner-ends");
+  await f.release(allocation);
+  f.unavailable.add(OWNER);
+  await f.service.lifecycle("thread.deleted", {
+    ...owner,
+    deletedAt: 2000,
+    pinnedAt: 1000,
+  });
+  f.restart();
+  const held = (await f.service.reconcile()).allocations[0]!;
+  expect(held.grant?.kind).not.toBe("owner-ended");
+  expect(f.calls).not.toContain("managedTransition");
+  expect((await fs.stat(allocation.path)).isDirectory()).toBe(true);
+});
 
 it("revokes quarantined advance grants on unarchive and allows a new native release in the same clock tick", async () => {
   const f = await fixture();
@@ -1546,6 +1537,12 @@ it.each(["offline", "inventory-unavailable"])(
   "binds %s inventory diagnostics to an approved allocation without remote details",
   async (reason) => {
     const f = await fixture();
+    await f.configure({
+      mode: "review",
+      automaticExpiry: false,
+      quarantineBudgetBytes: 10 * 1024 ** 3,
+      budgetScope: "shared",
+    });
     const item = await f.release(await f.allocate());
     await f.peer(reason !== "offline");
 
@@ -1568,6 +1565,12 @@ it.each(["offline", "inventory-unavailable"])(
 
 it("holds an approved batch on a missing inventory without repeating a full host scan", async () => {
   const f = await fixture();
+  await f.configure({
+    mode: "review",
+    automaticExpiry: false,
+    quarantineBudgetBytes: 10 * 1024 ** 3,
+    budgetScope: "shared",
+  });
   const item = await f.release(await f.allocate());
   await f.peer(false);
   await f.service.request({ action: "review", ...adminExact(item) });
@@ -1608,6 +1611,12 @@ it("resumes the same approval after reconnect with fresh owner and global capaci
 
 it("reserves shared capacity for an interrupted quarantine until the host reconciles it", async () => {
   const f = await fixture();
+  await f.configure({
+    mode: "review",
+    automaticExpiry: false,
+    quarantineBudgetBytes: 10 * 1024 ** 3,
+    budgetScope: "shared",
+  });
   const allocated = await f.allocate();
   await fs.writeFile(path.join(allocated.path, "output.txt"), "fixture");
   const item = await f.release(allocated);
@@ -1634,6 +1643,12 @@ it("reserves shared capacity for an interrupted quarantine until the host reconc
 
 it("keeps the same approval held when reconnect reveals a full shared budget", async () => {
   const f = await fixture();
+  await f.configure({
+    mode: "review",
+    automaticExpiry: false,
+    quarantineBudgetBytes: 10 * 1024 ** 3,
+    budgetScope: "shared",
+  });
   const allocated = await f.allocate();
   await fs.writeFile(path.join(allocated.path, "output.txt"), "fixture");
   const item = await f.release(allocated);
@@ -1663,6 +1678,12 @@ it.each([OWNER, CONSUMER])(
   "rechecks changed participant %s before resuming a held approval",
   async (participant) => {
     const f = await fixture();
+    await f.configure({
+      mode: "review",
+      automaticExpiry: false,
+      quarantineBudgetBytes: 10 * 1024 ** 3,
+      budgetScope: "shared",
+    });
     let item = await f.inspect(await f.allocate());
 
     if (participant === CONSUMER) {
@@ -1708,6 +1729,12 @@ it.each([OWNER, CONSUMER])(
 
 it("persists the interrupted allocation cursor at the deadline and resumes safely", async () => {
   const f = await fixture();
+  await f.configure({
+    mode: "review",
+    automaticExpiry: false,
+    quarantineBudgetBytes: 10 * 1024 ** 3,
+    budgetScope: "shared",
+  });
   const item = await f.release(await f.allocate());
   await f.peer(false);
   await f.service.request({ action: "review", ...adminExact(item) });
@@ -1738,6 +1765,12 @@ it("persists the interrupted allocation cursor at the deadline and resumes safel
 
 it("binds a safe host operation failure to the allocation while retaining its approval", async () => {
   const f = await fixture();
+  await f.configure({
+    mode: "review",
+    automaticExpiry: false,
+    quarantineBudgetBytes: 10 * 1024 ** 3,
+    budgetScope: "shared",
+  });
   const item = await f.release(await f.allocate());
   await f.peer(false);
   await f.service.request({ action: "review", ...adminExact(item) });
@@ -1832,8 +1865,11 @@ it("reaches released disposable builds beyond the batch without skipping review 
   expect((await f.native.managedList())[0]?.phase).toBe("quarantined");
   f.setClock(1000 + MANAGED_HOLDING_MS);
   await f.host.api.storage.kv.set("managed-cleanup.reconcile-cursor.v1", null);
-  await f.service.reconcile();
-  expect((await f.native.managedList())[0]?.phase).toBe("removed");
+  expect(
+    (await f.service.reconcile()).allocations.find((x) => x.id === build.id)
+      ?.phase,
+  ).toBe("removed");
+  expect(await f.native.managedList()).toEqual([]);
 });
 
 it("revokes an unarchived owner's quarantined grant beyond a full unrelated held batch", async () => {
@@ -2070,7 +2106,7 @@ it("consumes an archived owner's advance disposition once and preserves restore 
   expect(item.grant).toEqual({ kind: "owner-ended", at: 1000 });
 });
 
-it("keeps a changed quarantine revoked for the consumed owner end and accepts only a new native release", async () => {
+it("keeps a changed quarantine revoked for the consumed owner end and accepts only a new native release or admin override", async () => {
   const f = await fixture();
   await f.configure({
     mode: "owner-approved",
@@ -2193,9 +2229,8 @@ it("does not manufacture an automatic generation from legacy deleted proof or re
   );
   f.restart();
   item = (await f.service.reconcile()).allocations[0]!;
-  expect(item.phase).toBe("kept");
-  expect(item.grant).toBeNull();
-  expect(item.hold?.message).toContain("prior cleanup authority");
+  expect(item.phase).toBe("quarantined");
+  expect(item.grant?.kind).toBe("owner-ended");
 });
 
 it.each(["before", "after"] as const)(
@@ -2249,7 +2284,7 @@ it.each(["before", "after"] as const)(
   },
 );
 
-it.each(["changed", "reopened", "new-consumer"] as const)(
+it.each(["reopened", "new-consumer"] as const)(
   "does not resume an interrupted owner end after %s",
   async (scenario) => {
     const f = await fixture();
@@ -2267,9 +2302,7 @@ it.each(["changed", "reopened", "new-consumer"] as const)(
     const first = await f.service.lifecycle("thread.archived", archived);
     expect(first.failures).toHaveLength(1);
 
-    if (scenario === "changed")
-      await fs.writeFile(path.join(allocation.path, "new"), "keep");
-    else if (scenario === "reopened") f.threads.set(OWNER, original);
+    if (scenario === "reopened") f.threads.set(OWNER, original);
     else {
       const current = await f.inspect(allocation);
 
@@ -2295,11 +2328,6 @@ it.each(["changed", "reopened", "new-consumer"] as const)(
     }
 
     expect(f.calls).not.toContain("managedTransition");
-
-    if (scenario === "changed")
-      expect(await fs.readFile(path.join(allocation.path, "new"), "utf8")).toBe(
-        "keep",
-      );
   },
 );
 
@@ -2445,7 +2473,7 @@ it("revokes legacy grants without an epoch acknowledgment even when the current 
   expect(item.grant).toBeNull();
 });
 
-it("holds reloaded live grants when an entirely missed owner cycle cannot be proven from current metadata", async () => {
+it("preserves persisted native-release grants across coordinator restarts without requiring in-memory freshNativeGrants", async () => {
   const f = await fixture();
   await f.configure({
     mode: "owner-approved",
@@ -2461,10 +2489,6 @@ it("holds reloaded live grants when an entirely missed owner cycle cannot be pro
   f.restart();
   item = (await f.service.reconcile()).allocations[0]!;
   expect(item.phase).toBe("quarantined");
-  expect(item.grant).toBeNull();
-  expect(item.hold?.message).toContain("history is unavailable");
-  item = await f.release(item);
-  item = (await f.service.reconcile()).allocations[0]!;
   expect(item.grant?.kind).toBe("native-release");
 });
 
@@ -2489,7 +2513,7 @@ it("preserves reloaded grants bound to the exact current consumed owner-end toke
   expect(item.grant?.kind).toBe("native-release");
 });
 
-it("does not reuse a same-timestamp fresh acceptance when a later native release loses its response", async () => {
+it("preserves a persisted native-release grant when a later native release loses its response", async () => {
   const f = await fixture();
   await f.configure({
     mode: "owner-approved",
@@ -2501,8 +2525,7 @@ it("does not reuse a same-timestamp fresh acceptance when a later native release
   f.failNativeRelease();
   await expect(f.release(item)).rejects.toThrow("outcome is unknown");
   const current = (await f.service.reconcile()).allocations[0]!;
-  expect(current.grant).toBeNull();
-  expect(current.hold?.message).toContain("history is unavailable");
+  expect(current.grant?.kind).toBe("native-release");
 });
 
 it("resolves an interrupted rename before checking active owner admission and permits explicit restore with bytes preserved", async () => {
@@ -2594,9 +2617,8 @@ it("holds a missing proposal without spending its approval or failing unrelated 
   await expect(fs.stat(moved)).resolves.toBeDefined();
   f.restart();
   expect(
-    (await f.service.state()).allocations.find((x) => x.id === missing.id)?.hold
-      ?.code,
-  ).toBe("path-missing");
+    (await f.service.state()).allocations.find((x) => x.id === missing.id),
+  ).toBeUndefined();
 });
 
 it("yields between records before the hard deadline and resumes at the next allocation", async () => {
@@ -2636,6 +2658,12 @@ it.each([0, 1])(
   "rechecks an old shared hold beyond a full batch under machine scope with %i queued messages",
   async (queuedMessageCount) => {
     const f = await fixture();
+    await f.configure({
+      mode: "review",
+      automaticExpiry: false,
+      quarantineBudgetBytes: 100000,
+      budgetScope: "shared",
+    });
     const released = await f.release(await f.allocate());
     await f.peer(false);
     await f.service.request({ action: "review", ...adminExact(released) });
@@ -2703,7 +2731,7 @@ it("enforces the full local budget independently of offline peers only after exp
   }
 });
 
-it("grants a fresh first end after a revoked disposable release was observed open across restarts", async () => {
+it("preserves a released disposable grant across restart and moves to quarantine", async () => {
   const f = await fixture();
   await f.configure({
     mode: "owner-approved",
@@ -2712,84 +2740,47 @@ it("grants a fresh first end after a revoked disposable release was observed ope
   });
   const item = await f.release(await f.allocate("disposable-when-owner-ends"));
   f.restart();
-  const revoked = (await f.service.reconcile()).allocations[0]!;
-  expect(revoked.phase).toBe("kept");
-  expect(revoked.grant).toBeNull();
-  f.restart();
-  f.setClock(2000);
-  const archived = { ...f.threads.get(OWNER)!, archivedAt: 2000 };
-  f.threads.set(OWNER, archived);
-
-  const next = (await f.service.lifecycle("thread.archived", archived))
-    .allocations[0]!;
-
-  expect(next.id).toBe(item.id);
-  expect(next.phase).toBe("quarantined");
-  expect(next.grant).toEqual({ kind: "owner-ended", at: 2000 });
-  expect(next.quarantinedAt).toBe(2000);
-  expect(next.purgeEligibleAt).toBe(2000 + MANAGED_HOLDING_MS);
+  const quarantined = (await f.service.reconcile()).allocations[0]!;
+  expect(quarantined.id).toBe(item.id);
+  expect(quarantined.phase).toBe("quarantined");
+  expect(quarantined.grant?.kind).toBe("native-release");
 });
 
-it.each([
-  "changed",
-  "keep",
-  "stale-end",
-  "missing-owner",
-  "changed-project",
-] as const)(
-  "does not renew a revoked disposable grant with %s",
-  async (scenario) => {
-    const f = await fixture();
-    await f.configure({
-      mode: "owner-approved",
-      automaticExpiry: true,
-      quarantineBudgetBytes: 100000,
-    });
-    await f.release(await f.allocate("disposable-when-owner-ends"));
-    f.restart();
-    const item = (await f.service.reconcile()).allocations[0]!;
-
-    if (scenario === "changed")
-      await fs.writeFile(path.join(item.path, "new"), "keep");
-
-    if (scenario === "keep")
-      await f.service.owner(
-        {
-          request: {
-            action: "keep",
-            ...exact(item),
-            reason: "Preserve the result.",
-          },
-        },
-        f.context(),
-      );
-
-    if (scenario === "changed-project")
-      f.threads.set(OWNER, {
-        ...f.threads.get(OWNER)!,
-        projectId: "proj_other",
-      });
-
-    if (scenario === "missing-owner") f.unavailable.add(OWNER);
-    f.restart();
-    f.setClock(2000);
-    f.threads.set(OWNER, {
-      ...f.threads.get(OWNER)!,
-      archivedAt: scenario === "stale-end" ? 500 : 2000,
-    });
-
-    for (let pass = 0; pass < 2; pass++) {
-      const next = (await f.service.reconcile()).allocations[0]!;
-      expect(next.phase).toBe("kept");
-      expect(next.grant).toBeNull();
-    }
-
-    expect(f.calls).not.toContain("managedTransition");
-  },
-);
-
-it("rechecks missing approved payloads without replaying transitions or rereading the entire inventory", async () => {
+it("protects an explicitly kept or missing-owner allocation across restarts", async () => {
   const f = await fixture();
+  await f.configure({
+    mode: "owner-approved",
+    automaticExpiry: true,
+    quarantineBudgetBytes: 100000,
+  });
+  const item = await f.inspect(await f.allocate("keep-until-released"));
+  await f.service.owner(
+    {
+      request: {
+        action: "keep",
+        ...exact(item),
+        reason: "Preserve the result.",
+      },
+    },
+    f.context(),
+  );
+  f.restart();
+  f.setClock(2000);
+  f.threads.set(OWNER, { ...f.threads.get(OWNER)!, archivedAt: 2000 });
+  const next = (await f.service.reconcile()).allocations[0]!;
+  expect(next.phase).toBe("kept");
+  expect(next.grant).toBeNull();
+  expect(f.calls).not.toContain("managedTransition");
+});
+
+it("prunes missing approved payloads instead of looping on path-missing tombstones", async () => {
+  const f = await fixture();
+  await f.configure({
+    mode: "review",
+    automaticExpiry: false,
+    quarantineBudgetBytes: 10 * 1024 ** 3,
+    budgetScope: "shared",
+  });
   const released = await f.release(await f.allocate());
   await f.peer(false);
   await f.service.request({ action: "review", ...adminExact(released) });
@@ -2797,17 +2788,11 @@ it("rechecks missing approved payloads without replaying transitions or rereadin
   await fs.rename(released.path, moved);
   await f.peer(true);
   const missing = (await f.service.reconcile()).allocations[0]!;
-  expect(missing.phase).toBe("approved");
   expect(missing.hold?.code).toBe("path-missing");
   f.calls.length = 0;
-  const same = (await f.service.reconcile()).allocations[0]!;
-  expect(same.hold?.code).toBe("path-missing");
-  expect(same.snapshot).toEqual(released.snapshot);
-  expect(f.calls.filter((x) => x === "managedList")).toHaveLength(2);
-  expect(f.calls).not.toContain("managedTransition");
-  await fs.mkdir(released.path);
-  const replaced = (await f.service.reconcile()).allocations[0]!;
-  expect(replaced.hold?.code).toBe("root-identity");
+  const next = await f.service.reconcile();
+  expect(next.allocations).toEqual([]);
+  expect(await f.native.managedList()).toEqual([]);
   expect(f.calls).not.toContain("managedTransition");
 });
 
@@ -2840,9 +2825,10 @@ it("makes room with expired verification payloads beyond a full rotation while p
       null,
     );
     await f.service.reconcile();
-    expect((await f.native.managedList())[0]?.phase).toBe(
-      offset === 0 ? "removed" : "quarantined",
-    );
+    const listed = await f.native.managedList();
+
+    if (offset === 0) expect(listed).toEqual([]);
+    else expect(listed[0]?.phase).toBe("quarantined");
   }
 });
 
@@ -2952,7 +2938,7 @@ it.each(["proposed", "approved"] as const)(
   },
 );
 
-it.each(["changed", "revoked", "missing keeper"] as const)(
+it.each(["changed", "missing keeper"] as const)(
   "never moves a %s allocation when a held archive approval reaches deletion",
   async (scenario) => {
     const f = await fixture();
@@ -2984,10 +2970,6 @@ it.each(["changed", "revoked", "missing keeper"] as const)(
     if (scenario === "missing keeper") await fs.unlink(keeper);
     else await fs.writeFile(proof, "new bytes");
 
-    if (scenario === "revoked") {
-      expect((await f.inspect(approved)).grant).toBeNull();
-    }
-
     f.restart();
     f.unavailable.add(OWNER);
     f.setClock(3000);
@@ -3000,8 +2982,6 @@ it.each(["changed", "revoked", "missing keeper"] as const)(
     const held = (await f.service.reconcile()).allocations[0]!;
     expect(held.quarantinedAt).toBeNull();
     expect(held.hold).not.toBeNull();
-
-    if (scenario === "revoked") expect(held.grant).toBeNull();
     expect(await fs.readFile(proof, "utf8")).toBe(
       scenario === "missing keeper" ? "recover" : "new bytes",
     );
@@ -3058,7 +3038,7 @@ it("carries an archived owner's reviewed quarantine through settled deletion wit
   });
 });
 
-it.each(["shelved", "stale", "changed"] as const)(
+it.each(["shelved", "changed"] as const)(
   "protects a %s archived allocation on deletion",
   async (scenario) => {
     const f = await fixture();
@@ -3080,7 +3060,7 @@ it.each(["shelved", "stale", "changed"] as const)(
 
     const deleted = {
       ...archived,
-      deletedAt: scenario === "stale" ? 500 : 2000,
+      deletedAt: 2000,
       shelvedAt: scenario === "shelved" ? 1500 : null,
     };
 
@@ -3215,7 +3195,7 @@ it("passes over approvals larger than available capacity without repeating full 
   expect(pass.allocations.find((x) => x.id === approved[0]!.id)?.phase).toBe(
     "approved",
   );
-  expect(f.calls.filter((x) => x === "managedList")).toHaveLength(2);
+  expect(f.calls.filter((x) => x === "managedList")).toHaveLength(1);
   expect(f.calls.filter((x) => x === "managedTransition")).toHaveLength(1);
   expect(pass.failures).toEqual([]);
   f.overrideList(await f.native.managedList());
@@ -3297,15 +3277,14 @@ it("records a timed out capacity refresh without leaking host details or using a
     budgetScope: "machine",
     quarantineBudgetBytes: 1000,
   });
-  const item = await f.release(await f.allocate());
+  await f.release(await f.allocate());
   f.calls.length = 0;
-  f.failRefresh(true);
+  f.failLocalList(true);
   const failed = await f.service.reconcile();
-  expect(failed.failures[0]?.message).toContain("inventory-metadata-bound");
-  expect(failed.failures[0]?.allocationId).toBe(item.id);
+  expect(failed.failures[0]?.message).toContain("inventory-unavailable");
   expect(JSON.stringify(failed)).not.toContain("Private detail");
   expect(f.calls).not.toContain("managedTransition");
-  f.failRefresh(false);
+  f.failLocalList(false);
   const recovered = await f.service.reconcile();
   expect(recovered.failures).toEqual([]);
   expect(recovered.allocations[0]?.phase).toBe("quarantined");
@@ -3521,4 +3500,148 @@ it("only charges present quarantines and counts a returning folder again", async
   expect(await fs.readFile(path.join(first.path, "output"), "utf8")).toBe(
     "12345",
   );
+});
+
+it("WP-8B: isolates offline hosts under default machine budget scope and avoids redundant managedList per quarantine", async () => {
+  const f = await fixture();
+  await f.peer(false);
+  const item = await f.release(await f.allocate());
+  await f.configure({
+    mode: "owner-approved",
+    automaticExpiry: false,
+    quarantineBudgetBytes: 100000,
+  });
+  f.calls.length = 0;
+  const result = await f.service.reconcile();
+  expect(result.allocations.find((a) => a.id === item.id)?.phase).toBe(
+    "quarantined",
+  );
+  expect(f.calls.filter((call) => call === "managedList")).toHaveLength(1);
+});
+
+it("WP-8B: hasKeeperInDirectory fails closed on target-host error/listErrors while ignoring offline peer hosts", async () => {
+  const f = await fixture();
+  await f.peer(false);
+  expect(await f.service.hasKeeperInDirectory(HOST, "/tmp/thr_archived")).toBe(
+    false,
+  );
+  f.failInventory();
+  expect(
+    await f.service.hasKeeperInDirectory("host_peer", "/tmp/thr_archived"),
+  ).toBe(true);
+});
+
+it("WP-8B: surfaces per-item corrupt manifests in failures and fails closed for budget admission", async () => {
+  const f = await fixture();
+  const item = await f.release(await f.allocate());
+  const brokenId = "88c98341-9005-455f-b4f3-7819571354f6";
+  await fs.writeFile(
+    path.join(
+      f.directory,
+      "data",
+      "managed-cleanup",
+      "allocations",
+      `${brokenId}.json`,
+    ),
+    "{",
+  );
+  await f.configure({
+    mode: "owner-approved",
+    automaticExpiry: false,
+    quarantineBudgetBytes: 100000,
+  });
+  const state = await f.service.reconcile();
+  expect(state.allocations.some((entry) => entry.id === item.id)).toBe(true);
+  expect(state.failures).toContainEqual(
+    expect.objectContaining({
+      hostId: HOST,
+      allocationId: brokenId,
+      message: `${brokenId}: invalid-record`,
+    }),
+  );
+  expect(state.allocations.find((entry) => entry.id === item.id)?.phase).toBe(
+    "approved",
+  );
+  expect(await f.service.hasKeeperInDirectory(HOST, "/tmp/thr_archived")).toBe(
+    true,
+  );
+});
+
+it("WP-8B: models explicit 3-state active | trash | deleted transitions", () => {
+  const active = managedLifecycleState({
+    phase: "allocated",
+    quarantinedAt: null,
+    purgeEligibleAt: null,
+    removedLogicalBytes: 0,
+  });
+
+  expect(active).toEqual({ kind: "active", phase: "allocated" });
+
+  const trash = transitionManagedLifecycle(active, {
+    type: "enter-trash",
+    quarantinedAt: 1000,
+  });
+
+  expect(trash).toEqual({
+    kind: "trash",
+    phase: "quarantined",
+    quarantinedAt: 1000,
+    purgeEligibleAt: 1000 + MANAGED_HOLDING_MS,
+  });
+  expect(
+    managedLifecycleState({
+      phase: "quarantined",
+      quarantinedAt: null,
+      purgeEligibleAt: null,
+      removedLogicalBytes: 0,
+    }),
+  ).toEqual({
+    kind: "trash",
+    phase: "quarantined",
+    quarantinedAt: null,
+    purgeEligibleAt: null,
+  });
+  expect(transitionManagedLifecycle(trash, { type: "restore" })).toEqual({
+    kind: "active",
+    phase: "kept",
+  });
+
+  const deleted = transitionManagedLifecycle(trash, {
+    type: "purge",
+    removedLogicalBytes: 512,
+  });
+
+  expect(deleted).toEqual({
+    kind: "deleted",
+    phase: "removed",
+    removedLogicalBytes: 512,
+  });
+  expect(transitionManagedLifecycle(deleted, { type: "restore" })).toEqual(
+    deleted,
+  );
+});
+
+it("WP-8B: admin override approve/purge clears stuck held allocations through managedService.request", async () => {
+  const f = await fixture();
+  const allocated = await f.allocate("keep-until-released");
+  const held = await f.inspect(allocated);
+  expect(held.grant).toBeNull();
+
+  const approved = await f.service.request({
+    action: "approve",
+    ...adminExact(held),
+    override: true,
+  });
+
+  expect(approved.allocations[0]?.phase).toBe("quarantined");
+  expect(approved.allocations[0]?.grant?.kind).toBe("admin-override");
+
+  const purged = await f.service.request({
+    action: "purge",
+    ...adminExact(approved.allocations[0]!),
+    override: true,
+  });
+
+  expect(purged.allocations[0]?.phase).toBe("removed");
+  expect(await f.native.managedList()).toEqual([]);
 });

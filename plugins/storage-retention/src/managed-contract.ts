@@ -104,6 +104,7 @@ export const defaultManagedPolicy = {
   automaticExpiry: false,
   expiryEnabledAt: null,
   quarantineBudgetBytes: 10 * 1024 ** 3,
+  budgetScope: "machine",
 } satisfies z.infer<typeof managedPolicySchema>;
 
 export const managedPolicyDraftSchema = managedPolicySchema.omit({
@@ -145,7 +146,7 @@ export const managedProducerProofSchema = z
 
 export const managedGrantSchema = z
   .object({
-    kind: z.enum(["native-release", "owner-ended"]),
+    kind: z.enum(["native-release", "owner-ended", "admin-override"]),
     at: z.number(),
     producer: managedProducerProofSchema.optional(),
   })
@@ -162,6 +163,133 @@ export const managedPhaseSchema = z.enum([
   "purge-intent",
   "removed",
 ]);
+
+export type ManagedPhase = z.infer<typeof managedPhaseSchema>;
+
+/** Explicit 3-state lifecycle mapped from detailed host phases. */
+export type ManagedLifecycleState =
+  | {
+      kind: "active";
+      phase:
+        | "allocated"
+        | "kept"
+        | "proposed"
+        | "approved"
+        | "quarantine-intent";
+    }
+  | {
+      kind: "trash";
+      phase: "quarantined" | "restore-intent" | "purge-intent";
+      quarantinedAt: number | null;
+      purgeEligibleAt: number | null;
+    }
+  | {
+      kind: "deleted";
+      phase: "removed";
+      removedLogicalBytes: number;
+    };
+
+export type ManagedLifecycleEvent =
+  | {
+      type: "enter-trash";
+      quarantinedAt: number;
+    }
+  | { type: "restore" }
+  | { type: "purge"; removedLogicalBytes: number }
+  | { type: "prune-missing" };
+
+export function managedLifecycleState(
+  allocation: Pick<
+    ManagedAllocation,
+    "phase" | "quarantinedAt" | "purgeEligibleAt" | "removedLogicalBytes"
+  >,
+): ManagedLifecycleState {
+  switch (allocation.phase) {
+    case "allocated":
+    case "kept":
+    case "proposed":
+    case "approved":
+    case "quarantine-intent":
+      return { kind: "active", phase: allocation.phase };
+
+    case "quarantined":
+    case "restore-intent":
+    case "purge-intent": {
+      const quarantinedAt = allocation.quarantinedAt;
+
+      return {
+        kind: "trash",
+        phase: allocation.phase,
+        quarantinedAt,
+        purgeEligibleAt:
+          allocation.purgeEligibleAt ??
+          (quarantinedAt === null ? null : quarantinedAt + MANAGED_HOLDING_MS),
+      };
+    }
+
+    case "removed":
+      return {
+        kind: "deleted",
+        phase: "removed",
+        removedLogicalBytes: allocation.removedLogicalBytes,
+      };
+    default: {
+      const impossible: never = allocation.phase;
+      throw impossible;
+    }
+  }
+}
+
+export function transitionManagedLifecycle(
+  state: ManagedLifecycleState,
+  event: ManagedLifecycleEvent,
+): ManagedLifecycleState {
+  switch (state.kind) {
+    case "active":
+      switch (event.type) {
+        case "enter-trash":
+          return {
+            kind: "trash",
+            phase: "quarantined",
+            quarantinedAt: event.quarantinedAt,
+            purgeEligibleAt: event.quarantinedAt + MANAGED_HOLDING_MS,
+          };
+        case "prune-missing":
+          return { kind: "deleted", phase: "removed", removedLogicalBytes: 0 };
+        case "purge":
+          return {
+            kind: "deleted",
+            phase: "removed",
+            removedLogicalBytes: event.removedLogicalBytes,
+          };
+        case "restore":
+          return state;
+      }
+
+    case "trash":
+      switch (event.type) {
+        case "restore":
+          return { kind: "active", phase: "kept" };
+        case "purge":
+          return {
+            kind: "deleted",
+            phase: "removed",
+            removedLogicalBytes: event.removedLogicalBytes,
+          };
+        case "prune-missing":
+          return { kind: "deleted", phase: "removed", removedLogicalBytes: 0 };
+        case "enter-trash":
+          return state;
+      }
+
+    case "deleted":
+      return state;
+    default: {
+      const impossible: never = state;
+      throw impossible;
+    }
+  }
+}
 
 export const managedAllocationSchema = z
   .object({
@@ -309,8 +437,9 @@ export const managedAdminRequestSchema = z.discriminatedUnion("action", [
     .strict(),
   z
     .object({
-      action: z.enum(["review", "restore", "purge"]),
+      action: z.enum(["review", "approve", "restore", "purge"]),
       ...clientExactFields,
+      override: z.boolean().optional(),
     })
     .strict(),
   z
@@ -435,8 +564,18 @@ export const managedHostTransitionSchema = z
     action: z.enum(["quarantine", "restore", "purge"]),
     settledConsumerThreadIds: z.array(managedThreadIdSchema).max(100),
     expiryEnabledAt: z.number().nullable(),
+    override: z.boolean().optional(),
   })
   .strict();
+
+export const managedInventoryErrorSchema = z
+  .object({
+    id: z.string(),
+    message: z.string(),
+  })
+  .strict();
+
+export type ManagedInventoryError = z.infer<typeof managedInventoryErrorSchema>;
 
 export const managedHostContract = defineRpcContract({
   managedReanchor: {
@@ -468,12 +607,18 @@ export const managedHostContract = defineRpcContract({
     input: z.object({ id: managedIdSchema }).strict().nullable(),
     output: z.array(managedAllocationSchema),
   },
+  managedListErrors: {
+    input: z.null(),
+    output: z.array(managedInventoryErrorSchema),
+  },
   managedOwnerDecision: {
     input: managedHostDecisionSchema,
     output: managedAllocationSchema,
   },
   managedReview: {
-    input: z.object(exactFields).strict(),
+    input: z
+      .object({ ...exactFields, override: z.boolean().optional() })
+      .strict(),
     output: managedAllocationSchema,
   },
   managedTransition: {
