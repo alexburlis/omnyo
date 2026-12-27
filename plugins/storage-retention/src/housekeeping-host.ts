@@ -941,7 +941,9 @@ export function createHousekeepingHost(options: {
 
     if (
       (run.stages.some(
-        (item) => item.name === "local-policy" && item.state === "running",
+        (item) =>
+          item.state === "running" &&
+          (item.name === "local-policy" || localStages.includes(item.name)),
       ) ||
         run.reserved.items > 0 ||
         run.reserved.bytes > 0) &&

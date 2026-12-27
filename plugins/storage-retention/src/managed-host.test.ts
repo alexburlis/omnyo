@@ -102,11 +102,14 @@ describe("managed allocation conservation", () => {
         ),
       );
 
-      const reads = vi.spyOn(fs, "readFile");
+      const probes =
+        process.platform === "darwin"
+          ? vi.spyOn(fs, "lstat")
+          : vi.spyOn(fs, "readFile");
 
       const clock = vi
         .spyOn(Date, "now")
-        .mockImplementation(() => reads.mock.calls.length * 50);
+        .mockImplementation(() => probes.mock.calls.length * 50);
 
       try {
         const items = await fixture.host.managedList();
@@ -114,27 +117,43 @@ describe("managed allocation conservation", () => {
           [first.id, ...ids].sort(),
         );
         expect(clock()).toBeGreaterThan(2000);
-        reads.mockClear();
-        clock.mockImplementation(() => reads.mock.calls.length * 100);
-        expect(await fixture.host.managedList()).toHaveLength(65);
-        reads.mockClear();
+        probes.mockClear();
+        clock.mockImplementation(() => probes.mock.calls.length * 100);
+
+        const warmReads =
+          process.platform === "darwin" ? vi.spyOn(fs, "readFile") : null;
+
+        try {
+          expect(await fixture.host.managedList()).toHaveLength(65);
+
+          if (warmReads)
+            expect(
+              warmReads.mock.calls.filter(([file]) =>
+                String(file).startsWith(directory + path.sep),
+              ),
+            ).toHaveLength(0);
+        } finally {
+          warmReads?.mockRestore();
+        }
+
+        probes.mockClear();
         clock.mockImplementation(() =>
-          reads.mock.calls.length >= 4 ? 2350 : 0,
+          probes.mock.calls.length >= 4 ? 2350 : 0,
         );
         expect(await fixture.host.managedList()).toHaveLength(65);
-        reads.mockClear();
-        clock.mockImplementation(() => reads.mock.calls.length * 250);
+        probes.mockClear();
+        clock.mockImplementation(() => probes.mock.calls.length * 250);
         await expect(fixture.host.managedList()).rejects.toThrow(
           "metadata bound",
         );
-        reads.mockClear();
-        clock.mockImplementation(() => reads.mock.calls.length * 600);
+        probes.mockClear();
+        clock.mockImplementation(() => probes.mock.calls.length * 600);
         await expect(fixture.host.managedList()).rejects.toThrow(
           "metadata bound",
         );
       } finally {
         clock.mockRestore();
-        reads.mockRestore();
+        probes.mockRestore();
       }
 
       await fs.writeFile(
@@ -171,6 +190,7 @@ describe("managed allocation conservation", () => {
 
       const source = await fs.readFile(file, "utf8");
       const parsed = vi.spyOn(JSON, "parse");
+      const reads = vi.spyOn(fs, "readFile");
 
       try {
         const [listed] = await f.host.managedList();
@@ -185,13 +205,21 @@ describe("managed allocation conservation", () => {
         expect(
           parsed.mock.calls.filter(([raw]) => raw === source),
         ).toHaveLength(1);
+
+        if (process.platform === "darwin")
+          expect(
+            reads.mock.calls.filter(([name]) => name === file),
+          ).toHaveLength(1);
       } finally {
+        reads.mockRestore();
         parsed.mockRestore();
       }
 
       const changed = source.replace('"kind":"file"', '"kind":"oops"');
       expect(changed).not.toBe(source);
+      const original = await fs.stat(file);
       await fs.writeFile(file, changed);
+      await fs.utimes(file, original.atime, original.mtime);
       await expect(f.host.managedList()).rejects.toThrow();
       await fs.writeFile(file, source);
       expect(await f.host.managedList()).toEqual([q]);

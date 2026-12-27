@@ -905,6 +905,7 @@ it
   .runIf(process.platform === "darwin")
   .each([
     "zero-reservation",
+    "interrupted-storage-watch",
     "shared-reservation",
     "wrong-run",
     "wrong-binding",
@@ -938,10 +939,16 @@ it
       registrationRevision: registration.revision,
       bindingsDigest: registration.bindingsDigest,
       state: "held",
-      reserved: { items: 100, bytes: 10 * 1024 ** 3 },
+      reserved:
+        variant === "interrupted-storage-watch"
+          ? { items: 0, bytes: 0 }
+          : { items: 100, bytes: 10 * 1024 ** 3 },
       stages: [
         {
-          name: "local-policy",
+          name:
+            variant === "interrupted-storage-watch"
+              ? "storage-watch"
+              : "local-policy",
           state: "running",
           reason: null,
           items: null,
@@ -1008,7 +1015,10 @@ it
     );
     const result = await native.state();
 
-    if (variant === "zero-reservation") {
+    if (
+      variant === "zero-reservation" ||
+      variant === "interrupted-storage-watch"
+    ) {
       expect(result.currentRun).toBeNull();
       expect(result.lastRun).toMatchObject({
         id: pending.id,
