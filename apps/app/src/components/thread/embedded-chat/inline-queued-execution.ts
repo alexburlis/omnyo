@@ -1,19 +1,37 @@
 import type {
+  PermissionMode,
+  ReasoningLevel,
+  ServiceTier,
+} from "@omnyo/domain";
+import type {
   ExecutionControlsProps,
   ExecutionPermissionConfig,
 } from "@/components/promptbox/ExecutionControls";
 import type { ModelPickerOption } from "@/components/pickers/model-picker-option";
 import type { InlineQueuedMessageEditState } from "./useInlineQueuedMessageEditing";
 
-type QueuedExecutionField =
-  | "model"
-  | "permissionMode"
-  | "reasoningLevel"
-  | "serviceTier";
+export interface InlineMessageExecutionValues {
+  model: string;
+  permissionMode: PermissionMode | undefined;
+  reasoningLevel: ReasoningLevel;
+  serviceTier: ServiceTier | undefined;
+}
 
-type QueuedExecutionPatch = Partial<
-  Pick<InlineQueuedMessageEditState, QueuedExecutionField>
->;
+export type InlineMessageExecutionPatch = Partial<{
+  model: string;
+  permissionMode: PermissionMode;
+  reasoningLevel: ReasoningLevel;
+  serviceTier: ServiceTier;
+}>;
+
+interface InlineMessageExecutionControlsArgs {
+  current: InlineMessageExecutionValues;
+  execution: ExecutionControlsProps;
+  permission: ExecutionPermissionConfig;
+  permissionLocked: boolean;
+  providerId: string;
+  onPatch: (next: InlineMessageExecutionPatch) => void;
+}
 
 interface InlineQueuedExecutionControlsArgs {
   edit: InlineQueuedMessageEditState;
@@ -50,37 +68,28 @@ function findModelOption(
   );
 }
 
-export function inlineQueuedExecutionControls({
-  edit,
+export function inlineMessageExecutionControls({
+  current,
   execution,
   permission,
   permissionLocked,
   providerId,
-  update,
-}: InlineQueuedExecutionControlsArgs): InlineQueuedExecutionControls {
-  const { editSessionId } = edit;
-
-  const patch = (next: QueuedExecutionPatch) =>
-    update((current) =>
-      current?.editSessionId === editSessionId
-        ? { ...current, ...next }
-        : current,
-    );
-
-  const reasoningForModel = (model: string, current: string) => {
+  onPatch,
+}: InlineMessageExecutionControlsArgs): InlineQueuedExecutionControls {
+  const reasoningForModel = (model: string, currentReasoning: string) => {
     const option = findModelOption(execution, providerId, model);
 
     if (
       option === undefined ||
-      option.reasoningOptions.some(({ value }) => value === current)
+      option.reasoningOptions.some(({ value }) => value === currentReasoning)
     ) {
-      return current;
+      return currentReasoning;
     }
 
     return option.defaultReasoningLevel;
   };
 
-  const modelOption = findModelOption(execution, providerId, edit.model);
+  const modelOption = findModelOption(execution, providerId, current.model);
 
   const {
     handoff: _handoff,
@@ -97,7 +106,7 @@ export function inlineQueuedExecutionControls({
       selection: {
         onChange: (selection) => {
           if (selection.providerId !== providerId) return;
-          patch({
+          onPatch({
             model: selection.model,
             reasoningLevel: selection.reasoningLevel,
             ...(selection.serviceTier !== undefined
@@ -108,41 +117,69 @@ export function inlineQueuedExecutionControls({
       },
       model: {
         ...execution.model,
-        active: { model: edit.model },
-        selected: edit.model,
+        active: { model: current.model },
+        selected: current.model,
         onChange: (model) =>
-          patch({
+          onPatch({
             model,
-            reasoningLevel: reasoningForModel(model, edit.reasoningLevel),
+            reasoningLevel: reasoningForModel(model, current.reasoningLevel),
           }),
       },
       reasoning: {
         ...execution.reasoning,
         isLoading:
           execution.reasoning.isLoading &&
-          edit.model === execution.model.selected,
+          current.model === execution.model.selected,
         options: modelOption?.reasoningOptions ?? execution.reasoning.options,
-        value: edit.reasoningLevel,
-        onChange: (reasoningLevel) => patch({ reasoningLevel }),
+        value: current.reasoningLevel,
+        onChange: (reasoningLevel) => onPatch({ reasoningLevel }),
       },
       ...(execution.serviceTier
         ? {
             serviceTier: {
               ...execution.serviceTier,
-              value: edit.serviceTier,
+              options:
+                modelOption?.serviceTierOptions ??
+                execution.serviceTier.options,
+              value: current.serviceTier,
               onChange: (serviceTier) => {
-                if (serviceTier !== undefined) patch({ serviceTier });
+                if (serviceTier !== undefined) onPatch({ serviceTier });
               },
             },
           }
         : {}),
     },
     permission: permissionLocked
-      ? { ...permission, value: edit.permissionMode }
+      ? { ...permission, value: current.permissionMode }
       : {
           ...permission,
-          value: edit.permissionMode,
-          onChange: (permissionMode) => patch({ permissionMode }),
+          value: current.permissionMode,
+          onChange: (permissionMode) => onPatch({ permissionMode }),
         },
   };
+}
+
+export function inlineQueuedExecutionControls({
+  edit,
+  execution,
+  permission,
+  permissionLocked,
+  providerId,
+  update,
+}: InlineQueuedExecutionControlsArgs): InlineQueuedExecutionControls {
+  const { editSessionId } = edit;
+
+  return inlineMessageExecutionControls({
+    current: edit,
+    execution,
+    permission,
+    permissionLocked,
+    providerId,
+    onPatch: (next) =>
+      update((current) =>
+        current?.editSessionId === editSessionId
+          ? { ...current, ...next }
+          : current,
+      ),
+  });
 }

@@ -244,7 +244,10 @@ import {
 import { ThreadInspectorProvider } from "./thread-inspector-context";
 import { isPendingChatId } from "@/lib/pending-chat-creations";
 import { PendingChatRoute } from "./PendingChatRoute";
-import type { ThreadDetailSentMessageEdit } from "./ThreadDetailPromptArea";
+import type {
+  SentMessageEditExecutionOverrides,
+  ThreadDetailSentMessageEdit,
+} from "./ThreadDetailPromptArea";
 import type { ThreadPromptParentThreadSection } from "@/components/promptbox/banner/ThreadPromptContextBanner";
 import { selectComposerChildThreads } from "@/components/promptbox/child-thread-activity";
 import { ThreadDetailSecondaryContent } from "./ThreadDetailSecondaryContent";
@@ -399,6 +402,7 @@ type OpenFilePreviewHandler = (relativePath: string) => void;
 
 interface SentMessageEditSession {
   draft: PromptDraftState;
+  execution: SentMessageEditExecutionOverrides;
   operationId: string;
   target: ThreadTimelineEditMessageTarget;
   threadId: string;
@@ -1509,6 +1513,7 @@ function ThreadDetailViewContent(
       setSentMessageEditHostElement(null);
       setSentMessageEditSession({
         draft: editDraft,
+        execution: {},
         operationId: nanoid(),
         target,
         threadId: current.thread.id,
@@ -1554,6 +1559,21 @@ function ThreadDetailViewContent(
       setSentMessageEditSession((current) =>
         current?.operationId === activeSentMessageEditOperationId
           ? { ...current, draft: update(current.draft) }
+          : current,
+      );
+    },
+    [activeSentMessageEditOperationId],
+  );
+
+  const updateSentMessageEditExecution = useCallback(
+    (
+      update: (
+        current: SentMessageEditExecutionOverrides,
+      ) => SentMessageEditExecutionOverrides,
+    ) => {
+      setSentMessageEditSession((current) =>
+        current?.operationId === activeSentMessageEditOperationId
+          ? { ...current, execution: update(current.execution) }
           : current,
       );
     },
@@ -1637,12 +1657,14 @@ function ThreadDetailViewContent(
       activeSentMessageEditSession
         ? {
             draft: activeSentMessageEditSession.draft,
+            execution: activeSentMessageEditSession.execution,
             hostElement: sentMessageEditHostElement,
             isSubmitting: editMessage.isPending,
             operationId: activeSentMessageEditSession.operationId,
             onCancel: cancelSentMessageEdit,
             onSubmit: submitSentMessageEdit,
             updateDraft: updateSentMessageEditDraft,
+            updateExecution: updateSentMessageEditExecution,
           }
         : undefined,
     [
@@ -1652,6 +1674,7 @@ function ThreadDetailViewContent(
       sentMessageEditHostElement,
       submitSentMessageEdit,
       updateSentMessageEditDraft,
+      updateSentMessageEditExecution,
     ],
   );
 
