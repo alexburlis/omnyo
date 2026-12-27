@@ -72,8 +72,6 @@ export const conditionResult = z.enum([
   "unavailable",
 ]);
 
-export type ConditionResult = z.infer<typeof conditionResult>;
-
 export const conditionRpc = defineRpcContract({
   bot_condition: { input: promotedCondition, output: conditionResult },
 });

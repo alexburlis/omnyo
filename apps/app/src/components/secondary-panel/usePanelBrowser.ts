@@ -40,9 +40,13 @@ export function usePanelBrowser({
 
   const [openLinksInAppBrowser] = useOpenLinksInAppBrowserPreference();
 
-  const openInAppBrowser = useCallback(
-    (url = "") => {
-      const tab = openTab({ kind: "browser", url });
+  const openBrowserTab = useCallback(
+    (url = "", options?: { reuseExisting?: boolean }) => {
+      const tab = openTab({
+        kind: "browser",
+        url,
+        ...(options?.reuseExisting === false ? { reuseExisting: false } : {}),
+      });
 
       if (url.length === 0 && tab?.kind === "browser") {
         setAddressFocusRequest((current) => ({
@@ -56,6 +60,16 @@ export function usePanelBrowser({
     [openTab, reveal],
   );
 
+  const openInAppBrowser = useCallback(
+    (url = "") => openBrowserTab(url),
+    [openBrowserTab],
+  );
+
+  const openFreshInAppBrowserTab = useCallback(
+    (url: string) => openBrowserTab(url, { reuseExisting: false }),
+    [openBrowserTab],
+  );
+
   const openUrl = useCallback(
     (url: string) =>
       openUrlByPreference({
@@ -66,6 +80,18 @@ export function usePanelBrowser({
         url,
       }),
     [available, openInAppBrowser, openLinksInAppBrowser],
+  );
+
+  const openUrlInNewTab = useCallback(
+    (url: string) =>
+      openUrlByPreference({
+        desktopBrowserAvailable: available,
+        openExternalBrowser: openUrlInExternalBrowser,
+        openInAppBrowser: openFreshInAppBrowserTab,
+        openLinksInAppBrowser,
+        url,
+      }),
+    [available, openFreshInAppBrowserTab, openLinksInAppBrowser],
   );
 
   const handleAddressFocusRequestConsumed = useCallback(
@@ -92,16 +118,16 @@ export function usePanelBrowser({
 
     if (browserApi.onScopedOpenTab) {
       return browserApi.onScopedOpenTab(({ tabId, url }) => {
-        if (browserTabIds.has(tabId)) openUrl(url);
+        if (browserTabIds.has(tabId)) openUrlInNewTab(url);
       });
     }
 
     if (!isFocused) return;
 
     return browserApi.onOpenTab(({ url }) => {
-      if (!isRoutePath({ path: url })) openUrl(url);
+      if (!isRoutePath({ path: url })) openUrlInNewTab(url);
     });
-  }, [browserTabIds, isFocused, openUrl]);
+  }, [browserTabIds, isFocused, openUrlInNewTab]);
 
   return {
     addressFocusRequest,

@@ -176,17 +176,9 @@ function formatCycleLabel(cycle: SidebarCycle): string {
   return `${label} · ${title}`;
 }
 
-interface CycleEntry {
-  label: string;
-  stopReason: string | null;
+interface CycleEntry extends Omit<CycleClassification, "threadIds"> {
   instanceId: string;
   cycle: SidebarCycle;
-  rowState: "checkoff" | "needs-input" | "running" | "done";
-  completedAt: number | null;
-  sortOrder: number;
-  hasUnread: boolean;
-  latestThreadId: string | null;
-  undismissedSkippedStep: SidebarStep | null;
 }
 
 interface CycleClassification {
@@ -271,8 +263,7 @@ function classifyCycle(args: {
     attentionKind === "needs-input" ||
     hasThreadAttention ||
     hasThreadFailure ||
-    problemStep !== undefined ||
-    undismissedSkippedStep !== null;
+    problemStep !== undefined;
 
   const isCheckoff = !isNeedsInput && attentionKind === "checkoff";
 
@@ -395,8 +386,6 @@ function buildCycleSidebarItem(args: {
         experimental_completedAt: entry.completedAt,
         status: { icon: "Check", label: String(entry.completedAt) },
       }),
-    ...(entry.completedAt !== null &&
-      entry.rowState !== "done" && { experimental_completedAt: entry.completedAt }),
     ...(indicator !== undefined && { indicator }),
     ...(entry.hasUnread && entry.rowState !== "done" && { unread: true }),
     ...(menuItems.length > 0 && { menuItems }),
@@ -530,29 +519,18 @@ export function buildStateMachineSidebarGroups({
 
       for (const instance of machine.instances) {
         for (const cycle of instance.cycles ?? []) {
-          const classified = classifyCycle({
+          if (cycle.steps.length === 0) continue;
+
+          const { threadIds, ...classified } = classifyCycle({
             instance,
             cycle,
             threadById,
             activeStepThreadIds,
           });
 
-          if (cycle.steps.length === 0 && classified.threadIds.length === 0) continue;
+          for (const id of threadIds) cycleThreadIds.add(id);
 
-          for (const id of classified.threadIds) cycleThreadIds.add(id);
-
-          const entry: CycleEntry = {
-            instanceId: instance.instanceId,
-            cycle,
-            label: classified.label,
-            stopReason: classified.stopReason,
-            rowState: classified.rowState,
-            completedAt: classified.completedAt,
-            sortOrder: classified.sortOrder,
-            hasUnread: classified.hasUnread,
-            latestThreadId: classified.latestThreadId,
-            undismissedSkippedStep: classified.undismissedSkippedStep,
-          };
+          const entry: CycleEntry = { instanceId: instance.instanceId, cycle, ...classified };
 
           if (entry.rowState === "done") finishedEntries.push(entry);
           else activeEntries.push(entry);
@@ -594,7 +572,7 @@ export function buildStateMachineSidebarGroups({
         return candidate;
       };
 
-      const activeCycleItems = activeEntries.slice(0, MAX_DISPLAYED_CYCLES).map((entry) =>
+      const toSidebarItem = (entry: CycleEntry) =>
         buildCycleSidebarItem({
           itemId: uniqueCycleId(entry.instanceId, entry.cycle.key),
           pluginId,
@@ -602,19 +580,10 @@ export function buildStateMachineSidebarGroups({
           entry,
           openThread,
           dismissSkippedException,
-        }),
-      );
+        });
 
-      const finishedCycleItems = finishedEntries.slice(0, MAX_DISPLAYED_CYCLES).map((entry) =>
-        buildCycleSidebarItem({
-          itemId: uniqueCycleId(entry.instanceId, entry.cycle.key),
-          pluginId,
-          machineId: machine.machineId,
-          entry,
-          openThread,
-          dismissSkippedException,
-        }),
-      );
+      const activeCycleItems = activeEntries.slice(0, MAX_DISPLAYED_CYCLES).map(toSidebarItem);
+      const finishedCycleItems = finishedEntries.slice(0, MAX_DISPLAYED_CYCLES).map(toSidebarItem);
 
       const uncycledActive: ExperimentalProjectSidebarItem[] = [];
       const uncycledFinished: ExperimentalProjectSidebarItem[] = [];

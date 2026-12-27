@@ -771,12 +771,51 @@ export default async function temporaryCopyPlugin(
     inputs: temporaryCopyInputsSchema,
     policy: { pathKeys: "per-attempt" },
     async validate(context) {
+      if (context.inputs.sourceHostId === context.host.id) {
+        return {
+          action: "refuse",
+          message:
+            "A temporary copy must run on a different machine than the source checkout.",
+        };
+      }
+
       if (context.inputs.includeLocalEdits !== undefined) {
         try {
-          await Promise.all([
+          const [destination, , prerequisites] = await Promise.all([
             capabilities(context.host.id),
             capabilities(context.inputs.sourceHostId),
+            host.call(
+              "checkPrerequisites",
+              {
+                sourcePath: context.inputs.sourcePath,
+                branch: context.inputs.worktree.branch,
+                includeLocalEdits: context.inputs.includeLocalEdits,
+              },
+              {
+                hostId: context.inputs.sourceHostId,
+                timeoutMs: 15_000,
+              },
+            ),
           ]);
+
+          if (!prerequisites.ok) {
+            return {
+              action: "refuse",
+              message:
+                prerequisites.issues.join(" ") ||
+                "Source checkout does not meet temporary copy prerequisites.",
+            };
+          }
+
+          if (prerequisites.hasSetupHook && destination.setupShell === null) {
+            return {
+              action: "refuse",
+              message:
+                destination.platform === "win32"
+                  ? "This project's setup hook needs Git Bash from Git for Windows on the destination."
+                  : "This project's setup hook needs Bash on the destination.",
+            };
+          }
         } catch (error) {
           return { action: "refuse", message: errorMessage(error) };
         }

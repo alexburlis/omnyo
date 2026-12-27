@@ -80,6 +80,7 @@ import type {
   PoolStatus,
 } from "./src/contracts.js";
 import type { accountPoolRpcContract } from "./src/rpc.js";
+import { RequestTraces } from "./RequestTraces.js";
 import type { CodexDeviceLoginStart } from "./src/codex-device-login.js";
 import {
   AccountListRow,
@@ -2069,6 +2070,9 @@ function AccountPoolSettings() {
           );
         })}
         {poolOwner ? <NativeAntigravity /> : null}
+        {poolOwner && configResource.status === "success" ? (
+          <RequestTraces />
+        ) : null}
         {poolOwner ? (
           <Collapsible
             inert={proxying}

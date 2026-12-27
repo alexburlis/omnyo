@@ -1,3 +1,4 @@
+import { traceListSchema, type RequestTraces } from "./traces.js";
 import { requirePoolOwner, requirePoolActor } from "./access.js";
 import {
   defineRpcContract,
@@ -151,6 +152,7 @@ export const accountPoolRpcContract = defineRpcContract({
     input: codexLoginPollInputSchema,
     output: codexLoginCancelSchema,
   },
+  "traces.list": { input: z.null(), output: traceListSchema },
   "status.get": {
     input: z.null(),
     output: statusSchema,
@@ -173,6 +175,7 @@ export function createRpcHandlers(
   operations: PoolOperations,
   codexLogin: CodexDeviceLogin,
   config: AccountPoolConfigController,
+  traces: RequestTraces,
 ): ExperimentalPluginRpcHandlersWithContext<typeof accountPoolRpcContract> {
   return {
     "account.add": (input, context) => {
@@ -277,6 +280,12 @@ export function createRpcHandlers(
       requireClientOrPlugin(context, ACCOUNT_USAGE_CALLERS);
 
       return { cancelled: codexLogin.cancel(input, requirePoolActor(context)) };
+    },
+    "traces.list": (_input, context) => {
+      requireClient(context);
+      requirePoolOwner(context);
+
+      return traces.list();
     },
     "status.get": (_input, context) => {
       requireClientOrPlugin(context, STATUS_READ_CALLERS);

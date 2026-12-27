@@ -100,13 +100,8 @@ export class HostWorkerController<Commands extends HostCommandsPort = CommandHos
     switch (this.state.kind) {
       case "retained": {
         const pendingSubmits = Math.max(0, this.state.pendingSubmits - 1);
-
-        if (pendingSubmits === 0 && this.state.commands.activeCount === 0) {
-          this.state.retain.dispose();
-          this.state = { kind: "idle", commands: this.state.commands };
-        } else {
-          this.state = { ...this.state, pendingSubmits };
-        }
+        this.state = { ...this.state, pendingSubmits };
+        this.onIdle();
 
         return;
       }

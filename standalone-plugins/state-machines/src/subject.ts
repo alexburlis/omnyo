@@ -55,6 +55,13 @@ function singleLine(text: string | null, max = 140): string | null {
   return normalized.length > max ? `${normalized.slice(0, max - 1)}…` : normalized;
 }
 
+function bundleName(file = ""): string {
+  return file
+    .replace(/\.(?:[cm]?js|map)$/i, "")
+    .replace(VITE_HASH_SUFFIX, "")
+    .trim();
+}
+
 /** Normalizes raw bundler frame titles and unwraps anonymous ?(...) wrappers for display. */
 export function cleanSubjectTitle(raw: string | null | undefined): string | null {
   const normalized = singleLine(raw ?? null, 1_000);
@@ -69,24 +76,14 @@ export function cleanSubjectTitle(raw: string | null | undefined): string | null
   const pluginAssetMatch = /^api\/v1\/plugin-app-assets\/[^/]+\/(.+)$/.exec(inner);
 
   if (pluginAssetMatch) {
-    const assetName = (pluginAssetMatch[1] ?? "")
-      .replace(/\.(?:[cm]?js|map)$/i, "")
-      .replace(VITE_HASH_SUFFIX, "")
-      .trim();
+    const assetName = bundleName(pluginAssetMatch[1]);
 
     return singleLine(assetName ? `plugin ${assetName} bundle` : "plugin bundle");
   }
 
   const assetMatch = /^(?:assets|chunks)\/(.+)$/.exec(inner);
 
-  if (assetMatch) {
-    const chunkName = (assetMatch[1] ?? "")
-      .replace(/\.(?:[cm]?js|map)$/i, "")
-      .replace(VITE_HASH_SUFFIX, "")
-      .trim();
-
-    return singleLine(chunkName);
-  }
+  if (assetMatch) return singleLine(bundleName(assetMatch[1]));
 
   return singleLine(frameMatch ? inner : normalized);
 }
@@ -130,10 +127,8 @@ export function extractContextSubject(context: JsonObject): InvocationSubject | 
 
   if (!label) return null;
 
-  const key = runId ?? shortId ?? prLabel ?? issueKey ?? directSubject ?? title ?? label;
-
   return {
-    key,
+    key: runId ?? label,
     label,
     title: title && title !== label ? title : null,
   };
@@ -166,9 +161,5 @@ export function formatStepThreadTitle(
       ? `${stateTitle} · ${fallbackSuffix}`
       : stateTitle;
 
-  return attempt > 1 && subject !== null
-    ? `${base} · try ${attempt}`
-    : attempt > 1 && !fallbackSuffix
-      ? `${base} · try ${attempt}`
-      : base;
+  return attempt > 1 && (subject !== null || !fallbackSuffix) ? `${base} · try ${attempt}` : base;
 }

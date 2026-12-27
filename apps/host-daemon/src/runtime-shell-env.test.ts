@@ -3,7 +3,9 @@ import os from "node:os";
 import path, { delimiter } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  createUserShellEnvResolver,
   createUserShellPathResolver,
+  parseUserShellEnv,
   prepareRuntimeShellEnv,
   resolvePowerShellExecutionPolicyDefault,
   resolveLocalOmnyoExecutablePath,
@@ -731,5 +733,92 @@ describe("resolvePowerShellExecutionPolicyDefault", () => {
         }).spawn,
       }),
     ).resolves.toBeNull();
+  });
+});
+
+describe("shell env preservation and managed tools PATH", () => {
+  it("parses and preserves toolchain and proxy variables alongside PATH with a 10s default timeout", async () => {
+    const stdout = [
+      "__OMNYO_SHELL_ENV_START__",
+      "PATH=/opt/nvm/bin:/usr/bin",
+      "NPM_CONFIG_PREFIX=/home/dev/.npm-global",
+      "NVM_DIR=/home/dev/.nvm",
+      "FNM_DIR=/home/dev/.fnm",
+      "VOLTA_HOME=/home/dev/.volta",
+      "HTTP_PROXY=http://proxy.internal:8080",
+      "HTTPS_PROXY=http://proxy.internal:8443",
+      "CARGO_HOME=/home/dev/.cargo",
+      "CODEX_HOME=/home/dev/.codex",
+      "CLAUDE_CONFIG_DIR=/home/dev/.claude",
+      "UNRELATED_SECRET=drop-me",
+      "__OMNYO_SHELL_ENV_END__",
+    ].join("\n");
+
+    expect(parseUserShellEnv(stdout)).toEqual({
+      path: "/opt/nvm/bin:/usr/bin",
+      vars: {
+        NPM_CONFIG_PREFIX: "/home/dev/.npm-global",
+        NVM_DIR: "/home/dev/.nvm",
+        FNM_DIR: "/home/dev/.fnm",
+        VOLTA_HOME: "/home/dev/.volta",
+        HTTP_PROXY: "http://proxy.internal:8080",
+        HTTPS_PROXY: "http://proxy.internal:8443",
+        CARGO_HOME: "/home/dev/.cargo",
+        CODEX_HOME: "/home/dev/.codex",
+        CLAUDE_CONFIG_DIR: "/home/dev/.claude",
+      },
+    });
+
+    const fakeSpawn = createFakeShellEnvSpawn({
+      results: [createShellEnvSpawnResult({ stdout })],
+    });
+
+    const resolved = await createUserShellEnvResolver({
+      accountShell: "/bin/bash",
+      env: { PATH: "/usr/bin" },
+      platform: "linux",
+      spawnUserShellEnv: fakeSpawn.spawn,
+    })();
+
+    expect(fakeSpawn.calls[0]?.timeoutMs).toBe(10_000);
+    expect(resolved.vars.CODEX_HOME).toBe("/home/dev/.codex");
+    expect(resolved.vars.UNRELATED_SECRET).toBeUndefined();
+  });
+
+  it("prepends <dataDir>/tools/bin and <dataDir>/tools/npm/bin and forwards preserved vars", () => {
+    const dataDir = path.join(path.sep, "var", "omnyo");
+
+    const npmBin =
+      process.platform === "win32"
+        ? path.join(dataDir, "tools", "npm")
+        : path.join(dataDir, "tools", "npm", "bin");
+
+    const env = prepareRuntimeShellEnv({
+      cliExecutableDirectory: "/tmp/omnyo-bin",
+      dataDir,
+      inheritedPath: "/usr/bin",
+      inheritedShellVars: {
+        NPM_CONFIG_PREFIX: "/home/dev/.npm-global",
+        CODEX_HOME: "/home/dev/.codex",
+        CLAUDE_CONFIG_DIR: "/home/dev/.claude",
+        HTTPS_PROXY: "http://proxy.internal:8443",
+        IGNORED_VAR: "no",
+      },
+      serverUrl: "http://127.0.0.1:3334",
+    });
+
+    expect(env.PATH).toBe(
+      [
+        "/tmp/omnyo-bin",
+        path.join(dataDir, "tools", "bin"),
+        npmBin,
+        "/usr/bin",
+      ].join(delimiter),
+    );
+    expect(env.NPM_CONFIG_PREFIX).toBe("/home/dev/.npm-global");
+    expect(env.CODEX_HOME).toBe("/home/dev/.codex");
+    expect(env.CLAUDE_CONFIG_DIR).toBe("/home/dev/.claude");
+    expect(env.HTTPS_PROXY).toBe("http://proxy.internal:8443");
+    expect(env).not.toHaveProperty("IGNORED_VAR");
   });
 });

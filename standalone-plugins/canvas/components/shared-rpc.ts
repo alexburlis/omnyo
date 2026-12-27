@@ -49,7 +49,27 @@ export function readProjectCanvas(rpc: Rpc, projectId: string) {
   return rpc.call(
     "project.get",
     { projectId },
-    { pageLoad: true, timeoutMs: 10_000, retryOnConnectionError: true, retryOnHeaderTimeout: true },
+    {
+      pageLoad: true,
+      timeoutMs: 10_000,
+      retryOnConnectionError: true,
+      retryOnHeaderTimeout: true,
+      retryOnBodyTimeout: true,
+    },
+  );
+}
+
+export function readProjectUnseen(rpc: Rpc, projectId: string) {
+  return rpc.call(
+    "project.unseen",
+    { projectId },
+    {
+      pageLoad: true,
+      timeoutMs: 10_000,
+      retryOnConnectionError: true,
+      retryOnHeaderTimeout: true,
+      retryOnBodyTimeout: true,
+    },
   );
 }
 
@@ -67,9 +87,11 @@ export function readCachedCanvasViewer(rpc: Rpc): Promise<CanvasViewer> {
 
   if (existing) return existing;
 
-  const viewer = rpc.call("access.viewer", {}, { pageLoad: true }).finally(() => {
-    viewerCache.delete(rpc);
-  });
+  const viewer = rpc
+    .call("access.viewer", {}, { pageLoad: true, timeoutMs: 10_000 })
+    .finally(() => {
+      viewerCache.delete(rpc);
+    });
 
   viewerCache.set(rpc, viewer);
 

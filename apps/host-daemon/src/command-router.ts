@@ -37,6 +37,7 @@ import type { EventSink } from "./event-sink.js";
 import { RuntimeManager } from "./runtime-manager.js";
 import type { PluginHostManager } from "./plugin-host-manager.js";
 import {
+  extractCommandProviderId,
   isProviderMaintenanceProbeCommand,
   isProviderUpdateConflictingCommand,
 } from "./server-move/provider-update-scope.js";
@@ -152,20 +153,64 @@ export class CommandRouter {
   private activeCommands = 0;
   private activeProviderUpdateCommands = 0;
   private activeProviderMaintenanceCommands = 0;
+  private activeUnscopedProviderUpdateCommands = 0;
+  private activeUnscopedProviderMaintenanceCommands = 0;
+  private readonly activeProviderUpdateCommandsByProvider = new Map<
+    string,
+    number
+  >();
+  private readonly activeProviderMaintenanceCommandsByProvider = new Map<
+    string,
+    number
+  >();
+  private adjustProviderCount(
+    counts: Map<string, number>,
+    providerId: string,
+    delta: 1 | -1,
+  ): void {
+    const next = (counts.get(providerId) ?? 0) + delta;
+
+    if (next <= 0) counts.delete(providerId);
+    else counts.set(providerId, next);
+  }
   getDirectAccessActivityCount(): number {
     return this.activeCommands;
   }
-  getRuntimeUpdateActivityCount(scope: WorkerUpdateScope = "runtime"): number {
-    return scope === "provider"
-      ? this.activeProviderUpdateCommands
-      : this.activeCommands;
-  }
-  getProviderExecutionCommandCount(): number {
-    return Math.max(
-      0,
-      this.activeProviderUpdateCommands -
-        this.activeProviderMaintenanceCommands,
+  getRuntimeUpdateActivityCount(
+    scope: WorkerUpdateScope = "runtime",
+    providerId?: string | null,
+  ): number {
+    if (scope !== "provider") return this.activeCommands;
+
+    if (!providerId) return this.activeProviderUpdateCommands;
+
+    return (
+      (this.activeProviderUpdateCommandsByProvider.get(providerId) ?? 0) +
+      this.activeUnscopedProviderUpdateCommands
     );
+  }
+  getProviderExecutionCommandCount(providerId?: string | null): number {
+    if (!providerId) {
+      return Math.max(
+        0,
+        this.activeProviderUpdateCommands -
+          this.activeProviderMaintenanceCommands,
+      );
+    }
+
+    const scopedExecution = Math.max(
+      0,
+      (this.activeProviderUpdateCommandsByProvider.get(providerId) ?? 0) -
+        (this.activeProviderMaintenanceCommandsByProvider.get(providerId) ?? 0),
+    );
+
+    const unscopedExecution = Math.max(
+      0,
+      this.activeUnscopedProviderUpdateCommands -
+        this.activeUnscopedProviderMaintenanceCommands,
+    );
+
+    return scopedExecution + unscopedExecution;
   }
   private readonly environmentLanes = new Map<string, ReadWriteLaneState>();
   private readonly threadUnarchiveBarriers = new Map<string, Promise<void>>();
@@ -200,11 +245,37 @@ export class CommandRouter {
       message.command.type,
     );
 
+    const commandProviderId = extractCommandProviderId(message.command);
+
     if (tracked) this.activeCommands++;
 
-    if (trackedForProviderUpdate) this.activeProviderUpdateCommands++;
+    if (trackedForProviderUpdate) {
+      this.activeProviderUpdateCommands++;
 
-    if (trackedForProviderMaintenance) this.activeProviderMaintenanceCommands++;
+      if (commandProviderId) {
+        this.adjustProviderCount(
+          this.activeProviderUpdateCommandsByProvider,
+          commandProviderId,
+          1,
+        );
+      } else {
+        this.activeUnscopedProviderUpdateCommands++;
+      }
+    }
+
+    if (trackedForProviderMaintenance) {
+      this.activeProviderMaintenanceCommands++;
+
+      if (commandProviderId) {
+        this.adjustProviderCount(
+          this.activeProviderMaintenanceCommandsByProvider,
+          commandProviderId,
+          1,
+        );
+      } else {
+        this.activeUnscopedProviderMaintenanceCommands++;
+      }
+    }
 
     try {
       const result = await runWithTurnSubmitTrace(message.command, () =>
@@ -264,10 +335,33 @@ export class CommandRouter {
     } finally {
       if (tracked) this.activeCommands--;
 
-      if (trackedForProviderUpdate) this.activeProviderUpdateCommands--;
+      if (trackedForProviderUpdate) {
+        this.activeProviderUpdateCommands--;
 
-      if (trackedForProviderMaintenance)
+        if (commandProviderId) {
+          this.adjustProviderCount(
+            this.activeProviderUpdateCommandsByProvider,
+            commandProviderId,
+            -1,
+          );
+        } else {
+          this.activeUnscopedProviderUpdateCommands--;
+        }
+      }
+
+      if (trackedForProviderMaintenance) {
         this.activeProviderMaintenanceCommands--;
+
+        if (commandProviderId) {
+          this.adjustProviderCount(
+            this.activeProviderMaintenanceCommandsByProvider,
+            commandProviderId,
+            -1,
+          );
+        } else {
+          this.activeUnscopedProviderMaintenanceCommands--;
+        }
+      }
     }
   }
 
@@ -287,7 +381,10 @@ export class CommandRouter {
   private executeHostRpcCommand(
     command: HostDaemonRpcCommand,
   ): Promise<HostDaemonRpcResultForCommand> {
-    this.options.serverMove?.assertDirectAccessAdmission(command.type);
+    this.options.serverMove?.assertDirectAccessAdmission(
+      command.type,
+      extractCommandProviderId(command),
+    );
 
     const execute = (): Promise<HostDaemonRpcResultForCommand> =>
       isHostDaemonCommand(command)
@@ -339,7 +436,10 @@ export class CommandRouter {
   private executeOnlineRpcCommand(
     command: HostDaemonOnlineRpcCommand,
   ): Promise<HostDaemonOnlineRpcResultForCommand> {
-    this.options.serverMove?.assertDirectAccessAdmission(command.type);
+    this.options.serverMove?.assertDirectAccessAdmission(
+      command.type,
+      extractCommandProviderId(command),
+    );
 
     if (
       command.type === "plugin.host.call" ||
@@ -373,6 +473,7 @@ export class CommandRouter {
             () => {
               this.options.serverMove?.assertDirectAccessAdmission(
                 command.type,
+                extractCommandProviderId(command),
               );
 
               return dispatchOnlineRpcCommand(
@@ -413,7 +514,10 @@ export class CommandRouter {
   private async executeLiveDaemonCommandBody(
     command: HostDaemonCommand,
   ): Promise<HostDaemonCommandResultForCommand> {
-    this.options.serverMove?.assertDirectAccessAdmission(command.type);
+    this.options.serverMove?.assertDirectAccessAdmission(
+      command.type,
+      extractCommandProviderId(command),
+    );
     markTurnSubmitTraceSpan("lanes.entered");
     const result = await dispatchCommand(command, this.createDispatchOptions());
     markTurnSubmitTraceSpan("handler.finished");

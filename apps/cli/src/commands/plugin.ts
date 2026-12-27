@@ -236,13 +236,6 @@ async function requirePluginManifest(
     process.exit(1);
   }
 
-  if (typeof manifest.omnyo.server !== "string") {
-    console.error(
-      `${rootDir} is not an Omnyo plugin — package.json has no "omnyo.server" entry.`,
-    );
-    process.exit(1);
-  }
-
   return manifest;
 }
 
@@ -435,12 +428,12 @@ async function confirmPluginAction(
     process.exit(1);
   }
 
-  const rl = createInterface({ input: process.stdin, output: process.stdout });
+  const rl = createInterface({ input: process.stdin, output: process.stderr });
   const answer = (await rl.question(`${prompt} [y/N] `)).trim().toLowerCase();
   rl.close();
 
   if (answer !== "y" && answer !== "yes") {
-    console.log("Aborted.");
+    console.error("Aborted.");
     process.exit(1);
   }
 }
@@ -532,37 +525,12 @@ async function resolveInstallIntent(
   baseUrl: string,
   input: string,
 ): Promise<InstallIntent> {
-  if (
-    ["path:", "npm:", "git:", "builtin:"].some((prefix) =>
-      input.startsWith(prefix),
-    )
-  ) {
-    if (input.startsWith("path:")) {
-      const path = resolve(input.slice(5));
+  if (input.startsWith("path:")) return localInstallIntent(input.slice(5));
 
-      return {
-        kind: "source",
-        source: `path:${path}`,
-        summary: `Installing ${path}`,
-      };
-    }
-
+  if (/^(?:npm:|git:|builtin:)/u.test(input) || /^https?:\/\//iu.test(input))
     return { kind: "source", source: input, summary: `Installing ${input}` };
-  }
 
-  if (/^https?:\/\//iu.test(input)) {
-    return { kind: "source", source: input, summary: `Installing ${input}` };
-  }
-
-  if (hasPathSyntax(input)) {
-    const path = resolve(input);
-
-    return {
-      kind: "source",
-      source: `path:${path}`,
-      summary: `Installing ${path}`,
-    };
-  }
+  if (hasPathSyntax(input)) return localInstallIntent(input);
 
   const qualified = QUALIFIED_ENTRY_PATTERN.exec(input);
 
@@ -595,6 +563,10 @@ async function resolveInstallIntent(
   if (!(await existsOnDisk(input)))
     throw new Error(dualInterpretationError(input));
 
+  return localInstallIntent(input);
+}
+
+function localInstallIntent(input: string): InstallIntent {
   const path = resolve(input);
 
   return {
@@ -838,11 +810,7 @@ export function registerPluginCommands(
             getUrl(),
           ).plugins.experimental_discoverRpc({ pluginId, method: opts.method });
 
-          if (opts.json) {
-            outputJson(opts, methods);
-
-            return;
-          }
+          if (outputJson(opts, methods)) return;
 
           if (methods.length === 0) console.log("No discoverable RPC methods.");
 
@@ -882,13 +850,7 @@ export function registerPluginCommands(
             outputSchema: jsonValueSchema,
           });
 
-          if (opts.json) {
-            outputJson(opts, result);
-
-            return;
-          }
-
-          console.log(JSON.stringify(result, null, 2));
+          renderResult(opts, result);
         },
       ),
     );
@@ -907,11 +869,7 @@ export function registerPluginCommands(
             getUrl(),
           ).plugins.experimental_discoverRpc({ pluginId, method });
 
-          if (opts.json) {
-            outputJson(opts, methods);
-
-            return;
-          }
+          if (outputJson(opts, methods)) return;
 
           if (methods.length === 0) console.log("No discoverable RPC methods.");
 
@@ -946,11 +904,7 @@ export function registerPluginCommands(
       action(async (query: string, opts: JsonOutputOptions) => {
         const results = await searchCatalog(getUrl(), query);
 
-        if (opts.json) {
-          outputJson(opts, results);
-
-          return;
-        }
+        if (outputJson(opts, results)) return;
 
         const showMarketplace = results.some((result) => !result.official);
         const now = Date.now();
@@ -1011,11 +965,7 @@ export function registerPluginCommands(
       action(async (opts: JsonOutputOptions) => {
         const result = await createCliOmnyoSdk(getUrl()).plugins.list();
 
-        if (opts.json) {
-          outputJson(opts, result);
-
-          return;
-        }
+        if (outputJson(opts, result)) return;
 
         if (result.plugins.length === 0) {
           console.log("No plugins installed.");
@@ -1039,11 +989,7 @@ export function registerPluginCommands(
           pluginId: id,
         });
 
-        if (opts.json) {
-          outputJson(opts, source);
-
-          return;
-        }
+        if (outputJson(opts, source)) return;
 
         console.log(`${id}`);
         console.log(`  requested: ${source.requested}`);
@@ -1145,12 +1091,6 @@ export function registerPluginCommands(
 
           const intent = await resolveInstallIntent(getUrl(), requested);
 
-          if (intent.kind === "catalog" && opts.tagPrefix !== undefined) {
-            throw new Error(
-              `"${source}" is a catalog entry; --tag-prefix applies to git: sources only.`,
-            );
-          }
-
           if (
             intent.kind === "catalog" &&
             (opts.subdirectory !== undefined || opts.plugin !== undefined)
@@ -1203,9 +1143,11 @@ export function registerPluginCommands(
             summary = `${summary} (collection plugin ${opts.plugin})`;
           }
 
-          if (!opts.json) {
-            console.log(summary);
-            console.log(
+          if (!opts.json || (!opts.yes && process.stdin.isTTY)) {
+            const print = opts.json ? console.error : console.log;
+
+            print(summary);
+            print(
               "Plugins are full-trust code running inside the Omnyo server. " +
                 "They can read all local Omnyo data, including other plugins' secrets.",
             );
@@ -1252,11 +1194,7 @@ export function registerPluginCommands(
                 ? await plugins.startInstall(request.args)
                 : await plugins.catalog.startInstall(request.args);
 
-            if (opts.json) {
-              outputJson(opts, { ok: true as const, job });
-
-              return;
-            }
+            if (outputJson(opts, { ok: true as const, job })) return;
 
             reportBackgroundPluginJob(
               "Installing",
@@ -2001,11 +1939,7 @@ export function registerPluginCommands(
               opts.maxBytes === undefined ? undefined : Number(opts.maxBytes),
           });
 
-          if (opts.json) {
-            outputJson(opts, result);
-
-            return;
-          }
+          if (outputJson(opts, result)) return;
 
           if (result.removed.length === 0) {
             console.log("No unused cached plugin versions.");
@@ -2048,11 +1982,7 @@ export function registerPluginCommands(
             dryRun: opts.dryRun === true,
           });
 
-          if (opts.json) {
-            outputJson(opts, result);
-
-            return;
-          }
+          if (outputJson(opts, result)) return;
 
           if (result.relocated.length === 0) {
             console.log(
@@ -2140,10 +2070,7 @@ export function registerPluginCommands(
             process.exit(1);
           }
 
-          if (
-            key === undefined ||
-            (actionName === "set" && value === undefined)
-          ) {
+          if (key === undefined) {
             console.error(
               actionName === "set"
                 ? "Usage: omnyo plugin config <id> set <key> <value>"

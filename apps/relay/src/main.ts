@@ -1,10 +1,9 @@
-import { spawn } from "node:child_process";
+import { readdir, readFile, stat } from "node:fs/promises";
 import { realpathSync } from "node:fs";
 import { type IncomingMessage, type Server, createServer } from "node:http";
 import type { AddressInfo, Server as NetServer, Socket } from "node:net";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import type { Duplex } from "node:stream";
 import { type SecureContext, TLSSocket, createSecureContext } from "node:tls";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { RequestError, getRequestListener } from "@hono/node-server";
@@ -39,7 +38,7 @@ import { EGRESS_FLUSH_INTERVAL_MS, createEgressCounter } from "./egress.js";
 import { type Gate, createGate } from "./gate/gate.js";
 import { AUTHORIZE_PATH } from "./gate/handshake.js";
 import { classifyHost } from "./gate/host.js";
-import { createGateNodeHandlers } from "./gate/node.js";
+import { type GateNodeHandlers, createGateNodeHandlers } from "./gate/node.js";
 import { gateErrorPage } from "./gate/pages.js";
 import { createPublicAssetStore } from "./gate/public-asset-store.js";
 import {
@@ -68,7 +67,6 @@ import {
 } from "./net/connection-bounds.js";
 import {
   type EdgeRequest,
-  type EdgeResponse,
   type PlainResponse,
   RelayServerResponse,
   badRequestResponse,
@@ -96,10 +94,6 @@ export const LOCK_FILE = "relay.lock";
 export const SHUTDOWN_GRACE_MS = 2_000;
 
 const CONNECTION_REFUSAL_LOG_INTERVAL_MS = 60_000;
-
-const LOCK_BUSY_EXIT_CODE = 75;
-
-const LOCK_PROBE_TIMEOUT_MS = 5_000;
 
 const HEALTH_HOST = "127.0.0.1";
 
@@ -157,51 +151,41 @@ export class RelayStartupError extends Error {
   }
 }
 
-function probeExitCode(
-  command: string,
-  args: readonly string[],
-): Promise<number | null> {
-  return new Promise((resolve, reject) => {
-    const child = spawn(command, args, {
-      stdio: "ignore",
-      timeout: LOCK_PROBE_TIMEOUT_MS,
-    });
-
-    child.once("error", reject);
-    child.once("exit", (code) => resolve(code));
-  });
-}
-
-export function flockSingleWriterLock(lockPath: string): SingleWriterLock {
+export function flockSingleWriterLock(
+  lockPath: string,
+  procSelf = "/proc/self",
+): SingleWriterLock {
   return {
     async verify() {
-      let status: number | null;
-
       try {
-        status = await probeExitCode("flock", [
-          "--nonblock",
-          "--conflict-exit-code",
-          String(LOCK_BUSY_EXIT_CODE),
-          lockPath,
-          "true",
-        ]);
+        const lock = await stat(lockPath, { bigint: true });
+        const descriptors = join(procSelf, "fd");
+
+        for (const fd of await readdir(descriptors)) {
+          try {
+            const file = await stat(join(descriptors, fd), { bigint: true });
+
+            if (file.dev !== lock.dev || file.ino !== lock.ino) continue;
+            const info = await readFile(join(procSelf, "fdinfo", fd), "utf8");
+
+            for (const match of info.matchAll(
+              /^lock:\s+\d+:\s+FLOCK\s+ADVISORY\s+WRITE\s+(\d+)\s+\S+\s+0\s+EOF$/gmu,
+            )) {
+              if (Number(match[1]) === process.pid) return;
+            }
+          } catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+          }
+        }
       } catch (error) {
         throw new RelayStartupError(
-          `Cannot check the single-writer lock ${lockPath} with flock`,
+          `Cannot verify the inherited single-writer lock ${lockPath}`,
           { cause: error },
         );
       }
 
-      if (status === LOCK_BUSY_EXIT_CODE) return;
-
-      if (status === 0) {
-        throw new RelayStartupError(
-          `${lockPath} is not held. Start the relay as: flock -F -n ${lockPath} node dist/main.js`,
-        );
-      }
-
       throw new RelayStartupError(
-        `The flock check of ${lockPath} exited with status ${String(status)}`,
+        `This process does not own ${lockPath}. Start the relay as: flock -F -n ${lockPath} node dist/main.js`,
       );
     },
   };
@@ -313,11 +297,6 @@ export function signInUrlFor(appUrl: string, returnTo: string): string {
   return `${origin}/sign-in?next=${encodeURIComponent(`${target.pathname}${target.search}`)}`;
 }
 
-interface PublicHandlers {
-  request(incoming: EdgeRequest, outgoing: EdgeResponse): void;
-  upgrade(incoming: IncomingMessage, socket: Duplex, head: Buffer): void;
-}
-
 function createPublicHandlers(input: {
   config: RelayConfig;
   gate: Gate;
@@ -326,7 +305,7 @@ function createPublicHandlers(input: {
   clientIp: ClientIpSource;
   log: RelayLogger;
   state: () => RelayHealthState;
-}): PublicHandlers {
+}): GateNodeHandlers {
   const { config, clientIp, log } = input;
   const gateHandlers = createGateNodeHandlers(input.gate, clientIp, log);
 
@@ -385,9 +364,7 @@ function createPublicHandlers(input: {
 
       void accountListener(incoming, outgoing);
     },
-    upgrade(incoming, socket, head) {
-      gateHandlers.upgrade(incoming, socket, head);
-    },
+    upgrade: gateHandlers.upgrade,
   };
 }
 
@@ -409,6 +386,31 @@ async function drainSockets(
   }
 
   for (const socket of sockets) socket.destroy();
+}
+
+export async function unwindRelay(
+  cleanup: Array<() => void | Promise<void>>,
+): Promise<void> {
+  const errors: unknown[] = [];
+
+  while (cleanup.length > 0) {
+    const step = cleanup.pop()!;
+
+    try {
+      await step();
+    } catch (error) {
+      errors.push(error);
+    }
+  }
+
+  if (errors.length === 1) throw errors[0];
+
+  if (errors.length > 1)
+    throw new AggregateError(
+      errors,
+      "Multiple errors while stopping the relay",
+      { cause: errors[0] },
+    );
 }
 
 export async function startRelay(
@@ -433,10 +435,6 @@ export async function startRelay(
   const cleanup: Array<() => void | Promise<void>> = [
     () => closeServer(health),
   ];
-
-  async function unwind(): Promise<void> {
-    for (const step of cleanup.splice(0).reverse()) await step();
-  }
 
   try {
     await options.lock(join(dataDirectory, LOCK_FILE)).verify();
@@ -769,7 +767,7 @@ export async function startRelay(
       publicServer.closeIdleConnections();
       http2Edge.close();
       await drainSockets(sockets, SHUTDOWN_GRACE_MS);
-      await unwind();
+      await unwindRelay(cleanup);
       log.info("relay.stopped", {});
     }
 
@@ -786,7 +784,16 @@ export async function startRelay(
       },
     };
   } catch (error) {
-    await unwind();
+    try {
+      await unwindRelay(cleanup);
+    } catch (cleanupError) {
+      throw new AggregateError(
+        [error, cleanupError],
+        "Relay startup and cleanup failed",
+        { cause: error },
+      );
+    }
+
     throw error;
   }
 }

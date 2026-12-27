@@ -2,10 +2,9 @@ import type { PluginApi } from "@omnyo/plugin-sdk";
 import { z } from "zod";
 import { summarizeThreadEvents } from "./actions/omnyo-adapter.js";
 import type { Invocation } from "./data/records.js";
+import { HomeSyncRunner } from "./home-sync-runner.js";
 import type { StateMachineService } from "./service.js";
 import { extractContextSubject, formatStepThreadTitle } from "./subject.js";
-
-const syncEveryMs = 60_000;
 
 const signalLeaseMs = 5 * 60_000;
 
@@ -18,14 +17,6 @@ const failureDetailLimit = 1_500;
 type HomeWorkSdk = Pick<PluginApi["sdk"], "threads" | "experimental_inbox">;
 
 type HomeWorkLog = Pick<PluginApi["log"], "warn">;
-
-type RunnerState =
-  | { kind: "stopped" }
-  | {
-      kind: "running";
-      interval: ReturnType<typeof setInterval>;
-      debounce: ReturnType<typeof setTimeout> | null;
-    };
 
 type PublishWorkSignals = Extract<
   Parameters<PluginApi["sdk"]["threads"]["experimental_publishWork"]>[0]["contribution"],
@@ -73,7 +64,7 @@ export function skippedStepNextAction(reason: string): string {
 export class HomeWorkSync {
   private readonly published = new Map<string, PublishedSnapshot>();
   private readonly missingThreads = new Map<string, number>();
-  private runner: RunnerState = { kind: "stopped" };
+  private readonly runner = new HomeSyncRunner(() => void this.sync());
   private inFlight: Promise<void> | null = null;
   private rerunRequested = false;
 
@@ -84,38 +75,12 @@ export class HomeWorkSync {
     private readonly clock: () => number = Date.now,
   ) {}
 
-  async run(signal: AbortSignal): Promise<void> {
-    if (signal.aborted) return;
-
-    const interval = setInterval(() => void this.sync(), syncEveryMs);
-    this.runner = { kind: "running", interval, debounce: null };
-    void this.sync();
-
-    await new Promise<void>((resolve) => {
-      if (signal.aborted) resolve();
-      else signal.addEventListener("abort", () => resolve(), { once: true });
-    });
-
-    if (this.runner.kind === "running") {
-      clearInterval(this.runner.interval);
-
-      if (this.runner.debounce !== null) clearTimeout(this.runner.debounce);
-    }
-
-    this.runner = { kind: "stopped" };
+  run(signal: AbortSignal): Promise<void> {
+    return this.runner.run(signal);
   }
 
   schedule(): void {
-    if (this.runner.kind !== "running" || this.runner.debounce !== null) return;
-
-    const debounce = setTimeout(() => {
-      if (this.runner.kind === "running") {
-        this.runner = { ...this.runner, debounce: null };
-        void this.sync();
-      }
-    }, 250);
-
-    this.runner = { ...this.runner, debounce };
+    this.runner.schedule();
   }
 
   async sync(): Promise<void> {

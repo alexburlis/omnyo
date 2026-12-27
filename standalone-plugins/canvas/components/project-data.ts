@@ -7,7 +7,7 @@ import {
 } from "@omnyo/plugin-sdk/app";
 import { realtimeChannel, type CanvasRpcContract } from "../contract";
 import { projectRealtimeChannel, type ProjectCanvas } from "../project-contract";
-import { readProjectCanvas } from "./shared-rpc";
+import { readProjectCanvas, readProjectUnseen } from "./shared-rpc";
 import { ModelCache } from "./model-cache";
 import { LOCAL_OWNER } from "../access-contract";
 import { useCanvasViewerState } from "./access-data";
@@ -155,22 +155,7 @@ export function useProjectSidebarData(
       if (!failedOnly || unseen.error || unseen.value === null)
         unseenCache.load(
           projectId,
-          () =>
-            readUnseen(
-              async () =>
-                (
-                  await rpc.call(
-                    "project.unseen",
-                    { projectId },
-                    {
-                      pageLoad: true,
-                      timeoutMs: 10_000,
-                      retryOnHeaderTimeout: true,
-                      retryOnBodyTimeout: true,
-                    },
-                  )
-                ).sectionIds,
-            ),
+          () => readUnseen(async () => (await readProjectUnseen(rpc, projectId)).sectionIds),
           force,
         );
     },

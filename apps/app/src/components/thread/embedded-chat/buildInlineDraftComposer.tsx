@@ -15,6 +15,7 @@ export interface InlineDraftComposerOptions {
   draft: PromptDraftState;
   editFocusNonce: number;
   execution: FollowUpPromptBoxProps["execution"];
+  executionReadOnly?: boolean;
   focusSessionKey: string | number;
   historyResetKey?: string;
   isSubmitting: boolean;
@@ -22,6 +23,7 @@ export interface InlineDraftComposerOptions {
   onEscape?: FollowUpComposerProps["onEscape"];
   onSelectHistoryEntry: (draft: PromptDraftState) => void;
   permission: FollowUpPromptBoxProps["permission"];
+  permissionReadOnly?: boolean;
   pluginComposerHost: PluginComposerHost | null;
   promptActions: FollowUpPromptBoxProps["promptActions"];
   promptPlaceholder: string;
@@ -75,9 +77,9 @@ export function buildInlineDraftComposer(options: InlineDraftComposerOptions) {
       textEffects={options.textEffects}
       contextWindowUsage={null}
       execution={options.execution}
-      executionReadOnly
+      executionReadOnly={options.executionReadOnly}
       permission={options.permission}
-      permissionReadOnly
+      permissionReadOnly={options.permissionReadOnly}
       typeahead={options.typeahead}
       promptActions={options.promptActions}
       collapseResetKey={options.collapseResetKey}

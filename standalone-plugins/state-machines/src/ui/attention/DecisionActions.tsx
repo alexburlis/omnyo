@@ -1,5 +1,6 @@
 import { experimental_Icon as Icon } from "@omnyo/plugin-sdk/app";
-import { useEffect, useId, useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
+import { useMountedRef } from "../useMountedRef.js";
 
 import { assertNever } from "../../assert-never.js";
 import type { AttentionDecision, AttentionKind } from "../data/contract.js";
@@ -44,15 +45,7 @@ export function DecisionActions({
   });
 
   const flowRef = useRef(flow);
-  const mountedRef = useRef(true);
-
-  useEffect(() => {
-    mountedRef.current = true;
-
-    return () => {
-      mountedRef.current = false;
-    };
-  }, []);
+  const mountedRef = useMountedRef();
 
   const updateFlow = (next: DecisionFlowState) => {
     flowRef.current = next;
@@ -140,9 +133,6 @@ export function DecisionActions({
   }
 
   const pending = flow.kind === "submitting";
-
-  const showReviewing =
-    flow.kind === "reviewing" || (flow.kind === "submitting" && flow.from === "reviewing");
 
   const error = flow.kind === "choosing" || flow.kind === "reviewing" ? flow.error : null;
 
@@ -266,7 +256,7 @@ export function DecisionActions({
       case "reviewing":
         return renderReviewing(flow);
       case "submitting":
-        return showReviewing ? renderReviewing(flow) : renderChoosing(flow.withNote);
+        return flow.from === "reviewing" ? renderReviewing(flow) : renderChoosing(flow.withNote);
       default:
         return assertNever(flow);
     }

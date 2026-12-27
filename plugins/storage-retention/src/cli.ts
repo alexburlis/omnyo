@@ -371,11 +371,33 @@ export function registerCli(
           },
           run: (input) =>
             output(async () => {
-              const state = await service.state();
               const cleanup = input.options["delete-storage-on-archive"];
 
               const devCleanup =
                 input.options["delete-dev-data-on-checkout-removal"];
+
+              const hasChanges =
+                input.options["archive-after"] !== undefined ||
+                input.options["delete-after"] !== undefined ||
+                cleanup !== undefined ||
+                devCleanup !== undefined;
+
+              if (input.options.run) {
+                if (input.options.save || hasChanges)
+                  throw new Error(
+                    "Use --run --yes for the saved policy. Save changes separately.",
+                  );
+
+                if (!input.options.yes)
+                  throw new Error(
+                    "Pass --run --yes to run the saved retention policy.",
+                  );
+                await service.sweep();
+
+                return service.state();
+              }
+
+              const state = await service.state();
 
               const policy = policySchema.parse({
                 deleteStorageOnArchive: booleanSetting(
@@ -398,16 +420,6 @@ export function registerCli(
                 ),
               });
 
-              if (input.options.run) {
-                if (!input.options.yes)
-                  throw new Error(
-                    "Pass --run --yes to run the saved retention policy.",
-                  );
-                await service.sweep();
-
-                return service.state();
-              }
-
               if (input.options.save) {
                 if (!input.options.yes)
                   throw new Error(
@@ -417,12 +429,7 @@ export function registerCli(
                 return service.configure(policy);
               }
 
-              if (
-                input.options["archive-after"] !== undefined ||
-                input.options["delete-after"] !== undefined ||
-                cleanup !== undefined ||
-                devCleanup !== undefined
-              )
+              if (hasChanges)
                 return { policy, preview: await service.preview(policy) };
 
               return state;

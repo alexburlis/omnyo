@@ -778,4 +778,165 @@ describe("provider installation operations", () => {
       },
     });
   });
+
+  it("rejects action=install during runtime-scope holds and serializes shared npm prefix writes", async () => {
+    const harness = await createInstallationHarness();
+
+    expect(harness.service.tryAcquireRuntimeUpdateHold(0, "rt-owner")).toBe(
+      true,
+    );
+    await expect(
+      dispatchOnlineRpcCommand(
+        {
+          type: "provider.installation.run",
+          providerId: "codex",
+          action: "install",
+          bridgeLaunch: DISPATCH_TEST_BRIDGE_LAUNCH,
+        },
+        harness.options,
+      ),
+    ).rejects.toThrow(/private runtime update/u);
+    harness.service.releaseRuntimeUpdateHold("rt-owner");
+
+    const npmStarted = createDeferredPromise<void>();
+    const npmRelease = createDeferredPromise<void>();
+
+    const npmOptions: CommandDispatchOptions = {
+      ...harness.options,
+      providerInstallationRun: vi.fn(async () => ({
+        available: true as const,
+        command: {
+          command: "npm",
+          args: ["install", "-g", "@openai/codex@latest"],
+          displayCommand: "npm install -g @openai/codex@latest",
+        },
+        verification: { kind: "installed" as const },
+      })),
+      providerInstallationStatus: vi.fn(async () => installedStatus),
+      streamProviderInstallation: vi.fn(
+        () =>
+          new ReadableStream<Uint8Array>({
+            async start(controller) {
+              npmStarted.resolve();
+              await npmRelease.promise;
+              controller.enqueue(
+                new TextEncoder().encode(
+                  `${JSON.stringify({
+                    type: "completed",
+                    provider: "codex",
+                    exitCode: 0,
+                    signal: null,
+                    success: true,
+                  })}\n`,
+                ),
+              );
+              controller.close();
+            },
+          }),
+      ),
+    };
+
+    const firstInstall = dispatchOnlineRpcCommand(
+      {
+        type: "provider.installation.run",
+        providerId: "codex",
+        action: "install",
+        bridgeLaunch: DISPATCH_TEST_BRIDGE_LAUNCH,
+      },
+      npmOptions,
+    );
+
+    await npmStarted.promise;
+
+    const secondInstall = await dispatchOnlineRpcCommand(
+      {
+        type: "provider.installation.run",
+        providerId: "pi",
+        action: "install",
+        bridgeLaunch: DISPATCH_TEST_BRIDGE_LAUNCH,
+      },
+      npmOptions,
+    );
+
+    expect(secondInstall).toMatchObject({
+      events: [
+        expect.objectContaining({
+          type: "error",
+          provider: "pi",
+          code: "provider_installation_in_progress",
+        }),
+      ],
+    });
+
+    npmRelease.resolve();
+    await expect(firstInstall).resolves.toMatchObject({
+      events: [
+        expect.objectContaining({
+          type: "completed",
+          provider: "codex",
+          success: true,
+        }),
+      ],
+    });
+  });
+
+  it("tracks provider-scoped command counts separately in CommandRouter", async () => {
+    const harness = createHarness();
+    const fixture = await createFixture();
+    const probeStarted = createDeferredPromise<void>();
+    const probeRelease = createDeferredPromise<void>();
+
+    const service = fixture.createService({
+      getRuntimeUpdateActivity: ({ scope, providerId }) => ({
+        commands: router.getRuntimeUpdateActivityCount(scope, providerId),
+        runtimes: 0,
+        terminals: 0,
+        pluginHosts: 0,
+        interactions: 0,
+      }),
+      canReserveProviderUpdateDrain: ({ ownCommands, providerId }) =>
+        router.getProviderExecutionCommandCount(providerId) === ownCommands,
+    });
+
+    const router = new CommandRouter({
+      dataDir: fixture.dataDir,
+      logger: { debug: vi.fn(), warn: vi.fn() },
+      runtimeManager: harness.manager,
+      workspaceReads: harness.workspaceReads,
+      eventSink: noopEventSink(),
+      serverMove: service,
+      providerHealth: async () => {
+        probeStarted.resolve();
+        await probeRelease.promise;
+
+        return { supported: false };
+      },
+      fetchProjectAttachment: vi.fn(),
+      listModels: vi.fn(),
+      resolveBridgeLaunch: vi.fn(),
+      refreshShellEnv: vi.fn(),
+      providerUsage: vi.fn(),
+      providerInstallationStatus: vi.fn(),
+      providerInstallationRun: vi.fn(),
+    });
+
+    const inflight = router.handleOnlineRpcRequest({
+      type: "host-rpc.request",
+      requestId: "codex-probe",
+      command: {
+        type: "provider.health",
+        providerId: "codex",
+        bridgeLaunch: DISPATCH_TEST_BRIDGE_LAUNCH,
+      },
+    });
+
+    await probeStarted.promise;
+    expect(router.getRuntimeUpdateActivityCount("provider", "codex")).toBe(1);
+    expect(
+      router.getRuntimeUpdateActivityCount("provider", "claude-code"),
+    ).toBe(0);
+    probeRelease.resolve();
+    await inflight;
+    expect(router.getRuntimeUpdateActivityCount("provider", "codex")).toBe(0);
+  });
 });

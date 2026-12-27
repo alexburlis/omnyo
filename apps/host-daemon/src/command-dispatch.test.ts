@@ -2149,4 +2149,36 @@ describe("dispatchCommand", () => {
       bridgeLaunch: dispatchTestRuntimeBridgeLaunch(options.dataDir),
     });
   });
+
+  it("resolves claudeProfileBinding via withClaudeProfileEnvironment for provider.health", async () => {
+    const runtime = createRuntime();
+
+    const manager = new RuntimeManager({
+      createRuntime: () => runtime,
+      provisionWorkspace: async () => createWorkspace(),
+    });
+
+    const profileId = "00000000-0000-4000-8000-000000000001";
+    const providerHealth = vi.fn(async () => ({ supported: false as const }));
+
+    const options = dispatchOpts(manager, {
+      dataDir: "/tmp/omnyo-test-data",
+      providerHealth,
+    });
+
+    await expect(
+      dispatchOnlineRpcCommand(
+        {
+          type: "provider.health",
+          providerId: "pi",
+          bridgeLaunch: DISPATCH_TEST_BRIDGE_LAUNCH,
+          cwd: "/tmp/workspace",
+          claudeProfileBinding: { profileId },
+        },
+        options,
+      ),
+    ).rejects.toThrow("Native Claude accounts require the Claude provider.");
+
+    expect(providerHealth).not.toHaveBeenCalled();
+  });
 });

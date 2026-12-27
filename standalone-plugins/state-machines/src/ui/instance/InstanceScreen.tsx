@@ -36,6 +36,7 @@ import {
   ViewSwitch,
 } from "../shell.js";
 import { parseDisplayJson } from "../attention/plain-copy.js";
+import { resolveInstanceEnvironmentId } from "./environment.js";
 import { LiveInspector } from "./LiveInspector.js";
 import { StartInstanceDialog } from "./StartInstanceDialog.js";
 import { UpgradeInstanceDialog } from "./UpgradeInstanceDialog.js";
@@ -126,19 +127,7 @@ function InstanceLoaded({
   const projectId = machineSummary?.projectId ?? null;
   const latestVersionId = machineSummary?.latestVersionId ?? null;
 
-  const initialEnvironmentId = useMemo(() => {
-    const fromStep = instance.steps[0]?.environmentId;
-
-    if (fromStep) return fromStep;
-
-    for (const state of instance.definition.states) {
-      if ((state.kind === "agent" || state.kind === "command") && state.action.environmentId) {
-        return state.action.environmentId;
-      }
-    }
-
-    return null;
-  }, [instance.definition.states, instance.steps]);
+  const initialEnvironmentId = useMemo(() => resolveInstanceEnvironmentId(instance), [instance]);
 
   const initialOverrides = useMemo(() => {
     const overrides: Record<string, string> = {};
@@ -246,9 +235,9 @@ function InstanceLoaded({
 
   const summary = statusSummary(stateTitle, instance.summary);
 
-  const startedAt = machines.data
-    ?.find((item) => item.machineId === instance.machineId)
-    ?.instances.find((item) => item.instanceId === instance.instanceId)?.startedAt;
+  const startedAt = machineSummary?.instances.find(
+    (item) => item.instanceId === instance.instanceId,
+  )?.startedAt;
 
   // The pill already names the lifecycle, so the sentence only adds where and what.
   const statusLead = !live
@@ -332,6 +321,20 @@ function InstanceLoaded({
         }}
       />
     </>
+  );
+
+  const canvas = (
+    <Canvas
+      definition={instance.definition}
+      mode="inspect"
+      label={instance.machineName}
+      selection={selection}
+      onSelect={select}
+      live={liveOverlay}
+      followCurrent={follow}
+      onFollowCurrentChange={setFollow}
+      occludeRight={!compact && panelOpen}
+    />
   );
 
   return (
@@ -424,33 +427,11 @@ function InstanceLoaded({
     >
       <div className="stm-stage">
         {effectiveView === "graph" && !compact ? (
-          <Canvas
-            definition={instance.definition}
-            mode="inspect"
-            label={instance.machineName}
-            selection={selection}
-            onSelect={select}
-            live={liveOverlay}
-            followCurrent={follow}
-            onFollowCurrentChange={setFollow}
-            occludeRight={panelOpen}
-          />
+          canvas
         ) : (
           <div className="stm-scroll-host">
             <div className="stm-scroll-column">
-              {effectiveView === "graph" ? (
-                <Canvas
-                  definition={instance.definition}
-                  mode="inspect"
-                  label={instance.machineName}
-                  selection={selection}
-                  onSelect={select}
-                  live={liveOverlay}
-                  followCurrent={follow}
-                  onFollowCurrentChange={setFollow}
-                  occludeRight={false}
-                />
-              ) : null}
+              {effectiveView === "graph" ? canvas : null}
               {effectiveView === "outline" ? (
                 <Outline
                   definition={instance.definition}

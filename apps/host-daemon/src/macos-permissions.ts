@@ -341,7 +341,7 @@ export function loadedAppWasReplaced(
   installed: { dev: bigint; ino: bigint },
 ): boolean {
   for (const record of output.split(/^ftxt$/mu)) {
-    if (!/^n.*\.app\/Contents\/MacOS\/Omnyo$/mu.test(record)) continue;
+    if (!/^n.*\/Contents\/MacOS\/Omnyo$/mu.test(record)) continue;
     const device = /^D(0x[\da-f]+)$/imu.exec(record)?.[1];
     const inode = /^i(\d+)$/mu.exec(record)?.[1];
 

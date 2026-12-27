@@ -997,6 +997,23 @@ describe("theme.css shimmer and scroll-anchor paint scope", () => {
     expect(rule).toMatch(/(?<!-)mask-image:\s*none;/);
     expect(rule).toMatch(/-webkit-mask-image:\s*none;/);
   });
+
+  it("drops the shimmer mask when hidden or unfocused and disables the glass edge lens while unfocused", () => {
+    const rule = css.match(
+      /:root\[data-document-hidden\] \.animate-shine,\s*:root\[data-document-hidden\] \.animate-shine-icon,\s*html\[data-window-focused="false"\] \.animate-shine,\s*html\[data-window-focused="false"\] \.animate-shine-icon \{([^}]*)\}/,
+    )?.[1];
+
+    expect(rule).toBeDefined();
+    expect(rule).toMatch(/(?<!-)mask-image:\s*none;/);
+    expect(rule).toMatch(/-webkit-mask-image:\s*none;/);
+    expect(rule).toMatch(/will-change:\s*auto;/);
+
+    const unfocusedBlock = css.match(
+      /html\[data-window-focused="false"\] \{([^}]*)\}/,
+    )?.[1];
+
+    expect(unfocusedBlock).toMatch(/--glass-edge-filter:\s*none;/);
+  });
 });
 
 describe("theme.css motion tokens", () => {

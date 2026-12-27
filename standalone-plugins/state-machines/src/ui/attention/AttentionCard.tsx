@@ -105,6 +105,15 @@ export function AttentionCard({
     homeChatAction !== null ||
     agentLink !== null;
 
+  const openState = () =>
+    go({
+      screen: "instance",
+      machineId: item.machineId,
+      instanceId: item.instanceId,
+      view: "graph",
+      selection: { kind: "state", id: item.stateId },
+    });
+
   return (
     <ResourceContextMenu
       label={item.machineName}
@@ -115,14 +124,7 @@ export function AttentionCard({
               {
                 label: "Open instance",
                 icon: "ArrowUpRight" as const,
-                onSelect: () =>
-                  go({
-                    screen: "instance",
-                    machineId: item.machineId,
-                    instanceId: item.instanceId,
-                    view: "graph",
-                    selection: { kind: "state", id: item.stateId },
-                  }),
+                onSelect: openState,
               },
             ]),
         ...(compact
@@ -162,19 +164,7 @@ export function AttentionCard({
         ) : (
           <header className="flex flex-wrap items-center gap-2">
             {compact ? null : <Pill tone="attention">Needs you</Pill>}
-            <button
-              type="button"
-              className="stm-attention-machine m-0 text-sm"
-              onClick={() =>
-                go({
-                  screen: "instance",
-                  machineId: item.machineId,
-                  instanceId: item.instanceId,
-                  view: "graph",
-                  selection: { kind: "state", id: item.stateId },
-                })
-              }
-            >
+            <button type="button" className="stm-attention-machine m-0 text-sm" onClick={openState}>
               {item.stateTitle === item.title
                 ? item.machineName
                 : `${item.machineName} · ${item.stateTitle}`}

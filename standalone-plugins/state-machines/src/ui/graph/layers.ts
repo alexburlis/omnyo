@@ -48,14 +48,6 @@ export function edgeLayerInputs(definition: GraphDefinition, flow: FlowAnalysis)
   return { primary, secondary };
 }
 
-export function routePrimaryLayer(
-  inputs: EdgeLayerInputs,
-  rects: ReadonlyMap<string, Rect>,
-  options: { fast?: boolean } = {},
-): RoutedEdge[] {
-  return routeEdges(inputs.primary, rects, options);
-}
-
 export function routeSecondaryLayer(
   inputs: EdgeLayerInputs,
   rects: ReadonlyMap<string, Rect>,
@@ -72,7 +64,7 @@ export function routeLayers(
   rects: ReadonlyMap<string, Rect>,
   options: { fast?: boolean } = {},
 ): EdgeLayers {
-  const primary = routePrimaryLayer(inputs, rects, options);
+  const primary = routeEdges(inputs.primary, rects, options);
 
   return { primary, secondary: routeSecondaryLayer(inputs, rects, primary, options) };
 }

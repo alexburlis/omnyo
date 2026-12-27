@@ -334,6 +334,8 @@ export function installPluginRuntime(): void {
   };
 }
 
+const PLUGIN_INVENTORY_DEADLINE_MS = 10_000;
+
 async function fetchEnabledPluginList(queryClient: QueryClient) {
   let requestedAuthRefresh = false;
 
@@ -342,6 +344,7 @@ async function fetchEnabledPluginList(queryClient: QueryClient) {
       return await boundedFrontendRead(
         queryClient.fetchQuery(pluginListQueryOptions({ enabled: true })),
         "Plugin inventory",
+        PLUGIN_INVENTORY_DEADLINE_MS,
       );
     } catch (error) {
       if (isCancelledError(error)) continue;

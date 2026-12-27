@@ -2,7 +2,14 @@ import { spawn } from "node:child_process";
 import { constants as fsConstants } from "node:fs";
 import fs from "node:fs/promises";
 import { userInfo } from "node:os";
-import { basename, delimiter, isAbsolute, resolve, win32 } from "node:path";
+import {
+  basename,
+  delimiter,
+  isAbsolute,
+  join,
+  resolve,
+  win32,
+} from "node:path";
 import { fileURLToPath } from "node:url";
 import type { AgentRuntimeOptions } from "@omnyo/agent-runtime";
 import { assignIfDefined } from "@omnyo/config/objects";
@@ -13,6 +20,26 @@ interface ResolveLocalOmnyoExecutablePathOptions {
   cliRuntimePath?: string;
 }
 
+export const PRESERVED_SHELL_ENV_KEYS = [
+  "NPM_CONFIG_PREFIX",
+  "NVM_DIR",
+  "FNM_DIR",
+  "VOLTA_HOME",
+  "HTTP_PROXY",
+  "HTTPS_PROXY",
+  "NO_PROXY",
+  "http_proxy",
+  "https_proxy",
+  "no_proxy",
+  "CARGO_HOME",
+  "CODEX_HOME",
+  "CLAUDE_CONFIG_DIR",
+] as const;
+
+const PRESERVED_SHELL_ENV_KEY_SET: ReadonlySet<string> = new Set(
+  PRESERVED_SHELL_ENV_KEYS,
+);
+
 interface PrepareRuntimeShellEnvOptions {
   cliExecutableDirectory: string;
   cliExecutablePath?: string;
@@ -20,6 +47,7 @@ interface PrepareRuntimeShellEnvOptions {
   hostDaemonPort?: number;
   serverUrl: string;
   inheritedPath?: string;
+  inheritedShellVars?: NodeJS.ProcessEnv;
   powershellExecutionPolicy?: string | null;
 }
 
@@ -64,7 +92,7 @@ const SHELL_ENV_COMMAND = [
   `printf '%s\\n' ${SHELL_ENV_END_MARKER}`,
 ].join("; ");
 
-const USER_SHELL_ENV_TIMEOUT_MS = 3_000;
+const USER_SHELL_ENV_TIMEOUT_MS = 10_000;
 
 const POWERSHELL_EXECUTION_POLICY_VARIABLE = "PSExecutionPolicyPreference";
 
@@ -171,13 +199,25 @@ async function requireCliRuntimePath(cliRuntimePath: string): Promise<void> {
   }
 }
 
-function prependPath(
-  executableDirectoryPath: string,
+function prependPathEntries(
+  prefixEntries: readonly string[],
   inheritedPath?: string,
 ): string {
-  return inheritedPath
-    ? `${executableDirectoryPath}${delimiter}${inheritedPath}`
-    : executableDirectoryPath;
+  const seen = new Set<string>();
+  const ordered: string[] = [];
+
+  for (const rawEntry of [
+    ...prefixEntries,
+    ...(inheritedPath ? inheritedPath.split(delimiter) : []),
+  ]) {
+    const entry = rawEntry.trim();
+
+    if (entry.length === 0 || seen.has(entry)) continue;
+    seen.add(entry);
+    ordered.push(entry);
+  }
+
+  return ordered.join(delimiter);
 }
 
 function defaultSpawnUserShellEnv(
@@ -364,7 +404,12 @@ function userShellEnvArgSets(shell: string): string[][] {
   ];
 }
 
-function parsePathFromUserShellEnv(stdout: string): string | null {
+export interface ParsedUserShellEnv {
+  path: string | null;
+  vars: Record<string, string>;
+}
+
+export function parseUserShellEnv(stdout: string): ParsedUserShellEnv {
   const lines = stdout.split(/\r?\n/u);
 
   const startIndex = lines.findIndex(
@@ -372,7 +417,7 @@ function parsePathFromUserShellEnv(stdout: string): string | null {
   );
 
   if (startIndex === -1) {
-    return null;
+    return { path: null, vars: {} };
   }
 
   const endIndex = lines.findIndex(
@@ -380,20 +425,29 @@ function parsePathFromUserShellEnv(stdout: string): string | null {
   );
 
   if (endIndex === -1) {
-    return null;
+    return { path: null, vars: {} };
   }
+
+  let pathValue: string | null = null;
+  const vars: Record<string, string> = {};
 
   for (const line of lines.slice(startIndex + 1, endIndex)) {
-    if (!line.startsWith("PATH=")) {
-      continue;
+    const separator = line.indexOf("=");
+
+    if (separator <= 0) continue;
+    const key = line.slice(0, separator);
+    const value = line.slice(separator + 1).trim();
+
+    if (value.length === 0) continue;
+
+    if (key === "PATH") {
+      pathValue = value;
+    } else if (PRESERVED_SHELL_ENV_KEY_SET.has(key)) {
+      vars[key] = value;
     }
-
-    const pathValue = line.slice("PATH=".length).trim();
-
-    return pathValue.length > 0 ? pathValue : null;
   }
 
-  return null;
+  return { path: pathValue, vars };
 }
 
 function windowsEnvironmentValue(
@@ -640,15 +694,18 @@ export async function resolvePowerShellExecutionPolicyDefault(
   return DEFAULT_POWERSHELL_EXECUTION_POLICY;
 }
 
-async function resolveUserShellPathWithPrevious(
+async function resolveUserShellEnvWithPrevious(
   options: ResolveUserShellPathOptions,
-  previousPath: string | null,
-): Promise<string | null> {
+  previousEnv: ParsedUserShellEnv,
+): Promise<ParsedUserShellEnv> {
   const env = options.env ?? process.env;
   const platform = options.platform ?? process.platform;
 
   if (platform === "win32") {
-    return (await resolveWindowsRegistryPath(options, env)) ?? previousPath;
+    const path =
+      (await resolveWindowsRegistryPath(options, env)) ?? previousEnv.path;
+
+    return { path, vars: { ...previousEnv.vars } };
   }
 
   const accountShell =
@@ -659,7 +716,7 @@ async function resolveUserShellPathWithPrevious(
   const shell = resolveUserShellCommand(platform, accountShell);
 
   if (!shell) {
-    return null;
+    return { path: null, vars: {} };
   }
 
   const spawnUserShellEnv =
@@ -680,39 +737,50 @@ async function resolveUserShellPathWithPrevious(
       result.signal !== null ||
       result.status !== 0
     ) {
-      if (index === 0 && previousPath !== null) {
-        return previousPath;
+      if (index === 0 && previousEnv.path !== null) {
+        return previousEnv;
       }
 
       continue;
     }
 
-    const path = parsePathFromUserShellEnv(result.stdout);
+    const parsed = parseUserShellEnv(result.stdout);
 
-    if (path !== null) {
-      return path;
+    if (parsed.path !== null) {
+      return parsed;
     }
 
-    if (index === 0 && previousPath !== null) {
-      return previousPath;
+    if (index === 0 && previousEnv.path !== null) {
+      return previousEnv;
     }
   }
 
-  return null;
+  return { path: null, vars: {} };
+}
+
+export function createUserShellEnvResolver(
+  options: ResolveUserShellPathOptions = {},
+): () => Promise<ParsedUserShellEnv> {
+  let previousEnv: ParsedUserShellEnv = { path: null, vars: {} };
+
+  return async () => {
+    const resolved = await resolveUserShellEnvWithPrevious(
+      options,
+      previousEnv,
+    );
+
+    if (resolved.path !== null) previousEnv = resolved;
+
+    return resolved;
+  };
 }
 
 export function createUserShellPathResolver(
   options: ResolveUserShellPathOptions = {},
 ): () => Promise<string | null> {
-  let previousPath: string | null = null;
+  const resolveEnv = createUserShellEnvResolver(options);
 
-  return async () => {
-    const path = await resolveUserShellPathWithPrevious(options, previousPath);
-
-    if (path !== null) previousPath = path;
-
-    return path;
-  };
+  return async () => (await resolveEnv()).path;
 }
 
 export async function resolveLocalOmnyoExecutablePath(
@@ -749,14 +817,33 @@ export function prepareRuntimeShellEnv(
     options.cliExecutablePath ??
     resolveOmnyoExecutablePathInDirectory(options.cliExecutableDirectory);
 
+  const managedToolBins = options.dataDir
+    ? [
+        join(options.dataDir, "tools", "bin"),
+        process.platform === "win32"
+          ? join(options.dataDir, "tools", "npm")
+          : join(options.dataDir, "tools", "npm", "bin"),
+      ]
+    : [];
+
   const shellEnv: NonNullable<AgentRuntimeOptions["shellEnv"]> = {
-    PATH: prependPath(
-      options.cliExecutableDirectory,
+    PATH: prependPathEntries(
+      [options.cliExecutableDirectory, ...managedToolBins],
       options.inheritedPath ?? process.env.PATH,
     ),
     OMNYO_CLI: omnyoExecutablePath,
     OMNYO_SERVER_URL: options.serverUrl,
   };
+
+  if (options.inheritedShellVars !== undefined) {
+    for (const key of PRESERVED_SHELL_ENV_KEYS) {
+      const value = options.inheritedShellVars[key];
+
+      if (typeof value === "string" && value.length > 0) {
+        shellEnv[key] = value;
+      }
+    }
+  }
 
   assignIfDefined({
     key: "OMNYO_DATA_DIR",

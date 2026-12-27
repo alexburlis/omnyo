@@ -457,4 +457,15 @@ describe("Codex credential health and usage", () => {
     expect(retryHeaders.get("authorization")).toBe(`Bearer ${accessToken}`);
     expect(retryHeaders.get("chatgpt-account-id")).toBe("account-123");
   });
+
+  it("installs Codex under <dataDir>/tools/npm when OMNYO_DATA_DIR is set", () => {
+    const dataDir = path.join(path.sep, "tmp", "omnyo-codex-data");
+    const prefix = __testing.managedNpmPrefix({ OMNYO_DATA_DIR: dataDir });
+    expect(prefix).toBe(path.join(dataDir, "tools", "npm"));
+    expect(__testing.codexNpmInstallCommand(null, prefix)).toEqual({
+      command: process.platform === "win32" ? "npm.cmd" : "npm",
+      args: ["install", "-g", "--prefix", prefix, "@openai/codex@latest"],
+      displayCommand: `${process.platform === "win32" ? "npm.cmd" : "npm"} install -g --prefix ${prefix} @openai/codex@latest`,
+    });
+  });
 });

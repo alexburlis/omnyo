@@ -1,4 +1,4 @@
-import type { Point } from "./geometry.js";
+import type { Point, Rect } from "./geometry.js";
 
 export interface Viewport {
   x: number;
@@ -58,12 +58,7 @@ export function zoomAround(viewport: Viewport, factor: number, pivot: Point): Vi
   };
 }
 
-export interface WorldBox {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-}
+export type WorldBox = Rect;
 
 export interface CanvasSize {
   width: number;

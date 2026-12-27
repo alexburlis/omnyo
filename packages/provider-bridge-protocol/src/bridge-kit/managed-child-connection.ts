@@ -14,36 +14,49 @@ export interface StderrTailCollector {
   append: (text: string) => void;
 }
 
+function utf8Tail(text: string, maxBytes: number): string {
+  if (maxBytes <= 0) return "";
+
+  if (Buffer.byteLength(text) <= maxBytes) return text;
+  const bytes = Buffer.from(text);
+  let offset = bytes.length - maxBytes;
+
+  while (offset < bytes.length && (bytes[offset]! & 0xc0) === 0x80) offset++;
+
+  return bytes.toString("utf8", offset);
+}
+
 export function createStderrTailCollector(
   stream: NodeJS.ReadableStream | null | undefined,
   options: StderrTailCollectorOptions = {},
 ): StderrTailCollector {
   const maxChunks = options.maxChunks ?? 40;
-  const maxLineBytes = options.maxLineBytes ?? 64 * 1024;
   const maxBytes = options.maxBytes ?? 64 * 1024;
+  const maxLineBytes = Math.min(options.maxLineBytes ?? 64 * 1024, maxBytes);
   const ring: string[] = [];
-  let totalBytes = 0;
   let partialLine = "";
 
-  const append = (text: string): void => {
-    const trimmed = text.trim();
+  let totalBytes = 0;
 
-    if (!trimmed) return;
+  function addChunk(chunks: string[], size: number, chunk: string): number {
+    size += Buffer.byteLength(chunk) + (chunks.length > 0 ? 1 : 0);
+    chunks.push(chunk);
 
-    const clipped =
-      Buffer.byteLength(trimmed) > maxLineBytes
-        ? `${Buffer.from(trimmed).subarray(0, maxLineBytes).toString("utf8")}…`
-        : trimmed;
-
-    ring.push(clipped);
-    totalBytes += Buffer.byteLength(clipped);
-
-    while (ring.length > maxChunks || totalBytes > maxBytes) {
-      const removed = ring.shift();
+    while (chunks.length > maxChunks || size > maxBytes) {
+      const removed = chunks.shift();
 
       if (removed === undefined) break;
-      totalBytes -= Buffer.byteLength(removed);
+      size -= Buffer.byteLength(removed) + (chunks.length > 0 ? 1 : 0);
     }
+
+    return size;
+  }
+
+  const append = (text: string): void => {
+    const clipped = utf8Tail(text.trim(), maxLineBytes);
+
+    if (!clipped) return;
+    totalBytes = addChunk(ring, totalBytes, clipped);
 
     if (options.mirrorPrefix !== undefined) {
       process.stderr.write(`${options.mirrorPrefix}${clipped}\n`);
@@ -57,7 +70,7 @@ export function createStderrTailCollector(
 
     const flushChunk = (text: string): void => {
       const lines = (partialLine + text).split(/\r\n|\r(?!$)|\n/u);
-      partialLine = (lines.pop() ?? "").slice(-maxLineBytes);
+      partialLine = utf8Tail(lines.pop() ?? "", maxLineBytes);
 
       for (const line of lines) {
         append(line);
@@ -80,7 +93,11 @@ export function createStderrTailCollector(
   const currentChunks = (): readonly string[] => {
     const partial = partialLine.replace(/\r$/u, "").trim();
 
-    return partial ? [...ring, partial] : [...ring];
+    const chunks = [...ring];
+
+    if (partial) addChunk(chunks, totalBytes, partial);
+
+    return chunks;
   };
 
   return {

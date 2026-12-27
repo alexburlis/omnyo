@@ -10,7 +10,7 @@ import { compileDraft } from "../src/definition/draft.js";
 import { validateDefinition } from "../src/definition/validate.js";
 import type { ActionInvocation } from "../src/runtime/adapter.js";
 import { createSentryAutoSolveDraft } from "../templates/index.js";
-import { setup, signal } from "./runtime-fixtures.js";
+import { sentryStepDriver, setup, signal } from "./runtime-fixtures.js";
 
 const hosts: FakePluginHost[] = [];
 
@@ -330,23 +330,7 @@ describe("Sentry Auto-Solve template", () => {
   it("executes a full webhook -> reproduce -> solve -> review retry -> auto-merge -> triage -> cleanup cycle", async () => {
     const f = setup();
 
-    const completeStep = async (
-      expectedStateId: string,
-      outcome: string,
-      payload: Record<string, string | number | boolean> = {},
-    ) => {
-      await f.service.tick();
-      const inv = f.adapter.starts.at(-1);
-      expect(inv?.state.id).toBe(expectedStateId);
-      f.adapter.settle(inv!, {
-        status: "quiescent",
-        confirmedLive: false,
-        result: { type: "result", outcome, payload },
-      });
-      f.advance(35_000);
-      await f.service.tick();
-      await f.service.tick();
-    };
+    const completeStep = sentryStepDriver(f);
 
     try {
       const machine = f.service.createMachine({
@@ -466,23 +450,7 @@ describe("Sentry Auto-Solve template", () => {
   it("respects local deliveryMode, skipped reproduction/review, and pause-for-review on failure", async () => {
     const f = setup();
 
-    const completeStep = async (
-      expectedStateId: string,
-      outcome: string,
-      payload: Record<string, string | number | boolean> = {},
-    ) => {
-      await f.service.tick();
-      const inv = f.adapter.starts.at(-1);
-      expect(inv?.state.id).toBe(expectedStateId);
-      f.adapter.settle(inv!, {
-        status: "quiescent",
-        confirmedLive: false,
-        result: { type: "result", outcome, payload },
-      });
-      f.advance(35_000);
-      await f.service.tick();
-      await f.service.tick();
-    };
+    const completeStep = sentryStepDriver(f);
 
     try {
       const localMachine = f.service.createMachine({

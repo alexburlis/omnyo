@@ -2,6 +2,9 @@ import { useContext, type KeyboardEvent, type MouseEvent } from "react";
 import { NodeViewWrapper, type NodeViewProps } from "@tiptap/react";
 import {
   PROMPT_MENTION_PILL_CLASS,
+  promptMentionPillClassName,
+  promptMentionPillParts,
+  promptMentionPillVariant,
   promptMentionTooltipLabel,
 } from "@/components/promptbox/mentions/prompt-mention-display";
 import { PromptMentionIcon } from "@/components/promptbox/mentions/PromptMentionIcon";
@@ -112,15 +115,20 @@ export function PromptMentionPillNodeView({
       }
     : undefined;
 
+  const variant = promptMentionPillVariant(resource);
+  const parts = promptMentionPillParts(resource);
+
   return (
     <NodeViewWrapper
       as="span"
-      className={cn(
-        EDITOR_MENTION_PILL_CLASS,
+      className={promptMentionPillClassName(
+        resource,
+        "group selection:bg-transparent [&_*]:selection:bg-transparent",
         selectedClass,
         activate && "cursor-pointer",
       )}
       {...promptMentionClipboardDataAttributes(attrs)}
+      data-prompt-mention-kind={variant}
       role={activate ? "button" : undefined}
       tabIndex={activate ? 0 : undefined}
       aria-label={activationLabel}
@@ -129,11 +137,28 @@ export function PromptMentionPillNodeView({
     >
       <PromptMentionIcon
         resource={resource}
-        className="-ml-px size-4 shrink-0 self-center"
+        className={cn(
+          "-ml-px shrink-0 self-center",
+          variant === "default" ? "size-4" : "size-3.5",
+        )}
       />
-      <span className={cn("truncate", activate && "group-hover:underline")}>
-        {resource.label}
+      {parts.trigger !== null ? (
+        <span className="prompt-mention-pill__trigger">{parts.trigger}</span>
+      ) : null}
+      <span
+        className={cn(
+          "prompt-mention-pill__label truncate",
+          activate && "group-hover:underline",
+        )}
+        title={title}
+      >
+        {parts.label}
       </span>
+      {parts.kindTag !== null ? (
+        <span className="prompt-mention-pill__kind" aria-hidden="true">
+          {parts.kindTag}
+        </span>
+      ) : null}
     </NodeViewWrapper>
   );
 }

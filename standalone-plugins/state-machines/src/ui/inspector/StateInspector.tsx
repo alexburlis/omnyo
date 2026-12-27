@@ -54,7 +54,6 @@ export interface StateInspectorProps {
   stateTitles: ReadonlyMap<string, string>;
   contextSchema: ContextSchema;
   environments: readonly EnvironmentOption[] | undefined;
-  projectId: string | null;
   standingAuthority: { reference: string; scope: string } | null;
   /**
    * The whole machine. When given, transition rows show each neighbour's
@@ -288,6 +287,23 @@ function ReadOnlyTransitions(props: StateInspectorProps) {
   const main = sorted.filter((edge) => !isException(edge));
   const exceptions = sorted.filter(isException);
 
+  const transitionList = (edges: readonly DraftTransition[], exception: boolean) => (
+    <ul className="stm-next-list">
+      {edges.map((edge) => (
+        <li key={edge.id}>
+          <TransitionRow
+            edge={edge}
+            otherId={edge.to}
+            direction="out"
+            exception={exception}
+            props={props}
+            states={states}
+          />
+        </li>
+      ))}
+    </ul>
+  );
+
   return (
     <>
       <Section title="Next" collapsible={false}>
@@ -298,39 +314,11 @@ function ReadOnlyTransitions(props: StateInspectorProps) {
               : "No transitions yet."}
           </p>
         ) : null}
-        {main.length > 0 ? (
-          <ul className="stm-next-list">
-            {main.map((edge) => (
-              <li key={edge.id}>
-                <TransitionRow
-                  edge={edge}
-                  otherId={edge.to}
-                  direction="out"
-                  exception={false}
-                  props={props}
-                  states={states}
-                />
-              </li>
-            ))}
-          </ul>
-        ) : null}
+        {main.length > 0 ? transitionList(main, false) : null}
         {exceptions.length > 0 ? (
           <div className="stm-exception-group">
             <p className="stm-exception-heading">If something goes wrong</p>
-            <ul className="stm-next-list">
-              {exceptions.map((edge) => (
-                <li key={edge.id}>
-                  <TransitionRow
-                    edge={edge}
-                    otherId={edge.to}
-                    direction="out"
-                    exception
-                    props={props}
-                    states={states}
-                  />
-                </li>
-              ))}
-            </ul>
+            {transitionList(exceptions, true)}
           </div>
         ) : null}
       </Section>
@@ -637,7 +625,7 @@ function ReadOnlyStateInspector(props: StateInspectorProps) {
 }
 
 function EditableStateInspector(props: StateInspectorProps) {
-  const { state, editable, dispatch, problems } = props;
+  const { state, dispatch, problems } = props;
   const path = `/states/${props.stateIndex}`;
 
   const update = (label: string, fn: (state: DraftState) => DraftState) =>
@@ -654,7 +642,7 @@ function EditableStateInspector(props: StateInspectorProps) {
           label="Title"
           value={state.title}
           maxLength={48}
-          disabled={!editable}
+          disabled={false}
           error={problemFor(problems, `${path}/title`)}
           inputRef={props.titleRef}
           onCommit={(title) =>
@@ -667,7 +655,7 @@ function EditableStateInspector(props: StateInspectorProps) {
             label="Subtitle"
             value={state.subtitle}
             maxLength={48}
-            disabled={!editable}
+            disabled={false}
             hint="Optional. Shown under the title."
             onCommit={(subtitle) =>
               update("Edit subtitle", (current) =>
@@ -681,7 +669,7 @@ function EditableStateInspector(props: StateInspectorProps) {
           value={idDraft ?? state.id}
           mono
           maxLength={48}
-          disabled={!editable || props.published}
+          disabled={props.published}
           hint={
             props.published
               ? "Used by published versions."
@@ -708,11 +696,7 @@ function EditableStateInspector(props: StateInspectorProps) {
               begins here.
             </p>
           ) : (
-            <Button
-              variant="secondary"
-              disabled={!editable}
-              onClick={() => dispatch(setInitialOperation(state.id))}
-            >
+            <Button variant="secondary" onClick={() => dispatch(setInitialOperation(state.id))}>
               Make initial
             </Button>
           )}
@@ -721,29 +705,17 @@ function EditableStateInspector(props: StateInspectorProps) {
       {state.kind === "agent" ? <AgentSection {...props} state={state} path={path} /> : null}
       {state.kind === "command" ? <CommandSection {...props} state={state} path={path} /> : null}
       {state.kind === "wait" ? (
-        <WaitSection
-          state={state}
-          editable={editable}
-          update={update}
-          problems={problems}
-          path={path}
-        />
+        <WaitSection state={state} update={update} problems={problems} path={path} />
       ) : null}
       {state.kind === "manual" ? (
-        <ManualSection
-          state={state}
-          editable={editable}
-          update={update}
-          problems={problems}
-          path={path}
-        />
+        <ManualSection state={state} update={update} problems={problems} path={path} />
       ) : null}
       {state.kind === "end" ? (
         <Section title="Outcome">
           <RadioField
             label="Outcome"
             value={state.outcome}
-            disabled={!editable}
+            disabled={false}
             options={[
               { value: "success", label: "Success" },
               { value: "failure", label: "Failure" },
@@ -758,7 +730,7 @@ function EditableStateInspector(props: StateInspectorProps) {
             label="Reason"
             value={state.reason}
             maxLength={1024}
-            disabled={!editable}
+            disabled={false}
             onCommit={(reason) =>
               update("Edit end reason", (current) =>
                 current.kind === "end" ? { ...current, reason } : current,
@@ -785,7 +757,7 @@ function environmentOptions(environments: readonly EnvironmentOption[] | undefin
 }
 
 function AgentSection(props: StateInspectorProps & { state: AgentDraftState; path: string }) {
-  const { state, editable, path, problems } = props;
+  const { state, path, problems } = props;
 
   const update = (
     label: string,
@@ -804,7 +776,7 @@ function AgentSection(props: StateInspectorProps & { state: AgentDraftState; pat
         value={state.action.prompt ?? ""}
         rows={6}
         maxLength={32768}
-        disabled={!editable}
+        disabled={false}
         hint="Use {{context.name}} to insert context values."
         error={problemFor(problems, `${path}/action/prompt`)}
         onCommit={(prompt) =>
@@ -818,7 +790,7 @@ function AgentSection(props: StateInspectorProps & { state: AgentDraftState; pat
         label="Runs in"
         value={state.action.environmentId}
         options={environmentOptions(props.environments)}
-        disabled={!editable}
+        disabled={false}
         placeholder={
           props.environments === undefined ? "Loading environments…" : "Choose an environment"
         }
@@ -830,7 +802,7 @@ function AgentSection(props: StateInspectorProps & { state: AgentDraftState; pat
       <ModelField
         value={state.action.execution}
         environmentId={state.action.environmentId}
-        disabled={!editable}
+        disabled={false}
         error={problemFor(problems, `${path}/action/execution`)}
         onCommit={(execution) => update("Choose model", (action) => ({ ...action, execution }))}
       />
@@ -838,14 +810,13 @@ function AgentSection(props: StateInspectorProps & { state: AgentDraftState; pat
         value={state.action.permissionMode}
         providerId={state.action.execution?.providerId ?? null}
         environmentId={state.action.environmentId}
-        disabled={!editable}
+        disabled={false}
         onCommit={(permissionMode) =>
           update("Change permission mode", (action) => ({ ...action, permissionMode }))
         }
       />
       <OutcomesEditor
         outcomes={state.action.result.outcomes}
-        editable={editable}
         error={problemFor(problems, `${path}/action/result`)}
         onChange={(outcomes) =>
           update("Edit result outcomes", (action) => ({ ...action, result: { outcomes } }))
@@ -861,12 +832,10 @@ function AgentSection(props: StateInspectorProps & { state: AgentDraftState; pat
 
 function OutcomesEditor({
   outcomes,
-  editable,
   error,
   onChange,
 }: {
   outcomes: readonly ResultOutcome[];
-  editable: boolean;
   error: string | null;
   onChange(outcomes: ResultOutcome[]): void;
 }) {
@@ -886,37 +855,33 @@ function OutcomesEditor({
                 <code className="font-mono">{outcome.name}</code>
                 <span className="stm-edit-item-meta">{outcomeFields(outcome)}</span>
               </span>
-              {editable ? (
-                <IconButton
-                  icon="X"
-                  label={`Remove outcome ${outcome.name}`}
-                  onClick={() => onChange(outcomes.filter((item) => item.name !== outcome.name))}
-                />
-              ) : null}
+              <IconButton
+                icon="X"
+                label={`Remove outcome ${outcome.name}`}
+                onClick={() => onChange(outcomes.filter((item) => item.name !== outcome.name))}
+              />
             </li>
           ))}
         </ul>
       ) : null}
-      {editable ? (
-        <div className="stm-add-row">
-          <input
-            className="stm-input font-mono"
-            aria-label="New outcome name"
-            placeholder="pr-opened"
-            value={name}
-            onChange={(event) => setName(event.target.value)}
-          />
-          <Button
-            disabled={!valid}
-            onClick={() => {
-              onChange([...outcomes, { name, fields: [] }]);
-              setName("");
-            }}
-          >
-            Add outcome
-          </Button>
-        </div>
-      ) : null}
+      <div className="stm-add-row">
+        <input
+          className="stm-input font-mono"
+          aria-label="New outcome name"
+          placeholder="pr-opened"
+          value={name}
+          onChange={(event) => setName(event.target.value)}
+        />
+        <Button
+          disabled={!valid}
+          onClick={() => {
+            onChange([...outcomes, { name, fields: [] }]);
+            setName("");
+          }}
+        >
+          Add outcome
+        </Button>
+      </div>
       {error ? (
         <p className="stm-field-error">{error}</p>
       ) : (
@@ -927,7 +892,7 @@ function OutcomesEditor({
 }
 
 function CommandSection(props: StateInspectorProps & { state: CommandDraftState; path: string }) {
-  const { state, editable, path, problems } = props;
+  const { state, path, problems } = props;
 
   const update = (
     label: string,
@@ -951,7 +916,7 @@ function CommandSection(props: StateInspectorProps & { state: CommandDraftState;
         value={programText}
         mono
         maxLength={8192}
-        disabled={!editable}
+        disabled={false}
         placeholder="pnpm"
         error={problemFor(problems, `${path}/action/argv`)}
         onCommit={(literal) =>
@@ -972,7 +937,6 @@ function CommandSection(props: StateInspectorProps & { state: CommandDraftState;
               <ArgumentRow
                 key={index}
                 part={part}
-                editable={editable}
                 contextPaths={scalarPaths}
                 isFirst={index === 0}
                 isLast={index === args.length - 1}
@@ -1010,24 +974,22 @@ function CommandSection(props: StateInspectorProps & { state: CommandDraftState;
             ))}
           </ol>
         ) : null}
-        {editable ? (
-          <div>
-            <Button
-              variant="ghost"
-              icon="Plus"
-              disabled={programText.length === 0}
-              disabledReason="Enter a program first."
-              onClick={() =>
-                update("Add argument", (action) => ({
-                  ...action,
-                  argv: [...action.argv, { literal: "" }],
-                }))
-              }
-            >
-              Argument
-            </Button>
-          </div>
-        ) : null}
+        <div>
+          <Button
+            variant="ghost"
+            icon="Plus"
+            disabled={programText.length === 0}
+            disabledReason="Enter a program first."
+            onClick={() =>
+              update("Add argument", (action) => ({
+                ...action,
+                argv: [...action.argv, { literal: "" }],
+              }))
+            }
+          >
+            Argument
+          </Button>
+        </div>
         <p className="stm-field-hint">No shell. Arguments are passed as-is.</p>
       </div>
       <CommitInput
@@ -1035,7 +997,7 @@ function CommandSection(props: StateInspectorProps & { state: CommandDraftState;
         value={state.action.cwd}
         mono
         maxLength={1024}
-        disabled={!editable}
+        disabled={false}
         hint="Relative to the environment's root."
         onCommit={(cwd) => update("Edit working directory", (action) => ({ ...action, cwd }))}
       />
@@ -1043,7 +1005,7 @@ function CommandSection(props: StateInspectorProps & { state: CommandDraftState;
         label="Runs in"
         value={state.action.environmentId}
         options={environmentOptions(props.environments)}
-        disabled={!editable}
+        disabled={false}
         placeholder={
           props.environments === undefined ? "Loading environments…" : "Choose an environment"
         }
@@ -1056,7 +1018,7 @@ function CommandSection(props: StateInspectorProps & { state: CommandDraftState;
         label="Success exit codes"
         value={state.action.successExitCodes.join(", ")}
         mono
-        disabled={!editable}
+        disabled={false}
         hint="Exit code 0 by default."
         onCommit={(text) => {
           const codes = text
@@ -1083,7 +1045,6 @@ function CommandSection(props: StateInspectorProps & { state: CommandDraftState;
 
 function ArgumentRow({
   part,
-  editable,
   contextPaths: paths,
   onChange,
   onRemove,
@@ -1092,7 +1053,6 @@ function ArgumentRow({
   isLast,
 }: {
   part: ArgvPart;
-  editable: boolean;
   contextPaths: readonly string[];
   onChange(part: ArgvPart): void;
   onRemove(): void;
@@ -1120,7 +1080,6 @@ function ArgumentRow({
           className="stm-input font-mono"
           aria-label="Argument text"
           value={text}
-          disabled={!editable}
           onChange={(event) => setText(event.target.value)}
           onBlur={() => text !== part.literal && onChange({ literal: text })}
         />
@@ -1129,7 +1088,6 @@ function ArgumentRow({
           className="stm-input font-mono"
           aria-label="Context value"
           value={part.contextPath}
-          disabled={!editable}
           onChange={(event) => onChange({ contextPath: event.target.value })}
         >
           {paths.map((path) => (
@@ -1143,7 +1101,6 @@ function ArgumentRow({
         className="stm-input stm-argv-source"
         aria-label="Argument source"
         value={mode}
-        disabled={!editable}
         onChange={(event) =>
           onChange(
             event.target.value === "literal" ? { literal: "" } : { contextPath: paths[0] ?? "" },
@@ -1155,23 +1112,21 @@ function ArgumentRow({
           Context
         </option>
       </select>
-      {editable ? (
-        <span className="stm-row-actions">
-          <IconButton
-            icon="ArrowUp"
-            label="Move argument up"
-            disabled={isFirst}
-            onClick={() => onMove(-1)}
-          />
-          <IconButton
-            icon="ArrowDown"
-            label="Move argument down"
-            disabled={isLast}
-            onClick={() => onMove(1)}
-          />
-          <IconButton icon="X" label="Remove argument" onClick={onRemove} />
-        </span>
-      ) : null}
+      <span className="stm-row-actions">
+        <IconButton
+          icon="ArrowUp"
+          label="Move argument up"
+          disabled={isFirst}
+          onClick={() => onMove(-1)}
+        />
+        <IconButton
+          icon="ArrowDown"
+          label="Move argument down"
+          disabled={isLast}
+          onClick={() => onMove(1)}
+        />
+        <IconButton icon="X" label="Remove argument" onClick={onRemove} />
+      </span>
     </li>
   );
 }
@@ -1179,7 +1134,7 @@ function ArgumentRow({
 function ActionPolicy(
   props: StateInspectorProps & { state: AgentDraftState | CommandDraftState; path: string },
 ) {
-  const { state, editable } = props;
+  const { state } = props;
 
   const update = (
     label: string,
@@ -1200,7 +1155,7 @@ function ActionPolicy(
           <SelectField
             label="Attempts in total"
             value={String(state.maxAttempts)}
-            disabled={!editable}
+            disabled={false}
             options={[
               { value: "1", label: "1" },
               { value: "2", label: "2" },
@@ -1215,7 +1170,7 @@ function ActionPolicy(
             valueMs={state.deadlineMs}
             minMs={60_000}
             maxMs={7_200_000}
-            disabled={!editable}
+            disabled={false}
             onCommit={(deadlineMs) =>
               update("Change deadline", (current) => ({ ...current, deadlineMs }))
             }
@@ -1233,7 +1188,7 @@ function ActionPolicy(
           label="Effect"
           value={state.effect}
           options={EFFECT_OPTIONS}
-          disabled={!editable}
+          disabled={false}
           onChange={(effect) => update("Change effect", (current) => ({ ...current, effect }))}
         />
         {state.effect === "external-write" ? (
@@ -1243,7 +1198,7 @@ function ActionPolicy(
           label="Target"
           value={state.effectTarget}
           maxLength={1024}
-          disabled={!editable}
+          disabled={false}
           hint="The project, repository or channel this step acts on."
           onCommit={(effectTarget) =>
             effectTarget.trim().length > 0 &&
@@ -1256,7 +1211,7 @@ function ActionPolicy(
         <SelectField
           label="Category (display only)"
           value={state.annotations.category ?? "none"}
-          disabled={!editable}
+          disabled={false}
           options={[
             { value: "none", label: "None" },
             { value: "repository", label: "Repository" },
@@ -1276,13 +1231,11 @@ function ActionPolicy(
 
 function WaitSection({
   state,
-  editable,
   update,
   problems,
   path,
 }: {
   state: WaitDraftState;
-  editable: boolean;
   update(label: string, fn: (state: DraftState) => DraftState): void;
   problems: readonly Problem[];
   path: string;
@@ -1311,18 +1264,16 @@ function WaitSection({
                   <span>Check every {formatEvery(trigger.everyMs)}</span>
                 )}
               </span>
-              {editable ? (
-                <IconButton
-                  icon="X"
-                  label="Remove trigger"
-                  onClick={() =>
-                    set(
-                      "Remove trigger",
-                      state.triggers.filter((_, itemIndex) => itemIndex !== index),
-                    )
-                  }
-                />
-              ) : null}
+              <IconButton
+                icon="X"
+                label="Remove trigger"
+                onClick={() =>
+                  set(
+                    "Remove trigger",
+                    state.triggers.filter((_, itemIndex) => itemIndex !== index),
+                  )
+                }
+              />
             </li>
           ))}
         </ul>
@@ -1330,64 +1281,57 @@ function WaitSection({
         <p className="stm-empty-text">Nothing wakes this state yet.</p>
       )}
       {triggersError === null ? null : <p className="stm-field-error">{triggersError}</p>}
-      {editable ? (
-        <>
-          <div className="stm-add-row">
-            <input
-              className="stm-input font-mono"
-              aria-label="Event type"
-              placeholder="source.new-sha"
-              value={eventType}
-              onChange={(event) => setEventType(event.target.value)}
-            />
-            <Button
-              disabled={eventType.trim().length === 0}
-              onClick={() => {
-                set("Add event trigger", [
-                  ...state.triggers,
-                  { kind: "event", eventType: eventType.trim(), filter: {} },
-                ]);
-                setEventType("");
-              }}
-            >
-              Add event
-            </Button>
-          </div>
-          {check === undefined ? (
-            <div>
-              <Button
-                variant="ghost"
-                icon="Clock"
-                onClick={() =>
-                  set("Add check interval", [
-                    ...state.triggers,
-                    { kind: "check", everyMs: 5 * 60_000 },
-                  ])
-                }
-              >
-                Check every 5 minutes
-              </Button>
-            </div>
-          ) : (
-            <DurationField
-              label="Check every"
-              valueMs={check.everyMs}
-              minMs={30_000}
-              maxMs={24 * 3_600_000}
-              disabled={!editable}
-              hint="Minimum 30 seconds. Missed checks coalesce."
-              onCommit={(everyMs) =>
-                set(
-                  "Change check interval",
-                  state.triggers.map((trigger) =>
-                    trigger.kind === "check" ? { kind: "check", everyMs } : trigger,
-                  ),
-                )
-              }
-            />
-          )}
-        </>
-      ) : null}
+      <div className="stm-add-row">
+        <input
+          className="stm-input font-mono"
+          aria-label="Event type"
+          placeholder="source.new-sha"
+          value={eventType}
+          onChange={(event) => setEventType(event.target.value)}
+        />
+        <Button
+          disabled={eventType.trim().length === 0}
+          onClick={() => {
+            set("Add event trigger", [
+              ...state.triggers,
+              { kind: "event", eventType: eventType.trim(), filter: {} },
+            ]);
+            setEventType("");
+          }}
+        >
+          Add event
+        </Button>
+      </div>
+      {check === undefined ? (
+        <div>
+          <Button
+            variant="ghost"
+            icon="Clock"
+            onClick={() =>
+              set("Add check interval", [...state.triggers, { kind: "check", everyMs: 5 * 60_000 }])
+            }
+          >
+            Check every 5 minutes
+          </Button>
+        </div>
+      ) : (
+        <DurationField
+          label="Check every"
+          valueMs={check.everyMs}
+          minMs={30_000}
+          maxMs={24 * 3_600_000}
+          disabled={false}
+          hint="Minimum 30 seconds. Missed checks coalesce."
+          onCommit={(everyMs) =>
+            set(
+              "Change check interval",
+              state.triggers.map((trigger) =>
+                trigger.kind === "check" ? { kind: "check", everyMs } : trigger,
+              ),
+            )
+          }
+        />
+      )}
       <p className="stm-note">
         Person actions (such as “Request promotion”) come from the instance's event catalog and only
         enter a manual gate; they authorize nothing.
@@ -1398,13 +1342,11 @@ function WaitSection({
 
 function ManualSection({
   state,
-  editable,
   update,
   problems,
   path,
 }: {
   state: ManualDraftState;
-  editable: boolean;
   update(label: string, fn: (state: DraftState) => DraftState): void;
   problems: readonly Problem[];
   path: string;
@@ -1428,7 +1370,7 @@ function ManualSection({
         label="Prompt"
         value={state.prompt}
         maxLength={8192}
-        disabled={!editable}
+        disabled={false}
         hint="Markdown. Shown on the attention card."
         onCommit={(prompt) =>
           prompt.trim().length > 0 && set("Edit gate prompt", (current) => ({ ...current, prompt }))
@@ -1448,7 +1390,6 @@ function ManualSection({
                   <input
                     type="checkbox"
                     checked={decision.evidenceRequired}
-                    disabled={!editable}
                     onChange={(event) =>
                       set("Change evidence requirement", (current) => ({
                         ...current,
@@ -1462,47 +1403,41 @@ function ManualSection({
                   />
                   <span>Evidence required</span>
                 </label>
-                {editable ? (
-                  <IconButton
-                    icon="X"
-                    label={`Remove ${decision.label}`}
-                    onClick={() => setConfirmRemove(decision.id)}
-                  />
-                ) : null}
+                <IconButton
+                  icon="X"
+                  label={`Remove ${decision.label}`}
+                  onClick={() => setConfirmRemove(decision.id)}
+                />
               </li>
             ))}
           </ul>
         ) : null}
         {decisionsError === null ? null : <p className="stm-field-error">{decisionsError}</p>}
-        {editable ? (
-          <div className="stm-add-row">
-            <input
-              className="stm-input"
-              aria-label="New decision label"
-              placeholder="Resume waiting"
-              value={label}
-              maxLength={40}
-              onChange={(event) => setLabel(event.target.value)}
-            />
-            <Button
-              disabled={
-                slug.length === 0 || state.decisions.some((decision) => decision.id === slug)
-              }
-              onClick={() => {
-                set("Add decision", (current) => ({
-                  ...current,
-                  decisions: [
-                    ...current.decisions,
-                    { id: slug, label: label.trim(), evidenceRequired: false, evidencePrompt: "" },
-                  ],
-                }));
-                setLabel("");
-              }}
-            >
-              Add decision
-            </Button>
-          </div>
-        ) : null}
+        <div className="stm-add-row">
+          <input
+            className="stm-input"
+            aria-label="New decision label"
+            placeholder="Resume waiting"
+            value={label}
+            maxLength={40}
+            onChange={(event) => setLabel(event.target.value)}
+          />
+          <Button
+            disabled={slug.length === 0 || state.decisions.some((decision) => decision.id === slug)}
+            onClick={() => {
+              set("Add decision", (current) => ({
+                ...current,
+                decisions: [
+                  ...current.decisions,
+                  { id: slug, label: label.trim(), evidenceRequired: false, evidencePrompt: "" },
+                ],
+              }));
+              setLabel("");
+            }}
+          >
+            Add decision
+          </Button>
+        </div>
         <p className="stm-field-hint">
           Decisions record operator intent. They never approve external changes.
         </p>

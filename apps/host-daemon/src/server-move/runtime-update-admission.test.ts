@@ -272,4 +272,29 @@ describe("worker update admission", () => {
     expect(service.tryAcquireRuntimeUpdateHold(0, "rt-2")).toBe(true);
     service.releaseRuntimeUpdateHold("rt-2");
   });
+
+  it("allows unrelated provider commands when a provider update hold is scoped by providerId", async () => {
+    const fixture = await createFixture();
+
+    const service = fixture.createService({
+      getRuntimeUpdateActivity: () => ({
+        commands: 0,
+        runtimes: 0,
+        terminals: 0,
+        pluginHosts: 0,
+        interactions: 0,
+      }),
+    });
+
+    expect(service.tryAcquireProviderUpdateHold(0, "prov-codex", "codex")).toBe(
+      true,
+    );
+    expect(() =>
+      service.assertDirectAccessAdmission("provider.health", "claude-code"),
+    ).not.toThrow();
+    expect(() =>
+      service.assertDirectAccessAdmission("provider.health", "codex"),
+    ).toThrow("provider CLI update");
+    service.releaseRuntimeUpdateHold("prov-codex");
+  });
 });

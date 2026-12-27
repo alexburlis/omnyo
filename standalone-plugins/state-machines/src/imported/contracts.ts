@@ -210,9 +210,8 @@ export function validateImportedFlow(flow: ImportedFlow): void {
   if (reached.size !== steps.size) throw new Error("Unreachable restricted step");
 }
 
-export const reviseInputSchema = importInputSchema.omit({ importId: true }).extend({
-  importId: z.string().min(1).max(128),
-  graphId: z.string().min(1).max(128),
+export const reviseInputSchema = importInputSchema.extend({
+  graphId: id,
   expectedGraphVersion: z.int().positive(),
 });
 

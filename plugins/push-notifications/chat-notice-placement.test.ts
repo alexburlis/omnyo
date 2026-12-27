@@ -7,17 +7,19 @@ function column(left: number) {
   return { left, top: 48, width: 760, height: 852 };
 }
 
+function desktop(left: number | null) {
+  return placeChatNotices({
+    shell,
+    column: left === null ? null : column(left),
+    viewportTop: left === null ? null : 48,
+    cardWidth: 312,
+    compact: false,
+  });
+}
+
 describe("placeChatNotices", () => {
   it("docks a persistent card beside the sidebar when the gap left of the column fits a card", () => {
-    expect(
-      placeChatNotices({
-        shell,
-        column: column(680),
-        viewportTop: 48,
-        cardWidth: 312,
-        compact: false,
-      }),
-    ).toEqual({
+    expect(desktop(680)).toEqual({
       mode: "docked",
       left: 280,
       top: 60,
@@ -27,29 +29,12 @@ describe("placeChatNotices", () => {
   });
 
   it("needs the card width plus a 20 px gutter on each side to dock", () => {
-    const place = (left: number) =>
-      placeChatNotices({
-        shell,
-        column: column(left),
-        viewportTop: 48,
-        cardWidth: 312,
-        compact: false,
-      }).mode;
-
-    expect(place(260 + 352)).toBe("docked");
-    expect(place(260 + 351)).toBe("overlay");
+    expect(desktop(260 + 352).mode).toBe("docked");
+    expect(desktop(260 + 351).mode).toBe("overlay");
   });
 
   it("overlays one card when it would cover the column", () => {
-    expect(
-      placeChatNotices({
-        shell,
-        column: column(460),
-        viewportTop: 48,
-        cardWidth: 312,
-        compact: false,
-      }),
-    ).toEqual({
+    expect(desktop(460)).toEqual({
       mode: "overlay",
       left: 276,
       top: 60,
@@ -59,15 +44,7 @@ describe("placeChatNotices", () => {
   });
 
   it("overlays one card below the top of the content shell when no column is on screen", () => {
-    expect(
-      placeChatNotices({
-        shell,
-        column: null,
-        viewportTop: null,
-        cardWidth: 312,
-        compact: false,
-      }),
-    ).toEqual({
+    expect(desktop(null)).toEqual({
       mode: "overlay",
       left: 276,
       top: 12,

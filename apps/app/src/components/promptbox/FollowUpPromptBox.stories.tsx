@@ -513,9 +513,7 @@ function Row({
                 }}
                 contextWindowUsage={null}
                 execution={execution}
-                executionReadOnly
                 permission={permission}
-                permissionReadOnly
                 promptActions={promptActions}
                 typeahead={typeaheadBase}
                 collapseResetKey={`${collapseResetKey}:queued-message`}

@@ -93,12 +93,6 @@ export class QueryStore {
     };
   }
 
-  setFetcher(key: string, fetcher: () => Promise<QueryValue>): void {
-    const entry = this.entries.get(key);
-
-    if (entry !== undefined) entry.fetcher = fetcher;
-  }
-
   async fetch(key: string): Promise<void> {
     const entry = this.entries.get(key);
 

@@ -56,27 +56,15 @@ export function buildWorkflowRunView(
     metadata.phases.map((phase) => phase.title),
   );
 
-  const undeclaredPhaseTitles: string[] = [];
-  const seenUndeclaredPhaseTitles = new Set<string>();
+  const undeclaredPhaseTitles = new Set<string>();
 
-  for (const call of calls) {
-    if (
-      call.phase !== null &&
-      !declaredPhaseTitles.has(call.phase) &&
-      !seenUndeclaredPhaseTitles.has(call.phase)
-    ) {
-      seenUndeclaredPhaseTitles.add(call.phase);
-      undeclaredPhaseTitles.push(call.phase);
-    }
+  for (const { phase } of calls) {
+    if (phase !== null && !declaredPhaseTitles.has(phase))
+      undeclaredPhaseTitles.add(phase);
   }
 
-  if (
-    run.phase !== null &&
-    !declaredPhaseTitles.has(run.phase) &&
-    !seenUndeclaredPhaseTitles.has(run.phase)
-  ) {
-    undeclaredPhaseTitles.push(run.phase);
-  }
+  if (run.phase !== null && !declaredPhaseTitles.has(run.phase))
+    undeclaredPhaseTitles.add(run.phase);
 
   const phases: WorkflowPhaseView[] = [
     ...metadata.phases.map((phase) => ({
@@ -84,7 +72,7 @@ export function buildWorkflowRunView(
       detail: phase.detail,
       calls: calls.filter((call) => call.phase === phase.title),
     })),
-    ...undeclaredPhaseTitles.map((title) => ({
+    ...[...undeclaredPhaseTitles].map((title) => ({
       title,
       detail: null,
       calls: calls.filter((call) => call.phase === title),

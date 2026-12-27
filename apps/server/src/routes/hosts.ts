@@ -32,10 +32,12 @@ import {
 } from "../services/system/provider-installations.js";
 import { resolveBridgeLaunchForProviderId } from "../services/system/provider-bridge-launch.js";
 import {
+  assertNoBlockingThreadsForProviderAction,
+  listActiveThreadsForHostProvider,
   providerCliUpdateResponse,
   pendingProviderCliUpdateRequest,
+  reserveProviderInstallLock,
 } from "../services/system/provider-cli-update.js";
-import { listActiveThreadsForHost } from "../services/server-move/stop-work.js";
 import {
   withProviderCliStartupFailures,
   hasProviderCliStartupFailure,
@@ -1172,27 +1174,43 @@ export function registerHostRoutes(
           });
         }
 
-        const runningThreads = listActiveThreadsForHost(deps, hostId);
+        const isInstallAction = payload.actionKind === "install";
 
-        if (runningThreads.length > 0) {
-          throw new ApiError(
-            409,
-            "threads_running",
-            `${String(runningThreads.length)} chat${runningThreads.length === 1 ? " is" : "s are"} running on this machine. Use Force update to pause chats and update now.`,
-            { details: { runningThreadCount: runningThreads.length } },
+        if (!isInstallAction) {
+          assertNoBlockingThreadsForProviderAction(
+            deps,
+            hostId,
+            payload.provider,
+            payload.actionKind,
           );
         }
 
-        let releaseDrain: () => void;
+        let releaseAdmission: () => void;
 
-        try {
-          releaseDrain = reserveHostUpdateDrain(deps.db, hostId);
-        } catch {
-          throw new ApiError(
-            409,
-            "provider_cli_update_in_progress",
-            "Another CLI update is in progress on this machine. Wait for it to finish, then retry.",
-          );
+        if (isInstallAction) {
+          try {
+            releaseAdmission = reserveProviderInstallLock(
+              deps.db,
+              hostId,
+              payload.provider,
+            );
+          } catch {
+            throw new ApiError(
+              409,
+              "provider_cli_update_in_progress",
+              `Another CLI installation is in progress for ${payload.provider} on this machine. Wait for it to finish, then retry.`,
+            );
+          }
+        } else {
+          try {
+            releaseAdmission = reserveHostUpdateDrain(deps.db, hostId);
+          } catch {
+            throw new ApiError(
+              409,
+              "provider_cli_update_in_progress",
+              "Another CLI update is in progress on this machine. Wait for it to finish, then retry.",
+            );
+          }
         }
 
         const retryDeadline = Date.now() + 15_000;
@@ -1202,7 +1220,7 @@ export function registerHostRoutes(
         try {
           while (true) {
             try {
-              result = await serializeProviderInstallation(deps, hostId, () =>
+              const invoke = () =>
                 callHostOnlineRpcForWork(deps, {
                   hostId,
                   timeoutMs: PROVIDER_CLI_INSTALL_TIMEOUT_MS,
@@ -1212,15 +1230,23 @@ export function registerHostRoutes(
                     action: payload.actionKind,
                     bridgeLaunch,
                   },
-                }),
-              );
+                });
+
+              result = isInstallAction
+                ? await invoke()
+                : await serializeProviderInstallation(deps, hostId, invoke);
 
               break;
             } catch (error) {
               if (
                 !(error instanceof ApiError) ||
                 error.body.code !== "runtime_update_busy" ||
-                listActiveThreadsForHost(deps, hostId).length > 0 ||
+                (!isInstallAction &&
+                  listActiveThreadsForHostProvider(
+                    deps,
+                    hostId,
+                    payload.provider,
+                  ).length > 0) ||
                 Date.now() >= retryDeadline
               ) {
                 throw error;
@@ -1230,11 +1256,14 @@ export function registerHostRoutes(
             }
           }
         } finally {
-          releaseDrain();
-          requestQueuedMessageDispatch(deps, {
-            kind: "idle-recovery",
-            now: Date.now(),
-          });
+          releaseAdmission();
+
+          if (!isInstallAction) {
+            requestQueuedMessageDispatch(deps, {
+              kind: "idle-recovery",
+              now: Date.now(),
+            });
+          }
         }
 
         if (

@@ -649,15 +649,7 @@ describe("Omnyo action adapter boundaries", () => {
 
           return response;
         },
-        getPluginMetadata: () => ({
-          stateMachineWorker: 1,
-          instanceId: request.instanceId,
-          entryId: request.entryId,
-          invocationId: request.invocationId,
-          attemptId: request.attemptId,
-          generation: request.generation,
-          specHash: request.specHash,
-        }),
+        getPluginMetadata: () => workerMetadata(request),
         spawn: () => makeThreadResponse({ id: "thr_step_n", projectId: request.projectId }),
         events: {
           list: () => [

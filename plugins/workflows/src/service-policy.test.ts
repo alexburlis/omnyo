@@ -44,6 +44,18 @@ function startWorker(test: ReturnType<typeof setup>) {
   return { controller, worker };
 }
 
+function waitForChildCorrection(test: ReturnType<typeof setup>) {
+  return eventually(() => {
+    expect(
+      test.harness.sdk
+        .callsTo("threads.send")
+        .filter(
+          ([input]) => (input as { threadId: string }).threadId === "child-1",
+        ),
+    ).toHaveLength(1);
+  });
+}
+
 async function eventually(
   assertion: () => void | Promise<void>,
   timeoutMs = 4_000,
@@ -637,8 +649,7 @@ describe("workflow service policy integration", () => {
       ),
     );
 
-    const controller = new AbortController();
-    const worker = test.service.runWorker(controller.signal);
+    startWorker(test);
     await eventually(() =>
       expect(getRunRequired(test.db, run.id)).toMatchObject({
         status: "succeeded",
@@ -662,8 +673,6 @@ describe("workflow service policy integration", () => {
         },
       ],
     ]);
-    controller.abort();
-    await worker;
   });
 
   it("cancels queued workflows when their origin was deleted while offline", async () => {
@@ -816,8 +825,7 @@ describe("workflow service policy integration", () => {
       ),
     );
 
-    const controller = new AbortController();
-    const worker = test.service.runWorker(controller.signal);
+    startWorker(test);
     await eventually(() => expect(test.childCount()).toBe(1));
     test.service.onThreadIdle("child-1", "parent-result");
     await eventually(() => expect(test.childCount()).toBe(2));
@@ -845,8 +853,6 @@ describe("workflow service policy integration", () => {
     ]);
     const calls = test.service.inspect(run.id)!.calls;
     expect(calls[1]!.cacheKey).not.toBe(calls[0]!.cacheKey);
-    controller.abort();
-    await worker;
   });
 
   it("uses global run concurrency and per-run agent concurrency settings", async () => {
@@ -863,8 +869,7 @@ describe("workflow service policy integration", () => {
 
     const first = await test.start(parallelSource);
     const second = await test.start(parallelSource);
-    const controller = new AbortController();
-    const worker = test.service.runWorker(controller.signal);
+    startWorker(test);
     await eventually(() => expect(test.childCount()).toBe(1));
     expect(getRunRequired(test.db, first.id).status).toBe("running");
     expect(getRunRequired(test.db, second.id).status).toBe("queued");
@@ -876,8 +881,6 @@ describe("workflow service policy integration", () => {
     expect(getRunRequired(test.db, first.id).status).toBe("succeeded");
     expect(getRunRequired(test.db, second.id).status).toBe("running");
     await test.service.stop(second.id);
-    controller.abort();
-    await worker;
   });
 
   it.each([
@@ -941,15 +944,7 @@ describe("workflow service policy integration", () => {
 
     test.service.onThreadIdle("child-1", output);
 
-    await eventually(() => {
-      expect(
-        test.harness.sdk
-          .callsTo("threads.send")
-          .filter(
-            ([input]) => (input as { threadId: string }).threadId === "child-1",
-          ),
-      ).toHaveLength(1);
-    });
+    await waitForChildCorrection(test);
 
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(getRunRequired(test.db, run.id).status).toBe("running");
@@ -992,15 +987,7 @@ describe("workflow service policy integration", () => {
       '```json\n{"answer":"not-a-number"}\n```',
     );
 
-    await eventually(() => {
-      expect(
-        test.harness.sdk
-          .callsTo("threads.send")
-          .filter(
-            ([input]) => (input as { threadId: string }).threadId === "child-1",
-          ),
-      ).toHaveLength(1);
-    });
+    await waitForChildCorrection(test);
 
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(getRunRequired(test.db, run.id).status).toBe("running");
@@ -1107,8 +1094,7 @@ describe("workflow service policy integration", () => {
       ),
     );
 
-    const controller = new AbortController();
-    const worker = test.service.runWorker(controller.signal);
+    startWorker(test);
     await eventually(() => {
       expect(getRunRequired(test.db, invalid.id).error).toContain(
         "args are invalid",
@@ -1120,8 +1106,6 @@ describe("workflow service policy integration", () => {
         "result is invalid",
       );
     });
-    controller.abort();
-    await worker;
   });
 
   it("rejects unsafe metadata schemas before queueing top-level or child work", async () => {
@@ -1150,8 +1134,7 @@ describe("workflow service policy integration", () => {
       ),
     );
 
-    const controller = new AbortController();
-    const worker = test.service.runWorker(controller.signal);
+    startWorker(test);
     await eventually(() => {
       expect(getRunRequired(test.db, parent.id)).toMatchObject({
         status: "failed",
@@ -1161,8 +1144,6 @@ describe("workflow service policy integration", () => {
       });
     });
     expect(test.childCount()).toBe(0);
-    controller.abort();
-    await worker;
   });
 
   it("cancels an executing nested child with its parent run", async () => {
@@ -1176,8 +1157,7 @@ describe("workflow service policy integration", () => {
       ),
     );
 
-    const controller = new AbortController();
-    const worker = test.service.runWorker(controller.signal);
+    startWorker(test);
     await eventually(() => expect(test.childCount()).toBe(1));
     await expect(test.service.stop(run.id)).resolves.toBe(true);
     await eventually(() =>
@@ -1190,8 +1170,6 @@ describe("workflow service policy integration", () => {
           ([input]) => (input as { threadId: string }).threadId === "child-1",
         ),
     ).toBe(true);
-    controller.abort();
-    await worker;
   });
 
   it("publishes a workflow-runs signal for the origin thread on start, claim, and cancel", async () => {
@@ -1209,8 +1187,7 @@ describe("workflow service policy integration", () => {
     );
 
     expect(signalsFor("origin")).toHaveLength(1);
-    const controller = new AbortController();
-    const worker = test.service.runWorker(controller.signal);
+    startWorker(test);
     await eventually(() => expect(test.childCount()).toBe(1));
     expect(signalsFor("origin").length).toBeGreaterThanOrEqual(2);
     const beforeStop = signalsFor("origin").length;
@@ -1219,8 +1196,6 @@ describe("workflow service policy integration", () => {
     const afterStop = signalsFor("origin").length;
     await expect(test.service.stop(run.id)).resolves.toBe(false);
     expect(signalsFor("origin")).toHaveLength(afterStop);
-    controller.abort();
-    await worker;
   });
 
   it("publishes a workflow-runs signal for phase and call progress, not only run lifecycle", async () => {
@@ -1238,8 +1213,7 @@ describe("workflow service policy integration", () => {
     );
 
     const afterStart = signalCount();
-    const controller = new AbortController();
-    const worker = test.service.runWorker(controller.signal);
+    startWorker(test);
     await eventually(() =>
       expect(getCall(test.db, run.id, 0)?.childThreadId).toBe("child-1"),
     );
@@ -1254,8 +1228,6 @@ describe("workflow service policy integration", () => {
     await eventually(() =>
       expect(getRunRequired(test.db, run.id).status).toBe("succeeded"),
     );
-    controller.abort();
-    await worker;
   });
 
   it("does not create or orphan a call when cancellation wins catalog or spawn", async () => {
@@ -1356,8 +1328,7 @@ describe("workflow service policy integration", () => {
       `),
     );
 
-    const controller = new AbortController();
-    const worker = test.service.runWorker(controller.signal);
+    startWorker(test);
     await eventually(() => expect(test.childCount()).toBe(1));
     expect(getCall(test.db, run.id, 0)).toBeNull();
     expect(getCall(test.db, run.id, 1)).toMatchObject({
@@ -1368,52 +1339,40 @@ describe("workflow service policy integration", () => {
     await eventually(() =>
       expect(getRunRequired(test.db, run.id).status).toBe("succeeded"),
     );
-    controller.abort();
-    await worker;
   });
 
   it("requires a terminal resume ancestor in the same environment", async () => {
     const test = setup();
     const ancestor = await test.start(source(`return "ancestor";`));
-    await expect(
+
+    const resume = () =>
       test.service.start({
         projectId: "project-test",
         originThreadId: "origin-2",
         source: source(`return "resume";`),
         args: null,
         resumedFromRunId: ancestor.id,
-      }),
-    ).rejects.toThrow("before it is terminal");
+      });
+
+    await expect(resume()).rejects.toThrow("before it is terminal");
 
     test.db
       .prepare(
         `UPDATE workflow_runs SET status = 'succeeded', result_json = 'null', finished_at = ? WHERE id = ?`,
       )
       .run(Date.now(), ancestor.id);
-    await expect(
-      test.service.start({
-        projectId: "project-test",
-        originThreadId: "origin-2",
-        source: source(`return "resume";`),
-        args: null,
-        resumedFromRunId: ancestor.id,
-      }),
-    ).resolves.toMatchObject({ resumedFromRunId: ancestor.id });
+    await expect(resume()).resolves.toMatchObject({
+      resumedFromRunId: ancestor.id,
+    });
 
     test.db
       .prepare(
         `UPDATE workflow_runs SET environment_id = 'other-env' WHERE id = ?`,
       )
       .run(ancestor.id);
-    await expect(
-      test.service.start({
-        projectId: "project-test",
-        originThreadId: "origin-2",
-        source: source(`return "resume";`),
-        args: null,
-        resumedFromRunId: ancestor.id,
-      }),
-    ).rejects.toThrow("different environment or workspace");
+    await expect(resume()).rejects.toThrow(
+      "different environment or workspace",
+    );
   });
 
   it("keeps quiet workers alive until the total run timeout", async () => {
@@ -1679,105 +1638,6 @@ describe("workflow service policy integration", () => {
       );
     },
   );
-
-  it.each([
-    { parent: "medium", requested: "high", resolved: "high" },
-    { parent: "high", requested: null, resolved: "high" },
-  ] as const)(
-    "discovers reasoning for an unknown model: parent=$parent requested=$requested",
-    async ({ parent, requested, resolved }) => {
-      const test = setup();
-      test.harness.sdk.stub("providers.models", async (args: ModelsArgs) => ({
-        providers: [],
-        models: [
-          args?.selectedModel === "gpt-test"
-            ? {
-                ...model(),
-                supportedReasoningEfforts: ["low", "medium", "high"].map(
-                  (reasoningEffort) => ({
-                    reasoningEffort,
-                    description: "test",
-                  }),
-                ),
-              }
-            : {
-                ...model(),
-                reasoningDiscovery: "unknown" as const,
-                supportedReasoningEfforts: [],
-              },
-        ],
-        selectedOnlyModels: [],
-        modelLoadError: null,
-      }));
-      test.harness.sdk.stub("threads.defaultExecutionOptions", async () => ({
-        model: "gpt-test",
-        reasoningLevel: parent,
-        permissionMode: "full",
-        serviceTier: "default",
-        source: "default",
-      }));
-
-      const run = await test.start(
-        source(
-          requested === null
-            ? 'return await agent("review");'
-            : `return await agent("review", { provider: "codex", model: "gpt-test", reasoningLevel: "${requested}" });`,
-        ),
-      );
-
-      startWorker(test);
-      await eventually(() => {
-        expect(getRunRequired(test.db, run.id).error).toBeNull();
-        expect(test.childCount()).toBe(1);
-      });
-      expect(test.harness.sdk.callsTo("threads.spawn")[0]?.[0]).toMatchObject({
-        model: "gpt-test",
-        reasoningLevel: resolved,
-      });
-      expect(
-        test.harness.sdk
-          .callsTo("providers.models")
-          .map(([args]) => (args as ModelsArgs)?.selectedModel),
-      ).toEqual(["gpt-test"]);
-      test.service.onThreadIdle("child-1", "completed");
-      await eventually(() =>
-        expect(getRunRequired(test.db, run.id).status).toBe("succeeded"),
-      );
-    },
-  );
-
-  it("aborts the model catalog request when the run is stopped", async () => {
-    const test = setup();
-    const discoverySignals: AbortSignal[] = [];
-
-    test.harness.sdk.stub("providers.models", async (args: ModelsArgs) => {
-      const signal = args?.signal;
-
-      if (signal === undefined) throw new Error("Missing discovery signal");
-      discoverySignals.push(signal);
-
-      return new Promise((_resolve, reject) => {
-        signal.addEventListener("abort", () => reject(signal.reason), {
-          once: true,
-        });
-      });
-    });
-
-    const run = await test.start(
-      source(
-        'return await agent("review", { provider: "codex", model: "gpt-test", reasoningLevel: "high" });',
-      ),
-    );
-
-    startWorker(test);
-    await eventually(() => expect(discoverySignals).toHaveLength(1));
-    await expect(test.service.stop(run.id)).resolves.toBe(true);
-    await eventually(() => {
-      expect(discoverySignals[0]?.aborted).toBe(true);
-      expect(getRunRequired(test.db, run.id).status).toBe("cancelled");
-    });
-    expect(test.childCount()).toBe(0);
-  });
 
   it("discovers workers once and skips origins of backed-off notifications", async () => {
     const test = setup();
@@ -2334,8 +2194,7 @@ describe("workflow service policy integration", () => {
       });
     }) as never);
     const run = await test.start(source(`return "done";`, "missing-origin"));
-    const controller = new AbortController();
-    const worker = test.service.runWorker(controller.signal);
+    startWorker(test);
     await eventually(() =>
       expect(getRunRequired(test.db, run.id)).toMatchObject({
         status: "succeeded",
@@ -2347,8 +2206,6 @@ describe("workflow service policy integration", () => {
     expect(getRunRequired(test.db, run.id).notificationError).toContain(
       "Origin thread is unavailable",
     );
-    controller.abort();
-    await worker;
   });
 
   it("archives worker threads before it deletes their expired run", async () => {
@@ -2359,15 +2216,11 @@ describe("workflow service policy integration", () => {
       "worker-b",
     ]);
 
-    const controller = new AbortController();
-    const worker = test.service.runWorker(controller.signal);
+    startWorker(test);
     await eventually(() => {
       expect(test.archived).toEqual(["worker-a", "worker-b"]);
       expect(getRun(test.db, expired)).toBeNull();
     });
-
-    controller.abort();
-    await worker;
   });
 
   it("retains cleanup ownership after expired history is deleted and retries after restart", async () => {

@@ -13,6 +13,8 @@ import {
   startupFailureMessage,
 } from "./provider-cli-startup-state.js";
 import {
+  isProviderInstallLocked,
+  listActiveThreadsForHostProvider,
   pendingProviderCliUpdateRequest,
   providerCliUpdateResponse,
 } from "./provider-cli-update.js";
@@ -43,6 +45,11 @@ interface HostAutoUpdateState {
 }
 
 const starts = new WeakMap<DbConnection, Map<string, Promise<void>>>();
+
+const installStarts = new WeakMap<
+  DbConnection,
+  Map<string, Set<Promise<void>>>
+>();
 
 const autoUpdateStates = new WeakMap<
   DbConnection,
@@ -86,19 +93,143 @@ function recordAutoUpdateFailureBackoff(
   });
 }
 
-export function whenProviderCliStartupSettled(
+export async function whenProviderCliStartupSettled(
   db: DbConnection,
   hostId: string,
 ): Promise<void> {
-  return starts.get(db)?.get(hostId) ?? Promise.resolve();
+  const hostStart = starts.get(db)?.get(hostId);
+  const pendingInstalls = [...(installStarts.get(db)?.get(hostId) ?? [])];
+
+  await Promise.all([
+    ...(hostStart === undefined ? [] : [hostStart]),
+    ...pendingInstalls,
+  ]);
+}
+
+function trackTargetedInstall(
+  db: DbConnection,
+  hostId: string,
+  promise: Promise<void>,
+): Promise<void> {
+  let hosts = installStarts.get(db);
+
+  if (hosts === undefined) {
+    hosts = new Map();
+    installStarts.set(db, hosts);
+  }
+
+  let pending = hosts.get(hostId);
+
+  if (pending === undefined) {
+    pending = new Set();
+    hosts.set(hostId, pending);
+  }
+
+  pending.add(promise);
+  void promise.finally(() => {
+    pending.delete(promise);
+
+    if (pending.size === 0) hosts.delete(hostId);
+  });
+
+  return promise;
 }
 
 function runProviderCliAutoUpdate(
   deps: LoggedPendingInteractionWorkSessionDeps,
   hostId: string,
   sessionId: string,
-  options: { forceRefresh?: boolean } = {},
+  options: {
+    forceRefresh?: boolean;
+    installOnlyProviderId?: string;
+  } = {},
 ): Promise<void> {
+  const installOnlyProviderId = options.installOnlyProviderId;
+
+  if (installOnlyProviderId !== undefined) {
+    if (isProviderInstallLocked(deps.db, hostId, installOnlyProviderId)) {
+      return Promise.resolve();
+    }
+
+    const automatic = getAppSettings(deps.db).autoUpdateProviderClisOnStartup;
+
+    if (!automatic) return Promise.resolve();
+
+    const pending = Promise.resolve()
+      .then(async () => {
+        if (!(await deps.providerRegistry.whenRegistrationsSettled())) return;
+
+        invalidateProviderInstallationStatusCache(deps, hostId);
+
+        const statuses = await getProviderInstallations(deps, {
+          hostId,
+          strict: true,
+        });
+
+        const status = statuses[installOnlyProviderId];
+
+        if (
+          !status ||
+          status.installed ||
+          status.installAction?.kind !== "install"
+        ) {
+          return;
+        }
+
+        const bridgeLaunch = resolveBridgeLaunchForProviderId(
+          deps,
+          installOnlyProviderId,
+        );
+
+        if (bridgeLaunch === null) {
+          throw new ApiError(
+            502,
+            "provider_bridge_unavailable",
+            `Provider bridge unavailable for ${installOnlyProviderId}.`,
+          );
+        }
+
+        setProviderCliStartupFailure(
+          deps.db,
+          hostId,
+          installOnlyProviderId,
+          null,
+        );
+
+        const response = providerCliUpdateResponse(deps, {
+          hostId,
+          providerId: installOnlyProviderId,
+          action: "install",
+          bridgeLaunch,
+          confirmInterruptingThreads: false,
+        });
+
+        await consumeUpdate(response);
+      })
+      .catch((error: unknown) => {
+        const message = startupFailureMessage(error);
+        setProviderCliStartupFailure(
+          deps.db,
+          hostId,
+          installOnlyProviderId,
+          message,
+        );
+        recordAutoUpdateFailureBackoff(deps.db, hostId);
+        deps.logger.warn(
+          {
+            hostId,
+            providerId: installOnlyProviderId,
+            code: "provider_cli_startup_failed",
+            failureKind: error instanceof Error ? error.name : "unknown",
+            message,
+          },
+          "Provider CLI automatic install failed",
+        );
+      });
+
+    return trackTargetedInstall(deps.db, hostId, pending);
+  }
+
   let hosts = starts.get(deps.db);
 
   if (hosts === undefined) {
@@ -157,20 +288,27 @@ function runProviderCliAutoUpdate(
       let hadFailure = false;
 
       for (const [providerId, status] of Object.entries(statuses)) {
-        if (listActiveThreadsForHost(deps, hostId).length > 0) {
+        const action =
+          !status.installed && status.installAction?.kind === "install"
+            ? "install"
+            : status.installed &&
+                status.needsUpdate &&
+                status.installAction?.kind === "update"
+              ? "update"
+              : null;
+
+        if (action === null) continue;
+
+        if (
+          action === "update" &&
+          listActiveThreadsForHostProvider(deps, hostId, providerId).length > 0
+        ) {
           interruptedByActiveThreads = true;
-          break;
+          continue;
         }
 
         selectedProviderId = providerId;
         setProviderCliStartupFailure(deps.db, hostId, providerId, null);
-
-        if (
-          !status.installed ||
-          !status.needsUpdate ||
-          status.installAction?.kind !== "update"
-        )
-          continue;
 
         try {
           const bridgeLaunch = resolveBridgeLaunchForProviderId(
@@ -188,7 +326,7 @@ function runProviderCliAutoUpdate(
           const response = providerCliUpdateResponse(deps, {
             hostId,
             providerId,
-            action: "update",
+            action,
             bridgeLaunch,
             confirmInterruptingThreads: false,
           });
@@ -274,6 +412,51 @@ export function beginProviderCliStartup(
   sessionId: string,
 ): Promise<void> {
   return runProviderCliAutoUpdate(deps, hostId, sessionId);
+}
+
+export function requestAutomaticProviderCliInstall(
+  deps: LoggedPendingInteractionWorkSessionDeps,
+  hostId: string,
+  providerId?: string,
+  now = Date.now(),
+): boolean {
+  const isTargetedInstall = providerId !== undefined && providerId.length > 0;
+
+  if (
+    !getAppSettings(deps.db).autoUpdateProviderClisOnStartup ||
+    isServerMoveFrozen(deps.db) ||
+    isServerRestartDraining(deps.db) ||
+    isDirectAccessHeld(deps, hostId) ||
+    (!isTargetedInstall &&
+      (starts.get(deps.db)?.has(hostId) ||
+        isHostUpdateDraining(deps, hostId) ||
+        listActiveThreadsForHost(deps, hostId).length > 0)) ||
+    (isTargetedInstall && isProviderInstallLocked(deps.db, hostId, providerId))
+  )
+    return false;
+
+  const host = getHost(deps.db, hostId);
+  const sessionId = deps.hub.getDaemonSessionIdForHost(hostId);
+
+  if (
+    host === null ||
+    host.destroyedAt !== null ||
+    host.type === "ephemeral" ||
+    host.phase !== "active" ||
+    sessionId === null
+  )
+    return false;
+
+  const state = hostAutoUpdateStates(deps.db).get(hostId);
+
+  if (now < (state?.nextRetryAt ?? 0)) return false;
+
+  void runProviderCliAutoUpdate(deps, hostId, sessionId, {
+    forceRefresh: true,
+    ...(isTargetedInstall ? { installOnlyProviderId: providerId } : {}),
+  });
+
+  return true;
 }
 
 export async function sweepAutomaticProviderCliUpdates(

@@ -301,3 +301,117 @@ export async function snapshotObjects(
 
   return { objects, workspace: { ...trees, setup: setup === 1 } };
 }
+
+export async function checkWorkspacePrerequisites(args: {
+  sourcePath: string;
+  commit: string;
+  includeLocalEdits: boolean;
+}): Promise<{ ok: boolean; hasSetupHook: boolean; issues: string[] }> {
+  const issues: string[] = [];
+  let hasSetupHook = false;
+  const cwd = args.sourcePath;
+
+  const [root, top] = await Promise.all([
+    realpath(cwd),
+    inspect(cwd, ["rev-parse", "--show-toplevel"]).then((path) =>
+      realpath(path),
+    ),
+  ]);
+
+  if (root !== top) {
+    return {
+      ok: false,
+      hasSetupHook: false,
+      issues: [
+        "Temporary copies require the exact Git checkout root. Select the repository root directory and retry.",
+      ],
+    };
+  }
+
+  if (args.includeLocalEdits) {
+    try {
+      await assertStableGitState(cwd);
+    } catch (error) {
+      issues.push(
+        error instanceof Error
+          ? error.message
+          : "Git workspace state is not stable enough for a temporary copy.",
+      );
+    }
+  }
+
+  const listing = await inspect(cwd, [
+    "ls-tree",
+    "-r",
+    "-t",
+    "-z",
+    `${args.commit}^{tree}`,
+  ]);
+
+  const setupHooks: string[] = [];
+  const teardownHooks: string[] = [];
+  let symlinkFound: string | null = null;
+  let nestedRepoFound: string | null = null;
+  let privateFileFound: string | null = null;
+
+  for (const entry of listing.split("\0")) {
+    if (entry === "") continue;
+    const split = entry.indexOf("\t");
+
+    if (split < 0) continue;
+    const [mode, type] = entry.slice(0, split).split(" ");
+    const path = entry.slice(split + 1);
+
+    if (mode === "120000" && symlinkFound === null) {
+      symlinkFound = path;
+    } else if (type === "commit" && nestedRepoFound === null) {
+      nestedRepoFound = path;
+    }
+
+    if (type !== "blob") continue;
+
+    if (PRIVATE_BASE_PATH.test(path) && privateFileFound === null) {
+      privateFileFound = path;
+    }
+
+    if (LIFECYCLE.test(path)) {
+      if (path.toLowerCase().endsWith("-setup.sh")) {
+        setupHooks.push(path);
+      } else {
+        teardownHooks.push(path);
+      }
+    }
+  }
+
+  if (symlinkFound !== null) {
+    issues.push(
+      `Symlinks cannot be transferred automatically in a temporary copy (found: ${symlinkFound}). Replace or remove symlinks, or run on the original machine.`,
+    );
+  }
+
+  if (nestedRepoFound !== null) {
+    issues.push(
+      `Nested repositories cannot be transferred automatically in a temporary copy (found: ${nestedRepoFound}). Run on the original machine instead.`,
+    );
+  }
+
+  if (privateFileFound !== null) {
+    issues.push(
+      `Committed credential or env file cannot be copied automatically (found: ${privateFileFound}). Remove it from git or run on the original machine.`,
+    );
+  }
+
+  if (setupHooks.length > 1 || teardownHooks.length > 1) {
+    issues.push(
+      "Keep only one setup and teardown hook (.omnyo-env-*.sh or .bb-env-*.sh) before creating a temporary copy.",
+    );
+  }
+
+  hasSetupHook = setupHooks.length === 1;
+
+  return {
+    ok: issues.length === 0,
+    hasSetupHook,
+    issues,
+  };
+}

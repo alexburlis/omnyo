@@ -2881,4 +2881,20 @@ describeOnPosix("host artifact release signature verification", () => {
     );
     expect(existsSync(join(mismatchFixture.binDir, "npm.log"))).toBe(false);
   });
+
+  it("includes SHA-256 verified Node bootstrap and systemd linger setup", () => {
+    const script = readFileSync(SCRIPT_PATH, "utf8");
+    expect(script).toContain("bootstrap_node_if_missing()");
+    expect(script).toContain(
+      "https://nodejs.org/dist/${node_release}/${node_name}.tar.gz",
+    );
+    expect(script).toContain("sha256sum");
+    expect(script).toContain(
+      "a729e07b7a04780eaf657544ab0a6d6c25a64a06f835cbc4caf50d9fe4126e14",
+    );
+    expect(script).toContain(
+      "dde10a3a9dc4b3a942ecd0aef322dd9ed3ad869eebe7988cfba8101efd6ea937",
+    );
+    expect(script).toContain("loginctl enable-linger");
+  });
 });

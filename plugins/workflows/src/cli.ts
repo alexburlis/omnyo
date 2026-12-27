@@ -87,26 +87,24 @@ function sourceInput(
   };
 }
 
-function parseJsonOption(value: string | undefined): JsonValue {
-  if (value === undefined) return null;
-
+function parseJson(value: string, prefix: string): JsonValue {
   try {
     return JSON.parse(value) as JsonValue;
   } catch (error) {
     throw new Error(
-      `--args must be valid JSON: ${error instanceof Error ? error.message : String(error)}`,
+      `${prefix}: ${error instanceof Error ? error.message : String(error)}`,
     );
   }
 }
 
+function parseJsonOption(value: string | undefined): JsonValue {
+  return value === undefined
+    ? null
+    : parseJson(value, "--args must be valid JSON");
+}
+
 function parseStoredJson(value: string, description: string): JsonValue {
-  try {
-    return JSON.parse(value) as JsonValue;
-  } catch (error) {
-    throw new Error(
-      `Persisted ${description} is invalid JSON: ${error instanceof Error ? error.message : String(error)}`,
-    );
-  }
+  return parseJson(value, `Persisted ${description} is invalid JSON`);
 }
 
 function boundedText(
@@ -131,8 +129,7 @@ function inlineRunResult(run: WorkflowRunRow): {
   }
 
   if (
-    new TextEncoder().encode(run.resultJson).byteLength >
-    STATUS_INLINE_RESULT_MAX_BYTES
+    Buffer.byteLength(run.resultJson, "utf8") > STATUS_INLINE_RESULT_MAX_BYTES
   ) {
     return { available: true, omitted: true, value: null };
   }
@@ -193,7 +190,7 @@ function statusSummary(page: WorkflowRunInspectionPage) {
     name: name.value,
     nameTruncated: name.truncated,
     sourceHash: run.sourceHash,
-    sourceBytes: new TextEncoder().encode(run.source).byteLength,
+    sourceBytes: Buffer.byteLength(run.source, "utf8"),
     settings: parseStoredWorkflowSettings(
       parseStoredJson(run.settingsJson, "workflow settings"),
     ),
@@ -343,6 +340,10 @@ export function registerWorkflowCli(
   api: PluginApi,
   service: WorkflowService,
 ): void {
+  function workerView(ctx: PluginCliContext, projectId: string, runId: string) {
+    return service.workers.views(ctx, { projectId, runId })[0];
+  }
+
   api.cli.register(
     defineCli({
       name: "workflows",
@@ -463,10 +464,7 @@ export function registerWorkflowCli(
               const context = requireContext(ctx);
               const runId = input.positionals["run-id"];
 
-              const worker = service.workers.views(ctx, {
-                projectId: context.projectId,
-                runId,
-              })[0];
+              const worker = workerView(ctx, context.projectId, runId);
 
               if (worker) return success(worker);
               const page = service.inspectPage(runId, -1, 1);
@@ -507,10 +505,7 @@ export function registerWorkflowCli(
               const { cursor, limit } = input.options;
               const context = requireContext(ctx);
 
-              const worker = service.workers.views(ctx, {
-                projectId: context.projectId,
-                runId,
-              })[0];
+              const worker = workerView(ctx, context.projectId, runId);
 
               if (worker) {
                 const { calls, ...summary } = worker;
@@ -610,10 +605,7 @@ export function registerWorkflowCli(
               const context = requireContext(ctx);
               const runId = input.positionals["run-id"];
 
-              const worker = service.workers.views(ctx, {
-                projectId: context.projectId,
-                runId,
-              })[0];
+              const worker = workerView(ctx, context.projectId, runId);
 
               if (worker)
                 return success({

@@ -12,7 +12,6 @@ import {
   parseNumstatEntriesZ,
   parsePorcelainEntries,
   parsePorcelainV2StatusZ,
-  readGitBlob,
   runGit,
   runGitWithNullRecordLimit,
   summarizeNumstat,
@@ -87,7 +86,13 @@ describe("runGitWithNullRecordLimit", () => {
 
     expect(result.recordLimitReached).toBe(true);
     expect(result.recordCount).toBe(2);
-    expect(parseNameStatusEntries(result.stdout)).toHaveLength(2);
+    expect(result.stdout).toBe(
+      "R100\0README.md\0RENAMED.md\0M\0docs/index.md\0",
+    );
+    expect(parseNameStatusEntries(result.stdout)).toEqual([
+      { path: "RENAMED.md", status: "R" },
+      { path: "docs/index.md", status: "M" },
+    ]);
   });
 
   it("keeps rename records complete when stopping numstat output", async () => {
@@ -106,12 +111,17 @@ describe("runGitWithNullRecordLimit", () => {
 
     expect(result.recordLimitReached).toBe(true);
     expect(result.recordCount).toBe(2);
-    expect(parseNumstatEntriesZ(result.stdout)).toHaveLength(2);
-    expect(parseNumstatEntriesZ(result.stdout)).toContainEqual({
-      path: "RENAMED.md",
-      insertions: 1,
-      deletions: 0,
-    });
+    expect(result.stdout.split("\0")).toEqual([
+      "1\t0\t",
+      "README.md",
+      "RENAMED.md",
+      "1\t1\tdocs/index.md",
+      "",
+    ]);
+    expect(parseNumstatEntriesZ(result.stdout)).toEqual([
+      { path: "RENAMED.md", insertions: 1, deletions: 0 },
+      { path: "docs/index.md", insertions: 1, deletions: 1 },
+    ]);
   });
 
   it.skipIf(process.platform === "win32")(
@@ -316,69 +326,6 @@ describe("user-shell Git resolution", () => {
       runGit(["--version"], { cwd: workspacePath, shellPath: binPath }),
     ).resolves.toMatchObject({
       stdout: expect.stringMatching(/^user-shell-git\r?\n$/),
-    });
-  });
-});
-
-describe("readGitBlob", () => {
-  it("reads a blob at a git ref and reports the returned byte size", async () => {
-    const repoPath = await initReadGitBlobRepo();
-
-    const blob = await readGitBlob(repoPath, "HEAD", "README.md", 1024);
-
-    expect(blob.contents?.toString("utf8")).toBe("hello\n");
-    expect(blob.sizeBytes).toBe(Buffer.byteLength("hello\n"));
-  });
-
-  it("returns null contents for a missing blob path", async () => {
-    const repoPath = await initReadGitBlobRepo();
-
-    await expect(
-      readGitBlob(repoPath, "HEAD", "missing.txt", 1024),
-    ).resolves.toEqual({
-      contents: null,
-      sizeBytes: 0,
-    });
-  });
-
-  it("returns null contents for a missing ref", async () => {
-    const repoPath = await initReadGitBlobRepo();
-
-    await expect(
-      readGitBlob(repoPath, "missing-ref", "README.md", 1024),
-    ).resolves.toEqual({
-      contents: null,
-      sizeBytes: 0,
-    });
-  });
-
-  it("rejects non-blob git objects instead of treating them as missing", async () => {
-    const repoPath = await initReadGitBlobRepo();
-
-    await expect(
-      readGitBlob(repoPath, "HEAD", "docs", 1024),
-    ).rejects.toMatchObject({
-      code: "git_command_failed",
-    });
-  });
-
-  it("allows blobs exactly at the byte cap", async () => {
-    const repoPath = await initReadGitBlobRepo();
-
-    const blob = await readGitBlob(repoPath, "HEAD", "large.txt", 11);
-
-    expect(blob.contents?.toString("utf8")).toBe("0123456789\n");
-    expect(blob.sizeBytes).toBe(11);
-  });
-
-  it("rejects oversized blobs during size preflight", async () => {
-    const repoPath = await initReadGitBlobRepo();
-
-    await expect(
-      readGitBlob(repoPath, "HEAD", "large.txt", 4),
-    ).rejects.toMatchObject({
-      code: "blob_too_large",
-      message: "Blob size 11 bytes exceeds the 0 MB limit",
     });
   });
 });

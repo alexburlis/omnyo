@@ -64,10 +64,9 @@ import {
   edgeLayerInputs,
   type EdgeLayerInputs,
   revealedSecondary,
-  routePrimaryLayer,
   routeSecondaryLayer,
 } from "./layers.js";
-import { arrowHead, pathData, type RoutedEdge, trimEnd } from "./route.js";
+import { arrowHead, pathData, routeEdges, type RoutedEdge, trimEnd } from "./route.js";
 import { nearestInDirection, outlineOrder } from "./spatial-nav.js";
 import { findByData } from "./dom.js";
 import {
@@ -346,7 +345,7 @@ export function Canvas(props: CanvasProps) {
   // The main path is routed alone, then exception paths around it: revealing or hiding
   // exception paths only filters what is drawn and never moves the main path.
   const primaryRouted = useMemo(
-    () => routePrimaryLayer(inputs, rects, { fast: dragging }),
+    () => routeEdges(inputs.primary, rects, { fast: dragging }),
     [dragging, inputs, rects],
   );
 
@@ -735,7 +734,7 @@ export function Canvas(props: CanvasProps) {
     }
   };
 
-  const onBackgroundPointerCancel = (event: ReactPointerEvent<HTMLDivElement>) => {
+  const onPointerCancel = (event: ReactPointerEvent<HTMLElement>) => {
     const next = cancelPointerGesture(gestureRef.current, event.pointerId);
 
     if (next !== gestureRef.current) updateGesture(next);
@@ -753,7 +752,6 @@ export function Canvas(props: CanvasProps) {
     updateGesture({
       kind: "node-press",
       pointerId: event.pointerId,
-      id,
       startX: event.clientX,
       startY: event.clientY,
       ids,
@@ -813,12 +811,6 @@ export function Canvas(props: CanvasProps) {
     }
 
     selectNode(id, event.shiftKey);
-  };
-
-  const onNodePointerCancel = (event: ReactPointerEvent<HTMLButtonElement>) => {
-    const next = cancelPointerGesture(gestureRef.current, event.pointerId);
-
-    if (next !== gestureRef.current) updateGesture(next);
   };
 
   const selectNode = (id: string, additive: boolean) => {
@@ -1172,7 +1164,7 @@ export function Canvas(props: CanvasProps) {
             onPointerDown={onBackgroundPointerDown}
             onPointerMove={onBackgroundPointerMove}
             onPointerUp={onBackgroundPointerUp}
-            onPointerCancel={onBackgroundPointerCancel}
+            onPointerCancel={onPointerCancel}
             onKeyDown={onKeyDown}
           >
             <div
@@ -1463,7 +1455,7 @@ export function Canvas(props: CanvasProps) {
                       onPointerDown={(event) => onNodePointerDown(event, state.id)}
                       onPointerMove={onNodePointerMove}
                       onPointerUp={(event) => onNodePointerUp(event, state.id)}
-                      onPointerCancel={onNodePointerCancel}
+                      onPointerCancel={onPointerCancel}
                       onPointerEnter={() => holdHover({ node: state.id })}
                       onPointerLeave={releaseHover}
                       onFocus={() => setFocus({ kind: "node", id: state.id })}
@@ -1618,10 +1610,7 @@ export function Canvas(props: CanvasProps) {
                       key={kind}
                       onSelect={() => {
                         setAddMenu(false);
-                        edit.onAddState(kind, {
-                          x: (size.width / 2 - viewport.x) / viewport.zoom - 112,
-                          y: (size.height / 2 - viewport.y) / viewport.zoom - 30,
-                        });
+                        edit.onAddState(kind, viewportCenterPoint());
                       }}
                     >
                       <KindGlyph kind={kind} size="sm" />
