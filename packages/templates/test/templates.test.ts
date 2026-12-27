@@ -20,7 +20,6 @@ describe("@omnyo/templates", () => {
     const guide = renderTemplate("omnyoGuideAutomations", {});
 
     expect(guide).toContain("omnyo automation update <automationId>");
-    expect(guide).toContain("Partial updates to an existing");
     expect(guide).toContain("Partial updates to an existing script accept");
     expect(guide).toContain("A new `--script-file` keeps the");
     expect(guide).not.toContain("complete script source");
@@ -124,27 +123,18 @@ describe("@omnyo/templates", () => {
   });
 
   it("renders all templates without error", () => {
-    const templates = templateDefinitions;
-
-    const placeholderVariables: Record<string, Record<string, string>> = {};
-
-    for (const template of templates) {
+    for (const template of templateDefinitions) {
       const vars: Record<string, string> = {};
 
       for (const varName of Object.keys(template.variables)) {
         vars[varName] = `__placeholder_${varName}__`;
       }
 
-      placeholderVariables[template.id] = vars;
-    }
-
-    for (const template of templates) {
-      const vars = placeholderVariables[
-        template.id
-      ] as TemplateVariables[TemplateId];
-
       expect(() =>
-        renderTemplate(template.id as TemplateId, vars),
+        renderTemplate(
+          template.id as TemplateId,
+          vars as TemplateVariables[TemplateId],
+        ),
       ).not.toThrow();
     }
   });
