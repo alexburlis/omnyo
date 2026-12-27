@@ -2311,6 +2311,16 @@
     rgb(0 0 0 / var(--ct-fade-bottom, 1))
   );
 }
+@media (prefers-reduced-transparency: reduce) {
+  .ct-list:is([data-fade-top], [data-fade-bottom]) {
+    -webkit-mask-image: none;
+    mask-image: none;
+  }
+}
+html[data-reduced-transparency="true"] .ct-list:is([data-fade-top], [data-fade-bottom]) {
+  -webkit-mask-image: none;
+  mask-image: none;
+}
 .ct-hint {
   position: fixed;
   z-index: 50;

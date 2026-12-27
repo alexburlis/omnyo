@@ -28,6 +28,8 @@ import {
   listAutomationRuns,
   migrations,
   parseAutomationExecution,
+  pruneExpiredAutomationRuns,
+  AUTOMATION_RUN_RETENTION_MS,
   setAutomationEnabled,
   setAutomationRunThread,
   setAutomationRunTurnRequest,
@@ -3457,5 +3459,65 @@ describe("legacy import", () => {
         testCase.name,
       ).rejects.toThrow(/does not match/u);
     }
+  });
+});
+
+describe("automation run retention", () => {
+  it("prunes expired terminal runs without touching recent or running runs", () => {
+    const db = new Database(":memory:");
+
+    for (const statement of migrations) db.exec(statement);
+
+    const now = 1_800_000_000_000;
+    const oldStart = now - AUTOMATION_RUN_RETENTION_MS - 10_000;
+    const oldFinish = now - AUTOMATION_RUN_RETENTION_MS - 5_000;
+    const automation = createScheduledAutomation(db, oldStart, "auto_ret");
+
+    const expiredRun = createManualRun(db, {
+      automationId: automation.id,
+      runMode: "script",
+      now: oldStart,
+    }).run;
+
+    closeAutomationRun(db, {
+      runId: expiredRun.id,
+      status: "succeeded",
+      output: "old",
+      exitCode: 0,
+      now: oldFinish,
+    });
+
+    const recentRun = createManualRun(db, {
+      automationId: automation.id,
+      runMode: "script",
+      now: now - 60_000,
+    }).run;
+
+    closeAutomationRun(db, {
+      runId: recentRun.id,
+      status: "succeeded",
+      output: "recent",
+      exitCode: 0,
+      now: now - 30_000,
+    });
+
+    const activeRun = createManualRun(db, {
+      automationId: automation.id,
+      runMode: "script",
+      now: oldStart,
+    }).run;
+
+    const removed = pruneExpiredAutomationRuns(db, now, { force: true });
+    expect(removed).toBe(1);
+
+    const remainingIds = listAutomationRuns(db, {
+      automationId: automation.id,
+      limit: 10,
+    }).map((r) => r.id);
+
+    expect(remainingIds).toContain(recentRun.id);
+    expect(remainingIds).toContain(activeRun.id);
+    expect(remainingIds).not.toContain(expiredRun.id);
+    db.close();
   });
 });

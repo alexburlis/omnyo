@@ -22,7 +22,7 @@ const WORKER_ENTRY_CANDIDATES = [
   "./file-search-worker.ts",
 ];
 
-export const FILE_SEARCH_WORKER_IDLE_MS = 3 * 60_000;
+export const FILE_SEARCH_WORKER_IDLE_MS = 60_000;
 
 const pendingSearches = new Map<number, PendingSearch>();
 
@@ -144,7 +144,13 @@ export function createFileSearchWorker(): Worker {
   return entryPath.endsWith(".ts")
     ? createSourceWorker(pathToFileURL(entryPath), {
         env: SHARE_ENV,
+        resourceLimits: { maxOldGenerationSizeMb: 64 },
         workerData,
       })
-    : new Worker(entryPath, { execArgv: [], env: SHARE_ENV, workerData });
+    : new Worker(entryPath, {
+        execArgv: [],
+        env: SHARE_ENV,
+        resourceLimits: { maxOldGenerationSizeMb: 64 },
+        workerData,
+      });
 }

@@ -152,6 +152,8 @@ export function createHostEntry(
 
     sessions.delete(sessionId);
 
+    if (sessions.size === 0) stopTimer();
+
     const entry = {
       outcome: session ? release(session) : Promise.resolve(),
       session,
@@ -211,18 +213,31 @@ export function createHostEntry(
     });
   }
 
-  const timer = setInterval(() => {
-    for (const [id, session] of sessions) {
-      if (
-        Date.now() >= session.expiresAt ||
-        (session.active === 0 &&
-          Date.now() - session.lastUsed >= session.idleTimeoutMs)
-      )
-        void close(id);
-    }
-  }, 1000);
+  let timer: ReturnType<typeof setInterval> | null = null;
 
-  timer.unref();
+  function stopTimer(): void {
+    if (timer !== null) {
+      clearInterval(timer);
+      timer = null;
+    }
+  }
+
+  function ensureTimer(): void {
+    if (timer !== null || sessions.size === 0) return;
+    timer = setInterval(() => {
+      for (const [id, session] of sessions) {
+        if (
+          Date.now() >= session.expiresAt ||
+          (session.active === 0 &&
+            Date.now() - session.lastUsed >= session.idleTimeoutMs)
+        )
+          void close(id);
+      }
+
+      if (sessions.size === 0) stopTimer();
+    }, 1000);
+    timer.unref();
+  }
 
   return experimental_defineHostEntry({
     contract: hostContract,
@@ -289,6 +304,7 @@ export function createHostEntry(
         };
 
         sessions.set(input.sessionId, session);
+        ensureTimer();
 
         try {
           await session.runtime;
@@ -360,7 +376,7 @@ export function createHostEntry(
       },
     },
     async dispose() {
-      clearInterval(timer);
+      stopTimer();
       job?.abort.abort();
       await Promise.allSettled([...sessions.keys()].map(close));
     },

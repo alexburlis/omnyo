@@ -130,6 +130,7 @@ import {
   omnyoDesktopBrowserImportCookiesRequestSchema,
   omnyoDesktopInstallUpdateOptionsSchema,
   omnyoDesktopThemeSchema,
+  omnyoDesktopWindowVibrancySchema,
   omnyoDesktopMenuStateSchema,
   omnyoDesktopVersionSummarySchema,
   OMNYO_DESKTOP_SET_MENU_STATE_CHANNEL,
@@ -307,6 +308,7 @@ import {
   OMNYO_DESKTOP_INSTALL_UPDATE_CHANNEL,
   OMNYO_DESKTOP_OPEN_EXTERNAL_URL_CHANNEL,
   OMNYO_DESKTOP_SET_THEME_CHANNEL,
+  OMNYO_DESKTOP_SET_WINDOW_VIBRANCY_CHANNEL,
   OMNYO_DESKTOP_ZOOM_COMMAND_CHANNEL,
 } from "./desktop-update-ipc.js";
 import {
@@ -3509,6 +3511,32 @@ function registerDesktopUpdateIpc(): void {
       }
 
       nativeTheme.themeSource = parsed.data;
+    },
+  );
+  trustedApplicationIpc.on(
+    OMNYO_DESKTOP_SET_WINDOW_VIBRANCY_CHANNEL,
+    (event, payload: unknown) => {
+      if (process.platform !== "darwin") return;
+
+      const parsed = omnyoDesktopWindowVibrancySchema.safeParse(payload);
+
+      if (!parsed.success) {
+        return;
+      }
+
+      const targetWindow = resolveApplicationWindow(event.sender);
+
+      if (targetWindow === null) return;
+
+      if (parsed.data.enabled) {
+        targetWindow.setVibrancy?.("sidebar");
+        targetWindow.setBackgroundColor("#00000000");
+      } else {
+        targetWindow.setVibrancy?.(null);
+        targetWindow.setBackgroundColor(
+          parsed.data.backgroundColor ?? "#080809",
+        );
+      }
     },
   );
   ipcMain.on(STARTUP_ACTION_CHANNEL, (event, ...payload: unknown[]) => {

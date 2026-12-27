@@ -1,0 +1,20 @@
+html[data-reduced-transparency="true"]
+  :is(
+    .omnyo-glass-popover,
+    .omnyo-glass-sheet,
+    .omnyo-glass-lens,
+    .lg-toast-root,
+    [data-sonner-toast],
+    .new-chat-glass,
+    .omnyo-new-chat-launcher,
+    .omnyo-new-chat-backdrop,
+    .chat-page-header::before,
+    [data-scroll-footer] > [data-page-shell-footer]::before,
+    .omnyo-compact-composer-dock::before,
+    .omnyo-compact-home-top-fade,
+    [data-sidebar-mobile-backdrop],
+    [class*="backdrop-blur"]
+  ) {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}

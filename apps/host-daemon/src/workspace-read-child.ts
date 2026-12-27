@@ -128,7 +128,13 @@ async function handleRequest(request: WorkspaceReadRequest): Promise<void> {
 
       return;
     case "mutate": {
-      mutationMode = true;
+      const isReadonlyGitCommand =
+        request.command.type === "host.inspect_git_source" ||
+        request.command.type === "host.list_branch_options";
+
+      if (!isReadonlyGitCommand) {
+        mutationMode = true;
+      }
 
       if (closing) {
         await sendTerminal(
@@ -141,10 +147,7 @@ async function handleRequest(request: WorkspaceReadRequest): Promise<void> {
       activeMutations += 1;
 
       try {
-        if (
-          request.command.type !== "host.inspect_git_source" &&
-          request.command.type !== "host.list_branch_options"
-        ) {
+        if (!isReadonlyGitCommand) {
           await acquireMutationOwnership(request.dataDir);
         }
 

@@ -272,7 +272,7 @@ class WorkspaceReadProcess {
     const { child } = forkManagedIpcChild({
       baseUrl: import.meta.url,
       candidates: READER_ENTRY_CANDIDATES,
-      execArgv: ["--max-old-space-size=160"],
+      execArgv: ["--max-old-space-size=128"],
       missingMessage: "Workspace read child entry is missing",
       ...(this.options.qosClamp !== undefined
         ? { qosClamp: this.options.qosClamp }
@@ -1161,7 +1161,7 @@ class FilesystemReaderPool {
   }
 }
 
-const READER_POOL_IDLE_LIMIT = 2;
+const READER_POOL_IDLE_LIMIT = 1;
 
 const filesystemReaders = new FilesystemReaderPool(READER_POOL_IDLE_LIMIT);
 

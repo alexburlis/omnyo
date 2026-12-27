@@ -66,6 +66,20 @@ export const omnyoDesktopThemeSchema = z.enum(["system", "light", "dark"]);
 
 export type OmnyoDesktopTheme = z.infer<typeof omnyoDesktopThemeSchema>;
 
+export const omnyoDesktopWindowVibrancySchema = z
+  .object({
+    enabled: z.boolean(),
+    backgroundColor: z
+      .string()
+      .regex(/^#[0-9a-f]{6}(?:[0-9a-f]{2})?$/iu)
+      .optional(),
+  })
+  .strict();
+
+export type OmnyoDesktopWindowVibrancy = z.infer<
+  typeof omnyoDesktopWindowVibrancySchema
+>;
+
 export const desktopPaletteTokens = [
   "background",
   "popover",
@@ -291,6 +305,7 @@ export interface OmnyoDesktopApi extends OmnyoDesktopInfo {
   setAttention?(active: boolean): void;
   setTheme(theme: OmnyoDesktopTheme): void;
   setWindowPalette?(palette: OmnyoDesktopWindowPalette): void;
+  setWindowVibrancy?(options: OmnyoDesktopWindowVibrancy): void;
   writeClipboard?(content: OmnyoDesktopClipboardContent): Promise<void>;
   resolveNativeFiles?(
     files: readonly File[],
