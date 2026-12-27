@@ -1,3 +1,9 @@
+import {
+  escapeXml,
+  unescapeXml,
+  formatSystemdWord,
+  splitSystemdWords,
+} from "@omnyo/config/machine-service";
 import { readdir, readFile, stat } from "node:fs/promises";
 import { basename, join } from "node:path";
 import {
@@ -186,30 +192,6 @@ export async function findServiceDefinition(
   return null;
 }
 
-function unescapeXml(value: string): string {
-  return value
-    .replace(/&#x([0-9a-f]+);/giu, (_match, hex: string) =>
-      String.fromCodePoint(Number.parseInt(hex, 16)),
-    )
-    .replace(/&#([0-9]+);/gu, (_match, decimal: string) =>
-      String.fromCodePoint(Number.parseInt(decimal, 10)),
-    )
-    .replace(/&lt;/gu, "<")
-    .replace(/&gt;/gu, ">")
-    .replace(/&quot;/gu, '"')
-    .replace(/&apos;/gu, "'")
-    .replace(/&amp;/gu, "&");
-}
-
-function escapeXml(value: string): string {
-  return value
-    .replace(/&/gu, "&amp;")
-    .replace(/</gu, "&lt;")
-    .replace(/>/gu, "&gt;")
-    .replace(/"/gu, "&quot;")
-    .replace(/'/gu, "&apos;");
-}
-
 const LAUNCHD_LABEL_PATTERN =
   /<key>Label<\/key>\s*<string>([\s\S]*?)<\/string>/u;
 
@@ -264,85 +246,6 @@ export function formatLaunchdPlist(
     () =>
       `<key>ProgramArguments</key>\n  <array>\n${formattedArguments}  </array>`,
   );
-}
-
-function splitSystemdWords(value: string, unescapeDollar: boolean): string[] {
-  const words: string[] = [];
-  let current = "";
-  let inWord = false;
-  let quote: '"' | "'" | null = null;
-
-  for (let index = 0; index < value.length; index += 1) {
-    const character = value[index] ?? "";
-
-    if (quote !== null) {
-      if (character === "\\" && index + 1 < value.length) {
-        index += 1;
-        current += value[index] ?? "";
-        continue;
-      }
-
-      if (character === quote) {
-        quote = null;
-        continue;
-      }
-
-      current += character;
-      continue;
-    }
-
-    if (character === '"' || character === "'") {
-      quote = character;
-      inWord = true;
-      continue;
-    }
-
-    if (/\s/u.test(character)) {
-      if (inWord) {
-        words.push(current);
-        current = "";
-        inWord = false;
-      }
-
-      continue;
-    }
-
-    if (character === "\\" && index + 1 < value.length) {
-      index += 1;
-      current += value[index] ?? "";
-      inWord = true;
-      continue;
-    }
-
-    current += character;
-    inWord = true;
-  }
-
-  if (inWord) {
-    words.push(current);
-  }
-
-  return words.map((word) => {
-    const specifiersUnescaped = word.replace(/%%/gu, "%");
-
-    return unescapeDollar
-      ? specifiersUnescaped.replace(/\$\$/gu, "$")
-      : specifiersUnescaped;
-  });
-}
-
-function formatSystemdWord(word: string): string {
-  if (/[\u0000\r\n]/u.test(word)) {
-    throw new Error(
-      "A service argument contains a line break and cannot be written to a systemd unit",
-    );
-  }
-
-  return `"${word
-    .replace(/\\/gu, "\\\\")
-    .replace(/"/gu, '\\"')
-    .replace(/%/gu, "%%")
-    .replace(/\$/gu, "$$$$")}"`;
 }
 
 function systemdDirective(line: string, name: string): string | null {

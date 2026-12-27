@@ -1,3 +1,4 @@
+import { escapeXml, unescapeXml } from "@omnyo/config/machine-service";
 import { execAbsoluteFileWithQos } from "./lib/exec-absolute-file.js";
 import { constants } from "node:fs";
 import { access, copyFile, readFile, stat, unlink } from "node:fs/promises";
@@ -172,30 +173,6 @@ export interface RepairMacosLaunchAgentOptions {
   spawnDetached?: DetachedProcessSpawner;
 }
 
-function escapeXml(value: string): string {
-  return value
-    .replace(/&/gu, "&amp;")
-    .replace(/</gu, "&lt;")
-    .replace(/>/gu, "&gt;")
-    .replace(/"/gu, "&quot;")
-    .replace(/'/gu, "&apos;");
-}
-
-function unescapeXml(value: string): string {
-  return value
-    .replace(/&#x([0-9a-f]+);/giu, (_match, hex: string) =>
-      String.fromCodePoint(Number.parseInt(hex, 16)),
-    )
-    .replace(/&#([0-9]+);/gu, (_match, dec: string) =>
-      String.fromCodePoint(Number.parseInt(dec, 10)),
-    )
-    .replace(/&lt;/gu, "<")
-    .replace(/&gt;/gu, ">")
-    .replace(/&quot;/gu, '"')
-    .replace(/&apos;/gu, "'")
-    .replace(/&amp;/gu, "&");
-}
-
 function unwrapExistingProgramArguments(programArguments: readonly string[]): {
   caffeinateOnAC: boolean;
   innerArgs: string[];
@@ -251,6 +228,18 @@ function formatProgramArgumentsBlock(
   ].join("\n");
 }
 
+function electronEnvironment(indent: string): string {
+  const entryIndent = `${indent}\t`;
+
+  return [
+    `${indent}<key>EnvironmentVariables</key>`,
+    `${indent}<dict>`,
+    `${entryIndent}<key>ELECTRON_RUN_AS_NODE</key>`,
+    `${entryIndent}<string>1</string>`,
+    `${indent}</dict>`,
+  ].join("\n");
+}
+
 function ensureElectronRunAsNodeEnv(content: string): {
   changed: boolean;
   content: string;
@@ -293,19 +282,12 @@ function ensureElectronRunAsNodeEnv(content: string): {
 
   if (selfClosingMatch) {
     const indent = selfClosingMatch[1] ?? "";
-    const entryIndent = `${indent}\t`;
-
-    const replacement = [
-      `${indent}<key>EnvironmentVariables</key>`,
-      `${indent}<dict>`,
-      `${entryIndent}<key>ELECTRON_RUN_AS_NODE</key>`,
-      `${entryIndent}<string>1</string>`,
-      `${indent}</dict>`,
-    ].join("\n");
 
     return {
       changed: true,
-      content: content.replace(ENV_SELF_CLOSING_PATTERN, () => replacement),
+      content: content.replace(ENV_SELF_CLOSING_PATTERN, () =>
+        electronEnvironment(indent),
+      ),
     };
   }
 
@@ -314,16 +296,9 @@ function ensureElectronRunAsNodeEnv(content: string): {
   if (rootCloseMatch) {
     const dictIndent = rootCloseMatch[1] ?? "";
     const keyIndent = `${dictIndent}\t`;
-    const entryIndent = `${keyIndent}\t`;
 
-    const replacement = [
-      `${keyIndent}<key>EnvironmentVariables</key>`,
-      `${keyIndent}<dict>`,
-      `${entryIndent}<key>ELECTRON_RUN_AS_NODE</key>`,
-      `${entryIndent}<string>1</string>`,
-      `${keyIndent}</dict>`,
-      `${dictIndent}</dict>\n</plist>`,
-    ].join("\n");
+    const replacement =
+      electronEnvironment(keyIndent) + "\n" + dictIndent + "</dict>\n</plist>";
 
     return {
       changed: true,

@@ -78,6 +78,18 @@ describe("rewriteLaunchAgentPlistForOmnyoApp", () => {
     expect(result.content).toContain("<string>1</string>");
   });
 
+  it("decodes each launch argument once before writing it back", () => {
+    const result = rewriteLaunchAgentPlistForOmnyoApp({
+      appExecutable: "/Applications/Omnyo.app/Contents/MacOS/Omnyo",
+      supervisorPath: "/bin/launchd-supervisor.mjs",
+      plistContent:
+        "<plist><dict><key>Label</key><string>test</string><key>ProgramArguments</key><array><string>/bin/node</string><string>&#38;lt;&#x26;gt;</string></array></dict></plist>",
+    });
+
+    expect(result.programArguments.at(-1)).toBe("&lt;&gt;");
+    expect(result.content).toContain("<string>&amp;lt;&amp;gt;</string>");
+  });
+
   it("injects EnvironmentVariables dict when missing from plist", () => {
     const input = `<?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0">
@@ -416,7 +428,7 @@ describe("repairMacosLaunchAgent", () => {
   it("materializes a fallback supervisor script inside dataDir when none is bundled", async () => {
     const tempRoot = createTempDir();
     const dataDir = join(tempRoot, "data");
-    const emptyModuleDir = join(tempRoot, "empty-module");
+    const emptyModuleDir = join(tempRoot, "app", "src", "empty-module");
 
     mkdirSync(emptyModuleDir, { recursive: true });
 
@@ -433,7 +445,24 @@ describe("repairMacosLaunchAgent", () => {
     );
   });
 
-  it("writes plist updates using bundled supervisor script when available", async () => {
+  it("copies the exact bundled supervisor instead of the fallback", async () => {
+    const root = createTempDir();
+    const dist = join(root, "app", "dist");
+    mkdirSync(dist, { recursive: true });
+    const source = "export const bundled = true;\n";
+    writeFileSync(join(dist, "launchd-supervisor.mjs"), source);
+
+    const script = await ensureLaunchdSupervisorScript({
+      homeDir: join(root, "home"),
+      dataDir: join(root, "data"),
+      env: {},
+      moduleDir: join(root, "app", "src", "nested"),
+    });
+
+    expect(readFileSync(script, "utf8")).toBe(source);
+  });
+
+  it("writes plist updates with the installed supervisor path", async () => {
     const tempRoot = createTempDir();
     const dataDir = join(tempRoot, "data");
     const launchAgentsDir = join(tempRoot, "Library", "LaunchAgents");
