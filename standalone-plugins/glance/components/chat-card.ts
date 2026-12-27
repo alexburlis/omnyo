@@ -10,7 +10,7 @@ import type { CardView, GlanceRpcContract } from "../contract";
 import { useCard } from "./data";
 import { cardPresentation, currentWorkPresentation, type CardPresentation } from "./presentation";
 import { useInboxStates, type ServerView } from "./inbox-views";
-import { useReadiness, type Readiness } from "./readiness";
+import { archiveReadiness, useReadiness, type Readiness } from "./readiness";
 import { formatAge } from "./summary";
 
 export type WorkSummary = NonNullable<PluginSidebarThread["experimental_work"]>;
@@ -61,11 +61,12 @@ function chatCard(
   source: CardSource,
   thread: PluginSidebarThread | undefined,
   work: WorkSummary | null,
-  readiness: Readiness,
+  tidy: Readiness,
   now: number,
   serverView: ServerView | null,
 ): ChatCard {
   const { view, diff } = source;
+  const readiness = archiveReadiness(tidy, work, serverView);
 
   if (view === null) {
     if (source.error !== null) return { kind: "failed", error: source.error };
@@ -77,7 +78,7 @@ function chatCard(
       kind: "work",
       work,
       thread,
-      ready: readiness === "ready" && (serverView === null || serverView.archiveReady),
+      ready: readiness === "ready",
       presentation,
       stale: serverView?.stale ?? false,
       updating: waitsForServerUpdate(work) && presentation.headline === work.primary.reason.text,
@@ -97,7 +98,7 @@ function chatCard(
   const age = formatAge(view.updatedAt, now);
 
   const complete =
-    (serverView === null ? presentation.status === "done" : serverView.archiveReady) &&
+    (presentation.status === "done" || presentation.status === "finished") &&
     readiness === "ready" &&
     view.staleSince === null &&
     thread !== undefined &&

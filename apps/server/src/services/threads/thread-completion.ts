@@ -6,6 +6,7 @@ import {
   threads,
   type DbConnection,
 } from "@omnyo/db";
+import type { ThreadWorkAssessment } from "@omnyo/domain";
 import { z } from "zod";
 
 const reportText = z.string().trim().min(1).max(400);
@@ -19,12 +20,15 @@ const outcomeReceiptSchema = z.object({
       kind: z.enum(["action", "informational"]).optional(),
       outcome: reportText,
       evidence: reportText,
+      keepOpenReason: reportText.optional(),
     }),
     z.object({
       status: z.literal("open"),
+      owner: z.enum(["user", "agent", "external", "unknown"]).optional(),
       blocker: reportText,
       next: reportText,
     }),
+    z.object({ status: z.literal("unassessed"), reason: reportText }),
   ]),
 });
 
@@ -91,11 +95,14 @@ const predictionReceiptSchema = z.object({
   state: z.object({
     threadId: z.string(),
     basis: z.string(),
-    status: z.literal("ready"),
+    status: z.enum(["ready", "none"]),
     sameChat: z.literal(true).optional(),
     archiveReadiness: z.object({
       ready: z.literal(true),
-      kind: z.literal("action"),
+      kind: z.enum(["action", "informational"]),
+      ask: z.null().optional(),
+      waitingOn: z.null().optional(),
+      owner: z.never().optional(),
     }),
   }),
 });
@@ -103,6 +110,74 @@ const predictionReceiptSchema = z.object({
 interface BoundEvidence {
   report?: OutcomeReceipt["report"];
   prediction?: { provider: "codex" | "same-chat"; basis: string };
+}
+
+export function confirmArchiveAssessment(
+  assessment: ThreadWorkAssessment,
+  bound: BoundEvidence | undefined,
+  mode: "codex" | "same-chat" | null,
+  continued: boolean,
+): ThreadWorkAssessment {
+  const report = bound?.report;
+  const withheld = { ...assessment, archiveReady: false, recap: null };
+
+  if (continued)
+    return { ...withheld, reason: "Work continued in another chat." };
+
+  if (report?.status === "open")
+    return {
+      ...withheld,
+      reason: report.blocker,
+      outcome: { kind: "open", owner: report.owner ?? "unknown" },
+    };
+
+  if (report?.status === "unassessed")
+    return {
+      ...withheld,
+      reason: report.reason,
+      outcome: { kind: "unassessed" },
+    };
+
+  if (report?.keepOpenReason)
+    return {
+      ...withheld,
+      reason: report.keepOpenReason,
+      recap: report.outcome,
+    };
+
+  if (
+    assessment.outcome?.kind === "open" ||
+    assessment.outcome?.kind === "unassessed"
+  )
+    return withheld;
+
+  if (
+    mode === "codex" &&
+    bound?.prediction?.provider === "codex" &&
+    bound.prediction.basis === assessment.basis
+  )
+    return assessment;
+
+  if (
+    mode === "same-chat" &&
+    report?.kind &&
+    bound?.prediction?.provider !== "codex"
+  )
+    return {
+      ...assessment,
+      reason: report.evidence,
+      recap: report.outcome,
+      outcome: { kind: report.kind },
+    };
+
+  return {
+    ...withheld,
+    outcome: { kind: "unassessed" },
+    reason:
+      mode === "codex"
+        ? "No current Fixed Codex prediction verifies the requested outcome."
+        : "No current completion report verifies the requested outcome.",
+  };
 }
 
 function parseRecord(value: string): unknown {

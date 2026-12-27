@@ -54,7 +54,7 @@ archiving. Deliberate manual archiving through Omnyo remains available separatel
 
 ## Completion reports
 
-Only verified implementations and completed operational actions qualify for archive recommendations. Answers, investigations, reviews, recommendations, plans and drafts are informational even when fully delivered.
+Answers, investigations, reviews, recommendations, plans and drafts are informational. Either informational work or an action can be ready to archive when the user has received everything requested.
 
 Ready also requires that the whole requested outcome is delivered with proportionate evidence
 and no material obligation from that request remains. The assessment includes
@@ -108,6 +108,28 @@ The `ready_ids` RPC and the existing `omnyo-tidy:readiness` window event remain 
 Tidy's installed app integration. They carry `{ threadIds, waiting, revision }`, and the RPC adds `stale`.
 Other work-status consumers use core `thread.work` directly. They must not use
 Tidy's recommendation list to reconstruct a chat's work status.
+
+## Evaluate archive recommendations
+
+From the repository root, run `node scripts/archive-replay.mjs --help` for the
+JSON formats. Use redacted examples with anonymous IDs in a private environment.
+The tool reads standard input, makes no model calls and writes no files.
+
+1. Choose one decision per conversation. Run `predict` and give only its output
+   to the two policies. Save their decisions before looking at later events.
+2. Run `judge` separately. Have an independent reviewer assess delivery at the
+   cutoff, separating corrections from new requests. Compare each predicted
+   obligation with the reviewer’s evidence without showing the policy name.
+3. Join the verdicts and labels by case ID for `score`. Include missing verdicts
+   as unassessed. Add an observed Archive or Not done choice only if it applies
+   to that decision. An archive can agree with a recommendation even when a
+   reviewer finds unfinished work.
+4. Compare premature recommendations, missed completions, abstentions, owner
+   and obligation matches, and agreement with each explicit choice. Review
+   failures by feedback type. Retest changes on conversations held out earlier.
+
+The first two modes output conversation text. Keep it out of logs and Git.
+Only the aggregate score is suitable for sharing.
 
 ## Development
 

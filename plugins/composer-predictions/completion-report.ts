@@ -42,6 +42,18 @@ const nextText = z
 
 const suggestedReplySchema = z.string().trim().min(1).max(4_000);
 
+const ownerSchema = z.enum(["agent", "user", "external", "unknown"]);
+
+const unassessedSchema = z.strictObject({
+  status: z.literal("unassessed"),
+  reason: z
+    .string()
+    .trim()
+    .min(1)
+    .max(160)
+    .describe("What evidence is missing to judge the requested outcome."),
+});
+
 const reportSchema = z.discriminatedUnion("status", [
   z
     .object({
@@ -53,15 +65,28 @@ const reportSchema = z.discriminatedUnion("status", [
         ),
       outcome: outcomeText,
       evidence: evidenceText,
+      keepOpenReason: z
+        .string()
+        .trim()
+        .min(1)
+        .max(140)
+        .optional()
+        .describe(
+          "Only if the user asked to keep this completed conversation open, explain why.",
+        ),
     })
     .strict(),
   z
     .object({
       status: z.literal("open"),
+      owner: ownerSchema
+        .optional()
+        .describe("Who must act on this unmet requirement next."),
       blocker: blockerText,
       next: nextText,
     })
     .strict(),
+  unassessedSchema,
 ]);
 
 const storedReportSchema = z.discriminatedUnion("status", [
@@ -71,16 +96,57 @@ const storedReportSchema = z.discriminatedUnion("status", [
       kind: z.enum(["action", "informational"]).optional(),
       outcome: storedText,
       evidence: storedText,
+      keepOpenReason: storedText.optional(),
     })
     .strict(),
   z
     .object({
       status: z.literal("open"),
+      owner: ownerSchema
+        .optional()
+        .describe("Who must act on this unmet requirement next."),
       blocker: storedText,
       next: storedText,
     })
     .strict(),
+  unassessedSchema,
 ]);
+
+export function readinessFromReport(
+  report: z.infer<typeof storedReportSchema>,
+): NonNullable<PredictionState["archiveReadiness"]> {
+  const base = { waitingOn: null, ask: null };
+
+  switch (report.status) {
+    case "complete":
+      return {
+        ...base,
+        ready: report.kind !== undefined && !report.keepOpenReason,
+        kind: report.kind ?? "unassessed",
+        reason: report.kind
+          ? (report.keepOpenReason ?? report.evidence)
+          : "The saved report has no completion type.",
+        recap: report.outcome,
+      };
+    case "open":
+      return {
+        ...base,
+        ready: false,
+        kind: "open",
+        owner: report.owner ?? "unknown",
+        reason: report.blocker,
+        recap: report.next,
+      };
+    case "unassessed":
+      return {
+        ...base,
+        ready: false,
+        kind: "unassessed",
+        reason: report.reason,
+        recap: null,
+      };
+  }
+}
 
 const receiptSchema = z.object({
   turnId: z.string().min(1),
@@ -103,7 +169,7 @@ export const reportSubmissionSchema = z.strictObject({
 const toolName = "report_chat_outcome";
 
 const CLI_FALLBACK_INSTRUCTION =
-  'If report_chat_outcome is unavailable in your tool list, run omnyo composer-predictions report --report-stdin with one JSON line in a quoted heredoc: {"report":{"status":"complete","kind":"action"|"informational","outcome":"...","evidence":"..."}|{"status":"open","blocker":"...","next":"..."},"suggestedReply":"...","alternateReply":"..."}.';
+  'If report_chat_outcome is unavailable in your tool list, run omnyo composer-predictions report --report-stdin with one JSON line in a quoted heredoc: {"report":{"status":"complete","kind":"action"|"informational","outcome":"...","evidence":"..."}|{"status":"open","owner":"agent"|"user"|"external"|"unknown","blocker":"...","next":"..."}|{"status":"unassessed","reason":"..."},"suggestedReply":"...","alternateReply":"..."}.';
 
 type ThreadEvents = PluginApi["sdk"]["threads"]["events"];
 
@@ -234,7 +300,7 @@ export function registerCompletionReports(
     name: toolName,
     description:
       "Record this chat's outcome and two next-message drafts written in the user's voice for the composer.",
-    instructions: `Before writing your final reply text (batch in the same tool turn as glance_set or your final tool calls; never put the report in your final reply prose), report complete with the outcome and verification, or open with the material blocker and next step. For complete, use kind action only if this request actually implemented and verified a change or performed a requested operation. Use informational for answers, read-only investigations, reviews, recommendations, plans and drafts, even when tools were used or an earlier request changed something. A later request to implement the advice can qualify as action. Partial or unverified work stays open. Use the fewest plain words (aim <= 80 chars each): no commit SHAs, file paths, URLs, commands, HTTP codes, version dumps, or raw logs. Use the tool for bookkeeping and answer the user normally. Keep private content and credentials out of the report. Also include suggestedReply and a distinct alternateReply: two specific next messages the user might type and send to you next, written in the user's voice — never your own assistant reply, answer, summary, or TL;DR. For finished work, suggest a useful follow-up check or clarification grounded in the result; do not invent consent, repeat the user's request, restart paused work, or include credentials or private details. ${CLI_FALLBACK_INSTRUCTION}`,
+    instructions: `Before writing your final reply text (batch in the same tool turn as glance_set or your final tool calls; never put the report in your final reply prose), report complete with the outcome and verification, or open with the material blocker and next step. For complete, use kind action only if this request actually implemented and verified a change or performed a requested operation. Use informational for answers, read-only investigations, reviews, recommendations, plans and drafts, even when tools were used or an earlier request changed something. A later request to implement the advice can qualify as action. Check every requested result and correction against the evidence. Would archiving abandon something the user already requested? Only report complete if all material commitments have been delivered, including requested verification. Both completed kinds can be recommended. Optional follow-ups and suggested replies create no obligations. For a known gap use open with its owner, the specific requested result still missing and next action. Ground the gap in the request and what was delivered. When the evidence does not establish whether the work was done, use unassessed with the missing evidence. Set keepOpenReason only for an explicit request to keep a completed chat open. Use the fewest plain words (aim <= 80 chars each): no commit SHAs, file paths, URLs, commands, HTTP codes, version dumps, or raw logs. Use the tool for bookkeeping and answer the user normally. Keep private content and credentials out of the report. Also include suggestedReply and a distinct alternateReply: two specific next messages the user might type and send to you next, written in the user's voice — never your own assistant reply, answer, summary, or TL;DR. For finished work, suggest a useful follow-up check or clarification grounded in the result; do not invent consent, repeat the user's request, restart paused work, or include credentials or private details. ${CLI_FALLBACK_INSTRUCTION}`,
     presentation: { suppress: true },
     parameters: reportSubmissionSchema,
     async execute(payload, { threadId, signal }) {
@@ -302,23 +368,7 @@ export function registerCompletionReports(
       return {
         suggestedReply: receipt.suggestedReply ?? null,
         alternateReply: receipt.alternateReply ?? null,
-        readiness:
-          report.status === "complete"
-            ? {
-                ready: report.kind === "action",
-                ...(report.kind && { kind: report.kind }),
-                reason: report.evidence,
-                recap: report.outcome,
-                waitingOn: null,
-                ask: null,
-              }
-            : {
-                ready: false,
-                reason: report.blocker,
-                recap: report.next,
-                waitingOn: null,
-                ask: null,
-              },
+        readiness: readinessFromReport(report),
       };
     },
     forget: (threadId: string) => api.storage.kv.delete(key(threadId)),

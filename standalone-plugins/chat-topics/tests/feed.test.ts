@@ -97,7 +97,7 @@ describe("shared work presentation", () => {
   it("uses the row state and discloses a missing summary", () => {
     for (const [status, verb] of [
       ["active", "Working"],
-      ["idle", "Open"],
+      ["idle", "Unassessed"],
     ] as const) {
       const [item] = buildTree([
         chat("one", "open", { status, runtimeStatus: status, work: null }),
@@ -337,6 +337,20 @@ describe("sidebar summaries", () => {
     assert.equal(rowSummary(boilerplate, "Turn finished"), null);
   });
 
+  it("shows each archive outcome with its current reason instead of a saved subtitle", () => {
+    for (const [label, code, status] of [
+      ["open", "assessed-open", "Open"],
+      ["open", "assessment-missing", "Unassessed"],
+      ["open", "assessment-stale", "Unassessed"],
+      ["open", "unverified-work", "Unassessed"],
+      ["ready-to-archive", "assessed-complete", "Ready to archive"],
+    ] as const) {
+      const item = node(label, { primary: { label, reason: { code, text: "Current evidence" } } });
+      assert.equal(rowSummary(item, "Earlier result"), `${status} · Current evidence`);
+      assert.equal(rowLine(item).verb, status);
+    }
+  });
+
   it("uses actionable canonical reasons before a stale card", () => {
     assert.equal(rowSummary(node("needs-you"), "All done"), "Recorded needs-you reason");
     assert.equal(rowSummary(node("blocked"), "All done"), "Recorded blocked reason");
@@ -346,13 +360,12 @@ describe("sidebar summaries", () => {
     );
   });
 
-  it("falls back to meaningful reasons and omits placeholders and repeated titles", () => {
+  it("falls back to meaningful reasons and discloses a missing work summary", () => {
     assert.equal(rowSummary(node("waiting"), "Waiting"), "Recorded waiting reason");
     const item = node("open");
     item.thread.work = null;
-    assert.equal(rowSummary(item, item.thread.displayTitle), null);
-    assert.equal(rowSummary(item, "Work summary unavailable"), null);
-    assert.equal(rowSummary(item, null), null);
+    assert.equal(rowSummary(item, "Earlier result"), "Unassessed · Work summary unavailable");
+    assert.equal(rowSummary(item, null), "Unassessed · Work summary unavailable");
   });
 });
 

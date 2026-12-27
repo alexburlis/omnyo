@@ -295,7 +295,7 @@ export function registerComposerPredictions(
                 input.force,
                 input.includeGlance,
               ),
-              promptVersion: "omnyo-codex-pool-2",
+              promptVersion: "omnyo-codex-pool-3",
             };
           } finally {
             if (active.get(input.threadId) === request)

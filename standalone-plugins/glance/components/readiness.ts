@@ -6,8 +6,24 @@ import {
   useSdk,
   type PluginSidebarThread,
 } from "@omnyo/plugin-sdk/app";
+import type { ServerView } from "./inbox-views";
+import { serverStatus } from "./presentation";
 
 export type Readiness = "loading" | "unavailable" | "absent" | "ready" | "not-ready";
+
+export function archiveReadiness(
+  readiness: Readiness,
+  work: PluginSidebarThread["experimental_work"],
+  view: ServerView | null,
+): Readiness {
+  if (readiness !== "ready") return readiness;
+
+  if (work && work.primary.label !== "ready-to-archive") return "not-ready";
+
+  if (view && serverStatus(view, work) !== "finished") return "not-ready";
+
+  return "ready";
+}
 
 export const READINESS_EVENT = "omnyo-tidy:readiness";
 

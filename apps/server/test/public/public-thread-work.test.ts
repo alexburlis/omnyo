@@ -500,13 +500,35 @@ describe("shared thread work API", () => {
           provider: JSON.stringify("codex"),
         });
 
+        for (const status of ["ready", "none"]) {
+          save({
+            ...prediction,
+            state: {
+              ...prediction.state,
+              status,
+              archiveReadiness: { ready: true, kind: "informational" },
+            },
+          });
+          expect((await read(harness, thread.id)).archive.recommended).toBe(
+            true,
+          );
+        }
+
         for (const stale of [
           { ...prediction, sourceSeq: 2 },
           {
             ...prediction,
             state: {
               ...prediction.state,
-              archiveReadiness: { ready: true, kind: "informational" },
+              status: "none",
+              archiveReadiness: null,
+            },
+          },
+          {
+            ...prediction,
+            state: {
+              ...prediction.state,
+              archiveReadiness: { ready: true, kind: "open" },
             },
           },
           {
@@ -570,9 +592,17 @@ describe("shared thread work API", () => {
     },
   );
 
-  it.each(["informational", undefined])(
-    "rejects a stale positive assessment for a %s completion",
-    async (kind) => {
+  it.each([
+    { kind: "informational", keepOpenReason: undefined, expected: true },
+    {
+      kind: "informational",
+      keepOpenReason: "Keep this chat open.",
+      expected: false,
+    },
+    { kind: undefined, keepOpenReason: undefined, expected: false },
+  ])(
+    "checks the current report for an informational result ($kind, $keepOpenReason)",
+    async ({ kind, keepOpenReason, expected }) => {
       await withTestHarness(async (harness) => {
         const { thread } = seedThreadFixture(harness);
         const pluginId = "omnyo--composer-predictions";
@@ -592,13 +622,14 @@ describe("shared thread work API", () => {
             report: {
               status: "complete",
               kind,
+              keepOpenReason,
               outcome: "Delay explained.",
               evidence: "Matched logs.",
             },
           }),
         );
         expect((await read(harness, thread.id)).archive.recommended).toBe(
-          false,
+          expected,
         );
       });
     },

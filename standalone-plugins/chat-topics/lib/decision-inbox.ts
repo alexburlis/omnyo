@@ -1,6 +1,7 @@
 import type { GlanceCard, GlanceFact } from "./feed.ts";
 import {
   archiveRequest,
+  inboxAssessment,
   inboxSection,
   primaryIntent,
   primaryLabel,
@@ -278,30 +279,7 @@ export function decisionCardContent(
   const cleanRecap = cleanDecisionText(entry.recap, title);
   const cleanReason = cleanDecisionText(entry.reason.text, title);
 
-  if (section === "ready") {
-    const headline = glanceHeadline ?? cleanRecap ?? cleanReason ?? title;
-
-    const detail =
-      cleanReason && !sameText(cleanReason, headline)
-        ? cleanReason
-        : cleanRecap && !sameText(cleanRecap, headline)
-          ? cleanRecap
-          : "Verified complete · no open waits or follow-ups.";
-
-    return {
-      badgeLabel: "Ready to archive",
-      badgeTone: "ready",
-      eyebrow: sameText(headline, title) ? null : title,
-      headline,
-      detail,
-      codeDetail: null,
-      facts,
-      sidebarSubtitle: glanceSummary ?? glanceHeadline ?? cleanRecap ?? "Ready to archive",
-      extraCauses: [],
-    };
-  }
-
-  if (card?.kind === "returned" || card?.kind === "chain") {
+  if (section !== "ready" && (card?.kind === "returned" || card?.kind === "chain")) {
     const headline = cleanReason ?? glanceHeadline ?? cleanRecap ?? title;
 
     const detail =
@@ -325,32 +303,24 @@ export function decisionCardContent(
     };
   }
 
-  if (section === "finished") {
-    const headline = glanceHeadline ?? cleanRecap ?? cleanReason ?? title;
+  if (section === "finished" || section === "ready") {
+    const assessment = inboxAssessment(entry);
+    const reason = assessment?.reason ?? cleanReason;
+    const headline = glanceHeadline ?? cleanRecap ?? reason ?? title;
+    const detail = [reason, cleanRecap].find((text) => text && !sameText(text, headline)) ?? null;
 
-    const detail =
-      glanceHeadline && cleanRecap && !sameText(cleanRecap, headline)
-        ? cleanRecap
-        : cleanReason && !sameText(cleanReason, headline)
-          ? cleanReason
-          : null;
-
-    const isAsk = entry.reason.kind === "ask";
+    const badgeLabel =
+      assessment?.label ?? (entry.reason.kind === "ask" ? "Needs reply" : "Unread result");
 
     return {
-      badgeLabel: isAsk ? "Needs reply" : "Unread result",
-      badgeTone: "unread",
+      badgeLabel,
+      badgeTone: section === "ready" ? "ready" : "unread",
       eyebrow: sameText(headline, title) ? null : title,
       headline,
       detail,
       codeDetail: null,
       facts,
-      sidebarSubtitle:
-        glanceSummary ??
-        glanceHeadline ??
-        cleanRecap ??
-        cleanReason ??
-        (isAsk ? "Needs reply" : "Unread result"),
+      sidebarSubtitle: assessment?.text ?? cleanReason ?? glanceSummary ?? headline,
       extraCauses: [],
     };
   }
