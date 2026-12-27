@@ -1090,7 +1090,9 @@ async function runDispatchAttempt(
         const ownerUserId = getThread(deps.db, thread.id)?.ownerUserId;
 
         const shouldForceRefresh =
-          args.retryOf !== undefined && !didForceRefreshReadiness;
+          args.retryOf !== undefined &&
+          automaticOrigin === undefined &&
+          !didForceRefreshReadiness;
 
         didForceRefreshReadiness = true;
 
