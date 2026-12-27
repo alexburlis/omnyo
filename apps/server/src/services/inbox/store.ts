@@ -61,6 +61,10 @@ export type TurnMarkRow = typeof threadTurnMarks.$inferSelect;
 
 export type ProducerRow = typeof threadProducers.$inferSelect;
 
+function idValues(ids: readonly string[]) {
+  return sql`(SELECT value FROM json_each(${JSON.stringify(ids)}))`;
+}
+
 export function newInboxId(prefix: string): string {
   return `${prefix}_${randomUUID()}`;
 }
@@ -119,7 +123,7 @@ export function listOwnerInputs(
     .from(threadOwnerInputs)
     .where(
       and(
-        inArray(threadOwnerInputs.threadId, [...args.threadIds]),
+        inArray(threadOwnerInputs.threadId, idValues(args.threadIds)),
         inArray(threadOwnerInputs.state, [...args.states]),
       ),
     )
@@ -266,7 +270,7 @@ export function listExpiredAgentEventWaits(
     .from(threadWaits)
     .where(
       and(
-        inArray(threadWaits.id, [...ids]),
+        inArray(threadWaits.id, idValues(ids)),
         eq(threadWaits.kind, "event"),
         eq(threadWaits.status, "closed"),
         eq(threadWaits.closedReason, "deadline"),
@@ -631,7 +635,7 @@ export function listPendingChatConditionsForSources(
     .where(
       and(
         eq(threadWaitConditions.kind, "chat"),
-        inArray(threadWaitConditions.target, [...sourceThreadIds]),
+        inArray(threadWaitConditions.target, idValues(sourceThreadIds)),
         ne(threadWaits.status, "closed"),
       ),
     )
@@ -760,7 +764,7 @@ export function listOutstandingReceipts(
     .from(threadReceipts)
     .where(
       and(
-        inArray(threadReceipts.rootThreadId, [...rootThreadIds]),
+        inArray(threadReceipts.rootThreadId, idValues(rootThreadIds)),
         isNull(threadReceipts.handledAt),
         notExists(
           db
@@ -1181,7 +1185,7 @@ export function listActiveProducers(
     .from(threadProducers)
     .where(
       and(
-        inArray(threadProducers.threadId, [...threadIds]),
+        inArray(threadProducers.threadId, idValues(threadIds)),
         eq(threadProducers.status, "active"),
       ),
     )

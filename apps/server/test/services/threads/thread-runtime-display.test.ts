@@ -655,20 +655,31 @@ describe("thread runtime display", () => {
       thread,
     });
 
-    const threads = Array.from({ length: 32_767 }, (_, index) => ({
+    appendStoredThreadEvent(db, noopNotifier, {
+      threadId: thread.id,
+      scope: threadScope(),
+      type: "thread/extensionState/updated",
+      data: {
+        providerThreadId: "",
+        kind: "omnyo/session-speed",
+        payload: "fast",
+      },
+    });
+
+    const threads = Array.from({ length: 32_766 }, (_, index) => ({
       ...template,
       id: `thr_variable_limit_${index}`,
     }));
 
-    expect(
-      toThreadListEntryResponses(
-        { db, hub, providerRegistry },
-        {
-          now: 1_000,
-          threads,
-        },
-      ),
-    ).toHaveLength(32_767);
+    threads.push(template);
+
+    const entries = toThreadListEntryResponses(
+      { db, hub, providerRegistry },
+      { now: 1_000, threads },
+    );
+
+    expect(entries).toHaveLength(32_767);
+    expect(entries.at(-1)?.serviceTier).toBe("fast");
   });
 
   it("marks list entries active when the prompt banner would show plan or goal state", () => {
